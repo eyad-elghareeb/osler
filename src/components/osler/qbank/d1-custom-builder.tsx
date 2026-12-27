@@ -5,10 +5,13 @@
  * tick topics and subtopics with their question counts, choose how many
  * questions and in which order, then launch into the normal quiz view.
  *
- * A bank is not a pack: no file, no local copy, and its answer key never
- * reaches the browser. Questions enter the session key-stripped
- * (`correct: -1`, `d1BankId` set) and the server grades each submitted
- * answer — the same shape a scheduled exam attempt already uses.
+ * A bank is not a pack: no file, no local copy. Answer isolation is an
+ * exam rule only: a tutor sitting fetches `mode=tutor`, so questions enter
+ * the session with their key and explanation (`correct` set, `d1BankId`
+ * set) and feedback is instant; a timed sitting fetches `mode=exam` and
+ * questions enter key-stripped (`correct: -1`), the same shape a scheduled
+ * exam attempt uses. Either way the server grades and records each
+ * submitted answer.
  */
 
 import * as React from "react";
@@ -52,7 +55,7 @@ export interface D1CustomSummary {
   ready: boolean;
 }
 
-export type D1PoolFetcher = (count: number, order: "sequential" | "random") => Promise<PoolQuestion[]>;
+export type D1PoolFetcher = (count: number, order: "sequential" | "random", mode: "tutor" | "exam") => Promise<PoolQuestion[]>;
 
 export function D1CustomBuilder({
   difficulty,
@@ -170,7 +173,7 @@ export function D1CustomBuilder({
   const topicsReady = selectedBanks.length > 0 && selectedBanks.every((bank) => selected.get(bank.id)?.topics);
 
   const fetchPool = React.useCallback<D1PoolFetcher>(
-    async (desiredCount, order) => {
+    async (desiredCount, order, mode) => {
       const perBank = await Promise.all(
         selectedBanks.map(async (bank) => {
           const selection = selected.get(bank.id)!;
@@ -193,6 +196,7 @@ export function D1CustomBuilder({
                 tags: group.tags,
                 difficulty: difficulty === "all" ? undefined : difficulty,
                 order,
+                mode,
               }),
             ),
           );
@@ -205,11 +209,16 @@ export function D1CustomBuilder({
               id: q.id,
               stem: q.stem,
               choices: q.options,
-              correct: -1,
+              // Tutor payloads carry the key; exam payloads have no answer
+              // fields at all, so this stays key-stripped there. A tutor
+              // question whose stored key is unusable also falls back to
+              // key-stripped, and the answer route grades it as before.
+              correct: q.correctAnswers?.[0] ?? -1,
+              correctOptions: q.correctAnswers?.length ? q.correctAnswers : undefined,
               multiple: q.multiple || undefined,
               minSelect: q.minSelect,
               maxSelect: q.maxSelect,
-              explanation: "",
+              explanation: q.explanation ?? "",
               tags: q.tags,
               difficulty: q.difficulty ?? undefined,
               chapter: q.chapter ?? undefined,

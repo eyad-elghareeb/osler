@@ -145,12 +145,17 @@ export interface PoolQuestion {
   /** Category folder of the originating pack (qbank / flashcard / osce / …). */
   sourceCategory?: string;
   /**
-   * Set when this question came from a D1 question bank: the answer key
-   * never reaches the browser (`correct` stays -1 until the server grades
-   * the submitted answer and the verdict is patched in). Grading routes
-   * through the bank answer endpoint, never local comparison.
+   * Set when this question came from a D1 question bank. In a tutor sitting
+   * the key rides with the question (`correct`/`correctOptions` set) so
+   * feedback is instant; in a timed sitting it never reaches the browser
+   * (`correct` stays -1 until the server grades the submitted answer and
+   * the verdict is patched in). Either way the submitted answer is graded
+   * and recorded through the bank answer endpoint.
    */
   d1BankId?: string;
+  /** Source bank's published pass rate, patched in when the server grades;
+   *  undefined on a bank question means that recording has not landed yet. */
+  d1SourceRate?: { passRate: number; sample: number | null } | null;
 }
 
 export interface ChapterSummary {

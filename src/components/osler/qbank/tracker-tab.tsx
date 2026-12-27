@@ -797,8 +797,14 @@ export function TrackerTab({
       }
 
       if (wrongOnly) {
-        // Retake: bank questions go back to key-stripped.
-        const stripped = pool.map((q) => q.d1BankId ? { ...q, correct: -1, correctOptions: undefined, explanation: "" } : q);
+        // Retake in the session's own mode: a tutor retake keeps the bank
+        // key for instant feedback, a timed retake goes back to
+        // key-stripped. The source rate resets so answers re-record.
+        const stripped = pool.map((q) => q.d1BankId
+          ? s.mode === "tutor"
+            ? { ...q, d1SourceRate: undefined }
+            : { ...q, correct: -1, correctOptions: undefined, explanation: "", d1SourceRate: undefined }
+          : q);
         return filterPoolByProgress(stripped, "wrong", undefined, resolution);
       }
       return pool;

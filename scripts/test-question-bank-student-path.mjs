@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * The student path for a D1 bank: no answers in the list, source numbers
+ * The student path for a D1 bank: answers only in an explicit tutor list
+ * (exam mode and a missing mode never carry them), source numbers
  * labelled, and rates per bank - `npm run test:question-bank-student-path`.
  *
  * His decision was per bank, not merged. That is a property of the query, not
@@ -21,13 +22,18 @@ const studentRoutes = src.slice(
   src.indexOf("export async function handleQuestionBankRoutes"),
 );
 
-// ── the list carries no answer and no source rate ──────────────────────────
+// ── answers ride only with an explicit tutor mode ──────────────────────────
 check(studentSection.length > 0, "the student question reader must exist");
-const listSelect = studentSection.slice(studentSection.indexOf("SELECT id, stem, options"), studentSection.indexOf("FROM ${bank.table_name} WHERE ${where}"));
-check(!/correct/.test(listSelect), "the list must not select the correct answer");
-check(!/source_pass_rate|ppl_taken|corr_taken/.test(listSelect), "the list must not select the source's numbers");
-check(!/correct:/.test(studentSection), "the list payload must not carry a correct field");
-check(/studentBankTopics/.test(studentSection) && !/SELECT[^`]*correct/.test(studentSection), "the topic tree selects no answer key");
+// The key columns join the select only behind the tutor flag, so an exam
+// (or modeless) payload cannot leak them through a mapping slip.
+check(/tutor \? ", correct, explanation" : ""/.test(studentSection), "the key columns are selected only in tutor mode");
+check(!/source_pass_rate|ppl_taken|corr_taken/.test(studentSection), "the list must not select the source's numbers in any mode");
+check(/if \(tutor\) \{/.test(studentSection) && /correctAnswers/.test(studentSection), "the tutor payload carries correctAnswers and explanation");
+check(/\.\.\.\(tutorKey \?\? \{\}\)/.test(studentSection), "outside tutor mode the answer fields are absent, not null");
+check(/parseOptionalEnum\(modeParams\[0\], \["tutor", "exam"\]/.test(studentSection), "mode is an exact tutor/exam enum, never a truthy guess");
+check(/modeParams\.length > 1 \? null/.test(studentSection), "a duplicated mode param is refused, not first-wins");
+check(/code: "invalid_mode"/.test(studentSection), "a tampered mode is a 400 invalid_mode");
+check(/studentBankTopics/.test(studentSection), "the topic tree reader exists beside the list");
 
 // ── the answer is graded server-side and recorded with its bank ────────────
 check(/const isCorrect = correct\.length === chosen\.length/.test(answerSection), "grading happens on the server");
@@ -83,4 +89,4 @@ if (failures.length) {
   for (const f of failures) console.error(`  - ${f}`);
   process.exit(1);
 }
-console.log("OK  - no answers in the list, source numbers labelled, rates per bank");
+console.log("OK  - answers only in tutor mode, source numbers labelled, rates per bank");

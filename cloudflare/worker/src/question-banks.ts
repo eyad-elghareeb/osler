@@ -1152,8 +1152,13 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
  * and their own result for the question they just answered.
  *
  * Three rules carried from the spec:
- *  - the correct answer is never in the list payload: it comes back only in the
- *    answer response, after the student has committed to one;
+ *  - answer isolation is an exam rule, not a tutor rule (his decision): an
+ *    explicit `?mode=tutor` list carries each question's correct answers and
+ *    explanation so the quiz view can give instant feedback without a
+ *    grading round-trip, while `?mode=exam` — and a missing mode, the
+ *    exam-safe default — never selects or returns any answer field. The
+ *    answer route still grades and records every submitted answer
+ *    server-side in both modes;
  *  - the source's pass rate is shown after answering, labelled as the source's.
  *    It is never presented as this student's performance, and it never mixes
  *    with it;
@@ -1433,6 +1438,18 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
   const order = parseOptionalEnum(ctx.url.searchParams.get("order") ?? undefined, ["sequential", "random"] as const);
   if (order === null) return ctx.json({ error: "order must be sequential or random", code: "invalid_order" }, 400, ctx.origin, ctx.log);
   const random = order === "random";
+  // The one param that decides whether the answer key rides along. Only an
+  // exact, single `mode=tutor` earns it: absent is the exam-safe default
+  // (older clients, and any caller that does not name a mode, get no
+  // answers), `mode=exam` is the timed sitting, and anything else present —
+  // a typo, a case variant, a duplicated param naming both — is refused
+  // rather than guessed at, the same contract order/difficulty keep. The
+  // cohort/semester/paid gates already ran in resolveStudentBank above, so
+  // tutor mode widens nothing about who may sit the bank.
+  const modeParams = ctx.url.searchParams.getAll("mode");
+  const mode = modeParams.length > 1 ? null : parseOptionalEnum(modeParams[0], ["tutor", "exam"] as const);
+  if (mode === null) return ctx.json({ error: "mode must be tutor or exam", code: "invalid_mode" }, 400, ctx.origin, ctx.log);
+  const tutor = mode === "tutor";
   const clauses = ["status = 'published'"];
   const binds: unknown[] = [];
   if (chapters.length > 0) {
@@ -1456,7 +1473,9 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
   }
   const where = clauses.join(" AND ");
   const filterKey = JSON.stringify([chapters, tags, difficulty ?? ""]);
-  const cols = "id, stem, options, chapter, tags, difficulty, multiple, min_select, max_select, parent_q_id, question_type, item_index";
+  // Exam-safe by construction: outside tutor mode the key columns are not
+  // even selected, so no later mapping slip can leak them into the payload.
+  const cols = `id, stem, options, chapter, tags, difficulty, multiple, min_select, max_select, parent_q_id, question_type, item_index${tutor ? ", correct, explanation" : ""}`;
   try {
     // No window count and no ORDER BY RANDOM(): both read every matching
     // row per page (20,001 / 10,000 rows_read measured on a 5,000-question
@@ -1521,6 +1540,21 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
           } catch {
             questionTags = [];
           }
+          // Tutor only: the key and explanation ride with the question so
+          // feedback is instant. In exam mode (and with no mode named) the
+          // fields are absent from the payload entirely — not null, not
+          // empty — and the columns were never selected above.
+          let tutorKey: { correctAnswers: number[]; explanation: string | null } | null = null;
+          if (tutor) {
+            let correctAnswers: number[] = [];
+            try {
+              const parsed = JSON.parse(r.correct);
+              if (Array.isArray(parsed)) correctAnswers = parsed.filter((n: unknown) => Number.isInteger(n));
+            } catch {
+              correctAnswers = [];
+            }
+            tutorKey = { correctAnswers, explanation: r.explanation ?? null };
+          }
           return {
             id: r.id,
             stem: r.stem,
@@ -1534,8 +1568,12 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
             parentQId: r.parent_q_id,
             questionType: r.question_type,
             itemIndex: r.item_index,
+            ...(tutorKey ?? {}),
           };
         }),
+        // Echo the mode the payload was built under, so a client can tell a
+        // tutor payload from an exam-safe one without inferring it.
+        mode: tutor ? "tutor" : "exam",
         total,
         page,
         limit,

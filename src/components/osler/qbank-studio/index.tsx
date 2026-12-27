@@ -983,7 +983,17 @@ export function QBankStudio({
     if (!ask) return;
     setRetakeAsk(null);
     if (retakeRemember) void quizSettingsStore.save({ progressResolution: retakeResolution });
-    const finalPool = filterPoolByProgress(ask.pool.map((q) => q.d1BankId ? { ...q, correct: -1, correctOptions: undefined, explanation: "" } : q), "wrong", undefined, retakeResolution);
+    // A tutor retake keeps the bank key for instant feedback; a timed
+    // retake goes back to key-stripped. Either way the source rate resets,
+    // so the new sitting's answers still record on the server.
+    const finalPool = filterPoolByProgress(
+      ask.pool.map((q) => q.d1BankId
+        ? ask.session.mode === "tutor"
+          ? { ...q, d1SourceRate: undefined }
+          : { ...q, correct: -1, correctOptions: undefined, explanation: "", d1SourceRate: undefined }
+        : q),
+      "wrong", undefined, retakeResolution,
+    );
     if (finalPool.length === 0) {
       toast({ title: t("qbank.review.noQuestions") });
       return;
@@ -1424,10 +1434,13 @@ export function QBankStudio({
     }
   }, [handleExamWriteClosed, navigate, t]);
 
-  // D1 bank questions are key-stripped; the server grades and only then
-  // does the verdict (correct set, explanation, source rate) patch into
-  // the session question, so every normal quiz-view/results surface works
-  // unchanged from that point on. Grading merges into the live session
+  // D1 bank answers are graded and recorded by the server in every mode.
+  // A timed sitting is key-stripped, so the verdict (correct set,
+  // explanation, source rate) patches in only when it lands; a tutor
+  // sitting already carries the key, so the reveal is instant and this
+  // round-trip only records the answer and patches the source rate in.
+  // Either way every normal quiz-view/results surface works unchanged.
+  // Grading merges into the live session
   // (never a stale snapshot), is guarded per question against duplicate
   // submits — the answer endpoint records every call — and keeps partial
   // successes, so a retry only re-grades what actually failed. A question
@@ -1447,8 +1460,14 @@ export function QBankStudio({
         setSession((live) => {
           if (!live || live.sessionId !== s.sessionId) return live;
           const d1Grading = { ...live.d1Grading };
-          todo.forEach((idx) => { d1Grading[idx] = true; });
-          return { ...live, d1Grading };
+          const revealed = { ...live.revealed };
+          todo.forEach((idx) => {
+            d1Grading[idx] = true;
+            // Tutor key already in hand: feedback paints now, not when the
+            // recording round-trip lands.
+            if (live.questions[idx]?.correct >= 0) revealed[idx] = true;
+          });
+          return { ...live, d1Grading, revealed };
         });
       }
       try {
@@ -1504,13 +1523,16 @@ export function QBankStudio({
       void finishExamAttempt(preFinish, auto);
       return;
     }
-    // Timed D1 session: grade every answered bank question on the server
-    // before results, or the summary would score key-stripped questions
-    // as written. A grading failure keeps the session live for a retry.
+    // Grade every answered bank question on the server before results, or
+    // the summary would score key-stripped questions as written. A tutor
+    // question carries its key, so it is pending only while its server
+    // recording has not landed (`d1SourceRate` still undefined) — finishing
+    // retries that recording instead of dropping it. A grading failure
+    // keeps the session live for a retry.
     const pendingD1 = preFinish && !preFinish.isReview && !preFinish.completedAt
       ? preFinish.questions
           .map((q, idx) => ({ q, idx }))
-          .filter(({ q, idx }) => q.d1BankId && q.correct < 0 && multiSelectAnswer(preFinish, idx).length > 0)
+          .filter(({ q, idx }) => q.d1BankId && (q.correct < 0 || q.d1SourceRate === undefined) && multiSelectAnswer(preFinish, idx).length > 0)
           .map(({ idx }) => idx)
       : [];
     if (preFinish && pendingD1.length > 0) {
@@ -1600,8 +1622,14 @@ export function QBankStudio({
     haptic("selection");
     const pool = s.questions.map((q) => ({
       ...q,
-      // A restarted bank question goes back to key-stripped, like retry.
-      ...(q.d1BankId ? { correct: -1, correctOptions: undefined, explanation: "", d1SourceRate: undefined } : {}),
+      // A restarted bank question keeps its key in a tutor sitting (instant
+      // feedback again) and goes back to key-stripped in a timed one, like
+      // retry. The source rate resets either way so answers re-record.
+      ...(q.d1BankId
+        ? s.mode === "tutor"
+          ? { d1SourceRate: undefined }
+          : { correct: -1, correctOptions: undefined, explanation: "", d1SourceRate: undefined }
+        : {}),
       // Defensive stamp for questions missing sourceUid — custom pools must
       // never fall back to their synthetic custom-<ts> session id.
       sourceUid: q.sourceUid ?? (s.itemId.startsWith("custom-") ? undefined : s.itemId),
@@ -2018,7 +2046,10 @@ export function QBankStudio({
                 return { ...s, multiAnswers: { ...s.multiAnswers, [s.current]: picked } };
               }
               const next = { ...s, answers: { ...s.answers, [s.current]: idx } };
-              if (willAutoSubmit && !q?.d1BankId && !next.revealed[s.current]) {
+              // Instant reveal when the key is already in hand: a pack
+              // question, or a tutor bank question. A key-stripped (timed)
+              // bank question reveals only when the verdict lands below.
+              if (willAutoSubmit && (!q?.d1BankId || q.correct >= 0) && !next.revealed[s.current]) {
                 next.revealed = { ...next.revealed, [s.current]: true };
               }
               return next;
@@ -2029,26 +2060,36 @@ export function QBankStudio({
             if (session.mode === "timed") freezeQuestionTime(session.current);
 
             if (willAutoSubmit && q?.d1BankId) {
-              // Server-graded: reveal only when the verdict lands.
               const answeredIdx = session.current;
               const answeredSession = { ...session, answers: { ...session.answers, [answeredIdx]: idx } };
+              const keyed = q.correct >= 0;
+              // Tutor: the key is in hand, so progress records now and the
+              // server round-trip below only records the answer there.
+              // Key-stripped: record from the verdict, as before.
+              if (keyed) recordAnswer(answeredIdx, q, answeredSession);
+              const autoAdvance = () => {
+                if (!settings.autoAdvance) return;
+                const lastIdx = session.questions.length - 1;
+                window.setTimeout(() => {
+                  setSession((live) => {
+                    if (!live || live.current !== answeredIdx || answeredIdx >= lastIdx) return live;
+                    if (!live.revealed[answeredIdx]) return live;
+                    return { ...live, current: answeredIdx + 1 };
+                  });
+                }, 1200);
+              };
+              // Same auto-advance a local reveal gets: from the tap when
+              // keyed, from the verdict landing when key-stripped, so the
+              // explanation is actually seen either way.
+              if (keyed) autoAdvance();
               void gradeD1Questions(answeredSession, [answeredIdx]).then(({ session: patched, failed }) => {
                 if (failed > 0) {
                   toast({ title: t("qbank.banks.runnerFailed"), description: t("qbank.banks.loadFailedBody"), variant: "destructive" });
                   return;
                 }
-                recordAnswer(answeredIdx, patched.questions[answeredIdx], patched);
-                // Same auto-advance a local reveal gets, timed from the
-                // verdict landing so the explanation is actually seen.
-                if (settings.autoAdvance) {
-                  const lastIdx = session.questions.length - 1;
-                  window.setTimeout(() => {
-                    setSession((live) => {
-                      if (!live || live.current !== answeredIdx || answeredIdx >= lastIdx) return live;
-                      if (!live.revealed[answeredIdx]) return live;
-                      return { ...live, current: answeredIdx + 1 };
-                    });
-                  }, 1200);
+                if (!keyed) {
+                  recordAnswer(answeredIdx, patched.questions[answeredIdx], patched);
+                  autoAdvance();
                 }
               });
             } else if (willAutoSubmit && q && isMCQ) {
@@ -2111,6 +2152,20 @@ export function QBankStudio({
                   return;
                 }
                 recordAnswer(answeredIdx, patched.questions[answeredIdx], patched);
+              });
+              return;
+            }
+            if (q?.d1BankId && q.correct >= 0) {
+              // Tutor bank question: reveal and record progress from the key
+              // in hand; the server still grades and records the answer
+              // behind the feedback, and finishing retries it if it failed.
+              const answeredIdx = session.current;
+              setSession((s) => (s ? { ...s, revealed: { ...s.revealed, [s.current]: true } } : s));
+              recordAnswer(answeredIdx, q);
+              void gradeD1Questions(session, [answeredIdx]).then(({ failed }) => {
+                if (failed > 0) {
+                  toast({ title: t("qbank.banks.runnerFailed"), description: t("qbank.banks.loadFailedBody"), variant: "destructive" });
+                }
               });
               return;
             }
@@ -2294,10 +2349,16 @@ export function QBankStudio({
               // Clear session-bound highlights for this question on retry
               const newHighlights = { ...s.highlights };
               delete newHighlights[s.current];
-              // A retried D1 question goes back to key-stripped: the
-              // verdict it just showed must not grade the retry locally.
+              // A retried D1 question keeps its key in a tutor sitting —
+              // it was there from the start, so the retry's feedback is
+              // instant too — and goes back to key-stripped in a timed
+              // one. The source rate resets so the retry re-records.
               const questions = q?.d1BankId
-                ? s.questions.map((item, i) => (i === s.current ? { ...item, correct: -1, correctOptions: undefined, explanation: "", d1SourceRate: undefined } : item))
+                ? s.questions.map((item, i) => (i === s.current
+                  ? s.mode === "tutor"
+                    ? { ...item, d1SourceRate: undefined }
+                    : { ...item, correct: -1, correctOptions: undefined, explanation: "", d1SourceRate: undefined }
+                  : item))
                 : s.questions;
               return {
                 ...s,

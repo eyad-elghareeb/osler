@@ -111,6 +111,12 @@ describe("a paid D1 bank", () => {
     expect(questions?.status).toBe(403);
     expect((await questions!.json<any>()).code).toBe("pack_requires_purchase");
 
+    // Tutor mode carries answers, so it must clear the same paid gate —
+    // naming a mode is never a way around the entitlement.
+    const tutor = await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${paidBank.id}/questions?mode=tutor`, undefined, { userId: freeId });
+    expect(tutor?.status).toBe(403);
+    expect(JSON.stringify(await tutor!.json<any>())).not.toContain("correctAnswers");
+
     const answer = await call(
       handleQuestionBankStudentRoutes,
       "POST",
@@ -140,6 +146,10 @@ describe("a paid D1 bank", () => {
 
     const questions = await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${paidBank.id}/questions`, undefined, { userId: buyerId });
     expect(questions?.status).toBe(200);
+    // Entitled, so tutor mode serves the key like any open bank.
+    const tutor = await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${paidBank.id}/questions?mode=tutor`, undefined, { userId: buyerId });
+    expect(tutor?.status).toBe(200);
+    expect((await tutor!.json<any>()).questions[0].correctAnswers).toEqual([1]);
     const answer = await call(
       handleQuestionBankStudentRoutes,
       "POST",
