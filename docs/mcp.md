@@ -348,9 +348,9 @@ answers with an error naming the binding rather than a partial result.
 | Tool | Purpose |
 |---|---|
 | `list_exams` | Every scheduled exam with aggregate attempt stats (attempts, distinct students, submitted, in progress, pending grading, average score) |
-| `get_exam` | One exam in full: schedule config, pack summary (item types and counts), per-question difficulty stats, attempts |
+| `get_exam` | One exam in full: schedule config, pack summary (item types and counts), per-question difficulty stats, attempts (`include: "scores"` for the scores panel payload with the answer key, `include: "attempts"` for the attempt list only) |
 | `create_exam` | Schedule an exam around an existing exam-type content pack (create the pack first with `create_content_draft` / `create_content_pack`, `contentType: "exam"`) |
-| `update_exam` | Edit schedule config (window, attempts, duration, pass mark, release policy, answer visibility). Affects new attempts only |
+| `update_exam` | Edit title and schedule config (window, attempts, duration, pass mark, release policy, answer visibility). Affects new attempts only |
 | `exam_action` | Lifecycle actions: `close` stops accepting new attempts while in-flight ones finish |
 | `get_exam_attempt` | One attempt in full: every answer, per-question verdict, the answer key (admin view), written answers with grader feedback, timing, flags |
 | `list_grading_queue` | Submitted attempts whose written answers still await a grade, with the student's answer beside the model answer and rubric; oldest first, capped at 100 |

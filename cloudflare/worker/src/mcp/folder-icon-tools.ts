@@ -27,8 +27,10 @@ const CATEGORIES: readonly string[] = BACKFILL_CATEGORIES;
 
 /** A folder path inside a category: no leading slash, no `..`, no empty segments. */
 function normalizeFolderPath(raw: unknown): string {
-  if (raw == null || raw === "") return "";
-  if (typeof raw !== "string") throw new ToolError("path must be a string");
+  // "" is the one spelling of the category root: path: null used to
+  // widen to it and write the root icon answering ok.
+  if (raw === "") return "";
+  if (typeof raw !== "string") throw new ToolError("path must be a string (\"\" for the category root)");
   const clean = raw.trim().replace(/^\/+|\/+$/g, "");
   if (clean.length > 200) throw new ToolError("path is too long (max 200 characters)");
   if (clean.split("/").some((seg) => !seg || seg === "." || seg === "..")) {
@@ -102,6 +104,8 @@ export const FOLDER_ICON_TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       requireStaff(ctx, "list_folder_icons");
+      const includeAssignments = parseBooleanFlag(args?.includeAssignments, true);
+      if (includeAssignments === null) throw new ToolError("includeAssignments must be a boolean");
       const config = await readConfig(ctx);
       const assignments = iconMap(config);
       const result: Record<string, unknown> = {
@@ -112,8 +116,6 @@ export const FOLDER_ICON_TOOLS: ToolDef[] = [
           "Assign with set_folder_icon({ category, path, icon }). `path` is the folder inside the category (\"cardiology\" or \"cardiology/ecg\"); empty string is the category root. " +
           "A folder icon replaces the generic folder glyph on folder cards, folder headers and the library's folder list — it is how a folder stops looking like the packs inside it.",
       };
-      const includeAssignments = parseBooleanFlag(args?.includeAssignments, true);
-      if (includeAssignments === null) throw new ToolError("includeAssignments must be a boolean");
       if (includeAssignments) {
         result.assignments = assignments;
         result.assignedCount = Object.keys(assignments).length;
@@ -147,9 +149,11 @@ export const FOLDER_ICON_TOOLS: ToolDef[] = [
       // admin only. A cohort-bound staff token must not rewrite a global
       // map — or rebuild another batch's manifest — through this tool.
       requireAdmin(ctx, "set_folder_icon");
-      const category = String(args?.category ?? "").trim();
-      if (!CATEGORIES.includes(category)) {
-        throw new ToolError(`Unknown category "${category}". Use one of: ${CATEGORIES.join(", ")}`);
+      // Exact category: String(["qbank"]) and a padded spelling used to
+      // read as the real category and write answering ok.
+      const category = args?.category;
+      if (typeof category !== "string" || !CATEGORIES.includes(category)) {
+        throw new ToolError(`Unknown category "${typeof category === "string" ? category : ""}". Use one of: ${CATEGORIES.join(", ")}`);
       }
       const path = normalizeFolderPath(args?.path);
       const rawIcon = args?.icon;
