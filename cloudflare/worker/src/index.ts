@@ -4324,8 +4324,31 @@ export default {
         const nextVerifiedAt = emailChanged && !addressRefusal ? null : session.user.email_verified_at ?? null;
         // UPDATE … RETURNING answers with the fresh row for the payload
         // below, so the save no longer pays a re-read (auth-lookups.ts).
+        // Guarded on the session snapshot (rounds 119): absent fields
+        // were filled from it, so a bare write let a stale name-only
+        // save restore an address another request had just moved away
+        // from — verified stamp included, no proof asked. Null means
+        // the account moved under this save: refuse before any of the
+        // address-change side effects below can run.
         let updatedUser: UserRow | null;
-        try { updatedUser = await updateAccountProfile(env.DB, { userId: session.user.id, displayName, email: nextEmail, emailVerifiedAt: nextVerifiedAt, nowMs: now() }); } catch { return json({ error: "That email is already in use" }, 409, origin, log); }
+        try {
+          updatedUser = await updateAccountProfile(env.DB, {
+            userId: session.user.id, displayName, email: nextEmail,
+            emailVerifiedAt: nextVerifiedAt, nowMs: now(),
+            expected: {
+              displayName: session.user.display_name,
+              email: session.user.email ?? null,
+              emailVerifiedAt: session.user.email_verified_at ?? null,
+              updatedAt: session.user.updated_at ?? null,
+            },
+          });
+        } catch { return json({ error: "That email is already in use" }, 409, origin, log); }
+        if (!updatedUser) {
+          return json(
+            { error: "This account changed since you read it. Reload it and re-apply your edit.", code: "account_changed" },
+            409, origin, log,
+          );
+        }
         if (emailChanged && !addressRefusal) {
           // The previous owner is told, and every other device is signed out:
           // moving the address moves who can recover the account. A failure to
@@ -4350,7 +4373,7 @@ export default {
           // login — send the link now so the user isn't locked out without one.
           if (email) await issueVerifyEmail(env, session.user.id, email, true);
         }
-        const payload = await accountPayload(env, updatedUser ?? session.user);
+        const payload = await accountPayload(env, updatedUser);
         // `addressChange` appears only when an address change was refused, so
         // every other caller sees the shape it has always seen. A 200 with this
         // field means exactly one thing: the rest was saved, the address was
