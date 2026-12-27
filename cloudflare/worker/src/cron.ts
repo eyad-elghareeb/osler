@@ -600,7 +600,14 @@ export async function processScheduledContent(env: Env, _log?: Logger): Promise<
       // students who opted into content alerts are told (push event
       // queued by publishContentObject), exactly like a manual
       // non-silent publish. There is no per-schedule silent choice.
-      await publishContentObject(env, obj.id, obj.created_by || "system", null);
+      // Stamp-claimed inside, like the unpublish sweep: a pack
+      // submitted, decided, rescheduled or window-closed since the
+      // SELECT keeps its newer instruction — nothing to clear,
+      // nothing to audit.
+      const result = await publishContentObject(env, obj.id, obj.created_by || "system", null, {
+        scheduledPublishAt: obj.scheduled_publish_at,
+      });
+      if (!result.ok) return;
       // Stamp-guarded: a reschedule landing during the publish is a new
       // instruction, not this sweep's stamp to clear.
       await env.DB.prepare(

@@ -422,9 +422,26 @@ export async function hybridPublish(env: Env, obj: any, body: string, targetPath
 }
 
 /** Helper for publishing a content object from MCP or API. */
-export async function publishContentObject(env: Env, objectId: string, reviewerId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean; requireStatus?: string }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assetsCopied: number; assetsFailed: number; assetsTruncated: boolean; assetsSkipped: number; assetsFailedKeys: string[] }> {
+export async function publishContentObject(env: Env, objectId: string, reviewerId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean; requireStatus?: string; scheduledPublishAt?: number }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assetsCopied: number; assetsFailed: number; assetsTruncated: boolean; assetsSkipped: number; assetsFailedKeys: string[] }> {
   if (!env.CONTENT) throw new Error("Content storage not configured");
   const obj = await env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(objectId).first<any>();
+  // Scheduled sweep only: the row was captured at the top of the sweep,
+  // before the elapsed-window batch and every earlier publish in this
+  // batch. A pack submitted, decided, published, rescheduled or
+  // window-closed since then carries a newer instruction than the
+  // stamp the sweep claimed — publishing anyway put unreviewed or
+  // refused bytes in front of students. ok:false is the sweep's
+  // "nothing to do" (the unpublish sweep's contract); nothing is
+  // written. A pack deleted since selection is the same nothing.
+  if (opts?.scheduledPublishAt !== undefined) {
+    const stillDue = obj
+      && obj.status === "draft"
+      && obj.scheduled_publish_at === opts.scheduledPublishAt
+      && !(obj.scheduled_unpublish_at != null && obj.scheduled_unpublish_at <= now());
+    if (!stillDue) {
+      return { ok: false, hybridKeys: [], moved: false, previousKey: obj?.published_r2_key ?? null, publishedKey: "", assetsCopied: 0, assetsFailed: 0, assetsTruncated: false, assetsSkipped: 0, assetsFailedKeys: [] };
+    }
+  }
   if (!obj) throw new Error("Content object not found");
   // Review approval names the status it decided on; a pack decided (or
   // unpublished) since the reviewer loaded it must not publish anyway.
@@ -449,9 +466,15 @@ export async function publishContentObject(env: Env, objectId: string, reviewerI
   const decided = await env.DB.prepare(
     opts?.requireStatus
       ? "UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ? AND status = ?"
-      : "UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?",
-  ).bind(...(opts?.requireStatus ? [reviewerId, now(), now(), objectId, opts.requireStatus] : [reviewerId, now(), now(), objectId])).run();
-  if (opts?.requireStatus && (decided.meta?.changes ?? 0) === 0) {
+      : opts?.scheduledPublishAt !== undefined
+        ? "UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ? AND status = 'draft' AND scheduled_publish_at = ?"
+        : "UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?",
+  ).bind(...(opts?.requireStatus
+    ? [reviewerId, now(), now(), objectId, opts.requireStatus]
+    : opts?.scheduledPublishAt !== undefined
+      ? [reviewerId, now(), now(), objectId, opts.scheduledPublishAt]
+      : [reviewerId, now(), now(), objectId])).run();
+  if ((opts?.requireStatus || opts?.scheduledPublishAt !== undefined) && (decided.meta?.changes ?? 0) === 0) {
     throw new Error("This pack was already decided while it was publishing — check its current status before retrying");
   }
   // Queue the "new content" push event (deduplicated per object per
