@@ -30,7 +30,7 @@ import { blockedPacksFor, filterManifestTree, packAccessFor, type ContentReader 
 import { DEFAULT_COHORT } from "../tenant";
 import { billingSettings } from "../worker-plan";
 import { parseBooleanFlag } from "../core";
-import { ToolError, type McpCtx, type ToolDef } from "./tools";
+import { parseWindowArg, ToolError, type McpCtx, type ToolDef } from "./tools";
 
 const str = (description: string) => ({ type: "string", description });
 const int = (description: string) => ({ type: "integer", description });
@@ -186,9 +186,13 @@ function requireSync(ctx: McpCtx) {
 
 /** Parse + validate a kinds subset against SYNC_KINDS; defaults to all. */
 function parseKinds(raw: unknown): string[] {
-  if (raw == null) return [...SYNC_KINDS];
-  if (!Array.isArray(raw) || raw.length === 0) return [...SYNC_KINDS];
-  const kinds = raw.map(String).filter((k) => SYNC_KIND_SET.has(k));
+  if (raw === undefined) return [...SYNC_KINDS];
+  // A present-but-unusable kinds used to widen to EVERY kind of the
+  // owner's personal data answering ok.
+  if (!Array.isArray(raw) || raw.length === 0 || raw.some((k) => typeof k !== "string")) {
+    throw new ToolError(`kinds must be a non-empty array subset of: ${SYNC_KINDS.join(", ")} — omit it for all kinds`);
+  }
+  const kinds = raw.filter((k) => SYNC_KIND_SET.has(k));
   if (!kinds.length) throw new ToolError(`kinds must be a subset of: ${SYNC_KINDS.join(", ")}`);
   return [...new Set(kinds)];
 }
@@ -200,11 +204,6 @@ function parseSinceArg(raw: unknown): Record<string, number> | undefined {
   const parsed = parseSinceByKind(raw);
   if (!parsed.ok) throw new ToolError(parsed.error);
   return parsed.sinceByKind;
-}
-
-function clampIntArg(value: unknown, min: number, max: number, fallback: number): number {
-  const n = typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : NaN;
-  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
 }
 
 type SyncDoc = { records: Record<string, any>; updatedAt: number };
@@ -533,7 +532,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
     async run(ctx, args) {
       const { read } = requireSync(ctx);
       const kinds = parseKinds(args.kinds);
-      const limit = clampIntArg(args.limitPerKind, 1, 500, 200);
+      const limit = parseWindowArg("limitPerKind", args.limitPerKind, 1, 500, 200);
       spend(ctx);
       const { docs, quota } = await read(kinds);
       const out: Record<string, unknown> = { quotaNote: "quota.usedBytes covers the kinds read here", quota };
@@ -643,13 +642,14 @@ export const STUDENT_TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
+      if (args?.boardId !== undefined && (typeof args.boardId !== "string" || !args.boardId.trim())) throw new ToolError("boardId must be a non-empty string — omit it for every board");
+      const limit = parseWindowArg("itemLimit", args?.itemLimit, 1, 200, 50);
       const { read } = requireSync(ctx);
       spend(ctx);
       const { docs } = await read(["tracker"]);
       const doc: SyncDoc = docs.tracker ?? { records: {}, updatedAt: 0 };
       const today = todayIso();
       const only = typeof args?.boardId === "string" ? args.boardId.trim() : "";
-      const limit = clampIntArg(args?.itemLimit, 1, 200, 50);
       const records = trackerRecords(doc);
       const boards = [...records.entries()].filter(([, row]) => recordType(row) === "board" && !row.deletedAt);
       const items = [...records.entries()].filter(([, row]) => recordType(row) === "item" && !row.deletedAt);
@@ -1084,7 +1084,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       const { read } = requireSync(ctx);
-      const limit = clampIntArg(args.limit, 1, 50, 20);
+      const limit = parseWindowArg("limit", args.limit, 1, 50, 20);
       const q = String(args.query ?? "").toLowerCase();
       spend(ctx);
       const { docs } = await read(["notes"]);
@@ -1116,12 +1116,16 @@ export const STUDENT_TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       requirePublishedCohort(ctx, "content_search");
-      const cats: string[] = (Array.isArray(args.categories) ? args.categories.map(String) : []).filter((c: string) => Object.hasOwn(CATEGORY_TYPE_MAP, c));
-      for (const c of (Array.isArray(args.categories) ? args.categories.map(String) : [])) {
-        if (typeof c === "string" && !(Object.hasOwn(CATEGORY_TYPE_MAP, c))) throw new ToolError(`Unknown category '${c}' — one of: ${Object.keys(CATEGORY_TYPE_MAP).join(", ")}`);
+      // A non-array/empty categories used to widen to every category.
+      if (args.categories !== undefined && (!Array.isArray(args.categories) || args.categories.length === 0 || args.categories.some((c: unknown) => typeof c !== "string"))) {
+        throw new ToolError("categories must be a non-empty array of category names — omit it for all categories");
+      }
+      const cats: string[] = (args.categories ?? []).filter((c: string) => Object.hasOwn(CATEGORY_TYPE_MAP, c));
+      for (const c of (args.categories ?? [])) {
+        if (!(Object.hasOwn(CATEGORY_TYPE_MAP, c))) throw new ToolError(`Unknown category '${c}' — one of: ${Object.keys(CATEGORY_TYPE_MAP).join(", ")}`);
       }
       const useCats = cats.length ? cats : Object.keys(CATEGORY_TYPE_MAP);
-      const limit = clampIntArg(args.limit, 1, 40, 20);
+      const limit = parseWindowArg("limit", args.limit, 1, 40, 20);
       const q = String(args.query ?? "").toLowerCase();
       const blocked = await blockedFor(ctx);
       const results: any[] = [];
@@ -1185,9 +1189,12 @@ export const STUDENT_TOOLS: ToolDef[] = [
       const query = String(args?.query ?? "").trim();
       if (!query) throw new ToolError("query required");
       if (query.length > 200) throw new ToolError("query must be 200 characters or fewer");
-      const limit = clampIntArg(args.limit, 1, 20, 10);
-      const offset = clampIntArg(args.offset, 0, 500, 0);
-      const categories = Array.isArray(args.categories) ? args.categories.map(String) : undefined;
+      const limit = parseWindowArg("limit", args.limit, 1, 20, 10);
+      const offset = parseWindowArg("offset", args.offset, 0, 500, 0);
+      if (args.categories !== undefined && (!Array.isArray(args.categories) || args.categories.length === 0 || args.categories.some((c: unknown) => typeof c !== "string" || !Object.hasOwn(CATEGORY_TYPE_MAP, c)))) {
+        throw new ToolError(`categories must be a non-empty array subset of: ${Object.keys(CATEGORY_TYPE_MAP).join(", ")} — omit it for all categories`);
+      }
+      const categories = args.categories;
       // State row + published manifests + the match itself: a handful of reads,
       // charged up front so a search can never overrun the invocation budget.
       spend(ctx, 4);
@@ -1255,10 +1262,12 @@ export const STUDENT_TOOLS: ToolDef[] = [
       const cat = String(args.category ?? "");
       if (!(Object.hasOwn(CATEGORY_TYPE_MAP, cat))) throw new ToolError(`Unknown category '${cat}' — one of: ${Object.keys(CATEGORY_TYPE_MAP).join(", ")}`);
       const packPath = safePackPath(args.packPath);
+      // count is a security cap, not a window: over-cap clamps to 5 by
+      // design (anti-bulk), but an unusable spelling still refuses.
+      const budget = Math.min(5, parseWindowArg("count", args.count, 1, 100000, 2));
+      const offset = parseWindowArg("offset", args.offset, 0, 10_000, 0);
       const refusal = await packRefusal(ctx, cat, packPath);
       if (refusal) throw new ToolError(refusal);
-      const budget = clampIntArg(args.count, 1, 5, 2);
-      const offset = clampIntArg(args.offset, 0, 10_000, 0);
       // Reveal is a review affordance, and this is what makes it one: staff
       // always see answers; a student sees them only for a pack they have
       // actually attempted in the app. Without this the tool is an answer-key
@@ -1351,9 +1360,10 @@ export const STUDENT_TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
+      const limit = parseWindowArg("limit", args.limit, 1, 100, 25);
+      if (args.packUid !== undefined && (typeof args.packUid !== "string" || !args.packUid.trim())) throw new ToolError("packUid must be a non-empty string — omit it for every pack");
       const { read } = requireSync(ctx);
-      const limit = clampIntArg(args.limit, 1, 100, 25);
-      const packUid = typeof args.packUid === "string" && args.packUid ? args.packUid : null;
+      const packUid = typeof args.packUid === "string" ? args.packUid.trim() : null;
       spend(ctx);
       const { docs } = await read(["sessions"]);
       const rows = liveRows(docs.sessions)

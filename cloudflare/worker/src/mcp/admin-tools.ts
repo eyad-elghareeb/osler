@@ -25,7 +25,7 @@ import { generateInviteCode, inviteCodeHash, parseMintInvite } from "../access";
 import { planUndo, undoCategories, type BatchItemFacts } from "../content-batch-undo";
 import { effectiveRole, parseScopes, ROLES, roleWritePlan, type Role } from "../roles";
 import { syncMembership, syncStaffGrant } from "../scope-sync";
-import { requireConfirmation, ToolError, type McpCtx, type ToolDef } from "./tools";
+import { parseWindowArg, requireConfirmation, ToolError, type McpCtx, type ToolDef } from "./tools";
 import { deletionGuardSql, insertUnlessDeleting, revokeApiTokens } from "./auth";
 import { grantView, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, parseGrantInput, targetIsCohortMember, usersCohortPredicate, type ActorScope } from "../staff-scope";
 import { parseCreateSemester, readCohortRegistry } from "../cohort-admin";
@@ -39,11 +39,6 @@ const int = (description: string) => ({ type: "integer", description });
  *  until someone decides that it should. */
 const ASSIGNABLE_ROLES = ["student", "content_admin"] as const;
 type AssignableRole = (typeof ASSIGNABLE_ROLES)[number];
-
-function clamp(value: unknown, min: number, max: number, fallback: number): number {
-  const n = typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : NaN;
-  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
-}
 
 /**
  * Re-read the caller's role from the database and refuse unless it is still
@@ -136,9 +131,14 @@ export const ADMIN_TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
+      const page = parseWindowArg("page", args?.page, 1, 100000, 1);
+      const limit = parseWindowArg("limit", args?.limit, 1, 100, 25);
+      // Present-but-unusable filters used to drop and widen the list.
+      if (args?.q !== undefined && typeof args.q !== "string") throw new ToolError("q must be a string");
+      if (args?.role !== undefined && !(ROLES as readonly string[]).includes(args.role)) throw new ToolError(`role must be one of ${ROLES.join(", ")}`);
+      if (args?.sort !== undefined && !["newest", "oldest", "name", "updated"].includes(args.sort)) throw new ToolError("sort must be newest, oldest, name or updated");
+      if (args?.cohortId !== undefined && (typeof args.cohortId !== "string" || !args.cohortId.trim())) throw new ToolError("cohortId must be a non-empty string — omit it for every cohort you manage");
       const actor = await requireBatchAdmin(ctx);
-      const page = clamp(args?.page, 1, 100000, 1);
-      const limit = clamp(args?.limit, 1, 100, 25);
       const where: string[] = [];
       const binds: unknown[] = [];
       const q = typeof args?.q === "string" ? args.q.trim() : "";
