@@ -147,13 +147,16 @@ ever narrows (for a global actor; a scoped actor is confined as above):
 | a blank/malformed name | refused with a 400; the selectors also fail closed (match nothing) |
 
 That default is deliberate and it is what the admin Content Studio opens on:
-staff read across cohorts on purpose, so the panel says "all cohorts" for those
-screens rather than pretending to filter them. Every admin response also carries
-`x-osler-cohort`, the cohort the READ answered for (`<id>`, `all`, or `instance`
-for a read with no cohort dimension), and the panel's cohort control renders
-that rather than the selection — so a Worker that predates the parameter shows
-the cohort it actually used instead of a control claiming a scope it never
-applied.
+staff read across cohorts on purpose, so those screens are not filtered rather
+than pretending to be. Every admin response also carries `x-osler-cohort`, the
+cohort the READ answered for (`<id>`, `all`, or `instance` for a read with no
+cohort dimension), and the panel's cohort control carries that answer in its
+title rather than repeating the selection — so a Worker that predates the
+parameter still reports the cohort it actually used instead of a control
+claiming a scope it never applied. There is no visible answered-for label
+beside the dropdown: the owner had the "all cohorts" text hidden on
+2026-12-27, in the top bar and the mobile drawer alike, while the dropdown
+and the scope it sets are unchanged.
 
 What is left is per-cohort *presentation*: remembering the chosen cohort between
 screens. Today the selection lives in the URL, so a link keeps its filter and a
