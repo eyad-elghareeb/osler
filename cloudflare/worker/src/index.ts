@@ -202,7 +202,7 @@ import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type Vital
 import { validGatewayBaseUrl, validWebhookUrl, webhookSubscribes } from "./webhook-url";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
-import { fanOut, isPushEndpoint, parsePushPreferenceFlags, pushConfigured, pushCopy, readPushConfigState } from "./push";
+import { fanOut, isPushEndpoint, parsePushPreferenceFlags, pushConfigured, pushCopy, readPushConfigState, readPushTestState, upsertPushPreferences } from "./push";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
 import { measureR2Bytes } from "./r2-size";
 import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove, folderNodeTitle, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "./r2-keys";
@@ -4599,34 +4599,29 @@ export default {
         // that can never send. Same for a due-only report from a
         // student with no subscribed device.
         if (!pushConfigured(env)) return json({ ok: true }, 200, origin, log);
-        if (dueCount !== null && !hasPrefs && !timezone && !language) {
-          const sub = await env.DB.prepare("SELECT 1 AS n FROM push_subscriptions WHERE user_id = ? LIMIT 1").bind(session.user.id).first<any>().catch(() => null);
-          if (!sub) return json({ ok: true }, 200, origin, log);
-        }
-        const stamp = now();
-        await env.DB.prepare(
-          `INSERT INTO push_preferences (user_id, content_enabled, review_enabled, reminder_time, timezone, due_count, due_reported_at, language, updated_at)
-           VALUES (?, COALESCE(?, 1), COALESCE(?, 0), ?, ?, COALESCE(?, 0), ?, ?, ?)
-           ON CONFLICT(user_id) DO UPDATE SET
-             content_enabled = COALESCE(?, push_preferences.content_enabled),
-             review_enabled = COALESCE(?, push_preferences.review_enabled),
-             reminder_time = CASE WHEN ? THEN excluded.reminder_time ELSE push_preferences.reminder_time END,
-             timezone = COALESCE(excluded.timezone, push_preferences.timezone),
-             due_count = COALESCE(?, push_preferences.due_count),
-             due_reported_at = CASE WHEN ? IS NULL THEN push_preferences.due_reported_at ELSE excluded.due_reported_at END,
-             language = COALESCE(excluded.language, push_preferences.language),
-             updated_at = excluded.updated_at`,
-        ).bind(session.user.id, contentEnabled, reviewEnabled, reminderTime, timezone, dueCount, dueCount === null ? null : stamp, language, stamp,
-               contentEnabled, reviewEnabled, hasReminder ? 1 : 0, dueCount, dueCount).run();
+        // A due-only report from a student with no subscribed device
+        // writes nothing: the EXISTS guard inside the upsert decides
+        // that in the same statement (it was a probe, then the write).
+        await upsertPushPreferences(env.DB, {
+          userId: session.user.id,
+          contentEnabled,
+          reviewEnabled,
+          reminderTime,
+          hasReminder,
+          timezone,
+          dueCount,
+          language,
+          stamp: now(),
+          requireSubscription: dueCount !== null && !hasPrefs && !timezone && !language,
+        });
         return json({ ok: true }, 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/push/test") {
         if (!pushConfigured(env)) return json({ error: "Push notifications are not configured on this instance" }, 503, origin, log);
         if (!rateLimit(`user:${session.user.id}`, "push:test")) return json({ error: "Too many test notifications" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
-        const subs = await env.DB.prepare("SELECT id, user_id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ? LIMIT 10").bind(session.user.id).all<any>();
-        const prefs = await env.DB.prepare("SELECT language FROM push_preferences WHERE user_id = ?").bind(session.user.id).first<any>().catch(() => null);
-        const copy = pushCopy(prefs?.language, "test", "");
-        const counts = await fanOut(env, subs.results ?? [], { title: copy.title, body: copy.body, navigate: "/" });
+        const { subscriptions, language } = await readPushTestState(env.DB, session.user.id);
+        const copy = pushCopy(language, "test", "");
+        const counts = await fanOut(env, subscriptions, { title: copy.title, body: copy.body, navigate: "/" });
         return json({ ok: counts.sent > 0, ...counts }, 200, origin, log);
       }
 
