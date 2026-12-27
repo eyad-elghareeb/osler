@@ -114,3 +114,20 @@ Worker-side). `npm run test:pdf-viewer-default` pins the absence.
 - Stroke preview and committed stroke use the same perfect-freehand
   outline; per-sample arrays are decimated with one stride so pressure
   stays aligned with points.
+- Smart inking (`src/lib/osler/ink-smart.ts`, pinned by
+  `npm run test:ink-smart`): resting the pencil still for ~450ms at
+  the end of a stroke is the intent signal, as in Apple Notes.
+  A rough line, ellipse, rectangle, triangle or arrow snaps clean
+  (near-horizontal/vertical lines level to the axis; moving after
+  the snap hands the freehand original back), and a scratch-out
+  scribble held over existing ink erases the whole strokes it
+  covers — one undo step, the scribble itself never stored.
+  Lifting straight away keeps the freehand stroke, so handwriting
+  is never rewritten; the recogniser is plain geometry ($1-style
+  resampling, fit-error scoring against a PCA line, a bounding
+  ellipse and an RDP polygon, reversal counting for the scribble),
+  not a model. Only the writing pens (pen, pencil, technical pen)
+  take part — the chisel and marker keep their flat-nib sweep
+  untouched. On by default, switchable in the bar's more menu
+  ("Smart shapes", remembered in settings); an unsnapped stroke
+  gets one light corner-preserving smoothing pass on commit.

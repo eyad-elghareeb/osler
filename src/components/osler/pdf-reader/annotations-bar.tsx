@@ -81,6 +81,9 @@ interface AnnotationsBarProps {
   /** Who may work an armed tool, and the switch for it. */
   inputMode: DrawInputMode;
   onInputMode: (mode: DrawInputMode) => void;
+  /** Smart shapes + scribble-to-erase, and the switch for both. */
+  smartInk: boolean;
+  onSmartInk: (on: boolean) => void;
   /** Clear every mark on the page being read. Offered only when the
    *  page has marks; the bar asks first, the reader does it. */
   canClearPage: boolean;
@@ -120,6 +123,8 @@ interface AnnotationsBarProps {
     inputMode: string;
     pencilOnly: string;
     touchDrawing: string;
+    smartInk: string;
+    smartInkHint: string;
     clearPage: string;
     clearPageConfirm: string;
     clearPageAction: string;
@@ -135,7 +140,7 @@ interface AnnotationsBarProps {
  *  and the bar has nothing to say about that. */
 export const AnnotationsBar = React.memo(function AnnotationsBar(props: AnnotationsBarProps) {
   const { lang } = useI18n();
-  const { tool, onTool, settings, onSettings, toolColours, canUndo, onUndo, onToggleMarks, inputMode, onInputMode, canClearPage, onClearPage, page, dock, onDock, presets = [], activePresetId, onPreset, onAddPreset, onRemovePreset, hidden = false, onPanelsOpenChange, labels } = props;
+  const { tool, onTool, settings, onSettings, toolColours, canUndo, onUndo, onToggleMarks, inputMode, onInputMode, smartInk, onSmartInk, canClearPage, onClearPage, page, dock, onDock, presets = [], activePresetId, onPreset, onAddPreset, onRemovePreset, hidden = false, onPanelsOpenChange, labels } = props;
   const { colour, size, opacity } = settings;
 
   const [minimised, setMinimised] = React.useState(false);
@@ -450,6 +455,38 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
         {modeButton("touch", "input-touch", labels.touchDrawing)}
       </div>
       <p className="px-2.5 py-1 text-[11px] leading-snug text-foreground/50">{labels.scrollHint}</p>
+      <button
+        type="button"
+        role="menuitemcheckbox"
+        aria-checked={smartInk}
+        onClick={() => {
+          haptic("selection");
+          onSmartInk(!smartInk);
+        }}
+        className="flex min-h-11 w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-start outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className="grid size-5 shrink-0 place-items-center text-foreground/55">
+          <ReaderIcon name="smart-shapes" size={18} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] font-medium text-foreground/85">{labels.smartInk}</span>
+          <span className="block text-[11px] leading-snug text-foreground/50">{labels.smartInkHint}</span>
+        </span>
+        <span
+          aria-hidden
+          className={cn(
+            "relative h-6 w-11 shrink-0 rounded-full transition-colors duration-150 motion-reduce:transition-none",
+            smartInk ? "bg-primary" : "bg-foreground/15",
+          )}
+        >
+          <span
+            className={cn(
+              "absolute start-0.5 top-0.5 size-5 rounded-full bg-white shadow transition-transform duration-150 motion-reduce:transition-none",
+              smartInk && "translate-x-5 rtl:-translate-x-5",
+            )}
+          />
+        </span>
+      </button>
       {onToggleMarks
         ? menuRow("marks", <ReaderIcon name="marks" size={18} />, labels.marks, () => {
             closeMenu();

@@ -52,7 +52,8 @@ export type ReaderIconName =
   | "clear-page"
   | "input-pencil"
   | "input-touch"
-  | "grip";
+  | "grip"
+  | "smart-shapes";
 
 const INK = "var(--osler-ink, currentColor)";
 
@@ -222,6 +223,13 @@ const ART: Record<ReaderIconName, ReactNode> = {
     </>
   ),
   // Touch input: a fingertip meeting the page, rings where it lands.
+  // A square and a circle, the shapes a held stroke snaps to.
+  "smart-shapes": (
+    <>
+      <rect x="3.5" y="3.5" width="11" height="11" rx="1.6" />
+      <circle cx="15" cy="15" r="5.5" />
+    </>
+  ),
   "input-touch": (
     <>
       <path d="M10.2 20.5v-8.7a1.8 1.8 0 0 1 3.6 0v8.7" />
