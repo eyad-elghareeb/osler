@@ -155,6 +155,44 @@ function envelopeRefusal(entry: unknown): string | null {
   return null;
 }
 
+/** Why a batch as a whole must not dispatch, per entry, or null when
+ *  every entry may run. Entries used to dispatch one by one as they
+ *  were validated, so a batch whose later entry was refused had
+ *  already executed its earlier tools/call entries — the caller saw
+ *  an error, retried the batch whole, and ran those mutations twice.
+ *  And two entries carrying the same id both executed and answered
+ *  under that one id, so no client could tell which response
+ *  belonged to which call. The batch is therefore validated whole
+ *  before anything dispatches: a refused entry or a repeated id
+ *  (exact value and type — 1 and "1" are distinct ids) refuses the
+ *  batch, nothing in it runs, and every addressed entry is told
+ *  whether it was the refusal or merely not executed because of it.
+ *  Notifications carry no id and get no response either way. */
+function batchRefusals(entries: unknown[]): (string | null)[] | null {
+  const refusals = entries.map((entry) => envelopeRefusal(entry));
+  const seen = new Set<string>();
+  const duplicated = new Set<string>();
+  entries.forEach((entry, index) => {
+    if (refusals[index] !== null || !isPlainObject(entry) || entry.id === undefined) return;
+    const key = `${typeof entry.id}:${String(entry.id)}`;
+    if (seen.has(key)) duplicated.add(key);
+    else seen.add(key);
+  });
+  if (duplicated.size === 0 && refusals.every((refusal) => refusal === null)) return null;
+  return entries.map((entry, index) => {
+    if (refusals[index] !== null) return refusals[index];
+    if (!isPlainObject(entry) || entry.id === undefined) return null;
+    if (duplicated.has(`${typeof entry.id}:${String(entry.id)}`)) {
+      // Name the id only when short: it already rides back in the
+      // response's own id field, and echoing a megabyte-long string
+      // id in the message too would double it for nothing.
+      const named = String(entry.id).length <= 64 ? ` ${JSON.stringify(entry.id)}` : "";
+      return `duplicate id${named} in batch — ids must be unique so responses can be told apart; this request was not executed, and neither was any other in the batch`;
+    }
+    return "batch refused — this request was not executed, and neither was any other in the batch";
+  });
+}
+
 /** Handles one batch-or-single JSON-RPC payload. Returns null for pure notifications (→ HTTP 202). */
 export async function handleRpc(ctx: McpCtx, body: unknown): Promise<unknown[] | unknown | null> {
   // JSON-RPC 2.0 §6: the response shape mirrors the request — a batch gets an
@@ -166,6 +204,19 @@ export async function handleRpc(ctx: McpCtx, body: unknown): Promise<unknown[] |
   if (!entries.length) return [error(null, ERR_PARSE, "Empty batch")];
   if (entries.length > MAX_BATCH_SIZE) {
     return [error(null, ERR_PARAMS, `Batch too large — max ${MAX_BATCH_SIZE} requests per call, got ${entries.length}`)];
+  }
+  if (isBatch) {
+    const refusals = batchRefusals(entries);
+    if (refusals !== null) {
+      const refused: unknown[] = [];
+      entries.forEach((entry, index) => {
+        const refusal = refusals[index];
+        if (refusal === null) return;
+        const id = isPlainObject(entry) && (typeof entry.id === "string" || typeof entry.id === "number") ? entry.id : null;
+        refused.push(error(id, refusal.startsWith("Not a JSON-RPC") ? ERR_PARSE : ERR_PARAMS, refusal));
+      });
+      return refused;
+    }
   }
   const responses: unknown[] = [];
   let sawNotification = false;

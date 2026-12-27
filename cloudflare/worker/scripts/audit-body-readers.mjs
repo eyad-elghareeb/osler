@@ -320,6 +320,23 @@ for (const file of files) {
   }
 }
 
+// Round 91: the MCP batch is the envelope's last ambiguous shape.
+// Entries dispatched as they were validated, so a batch whose later
+// entry was refused had already executed its earlier tools/call
+// entries (a whole-batch retry then ran them twice), and two entries
+// sharing one id both executed and answered under that id. The batch
+// must be validated whole — envelope and unique ids — before any
+// entry dispatches.
+{
+  const rpc = readFileSync(new URL("../src/mcp/rpc.ts", import.meta.url), "utf8");
+  if (!/batchRefusals\(entries\)/.test(rpc)) {
+    failures.push("mcp/rpc.ts must validate the whole batch through batchRefusals before dispatch");
+  }
+  if (!/duplicate id/.test(rpc)) {
+    failures.push("mcp/rpc.ts must refuse a batch whose entries repeat an id");
+  }
+}
+
 if (failures.length) {
   console.error("audit:body-readers — FAILED\n");
   for (const f of failures) console.error(`  ${f}`);
