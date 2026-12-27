@@ -1,0 +1,76 @@
+/**
+ * Dashboard section layout — which cards the dashboard shows, in what order.
+ *
+ * The layout is edited in Settings → Dashboard and rendered by the
+ * dashboard itself; both read the same account-scoped settings value
+ * (`dashboard-layout-v1`, synced like every other setting), so the
+ * arrangement follows the account across devices and never leaks to the
+ * next account on a shared device.
+ *
+ * Five sections ship visible. The rest are opt-in cards the student adds
+ * from Settings: they start hidden, and a layout saved before they existed
+ * keeps them hidden too — a new card must never appear on a dashboard the
+ * student already arranged.
+ */
+
+export const DASH_DEFAULT_SECTIONS = ["stats", "streak", "insights", "quick", "recent"] as const;
+export const DASH_EXTRA_SECTIONS = ["due", "weak", "exams", "notes", "weekly"] as const;
+export const DASH_SECTIONS = [...DASH_DEFAULT_SECTIONS, ...DASH_EXTRA_SECTIONS] as const;
+
+export type DashSection = (typeof DASH_SECTIONS)[number];
+
+export interface DashLayout {
+  order: DashSection[];
+  hidden: Set<DashSection>;
+}
+
+export function isDashExtraSection(id: DashSection): boolean {
+  return (DASH_EXTRA_SECTIONS as readonly string[]).includes(id);
+}
+
+export function defaultDashLayout(): DashLayout {
+  return { order: [...DASH_SECTIONS], hidden: new Set<DashSection>(DASH_EXTRA_SECTIONS) };
+}
+
+/**
+ * Parse the stored layout. Unknown or duplicated ids are dropped, sections
+ * the stored value predates are appended at the end — default sections
+ * visible, opt-in cards hidden — and a corrupt value falls back to the
+ * default layout rather than an empty dashboard.
+ */
+export function parseDashLayout(raw: string | null): DashLayout {
+  const order: DashSection[] = [];
+  const hidden = new Set<DashSection>();
+  let parsed: { order?: unknown; hidden?: unknown } | null = null;
+  try {
+    parsed = raw ? (JSON.parse(raw) as { order?: unknown; hidden?: unknown }) : null;
+  } catch { /* a corrupt layout falls back to the default order */ }
+  if (Array.isArray(parsed?.order)) {
+    for (const id of parsed.order) {
+      if (typeof id === "string" && (DASH_SECTIONS as readonly string[]).includes(id) && !order.includes(id as DashSection)) {
+        order.push(id as DashSection);
+      }
+    }
+  }
+  if (Array.isArray(parsed?.hidden)) {
+    for (const id of parsed.hidden) {
+      if (typeof id === "string" && (DASH_SECTIONS as readonly string[]).includes(id)) {
+        hidden.add(id as DashSection);
+      }
+    }
+  }
+  for (const id of DASH_SECTIONS) {
+    if (!order.includes(id)) {
+      order.push(id);
+      // A section missing from the stored order was never chosen: default
+      // sections show (that is what a pre-customize dashboard looked like),
+      // opt-in cards stay hidden until the student adds them in Settings.
+      if (isDashExtraSection(id)) hidden.add(id);
+    }
+  }
+  return { order, hidden };
+}
+
+export function serializeDashLayout(layout: DashLayout): string {
+  return JSON.stringify({ order: layout.order, hidden: [...layout.hidden] });
+}

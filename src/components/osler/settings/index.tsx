@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { m as Motion } from "framer-motion";
-import { Settings as SettingsIcon, Sparkles, AlertTriangle, Keyboard, Languages, Download, Smartphone, FileArchive, Vibrate, ArrowLeft, ChevronRight, Info, Palette, User, Loader2, LifeBuoy, MonitorSmartphone, Layers, ShieldCheck, Bell } from "lucide-react";
+import { Settings as SettingsIcon, Sparkles, AlertTriangle, Keyboard, Languages, Download, Smartphone, FileArchive, Vibrate, ArrowLeft, ChevronRight, Info, Palette, User, Loader2, LifeBuoy, MonitorSmartphone, Layers, ShieldCheck, Bell, LayoutDashboard } from "lucide-react";
 
 import { useI18n } from "@/components/osler/i18n-provider";
 import { type StringKey } from "@/lib/osler/i18n";
@@ -20,7 +20,7 @@ import { type AiSettingsTab } from "@/components/osler/settings/ai-hub-section";
 
 /* ─── Section catalog ─────────────────────────────────────────────── */
 
-export type SettingsSection = "account" | "sessions" | "appearance" | "language" | "ai" | "flashcards" | "shortcuts" | "downloads" | "sync" | "backup" | "native" | "notifications" | "privacy" | "support" | "about" | "danger";
+export type SettingsSection = "account" | "sessions" | "appearance" | "dashboard" | "language" | "ai" | "flashcards" | "shortcuts" | "downloads" | "sync" | "backup" | "native" | "notifications" | "privacy" | "support" | "about" | "danger";
 
 interface SectionMeta {
   id: SettingsSection;
@@ -36,6 +36,7 @@ const SECTIONS: SectionMeta[] = [
   { id: "account",    labelKey: "settings.section.account",   descriptionKey: "settings.section.account.desc",   icon: User,         keywords: "account profile email password auth google sync status export delete logout cloud" },
   { id: "sessions",   labelKey: "settings.section.sessions",  descriptionKey: "settings.section.sessions.desc",  icon: MonitorSmartphone, keywords: "sessions devices sign out logout security active login revoke" },
   { id: "appearance", labelKey: "settings.theme.title", descriptionKey: "settings.section.appearance.desc", icon: Palette, keywords: "theme appearance dark light color palette custom" },
+  { id: "dashboard", labelKey: "settings.section.dashboard", descriptionKey: "settings.section.dashboard.desc", icon: LayoutDashboard, keywords: "dashboard cards customize reorder hide show sections home widgets extra due weak exams notes weekly الداشبورد تخصيص كروت ترتيب إخفاء إظهار" },
   { id: "language",  labelKey: "settings.section.language",  descriptionKey: "settings.section.language.desc",   icon: Languages,    keywords: "language arabic english rtl ui direction locale" },
   { id: "ai",        labelKey: "settings.section.ai",        descriptionKey: "settings.section.ai.desc",         icon: Sparkles,     keywords: "ai assistant gemini api key model osce voice google direct tts live provider deepseek openai usage tokens allowance agents mcp connect claude cursor" },
   { id: "flashcards", labelKey: "flash.settings.title",       descriptionKey: "flash.settings.subtitle",           icon: Layers,       keywords: "flashcard card typography font size spacing algorithm sm2 scheduler interval align width study" },
@@ -102,6 +103,7 @@ const mkSection = (
 };
 
 const ThemeSettingsSection = mkSection(() => import("@/components/osler/settings/theme-section").then((m) => ({ default: m.ThemeSettingsSection })));
+const DashboardSettingsSection = mkSection(() => import("@/components/osler/settings/dashboard-section").then((m) => ({ default: m.DashboardSettingsSection })));
 const LanguageSettingsSection = mkSection(() => import("@/components/osler/settings/language-section").then((m) => ({ default: m.LanguageSettingsSection })));
 const AiHubSettingsSection = mkSection(() => import("@/components/osler/settings/ai-hub-section").then((m) => ({ default: m.AiHubSettingsSection })));
 const FlashcardsSettingsSection = mkSection(() => import("@/components/osler/settings/flashcards-section").then((m) => ({ default: m.FlashcardsSettingsSection })));
@@ -123,6 +125,7 @@ const SECTION_PRELOAD: Record<SettingsSection, () => void> = {
   account: () => AccountSettingsSection.preloadSection(),
   sessions: () => SessionsSettingsSection.preloadSection(),
   appearance: () => ThemeSettingsSection.preloadSection(),
+  dashboard: () => DashboardSettingsSection.preloadSection(),
   language: () => LanguageSettingsSection.preloadSection(),
   ai: () => AiHubSettingsSection.preloadSection(),
   flashcards: () => FlashcardsSettingsSection.preloadSection(),
@@ -143,6 +146,7 @@ function renderSection(id: SettingsSection, aiTab: AiSettingsTab) {
     case "account":   return <AccountSettingsSection />;
     case "sessions":  return <SessionsSettingsSection />;
     case "appearance": return <ThemeSettingsSection />;
+    case "dashboard": return <DashboardSettingsSection />;
     case "language":  return <LanguageSettingsSection />;
     case "ai":        return <AiHubSettingsSection initialTab={aiTab} />;
     case "flashcards": return <FlashcardsSettingsSection />;
