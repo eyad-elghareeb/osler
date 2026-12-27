@@ -134,6 +134,105 @@ export async function readPushConfigState(db: D1Database, userId: string): Promi
 }
 
 /**
+ * The test-send state for POST /v1/push/test: the student's devices
+ * and their stored language in ONE statement (they were two
+ * sequential reads). No device answers no rows, so the language is
+ * null then — the copy is only ever sent to a device in the list, so
+ * nothing observable changes. A database missing the preferences
+ * table (or its language column) falls back to the two reads, each
+ * answering its own half, as before.
+ */
+export async function readPushTestState(
+  db: D1Database,
+  userId: string,
+): Promise<{ subscriptions: PushSubscriptionRow[]; language: string | null }> {
+  try {
+    const rows = await db.prepare(
+      `SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, p.language
+         FROM push_subscriptions s
+         LEFT JOIN push_preferences p ON p.user_id = s.user_id
+        WHERE s.user_id = ? LIMIT 10`,
+    ).bind(userId).all<PushSubscriptionRow & { language: string | null }>();
+    const results = rows.results ?? [];
+    return {
+      subscriptions: results.map(({ language: _language, ...row }) => row),
+      language: results[0]?.language ?? null,
+    };
+  } catch {
+    const subs = await db.prepare("SELECT id, user_id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ? LIMIT 10").bind(userId).all<PushSubscriptionRow>();
+    const prefs = await db.prepare("SELECT language FROM push_preferences WHERE user_id = ?").bind(userId).first<{ language: string | null }>().catch(() => null);
+    return { subscriptions: subs.results ?? [], language: prefs?.language ?? null };
+  }
+}
+
+export interface PushPreferenceUpdate {
+  userId: string;
+  contentEnabled: 0 | 1 | null;
+  reviewEnabled: 0 | 1 | null;
+  reminderTime: string | null;
+  hasReminder: boolean;
+  timezone: string | null;
+  dueCount: number | null;
+  language: string | null;
+  stamp: number;
+  /**
+   * The due-count-only report: write only for a student with a
+   * subscribed device. The probe and the upsert were two sequential
+   * statements on a report every deck-open sends; the EXISTS guard
+   * folds them into the upsert itself (2 -> 1), and a student with
+   * no device still writes nothing.
+   */
+  requireSubscription: boolean;
+}
+
+/**
+ * Partial preference update: a null field keeps the stored value
+ * (the due-count report sends only {dueCount} and must never reset
+ * the student's choices — bind raw NULLs and guard on the bound
+ * params, not on excluded.* which COALESCE in the VALUES would make
+ * non-null).
+ */
+export async function upsertPushPreferences(db: D1Database, update: PushPreferenceUpdate): Promise<void> {
+  const values = "?, COALESCE(?, 1), COALESCE(?, 0), ?, ?, COALESCE(?, 0), ?, ?, ?";
+  const statement = (guarded: boolean) =>
+    db.prepare(
+      `INSERT INTO push_preferences (user_id, content_enabled, review_enabled, reminder_time, timezone, due_count, due_reported_at, language, updated_at)
+       ${guarded ? `SELECT ${values} WHERE EXISTS (SELECT 1 FROM push_subscriptions WHERE user_id = ?)` : `VALUES (${values})`}
+       ON CONFLICT(user_id) DO UPDATE SET
+         content_enabled = COALESCE(?, push_preferences.content_enabled),
+         review_enabled = COALESCE(?, push_preferences.review_enabled),
+         reminder_time = CASE WHEN ? THEN excluded.reminder_time ELSE push_preferences.reminder_time END,
+         timezone = COALESCE(excluded.timezone, push_preferences.timezone),
+         due_count = COALESCE(?, push_preferences.due_count),
+         due_reported_at = CASE WHEN ? IS NULL THEN push_preferences.due_reported_at ELSE excluded.due_reported_at END,
+         language = COALESCE(excluded.language, push_preferences.language),
+         updated_at = excluded.updated_at`,
+    ).bind(
+      update.userId, update.contentEnabled, update.reviewEnabled, update.reminderTime,
+      update.timezone, update.dueCount, update.dueCount === null ? null : update.stamp,
+      update.language, update.stamp,
+      ...(guarded ? [update.userId] : []),
+      update.contentEnabled, update.reviewEnabled, update.hasReminder ? 1 : 0,
+      update.dueCount, update.dueCount,
+    );
+  if (!update.requireSubscription) {
+    await statement(false).run();
+    return;
+  }
+  try {
+    await statement(true).run();
+  } catch {
+    // The old two-step answers, kept for a half-migrated database:
+    // a probe that cannot answer (no subscriptions table) wrote
+    // nothing and answered ok; a probe that finds a device still
+    // owes the upsert, and its failure is the caller's to see.
+    const sub = await db.prepare("SELECT 1 AS n FROM push_subscriptions WHERE user_id = ? LIMIT 1").bind(update.userId).first<any>().catch(() => null);
+    if (!sub) return;
+    await statement(false).run();
+  }
+}
+
+/**
  * The two preference flags off the wire, as stored 0/1 (null = absent,
  * keep the stored value — partial updates are the contract). A present
  * flag that is not a real boolean refuses: contentEnabled used to read

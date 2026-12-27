@@ -333,6 +333,116 @@ export async function readSemesterRequestGate(
   }
 }
 
+interface SemesterRequestMembership {
+  membership_semester_id: string | null;
+  is_primary: number;
+  cohort_status: string;
+}
+
+/**
+ * The membership row and the two gate facts in ONE statement: an ask
+ * read the membership, then readSemesterRequestGate read requestable /
+ * already-open — two sequential statements on every ask, the second
+ * only ever reached when the first said live member of an active
+ * batch. The refusal precedence below is unchanged (not-a-member,
+ * then archived, then unknown semester): a missing membership row
+ * answers the first refusal whatever the gate would have said, and
+ * the gate values ride along unread on an archived batch.
+ *
+ * Half-migrated databases keep their old answers through the
+ * fallback: no membership tables is not-a-member, no per-membership
+ * pointer column (pre-0059) reads NULL for it, and a missing
+ * semesters / user_semesters table goes back to the two reads, where
+ * readSemesterRequestGate owns the per-table answers.
+ */
+export async function readSemesterRequestDecision(
+  db: D1Database,
+  input: { userId: string; cohortId: string; semesterId: string },
+): Promise<{
+  membership: SemesterRequestMembership | null;
+  semesterKnown: boolean;
+  alreadyOpened: boolean;
+}> {
+  const readMembership = (withSemester: boolean) =>
+    db
+      .prepare(
+        `SELECT ${withSemester ? "uc.semester_id" : "NULL"} AS membership_semester_id, uc.is_primary, c.status AS cohort_status
+           FROM user_cohorts uc JOIN cohorts c ON c.id = uc.cohort_id
+          WHERE uc.user_id = ? AND uc.cohort_id = ? AND uc.left_at IS NULL`,
+      )
+      .bind(input.userId, input.cohortId)
+      .first<SemesterRequestMembership>();
+  const folded = (withSemester: boolean) =>
+    db
+      .prepare(
+        `SELECT ${withSemester ? "uc.semester_id" : "NULL"} AS membership_semester_id, uc.is_primary,
+                c.status AS cohort_status,
+                EXISTS (SELECT 1 FROM semesters WHERE id = ? AND cohort_id = ? AND status = 'active' AND listed = 1) AS semester_known,
+                EXISTS (SELECT 1 FROM user_semesters WHERE user_id = ? AND semester_id = ?) AS already_opened
+           FROM user_cohorts uc JOIN cohorts c ON c.id = uc.cohort_id
+          WHERE uc.user_id = ? AND uc.cohort_id = ? AND uc.left_at IS NULL`,
+      )
+      .bind(input.semesterId, input.cohortId, input.userId, input.semesterId, input.userId, input.cohortId)
+      .first<SemesterRequestMembership & { semester_known: number; already_opened: number }>();
+  const fromRow = (row: Awaited<ReturnType<typeof folded>>) =>
+    row
+      ? {
+          membership: {
+            membership_semester_id: row.membership_semester_id,
+            is_primary: row.is_primary,
+            cohort_status: row.cohort_status,
+          },
+          semesterKnown: Number(row.semester_known ?? 0) === 1,
+          alreadyOpened: Number(row.already_opened ?? 0) === 1,
+        }
+      : { membership: null, semesterKnown: false, alreadyOpened: false };
+  const twoReads = async (withSemester: boolean) => {
+    let membership: SemesterRequestMembership | null;
+    try {
+      membership = (await readMembership(withSemester)) ?? null;
+    } catch (error) {
+      if (isMissingTable(error, "user_cohorts") || isMissingTable(error, "cohorts")) membership = null;
+      else if (withSemester && /no such column/i.test(error instanceof Error ? error.message : String(error))) {
+        membership = (await readMembership(false)) ?? null;
+      } else throw error;
+    }
+    // The gate was only read for a live member of an active batch;
+    // keep it that way on the fallback so a missing gate table can
+    // never turn a membership refusal into an error.
+    if (!membership || membership.cohort_status !== "active") {
+      return { membership, semesterKnown: false, alreadyOpened: false };
+    }
+    const gate = await readSemesterRequestGate(db, input);
+    return { membership, ...gate };
+  };
+  try {
+    return fromRow(await folded(true));
+  } catch (error) {
+    if (isMissingTable(error, "user_cohorts") || isMissingTable(error, "cohorts")) {
+      return { membership: null, semesterKnown: false, alreadyOpened: false };
+    }
+    // Pre-0059: no per-membership pointer column; the global home
+    // pointer is all that database can say.
+    if (/no such column:\s*(uc\.)?semester_id/i.test(error instanceof Error ? error.message : String(error))) {
+      try {
+        return fromRow(await folded(false));
+      } catch (retryError) {
+        if (isMissingTable(retryError, "user_cohorts") || isMissingTable(retryError, "cohorts")) {
+          return { membership: null, semesterKnown: false, alreadyOpened: false };
+        }
+        if (isMissingTable(retryError, "semesters") || isMissingTable(retryError, "user_semesters")) {
+          return twoReads(false);
+        }
+        throw retryError;
+      }
+    }
+    if (isMissingTable(error, "semesters") || isMissingTable(error, "user_semesters")) {
+      return twoReads(true);
+    }
+    throw error;
+  }
+}
+
 /**
  * File (or re-find) a pending request. Idempotent while pending: the
  * partial unique index plus `ON CONFLICT … DO NOTHING` means a double
@@ -353,30 +463,12 @@ export async function createSemesterRequest(
     newId: () => string;
   },
 ): Promise<CreateSemesterRequestResult> {
-  const readMembership = (withSemester: boolean) =>
-    db
-      .prepare(
-        `SELECT ${withSemester ? "uc.semester_id" : "NULL"} AS membership_semester_id, uc.is_primary, c.status AS cohort_status
-           FROM user_cohorts uc JOIN cohorts c ON c.id = uc.cohort_id
-          WHERE uc.user_id = ? AND uc.cohort_id = ? AND uc.left_at IS NULL`,
-      )
-      .bind(input.userId, input.cohortId)
-      .first<{ membership_semester_id: string | null; is_primary: number; cohort_status: string }>();
-  let membership: Awaited<ReturnType<typeof readMembership>>;
-  try {
-    membership = await readMembership(true);
-  } catch (error) {
-    if (isMissingTable(error, "user_cohorts") || isMissingTable(error, "cohorts")) membership = null;
-    // Pre-0059: no per-membership pointer column; the global home
-    // pointer below is all that database can say.
-    else if (/no such column/i.test(error instanceof Error ? error.message : String(error))) {
-      membership = await readMembership(false);
-    } else throw error;
-  }
+  const decision = await readSemesterRequestDecision(db, input);
+  const membership = decision.membership;
   if (!membership) return { kind: "not_a_member" };
   if (membership.cohort_status !== "active") return { kind: "cohort_archived" };
 
-  const gate = await readSemesterRequestGate(db, input);
+  const gate = decision;
   if (!gate.semesterKnown) return { kind: "semester_unknown" };
 
   const isHome =
