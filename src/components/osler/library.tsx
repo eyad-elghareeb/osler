@@ -1967,10 +1967,10 @@ function SidebarContent({
           </div>
         )}
         <div className="flex items-center justify-between">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
             <BookOpen className="size-3.5" />
             {t("library.title")}
-          </h3>
+          </h2>
           <div className="flex items-center gap-0.5" data-walkthrough="library-tabs">
             <button
               onClick={() => onTabChange("toc")}

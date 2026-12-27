@@ -74,6 +74,10 @@ interface ChartCardProps extends Omit<React.HTMLAttributes<HTMLDivElement>, "tit
   actions?: React.ReactNode;
   /** Compact variant — smaller padding for dense dashboards. */
   compact?: boolean;
+  /** Heading level for the title. h3 under a section heading (the admin
+   *  analytics cards); h2 when the card is itself a page section, as on
+   *  the flashcards hub, so the outline never skips from the h1. */
+  titleAs?: "h2" | "h3";
 }
 
 export function ChartCard({
@@ -81,6 +85,7 @@ export function ChartCard({
   subtitle,
   actions,
   compact = false,
+  titleAs: TitleTag = "h3",
   className,
   children,
   ...props
@@ -93,7 +98,7 @@ export function ChartCard({
       {(title || actions) && (
         <div className="osler-chart-card__header">
           <div className="min-w-0">
-            {title && <h3 className="osler-chart-card__title truncate">{title}</h3>}
+            {title && <TitleTag className="osler-chart-card__title truncate">{title}</TitleTag>}
             {subtitle && <p className="osler-chart-card__subtitle truncate">{subtitle}</p>}
           </div>
           {actions && <div className="flex items-center gap-1.5 shrink-0">{actions}</div>}

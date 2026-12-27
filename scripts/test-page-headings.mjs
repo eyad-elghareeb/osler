@@ -85,6 +85,16 @@ for (const [file, needle] of [
 ]) {
   check(`${file} keeps ${needle.slice(0, 48)}`, read(file).includes(needle));
 }
+// The bare admin faces render outside the admin shell's <main>, so each
+// carries its own: the OAuth consent route and the access-denied dead end
+// were the two admin surfaces with no main landmark at all (183-screen
+// UX/QC round, ar/en, mobile/desktop).
+for (const [file, needle] of [
+  ["src/components/osler/admin/admin-shell.tsx", '<main className="min-h-dvh bg-background safe-pt safe-pb">{children}</main>'],
+  ["src/components/osler/admin/admin-route-guard.tsx", '<main className="flex h-screen'],
+]) {
+  check(`${file} keeps its bare-face <main>`, read(file).includes(needle));
+}
 // The app shell owns the one <main>; views nested inside it must not add
 // a second landmark.
 for (const file of ["src/components/osler/library.tsx", "src/components/osler/qbank/quiz-view.tsx"]) {
@@ -96,6 +106,30 @@ check("assistant launcher has no dangling aria-controls",
   !read("src/components/osler/admin/admin-assistant-window.tsx").includes('aria-controls="admin-assistant-window"'));
 check("assistant launcher reports aria-expanded",
   read("src/components/osler/admin/admin-assistant-window.tsx").includes("aria-expanded={false}"));
+
+// ── No skipped heading level under the h1 ───────────────────────────────
+// The 183-screen round found h1 -> h3 on 88 screens: the EmptyState title
+// (the first heading on empty hubs and admin load-data gates), the Learn
+// module cards, the Library sidebar, the tracker lanes and the export
+// source/topic cards all sat a level too deep, and the folder browser's
+// pack titles a level under that. Same classes, one level up.
+for (const [file, needle] of [
+  ["src/components/osler/ui-primitives/states.tsx", '<Motion.h2\n        className="osler-empty__title"'],
+  ["src/components/osler/learn.tsx", '<h2 className="text-base md:text-lg font-semibold">'],
+  ["src/components/osler/library.tsx", '<h2 className="text-xs font-semibold uppercase tracking-wider'],
+  ["src/components/osler/study-tracker/kanban-view.tsx", '<h2 className="flex items-center gap-2 px-1 pt-1'],
+  ["src/components/osler/admin/export/source-picker.tsx", '<h2 className="text-sm font-semibold">'],
+  ["src/components/osler/content-folder-browser.tsx", '<h3 className="break-words text-sm font-medium"'],
+]) {
+  check(`${file} keeps its heading level`, read(file).includes(needle));
+}
+check("folder browser pack titles are not h4",
+  !read("src/components/osler/content-folder-browser.tsx").includes("<h4"));
+// ChartCard titles default to h3 under a section heading (admin
+// analytics); the flashcards hub card is a page section itself, so it
+// asks for h2 instead of skipping from the h1.
+check("flashcards ChartCard titles at h2",
+  read("src/components/osler/flashcard-studio/index.tsx").includes('titleAs="h2"'));
 
 if (failures) {
   console.log(`test:page-headings — ${failures} failure(s)`);

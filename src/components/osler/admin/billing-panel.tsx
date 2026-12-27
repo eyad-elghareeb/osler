@@ -235,7 +235,7 @@ export function BillingPanel() {
       <section className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h3 className="text-base font-semibold">{t("admin.billing.plans.title")}</h3>
+            <h2 className="text-base font-semibold">{t("admin.billing.plans.title")}</h2>
             <p className="text-sm text-muted-foreground">{t("admin.billing.plans.desc")}</p>
           </div>
           <div className="flex w-full gap-2 sm:w-auto">
@@ -359,7 +359,7 @@ export function BillingPanel() {
 
         {/* Packs sold on their own */}
         <div className="osler-card--default">
-          <h4 className="text-sm font-semibold">{t("admin.billing.packs.title")}</h4>
+          <h3 className="text-sm font-semibold">{t("admin.billing.packs.title")}</h3>
           <p className="mb-3 text-sm text-muted-foreground">{t("admin.billing.packs.desc")}</p>
           <PackPicker
             options={packOptions}
@@ -373,7 +373,7 @@ export function BillingPanel() {
 
         {/* Copy protection */}
         <div className="osler-card--default">
-          <h4 className="text-sm font-semibold">{t("admin.billing.protection.title")}</h4>
+          <h3 className="text-sm font-semibold">{t("admin.billing.protection.title")}</h3>
           <p className="mb-3 text-sm text-muted-foreground">{t("admin.billing.protection.desc")}</p>
           <div className="grid gap-3 sm:grid-cols-2">
             {(
@@ -404,9 +404,9 @@ export function BillingPanel() {
       {/* ── Who has it ── */}
       <section className="space-y-4">
         <div>
-          <h3 className="flex items-center gap-2 text-base font-semibold">
+          <h2 className="flex items-center gap-2 text-base font-semibold">
             <CreditCard className="h-4 w-4" /> {t("admin.billing.grant.title")}
-          </h3>
+          </h2>
           <p className="text-sm text-muted-foreground">{t("admin.billing.grant.desc")}</p>
         </div>
 

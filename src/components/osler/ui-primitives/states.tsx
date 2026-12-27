@@ -217,7 +217,10 @@ export function EmptyState({ icon: Icon, title, description, actions, className 
           <Icon className="size-6" />
         </Motion.div>
       )}
-      <Motion.h3
+      {/* h2, not h3: an empty state is usually the first thing under the
+          page h1 (a hub with nothing in it, an admin load-data gate), so
+          h3 skipped a level in the outline on most surfaces that show one. */}
+      <Motion.h2
         className="osler-empty__title"
         variants={{
           hidden: { opacity: 0, y: 4 },
@@ -225,7 +228,7 @@ export function EmptyState({ icon: Icon, title, description, actions, className 
         }}
       >
         {title}
-      </Motion.h3>
+      </Motion.h2>
       {description && (
         <Motion.p
           className="osler-empty__body"

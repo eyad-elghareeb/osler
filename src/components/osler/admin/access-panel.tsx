@@ -350,7 +350,7 @@ export function AccessPanel() {
           Worker scoped to this admin; no client-side filtering by cohort. */}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-sm font-semibold">{t("admin.access.semesterRequests.title")}</h3>
+          <h2 className="text-sm font-semibold">{t("admin.access.semesterRequests.title")}</h2>
           {semesterRequests.length > 0 ? (
             <Badge
               variant="outline"
@@ -454,7 +454,7 @@ export function AccessPanel() {
 
       {/* Mint */}
       <section className="space-y-3">
-        <h3 className="text-sm font-semibold">{t("admin.access.mint.title")}</h3>
+        <h2 className="text-sm font-semibold">{t("admin.access.mint.title")}</h2>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div className="space-y-1.5">
             <Label htmlFor="invite-cohort">{t("admin.access.mint.cohort")}</Label>
@@ -510,7 +510,7 @@ export function AccessPanel() {
 
       {/* Invites */}
       <section className="space-y-3">
-        <h3 className="text-sm font-semibold">{t("admin.access.invites.title")}</h3>
+        <h2 className="text-sm font-semibold">{t("admin.access.invites.title")}</h2>
         {invites.length === 0 ? (
           <EmptyState icon={KeyRound} title={t("admin.access.invites.empty")} description={t("admin.access.invites.emptyHint")} />
         ) : (
@@ -561,7 +561,7 @@ export function AccessPanel() {
       {/* Requests */}
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold">{t("admin.access.requests.title")}</h3>
+          <h2 className="text-sm font-semibold">{t("admin.access.requests.title")}</h2>
           <Button variant="ghost" size="sm" onClick={() => setShowHistory((v) => !v)}>
             {showHistory ? t("admin.access.requests.pendingOnly") : t("admin.access.requests.showHistory")}
           </Button>

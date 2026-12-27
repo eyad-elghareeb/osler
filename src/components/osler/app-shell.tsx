@@ -727,10 +727,26 @@ export function AppShell({ children }: AppShellProps) {
           so the keyboard has room and the result list is comfortably
           reachable with one thumb. */}
       <Sheet open={searchOpen && isMobile} onOpenChange={setSearchOpen}>
-        {/* Focus returns to the mobile search button on close via the
-            sheet primitive's return-focus capture (ui/return-focus). */}
+        {/* Focus returns to the mobile search button on close. The sheet
+            primitive's return-focus capture (ui/return-focus) covers a tap
+            on that button, but a Ctrl+K open has no opener to capture —
+            activeElement is <body> — so name the destination explicitly,
+            the way the desktop popover returns to its trigger. */}
         <SwipeableSheetContent
           onClose={() => setSearchOpen(false)}
+          onCloseAutoFocus={(event) => {
+            const button = document.querySelector<HTMLElement>(
+              "[data-osler-mobile-search]",
+            );
+            if (
+              button &&
+              !button.closest("[inert]") &&
+              button.getClientRects().length > 0
+            ) {
+              event.preventDefault();
+              button.focus();
+            }
+          }}
           className="h-[min(85dvh,calc(100dvh-var(--osler-keyboard-height,0px)))] p-0"
         >
           <SheetHeader className="sr-only">

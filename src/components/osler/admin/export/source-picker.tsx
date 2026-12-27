@@ -111,9 +111,9 @@ export function SourcePicker({
   return (
     <section className="osler-card--default">
       <header className="mb-3 flex items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold">
+        <h2 className="text-sm font-semibold">
           {title ?? t("admin.export.sources.title", { n: String(sources.length) })}
-        </h3>
+        </h2>
       </header>
 
       <div className="relative mb-3">

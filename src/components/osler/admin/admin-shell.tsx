@@ -282,11 +282,13 @@ function AdminShellInner({ children }: AdminShellProps) {
     return <AdminAccessDenied onSignOut={signOut} />;
   }
 
-  // ── Render: OAuth consent goes bare (no nav chrome)
+  // ── Render: OAuth consent goes bare (no nav chrome). Bare still owes
+  // the page its one <main> landmark — the student face gets it from the
+  // app shell, this face had none.
   if (canAccess && isAuthorizeRoute) {
     return (
       <AdminProvider identity={identity}>
-        <div className="min-h-dvh bg-background safe-pt safe-pb">{children}</div>
+        <main className="min-h-dvh bg-background safe-pt safe-pb">{children}</main>
       </AdminProvider>
     );
   }
@@ -413,6 +415,7 @@ function AdminShellInner({ children }: AdminShellProps) {
               keybinding is discoverable from the only control that opens it. */}
           <button
             type="button"
+            data-osler-admin-search=""
             onClick={() => {
               haptic("selection");
               setPaletteOpen(true);

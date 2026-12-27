@@ -656,7 +656,7 @@ export function VideosStudio({
             {isBranch ? <Folder className="size-6" /> : <VideoIcon className="size-6" />}
           </div>
           <div className="min-w-0 flex-1">
-            <h3 className="font-semibold text-sm truncate text-foreground leading-snug">{node.title}</h3>
+            <h2 className="font-semibold text-sm truncate text-foreground leading-snug">{node.title}</h2>
             <p className="text-xs text-muted-foreground mt-0.5">
               {isBranch ? (
                 <>
@@ -773,9 +773,9 @@ export function VideosStudio({
 
               {/* Meta */}
               <div className="p-3">
-                <h3 dir="auto" lang={lang} className={cn("text-sm font-semibold line-clamp-2 mb-1 group-hover:text-primary transition-colors text-start", lang === "ar" && "osler-ar-text")}>
+                <h2 dir="auto" lang={lang} className={cn("text-sm font-semibold line-clamp-2 mb-1 group-hover:text-primary transition-colors text-start", lang === "ar" && "osler-ar-text")}>
                   {video.title}
-                </h3>
+                </h2>
                 {video.instructor && (
                   <p dir="auto" lang={lang} className={cn("text-xs text-muted-foreground line-clamp-1 mb-1.5 text-start", lang === "ar" && "osler-ar-text")}>
                     {video.instructor}

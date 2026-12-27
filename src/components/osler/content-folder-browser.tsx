@@ -375,7 +375,7 @@ function BrowserRow({
           <FolderGlyph name={node.icon} className="size-4" />
         </div>
         <div className="min-w-0 flex-1">
-          <h4 className="break-words text-sm font-medium" title={node.title}>{node.title}</h4>
+          <h3 className="break-words text-sm font-medium" title={node.title}>{node.title}</h3>
           <p className="text-2xs text-muted-foreground">{folderCountLabel}</p>
           {folderNote}
         </div>
@@ -421,7 +421,7 @@ function BrowserRow({
         <NodeIcon className="size-4" />
       </div>
       <div className="min-w-0 flex-1">
-        <h4 className="break-words text-sm font-medium" title={node.title}>{node.title}</h4>
+        <h3 className="break-words text-sm font-medium" title={node.title}>{node.title}</h3>
         <p className="text-2xs text-muted-foreground">{countLabel}</p>
         {leafNote}
       </div>

@@ -372,9 +372,9 @@ function ModuleCard({
         {/* Title + description + meta */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-1">
-            <h3 className="text-base md:text-lg font-semibold">
+            <h2 className="text-base md:text-lg font-semibold">
               {t(def.titleKey)}
-            </h3>
+            </h2>
             {isRecent && (
               <span className="text-2xs uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-primary/10 text-primary-bright border border-primary/30">
                 {t("learn.continue")}
@@ -420,7 +420,7 @@ function TrackerCard({ onOpen }: { onOpen: () => void }) {
           <SquareKanban className="size-6" />
         </div>
         <div className="flex-1 min-w-0">
-          <h3 className="text-base md:text-lg font-semibold mb-1">{t("learn.tracker.title")}</h3>
+          <h2 className="text-base md:text-lg font-semibold mb-1">{t("learn.tracker.title")}</h2>
           <p className="text-xs text-muted-foreground mb-3 line-clamp-2">{t("learn.tracker.desc")}</p>
           <div className="flex items-center justify-end">
             <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright transition-transform group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5">
@@ -452,7 +452,7 @@ function NotesCard({ onOpen, count, wide }: { onOpen: () => void; count: number 
           <NotebookPen className="size-6" />
         </div>
         <div className="flex-1 min-w-0">
-          <h3 className="text-base md:text-lg font-semibold mb-1">{t("learn.notes.title")}</h3>
+          <h2 className="text-base md:text-lg font-semibold mb-1">{t("learn.notes.title")}</h2>
           <p className="text-xs text-muted-foreground mb-3 line-clamp-2">{t("learn.notes.desc")}</p>
           <div className="flex items-center justify-between gap-2">
             <span className="text-2xs text-muted-foreground tabular-nums">

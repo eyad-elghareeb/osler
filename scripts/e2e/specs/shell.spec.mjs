@@ -287,5 +287,40 @@ export const shellSpec = {
         return `count announced as "${text}"`;
       },
     },
+    {
+      // A tap on the mobile search pill is captured as the sheet's opener,
+      // but a Ctrl+K open (hardware keyboard) has no opener to capture and
+      // Escape dropped focus to <body>. The sheet names its destination.
+      name: "mobile search opened by Ctrl+K returns focus to the search pill (ar)",
+      covers: ["/"],
+      route: "/",
+      viewport: { width: 390, height: 844 },
+      async run({ page, visit }) {
+        await page.context().addInitScript(() => {
+          try {
+            localStorage.setItem("osler-ui-lang", "ar");
+          } catch {}
+        });
+        await visit(page, "/", { timeout: 180_000 });
+        const pill = page.locator("[data-osler-mobile-search]");
+        await pill.waitFor({ timeout: 60_000 });
+        await page.evaluate(() => document.activeElement?.blur());
+        await page.keyboard.press("Control+k");
+        await page.getByRole("combobox").first().waitFor({ timeout: 15_000 });
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(
+          () => !document.querySelector("[role=dialog]"),
+          null,
+          { timeout: 15_000 },
+        );
+        const active = await page.evaluate(
+          () => document.activeElement?.hasAttribute("data-osler-mobile-search") ?? false,
+        );
+        if (!active) {
+          throw new Error("focus did not return to the mobile search pill after Escape");
+        }
+        return "focus returned to the mobile search pill after Ctrl+K + Escape";
+      },
+    },
   ],
 };

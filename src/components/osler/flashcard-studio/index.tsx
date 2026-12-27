@@ -1738,6 +1738,7 @@ function FlashcardStudioInner({
             other. One card now, and every number has exactly one home. */}
         <ChartCard
           className="mb-4"
+          titleAs="h2"
           data-walkthrough="flash-stats"
           title={
             <span className="flex items-center gap-1.5">
@@ -1909,7 +1910,7 @@ function FlashcardStudioInner({
                       )}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <h3 dir="auto" lang={node.lang ?? undefined} className={cn("font-semibold truncate text-start", node.lang === "ar" && "osler-ar-text")}>{node.title}</h3>
+                      <h2 dir="auto" lang={node.lang ?? undefined} className={cn("font-semibold truncate text-start", node.lang === "ar" && "osler-ar-text")}>{node.title}</h2>
                       <p className="text-xs text-muted-foreground">
                         {isBranch
                           ? node.items.length === 1 ? t("flash.home.oneSubdeck") : t("flash.home.subdecks", { n: node.items.length })
@@ -2507,7 +2508,7 @@ function FlashcardStudioInner({
                     {isBranch ? <Folder className="size-5" /> : <Layers className="size-5" />}
                   </div>
                   <div className="min-w-0">
-                    <h3 className="font-semibold truncate">{child.title}</h3>
+                    <h2 className="font-semibold truncate">{child.title}</h2>
                     <p className="text-xs text-muted-foreground">
                       {isBranch
                         ? child.items.length === 1 ? t("flash.home.oneSubdeck") : t("flash.home.subdecks", { n: child.items.length })
