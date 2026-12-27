@@ -3,8 +3,8 @@
  * PDF reader chrome visibility: `npm run test:pdf-chrome`.
  *
  * Hide while writing/scrolling, stay hidden until asked — one finger tap
- * or the corner button brings it back at once, and nothing returns on a
- * timer (Eyad, 2026-12-27). The failures are all in the edges: a tap
+ * or the corner eye (shown only while hidden) brings it back at once, and
+ * nothing returns on a timer (Eyad, 2026-12-27). The failures are all in the edges: a tap
  * hiding it, a pen tap revealing it, a panel losing its bar, momentum
  * scroll revealing it on its own. The state machine is pure, so every
  * one of those is pinned here without a browser.
@@ -67,13 +67,15 @@ ok(s.hidden, "a finger tap while the pen is down (a palm) does not reveal");
 s = run([{ type: "stroke-end" }, { type: "finger-tap" }], s);
 ok(!s.hidden, "the same finger tap after the pen lifts reveals");
 
-// ── the corner button ──────────────────────────────────────────────────────
+// ── the corner eye: only there while hidden, and it only shows ────────────
 s = run([{ type: "corner-button" }], hiddenByWriting());
-ok(!s.hidden, "the corner button shows hidden chrome");
-s = run([{ type: "corner-button" }], s);
-ok(s.hidden, "the corner button hides shown chrome");
-s = run([{ type: "hold", held: true }, { type: "corner-button" }], s);
-ok(!s.hidden, "the corner button cannot hide chrome a panel is holding");
+ok(!s.hidden, "the corner eye shows hidden chrome");
+ok(
+  C.chromeReducer(s, { type: "corner-button" }) === s,
+  "the corner eye never hides shown chrome — it is not on screen then",
+);
+s = run([{ type: "hold", held: true }, { type: "corner-button" }], hiddenByWriting());
+ok(!s.hidden, "the corner eye cannot hide chrome a panel is holding");
 
 // ── scrolling hides, and momentum ending reveals nothing ───────────────────
 s = run([{ type: "scroll", delta: 10, now: 0 }, { type: "scroll", delta: 10, now: 50 }]);

@@ -207,10 +207,19 @@ ok(!/revealAt|CHROME_REVEAL|type: "tick"/.test(reader),
   "no idle timer brings the chrome back");
 ok(/type: "finger-tap"/.test(reader) && /event\.pointerType === "touch"/.test(reader),
   "one finger tap asks for the chrome back");
-ok(/data-osler-chrome-corner/.test(reader) && /size-11/.test(reader)
-   && /type: "corner-button"/.test(reader)
-   && /pdf\.reader\.expand/.test(reader) && /pdf\.reader\.minimise/.test(reader),
-  "an always-visible 44px corner button toggles the chrome, named in both languages");
+// Eyad, 2026-12-27: the way back is an eye, and only while the tools are
+// hidden — with the chrome up it must not be on the page at all.
+const cornerEye = reader.slice(reader.indexOf("data-osler-chrome-corner") - 400, reader.indexOf("data-osler-chrome-corner") + 900);
+ok(/status === "ready" && chromeHidden && \(/.test(cornerEye)
+   && /<Eye className="size-6"/.test(cornerEye) && !/SlidersHorizontal/.test(reader)
+   && /size-11/.test(cornerEye) && /type: "corner-button"/.test(cornerEye)
+   && /aria-label=\{t\("pdf\.reader\.expand"\)\}/.test(cornerEye)
+   && /env\(safe-area-inset-bottom/.test(cornerEye),
+  "a 44px corner eye, rendered only while the chrome is hidden, above the safe area");
+for (const lang of ["en", "ar"]) {
+  ok(read(`src/lib/osler/i18n/${lang}.ts`).includes('"pdf.reader.expand"'),
+    `the corner eye is named in ${lang}`);
+}
 // The page is paper, not selectable text; editors stay editors.
 ok(/-webkit-user-select: none/.test(reader) && /user-select: none/.test(reader)
    && /-webkit-touch-callout: none/.test(reader),
