@@ -110,6 +110,11 @@ export class VoiceRelay extends DurableObject<Env> {
       // socket that would forward frames nobody understands.
       const protocolId = String(body.protocol ?? "");
       if (!voiceProtocol(protocolId)) return new Response("Unknown voice protocol", { status: 400 });
+      // An unknown funding word used to read as "instance", billing the
+      // instance for a session meant to be student-funded.
+      if (body.funding !== "student" && body.funding !== "instance") {
+        return new Response("Unknown funding", { status: 400 });
+      }
       const existing = await this.ctx.storage.get<RelaySession>(STATE_KEY);
       // A second prepare for a live session is a bug or an attack; the first
       // one owns the object.
@@ -117,7 +122,7 @@ export class VoiceRelay extends DurableObject<Env> {
       const state: RelaySession = {
         sessionId: String(body.sessionId),
         userId: String(body.userId),
-        funding: body.funding === "student" ? "student" : "instance",
+        funding: body.funding,
         maxSeconds: Math.max(30, Math.min(1800, Math.floor(Number(body.maxSeconds) || 600))),
         priceMicrosPerMin: Math.max(0, Math.floor(Number(body.priceMicrosPerMin) || 0)),
         ticket: String(body.ticket),

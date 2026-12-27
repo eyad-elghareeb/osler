@@ -1,6 +1,6 @@
 import { adminCohortScope } from "./admin-cohort";
 import { pathUnder } from "./shared/path";
-import { parseBooleanFlag, safeDecodePathSegment } from "./core";
+import { parseBooleanFlag, parseOptionalEnum, safeDecodePathSegment } from "./core";
 // Osler Cloud Worker — Exam mode (v2).
 //
 // Exams are scheduled events around a content_object with
@@ -2325,9 +2325,10 @@ export interface GradingImportItem {
  * Validate + normalize a grading-import payload. Accepts either
  * {grades: [...]} or a bare array; each entry needs string attemptId +
  * questionId and a finite score (clamped to 0–100 by applyWrittenGrades at
- * apply time — this pass only rejects non-numbers). Feedback is capped at
- * 2000 chars (same as the manual queue). Duplicates keep the LAST
- * occurrence (an LLM re-writing an entry is the common case). Entries past
+ * apply time — this pass only rejects non-numbers). Feedback over
+ * 2000 chars (same cap as the manual queue) or non-string counts the
+ * entry invalid instead of clipping it into feedback nobody wrote.
+ * Duplicates keep the LAST occurrence (an LLM re-writing an entry is the common case). Entries past
  * GRADING_IMPORT_MAX_GRADES are dropped and counted as invalid. Pure —
  * exported for the unit tests.
  */
@@ -2358,11 +2359,15 @@ export function normalizeGradingImport(raw: unknown): { grades: GradingImportIte
       invalid += 1;
       continue;
     }
+    if (feedback !== undefined && feedback !== null && (typeof feedback !== "string" || feedback.length > 2000)) {
+      invalid += 1;
+      continue;
+    }
     const item: GradingImportItem = {
       attemptId,
       questionId,
       score,
-      ...(typeof feedback === "string" && feedback.trim().length > 0 ? { feedback: feedback.slice(0, 2000) } : {}),
+      ...(typeof feedback === "string" && feedback.trim().length > 0 ? { feedback } : {}),
     };
     byKey.set(`${attemptId}\u0000${questionId}`, item);
   }
@@ -2627,7 +2632,8 @@ export function normalizeGradingCsv(text: string): { grades: Array<{ attemptId: 
     const score = Number((row[si] ?? "").trim());
     if (!attemptId || !questionId || !Number.isFinite(score)) { invalid++; continue; }
     const feedback = fi >= 0 ? (row[fi] ?? "").trim() : "";
-    grades.push({ attemptId, questionId, score, ...(feedback ? { feedback: feedback.slice(0, 2000) } : {}) });
+    if (feedback.length > 2000) { invalid++; continue; }
+    grades.push({ attemptId, questionId, score, ...(feedback ? { feedback } : {}) });
   }
   return { grades, invalid };
 }
@@ -3520,6 +3526,13 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     for (const [qid, g] of Object.entries(rawGrades)) {
       if (!g || typeof g !== "object") continue;
       const { score, feedback } = g as { score?: unknown; feedback?: unknown };
+      // Present-but-invalid feedback refuses the whole save before any
+      // write: it used to clip at 2000 (or drop to the stored text)
+      // while the score landed, so the student read feedback the
+      // grader never wrote.
+      if (feedback !== undefined && feedback !== null && (typeof feedback !== "string" || feedback.length > 2000)) {
+        return json({ error: "feedback must be a string of at most 2000 characters" }, 400, origin, log);
+      }
       if (typeof score !== "number" || !Number.isFinite(score)) continue;
       if (typeof qid !== "string" || qid.length === 0 || qid.length > 200) continue;
       grades[qid] = { score, ...(typeof feedback === "string" && feedback.length > 0 ? { feedback } : {}) };
@@ -3558,7 +3571,12 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
   if (request.method === "POST" && action === "convert") {
     if (exam.status === "converted") return json({ error: "This exam was already converted" }, 409, origin, log);
     const body = await ctx.readJson(request).catch(() => ({}));
-    const targetType = body?.targetType === "bank" ? "bank" : "quiz";
+    // Absent keeps the historical quiz default; a present-but-unknown
+    // targetType refuses instead of converting into a different engine
+    // than the one named ("Bank" used to become a quiz).
+    const namedTarget = parseOptionalEnum(body?.targetType, ["quiz", "bank"] as const);
+    if (namedTarget === null) return json({ error: "targetType must be 'quiz' or 'bank'" }, 400, origin, log);
+    const targetType = namedTarget ?? "quiz";
     const obj = await getContentObject(ctx, exam.content_id);
     if (!obj) return json({ error: "The exam pack no longer exists" }, 404, origin, log);
     const draftKey = `${obj.r2_key_base}/draft.json`;

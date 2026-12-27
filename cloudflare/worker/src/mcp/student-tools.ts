@@ -922,14 +922,23 @@ export const STUDENT_TOOLS: ToolDef[] = [
             skip(String(op?.id ?? ""), "rename needs a non-empty title");
             return null;
           }
-          return { ...row, title: title.slice(0, 200), updatedAt: now };
+          if (title.length > 200) {
+            skip(String(op?.id ?? ""), "rename title must be at most 200 characters");
+            return null;
+          }
+          return { ...row, title, updatedAt: now };
         });
       }
 
       for (const op of asArray(args?.setNotes)) {
         patch(op?.id, (row) => {
-          const notes = typeof op?.notes === "string" ? op.notes : "";
-          return { ...row, notes: notes.slice(0, 10_000), updatedAt: now };
+          // A non-string notes used to read as "" and wipe the card;
+          // over-long clipped. Both skip with a reason now.
+          if (typeof op?.notes !== "string" || op.notes.length > 10_000) {
+            skip(String(op?.id ?? ""), "setNotes needs notes as a string of at most 10000 characters");
+            return null;
+          }
+          return { ...row, notes: op.notes, updatedAt: now };
         });
       }
 
