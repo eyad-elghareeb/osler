@@ -1424,6 +1424,25 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
       }
       const lastX = current.points[current.points.length - 2];
       const lastY = current.points[current.points.length - 1];
+      // Every sample feeds the hold tracker, including the ones too
+      // close together to store: a resting pencil's jitter is
+      // exactly the evidence that it is resting, and starving the
+      // tracker of it left the hold to a timer aimed by the last
+      // travelling sample.
+      armSmartHold(u, v, event.timeStamp);
+      // Once the hand has plainly come to rest, its samples stop
+      // joining the stroke. The drift and tremor of a hold are not
+      // drawing, and appending them dragged a tail onto the shape
+      // the recogniser then had to forgive — a held line grew a
+      // hook, a held square's closure wandered. Moving on resumes
+      // appending from the rest point.
+      if (
+        smartInk && smartToolEligible(tool) &&
+        smartRef.current.tracker.stillFor(event.timeStamp) >= 160 &&
+        Math.hypot((u - lastX) * box.width, (v - lastY) * box.height) <= 18
+      ) {
+        return;
+      }
       // About half a CSS pixel of travel: denser than that is bytes for
       // nothing, sparser is what made curves come out as chords.
       if (Math.hypot(u - lastX, v - lastY) < 0.0007) return;
@@ -1436,7 +1455,6 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
       (current.speeds ??= []).push(speedOf(event, u, v));
       (current.tilts ??= []).push(altitudeOf(event));
       (current.azimuths ??= []).push(azimuthOf(event));
-      armSmartHold(u, v, event.timeStamp);
       // A scribble that just erased cleared the wet stroke; painting
       // it again would show the spent scribble until the lift.
       if (!smartRef.current.erased) scheduleWet();
