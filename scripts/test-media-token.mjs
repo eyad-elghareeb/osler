@@ -52,9 +52,17 @@ export function isContentApiUrl(url) {
 
 // The module imports "./guest-credential" by relative path, so the stub has to
 // sit next to a copy of the source rather than be aliased. "./scope-path" is
-// the real module: it has no dependencies of its own.
+// the real module; its only dependency is the tab-storage seam, stubbed here
+// with an empty store (this harness runs on an unscoped page).
 writeFileSync(path.join(out, "media-token.ts"), readFileSync("src/lib/osler/media-token.ts"));
 writeFileSync(path.join(out, "scope-path.ts"), readFileSync("src/lib/osler/scope-path.ts"));
+writeFileSync(
+  path.join(out, "local.ts"),
+  `export function readSession() { return null; }
+export function writeSession() { return false; }
+export function removeSession() {}
+`,
+);
 const bundle = path.join(out, "media-token.cjs");
 runNpx([
   "esbuild", path.join(out, "media-token.ts"),
