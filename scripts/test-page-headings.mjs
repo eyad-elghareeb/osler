@@ -107,6 +107,25 @@ check("assistant launcher has no dangling aria-controls",
 check("assistant launcher reports aria-expanded",
   read("src/components/osler/admin/admin-assistant-window.tsx").includes("aria-expanded={false}"));
 
+// ── No skipped heading level under the h1 ───────────────────────────────
+// The 183-screen round found h1 -> h3 on 88 screens: the EmptyState title
+// (the first heading on empty hubs and admin load-data gates), the Learn
+// module cards, the Library sidebar, the tracker lanes and the export
+// source/topic cards all sat a level too deep, and the folder browser's
+// pack titles a level under that. Same classes, one level up.
+for (const [file, needle] of [
+  ["src/components/osler/ui-primitives/states.tsx", '<Motion.h2\n        className="osler-empty__title"'],
+  ["src/components/osler/learn.tsx", '<h2 className="text-base md:text-lg font-semibold">'],
+  ["src/components/osler/library.tsx", '<h2 className="text-xs font-semibold uppercase tracking-wider'],
+  ["src/components/osler/study-tracker/kanban-view.tsx", '<h2 className="flex items-center gap-2 px-1 pt-1'],
+  ["src/components/osler/admin/export/source-picker.tsx", '<h2 className="text-sm font-semibold">'],
+  ["src/components/osler/content-folder-browser.tsx", '<h3 className="break-words text-sm font-medium"'],
+]) {
+  check(`${file} keeps its heading level`, read(file).includes(needle));
+}
+check("folder browser pack titles are not h4",
+  !read("src/components/osler/content-folder-browser.tsx").includes("<h4"));
+
 if (failures) {
   console.log(`test:page-headings — ${failures} failure(s)`);
   process.exit(1);

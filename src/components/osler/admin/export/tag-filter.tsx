@@ -55,10 +55,10 @@ export function TagFilter({
   if (facets.length === 0) {
     return (
       <section className="osler-card--default">
-        <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold">
+        <h2 className="mb-2 flex items-center gap-1.5 text-sm font-semibold">
           <Filter className="size-4" />
           {t("admin.export.tags.title")}
-        </h3>
+        </h2>
         <p className="text-xs text-muted-foreground">{t("admin.export.tags.none")}</p>
       </section>
     );
@@ -67,10 +67,10 @@ export function TagFilter({
   return (
     <section className="osler-card--default">
       <header className="mb-3 flex items-center justify-between gap-2">
-        <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+        <h2 className="flex items-center gap-1.5 text-sm font-semibold">
           <Filter className="size-4" />
           {t("admin.export.tags.title")}
-        </h3>
+        </h2>
         {selected.length > 0 && (
           <Button variant="link" size="sm" onClick={() => { haptic("selection"); onChange([]); }} disabled={disabled}>
             {t("admin.export.tags.clear")}

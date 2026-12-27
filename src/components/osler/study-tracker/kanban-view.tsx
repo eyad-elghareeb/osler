@@ -415,10 +415,10 @@ function LaneHeader({
       dot = "var(--muted-foreground)";
   }
   return (
-    <h3 className="flex items-center gap-2 px-1 pt-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+    <h2 className="flex items-center gap-2 px-1 pt-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
       <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: dot }} />
       <span className="truncate">{label}</span>
       <span className="ms-auto tabular-nums opacity-70">{count}</span>
-    </h3>
+    </h2>
   );
 }
