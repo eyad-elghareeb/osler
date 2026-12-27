@@ -23,7 +23,7 @@ import { auditLog } from "./audit";
 import { validateAiConfig } from "./ai-policy";
 import { ADOPT_IMAGE_LIMIT, adoptOneBackfillFile } from "./backfill-adopt";
 import { BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, copyPageSize, escapeLike, ledgerFrom, listingPageCap, opReserve, parseBackfillScope, parseCopyPrefix, type OpLedger } from "./backfill-scope";
-import { WORKER_CONFIG_KEY, invalidateWorkerConfigCache, readConfigForRequest, resetCacheFlags } from "./caching";
+import { WORKER_CONFIG_KEY, invalidateWorkerConfigCache, mutateWorkerConfig, readConfigForRequest, resetCacheFlags } from "./caching";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
 import { CATEGORY_TYPE_TO_TYPE, COPY_MARKER_FILE, PACK_ASSET_FOLDERS, adoptInsertStmt, claimPublish, countInserted, deleteManagedBase, finishPublishClaim, lastAssetCopyReports, hybridPublish, propagateContentWrite, publishContentObject, r2Draft, r2Pending, r2Published, r2Put, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, revertPublishClaim, staleManifestFolders, updateManifestIncremental, writeImportAssetsHttp } from "./content";
 import { abandonContentRestore, backupChunk, contentBackupWarnings, listContentBackups, restoreContentBackup, startContentBackup, verifyContentBackup } from "./content-backup";
@@ -4866,24 +4866,24 @@ function parseAuditDetail(raw: unknown): unknown {
     // Sessions are untouched: this revokes the anonymous tier only.
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
-    const existing = await env.CONTENT.get(WORKER_CONFIG_KEY);
-    let cfg: Record<string, unknown> = {};
-    if (existing) {
-      try {
-        const parsed = JSON.parse(await existing.text());
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "Corrupt config" }, 500, origin, log);
-        cfg = parsed as Record<string, unknown>;
-      } catch {
-        return json({ error: "Corrupt config" }, 500, origin, log);
-      }
+    // Conditional put with re-read (mutateWorkerConfig): an unconditional
+    // whole-document put let a racing billing/config write restore the
+    // epoch this revoke just invalidated, or be restored over itself.
+    const mutated = await mutateWorkerConfig(env, (cfg) => {
+      const workerSection = cfg.worker && typeof cfg.worker === "object" && !Array.isArray(cfg.worker)
+        ? { ...(cfg.worker as Record<string, unknown>) }
+        : {};
+      const nextEpoch = Math.floor(Number(workerSection.guestEpoch ?? 0) || 0) + 1;
+      workerSection.guestEpoch = nextEpoch;
+      cfg.worker = workerSection;
+      return nextEpoch;
+    });
+    if (!mutated.ok) {
+      return mutated.reason === "corrupt"
+        ? json({ error: "Corrupt config" }, 500, origin, log)
+        : json({ error: "The config changed while saving; retry", code: "config_changed" }, 409, origin, log);
     }
-    const workerSection = cfg.worker && typeof cfg.worker === "object" && !Array.isArray(cfg.worker)
-      ? { ...(cfg.worker as Record<string, unknown>) }
-      : {};
-    const nextEpoch = Math.floor(Number(workerSection.guestEpoch ?? 0) || 0) + 1;
-    workerSection.guestEpoch = nextEpoch;
-    cfg.worker = workerSection;
-    await env.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(cfg, null, 2), { httpMetadata: { contentType: "application/json" } });
+    const nextEpoch = mutated.value;
     // Same order as the config PUT: R2 first, then drop the KV snapshot and the
     // in-isolate caches so the new epoch applies immediately on this isolate.
     await invalidateWorkerConfigCache(env);
@@ -4914,21 +4914,19 @@ function parseAuditDetail(raw: unknown): unknown {
         return json({ error: billingVerdict.errors[0], errors: billingVerdict.errors, code: "invalid_billing_config" }, 400, origin, log);
       }
       const billing = parseBillingSettings(body);
-      const existing = await env.CONTENT.get(WORKER_CONFIG_KEY);
-      let cfg: Record<string, unknown> = {};
-      if (existing) {
-        try {
-          const parsed = JSON.parse(await existing.text());
-          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "Corrupt config" }, 500, origin, log);
-          cfg = parsed as Record<string, unknown>;
-        } catch {
-          return json({ error: "Corrupt config" }, 500, origin, log);
-        }
+      // Conditional put with re-read (mutateWorkerConfig): an unconditional
+      // whole-document put let this save un-revoke guests by restoring the
+      // guestEpoch a racing kill switch had just bumped.
+      const mutated = await mutateWorkerConfig(env, (cfg) => {
+        const workerSection = cfg.worker && typeof cfg.worker === "object" && !Array.isArray(cfg.worker) ? { ...(cfg.worker as Record<string, unknown>) } : {};
+        workerSection.billing = { plans: billing.plans, paidPacks: billing.paidPacks, protection: billing.protection };
+        cfg.worker = workerSection;
+      });
+      if (!mutated.ok) {
+        return mutated.reason === "corrupt"
+          ? json({ error: "Corrupt config" }, 500, origin, log)
+          : json({ error: "The config changed while saving; retry", code: "config_changed" }, 409, origin, log);
       }
-      const workerSection = cfg.worker && typeof cfg.worker === "object" && !Array.isArray(cfg.worker) ? { ...(cfg.worker as Record<string, unknown>) } : {};
-      workerSection.billing = { plans: billing.plans, paidPacks: billing.paidPacks, protection: billing.protection };
-      cfg.worker = workerSection;
-      await env.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(cfg, null, 2), { httpMetadata: { contentType: "application/json" } });
       // Same order as the config PUT: R2 first, then drop the cached snapshot so
       // a new price or pack list applies on this isolate immediately.
       await invalidateWorkerConfigCache(env);
