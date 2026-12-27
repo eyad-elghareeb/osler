@@ -49,6 +49,7 @@ import {
   decoder,
   now,
   id,
+  parseIntParam,
 } from "./core";
 import type { Env, UserRow, SessionRow, Session, Logger } from "./env";
 import { syncDbProgressTotals, SYNC_SHARD_COUNT, allSyncDbs, boundSyncDbs, d1ShardCount, D1_FREE_TIER_DB_BYTES, ensureShardSchema, syncDb, syncShardForUserId, telemetryDb, userSyncShard } from "./d1";
@@ -77,7 +78,7 @@ import {
   validate,
 } from "./http";
 
-import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gunzipBytesBounded, base64ToBytes, MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES, type SyncKind } from "./sync-docs";
+import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gunzipBytesBounded, base64ToBytes, MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES, parseRequestedSyncKinds, type SyncKind } from "./sync-docs";
 import { instanceHealth } from "./instance-health";
 import { reportExamsSchemaDrift } from "./exams-schema";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
@@ -1656,7 +1657,12 @@ export default {
         if (!rateLimit(clientIp(request), "content:edits")) {
           return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         }
-        const since = Math.max(0, Math.min(Number.parseInt(url.searchParams.get("since") ?? "0", 10) || 0, 2_000_000_000));
+        // Absent is 0 (the first poll); since=garbage used to read as
+        // that same 0 and replay the whole feed, and an over-cap
+        // cursor clamped to a bound the client never held.
+        const sinceParam = parseIntParam(url.searchParams.get("since"), 0, 2_000_000_000);
+        if (sinceParam === null) return json({ error: "since must be an integer cursor" }, 400, origin, log);
+        const since = sinceParam ?? 0;
         // Concurrent polls at the same cursor share one D1 read. In-flight
         // only, deliberately no TTL: a realtime poke after a publish must
         // see the new event on the poll it triggers, not after a memo
@@ -3907,11 +3913,14 @@ export default {
         }
         if (bytes.length === 0) return json({ error: "No PDF in the request body" }, 400, origin, log);
         if (!looksLikePdf(bytes)) return json({ error: "That does not look like a PDF" }, 400, origin, log);
-        // A page cap the caller controls, clamped: an import never needs more
+        // A page cap the caller controls: an import never needs more
         // than a few hundred pages, and an unbounded parse is a way to spend
-        // the instance's whole CPU budget in one request.
-        const requestedPages = Number(url.searchParams.get("maxPages") ?? "0");
-        const maxPages = Number.isFinite(requestedPages) && requestedPages > 0 ? Math.min(Math.floor(requestedPages), 400) : 400;
+        // the instance's whole CPU budget in one request. Absent is the
+        // 400 cap; maxPages=garbage/-5 used to read as that same full
+        // parse and 9999 clamped to it, dearer than asked either way.
+        const maxPagesParam = parseIntParam(url.searchParams.get("maxPages"), 1, 400);
+        if (maxPagesParam === null) return json({ error: "maxPages must be an integer between 1 and 400" }, 400, origin, log);
+        const maxPages = maxPagesParam ?? 400;
         try {
           const result = await extractPdfPages(bytes, maxPages);
           return json(result, 200, origin, log);
@@ -5368,12 +5377,20 @@ export default {
         }
         const limitBytes = await userStorageLimit(env, session.user);
         const syncShard = userSyncShard(session.user);
-        const isHead = url.searchParams.get("head") === "true" || url.searchParams.get("head") === "1";
+        // head/kinds name the pull's shape: head=garbage used to pay
+        // the full pull, kinds= widened to every kind, and an unknown
+        // kind answered an empty document set as if nothing was stored.
+        const headParam = url.searchParams.get("head");
+        if (headParam !== null && headParam !== "true" && headParam !== "1" && headParam !== "false" && headParam !== "0") {
+          return json({ error: "head must be true or false" }, 400, origin, log);
+        }
+        const requestedKinds = parseRequestedSyncKinds(url.searchParams.get("kinds"));
+        if (requestedKinds === null) return json({ error: "kinds must name known sync kinds" }, 400, origin, log);
+        const isHead = headParam === "true" || headParam === "1";
         if (isHead) {
           const { timestamps, counts, usedBytes } = await getSyncHead(env, session.user);
           return json({ timestamps, counts, quota: { usedBytes, limitBytes } }, 200, origin, log);
         }
-        const requestedKinds = url.searchParams.get("kinds")?.split(",").map(k => k.trim()).filter(Boolean);
         // The batch SELECT already carries raw_bytes, so the storage total comes
         // free with it — but it is the user's REAL total only when the pull
         // covered every kind. A filtered pull reports nothing rather than a

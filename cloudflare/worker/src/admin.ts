@@ -17,7 +17,7 @@ import { normalizeCohortId, normalizeSemesterId, SHARED_COHORT } from "./cohort-
 import { ADMIN_STATS_CONTENT_SQL, ADMIN_STATS_PEOPLE_SQL, ADMIN_STATS_TICKETS_SQL, adminAuditCountQuery, adminAuditTotalCache, adminAuditTotalKey, adminBadgesSql, adminContentCountSql, adminStatsCache, shouldCountContent } from "./admin-reads";
 import { closeRealtimeSockets } from "./realtime-close";
 import { beginAccountDeletion, completePersistedAccountDeletion, findAccountDeletionIntent } from "./account-deletion-complete";
-import { buildAdminUsersListQuery } from "./admin-users";
+import { buildAdminUsersListQuery, validateAdminUsersListParams } from "./admin-users";
 import { handleAnalytics } from "./analytics";
 import { auditLog } from "./audit";
 import { validateAiConfig } from "./ai-policy";
@@ -1246,8 +1246,23 @@ function parseAuditDetail(raw: unknown): unknown {
       const limit = clampPageSize(url.searchParams.get("limit"), 25);
       const offset = (page - 1) * limit;
       // Attribute filters + sort live in admin-users.ts (pure, unit-tested).
-      // Every filter is tri-state ("1" / "0" / absent); unknown role/sort
-      // values fall back to no-constraint / default order (never 500).
+      // Every filter is tri-state ("1" / "0" / absent); a present-but-
+      // unknown role/flag/sort refuses instead of dropping its
+      // constraint and listing everybody answering ok.
+      const usersFilterError = validateAdminUsersListParams({
+        role: url.searchParams.get("role"),
+        hasPassword: url.searchParams.get("hasPassword"),
+        hasGoogle: url.searchParams.get("hasGoogle"),
+        hasEmail: url.searchParams.get("hasEmail"),
+        hasKey: url.searchParams.get("hasKey"),
+        verified: url.searchParams.get("verified"),
+        sort: url.searchParams.get("sort"),
+      });
+      if (usersFilterError) return json({ error: usersFilterError }, 400, origin, log);
+      const guestsOnlyParam = url.searchParams.get("guestsOnly");
+      if (guestsOnlyParam !== null && guestsOnlyParam !== "1" && guestsOnlyParam !== "0") {
+        return json({ error: "guestsOnly must be 1 or 0" }, 400, origin, log);
+      }
       // Membership, not the home-cohort column: a student checked into a
       // second batch lists there too (usersFilterFor). A database that has
       // not applied the cohort chain has no user_cohorts, so the same list
@@ -1281,7 +1296,7 @@ function parseAuditDetail(raw: unknown): unknown {
       };
       // Guest pagination refetches guests alone; skipping the account
       // queries keeps a guest page turn from re-reading the users list.
-      const guestsOnly = url.searchParams.get("guestsOnly") === "1";
+      const guestsOnly = guestsOnlyParam === "1";
       const [rows, total] = guestsOnly ? [{ results: [] }, { n: 0 }] as const : await runList(true)
         .catch((error) => {
           if (!isMissingUserCohortsTable(error)) throw error;
@@ -4406,7 +4421,11 @@ function parseAuditDetail(raw: unknown): unknown {
 
   if (path === "/v1/admin/access/requests" && request.method === "GET") {
     if (!actor.isInstance && !actor.batches.some((c) => actor.canManageBatch(c))) return forbidden();
-    const onlyPending = url.searchParams.get("status") !== "all";
+    // Absent is the pending queue; status=approved used to list that
+    // same queue answering ok, as if nothing had been decided yet.
+    const accessStatus = parseOptionalEnum(url.searchParams.get("status") ?? undefined, ["pending", "all"] as const);
+    if (accessStatus === null) return json({ error: "status must be pending or all" }, 400, origin, log);
+    const onlyPending = accessStatus !== "all";
     const manageBatches = actor.batches.filter((c) => actor.canManageBatch(c));
     const scopeClause = actor.isInstance ? "" : ` AND COALESCE(cohort_id, '${cohortSettings().defaultCohort.replace(/'/g, "''")}') IN (${manageBatches.map(() => "?").join(", ") || "NULL"})`;
     const rows = onlyPending

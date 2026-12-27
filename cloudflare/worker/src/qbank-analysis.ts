@@ -25,6 +25,7 @@
 import { bankCohortScope, questionBankDb, rowInScope, type CohortScope } from "./question-banks";
 import { pathUnder } from "./shared/path";
 import { clampInt } from "./r2-keys";
+import { parseOptionalEnum } from "./core";
 
 export const DECISION_MODEL = "gemini-decision-2";
 export const DECISION_PATH = "/decisions";
@@ -755,17 +756,21 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
   if (flagsMatch && request.method === "GET") {
     const run = await loadRunInScope(env, flagsMatch[1], scope);
     if (!run) return json({ error: "Run not found" }, 404, origin, log);
-    const cls = ctx.url.searchParams.get("class");
-    const status = ctx.url.searchParams.get("status");
+    // Absent is no filter; a present-but-unknown class/status used to
+    // drop its filter and list every flag answering ok.
+    const cls = parseOptionalEnum(ctx.url.searchParams.get("class") ?? undefined, ANALYSIS_CLASSES);
+    if (cls === null) return json({ error: `class must be one of ${ANALYSIS_CLASSES.join(", ")}` }, 400, origin, log);
+    const status = parseOptionalEnum(ctx.url.searchParams.get("status") ?? undefined, ["open", "agreed", "ignored"] as const);
+    if (status === null) return json({ error: "status must be open, agreed or ignored" }, 400, origin, log);
     const limit = clampInt(ctx.url.searchParams.get("limit"), 50, 200);
     const cursor = ctx.url.searchParams.get("cursor");
     const where: string[] = ["run_id = ?"];
     const binds: unknown[] = [run.id];
-    if (cls && (ANALYSIS_CLASSES as readonly string[]).includes(cls)) {
+    if (cls) {
       where.push("code = ?");
       binds.push(cls);
     }
-    if (status && ["open", "agreed", "ignored"].includes(status)) {
+    if (status) {
       where.push("status = ?");
       binds.push(status);
     }

@@ -29,6 +29,7 @@ import { bumpDailyCounter, dailyWriteCountOk } from "./shared/daily";
 import { pathUnder } from "./shared/path";
 import { escapeLike } from "./backfill-scope";
 import { clampInt } from "./r2-keys";
+import { parseOptionalEnum } from "./core";
 import { EMPTY_BILLING, normalizePackId, readEntitlementsForUser, resolveAccess, type BillingSettings } from "./entitlements";
 
 export interface QuestionBankRow {
@@ -1358,7 +1359,11 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
     return ctx.json({ error: "Too many filters — at most 100 chapter and 100 tag filters", code: "too_many_filters" }, 400, ctx.origin, ctx.log);
   }
   const difficulty = ctx.url.searchParams.get("difficulty");
-  const random = ctx.url.searchParams.get("order") === "random";
+  // Absent is sequential; order=randm used to serve sequential
+  // questions answering ok, a custom test in an order nobody picked.
+  const order = parseOptionalEnum(ctx.url.searchParams.get("order") ?? undefined, ["sequential", "random"] as const);
+  if (order === null) return ctx.json({ error: "order must be sequential or random", code: "invalid_order" }, 400, ctx.origin, ctx.log);
+  const random = order === "random";
   const clauses = ["status = 'published'"];
   const binds: unknown[] = [];
   if (chapters.length > 0) {
