@@ -60,13 +60,99 @@ export function readSmartInk(raw: string | null | undefined): boolean {
 export const SMART_HOLD_MS = 450;
 
 /**
- * Which tools correct shapes. The writing pens do; the chisel and the
- * marker keep their flat-nib sweep untouched (a snapped rectangle
- * through a chisel edge is a band, not a shape), and the ruler is
- * already a straight line by construction.
+ * Which tools correct shapes: every pen that lays ink. The chisel and
+ * the marker snap too — the shape is stored as ordinary points in the
+ * tool's own nib, the way ink-notes replaces a held sketch "in the
+ * width of the current pen or highlighter". A student who drew with
+ * the highlighter and held still meant the same thing as one holding
+ * the pen; silently doing nothing for two of the five pens read as
+ * the feature being broken. The ruler is already straight, and the
+ * eraser, lasso, text and pan tools lay no ink to correct.
  */
 export function smartToolEligible(tool: string): boolean {
-  return tool === "pen" || tool === "pencil" || tool === "mono";
+  return tool === "pen" || tool === "pencil" || tool === "mono" || tool === "chisel" || tool === "marker";
+}
+
+/**
+ * A pause at lift that still counts as the hold. Students lift as the
+ * snap is expected, often a beat before a full hold elapses; if the
+ * hand was clearly resting at the end of the stroke, the intent was
+ * the same. Lifting straight away (well under this) keeps the
+ * freehand stroke, exactly as in Notes.
+ */
+export const SMART_HOLD_LIFT_MS = 280;
+
+/**
+ * Hold-still detection over real pointer samples, in CSS pixels.
+ *
+ * A resting pencil is never still: it jitters a few pixels at
+ * 120Hz and drifts as the hand settles onto the glass. The first
+ * version re-armed its timer whenever the hand strayed 7px from an
+ * anchor, so ordinary settling drift postponed the snap past any
+ * patience — the gesture simply never fired on a real hand. Here the
+ * anchor follows the hand with a short time constant, so slow drift
+ * and jitter stay "still" while drawing at writing speed (hundreds
+ * of px/s) outruns the anchor and resets the clock. The radius is
+ * generous because the recogniser and the move-to-restore preview
+ * are the guards against a wrong snap, not the dwell radius.
+ *
+ * `sample` returns true once, when the hold completes; moving on
+ * re-arms it, so a second hold in the same stroke fires again.
+ * `stillFor` lets the caller honour a pause that ends in a lift.
+ * The caller still owns a timer for the perfectly-still hand that
+ * sends no samples at all.
+ */
+export interface SmartHoldTracker {
+  sample: (x: number, y: number, timeMs: number) => boolean;
+  stillFor: (timeMs: number) => number;
+  reset: () => void;
+}
+
+const SMART_HOLD_RADIUS_PX = 18;
+const SMART_HOLD_ANCHOR_TAU_MS = 220;
+
+export function createSmartHoldTracker(holdMs: number = SMART_HOLD_MS): SmartHoldTracker {
+  let anchor: { x: number; y: number } | null = null;
+  let stillSince: number | null = null;
+  let lastAt = 0;
+  let fired = false;
+  return {
+    sample(x, y, timeMs) {
+      if (!anchor || stillSince === null) {
+        anchor = { x, y };
+        stillSince = timeMs;
+        lastAt = timeMs;
+        fired = false;
+        return false;
+      }
+      const dt = Math.max(0, timeMs - lastAt);
+      lastAt = timeMs;
+      if (Math.hypot(x - anchor.x, y - anchor.y) > SMART_HOLD_RADIUS_PX) {
+        anchor = { x, y };
+        stillSince = timeMs;
+        fired = false;
+        return false;
+      }
+      const follow = 1 - Math.exp(-dt / SMART_HOLD_ANCHOR_TAU_MS);
+      anchor = {
+        x: anchor.x + (x - anchor.x) * follow,
+        y: anchor.y + (y - anchor.y) * follow,
+      };
+      if (!fired && timeMs - stillSince >= holdMs) {
+        fired = true;
+        return true;
+      }
+      return false;
+    },
+    stillFor(timeMs) {
+      return stillSince === null ? 0 : Math.max(0, timeMs - stillSince);
+    },
+    reset() {
+      anchor = null;
+      stillSince = null;
+      fired = false;
+    },
+  };
 }
 
 interface Pt {
@@ -223,20 +309,48 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
     if (!raw.length || dist(raw[raw.length - 1], { x, y }) > 1e-5) raw.push({ x, y });
   }
   if (raw.length < 5) return null;
-  // The hold itself leaves a cluster of samples where the pencil
-  // rested. Trim both ends' clusters so closure and endpoints are
-  // judged on the drawing, not on the resting.
+  // The hold itself leaves a cluster of jitter samples where the
+  // pencil rested, spread over several millimetres. Collapse the
+  // trailing cluster to its centroid so closure and endpoints are
+  // judged on the drawing, not on the resting; same at the head,
+  // where a hesitant start leaves the same blob.
   let pts = raw;
-  while (pts.length > 5 && dist(pts[pts.length - 2], pts[pts.length - 1]) < 0.0035) {
-    pts = pts.slice(0, -2).concat(pts[pts.length - 1]);
+  const collapseEnd = (list: Pt[], fromEnd: boolean): Pt[] => {
+    const end = fromEnd ? list[list.length - 1] : list[0];
+    let cut = fromEnd ? list.length - 1 : 0;
+    while (
+      (fromEnd ? cut > 4 : cut < list.length - 5) &&
+      dist(list[fromEnd ? cut - 1 : cut + 1], end) < 0.014
+    ) cut += fromEnd ? -1 : 1;
+    if (cut === (fromEnd ? list.length - 1 : 0)) return list;
+    const cluster = fromEnd ? list.slice(cut) : list.slice(0, cut + 1);
+    const centroid = {
+      x: cluster.reduce((s, p) => s + p.x, 0) / cluster.length,
+      y: cluster.reduce((s, p) => s + p.y, 0) / cluster.length,
+    };
+    return fromEnd ? [...list.slice(0, cut), centroid] : [centroid, ...list.slice(cut + 1)];
+  };
+  pts = collapseEnd(collapseEnd(pts, true), false);
+  // Closure overshoot: the hand carries past the start corner along
+  // the first edge before resting. That tail is not part of the
+  // shape; cut the stroke where it first came back to its start.
+  {
+    const total = pathLength(pts);
+    let travelled = 0;
+    for (let i = 1; i < pts.length - 1; i += 1) {
+      travelled += dist(pts[i - 1], pts[i]);
+      if (travelled > 0.55 * total && dist(pts[i], pts[0]) < 0.025 && total - travelled < 0.3 * total) {
+        pts = pts.slice(0, i + 1);
+        break;
+      }
+    }
   }
-  while (pts.length > 5 && dist(pts[0], pts[1]) < 0.0035) pts = pts.slice(1);
 
   const length = pathLength(pts);
   const box = bounds(pts);
   const diag = Math.hypot(box.w, box.h);
   // Smaller than this is handwriting: a letter "o", a dot, a tick.
-  if (length < 0.045 || diag < 0.04) return null;
+  if (length < 0.04 || diag < 0.032) return null;
 
   const finish = (kind: SmartShapeKind, clean: Pt[], score: number): SmartShape => ({
     kind,
@@ -265,24 +379,24 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
     const oneBarb = (tail: Pt, tip: Pt, barbEnd: Pt) => {
       const shaft = dist(tail, tip);
       const barbLength = dist(tip, barbEnd);
-      if (shaft < 0.06) return null;
-      if (barbLength < 0.16 * shaft || barbLength > 0.58 * shaft) return null;
+      if (shaft < 0.05) return null;
+      if (barbLength < 0.13 * shaft || barbLength > 0.68 * shaft) return null;
       // The barb leaves the tip back toward the tail, folded against
       // the shaft: the interior angle at the tip is acute, where a
       // corner of handwriting (an "L", a "7") is near a right angle.
       const interior = angleAt(tip, tail, barbEnd);
-      if (interior < 12 || interior > 68) return null;
+      if (interior < 10 || interior > 75) return null;
       return build(tail, tip, barbLength, interior / 180);
     };
     if (verts.length === 3) return oneBarb(verts[0], verts[1], verts[2]);
     if (verts.length === 5) {
       const [tail, tip, barb1, tipAgain, barb2] = verts;
       const shaft = dist(tail, tip);
-      if (shaft < 0.06 || dist(tip, tipAgain) > 0.3 * shaft) return null;
+      if (shaft < 0.05 || dist(tip, tipAgain) > 0.35 * shaft) return null;
       const first = oneBarb(tail, tip, barb1);
       if (!first) return null;
       const barbLength = (dist(tip, barb1) + dist(tipAgain, barb2)) / 2;
-      if (dist(tipAgain, barb2) < 0.14 * shaft || dist(tipAgain, barb2) > 0.62 * shaft) return null;
+      if (dist(tipAgain, barb2) < 0.12 * shaft || dist(tipAgain, barb2) > 0.7 * shaft) return null;
       const midTip = { x: (tip.x + tipAgain.x) / 2, y: (tip.y + tipAgain.y) / 2 };
       return build(tail, midTip, barbLength, first.score);
     }
@@ -298,7 +412,7 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
   const start = pts[0];
   const end = pts[pts.length - 1];
   const chord = dist(start, end);
-  if (chord >= 0.05 && length / chord <= 1.09) {
+  if (chord >= 0.045 && length / chord <= 1.14) {
     const sampled = resample(pts, 48);
     const cx = sampled.reduce((s, p) => s + p.x, 0) / sampled.length;
     const cy = sampled.reduce((s, p) => s + p.y, 0) / sampled.length;
@@ -318,7 +432,7 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
       sumDev += dev;
     }
     const meanDev = sumDev / sampled.length;
-    if (maxDev <= Math.max(0.005, chord * 0.032) && meanDev <= chord * 0.013) {
+    if (maxDev <= Math.max(0.009, chord * 0.045) && meanDev <= chord * 0.018) {
       const project = (p: Pt) => (p.x - cx) * dir.x + (p.y - cy) * dir.y;
       const t0 = project(start);
       const t1 = project(end);
@@ -340,12 +454,12 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
 
   // ── Closed shapes ──────────────────────────────────────────────────
   const closure = dist(start, end);
-  if (closure > Math.max(0.02, 0.22 * Math.min(box.w, box.h))) return null;
-  if (box.w < 0.035 || box.h < 0.03) return null;
+  if (closure > Math.max(0.035, 0.38 * Math.min(box.w, box.h))) return null;
+  if (box.w < 0.028 || box.h < 0.024) return null;
   // A closed outline's length is about its perimeter. Much longer is
   // a spiral or a scribble that happened to end near its start.
   const perimeterScale = box.w + box.h;
-  if (length < 1.3 * perimeterScale || length > 2.7 * perimeterScale) return null;
+  if (length < 1.15 * perimeterScale || length > 2.9 * perimeterScale) return null;
 
   const sampled = resample(pts, 128);
 
@@ -374,8 +488,8 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
   radialError /= sampled.length;
   const ellipsePerimeter = Math.PI * (radiusX + radiusY);
   const ellipseValid =
-    radialError <= 0.085 && bins.size >= 13 &&
-    length / ellipsePerimeter >= 0.78 && length / ellipsePerimeter <= 1.28;
+    radialError <= 0.105 && bins.size >= 13 &&
+    length / ellipsePerimeter >= 0.72 && length / ellipsePerimeter <= 1.35;
 
   // Polygon candidate: RDP at growing tolerance until the ring is a
   // triangle or a quadrilateral, then judged by how closely the raw
@@ -383,7 +497,7 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
   // coarse simplification is a diamond, becoming a rectangle: the
   // hand's points bulge far from the diamond's chords.
   let polygon: { kind: "triangle" | "rectangle"; verts: Pt[]; score: number } | null = null;
-  for (const factor of [0.028, 0.045, 0.065]) {
+  for (const factor of [0.028, 0.045, 0.065, 0.09, 0.12]) {
     const ring = simplify(pts, diag * factor);
     let verts = ring.length > 1 && dist(ring[0], ring[ring.length - 1]) < diag * 0.08
       ? ring.slice(0, -1)
@@ -405,14 +519,14 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
     }
     if (verts.length !== 3 && verts.length !== 4) continue;
     const fit = polygonFitError(sampled, verts) / diag;
-    if (fit > 0.032) continue;
+    if (fit > 0.05) continue;
     if (verts.length === 3) {
       const sides = [dist(verts[0], verts[1]), dist(verts[1], verts[2]), dist(verts[2], verts[0])];
       const area = Math.abs(
         (verts[1].x - verts[0].x) * (verts[2].y - verts[0].y) -
         (verts[2].x - verts[0].x) * (verts[1].y - verts[0].y),
       ) / 2;
-      if (Math.min(...sides) < 0.28 * diag || area < 0.16 * box.w * box.h) continue;
+      if (Math.min(...sides) < 0.22 * diag || area < 0.12 * box.w * box.h) continue;
       // Level a near-horizontal base / near-vertical side: that is
       // what the hand was aiming at.
       const clean = verts.map((v) => ({ ...v }));
@@ -428,10 +542,10 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
     }
     const angles = verts.map((v, i) =>
       angleAt(v, verts[(i + 3) % 4], verts[(i + 1) % 4]));
-    if (angles.some((a) => a < 58 || a > 122)) continue;
+    if (angles.some((a) => a < 48 || a > 132)) continue;
     const sides = verts.map((v, i) => dist(v, verts[(i + 1) % 4]));
-    if (Math.min(sides[0], sides[2]) / Math.max(sides[0], sides[2]) < 0.5) continue;
-    if (Math.min(sides[1], sides[3]) / Math.max(sides[1], sides[3]) < 0.5) continue;
+    if (Math.min(sides[0], sides[2]) / Math.max(sides[0], sides[2]) < 0.38) continue;
+    if (Math.min(sides[1], sides[3]) / Math.max(sides[1], sides[3]) < 0.38) continue;
     // Regularise: centre plus averaged half-edge vectors, so opposite
     // sides come out parallel and equal however wobbly the hand was.
     const c = {
@@ -615,7 +729,7 @@ export function isScribbleStroke(flat: number[], aspect = 1.294): boolean {
   const raw = isotropicPoints(flat, aspect);
   if (!raw) return false;
   const length = pathLength(raw);
-  if (length < 0.16) return false;
+  if (length < 0.09) return false;
   const sampled = resample(raw, 96);
   const cx = sampled.reduce((s, p) => s + p.x, 0) / sampled.length;
   const cy = sampled.reduce((s, p) => s + p.y, 0) / sampled.length;
@@ -631,7 +745,7 @@ export function isScribbleStroke(flat: number[], aspect = 1.294): boolean {
   const acrossAxis = sampled.map((p) => -(p.x - cx) * axis.y + (p.y - cy) * axis.x);
   const extentAlong = Math.max(...alongAxis) - Math.min(...alongAxis);
   const extentAcross = Math.max(...acrossAxis) - Math.min(...acrossAxis);
-  if (extentAlong < 0.045) return false;
+  if (extentAlong < 0.032) return false;
 
   const box = bounds(raw);
   const diag = Math.hypot(box.w, box.h);
@@ -642,11 +756,15 @@ export function isScribbleStroke(flat: number[], aspect = 1.294): boolean {
   }
 
   const reversalsAlong = axisReversals(alongAxis, extentAlong);
+  // Three full passes always count. Two count when the passes are
+  // spread across a real band — a scratch over a word — while a
+  // double underline's two reversals hug one line (across/along
+  // under a tenth) and stay emphasis.
   if (
-    reversalsAlong >= 3 &&
-    length >= 2.6 * extentAlong &&
-    extentAcross <= 0.7 * extentAlong &&
-    sharpTurns >= 3
+    (reversalsAlong >= 3 || (reversalsAlong >= 2 && extentAcross >= 0.09 * extentAlong)) &&
+    length >= 2.3 * extentAlong &&
+    extentAcross <= 0.75 * extentAlong &&
+    sharpTurns >= 2
   ) return true;
 
   // Zigzag across the writing: teeth that reach both edges of their
@@ -665,11 +783,11 @@ export function isScribbleStroke(flat: number[], aspect = 1.294): boolean {
     }
   }
   return (
-    reversalsAcross >= 4 &&
-    extentAcross >= 0.18 * extentAlong &&
-    length >= 2.0 * extentAlong &&
-    sharpTurns >= 4 &&
-    fullTeeth >= 4
+    reversalsAcross >= 3 &&
+    extentAcross >= 0.15 * extentAlong &&
+    length >= 1.8 * extentAlong &&
+    sharpTurns >= 3 &&
+    fullTeeth >= 3
   );
 }
 
@@ -727,11 +845,11 @@ export function scribbleEraseTargets(
     // A stroke far bigger than the scribble is passing through it,
     // not sitting under it, unless the scribble covers nearly all
     // of it anyway.
-    if (markDiag > 1.9 * scribbleDiag && fraction < 0.8) return;
+    if (markDiag > 2.2 * scribbleDiag && fraction < 0.8) return;
     const centreInside =
       sumX / count >= area.minX && sumX / count <= area.maxX &&
       sumY / count >= area.minY && sumY / count <= area.maxY;
-    if (fraction >= 0.45 || (centreInside && fraction >= 0.25)) targets.push(index);
+    if (fraction >= 0.4 || (centreInside && fraction >= 0.2)) targets.push(index);
   });
   return targets;
 }
