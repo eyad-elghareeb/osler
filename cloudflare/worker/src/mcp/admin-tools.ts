@@ -23,7 +23,7 @@
 
 import { generateInviteCode, inviteCodeHash, parseMintInvite } from "../access";
 import { planUndo, undoCategories, type BatchItemFacts } from "../content-batch-undo";
-import { effectiveRole, parseScopes, ROLES, roleWritePlan, type Role } from "../roles";
+import { effectiveRole, parseScopes, ROLES, roleWritePlan, userSnapshotGuard, type Role } from "../roles";
 import { syncMembership, syncStaffGrant } from "../scope-sync";
 import { parseWindowArg, requireConfirmation, ToolError, type McpCtx, type ToolDef } from "./tools";
 import { parseBooleanFlag, parseOptionalEnum } from "../core";
@@ -332,9 +332,21 @@ export const ADMIN_TOOLS: ToolDef[] = [
       }
       if (!actor.isInstance && newRole !== currentRole) throw new ToolError("Role changes are instance acts; use grant_staff for a cohort-bound grant.");
       const plan = roleWritePlan(newRole as Role);
-      await ctx.env.DB.prepare("UPDATE users SET role = ?, display_name = ?, cohort_id = ?, updated_at = ? WHERE id = ?")
-        .bind(plan.storedRole, displayName, cohortId, Date.now(), id)
+      // Guarded on the snapshot read above (roles.ts), like the panel
+      // twin: absent fields were filled from that row, so a bare
+      // WHERE id = ? let a stale rename overwrite an edit that landed
+      // in between — racing a promotion to admin it demoted the new
+      // admin back to student, racing a scope removal it re-granted
+      // content_admin. Zero rows changed refuses, nothing else runs.
+      const guard = userSnapshotGuard(user);
+      const written = await ctx.env.DB.prepare(
+        `UPDATE users SET role = ?, display_name = ?, cohort_id = ?, updated_at = ? WHERE id = ? AND ${guard.clause}`,
+      )
+        .bind(plan.storedRole, displayName, cohortId, Date.now(), id, ...guard.binds)
         .run();
+      if (((written as any)?.meta?.changes ?? 0) === 0) {
+        throw new ToolError("That account changed since it was read. Re-read it and re-apply the edit — nothing was written.");
+      }
       if (plan.scope) {
         await ctx.env.DB.prepare("INSERT OR IGNORE INTO user_scopes (user_id, scope, granted_at, granted_by) VALUES (?, ?, ?, ?)")
           .bind(id, plan.scope, Date.now(), ctx.userId)

@@ -115,6 +115,41 @@ export function roleWritePlan(role: Role): RoleWritePlan {
   return { storedRole: "student", scope: null };
 }
 
+/** The WHERE guard that makes a user edit land on the account it read,
+ *  so both write paths (panel PATCH, MCP update_user) agree. Both doors
+ *  fill every absent field from the row they read, so a bare
+ *  `WHERE id = ?` let a stale edit overwrite one that landed in
+ *  between: a name-only edit racing a demotion re-promoted the account
+ *  and re-synced its staff grant. The snapshot fields (not updated_at
+ *  alone) are the guard, so a race inside the same millisecond is
+ *  still caught; IS keeps NULL name/cohort comparable. The scope-row
+ *  term is what catches a content_admin demotion, which moves neither
+ *  the stored role nor necessarily updated_at — but it is only added
+ *  when the read actually carried `_scopes`, because on a pre-0042
+ *  instance the table does not exist and naming it would break edits
+ *  that work today. Zero rows changed means the account moved: the
+ *  caller refuses and writes nothing else. */
+export function userSnapshotGuard(user: {
+  role?: unknown;
+  display_name?: unknown;
+  cohort_id?: unknown;
+  updated_at?: unknown;
+  _scopes?: unknown;
+}): { clause: string; binds: unknown[] } {
+  const binds: unknown[] = [
+    user.role ?? null,
+    user.display_name ?? null,
+    user.cohort_id ?? null,
+    user.updated_at ?? null,
+  ];
+  let clause = "role IS ? AND display_name IS ? AND cohort_id IS ? AND updated_at IS ?";
+  if ("_scopes" in user) {
+    clause += " AND EXISTS (SELECT 1 FROM user_scopes WHERE user_id = users.id AND scope = 'content_admin') = ?";
+    binds.push(parseScopes(user._scopes).includes("content_admin") ? 1 : 0);
+  }
+  return { clause, binds };
+}
+
 /** True only for the one failure the scope fallback exists for: the table is
  *  not there yet, because migration 0042 has not run on this instance.
  *
