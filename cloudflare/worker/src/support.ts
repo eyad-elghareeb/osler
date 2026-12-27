@@ -269,11 +269,17 @@ export async function handleSupportThreadGet(request: Request, env: Env, session
  */
 export async function allocateTicketNumber(db: D1Database): Promise<number | null> {
   try {
-    await db
-      .prepare("INSERT OR IGNORE INTO counters (name, next) VALUES ('ticket', COALESCE((SELECT MAX(ticket_no) + 1 FROM support_tickets), 1))")
-      .run();
+    // One statement, not seed-then-increment: the insert arm seeds one
+    // past the highest numbered ticket (so RETURNING next - 1 hands
+    // out that number), the conflict arm increments the standing
+    // counter. Either way the allocation is atomic.
     const row = await db
-      .prepare("UPDATE counters SET next = next + 1 WHERE name = 'ticket' RETURNING next - 1 AS n")
+      .prepare(
+        `INSERT INTO counters (name, next)
+         VALUES ('ticket', COALESCE((SELECT MAX(ticket_no) + 2 FROM support_tickets), 2))
+         ON CONFLICT(name) DO UPDATE SET next = next + 1
+         RETURNING next - 1 AS n`,
+      )
       .first<{ n: number }>();
     const n = Number(row?.n);
     return Number.isSafeInteger(n) && n > 0 ? n : null;

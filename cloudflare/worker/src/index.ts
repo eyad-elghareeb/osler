@@ -201,7 +201,7 @@ import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type Vital
 import { validGatewayBaseUrl, validWebhookUrl, webhookSubscribes } from "./webhook-url";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
-import { fanOut, isPushEndpoint, parsePushPreferenceFlags, pushConfigured, pushCopy } from "./push";
+import { fanOut, isPushEndpoint, parsePushPreferenceFlags, pushConfigured, pushCopy, readPushConfigState } from "./push";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
 import { measureR2Bytes } from "./r2-size";
 import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove, folderNodeTitle, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "./r2-keys";
@@ -223,7 +223,7 @@ import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
 import { QBANK_STATS_MAX_BATCH, sanitizeStatsId, writeQuestionStats } from "./question-stats-write";
 import { RATE_LIMIT_MAX, type RateLimitBucket } from "./rate-buckets";
 import { handleVoiceRoutes } from "./voice";
-import { callAiWorker, handleAiRoutes, resetAiKeyCaches, type AiRouteCtx } from "./ai";
+import { callAiWorker, handleAiRoutes, resetAiKeyCaches, saveAccountGeminiSettings, type AiRouteCtx } from "./ai";
 import { handleDecisionsGrading } from "./ai-decisions";
 import {
   isStagedKey,
@@ -4508,10 +4508,8 @@ export default {
         // existing saved key — clearing is explicit via the DELETE endpoint.
         // COALESCE(?, gemini_api_key) keeps the stored key when the bound
         // value is NULL.
-        const before = await env.DB.prepare("SELECT gemini_api_key FROM users WHERE id = ?").bind(session.user.id).first<any>();
-        const hasKey = apiKey.length > 0 || !!before?.gemini_api_key;
         const storedKey = apiKey ? await encryptField(apiKey, env.GEMINI_ENCRYPTION_KEY) : null;
-        await env.DB.prepare("UPDATE users SET gemini_api_key = COALESCE(?, gemini_api_key), gemini_model = ?, gemini_max_wait = ?, updated_at = ? WHERE id = ?").bind(storedKey, model, maxWait, now(), session.user.id).run();
+        const hasKey = await saveAccountGeminiSettings(env.DB, session.user.id, { storedKey, model, maxWait, nowMs: now() });
         return json({ ok: true, hasKey }, 200, origin, log);
       }
       if (request.method === "DELETE" && url.pathname === "/v1/account/gemini-key") {
@@ -4522,9 +4520,8 @@ export default {
       // ── Web Push ──
       if (request.method === "GET" && url.pathname === "/v1/push/config") {
         if (!rateLimitUser(session.user.id, "student_read_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
-        const prefs = await env.DB.prepare("SELECT content_enabled, review_enabled, reminder_time, timezone FROM push_preferences WHERE user_id = ?").bind(session.user.id).first<any>().catch(() => null);
-        const subs = await env.DB.prepare("SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?").bind(session.user.id).first<any>().catch(() => null);
-        return json({ enabled: pushConfigured(env), publicKey: pushConfigured(env) ? env.VAPID_PUBLIC_KEY : null, subscriptions: Number(subs?.n ?? 0), preferences: prefs ? { contentEnabled: !!prefs.content_enabled, reviewEnabled: !!prefs.review_enabled, reminderTime: prefs.reminder_time, timezone: prefs.timezone } : null }, 200, origin, log);
+        const state = await readPushConfigState(env.DB, session.user.id);
+        return json({ enabled: pushConfigured(env), publicKey: pushConfigured(env) ? env.VAPID_PUBLIC_KEY : null, subscriptions: state.subscriptions, preferences: state.preferences }, 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/push/subscriptions") {
         if (!pushConfigured(env)) return json({ error: "Push notifications are not configured on this instance" }, 503, origin, log);
