@@ -214,7 +214,22 @@ type Parsed<T> = { ok: true; value: T } | { ok: false; error: string; code: stri
  *  content tier — which only an instance admin may mint (mayGrant). */
 export function parseGrantInput(body: unknown): Parsed<GrantInput> {
   const raw = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
-  const userId = (typeof raw.userId === "string" ? raw.userId : typeof raw.username === "string" ? raw.username : "").trim();
+  // The grantee is an identity, and this grant can mint an admin: a
+  // present-but-non-string userId used to fall through to username,
+  // and naming both with different values silently granted the
+  // userId one. Either spelling alone still works (the panel sends
+  // one); two different names refuse instead of picking a winner.
+  for (const key of ["userId", "username"] as const) {
+    if (raw[key] !== undefined && raw[key] !== null && typeof raw[key] !== "string") {
+      return { ok: false, error: `${key} must be a string`, code: "grant_user_required" };
+    }
+  }
+  const namedId = typeof raw.userId === "string" ? raw.userId.trim() : "";
+  const namedUsername = typeof raw.username === "string" ? raw.username.trim() : "";
+  if (namedId && namedUsername && namedId !== namedUsername) {
+    return { ok: false, error: "userId and username name different accounts", code: "grant_user_ambiguous" };
+  }
+  const userId = namedId || namedUsername;
   if (!userId || userId.length > 128) return { ok: false, error: "userId is required", code: "grant_user_required" };
   const role = raw.role;
   if (role !== "instance_admin" && role !== "batch_admin" && role !== "content_admin") {
@@ -232,7 +247,13 @@ export function parseGrantInput(body: unknown): Parsed<GrantInput> {
   if (role === "batch_admin" && cohortId === null) {
     return { ok: false, error: "batch_admin must name its cohort", code: "grant_cohort_required" };
   }
-  const note = typeof raw.note === "string" ? raw.note.trim().slice(0, 200) || null : null;
+  if (raw.note !== undefined && raw.note !== null && typeof raw.note !== "string") {
+    return { ok: false, error: "note must be a string", code: "grant_note_invalid" };
+  }
+  if (typeof raw.note === "string" && raw.note.trim().length > 200) {
+    return { ok: false, error: "note must be at most 200 characters", code: "grant_note_invalid" };
+  }
+  const note = typeof raw.note === "string" ? raw.note.trim() || null : null;
   return { ok: true, value: { userId, role, cohortId, note } };
 }
 

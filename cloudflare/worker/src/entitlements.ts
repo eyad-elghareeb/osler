@@ -469,10 +469,20 @@ export function parseGrant(body: unknown, billing: BillingSettings, nowMs: numbe
   const raw = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
   const subjectType = raw.subjectType === "cohort" ? "cohort" : raw.subjectType === "user" ? "user" : null;
   if (!subjectType) return { ok: false, error: "subjectType must be user or cohort" };
-  const subjectId = text(raw.subjectId, 80);
-  if (!subjectId) return { ok: false, error: "subjectId is required" };
+  // Identity fields are refused past their ceiling, never clipped:
+  // text() cut subjectId at 80, planId at 40 and packId at 160, so a
+  // grant could land on the subject/plan/pack sharing that prefix
+  // while answering ok — paid access for the wrong name.
+  if (typeof raw.subjectId !== "string" || !raw.subjectId.trim()) return { ok: false, error: "subjectId is required" };
+  if (raw.subjectId.trim().length > 80) return { ok: false, error: "subjectId must be at most 80 characters" };
+  const subjectId = raw.subjectId.trim();
   const kind = raw.kind === "pack" ? "pack" : raw.kind === "plan" ? "plan" : null;
   if (!kind) return { ok: false, error: "kind must be plan or pack" };
+  const itemRaw = kind === "plan" ? raw.planId : raw.packId;
+  const itemMax = kind === "plan" ? MAX_PLAN_ID : MAX_PACK_ID;
+  if (typeof itemRaw === "string" && itemRaw.trim().length > itemMax) {
+    return { ok: false, error: `${kind === "plan" ? "planId" : "packId"} must be at most ${itemMax} characters` };
+  }
   const itemKey = kind === "plan" ? text(raw.planId, MAX_PLAN_ID).toLowerCase() : normalizePackId(raw.packId) ?? "";
   if (!itemKey) return { ok: false, error: kind === "plan" ? "planId is required" : "packId is required" };
   if (kind === "plan" && !billing.plans.some((plan) => plan.id === itemKey)) return { ok: false, error: "Unknown plan" };
@@ -489,11 +499,30 @@ export function parseGrant(body: unknown, billing: BillingSettings, nowMs: numbe
     if (days > MAX_GRANT_DAYS) return { ok: false, error: `expiresInDays must be at most ${MAX_GRANT_DAYS}` };
     expiresAt = nowMs + Math.floor(days * 86_400_000);
   }
+  if (raw.note !== undefined && raw.note !== null && typeof raw.note !== "string") {
+    return { ok: false, error: "note must be a string" };
+  }
+  if (typeof raw.note === "string" && raw.note.trim().length > 200) {
+    return { ok: false, error: "note must be at most 200 characters" };
+  }
   const note = text(raw.note, 200) || null;
   // Optional scope: the batch/semester this grant was sold for. A cohort
   // subject IS its scope, so a cohort grant's cohort is the subject
   // itself unless the admin narrows it to one semester of it. Slugs only;
   // the route additionally checks the pair against the registry.
+  // A present-but-non-string scope used to drop to null — an
+  // instance-wide grant where a batch-scoped one was asked for — and
+  // text() clipped a long slug to a valid 63-char one, re-pointing
+  // the grant at the batch/semester sharing the prefix.
+  for (const key of ["cohortId", "semesterId"] as const) {
+    const value = raw[key];
+    if (value !== undefined && value !== null && typeof value !== "string") {
+      return { ok: false, error: `${key} must be a string` };
+    }
+    if (typeof value === "string" && value.trim().length > 63) {
+      return { ok: false, error: `${key} must be at most 63 characters` };
+    }
+  }
   const cohortRaw = text(raw.cohortId, 63).toLowerCase();
   const semesterRaw = text(raw.semesterId, 63).toLowerCase();
   if (cohortRaw && !SCOPE_SLUG.test(cohortRaw)) return { ok: false, error: "cohortId must be a cohort slug" };
