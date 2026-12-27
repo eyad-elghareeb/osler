@@ -875,7 +875,7 @@ export function EditorView({
           onChange={(e) => onUpdate({ title: e.target.value })}
           placeholder={t("qbank.notes.editor.titlePlaceholder")}
           className={cn(
-            "w-full bg-transparent outline-none placeholder:text-muted-foreground/60",
+            "w-full min-h-9 bg-transparent outline-none placeholder:text-muted-foreground/60",
             wide ? "text-lg font-bold tracking-tight" : "text-base font-semibold",
           )}
         />
@@ -887,7 +887,7 @@ export function EditorView({
             onValueChange={(v) => onUpdate({ folderId: v === "unfiled" ? null : v })}
           >
             <SelectTrigger
-              className="h-7 flex-1 min-w-0 text-2xs rounded-lg border-border"
+              className="h-9 flex-1 min-w-0 text-xs rounded-lg border-border"
               aria-label={t("qbank.notes.editor.folder")}
             >
               <SelectValue />
@@ -908,15 +908,15 @@ export function EditorView({
           {note.tags.map((tag) => (
             <span
               key={tag}
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-muted text-2xs text-foreground"
+              className="inline-flex items-center gap-1 ps-2 pe-1 py-0.5 rounded-full bg-muted text-xs text-foreground"
             >
               {tag}
               <button
                 onClick={() => onRemoveTag(tag)}
                 aria-label={t("notes.page.removeTag")}
-                className="size-3 rounded hover:bg-muted-foreground/20 flex items-center justify-center"
+                className="size-6 rounded-full hover:bg-muted-foreground/20 flex items-center justify-center"
               >
-                <X className="size-2.5" />
+                <X className="size-3.5" />
               </button>
             </span>
           ))}
@@ -938,7 +938,7 @@ export function EditorView({
             autoCorrect="off"
             autoCapitalize="off"
             spellCheck={false}
-            className="flex-1 min-w-[80px] bg-transparent outline-none text-2xs placeholder:text-muted-foreground"
+            className="flex-1 min-w-[80px] min-h-8 bg-transparent outline-none text-sm placeholder:text-muted-foreground"
           />
         </div>
       </div>

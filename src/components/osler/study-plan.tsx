@@ -181,14 +181,31 @@ export function StudyPlan() {
                 ))}
               </ul>
             )}
+            {/* The primary fill belongs to the first slice that can
+                actually start. It used to sit on due reviews
+                unconditionally, so a student with nothing due saw a
+                faded disabled primary button as the loudest element and
+                the actionable library session as a quiet outline. */}
             <div className="mt-4 flex flex-wrap gap-2">
-              <Button onClick={() => start("flashcards")} disabled={plan.due === 0}>
+              <Button
+                variant={plan.due > 0 ? "default" : "outline"}
+                onClick={() => start("flashcards")}
+                disabled={plan.due === 0}
+              >
                 {t("plan.startDue", { n: plan.due })}
               </Button>
-              <Button variant="outline" onClick={() => start("qbank", "tracker")} disabled={plan.weak === 0}>
+              <Button
+                variant={plan.due === 0 && plan.weak > 0 ? "default" : "outline"}
+                onClick={() => start("qbank", "tracker")}
+                disabled={plan.weak === 0}
+              >
                 {t("plan.startWeak", { n: plan.weak })}
               </Button>
-              <Button variant="outline" onClick={() => start("library")} disabled={plan.fresh === 0}>
+              <Button
+                variant={plan.due === 0 && plan.weak === 0 && plan.fresh > 0 ? "default" : "outline"}
+                onClick={() => start("library")}
+                disabled={plan.fresh === 0}
+              >
                 {t("plan.startFresh", { n: plan.fresh })}
               </Button>
             </div>

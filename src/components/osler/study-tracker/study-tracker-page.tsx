@@ -341,7 +341,7 @@ export function StudyTrackerPage() {
               )}
             </div>
             {board.subjects.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("studyTracker.filter.label")}>
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t("studyTracker.filter.label")}>
                 <FilterChip
                   active={subjectFilter === null}
                   onClick={() => { haptic("selection"); setSubjectFilter(null); }}
@@ -452,7 +452,7 @@ function FilterChip({ active, color, label, onClick }: { active: boolean; color?
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors",
+        "inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors",
         active ? "border-foreground bg-foreground text-background" : "border-border bg-card text-muted-foreground hover:text-foreground",
       )}
     >
@@ -484,7 +484,7 @@ function BoardMenu({
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="iconSm" aria-label={t("studyTracker.board.menu")}>
+          <Button variant="ghost" size="icon" aria-label={t("studyTracker.board.menu")}>
             <MoreHorizontal className="size-4" />
           </Button>
         </DropdownMenuTrigger>

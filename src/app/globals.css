@@ -4665,9 +4665,12 @@ html.osler-ar body,
   border-radius: 0.6875rem 0.6875rem 0 0;
 }
 .osler-milkdown-editor .milkdown .milkdown-top-bar .top-bar-item {
-  width: 28px;
-  height: 28px;
-  margin: 4px;
+  /* 32px in a 36px pitch (was 28px): the coarse-pointer 44px halo still
+     overlaps neighbours slightly in this dense bar, but the visible
+     target is a finger-sized one now. */
+  width: 32px;
+  height: 32px;
+  margin: 2px;
   padding: 4px;
   border-radius: 4px;
   cursor: pointer;

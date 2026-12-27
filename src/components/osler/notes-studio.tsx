@@ -53,6 +53,7 @@ import {
 import { PageHeader, SectionHeading, EmptyState, LoadingState } from "./ui-primitives";
 import { AnnotationsFromReading } from "./annotations-dock";
 import { NavigationStack } from "./navigation-stack";
+import { setImmersiveMode } from "./immersive-mode";
 import { useI18n } from "./i18n-provider";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
@@ -215,6 +216,16 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   // ── Editor draft (shared hook: debounced save + flush on exit) ────
   const { activeNote, setActiveNote, saving, saveFailed, retrySave, updateActive, flushSave, cancelPendingSave, externalChange, loadExternalChange, keepMineAsCopy } = useNoteDraft();
   const [view, setView] = React.useState<"grid" | "editor">("grid");
+  // The editor is a fullscreen scene with its own Done header, but it is
+  // not an .osler-page scroller, so the floating phone header (117px) and
+  // tab bar painted straight over its header and title input — Done and
+  // the title were visible in the DOM and unreachable under the search
+  // pill (hit-tested 2026-12-28). Immersive mode, as flashcard study and
+  // the library file view already use, hides the shell chrome instead.
+  React.useEffect(() => {
+    setImmersiveMode(view === "editor");
+    return () => setImmersiveMode(false);
+  }, [view]);
   const [tagInput, setTagInput] = React.useState("");
   const [confirmDeleteNote, setConfirmDeleteNote] = React.useState(false);
 
@@ -729,18 +740,19 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
             <div className="ms-auto flex items-center gap-1">
               <Button
                 variant="ghost"
-                size="iconSm"
+                size="icon"
                 onClick={() => {
                   haptic("light");
                   downloadNoteMarkdown(activeNote);
                 }}
                 title={t("qbank.notes.export")}
+                aria-label={t("qbank.notes.export")}
               >
                 <Download className="size-4" />
               </Button>
               <Button
                 variant="ghost"
-                size="iconSm"
+                size="icon"
                 onClick={() => {
                   if (confirmDeleteNote) {
                     void handleDeleteNote(activeNote.id);
@@ -752,6 +764,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
                   confirmTimerRef.current = setTimeout(() => setConfirmDeleteNote(false), 2500);
                 }}
                 title={t("qbank.notes.editor.delete")}
+                aria-label={t("qbank.notes.editor.delete")}
                 className={cn(
                   confirmDeleteNote ? "text-destructive hover:text-destructive" : "text-muted-foreground",
                 )}

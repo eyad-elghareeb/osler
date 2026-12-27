@@ -3531,6 +3531,21 @@ export const ar = {
     "editor.callout.mnemonic": "جالب ذاكرية",
     "editor.wordCount": "{n}",
     "editor.dropToUpload": "أفلت الصور للرفع",
+    "editor.toolbar.heading": "نمط العنوان",
+    "editor.toolbar.bold": "عريض",
+    "editor.toolbar.italic": "مائل",
+    "editor.toolbar.strikethrough": "يتوسطه خط",
+    "editor.toolbar.code": "كود مضمّن",
+    "editor.toolbar.bulletList": "قائمة نقطية",
+    "editor.toolbar.orderedList": "قائمة مرقمة",
+    "editor.toolbar.taskList": "قائمة مهام",
+    "editor.toolbar.link": "إدراج رابط",
+    "editor.toolbar.image": "إدراج صورة",
+    "editor.toolbar.table": "إدراج جدول",
+    "editor.toolbar.codeBlock": "كتلة كود",
+    "editor.toolbar.math": "معادلة",
+    "editor.toolbar.quote": "اقتباس",
+    "editor.toolbar.divider": "فاصل",
 
     // ── محرر JSON ─────────────────────────────────────────────────────────
     

@@ -657,6 +657,66 @@ export function MilkdownEditor({
     };
   }, []);
 
+  // Crepe's top bar renders icon-only buttons with no accessible name and
+  // its item API carries no label, so a screen reader announced fourteen
+  // bare "button"s in the notes/article toolbar (measured 2026-12-28).
+  // Name them here, in Crepe's documented group order (formatting, list,
+  // insert, block, more), accounting for the conditional image item and
+  // the mermaid/embed items this component appends to Insert. The count
+  // guard means a future Crepe reorder leaves buttons unnamed rather
+  // than wrongly named.
+  React.useEffect(() => {
+    if (!enableTopBar) return;
+    const labels = [
+      t("editor.toolbar.bold"),
+      t("editor.toolbar.italic"),
+      t("editor.toolbar.strikethrough"),
+      t("editor.toolbar.code"),
+      t("editor.toolbar.bulletList"),
+      t("editor.toolbar.orderedList"),
+      t("editor.toolbar.taskList"),
+      t("editor.toolbar.link"),
+      ...(enableImageUpload ? [t("editor.toolbar.image")] : []),
+      t("editor.toolbar.table"),
+      ...(enableMermaid ? [t("editor.mermaid.insertSlash")] : []),
+      ...(enableEmbeds ? [t("editor.embed.insertIframe")] : []),
+      t("editor.toolbar.codeBlock"),
+      t("editor.toolbar.math"),
+      t("editor.toolbar.quote"),
+      t("editor.toolbar.divider"),
+    ];
+    const labelBar = () => {
+      const root = wrapperRef.current;
+      if (!root) return;
+      const items = root.querySelectorAll<HTMLButtonElement>(".milkdown-top-bar .top-bar-item");
+      if (items.length === labels.length) {
+        items.forEach((item, i) => {
+          if (item.getAttribute("aria-label") !== labels[i]) {
+            item.setAttribute("aria-label", labels[i]);
+            item.setAttribute("title", labels[i]);
+          }
+        });
+      }
+      // The two selectors show their current value ("Paragraph", "Note")
+      // but never what they select.
+      const selectors = root.querySelectorAll<HTMLButtonElement>(".milkdown-top-bar .top-bar-heading-button");
+      const selectorLabels = [t("editor.toolbar.heading"), t("editor.callout.group")];
+      selectors.forEach((selector, i) => {
+        const name = selectorLabels[i];
+        if (name && selector.getAttribute("aria-label") !== name) {
+          selector.setAttribute("aria-label", name);
+          selector.setAttribute("title", name);
+        }
+      });
+    };
+    labelBar();
+    const observer = new MutationObserver(labelBar);
+    if (wrapperRef.current) {
+      observer.observe(wrapperRef.current, { childList: true, subtree: true });
+    }
+    return () => observer.disconnect();
+  }, [enableTopBar, enableImageUpload, enableMermaid, enableEmbeds, t]);
+
   const canUpload = enableImageUpload && !!(r2KeyBase || rawR2Key);
 
   const handleImageFiles = React.useCallback(
