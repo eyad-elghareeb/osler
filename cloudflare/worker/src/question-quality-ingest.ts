@@ -145,18 +145,32 @@ function completedSessions(records: Record<string, SessionRecord>, cap: number):
     out.push({ id: typeof record.id === "string" && record.id ? record.id : id, record });
   }
   out.sort((a, b) => (Number(b.record.completedAt) || 0) - (Number(a.record.completedAt) || 0));
-  return out.slice(0, cap);
+  // The same session can ride one push under two record keys (a restore
+  // merging documents). It is one sitting: counting it twice spent the
+  // contribution budget twice and reported double items, even though
+  // the source guard kept the counters themselves single.
+  const seenIds = new Set<string>();
+  return out.filter((c) => !seenIds.has(c.id) && (seenIds.add(c.id), true)).slice(0, cap);
 }
 
 /** Sessions in `candidates` that have no source row yet. */
 async function uncountedSessions(deps: ItemStatsDeps, userId: string, candidates: Array<{ id: string; record: SessionRecord }>): Promise<Array<{ id: string; record: SessionRecord }>> {
   if (!candidates.length) return [];
-  const ids = candidates.map((c) => c.id);
-  const rows = await deps.db
-    .prepare(`SELECT session_id FROM question_item_sources WHERE user_id = ? AND session_id IN (${ids.map(() => "?").join(",")})`)
-    .bind(userId, ...ids)
-    .all<{ session_id: string }>();
-  const seen = new Set((rows.results || []).map((r) => r.session_id));
+  // Chunked under D1's 100-bind ceiling: the backfill page is 200
+  // sessions, and one IN list for the page bound 201 parameters, which
+  // D1 refuses — the whole page counted nothing, silently, every run.
+  const statements: D1PreparedStatement[] = [];
+  for (let i = 0; i < candidates.length; i += 90) {
+    const chunk = candidates.slice(i, i + 90);
+    statements.push(deps.db.prepare(
+      `SELECT session_id FROM question_item_sources WHERE user_id = ? AND session_id IN (${chunk.map(() => "?").join(",")})`,
+    ).bind(userId, ...chunk.map((c) => c.id)));
+  }
+  const results = await deps.db.batch<{ session_id: string }>(statements);
+  const seen = new Set<string>();
+  for (const rows of results) {
+    for (const r of rows.results || []) seen.add(r.session_id);
+  }
   return candidates.filter((c) => !seen.has(c.id));
 }
 
@@ -187,10 +201,13 @@ export async function ingestSessionItemStats(
       }
       if (record.packUid) packUids.add(record.packUid);
     }
-    for (const uid of packUids) {
+    // In parallel: the packs in one push are independent registry+R2
+    // reads (coalesced and cached per pack), and loading them one after
+    // another serialised a pooled session's keys behind each other.
+    await Promise.all([...packUids].map(async (uid) => {
       const key = await loadPackAnswerKey(deps, uid);
       if (key) keys.set(uid, key);
-    }
+    }));
     if (!keys.size) return empty;
 
     const nowMs = opts.nowMs ?? deps.now();
@@ -211,66 +228,83 @@ export async function ingestSessionItemStats(
     if (!usable.length) return empty;
 
     const statements: D1PreparedStatement[] = [];
+    const sourceRows: unknown[][] = [];
     let itemRows = 0;
-    // Matrices start as a full zero grid so every json_set path below is an
-    // in-range update rather than an append.
-    const zeroMatrix = JSON.stringify(emptyOptionMatrix());
-    const zeroTimes = JSON.stringify(emptyTimeHistogram());
+    // Legacy rows can carry a short matrix (written before the full
+    // grid); the conflict side pads before incrementing, the same shape
+    // attempts.ts uses, so a cell past the stored length still lands.
+    const zeroRow = JSON.stringify(new Array(10).fill(0));
+    const padOptions = `(CASE WHEN json_valid(options_json) AND json_type(options_json) = 'array' AND json_array_length(options_json) >= 12 THEN options_json ELSE (SELECT json_group_array(json(value)) FROM (SELECT value FROM json_each(json_insert(CASE WHEN json_valid(options_json) AND json_type(options_json) = 'array' THEN options_json ELSE '[]' END${", '$[#]', json(?)".repeat(12)})) LIMIT 12)) END)`;
+    const padTimes = `(CASE WHEN json_valid(time_json) AND json_type(time_json) = 'array' AND json_array_length(time_json) >= 5 THEN time_json ELSE (SELECT json_group_array(value) FROM (SELECT value FROM json_each(json_insert(CASE WHEN json_valid(time_json) AND json_type(time_json) = 'array' THEN time_json ELSE '[]' END${", '$[#]', 0".repeat(5)})) LIMIT 5)) END)`;
     for (const session of usable) {
       const counters = sessionItemCounters(session.deltas);
       for (const c of counters) {
         itemRows += 1;
-        // Create the row if this item is new; a conflict writes nothing, so
-        // the steady state stays one billed row per item per session.
+        // One guarded upsert per item instead of insert-or-ignore plus
+        // UPDATE: a 40-item session sent 80 counter statements to write
+        // 40 rows. The INSERT side carries the delta itself, matrices
+        // at full grid, so a new row is born counted; the conflict
+        // side increments in place. The NOT EXISTS guard rides the
+        // SELECT, so a session a concurrent push already counted
+        // inserts nothing and updates nothing — and no longer leaves
+        // a zero row behind for an item it never counted. Billed rows
+        // are unchanged: one row written per item either way.
+        const initialOptions = emptyOptionMatrix();
+        for (const cell of c.cells) initialOptions[cell.option][cell.bucket] += 1;
+        const initialTimes = emptyTimeHistogram();
+        if (c.timeBucket != null) initialTimes[c.timeBucket] += 1;
+        // Nested json_set, one expression: the old UPDATE assigned
+        // options_json once per cell and SQLite kept only the last
+        // assignment, so a multi-select item recorded just one of its
+        // chosen options. Each cell extracts from the stored column
+        // (set once, a missing legacy cell reads null -> 0) and the
+        // padded base is embedded only once.
+        let optionsExpr = padOptions;
+        for (const cell of c.cells) {
+          const path = `'$[${cell.option}][${cell.bucket}]'`;
+          optionsExpr = `json_set(${optionsExpr}, ${path}, COALESCE(json_extract(options_json, ${path}), 0) + 1)`;
+        }
+        let timesExpr = padTimes;
+        if (c.timeBucket != null) {
+          const path = `'$[${c.timeBucket}]'`;
+          timesExpr = `json_set(${timesExpr}, ${path}, COALESCE(json_extract(time_json, ${path}), 0) + 1)`;
+        }
         statements.push(
           deps.db.prepare(
             `INSERT INTO question_item_stats
                (pack_uid, item_id, attempts, correct, wrong, skipped, ms_sum, ms_count, flag_count, revealed_count, options_json, time_json, updated_at)
-             VALUES (?, ?, 0, 0, 0, 0, 0, 0, 0, 0, ?, ?, ?)
-             ON CONFLICT(pack_uid, item_id) DO NOTHING`
-          ).bind(c.packUid, c.itemId, zeroMatrix, zeroTimes, nowMs),
-        );
-        // Counters as increments and each affected matrix cell incremented IN
-        // PLACE with json_set: one statement, one billed write, and no
-        // read-then-write window for a concurrent session to overwrite.
-        const sets: string[] = [
-          "attempts = attempts + 1",
-          "correct = correct + ?",
-          "wrong = wrong + ?",
-          "skipped = skipped + ?",
-          "ms_sum = ms_sum + ?",
-          "ms_count = ms_count + ?",
-          "flag_count = flag_count + ?",
-          "revealed_count = revealed_count + ?",
-        ];
-        for (const cell of c.cells) {
-          const path = `'$[${cell.option}][${cell.bucket}]'`;
-          sets.push(
-            `options_json = json_set(options_json, ${path}, COALESCE(json_extract(options_json, ${path}), 0) + 1)`,
-          );
-        }
-        if (c.timeBucket != null) {
-          const path = `'$[${c.timeBucket}]'`;
-          sets.push(`time_json = json_set(time_json, ${path}, COALESCE(json_extract(time_json, ${path}), 0) + 1)`);
-        }
-        sets.push("updated_at = ?");
-        statements.push(
-          deps.db.prepare(
-            `UPDATE question_item_stats SET ${sets.join(", ")}
-             WHERE pack_uid = ? AND item_id = ?
-               AND NOT EXISTS (SELECT 1 FROM question_item_sources WHERE user_id = ? AND session_id = ?)`
+             SELECT ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+             WHERE NOT EXISTS (SELECT 1 FROM question_item_sources WHERE user_id = ? AND session_id = ?)
+             ON CONFLICT(pack_uid, item_id) DO UPDATE SET
+               attempts = attempts + 1,
+               correct = correct + excluded.correct, wrong = wrong + excluded.wrong,
+               skipped = skipped + excluded.skipped, ms_sum = ms_sum + excluded.ms_sum,
+               ms_count = ms_count + excluded.ms_count, flag_count = flag_count + excluded.flag_count,
+               revealed_count = revealed_count + excluded.revealed_count,
+               options_json = ${optionsExpr}, time_json = ${timesExpr},
+               updated_at = excluded.updated_at`
           ).bind(
-            c.correct, c.wrong, c.skipped, c.msSum, c.msCount, c.flagCount, c.revealCount,
-            nowMs, c.packUid, c.itemId, userId, session.id,
+            c.packUid, c.itemId, c.correct, c.wrong, c.skipped, c.msSum, c.msCount,
+            c.flagCount, c.revealCount, JSON.stringify(initialOptions), JSON.stringify(initialTimes),
+            nowMs, userId, session.id, ...new Array(12).fill(zeroRow),
           ),
         );
       }
+      sourceRows.push([userId, session.id, session.record.packUid ?? "", counters.length, nowMs]);
+    }
+    // Source rows last, multi-row (19 x 5 binds under the ceiling):
+    // one INSERT per session sent 200 statements for a backfill page.
+    // Every counter above is guarded by its own session's source row,
+    // none of which exists until this point in the batch, and session
+    // ids were deduped up front, so deferring them changes nothing.
+    for (let i = 0; i < sourceRows.length; i += 19) {
+      const chunk = sourceRows.slice(i, i + 19);
       statements.push(
         deps.db.prepare(
           `INSERT INTO question_item_sources (user_id, session_id, pack_uid, items, created_at)
-           VALUES (?, ?, ?, ?, ?)
+           VALUES ${chunk.map(() => "(?, ?, ?, ?, ?)").join(", ")}
            ON CONFLICT(user_id, session_id) DO NOTHING`
-        ).bind(userId, session.id, session.record.packUid ?? "", counters.length, nowMs),
+        ).bind(...chunk.flat()),
       );
     }
     if (!statements.length) return empty;
