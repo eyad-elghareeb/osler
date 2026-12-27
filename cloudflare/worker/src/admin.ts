@@ -679,7 +679,12 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       if (!isVersionString(body?.version)) {
         return json({ error: "version must be a release tag or a commit id" }, 400, origin, log);
       }
-      const note = typeof body?.note === "string" ? body.note.slice(0, 500) : null;
+      // A present-but-invalid note refuses: it used to clip at 500 or
+      // drop to null while the version record answered ok.
+      if (body?.note !== undefined && body?.note !== null && (typeof body.note !== "string" || body.note.length > 500)) {
+        return json({ error: "note must be a string of at most 500 characters" }, 400, origin, log);
+      }
+      const note = typeof body?.note === "string" ? body.note : null;
       const result = await recordVersion(env.DB, {
         version: body.version,
         actor: String(session.user.username ?? session.user.id),
@@ -3306,6 +3311,11 @@ function parseAuditDetail(raw: unknown): unknown {
         return json({ error: "Invalid JSON body" }, 400, origin, log);
       }
       if (!body.contentType || !["quiz","bank","flashcard","written","mixed","osce","library","video","exam"].includes(body.contentType)) return json({ error: "Invalid content type" }, 400, origin, log);
+      // A named scope that is not a string used to read as unnamed, so
+      // the pack was created in this scope answering ok — filed where
+      // the author did not ask, invisible where they did.
+      if (body.cohortId !== undefined && body.cohortId !== null && body.cohortId !== "" && typeof body.cohortId !== "string") return json({ error: "cohortId must be a string" }, 400, origin, log);
+      if (body.semesterId !== undefined && body.semesterId !== null && body.semesterId !== "" && typeof body.semesterId !== "string") return json({ error: "semesterId must be a string" }, 400, origin, log);
       if (typeof body.cohortId === "string" && body.cohortId && normalizeCohortId(body.cohortId) !== cohortOf(env)) return forbidden();
       if (typeof body.semesterId === "string" && body.semesterId && normalizeSemesterId(body.semesterId) !== (env.SEMESTER ?? null)) return forbidden();
       if (!actor.canAuthor(cohortOf(env))) return forbidden();
@@ -3316,8 +3326,14 @@ function parseAuditDetail(raw: unknown): unknown {
       }
       const objectId = id();
       const r2Base = "content/" + body.contentType + "/" + objectId;
-      const title = typeof body.title === "string" ? body.title.trim().slice(0, 200) : null;
+      // Title/targetPath refuse present-but-invalid: a clipped title
+      // filed the pack under a name nobody typed, and a non-string
+      // targetPath silently filed it at the category root.
+      if (body.title !== undefined && body.title !== null && (typeof body.title !== "string" || body.title.trim().length > 200)) return json({ error: "title must be a string of at most 200 characters" }, 400, origin, log);
+      if (body.targetPath !== undefined && body.targetPath !== null && typeof body.targetPath !== "string") return json({ error: "targetPath must be a string" }, 400, origin, log);
+      const title = typeof body.title === "string" ? body.title.trim() || null : null;
       const rawTarget = typeof body.targetPath === "string" ? body.targetPath.trim().replace(/^\/+|\/+$/g, "") : "";
+      if (rawTarget.length > 200) return json({ error: "Invalid targetPath" }, 400, origin, log);
       if (rawTarget.includes("..") || rawTarget.includes("\\")) return json({ error: "Invalid targetPath" }, 400, origin, log);
       const targetPathVal = rawTarget || null;
       // A pack created with no inline content needs a body the structured
@@ -3405,6 +3421,18 @@ function parseAuditDetail(raw: unknown): unknown {
           if (!["quiz", "bank", "flashcard", "written", "mixed", "osce", "library", "video", "exam"].includes(contentType)) throw new Error("Invalid content type");
           const language = parseContentLanguage(spec.language);
           if (language === null) throw new Error('language must be "en" or "ar"');
+          // A named identity/path that is not a string used to read as
+          // unnamed: id: 123 created a duplicate instead of updating,
+          // targetPath: {} filed at the root, an over-long title
+          // clipped — each entry answering ok.
+          for (const field of ["id", "publishedKey", "targetPath"] as const) {
+            if (spec[field] !== undefined && spec[field] !== null && spec[field] !== "" && typeof spec[field] !== "string") {
+              throw new Error(`${field} must be a string`);
+            }
+          }
+          if (spec.title !== undefined && spec.title !== null && (typeof spec.title !== "string" || spec.title.trim().length > 200)) {
+            throw new Error("title must be a string of at most 200 characters");
+          }
           let validationErrors: string[] = [];
           if (validateFirst && contentType !== "library") {
             let parsed: unknown;
@@ -3430,7 +3458,7 @@ function parseAuditDetail(raw: unknown): unknown {
                 previewFailedAssets.push({ path: `…${(spec.assets as unknown[]).length - ROUNDTRIP_MAX_ASSETS} more`, error: `At most ${ROUNDTRIP_MAX_ASSETS} assets per pack` });
               }
             }
-            results.push({ ok: true, id: obj?.id ?? null, action: obj ? "updated" : "created", title: obj?.title ?? (typeof spec.title === "string" ? spec.title.trim().slice(0, 200) : "Untitled"), valid: validationErrors.length === 0, errors: validationErrors, ...(previewFailedAssets.length ? { failedAssets: previewFailedAssets } : {}) });
+            results.push({ ok: true, id: obj?.id ?? null, action: obj ? "updated" : "created", title: obj?.title ?? (typeof spec.title === "string" ? spec.title.trim() : "Untitled"), valid: validationErrors.length === 0, errors: validationErrors, ...(previewFailedAssets.length ? { failedAssets: previewFailedAssets } : {}) });
             continue;
           }
           const stamp = now();
@@ -3472,12 +3500,12 @@ function parseAuditDetail(raw: unknown): unknown {
               ...(importAssets.uploaded || importAssets.failed.length ? { assetsUploaded: importAssets.uploaded, failedAssets: importAssets.failed } : {}),
             });
           } else {
-            const title = typeof spec.title === "string" ? spec.title.trim().slice(0, 200) : "";
+            const title = typeof spec.title === "string" ? spec.title.trim() : "";
             if (!title) throw new Error("title required for newly created packs");
             const objectId = id();
             const r2Base = "content/" + contentType + "/" + objectId;
             const rawTarget = typeof spec.targetPath === "string" ? spec.targetPath.trim().replace(/^\/+|\/+$/g, "") : "";
-            if (rawTarget.includes("..") || rawTarget.includes("\\")) throw new Error("Invalid targetPath");
+            if (rawTarget.length > 200 || rawTarget.includes("..") || rawTarget.includes("\\")) throw new Error("Invalid targetPath");
             await r2Put(env, r2Draft(r2Base), text);
             const createdAssets = await writeImportAssetsHttp(env, r2Base, spec.assets);
             try {
@@ -3582,6 +3610,12 @@ function parseAuditDetail(raw: unknown): unknown {
       const body = await readJson(request);
       const key = typeof body.key === "string" ? body.key.trim() : "";
       if (!key || !key.startsWith("content-files/")) return json({ error: "key must start with content-files/" }, 400, origin, log);
+      // Explicit adopt fields refuse present-but-invalid: a non-string
+      // contentType used to infer, a non-string/over-long title derived
+      // or clipped, and any language string stored verbatim.
+      if (body.contentType !== undefined && body.contentType !== null && body.contentType !== "" && typeof body.contentType !== "string") return json({ error: "contentType must be a string" }, 400, origin, log);
+      if (body.title !== undefined && body.title !== null && (typeof body.title !== "string" || body.title.trim().length > 200)) return json({ error: "title must be a string of at most 200 characters" }, 400, origin, log);
+      if (body.language !== undefined && body.language !== null && body.language !== "" && parseContentLanguage(body.language) === null) return json({ error: 'language must be "en" or "ar"' }, 400, origin, log);
       if (key.includes("..") || key.includes("\\")) return json({ error: "Invalid key" }, 400, origin, log);
       // Pull the raw body
       const raw = await env.CONTENT.get(key);
@@ -3672,7 +3706,7 @@ function parseAuditDetail(raw: unknown): unknown {
       const objectId = id();
       const r2Base = "content/" + contentType + "/" + objectId;
       const title = (typeof body.title === "string" ? body.title.trim() : "") || idBase.replace(/[-_]+/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
-      const language = (typeof body.language === "string" ? body.language.trim() : "") || "en";
+      const language = body.language === undefined || body.language === null || body.language === "" ? "en" : parseContentLanguage(body.language)!;
       await r2Put(env, r2Draft(r2Base), text);
       // Copy the pack's asset folders alongside the body, so the managed object
       // owns its images and audio instead of borrowing the raw tree's.
@@ -3994,7 +4028,12 @@ function parseAuditDetail(raw: unknown): unknown {
       if (request.method === "POST" && action === "reject") {
         if (!canPublishObject) return forbidden();
         const body = await readJson(request);
-        const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 1000) : "";
+        // The author reads this reason to fix the pack: a clipped or
+        // dropped one rejects without saying why, answering ok.
+        if (body?.reason !== undefined && body?.reason !== null && (typeof body.reason !== "string" || body.reason.trim().length > 1000)) {
+          return json({ error: "reason must be a string of at most 1000 characters" }, 400, origin, log);
+        }
+        const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
         await env.DB.prepare("UPDATE content_objects SET status = 'rejected', reviewed_by = ?, reviewed_at = ?, rejection_reason = ?, updated_at = ? WHERE id = ?").bind(session.user.id, now(), reason || null, now(), objectId).run();
         await auditLog(env, session.user.id, "reject", objectId, { title: obj.title, reason }, log);
         return json({ ok: true, status: "rejected" }, 200, origin, log);
@@ -4017,8 +4056,11 @@ function parseAuditDetail(raw: unknown): unknown {
         try { publishBody = await readJson(request.clone()); } catch {}
         {
           const b: any = publishBody ?? {};
+          // A non-string targetPath used to read as unnamed and publish
+          // to the stored path answering ok.
+          if (b.targetPath !== undefined && b.targetPath !== null && typeof b.targetPath !== "string") return json({ error: "Invalid targetPath" }, 400, origin, log);
           if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, "");
-          if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log);
+          if (targetPath && (targetPath.length > 200 || targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log);
           const hybrid = parseBooleanFlag(b.hybrid, true);
           const move = parseBooleanFlag(b.allowMove, false);
           const forced = parseBooleanFlag(b.force, false);
@@ -4072,8 +4114,11 @@ function parseAuditDetail(raw: unknown): unknown {
         try { approveBody = await readJson(request.clone()); } catch {}
         {
           const b: any = approveBody ?? {};
+          // A non-string targetPath used to read as unnamed and publish
+          // to the stored path answering ok.
+          if (b.targetPath !== undefined && b.targetPath !== null && typeof b.targetPath !== "string") return json({ error: "Invalid targetPath" }, 400, origin, log);
           if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, "");
-          if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log);
+          if (targetPath && (targetPath.length > 200 || targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log);
           const move = parseBooleanFlag(b.allowMove, false);
           const forced = parseBooleanFlag(b.force, false);
           const quiet = parseBooleanFlag(b.silent, false);

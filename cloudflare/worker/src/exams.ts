@@ -2900,7 +2900,13 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     if (!config.ok) return json({ error: config.error }, 400, origin, log);
     const folder = await examFolderIdOf(env, body.folderId);
     if (!folder.ok) return json({ error: folder.error }, 400, origin, log);
-    const title = (typeof body.title === "string" && body.title.trim()) ? body.title.trim().slice(0, 200) : (obj.title ?? "Untitled exam").slice(0, 200);
+    // A present-but-invalid title refuses: it used to clip at 200 or
+    // fall back to the pack title, scheduling the exam under a name
+    // nobody typed. Absent/null/empty keeps the pack-title default.
+    if (body.title !== undefined && body.title !== null && (typeof body.title !== "string" || body.title.trim().length > 200)) {
+      return json({ error: "title must be a string of at most 200 characters" }, 400, origin, log);
+    }
+    const title = (typeof body.title === "string" && body.title.trim()) ? body.title.trim() : (obj.title ?? "Untitled exam").slice(0, 200);
     const t = ctx.now();
     const examId = ctx.id();
     const cohort = parseCohortId(body.cohortId);
@@ -3295,7 +3301,12 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
     const config = parseExamConfig({ ...examConfigFromRow(exam), ...body });
     if (!config.ok) return json({ error: config.error }, 400, origin, log);
-    const title = (typeof body.title === "string" && body.title.trim()) ? body.title.trim().slice(0, 200) : exam.title;
+    // Same rule on edit: an invalid title kept the stored one (or
+    // clipped) while the save answered ok.
+    if (body.title !== undefined && body.title !== null && (typeof body.title !== "string" || body.title.trim().length > 200)) {
+      return json({ error: "title must be a string of at most 200 characters" }, 400, origin, log);
+    }
+    const title = (typeof body.title === "string" && body.title.trim()) ? body.title.trim() : exam.title;
     let questionCount = Number(exam.question_count ?? 0);
     // refreshQuestionCount: "true" used to keep the stale stored
     // count while answering ok.

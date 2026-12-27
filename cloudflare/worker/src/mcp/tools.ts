@@ -80,6 +80,11 @@ export function canPublishHere(ctx: McpCtx): boolean {
  *  stamped with another batch's semester is invisible to its own students
  *  and visible to nobody it should be. */
 export async function resolveSemester(ctx: McpCtx, cohort: string, requested: unknown): Promise<string | null> {
+  // A named semester that is not a string used to read as unnamed and
+  // land the pack in the active semester answering ok.
+  if (requested !== undefined && requested !== null && requested !== "" && typeof requested !== "string") {
+    throw new ToolError("semesterId must be a string");
+  }
   const wanted = typeof requested === "string" && requested.trim() ? requested.trim().toLowerCase() : ctx.semesterId ?? null;
   if (!wanted) return null;
   const row = await ctx.env.DB.prepare("SELECT id FROM semesters WHERE id = ? AND cohort_id = ? AND status = 'active'")
@@ -365,6 +370,11 @@ function safeRelPath(input: unknown, imagesPrefix = true): string {
 }
 
 function sanitizeTargetPath(input: unknown): string | null {
+  // A non-string path used to read as unnamed: the pack filed at the
+  // root (or kept its stored path on publish) answering ok.
+  if (input !== undefined && input !== null && input !== "" && typeof input !== "string") {
+    throw new ToolError("Invalid targetPath");
+  }
   if (typeof input !== "string" || !input.trim()) return null;
   const p = input.trim().replace(/^\/+|\/+$/g, "");
   if (!p || p.includes("..") || p.includes("\\")) throw new ToolError("Invalid targetPath");
@@ -712,7 +722,10 @@ async function approvePack(ctx: McpCtx, id: unknown, targetPathInput: unknown, a
 
 async function rejectPack(ctx: McpCtx, id: unknown, reasonInput: unknown) {
   const obj = await loadOwnedObject(ctx, id, true);
-  const reason = typeof reasonInput === "string" ? reasonInput.trim().slice(0, 1000) : "";
+  if (reasonInput !== undefined && reasonInput !== null && (typeof reasonInput !== "string" || reasonInput.trim().length > 1000)) {
+    throw new ToolError("reason must be a string of at most 1000 characters");
+  }
+  const reason = typeof reasonInput === "string" ? reasonInput.trim() : "";
   await ctx.env.DB.prepare("UPDATE content_objects SET status = 'rejected', reviewed_by = ?, reviewed_at = ?, rejection_reason = ?, updated_at = ? WHERE id = ?")
     .bind(ctx.userId, now(), reason || null, now(), obj.id)
     .run();
@@ -722,8 +735,8 @@ async function rejectPack(ctx: McpCtx, id: unknown, reasonInput: unknown) {
 
 async function setPackTitle(ctx: McpCtx, id: unknown, titleInput: unknown) {
   const obj = await loadOwnedObject(ctx, id);
-  const title = typeof titleInput === "string" ? titleInput.trim().slice(0, 200) : "";
-  if (!title) throw new ToolError("title must be a non-empty string (max 200 chars)");
+  const title = typeof titleInput === "string" ? titleInput.trim() : "";
+  if (!title || title.length > 200) throw new ToolError("title must be a non-empty string (max 200 chars)");
   await ctx.env.DB.prepare("UPDATE content_objects SET title = ?, updated_at = ? WHERE id = ?")
     .bind(title, now(), obj.id)
     .run();
@@ -786,8 +799,8 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
   if (language === null) throw new ToolError('language must be "en" or "ar"');
   const bucket = requireEnv(ctx);
   const contentType = checkType(spec?.contentType);
-  const title = typeof spec?.title === "string" ? spec.title.trim().slice(0, 200) : "";
-  if (!title) throw new ToolError("title required");
+  const title = typeof spec?.title === "string" ? spec.title.trim() : "";
+  if (!title || title.length > 200) throw new ToolError("title required (max 200 chars)");
   const body = await resolveBodyText(ctx, spec?.body, spec?.bodyUploadId);
   const assets: any[] = Array.isArray(spec?.assets) ? spec.assets : [];
   if (assets.length > 50) throw new ToolError("At most 50 assets per batch pack");
@@ -884,6 +897,17 @@ async function importOnePack(ctx: McpCtx, spec: Record<string, unknown>, validat
   // A bundle language the create path would refuse must refuse in the
   // dry-run preview too, not preview Ready and fail at apply time.
   if (parseContentLanguage(spec?.language) === null) throw new ToolError('language must be "en" or "ar"');
+  // Same bundle rule as the HTTP import: a non-string id created a
+  // duplicate instead of updating, a non-string targetPath filed at
+  // the root, an over-long title clipped — answering ok.
+  for (const field of ["id", "publishedKey", "targetPath"] as const) {
+    if (spec?.[field] !== undefined && spec?.[field] !== null && spec?.[field] !== "" && typeof spec?.[field] !== "string") {
+      throw new ToolError(`${field} must be a string`);
+    }
+  }
+  if (spec?.title !== undefined && spec?.title !== null && (typeof spec.title !== "string" || spec.title.trim().length > 200)) {
+    throw new ToolError("title must be a string of at most 200 characters");
+  }
   const body = await resolveBodyText(ctx, spec?.body, spec?.bodyUploadId);
   let obj: any = null;
   let action: "updated" | "created" = "updated";
@@ -939,7 +963,7 @@ async function importOnePack(ctx: McpCtx, spec: Record<string, unknown>, validat
     }
   }
   if (dryRun) {
-    return { ok: true as const, id: obj?.id ?? null, action: obj ? "updated" : "created", title: obj?.title ?? (typeof spec?.title === "string" ? spec.title.trim().slice(0, 200) : "Untitled"), valid: validationErrors.length === 0, errors: validationErrors, ...(previewFailedAssets.length ? { failedAssets: previewFailedAssets } : {}) };
+    return { ok: true as const, id: obj?.id ?? null, action: obj ? "updated" : "created", title: obj?.title ?? (typeof spec?.title === "string" ? spec.title.trim() : "Untitled"), valid: validationErrors.length === 0, errors: validationErrors, ...(previewFailedAssets.length ? { failedAssets: previewFailedAssets } : {}) };
   }
   if (obj) {
     // A bundle carrying a different target would silently set up the next
@@ -958,12 +982,12 @@ async function importOnePack(ctx: McpCtx, spec: Record<string, unknown>, validat
     };
   }
   action = "created";
-  const title = typeof spec?.title === "string" && spec.title.trim() ? spec.title.trim().slice(0, 200) : "";
+  const title = typeof spec?.title === "string" && spec.title.trim() ? spec.title.trim() : "";
   if (!title) throw new ToolError("title required for newly created packs");
   const created = await createPack(ctx, {
     contentType, title,
     language: spec?.language, body,
-    targetPath: typeof spec?.targetPath === "string" ? spec.targetPath : undefined,
+    targetPath: spec?.targetPath,
   });
   if (!created.ok) throw new ToolError(`Create failed at stage ${(created as any).stage ?? "unknown"}`);
   // Assets go through the same per-file reporting as updates (createPack
@@ -1779,7 +1803,10 @@ export const TOOLS: ToolDef[] = [
       const contentType = checkType(args?.contentType);
       const objectId = ctx.uuid();
       const r2Base = `content/${contentType}/${objectId}`;
-      const title = typeof args?.title === "string" ? args.title.trim().slice(0, 200) : null;
+      if (args?.title !== undefined && args?.title !== null && (typeof args.title !== "string" || args.title.trim().length > 200)) {
+        throw new ToolError("title must be a string of at most 200 characters");
+      }
+      const title = typeof args?.title === "string" ? args.title.trim() || null : null;
       // A body that is present but is not text (an object, a number) is a
       // mistake, not an absent body — writing a title-only stub would drop
       // the caller's content without a word.
@@ -2569,6 +2596,9 @@ export const TOOLS: ToolDef[] = [
       const bucket = requireEnv(ctx);
       const src = await readAccessiblePack(ctx, args?.id, 0) as any;
       if (!src.body) throw new ToolError("Source has no readable body to duplicate");
+      if (args?.title !== undefined && args?.title !== null && (typeof args.title !== "string" || args.title.trim().length > 200)) {
+        throw new ToolError("title must be a string of at most 200 characters");
+      }
       const title = (typeof args?.title === "string" && args.title.trim() ? args.title.trim() : `Copy of ${src.title ?? "untitled"}`).slice(0, 200);
       const objectId = ctx.uuid();
       const r2Base = `content/${src.content_type}/${objectId}`;

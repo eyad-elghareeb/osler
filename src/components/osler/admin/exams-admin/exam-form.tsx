@@ -529,6 +529,7 @@ export function EditExamDialog({
           value={form.title}
           onChange={(e) => patch((d) => ({ ...d, title: e.target.value }))}
           placeholder={exam.title}
+          maxLength={200}
           className="text-sm"
           aria-label={t("admin.exams.fieldTitle")}
         />
