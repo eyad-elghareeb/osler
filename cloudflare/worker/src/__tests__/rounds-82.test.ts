@@ -17,6 +17,7 @@
  */
 import { describe, expect, it } from "vitest";
 import rawHttp from "../http.ts?raw";
+import rawJsonBody from "../json-body.ts?raw";
 import { duplicateJsonKey, readJson, safeParseJSON } from "../http";
 import { sourceText } from "./source-text";
 
@@ -101,7 +102,9 @@ describe("every body reader inherits the refusal", () => {
   });
 
   it("safeParseJSON is the single gate behind all three readers", () => {
-    expect(http).toContain("const scan = scanJson(text)");
+    // Round 86 moved the scan to json-body.ts so the AI worker shares
+    // it; http.ts re-exports it and its readers still route through it.
+    expect(sourceText(rawJsonBody)).toContain("const scan = scanJson(text, knownFields(extraKnownFields))");
     expect(http.match(/safeParseJSON\(text, 32\)/g)).toHaveLength(2);
   });
 
