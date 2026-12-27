@@ -7,11 +7,16 @@ function fakeDb(counts: Record<string, number>, opts: { fail?: boolean } = {}) {
   return {
     seen,
     prepare(sql: string) {
-      const table = /FROM\s+(\w+)/i.exec(sql)?.[1] ?? "";
-      seen.push(table);
+      seen.push(sql);
       return {
         async first() {
           if (opts.fail) throw new Error("D1_ERROR: no such table");
+          // The folded count names both tables and answers both;
+          // the per-table fallback counts one.
+          if (sql.includes("FROM users") && sql.includes("FROM invites")) {
+            return { users: counts.users ?? 0, invites: counts.invites ?? 0 };
+          }
+          const table = /FROM\s+(\w+)/i.exec(sql)?.[1] ?? "";
           return { n: counts[table] ?? 0 };
         },
       };
@@ -60,9 +65,12 @@ describe("instanceHealth", () => {
     expect(health.version).toBeNull();
   });
 
-  it("asks D1 for the two tables it reports on", async () => {
+  it("asks D1 for the two tables it reports on, in one statement", async () => {
     const db = fakeDb({ users: 2, invites: 1 });
     await instanceHealth({ DB: db });
-    expect((db as unknown as { seen: string[] }).seen.sort()).toEqual(["invites", "users"]);
+    const seen = (db as unknown as { seen: string[] }).seen;
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toContain("FROM users");
+    expect(seen[0]).toContain("FROM invites");
   });
 });

@@ -45,11 +45,37 @@ async function countRows(db: D1Database, table: string): Promise<number | null> 
   }
 }
 
+/**
+ * The two counts in one statement of scalar subqueries — the health
+ * probe paid a statement per table it reports on. A database missing
+ * one table keeps the per-table answers through the fallback: users
+ * still counts (and `ok` still answers) when invites is the table
+ * that is not there yet, exactly as the separate counts behaved.
+ */
+async function countUsersAndInvites(
+  db: D1Database,
+): Promise<{ users: number | null; invites: number | null }> {
+  try {
+    const row = await db
+      .prepare(
+        "SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM invites) AS invites",
+      )
+      .first<{ users: number; invites: number }>();
+    return {
+      users: typeof row?.users === "number" ? row.users : null,
+      invites: typeof row?.invites === "number" ? row.invites : null,
+    };
+  } catch {
+    const [users, invites] = await Promise.all([countRows(db, "users"), countRows(db, "invites")]);
+    return { users, invites };
+  }
+}
+
 export async function instanceHealth(env: HealthEnv): Promise<InstanceHealth> {
   const db = env.DB;
   let database: InstanceHealth["database"] = { ok: false, users: null, invites: null };
   if (db) {
-    const [users, invites] = await Promise.all([countRows(db, "users"), countRows(db, "invites")]);
+    const { users, invites } = await countUsersAndInvites(db);
     database = { ok: users !== null, users, invites };
   }
 

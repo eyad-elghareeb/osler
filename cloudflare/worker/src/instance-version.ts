@@ -103,6 +103,86 @@ export async function readUpgrades(db: D1Database, limit = 10): Promise<UpgradeR
   }));
 }
 
+export interface InstanceVersionSnapshot {
+  recorded: RecordedVersion | null;
+  schema: { last: string | null; count: number };
+  upgrades: UpgradeRow[];
+}
+
+/**
+ * The version screen's three reads in one statement: the recorded
+ * version, the schema version and the recent upgrades were three
+ * parallel statements on every admin version read. The meta and
+ * schema answers ride as tagged rows beside the upgrade rows, in the
+ * order the separate reads answered. A half-migrated database keeps
+ * the per-table answers through the fallback — a missing
+ * `d1_migrations` still reads as no schema beside a recorded version
+ * and its history, exactly as the three reads behaved.
+ */
+export async function readInstanceVersionSnapshot(
+  db: D1Database,
+  limit = 10,
+): Promise<InstanceVersionSnapshot> {
+  const bounded = Math.min(50, Math.max(1, Math.floor(limit)));
+  try {
+    const { results } = await db
+      .prepare(
+        `SELECT 0 AS ord, 'meta' AS kind, value AS a, updated_at AS b,
+                NULL AS c, NULL AS d, NULL AS e, NULL AS f, NULL AS g
+           FROM instance_meta WHERE key = ?
+         UNION ALL
+         SELECT 1, 'schema',
+                (SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1),
+                (SELECT COUNT(*) FROM d1_migrations),
+                NULL, NULL, NULL, NULL, NULL
+         UNION ALL
+         SELECT 2, 'upgrade', id, recorded_at, from_version, to_version, actor, status, detail
+           FROM (SELECT id, from_version, to_version, recorded_at, actor, status, detail
+                   FROM instance_upgrades ORDER BY recorded_at DESC LIMIT ?)
+         ORDER BY ord, b DESC`,
+      )
+      .bind(INSTANCE_VERSION_KEY, bounded)
+      .all<{
+        kind: string;
+        a: string | null;
+        b: number | null;
+        c: string | null;
+        d: string | null;
+        e: string | null;
+        f: string | null;
+        g: string | null;
+      }>();
+    let recorded: RecordedVersion | null = null;
+    let schema: InstanceVersionSnapshot["schema"] = { last: null, count: 0 };
+    const upgrades: UpgradeRow[] = [];
+    for (const row of results ?? []) {
+      if (row.kind === "meta" && row.a !== null) {
+        recorded = { version: String(row.a), recordedAt: Number(row.b) };
+      } else if (row.kind === "schema") {
+        schema = { last: row.a ? String(row.a) : null, count: Number(row.b ?? 0) };
+      } else if (row.kind === "upgrade") {
+        upgrades.push({
+          id: String(row.a),
+          fromVersion: row.c ?? null,
+          toVersion: String(row.d),
+          recordedAt: Number(row.b),
+          actor: row.e ?? null,
+          status: String(row.f),
+          detail: row.g ?? null,
+        });
+      }
+    }
+    return { recorded, schema, upgrades };
+  } catch {
+    const [recorded, schema, upgrades] = await Promise.all([
+      readRecordedVersion(db).catch(() => null),
+      readSchemaVersion(db),
+      readUpgrades(db, bounded).catch(() => [] as UpgradeRow[]),
+    ]);
+    return { recorded, schema, upgrades };
+  }
+}
+
 export interface RecordResult {
   ok: boolean;
   changed: boolean;

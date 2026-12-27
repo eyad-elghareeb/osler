@@ -112,7 +112,14 @@ test("health still answers when the exams database is behind", async () => {
   // show up in health, not take health down.
   const core = {
     prepare(sql) {
-      return { first: async () => (/users/.test(sql) ? { n: 3 } : { n: 1 }) };
+      // The health count folds users and invites into one statement
+      // answering both; the per-table fallback counts one.
+      return {
+        first: async () =>
+          /FROM users/.test(sql) && /FROM invites/.test(sql)
+            ? { users: 3, invites: 1 }
+            : { n: /users/.test(sql) ? 3 : 1 },
+      };
     },
   };
   const health = await instanceHealth({ DB: core, EXAMS_DB: d1Over(openDb("0001")) });
@@ -122,7 +129,7 @@ test("health still answers when the exams database is behind", async () => {
 });
 
 test("health reports exams schema as unchecked when exam mode is off", async () => {
-  const core = { prepare() { return { first: async () => ({ n: 0 }) }; } };
+  const core = { prepare() { return { first: async () => ({ users: 0, invites: 0 }) }; } };
   const health = await instanceHealth({ DB: core });
   assert.deepEqual(health.examsSchema, { ok: true, checked: false, divergences: [] });
 });
