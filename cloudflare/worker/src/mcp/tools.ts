@@ -1015,16 +1015,61 @@ async function batchItem<T>(id: unknown, fn: () => Promise<T>): Promise<T | { ok
  *  restores the full body. */
 const DEFAULT_BODY_PREVIEW_CHARS = 20_000;
 
-function capBodyChars(body: string, maxChars: unknown): { body: string; truncated: boolean } {
-  // Explicit positive number = an explicit cap; explicit 0 = full body;
-  // omitted or null = the modest default preview. Bodies without a cap are
-  // the most expensive thing an agent can pour into its context window.
-  const cap = typeof maxChars === "number" && Number.isFinite(maxChars) ? (maxChars > 0 ? Math.floor(maxChars) : 0) : DEFAULT_BODY_PREVIEW_CHARS;
+/** A jsonPointer selector off the wire: absent is "" (read the body),
+ *  a real pointer is honoured as written, and every other present
+ *  spelling refuses. Reading a non-string or blank pointer as absent
+ *  returned the whole body answering ok — the exact flood the pointer
+ *  exists to avoid — and trimming a padded pointer silently re-aimed
+ *  it. parsePointer judges the shape; this only judges presence. */
+function parseJsonPointerArg(value: unknown): string {
+  if (value === undefined) return "";
+  if (typeof value !== "string" || !value.startsWith("/")) {
+    throw new ToolError('jsonPointer must be a non-empty string like "/questions/3" — omit it to read the body');
+  }
+  return value;
+}
+
+/** A maxChars cap off the wire: absent is undefined (the default
+ *  preview), 0 is the full body, a positive integer is the cap, and
+ *  every other present spelling refuses. A negative used to read as
+ *  "full body" here while get_object_diff clamped the same spelling
+ *  to one char, and "0"/1.5/null each landed somewhere the caller
+ *  never asked for, answering ok. */
+function parseMaxCharsArg(value: unknown, max?: number): number | undefined {
+  if (value === undefined) return undefined;
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    (max !== undefined && value > max)
+  ) {
+    throw new ToolError(
+      max !== undefined
+        ? `maxChars must be an integer between 0 and ${max} (0 = full)`
+        : "maxChars must be a non-negative integer (0 = full)",
+    );
+  }
+  return value;
+}
+
+/** The pointer and the cap are two different selectors for one read:
+ *  together, one of them would be silently ignored. */
+function parseBodySelectors(args: any): { pointer: string; maxChars: number | undefined } {
+  const pointer = parseJsonPointerArg(args?.jsonPointer);
+  const maxChars = parseMaxCharsArg(args?.maxChars);
+  if (pointer && maxChars !== undefined) {
+    throw new ToolError("maxChars cannot be combined with jsonPointer — the pointer already names the slice; omit one");
+  }
+  return { pointer, maxChars };
+}
+
+function capBodyChars(body: string, maxChars: number | undefined): { body: string; truncated: boolean } {
+  const cap = maxChars === undefined ? DEFAULT_BODY_PREVIEW_CHARS : maxChars;
   if (!cap || body.length <= cap) return { body, truncated: false };
   return { body: body.slice(0, cap), truncated: true };
 }
 
-async function readPackAtSlot(ctx: McpCtx, storageRoot: "draft" | "pending" | "published", shardedBase: string, maxChars?: unknown) {
+async function readPackAtSlot(ctx: McpCtx, storageRoot: "draft" | "pending" | "published", shardedBase: string, maxChars?: number) {
   const bodyKey =
     storageRoot === "draft" ? ctx.draftKey(shardedBase) : storageRoot === "pending" ? ctx.pendingKey(shardedBase) : ctx.publishedKey(shardedBase);
   const raw = await ctx.r2Get(bodyKey);
@@ -1033,7 +1078,7 @@ async function readPackAtSlot(ctx: McpCtx, storageRoot: "draft" | "pending" | "p
   return { bodyKey, body: capped.body, truncated: capped.truncated };
 }
 
-async function readAccessiblePack(ctx: McpCtx, id: unknown, maxChars?: unknown) {
+async function readAccessiblePack(ctx: McpCtx, id: unknown, maxChars?: number) {
   const obj = await loadAccessibleObject(ctx, id);
   const slot = obj.status === "published" ? "published" : obj.status === "pending" ? "pending" : "draft";
   const { body, truncated } = await readPackAtSlot(ctx, slot, obj.r2_key_base, maxChars);
@@ -1706,9 +1751,9 @@ export const TOOLS: ToolDef[] = [
       required: ["id"],
     },
     async run(ctx, args) {
-      const pointer = typeof args?.jsonPointer === "string" ? args.jsonPointer.trim() : "";
+      const { pointer, maxChars } = parseBodySelectors(args);
       if (pointer) return readAccessiblePackPointer(ctx, args?.id, pointer);
-      return readAccessiblePack(ctx, args?.id, args?.maxChars);
+      return readAccessiblePack(ctx, args?.id, maxChars);
     },
   },
   {
@@ -1726,10 +1771,12 @@ export const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       const ids: unknown[] = Array.isArray(args?.ids) ? args.ids : [];
       if (!ids.length || ids.length > 50) throw new ToolError("ids must be an array of 1-50 content object ids");
-      const pointer = typeof args?.jsonPointer === "string" ? args.jsonPointer.trim() : "";
+      // The selectors are the call's, not each item's: refuse them whole
+      // before any body is read, not once per id inside the results.
+      const { pointer, maxChars } = parseBodySelectors(args);
       const results = [];
       for (const id of ids) {
-        results.push(await batchItem(id, () => (pointer ? readAccessiblePackPointer(ctx, id, pointer) : readAccessiblePack(ctx, id, args?.maxChars))));
+        results.push(await batchItem(id, () => (pointer ? readAccessiblePackPointer(ctx, id, pointer) : readAccessiblePack(ctx, id, maxChars))));
       }
       const succeeded = results.filter((r: any) => !(r as any).error).length;
       return { total: results.length, succeeded, failed: results.length - succeeded, results };
@@ -2473,11 +2520,11 @@ export const TOOLS: ToolDef[] = [
       if (!allowed || key.includes("..") || key.includes("\\") || key.startsWith("/")) {
         throw new ToolError("Only content-files/ and content-manifests/ keys can be read");
       }
+      const pointer = parseJsonPointerArg(args?.jsonPointer);
       const obj = await bucket.get(key);
       if (!obj) throw new ToolError("Key not found");
       const body = await obj.text();
       const bodySha1 = await sha1Hex(body);
-      const pointer = typeof args?.jsonPointer === "string" ? args.jsonPointer.trim() : "";
       if (pointer) {
         let parsed: unknown;
         try {
@@ -2813,8 +2860,8 @@ export const TOOLS: ToolDef[] = [
       required: ["id"],
     },
     async run(ctx, args) {
+      const maxChars = parseMaxCharsArg(args?.maxChars, 200_000) ?? DEFAULT_BODY_PREVIEW_CHARS;
       const obj = await loadAccessibleObject(ctx, args?.id);
-      const maxChars = args?.maxChars === 0 ? 0 : clampInt(args?.maxChars, 20_000, 200_000);
       const clip = (body: string | null) => {
         if (body == null) return { text: null as string | null, length: 0, truncated: false };
         if (!maxChars || body.length <= maxChars) return { text: body, length: body.length, truncated: false };
@@ -3116,8 +3163,13 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       authoringCohort(ctx, "get_content_manifest");
-      const cat = typeof args?.category === "string" ? args.category.trim() : "";
-      if (!cat) throw new ToolError("category required");
+      // The schema lists the categories; the run must too. A typo used
+      // to answer exists:false, reading as a real category with no
+      // manifest yet — the HTTP regenerate route refuses the same word.
+      if (!isBackfillCategory(args?.category)) {
+        throw new ToolError(`category must be one of ${BACKFILL_CATEGORIES.join(", ")}`);
+      }
+      const cat = args.category;
       const raw = await ctx.r2Get(`content-manifests/${cat}/manifest.json`);
       if (!raw) return { category: cat, exists: false, nodes: [] };
       try {
@@ -3140,16 +3192,35 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       requirePublish(ctx, "smart_update_manifest");
-      const cat = typeof args?.category === "string" ? args.category.trim() : "";
-      const paths = Array.isArray(args?.touchedPaths) ? args.touchedPaths.map(String) : undefined;
+      // An unlisted category used to run the updater against a manifest
+      // key nothing serves and answer ok:true, so a typo'd rebuild
+      // looked done while the real category stayed stale. A non-array
+      // touchedPaths (or an empty one, or coerced non-string entries)
+      // widened the scoped update into a full-category rebuild — the
+      // expensive path the scoping exists to avoid. Omitted paths are
+      // the one spelling of "full".
+      if (args?.category !== "all" && !isBackfillCategory(args?.category)) {
+        throw new ToolError(`category must be one of ${BACKFILL_CATEGORIES.join(", ")}, or all`);
+      }
+      const cat = args.category as string;
+      let paths: string[] | undefined;
+      if (args?.touchedPaths !== undefined) {
+        if (
+          !Array.isArray(args.touchedPaths) ||
+          args.touchedPaths.length === 0 ||
+          args.touchedPaths.some((p: unknown) => typeof p !== "string" || !p.trim())
+        ) {
+          throw new ToolError("touchedPaths must be a non-empty array of folder paths — omit it for a full-category update");
+        }
+        paths = args.touchedPaths;
+      }
+      if (!ctx.updateManifestIncremental) {
+        throw new ToolError("smart_update_manifest is not wired on this host — no manifest was updated");
+      }
       const categories = cat === "all" ? [...BACKFILL_CATEGORIES] : [cat];
       const results: Record<string, any> = {};
       for (const c of categories) {
-        if (ctx.updateManifestIncremental) {
-          results[c] = await ctx.updateManifestIncremental(c, paths);
-        } else {
-          results[c] = "Host incremental updater not wired";
-        }
+        results[c] = await ctx.updateManifestIncremental(c, paths);
       }
       await ctx.audit("mcp_smart_manifest_update", null, { category: cat, paths, via: "mcp" });
       return { ok: true, results };
