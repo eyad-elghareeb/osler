@@ -25,7 +25,7 @@
  */
 import { BASE } from "../lib/harness.mjs";
 import { progressKeys, seedContent, seedToursSeen, seedToursUnseen } from "../lib/fixtures.mjs";
-import { assertDialogOrigin, dialogLocator } from "../lib/dialogs.mjs";
+import { assertDialogOrigin } from "../lib/dialogs.mjs";
 import { pointHits } from "../lib/hit-test.mjs";
 
 /**
@@ -1222,16 +1222,28 @@ export const quizSpec = {
         await page.getByText("Acute coronary syndrome").first().dblclick();
         const preview = page.getByRole("button", { name: /preview as student/i }).first();
         await preview.waitFor({ timeout: 60_000 });
-        // The preview parses the pack before it mounts, so on a loaded machine
-        // the first open can land past the primitive's 1000ms press window
-        // (PRESS_TTL_MS, press-origin.ts) - and then "centre" is the designed
-        // fallback rather than a broken origin. Measuring that would make this
-        // flow turn red because a machine was busy, which is not a fact about
-        // the app. So: open once to warm the path, close it, and measure the
-        // SECOND open, which is the one that reflects the component. Both
-        // timings travel in the message, and the assertion is unchanged.
+        // Wait for THIS dialog, by its accessible name - not for any modal.
+        // The search modal this flow just dblclicked through exits on a
+        // spring, and on a loaded machine its content is still mounted (and
+        // still matches a generic modal locator) while the preview is still
+        // mounting. A generic wait therefore resolved on the exiting search
+        // modal, which then unmounted before the origin assertion sampled
+        // the DOM: "no modal dialog was open" about a preview that had not
+        // finished opening yet (dev CI, 2026-12-27: opened 461ms after the
+        // click, absent at the assertion). The preview's title is the pack
+        // title, so its name cannot be the search modal's.
+        //
+        // The preview also parses the pack before it mounts, so on a loaded
+        // machine the first open can land past the primitive's 5000ms press
+        // window (PRESS_TTL_MS, press-origin.ts) - and then "centre" is the
+        // designed fallback rather than a broken origin. Measuring that
+        // would make this flow turn red because a machine was busy, which is
+        // not a fact about the app. So when the first open comes close to
+        // the window: close it and measure the SECOND open, which is the one
+        // that reflects the component. Both timings travel in the message,
+        // and the assertion is unchanged.
         const keysBefore = await progressKeys(page);
-        const dialog = dialogLocator(page);
+        const dialog = page.getByRole("dialog", { name: /acute coronary syndrome|student preview/i });
         const openOnce = async () => {
           const at = Date.now();
           await preview.click();
@@ -1241,20 +1253,28 @@ export const quizSpec = {
         const firstOpenMs = await openOnce();
         let openAfterMs = firstOpenMs;
         let warmed = false;
-        if (firstOpenMs > 900) {
+        if (firstOpenMs > 4_500) {
           // Close it and open again: the pack is parsed and cached now, so the
           // second mount is the one that measures the origin rather than the
-          // loader.
+          // loader. The exit is a spring, and under CPU starvation its
+          // frames can take seconds to run - a 5s detached wait expired
+          // mid-exit in local reproduction, and the flow then asserted the
+          // origin of a dialog it had just closed. Wait as long for the
+          // close as for the open, and if it truly never closes, say that
+          // instead of sampling the gap.
           await page.keyboard.press("Escape");
           const closed = await dialog
             .first()
-            .waitFor({ state: "detached", timeout: 5_000 })
+            .waitFor({ state: "detached", timeout: 30_000 })
             .then(() => true)
             .catch(() => false);
-          if (closed) {
-            openAfterMs = await openOnce();
-            warmed = true;
+          if (!closed) {
+            throw new Error(
+              `the student preview dialog did not close after Escape (first open ${firstOpenMs}ms), so the warmed second open cannot be measured`,
+            );
           }
+          openAfterMs = await openOnce();
+          warmed = true;
         }
         try {
           await assertDialogOrigin(dialog, "the student preview dialog");
@@ -1262,8 +1282,8 @@ export const quizSpec = {
           throw new Error(
             `${e.message}. The dialog opened ${openAfterMs}ms after the click` +
               (warmed ? ` (first open ${firstOpenMs}ms, so this was the warmed second open)` : "") +
-              (openAfterMs > 1000
-                ? " - past the primitive's 1000ms press window, so the centre fallback is what the primitive does when a surface opens asynchronously and passes no anchorRef. That is a component decision, not a flow fix."
+              (openAfterMs > 5000
+                ? " - past the primitive's 5000ms press window, so the centre fallback is what the primitive does when a surface opens asynchronously and passes no anchorRef. That is a component decision, not a flow fix."
                 : " - inside the press window, so the press the primitive reads is not the one that opened it."),
           );
         }
