@@ -295,10 +295,174 @@ eq(S.readSmartInk("off"), false, "smart ink off reads off");
 eq(S.smartToolEligible("pen"), true, "pen corrects shapes");
 eq(S.smartToolEligible("pencil"), true, "pencil corrects shapes");
 eq(S.smartToolEligible("mono"), true, "technical pen corrects shapes");
-eq(S.smartToolEligible("chisel"), false, "chisel keeps its flat nib");
-eq(S.smartToolEligible("marker"), false, "marker keeps its flat nib");
+// Every ink pen corrects: a student holding a chisel or highlighter
+// still expects the shape to snap (ink-notes recognises in the
+// current pen or highlighter width). Only non-drawing tools are out.
+eq(S.smartToolEligible("chisel"), true, "chisel corrects shapes");
+eq(S.smartToolEligible("marker"), true, "marker corrects shapes");
 eq(S.smartToolEligible("eraser"), false, "eraser is not a drawing pen");
+eq(S.smartToolEligible("lasso"), false, "lasso is not a drawing pen");
+eq(S.smartToolEligible("ruler"), false, "ruler is already straight");
 ok(S.SMART_HOLD_MS >= 350 && S.SMART_HOLD_MS <= 700, "hold is a deliberate pause, not a hesitation");
+
+// ── Realistic hand shapes: closure gaps, overshoot, hold clusters ────
+// A hand rarely closes a shape exactly, and the hold itself leaves a
+// jitter cluster where the pencil rested. These are the strokes a
+// real student leaves, at real wobble amplitude (~5px on an 800px
+// page), not the clean formulas above.
+const rough = (a, b, n) => along(a, b, n, 0.006);
+// Rectangle ending 0.05 of the page short of where it started.
+const gapRect = join(
+  rough([0.2, 0.3], [0.7, 0.31], 34),
+  rough([0.7, 0.31], [0.69, 0.66], 26),
+  rough([0.69, 0.66], [0.21, 0.65], 34),
+  rough([0.21, 0.65], [0.215, 0.355], 24),
+);
+eq(kindOf(gapRect), "rectangle", "rectangle with a closure gap recognises");
+// Rectangle overshooting the start corner along the top edge.
+const overRect = join(
+  rough([0.2, 0.3], [0.7, 0.31], 34),
+  rough([0.7, 0.31], [0.69, 0.66], 26),
+  rough([0.69, 0.66], [0.21, 0.65], 34),
+  rough([0.21, 0.65], [0.205, 0.29], 26),
+  rough([0.205, 0.29], [0.26, 0.295], 6),
+);
+eq(kindOf(overRect), "rectangle", "rectangle with closure overshoot recognises");
+// Circle left open by a gap, then a hold cluster of jitter samples.
+const gapCircle = Array.from({ length: 80 }, (_, i) => {
+  const t = 0.5 + (i / 79) * Math.PI * 1.82;
+  const r = 1 + 0.045 * Math.sin(i * 1.9 + 0.7);
+  return [0.45 + Math.cos(t) * 0.14 * r, 0.52 + Math.sin(t) * 0.14 * r];
+});
+const holdCluster = Array.from({ length: 26 }, (_, i) => [
+  gapCircle[gapCircle.length - 1][0] + 0.006 * Math.sin(i * 2.4),
+  gapCircle[gapCircle.length - 1][1] + 0.006 * Math.cos(i * 1.9),
+]);
+eq(kindOf([...gapCircle, ...holdCluster]), "ellipse", "open circle with hold cluster recognises");
+// A small square, the size a student boxes an answer with.
+const smallSquare = join(
+  rough([0.4, 0.4], [0.465, 0.405], 12),
+  rough([0.465, 0.405], [0.46, 0.47], 12),
+  rough([0.46, 0.47], [0.398, 0.465], 12),
+  rough([0.398, 0.465], [0.402, 0.408], 12),
+);
+eq(kindOf(smallSquare), "rectangle", "small answer-box square recognises");
+// A hand line with real wobble, held at the end.
+const roughLine = Array.from({ length: 90 }, (_, i) => {
+  const t = i / 89;
+  return [0.15 + t * 0.47, 0.45 + t * 0.015 + 0.006 * Math.sin(t * 9.4) + 0.003 * Math.sin(t * 23)];
+});
+const lineCluster = Array.from({ length: 26 }, (_, i) => [
+  0.62 + 0.006 * Math.sin(i * 2.4),
+  0.465 + 0.006 * Math.cos(i * 1.9),
+]);
+eq(kindOf([...roughLine, ...lineCluster]), "line",
+  "wobbly hand line with hold cluster recognises");
+// Triangle with a closure gap.
+const gapTri = join(
+  rough([0.5, 0.26], [0.76, 0.7], 34),
+  rough([0.76, 0.7], [0.22, 0.69], 38),
+  rough([0.22, 0.69], [0.47, 0.31], 30),
+);
+eq(kindOf(gapTri), "triangle", "triangle with a closure gap recognises");
+
+// ── Realistic scribbles: small word, few passes ──────────────────────
+// Three passes over a short word, then hold: the common scratch-out.
+const smallScratch = [];
+for (let pass = 0; pass < 3; pass += 1) {
+  const y = 0.485 + pass * 0.014;
+  const seg = pass % 2 === 0 ? rough([0.34, y], [0.54, y + 0.006], 24) : rough([0.54, y], [0.34, y + 0.006], 24);
+  smallScratch.push(...(pass === 0 ? seg : seg.slice(1)));
+}
+eq(S.isScribbleStroke(flat(smallScratch), ASPECT), true, "three-pass scratch over a short word is a scribble");
+// A short zigzag, six teeth.
+const shortZig = [];
+for (let tooth = 0; tooth <= 6; tooth += 1) {
+  shortZig.push([0.3 + tooth * 0.045, tooth % 2 === 0 ? 0.455 : 0.545]);
+}
+const shortZigPts = join(...shortZig.slice(1).map((pt, i) => along(shortZig[i], pt, 9, 0.004)));
+eq(S.isScribbleStroke(flat(shortZigPts), ASPECT), true, "short zigzag is a scribble");
+
+// ── Hold detection over simulated pointer streams ─────────────────────
+// The tracker the ink layer feeds with real pointer samples (CSS px,
+// event timestamps). A resting pencil is never still: it jitters a
+// few px at 120Hz and drifts as the hand settles. The old anchor
+// rule (re-arm past 7px) let that drift postpone the snap forever.
+const feed = (tracker, samples) => {
+  let firedAt = null;
+  for (const [x, y, t] of samples) {
+    if (tracker.sample(x, y, t) && firedAt === null) firedAt = t;
+  }
+  return firedAt;
+};
+// Fast drawing, then a jittery pen hold.
+{
+  const tracker = S.createSmartHoldTracker();
+  const samples = [];
+  for (let i = 0; i <= 40; i += 1) samples.push([100 + i * 7.5, 300, i * 8]); // 400px in 320ms
+  for (let i = 1; i <= 90; i += 1) {
+    samples.push([400 + 6 * Math.sin(i * 1.3), 300 + 5 * Math.cos(i * 1.7), 320 + i * 8]);
+  }
+  const firedAt = feed(tracker, samples);
+  ok(firedAt !== null && firedAt <= 320 + 700, `jittery pen hold fires (firedAt=${firedAt})`);
+}
+// Settling drift: the hand slides 16px while holding.
+{
+  const tracker = S.createSmartHoldTracker();
+  const samples = [];
+  for (let i = 0; i <= 40; i += 1) samples.push([100 + i * 7.5, 300, i * 8]);
+  for (let i = 1; i <= 100; i += 1) {
+    const t = i / 100;
+    samples.push([400 + 16 * t + 3 * Math.sin(i), 300 + 9 * t, 320 + i * 8]);
+  }
+  const firedAt = feed(tracker, samples);
+  ok(firedAt !== null && firedAt <= 320 + 800, `settling-drift hold fires (firedAt=${firedAt})`);
+}
+// A finger hold jitters wider than a pencil.
+{
+  const tracker = S.createSmartHoldTracker();
+  const samples = [];
+  for (let i = 0; i <= 30; i += 1) samples.push([100 + i * 10, 300, i * 16]);
+  for (let i = 1; i <= 50; i += 1) {
+    samples.push([400 + 9 * Math.sin(i * 0.9), 300 + 8 * Math.cos(i * 1.1), 480 + i * 16]);
+  }
+  const firedAt = feed(tracker, samples);
+  ok(firedAt !== null && firedAt <= 480 + 800, `finger hold fires (firedAt=${firedAt})`);
+}
+// Drawing at writing speed never fires, however long the stroke.
+{
+  const tracker = S.createSmartHoldTracker();
+  const samples = [];
+  for (let i = 0; i <= 250; i += 1) samples.push([100 + i * 3.2, 300 + 40 * Math.sin(i / 9), i * 8]);
+  eq(feed(tracker, samples), null, "writing-speed stroke never fires the hold");
+}
+// Lifting after a clear pause still counts; lifting at once does not.
+{
+  const tracker = S.createSmartHoldTracker();
+  const samples = [];
+  for (let i = 0; i <= 40; i += 1) samples.push([100 + i * 7.5, 300, i * 8]);
+  for (let i = 1; i <= 40; i += 1) samples.push([400 + 2 * Math.sin(i), 300, 320 + i * 8]);
+  feed(tracker, samples);
+  ok(tracker.stillFor(320 + 320) >= S.SMART_HOLD_LIFT_MS,
+    `a 320ms pause at lift counts as a hold (stillFor=${tracker.stillFor(640)})`);
+  const quick = S.createSmartHoldTracker();
+  feed(quick, samples.slice(0, 46));
+  ok(quick.stillFor(320 + 48) < S.SMART_HOLD_LIFT_MS,
+    `lifting straight away is not a hold (stillFor=${quick.stillFor(368)})`);
+}
+// Moving on after a fire re-arms: a second hold fires again.
+{
+  const tracker = S.createSmartHoldTracker();
+  const samples = [];
+  for (let i = 0; i <= 80; i += 1) samples.push([400 + 2 * Math.sin(i), 300, i * 8]);
+  const first = feed(tracker, samples);
+  ok(first !== null, "first hold fires");
+  const more = [];
+  for (let i = 1; i <= 40; i += 1) more.push([400 + i * 7.5, 300, 640 + i * 8]);
+  for (let i = 1; i <= 90; i += 1) more.push([700 + 2 * Math.sin(i), 300, 960 + i * 8]);
+  const second = feed(tracker, more);
+  ok(second !== null && second > first, `second hold after moving fires again (second=${second})`);
+}
 
 if (failures.length) {
   console.error(`test-ink-smart: ${failures.length} failure(s)`);

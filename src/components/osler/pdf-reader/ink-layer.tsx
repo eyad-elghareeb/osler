@@ -35,7 +35,7 @@ import {
 import type { InkStroke } from "@/lib/osler/annotations";
 import { pointerMayPaint, pointerMayPan, pointerOwnsStroke, toolHoldsPageGestures, toolMovesPage, toolPlacesText, type DrawInputMode } from "@/lib/osler/ink-input";
 import { getStroke } from "perfect-freehand";
-import { isScribbleStroke, recognizeSmartShape, scribbleEraseTargets, smoothSmartStroke, smartToolEligible, SMART_HOLD_MS } from "@/lib/osler/ink-smart";
+import { createSmartHoldTracker, isScribbleStroke, recognizeSmartShape, scribbleEraseTargets, smoothSmartStroke, smartToolEligible, SMART_HOLD_LIFT_MS, SMART_HOLD_MS, type SmartHoldTracker } from "@/lib/osler/ink-smart";
 import { haptic } from "@/lib/osler/native";
 import type { TextDirection } from "@/lib/osler/text-box";
 
@@ -601,20 +601,24 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
   const lastTapAtRef = React.useRef(0);
   const lastClickAtRef = React.useRef(0);
   const draftRef = React.useRef<InkMark | null>(null);
-  /** Smart-shape hold state for the stroke in progress: where the hand
-   *  last rested, the timer that snaps it, and — once snapped — the
-   *  freehand original, so moving again hands the stroke back exactly
-   *  as drawn instead of trapping the student in the shape. */
+  /** Smart-shape hold state for the stroke in progress: the dwell
+   *  tracker that decides the hand is resting, the timer that snaps
+   *  it for a hand too still to send samples, and — once snapped —
+   *  the freehand original, so moving again hands the stroke back
+   *  exactly as drawn instead of trapping the student in the shape. */
   const smartRef = React.useRef<{
     timer: number | null;
-    anchor: { u: number; v: number } | null;
+    tracker: SmartHoldTracker;
+    /** Last snap attempt, so a resting hand whose shape was refused
+     *  retries a few times a second, not once per jitter sample. */
+    lastTryAt: number;
     original: { points: number[]; pressures?: number[]; speeds?: number[]; tilts?: number[]; azimuths?: number[] } | null;
     snappedAt: { u: number; v: number } | null;
     /** This touch already erased by scribble: the draft is spent and
      *  must never commit; moving on starts a fresh stroke in the
      *  same touch, so a remaining dot can be scribbled away too. */
     erased: boolean;
-  }>({ timer: null, anchor: null, original: null, snappedAt: null, erased: false });
+  }>({ timer: null, tracker: createSmartHoldTracker(), lastTryAt: 0, original: null, snappedAt: null, erased: false });
   const lassoRef = React.useRef<{ page: number; points: number[] } | null>(null);
   /** The wet stroke: the SVG path element per page, the `d` built up as the
    *  pencil moves, and where it last was. Written to directly on the DOM rather
@@ -885,17 +889,23 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
     };
     const resetSmart = () => {
       clearSmartHold();
-      smartRef.current.anchor = null;
+      smartRef.current.tracker.reset();
       smartRef.current.original = null;
       smartRef.current.snappedAt = null;
       smartRef.current.erased = false;
     };
-    const trySmartSnap = () => {
+    /** One snap attempt. True when it handled the stroke (snapped or
+     *  erased); false leaves the caller to retry while the hand is
+     *  still resting — the first attempt can land while the last
+     *  corner is still settling, and one refusal must not spend the
+     *  whole hold. */
+    const trySmartSnap = (): boolean => {
       smartRef.current.timer = null;
+      smartRef.current.lastTryAt = performance.now();
       const current = draftRef.current;
       const state = drawing.current;
-      if (!current || !state || smartRef.current.original || smartRef.current.erased) return;
-      if (!smartInk || !smartToolEligible(tool)) return;
+      if (!current || !state || smartRef.current.original || smartRef.current.erased) return true;
+      if (!smartInk || !smartToolEligible(tool)) return true;
       const aspect = state.height / state.width;
       // Scratch-out first: a scribble held still over existing ink
       // erases what it covers, Apple Notes style. The scribble
@@ -916,11 +926,11 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
           clearWet();
           haptic("warning");
           onMarks(marks.filter((mark) => !gone.has(mark.id)));
-          return;
+          return true;
         }
       }
       const shape = recognizeSmartShape(current.points, aspect);
-      if (!shape) return;
+      if (!shape) return false;
       const pressure = medianOf(current.pressures, 0.5);
       const tilt = medianOf(current.tilts, Math.PI / 2);
       const azimuth = current.azimuths?.[current.azimuths.length - 1] ?? 0;
@@ -947,13 +957,40 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
       current.azimuths = Array.from({ length: count }, () => azimuth);
       haptic("selection");
       scheduleWet();
+      return true;
     };
-    const armSmartHold = (u: number, v: number) => {
-      smartRef.current.anchor = { u, v };
+    /** Feed one pointer sample to the dwell tracker and keep a timer
+     *  on its deadline, for the hand that rests so still it sends no
+     *  samples at all. The deadline is computed from when the hand
+     *  came to rest, so jitter samples re-aim the timer at the same
+     *  moment instead of postponing it — the old anchor rule let
+     *  settling drift push the snap out forever. */
+    const armSmartHold = (u: number, v: number, timeMs: number) => {
+      if (!smartInk || !smartToolEligible(tool)) return;
+      const state = drawing.current;
+      if (!state) return;
+      const fired = smartRef.current.tracker.sample(u * state.width, v * state.height, timeMs);
       clearSmartHold();
-      if (smartInk && smartToolEligible(tool)) {
-        smartRef.current.timer = window.setTimeout(trySmartSnap, SMART_HOLD_MS);
+      if (fired) {
+        if (!trySmartSnap()) scheduleSmartRetry();
+        return;
       }
+      let remaining = SMART_HOLD_MS - smartRef.current.tracker.stillFor(timeMs);
+      if (remaining <= 0) remaining = Math.max(0, 300 - (timeMs - smartRef.current.lastTryAt));
+      smartRef.current.timer = window.setTimeout(() => {
+        smartRef.current.timer = null;
+        if (!drawing.current || !draftRef.current) return;
+        if (smartRef.current.tracker.stillFor(performance.now()) < SMART_HOLD_MS - 5) return;
+        if (!trySmartSnap()) scheduleSmartRetry();
+      }, Math.max(0, remaining));
+    };
+    const scheduleSmartRetry = () => {
+      clearSmartHold();
+      smartRef.current.timer = window.setTimeout(() => {
+        smartRef.current.timer = null;
+        if (!drawing.current || !draftRef.current) return;
+        if (!trySmartSnap()) scheduleSmartRetry();
+      }, 300);
     };
 
     const noteTapDown = (event: PointerEvent) => {
@@ -1191,7 +1228,7 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
       };
       draftRef.current = next;
       resetSmart();
-      armSmartHold(hit.u, hit.v);
+      armSmartHold(hit.u, hit.v, event.timeStamp);
       // One render to give the wet path its colour and opacity; from here the
       // stroke is written straight to that element.
       setDraft(next);
@@ -1206,6 +1243,16 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
         width: Math.max(1, next.width * hit.box.width),
       };
       setSelected([]);
+      // Capture the stroke pointer to the container: a hand resting
+      // at the page edge, or drifting over the bar mid-hold, must not
+      // lose its move/up to whatever is under the nib — losing the
+      // up commits nothing and losing moves starves the hold.
+      try {
+        container.setPointerCapture(event.pointerId);
+      } catch {
+        // A pointer the browser already considers gone; the stroke
+        // still works through the container listeners.
+      }
     };
 
     const move = (event: PointerEvent) => {
@@ -1332,7 +1379,7 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
         current.azimuths = [azimuthOf(event)];
         smartRef.current.erased = false;
         smartRef.current.snappedAt = null;
-        armSmartHold(u, v);
+        armSmartHold(u, v, event.timeStamp);
         scheduleWet();
         return;
       }
@@ -1353,7 +1400,7 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
         current.azimuths = original.azimuths;
         smartRef.current.original = null;
         smartRef.current.snappedAt = null;
-        armSmartHold(u, v);
+        armSmartHold(u, v, event.timeStamp);
       }
       if (tool === "ruler") {
         const end = constrainToLine({ x: current.points[0], y: current.points[1] }, { x: u, y: v });
@@ -1389,11 +1436,10 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
       (current.speeds ??= []).push(speedOf(event, u, v));
       (current.tilts ??= []).push(altitudeOf(event));
       (current.azimuths ??= []).push(azimuthOf(event));
-      const anchor = smartRef.current.anchor;
-      if (!anchor || Math.hypot((u - anchor.u) * box.width, (v - anchor.v) * box.height) > 7) {
-        armSmartHold(u, v);
-      }
-      scheduleWet();
+      armSmartHold(u, v, event.timeStamp);
+      // A scribble that just erased cleared the wet stroke; painting
+      // it again would show the spent scribble until the lift.
+      if (!smartRef.current.erased) scheduleWet();
     };
 
     /** Page widths per second at this sample. A simulated stroke already takes
@@ -1451,6 +1497,22 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
       // while the pencil was still down used to clear the wet stroke here, so
       // the line vanished until the pencil moved again.
       if (!pointerOwnsStroke(event.pointerId, owns())) return;
+      try {
+        if (container.hasPointerCapture(event.pointerId)) container.releasePointerCapture(event.pointerId);
+      } catch {
+        // Already released by the browser on pointerup.
+      }
+      // A clear pause at the end of the stroke, ended by lifting, is
+      // the same intent as holding through the snap: try once before
+      // the stroke commits freehand. Lifting straight away keeps it.
+      if (
+        event.type === "pointerup" &&
+        drawing.current &&
+        draftRef.current &&
+        !smartRef.current.original &&
+        !smartRef.current.erased &&
+        smartRef.current.tracker.stillFor(event.timeStamp) >= SMART_HOLD_LIFT_MS
+      ) trySmartSnap();
       const smartAspect = drawing.current ? drawing.current.height / drawing.current.width : 1.294;
       const smartSnapped = smartRef.current.original !== null;
       const smartErased = smartRef.current.erased;
