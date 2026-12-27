@@ -861,14 +861,20 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
     const run = await loadRunInScope(env, statusMatch[1], scope);
     if (!run) return json({ error: "Run not found" }, 404, origin, log);
     const body = await ctx.readJson(request);
-    const next = String(body?.status ?? "");
+    // Only a real string names a status: String(["agreed"]) coerced an
+    // array into a decision that landed.
+    const next = typeof body?.status === "string" ? body.status : "";
     if (!["open", "agreed", "ignored"].includes(next)) return json({ error: "status must be open, agreed or ignored" }, 400, origin, log);
     const at = now();
-    await env.DB.prepare(
+    const decided = await env.DB.prepare(
       "UPDATE qbank_analysis_flags SET status = ?, updated_at = ?, updated_by = ? WHERE run_id = ? AND question_id = ? AND code = ?",
     )
       .bind(next, at, ctx.userId, run.id, statusMatch[2], statusMatch[3])
       .run();
+    // A decision on a flag this run does not hold used to answer ok
+    // while touching zero rows, so a stale or mistyped flag silently
+    // stayed open under a success message.
+    if ((decided.meta?.changes ?? 0) === 0) return json({ error: "Flag not found" }, 404, origin, log);
     return json({ ok: true, questionId: statusMatch[2], code: statusMatch[3], status: next }, 200, origin, log);
   }
 
@@ -876,8 +882,17 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
   if (pauseMatch && request.method === "POST") {
     const run = await loadRunInScope(env, pauseMatch[1], scope);
     if (!run) return json({ error: "Run not found" }, 404, origin, log);
+    // 'done' is terminal, the way step already treats it. Pausing a
+    // finished run flipped it to 'paused' and resuming flipped it back
+    // to 'running', re-arming step (and its model spend) over a bank
+    // that may have gained questions since it completed. Pause/resume
+    // on a live run stays idempotent for a double click.
+    if (run.status === "done") return json({ error: "Run is done", run: runView(run) }, 409, origin, log);
     const next = pauseMatch[2] === "pause" ? "paused" : "running";
-    await env.DB.prepare("UPDATE qbank_analysis_runs SET status = ?, updated_at = ? WHERE id = ?").bind(next, now(), run.id).run();
+    // Guarded on a live status: a step that finishes between the read
+    // and this write wins, instead of being flipped back to life.
+    const flipped = await env.DB.prepare("UPDATE qbank_analysis_runs SET status = ?, updated_at = ? WHERE id = ? AND status IN ('running', 'paused')").bind(next, now(), run.id).run();
+    if ((flipped.meta?.changes ?? 0) === 0) return json({ error: "Run is done", run: runView({ ...run, status: "done" }) }, 409, origin, log);
     return json({ run: runView({ ...run, status: next }) }, 200, origin, log);
   }
 
