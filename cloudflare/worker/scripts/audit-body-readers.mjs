@@ -302,6 +302,24 @@ for (const file of files) {
   }
 }
 
+// Round 90: the MCP JSON-RPC envelope is the same refusal shape one
+// layer out. A tools/call with no id (or id: null) used to run the
+// tool and suppress the response, and a non-object arguments ran it
+// on defaults. The envelope must be validated before dispatch, and
+// the id-less-means-notification shortcut must not come back.
+{
+  const rpc = readFileSync(new URL("../src/mcp/rpc.ts", import.meta.url), "utf8");
+  if (!/envelopeRefusal\(entry\)/.test(rpc)) {
+    failures.push("mcp/rpc.ts must validate the JSON-RPC envelope through envelopeRefusal before dispatch");
+  }
+  if (/entry\.id === undefined \|\| entry\.id === null/.test(rpc)) {
+    failures.push("mcp/rpc.ts treats a missing/null id as a notification for every method instead of refusing");
+  }
+  if (/arguments \?\? \{\}/.test(rpc)) {
+    failures.push("mcp/rpc.ts replaces present-but-invalid arguments with defaults instead of refusing");
+  }
+}
+
 if (failures.length) {
   console.error("audit:body-readers — FAILED\n");
   for (const f of failures) console.error(`  ${f}`);
