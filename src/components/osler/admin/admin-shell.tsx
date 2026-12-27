@@ -40,6 +40,7 @@ import { AdminCommandPalette } from "@/components/osler/admin/admin-command-pale
 import { describeBinding } from "@/lib/osler/shortcuts";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
 import { useWindowControlsOverlay } from "@/hooks/use-native";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { usePinnedBottomBar } from "@/hooks/use-pinned-bottom-bar";
 
 interface AdminShellProps {
@@ -101,6 +102,7 @@ function AdminShellInner({ children }: AdminShellProps) {
   const [openTicketCount, setOpenTicketCount] = React.useState(0);
   const [semesterRequestCount, setSemesterRequestCount] = React.useState(0);
   const [mobileNavOpen, setMobileNavOpen] = React.useState(false);
+  const isMobile = useIsMobile();
   const [paletteOpen, setPaletteOpen] = React.useState(false);
 
   // Load (or reload) the admin identity from the saved cloud session. Sets
@@ -358,6 +360,12 @@ function AdminShellInner({ children }: AdminShellProps) {
             }}
             aria-label={t("admin.shell.menu")}
             title={t("admin.shell.menu")}
+            // The same button is two controls: on a phone it opens the nav
+            // drawer (a dialog), on desktop it collapses the sidebar. Say
+            // which, and whether the thing it controls is open — the tab
+            // bar's More button already did; this one said neither.
+            aria-haspopup={isMobile ? "dialog" : undefined}
+            aria-expanded={isMobile ? mobileNavOpen : !sidebarCollapsed}
             className="flex h-11 min-w-11 shrink-0 items-center justify-center gap-2.5 rounded-xl px-2 text-start outline-none transition-[background-color,transform] duration-150 hover:bg-muted/60 active:bg-muted motion-safe:active:scale-[0.98] focus-visible:ring-[3px] focus-visible:ring-ring/50 md:justify-start"
           >
             {/* On a phone this button is the only way into the nav, so it
@@ -532,7 +540,9 @@ function AdminShellInner({ children }: AdminShellProps) {
         <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
           <SheetContent side={rtl ? "right" : "left"} className="w-72 max-w-[calc(100vw-2rem)] p-0">
             <SheetHeader className="sr-only">
-              <SheetTitle>{t("admin.shell.brandAdmin")}</SheetTitle>
+              {/* The drawer's accessible name is what it is — the menu —
+                  not the brand word painted inside it. */}
+              <SheetTitle>{t("admin.shell.menu")}</SheetTitle>
             </SheetHeader>
             <div className="flex h-full flex-col">
               <div className="h-[calc(3rem+var(--osler-top-inset,0px))] shrink-0 border-b border-border flex items-center px-4 osler-titlebar-pt">
