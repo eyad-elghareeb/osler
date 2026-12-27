@@ -1385,6 +1385,8 @@ export const en = {
     "pdf.reader.inputMode": "Drawing input",
     "pdf.reader.inputMode.pencilOnly": "Pencil only",
     "pdf.reader.inputMode.touch": "Touch drawing",
+    "pdf.reader.smartInk": "Smart shapes",
+    "pdf.reader.smartInkHint": "Draw a line, circle, square, triangle or arrow and hold still — it snaps clean. Scribble over writing and hold to erase it. Undo brings it back.",
     "pdf.reader.clearPage": "Clear this page",
     "pdf.reader.clearPageConfirm": "Clear every mark on page {page}? Undo brings them back.",
     "pdf.reader.clearPageAction": "Clear page",

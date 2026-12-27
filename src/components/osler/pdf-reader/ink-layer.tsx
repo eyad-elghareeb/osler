@@ -35,6 +35,8 @@ import {
 import type { InkStroke } from "@/lib/osler/annotations";
 import { pointerMayPaint, pointerMayPan, pointerOwnsStroke, toolHoldsPageGestures, toolMovesPage, toolPlacesText, type DrawInputMode } from "@/lib/osler/ink-input";
 import { getStroke } from "perfect-freehand";
+import { isScribbleStroke, recognizeSmartShape, scribbleEraseTargets, smoothSmartStroke, smartToolEligible, SMART_HOLD_MS } from "@/lib/osler/ink-smart";
+import { haptic } from "@/lib/osler/native";
 import type { TextDirection } from "@/lib/osler/text-box";
 
 export type InkToolName = "pen" | "chisel" | "mono" | "pencil" | "marker" | "eraser" | "lasso" | "ruler" | "pan";
@@ -149,6 +151,10 @@ export interface InkLayerProps {
    *  the only undo an iPad has without a keyboard: the bar's button is a small
    *  target at the far end of a row of tools. */
   onUndoTap?: () => void;
+  /** Smart shapes: hold still at the end of a rough line, ellipse,
+   *  rectangle, triangle or arrow and it snaps clean (see ink-smart).
+   *  On unless the student switched it off in the bar's more menu. */
+  smartInk?: boolean;
 }
 
 /** A typed box as the layer draws it: fractions of its own page, so the same
@@ -198,6 +204,14 @@ function azimuthOf(event: PointerEvent): number {
     return Math.atan2(tilted.tiltY, tilted.tiltX);
   }
   return 0;
+}
+
+/** The middle sample of a per-point array, for flattening a snapped
+ *  shape's pressure/tilt to what the hand was actually doing. */
+function medianOf(values: number[] | undefined, fallback: number): number {
+  if (!values?.length) return fallback;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)];
 }
 
 /** Is the finger inside one of a highlight's boxes? */
@@ -535,7 +549,7 @@ const MarkPath = React.memo(function MarkPath({
 /** Memoised: page turns while scrolling re-render the reader, and the
  *  ink on screen has not changed. The reader keeps its props stable. */
 export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
-  const { container, revision, tool, colour, weight, opacity, nibAngle, inputMode, onPinchPreview, onPinchEnd, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onMoveText, onTextMoved, onRemoveTexts, onTextChange, onTextCommit, editingText = null, onUndoTap } = props;
+  const { container, revision, tool, colour, weight, opacity, nibAngle, inputMode, smartInk = true, onPinchPreview, onPinchEnd, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onMoveText, onTextMoved, onRemoveTexts, onTextChange, onTextCommit, editingText = null, onUndoTap } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
   // Only pages near the viewport carry an SVG. A 60-page document with a
   // layer per page is 60 composited surfaces the scroller drags along;
@@ -587,6 +601,20 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
   const lastTapAtRef = React.useRef(0);
   const lastClickAtRef = React.useRef(0);
   const draftRef = React.useRef<InkMark | null>(null);
+  /** Smart-shape hold state for the stroke in progress: where the hand
+   *  last rested, the timer that snaps it, and — once snapped — the
+   *  freehand original, so moving again hands the stroke back exactly
+   *  as drawn instead of trapping the student in the shape. */
+  const smartRef = React.useRef<{
+    timer: number | null;
+    anchor: { u: number; v: number } | null;
+    original: { points: number[]; pressures?: number[]; speeds?: number[]; tilts?: number[]; azimuths?: number[] } | null;
+    snappedAt: { u: number; v: number } | null;
+    /** This touch already erased by scribble: the draft is spent and
+     *  must never commit; moving on starts a fresh stroke in the
+     *  same touch, so a remaining dot can be scribbled away too. */
+    erased: boolean;
+  }>({ timer: null, anchor: null, original: null, snappedAt: null, erased: false });
   const lassoRef = React.useRef<{ page: number; points: number[] } | null>(null);
   /** The wet stroke: the SVG path element per page, the `d` built up as the
    *  pencil moves, and where it last was. Written to directly on the DOM rather
@@ -652,7 +680,7 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
           azimuths: current.azimuths?.filter((_, index) => index % stride === 0),
           speeds: current.speeds?.filter((_, index) => index % stride === 0),
         };
-    const predicted = predictedRef.current;
+    const predicted = smartRef.current.original ? null : predictedRef.current;
     if (predicted) {
       preview = {
         ...preview,
@@ -846,6 +874,88 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
 
     const tapWindow = () => doubleTapWindowRef.current || FALLBACK_DOUBLE_TAP_MS;
 
+    // Smart shapes: the hand rests at the end of a rough shape and the
+    // stroke snaps clean; lifting straight away keeps it freehand.
+    // The timer lives in a ref and this effect's cleanup never clears
+    // it — the effect re-subscribes as pages re-measure mid-stroke,
+    // and clearing here would cancel the hold the student is in.
+    const clearSmartHold = () => {
+      if (smartRef.current.timer !== null) window.clearTimeout(smartRef.current.timer);
+      smartRef.current.timer = null;
+    };
+    const resetSmart = () => {
+      clearSmartHold();
+      smartRef.current.anchor = null;
+      smartRef.current.original = null;
+      smartRef.current.snappedAt = null;
+      smartRef.current.erased = false;
+    };
+    const trySmartSnap = () => {
+      smartRef.current.timer = null;
+      const current = draftRef.current;
+      const state = drawing.current;
+      if (!current || !state || smartRef.current.original || smartRef.current.erased) return;
+      if (!smartInk || !smartToolEligible(tool)) return;
+      const aspect = state.height / state.width;
+      // Scratch-out first: a scribble held still over existing ink
+      // erases what it covers, Apple Notes style. The scribble
+      // itself is never stored, and the removal goes through
+      // onMarks as one commit, so one undo brings the writing back.
+      // A scribble over empty page erases nothing and stays a
+      // stroke — the student may simply be shading.
+      if (isScribbleStroke(current.points, aspect)) {
+        const pageMarks = marks.filter((mark) => mark.page === current.page);
+        const targets = scribbleEraseTargets(current.points, pageMarks, aspect);
+        if (targets.length) {
+          const gone = new Set(targets.map((index) => pageMarks[index].id));
+          smartRef.current.erased = true;
+          smartRef.current.snappedAt = {
+            u: current.points[current.points.length - 2],
+            v: current.points[current.points.length - 1],
+          };
+          clearWet();
+          haptic("warning");
+          onMarks(marks.filter((mark) => !gone.has(mark.id)));
+          return;
+        }
+      }
+      const shape = recognizeSmartShape(current.points, aspect);
+      if (!shape) return;
+      const pressure = medianOf(current.pressures, 0.5);
+      const tilt = medianOf(current.tilts, Math.PI / 2);
+      const azimuth = current.azimuths?.[current.azimuths.length - 1] ?? 0;
+      smartRef.current.original = {
+        points: [...current.points],
+        pressures: current.pressures ? [...current.pressures] : undefined,
+        speeds: current.speeds ? [...current.speeds] : undefined,
+        tilts: current.tilts ? [...current.tilts] : undefined,
+        azimuths: current.azimuths ? [...current.azimuths] : undefined,
+      };
+      smartRef.current.snappedAt = {
+        u: current.points[current.points.length - 2],
+        v: current.points[current.points.length - 1],
+      };
+      // The shape is an ordinary stroke from here: same tool, colour,
+      // width and opacity, per-sample arrays flattened to what the
+      // hand was doing, so it stores, erases, lassos and undoes
+      // exactly like the freehand stroke it replaced.
+      const count = Math.floor(shape.points.length / 2);
+      current.points = shape.points;
+      current.pressures = Array.from({ length: count }, () => pressure);
+      current.speeds = Array.from({ length: count }, () => 0);
+      current.tilts = Array.from({ length: count }, () => tilt);
+      current.azimuths = Array.from({ length: count }, () => azimuth);
+      haptic("selection");
+      scheduleWet();
+    };
+    const armSmartHold = (u: number, v: number) => {
+      smartRef.current.anchor = { u, v };
+      clearSmartHold();
+      if (smartInk && smartToolEligible(tool)) {
+        smartRef.current.timer = window.setTimeout(trySmartSnap, SMART_HOLD_MS);
+      }
+    };
+
     const noteTapDown = (event: PointerEvent) => {
       if (event.pointerType !== "touch") return;
       // A finger landing while a stroke is being drawn is a second finger on
@@ -941,6 +1051,7 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
         gestureRef.current = gesture;
         touchesRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
         if (drawing.current) {
+          resetSmart();
           drawing.current = null;
           draftRef.current = null;
           setDraft(null);
@@ -1079,6 +1190,8 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
         nib: tool === "chisel" || tool === "marker" ? nibAngle : undefined,
       };
       draftRef.current = next;
+      resetSmart();
+      armSmartHold(hit.u, hit.v);
       // One render to give the wet path its colour and opacity; from here the
       // stroke is written straight to that element.
       setDraft(next);
@@ -1203,6 +1316,45 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
 
       const current = draftRef.current;
       if (!current) return;
+      if (smartRef.current.erased && smartRef.current.snappedAt) {
+        const movedPx = Math.hypot(
+          (u - smartRef.current.snappedAt.u) * box.width,
+          (v - smartRef.current.snappedAt.v) * box.height,
+        );
+        if (movedPx <= 24) return;
+        // Still in the same touch, the student scribbles on — at a
+        // dot the first scribble missed, say. A fresh draft starts
+        // here; the spent scribble never reaches the page.
+        current.points = [u, v];
+        current.pressures = [samplePressure];
+        current.speeds = [0];
+        current.tilts = [altitudeOf(event)];
+        current.azimuths = [azimuthOf(event)];
+        smartRef.current.erased = false;
+        smartRef.current.snappedAt = null;
+        armSmartHold(u, v);
+        scheduleWet();
+        return;
+      }
+      if (smartRef.current.original && smartRef.current.snappedAt) {
+        const movedPx = Math.hypot(
+          (u - smartRef.current.snappedAt.u) * box.width,
+          (v - smartRef.current.snappedAt.v) * box.height,
+        );
+        if (movedPx <= 16) return;
+        // The student kept drawing: hand the freehand stroke back
+        // untouched and let this sample extend it, as if the snap
+        // had only been a preview. Holding still again re-snaps.
+        const original = smartRef.current.original;
+        current.points = original.points;
+        current.pressures = original.pressures;
+        current.speeds = original.speeds;
+        current.tilts = original.tilts;
+        current.azimuths = original.azimuths;
+        smartRef.current.original = null;
+        smartRef.current.snappedAt = null;
+        armSmartHold(u, v);
+      }
       if (tool === "ruler") {
         const end = constrainToLine({ x: current.points[0], y: current.points[1] }, { x: u, y: v });
         const next = { ...current, points: [current.points[0], current.points[1], end.x, end.y], pressures: [0.5, 0.5] };
@@ -1237,6 +1389,10 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
       (current.speeds ??= []).push(speedOf(event, u, v));
       (current.tilts ??= []).push(altitudeOf(event));
       (current.azimuths ??= []).push(azimuthOf(event));
+      const anchor = smartRef.current.anchor;
+      if (!anchor || Math.hypot((u - anchor.u) * box.width, (v - anchor.v) * box.height) > 7) {
+        armSmartHold(u, v);
+      }
       scheduleWet();
     };
 
@@ -1295,6 +1451,10 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
       // while the pencil was still down used to clear the wet stroke here, so
       // the line vanished until the pencil moved again.
       if (!pointerOwnsStroke(event.pointerId, owns())) return;
+      const smartAspect = drawing.current ? drawing.current.height / drawing.current.width : 1.294;
+      const smartSnapped = smartRef.current.original !== null;
+      const smartErased = smartRef.current.erased;
+      resetSmart();
       clearWet();
       strokePointerRef.current = null;
       drawing.current = null;
@@ -1336,7 +1496,13 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
       const current = draftRef.current;
       draftRef.current = null;
       setDraft(null);
-      if (!current || current.points.length < 2) return;
+      if (!current || current.points.length < 2 || smartErased) return;
+      // Light, corner-preserving jitter removal for an ordinary
+      // stroke; a snapped shape is already clean, and every other
+      // tool keeps its samples exactly as drawn.
+      if (smartInk && !smartSnapped && smartToolEligible(tool)) {
+        current.points = smoothSmartStroke(current.points, smartAspect);
+      }
       onMarks([...marks, current]);
     };
 
@@ -1358,13 +1524,14 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
       container.removeEventListener("pointerup", up);
       container.removeEventListener("pointercancel", up);
     };
-  }, [container, active, tool, colour, weight, opacity, nibAngle, inputMode, onPinchPreview, onPinchEnd, marks, highlights, onMarks, onHighlights, pages, onSelection, eraseAt, onUndoTap, stopMomentum]);
+  }, [container, active, tool, colour, weight, opacity, nibAngle, inputMode, smartInk, onPinchPreview, onPinchEnd, marks, highlights, onMarks, onHighlights, pages, onSelection, eraseAt, onUndoTap, stopMomentum, scheduleWet]);
 
   // Unmount only: a pinch or glide in flight when the reader closes
   // still commits/stops exactly once.
   const onPinchEndRef = React.useRef(onPinchEnd);
   onPinchEndRef.current = onPinchEnd;
   React.useEffect(() => () => {
+    if (smartRef.current.timer !== null) window.clearTimeout(smartRef.current.timer);
     stopMomentum();
     if (gestureRef.current) {
       gestureRef.current = null;
