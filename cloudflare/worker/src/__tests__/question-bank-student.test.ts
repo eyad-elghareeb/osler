@@ -2,10 +2,12 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleQuestionBankRoutes, handleQuestionBankStudentRoutes, ensureQuestionBankSchema, ensureQuestionBankAttemptSchema } from "../question-banks";
 
-/* The student path for a D1 bank. Three things must hold: an answer is never
- * in the list payload, the source's pass rate is shown only after answering and
- * labelled as the source's, and a student's own rate is computed for the bank
- * they are sitting and no other. */
+/* The student path for a D1 bank. Three things must hold: answer isolation
+ * is an exam rule only (an explicit tutor list carries the key for instant
+ * feedback; exam mode and a missing mode never do), the source's pass rate
+ * is shown only after answering and labelled as the source's, and a
+ * student's own rate is computed for the bank they are sitting and no
+ * other. */
 
 const suffix = crypto.randomUUID();
 const adminId = `st-admin-${suffix}`;
@@ -100,6 +102,50 @@ describe("a student sitting a D1 bank", () => {
     collect(payload);
     expect(values).not.toContain(65);
     expect(values).not.toContain("65");
+    // No mode named is the exam-safe default, and says so.
+    expect(payload.mode).toBe("exam");
+    expect("explanation" in q).toBe(false);
+  });
+
+  it("carries the key and explanation only for an explicit tutor mode", async () => {
+    const tutor = await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${openBank.id}/questions?mode=tutor`);
+    expect(tutor?.status).toBe(200);
+    const tutorPayload = await tutor!.json<any>();
+    expect(tutorPayload.mode).toBe("tutor");
+    expect(tutorPayload.questions[0].correctAnswers).toEqual([1]);
+    expect(tutorPayload.questions[0].explanation).toBe("Because.");
+    // The source's numbers still wait for the answer route, tutor or not.
+    expect(tutorPayload.questions[0].sourcePassRate).toBeUndefined();
+
+    // Exam mode: no answer field of any name, not even a null one.
+    const exam = await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${openBank.id}/questions?mode=exam`);
+    expect(exam?.status).toBe(200);
+    const examPayload = await exam!.json<any>();
+    expect(examPayload.mode).toBe("exam");
+    const q = examPayload.questions[0];
+    for (const field of ["correct", "correctAnswers", "correctOptions", "explanation", "sourcePassRate"]) {
+      expect(field in q).toBe(false);
+    }
+    expect(JSON.stringify(examPayload)).not.toContain("Because.");
+  });
+
+  it("refuses a tampered mode instead of guessing which sitting it is", async () => {
+    for (const bad of ["mode=TUTOR", "mode=tutor%20", "mode=", "mode=timed", "mode=tutor&mode=exam", "mode=exam&mode=tutor"]) {
+      const res = await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${openBank.id}/questions?${bad}`);
+      expect(res?.status).toBe(400);
+      const payload = await res!.json<any>();
+      expect(payload.code).toBe("invalid_mode");
+      expect(JSON.stringify(payload)).not.toContain("Because.");
+    }
+  });
+
+  it("tutor mode widens nothing: another cohort's bank still answers 404", async () => {
+    const res = await call(
+      handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${openBank.id}/questions?mode=tutor`,
+      undefined, studentId, { cohort: "other-batch" },
+    );
+    expect(res?.status).toBe(404);
+    expect(JSON.stringify(await res!.json<any>())).not.toContain("Because.");
   });
 
   it("grades after the answer, shows the source's rate as the source's, and counts per bank", async () => {
