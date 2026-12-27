@@ -7,7 +7,11 @@
  * mid-line, a panel losing its bar, momentum scroll timing the reveal from
  * the finger instead of the movement. The state machine is pure, so every
  * one of those is pinned here without a browser.
+ * CLAIM: runs: chromeReducer from src/lib/osler/pdf-chrome.ts, executed on
+ * the event sequences below.
  */
+const CLAIM = "runs: chromeReducer from src/lib/osler/pdf-chrome.ts, executed on the event sequences below";
+void CLAIM;
 import { createRequire } from "node:module";
 import { runNpx } from "./lib/npx.mjs";
 
