@@ -611,6 +611,7 @@ export function AccountSettingsSection() {
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               required
+              maxLength={80}
               className="w-full h-9 px-3 bg-background border border-border rounded-md text-sm outline-none focus:border-primary"
             />
           </FormField>

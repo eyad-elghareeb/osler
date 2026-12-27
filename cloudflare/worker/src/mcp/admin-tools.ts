@@ -260,7 +260,11 @@ export const ADMIN_TOOLS: ToolDef[] = [
         newRole = wanted;
       }
 
-      const newName = typeof args?.displayName === "string" ? args.displayName.trim().slice(0, 80) : "";
+      if (args?.displayName !== undefined && args?.displayName !== null &&
+          (typeof args.displayName !== "string" || !args.displayName.trim() || args.displayName.trim().length > 80)) {
+        throw new ToolError("displayName must contain 1-80 characters");
+      }
+      const newName = typeof args?.displayName === "string" ? args.displayName.trim() : "";
       const displayName = newName || user.display_name;
       let cohortId = user.cohort_id?.trim() || "default";
       if (args?.cohortId !== undefined) {

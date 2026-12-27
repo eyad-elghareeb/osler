@@ -1459,7 +1459,14 @@ function parseAuditDetail(raw: unknown): unknown {
         // Role tiers are instance acts (staff grants are the scoped path);
         // a batch_admin edits name/cohort inside their batches only.
         if (!actor.isInstance && newRole !== currentRole) return forbidden();
-        const newName = typeof body.displayName === "string" ? body.displayName.trim().slice(0, 80) || user.display_name : user.display_name;
+        // Present-but-invalid refuses (rounds 62-70): a non-string or
+        // empty displayName kept the old name and an over-long one was
+        // clipped, both answering ok while the role/cohort edit landed.
+        if (body.displayName !== undefined &&
+            (typeof body.displayName !== "string" || !body.displayName.trim() || body.displayName.trim().length > 80)) {
+          return json({ error: "displayName must contain 1-80 characters", code: "invalid_display_name" }, 400, origin, log);
+        }
+        const newName = typeof body.displayName === "string" ? body.displayName.trim() : user.display_name;
         const fromCohort = user.cohort_id?.trim() || "default";
         let cohortId = fromCohort;
         if (body.cohortId !== undefined) {
@@ -1491,7 +1498,11 @@ function parseAuditDetail(raw: unknown): unknown {
           if (!move.ok) return json({ error: move.error, code: move.code, exams: move.exams }, 409, origin, log);
           cohortMove = move.entitlements;
         }
-        const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason.trim().slice(0, 200) : null;
+        if (body.reason !== undefined && body.reason !== null &&
+            (typeof body.reason !== "string" || body.reason.trim().length > 200)) {
+          return json({ error: "reason must be text of at most 200 characters", code: "invalid_reason" }, 400, origin, log);
+        }
+        const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason.trim() : null;
         const plan = roleWritePlan(newRole);
         await env.DB.prepare("UPDATE users SET role = ?, display_name = ?, cohort_id = ?, updated_at = ? WHERE id = ?").bind(plan.storedRole, newName, cohortId, now(), targetId).run();
         // The tier `users.role` cannot hold. A delete is cleanup of a grant that
@@ -4221,6 +4232,14 @@ function parseAuditDetail(raw: unknown): unknown {
       // Asking above your tier downgrades, never escalates: a scoped staff
       // member asking for admin gets the content_admin token their grants
       // confine, exactly as the legacy content tier always did.
+      // An unlisted scope refuses instead of defaulting to content_admin:
+      // a typo ("studnet") minted an authoring token where a study token
+      // was asked for. Absent keeps the panel default; asking above your
+      // tier still downgrades, never escalates.
+      if (body.scope !== undefined && body.scope !== null &&
+          body.scope !== "admin" && body.scope !== "content_admin" && body.scope !== "student") {
+        return json({ error: "scope must be admin, content_admin or student", code: "invalid_scope" }, 400, origin, log);
+      }
       const requestedScope = body.scope === "admin" && actor.isInstance ? "admin" : body.scope === "student" ? "student" : "content_admin";
       if (requestedScope === "content_admin" && !actor.isStaff) return forbidden();
       const mintRole = actor.isInstance ? "admin" : actor.isStaff ? "content_admin" : session.user.role;

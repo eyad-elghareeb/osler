@@ -2518,9 +2518,20 @@ export default {
         if (!rateLimit(ip, "auth:register")) return json({ error: "Too many registration attempts" }, 429, origin, log);
         const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
-        const username = String(body.username || "").trim();
-        const email = body.email ? String(body.email).trim().toLowerCase() : null;
-        const displayName = String(body.displayName || username).trim().slice(0, 80);
+        // Present-but-invalid refuses, never coerces or clips: String()
+        // filed a numeric username as typed digits, stored an object
+        // displayName as "[object Object]", and cut a long name at 80.
+        // The register form caps the name; absent still defaults it to
+        // the username.
+        if ((body.username !== undefined && body.username !== null && typeof body.username !== "string") ||
+            (body.email !== undefined && body.email !== null && typeof body.email !== "string") ||
+            (body.displayName !== undefined && body.displayName !== null && typeof body.displayName !== "string")) {
+          return json({ error: "Invalid registration details" }, 400, origin, log);
+        }
+        const username = typeof body.username === "string" ? body.username.trim() : "";
+        const email = typeof body.email === "string" && body.email.trim() ? body.email.trim().toLowerCase() : null;
+        const displayName = typeof body.displayName === "string" && body.displayName.trim() ? body.displayName.trim() : username;
+        if (displayName.length > 80) return json({ error: "Invalid registration details" }, 400, origin, log);
         if (!validUsername(username) || !validEmail(email) || !validPassword(body.password) || !displayName) return json({ error: "Invalid registration details" }, 400, origin, log);
         // An instance that requires an address refuses here, before Turnstile
         // and before any invite use is claimed: a refusal must not spend a
@@ -4220,7 +4231,18 @@ export default {
       if (request.method === "PATCH" && url.pathname === "/v1/account") {
         const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
-        const displayName = typeof body.displayName === "string" ? body.displayName.trim().slice(0, 80) : session.user.display_name;
+        // Present-but-invalid refuses instead of keeping the stored
+        // value answering ok (a clipped name, an email edit that never
+        // landed). Absent keeps stored; email null/"" still clears, as
+        // the settings form sends it. The form caps the name at 80.
+        if (body.displayName !== undefined &&
+            (typeof body.displayName !== "string" || body.displayName.trim().length > 80)) {
+          return json({ error: "Invalid account details" }, 400, origin, log);
+        }
+        if (body.email !== undefined && body.email !== null && typeof body.email !== "string") {
+          return json({ error: "Invalid account details" }, 400, origin, log);
+        }
+        const displayName = typeof body.displayName === "string" ? body.displayName.trim() : session.user.display_name;
         const email = body.email === null || body.email === "" ? null : typeof body.email === "string" ? body.email.trim().toLowerCase() : session.user.email;
         if (!displayName || !validEmail(email)) return json({ error: "Invalid account details" }, 400, origin, log);
         // Changing the email must clear verification — a verification that was
@@ -4443,9 +4465,14 @@ export default {
       if (request.method === "POST" && url.pathname === "/v1/push/subscriptions") {
         if (!pushConfigured(env)) return json({ error: "Push notifications are not configured on this instance" }, 503, origin, log);
         const body = await readBodyOrNull(request);
-        const endpoint = typeof body?.endpoint === "string" ? body.endpoint.slice(0, 1024) : "";
-        const p256dh = typeof body?.keys?.p256dh === "string" ? body.keys.p256dh.slice(0, 256) : "";
-        const auth = typeof body?.keys?.auth === "string" ? body.keys.auth.slice(0, 256) : "";
+        // Over-long refuses, never clips: a cut endpoint/key stored a
+        // subscription that could never deliver, answering ok.
+        const endpoint = typeof body?.endpoint === "string" ? body.endpoint : "";
+        const p256dh = typeof body?.keys?.p256dh === "string" ? body.keys.p256dh : "";
+        const auth = typeof body?.keys?.auth === "string" ? body.keys.auth : "";
+        if (endpoint.length > 1024 || p256dh.length > 256 || auth.length > 256) {
+          return json({ error: "Invalid push subscription" }, 400, origin, log);
+        }
         if (!rateLimit(`user:${session.user.id}`, "push:test")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const decodedLength = (value: string) => { try { return atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4)).length; } catch { return 0; } };
         if (!isPushEndpoint(endpoint) || decodedLength(p256dh) !== 65 || decodedLength(auth) < 16) return json({ error: "Invalid push subscription" }, 400, origin, log);
@@ -4476,7 +4503,14 @@ export default {
       if (request.method === "DELETE" && url.pathname === "/v1/push/subscriptions") {
         if (!rateLimitUser(session.user.id, "push:write")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const body = await readBodyOrNull(request);
-        const endpoint = typeof body?.endpoint === "string" ? body.endpoint.slice(0, 1024) : "";
+        // A present-but-invalid endpoint refuses: it used to read as
+        // absent and delete EVERY subscription the student held. Absent
+        // keeps the delete-all contract; the client always names one.
+        if (body && body.endpoint !== undefined &&
+            (typeof body.endpoint !== "string" || !body.endpoint || body.endpoint.length > 1024)) {
+          return json({ error: "Invalid push subscription" }, 400, origin, log);
+        }
+        const endpoint = typeof body?.endpoint === "string" ? body.endpoint : "";
         if (endpoint) await env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?").bind(session.user.id, endpoint).run();
         else await env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(session.user.id).run();
         return json({ ok: true }, 200, origin, log);
