@@ -37,6 +37,8 @@ import { accessSettings } from "./worker-plan";
 import type { AccessSettings } from "./access";
 import { normalizeAccessPolicy, type AccessPolicy } from "./cohort-context";
 import {
+  normalizeCohortId,
+  normalizeSemesterId,
   resolveCohortContext,
   scopeFromPath,
   pathWithoutCohort,
@@ -305,6 +307,29 @@ async function readAccountScope(
     emailVerified: known ? known.emailVerified : Number(userRow.flag) === 1,
   };
 }
+/** The batch/semester a guest-mint body NAMES, strictly. Absent, null
+ *  and "" name none (the client omits empty picks); every other present
+ *  spelling must be a slug. A non-string or malformed name used to
+ *  normalise to null and read as "named none", so the mint answered ok
+ *  with a credential for the DEFAULT batch — or, for a semester, a
+ *  batch-wide claim wider than the one asked for. */
+export function parseGuestClaimNames(body: unknown):
+  | { ok: true; namedCohort: string | null; namedSemester: string | null }
+  | { ok: false; field: "cohort" | "semester" } {
+  const r = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  const named = (value: unknown, normalize: (v: unknown) => string | null) => {
+    if (value === undefined || value === null || value === "") return { ok: true as const, value: null };
+    const slug = normalize(value);
+    return slug ? { ok: true as const, value: slug } : { ok: false as const, value: null };
+  };
+  const cohort = named(r.cohort, normalizeCohortId);
+  if (!cohort.ok) return { ok: false, field: "cohort" };
+  const semester = named(r.semester, normalizeSemesterId);
+  if (!semester.ok) return { ok: false, field: "semester" };
+  return { ok: true, namedCohort: cohort.value, namedSemester: semester.value };
+}
+
+
 /**
  * What a guest credential may be minted for.
  *

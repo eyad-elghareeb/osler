@@ -214,7 +214,9 @@ export async function handleRegister(request: Request, env: McpOAuthEnv, origin:
   } catch {
     return oauthError(400, "invalid_client_metadata", "Body must be JSON", origin);
   }
-  const redirectUris: string[] = Array.isArray(body?.redirect_uris) ? body.redirect_uris.filter((u: unknown) => typeof u === "string") : [];
+  // A non-string entry used to drop silently, registering a callback
+  // set the client did not ask for; the whole list must be strings.
+  const redirectUris: string[] = Array.isArray(body?.redirect_uris) && body.redirect_uris.every((u: unknown) => typeof u === "string") ? body.redirect_uris : [];
   // Registration is pre-auth and stores this list verbatim in D1, one row
   // per call; the cron sweep prunes registrations that never authorized
   // after 90 days (cron.ts). A real client registers one to three
@@ -238,8 +240,13 @@ export async function handleRegister(request: Request, env: McpOAuthEnv, origin:
     return oauthError(400, "invalid_client_metadata", "Only the authorization_code grant is supported", origin);
   }
 
+  // The name is what the authorizing admin reads to decide: a coerced
+  // "[object Object]" or a clipped look-alike must refuse, not store.
+  if (body?.client_name !== undefined && body?.client_name !== null && (typeof body.client_name !== "string" || body.client_name.trim().length > 80)) {
+    return oauthError(400, "invalid_client_metadata", "client_name must be a string of at most 80 characters", origin);
+  }
   const clientId = `osler_mc_${randomId(16)}`;
-  const clientName = String(body?.client_name ?? "MCP client").slice(0, 80);
+  const clientName = typeof body?.client_name === "string" && body.client_name.trim() ? body.client_name.trim() : "MCP client";
   await env.DB.prepare("INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris, created_at) VALUES (?, ?, ?, ?)")
     .bind(clientId, clientName, JSON.stringify(redirectUris), host.now())
     .run();

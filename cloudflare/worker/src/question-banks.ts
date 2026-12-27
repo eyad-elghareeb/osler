@@ -477,6 +477,16 @@ async function createBank(ctx: QuestionBankCtx): Promise<Response> {
   const body = ((await ctx.readJson(ctx.request).catch(() => ({}))) ?? {}) as CreateBody;
   const slug = typeof body.slug === "string" ? body.slug.trim().toLowerCase() : "";
   const name = typeof body.name === "string" ? body.name.trim() : "";
+  // A named binding that is not a string used to fall back to "DB",
+  // creating the bank in a database nobody named; a non-string media
+  // prefix dropped to null the same way. Absent/null/empty keeps each
+  // default.
+  if (body.dbBinding !== undefined && body.dbBinding !== null && body.dbBinding !== "" && typeof body.dbBinding !== "string") {
+    return ctx.json({ error: "dbBinding must be a string", code: "invalid_binding" }, 400, ctx.origin, ctx.log);
+  }
+  if (body.mediaPrefix !== undefined && body.mediaPrefix !== null && body.mediaPrefix !== "" && typeof body.mediaPrefix !== "string") {
+    return ctx.json({ error: "mediaPrefix must be a string", code: "invalid_media_prefix" }, 400, ctx.origin, ctx.log);
+  }
   const dbBinding = typeof body.dbBinding === "string" && body.dbBinding.trim() ? body.dbBinding.trim() : "DB";
   // Not lower-cased on the way in: an admin who typed a name with capitals
   // gets told the name is wrong, not silently given a different table.
@@ -638,11 +648,20 @@ async function updateBank(ctx: QuestionBankCtx, id: string): Promise<Response> {
   // A bank outside the caller's cohort is "not found", not "forbidden": the
   // difference would tell an admin which ids exist in another cohort.
   if (!row || !rowInScope(row, bankCohortScope(ctx, ctx.url.searchParams.get("cohort")))) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
+  // Present-but-invalid refuses: a null/non-string status kept the
+  // stored one and a non-string or over-long name kept (or stored
+  // whole, past create's 120 cap) — both answering ok. Absent keeps.
+  if (body.status !== undefined && typeof body.status !== "string") {
+    return ctx.json({ error: "Status must be draft, open or closed", code: "invalid_status" }, 400, ctx.origin, ctx.log);
+  }
+  if (body.name !== undefined && (typeof body.name !== "string" || body.name.trim().length < 2 || body.name.trim().length > 120)) {
+    return ctx.json({ error: "Name must be 2-120 characters", code: "invalid_name" }, 400, ctx.origin, ctx.log);
+  }
   const nextStatus = typeof body.status === "string" ? body.status : row.status;
   if (!QUESTION_BANK_STATUSES.includes(nextStatus as (typeof QUESTION_BANK_STATUSES)[number])) {
     return ctx.json({ error: "Status must be draft, open or closed", code: "invalid_status" }, 400, ctx.origin, ctx.log);
   }
-  const nextName = typeof body.name === "string" && body.name.trim() ? body.name.trim() : row.name;
+  const nextName = typeof body.name === "string" ? body.name.trim() : row.name;
   // Absent keeps the flag; an explicit null/empty clears it back to open.
   const paid = "paidPackId" in body ? parsePaidPackId(body.paidPackId) : { ok: true as const, value: row.paid_pack_id ?? null };
   if (!paid.ok) return ctx.json({ error: "Paid pack must be a pack id like qbank/cardio", code: "invalid_paid_pack" }, 400, ctx.origin, ctx.log);

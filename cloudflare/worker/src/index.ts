@@ -265,7 +265,7 @@ import { REVIEW_BATCH_MAX, applyReviewBatch, parseReviewItem, type ReviewRequest
 import { ATTEMPT_BATCH_MAX, MIN_PEER_SET, applyAttemptBatch, parseAttemptItem, percentileFor, readScoreBuckets, type AttemptItemInput } from "./attempts";
 import { clearAnnouncementsRouteMemo, exportAccess, findExportTwin, parseAnnouncementInput, parseExportRequest, planAnnouncementPlacement, readAnnouncementsMemoised } from "./announcements";
 import { blockedSourcePacks, buildApkgExport, type ApkgExportRow } from "./apkg/builder";
-import { loadAccessPolicy, loadAccessSettings, loadAccountScope, refusalResponse, resolveGuestClaim, resolveRequestScope, withScope } from "./request-scope";
+import { loadAccessPolicy, loadAccessSettings, loadAccountScope, parseGuestClaimNames, refusalResponse, resolveGuestClaim, resolveRequestScope, withScope } from "./request-scope";
 import { PACK_NEEDS_ACCOUNT, PACK_REQUIRES_PURCHASE, blockedPacksFor, filterBlockedEditEvents, filterManifestTree, isStaffRole, packAccessFor, packAccessForUid, paidGuardBucket, readerCoversCohort, requestReader, scopeOfEnv, type ContentReader } from "./pack-access";
 import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, parseScopes, roleWritePlan } from "./roles";
 import { publicConfig } from "./public-config";
@@ -2973,10 +2973,14 @@ export default {
         // when one was picked. Checked in one place — resolveGuestClaim — because
         // the content gate trusts both claims on their own, so a second mint site
         // that skipped the check would be a second way to mint a claim.
+        const namedClaim = parseGuestClaimNames(body);
+        if (!namedClaim.ok) {
+          return json({ error: namedClaim.field === "cohort" ? "No such batch" : "No such semester in this batch", code: namedClaim.field === "cohort" ? "cohort_unknown" : "semester_unknown" }, 400, origin, log);
+        }
         const claim = await resolveGuestClaim(env, {
           instanceCohort: env.COHORT ?? DEFAULT_COHORT,
-          namedCohort: typeof body?.cohort === "string" ? normalizeCohortId(body.cohort) : null,
-          namedSemester: typeof body?.semester === "string" ? normalizeSemesterId(body.semester) : null,
+          namedCohort: namedClaim.namedCohort,
+          namedSemester: namedClaim.namedSemester,
           carriedCohort: renewing ? renewing.cohort : null,
           carriedSemester: renewing ? renewing.semester : (mintSession ? mintSession.user.semester_id ?? null : null),
         });
@@ -3032,10 +3036,14 @@ export default {
         if (!await verifyTurnstile(body.turnstileToken, env, "osler-guest")) return json({ error: "Verification failed" }, 400, origin, log);
         // Same claim rule as /v1/guest/token: this endpoint is the other door to
         // a guest credential, so it must not be the one that skips the check.
+        const namedVerifyClaim = parseGuestClaimNames(body);
+        if (!namedVerifyClaim.ok) {
+          return json({ error: namedVerifyClaim.field === "cohort" ? "No such batch" : "No such semester in this batch", code: namedVerifyClaim.field === "cohort" ? "cohort_unknown" : "semester_unknown" }, 400, origin, log);
+        }
         const verifyClaim = await resolveGuestClaim(env, {
           instanceCohort: env.COHORT ?? DEFAULT_COHORT,
-          namedCohort: typeof body.cohort === "string" ? normalizeCohortId(body.cohort) : null,
-          namedSemester: typeof body.semester === "string" ? normalizeSemesterId(body.semester) : null,
+          namedCohort: namedVerifyClaim.namedCohort,
+          namedSemester: namedVerifyClaim.namedSemester,
           carriedCohort: null,
           carriedSemester: null,
         });
@@ -3139,8 +3147,11 @@ export default {
           );
           aid = [...new Uint8Array(digest)].slice(0, 16).map((b) => b.toString(16).padStart(2, "0")).join("");
         }
-        const displayName = typeof body?.displayName === "string" ? body.displayName.trim().slice(0, 40) : "";
-        if (!aid || !displayName) return json({ error: "Invalid request" }, 400, origin, log);
+        // Refuse, never clip: the panel counted a cut name nobody typed.
+        // The cap is the account name's own 80, so a legit long name
+        // reports whole instead of failing best-effort.
+        const displayName = typeof body?.displayName === "string" ? body.displayName.trim() : "";
+        if (!aid || !displayName || displayName.length > 80) return json({ error: "Invalid request" }, 400, origin, log);
         // Both budgets are advisory caps: at the ceiling the report is dropped
         // (the panel undercounts) instead of failing the client or eating the
         // write quota login and sync need. The per-credential budget is what
