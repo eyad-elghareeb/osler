@@ -194,10 +194,14 @@ describe("mint and request input", () => {
   });
 
   it("bounds a public access request", () => {
-    expect(parseAccessRequest({ name: "  Eyad ", email: " A@B.CO ", note: "x".repeat(600) })).toEqual({
+    expect(parseAccessRequest({ name: "  Eyad ", email: " A@B.CO ", note: "x".repeat(500) })).toEqual({
       ok: true,
       value: { name: "Eyad", email: "a@b.co", note: "x".repeat(500) },
     });
+    // Round 71: over-long/non-string name or note refuses, never clips/drops.
+    expect(parseAccessRequest({ name: "x".repeat(81), email: "a@b.co" }).ok).toBe(false);
+    expect(parseAccessRequest({ name: "A", email: "a@b.co", note: "x".repeat(501) }).ok).toBe(false);
+    expect(parseAccessRequest({ name: "A", email: "a@b.co", note: 5 }).ok).toBe(false);
     expect(parseAccessRequest({ name: "", email: "a@b.co" }).ok).toBe(false);
     expect(parseAccessRequest({ name: "A", email: "not-an-email" }).ok).toBe(false);
     expect(parseAccessRequest({ name: "A", email: "a@b" }).ok).toBe(false);

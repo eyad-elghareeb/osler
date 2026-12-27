@@ -105,9 +105,14 @@ function date(raw: Record<string, unknown>, key: string): Parsed<string | null> 
 function sortOrder(raw: Record<string, unknown>): Parsed<number> {
   const value = raw.sortOrder;
   if (value === undefined || value === null) return { ok: true, value: 0 };
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n) || Math.abs(n) > 100_000) return { ok: false, error: "sortOrder must be a number" };
-  return { ok: true, value: Math.trunc(n) };
+  // Whole numbers only, as a number or a numeric string (the panel can
+  // send "9"): Number() + trunc read `true`/`[]`/`""` as an order and
+  // 2.9 as 2, reordering the registry answering ok.
+  const n = typeof value === "number" ? value
+    : typeof value === "string" && /^-?\d+$/.test(value.trim()) ? Number(value.trim())
+    : NaN;
+  if (!Number.isInteger(n) || Math.abs(n) > 100_000) return { ok: false, error: "sortOrder must be a whole number" };
+  return { ok: true, value: n };
 }
 
 function dates(raw: Record<string, unknown>): Parsed<{ startsOn: string | null; endsOn: string | null }> {
@@ -155,6 +160,12 @@ export function parseCreateCohort(body: unknown): Parsed<CohortInput> {
  *  the id defaults to `<cohort>-<slug>` because semester ids are global. */
 export function parseCreateSemester(body: unknown, cohortId: string): Parsed<SemesterInput> {
   const raw = record(body);
+  // A present-but-non-string slug refuses instead of falling through to
+  // `id`: the semester would be filed under a slug nobody named. Absent
+  // still defaults the slug to the id, as the panel sends only one.
+  if (raw.slug !== undefined && raw.slug !== null && typeof raw.slug !== "string") {
+    return { ok: false, error: "slug must be lowercase letters, digits and dashes (1-32 characters)" };
+  }
   const slugRaw = typeof raw.slug === "string" ? raw.slug : typeof raw.id === "string" ? raw.id : "";
   const slug = normalizeSemesterId(slugRaw);
   if (!slug || slug.length > 32) return { ok: false, error: "slug must be lowercase letters, digits and dashes (1-32 characters)" };
@@ -195,6 +206,9 @@ export function parseCohortPatch(
   const raw = record(body);
   const patch: CohortPatch = {};
   if (raw.label !== undefined) {
+    // Null is not "clear the label": label() read it as the fallback and
+    // the patch stored an empty label answering ok.
+    if (raw.label === null) return { ok: false, error: "label must contain 1-80 characters" };
     const name = label(raw, "");
     if (!name.ok) return name;
     patch.label = name.value;
@@ -205,6 +219,10 @@ export function parseCohortPatch(
   }
   for (const key of ["listed", "guestOpen"] as const) {
     if (raw[key] !== undefined) {
+      // Null in a patch is not "close it": flag() read it as the false
+      // fallback, unlisting / guest-closing a batch answering ok. Dates
+      // below keep null as their documented clear.
+      if (raw[key] === null) return { ok: false, error: `${key} must be a boolean` };
       const value = flag(raw, key, false);
       if (!value.ok) return value;
       patch[key] = value.value;
@@ -226,6 +244,7 @@ export function parseCohortPatch(
     }
   }
   if (raw.sortOrder !== undefined) {
+    if (raw.sortOrder === null) return { ok: false, error: "sortOrder must be a whole number" };
     const order = sortOrder(raw);
     if (!order.ok) return order;
     patch.sortOrder = order.value;

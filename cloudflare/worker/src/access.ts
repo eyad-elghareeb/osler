@@ -373,10 +373,18 @@ export interface AccessRequestInput {
  *  so every field is bounded before it is stored. */
 export function parseAccessRequest(body: unknown): { ok: true; value: AccessRequestInput } | { ok: false; error: string } {
   const raw = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
-  const name = typeof raw.name === "string" ? raw.name.trim().slice(0, 80) : "";
+  // Present-but-invalid refuses, never clips or drops (rounds 62-70): a
+  // name cut at 80 files the request under a name nobody typed, and a
+  // note cut at 500 (or dropped when non-string) loses the end of the
+  // one message the admin decides on. The login form caps both fields.
+  const name = typeof raw.name === "string" ? raw.name.trim() : "";
   const email = typeof raw.email === "string" ? raw.email.trim().toLowerCase() : "";
-  const note = typeof raw.note === "string" ? raw.note.trim().slice(0, 500) || null : null;
-  if (!name) return { ok: false, error: "A name is required" };
+  if (!name || name.length > 80) return { ok: false, error: "A name is required (max 80 characters)" };
+  if (raw.note !== undefined && raw.note !== null && typeof raw.note !== "string") {
+    return { ok: false, error: "The note must be text" };
+  }
+  const note = typeof raw.note === "string" ? raw.note.trim() || null : null;
+  if (note && note.length > 500) return { ok: false, error: "The note is too long (max 500 characters)" };
   // One @, a dot after it, no whitespace: the same shape the register path
   // accepts, checked here without importing the auth helpers.
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return { ok: false, error: "A valid email address is required" };

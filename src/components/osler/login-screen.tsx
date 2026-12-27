@@ -730,6 +730,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder={t("login.displayNamePlaceholder")}
                 autoComplete="name"
+                maxLength={80}
                 className="w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
               />
             </div>
