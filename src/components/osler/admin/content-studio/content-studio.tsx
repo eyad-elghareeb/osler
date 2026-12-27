@@ -1138,12 +1138,15 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   useAutoPrime(() => { setStudioPrimed(true); setUnifiedLoading(true); });
   if (!studioPrimed) {
     return (
+      <>
+      <h1 className="sr-only">{t("admin.nav.content")}</h1>
       <OptInBlock
         icon={FolderTree}
         title={t("admin.studio.title")}
         busy={unifiedLoading}
         onAction={() => { setStudioPrimed(true); setUnifiedLoading(true); }}
       />
+      </>
     );
   }
 
@@ -1154,6 +1157,8 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   // check the actual data sources instead.
   if (r2LoadFailed && manifestTree.length === 0 && unifiedObjects.length === 0) {
     return (
+      <>
+      <h1 className="sr-only">{t("admin.nav.content")}</h1>
       <EmptyState
         icon={AlertCircle}
         title={t("admin.content.noR2")}
@@ -1173,6 +1178,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
           </Button>
         }
       />
+      </>
     );
   }
 
@@ -1497,7 +1503,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
 
             {/* Status bar */}
             <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-2 sm:px-3 py-1.5 text-xs text-muted-foreground">
-              <span>{t("admin.studio.statusBar.items", { n: String(filteredItems.length) })}</span>
+              <span>{filteredItems.length === 1 ? t("admin.studio.statusBar.itemsOne") : t("admin.studio.statusBar.items", { n: String(filteredItems.length) })}</span>
               {selectedIds.size > 0 && (
                 <>
                   <span className="hidden sm:inline">·</span>

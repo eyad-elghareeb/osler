@@ -968,6 +968,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
   if (isMobile) {
     return (
       <>
+        {!activeFile && <h1 className="sr-only">{t("library.title")}</h1>}
         <Motion.div
           {...swipeDismissProps}
           // Must be a flex column: the NavigationStack below is sized with
@@ -1016,6 +1017,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     // (.osler-vt-content) is a flex column; a percentage height collapses
     // on older WebKit.
     <Motion.div {...swipeDismissProps} className="flex flex-1 min-h-0 w-full overflow-hidden bg-background">
+      {!activeFile && <h1 className="sr-only">{t("library.title")}</h1>}
       <AnimatePresence>
         {sidebarOpen && (
           <Motion.div
