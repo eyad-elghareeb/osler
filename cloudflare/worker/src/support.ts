@@ -13,7 +13,7 @@
  * may import `index.ts`, and `index.ts` must not re-export these names.
  */
 import type { Env, Logger, Session } from "./env";
-import { json, readJsonBody } from "./http";
+import { bodyFallback, BodyRefusalError, json, readJsonBody } from "./http";
 import { b64url, now, sha256, timingSafeEqual } from "./core";
 import { clampInt } from "./r2-keys";
 import { sha1Hex } from "./publish-guard";
@@ -213,7 +213,7 @@ export async function handleSupportThreadsList(request: Request, env: Env, sessi
   // The guest read: same byte cap, same capped entry set the seam verified
   // (support-token-caps.ts). Entries past the cap are not answered for —
   // honouring one here would answer a credential the seam never scoped.
-  const body = await readJsonBody(request, SUPPORT_BODY_MAX_BYTES).catch(() => null);
+  const body = await readJsonBody(request, SUPPORT_BODY_MAX_BYTES).catch(bodyFallback(null));
   const entries = supportBodyTokenEntries(body?.accessTokens);
   const accessTokens = Object.fromEntries(entries);
   const ids = entries.map(([id]) => id);
@@ -348,10 +348,10 @@ export async function handleSupportTicketCreate(request: Request, env: Env, sess
   try {
     body = await readJsonBody(request, TICKET_BODY_MAX_BYTES);
   } catch (error: any) {
-    const tooLarge = /too large/i.test(String(error?.message || ""));
+    if (error instanceof BodyRefusalError) return json({ error: error.message }, error.status, origin, log);
     return json(
-      { error: tooLarge ? "Request body too large" : "Invalid request" },
-      tooLarge ? 413 : 400,
+      { error: "Invalid request" },
+      400,
       origin,
       log,
     );
@@ -548,7 +548,7 @@ export async function handleSupportTicketsStatus(request: Request, env: Env, ses
   // 400-shape empty request, never a 500 ("our servers hiccuped" for a
   // request that fails identically on every retry). Byte-capped at the same
   // bound the seam read its clone under.
-  const body = await readJsonBody(request, SUPPORT_BODY_MAX_BYTES).catch(() => null);
+  const body = await readJsonBody(request, SUPPORT_BODY_MAX_BYTES).catch(bodyFallback(null));
   const ids = Array.isArray(body?.ids)
     ? (body.ids as unknown[]).filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= SUPPORT_ID_MAX_LENGTH).slice(0, 200)
     : [];

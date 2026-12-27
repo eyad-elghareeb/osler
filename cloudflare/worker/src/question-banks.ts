@@ -29,6 +29,7 @@ import { bumpDailyCounter, dailyWriteCountOk } from "./shared/daily";
 import { pathUnder } from "./shared/path";
 import { escapeLike } from "./backfill-scope";
 import { clampInt } from "./r2-keys";
+import { bodyFallback } from "./http";
 import { parseOptionalEnum } from "./core";
 import { EMPTY_BILLING, normalizePackId, readEntitlementsForUser, resolveAccess, type BillingSettings } from "./entitlements";
 
@@ -479,7 +480,7 @@ export function parsePaidPackId(value: unknown): { ok: true; value: string | nul
  * invalid".
  */
 async function createBank(ctx: QuestionBankCtx): Promise<Response> {
-  const body = ((await ctx.readJson(ctx.request).catch(() => ({}))) ?? {}) as CreateBody;
+  const body = ((await ctx.readJson(ctx.request).catch(bodyFallback({}))) ?? {}) as CreateBody;
   const slug = typeof body.slug === "string" ? body.slug.trim().toLowerCase() : "";
   const name = typeof body.name === "string" ? body.name.trim() : "";
   // A named binding that is not a string used to fall back to "DB",
@@ -646,7 +647,7 @@ async function listBanks(ctx: QuestionBankCtx): Promise<Response> {
 
 /** PATCH /v1/admin/question-banks/:id — status and name only, for now. */
 async function updateBank(ctx: QuestionBankCtx, id: string): Promise<Response> {
-  const body = ((await ctx.readJson(ctx.request).catch(() => ({}))) ?? {}) as { status?: unknown; name?: unknown; paidPackId?: unknown; semesterId?: unknown };
+  const body = ((await ctx.readJson(ctx.request).catch(bodyFallback({}))) ?? {}) as { status?: unknown; name?: unknown; paidPackId?: unknown; semesterId?: unknown };
   const db = questionBankDb(ctx.env, "DB");
   if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const row = await db.prepare("SELECT * FROM question_banks WHERE id = ?").bind(id).first<QuestionBankRow>();
@@ -774,7 +775,7 @@ async function backfill(ctx: QuestionBankCtx, id: string, apply: boolean): Promi
   if (!bankDb) {
     return ctx.json({ error: `This instance has no usable binding named "${row.db_binding}"`, code: "unknown_binding" }, 400, ctx.origin, ctx.log);
   }
-  const body = ((await ctx.readJson(ctx.request).catch(() => ({}))) ?? {}) as any;
+  const body = ((await ctx.readJson(ctx.request).catch(bodyFallback({}))) ?? {}) as any;
   const loaded = await loadSourceQuestions(ctx, body);
   if ("error" in loaded) return ctx.json({ error: loaded.error, code: loaded.code }, 400, ctx.origin, ctx.log);
 
@@ -1011,7 +1012,7 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
     }
   }
 
-  const body = ((await ctx.readJson(ctx.request).catch(() => ({}))) ?? {}) as any;
+  const body = ((await ctx.readJson(ctx.request).catch(bodyFallback({}))) ?? {}) as any;
   const candidate: SourceQuestion = {
     id: questionId ?? null,
     stem: String(body.stem ?? ""),
@@ -1523,7 +1524,7 @@ async function answerQuestion(ctx: QuestionBankCtx, id: string): Promise<Respons
   const [ingestOk, bank, body] = await Promise.all([
     dailyWriteCountOk(ctx.env, "ingest", planLimits().ingestDailyWriteCap),
     db.prepare("SELECT * FROM question_banks WHERE id = ? AND status = 'open'").bind(id).first<QuestionBankRow>(),
-    ctx.readJson(ctx.request).catch(() => ({})),
+    ctx.readJson(ctx.request).catch(bodyFallback({})),
   ]);
   if (!ingestOk) {
     return ctx.json({ error: "Daily ingest limit reached", code: "ingest_daily_cap" }, 429, ctx.origin, ctx.log);

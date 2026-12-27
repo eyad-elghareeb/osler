@@ -71,6 +71,8 @@ import {
   clampPageSize,
   requestBodyText,
   readJson,
+  bodyFallback,
+  BodyRefusalError,
   readBodyOrNull,
   readJsonBody,
   readJsonLarge,
@@ -2762,7 +2764,7 @@ export default {
         if (session) closeRealtimeSockets(env, ctx, session.user.id, { sessionId: session.sessionId });
         // This device signs out fully: its refresh token dies too, so a
         // sibling tab can't silently re-authenticate behind the logout.
-        const logoutBody = await readJson(request).catch(() => ({}));
+        const logoutBody = await readJson(request).catch(bodyFallback({}));
         // This device stops receiving the account's pushes at logout:
         // on a shared device the next person must not see the previous
         // student's content titles and due counts on the lock screen.
@@ -2965,7 +2967,7 @@ export default {
       // whole point is that reading content needs no account.
       if (request.method === "POST" && url.pathname === "/v1/guest/token") {
         if (!rateLimit(ip, "guest:token")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
-        const body = await readJson(request).catch(() => null);
+        const body = await readJson(request).catch(bodyFallback(null));
         // Renewal: a device that already holds a credential (or held one within
         // the grace window) may refresh it without a new bot check. Turnstile
         // gates FIRST issuance, not the weekly renewal that would otherwise
@@ -3072,7 +3074,7 @@ export default {
           return json({ error: verifySettings.emailRequired ? EMAIL_REQUIRED_GUEST_MESSAGE : "This instance is invite-only. Ask for an invite to read content." }, 403, origin, log);
         }
         if (!rateLimit(ip, "guest")) return json({ error: "Too many requests" }, 429, origin, log);
-        const body = await readJson(request).catch(() => null);
+        const body = await readJson(request).catch(bodyFallback(null));
         if (!body || typeof body.turnstileToken !== "string") return json({ error: "Invalid request" }, 400, origin, log);
         if (!await verifyTurnstile(body.turnstileToken, env, "osler-guest")) return json({ error: "Verification failed" }, 400, origin, log);
         // Same claim rule as /v1/guest/token: this endpoint is the other door to
@@ -3175,7 +3177,7 @@ export default {
         const presenceGuest = await verifyGuestToken(env, guestTokenFromRequest(request, url));
         const presenceSession = presenceGuest ? null : await requireUser(request, env, ctx).catch(() => null);
         if (!presenceGuest && !presenceSession) return json({ error: "Guest credential required" }, 401, origin, log);
-        const body = await readJson(request).catch(() => null);
+        const body = await readJson(request).catch(bodyFallback(null));
         // The row's key is never the client's to choose. A guest uses the id its
         // credential carries; a signed-in caller gets the same server-derived
         // hash qstats uses, so one account cannot write a presence row per
@@ -3911,7 +3913,7 @@ export default {
       if (request.method === "POST" && url.pathname === "/v1/access/request") {
         if (!(await loadAccessSettings(env)).requestsOpen) return json({ error: "This instance is not taking access requests" }, 404, origin, log);
         if (!rateLimit(ip, "access:request")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
-        const body = await readJson(request).catch(() => null);
+        const body = await readJson(request).catch(bodyFallback(null));
         const parsed = parseAccessRequest(body);
         if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
         if (!await verifyTurnstile(body?.turnstileToken, env, "osler-access")) return json({ error: "Verification failed" }, 400, origin, log);
@@ -4007,7 +4009,7 @@ export default {
           // a gzip body is decoded here exactly as it will be there; a body
           // that cannot be read the same way fails closed.
           if (request.method === "POST" && url.pathname === "/v1/admin/instance/content-backup") {
-            const action = await readJson(request.clone()).then((b: any) => b?.action).catch(() => Symbol("unreadable"));
+            const action = await readJson(request.clone()).then((b: any) => b?.action).catch(bodyFallback(Symbol("unreadable")));
             const allowed = action === undefined || action === "start" || action === "chunk" || action === "verify";
             if (!allowed) {
               return json({ error: "An API token may only start, copy and verify a content backup; restoring needs a signed-in admin session" }, 403, origin, log);
@@ -4201,7 +4203,7 @@ export default {
         return json({ sessions }, 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/account/sessions/revoke-others") {
-        const revokeBody = await readJson(request).catch(() => ({}));
+        const revokeBody = await readJson(request).catch(bodyFallback({}));
         await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id != ? AND revoked_at IS NULL")
           .bind(now(), session.user.id, session.sessionId).run();
         // Other devices lose their silent re-auth path too — otherwise
@@ -4237,7 +4239,7 @@ export default {
       if (request.method === "POST" && url.pathname === "/v1/account/mcp-tokens") {
         if (!rateLimitUser(session.user.id, "mcp_token_mint")) return json({ error: "Too many token requests — try again in a minute" }, 429, origin, log);
         let body: any;
-        try { body = await readJson(request); } catch { return json({ error: "Invalid JSON body" }, 400, origin, log); }
+        try { body = await readJson(request); } catch (error) { if (error instanceof BodyRefusalError) throw error; return json({ error: "Invalid JSON body" }, 400, origin, log); }
         const name = typeof body.name === "string" ? body.name.trim() : "";
         if (!name || name.length > 80) return json({ error: "Token name required (max 80 chars)" }, 400, origin, log);
         const expiry = parseTokenExpiresInDays(body.expiresInDays);
@@ -4886,7 +4888,7 @@ export default {
         if (!rateLimitUser(session.user.id, "announcements_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const resolution = scope.ok && scope.kind === "scoped" ? scope.resolution : null;
         if (!resolution) return json({ error: "Authentication required" }, 401, origin, log);
-        const parsed = parseAnnouncementInput(await readJson(request).catch(() => null));
+        const parsed = parseAnnouncementInput(await readJson(request).catch(bodyFallback(null)));
         if (!parsed.ok) return json({ error: parsed.code, code: parsed.code }, 400, origin, log);
         const actorRows = await loadAccountScope(env, session.user.id, session.sessionId, { request, known: { semesterId: session.user.semester_id ? session.user.semester_id : null, emailVerified: session.user.email_verified_at != null, activeCohortId: session.activeCohortId ?? null } });
         const actorScope = staffScope({ kind: "account", userId: session.user.id, memberships: actorRows.memberships, grants: actorRows.grants, emailVerified: actorRows.emailVerified });
@@ -4922,7 +4924,7 @@ export default {
         if (!rateLimitUser(session.user.id, "exports_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const resolution = scope.ok && scope.kind === "scoped" ? scope.resolution : null;
         if (!resolution) return json({ error: "Authentication required" }, 401, origin, log);
-        const parsed = parseExportRequest(await readJson(request).catch(() => null));
+        const parsed = parseExportRequest(await readJson(request).catch(bodyFallback(null)));
         if (!parsed.ok) return json({ error: parsed.code, code: parsed.code }, 400, origin, log);
         // Bound the queue this route feeds: each row is a build job and an
         // R2 object. An identical pending export is the same job asked
@@ -5052,7 +5054,7 @@ export default {
         const resolution = scope.ok && scope.kind === "scoped" ? scope.resolution : null;
         const scopeSemester = resolution?.semesterId ?? null;
         if (!resolution || !scopeSemester) return json({ error: "Pick a semester before answering", code: "semester_required" }, 409, origin, log);
-        const body = await readJson(request).catch(() => null);
+        const body = await readJson(request).catch(bodyFallback(null));
         const rawItems = Array.isArray(body?.items) ? body.items : null;
         const source = body?.source === "exam" ? "exam" : body?.source === "session" ? "session" : null;
         const sessionId = typeof body?.sessionId === "string" ? body.sessionId : "";
@@ -5147,7 +5149,7 @@ export default {
         // the card update, previously unmetered.
         if (!rateLimitUser(session.user.id, "reviews_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         if (!(await dailyWriteCountOk(env, "ingest", planLimits().ingestDailyWriteCap))) return json({ error: "Daily ingest limit reached", code: "ingest_daily_cap" }, 429, origin, log);
-        const body = await readJson(request).catch(() => null);
+        const body = await readJson(request).catch(bodyFallback(null));
         if (!Array.isArray(body?.reviews)) return json({ error: "reviews must be an array", code: "invalid_body" }, 400, origin, log);
         if (body.reviews.length > REVIEW_BATCH_MAX) {
           return json({ error: `At most ${REVIEW_BATCH_MAX} reviews per request`, code: "batch_too_large" }, 413, origin, log);
@@ -5252,7 +5254,7 @@ export default {
         // A queue a human works through: the same deliberate
         // self-service budget as the cohort/semester pointer writes.
         if (!rateLimitUser(session.user.id, "account:mutation")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
-        const body = await readJson(request).catch(() => null);
+        const body = await readJson(request).catch(bodyFallback(null));
         const cohortId = normalizeCohortId(body?.cohortId);
         if (!cohortId) return json({ error: "Invalid batch", code: "cohort_unknown" }, 400, origin, log);
         const semesterId = normalizeSemesterId(body?.semesterId);
@@ -5290,7 +5292,7 @@ export default {
         // it spends the same account-mutation budget as the other
         // deliberate self-service changes.
         if (!rateLimitUser(session.user.id, "account:mutation")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
-        const body = await readJson(request).catch(() => null);
+        const body = await readJson(request).catch(bodyFallback(null));
         const requested = normalizeCohortId(body?.cohort);
         if (!requested) return json({ error: "Invalid batch", code: "cohort_unknown" }, 400, origin, log);
         const rows = await loadAccountScope(env, session.user.id, session.sessionId, { request, known: { semesterId: session.user.semester_id ? session.user.semester_id : null, emailVerified: session.user.email_verified_at != null, activeCohortId: session.activeCohortId ?? null } });
@@ -5324,7 +5326,7 @@ export default {
         const session = await requireUser(request, env, ctx);
         if (!session) return json({ error: "Authentication required" }, 401, origin, log);
         if (!rateLimitUser(session.user.id, "account:mutation")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
-        const body = await readJson(request).catch(() => null);
+        const body = await readJson(request).catch(bodyFallback(null));
         const targetUserId = typeof body?.user === "string" && body.user ? body.user : null;
         if (!targetUserId) return json({ error: "Name the student to move", code: "user_required" }, 400, origin, log);
         const requested = normalizeSemesterId(body?.semester);
@@ -5458,10 +5460,10 @@ export default {
           // A malformed, corrupt or oversized sync payload is the client's
           // fault, never a 500: without this the top-level catch answers
           // "our servers hiccuped" for a request that fails identically retry.
-          const tooLarge = /too large/i.test(String(error?.message || ""));
+          if (error instanceof BodyRefusalError) return json({ error: error.message }, error.status, origin, log);
           return json(
-            { error: tooLarge ? "Request body too large" : "Invalid request" },
-            tooLarge ? 413 : 400,
+            { error: "Invalid request" },
+            400,
             origin,
             log,
           );
@@ -5502,6 +5504,12 @@ export default {
     } catch (error: any) {
       // A login that cannot be given a batch is a refusal the person can act on
       // ("ask an admin to add you to a batch"), not a server error.
+      // A body refusal is the caller's fault with a nameable cause
+      // (duplicate key, case-variant field, oversized) — answer it as
+      // itself, never as a 500 and never swallowed into defaults.
+      if (error instanceof BodyRefusalError) {
+        return json({ error: error.message }, error.status, origin, log);
+      }
       if (error instanceof SessionScopeRefused || error instanceof AccountDeletionRefused) {
         return json({ error: error.message, code: error.code }, 403, origin, log);
       }

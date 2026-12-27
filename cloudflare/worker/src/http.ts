@@ -14,6 +14,40 @@ import { clampInt } from "./r2-keys";
 import { unb64url } from "./core";
 import type { Env, Logger } from "./env";
 
+/** A body the reader refused on purpose — duplicate key, case-variant
+ *  known field, too large, too deep — as opposed to a body that merely
+ *  failed to parse. The distinction is the whole point: an empty or
+ *  malformed optional body may fall back to defaults, but a refusal
+ *  names a field the caller sent and the route must not proceed as if
+ *  it had never arrived. `{"category":"questions","category":"all"}`
+ *  swallowed into `{}` reindexed every category; a publish body
+ *  swallowed the same way published with default switches; a push
+ *  unsubscribe swallowed into null deleted every subscription. Every
+ *  catch around a body reader therefore rethrows this type (see
+ *  bodyFallback / rethrowBodyRefusal), and the fetch entry answers it
+ *  with its own status and message. */
+export class BodyRefusalError extends Error {
+  readonly status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.name = "BodyRefusalError";
+    this.status = status;
+  }
+}
+/** The catch handler for an optional body: empty/malformed falls back,
+ *  a refusal rethrows. Use instead of `.catch(() => null)` / `({})`,
+ *  which cannot tell the two apart. */
+export function bodyFallback<T>(fallback: T): (error: unknown) => T {
+  return (error) => {
+    if (error instanceof BodyRefusalError) throw error;
+    return fallback;
+  };
+}
+/** Same rule inside a try/catch that has its own fallback assignment. */
+export function rethrowBodyRefusal(error: unknown): void {
+  if (error instanceof BodyRefusalError) throw error;
+}
+
 /** Read a request body as text, transparently decompressing gzip bodies
  *  (sent by the sync client when the payload is large enough to be worth it).
  *  `maxTextBytes` bounds the DECOMPRESSED size. */
@@ -23,7 +57,7 @@ export async function requestBodyText(request: Request, maxTextBytes: number): P
   // plain request never gets read into memory just to be thrown away. gzip is
   // non-expanding (compressed ≤ decompressed), so the same bound holds.
   const declaredLength = Number(request.headers.get("content-length") || "0");
-  if (declaredLength > maxTextBytes) throw new Error("Request body is too large");
+  if (declaredLength > maxTextBytes) throw new BodyRefusalError("Request body is too large", 413);
   if (encoding.includes("gzip")) {
     // Stream rather than buffer: a chunked upload has no content-length to test
     // up front, and request.arrayBuffer() would pull the whole compressed body
@@ -44,7 +78,7 @@ export async function requestBodyText(request: Request, maxTextBytes: number): P
       bytesRead += value.byteLength;
       if (bytesRead > maxTextBytes) {
         try { await reader.cancel(); } catch {}
-        throw new Error("Request body is too large");
+        throw new BodyRefusalError("Request body is too large", 413);
       }
       text += decoder.decode(value, { stream: true });
     }
@@ -72,30 +106,44 @@ export async function readJson(request: Request): Promise<any> {
 export async function readBodyOrNull(request: Request): Promise<any | null> {
   try {
     return await readJson(request);
-  } catch {
+  } catch (error) {
+    // Null means "no usable body, answer 400" — but a refusal already
+    // knows exactly what to answer, and null would let optional-body
+    // callers (push unsubscribe, email test, live token) proceed on
+    // defaults the caller never chose.
+    rethrowBodyRefusal(error);
     return null;
   }
 }
 /** Like readJson but with an explicit decompressed-size cap. Used by the sync
  *  PUT where gzip'd progress snapshots can legitimately exceed 1MB raw. */
 export async function readJsonBody(request: Request, maxBytes: number): Promise<any> {
-  const text = await requestBodyText(request, maxBytes);
+  const text = await bodyTextOrRefusal(request, maxBytes);
   try { return safeParseJSON(text, 32); } catch (e) { throw bodyParseError(e); }
+}
+/** requestBodyText, with the gzip path's plain size Error recast as
+ *  the same typed refusal the plain path throws. */
+async function bodyTextOrRefusal(request: Request, maxBytes: number): Promise<string> {
+  try {
+    return await requestBodyText(request, maxBytes);
+  } catch (e) {
+    if (e instanceof Error && /too large/i.test(e.message)) {
+      throw new BodyRefusalError("Request body is too large", 413);
+    }
+    throw e;
+  }
 }
 /** A duplicate-key refusal names the field so the caller can fix the
  *  body; every other parse failure stays the one generic message. */
 function bodyParseError(e: unknown): Error {
-  return e instanceof Error &&
-    (e.message.startsWith("Duplicate JSON key") || e.message.startsWith("JSON key "))
-    ? e
-    : new Error("Invalid JSON body");
+  return e instanceof BodyRefusalError ? e : new Error("Invalid JSON body");
 }
 /** Like readJson but for large payloads — used by the file-upload endpoint
  *  where base64-encoded binary assets (PDFs, images, audio) routinely exceed
  *  the 1 MB default cap. Bounded by `maxBytes` so the Worker never buffers
  *  unbounded input. */
 export async function readJsonLarge(request: Request, maxBytes = 30_000_000): Promise<any> {
-  const text = await requestBodyText(request, maxBytes);
+  const text = await bodyTextOrRefusal(request, maxBytes);
   try { return safeParseJSON(text, 32); } catch (e) { throw bodyParseError(e); }
 }
 export function jsonDepth(text: string): number {
@@ -224,11 +272,11 @@ function scanJson(
 }
 export function safeParseJSON(text: string, maxDepth = 32): any {
   const scan = scanJson(text);
-  if (scan && scan.depth > maxDepth) throw new Error("JSON is too deeply nested");
+  if (scan && scan.depth > maxDepth) throw new BodyRefusalError("JSON is too deeply nested");
   const duplicate = scan?.duplicate ?? null;
   if (duplicate !== null) {
     const named = /^[A-Za-z0-9_$-]{1,64}$/.test(duplicate) ? ` "${duplicate}"` : "";
-    throw new Error(`Duplicate JSON key${named} must appear once`);
+    throw new BodyRefusalError(`Duplicate JSON key${named} must appear once`);
   }
   const variant = scan?.variant ?? null;
   if (variant !== null) {
@@ -236,7 +284,7 @@ export function safeParseJSON(text: string, maxDepth = 32): any {
     // always safe to name; the sent spelling is echoed only when it
     // is plain ASCII, never raw caller bytes into an error/log.
     const sent = /^[A-Za-z0-9_$-]{1,64}$/.test(variant.key) ? `"${variant.key}" ` : "";
-    throw new Error(`JSON key ${sent}must use its exact spelling "${variant.canonical}"`);
+    throw new BodyRefusalError(`JSON key ${sent}must use its exact spelling "${variant.canonical}"`);
   }
   return JSON.parse(text);
 }

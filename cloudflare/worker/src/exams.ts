@@ -83,7 +83,7 @@ import { sendEmailBatch, emailProviderReady, examResultsReleasedEmail, type Emai
 import { emailEnv } from "./request-helpers";
 import { MAX_REALTIME_POKE_FANOUT, type UserSyncHub } from "./realtime-hub";
 import type { RateLimitBucket } from "./rate-buckets";
-import { recastCacheScope, requestBodyText } from "./http";
+import { bodyFallback, recastCacheScope, requestBodyText, safeParseJSON } from "./http";
 import { coalesce, etagMatches, notModifiedIfMatches, quotedEtag, rangeSliceHit, storableRangeSlice } from "./caching";
 import { contentServeDecision } from "./content-serve";
 import { parseHttpRange } from "./http-range";
@@ -1769,7 +1769,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
    *  exactly one write row per save. */
   const progressMatch = path.match(/^\/v1\/exams\/([^/]+)\/attempts\/([^/]+)\/progress$/);
   if (request.method === "PUT" && progressMatch) {
-    const body = await ctx.readJson(request).catch(() => null);
+    const body = await ctx.readJson(request).catch(bodyFallback(null));
     if (!body || typeof body !== "object") return json({ error: "Malformed request body" }, 400, origin, log);
     // Answers are {questionId: chosenIndex | writtenText}. Bind-typed
     // defensively — a bad payload must never reach the grading path.
@@ -1834,9 +1834,15 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     let body: any = {};
     if (rawBody.trim()) {
       try {
-        body = JSON.parse(rawBody);
-      } catch {
-        return json({ error: "Malformed request body" }, 400, origin, log);
+        // safeParseJSON, not bare JSON.parse: a repeated or
+        // case-variant field here graded the last spelling and closed
+        // the attempt on it.
+        body = safeParseJSON(rawBody);
+      } catch (error) {
+        return json(
+          { error: error instanceof Error && /^(Duplicate JSON key|JSON key |JSON is too deeply)/.test(error.message) ? error.message : "Malformed request body" },
+          400, origin, log,
+        );
       }
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return json({ error: "Malformed request body" }, 400, origin, log);
@@ -2892,7 +2898,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
 
   /* POST /v1/admin/exams — schedule an exam around an exam-type pack. */
   if (request.method === "POST" && path === "/v1/admin/exams") {
-    const body = await ctx.readJson(request).catch(() => null);
+    const body = await ctx.readJson(request).catch(bodyFallback(null));
     if (!body || typeof body !== "object") return json({ error: "Malformed request body" }, 400, origin, log);
     const contentId = typeof body.contentId === "string" ? body.contentId.trim() : "";
     if (!contentId) return json({ error: "contentId is required" }, 400, origin, log);
@@ -2954,7 +2960,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
 
   /* POST /v1/admin/exams/folders — create { name, parentId? }. */
   if (request.method === "POST" && path === "/v1/admin/exams/folders") {
-    const body = await ctx.readJson(request).catch(() => null);
+    const body = await ctx.readJson(request).catch(bodyFallback(null));
     if (!body || typeof body !== "object") return json({ error: "Malformed request body" }, 400, origin, log);
     const name = folderNameOf(body);
     if (!name) return json({ error: `name is required (1–${EXAM_FOLDER_NAME_MAX} characters)` }, 400, origin, log);
@@ -3008,7 +3014,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     }
 
     if (request.method === "PATCH") {
-      const body = await ctx.readJson(request).catch(() => null);
+      const body = await ctx.readJson(request).catch(bodyFallback(null));
       if (!body || typeof body !== "object") return json({ error: "Malformed request body" }, 400, origin, log);
       const name = body.name === undefined ? folder.name : folderNameOf(body);
       if (!name) return json({ error: `name must be 1–${EXAM_FOLDER_NAME_MAX} characters` }, 400, origin, log);
@@ -3187,7 +3193,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       body = { grades: parsed.grades };
       csvInvalid = parsed.invalid;
     } else {
-      body = await ctx.readJson(request).catch(() => null);
+      body = await ctx.readJson(request).catch(bodyFallback(null));
     }
     const { grades, invalid } = normalizeGradingImport(body);
     if (grades.length === 0) {
@@ -3312,7 +3318,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
 
   /* PATCH /v1/admin/exams/:id — config edits (affect NEW attempts only). */
   if (request.method === "PATCH" && !action) {
-    const body = await ctx.readJson(request).catch(() => null);
+    const body = await ctx.readJson(request).catch(bodyFallback(null));
     if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
     const config = parseExamConfig({ ...examConfigFromRow(exam), ...body });
     if (!config.ok) return json({ error: config.error }, 400, origin, log);
@@ -3528,7 +3534,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     if (attempt.status !== "submitted" && attempt.status !== "expired") {
       return json({ error: "Only submitted attempts can be graded", code: "not_submitted" }, 409, origin, log);
     }
-    const body = await ctx.readJson(request).catch(() => null);
+    const body = await ctx.readJson(request).catch(bodyFallback(null));
     const rawGrades = body && typeof body === "object" && typeof (body as any).written === "object" ? (body as any).written : null;
     if (!rawGrades) return json({ error: "Malformed request body — expected {written: {questionId: {score, feedback?}}}" }, 400, origin, log);
     const grades: Record<string, { score: number; feedback?: string }> = {};
@@ -3579,7 +3585,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
    * being startable immediately; released results stay readable. */
   if (request.method === "POST" && action === "convert") {
     if (exam.status === "converted") return json({ error: "This exam was already converted" }, 409, origin, log);
-    const body = await ctx.readJson(request).catch(() => ({}));
+    const body = await ctx.readJson(request).catch(bodyFallback({}));
     // Absent keeps the historical quiz default; a present-but-unknown
     // targetType refuses instead of converting into a different engine
     // than the one named ("Bank" used to become a quiz).

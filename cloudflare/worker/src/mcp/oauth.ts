@@ -38,7 +38,7 @@
  */
 
 import type { RateLimitBucket } from "../rate-buckets";
-import { readJsonBody, requestBodyText } from "../http";
+import { BodyRefusalError, readJsonBody, requestBodyText } from "../http";
 import { caseVariantQueryParam, conflictingQueryParam } from "../core";
 import { deletionGuardSql, insertUnlessDeleting, type McpEnv } from "./auth";
 import { effectiveRole, parseScopes } from "../roles";
@@ -141,7 +141,7 @@ export function isValidRedirectUri(raw: string): boolean {
  *  old unbounded reads buffered whatever a caller sent before the rate
  *  limiter's verdict could matter. An oversized body reads as empty,
  *  which every caller already answers as a 400. */
-type OAuthBody = { params: URLSearchParams } | { ambiguous: string };
+type OAuthBody = { params: URLSearchParams } | { ambiguous: string } | { refusal: BodyRefusalError };
 
 async function readBody(request: Request): Promise<OAuthBody> {
   const type = request.headers.get("content-type") ?? "";
@@ -150,13 +150,18 @@ async function readBody(request: Request): Promise<OAuthBody> {
     try {
       const body = await readJsonBody(request, 1_000_000);
       params = new URLSearchParams(Object.entries(body ?? {}).map(([k, v]) => [k, v == null ? "" : String(v)]));
-    } catch {
+    } catch (error) {
+      // A refused JSON body (duplicate/case-variant field, oversized)
+      // is not an empty one: empty answered as a missing-field 400,
+      // or worse, granted the default scope the variant named past.
+      if (error instanceof BodyRefusalError) return { refusal: error };
       params = new URLSearchParams();
     }
   } else {
     try {
       params = new URLSearchParams(await requestBodyText(request, 1_000_000));
-    } catch {
+    } catch (error) {
+      if (error instanceof BodyRefusalError) return { refusal: error };
       params = new URLSearchParams();
     }
   }
@@ -230,7 +235,8 @@ export async function handleRegister(request: Request, env: McpOAuthEnv, origin:
   let body: any;
   try {
     body = await readJsonBody(request, 1_000_000);
-  } catch {
+  } catch (error) {
+    if (error instanceof BodyRefusalError) return oauthError(error.status, "invalid_client_metadata", error.message, origin);
     return oauthError(400, "invalid_client_metadata", "Body must be JSON", origin);
   }
   // A non-string entry used to drop silently, registering a callback
@@ -418,6 +424,7 @@ export async function handleAuthorizePost(request: Request, env: McpOAuthEnv, or
   if (!session) return oauthError(401, "access_denied", "Sign in to the Osler site first", origin);
 
   const read = await readBody(request);
+  if ("refusal" in read) return oauthError(read.refusal.status, "invalid_request", read.refusal.message, origin);
   if ("ambiguous" in read) {
     return oauthError(400, "invalid_request", `${ambiguousName(read.ambiguous)} must appear once, with one value, in its exact spelling`, origin);
   }
@@ -502,6 +509,7 @@ export async function handleToken(request: Request, env: McpOAuthEnv, origin: st
     return oauthError(status, error, description, origin);
   };
   const read = await readBody(request);
+  if ("refusal" in read) return deny(read.refusal.status, "invalid_request", read.refusal.message, "body_refusal");
   if ("ambiguous" in read) {
     return deny(400, "invalid_request", `${ambiguousName(read.ambiguous)} must appear once, with one value, in its exact spelling`, "ambiguous_param");
   }

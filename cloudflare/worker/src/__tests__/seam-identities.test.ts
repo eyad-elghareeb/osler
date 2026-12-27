@@ -251,12 +251,12 @@ describe("classifySeamIdentity", () => {
       method: "POST", headers: { "content-type": "application/json" }, body,
     })).toEqual({ kind: "route-owned" });
     expect(env.reads.count).toBe(before);
-    // The route's own read is capped at the same bound, so the valid token
-    // inside that body is not answered unscoped either.
-    const route = await handleSupportThreadsList(new Request("https://worker.example/v1/support/threads", {
+    // The route's own read is capped at the same bound and refuses
+    // outright (the fetch entry answers the typed refusal as 413), so
+    // the valid token inside that body is not answered unscoped either.
+    await expect(handleSupportThreadsList(new Request("https://worker.example/v1/support/threads", {
       method: "POST", headers: { "content-type": "application/json" }, body,
-    }), env, null, "", {} as any);
-    expect((await route.json() as any).threads).toEqual([]);
+    }), env, null, "", {} as any)).rejects.toMatchObject({ name: "BodyRefusalError", status: 413 });
   });
 
   it("shares one token-length window between seam and route", async () => {
