@@ -245,6 +245,79 @@ describe("patch_draft_body", () => {
     expect(JSON.parse(stored.get(`${OBJ.r2_key_base}/draft.json`)!).meta.v).toBe(9);
   });
 
+  it("refuses prototype-polluting pointer segments and writes nothing", async () => {
+    const pointers = [
+      "/__proto__/oslerPolluted",
+      "/meta/__proto__/oslerPolluted",
+      "/constructor/prototype/oslerPolluted",
+      "/meta/constructor/prototype/oslerPolluted",
+      "/__proto__",
+      "/constructor",
+      "/meta/prototype",
+    ];
+    try {
+      for (const pointer of pointers) {
+        const { ctx, stored } = makeCtx({ draft: PACK });
+        const msg = await callError(ctx, "patch_draft_body", {
+          id: OBJ.id,
+          ops: [{ op: "set", pointer, value: { oslerPolluted: "yes" } }],
+          expectedUpdatedAt: 1730000000000,
+        });
+        expect(msg, pointer).toContain("not allowed");
+        expect(stored.get(`${OBJ.r2_key_base}/draft.json`)).toBe(PACK);
+        const removeMsg = await callError(ctx, "patch_draft_body", {
+          id: OBJ.id,
+          ops: [{ op: "remove", pointer }],
+          expectedUpdatedAt: 1730000000000,
+        });
+        expect(removeMsg, pointer).toContain("not allowed");
+        expect(stored.get(`${OBJ.r2_key_base}/draft.json`)).toBe(PACK);
+      }
+      expect(({} as any).oslerPolluted).toBeUndefined();
+      expect(Object.hasOwn(Object.prototype, "oslerPolluted")).toBe(false);
+    } finally {
+      delete (Object.prototype as any).oslerPolluted;
+    }
+  });
+
+  it("never resolves inherited properties, but own fields with those names still work", async () => {
+    const { ctx, stored } = makeCtx({ draft: PACK });
+    // Reads: /toString and /meta/hasOwnProperty exist only on the prototype
+    // chain, so the file does not contain them.
+    for (const jsonPointer of ["/toString", "/meta/hasOwnProperty", "/__proto__", "/constructor"]) {
+      const msg = await callError(ctx, "get_content_object", { id: OBJ.id, jsonPointer });
+      expect(msg, jsonPointer).toMatch(/not allowed|does not resolve/);
+    }
+    // A remove of an inherited name must not report a deletion that never
+    // happened, and a walk through one must not reach the prototype.
+    const removeMsg = await callError(ctx, "patch_draft_body", {
+      id: OBJ.id,
+      ops: [{ op: "remove", pointer: "/toString" }],
+      expectedUpdatedAt: 1730000000000,
+    });
+    expect(removeMsg).toContain('no "toString" to remove');
+    const walkMsg = await callError(ctx, "patch_draft_body", {
+      id: OBJ.id,
+      ops: [{ op: "set", pointer: "/toString/oslerPolluted", value: "yes" }],
+      expectedUpdatedAt: 1730000000000,
+    });
+    expect(walkMsg).toContain("does not resolve");
+    expect(stored.get(`${OBJ.r2_key_base}/draft.json`)).toBe(PACK);
+
+    // The same names as the file's OWN fields are ordinary content.
+    const own = JSON.stringify({ title: "Cardio", toString: "mine", meta: { hasOwnProperty: 7 } }, null, 2);
+    const ownCtx = makeCtx({ draft: own });
+    const read = await call(ownCtx.ctx, "get_content_object", { id: OBJ.id, jsonPointer: "/toString" });
+    expect(read.structuredContent.value).toBe("mine");
+    const patched = await call(ownCtx.ctx, "patch_draft_body", {
+      id: OBJ.id,
+      ops: [{ op: "set", pointer: "/meta/hasOwnProperty", value: 8 }],
+      expectedUpdatedAt: 1730000000000,
+    });
+    expect(patched.isError).toBeUndefined();
+    expect(JSON.parse(ownCtx.stored.get(`${OBJ.r2_key_base}/draft.json`)!).meta.hasOwnProperty).toBe(8);
+  });
+
   it("explains itself when the pack has no draft body yet", async () => {
     const { ctx } = makeCtx();
     const msg = await callError(ctx, "patch_draft_body", {
