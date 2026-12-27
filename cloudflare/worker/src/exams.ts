@@ -1612,7 +1612,6 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
    *  result. The extra row is read-only by construction — /start still gates
    *  on the CURRENT cohort, so it can only be opened, never retaken. */
   if (request.method === "GET" && path === "/v1/exams") {
-    const listCohort = env.COHORT?.trim() || session.user.cohort_id?.trim() || "default";
     // Columns are named, not e.*: the star hauled content_id and the
     // audit stamps into every hub open for fields examPublic never reads.
     const rows = await examDb(env).prepare(
@@ -1623,7 +1622,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
          FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id
         WHERE e.status IN ('active','closed') AND (COALESCE(NULLIF(trim(e.cohort_id), ''), 'default') = ? OR e.id IN (SELECT exam_id FROM exam_attempts WHERE user_id = ?))
         ORDER BY e.created_at DESC LIMIT 200`
-    ).bind(listCohort, session.user.id).all<any>();
+    ).bind(env.COHORT?.trim() || session.user.cohort_id?.trim() || "default", session.user.id).all<any>();
     const exams = rows.results ?? [];
     let mine: any[] = [];
     if (exams.length > 0) {
