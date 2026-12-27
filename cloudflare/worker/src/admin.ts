@@ -517,7 +517,12 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       const registry = await readCohortRegistry(env.DB);
       return json({ ok: true, semester: registry.find((c) => c.id === cohortId)?.semesters.find((x) => x.id === value.id) ?? null }, 201, origin, log);
     }
-    const applyPatch = async (table: "cohorts" | "semesters", rowId: string, patch: CohortPatch) => {
+    const applyPatch = async (
+      table: "cohorts" | "semesters",
+      rowId: string,
+      patch: CohortPatch,
+      window: { starts_on: string | null; ends_on: string | null },
+    ): Promise<"landed" | "gone" | "changed"> => {
       const columns: Array<[keyof CohortPatch, string]> = [
         ["label", "label"], ["status", "status"], ["listed", "listed"], ["guestOpen", "guest_open"],
         ["startsOn", "starts_on"], ["endsOn", "ends_on"], ["sortOrder", "sort_order"],
@@ -531,7 +536,27 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       }
       sets.push("updated_at = ?");
       binds.push(now(), rowId);
-      await env.DB.prepare(`UPDATE ${table} SET ${sets.join(", ")} WHERE id = ?`).bind(...binds).run();
+      // A patch naming one end of the window was validated against the
+      // stored other end, so the window it read rides in the statement:
+      // two admins moving opposite ends each validated against the old
+      // window and together stored an inverted one answering ok. IS
+      // keeps a cleared (NULL) end comparable. A patch naming no date
+      // read nothing it writes back, so it still lands beside a racing
+      // rename — only the window is guarded, not the whole row.
+      const touchesWindow = patch.startsOn !== undefined || patch.endsOn !== undefined;
+      const guard = touchesWindow ? " AND starts_on IS ? AND ends_on IS ?" : "";
+      if (touchesWindow) binds.push(window.starts_on ?? null, window.ends_on ?? null);
+      const updated = await env.DB.prepare(
+        `UPDATE ${table} SET ${sets.join(", ")} WHERE id = ?${guard}`,
+      ).bind(...binds).run();
+      if (Number((updated as any)?.meta?.changes ?? 0) > 0) return "landed";
+      // Zero rows: the row was deleted under the edit, or its window
+      // moved. Re-read to tell them apart — gone is the 404 the read
+      // above would have answered, and neither writes an audit row for
+      // an edit that landed nowhere (the old write ignored its row
+      // count and answered 200 with a null cohort/semester).
+      const current = await env.DB.prepare(`SELECT id FROM ${table} WHERE id = ?`).bind(rowId).first().catch(() => null);
+      return current ? "changed" : "gone";
     };
     const cohortPatch = path.match(/^\/v1\/admin\/cohorts\/([^/]+)$/);
     if (request.method === "PATCH" && cohortPatch) {
@@ -545,7 +570,14 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       const parsed = parseCohortPatch(await readJson(request).catch(bodyFallback(null)), { startsOn: existing.starts_on, endsOn: existing.ends_on });
       if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
       if (parsed.value.status !== undefined && !actor.isInstance) return forbidden();
-      await applyPatch("cohorts", cohortId, parsed.value);
+      const landed = await applyPatch("cohorts", cohortId, parsed.value, existing);
+      if (landed === "gone") return json({ error: "No such cohort", code: "cohort_unknown" }, 404, origin, log);
+      if (landed === "changed") {
+        return json(
+          { error: "This cohort changed since you read it. Reload it and re-apply your edit.", code: "cohort_changed" },
+          409, origin, log,
+        );
+      }
       await auditLog(env, session.user.id, "update_cohort", cohortId, parsed.value as Record<string, unknown>, log);
       const registry = await readCohortRegistry(env.DB);
       return json({ ok: true, cohort: registry.find((c) => c.id === cohortId) ?? null }, 200, origin, log);
@@ -559,7 +591,14 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       if (!actor.canManageBatch(existing.cohort_id)) return forbidden();
       const parsed = parseCohortPatch(await readJson(request).catch(bodyFallback(null)), { startsOn: existing.starts_on, endsOn: existing.ends_on });
       if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
-      await applyPatch("semesters", semesterId, parsed.value);
+      const landed = await applyPatch("semesters", semesterId, parsed.value, existing);
+      if (landed === "gone") return json({ error: "No such semester", code: "semester_unknown" }, 404, origin, log);
+      if (landed === "changed") {
+        return json(
+          { error: "This semester changed since you read it. Reload it and re-apply your edit.", code: "semester_changed" },
+          409, origin, log,
+        );
+      }
       await auditLog(env, session.user.id, "update_semester", semesterId, { cohortId: existing.cohort_id, ...parsed.value }, log);
       const registry = await readCohortRegistry(env.DB);
       return json({ ok: true, semester: registry.find((c) => c.id === existing.cohort_id)?.semesters.find((x) => x.id === semesterId) ?? null }, 200, origin, log);
