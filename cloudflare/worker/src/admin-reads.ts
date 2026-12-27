@@ -382,3 +382,190 @@ export async function readAdminEmailLog(
     log: rows,
   };
 }
+
+/* ── Efficiency round 120 folds ──
+ *
+ * Five more reads paid two or three statements where one carries the
+ * answer: the admin content page and its total, the admin user
+ * detail's session count and content list, the MCP content page and
+ * its total, the MCP instance overview's grouped counts, and the MCP
+ * ticket page and its per-status counts. Same payloads, ordering,
+ * filters and empty-page totals throughout; the count/marker columns
+ * are stripped before rows reach the callers.
+ */
+
+/**
+ * The admin content page, with its total in the same statement when
+ * the caller asked for one (was the page plus `adminContentCountSql`
+ * in parallel). The total still counts without the creator JOIN, so
+ * an object whose creator row is gone counts in the total while the
+ * page's JOIN drops it — exactly as the two reads answered. Without
+ * a count the page alone runs, as before, and total answers null.
+ */
+export async function readAdminContentPage(
+  db: D1Database,
+  page: { whereSql: string; params: unknown[]; limit: number; offset: number; wantCount: boolean },
+): Promise<{ rows: Array<Record<string, unknown>>; total: number | null }> {
+  if (!page.wantCount) {
+    const { results } = await db
+      .prepare(
+        "SELECT co.*, u.username AS creator_username FROM content_objects co JOIN users u ON u.id = co.created_by" +
+          page.whereSql +
+          " ORDER BY co.updated_at DESC LIMIT ? OFFSET ?",
+      )
+      .bind(...page.params, page.limit, page.offset)
+      .all<Record<string, unknown>>();
+    return { rows: results ?? [], total: null };
+  }
+  const { results } = await db
+    .prepare(
+      `WITH total AS (${adminContentCountSql(page.whereSql)}),
+            page AS (SELECT co.*, u.username AS creator_username, 1 AS __present
+                       FROM content_objects co JOIN users u ON u.id = co.created_by${page.whereSql}
+                      ORDER BY co.updated_at DESC LIMIT ? OFFSET ?)
+       SELECT page.*, total.n AS __total
+         FROM total LEFT JOIN page ON 1 = 1
+        ORDER BY page.updated_at DESC`,
+    )
+    .bind(...page.params, ...page.params, page.limit, page.offset)
+    .all<Record<string, unknown>>();
+  const { rows, counts } = splitCountedPage(results, ["__total"]);
+  return { rows, total: Number(counts.__total ?? 0) };
+}
+
+/**
+ * The admin user detail's live-session count and recent content in
+ * one statement (was two parallel reads). `cohorts` is null for an
+ * instance admin (every cohort) or the publish batches a scoped
+ * admin may see; an empty list sees no content, as the `IN (NULL)`
+ * read answered. A user with no content still answers the count.
+ */
+export async function readAdminUserSessionsAndContent(
+  db: D1Database,
+  opts: { targetId: string; nowMs: number; cohorts: string[] | null },
+): Promise<{ activeSessionCount: number; content: Array<Record<string, unknown>> }> {
+  const cohortClause =
+    opts.cohorts === null
+      ? ""
+      : ` AND cohort_id IN (${opts.cohorts.map(() => "?").join(", ") || "NULL"})`;
+  const { results } = await db
+    .prepare(
+      `WITH live_sessions AS (SELECT COUNT(*) AS n FROM sessions
+                          WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?),
+            page AS (SELECT id, title, status, content_type, updated_at, 1 AS __present
+                       FROM content_objects WHERE created_by = ?${cohortClause}
+                      ORDER BY updated_at DESC LIMIT 25)
+       SELECT page.*, live_sessions.n AS __sessions
+         FROM live_sessions LEFT JOIN page ON 1 = 1
+        ORDER BY page.updated_at DESC`,
+    )
+    .bind(opts.targetId, opts.nowMs, opts.targetId, ...(opts.cohorts ?? []))
+    .all<Record<string, unknown>>();
+  const { rows, counts } = splitCountedPage(results, ["__sessions"]);
+  return { activeSessionCount: Number(counts.__sessions ?? 0), content: rows };
+}
+
+/**
+ * The MCP content-object page with its total in one statement (was
+ * the page plus a COUNT in parallel). `whereSql` is the list's own
+ * predicate (alias `co`); an empty page past the end still answers
+ * the honest total.
+ */
+export async function readMcpContentPage(
+  db: D1Database,
+  page: { whereSql: string; params: unknown[]; limit: number; offset: number },
+): Promise<{ rows: Array<Record<string, unknown>>; total: number }> {
+  const { results } = await db
+    .prepare(
+      `WITH total AS (SELECT COUNT(*) AS n FROM content_objects co${page.whereSql}),
+            page AS (SELECT co.id, co.content_type, co.title, co.language, co.status, co.target_path,
+                            co.published_r2_key, co.created_by, co.created_at, co.updated_at,
+                            co.submitted_at, co.rejection_reason, co.cohort_id, co.semester_id,
+                            1 AS __present
+                       FROM content_objects co${page.whereSql}
+                      ORDER BY co.updated_at DESC LIMIT ? OFFSET ?)
+       SELECT page.*, total.n AS __total
+         FROM total LEFT JOIN page ON 1 = 1
+        ORDER BY page.updated_at DESC`,
+    )
+    .bind(...page.params, ...page.params, page.limit, page.offset)
+    .all<Record<string, unknown>>();
+  const { rows, counts } = splitCountedPage(results, ["__total"]);
+  return { rows, total: Number(counts.__total ?? 0) };
+}
+
+/**
+ * The MCP instance overview's counts in one statement (was the
+ * by-status and by-type groupings, plus the user count for an admin
+ * token, as parallel reads). The user count only rides the statement
+ * when `includeUsers` — a non-admin token's statement never reads
+ * the users table, exactly as before.
+ */
+export async function readInstanceOverviewCounts(
+  db: D1Database,
+  opts: { includeUsers: boolean },
+): Promise<{
+  counts: Record<string, number>;
+  types: Record<string, number>;
+  users: number | null;
+}> {
+  const usersPart = opts.includeUsers
+    ? `\n       UNION ALL SELECT 'users' AS kind, NULL AS k, COUNT(*) AS n FROM users`
+    : "";
+  const { results } = await db
+    .prepare(
+      `SELECT 'status' AS kind, status AS k, COUNT(*) AS n FROM content_objects GROUP BY status
+       UNION ALL SELECT 'type' AS kind, content_type AS k, COUNT(*) AS n FROM content_objects GROUP BY content_type${usersPart}`,
+    )
+    .all<{ kind: string; k: string | null; n: number }>();
+  const counts: Record<string, number> = {};
+  const types: Record<string, number> = {};
+  let users: number | null = null;
+  for (const row of results ?? []) {
+    if (row.kind === "status") counts[row.k as string] = row.n;
+    else if (row.kind === "type") types[row.k as string] = row.n;
+    else if (row.kind === "users") users = row.n;
+  }
+  return { counts, types, users };
+}
+
+/**
+ * The MCP ticket page with its per-status counts in one statement
+ * (was the page plus a GROUP BY in parallel). The counts are
+ * instance-wide over live tickets, exactly as the separate grouping
+ * answered, and ride as marker rows after the page; a status with
+ * no live tickets is simply absent, and an empty page still answers
+ * the counts.
+ */
+export async function readMcpTicketPage(
+  db: D1Database,
+  page: { where: string; params: unknown[]; limit: number },
+): Promise<{ rows: Array<Record<string, unknown>>; countsByStatus: Record<string, number> }> {
+  const { results } = await db
+    .prepare(
+      `SELECT * FROM (
+         SELECT * FROM (
+           SELECT id, status, version, category, source, user_id, username, subject, message,
+                  created_at, updated_at, 1 AS __present, NULL AS __count_status, NULL AS __count_n
+             FROM support_tickets WHERE ${page.where} ORDER BY updated_at DESC LIMIT ?
+         )
+         UNION ALL
+         SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+                NULL, status, COUNT(*)
+           FROM support_tickets WHERE deleted_at IS NULL GROUP BY status
+       ) ORDER BY (__present IS NULL), updated_at DESC`,
+    )
+    .bind(...page.params, page.limit)
+    .all<Record<string, unknown>>();
+  const rows: Array<Record<string, unknown>> = [];
+  const countsByStatus: Record<string, number> = {};
+  for (const row of results ?? []) {
+    if (row.__present !== null && row.__present !== undefined) {
+      const { __present, __count_status, __count_n, ...rest } = row;
+      rows.push(rest);
+    } else if (row.__count_n !== null && row.__count_n !== undefined) {
+      countsByStatus[row.__count_status as string] = row.__count_n as number;
+    }
+  }
+  return { rows, countsByStatus };
+}

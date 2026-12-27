@@ -553,9 +553,14 @@ describe("MCP listing/search filters", () => {
       prepare: (sql: string) => {
         const stmt = {
           first: async () => ({ n: 7 }),
-          all: async () => (sql.includes("content_type")
-            ? { results: [{ content_type: "quiz", n: 3 }] }
-            : { results: [{ status: "pending", n: 2 }, { status: "draft", n: 5 }] }),
+          // Efficiency 120: by-status, by-type and user counts ride
+          // one UNION statement with a kind marker per row.
+          all: async () => ({ results: [
+            { kind: "status", k: "pending", n: 2 },
+            { kind: "status", k: "draft", n: 5 },
+            { kind: "type", k: "quiz", n: 3 },
+            { kind: "users", k: null, n: 7 },
+          ] }),
           run: async () => {},
         };
         return { ...stmt, bind: (..._args: unknown[]) => stmt };
@@ -1248,6 +1253,12 @@ describe("MCP support tickets", () => {
         return null;
       },
       all: async () => {
+        // Efficiency 120: the ticket page and its per-status counts
+        // ride one statement; count rows carry the __count markers.
+        if (/__count_status/.test(sql)) return { results: [
+          ...(ticket.__listRows ?? []).map((r: any) => ({ ...r, __present: 1, __count_status: null, __count_n: null })),
+          ...(ticket.__countRows ?? []).map((r: any) => ({ __present: null, __count_status: r.status, __count_n: r.n })),
+        ] };
         if (/GROUP BY status/.test(sql)) return { results: ticket.__countRows ?? [] };
         if (/FROM support_tickets/.test(sql)) return { results: ticket.__listRows ?? [] };
         if (/FROM support_messages/.test(sql)) return { results: messages };
