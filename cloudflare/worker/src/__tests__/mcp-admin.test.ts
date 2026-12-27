@@ -56,6 +56,13 @@ function makeCtx(opts: {
           if (/FROM content_publish_batches WHERE id = \?/i.test(sql)) return opts.batch && opts.batch.id === args[0] ? opts.batch : null;
           if (/FROM user_cohorts/i.test(sql)) {
             const live = opts.memberships?.[String(args[0])] ?? [];
+            // The membership decision is one CASE statement answering
+            // `member` (efficiency 113); the stub's memberships are the
+            // live rows, so no live row lets the mirror speak.
+            if (/AS member/i.test(sql)) {
+              const mirror = opts.userById?.[String(args[0])]?.cohort_id;
+              return { member: live.includes(String(args[1])) || mirror === args[1] ? 1 : 0 };
+            }
             return live.some((c) => args.slice(1).includes(c)) ? { ok: 1 } : null;
           }
           return null;
