@@ -624,38 +624,12 @@ export async function readMcpUserPage(
 export async function readAdminAnalyticsDailyRollup(
   db: D1Database,
   days: { sinceDay: string; todayDay: string },
-): Promise<{
-  total_events: number;
-  page_views: number;
-  js_errors: number;
-  web_vitals: number;
-  api_calls: number;
-  route_changes: number;
-  all_time: number;
-}> {
+): Promise<AnalyticsDailyRollup> {
   const row = await db
-    .prepare(
-      `SELECT
-         COALESCE(SUM(CASE WHEN day >= ? THEN events ELSE 0 END), 0) AS total_events,
-         COALESCE(SUM(CASE WHEN day >= ? AND event_type = 'page_view' THEN events ELSE 0 END), 0) AS page_views,
-         COALESCE(SUM(CASE WHEN day >= ? AND event_type = 'js_error' THEN events ELSE 0 END), 0) AS js_errors,
-         COALESCE(SUM(CASE WHEN day >= ? AND event_type = 'web_vital' THEN events ELSE 0 END), 0) AS web_vitals,
-         COALESCE(SUM(CASE WHEN day >= ? AND event_type = 'api_call' THEN events ELSE 0 END), 0) AS api_calls,
-         COALESCE(SUM(CASE WHEN day >= ? AND event_type = 'route_change' THEN events ELSE 0 END), 0) AS route_changes,
-         COALESCE(SUM(events), 0) AS all_time
-       FROM analytics_daily WHERE day < ? AND event_type != 'ping'`,
-    )
-    .bind(days.sinceDay, days.sinceDay, days.sinceDay, days.sinceDay, days.sinceDay, days.sinceDay, days.todayDay)
+    .prepare(analyticsDailyRollupSql(true))
+    .bind(...analyticsDailyRollupBinds(true, days))
     .first<Record<string, number>>();
-  return {
-    total_events: Number(row?.total_events) || 0,
-    page_views: Number(row?.page_views) || 0,
-    js_errors: Number(row?.js_errors) || 0,
-    web_vitals: Number(row?.web_vitals) || 0,
-    api_calls: Number(row?.api_calls) || 0,
-    route_changes: Number(row?.route_changes) || 0,
-    all_time: Number(row?.all_time) || 0,
-  };
+  return mapAnalyticsDailyRollup(row);
 }
 
 /**
@@ -930,4 +904,336 @@ export async function readAdminAiTelemetry(
       todaySessions: Number(today?.n) || 0,
     };
   }
+}
+
+/* ── Efficiency round 125 folds ──
+ *
+ * Three admin analytics panels paid one statement per answer where
+ * one statement carries them all: the overview's rollup, closed-day
+ * sessions and live edge (three statements, in the HTTP panel and
+ * both MCP/assistant bindings), the timeseries' bucket scan and
+ * presence count (two), and the web-vitals panel's narrow and
+ * CLS-detail samples (two). Each table still scans once per half
+ * it scanned before — only the statements drop. Same answers,
+ * caps, ordering and fallbacks throughout; counts pinned at the
+ * D1 boundary in efficiency-125.test.ts.
+ */
+
+export interface AnalyticsDailyRollup {
+  total_events: number;
+  page_views: number;
+  js_errors: number;
+  web_vitals: number;
+  api_calls: number;
+  route_changes: number;
+  all_time: number;
+}
+
+/** The overview rollup in its two shapes. All-time (the HTTP panel)
+ *  scans every closed day so `all_time` can ride the same pass, the
+ *  range totals as CASEs over it (efficiency 122). Range-only (the
+ *  MCP bindings, which never read `all_time`) keeps its narrower
+ *  window, so folding the overview does not widen its scan;
+ *  `all_time` then simply repeats the range total. `ping` and
+ *  today stay out of both, as the separate reads answered. */
+function analyticsDailyRollupSql(allTime: boolean): string {
+  return allTime
+    ? `SELECT
+         COALESCE(SUM(CASE WHEN day >= ? THEN events ELSE 0 END), 0) AS total_events,
+         COALESCE(SUM(CASE WHEN day >= ? AND event_type = 'page_view' THEN events ELSE 0 END), 0) AS page_views,
+         COALESCE(SUM(CASE WHEN day >= ? AND event_type = 'js_error' THEN events ELSE 0 END), 0) AS js_errors,
+         COALESCE(SUM(CASE WHEN day >= ? AND event_type = 'web_vital' THEN events ELSE 0 END), 0) AS web_vitals,
+         COALESCE(SUM(CASE WHEN day >= ? AND event_type = 'api_call' THEN events ELSE 0 END), 0) AS api_calls,
+         COALESCE(SUM(CASE WHEN day >= ? AND event_type = 'route_change' THEN events ELSE 0 END), 0) AS route_changes,
+         COALESCE(SUM(events), 0) AS all_time
+       FROM analytics_daily WHERE day < ? AND event_type != 'ping'`
+    : `SELECT
+         COALESCE(SUM(events), 0) AS total_events,
+         COALESCE(SUM(CASE WHEN event_type = 'page_view' THEN events ELSE 0 END), 0) AS page_views,
+         COALESCE(SUM(CASE WHEN event_type = 'js_error' THEN events ELSE 0 END), 0) AS js_errors,
+         COALESCE(SUM(CASE WHEN event_type = 'web_vital' THEN events ELSE 0 END), 0) AS web_vitals,
+         COALESCE(SUM(CASE WHEN event_type = 'api_call' THEN events ELSE 0 END), 0) AS api_calls,
+         COALESCE(SUM(CASE WHEN event_type = 'route_change' THEN events ELSE 0 END), 0) AS route_changes,
+         COALESCE(SUM(events), 0) AS all_time
+       FROM analytics_daily WHERE day >= ? AND day < ? AND event_type != 'ping'`;
+}
+
+function analyticsDailyRollupBinds(
+  allTime: boolean,
+  days: { sinceDay: string; todayDay: string },
+): string[] {
+  return allTime
+    ? [days.sinceDay, days.sinceDay, days.sinceDay, days.sinceDay, days.sinceDay, days.sinceDay, days.todayDay]
+    : [days.sinceDay, days.todayDay];
+}
+
+function mapAnalyticsDailyRollup(
+  row: Record<string, number | null> | null | undefined,
+): AnalyticsDailyRollup {
+  const n = (v: number | null | undefined) => Number(v) || 0;
+  return {
+    total_events: n(row?.total_events),
+    page_views: n(row?.page_views),
+    js_errors: n(row?.js_errors),
+    web_vitals: n(row?.web_vitals),
+    api_calls: n(row?.api_calls),
+    route_changes: n(row?.route_changes),
+    all_time: n(row?.all_time),
+  };
+}
+
+export interface AnalyticsLiveRow {
+  total_events: number; total_sessions: number; page_views: number;
+  js_errors: number; web_vitals: number; api_calls: number;
+  route_changes: number; last_event_at: number | null;
+  events_24h: number; sessions_24h: number; js_errors_24h: number;
+  today_events: number;
+}
+
+/** Every live-edge aggregate the overview needs, from ONE scan of
+ *  the widest window with conditional aggregates for the narrower
+ *  ones. Semantics are the three old queries exactly: `liveStart`
+ *  bounds the range tail (max(range start, today)), `since24h` the
+ *  trailing day, `todayStart` the all-time tail. Ping rows count
+ *  toward distinct sessions but never toward volumes. */
+const ANALYTICS_LIVE_SQL = `SELECT
+       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type != 'ping' THEN 1 ELSE 0 END), 0) AS total_events,
+       COUNT(DISTINCT CASE WHEN created_at >= ? THEN session_id END) AS total_sessions,
+       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type = 'page_view' THEN 1 ELSE 0 END), 0) AS page_views,
+       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type = 'js_error' THEN 1 ELSE 0 END), 0) AS js_errors,
+       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type = 'web_vital' THEN 1 ELSE 0 END), 0) AS web_vitals,
+       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type = 'api_call' THEN 1 ELSE 0 END), 0) AS api_calls,
+       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type = 'route_change' THEN 1 ELSE 0 END), 0) AS route_changes,
+       MAX(CASE WHEN created_at >= ? THEN created_at END) AS last_event_at,
+       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type != 'ping' THEN 1 ELSE 0 END), 0) AS events_24h,
+       COUNT(DISTINCT CASE WHEN created_at >= ? THEN session_id END) AS sessions_24h,
+       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type = 'js_error' THEN 1 ELSE 0 END), 0) AS js_errors_24h,
+       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type != 'ping' THEN 1 ELSE 0 END), 0) AS today_events
+     FROM analytics_events WHERE created_at >= ?`;
+
+function analyticsLiveBinds(liveStart: number, since24h: number, todayStart: number): number[] {
+  return [
+    liveStart, liveStart, liveStart, liveStart, liveStart, liveStart, liveStart, liveStart,
+    since24h, since24h, since24h, todayStart, Math.min(liveStart, since24h, todayStart),
+  ];
+}
+
+function mapAnalyticsLiveRow(
+  row: Record<string, number | null> | null | undefined,
+): AnalyticsLiveRow {
+  const n = (v: number | null | undefined) => Number(v) || 0;
+  return {
+    total_events: n(row?.total_events), total_sessions: n(row?.total_sessions),
+    page_views: n(row?.page_views), js_errors: n(row?.js_errors),
+    web_vitals: n(row?.web_vitals), api_calls: n(row?.api_calls),
+    route_changes: n(row?.route_changes),
+    last_event_at: row?.last_event_at ?? null,
+    events_24h: n(row?.events_24h), sessions_24h: n(row?.sessions_24h),
+    js_errors_24h: n(row?.js_errors_24h), today_events: n(row?.today_events),
+  };
+}
+
+export async function readAnalyticsLiveRow(
+  db: D1Database,
+  liveStart: number,
+  since24h: number,
+  todayStart: number,
+): Promise<AnalyticsLiveRow> {
+  const row = await db.prepare(ANALYTICS_LIVE_SQL)
+    .bind(...analyticsLiveBinds(liveStart, since24h, todayStart))
+    .first<Record<string, number | null>>();
+  return mapAnalyticsLiveRow(row);
+}
+
+/**
+ * The analytics overview's whole telemetry half in one statement
+ * (was the daily rollup, the closed-day session sum and the live
+ * edge as three parallel reads, in the HTTP panel and both
+ * MCP/assistant bindings). Each aggregate still scans once, as its
+ * own CTE. A missing rollup or day-stats table falls back to the
+ * three separate reads, where the rollup answers null and the
+ * closed sessions zero — exactly their old catches — while a
+ * live-edge failure still throws.
+ */
+export async function readAnalyticsOverviewTelemetry(
+  db: D1Database,
+  opts: {
+    sinceDay: string; todayDay: string;
+    liveStart: number; since24h: number; todayStart: number;
+    allTime: boolean;
+  },
+): Promise<{
+  rollup: AnalyticsDailyRollup | null;
+  closedSessions: number;
+  live: AnalyticsLiveRow;
+}> {
+  const rollupSql = analyticsDailyRollupSql(opts.allTime);
+  const rollupBinds = analyticsDailyRollupBinds(opts.allTime, opts);
+  const closedSql = "SELECT COALESCE(SUM(sessions), 0) AS n FROM analytics_day_stats WHERE day >= ? AND day < ?";
+  const liveBinds = analyticsLiveBinds(opts.liveStart, opts.since24h, opts.todayStart);
+  try {
+    const row = await db
+      .prepare(
+        `WITH rollup AS (${rollupSql}),
+              closed AS (${closedSql}),
+              live AS (${ANALYTICS_LIVE_SQL})
+         SELECT rollup.total_events AS rollup_total_events,
+                rollup.page_views AS rollup_page_views,
+                rollup.js_errors AS rollup_js_errors,
+                rollup.web_vitals AS rollup_web_vitals,
+                rollup.api_calls AS rollup_api_calls,
+                rollup.route_changes AS rollup_route_changes,
+                rollup.all_time AS rollup_all_time,
+                closed.n AS closed_sessions,
+                live.total_events AS live_total_events,
+                live.total_sessions AS live_total_sessions,
+                live.page_views AS live_page_views,
+                live.js_errors AS live_js_errors,
+                live.web_vitals AS live_web_vitals,
+                live.api_calls AS live_api_calls,
+                live.route_changes AS live_route_changes,
+                live.last_event_at AS live_last_event_at,
+                live.events_24h AS live_events_24h,
+                live.sessions_24h AS live_sessions_24h,
+                live.js_errors_24h AS live_js_errors_24h,
+                live.today_events AS live_today_events
+           FROM rollup, closed, live`,
+      )
+      .bind(...rollupBinds, opts.sinceDay, opts.todayDay, ...liveBinds)
+      .first<Record<string, number | null>>();
+    const pick = (prefix: string, keys: string[]) =>
+      Object.fromEntries(keys.map((k) => [k, row?.[`${prefix}_${k}`] ?? null]));
+    return {
+      rollup: mapAnalyticsDailyRollup(pick("rollup", [
+        "total_events", "page_views", "js_errors", "web_vitals",
+        "api_calls", "route_changes", "all_time",
+      ])),
+      closedSessions: Number(row?.closed_sessions) || 0,
+      live: mapAnalyticsLiveRow(pick("live", [
+        "total_events", "total_sessions", "page_views", "js_errors",
+        "web_vitals", "api_calls", "route_changes", "last_event_at",
+        "events_24h", "sessions_24h", "js_errors_24h", "today_events",
+      ])),
+    };
+  } catch {
+    const [rollup, closed, live] = await Promise.all([
+      db.prepare(rollupSql).bind(...rollupBinds)
+        .first<Record<string, number | null>>().catch(() => null),
+      db.prepare(closedSql).bind(opts.sinceDay, opts.todayDay)
+        .first<{ n: number }>().catch(() => ({ n: 0 })),
+      readAnalyticsLiveRow(db, opts.liveStart, opts.since24h, opts.todayStart),
+    ]);
+    return {
+      rollup: rollup ? mapAnalyticsDailyRollup(rollup) : null,
+      closedSessions: Number(closed?.n) || 0,
+      live,
+    };
+  }
+}
+
+/**
+ * The timeseries panel's bucket scan with the presence count in
+ * one statement (was the grouped scan plus the visitors-now count
+ * in parallel). The count rides every bucket row and the LEFT JOIN
+ * keeps it standing on an empty range, where the separate count
+ * still answered. Either table missing fails the one statement,
+ * as the parallel reads rejected.
+ */
+export async function readAnalyticsTimeseries(
+  db: D1Database,
+  opts: { bucketMs: number; since: number; presenceSince: number },
+): Promise<{
+  rows: Array<{ bucket: number; event_type: string; count: number; visitors: number }>;
+  visitorsNow: number;
+}> {
+  const { results } = await db
+    .prepare(
+      `WITH buckets AS (
+         SELECT
+           (created_at / CAST(? AS INTEGER)) * CAST(? AS INTEGER) AS bucket,
+           event_type,
+           COUNT(*) AS count,
+           COUNT(DISTINCT session_id) AS visitors
+         FROM analytics_events
+         WHERE created_at >= ?
+         GROUP BY bucket, event_type
+       ),
+       presence AS (
+         SELECT COUNT(*) AS n FROM analytics_presence WHERE last_seen >= ?
+       )
+       SELECT buckets.bucket, buckets.event_type, buckets.count,
+              buckets.visitors, presence.n AS visitors_now
+         FROM presence LEFT JOIN buckets ON 1 = 1
+        ORDER BY buckets.bucket ASC`,
+    )
+    .bind(opts.bucketMs, opts.bucketMs, opts.since, opts.presenceSince)
+    .all<{
+      bucket: number | null; event_type: string | null;
+      count: number | null; visitors: number | null; visitors_now: number;
+    }>();
+  const rows = (results ?? [])
+    .filter((r) => r.bucket !== null && r.bucket !== undefined)
+    .map((r) => ({
+      bucket: Number(r.bucket), event_type: String(r.event_type),
+      count: Number(r.count), visitors: Number(r.visitors),
+    }));
+  return { rows, visitorsNow: Number(results?.[0]?.visitors_now) || 0 };
+}
+
+/**
+ * The web-vitals panel's two samples in one statement (was the
+ * narrow percentile sample plus the CLS-only detail sample in
+ * parallel, both over analytics_events). Each half keeps its own
+ * newest-10,000 cap as its own subquery, and the narrow half
+ * still never selects the (up to 512-byte) `detail` column — it
+ * rides as NULL so only CLS rows pay for it, exactly as the two
+ * reads answered. A missing table fails the one statement, as
+ * the parallel reads rejected.
+ */
+export async function readAnalyticsWebVitals(
+  db: D1Database,
+  since: number,
+): Promise<{
+  all: Array<{ metric_name: string | null; value: number | null }>;
+  cls: Array<{
+    metric_name: string | null; value: number | null;
+    path: string | null; detail: string | null;
+  }>;
+}> {
+  const { results } = await db
+    .prepare(
+      `SELECT kind, metric_name, value, path, detail FROM (
+         SELECT 'all' AS kind, metric_name, value,
+                NULL AS path, NULL AS detail, created_at
+           FROM (SELECT metric_name, value, created_at FROM analytics_events
+                  WHERE event_type = 'web_vital' AND value IS NOT NULL AND created_at >= ?
+                  ORDER BY created_at DESC LIMIT 10000)
+         UNION ALL
+         SELECT 'cls', metric_name, value, path, detail, created_at
+           FROM (SELECT metric_name, value, path, detail, created_at FROM analytics_events
+                  WHERE event_type = 'web_vital' AND metric_name = 'CLS' AND value IS NOT NULL AND created_at >= ?
+                  ORDER BY created_at DESC LIMIT 10000)
+       ) ORDER BY kind ASC, created_at DESC`,
+    )
+    .bind(since, since)
+    .all<{
+      kind: string; metric_name: string | null; value: number | null;
+      path: string | null; detail: string | null;
+    }>();
+  const all: Array<{ metric_name: string | null; value: number | null }> = [];
+  const cls: Array<{
+    metric_name: string | null; value: number | null;
+    path: string | null; detail: string | null;
+  }> = [];
+  for (const row of results ?? []) {
+    if (row.kind === "cls") {
+      cls.push({
+        metric_name: row.metric_name, value: row.value,
+        path: row.path, detail: row.detail,
+      });
+    } else {
+      all.push({ metric_name: row.metric_name, value: row.value });
+    }
+  }
+  return { all, cls };
 }

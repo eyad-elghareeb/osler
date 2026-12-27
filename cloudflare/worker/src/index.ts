@@ -103,7 +103,6 @@ import {
   ANALYTICS_MAX_PATH_LEN,
   ANALYTICS_RETENTION_MS,
   QUESTION_QUALITY_SOURCE_RETENTION_MS,
-  analyticsLiveRow,
   backfillStoredSessionQuality,
   handleAnalytics,
   handleAnalyticsIngest,
@@ -134,7 +133,7 @@ import {
   sumDailyCountersStrict,
   utcDateString,
 } from "./shared/daily";
-import { readAuditTrail } from "./admin-reads";
+import { readAnalyticsOverviewTelemetry, readAuditTrail } from "./admin-reads";
 import {
   SEGMENTED_KINDS,
   splitSegmentKind,
@@ -3633,27 +3632,21 @@ export default {
             // Same rollup-backed shape as the HTTP admin overview: volumes
             // for closed days come from analytics_daily, sessions from
             // analytics_day_stats, and only today's tail is a raw scan.
-            const [rollupRow, dayStatsRow, row] = await Promise.all([
-              telemetryDb(e).prepare(
-                `SELECT
-                   COALESCE(SUM(events), 0) AS total_events,
-                   COALESCE(SUM(CASE WHEN event_type = 'page_view'    THEN events ELSE 0 END), 0) AS page_views,
-                   COALESCE(SUM(CASE WHEN event_type = 'js_error'     THEN events ELSE 0 END), 0) AS js_errors,
-                   COALESCE(SUM(CASE WHEN event_type = 'web_vital'    THEN events ELSE 0 END), 0) AS web_vitals,
-                   COALESCE(SUM(CASE WHEN event_type = 'api_call'     THEN events ELSE 0 END), 0) AS api_calls,
-                   COALESCE(SUM(CASE WHEN event_type = 'route_change' THEN events ELSE 0 END), 0) AS route_changes
-                 FROM analytics_daily WHERE day >= ? AND day < ? AND event_type != 'ping'`
-              ).bind(utcDateString(since), todayIso).first<any>().catch(() => null),
-              telemetryDb(e).prepare(
-                "SELECT COALESCE(SUM(sessions), 0) AS n FROM analytics_day_stats WHERE day >= ? AND day < ?"
-              ).bind(utcDateString(since), todayIso).first<{ n: number }>().catch(() => ({ n: 0 })),
-              // One scan for the live tail + trailing 24h (was two
-              // overlapping scans of the same rows).
-              analyticsLiveRow(telemetryDb(e), Math.max(since, Date.parse(todayIso)), since24h, Date.parse(todayIso)),
-            ]);
+            // Rollup, closed-day sessions and the live edge in ONE
+            // statement (efficiency 125; was three parallel reads),
+            // range-only as this binding always read it.
+            const { rollup: rollupRow, closedSessions, live: row } =
+              await readAnalyticsOverviewTelemetry(telemetryDb(e), {
+                sinceDay: utcDateString(since),
+                todayDay: todayIso,
+                liveStart: Math.max(since, Date.parse(todayIso)),
+                since24h,
+                todayStart: Date.parse(todayIso),
+                allTime: false,
+              });
             return {
               totalEvents: (Number(rollupRow?.total_events) || 0) + (Number(row.total_events) || 0),
-              totalSessions: (Number(dayStatsRow?.n) || 0) + (Number(row.total_sessions) || 0),
+              totalSessions: closedSessions + (Number(row.total_sessions) || 0),
               pageViews: (Number(rollupRow?.page_views) || 0) + (Number(row.page_views) || 0),
               jsErrors: (Number(rollupRow?.js_errors) || 0) + (Number(row.js_errors) || 0),
               webVitals: (Number(rollupRow?.web_vitals) || 0) + (Number(row.web_vitals) || 0),
@@ -3760,27 +3753,21 @@ export default {
             // Same rollup-backed shape as the HTTP admin overview: volumes
             // for closed days come from analytics_daily, sessions from
             // analytics_day_stats, and only today's tail is a raw scan.
-            const [rollupRow, dayStatsRow, row] = await Promise.all([
-              telemetryDb(e).prepare(
-                `SELECT
-                   COALESCE(SUM(events), 0) AS total_events,
-                   COALESCE(SUM(CASE WHEN event_type = 'page_view'    THEN events ELSE 0 END), 0) AS page_views,
-                   COALESCE(SUM(CASE WHEN event_type = 'js_error'     THEN events ELSE 0 END), 0) AS js_errors,
-                   COALESCE(SUM(CASE WHEN event_type = 'web_vital'    THEN events ELSE 0 END), 0) AS web_vitals,
-                   COALESCE(SUM(CASE WHEN event_type = 'api_call'     THEN events ELSE 0 END), 0) AS api_calls,
-                   COALESCE(SUM(CASE WHEN event_type = 'route_change' THEN events ELSE 0 END), 0) AS route_changes
-                 FROM analytics_daily WHERE day >= ? AND day < ? AND event_type != 'ping'`
-              ).bind(utcDateString(since), todayIso).first<any>().catch(() => null),
-              telemetryDb(e).prepare(
-                "SELECT COALESCE(SUM(sessions), 0) AS n FROM analytics_day_stats WHERE day >= ? AND day < ?"
-              ).bind(utcDateString(since), todayIso).first<{ n: number }>().catch(() => ({ n: 0 })),
-              // One scan for the live tail + trailing 24h (was two
-              // overlapping scans of the same rows).
-              analyticsLiveRow(telemetryDb(e), Math.max(since, Date.parse(todayIso)), since24h, Date.parse(todayIso)),
-            ]);
+            // Rollup, closed-day sessions and the live edge in ONE
+            // statement (efficiency 125; was three parallel reads),
+            // range-only as this binding always read it.
+            const { rollup: rollupRow, closedSessions, live: row } =
+              await readAnalyticsOverviewTelemetry(telemetryDb(e), {
+                sinceDay: utcDateString(since),
+                todayDay: todayIso,
+                liveStart: Math.max(since, Date.parse(todayIso)),
+                since24h,
+                todayStart: Date.parse(todayIso),
+                allTime: false,
+              });
             return {
               totalEvents: (Number(rollupRow?.total_events) || 0) + (Number(row.total_events) || 0),
-              totalSessions: (Number(dayStatsRow?.n) || 0) + (Number(row.total_sessions) || 0),
+              totalSessions: closedSessions + (Number(row.total_sessions) || 0),
               pageViews: (Number(rollupRow?.page_views) || 0) + (Number(row.page_views) || 0),
               jsErrors: (Number(rollupRow?.js_errors) || 0) + (Number(row.js_errors) || 0),
               webVitals: (Number(rollupRow?.web_vitals) || 0) + (Number(row.web_vitals) || 0),

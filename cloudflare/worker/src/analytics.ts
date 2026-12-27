@@ -41,7 +41,7 @@ import { base64ToBytes, gunzipBytes } from "./sync-docs";
 import { baseKindOfRow, kindRowPredicate, kindRowsPredicate, splitSegmentKind } from "./sync-orchestrator";
 import { AeEvent, telemetryAnalyticsEnabled, writeAeEvents } from "./telemetry-ae";
 import { VitalRow, aggregateClsRoutes, aggregateMetrics, aggregateShiftSources } from "./web-vitals";
-import { readAdminAiKeyStats, readAdminAiTelemetry, readAdminAnalyticsDailyRollup, readCloudflareLimitsCore, readCloudflareLimitsTelemetry, readQuestionChoiceStatsTotals } from "./admin-reads";
+import { readAdminAiKeyStats, readAdminAiTelemetry, readAnalyticsLiveRow, readAnalyticsOverviewTelemetry, readAnalyticsTimeseries, readAnalyticsWebVitals, readCloudflareLimitsCore, readCloudflareLimitsTelemetry, readQuestionChoiceStatsTotals, type AnalyticsLiveRow } from "./admin-reads";
 
 export const ANALYTICS_MAX_BATCH = 50;
 export const ANALYTICS_MAX_PATH_LEN = 255;
@@ -698,57 +698,23 @@ function analyticsLimit(url: URL, def: number, max: number): number {
   return parseIntParam(url.searchParams.get("limit"), 1, max) ?? def;
 }
 
-export interface AnalyticsLiveRow {
-  total_events: number; total_sessions: number; page_views: number;
-  js_errors: number; web_vitals: number; api_calls: number;
-  route_changes: number; last_event_at: number | null;
-  events_24h: number; sessions_24h: number; js_errors_24h: number;
-  today_events: number;
-}
+export type { AnalyticsLiveRow };
 
 /** Every live-edge aggregate the overview needs, from ONE scan of the
  *  widest window (the last 24h in practice) with conditional aggregates
  *  for the narrower ones. This replaces three overlapping scans of the
  *  same rows — today/live, last-24h, and today-count-for-all-time —
  *  which read ~22K rows per overview load at ~7.3K events/day; the
- *  single scan reads the 24h window once (~7.3K). Semantics are the
- *  three old queries exactly: `liveStart` bounds the range tail
- *  (max(range start, today)), `since24h` the trailing day, `todayStart`
- *  the all-time tail. Ping rows (legacy only; ingest upserts presence
- *  instead) count toward distinct sessions but never toward volumes,
- *  as before. Shared by the HTTP overview and both MCP/assistant
- *  overview bindings in index.ts so the copies cannot drift apart. */
+ *  single scan reads the 24h window once (~7.3K). The SQL itself lives
+ *  in admin-reads (efficiency 125), where the overview fold rides it
+ *  as a CTE beside the rollup and closed-day sessions. */
 export async function analyticsLiveRow(
   db: D1Database,
   liveStart: number,
   since24h: number,
   todayStart: number,
 ): Promise<AnalyticsLiveRow> {
-  const scanStart = Math.min(liveStart, since24h, todayStart);
-  const row = await db.prepare(
-    `SELECT
-       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type != 'ping' THEN 1 ELSE 0 END), 0) AS total_events,
-       COUNT(DISTINCT CASE WHEN created_at >= ? THEN session_id END) AS total_sessions,
-       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type = 'page_view' THEN 1 ELSE 0 END), 0) AS page_views,
-       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type = 'js_error' THEN 1 ELSE 0 END), 0) AS js_errors,
-       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type = 'web_vital' THEN 1 ELSE 0 END), 0) AS web_vitals,
-       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type = 'api_call' THEN 1 ELSE 0 END), 0) AS api_calls,
-       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type = 'route_change' THEN 1 ELSE 0 END), 0) AS route_changes,
-       MAX(CASE WHEN created_at >= ? THEN created_at END) AS last_event_at,
-       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type != 'ping' THEN 1 ELSE 0 END), 0) AS events_24h,
-       COUNT(DISTINCT CASE WHEN created_at >= ? THEN session_id END) AS sessions_24h,
-       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type = 'js_error' THEN 1 ELSE 0 END), 0) AS js_errors_24h,
-       COALESCE(SUM(CASE WHEN created_at >= ? AND event_type != 'ping' THEN 1 ELSE 0 END), 0) AS today_events
-     FROM analytics_events WHERE created_at >= ?`,
-  ).bind(
-    liveStart, liveStart, liveStart, liveStart, liveStart, liveStart, liveStart, liveStart,
-    since24h, since24h, since24h, todayStart, scanStart,
-  ).first<AnalyticsLiveRow>();
-  return row ?? {
-    total_events: 0, total_sessions: 0, page_views: 0, js_errors: 0,
-    web_vitals: 0, api_calls: 0, route_changes: 0, last_event_at: null,
-    events_24h: 0, sessions_24h: 0, js_errors_24h: 0, today_events: 0,
-  };
+  return readAnalyticsLiveRow(db, liveStart, since24h, todayStart);
 }
 
 /** Compute p50/p75/p95 from a sorted ascending array. */
@@ -1347,30 +1313,30 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
     // whole UTC days: the first day of the range is included whole (a few
     // events before `since` may enter the sum; sessions across the boundary
     // count once per day they appear).
-    const [rollupRow, dayStatsRow, row] = await Promise.all([
-      // Range and all-time rollups in one scan (efficiency 122); the
-      // zero fallback answers for both, as the two catches answered.
-      readAdminAnalyticsDailyRollup(telemetryDb(env), { sinceDay: utcDateString(since), todayDay: todayIso })
-        .catch(() => null),
-      telemetryDb(env).prepare(
-        "SELECT COALESCE(SUM(sessions), 0) AS n FROM analytics_day_stats WHERE day >= ? AND day < ?"
-      ).bind(utcDateString(since), todayIso).first<{ n: number }>().catch(() => ({ n: 0 })),
-      // Live edge, trailing 24h and today's all-time tail in ONE scan
-      // (analyticsLiveRow) — previously three overlapping scans of the
-      // same raw rows. All-time: analytics_daily keeps every rolled-up
-      // day forever and today's raw events (row.today_events) sit on top,
-      // no overlap, no double count. `ping` heartbeats are presence only:
-      // excluded from every volume here (ping rows never reach
-      // analytics_events — they upsert analytics_presence, which is what
-      // the live "visitors now" tickers read instead).
-      analyticsLiveRow(telemetryDb(env), Math.max(since, Date.parse(todayIso)), since24h, Date.parse(todayIso)),
-    ]);
+    // Rollup, closed-day sessions and the live edge in ONE statement
+    // (efficiency 125; was three parallel telemetry reads). All-time:
+    // analytics_daily keeps every rolled-up day forever and today's
+    // raw events (row.today_events) sit on top, no overlap, no double
+    // count. `ping` heartbeats are presence only: excluded from every
+    // volume here (ping rows never reach analytics_events — they
+    // upsert analytics_presence, which is what the live "visitors
+    // now" tickers read instead). A missing rollup/day-stats table
+    // degrades its own half to null/zero, as the separate catches did.
+    const { rollup: rollupRow, closedSessions, live: row } =
+      await readAnalyticsOverviewTelemetry(telemetryDb(env), {
+        sinceDay: utcDateString(since),
+        todayDay: todayIso,
+        liveStart: Math.max(since, Date.parse(todayIso)),
+        since24h,
+        todayStart: Date.parse(todayIso),
+        allTime: true,
+      });
     const allTimeEvents = (Number(rollupRow?.all_time) || 0) + (Number(row.today_events) || 0);
     const payload = {
       range: analyticsRangeLabel(url),
       totalEvents:          (Number(rollupRow?.total_events) || 0) + (Number(row.total_events) || 0),
       allTimeEvents,
-      totalSessions:        (Number(dayStatsRow?.n) || 0) + (Number(row.total_sessions) || 0),
+      totalSessions:        closedSessions + (Number(row.total_sessions) || 0),
       pageViews:            (Number(rollupRow?.page_views) || 0) + (Number(row.page_views) || 0),
       jsErrors:             (Number(rollupRow?.js_errors) || 0) + (Number(row.js_errors) || 0),
       webVitals:            (Number(rollupRow?.web_vitals) || 0) + (Number(row.web_vitals) || 0),
@@ -1512,27 +1478,15 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
     const since = t - rangeMs;
     // Bucket: 1h for 24h, 6h for 7d, 1d for 30d. Keeps the chart readable.
     const bucketMs = range === "24h" ? 60 * 60 * 1000 : range === "7d" ? 6 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
-    const [rows, nowRow] = await Promise.all([
-      telemetryDb(env).prepare(
-        `SELECT
-           (created_at / CAST(? AS INTEGER)) * CAST(? AS INTEGER) AS bucket,
-           event_type,
-           COUNT(*) AS count,
-           COUNT(DISTINCT session_id) AS visitors
-         FROM analytics_events
-         WHERE created_at >= ?
-         GROUP BY bucket, event_type
-         ORDER BY bucket ASC`
-      ).bind(bucketMs, bucketMs, since).all<any>(),
-      telemetryDb(env).prepare(
-        "SELECT COUNT(*) AS n FROM analytics_presence WHERE last_seen >= ?"
-      ).bind(t - 5 * 60 * 1000).first<any>(),
-    ]);
+    // Bucket scan and visitors-now in one statement (efficiency 125).
+    const { rows: bucketRows, visitorsNow } = await readAnalyticsTimeseries(telemetryDb(env), {
+      bucketMs, since, presenceSince: t - 5 * 60 * 1000,
+    });
     const buckets = new Map<number, Record<string, number>>();
     // The distinct-session count repeats on every event_type row of a
     // bucket — keep the max so each bucket reports it exactly once.
     const bucketVisitors = new Map<number, number>();
-    for (const r of (rows.results || [])) {
+    for (const r of bucketRows) {
       const b = Number(r.bucket);
       if (!buckets.has(b)) buckets.set(b, {});
       buckets.get(b)![r.event_type] = (buckets.get(b)![r.event_type] ?? 0) + Number(r.count);
@@ -1555,7 +1509,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
         visitors: bucketVisitors.get(b) ?? 0,
       });
     }
-    return putCachedAdminJson(request, ctx, origin, log, ANALYTICS_SERIES_EDGE_TTL_S, { range, bucketMs, visitorsNow: Number(nowRow?.n) ?? 0, series });
+    return putCachedAdminJson(request, ctx, origin, log, ANALYTICS_SERIES_EDGE_TTL_S, { range, bucketMs, visitorsNow, series });
   }
 
   /* ── Web Vitals ── */
@@ -1576,24 +1530,18 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
       }
     }
     const since = now() - analyticsRangeMs(url);
-    // Two queries, deliberately. The percentile pass needs only metric+value, and
-    // pulling the (up to 512-byte) `detail` column alongside it would drag
-    // megabytes of JSON across D1 for every LCP/INP/TTFB row in the window just
-    // so the CLS breakdown could use it. The narrow second query is CLS-only and
-    // is the only one that pays for `detail`.
-    const [all, cls] = await Promise.all([
-      telemetryDb(env).prepare(
-        "SELECT metric_name, value FROM analytics_events WHERE event_type = 'web_vital' AND value IS NOT NULL AND created_at >= ? ORDER BY created_at DESC LIMIT 10000"
-      ).bind(since).all<any>(),
-      telemetryDb(env).prepare(
-        "SELECT metric_name, value, path, detail FROM analytics_events WHERE event_type = 'web_vital' AND metric_name = 'CLS' AND value IS NOT NULL AND created_at >= ? ORDER BY created_at DESC LIMIT 10000"
-      ).bind(since).all<any>(),
-    ]);
+    // Two samples, one statement (efficiency 125). The percentile pass
+    // needs only metric+value, and pulling the (up to 512-byte)
+    // `detail` column alongside it would drag megabytes of JSON across
+    // D1 for every LCP/INP/TTFB row in the window just so the CLS
+    // breakdown could use it, so the narrow half never selects it and
+    // only the CLS half pays for `detail`.
+    const { all, cls } = await readAnalyticsWebVitals(telemetryDb(env), since);
     const payload = {
       range: analyticsRangeLabel(url),
-      metrics: aggregateMetrics((all.results || []) as VitalRow[]),
-      clsRoutes: aggregateClsRoutes((cls.results || []) as VitalRow[]),
-      topShiftSources: aggregateShiftSources((cls.results || []) as VitalRow[]),
+      metrics: aggregateMetrics(all as VitalRow[]),
+      clsRoutes: aggregateClsRoutes(cls as VitalRow[]),
+      topShiftSources: aggregateShiftSources(cls as VitalRow[]),
     };
     // Newest-N semantics: the 10k cap keeps this a fresh sample, so as volume
     // grows the window it covers shrinks — the panel shows recent behavior,
