@@ -4258,7 +4258,31 @@ function parseAuditDetail(raw: unknown): unknown {
         if (unpublishAt !== undefined) { updates.push("scheduled_unpublish_at = ?"); sp.push(unpublishAt); }
         if (!updates.length) return json({ error: "Provide publishAt and/or unpublishAt" }, 400, origin, log);
         updates.push("updated_at = ?"); sp.push(now(), objectId);
-        await env.DB.prepare("UPDATE content_objects SET " + updates.join(", ") + " WHERE id = ?").bind(...sp).run();
+        // The window this edit was validated against rides in the
+        // statement: two admins moving opposite ends each validated
+        // against the old window and together stored an inverted one
+        // answering ok — a pack whose window closes before it opens.
+        // IS keeps a cleared (NULL) end comparable. Only the window
+        // is guarded, not the whole row, so a racing rename still
+        // lands beside the schedule edit.
+        sp.push(obj.scheduled_publish_at ?? null, obj.scheduled_unpublish_at ?? null);
+        const updated = await env.DB.prepare(
+          "UPDATE content_objects SET " + updates.join(", ") +
+          " WHERE id = ? AND scheduled_publish_at IS ? AND scheduled_unpublish_at IS ?",
+        ).bind(...sp).run();
+        if (Number((updated as any)?.meta?.changes ?? 0) === 0) {
+          // Zero rows: the schedule moved under the edit, or the
+          // object is gone. Re-read to tell the two apart — gone
+          // keeps the 404 the initial read would have answered;
+          // changed refuses with nothing written and no audit, so
+          // the admin reloads and re-applies.
+          const still = await env.DB.prepare("SELECT id FROM content_objects WHERE id = ?").bind(objectId).first<any>();
+          if (!still) return json({ error: "Content not found" }, 404, origin, log);
+          return json(
+            { error: "This schedule changed since you read it. Reload it and re-apply your edit.", code: "schedule_changed" },
+            409, origin, log,
+          );
+        }
         await auditLog(env, session.user.id, "schedule_content", objectId, { title: obj.title, publishAt: body.publishAt ?? null, unpublishAt: body.unpublishAt ?? null }, log);
         return json({ ok: true }, 200, origin, log);
       }
