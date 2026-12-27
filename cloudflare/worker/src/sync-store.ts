@@ -14,7 +14,7 @@ import type { Env, UserRow } from "./env";
 import { now, id, encoder } from "./core";
 import { ensureShardSchema, syncDb, userSyncShard } from "./d1";
 import { json, validate } from "./http";
-import { MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES, RETIRED_SYNC_KINDS, SYNC_KINDS, type SyncKind, base64ToBytes, gunzipBytes, gzipString, mergeKind } from "./sync-docs";
+import { MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES, RETIRED_SYNC_KINDS, SYNC_KINDS, type SyncKind, base64ToBytes, gunzipBytes, gzipString, mergeKind, parseSinceByKind } from "./sync-docs";
 import { type HeadMetaRow, countHeadPayload, summarizeHeadMeta } from "./sync-head";
 import { SEGMENTED_KINDS, baseKindOfRow, packKindSegments, projectUserStorageBytes, splitSegmentKind, unchangedSegmentKinds } from "./sync-orchestrator";
 import { recordQuestionQuality } from "./analytics";
@@ -280,6 +280,13 @@ export async function applySyncPush(
     waitUntil(promise: Promise<unknown>): void;
   },
 ): Promise<{ response: SyncPushResponse; quota: { usedBytes: number; limitBytes: number } }> {
+  // A present OCC token that cannot be read refuses here, before any
+  // storage work — the seam every door (HTTP headers, MCP argument,
+  // internal callers) shares, so no caller can forward a bad token
+  // into the unguarded write the comparison below used to allow.
+  const parsedSince = parseSinceByKind(opts.sinceByKind);
+  if (!parsedSince.ok) throw new SyncPushError(400, { error: parsedSince.error });
+  const sinceByKind = parsedSince.sinceByKind;
   const syncShard = userSyncShard(user);
   const limitBytes = await userStorageLimit(env, user);
   await ensureShardSchema(env, "sync", syncShard);
@@ -372,8 +379,8 @@ export async function applySyncPush(
     // Per-kind optimistic concurrency: each document compares against
     // the updatedAt snapshot the client saw for THAT kind, so a qbank
     // change doesn't spuriously 409 the flashcards write (and vice versa).
-    const since = opts.sinceByKind?.[kind];
-    if (since != null && Number.isFinite(since) && current.updatedAt !== since) throw new SyncPushError(409, { error: "Conflict: data has been modified since last fetch", conflict: true, serverUpdatedAt: current.updatedAt, kind });
+    const since = sinceByKind?.[kind];
+    if (since != null && current.updatedAt !== since) throw new SyncPushError(409, { error: "Conflict: data has been modified since last fetch", conflict: true, serverUpdatedAt: current.updatedAt, kind });
     const merged = mergeKind(current.records, local, kind);
     // A legacy row can hold records at updated_at 0. A no-op push
     // against it must still mint a real token once, or clients read
@@ -397,7 +404,7 @@ export async function applySyncPush(
     // Keep snapshots strictly increasing even when two writes land in the
     // same millisecond; the winning transaction's claim then fences the loser.
     const updatedAt = Math.max(now(), current.updatedAt + 1);
-    const expectedUpdatedAt = since != null && Number.isFinite(since) ? since : current.updatedAt;
+    const expectedUpdatedAt = since ?? current.updatedAt;
     // Two pushes racing from the same snapshot in the same millisecond
     // mint the SAME token (max(now(), current+1) is deterministic), so a
     // document write guarded only by "snapshot = my token" is satisfied

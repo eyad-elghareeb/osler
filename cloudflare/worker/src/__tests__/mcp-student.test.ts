@@ -242,6 +242,22 @@ describe("sync-backed organizer", () => {
     expect(out.quota.usedBytes).toBe(5000);
   });
 
+  it("sync_write refuses an unreadable OCC token instead of writing unguarded", async () => {
+    // The old sanitize filtered these out and wrote with no guard,
+    // while the agent believed a concurrent device write would 409.
+    for (const sinceByKind of [{ notes: "1730100000000" }, { Notes: 1730100000000 }, { notes: -1 }]) {
+      const write = vi.fn(async () => ({ response: {}, quota: { usedBytes: 1, limitBytes: 10 } }));
+      const ctx = makeStudentCtx({ syncWrite: write });
+      const r = await call(ctx, "tools/call", {
+        name: "sync_write",
+        arguments: { records: { notes: { "nt-9": { title: "N", updatedAt: 1 } } }, sinceByKind },
+      });
+      expect(r.result.isError).toBe(true);
+      expect(r.result.content[0].text).toContain("sinceByKind");
+      expect(write).not.toHaveBeenCalled();
+    }
+  });
+
   it("sync_write surfaces a 409 as readable guidance, not a silent success", async () => {
     const err: any = new Error("conflict");
     err.status = 409;

@@ -23,7 +23,7 @@
  * suite as their only toolkit; authoring tools stay barred from them.
  */
 
-import { SYNC_KINDS } from "../sync-docs";
+import { SYNC_KINDS, parseSinceByKind } from "../sync-docs";
 import { CATEGORY_TYPE_MAP } from "../r2-keys";
 import { searchContent } from "../search-index";
 import { blockedPacksFor, filterManifestTree, packAccessFor, type ContentReader } from "../pack-access";
@@ -193,13 +193,13 @@ function parseKinds(raw: unknown): string[] {
   return [...new Set(kinds)];
 }
 
-function sanitizeSince(raw: unknown): Record<string, number> | undefined {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-  const out: Record<string, number> = {};
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (SYNC_KIND_SET.has(k) && typeof v === "number" && Number.isFinite(v) && v >= 0) out[k] = v;
-  }
-  return Object.keys(out).length ? out : undefined;
+/** The OCC token argument, read strictly: a present token that cannot
+ *  be read refuses instead of filtering away into an unguarded write
+ *  the agent believes is guarded (see parseSinceByKind). */
+function parseSinceArg(raw: unknown): Record<string, number> | undefined {
+  const parsed = parseSinceByKind(raw);
+  if (!parsed.ok) throw new ToolError(parsed.error);
+  return parsed.sinceByKind;
 }
 
 function clampIntArg(value: unknown, min: number, max: number, fallback: number): number {
@@ -606,9 +606,11 @@ export const STUDENT_TOOLS: ToolDef[] = [
           }
         }
       }
+      // Refuse a bad OCC token before spending ledger on the write.
+      const sinceByKind = parseSinceArg(args.sinceByKind);
       spend(ctx);
       try {
-        const out = await write(prepared, { sinceByKind: sanitizeSince(args.sinceByKind) });
+        const out = await write(prepared, { sinceByKind });
         // The push answers with only the per-kind snapshot tokens (the
         // merged records stay server-side; devices converge via their
         // pull), so report those tokens as-is.
