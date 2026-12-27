@@ -104,10 +104,17 @@ export const adminDashboardSpec = {
           );
         }
         await menu.focus();
+        // Through the handle, not the locator: Radix aria-hides the page
+        // behind the drawer, so re-resolving the role query afterwards
+        // no longer sees the button at all.
+        const menuHandle = await menu.elementHandle();
         await menu.click();
         const drawer = page.getByRole("dialog", { name: "القائمة" }).first();
         await drawer.waitFor({ timeout: 15_000 });
-        if ((await menu.getAttribute("aria-expanded")) !== "true") {
+        const expanded = await menuHandle.evaluate((el) =>
+          el.getAttribute("aria-expanded"),
+        );
+        if (expanded !== "true") {
           throw new Error("menu button still reports expanded=false with the drawer open");
         }
         await page.keyboard.press("Escape");
