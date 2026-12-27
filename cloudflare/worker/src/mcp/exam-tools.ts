@@ -11,6 +11,7 @@
  * for content_admin tokens, and this module surfaces that as a ToolError.
  */
 import { handleExamAdminRoutes, type ExamRouteCtx } from "../exams";
+import { readJson } from "../http";
 import { ToolError, type McpCtx, type ToolDef } from "./tools";
 
 const str = (description: string) => ({ type: "string", description });
@@ -44,7 +45,13 @@ function examRouteCtx(ctx: McpCtx, request: Request): ExamRouteCtx {
     actorBatches: ctx.publishBatches ?? null,
     cohort: (ctx.env as any).COHORT ?? undefined,
     json: (body, status = 200) => Response.json(body, { status }),
-    readJson: (req) => req.json(),
+    // The web admin path's own reader, not bare req.json(): the
+    // header above promises the exact code path, and a bare read was
+    // the one place it was not — duplicate keys last-value-wins,
+    // unbounded, no depth cap, while the same route over HTTP
+    // refused (rounds 82-87). A refusal rethrows through the exam
+    // routes' bodyFallback and surfaces as the tool error.
+    readJson: (req) => readJson(req),
     r2Get: (_env, key) => ctx.r2Get(key),
     r2Put: (_env, key, text, contentType) => ctx.r2Put(key, text, contentType),
     auditLog: (_env, _actorId, action, targetId, detail) => ctx.audit(action, targetId, detail),
