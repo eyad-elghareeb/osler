@@ -14,7 +14,7 @@ import { setMemberships, syncMembership, syncStaffGrant } from "./scope-sync";
 import { adminCohortScope, cohortParamHonoured, cohortParamValid } from "./admin-cohort";
 import { parseCohortPatch, parseCreateCohort, parseCreateSemester, planMembershipChecklist, readCohortRegistry, readUserMemberships, type CohortPatch } from "./cohort-admin";
 import { normalizeCohortId, normalizeSemesterId, SHARED_COHORT } from "./cohort-context";
-import { ADMIN_STATS_CONTENT_SQL, ADMIN_STATS_PEOPLE_SQL, ADMIN_STATS_TICKETS_SQL, adminAuditCountQuery, adminAuditTotalCache, adminAuditTotalKey, ADMIN_ACCESS_PREVIEW_SQL, adminBadgesSql, adminContentCountSql, adminStatsCache, readAdminEmailLog, readAdminGuestPage, readAdminTicketPage, shouldCountContent } from "./admin-reads";
+import { ADMIN_STATS_CONTENT_SQL, ADMIN_STATS_PEOPLE_SQL, ADMIN_STATS_TICKETS_SQL, adminAuditCountQuery, adminAuditTotalCache, adminAuditTotalKey, ADMIN_ACCESS_PREVIEW_SQL, adminBadgesSql, adminStatsCache, readAdminContentPage, readAdminEmailLog, readAdminGuestPage, readAdminTicketPage, readAdminUserSessionsAndContent, shouldCountContent } from "./admin-reads";
 import { closeRealtimeSockets } from "./realtime-close";
 import { beginAccountDeletion, completePersistedAccountDeletion, findAccountDeletionIntent } from "./account-deletion-complete";
 import { buildAdminUsersListQuery, validateAdminUsersListParams } from "./admin-users";
@@ -1583,19 +1583,21 @@ function parseAuditDetail(raw: unknown): unknown {
       if (request.method === "GET") {
         const user = await adminUserRow(env, targetId);
         if (!user) return json({ error: "User not found" }, 404, origin, log);
-        const [sessions, content] = await Promise.all([
-          env.DB.prepare("SELECT COUNT(*) as n FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?").bind(targetId, now()).first(),
-          actor.isInstance
-            ? env.DB.prepare("SELECT id, title, status, content_type, updated_at FROM content_objects WHERE created_by = ? ORDER BY updated_at DESC LIMIT 25").bind(targetId).all()
-            : env.DB.prepare(`SELECT id, title, status, content_type, updated_at FROM content_objects WHERE created_by = ? AND cohort_id IN (${actor.batches.filter((c) => actor.canPublish(c)).map(() => "?").join(", ") || "NULL"}) ORDER BY updated_at DESC LIMIT 25`).bind(targetId, ...actor.batches.filter((c) => actor.canPublish(c))).all(),
-        ]);
+        // Session count and recent content in one statement (was two
+        // parallel reads); a scoped admin's content stays in his
+        // publish batches.
+        const { activeSessionCount, content } = await readAdminUserSessionsAndContent(env.DB, {
+          targetId,
+          nowMs: now(),
+          cohorts: actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c)),
+        });
         // Latest exam attempts (exams DB; empty list on older Workers or
         // missing tables — never a 500 on the user detail view).
         const examAttempts = await examAttemptsForUser(env, targetId, 10);
         // Every live membership, primary first: the checklist the panel
         // edits. `cohortId` above stays the primary (legacy mirror).
         const memberships = await readUserMemberships(env.DB, targetId);
-        return json({ ...adminPublicUser(user), memberships, hasPassword: !!user.has_password, hasGeminiKey: !!user.gemini_api_key, geminiModel: user.gemini_model ?? null, geminiMaxWait: user.gemini_max_wait ?? null, emailVerified: !!user.email_verified_at && user.email_verified_at > 0, activeSessionCount: (sessions as any)?.n ?? 0, content: (content.results || []).map((c: any) => ({ id: c.id, title: c.title, status: c.status, contentType: c.content_type, updatedAt: c.updated_at })), examAttempts }, 200, origin, log);
+        return json({ ...adminPublicUser(user), memberships, hasPassword: !!user.has_password, hasGeminiKey: !!user.gemini_api_key, geminiModel: user.gemini_model ?? null, geminiMaxWait: user.gemini_max_wait ?? null, emailVerified: !!user.email_verified_at && user.email_verified_at > 0, activeSessionCount, content: content.map((c: any) => ({ id: c.id, title: c.title, status: c.status, contentType: c.content_type, updatedAt: c.updated_at })), examAttempts }, 200, origin, log);
       }
       if (request.method === "PATCH") {
         const body = await readBodyOrNull(request);
@@ -3536,13 +3538,11 @@ function parseAuditDetail(raw: unknown): unknown {
         return json({ error: "count must be 1 or 0" }, 400, origin, log);
       }
       const wantCount = shouldCountContent(page, countParam);
-      const [rows, total] = await Promise.all([
-        env.DB.prepare("SELECT co.*, u.username as creator_username FROM content_objects co JOIN users u ON u.id = co.created_by" + whereSql + " ORDER BY co.updated_at DESC LIMIT ? OFFSET ?").bind(...params, limit, offset).all(),
-        wantCount
-          ? env.DB.prepare(adminContentCountSql(whereSql)).bind(...params).first<{ n: number }>().then((r) => Number(r?.n ?? 0))
-          : Promise.resolve(null),
-      ]);
-      return json({ items: rows.results || [], total, page, limit }, 200, origin, log);
+      // Page and total in one statement when a total is wanted (was
+      // two parallel reads); the total still counts without the
+      // creator JOIN.
+      const { rows, total } = await readAdminContentPage(env.DB, { whereSql, params, limit, offset, wantCount });
+      return json({ items: rows, total, page, limit }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content") {
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);

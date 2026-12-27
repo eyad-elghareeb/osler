@@ -29,6 +29,7 @@ import { validateAiConfig } from "../ai-policy";
 import { validateAccessConfig } from "../access";
 import { validateInstanceConfig } from "../worker-plan";
 import { validGatewayBaseUrl } from "../webhook-url";
+import { readInstanceOverviewCounts, readMcpContentPage, readMcpTicketPage } from "../admin-reads";
 
 /** The cohort the calling request belongs to, bound by the scope seam from
  *  the token owner's memberships/grants. The MCP server runs inside the
@@ -1786,15 +1787,9 @@ export const TOOLS: ToolDef[] = [
         params.push(like);
       }
       const whereSql = where.length ? ` WHERE ${where.join(" AND ")}` : "";
-      const [rows, total] = await Promise.all([
-        ctx.env.DB.prepare(`SELECT co.id, co.content_type, co.title, co.language, co.status, co.target_path, co.published_r2_key, co.created_by, co.created_at, co.updated_at, co.submitted_at, co.rejection_reason, co.cohort_id, co.semester_id FROM content_objects co${whereSql} ORDER BY co.updated_at DESC LIMIT ? OFFSET ?`)
-          .bind(...params, limit, offset)
-          .all(),
-        ctx.env.DB.prepare(`SELECT COUNT(*) AS n FROM content_objects co${whereSql}`)
-          .bind(...params)
-          .first<{ n: number }>(),
-      ]);
-      return { items: rows.results ?? [], total: total?.n ?? 0, page, limit };
+      // Page and total in one statement (was two parallel reads).
+      const { rows, total } = await readMcpContentPage(ctx.env.DB, { whereSql, params, limit, offset });
+      return { items: rows, total, page, limit };
     },
   },
   {
@@ -4062,23 +4057,17 @@ export const TOOLS: ToolDef[] = [
       "Instance snapshot for orienting an agent session: token scope + username, content object counts by status and by engine type, pending-review count, user/session totals (admin scope), and the current student-facing content version stamp. Call this first when unsure what the instance holds. (User counts admin-only.)",
     inputSchema: { type: "object", properties: {} },
     async run(ctx) {
-      const [byStatus, byType, users] = await Promise.all([
-        ctx.env.DB.prepare("SELECT status, COUNT(*) AS n FROM content_objects GROUP BY status").all(),
-        ctx.env.DB.prepare("SELECT content_type, COUNT(*) AS n FROM content_objects GROUP BY content_type").all(),
-        ctx.scope === "admin"
-          ? ctx.env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{ n: number }>()
-          : Promise.resolve(null),
-      ]);
-      const counts: Record<string, number> = {};
-      for (const row of (byStatus.results ?? []) as any[]) counts[row.status] = row.n;
-      const types: Record<string, number> = {};
-      for (const row of (byType.results ?? []) as any[]) types[row.content_type] = row.n;
+      // By-status, by-type and (admin only) user counts in one
+      // statement (was two or three parallel reads).
+      const { counts, types, users } = await readInstanceOverviewCounts(ctx.env.DB, {
+        includeUsers: ctx.scope === "admin",
+      });
       return {
         you: { username: ctx.username, scope: ctx.scope },
         contentObjects: counts,
         contentByType: types,
         pendingReview: counts.pending ?? 0,
-        ...(users ? { users: users?.n ?? 0 } : {}),
+        ...(users !== null ? { users } : {}),
         contentVersion: ctx.readContentVersion ? await ctx.readContentVersion() : null,
         versioning: "Manifests are stamped with a version; students receive new content within ~90s or on their next hub visit — no republish needed for them to see changes.",
       };
@@ -4201,16 +4190,14 @@ export const TOOLS: ToolDef[] = [
       if (status) { where.push("status = ?"); params.push(status); }
       if (category) { where.push("category = ?"); params.push(category); }
       if (q) { where.push(`(subject LIKE ? ESCAPE '\\' OR message LIKE ? ESCAPE '\\')`); params.push(`%${escapeLike(q)}%`, `%${escapeLike(q)}%`); }
-      const [rows, counts] = await Promise.all([
-        ctx.env.DB.prepare(
-          `SELECT id, status, version, category, source, user_id, username, subject, message, created_at, updated_at
-           FROM support_tickets WHERE ${where.join(" AND ")} ORDER BY updated_at DESC LIMIT ?`,
-        ).bind(...params, limit).all(),
-        ctx.env.DB.prepare("SELECT status, COUNT(*) AS n FROM support_tickets WHERE deleted_at IS NULL GROUP BY status").all(),
-      ]);
-      const countsByStatus: Record<string, number> = {};
-      for (const row of (counts.results ?? []) as any[]) countsByStatus[row.status] = row.n;
-      const items = ((rows.results ?? []) as any[]).map((r) => ({
+      // Page and per-status counts in one statement (was two
+      // parallel reads).
+      const { rows, countsByStatus } = await readMcpTicketPage(ctx.env.DB, {
+        where: where.join(" AND "),
+        params,
+        limit,
+      });
+      const items = (rows as any[]).map((r) => ({
         id: r.id,
         status: r.status,
         version: Number.isFinite(r.version) ? r.version : 1,
