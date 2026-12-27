@@ -1446,7 +1446,11 @@ async function sendReleaseEmails(ctx: ExamRouteCtx, exam: any): Promise<void> {
 async function releaseExamInternal(ctx: ExamRouteCtx, exam: any): Promise<boolean> {
   if (exam.released_at != null) return false;
   const t = ctx.now();
-  const flip = await examDb(ctx.env).prepare("UPDATE exams SET released_at = ?, updated_at = ? WHERE id = ? AND released_at IS NULL").bind(t, t, exam.id).run<any>();
+  // Converted is terminal (the scheduled sweep already excludes it):
+  // releasing one queued result emails for results the student list
+  // deliberately hides. The guard rides the flip so a convert racing
+  // this release wins instead of being emailed over.
+  const flip = await examDb(ctx.env).prepare("UPDATE exams SET released_at = ?, updated_at = ? WHERE id = ? AND released_at IS NULL AND status != 'converted'").bind(t, t, exam.id).run<any>();
   // Only the release that won the flip proceeds: a manual release racing the
   // scheduled sweep (or another admin) must not double-send the email burst.
   if (Number((flip as any)?.meta?.changes ?? 0) === 0) return false;
@@ -3610,7 +3614,14 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
 
   /* POST /v1/admin/exams/:id/close — stop accepting new attempts. */
   if (request.method === "POST" && action === "close") {
-    await examDb(env).prepare("UPDATE exams SET status = 'closed', closed_at = ?, updated_at = ? WHERE id = ?").bind(ctx.now(), ctx.now(), examId).run();
+    // Converted is terminal: flipping it back to 'closed' resurrects
+    // its attempts in the student results list (which excludes
+    // converted) and re-arms convert over a pack that may already be
+    // published as a quiz/bank. Guarded on the UPDATE too, so a
+    // convert that landed first wins the race honestly.
+    if (exam.status === "converted") return json({ error: "This exam was already converted — it cannot be closed", code: "already_converted" }, 409, origin, log);
+    const closed = await examDb(env).prepare("UPDATE exams SET status = 'closed', closed_at = ?, updated_at = ? WHERE id = ? AND status != 'converted'").bind(ctx.now(), ctx.now(), examId).run<any>();
+    if (Number((closed as any)?.meta?.changes ?? 0) === 0) return json({ error: "This exam was already converted — it cannot be closed", code: "already_converted" }, 409, origin, log);
     await dropExamPublished(env, examId);
     await ctx.auditLog(env, session.user.id, "exam_close", examId, { title: exam.title }, log);
     return json({ ok: true }, 200, origin, log);
@@ -3618,6 +3629,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
 
   /* POST /v1/admin/exams/:id/release — publish grades to students (+ email). */
   if (request.method === "POST" && action === "release") {
+    if (exam.status === "converted") return json({ error: "This exam was already converted — its results cannot be released", code: "already_converted" }, 409, origin, log);
     const released = await releaseExamInternal(ctx, exam);
     await ctx.auditLog(env, session.user.id, "exam_release", examId, { title: exam.title, changed: released, notifyEmail: Number(exam.notify_email ?? 1) === 1 }, log);
     return json({ ok: true, changed: released }, 200, origin, log);
@@ -3900,7 +3912,8 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     await ctx.r2Put(env, draftKey, JSON.stringify(converted, null, 2));
     invalidateExamPackCache(draftKey);
     await env.DB.prepare("UPDATE content_objects SET content_type = ?, updated_at = ? WHERE id = ?").bind(targetType, ctx.now(), obj.id).run();
-    await examDb(env).prepare("UPDATE exams SET status = 'converted', converted_at = ?, updated_at = ? WHERE id = ?").bind(ctx.now(), ctx.now(), examId).run();
+    const flipped = await examDb(env).prepare("UPDATE exams SET status = 'converted', converted_at = ?, updated_at = ? WHERE id = ? AND status != 'converted'").bind(ctx.now(), ctx.now(), examId).run<any>();
+    if (Number((flipped as any)?.meta?.changes ?? 0) === 0) return json({ error: "This exam was already converted" }, 409, origin, log);
     await dropExamPublished(env, examId);
     await pokeExamUsers(ctx, examId);
     await ctx.auditLog(env, session.user.id, "exam_convert", examId, { title: exam.title, contentType: targetType, contentId: obj.id }, log);
