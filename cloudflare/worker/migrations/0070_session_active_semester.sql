@@ -1,0 +1,15 @@
+-- The semester half of a cohort switch, persisted on the session.
+--
+-- Cohort switching already moved `sessions.active_cohort_id`, but picking
+-- another OPEN semester of the same cohort (enrolled, or approved by an
+-- admin) was URL-only: `/c/<batch>/s/<semester>/` named it, and every
+-- internal link drops that prefix, so the next screen silently resolved
+-- back to the enrolled semester — the student switched, navigated, and
+-- was studying the wrong semester's content with nothing saying so.
+--
+-- `active_semester_id` is the student's own switch pointer, distinct from
+-- `users.semester_id` (the enrolment pointer staff alone move). It grants
+-- nothing: the seam honours it only while the semester is still open to
+-- the student in the session's active cohort, and falls back to the
+-- enrolled semester otherwise. NULL = batch-wide / enrolled.
+ALTER TABLE sessions ADD COLUMN active_semester_id TEXT;

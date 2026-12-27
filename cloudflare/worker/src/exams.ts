@@ -816,6 +816,7 @@ function normalizeAnswerMap(raw: unknown): Record<string, number | string> {
 
 export interface ExamFolderOut {
   id: string;
+  cohortId: string;
   parentId: string | null;
   name: string;
   position: number;
@@ -830,6 +831,7 @@ const EXAM_FOLDER_MAX_DEPTH = 5;
 function folderPublic(row: any): ExamFolderOut {
   return {
     id: row.id,
+    cohortId: String(row.cohort_id ?? "default") || "default",
     parentId: row.parent_id == null ? null : String(row.parent_id),
     name: String(row.name),
     position: Number(row.position ?? 0),
@@ -844,10 +846,26 @@ function folderChildrenRows(folders: any[], parentId: string | null): any[] {
   return folders.filter((f) => String(f.parent_id ?? "") === (parentId ?? ""));
 }
 
-/** All folder rows ordered for tree building (position hint, then name). */
-export async function loadExamFolders(env: ExamEnv): Promise<any[]> {
-  const rows = await examDb(env).prepare("SELECT * FROM exam_folders ORDER BY position, name LIMIT 500").all<any>();
+/** Folder rows ordered for tree building (position hint, then name).
+ *  `cohorts` scopes the tree: null = every cohort (a global admin's
+ *  cross-cohort view), a list = exactly those batches (empty = none,
+ *  never unfiltered). Folders are cohort-owned (0006); an unscoped list
+ *  leaked every batch's folder names to a batch admin. */
+export async function loadExamFolders(env: ExamEnv, cohorts?: readonly string[] | null): Promise<any[]> {
+  if (cohorts && cohorts.length === 0) return [];
+  const clause = cohorts
+    ? ` WHERE COALESCE(NULLIF(trim(cohort_id), ''), 'default') IN (${cohorts.map(() => "?").join(", ")})`
+    : "";
+  const rows = await examDb(env)
+    .prepare(`SELECT * FROM exam_folders${clause} ORDER BY position, name LIMIT 500`)
+    .bind(...(cohorts ?? []))
+    .all<any>();
   return rows.results ?? [];
+}
+
+/** The cohort a folder row belongs to, legacy rows included. */
+export function folderCohortId(row: any): string {
+  return String(row?.cohort_id ?? "").trim() || "default";
 }
 
 /** Trimmed + bounded folder name, or null when absent/empty. */
@@ -909,11 +927,20 @@ function folderSubtreeHeight(folders: any[], rootId: string): number {
 
 /** Validate a body's folderId reference (null/absent = unfiled). Returns the
  *  normalized id (or null), or an error string. */
-async function examFolderIdOf(env: ExamEnv, raw: unknown): Promise<{ ok: true; id: string | null } | { ok: false; error: string }> {
+async function examFolderIdOf(
+  env: ExamEnv,
+  raw: unknown,
+  /** The exam's cohort: a folder of another batch is not a filing
+   *  option, it is another tenant's tree. */
+  cohortId?: string,
+): Promise<{ ok: true; id: string | null } | { ok: false; error: string }> {
   if (raw == null) return { ok: true, id: null };
   if (typeof raw !== "string") return { ok: false, error: "folderId must be null or a folder id" };
-  const exists = await examDb(env).prepare("SELECT 1 FROM exam_folders WHERE id = ?").bind(raw).first();
-  if (!exists) return { ok: false, error: "folderId does not reference an existing folder" };
+  const folder = await examDb(env).prepare("SELECT cohort_id FROM exam_folders WHERE id = ?").bind(raw).first<any>();
+  if (!folder) return { ok: false, error: "folderId does not reference an existing folder" };
+  if (cohortId && folderCohortId(folder) !== cohortId) {
+    return { ok: false, error: "folderId belongs to a different cohort than the exam" };
+  }
   return { ok: true, id: raw };
 }
 
@@ -1138,6 +1165,7 @@ const EXAM_SCHEMA_SQL = [
    *  the guarded stage in ensureExamSchema below, after the ALTER. ── */
   `CREATE TABLE IF NOT EXISTS exam_folders (
   id         TEXT NOT NULL PRIMARY KEY,
+  cohort_id  TEXT NOT NULL DEFAULT 'default',
   parent_id  TEXT REFERENCES exam_folders(id) ON DELETE CASCADE,
   name       TEXT NOT NULL CHECK (length(name) >= 1 AND length(name) <= 200),
   position   INTEGER NOT NULL DEFAULT 0,
@@ -1145,7 +1173,10 @@ const EXAM_SCHEMA_SQL = [
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 )`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS idx_exam_folders_sibling ON exam_folders(COALESCE(parent_id, ''), lower(name))`,
+  // The sibling unique index is cohort-scoped (0006) and created in the
+  // guarded stage below: on a pre-0006 database this batch runs before
+  // the cohort_id ALTER, so an index naming the column here would wedge
+  // every exam route on the isolate.
 ];
 
 /** Migrations-exams/0002 equivalent applied by ensureExamSchema AFTER the
@@ -1187,6 +1218,25 @@ export function ensureExamSchema(env: ExamEnv): Promise<void> {
         await db.prepare("ALTER TABLE exams ADD COLUMN cohort_id TEXT").run();
       }
       await db.prepare("CREATE INDEX IF NOT EXISTS exams_cohort_status ON exams(cohort_id, status)").run();
+      // 0006: folders are cohort-owned. A pre-0006 table gains the
+      // column here (backfilled from the exams inside each folder, the
+      // migration's rule) and the sibling index is rebuilt cohort-scoped
+      // so two batches may each have a "Finals" folder.
+      const folderCols = await db.prepare("PRAGMA table_info(exam_folders)").all<any>();
+      if (!(folderCols.results ?? []).some((c) => c.name === "cohort_id")) {
+        await db.prepare("ALTER TABLE exam_folders ADD COLUMN cohort_id TEXT NOT NULL DEFAULT 'default'").run();
+        await db.prepare(
+          `UPDATE exam_folders SET cohort_id = COALESCE(
+             (SELECT CASE WHEN COUNT(DISTINCT COALESCE(NULLIF(trim(e.cohort_id), ''), 'default')) = 1
+                          THEN MIN(COALESCE(NULLIF(trim(e.cohort_id), ''), 'default')) END
+                FROM exams e WHERE e.folder_id = exam_folders.id), 'default')`,
+        ).run();
+        await db.prepare("DROP INDEX IF EXISTS idx_exam_folders_sibling").run();
+      }
+      await db.prepare(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_exam_folders_sibling ON exam_folders(COALESCE(NULLIF(trim(cohort_id), ''), 'default'), COALESCE(parent_id, ''), lower(name))",
+      ).run();
+      await db.prepare("CREATE INDEX IF NOT EXISTS exam_folders_cohort ON exam_folders(cohort_id, parent_id, position)").run();
       const attemptCols = await db.prepare(EXAM_ATTEMPT_COLUMNS).all<any>();
       if (!(attemptCols.results ?? []).some((c) => c.name === "option_order")) {
         await db.prepare("ALTER TABLE exam_attempts ADD COLUMN option_order TEXT").run();
@@ -1540,8 +1590,9 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     // Only the folders housing these exams (plus their ancestors) travel to
     // the student — the tree is organization, not a syllabus leak.
     const folderIds = new Set(exams.map((e) => e.folder_id).filter(Boolean));
+    const examCohorts = [...new Set(exams.map((e) => String(e.cohort_id ?? "").trim() || "default"))];
     const folders: ExamFolderOut[] =
-      folderIds.size === 0 ? [] : relevantFolderIds(await loadExamFolders(env), folderIds).map((f) => folderPublic(f));
+      folderIds.size === 0 ? [] : relevantFolderIds(await loadExamFolders(env, examCohorts), folderIds).map((f) => folderPublic(f));
     return json({ exams: out, folders, serverTime: ctx.now() }, 200, origin, log);
   }
 
@@ -2887,7 +2938,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     ).bind(...cohort.params).all<any>();
     const exams = rows.results ?? [];
     const aggByExam = await examAttemptAggregates(db, exams.map((r) => r.id));
-    const folders = (await loadExamFolders(env)).map((f) => folderPublic(f));
+    const folders = (await loadExamFolders(env, ctx.actorBatches ?? null)).map((f) => folderPublic(f));
     return json({ exams: exams.map((r) => adminExamPublic(r, aggByExam.get(r.id))), folders }, 200, origin, log);
   }
 
@@ -2911,8 +2962,6 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     if (!pack) return json({ error: "The exam pack draft has no valid items (MCQs need id, 2+ options and a correct index; written prompts need a prompt; EMQ sets need valid stems)" }, 400, origin, log);
     const config = parseExamConfig(body);
     if (!config.ok) return json({ error: config.error }, 400, origin, log);
-    const folder = await examFolderIdOf(env, body.folderId);
-    if (!folder.ok) return json({ error: folder.error }, 400, origin, log);
     // A present-but-invalid title refuses: it used to clip at 200 or
     // fall back to the pack title, scheduling the exam under a name
     // nobody typed. Absent/null/empty keeps the pack-title default.
@@ -2926,6 +2975,8 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     if (!cohort.ok) return json({ error: cohort.error }, 400, origin, log);
     if (ctx.actorBatches && !ctx.actorBatches.includes(cohort.value)) return json({ error: "Forbidden", code: "cohort_forbidden" }, 403, origin, log);
     if (obj.cohort_id && ctx.actorBatches && !ctx.actorBatches.includes(String(obj.cohort_id))) return json({ error: "Forbidden", code: "cohort_forbidden" }, 403, origin, log);
+    const folder = await examFolderIdOf(env, body.folderId, cohort.value);
+    if (!folder.ok) return json({ error: folder.error }, 400, origin, log);
     await examDb(env).prepare(
       `INSERT INTO exams (id, content_id, title, duration_minutes, attempts_policy, max_attempts, available_from, available_until,
         release_policy, release_at, notify_email, show_answers, passing_percent, shuffle_questions, shuffle_choices, question_count, language, folder_id, cohort_id, status, created_by, created_at, updated_at)
@@ -2955,11 +3006,21 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
   /* GET /v1/admin/exams/folders — the full tree. MUST be matched before the
    *  generic /:id matcher ("folders" is a valid :id). */
   if (request.method === "GET" && path === "/v1/admin/exams/folders") {
-    const folders = (await loadExamFolders(env)).map((f) => folderPublic(f));
+    const named = url.searchParams.get("cohort");
+    let cohorts: string[] | null = ctx.actorBatches ?? null;
+    if (named !== null && named !== "all") {
+      const parsed = parseCohortId(named);
+      if (!parsed.ok || !named.trim()) return json({ error: "cohort must name a cohort or all" }, 400, origin, log);
+      if (cohorts && !cohorts.includes(parsed.value)) return json({ error: "Forbidden", code: "cohort_forbidden" }, 403, origin, log);
+      cohorts = [parsed.value];
+    }
+    const folders = (await loadExamFolders(env, cohorts)).map((f) => folderPublic(f));
     return json({ folders }, 200, origin, log);
   }
 
-  /* POST /v1/admin/exams/folders — create { name, parentId? }. */
+  /* POST /v1/admin/exams/folders — create { name, parentId?, cohortId? }.
+   * The folder belongs to one cohort: the body's, else the parent's,
+   * else the request scope's. A batch admin creates only in their own. */
   if (request.method === "POST" && path === "/v1/admin/exams/folders") {
     const body = await ctx.readJson(request).catch(bodyFallback(null));
     if (!body || typeof body !== "object") return json({ error: "Malformed request body" }, 400, origin, log);
@@ -2967,12 +3028,23 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     if (!name) return json({ error: `name is required (1–${EXAM_FOLDER_NAME_MAX} characters)` }, 400, origin, log);
     const parentId = body.parentId == null ? null : (typeof body.parentId === "string" ? body.parentId : "");
     if (parentId === "") return json({ error: "parentId must be null or a folder id" }, 400, origin, log);
+    let parentCohort: string | null = null;
     if (parentId != null) {
-      const parent = await examDb(env).prepare("SELECT 1 FROM exam_folders WHERE id = ?").bind(parentId).first();
+      const parent = await examDb(env).prepare("SELECT cohort_id FROM exam_folders WHERE id = ?").bind(parentId).first<any>();
       if (!parent) return json({ error: "parentId does not reference an existing folder" }, 400, origin, log);
+      parentCohort = folderCohortId(parent);
       if ((await folderDepth(examDb(env), parentId)) >= EXAM_FOLDER_MAX_DEPTH) {
         return json({ error: `Folders nest at most ${EXAM_FOLDER_MAX_DEPTH} levels` }, 400, origin, log);
       }
+    }
+    const namedCohort = body.cohortId === undefined ? null : parseCohortId(body.cohortId);
+    if (namedCohort && !namedCohort.ok) return json({ error: namedCohort.error }, 400, origin, log);
+    const folderCohort = namedCohort?.value ?? parentCohort ?? ctx.cohort ?? "default";
+    if (parentCohort && folderCohort !== parentCohort) {
+      return json({ error: "A folder cannot nest inside another cohort's folder" }, 400, origin, log);
+    }
+    if (ctx.actorBatches && !ctx.actorBatches.includes(folderCohort)) {
+      return json({ error: "Forbidden", code: "cohort_forbidden" }, 403, origin, log);
     }
     const t = ctx.now();
     const id = ctx.id();
@@ -2980,15 +3052,15 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     // racing create answers the 409 below instead of the sibling unique
     // index turning the loser into a 500.
     const inserted = await examDb(env).prepare(
-      `INSERT INTO exam_folders (id, parent_id, name, position, created_by, created_at, updated_at)
-       SELECT ?, ?, ?, 0, ?, ?, ?
-        WHERE NOT EXISTS (SELECT 1 FROM exam_folders WHERE COALESCE(parent_id, '') = ? AND lower(name) = lower(?))`
-    ).bind(id, parentId, name, session.user.id, t, t, parentId ?? "", name).run();
+      `INSERT INTO exam_folders (id, cohort_id, parent_id, name, position, created_by, created_at, updated_at)
+       SELECT ?, ?, ?, ?, 0, ?, ?, ?
+        WHERE NOT EXISTS (SELECT 1 FROM exam_folders WHERE COALESCE(NULLIF(trim(cohort_id), ''), 'default') = ? AND COALESCE(parent_id, '') = ? AND lower(name) = lower(?))`
+    ).bind(id, folderCohort, parentId, name, session.user.id, t, t, folderCohort, parentId ?? "", name).run();
     if (Number((inserted as any)?.meta?.changes ?? 0) === 0) {
       return json({ error: "A sibling folder with that name already exists" }, 409, origin, log);
     }
-    await ctx.auditLog(env, session.user.id, "exam_folder_create", id, { name, parentId }, log);
-    return json({ folder: folderPublic({ id, parent_id: parentId, name, position: 0, created_at: t, updated_at: t }) }, 201, origin, log);
+    await ctx.auditLog(env, session.user.id, "exam_folder_create", id, { name, parentId, cohortId: folderCohort }, log);
+    return json({ folder: folderPublic({ id, cohort_id: folderCohort, parent_id: parentId, name, position: 0, created_at: t, updated_at: t }) }, 201, origin, log);
   }
 
   /* PATCH /v1/admin/exams/folders/:id — rename, or move within the tree.
@@ -3000,8 +3072,12 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     const folder = await db.prepare("SELECT * FROM exam_folders WHERE id = ?").bind(folderId).first<any>();
     if (!folder) return json({ error: "Folder not found" }, 404, origin, log);
     if (ctx.actorBatches) {
-      if (ctx.actorBatches.length === 0) return json({ error: "Folder not found" }, 404, origin, log);
-      const subtree = folderSubtreeIds(await loadExamFolders(env), folderId);
+      // The folder's own cohort decides, empty folder or not: before
+      // folders carried one, a batch admin could rename/delete another
+      // batch's empty tree. "Not found", never "forbidden" — existence
+      // in another cohort is not theirs to learn.
+      if (!ctx.actorBatches.includes(folderCohortId(folder))) return json({ error: "Folder not found" }, 404, origin, log);
+      const subtree = folderSubtreeIds(await loadExamFolders(env, [folderCohortId(folder)]), folderId);
       let outsideCount = 0;
       for (let i = 0; i < subtree.length; i += 50) {
         const chunk = subtree.slice(i, i + 50);
@@ -3030,9 +3106,12 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
         return json({ error: "parentId must be null or a folder id" }, 400, origin, log);
       }
       if (parentId && parentId !== folderId) {
-        const parent = await db.prepare("SELECT 1 FROM exam_folders WHERE id = ?").bind(parentId).first();
+        const parent = await db.prepare("SELECT cohort_id FROM exam_folders WHERE id = ?").bind(parentId).first<any>();
         if (!parent) return json({ error: "parentId does not reference an existing folder" }, 400, origin, log);
-        const foldersAll = await loadExamFolders(env);
+        if (folderCohortId(parent) !== folderCohortId(folder)) {
+          return json({ error: "A folder cannot move inside another cohort's folder" }, 400, origin, log);
+        }
+        const foldersAll = await loadExamFolders(env, [folderCohortId(folder)]);
         const descendants = folderSubtreeIds(foldersAll, folderId);
         if (descendants.includes(parentId)) {
           return json({ error: "A folder cannot be moved inside its own subtree", code: "folder_cycle" }, 400, origin, log);
@@ -3057,8 +3136,8 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       // folder being deleted under the rename.
       const renamed = await db.prepare(
         `UPDATE exam_folders SET parent_id = ?, name = ?, updated_at = ? WHERE id = ?
-           AND NOT EXISTS (SELECT 1 FROM exam_folders WHERE COALESCE(parent_id, '') = ? AND lower(name) = lower(?) AND id != ?)`,
-      ).bind(parentId, name, ctx.now(), folderId, parentId ?? "", name, folderId).run();
+           AND NOT EXISTS (SELECT 1 FROM exam_folders WHERE COALESCE(NULLIF(trim(cohort_id), ''), 'default') = ? AND COALESCE(parent_id, '') = ? AND lower(name) = lower(?) AND id != ?)`,
+      ).bind(parentId, name, ctx.now(), folderId, folderCohortId(folder), parentId ?? "", name, folderId).run();
       if (Number((renamed as any)?.meta?.changes ?? 0) === 0) {
         const stillThere = await db.prepare("SELECT 1 FROM exam_folders WHERE id = ?").bind(folderId).first();
         if (!stillThere) return json({ error: "Folder not found" }, 404, origin, log);
@@ -3078,7 +3157,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       return json({ error: "cascade must be 1 or 0", code: "invalid_cascade" }, 400, origin, log);
     }
     const cascade = cascadeParam === "1";
-    const foldersNow = await loadExamFolders(env);
+    const foldersNow = await loadExamFolders(env, [folderCohortId(folder)]);
     const children = folderChildrenRows(foldersNow, folderId);
     if (children.length > 0 && !cascade) {
       return json({ error: "This folder still contains subfolders — delete them first, or pass cascade=1", code: "folder_not_empty", subfolders: children.length }, 409, origin, log);
@@ -3347,9 +3426,14 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     if (!cohort.ok) return json({ error: cohort.error }, 400, origin, log);
     let folderId: string | null = null;
     if (body.folderId !== undefined) {
-      const folder = await examFolderIdOf(env, body.folderId);
+      const folder = await examFolderIdOf(env, body.folderId, cohort.value);
       if (!folder.ok) return json({ error: folder.error }, 400, origin, log);
       folderId = folder.id;
+    } else if (exam.folder_id && cohort.value !== (exam.cohort_id?.trim() || "default")) {
+      // Moving the exam to another cohort while it sits in a folder of
+      // the old one would file it in another tenant's tree.
+      const folder = await examFolderIdOf(env, exam.folder_id, cohort.value);
+      if (!folder.ok) return json({ error: "Move the exam out of its folder before changing its cohort" }, 400, origin, log);
     }
     if (!onlyFolder) {
       await examDb(env).prepare(

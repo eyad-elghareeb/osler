@@ -193,10 +193,16 @@ export function credentialCoversScope(token: string, scope: PageScope | null): b
  *  batch. A credential that does not cover the page scope must never shadow
  *  the session, so there the bearer rides instead. */
 export function contentRequestHeaders(): Record<string, string> {
-  const token = guestCredentialToken();
-  if (token && credentialCoversScope(token, pageScope())) return { "x-osler-guest": token };
+  // A signed-in session always presents itself. The guest credential
+  // used to win whenever its claim covered the page scope, so a student
+  // who browsed as a guest and then signed in kept reading as a guest:
+  // paid packs refused as "needs an account", attempts recorded against
+  // nobody, and the cohort they switched into judged by a credential
+  // minted before the switch. The preflight the bearer costs is cached
+  // by the browser; reading as the wrong identity is not a saving.
   const bearer = sessionBearer();
   if (bearer) return { authorization: `Bearer ${bearer}` };
+  const token = guestCredentialToken();
   return token ? { "x-osler-guest": token } : {};
 }
 
@@ -209,7 +215,10 @@ export function contentRequestHeaders(): Record<string, string> {
  *  would shadow the session header a fetch caller presents instead. */
 export function withGuestCredential(url: string): string {
   if (!isContentApiUrl(url)) return url;
-  const token = guestCredentialToken();
+  // Signed in, the session is the identity (see contentRequestHeaders):
+  // attaching a covering guest credential to an <img>/media URL made
+  // the Worker read the member as a guest of that scope.
+  const token = sessionBearer() ? null : guestCredentialToken();
   try {
     const parsed = new URL(url, typeof window !== "undefined" ? window.location.origin : undefined);
     const scope = scopeFromPathname(parsed.pathname) ?? pageScope();

@@ -14,8 +14,9 @@
  * This bundles the real guest-credential, media-token, scope-path, content-url
  * and content modules (config/storage/articles/videos stubbed) and pins:
  *
- *   - a guest credential that does not cover the page scope does not shadow a
- *     signed-in session; one that covers it stays the cheap credential;
+ *   - a signed-in session is always the identity presented: a guest
+ *     credential held from pre-login browsing never shadows it, covering
+ *     claim or not (paid packs and attempt recording judge the reader);
  *   - a mismatched credential is never attached to a scoped URL;
  *   - the media token is minted through the page scope, from the session when
  *     the guest credential is for another batch, and a cached token for
@@ -38,6 +39,10 @@ const stubs = {
     export function readLocal(key) { return store.get(key) ?? null; }
     export function writeLocal(key, value) { store.set(key, value); return true; }
     export function removeLocal(key) { store.delete(key); }
+    const sessionStore = new Map();
+    export function readSession(key) { return sessionStore.get(key) ?? null; }
+    export function writeSession(key, value) { sessionStore.set(key, value); return true; }
+    export function removeSession(key) { sessionStore.delete(key); }
   `,
   "osler-stub-config": `
     export function getConfig() { return { cloud: { enabled: true, apiUrl: "${API}" } }; }
@@ -104,6 +109,9 @@ const {
   withMediaToken,
   loadManifestTree,
   getManifestFallbackByFolder,
+  clearRememberedScope,
+  pageScope,
+  scopedPath,
 } = mod;
 
 const failures = [];
@@ -137,10 +145,10 @@ globalThis.location = { pathname: `/c/${BATCH}/qbank` };
 eq(contentRequestHeaders(), { authorization: "Bearer session-token" }, "scoped member page presents the session, not the default guest credential");
 
 globalThis.location = { pathname: "/c/default/qbank" };
-eq(contentRequestHeaders(), { "x-osler-guest": guestDefault }, "default page keeps the cheap guest credential");
+eq(contentRequestHeaders(), { authorization: `Bearer ${"session-token"}` }, "signed in, the session presents itself even where the guest claim covers");
 
 globalThis.location = { pathname: "/qbank" };
-eq(contentRequestHeaders(), { "x-osler-guest": guestDefault }, "unscoped page keeps the guest credential");
+eq(contentRequestHeaders(), { authorization: `Bearer ${"session-token"}` }, "signed in on an unscoped page, the session still presents itself");
 
 globalThis.location = { pathname: `/c/${BATCH}/qbank` };
 sessionBearer = null;
@@ -148,7 +156,7 @@ eq(contentRequestHeaders(), { "x-osler-guest": guestDefault }, "with no session 
 sessionBearer = "session-token";
 
 adoptGuestCredential(guestBatch, Date.now() + 3600_000);
-eq(contentRequestHeaders(), { "x-osler-guest": guestBatch }, "a guest credential for the page batch stays the cheap credential");
+eq(contentRequestHeaders(), { authorization: `Bearer ${"session-token"}` }, "a covering guest credential does not shadow the signed-in session");
 
 // Keep the adopted credential itself for the expectation below: token()
 // stamps exp from Date.now(), so minting a second look-alike for the
@@ -161,7 +169,7 @@ adoptGuestCredential(guestSem7, Date.now() + 3600_000);
 globalThis.location = { pathname: `/c/${BATCH}/s/sem-8/qbank` };
 eq(contentRequestHeaders(), { authorization: "Bearer session-token" }, "a guest credential for another semester does not shadow the session");
 globalThis.location = { pathname: `/c/${BATCH}/s/sem-7/qbank` };
-eq(contentRequestHeaders(), { "x-osler-guest": guestSem7 }, "a guest credential for the page semester stays the cheap credential");
+eq(contentRequestHeaders(), { authorization: `Bearer ${"session-token"}` }, "a covering semester guest credential does not shadow the session");
 
 /* ── URL credentials: a mismatched claim is never attached ── */
 adoptGuestCredential(guestDefault, Date.now() + 3600_000);
@@ -169,7 +177,11 @@ globalThis.location = { pathname: `/c/${BATCH}/qbank` };
 const scopedUrl = withGuestCredential(`${API}/c/${BATCH}/v1/content/qbank/pack/questions.json?g=${guestDefault}`);
 check(!scopedUrl.includes("g="), `a default guest credential is stripped from a ${BATCH} URL, got ${scopedUrl}`);
 const defaultUrl = withGuestCredential(`${API}/c/default/v1/content/qbank/pack/questions.json`);
-check(defaultUrl.includes(`g=${guestDefault}`), "a default guest credential still rides a default URL");
+check(!defaultUrl.includes("g="), "signed in, no guest credential rides a content URL");
+sessionBearer = null;
+const guestUrl = withGuestCredential(`${API}/c/default/v1/content/qbank/pack/questions.json`);
+check(guestUrl.includes(`g=${guestDefault}`), "signed out, a covering guest credential still rides its URL");
+sessionBearer = "session-token";
 
 /* ── media token: minted through the scope, from the session ── */
 const mintCalls = [];
@@ -193,7 +205,7 @@ globalThis.location = { pathname: "/c/default/qbank" };
 eq(mediaTokenValue(), null, "a cached media token for another batch is not offered on the default page");
 const defaultMediaUrl = withMediaToken(`${API}/c/default/v1/content/qbank/pack/img.png`);
 check(!defaultMediaUrl.includes(`m=${minted}`), "a media token for another batch never rides a default URL");
-check(defaultMediaUrl.includes(`g=${guestDefault}`), "the default page falls back to its own guest credential");
+check(!defaultMediaUrl.includes("g="), "signed in, the default page does not fall back to a guest credential");
 
 /* ── manifest fallback: scoped 404/failure is not the bundled demo ── */
 const demoItems = [{ uid: "demo-pack", title: "Demo", path: "demo/", type: "quiz", files: ["questions.json"], items: [] }];
@@ -235,7 +247,12 @@ try {
 }
 check(scopedFailure?.status === 500, `a scoped manifest failure is an error with its status, got ${scopedFailure}`);
 
+// The remembered selector keeps an unscoped internal link in scope:
+// navigating from the scoped home to /qbank still fetches that batch.
 globalThis.location = { pathname: "/qbank" };
+eq(pageScope(), { cohortId: BATCH, semesterId: null }, "remembered scope survives an unscoped internal link");
+eq(scopedPath("/v1/search?q=x"), `/c/${BATCH}/v1/search?q=x`, "API paths stay scoped after internal navigation");
+clearRememberedScope();
 manifestStatus = 404;
 eq(await loadManifestTree("videos"), demoItems, "an unscoped manifest 404 still serves the bundled tree by design");
 eq(getManifestFallbackByFolder("videos"), null, "an unscoped 404 records no stale fallback");

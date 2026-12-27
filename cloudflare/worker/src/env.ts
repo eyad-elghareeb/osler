@@ -196,6 +196,9 @@ export interface SessionRow {
    *  account's home batch and does not move when the reader switches; null only
    *  on a schema that predates the column, where callers fall back to it. */
   activeCohortId?: string | null;
+  /** The semester this session switched to inside its active cohort
+   *  (`sessions.active_semester_id`); null = batch-wide / enrolled. */
+  activeSemesterId?: string | null;
   user: UserRow;
 }
 export type Session = SessionRow;

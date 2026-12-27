@@ -302,6 +302,10 @@ CREATE TABLE sessions (
   id               TEXT PRIMARY KEY,
   user_id          TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   active_cohort_id TEXT REFERENCES cohorts(id) ON DELETE RESTRICT,
+  -- The semester this session switched to inside its active cohort (an
+  -- open one: enrolled or approved). The student's own pointer, distinct
+  -- from users.semester_id, which staff alone move. NULL = enrolled.
+  active_semester_id TEXT REFERENCES semesters(id) ON DELETE SET NULL,
   token_hash       TEXT NOT NULL UNIQUE,
   expires_at       INTEGER NOT NULL,
   created_at       INTEGER NOT NULL,
@@ -350,6 +354,29 @@ WHEN NEW.active_cohort_id IS NULL AND NOT EXISTS (
 )
 BEGIN
   SELECT RAISE(ABORT, 'a session with no batch needs a global grant');
+END;
+
+-- The switched-to semester must belong to the session's active cohort:
+-- a pointer naming another batch's semester is a scope the seam would
+-- have to refuse on every request, so it cannot be written at all.
+CREATE TRIGGER sessions_semester_in_active_cohort_insert
+BEFORE INSERT ON sessions
+WHEN NEW.active_semester_id IS NOT NULL AND NOT EXISTS (
+  SELECT 1 FROM semesters
+   WHERE id = NEW.active_semester_id AND cohort_id = NEW.active_cohort_id
+)
+BEGIN
+  SELECT RAISE(ABORT, 'sessions.active_semester_id is not in the active cohort');
+END;
+
+CREATE TRIGGER sessions_semester_in_active_cohort_update
+BEFORE UPDATE OF active_cohort_id, active_semester_id ON sessions
+WHEN NEW.active_semester_id IS NOT NULL AND NOT EXISTS (
+  SELECT 1 FROM semesters
+   WHERE id = NEW.active_semester_id AND cohort_id = NEW.active_cohort_id
+)
+BEGIN
+  SELECT RAISE(ABORT, 'sessions.active_semester_id is not in the active cohort');
 END;
 
 CREATE TRIGGER user_cohorts_keep_active_session

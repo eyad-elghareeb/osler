@@ -15,7 +15,20 @@
  *
  * Server-side rendering has no address bar, so this returns "" there; the app
  * is client-rendered and every fetch that matters happens after hydration.
+ *
+ * The URL is not the only place the scope lives, though: internal links
+ * (`routeFor`) name views, not scopes, so navigating from the scoped home
+ * to `/library/` dropped the prefix — and with it the semester, which was
+ * URL-only, so the student silently fell back to their enrolled semester.
+ * The chosen scope is therefore also remembered per tab (the selector
+ * pattern: the client names a scope, the Worker re-verifies membership on
+ * every request and refuses one the reader does not cover). The URL still
+ * wins whenever it names a scope, and landing on a scoped URL re-teaches
+ * the tab. `fetchMyCohorts` drops a remembered scope the account no
+ * longer covers, and signing out clears it, so a selector can never
+ * outlive the membership that made it valid.
  */
+import { readSession, removeSession, writeSession } from "./local";
 
 const SCOPE = /^\/c\/([^/]+)(?:\/s\/([^/]+))?/;
 
@@ -35,9 +48,71 @@ export function scopeFromPathname(pathname: string): PageScope | null {
   return { cohortId: match[1], semesterId: match[2] ?? null };
 }
 
-/** The scope the page is being served under, or null when it is not served
- *  under one (the single-cohort shape, and server-side rendering). */
+const ACTIVE_SCOPE_KEY = "osler-active-scope";
+const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+/** Remember the scope this tab is studying in. Called by the switcher
+ *  and whenever a scoped URL is landed on. */
+export function rememberScope(scope: PageScope | null): void {
+  if (!scope || !SLUG.test(scope.cohortId)) {
+    removeSession(ACTIVE_SCOPE_KEY);
+    return;
+  }
+  writeSession(
+    ACTIVE_SCOPE_KEY,
+    JSON.stringify({
+      cohortId: scope.cohortId,
+      semesterId: scope.semesterId && SLUG.test(scope.semesterId) ? scope.semesterId : null,
+    }),
+  );
+}
+
+/** Forget the remembered scope (sign-out, or a membership that ended). */
+export function clearRememberedScope(): void {
+  removeSession(ACTIVE_SCOPE_KEY);
+}
+
+/** The scope remembered for this tab, or null. Untrusted input like any
+ *  stored value: only slug-shaped ids survive, and the Worker decides
+ *  whether the reader may actually open them. */
+export function rememberedScope(): PageScope | null {
+  const raw = readSession(ACTIVE_SCOPE_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { cohortId?: unknown; semesterId?: unknown };
+    if (typeof parsed.cohortId !== "string" || !SLUG.test(parsed.cohortId)) return null;
+    return {
+      cohortId: parsed.cohortId,
+      semesterId:
+        typeof parsed.semesterId === "string" && SLUG.test(parsed.semesterId)
+          ? parsed.semesterId
+          : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The scope the page is being served under: the URL's when it names
+ *  one, else the tab's remembered selector, else null (the
+ *  single-cohort shape, and server-side rendering). */
 export function pageScope(): PageScope | null {
+  const fromUrl = scopeFromPathname(typeof location === "undefined" ? "" : location.pathname);
+  if (fromUrl) {
+    // Landing on a scoped address re-teaches the tab, so following an
+    // internal (unscoped) link keeps studying in the same scope.
+    const remembered = rememberedScope();
+    if (remembered?.cohortId !== fromUrl.cohortId || remembered?.semesterId !== fromUrl.semesterId) {
+      rememberScope(fromUrl);
+    }
+    return fromUrl;
+  }
+  return rememberedScope();
+}
+
+/** The scope the URL itself names, ignoring the remembered selector —
+ *  for surfaces that must tell "the address says" from "the tab chose". */
+function urlScope(): PageScope | null {
   return scopeFromPathname(typeof location === "undefined" ? "" : location.pathname);
 }
 

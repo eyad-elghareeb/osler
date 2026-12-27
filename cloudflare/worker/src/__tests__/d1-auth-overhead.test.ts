@@ -61,7 +61,7 @@ beforeAll(async () => {
   )`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY, user_id TEXT, token_hash TEXT, expires_at INTEGER,
-    created_at INTEGER, revoked_at INTEGER, last_seen_at INTEGER, active_cohort_id TEXT
+    created_at INTEGER, revoked_at INTEGER, last_seen_at INTEGER, active_cohort_id TEXT, active_semester_id TEXT
   )`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS user_scopes (
     user_id TEXT NOT NULL, scope TEXT NOT NULL, granted_at INTEGER NOT NULL, granted_by TEXT,

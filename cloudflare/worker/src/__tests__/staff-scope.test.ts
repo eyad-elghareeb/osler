@@ -69,8 +69,8 @@ describe("people list filter follows live memberships", () => {
   it("scoped absent/all means my batches by membership or home column", () => {
     expect(batchAdmin.usersFilterFor(null, "2026")).toEqual({
       ok: true,
-      clause: " AND (users.cohort_id = ? OR EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = users.id AND uc.cohort_id = ? AND uc.left_at IS NULL))",
-      params: ["2026", "2026"],
+      clause: " AND ((users.cohort_id = ? AND NOT EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = users.id AND uc.cohort_id = ?)) OR EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = users.id AND uc.cohort_id = ? AND uc.left_at IS NULL))",
+      params: ["2026", "2026", "2026"],
       cohort: "all",
     });
     expect(batchAdmin.usersFilterFor("2027", "2026")).toEqual({ ok: false });
@@ -80,12 +80,14 @@ describe("people list filter follows live memberships", () => {
     const named = instance.usersFilterFor("2027", "2026");
     expect(named.ok && named.clause).toContain("EXISTS (SELECT 1 FROM user_cohorts uc");
     expect(named.ok && named.clause).toContain("uc.left_at IS NULL");
-    expect(named.ok && named.params).toEqual(["2027", "2027"]);
+    expect(named.ok && named.params).toEqual(["2027", "2027", "2027"]);
+    // A left membership is a removal: the home column must not resurrect it.
+    expect(named.ok && named.clause).toContain("NOT EXISTS");
   });
   it("several batches spell IN on both sides; none is 1 = 0", () => {
     expect(usersCohortPredicate(["2026", "mrcp"])).toEqual({
-      clause: " AND (users.cohort_id IN (?, ?) OR EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = users.id AND uc.cohort_id IN (?, ?) AND uc.left_at IS NULL))",
-      params: ["2026", "mrcp", "2026", "mrcp"],
+      clause: " AND ((users.cohort_id IN (?, ?) AND NOT EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = users.id AND uc.cohort_id IN (?, ?))) OR EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = users.id AND uc.cohort_id IN (?, ?) AND uc.left_at IS NULL))",
+      params: ["2026", "mrcp", "2026", "mrcp", "2026", "mrcp"],
     });
     expect(usersCohortPredicate([])).toEqual({ clause: " AND 1 = 0", params: [] });
     expect(usersCohortPredicate(null)).toEqual({ clause: "", params: [] });

@@ -316,6 +316,8 @@ CREATE TABLE exam_folders (
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX exam_folders_cohort ON exam_folders(cohort_id, parent_id, position);
+CREATE UNIQUE INDEX idx_exam_folders_sibling
+  ON exam_folders(cohort_id, COALESCE(parent_id, ''), lower(name));
 
 CREATE TABLE exams (
   id                TEXT PRIMARY KEY,

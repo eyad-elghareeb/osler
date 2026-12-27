@@ -1257,8 +1257,13 @@ function parseAuditDetail(raw: unknown): unknown {
       if (actor.isInstance) return true;
       const memberships = await readUserMemberships(env.DB, targetId).catch(() => []);
       if (memberships.some((m) => actor.canManageBatch(m.cohortId))) return true;
-      const row = await env.DB.prepare("SELECT cohort_id FROM users WHERE id = ?").bind(targetId).first<{ cohort_id: string | null }>().catch(() => null);
-      return !!row?.cohort_id && actor.canManageBatch(row.cohort_id);
+      // Legacy mirror only where no membership row exists for that
+      // batch: a left row is a removal the mirror must not resurrect
+      // (targetIsCohortMember states the rule once).
+      for (const cohortId of actor.batches) {
+        if (actor.canManageBatch(cohortId) && await targetIsCohortMember(env.DB, targetId, cohortId).catch(() => false)) return true;
+      }
+      return false;
     };
     if (request.method === "GET" && path === "/v1/admin/users") {
       const page = clampInt(url.searchParams.get("page"), 1, 100000);
