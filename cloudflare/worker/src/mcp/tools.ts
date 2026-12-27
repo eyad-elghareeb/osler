@@ -163,7 +163,7 @@ export interface McpCtx {
   pendingKey(base: string): string;
   publishedKey(base: string): string;
   validateContent(contentType: string, parsed: unknown): string[];
-  publishObject?(objectId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assetsCopied?: number; assetsFailed?: number; assetsTruncated?: boolean; assetsSkipped?: number; assetsFailedKeys?: string[] }>;
+  publishObject?(objectId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean; requireStatus?: string }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assetsCopied?: number; assetsFailed?: number; assetsTruncated?: boolean; assetsSkipped?: number; assetsFailedKeys?: string[] }>;
   unpublishObject?(objectId: string): Promise<{ ok: boolean }>;
   deleteObject?(objectId: string): Promise<{ ok: boolean }>;
   updateManifestIncremental?(category: string, touchedPaths?: string[]): Promise<any>;
@@ -737,7 +737,7 @@ async function approvePack(ctx: McpCtx, id: unknown, targetPathInput: unknown, a
   if (obj.status !== "pending") throw new ToolError(`Object status is '${obj.status}', expected 'pending'`);
   if (!ctx.publishObject) throw new ToolError("Host publishObject not wired");
   const targetPath = sanitizeTargetPath(targetPathInput) ?? obj.target_path ?? null;
-  const res = await ctx.publishObject(obj.id, targetPath, { allowMove, force });
+  const res = await ctx.publishObject(obj.id, targetPath, { allowMove, force, requireStatus: "pending" });
   const assets = assetOutcome(res);
   await ctx.audit("mcp_approve_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, ...assets, via: "mcp" });
   return { ok: true as const, id: obj.id, status: "published", hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, publishedKey: res.publishedKey, ...assets };
@@ -745,13 +745,17 @@ async function approvePack(ctx: McpCtx, id: unknown, targetPathInput: unknown, a
 
 async function rejectPack(ctx: McpCtx, id: unknown, reasonInput: unknown) {
   const obj = await loadOwnedObject(ctx, id, true);
+  // Pending only, like approvePack: rejecting a published pack flipped
+  // the row while the student file stayed live.
+  if (obj.status !== "pending") throw new ToolError(`Object status is '${obj.status}', expected 'pending'`);
   if (reasonInput !== undefined && reasonInput !== null && (typeof reasonInput !== "string" || reasonInput.trim().length > 1000)) {
     throw new ToolError("reason must be a string of at most 1000 characters");
   }
   const reason = typeof reasonInput === "string" ? reasonInput.trim() : "";
-  await ctx.env.DB.prepare("UPDATE content_objects SET status = 'rejected', reviewed_by = ?, reviewed_at = ?, rejection_reason = ?, updated_at = ? WHERE id = ?")
+  const decided: any = await ctx.env.DB.prepare("UPDATE content_objects SET status = 'rejected', reviewed_by = ?, reviewed_at = ?, rejection_reason = ?, updated_at = ? WHERE id = ? AND status = 'pending'")
     .bind(ctx.userId, now(), reason || null, now(), obj.id)
     .run();
+  if (((decided as any)?.meta?.changes ?? 1) === 0) throw new ToolError("This pack was already decided — reload the review queue");
   await ctx.audit("mcp_reject_content", obj.id, { title: obj.title, reason, via: "mcp" });
   return { ok: true as const, id: obj.id, status: "rejected", reason };
 }

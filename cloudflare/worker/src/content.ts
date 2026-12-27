@@ -422,10 +422,15 @@ export async function hybridPublish(env: Env, obj: any, body: string, targetPath
 }
 
 /** Helper for publishing a content object from MCP or API. */
-export async function publishContentObject(env: Env, objectId: string, reviewerId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assetsCopied: number; assetsFailed: number; assetsTruncated: boolean; assetsSkipped: number; assetsFailedKeys: string[] }> {
+export async function publishContentObject(env: Env, objectId: string, reviewerId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean; requireStatus?: string }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assetsCopied: number; assetsFailed: number; assetsTruncated: boolean; assetsSkipped: number; assetsFailedKeys: string[] }> {
   if (!env.CONTENT) throw new Error("Content storage not configured");
   const obj = await env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(objectId).first<any>();
   if (!obj) throw new Error("Content object not found");
+  // Review approval names the status it decided on; a pack decided (or
+  // unpublished) since the reviewer loaded it must not publish anyway.
+  if (opts?.requireStatus && obj.status !== opts.requireStatus) {
+    throw new Error(`Object status is '${obj.status}', expected '${opts.requireStatus}'`);
+  }
   const draft = (await r2Get(env, r2Draft(obj.r2_key_base))) ?? (await r2Get(env, r2Pending(obj.r2_key_base)));
   if (!draft) throw new Error("Draft content is empty");
   if (targetPath && obj.target_path !== targetPath) {
@@ -441,9 +446,14 @@ export async function publishContentObject(env: Env, objectId: string, reviewerI
   // next editor load showed bytes students never saw.
   await r2Put(env, r2Published(obj.r2_key_base), draft);
   const hybridKeys = pub.hybridKeys;
-  await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?")
-    .bind(reviewerId, now(), now(), objectId)
-    .run();
+  const decided = await env.DB.prepare(
+    opts?.requireStatus
+      ? "UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ? AND status = ?"
+      : "UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?",
+  ).bind(...(opts?.requireStatus ? [reviewerId, now(), now(), objectId, opts.requireStatus] : [reviewerId, now(), now(), objectId])).run();
+  if (opts?.requireStatus && (decided.meta?.changes ?? 0) === 0) {
+    throw new Error("This pack was already decided while it was publishing — check its current status before retrying");
+  }
   // Queue the "new content" push event (deduplicated per object per
   // day, fanned out by the hourly cron once enabled). Best-effort.
   if (obj.status !== "published" && !opts?.silent && !(obj.semester_id ?? env.SEMESTER)) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), cohortId: obj.cohort_id ?? null });
