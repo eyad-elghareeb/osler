@@ -18,7 +18,7 @@
  */
 
 import * as React from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, SlidersHorizontal } from "lucide-react";
 import { ReaderIcon } from "./tool-icons";
 import { setImmersiveMode } from "../immersive-mode";
 import { AnnotationsBar, BAR_MATERIAL, type BarTool } from "./annotations-bar";
@@ -46,6 +46,7 @@ import { CHROME_SCROLL_END_MS, chromeReducer, initialChromeState } from "@/lib/o
 import { DEFAULT_TOOLBAR_DOCK, TOOLBAR_DOCK_KEY, readToolbarDock, serialiseToolbarDock, type ToolbarDock } from "@/lib/osler/pdf-toolbar-dock";
 import { formatPercent } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
+import { haptic } from "@/lib/osler/native";
 
 import type { InkAnchor, InkStroke } from "@/lib/osler/annotations";
 import { useI18n } from "../i18n-provider";
@@ -248,11 +249,11 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   // never jumps as pages arrive.
   const [pageSizes, setPageSizes] = React.useState<Array<{ width: number; height: number }>>([]);
   const [panel, setPanel] = React.useState<"none" | "outline" | "thumbs" | "search">("none");
-  // Chrome hides while writing or scrolling and returns after two idle
-  // seconds. The decision is the pdf-chrome state machine (travel before
-  // hiding, no return while a hand is down, panels/focus hold it, a reading
-  // tap or an edge arrival asks it back); here we only feed it events and
-  // run the timers it asks for.
+  // Chrome hides while writing or scrolling and stays hidden until the
+  // student asks for it: one finger tap, or the corner button that is
+  // always on screen. No idle timer brings it back (Eyad, 2026-12-27:
+  // waiting two seconds every time was the hassle). The decision is the
+  // pdf-chrome state machine; here we only feed it events.
   const [chrome, dispatchChrome] = React.useReducer(chromeReducer, initialChromeState);
   const chromeHidden = chrome.hidden;
   const chromeRef = React.useRef(chrome);
@@ -263,15 +264,21 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   React.useEffect(() => {
     dispatchChrome({ type: "hold", held: chromeHeld });
   }, [chromeHeld]);
+  // Belt and braces with the page CSS: a selection must not start on the
+  // page at all (a drag that began on paper used to highlight glyphs under
+  // the ink). Editors are exempt — a typed box, a search field, anything
+  // editable selects exactly as before, here and outside the page. React
+  // has no onSelectStart prop, so this is a plain listener on the scroller.
   React.useEffect(() => {
-    if (chrome.revealAt === null) return;
-    const revealAt = chrome.revealAt;
-    const timer = window.setTimeout(
-      () => dispatchChrome({ type: "tick", now: revealAt }),
-      Math.max(0, revealAt - Date.now()),
-    );
-    return () => window.clearTimeout(timer);
-  }, [chrome.revealAt]);
+    if (!container) return;
+    const onSelectStart = (event: Event) => {
+      const target = event.target as HTMLElement;
+      if (target.closest("input, textarea, select, [contenteditable]")) return;
+      if (target.closest(".pdfViewer .page")) event.preventDefault();
+    };
+    container.addEventListener("selectstart", onSelectStart);
+    return () => container.removeEventListener("selectstart", onSelectStart);
+  }, [container]);
   const userScrollAt = React.useRef(0);
   const lastScrollTop = React.useRef(0);
   const lastScrollEventAt = React.useRef(0);
@@ -1482,8 +1489,13 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           display: block;
         }
         /* pdf.js's text layer, styled by us: transparent glyphs over the
-           raster so selection, copy and marker highlights work, with the
-           selection itself painted in Osler's primary. */
+           raster. The page is paper to read and write on, not text to
+           select (Eyad, 2026-12-27: the page kept getting selected by
+           accident while reading/writing), so the page, its canvas and
+           its text layer take no selection and no touch callout. The
+           glyphs stay in the DOM for search and assistive tech; only
+           selecting them is off. Typed text boxes and every input
+           outside the page keep their own selection. */
         .osler-pdf-reader .textLayer {
           position: absolute;
           inset: 0;
@@ -1497,19 +1509,24 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           caret-color: CanvasText;
           z-index: 2;
         }
+        .osler-pdf-reader .pdfViewer .page,
+        .osler-pdf-reader .pdfViewer .page canvas,
+        .osler-pdf-reader .textLayer,
+        .osler-pdf-reader .textLayer :is(span, br) {
+          -webkit-user-select: none;
+          user-select: none;
+          -webkit-touch-callout: none;
+        }
         .osler-pdf-reader .textLayer :is(span, br) {
           color: transparent;
           position: absolute;
           white-space: pre;
-          cursor: text;
+          cursor: default;
           transform-origin: 0% 0%;
         }
         .osler-pdf-reader .textLayer span.markedContent {
           top: 0;
           height: 0;
-        }
-        .osler-pdf-reader .textLayer ::selection {
-          background: color-mix(in oklch, var(--primary) 32%, transparent);
         }
         .osler-pdf-reader .pdfViewer {
           position: relative;
@@ -1519,6 +1536,15 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           inset: 0;
           pointer-events: none;
           z-index: 3;
+          -webkit-user-select: none;
+          user-select: none;
+          -webkit-touch-callout: none;
+        }
+        /* A typed box being edited is an editor, not paper. */
+        .osler-ink-layer textarea {
+          -webkit-user-select: text;
+          user-select: text;
+          -webkit-touch-callout: default;
         }
         .osler-ink-page {
           position: absolute;
@@ -1573,7 +1599,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
             if (scrollEndTimer.current !== null) window.clearTimeout(scrollEndTimer.current);
             scrollEndTimer.current = window.setTimeout(() => {
               scrollEndTimer.current = null;
-              dispatchChrome({ type: "scroll-end", now: lastScrollEventAt.current });
+              dispatchChrome({ type: "scroll-end" });
             }, CHROME_SCROLL_END_MS);
             // Already hidden and scrolling: the machine has nothing to
             // decide until the scroll ends, so do not re-render per event.
@@ -1589,7 +1615,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
               // A pinch: neither a stroke nor a tap, and it must not leave
               // a reveal counting down under the gesture.
               chromePinch.current = true;
-              if (chromePointer.current?.stroke) dispatchChrome({ type: "stroke-end", now: Date.now() });
+              if (chromePointer.current?.stroke) dispatchChrome({ type: "stroke-end" });
               chromePointer.current = null;
               return;
             }
@@ -1641,11 +1667,15 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
             const tracked = chromePointer.current;
             if (!tracked || tracked.id !== event.pointerId) return;
             chromePointer.current = null;
-            if (tracked.stroke) {
-              dispatchChrome({ type: "stroke-end", now: Date.now() });
-            } else if (!wasPinch && !tracked.moved && Date.now() - tracked.at < 500) {
-              // A reading tap asks for the chrome back now, not in two
-              // seconds. A drag that scrolled is not a tap and does not.
+            const tap = !wasPinch && !tracked.moved && Date.now() - tracked.at < 500;
+            if (tracked.stroke) dispatchChrome({ type: "stroke-end" });
+            if (tap && event.pointerType === "touch") {
+              // One finger, no pen: the chrome comes back at once, even
+              // when that finger also left a dot in touch-drawing mode.
+              // A pen tap is ink, never this; a drag that scrolled is
+              // not a tap and does not ask.
+              dispatchChrome({ type: "finger-tap" });
+            } else if (tap && event.pointerType === "mouse" && !tracked.stroke) {
               dispatchChrome({ type: "reveal" });
             }
           }}
@@ -1655,7 +1685,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
             const tracked = chromePointer.current;
             if (tracked && tracked.id === event.pointerId) {
               chromePointer.current = null;
-              if (tracked.stroke) dispatchChrome({ type: "stroke-end", now: Date.now() });
+              if (tracked.stroke) dispatchChrome({ type: "stroke-end" });
             }
           }}
           className="osler-pdf-scroll osler-page absolute inset-0 overflow-auto overscroll-contain !pb-0"
@@ -2039,6 +2069,33 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           onPanelsOpenChange={setBarPanelsOpen}
           labels={barLabels}
         />
+      )}
+
+      {/* The way back that is always there: a small corner button, 44px,
+          above the page whether the chrome is shown or hidden. Writing or
+          scrolling hides the bars; this (or one finger tap) brings them
+          back at once — nothing waits on a timer. It keeps its corner
+          whatever edge the mark-up bar is docked to, and the bar's dock,
+          minimised state and extra pens are untouched by it. */}
+      {status === "ready" && (
+        <button
+          type="button"
+          data-osler-chrome-corner=""
+          aria-expanded={!chromeHidden}
+          aria-label={chromeHidden ? t("pdf.reader.expand") : t("pdf.reader.minimise")}
+          title={chromeHidden ? t("pdf.reader.expand") : t("pdf.reader.minimise")}
+          onClick={() => {
+            haptic("selection");
+            dispatchChrome({ type: "corner-button" });
+          }}
+          className={cn(
+            BAR_MATERIAL,
+            "absolute end-3 z-30 grid size-11 place-items-center rounded-full text-foreground/70 outline-none transition-transform duration-150 focus-visible:ring-2 focus-visible:ring-ring active:scale-95 motion-reduce:transition-none",
+          )}
+          style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + 0.75rem)" }}
+        >
+          <SlidersHorizontal className="size-5" aria-hidden />
+        </button>
       )}
     </div>
   );

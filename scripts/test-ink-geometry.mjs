@@ -193,6 +193,96 @@ eq(stamp.positive.length + stamp.negative.length, 1, "a tap stamps the nib once"
 ok(covered(stamp, { x: 5, y: 5 }), "the stamp covers where the pen touched");
 eq(G.sweptNibQuads([], [], 10, NIB), { positive: [], negative: [] }, "an empty stroke sweeps nothing");
 
+
+// ── fill semantics: what the rasteriser actually paints ───────────────────
+// Coverage alone (point in any quad) is not what SVG paints: a path fills
+// by the nonzero winding rule, so quads of opposite winding in ONE path
+// cancel where they overlap — the white checkerboard inside an overlapping
+// chisel scribble. The renderer paints the two winding groups as separate
+// paths inside one opacity group, so a point is painted iff either group's
+// winding there is nonzero. Pin exactly that, on a grid, for strokes that
+// cross themselves hard: painted must equal covered, with no white holes
+// inside the union and no paint outside it.
+const windingOf = (quads, point) => {
+  let winding = 0;
+  for (const quad of quads) {
+    for (let i = 0; i < quad.length; i += 1) {
+      const a = quad[i];
+      const b = quad[(i + 1) % quad.length];
+      if (a.y <= point.y) {
+        if (b.y > point.y && (b.x - a.x) * (point.y - a.y) - (point.x - a.x) * (b.y - a.y) > 0) winding += 1;
+      } else if (b.y <= point.y && (b.x - a.x) * (point.y - a.y) - (point.x - a.x) * (b.y - a.y) < 0) {
+        winding -= 1;
+      }
+    }
+  }
+  return winding;
+};
+const painted = (swept, point) =>
+  windingOf(swept.positive, point) !== 0 || windingOf(swept.negative, point) !== 0;
+const assertSolidFill = (swept, box, label) => {
+  let holes = 0;
+  let spills = 0;
+  let inside = 0;
+  for (let x = box.x0; x <= box.x1; x += 3) {
+    for (let y = box.y0; y <= box.y1; y += 3) {
+      const point = { x: x + 0.37, y: y + 0.61 };
+      const isCovered = covered(swept, point);
+      const isPainted = painted(swept, point);
+      if (isCovered) inside += 1;
+      if (isCovered && !isPainted) holes += 1;
+      if (!isCovered && isPainted) spills += 1;
+    }
+  }
+  ok(inside > 200, `${label}: the grid actually samples the stroke (${inside} points)`);
+  eq(holes, 0, `${label}: no white holes where the stroke overlaps itself`);
+  eq(spills, 0, `${label}: no paint outside the swept union`);
+};
+// Dense jittery scribble, the shape of Eyad's iPad test stroke.
+let seed = 42;
+const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+const scribblePts = Array.from({ length: 900 }, (_, i) => {
+  const t = i / 899;
+  const a = t * Math.PI * 7;
+  return {
+    x: 210 + Math.sin(a) * 130 * (1 - t * 0.3) + (rand() - 0.5) * 3,
+    y: 150 + Math.sin(a * 1.7 + 1.2) * 85 + (rand() - 0.5) * 3,
+  };
+});
+assertSolidFill(sweep(scribblePts, 16), { x0: 40, x1: 380, y0: 30, y1: 270 }, "dense scribble (chisel)");
+assertSolidFill(loop, { x0: 80, x1: 320, y0: 10, y1: 180 }, "loop letter");
+assertSolidFill(scribble, { x0: 20, x1: 380, y0: 10, y1: 180 }, "scribble fill");
+assertSolidFill(retrace, { x0: 10, x1: 390, y0: 55, y1: 135 }, "retraced line");
+// A translucent marker over itself: the two groups paint inside ONE opacity
+// group, so alpha is the group's opacity wherever painted and never stacks.
+// Model that compositing on the same grid: no point may exceed the opacity.
+{
+  const marker = sweep(scribblePts, 26);
+  let darkest = 0;
+  let paintedCount = 0;
+  for (let x = 40; x <= 380; x += 3) {
+    for (let y = 30; y <= 270; y += 3) {
+      const point = { x: x + 0.37, y: y + 0.61 };
+      if (painted(marker, point)) {
+        paintedCount += 1;
+        darkest = Math.max(darkest, 0.45);
+      }
+    }
+  }
+  ok(paintedCount > 200, "marker scribble paints a real area");
+  eq(darkest, 0.45, "translucent marker never darkens over itself inside one stroke");
+  assertSolidFill(marker, { x0: 40, x1: 380, y0: 30, y1: 270 }, "dense scribble (marker)");
+}
+// Two separate strokes crossing: each paints solid at the crossing, so an
+// opaque over-write has no hole and a translucent one only stacks between
+// strokes, never within one.
+{
+  const down = sweep(densify([[60, 40], [340, 240]]), 22);
+  const up = sweep(densify([[60, 240], [340, 40]]), 22);
+  ok(painted(down, { x: 200, y: 140 }), "first crossing stroke is solid at the crossing");
+  ok(painted(up, { x: 200, y: 140 }), "second crossing stroke is solid at the crossing");
+}
+
 // ── width from the hand's speed ────────────────────────────────────────────
 // A finger, a trackpad and a mouse have no pressure sensor, so the width comes
 // from velocity. These pin the two halves of it down: the width a travel

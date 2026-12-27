@@ -101,7 +101,7 @@ ok(/IntersectionObserver/.test(reader), "pages rasterise only near the viewport 
 ok(/startPageApplied/.test(reader) && /goToPage\(startPage, "auto"\)/.test(reader),
   "the deep-linked start page is applied from an effect after the pages mount, not one boot-time frame that can miss them");
 ok(/gesturechange/.test(reader) && /ctrlKey/.test(reader), "pinch and ctrl-wheel zoom are handled by the reader");
-ok(/TextLayer/.test(reader), "each rendered page carries a text layer for selection and marker");
+ok(/TextLayer/.test(reader), "each rendered page carries a text layer for search and assistive tech");
 ok(!/embedpdf/i.test(reader), "no EmbedPDF anywhere in the reader");
 
 const viewerHost = read("src/components/osler/pdf-viewer.tsx");
@@ -185,6 +185,42 @@ for (const key of ["toolbar", "customColour", "colour.ink", "search", "scrollHin
       `pdf.reader.${key} ships in ${lang}`);
   }
 }
+
+
+// ── overlap, chrome return, and page selection (Eyad, 2026-12-27) ─────────
+// A flat tool must never render through the round outline: that is the one
+// construction whose fill cancels where a stroke crosses itself (white
+// holes in an overlapping chisel scribble), and a legacy mark with no nib
+// recorded used to fall back to it.
+ok(/mark\.tool === "chisel" \|\| mark\.tool === "marker"\) && pointsOut\.length > 0/.test(inkLayer)
+   && !/mark\.nib !== undefined/.test(inkLayer),
+  "chisel and marker always sweep the flat nib, even with no nib recorded");
+ok(/Number\.isFinite\(mark\.nib\) \? mark\.nib : Math\.PI \/ 4/.test(inkLayer),
+  "a legacy flat mark sweeps at the default 45 degree nib");
+ok((inkLayer.match(/fillRule="nonzero"/g) ?? []).length >= 3
+   && /setAttribute\("fill-rule", "nonzero"\)/.test(inkLayer),
+  "wet, committed and preview ink all fill nonzero explicitly, never by default");
+ok(/QUADS_PER_PATH/.test(inkLayer),
+  "flat-nib quads are chunked across path elements, not one giant subpath list");
+// Chrome returns when asked, not on a timer.
+ok(!/revealAt|CHROME_REVEAL|type: "tick"/.test(reader),
+  "no idle timer brings the chrome back");
+ok(/type: "finger-tap"/.test(reader) && /event\.pointerType === "touch"/.test(reader),
+  "one finger tap asks for the chrome back");
+ok(/data-osler-chrome-corner/.test(reader) && /size-11/.test(reader)
+   && /type: "corner-button"/.test(reader)
+   && /pdf\.reader\.expand/.test(reader) && /pdf\.reader\.minimise/.test(reader),
+  "an always-visible 44px corner button toggles the chrome, named in both languages");
+// The page is paper, not selectable text; editors stay editors.
+ok(/-webkit-user-select: none/.test(reader) && /user-select: none/.test(reader)
+   && /-webkit-touch-callout: none/.test(reader),
+  "the page, canvas and text layer take no selection and no touch callout");
+ok(/onSelectStart/.test(reader) && /closest\("\.pdfViewer \.page"\)/.test(reader)
+   && /input, textarea, select, \[contenteditable\]/.test(reader),
+  "a selection cannot start on the page, and editors are exempt");
+ok(!/::selection/.test(reader), "no selection paint remains on the text layer");
+ok(/userSelect: "text"/.test(inkLayer),
+  "a typed text box being edited still selects its own text");
 
 if (failures.length) {
   console.error(`test:pdf-reader - FAILED (${failures.length})`);
