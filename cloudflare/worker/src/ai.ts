@@ -55,6 +55,7 @@ import { buildProposalPreview, type ProposalPreview } from "./ai-assistant-previ
 import { responseHeaders } from "./http";
 import { pathUnder } from "./shared/path";
 import { createMcpCtx, type McpHost } from "./mcp";
+import { unknownToolArgument } from "./mcp/tools";
 import { billingSettings } from "./worker-plan";
 import { loadActorScope, type ActorScope } from "./staff-scope";
 import { allowanceForPlan, readEntitlementsForUser, resolveAccess, type ResolvedAccess } from "./entitlements";
@@ -1083,6 +1084,8 @@ function assistantReadRunner(
     if (!toolAllowedForScope(name, scope, { publishTier })) throw new Error(`Tool ${name} is not available to you`);
     const tool = findTool(name);
     if (!tool) throw new Error(`Unknown tool: ${name}`);
+    const unknown = unknownToolArgument(tool, args);
+    if (unknown) throw new Error(unknown);
     await ctx.auditLog(env, userId, "ai_assistant_tool", null, {
       assistant: true,
       kind: "read",
@@ -1688,6 +1691,11 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
     }
     const tool = findTool(payload.tool);
     if (!tool) return json({ error: `Unknown tool: ${payload.tool}` }, 400, origin, log);
+    // A proposal minted before unknown arguments refused (or by any
+    // other path) must not spend its token running a call whose
+    // typo'd argument would be ignored.
+    const unknownArg = unknownToolArgument(tool, payload.args);
+    if (unknownArg) return json({ error: unknownArg }, 400, origin, log);
 
     // An undo proposal is an ordinary proposal in every check above and
     // below; these two are consistency checks on what the server minted,

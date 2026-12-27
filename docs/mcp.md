@@ -224,6 +224,8 @@ bearer_token_env_var = "OSLER_MCP_TOKEN"
 
 ## Tools
 
+Every tool's schema is closed (`additionalProperties: false` in `tools/list`): an argument the schema does not name refuses by name instead of being ignored while the call answers ok doing something else. The refusal is known before anything runs, so in a JSON-RPC batch it refuses the whole batch — earlier entries do not execute. The admin assistant shares this catalogue and refuses the same way before a write proposal is signed.
+
 **Student suite — every scope sees it (owner-bound to the token's own data):**
 
 | Tool | Purpose |
