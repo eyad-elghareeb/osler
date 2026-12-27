@@ -16,6 +16,8 @@
 // explicitly, and `syncDraftFromLive` heals a diverged draft from the live
 // file students actually see.
 
+import { parseExpectedUpdatedAt } from "./core";
+
 /** SHA-1 hex digest — change-detection fingerprint only, never security. */
 export async function sha1Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(text));
@@ -123,9 +125,10 @@ export async function syncDraftFromLive(
     throw new Error(`SYNC_NO_LIVE: the live student file "${liveKey}" is missing — it may have been deleted out-of-band`);
   }
   const stamp = Date.now();
-  if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== null && expectedUpdatedAt !== "") {
-    const want = Number(expectedUpdatedAt);
-    if (!Number.isFinite(want)) throw new Error("SYNC_STALE: expectedUpdatedAt must be a number");
+  // ""/null used to read as "no token" and heal over newer edits.
+  const want = parseExpectedUpdatedAt(expectedUpdatedAt);
+  if (want === null) throw new Error("SYNC_STALE: expectedUpdatedAt must be an integer stamp");
+  if (want !== undefined) {
     const swapped: any = await store.db
       .prepare("UPDATE content_objects SET updated_at = ? WHERE id = ? AND updated_at = ?")
       .bind(stamp, obj.id, want)

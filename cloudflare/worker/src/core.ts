@@ -71,6 +71,17 @@ export function parseIntParam(value: string | null, min: number, max: number): n
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max ? parsed : null;
 }
+/** An optimistic-concurrency token (expectedUpdatedAt) off the wire,
+ *  same contract: absent is undefined (the legacy blind overwrite the
+ *  caller explicitly chose by omitting it), a minted integer stamp is
+ *  honoured, and every other present spelling is null — the caller
+ *  refuses. Reading ""/null as "no token" turned a guarded save into
+ *  a blind overwrite of newer work, and Number() coerced "123", 1.5
+ *  and true into tokens nobody minted, all answering ok. */
+export function parseExpectedUpdatedAt(value: unknown): number | null | undefined {
+  if (value === undefined) return undefined;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
 export function parseContentLanguage(value: unknown): "en" | "ar" | null {
   if (value === undefined) return "en";
   return value === "en" || value === "ar" ? value : null;

@@ -16,7 +16,7 @@ import { diffPublishedBodies, recordContentEditEvent } from "../content-edit-eve
 import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
 import { sha1Hex, syncDraftFromLive } from "../publish-guard";
 import { readCurriculumDoc, writeCurriculumDoc, countTreeNodes, type MinimalEnv } from "../curriculum";
-import { parseBooleanFlag, parseContentLanguage, parseOptionalEnum } from "../core";
+import { parseBooleanFlag, parseContentLanguage, parseExpectedUpdatedAt, parseOptionalEnum } from "../core";
 import { ToolError } from "./errors";
 import { EXAM_TOOLS } from "./exam-tools";
 import { FOLDER_ICON_TOOLS } from "./folder-icon-tools";
@@ -632,9 +632,9 @@ async function applyDraftBody(ctx: McpCtx, id: unknown, body: unknown, expectedU
   // a save based on a stale read would silently revert newer work. The
   // caller passes the updated_at it loaded; the row only updates when it
   // still matches. Omitted token = legacy blind overwrite.
-  if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== null && expectedUpdatedAt !== "") {
-    const want = Number(expectedUpdatedAt);
-    if (!Number.isFinite(want)) throw new ToolError("expectedUpdatedAt must be a number (the updated_at you loaded the object with)");
+  const want = parseExpectedUpdatedAt(expectedUpdatedAt);
+  if (want === null) throw new ToolError("expectedUpdatedAt must be an integer stamp (the updated_at you loaded the object with)");
+  if (want !== undefined) {
     const swapped: any = await ctx.env.DB.prepare("UPDATE content_objects SET title = COALESCE(?, title), updated_at = ? WHERE id = ? AND updated_at = ?")
       .bind(newTitle, stamp, obj.id, want).run();
     if (((swapped as any)?.meta?.changes ?? 0) === 0) {
@@ -1930,7 +1930,7 @@ export const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       const ops: unknown[] = Array.isArray(args?.ops) ? args.ops : [];
       if (!ops.length || ops.length > 50) throw new ToolError("ops must be an array of 1-50 edits");
-      if (args?.expectedUpdatedAt === undefined || args?.expectedUpdatedAt === null || args?.expectedUpdatedAt === "") {
+      if (parseExpectedUpdatedAt(args?.expectedUpdatedAt) === undefined) {
         throw new ToolError("expectedUpdatedAt is required — pass the updated_at from your read so a patch over someone else's newer edit is refused instead of applied");
       }
       // Shape-checked before the body read, so a malformed call costs nothing.

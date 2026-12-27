@@ -1609,7 +1609,12 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
   if (url.pathname === "/v1/admin/ai/assistant/conversation") {
     const userId = String(ctx.session.user.id);
     const requested = url.searchParams.get("conversation");
-    const conversationId = requested && requested.length <= 64 ? requested : "default";
+    // An empty or over-long id used to read/write/delete the DEFAULT
+    // conversation instead of the named one, answering ok.
+    if (requested !== null && (requested.length === 0 || requested.length > 64)) {
+      return json({ error: "conversation must be 1-64 characters" }, 400, origin, log);
+    }
+    const conversationId = requested ?? "default";
     await ensureConversationTable(env.DB).catch(() => undefined);
 
     if (request.method === "GET") {

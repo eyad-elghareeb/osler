@@ -31,7 +31,7 @@ import { batchBackupKey, planUndo, type BatchItemFacts, undoCategories } from ".
 import { DRY_RUN_ITEM_LIMIT, dryRunContent, dryRunVerdict, stagedRelative, type StagedFacts } from "./content-pipeline";
 import { contentServeDecision } from "./content-serve";
 import { validateContent } from "./content-validation";
-import { decryptField, hmac, id, now, parseBooleanFlag, parseContentLanguage, parseOptionalEnum, passwordHash, safeDecodePathSegment } from "./core";
+import { decryptField, hmac, id, now, parseBooleanFlag, parseContentLanguage, parseExpectedUpdatedAt, parseIntParam, parseOptionalEnum, passwordHash, safeDecodePathSegment } from "./core";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { telemetryDb } from "./d1";
 import { emailProviderName, emailProviderReady, sendEmail, testEmail } from "./email";
@@ -2087,13 +2087,20 @@ function parseAuditDetail(raw: unknown): unknown {
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const key = (url.searchParams.get("key") || "").trim();
       if (!key || (!key.startsWith("content-files/") && !key.startsWith("content-staging/") && !key.startsWith("content-manifests/"))) return json({ error: "Invalid key" }, 400, origin, log);
+      // raw=yes used to fall through to the text wrapper, returning
+      // binary bytes as corrupted text answering ok. Refuse before
+      // the R2 read, not after it.
+      const rawParam = url.searchParams.get("raw");
+      if (rawParam !== null && rawParam !== "1" && rawParam !== "0") {
+        return json({ error: "raw must be 1 or 0" }, 400, origin, log);
+      }
       const obj = await env.CONTENT.get(key);
       if (!obj) return json({ error: "Not found" }, 404, origin, log);
       // `?raw=1` returns the object's bytes as-is (with its real content
       // type) instead of decoding to text — used by the admin content browser
       // to preview staged binary assets like images, which would otherwise
       // come back as corrupted text via the JSON wrapper.
-      if (url.searchParams.get("raw") === "1") {
+      if (rawParam === "1") {
         // Streamed, not buffered: a staged video preview can be hundreds of
         // megabytes the worker could never hold in memory.
         if (!obj.body) return json({ error: "Empty object" }, 404, origin, log);
@@ -3308,7 +3315,13 @@ function parseAuditDetail(raw: unknown): unknown {
       // caller can use it: page 1 (where the studio walk reads it) or an
       // explicit count=1. Later pages answer total: null instead of paying
       // a full filtered scan per page of a catalog walk.
-      const wantCount = shouldCountContent(page, url.searchParams.get("count"));
+      // count=yes used to read as "not asked" and skip the total on
+      // later pages answering ok; the flag is 1, 0 or absent.
+      const countParam = url.searchParams.get("count");
+      if (countParam !== null && countParam !== "1" && countParam !== "0") {
+        return json({ error: "count must be 1 or 0" }, 400, origin, log);
+      }
+      const wantCount = shouldCountContent(page, countParam);
       const [rows, total] = await Promise.all([
         env.DB.prepare("SELECT co.*, u.username as creator_username FROM content_objects co JOIN users u ON u.id = co.created_by" + whereSql + " ORDER BY co.updated_at DESC LIMIT ? OFFSET ?").bind(...params, limit, offset).all(),
         wantCount
@@ -3452,6 +3465,11 @@ function parseAuditDetail(raw: unknown): unknown {
               throw new Error(`${field} must be a string`);
             }
           }
+          // A present-but-unminted token ("" / null / "123") used to
+          // read as "no token" and blind-overwrite; refuse the item
+          // here so a dry-run preview cannot bless it either.
+          const expectedToken = parseExpectedUpdatedAt(spec.expectedUpdatedAt);
+          if (expectedToken === null) throw new Error("expectedUpdatedAt must be an integer stamp");
           if (spec.title !== undefined && spec.title !== null && (typeof spec.title !== "string" || spec.title.trim().length > 200)) {
             throw new Error("title must be a string of at most 200 characters");
           }
@@ -3493,10 +3511,8 @@ function parseAuditDetail(raw: unknown): unknown {
             if (wantTarget && wantTarget !== haveTarget) {
               throw new Error(`Bundle target "${wantTarget}" differs from this pack's "${haveTarget || "(none)"}" — re-path the pack explicitly instead of smuggling a move through re-upload`);
             }
-            const want = spec.expectedUpdatedAt;
-            if (want !== undefined && want !== null && want !== "") {
-              const num = Number(want);
-              if (!Number.isFinite(num)) throw new Error("expectedUpdatedAt must be a number");
+            if (expectedToken !== undefined) {
+              const num = expectedToken;
               let newTitle: string | null = null;
               try { const j = JSON.parse(text); if (typeof j.title === "string") newTitle = j.title.trim().slice(0, 200); } catch {}
               const swapped: any = await env.DB.prepare("UPDATE content_objects SET title = COALESCE(?, title), updated_at = ? WHERE id = ? AND updated_at = ?").bind(newTitle, stamp, obj.id, num).run();
@@ -3933,8 +3949,14 @@ function parseAuditDetail(raw: unknown): unknown {
         // Artifact editors only need row metadata; avoid reading and
         // serializing a potentially multi-megabyte EPUB/PDF body to the UI.
         const artifactKey = obj.published_r2_key || obj.target_path || "";
+        // skipBinaryArtifactBody=yes used to pay the multi-megabyte
+        // body read it asked to skip; the flag is 1, 0 or absent.
+        const skipParam = url.searchParams.get("skipBinaryArtifactBody");
+        if (skipParam !== null && skipParam !== "1" && skipParam !== "0") {
+          return json({ error: "skipBinaryArtifactBody must be 1 or 0" }, 400, origin, log);
+        }
         if (
-          url.searchParams.get("skipBinaryArtifactBody") === "1" &&
+          skipParam === "1" &&
           obj.content_type === "library" &&
           /\.(?:pdf|epub)$/i.test(artifactKey)
         ) {
@@ -3943,7 +3965,10 @@ function parseAuditDetail(raw: unknown): unknown {
         // ?slot=draft|pending|published reads one slot explicitly (the bundle
         // export wants the editable draft even for published packs). Default
         // keeps the status-driven slot.
-        const slot = url.searchParams.get("slot");
+        // slot=drafy used to serve the status-driven slot — the
+        // published body where the draft was asked for, answering ok.
+        const slot = parseOptionalEnum(url.searchParams.get("slot") ?? undefined, ["draft", "pending", "published"] as const);
+        if (slot === null) return json({ error: "slot must be draft, pending or published" }, 400, origin, log);
         const bodyKey = slot === "draft" ? r2Draft(obj.r2_key_base)
           : slot === "pending" ? r2Pending(obj.r2_key_base)
           : slot === "published" ? r2Published(obj.r2_key_base)
@@ -3982,9 +4007,12 @@ function parseAuditDetail(raw: unknown): unknown {
         // lands if nothing changed since. Absent token = legacy behavior.
         const expected = url.searchParams.get("expectedUpdatedAt");
         const stamp = now();
-        if (expected !== null && expected !== "") {
-          const want = Number(expected);
-          if (!Number.isFinite(want)) return json({ error: "expectedUpdatedAt must be a number" }, 400, origin, log);
+        // expectedUpdatedAt= (empty) used to read as "no token" and
+        // blind-overwrite newer work; a present token is a canonical
+        // integer stamp or the save refuses before any write.
+        const want = parseIntParam(expected, 0, Number.MAX_SAFE_INTEGER);
+        if (want === null) return json({ error: "expectedUpdatedAt must be an integer stamp" }, 400, origin, log);
+        if (want !== undefined) {
           const swapped = await env.DB.prepare("UPDATE content_objects SET title = COALESCE(?, title), updated_at = ? WHERE id = ? AND updated_at = ?")
             .bind((() => { try { const j = JSON.parse(body); return typeof j.title === "string" ? j.title.trim().slice(0, 200) : null; } catch { return null; } })(), stamp, objectId, want).run();
           if ((swapped.meta?.changes ?? 0) === 0) {

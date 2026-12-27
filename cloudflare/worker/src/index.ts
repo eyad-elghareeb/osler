@@ -1543,10 +1543,15 @@ export default {
           return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         }
         const rawQuery = (url.searchParams.get("q") ?? "").slice(0, 200);
-        const rawLimit = Number.parseInt(url.searchParams.get("limit") ?? "", 10);
-        const rawOffset = Number.parseInt(url.searchParams.get("offset") ?? "", 10);
-        const limit = Number.isFinite(rawLimit) ? Math.min(50, Math.max(1, rawLimit)) : 20;
-        const offset = Number.isFinite(rawOffset) ? Math.min(500, Math.max(0, rawOffset)) : 0;
+        // limit=10abc/1.5 partial-parsed and limit=999/offset=-5
+        // clamped: a different window than asked, answering ok.
+        const limitParam = parseIntParam(url.searchParams.get("limit"), 1, 50);
+        const offsetParam = parseIntParam(url.searchParams.get("offset"), 0, 500);
+        if (limitParam === null || offsetParam === null) {
+          return json({ error: "limit must be an integer from 1 to 50 and offset from 0 to 500" }, 400, origin, log);
+        }
+        const limit = limitParam ?? 20;
+        const offset = offsetParam ?? 0;
         // A hit inside a paid pack this reader holds no grant for is not shown
         // redacted, it is not shown: the stem in the snippet is the thing being
         // sold. The set is empty on an instance that sells nothing, so the
