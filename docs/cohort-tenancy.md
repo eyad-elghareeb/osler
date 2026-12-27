@@ -571,3 +571,63 @@ Schema: migration `0059_multi_cohort_memberships.sql` (fresh chain
 `0008`) drops the one-live-membership index and aligns the per-membership
 semester column. Apply it before or with the Worker; the code tolerates
 its absence (single-membership behaviour) but the checklist needs it.
+
+## Switching, reworked: both pointers persist
+
+A cohort switch always moved `sessions.active_cohort_id`, but picking
+another **open semester of the same cohort** was URL-only
+(`/c/<batch>/s/<semester>/`). Internal links name views, not scopes, so
+the first navigation dropped the prefix and the student silently
+resolved back to their enrolled semester — "switching seems to have
+problems", with nothing on screen saying which semester they were in.
+
+The switch now moves both pointers in one statement
+(`PUT /v1/me/cohort { cohort, semesterId }`, migration
+`0070_session_active_semester.sql` adds `sessions.active_semester_id`).
+The semester pointer is the student's own, distinct from
+`users.semester_id` (the enrolment pointer staff alone move), and it
+grants nothing: `planActiveSemesterSwitch` allows only a semester
+already open to the student in that cohort (enrolled, or approved by an
+admin), and the seam honours a stored pointer only while it is still
+open there, falling back to the enrolled semester otherwise. A
+single-membership student may switch too — the semester is the switch.
+On the client the chosen scope is also remembered per tab
+(`scope-path.ts`), so internal links and every API path stay scoped and
+cache keys keep naming one cohort/semester; the Worker re-verifies
+membership on every request, `fetchMyCohorts` drops a remembered scope
+the account no longer covers, and sign-out clears it.
+
+Three separation leaks closed with it:
+
+- **Exam folders are cohort-owned** (exams migration
+  `0006_exam_folders_cohort.sql`, matching the fresh chain's model). The
+  tree was instance-wide: a batch admin listed every batch's folder
+  names, could rename/delete another batch's empty folders, file an exam
+  into another batch's folder, and two batches could not both have a
+  "Finals" folder. Lists, create, rename/move, delete and exam filing
+  are now scoped to the folder's cohort; sibling-name uniqueness is per
+  cohort. Existing folders backfill from the exams inside them.
+- **Client progress is keyed by scope.** The same pack uid published in
+  two cohorts/semesters merged into one `uid:qid` record locally, and
+  the sync export rebuilt that key, collapsing both cohorts into one
+  entry. Records now carry `cohortId`/`semesterId` and a scoped key;
+  aggregates count only the current scope; legacy unscoped records are
+  adopted into the primary cohort on first membership read.
+- **The legacy mirror cannot resurrect a removal.** The people-list
+  predicate, the admin target-in-scope check, push recipients and the
+  realtime content poke all read `users.cohort_id OR live-membership`,
+  so a student unchecked from a batch still listed (and was notified)
+  there. The home column now answers only when no membership row exists
+  for that cohort — a left row is a removal.
+
+And a signed-in session is always the identity presented: a guest
+credential held from pre-login browsing used to win whenever its claim
+covered the page scope, so the member read as a guest (paid packs
+refused, attempts against nobody). The guest credential presents only
+when there is no session.
+
+Proof: `cloudflare/worker/src/__tests__/cohort-switching-isolation.test.ts`
+(session semester resolution, staff semester drag, switch plans, the
+people-list predicate against real D1, exam-folder routes for two
+batches), `npm run test:cohort-progress`, and the remembered-scope and
+session-identity cases in `npm run test:cohort-identity`.
