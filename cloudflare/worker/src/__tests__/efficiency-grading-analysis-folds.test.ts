@@ -106,7 +106,9 @@ describe("grading import folds its reads", () => {
     const countingDb = {
       prepare(sql: string) {
         if (/FROM exam_attempts WHERE id IN/.test(sql)) attemptReads++;
-        if (/FROM exams e LEFT JOIN exam_folders/.test(sql)) examReads++;
+        // Memoised getExam during grading, plus the fresh chunked
+        // release-check re-read (round 108 folded its shape).
+        if (/FROM exams e LEFT JOIN exam_folders/.test(sql) || /FROM exams WHERE id IN/.test(sql)) examReads++;
         return (env.EXAMS_DB as any).prepare(sql);
       },
       batch: (statements: unknown[]) => (env.EXAMS_DB as any).batch(statements),
