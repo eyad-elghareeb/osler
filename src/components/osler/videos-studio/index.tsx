@@ -672,7 +672,7 @@ export function VideosStudio({
         </div>
         <div className="flex items-center justify-between gap-3">
           <span className="text-xs text-muted-foreground/50">
-            {isBranch ? t("videos.openFolder") : t("videos.play")}
+            {t("videos.openFolder")}
           </span>
           <ChevronRight className={cn("size-4 text-muted-foreground/40 group-hover:text-primary transition-colors shrink-0", rtl && "rtl-flip-x")} />
         </div>
@@ -918,7 +918,7 @@ export function VideosStudio({
         <button
           type="button"
           onClick={() => popFolder(depth)}
-          className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3"
+          className="flex min-h-9 items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-2 -mt-1.5"
         >
           <ArrowLeft className={cn("size-3.5", rtl && "rtl-flip-x")} />
           {backLabel}
@@ -984,7 +984,7 @@ export function VideosStudio({
                   </span>
                 </div>
                 {/* Watch-history filter pills */}
-                <div className="flex items-center gap-1.5" role="group" aria-label={t("videos.allVideos")}>
+                <div className="flex items-center gap-2" role="group" aria-label={t("videos.allVideos")}>
                   {([
                     ["all", t("videos.all")],
                     ["unwatched", t("videos.unwatched")],
@@ -996,7 +996,7 @@ export function VideosStudio({
                       aria-pressed={watchFilter === mode}
                       onClick={() => selectWatchFilter(mode)}
                       className={cn(
-                        "px-3 py-1 rounded-full text-xs font-medium transition-colors",
+                        "min-h-8 px-3 py-1.5 rounded-full text-xs font-medium transition-colors",
                         watchFilter === mode
                           ? "bg-primary text-primary-foreground"
                           : "bg-muted/60 text-muted-foreground hover:text-foreground",

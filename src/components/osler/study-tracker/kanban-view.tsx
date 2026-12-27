@@ -301,7 +301,7 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
                     haptic("light");
                     onCreateInLane(laneDropFor(groupBy, lane, todayLocal()));
                   }}
-                  className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-transparent py-1.5 text-xs text-muted-foreground/80 transition-colors hover:border-primary/40 hover:bg-accent/50 hover:text-foreground"
+                  className="flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-dashed border-transparent py-2 text-xs text-muted-foreground/80 transition-colors hover:border-primary/40 hover:bg-accent/50 hover:text-foreground"
                 >
                   <Plus className="size-3.5" />
                   {t("studyTracker.lane.addTask")}

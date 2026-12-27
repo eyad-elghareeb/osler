@@ -3539,6 +3539,21 @@ export const en = {
     "editor.callout.mnemonic": "Mnemonic",
     "editor.wordCount": "{n}",
     "editor.dropToUpload": "Drop images to upload",
+    "editor.toolbar.heading": "Heading style",
+    "editor.toolbar.bold": "Bold",
+    "editor.toolbar.italic": "Italic",
+    "editor.toolbar.strikethrough": "Strikethrough",
+    "editor.toolbar.code": "Inline code",
+    "editor.toolbar.bulletList": "Bulleted list",
+    "editor.toolbar.orderedList": "Numbered list",
+    "editor.toolbar.taskList": "Task list",
+    "editor.toolbar.link": "Insert link",
+    "editor.toolbar.image": "Insert image",
+    "editor.toolbar.table": "Insert table",
+    "editor.toolbar.codeBlock": "Code block",
+    "editor.toolbar.math": "Math",
+    "editor.toolbar.quote": "Quote",
+    "editor.toolbar.divider": "Divider",
 
     // ── JSON code editor ──────────────────────────────────────────────────
     
