@@ -4276,7 +4276,14 @@ function parseAuditDetail(raw: unknown): unknown {
         if (!draft) return json({ error: "Draft is empty" }, 400, origin, log);
         await r2Put(env, r2Pending(obj.r2_key_base), draft);
         const submitStamp = now();
-        await env.DB.prepare("UPDATE content_objects SET status = 'pending', submitted_at = ?, reviewed_by = NULL, reviewed_at = NULL, rejection_reason = NULL, updated_at = ? WHERE id = ?").bind(submitStamp, submitStamp, objectId).run();
+        // Guarded on not-published: the check above read a stale row, and
+        // a publish landing during the draft read must not be flipped
+        // back to 'pending' while its student file stays live. The
+        // snapshot just written is inert while the row is not pending —
+        // approve requires pending (round 109) and a later submit
+        // rewrites the snapshot.
+        const submitted = await env.DB.prepare("UPDATE content_objects SET status = 'pending', submitted_at = ?, reviewed_by = NULL, reviewed_at = NULL, rejection_reason = NULL, updated_at = ? WHERE id = ? AND status != 'published'").bind(submitStamp, submitStamp, objectId).run();
+        if ((submitted.meta?.changes ?? 0) === 0) return json({ error: "This pack was published while it was being submitted — unpublish to draft first" }, 409, origin, log);
         await auditLog(env, session.user.id, "submit_content", objectId, { title: obj.title }, log);
         return json({ ok: true, status: "pending", updatedAt: submitStamp }, 200, origin, log);
       }
@@ -4439,19 +4446,28 @@ function parseAuditDetail(raw: unknown): unknown {
       }
       if (request.method === "POST" && action === "unpublish") {
         if (!canPublishObject) return forbidden();
+        // Only a published pack can be unpublished (the MCP tool's own
+        // contract). Unpublishing a pending pack cancelled its review
+        // and answered ok; a draft/rejected pack had its named student
+        // file deleted under a success message.
+        if (obj.status !== "published") return json({ error: `Object status is '${obj.status}', expected 'published' — only a published pack can be unpublished` }, 409, origin, log);
+        const staleKey = obj.published_r2_key;
+        // Claim the row first, guarded on published: a decision landing
+        // since the read wins, and this door deletes nothing when it
+        // loses. published_body_sha1 may not exist on a not-yet-migrated
+        // DB — fall back to the pre-migration column set rather than
+        // failing the unpublish itself.
+        let claimed;
+        try {
+          claimed = await env.DB.prepare("UPDATE content_objects SET status = 'draft', published_r2_key = NULL, published_body_sha1 = NULL, updated_at = ? WHERE id = ? AND status = 'published'").bind(now(), objectId).run();
+        } catch {
+          claimed = await env.DB.prepare("UPDATE content_objects SET status = 'draft', published_r2_key = NULL, updated_at = ? WHERE id = ? AND status = 'published'").bind(now(), objectId).run();
+        }
+        if ((claimed.meta?.changes ?? 0) === 0) return json({ error: "This pack is no longer published — reload before retrying" }, 409, origin, log);
         // Drop the student-facing hybrid copy too — flipping status alone
         // left content-files/<cat>/<path> live and students kept serving it.
-        const staleKey = obj.published_r2_key;
         if (staleKey && env.CONTENT) {
           try { await env.CONTENT.delete(staleKey); } catch (e) { console.error("unpublish r2 cleanup failed:", e); }
-        }
-        // published_body_sha1 may not exist on a not-yet-migrated DB — fall
-        // back to the pre-migration column set rather than failing the
-        // unpublish itself.
-        try {
-          await env.DB.prepare("UPDATE content_objects SET status = 'draft', published_r2_key = NULL, published_body_sha1 = NULL, updated_at = ? WHERE id = ?").bind(now(), objectId).run();
-        } catch {
-          await env.DB.prepare("UPDATE content_objects SET status = 'draft', published_r2_key = NULL, updated_at = ? WHERE id = ?").bind(now(), objectId).run();
         }
         if (staleKey && staleKey.startsWith("content-files/")) {
           const rel = staleKey.slice("content-files/".length);
