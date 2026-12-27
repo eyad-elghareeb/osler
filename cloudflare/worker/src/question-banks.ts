@@ -683,12 +683,42 @@ async function updateBank(ctx: QuestionBankCtx, id: string): Promise<Response> {
   if (semester.value && semester.value !== (row.semester_id ?? null) && !(await semesterBelongsToCohort(db, row.cohort_id, semester.value))) {
     return ctx.json({ error: `No active semester "${semester.value}" in cohort "${row.cohort_id}"`, code: "invalid_semester" }, 400, ctx.origin, ctx.log);
   }
-  await runBankRegistryWrite(db, () =>
+  // Guarded on the snapshot read above: absent fields were filled from
+  // that row, so a bare WHERE id = ? let a stale PATCH overwrite an edit
+  // that landed in between — a name-only edit racing a close + paid gate
+  // reopened the bank to the whole cohort, ungated, answering ok. The
+  // snapshot fields (not updated_at alone) are the guard, so a race
+  // inside the same millisecond is still caught; IS keeps a NULL gate
+  // or semester comparable. Zero rows changed is a 409, nothing written.
+  const updated = await runBankRegistryWrite(db, () =>
     db
-      .prepare("UPDATE question_banks SET status = ?, name = ?, paid_pack_id = ?, semester_id = ?, updated_at = ? WHERE id = ?")
-      .bind(nextStatus, nextName, paid.value, semester.value, ctx.now(), id)
+      .prepare(
+        "UPDATE question_banks SET status = ?, name = ?, paid_pack_id = ?, semester_id = ?, updated_at = ? " +
+          "WHERE id = ? AND status = ? AND name = ? AND paid_pack_id IS ? AND semester_id IS ? AND updated_at = ?",
+      )
+      .bind(
+        nextStatus,
+        nextName,
+        paid.value,
+        semester.value,
+        ctx.now(),
+        id,
+        row.status,
+        row.name,
+        row.paid_pack_id ?? null,
+        row.semester_id ?? null,
+        row.updated_at,
+      )
       .run(),
   );
+  if (((updated as any)?.meta?.changes ?? 0) === 0) {
+    return ctx.json(
+      { error: "This bank changed since you read it. Reload it and re-apply your edit.", code: "bank_changed" },
+      409,
+      ctx.origin,
+      ctx.log,
+    );
+  }
   await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_update", id, { status: nextStatus, paidPackId: paid.value, semesterId: semester.value }, ctx.log);
   return ctx.json({ bank: publicBank({ ...row, status: nextStatus, name: nextName, paid_pack_id: paid.value, semester_id: semester.value, updated_at: ctx.now() }) }, 200, ctx.origin, ctx.log);
 }
