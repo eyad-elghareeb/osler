@@ -103,6 +103,22 @@ function parseBulkCursor(value: unknown): string | undefined | null {
   if (value === undefined) return undefined;
   return typeof value === "string" && value.trim() ? value : null;
 }
+
+/** A staged-key list, whole or not at all: a non-empty array whose
+ *  every entry the door can act on, or null — the caller refuses
+ *  instead of filtering the list down and answering complete for
+ *  the subset it ran. Publish entries must pass isStagedKey, except
+ *  folder placeholders (trailing `/`, `/.keep`) a folder publish
+ *  collects beside the files and dedupeStagedKeys drops by design.
+ *  Discard keeps its own wider rule — a staged draft is discardable
+ *  even though it must never publish. */
+function parseStagedKeys(value: unknown, door: "publish" | "discard"): string[] | null {
+  if (!Array.isArray(value) || !value.length) return null;
+  const usable = door === "publish"
+    ? (k: unknown) => isStagedKey(k) || (typeof k === "string" && k.endsWith("/") && isStagedKey(k.slice(0, -1)))
+    : (k: unknown) => typeof k === "string" && k.startsWith("content-staging/") && !k.includes("..") && !k.includes("\\");
+  return value.every(usable) ? (value as string[]) : null;
+}
 export function isAdminOrContent(session: SessionRow | null): boolean { return isStaffRole(session?.user?.role); }
 /** Rows per keyset page in verifyAuditChain. The table keeps a year of
  *  admin actions; one unbounded SELECT materialised all of it (detail
@@ -2259,13 +2275,22 @@ function parseAuditDetail(raw: unknown): unknown {
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request).catch(bodyFallback(null));
+      // Absent keys in an object body is the discovery run; a present
+      // but unusable keys — or a malformed/non-object body, which the
+      // fallback above reads as null — must refuse instead of widening
+      // to every staged file. A string key that cannot publish is not
+      // refused here: reporting it blocked is the dry run's job.
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return json({ error: "keys must be a non-empty list of staged key strings or be omitted" }, 400, origin, log);
+      }
+      if ("keys" in body && (!Array.isArray(body.keys) || !body.keys.length || !body.keys.every((k: unknown) => typeof k === "string"))) {
+        return json({ error: "keys must be a non-empty list of staged key strings or be omitted" }, 400, origin, log);
+      }
       const ledger: OpLedger = ledgerFrom(env);
       // Two heads per key (staged + published) and one body read for a JSON
       // pack, so three subrequests a key with headroom left for the response.
       const maxKeys = Math.max(1, Math.min(DRY_RUN_ITEM_LIMIT, Math.floor((ledger.cap - opReserve(ledger.cap) - 6) / 3)));
-      let keys: string[] = Array.isArray(body?.keys)
-        ? body.keys.filter((k: unknown): k is string => typeof k === "string").slice(0, maxKeys)
-        : [];
+      let keys: string[] = Array.isArray(body.keys) ? body.keys.slice(0, maxKeys) : [];
       let discovered = false;
       if (!keys.length) {
         const listed = await env.CONTENT.list({ prefix: "content-staging/", limit: Math.min(maxKeys, 1000) });
@@ -2337,9 +2362,10 @@ function parseAuditDetail(raw: unknown): unknown {
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request);
-      const requested = Array.isArray(body.keys) ? body.keys.filter(isStagedKey) : [];
+      const requested = parseStagedKeys(body?.keys, "publish");
+      if (!requested) return json({ error: "keys must be a non-empty list of staged keys" }, 400, origin, log);
       const keys = dedupeStagedKeys(requested);
-      if (!keys.length) return json({ error: "keys required" }, 400, origin, log);
+      if (!keys.length) return json({ error: "keys must name at least one staged file" }, 400, origin, log);
       const batchLedger: OpLedger = ledgerFrom(env);
       // Per key: a head, a backup copy (2 ops, only when a published object
       // exists), the publish copy itself, and a head to record what landed.
@@ -2508,8 +2534,9 @@ function parseAuditDetail(raw: unknown): unknown {
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request);
-      const keys = Array.isArray(body.keys) ? body.keys.filter(isStagedKey) : [];
-      if (!keys.length) return json({ error: "keys required" }, 400, origin, log);
+      const keys = parseStagedKeys(body?.keys, "publish");
+      if (!keys) return json({ error: "keys must be a non-empty list of staged keys" }, 400, origin, log);
+      if (!dedupeStagedKeys(keys).length) return json({ error: "keys must name at least one staged file" }, 400, origin, log);
       // deferManifest: "true" used to rebuild the whole category
       // manifest after every head-batch — the cost deferring avoids.
       const deferManifest = parseBooleanFlag(body.deferManifest, false);
@@ -2544,8 +2571,8 @@ function parseAuditDetail(raw: unknown): unknown {
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request);
-      const keys: string[] = Array.isArray(body.keys) ? body.keys.filter((k: any): k is string => typeof k === "string" && k.startsWith("content-staging/") && !k.includes("..") && !k.includes("\\")) : [];
-      if (!keys.length) return json({ error: "keys required" }, 400, origin, log);
+      const keys = parseStagedKeys(body?.keys, "discard");
+      if (!keys) return json({ error: "keys must be a non-empty list of staged keys" }, 400, origin, log);
       // One delete subrequest per key — sized from the invocation ledger
       // (free-safe by default) with the remainder reported for re-invoke.
       const disLedger: OpLedger = ledgerFrom(env);
