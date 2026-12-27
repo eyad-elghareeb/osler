@@ -3632,20 +3632,55 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       const folder = await examFolderIdOf(env, exam.folder_id, cohort.value);
       if (!folder.ok) return json({ error: "Move the exam out of its folder before changing its cohort" }, 400, origin, log);
     }
-    if (!onlyFolder) {
-      await examDb(env).prepare(
-        `UPDATE exams SET title = ?, duration_minutes = ?, attempts_policy = ?, max_attempts = ?, available_from = ?, available_until = ?,
-         release_policy = ?, release_at = ?, notify_email = ?, show_answers = ?, passing_percent = ?, shuffle_questions = ?, shuffle_choices = ?, question_count = ?, cohort_id = ?, updated_at = ? WHERE id = ?`
-      ).bind(
-        title, config.values.durationMinutes, config.values.attemptsPolicy, config.values.maxAttempts,
-        config.values.availableFrom, config.values.availableUntil, config.values.releasePolicy,
-        config.values.releaseAt, config.values.notifyEmail, config.values.showAnswers,
-        config.values.passingPercent, config.values.shuffleQuestions, config.values.shuffleChoices,
-        questionCount, cohort.value, ctx.now(), examId,
-      ).run();
-    }
-    if (body.folderId !== undefined) {
-      await examDb(env).prepare("UPDATE exams SET folder_id = ?, updated_at = ? WHERE id = ?").bind(folderId, ctx.now(), examId).run();
+    // Guarded on the snapshot read above: absent fields were filled
+    // from that row, so a bare WHERE id = ? let a stale PATCH
+    // overwrite an edit that landed in between — a title-only edit
+    // racing a duration + cohort move restored both, an edit racing
+    // a convert landed on the converted exam and queued it a fresh
+    // announcement, and an edit racing a delete audited and
+    // announced a gone exam before throwing on the read-back. The
+    // snapshot fields (not updated_at alone) are the guard, so a
+    // race inside the same millisecond is still caught; IS keeps
+    // NULL config values comparable. Status rides along because the
+    // announcement decision below reads it from the same snapshot.
+    // A config edit that also re-files is one statement, so the
+    // folder move cannot land after the config half refused; a
+    // folder-only re-filing still touches no config column. Zero
+    // rows changed is a 409, nothing written.
+    const snapshotGuard =
+      "title IS ? AND duration_minutes IS ? AND attempts_policy IS ? AND max_attempts IS ?" +
+      " AND available_from IS ? AND available_until IS ? AND release_policy IS ? AND release_at IS ?" +
+      " AND notify_email IS ? AND show_answers IS ? AND passing_percent IS ? AND shuffle_questions IS ?" +
+      " AND shuffle_choices IS ? AND question_count IS ? AND cohort_id IS ? AND folder_id IS ?" +
+      " AND status IS ? AND updated_at IS ?";
+    const snapshot = [
+      exam.title ?? null, exam.duration_minutes ?? null, exam.attempts_policy ?? null,
+      exam.max_attempts ?? null, exam.available_from ?? null, exam.available_until ?? null,
+      exam.release_policy ?? null, exam.release_at ?? null, exam.notify_email ?? null,
+      exam.show_answers ?? null, exam.passing_percent ?? null, exam.shuffle_questions ?? null,
+      exam.shuffle_choices ?? null, exam.question_count ?? null, exam.cohort_id ?? null,
+      exam.folder_id ?? null, exam.status ?? null, exam.updated_at ?? null,
+    ];
+    const written = onlyFolder
+      ? await examDb(env).prepare(
+          `UPDATE exams SET folder_id = ?, updated_at = ? WHERE id = ? AND ${snapshotGuard}`,
+        ).bind(folderId, ctx.now(), examId, ...snapshot).run<any>()
+      : await examDb(env).prepare(
+          `UPDATE exams SET title = ?, duration_minutes = ?, attempts_policy = ?, max_attempts = ?, available_from = ?, available_until = ?,
+           release_policy = ?, release_at = ?, notify_email = ?, show_answers = ?, passing_percent = ?, shuffle_questions = ?, shuffle_choices = ?, question_count = ?, cohort_id = ?,${body.folderId !== undefined ? " folder_id = ?," : ""} updated_at = ? WHERE id = ? AND ${snapshotGuard}`,
+        ).bind(
+          title, config.values.durationMinutes, config.values.attemptsPolicy, config.values.maxAttempts,
+          config.values.availableFrom, config.values.availableUntil, config.values.releasePolicy,
+          config.values.releaseAt, config.values.notifyEmail, config.values.showAnswers,
+          config.values.passingPercent, config.values.shuffleQuestions, config.values.shuffleChoices,
+          questionCount, cohort.value, ...(body.folderId !== undefined ? [folderId] : []),
+          ctx.now(), examId, ...snapshot,
+        ).run<any>();
+    if (Number((written as any)?.meta?.changes ?? 0) === 0) {
+      return json(
+        { error: "This exam changed since you read it. Reload it and re-apply your edit.", code: "exam_changed" },
+        409, origin, log,
+      );
     }
     await ctx.auditLog(env, session.user.id, "exam_update", examId, { title, releaseAt: config.values.releaseAt, notifyEmail: config.values.notifyEmail, folderId: body.folderId !== undefined ? folderId : undefined, cohortId: body.cohortId !== undefined ? cohort.value : undefined }, log);
     if (!onlyFolder) {
