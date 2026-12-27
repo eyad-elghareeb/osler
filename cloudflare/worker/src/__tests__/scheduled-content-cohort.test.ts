@@ -52,9 +52,9 @@ describe("the scheduled-content sweep", () => {
     await processScheduledContent(env);
 
     const scheduled = seen.filter((s) => /FROM content_objects/.test(s.sql) && /scheduled_(publish|unpublish)_at/.test(s.sql));
-    // Two statements per pass: elapsed+publishable as one UNION ALL of the
-    // two capped index ranges, then the unpublish range.
-    expect(scheduled.length).toBeGreaterThanOrEqual(2);
+    // One statement per pass: elapsed, publishable and unpublishable as
+    // one UNION ALL of the three capped index ranges.
+    expect(scheduled.length).toBe(1);
     for (const query of scheduled) {
       expect(query.sql).toMatch(/cohort_id = \?/);
       expect(query.binds).toContain("2027");
@@ -100,7 +100,8 @@ describe("the scheduled-content sweep stamp guards (round 50)", () => {
     const errors: string[] = [];
     const log = { info() {}, warn() {}, error(m: string) { errors.push(m); } } as any;
     await processScheduledContent(env, log);
-    // The unpublish range was still queried after the elapsed clear threw.
+    // The unpublish branch rode the same statement, so the elapsed
+    // clear throwing could not skip its capture.
     expect(seen.some((s) => /scheduled_unpublish_at IS NOT NULL/.test(s.sql) && /status = 'published'/.test(s.sql))).toBe(true);
     expect(errors.some((m) => /elapsed-window/.test(m))).toBe(true);
     // The clear is guarded on the stamps it read, so a reschedule that

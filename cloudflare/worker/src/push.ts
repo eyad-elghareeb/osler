@@ -73,6 +73,13 @@ export function pushConfigured(env: PushEnv): boolean {
   return Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY);
 }
 
+/** The fan-out gate: keys present AND the operator flipped the cron on.
+ *  Exported so the hourly fallback can tell whether a fan-out could run
+ *  at all before paying the marker read that guards it. */
+export function pushCronGateOpen(env: PushEnv): boolean {
+  return pushConfigured(env) && env.PUSH_CRON_ENABLED === "true";
+}
+
 /**
  * The two preference flags off the wire, as stored 0/1 (null = absent,
  * keep the stored value — partial updates are the contract). A present
@@ -630,7 +637,7 @@ export async function runPushCron(
   env: PushEnv,
   opts: { cleanupDue?: boolean } = {},
 ): Promise<{ events: number; reminders: number }> {
-  const gateOpen = pushConfigured(env) && env.PUSH_CRON_ENABLED === "true";
+  const gateOpen = pushCronGateOpen(env);
   if (!gateOpen && opts.cleanupDue === false) return { events: 0, reminders: 0 };
   const stamp = now();
   // Events queued during the manual-test phase must not flood out
@@ -639,24 +646,31 @@ export async function runPushCron(
   // lease) is exempt — a large cohort legitimately takes several
   // hourly runs to reach — but an abandoned lease ages out too.
   const { sends, ceiling } = fanoutBudget(env);
-  const ledger: PushLedger = { used: 3, ceiling };
+  const ledger: PushLedger = { used: 2, ceiling };
   // Bounded like every other retention sweep (pruneRowsPerRun per run):
-  // these three statements used to touch every matching row at once, so
+  // these statements used to touch every matching row at once, so
   // a backlog built up while the gate was closed billed the whole table
   // in the first hourly pass. The remainder drains over successive runs;
   // a stale row surviving one more hour is never sent either way, since
   // the fan-out below re-checks age through these same windows.
+  // The two stale drops are one UPDATE: a review reminder is a
+  // chosen-time nudge (six hours late it is noise, and may collide with
+  // tomorrow's), everything else gets 48h — one OR over the same
+  // sent_at/lease guards. The bound stays pruneRowsPerRun for the pair
+  // (the per-run burn ceiling is the point of the bound; a mixed
+  // backlog drains over one more run, and the age guard means a stale
+  // row surviving that run is still never sent). Batched with the 30d
+  // delete (same table, so a missing-table failure takes both or
+  // neither, exactly the old per-statement catches' outcome) for one
+  // subrequest.
   const pruneLimit = planLimits().pruneRowsPerRun;
-  await env.DB.prepare(
-    "UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL WHERE event_key IN (SELECT event_key FROM push_events WHERE sent_at IS NULL AND created_at < ? AND (claimed_at IS NULL OR claimed_at < ?) LIMIT ?)",
-  ).bind(stamp, stamp - 48 * 3600 * 1000, stamp - FANOUT_LEASE_MS, pruneLimit).run().catch(() => {});
-  // A review reminder is a chosen-time nudge: six hours late it is noise
-  // (and may collide with tomorrow's), so it expires faster than content.
-  await env.DB.prepare(
-    "UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL WHERE event_key IN (SELECT event_key FROM push_events WHERE sent_at IS NULL AND kind = 'review' AND created_at < ? AND (claimed_at IS NULL OR claimed_at < ?) LIMIT ?)",
-  ).bind(stamp, stamp - 6 * 3600 * 1000, stamp - FANOUT_LEASE_MS, pruneLimit).run().catch(() => {});
-  await env.DB.prepare("DELETE FROM push_events WHERE event_key IN (SELECT event_key FROM push_events WHERE sent_at IS NOT NULL AND sent_at < ? LIMIT ?)")
-    .bind(stamp - 30 * 24 * 3600 * 1000, pruneLimit).run().catch(() => {});
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL WHERE event_key IN (SELECT event_key FROM push_events WHERE sent_at IS NULL AND (claimed_at IS NULL OR claimed_at < ?) AND (created_at < ? OR (kind = 'review' AND created_at < ?)) LIMIT ?)",
+    ).bind(stamp, stamp - FANOUT_LEASE_MS, stamp - 48 * 3600 * 1000, stamp - 6 * 3600 * 1000, pruneLimit),
+    env.DB.prepare("DELETE FROM push_events WHERE event_key IN (SELECT event_key FROM push_events WHERE sent_at IS NOT NULL AND sent_at < ? LIMIT ?)")
+      .bind(stamp - 30 * 24 * 3600 * 1000, pruneLimit),
+  ]).catch(() => {});
   if (!gateOpen) return { events: 0, reminders: 0 };
   let budget = sends;
   if (budget <= 0) return { events: 0, reminders: 0 };

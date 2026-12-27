@@ -114,8 +114,8 @@ describe("the hourly cron", () => {
 
   it("scopes each cohort pass to that cohort, never to the default alone", async () => {
     const { seen } = await runCron("0 * * * *", 5);
-    // A loop over no queries passes; the sweep must have produced some.
-    expect(scheduledQueries(seen).length).toBeGreaterThanOrEqual(3);
+    // A loop over no queries passes; one folded statement per cohort.
+    expect(scheduledQueries(seen).length).toBe(2);
     for (const query of scheduledQueries(seen)) {
       expect(query.sql).toMatch(/cohort_id = \?/);
       expect(query.binds).toContain(query.binds.find((b) => b === "default" || b === "beta"));

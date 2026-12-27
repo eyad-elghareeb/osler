@@ -134,11 +134,11 @@ describe("slow sweeps run 6-hourly, not hourly", () => {
     // No minute-5 marker in the probe DB, so the hourly fallback runs
     // the cleanup itself (old-trigger instances must not lose push).
     const hourly = await runCron(6);
-    expect(hourly.filter((sql) => /push_events/.test(sql))).toHaveLength(3);
+    expect(hourly.filter((sql) => /push_events/.test(sql))).toHaveLength(2);
     const off = await runCron(5, ["default"], "5 * * * *");
     expect(off.some((sql) => /push_events/.test(sql))).toBe(false);
     const on = await runCron(6, ["default"], "5 * * * *");
-    expect(on.filter((sql) => /push_events/.test(sql))).toHaveLength(3);
+    expect(on.filter((sql) => /push_events/.test(sql))).toHaveLength(2);
   });
 
   it("a dead telemetry shard does not lose the hourly push fallback", async () => {
@@ -151,7 +151,7 @@ describe("slow sweeps run 6-hourly, not hourly", () => {
       async batch() { throw new Error("telemetry down"); },
     };
     const seen = await runCron(6, ["default"], "0 * * * *", { DB_TELEMETRY: deadTelemetry });
-    expect(seen.filter((sql) => /push_events/.test(sql))).toHaveLength(3);
+    expect(seen.filter((sql) => /push_events/.test(sql))).toHaveLength(2);
   });
 
   it("the hourly jobs a student waits on stay hourly", async () => {
@@ -166,12 +166,12 @@ describe("slow sweeps run 6-hourly, not hourly", () => {
 });
 
 describe("scheduled-content sweep statement count", () => {
-  it("two statements per cohort: publish-side UNION ALL plus unpublish", async () => {
+  it("one statement per cohort: elapsed, publish and unpublish as one UNION ALL", async () => {
     const seen = await runCron(5, ["default", "beta"]);
     const scheduled = seen.filter(
       (sql) => /FROM content_objects/.test(sql) && /scheduled_(publish|unpublish)_at/.test(sql),
     );
-    expect(scheduled.length).toBe(4);
+    expect(scheduled.length).toBe(2);
     expect(scheduled.filter((sql) => /UNION ALL/.test(sql)).length).toBe(2);
   });
 });

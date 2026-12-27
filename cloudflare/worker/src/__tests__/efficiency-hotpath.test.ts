@@ -134,6 +134,11 @@ function pushDb() {
       };
       return stmt;
     },
+    async batch(statements: any[]) {
+      const out = [];
+      for (const stmt of statements) out.push(await stmt.run());
+      return out;
+    },
   };
   return { db, calls };
 }
@@ -148,16 +153,15 @@ describe("push cron cleanup cadence while the gate is closed", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("gate closed + cleanup due runs only the three cleanup statements", async () => {
+  it("gate closed + cleanup due runs only the two cleanup statements", async () => {
     const { db, calls } = pushDb();
     const env = { DB: db, ...configured, PUSH_CRON_ENABLED: "false" } as never;
     expect(await runPushCron(env, { cleanupDue: true })).toEqual({ events: 0, reminders: 0 });
-    // 48h content drop, 6h review drop, 30d sent-row delete.
-    expect(calls).toHaveLength(3);
+    // Folded 48h/6h-review stale drop, then the 30d sent-row delete.
+    expect(calls).toHaveLength(2);
     expect(calls[0]).toMatch(/^UPDATE push_events SET sent_at/);
-    expect(calls[1]).toMatch(/^UPDATE push_events SET sent_at/);
-    expect(calls[1]).toContain("kind = 'review'");
-    expect(calls[2]).toMatch(/^DELETE FROM push_events/);
+    expect(calls[0]).toContain("kind = 'review'");
+    expect(calls[1]).toMatch(/^DELETE FROM push_events/);
   });
 
   it("unconfigured instance also skips cleanup when not due", async () => {
