@@ -112,7 +112,7 @@ export function pageScope(): PageScope | null {
 
 /** The scope the URL itself names, ignoring the remembered selector —
  *  for surfaces that must tell "the address says" from "the tab chose". */
-export function urlScope(): PageScope | null {
+function urlScope(): PageScope | null {
   return scopeFromPathname(typeof location === "undefined" ? "" : location.pathname);
 }
 
