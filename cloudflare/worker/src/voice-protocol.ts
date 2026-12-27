@@ -319,13 +319,21 @@ export function readClientFrame(raw: string): ClientFrameRead {
   if (type === "setup") {
     const prompt = typeof data.systemPrompt === "string" ? data.systemPrompt : "";
     if (!prompt || prompt.length > VOICE_TEXT_MAX_CHARS) return { kind: "reject" };
-    const history = Array.isArray(data.history)
-      ? data.history
-          .filter((turn): turn is { role: "user" | "model"; text: string } =>
-            !!turn && typeof turn === "object" && typeof (turn as any).text === "string" &&
-            ((turn as any).role === "user" || (turn as any).role === "model"))
-          .slice(-60)
-      : [];
+    // Present-but-invalid refuses, absent stays absent: `transcripts:
+    // "true"` used to negotiate transcripts off, and a history the
+    // filter could not read was dropped turn by turn, so a reconnect
+    // restored a conversation with pieces silently missing. The
+    // 60-turn tail cap stays — that one is a stated bound, and the
+    // client sends its whole transcript.
+    if (data.transcripts !== undefined && typeof data.transcripts !== "boolean") return { kind: "reject" };
+    if (data.history !== undefined && !Array.isArray(data.history)) return { kind: "reject" };
+    const turns = (data.history ?? []) as unknown[];
+    const readable = (turn: unknown): turn is { role: "user" | "model"; text: string } =>
+      !!turn && typeof turn === "object" && !Array.isArray(turn) &&
+      typeof (turn as any).text === "string" &&
+      ((turn as any).role === "user" || (turn as any).role === "model");
+    if (!turns.every(readable)) return { kind: "reject" };
+    const history = turns.slice(-60);
     if (history.some((turn) => turn.text.length > VOICE_TEXT_MAX_CHARS)) return { kind: "reject" };
     return { kind: "frame", frame: { type, systemPrompt: prompt, transcripts: data.transcripts === true, history } };
   }
@@ -334,6 +342,10 @@ export function readClientFrame(raw: string): ClientFrameRead {
     // An empty frame carries no samples: no provider can use it, and some will
     // end the session over it.
     if (!data.audio) return { kind: "drop" };
+    // The payload is base64 PCM or it is not audio: forwarding a
+    // non-base64 string handed the provider a frame whose error
+    // ended the session, where refusing here names the bad frame.
+    if (data.audio.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data.audio)) return { kind: "reject" };
     return { kind: "frame", frame: { type, audio: data.audio } };
   }
   if (type === "text.in") {

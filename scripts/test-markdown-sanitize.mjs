@@ -58,6 +58,11 @@ for (const scheme of ["javascript", "JaVaScRiPt", "vbscript", "file"]) {
   neutralised(`<a href="${scheme}:alert(1)">x</a>`, `anchor quoted ${scheme}`);
   neutralised(`<a href=${scheme}:alert(1)>x</a>`, `anchor bare ${scheme}`);
   neutralised(`line one\n[a](${scheme}:alert(1))`, `after a newline ${scheme}`);
+  // CommonMark lets a reference definition put its destination on the
+  // next line; the same-line regex alone left that spelling intact.
+  neutralised(`[a]\n\n[a]:\n  ${scheme}:alert(1)`, `reference next line ${scheme}`);
+  neutralised(`[a]\n\n[a]:\n  <${scheme}:alert(1)>`, `reference next line angle ${scheme}`);
+  neutralised(`[a]\n\n[a]:\n  ${scheme}:alert(1) "title"`, `reference next line title ${scheme}`);
 }
 
 // Entity and escape obfuscation: every decoding step in `normaliseTarget` is
@@ -124,6 +129,7 @@ const SAFE = [
   "[a](//protocol-relative.example/x)",
   "[a](https://example.test/x \"a title\")",
   "[a]: https://example.test/x",
+  "[a]\n\n[a]:\n  https://example.test/x",
   "<https://example.test/x>",
   "<a href=\"https://example.test/x\">x</a>",
   "no links at all, just prose with a colon: and (parens)",
