@@ -10,7 +10,6 @@
 import { SYNC_KINDS, RETIRED_SYNC_KINDS, gunzipBytesBounded } from "./sync-docs";
 import { allowedOrigins } from "./worker-plan";
 import { admittedOrigin, allowedOriginSet } from "./tenant";
-import { clampInt } from "./r2-keys";
 import { unb64url } from "./core";
 import type { Env, Logger } from "./env";
 import { BodyRefusalError, rethrowBodyRefusal, safeParseJSON } from "./json-body";
@@ -373,11 +372,4 @@ export function clientIp(request: Request): string {
     || request.headers.get("X-Real-IP")
     || request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim()
     || "0.0.0.0";
-}
-const ADMIN_PAGE_LIMIT_MAX = 100;
-
-export function clampPageSize(raw: string | null, fallback: number): number {
-  const n = Number(String(raw ?? "").trim());
-  if (!Number.isFinite(n) || n < 1) return fallback;
-  return clampInt(n, fallback, ADMIN_PAGE_LIMIT_MAX);
 }

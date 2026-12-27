@@ -14,8 +14,7 @@
  */
 import type { Env, Logger, Session } from "./env";
 import { bodyFallback, BodyRefusalError, json, readJsonBody } from "./http";
-import { b64url, now, sha256, timingSafeEqual } from "./core";
-import { clampInt } from "./r2-keys";
+import { b64url, now, parseIntParam, sha256, timingSafeEqual } from "./core";
 import { sha1Hex } from "./publish-guard";
 import { asTicketSource } from "./support-ticket-sources";
 import { supportThreadsWithMessages } from "./support-threads";
@@ -175,7 +174,12 @@ export async function handleSupportThreadUpdate(env: Env, threadId: string, stat
 
 export async function handleSupportThreadsList(request: Request, env: Env, session: Session | null, origin: string, log: Logger): Promise<Response> {
   const url = new URL(request.url);
-  const limit = clampInt(url.searchParams.get("limit"), 20, 50);
+  // A present-but-unusable limit refuses: clampInt read limit=garbage
+  // as 20 and limit=9999 as 50, answering ok with a different window
+  // than the one asked for. Absent keeps 20.
+  const limitParam = parseIntParam(url.searchParams.get("limit"), 1, 50);
+  if (limitParam === null) return json({ error: "limit must be an integer from 1 to 50" }, 400, origin, log);
+  const limit = limitParam ?? 20;
   // No cursor is the FIRST page, not a cursor at the epoch: defaulting a
   // missing cursor to "0" filtered `updated_at < 0`, so a signed-in
   // student's first page was always empty and cross-device history never
@@ -186,7 +190,10 @@ export async function handleSupportThreadsList(request: Request, env: Env, sessi
   let cursor: { at: number; id: string } | null = null;
   if (rawCursor !== null) {
     const sep = rawCursor.indexOf(":");
-    const at = sep > 0 ? Number(rawCursor.slice(0, sep)) : NaN;
+    // Canonical digits only: Number() read a 1e12/0x10 stamp as a
+    // cursor this route never minted.
+    const stamp = sep > 0 ? rawCursor.slice(0, sep) : "";
+    const at = /^(0|[1-9]\d*)$/.test(stamp) ? Number(stamp) : NaN;
     const id = sep > 0 ? rawCursor.slice(sep + 1) : "";
     if (!Number.isSafeInteger(at) || at <= 0 || !id) {
       return json({ error: "Invalid cursor" }, 400, origin, log);
