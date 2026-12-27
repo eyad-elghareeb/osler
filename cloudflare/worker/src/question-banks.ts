@@ -1345,8 +1345,13 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
   // Custom-test filters from the topic selector. Repeated params, because
   // chapter and tag names may themselves contain commas. Bounded so a
   // crafted URL cannot turn into an unbounded bind list.
-  const chapters = [...new Set(ctx.url.searchParams.getAll("chapter").slice(0, 100))].sort();
-  const tags = [...new Set(ctx.url.searchParams.getAll("tag").slice(0, 100))].sort();
+  const chapters = [...new Set(ctx.url.searchParams.getAll("chapter"))].sort();
+  const tags = [...new Set(ctx.url.searchParams.getAll("tag"))].sort();
+  // Past the bound the extra filters used to drop silently, so the
+  // test quietly covered fewer topics than picked. Refuse instead.
+  if (chapters.length > 100 || tags.length > 100) {
+    return ctx.json({ error: "Too many filters — at most 100 chapter and 100 tag filters", code: "too_many_filters" }, 400, ctx.origin, ctx.log);
+  }
   const difficulty = ctx.url.searchParams.get("difficulty");
   const random = ctx.url.searchParams.get("order") === "random";
   const clauses = ["status = 'published'"];

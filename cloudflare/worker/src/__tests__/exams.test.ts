@@ -394,13 +394,14 @@ describe("grading import normalization", () => {
     expect(grades.find((g) => g.questionId === "w1")?.feedback).toBe("second");
   });
 
-  it("caps feedback at 2000 chars and keeps optional feedback absent", () => {
-    const { grades } = normalizeGradingImport([
+  it("refuses feedback over 2000 chars instead of clipping, keeps optional feedback absent", () => {
+    const { grades, invalid } = normalizeGradingImport([
       { attemptId: "a1", questionId: "w1", score: 90, feedback: "x".repeat(3000) },
       { attemptId: "a1", questionId: "w2", score: 90, feedback: "   " },
     ]);
-    expect(grades[0].feedback).toHaveLength(2000);
-    expect(grades[1].feedback).toBeUndefined();
+    expect(grades).toHaveLength(1);
+    expect(invalid).toBe(1);
+    expect(grades[0].feedback).toBeUndefined();
   });
 
   it("truncates past the hard cap and reports the dropped tail as invalid", () => {
