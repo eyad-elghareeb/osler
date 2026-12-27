@@ -196,6 +196,13 @@ export function StudentPreviewDialog({
   packPath,
 }: StudentPreviewDialogProps) {
   const { t } = useI18n();
+  // Same trap as the editor's load effect: `t` changes identity when a lazy
+  // dictionary lands, and this effect resets the session - a dictionary
+  // arriving mid-preview would restart the student's attempt. Read t
+  // through a ref inside the effect; the JSX below still re-renders with
+  // the new strings.
+  const tRef = React.useRef(t);
+  tRef.current = t;
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [session, setSession] = React.useState<SessionData | null>(null);
@@ -233,11 +240,11 @@ export function StudentPreviewDialog({
         }
         if (cancelled) return;
         if (!raw) {
-          setError(t("admin.preview.empty"));
+          setError(tRef.current("admin.preview.empty"));
           return;
         }
         if (raw.length > MAX_PREVIEW_CHARS) {
-          setError(t("admin.preview.tooLarge"));
+          setError(tRef.current("admin.preview.tooLarge"));
           return;
         }
         try {
@@ -253,7 +260,7 @@ export function StudentPreviewDialog({
           const content = { ...adapted, type: resolved } as AnyContent;
           const sourceNode: ContentTreeNode | undefined = packPath ? {
             uid: itemId ?? "admin-preview",
-            title: title ?? t("admin.preview.title"),
+            title: title ?? tRef.current("admin.preview.title"),
             type: resolved,
             // packPath is a FOLDER. An older caller passed a data-file path,
             // which used to become ".../questions.json/" and 404 every image.
@@ -263,12 +270,12 @@ export function StudentPreviewDialog({
           } : undefined;
           const questions = contentToQuestions(content, itemId ?? "admin-preview", title ?? undefined, sourceNode);
           if (questions.length === 0) {
-            setError(t("admin.preview.noQuestions"));
+            setError(tRef.current("admin.preview.noQuestions"));
             return;
           }
           setSession({
             itemId: itemId ?? "admin-preview",
-            itemTitle: title || t("admin.preview.title"),
+            itemTitle: title || tRef.current("admin.preview.title"),
             packLang: lang ?? undefined,
             engine: resolved as EngineType,
             mode: "tutor",
@@ -290,7 +297,7 @@ export function StudentPreviewDialog({
             highlights: {},
           });
         } catch {
-          setError(t("admin.preview.parseFailed"));
+          setError(tRef.current("admin.preview.parseFailed"));
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -298,7 +305,7 @@ export function StudentPreviewDialog({
     };
     void load();
     return () => { cancelled = true; };
-  }, [open, body, itemId, title, engine, lang, packPath, t]);
+  }, [open, body, itemId, title, engine, lang, packPath]);
 
   const updateSession = React.useCallback((patch: (s: SessionData) => SessionData) => {
     setSession((prev) => (prev ? patch(prev) : prev));

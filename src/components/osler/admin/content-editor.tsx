@@ -130,6 +130,18 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   const identity = useAdminIdentity();
   const { toast } = useToast();
   const router = useRouter();
+  // `t` changes identity when a lazy dictionary lands (stringsVersion in
+  // i18n-provider), which on a loaded machine can be seconds after this
+  // editor opened. The load effect below must not re-run for that: it sets
+  // `loading`, the editor swaps to the loading screen, every open dialog
+  // unmounts, and an open student preview remounts afterwards with its
+  // press anchor expired (centre origin, session reset). The effect reads
+  // t/toast through refs - only for its error toast - so a dictionary
+  // arriving re-renders strings without reloading the document.
+  const tRef = React.useRef(t);
+  tRef.current = t;
+  const toastRef = React.useRef(toast);
+  toastRef.current = toast;
 
   const isRawMode = !id && !!rawR2Key;
 
@@ -968,14 +980,14 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       } catch (e: any) {
         if (!cancelled) {
           setLoadError(e?.message ?? null);
-          toast({ title: t("admin.toast.contentNotFound"), variant: "destructive" });
+          toastRef.current({ title: tRef.current("admin.toast.contentNotFound"), variant: "destructive" });
         }
       } finally {
         if (!cancelled) setLoading(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [id, rawR2Key, isRawMode, t, toast, computeParse, loadNonce]);
+  }, [id, rawR2Key, isRawMode, computeParse, loadNonce]);
 
   // Auto-pick the best initial editor mode for managed library content.
   React.useEffect(() => {
