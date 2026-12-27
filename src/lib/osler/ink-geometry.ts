@@ -281,14 +281,6 @@ export function velocityPressure(state: VelocityState, x: number, y: number, tim
 }
 
 /**
- * The outline of a stroke, as a closed polygon: down one side and back up the
- * other, each sample as wide as its pressure says. This is what turns the
- * pressure the pen records into a line the eye can see. A single sample comes
- * back as a small square, which draws as a dot.
- *
- * Points are in the caller's own units and widths come back in the same ones.
- */
-/**
  * How much wider a leaning pen draws. Upright (π/2) is 1; flat on the page (0)
  * is 1 + gain. Apple's pencil behaves this way: held up it draws a line, laid
  * over it shades a band.
@@ -298,69 +290,161 @@ export function tiltWidthFactor(altitude: number, gain: number): number {
   return 1 + gain * (1 - a / (Math.PI / 2));
 }
 
-export function strokeOutline(
+/**
+ * A flat nib (chisel, highlighter) swept along a stroke, as the union of the
+ * little quads between consecutive samples: each sample contributes the nib
+ * segment itself (centre ± half width along the nib's fixed angle), and the
+ * quad between two samples is exactly the area that segment covered moving
+ * from one to the other.
+ *
+ * Why not one outline polygon down one side and back up the other? That
+ * polygon crosses itself whenever the hand loops, retraces or writes over
+ * its own line, and a self-crossing polygon filled the usual (nonzero) way
+ * cancels where the winding reverses — whole bands of the stroke vanished
+ * where it overlapped itself, which is most of handwriting. Quads do not
+ * have that failure, with one care: quads whose winding runs one way must
+ * never share a fill with quads winding the other, or the overlap cancels
+ * again. So they come back in two groups by winding sign. Fill each group
+ * as one path (same-sign overlaps only add winding, so the union fills
+ * solid however often the stroke crosses itself) and paint the two groups
+ * over each other inside one opacity group, so a translucent marker does
+ * not darken where it overlaps itself either.
+ *
+ * A quad can still bow-tie when the hand reverses hard between two samples
+ * (its two long edges cross). Those are split at the crossing into the two
+ * triangles the sweep actually covered, each filed under its own winding.
+ *
+ * `pressures` are the caller's per-sample width factors, already carrying
+ * pressure, speed and tilt; they are read through `widthForPressure` exactly
+ * as the old outline read them, so a stroke keeps the weight it was drawn
+ * with. A single sample is the nib stamped once: a square turned to the
+ * nib's angle.
+ */
+export interface SweptNib {
+  /** Quads (and split triangles) winding one way, each a closed polygon. */
+  positive: Point[][];
+  /** The same, winding the other way. Paint over `positive`, never with it. */
+  negative: Point[][];
+}
+
+function signedArea(polygon: Point[]): number {
+  let area = 0;
+  for (let i = 0; i < polygon.length; i += 1) {
+    const a = polygon[i];
+    const b = polygon[(i + 1) % polygon.length];
+    area += a.x * b.y - b.x * a.y;
+  }
+  return area / 2;
+}
+
+/** Where segments a–b and c–d cross, if they cross properly (not just touch). */
+function segmentCrossing(a: Point, b: Point, c: Point, d: Point): Point | null {
+  const r = { x: b.x - a.x, y: b.y - a.y };
+  const s = { x: d.x - c.x, y: d.y - c.y };
+  const denom = r.x * s.y - r.y * s.x;
+  if (denom === 0) return null;
+  const t = ((c.x - a.x) * s.y - (c.y - a.y) * s.x) / denom;
+  const u = ((c.x - a.x) * r.y - (c.y - a.y) * r.x) / denom;
+  if (t <= 0 || t >= 1 || u <= 0 || u >= 1) return null;
+  return { x: a.x + t * r.x, y: a.y + t * r.y };
+}
+
+export function sweptNibQuads(
   points: Point[],
   pressures: number[],
   base: number,
-  min = 0.35,
-  max = 1.6,
-  curve = 1,
+  nibAngle: number,
   tapered = true,
-  nibAngle?: number,
-  /** The pen's tilt, one altitude per point in radians (π/2 upright). */
-  tilts?: number[],
-  /** How much a leaning pen widens the mark: 0 ignores tilt entirely. */
-  tiltGain = 0,
-): Point[] {
-  if (!points.length) return [];
+): SweptNib {
+  const out: SweptNib = { positive: [], negative: [] };
+  if (!points.length) return out;
   // A hand that lifts leaves almost no pressure, and a stroke that pinches to
   // nothing closes on itself with a ragged tail. A floor of a fifth of the
   // base width keeps the tip fine without letting it tear.
   const floor = Math.max(0.35, base * 0.18);
-  const widths = points.map((_, i) => {
-    const width = tapered ? widthForPressure(pressures[i] ?? 0.5, base, min, max, curve) : base;
-    // A pen held upright draws at its own width; laid over it spreads, which
-    // is the one thing tilt is for. No angles recorded means no change.
-    const lean = tiltGain && tilts?.length ? tiltWidthFactor(tilts[i] ?? Math.PI / 2, tiltGain) : 1;
-    return Math.max(width * lean, floor) / 2;
-  });
+  const halfAt = (i: number) => {
+    const width = tapered ? widthForPressure(pressures[i] ?? 0.5, base, 0.35, 1.6, 1) : base;
+    return Math.max(width, floor) / 2;
+  };
+  const nib = { x: Math.cos(nibAngle), y: Math.sin(nibAngle) };
   if (points.length === 1) {
     const [only] = points;
-    const half = widths[0];
-    return [
-      { x: only.x - half, y: only.y - half },
-      { x: only.x + half, y: only.y - half },
-      { x: only.x + half, y: only.y + half },
-      { x: only.x - half, y: only.y + half },
+    const half = halfAt(0);
+    const across = { x: -nib.y, y: nib.x };
+    const stamp = [
+      { x: only.x + (nib.x + across.x) * half, y: only.y + (nib.y + across.y) * half },
+      { x: only.x + (nib.x - across.x) * half, y: only.y + (nib.y - across.y) * half },
+      { x: only.x - (nib.x + across.x) * half, y: only.y - (nib.y + across.y) * half },
+      { x: only.x - (nib.x - across.x) * half, y: only.y - (nib.y - across.y) * half },
     ];
+    (signedArea(stamp) >= 0 ? out.positive : out.negative).push(stamp);
+    return out;
   }
-  const left: Point[] = [];
-  const right: Point[] = [];
-  // A round nib spreads its width across the path, so the offset follows the
-  // path's normal. A chisel is a flat edge held at one angle: the offset is
-  // that fixed direction whatever the hand does, which is why pulling along
-  // the nib draws thin and pulling across it draws broad.
-  const fixed = nibAngle === undefined ? null : { x: Math.cos(nibAngle), y: Math.sin(nibAngle) };
-  for (let i = 0; i < points.length; i += 1) {
-    let nx: number;
-    let ny: number;
-    if (fixed) {
-      nx = fixed.x;
-      ny = fixed.y;
-    } else {
-      const before = points[Math.max(0, i - 1)];
-      const after = points[Math.min(points.length - 1, i + 1)];
-      let dx = after.x - before.x;
-      let dy = after.y - before.y;
-      const length = Math.hypot(dx, dy) || 1;
-      nx = -dy / length;
-      ny = dx / length;
+  // Sparse samples (a fast flick) would leave straight facets on a curve, so
+  // long segments are subdivided along a Catmull-Rom through the samples.
+  // The deviation from the straight segment is clamped to a quarter nib, so
+  // a hard reversal rounds a little instead of spiking past the turn.
+  interface Sample { x: number; y: number; half: number }
+  const samples: Sample[] = [{ ...points[0], half: halfAt(0) }];
+  const step = Math.max(3, base * 0.6);
+  for (let i = 1; i < points.length; i += 1) {
+    const from = points[i - 1];
+    const to = points[i];
+    const length = Math.hypot(to.x - from.x, to.y - from.y);
+    const subdivisions = Math.min(10, Math.max(1, Math.ceil(length / step)));
+    const before = points[Math.max(0, i - 2)];
+    const after = points[Math.min(points.length - 1, i + 1)];
+    for (let j = 1; j <= subdivisions; j += 1) {
+      const t = j / subdivisions;
+      let x = from.x + (to.x - from.x) * t;
+      let y = from.y + (to.y - from.y) * t;
+      if (subdivisions > 1 && j < subdivisions) {
+        const t2 = t * t;
+        const t3 = t2 * t;
+        const cr = (p0: number, p1: number, p2: number, p3: number) =>
+          0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
+        const limit = base * 0.25;
+        const dx = Math.max(-limit, Math.min(limit, cr(before.x, from.x, to.x, after.x) - x));
+        const dy = Math.max(-limit, Math.min(limit, cr(before.y, from.y, to.y, after.y) - y));
+        x += dx;
+        y += dy;
+      }
+      samples.push({ x, y, half: halfAt(i - 1) + (halfAt(i) - halfAt(i - 1)) * t });
     }
-    const half = widths[i];
-    left.push({ x: points[i].x + nx * half, y: points[i].y + ny * half });
-    right.push({ x: points[i].x - nx * half, y: points[i].y - ny * half });
   }
-  return [...left, ...right.reverse()];
+  const file = (polygon: Point[]) => {
+    if (Math.abs(signedArea(polygon)) < 1e-9) return;
+    (signedArea(polygon) > 0 ? out.positive : out.negative).push(polygon);
+  };
+  for (let i = 1; i < samples.length; i += 1) {
+    const a = samples[i - 1];
+    const b = samples[i];
+    const leftA = { x: a.x + nib.x * a.half, y: a.y + nib.y * a.half };
+    const rightA = { x: a.x - nib.x * a.half, y: a.y - nib.y * a.half };
+    const leftB = { x: b.x + nib.x * b.half, y: b.y + nib.y * b.half };
+    const rightB = { x: b.x - nib.x * b.half, y: b.y - nib.y * b.half };
+    const crossing = segmentCrossing(leftA, leftB, rightA, rightB);
+    if (crossing) {
+      file([leftA, crossing, rightA]);
+      file([leftB, rightB, crossing]);
+    } else if (Math.abs(signedArea([leftA, leftB, rightB, rightA])) < Math.hypot(b.x - a.x, b.y - a.y) * Math.max(0.35, base * 0.04)) {
+      // Pulling along the nib itself sweeps a quad with no area: the edge
+      // has a thickness even when it travels along its own line, so the
+      // hairline is filed as a thin band around the segment instead of
+      // vanishing. A real chisel pulled along its edge still marks.
+      const length = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const perp = { x: (-(b.y - a.y) / length) * Math.max(0.35, base * 0.04), y: ((b.x - a.x) / length) * Math.max(0.35, base * 0.04) };
+      file([
+        { x: a.x + perp.x, y: a.y + perp.y },
+        { x: b.x + perp.x, y: b.y + perp.y },
+        { x: b.x - perp.x, y: b.y - perp.y },
+        { x: a.x - perp.x, y: a.y - perp.y },
+      ]);
+    } else {
+      file([leftA, leftB, rightB, rightA]);
+    }
+  }
+  return out;
 }
 
 /** The stroke's bounding box, for culling and for selection handles. */

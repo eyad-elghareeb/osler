@@ -85,6 +85,10 @@ export default function InkPreviewPage() {
     opacity: 1,
     tool,
     tapered: true,
+    // A flat nib only exists on a mark that recorded one: without this the
+    // preview drew the chisel through the round-pen path, so it could never
+    // show the chisel at all.
+    nib: tool === "chisel" || tool === "marker" ? Math.PI / 4 : undefined,
   };
   // The old path read no tilt, so the same stroke with none recorded is what it
   // drew. Same points, same pressures, same width: only the tilt differs.

@@ -100,6 +100,10 @@ interface AnnotationsBarProps {
   onRemovePreset?: (id: string) => void;
   /** Fade the whole bar out while writing/scrolling; it returns on idle. */
   hidden?: boolean;
+  /** Told when a panel (menu, pen options, palette, clear confirm) is open,
+   *  so the reader holds the chrome instead of fading it from under the
+   *  panel — and the panel does not resurface with the chrome on idle. */
+  onPanelsOpenChange?: (open: boolean) => void;
   labels: {
     toolbar: string;
     undo: string;
@@ -131,7 +135,7 @@ interface AnnotationsBarProps {
  *  and the bar has nothing to say about that. */
 export const AnnotationsBar = React.memo(function AnnotationsBar(props: AnnotationsBarProps) {
   const { lang } = useI18n();
-  const { tool, onTool, settings, onSettings, toolColours, canUndo, onUndo, onToggleMarks, inputMode, onInputMode, canClearPage, onClearPage, page, dock, onDock, presets = [], activePresetId, onPreset, onAddPreset, onRemovePreset, hidden = false, labels } = props;
+  const { tool, onTool, settings, onSettings, toolColours, canUndo, onUndo, onToggleMarks, inputMode, onInputMode, canClearPage, onClearPage, page, dock, onDock, presets = [], activePresetId, onPreset, onAddPreset, onRemovePreset, hidden = false, onPanelsOpenChange, labels } = props;
   const { colour, size, opacity } = settings;
 
   const [minimised, setMinimised] = React.useState(false);
@@ -229,8 +233,9 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
     setConfirmClear(false);
   }, [page, canClearPage]);
 
-  // Auto-hidden chrome is inert: a panel left open under it would
-  // resurface (confirm included) when the chrome returns.
+  // The reader holds the chrome while a panel is open, so this is only the
+  // belt to that brace: if the chrome ever does hide with a panel up, the
+  // panel (confirm included) must not resurface when the chrome returns.
   React.useEffect(() => {
     if (!hidden) return;
     setMenu(false);
@@ -238,6 +243,10 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
     setPalette(false);
     setConfirmClear(false);
   }, [hidden]);
+  const panelsOpen = menu || popover || palette || confirmClear;
+  React.useEffect(() => {
+    onPanelsOpenChange?.(panelsOpen);
+  }, [panelsOpen, onPanelsOpenChange]);
 
   const armed = tool !== "none";
 
@@ -601,9 +610,21 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
     <div
       aria-hidden={hidden || undefined}
       inert={hidden || undefined}
+      data-osler-chrome=""
       className={cn(
-        "pointer-events-none absolute inset-0 z-10 transition-opacity duration-300 motion-reduce:transition-none",
-        hidden && "opacity-0 [&_*]:!pointer-events-none",
+        // Hide a touch quicker than it returns, drifting toward the edge it
+        // is docked to; visibility flips only after the fade out, and back
+        // the moment the fade in starts, so it never blocks or flashes.
+        // The top bar runs the same timing, so the chrome moves as one.
+        "pointer-events-none absolute inset-0 z-10 [transition:opacity_320ms_ease-out,transform_320ms_ease-out,visibility_0s] motion-reduce:transition-none",
+        hidden &&
+          cn(
+            "invisible opacity-0 [transition:opacity_200ms_ease,transform_200ms_ease,visibility_0s_linear_200ms] [&_*]:!pointer-events-none",
+            dock.edge === "bottom" && "translate-y-2",
+            dock.edge === "top" && "-translate-y-2",
+            dock.edge === "left" && "-translate-x-2",
+            dock.edge === "right" && "translate-x-2",
+          ),
       )}
       style={{ "--osler-ink": colour } as React.CSSProperties}
       data-osler-stage=""

@@ -25,7 +25,7 @@ import {
   distanceToStroke,
   pointInPolygon,
   speedWidthFactor,
-  strokeOutline,
+  sweptNibQuads,
   strokeUnder,
   tiltWidthFactor,
   strokesInPolygon,
@@ -342,15 +342,18 @@ function smoothPath(outline: Array<[number, number]>): string {
   return `${d}Z`;
 }
 
-function pathFor(
+/** One path per winding group: a round nib is a single outline, a flat nib
+ *  is two (see sweptNibQuads). Callers paint them inside one opacity group
+ *  so overlaps never darken or cancel. */
+function pathsFor(
   mark: InkMark,
   box: { width: number; height: number },
   nibAngle: number,
   live = false,
-): string {
+): string[] {
   const { points, pressures } = mark;
   const count = Math.floor(points.length / 2);
-  if (!count) return "";
+  if (!count) return [];
   const size = Math.max(1, mark.width * box.width);
   // The lean of the pen widens the mark, per sample. getStroke takes ONE size
   // for the whole stroke and varies width only through the pressure it is
@@ -382,29 +385,28 @@ function pathFor(
 
   // The chisel is a FLAT edge held at one angle, and a round stroke cannot be
   // one: getStroke offsets along the path's normal, so a chisel drawn through
-  // it is only a fatter pen. `strokeOutline` takes the nib's angle and offsets
-  // every sample along that fixed direction - pulling along the nib draws thin,
-  // pulling across it draws broad, which is what a chisel does.
+  // it is only a fatter pen. `sweptNibQuads` sweeps the nib segment itself
+  // along the samples - pulling along the nib draws thin, pulling across it
+  // draws broad, which is what a chisel does - and returns the sweep as
+  // winding-grouped quads, because the single outline this used to draw
+  // crossed itself wherever the hand looped or wrote over its own line and
+  // the fill cancelled there, erasing bands of the stroke.
   // The highlighter has a real flat tip too, held at the same nib angle
   // the student set for the chisel: pulling along the edge draws the thin
   // line, across it the broad band — not a round pen made wide.
   // Only strokes recorded with a nib get the flat edge: a highlight drawn
   // before the real tip existed has no nib and must keep the round shape
   // it was drawn with, whatever the slider says now.
-  if ((mark.tool === "chisel" || mark.tool === "marker") && mark.nib !== undefined && pointsOut.length > 1) {
-    const outline = strokeOutline(
-      pointsOut,
-      pressuresOut,
-      size,
-      0.35,
-      1.6,
-      1,
-      mark.tapered !== false,
-      mark.nib,
-      mark.tilts,
-      tiltGainFor(mark.tool),
-    );
-    return smoothPath(outline.map((point) => [point.x, point.y] as [number, number]));
+  // Tilt is already inside pressuresOut (tiltAt above); the old outline
+  // applied it a second time, so a leaning chisel widened by the square of
+  // its lean. It is applied once now, like every other tool.
+  if ((mark.tool === "chisel" || mark.tool === "marker") && mark.nib !== undefined && pointsOut.length > 0) {
+    const swept = sweptNibQuads(pointsOut, pressuresOut, size, mark.nib, mark.tapered !== false);
+    const serialise = (quads: Point[][]) =>
+      quads
+        .map((quad) => `M ${quad.map((point) => `${point.x.toFixed(2)} ${point.y.toFixed(2)}`).join(" L ")} Z`)
+        .join(" ");
+    return [serialise(swept.positive), serialise(swept.negative)].filter(Boolean);
   }
   const taper = mark.tool === "pen" || mark.tool === "marker" || !mark.tool
     ? { start: TAPER_START_NIBS, end: TAPER_END_NIBS }
@@ -433,7 +435,7 @@ function pathFor(
     start: { taper: size * taper.start, cap: true },
     end: { taper: size * taper.end, cap: true },
   });
-  return smoothPath(outline as Array<[number, number]>);
+  return [smoothPath(outline as Array<[number, number]>)].filter(Boolean);
 }
 
 /**
@@ -441,7 +443,7 @@ function pathFor(
  *
  * The preview has to draw with the SAME function the app draws with - a copy of
  * the maths would be a picture of the maths, not of the app - so this renders
- * `pathFor` over a list of marks and nothing else. It is the component's own
+ * `pathsFor` over a list of marks and nothing else. It is the component's own
  * `<svg><path d=...>` markup, minus the pages, gestures and PDF behind it, so a
  * stroke drawn here is a stroke the reader would draw.
  *
@@ -471,12 +473,11 @@ export function InkStrokePreview({
       data-walkthrough="ink-preview-svg"
     >
       {marks.map((mark) => (
-        <path
-          key={mark.id}
-          d={pathFor(mark, { width, height }, mark.nib ?? 0)}
-          fill={mark.colour}
-          opacity={mark.opacity}
-        />
+        <g key={mark.id} opacity={mark.opacity}>
+          {pathsFor(mark, { width, height }, mark.nib ?? 0).map((d, index) => (
+            <path key={index} d={d} fill={mark.colour} stroke="none" />
+          ))}
+        </g>
       ))}
     </svg>
   );
@@ -506,15 +507,13 @@ const MarkPath = React.memo(function MarkPath({
   nibAngle: number;
   selected: boolean;
 }) {
-  const d = React.useMemo(() => pathFor(mark, { width, height }, nibAngle), [mark, width, height]);
+  const paths = React.useMemo(() => pathsFor(mark, { width, height }, nibAngle), [mark, width, height]);
   return (
-    <path
-      d={d}
-      fill={mark.colour}
-      stroke="none"
-      opacity={mark.opacity}
-      className={selected ? "osler-ink-selected" : undefined}
-    />
+    <g opacity={mark.opacity} className={selected ? "osler-ink-selected" : undefined}>
+      {paths.map((d, index) => (
+        <path key={index} d={d} fill={mark.colour} stroke="none" />
+      ))}
+    </g>
   );
 });
 
@@ -578,7 +577,7 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
    *  pencil moves, and where it last was. Written to directly on the DOM rather
    *  than through state, because a React render per pointer sample is the thing
    *  that made the pen feel heavy. */
-  const wetRefs = React.useRef(new Map<number, SVGPathElement>());
+  const wetRefs = React.useRef(new Map<number, SVGGElement>());
   const wet = React.useRef<{ page: number; d: string; x: number; y: number; width: number } | null>(null);
   const wetFrame = React.useRef<number | null>(null);
   /** The browser's predicted next sample, for the wet stroke only: drawing
@@ -614,8 +613,8 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
     const state = wet.current;
     const current = draftRef.current;
     if (!state || !current) return;
-    const path = wetRefs.current.get(state.page);
-    if (!path) return;
+    const group = wetRefs.current.get(state.page);
+    if (!group) return;
     const box = pages.find((candidate) => candidate.page === state.page);
     if (!box) return;
     // The wet stroke is the finished mark's own outline, recomputed from the
@@ -647,13 +646,22 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
         speeds: [...(preview.speeds ?? []), 0],
       };
     }
-    path.setAttribute("d", pathFor(preview, box, nibAngleRef.current, true));
-    path.setAttribute("fill", current.colour);
-    // No stroke: the committed mark is a filled outline with no outline of its
-    // own, and a 0.75px stroke on the wet path made a stroke look heavier while
-    // it was being drawn than it did the moment the pencil lifted.
-    path.setAttribute("stroke", "none");
-    path.setAttribute("opacity", String(current.opacity));
+    // The wet stroke is the committed mark's own paths - one outline for a
+    // round nib, the two winding groups for a flat one - inside one opacity
+    // group, so a chisel crossing itself mid-stroke already looks like the
+    // mark it will become instead of changing shape at lift.
+    const paths = pathsFor(preview, box, nibAngleRef.current, true);
+    group.setAttribute("opacity", String(current.opacity));
+    for (let index = 0; index < group.children.length; index += 1) {
+      const path = group.children[index];
+      path.setAttribute("d", paths[index] ?? "");
+      path.setAttribute("fill", current.colour);
+      // No stroke: the committed mark is a filled shape with no outline of
+      // its own, and a 0.75px stroke on the wet path made a stroke look
+      // heavier while it was being drawn than it did the moment the pencil
+      // lifted.
+      path.setAttribute("stroke", "none");
+    }
   }, [pages]);
 
   const scheduleWet = React.useCallback(() => {
@@ -668,8 +676,8 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
     }
     const state = wet.current;
     if (state) {
-      const path = wetRefs.current.get(state.page);
-      if (path) path.setAttribute("d", "");
+      const group = wetRefs.current.get(state.page);
+      if (group) for (const path of group.children) path.setAttribute("d", "");
     }
     wet.current = null;
   }, []);
@@ -1053,8 +1061,8 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
       // One render to give the wet path its colour and opacity; from here the
       // stroke is written straight to that element.
       setDraft(next);
-      for (const [page, path] of wetRefs.current) {
-        if (page !== hit.box.page) path.setAttribute("d", "");
+      for (const [page, group] of wetRefs.current) {
+        if (page !== hit.box.page) for (const path of group.children) path.setAttribute("d", "");
       }
       wet.current = {
         page: hit.box.page,
@@ -1437,18 +1445,19 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
                 selected={selected.includes(mark.id)}
               />
             ))}
-            {/* The wet stroke is one path this component writes to directly,
-                one segment per frame, so no React render happens while the
-                pencil is moving. */}
-            <path
+            {/* The wet stroke is written straight to these paths, once per
+                frame, so no React render happens while the pencil is moving.
+                Two paths: a flat nib's two winding groups; a round nib uses
+                the first and leaves the second empty. */}
+            <g
               ref={(node) => {
                 if (node) wetRefs.current.set(box.page, node);
                 else wetRefs.current.delete(box.page);
               }}
-              fill="none"
-              stroke="none"
-              strokeLinejoin="round"
-            />
+            >
+              <path fill="none" stroke="none" strokeLinejoin="round" />
+              <path fill="none" stroke="none" strokeLinejoin="round" />
+            </g>
             {/* The guide sits above the stroke: it is the straight edge being
                 drawn along, not part of the mark. Grey with a light halo so it
                 reads on white paper and over a highlight alike. */}
