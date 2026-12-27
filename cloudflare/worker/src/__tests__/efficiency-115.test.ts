@@ -225,6 +225,18 @@ describe("qbank-analysis step state fold", () => {
     expect(noBatches).toBeNull();
   });
 
+  it("a database without the users table still refuses another cohort first", async () => {
+    const db = env.DB as any;
+    await db.prepare("ALTER TABLE users RENAME TO users_eff115").run();
+    try {
+      // The folded statement touches the key table; the fallback keeps
+      // the scope refusal ahead of it, as the separate reads did.
+      expect(await loadAnalysisStepState(countingDb, "eff115-run", scope({ cohort: "eff115-2028" }), "eff115-admin")).toBeNull();
+    } finally {
+      await db.prepare("ALTER TABLE users_eff115 RENAME TO users").run();
+    }
+  });
+
   it("no stored key and no checks answer nulls, not refusals", async () => {
     const state = await loadAnalysisStepState(countingDb, "eff115-run-fresh", scope({}), "eff115-nobody");
     expect(state?.encryptedKey).toBeNull();

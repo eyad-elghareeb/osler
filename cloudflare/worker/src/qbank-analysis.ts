@@ -451,7 +451,7 @@ async function loadRunInScope(env: any, id: string, scope: CohortScope): Promise
 
 export interface AnalysisStepState {
   run: RunRow;
-  bank: { db_binding: string; table_name: string; name: string };
+  bank: { db_binding: string; table_name: string; name: string } | null;
   encryptedKey: string | null;
   last: string | null;
 }
@@ -465,7 +465,10 @@ export interface AnalysisStepState {
  * bank columns ride the join, the key and the resume point ride as
  * scalars. Scope refusals are the scoped read's own: another
  * cohort's run is still "not found", and a bank deleted under a run
- * now answers that same not-found instead of a separate bank 404.
+ * now answers that same not-found instead of a separate bank 404. A
+ * database missing one of the folded tables (a fixture, a
+ * half-migrated instance) falls back to the separate reads, so the
+ * scope refusal still lands before the key table is touched.
  *
  * Exported for the statement-count test.
  */
@@ -476,17 +479,32 @@ export async function loadAnalysisStepState(
   userId: string | null,
 ): Promise<AnalysisStepState | null> {
   const { clause, params } = runScopeClause(scope);
-  const row = await db.prepare(
-    `SELECT r.*,
-            b.db_binding AS bank_db_binding,
-            b.table_name AS bank_table_name,
-            b.name AS bank_name_col,
-            (SELECT gemini_api_key FROM users WHERE id = ?) AS step_gemini_api_key,
-            (SELECT MAX(question_id) FROM qbank_analysis_checks WHERE run_id = r.id) AS step_last
-       FROM qbank_analysis_runs r
-       JOIN question_banks b ON b.id = r.bank_id
-      WHERE r.id = ?${clause}`,
-  ).bind(userId, runId, ...params).first<any>();
+  let row: any;
+  try {
+    row = await db.prepare(
+      `SELECT r.*,
+              b.db_binding AS bank_db_binding,
+              b.table_name AS bank_table_name,
+              b.name AS bank_name_col,
+              (SELECT gemini_api_key FROM users WHERE id = ?) AS step_gemini_api_key,
+              (SELECT MAX(question_id) FROM qbank_analysis_checks WHERE run_id = r.id) AS step_last
+         FROM qbank_analysis_runs r
+         JOIN question_banks b ON b.id = r.bank_id
+        WHERE r.id = ?${clause}`,
+    ).bind(userId, runId, ...params).first<any>();
+  } catch {
+    const run = await loadRunInScope({ DB: db }, runId, scope);
+    if (!run) return null;
+    const bank = await loadBank({ DB: db }, run.bank_id);
+    const keyRow = (await db.prepare("SELECT gemini_api_key FROM users WHERE id = ?").bind(userId).first()) as { gemini_api_key?: string | null } | null;
+    const last = (await db.prepare("SELECT MAX(question_id) AS last FROM qbank_analysis_checks WHERE run_id = ?").bind(runId).first()) as { last?: string | null } | null;
+    return {
+      run,
+      bank: bank ? { db_binding: bank.db_binding, table_name: bank.table_name, name: bank.name } : null,
+      encryptedKey: keyRow?.gemini_api_key ?? null,
+      last: last?.last ?? null,
+    };
+  }
   if (!row) return null;
   const { bank_db_binding, bank_table_name, bank_name_col, step_gemini_api_key, step_last, ...run } = row;
   return {
@@ -601,6 +619,7 @@ async function step(ctx: AnalysisCtx, runId: string): Promise<Response> {
   if (run.status === "paused") return json({ error: "Run is paused", run: runView(run) }, 409, origin, log);
   if (run.status === "done") return json({ run: runView(run), remaining: 0, added: 0 }, 200, origin, log);
 
+  if (!bank) return json({ error: "Bank not found" }, 404, origin, log);
   const db = questionBankDb(env, bank.db_binding);
   if (!db) return json({ error: `This Worker has no binding named ${bank.db_binding}` }, 400, origin, log);
 
