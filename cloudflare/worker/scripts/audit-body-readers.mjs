@@ -23,8 +23,11 @@
  * Acceptable guards, in the forms this codebase actually uses:
  *   1. readBodyOrNull instead of a throwing reader,
  *   2. `if (!body)` / `if (!body || …)` on the following lines,
- *   3. `.catch(…)` attached to the call (the body is optional there),
- *   4. an inline try/catch that answers a 4xx.
+ *   3. `.catch(bodyFallback(…))` attached to the call (the body is
+ *      optional there — a plain `.catch(() => null)` / `({})` also
+ *      swallows a BodyRefusalError, proceeding on defaults the caller
+ *      never chose, and is a failure anywhere in the worker),
+ *   4. an inline try/catch that answers a 4xx or rethrows the refusal.
  * All four are recognised — an audit that flags correct code stops being read.
  *
  * ── Why this reads every source file, one file at a time ────────────────────
@@ -123,11 +126,11 @@ let checked = 0;
 let checkedHelpers = 0;
 
 const GUARDED_HELPERS = new Map([
-  ["readBodyOrNull", /try\s*\{\s*return await readJson\(request\);\s*\}\s*catch\s*\{\s*return null;/s],
-  ["readTelemetryBody", /try\s*\{[\s\S]*?await readJsonBody\(request, TELEMETRY_BODY_MAX_BYTES\)[\s\S]*?catch[\s\S]*?413 : 400/],
-  ["handleSupportThreadsList", /const body = await readJsonBody\(request, SUPPORT_BODY_MAX_BYTES\)\.catch\(\(\) => null\);/],
-  ["handleSupportTicketsStatus", /const body = await readJsonBody\(request, SUPPORT_BODY_MAX_BYTES\)\.catch\(\(\) => null\);/],
-  ["handleSupportTicketCreate", /try\s*\{\s*body = await readJsonBody\(request, TICKET_BODY_MAX_BYTES\);\s*\}\s*catch[\s\S]*?tooLarge \? 413 : 400/],
+  ["readBodyOrNull", /try\s*\{\s*return await readJson\(request\);\s*\}\s*catch\s*\(error\)\s*\{[\s\S]*?rethrowBodyRefusal\(error\);[\s\S]*?return null;/s],
+  ["readTelemetryBody", /try\s*\{[\s\S]*?await readJsonBody\(request, TELEMETRY_BODY_MAX_BYTES\)[\s\S]*?catch[\s\S]*?BodyRefusalError[\s\S]*?status: 400/],
+  ["handleSupportThreadsList", /const body = await readJsonBody\(request, SUPPORT_BODY_MAX_BYTES\)\.catch\(bodyFallback\(null\)\);/],
+  ["handleSupportTicketsStatus", /const body = await readJsonBody\(request, SUPPORT_BODY_MAX_BYTES\)\.catch\(bodyFallback\(null\)\);/],
+  ["handleSupportTicketCreate", /try\s*\{\s*body = await readJsonBody\(request, TICKET_BODY_MAX_BYTES\);\s*\}\s*catch[\s\S]*?BodyRefusalError[\s\S]*?400,/],
 ]);
 
 const validatedHelpers = new Set();
@@ -187,6 +190,28 @@ for (const file of files) {
     failures.push(
       `${route} (${file.file.slice(SRC.length)} L${i + 1}) calls the throwing ${reader} with no guard — a malformed body answers 500`,
     );
+  }
+}
+
+// A refusal swallowed anywhere — not only on user-facing routes —
+// proceeds on defaults: reindex-all, publish-with-defaults, delete-
+// every-subscription. The plain fallback catch and the bare try/catch
+// swallow around a body reader are therefore failures worker-wide.
+const SWALLOW = [
+  /\breadJson(?:Large|Body)?\([^)]*\)\.catch\(\(\) =>/,
+  /try \{[^}]*\breadJson(?:Large|Body)?\([^}]*\} catch \{[^}]*\}/,
+];
+for (const file of files) {
+  // The seam's clone reads only resolve scope; a refused clone
+  // classifies as no cohort and the route's own read of the original
+  // re-raises the refusal before any action, so nothing proceeds on
+  // defaults there. Every other file is held to the rule.
+  if (file.file.endsWith("seam-identities.ts")) continue;
+  const text = file.lines.join("\n");
+  for (const pattern of SWALLOW) {
+    for (const match of text.matchAll(new RegExp(pattern.source, "g"))) {
+      failures.push(`${file.file.slice(SRC.length)} swallows a body refusal: ${match[0].slice(0, 110)}`);
+    }
   }
 }
 

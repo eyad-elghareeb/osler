@@ -39,6 +39,7 @@ import {
 import { decryptField } from "./core";
 import { voiceCounters } from "./voice-protocol";
 import { pathUnder } from "./shared/path";
+import { bodyFallback } from "./http";
 
 /** Lazily created, like the assistant's own tables: deploying this needs no
  *  migration step, and an instance that never uses voice carries one empty
@@ -141,7 +142,7 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   // ignored. The admin chooses the voice model per instance, whoever pays -
   // a student-funded session on a different model than the admin configured
   // is how the panel's model, rate and budget stop describing what runs.
-  await ctx.readJson(request).catch(() => null);
+  await ctx.readJson(request).catch(bodyFallback(null));
 
   // ── Who pays ──
   //

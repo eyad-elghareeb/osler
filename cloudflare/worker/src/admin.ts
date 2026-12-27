@@ -38,7 +38,7 @@ import { emailProviderName, emailProviderReady, sendEmail, testEmail } from "./e
 import { grantEntitlement, listEntitlements, parseBillingSettings, parseGrant, readEntitlementsForUser, resolveAccess, revokeEntitlement } from "./entitlements";
 import { Env, Logger, Session, SessionRow, UserRow } from "./env";
 import { ensureExamSchema, examAdminStats, examAttemptsForUser, examDb, handleExamAdminRoutes, type ExamRouteCtx } from "./exams";
-import { SECURITY_HEADERS, clampPageSize, clientIp, cors, json, jsonDepth, readBodyOrNull, readJson, readJsonBody, readJsonLarge, requestBodyText, validate } from "./http";
+import { SECURITY_HEADERS, clampPageSize, clientIp, cors, json, jsonDepth, bodyFallback, BodyRefusalError, readBodyOrNull, readJson, rethrowBodyRefusal, readJsonBody, readJsonLarge, requestBodyText, validate } from "./http";
 import { imageDimensions, imageTooLargeMessage } from "./image-probe";
 import { isFolderIconName } from "./folder-icons";
 import { instanceHealth } from "./instance-health";
@@ -297,7 +297,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       return json(await searchStatus(env.DB, cohortOf(env), { ceilingBytes }), 200, origin, { ...log, cacheControl: "no-store" });
     }
     if (request.method === "POST" && path === "/v1/admin/search/reindex") {
-      const body = await readJson(request).catch(() => ({} as any));
+      const body = await readJson(request).catch(bodyFallback({} as any));
       const requested = typeof body?.category === "string" ? body.category.trim() : "";
       const categories = requested ? [requested] : [...SEARCH_CATEGORIES];
       const results: Array<Record<string, unknown>> = [];
@@ -422,7 +422,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     }
     if (request.method === "POST" && path === "/v1/admin/cohorts") {
       if (!actor.isInstance) return forbidden();
-      const parsed = parseCreateCohort(await readJson(request).catch(() => null));
+      const parsed = parseCreateCohort(await readJson(request).catch(bodyFallback(null)));
       if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
       const value = parsed.value;
       const at = now();
@@ -446,7 +446,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       if (!cohortId || cohortId === SHARED_COHORT) return json({ error: "No such cohort", code: "cohort_unknown" }, 404, origin, log);
       const cohort = await env.DB.prepare("SELECT id, status FROM cohorts WHERE id = ?").bind(cohortId).first<{ id: string; status: string }>().catch(() => null);
       if (!cohort) return json({ error: "No such cohort", code: "cohort_unknown" }, 404, origin, log);
-      const parsed = parseCreateSemester(await readJson(request).catch(() => null), cohortId);
+      const parsed = parseCreateSemester(await readJson(request).catch(bodyFallback(null)), cohortId);
       if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
       const value = parsed.value;
       const at = now();
@@ -488,7 +488,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       if (!cohortId || cohortId === SHARED_COHORT) return json({ error: "No such cohort", code: "cohort_unknown" }, 404, origin, log);
       const existing = await env.DB.prepare("SELECT id, starts_on, ends_on FROM cohorts WHERE id = ?").bind(cohortId).first<{ id: string; starts_on: string | null; ends_on: string | null }>().catch(() => null);
       if (!existing) return json({ error: "No such cohort", code: "cohort_unknown" }, 404, origin, log);
-      const parsed = parseCohortPatch(await readJson(request).catch(() => null), { startsOn: existing.starts_on, endsOn: existing.ends_on });
+      const parsed = parseCohortPatch(await readJson(request).catch(bodyFallback(null)), { startsOn: existing.starts_on, endsOn: existing.ends_on });
       if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
       if (parsed.value.status !== undefined && !actor.isInstance) return forbidden();
       await applyPatch("cohorts", cohortId, parsed.value);
@@ -503,7 +503,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       const existing = await env.DB.prepare("SELECT id, cohort_id, starts_on, ends_on FROM semesters WHERE id = ?").bind(semesterId).first<{ id: string; cohort_id: string; starts_on: string | null; ends_on: string | null }>().catch(() => null);
       if (!existing) return json({ error: "No such semester", code: "semester_unknown" }, 404, origin, log);
       if (!actor.canManageBatch(existing.cohort_id)) return forbidden();
-      const parsed = parseCohortPatch(await readJson(request).catch(() => null), { startsOn: existing.starts_on, endsOn: existing.ends_on });
+      const parsed = parseCohortPatch(await readJson(request).catch(bodyFallback(null)), { startsOn: existing.starts_on, endsOn: existing.ends_on });
       if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
       await applyPatch("semesters", semesterId, parsed.value);
       await auditLog(env, session.user.id, "update_semester", semesterId, { cohortId: existing.cohort_id, ...parsed.value }, log);
@@ -538,7 +538,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       return json({ grants: (rows.results ?? []).map(grantView), scope: { global: actor.scope.global, batches: actor.batches, instance: actor.isInstance } }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/staff-grants") {
-      const parsed = parseGrantInput(await readJson(request).catch(() => null));
+      const parsed = parseGrantInput(await readJson(request).catch(bodyFallback(null)));
       if (!parsed.ok) return json({ error: parsed.error, code: parsed.code }, 400, origin, log);
       const grant = parsed.value;
       if (!actor.mayGrant(grant.role, grant.cohortId)) return forbidden();
@@ -1720,7 +1720,7 @@ function parseAuditDetail(raw: unknown): unknown {
 
       if (action === "" && request.method === "POST") {
         let body: any;
-        try { body = await readJson(request); } catch { return json({ error: "Invalid JSON body" }, 400, origin, log); }
+        try { body = await readJson(request); } catch (error) { rethrowBodyRefusal(error); return json({ error: "Invalid JSON body" }, 400, origin, log); }
         const key = typeof body.key === "string" ? body.key.trim() : "";
         const keyError = contentWriteKeyError(key);
         if (keyError) return json({ error: keyError }, 400, origin, log);
@@ -1863,7 +1863,7 @@ function parseAuditDetail(raw: unknown): unknown {
 
       if (action === "/complete" && request.method === "POST") {
         let body: any;
-        try { body = await readJson(request); } catch { return json({ error: "Invalid JSON body" }, 400, origin, log); }
+        try { body = await readJson(request); } catch (error) { rethrowBodyRefusal(error); return json({ error: "Invalid JSON body" }, 400, origin, log); }
         const key = typeof body.key === "string" ? body.key.trim() : "";
         const uploadId = typeof body.uploadId === "string" ? body.uploadId : "";
         const keyError = contentWriteKeyError(key);
@@ -1922,7 +1922,7 @@ function parseAuditDetail(raw: unknown): unknown {
 
       if (action === "/abort" && request.method === "POST") {
         let body: any;
-        try { body = await readJson(request); } catch { return json({ error: "Invalid JSON body" }, 400, origin, log); }
+        try { body = await readJson(request); } catch (error) { rethrowBodyRefusal(error); return json({ error: "Invalid JSON body" }, 400, origin, log); }
         const key = typeof body.key === "string" ? body.key.trim() : "";
         const uploadId = typeof body.uploadId === "string" ? body.uploadId : "";
         const keyError = contentWriteKeyError(key);
@@ -2170,7 +2170,7 @@ function parseAuditDetail(raw: unknown): unknown {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
-      const body = await readJson(request).catch(() => null);
+      const body = await readJson(request).catch(bodyFallback(null));
       const ledger: OpLedger = ledgerFrom(env);
       // Two heads per key (staged + published) and one body read for a JSON
       // pack, so three subrequests a key with headroom left for the response.
@@ -2918,7 +2918,7 @@ function parseAuditDetail(raw: unknown): unknown {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       let raw: any = {};
-      try { raw = await readJson(request); } catch { raw = {}; }
+      try { raw = await readJson(request); } catch (error) { rethrowBodyRefusal(error); raw = {}; }
       let scope: { scope: string; cat: string } | null = null;
       try {
         scope = parseBackfillScope(raw?.prefix);
@@ -3031,7 +3031,7 @@ function parseAuditDetail(raw: unknown): unknown {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       let raw: any = {};
-      try { raw = await readJson(request); } catch { raw = {}; }
+      try { raw = await readJson(request); } catch (error) { rethrowBodyRefusal(error); raw = {}; }
       let scope: { scope: string; cat: string } | null = null;
       try {
         scope = parseBackfillScope(raw?.prefix);
@@ -3157,7 +3157,7 @@ function parseAuditDetail(raw: unknown): unknown {
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       let raw: any = {};
-      try { raw = await readJson(request); } catch { raw = {}; }
+      try { raw = await readJson(request); } catch (error) { rethrowBodyRefusal(error); raw = {}; }
       let parsed: { from: string; to: string; fromCat: string; toCat: string };
       try {
         parsed = parseCopyPrefix(raw?.from, raw?.to);
@@ -3284,7 +3284,7 @@ function parseAuditDetail(raw: unknown): unknown {
         if (err instanceof Error && /too large/i.test(err.message)) {
           return json({ errors: ["Request body exceeds the 30MB limit"] }, 200, origin, log);
         }
-        return json({ errors: ["Invalid JSON body"] }, 200, origin, log);
+        return json({ errors: [err instanceof BodyRefusalError ? err.message : "Invalid JSON body"] }, 200, origin, log);
       }
       const ct = typeof body.contentType === "string" ? body.contentType : "";
       if (!["quiz","bank","flashcard","written","mixed","osce","library","video","exam"].includes(ct)) return json({ error: "Invalid content type" }, 400, origin, log);
@@ -3379,7 +3379,7 @@ function parseAuditDetail(raw: unknown): unknown {
         if (err instanceof Error && /too large/i.test(err.message)) {
           return json({ error: "Request body exceeds the 30MB limit" }, 413, origin, log);
         }
-        return json({ error: "Invalid JSON body" }, 400, origin, log);
+        return json({ error: err instanceof BodyRefusalError ? err.message : "Invalid JSON body" }, 400, origin, log);
       }
       if (!body.contentType || !["quiz","bank","flashcard","written","mixed","osce","library","video","exam"].includes(body.contentType)) return json({ error: "Invalid content type" }, 400, origin, log);
       // A named scope that is not a string used to read as unnamed, so
@@ -3456,7 +3456,7 @@ function parseAuditDetail(raw: unknown): unknown {
         if (err instanceof Error && /too large/i.test(err.message)) {
           return json({ error: "Request body exceeds the 12MB limit — import in smaller batches" }, 413, origin, log);
         }
-        return json({ error: "Invalid JSON body" }, 400, origin, log);
+        return json({ error: err instanceof BodyRefusalError ? err.message : "Invalid JSON body" }, 400, origin, log);
       }
       const packs: unknown[] = Array.isArray(payload?.packs) ? payload.packs : [];
       if (!packs.length || packs.length > 10) return json({ error: "packs must be an array of 1-10 bundle entries" }, 400, origin, log);
@@ -4074,7 +4074,7 @@ function parseAuditDetail(raw: unknown): unknown {
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         if (!canPublishObject && obj.created_by !== session.user.id) return forbidden();
         let expected: unknown;
-        try { const b: any = await readJson(request.clone()); expected = b?.expectedUpdatedAt; } catch { expected = undefined; }
+        try { const b: any = await readJson(request.clone()); expected = b?.expectedUpdatedAt; } catch (error) { rethrowBodyRefusal(error); expected = undefined; }
         try {
           const res = await syncDraftFromLive(
             {
@@ -4139,7 +4139,7 @@ function parseAuditDetail(raw: unknown): unknown {
         // queued the notification, allowMove/force: "true" silently did
         // neither. Absent (or an empty body) keeps each default.
         let publishBody: any = {};
-        try { publishBody = await readJson(request.clone()); } catch {}
+        try { publishBody = await readJson(request.clone()); } catch (error) { rethrowBodyRefusal(error); }
         {
           const b: any = publishBody ?? {};
           // A non-string targetPath used to read as unnamed and publish
@@ -4197,7 +4197,7 @@ function parseAuditDetail(raw: unknown): unknown {
         // Same real-boolean rule as publish above: silent: "true" used
         // to queue the notification anyway.
         let approveBody: any = {};
-        try { approveBody = await readJson(request.clone()); } catch {}
+        try { approveBody = await readJson(request.clone()); } catch (error) { rethrowBodyRefusal(error); }
         {
           const b: any = approveBody ?? {};
           // A non-string targetPath used to read as unnamed and publish
@@ -4246,7 +4246,7 @@ function parseAuditDetail(raw: unknown): unknown {
         // validating it reported every article as invalid.
         if (obj.content_type === "library") return json({ errors: [] }, 200, origin, log);
         let body: string | null = null;
-        try { const parsed: any = await readJsonLarge(request.clone()); if (typeof parsed.body === "string") body = parsed.body; } catch {}
+        try { const parsed: any = await readJsonLarge(request.clone()); if (typeof parsed.body === "string") body = parsed.body; } catch (error) { rethrowBodyRefusal(error); }
         if (body == null) body = await r2Get(env, r2Draft(obj.r2_key_base));
         if (body == null) return json({ errors: ["Draft is empty"] }, 200, origin, log);
         let parsed: any;
@@ -4444,7 +4444,7 @@ function parseAuditDetail(raw: unknown): unknown {
 
   if (path === "/v1/admin/invites" && request.method === "POST") {
     if (!actor.isInstance && !actor.batches.some((c) => actor.canManageBatch(c))) return forbidden();
-    const body = await readJson(request).catch(() => null);
+    const body = await readJson(request).catch(bodyFallback(null));
     const parsed = parseMintInvite(body, now());
     if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
     if (!actor.canManageBatch(parsed.value.cohortId)) return forbidden();
@@ -4467,7 +4467,7 @@ function parseAuditDetail(raw: unknown): unknown {
 
   if (path === "/v1/admin/invites/revoke" && request.method === "POST") {
     if (!actor.isInstance && !actor.batches.some((c) => actor.canManageBatch(c))) return forbidden();
-    const body = await readJson(request).catch(() => null);
+    const body = await readJson(request).catch(bodyFallback(null));
     const inviteId = typeof body?.id === "string" ? body.id : "";
     if (!inviteId) return json({ error: "id is required" }, 400, origin, log);
     const inviteRow = await env.DB.prepare("SELECT cohort_id FROM invites WHERE id = ?").bind(inviteId).first<{ cohort_id: string }>().catch(() => null);
@@ -4495,7 +4495,7 @@ function parseAuditDetail(raw: unknown): unknown {
 
   if (path === "/v1/admin/access/requests/decide" && request.method === "POST") {
     if (!actor.isInstance && !actor.batches.some((c) => actor.canManageBatch(c))) return forbidden();
-    const body = await readJson(request).catch(() => null);
+    const body = await readJson(request).catch(bodyFallback(null));
     const requestId = typeof body?.id === "string" ? body.id : "";
     const decision = body?.decision === "approve" ? "approve" : body?.decision === "deny" ? "deny" : "";
     if (!requestId || !decision) return json({ error: "id and decision (approve or deny) are required" }, 400, origin, log);
@@ -4594,7 +4594,7 @@ function parseAuditDetail(raw: unknown): unknown {
   if ((path === "/v1/admin/access/semester-requests/decide" || semesterDecideAlias) && request.method === "POST") {
     const batches = semesterRequestBatches(actor);
     if (batches !== null && batches.length === 0) return forbidden();
-    const body = await readJson(request).catch(() => null);
+    const body = await readJson(request).catch(bodyFallback(null));
     // Two spellings, one decision: the Access queue's
     // `{ id, decision }` body, and the panel's per-request
     // `/semester-requests/<id>/approve|reject`.

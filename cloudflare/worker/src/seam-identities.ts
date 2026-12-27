@@ -272,6 +272,9 @@ async function firstOrMissingTable<T>(env: Env, sql: string, bind: string): Prom
  *  still the authority for what it answers. */
 async function supportBodyTokenCohort(env: Env, request: Request, path: string): Promise<string | null> {
   let body: { accessTokens?: unknown } | null = null;
+  // A refused clone (oversized, duplicate key) classifies as no cohort
+  // here on purpose: this read only resolves scope, and the route's
+  // own read of the original re-raises the refusal before any action.
   try {
     body = await readJsonBody(request.clone(), SUPPORT_BODY_MAX_BYTES);
   } catch {

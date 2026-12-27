@@ -30,7 +30,7 @@ import { fetchCfLiveUsage, r2BucketBytes } from "./cloudflare-usage";
 import { id } from "./core";
 import { D1_FREE_TIER_DB_BYTES, allSyncDbs, d1ShardCount, ensureShardSchema, syncDbProgressTotals, telemetryDb } from "./d1";
 import { GuestIdentity } from "./guest-credential";
-import { readJsonBody } from "./http";
+import { BodyRefusalError, readJsonBody } from "./http";
 import { FREE_LIMITS, PAID_LIMITS, PLAN_LIMIT_NAMES, planLimits, planName } from "./plan-limits";
 import { ItemStatsRow, difficultyBand, discriminationBand, itemMetrics } from "./question-quality";
 import { AE_SAMPLE_AT_RATIO, LearningPoint, aeAnswersSince, aeItemTiming, instanceTag, learningAeEnabled, samplePoints, writeLearningPoints } from "./question-quality-ae";
@@ -199,18 +199,19 @@ function sanitizeAnalyticsDetail(raw: unknown): string | null {
  * Abuse is bounded by the per-IP rate limit and the global daily write cap.
  */
 const TELEMETRY_BODY_MAX_BYTES = 100_000;
-async function readTelemetryBody(request: Request): Promise<{ body: any; status: 200 | 400 | 413 }> {
+async function readTelemetryBody(request: Request): Promise<{ body: any; status: 200 | 400 | 413; error?: string }> {
   try {
     return { body: await readJsonBody(request, TELEMETRY_BODY_MAX_BYTES), status: 200 };
   } catch (error) {
-    return { body: null, status: error instanceof Error && /too large/i.test(error.message) ? 413 : 400 };
+    if (error instanceof BodyRefusalError) return { body: null, status: error.status as 400 | 413, error: error.message };
+    return { body: null, status: 400 };
   }
 }
 
 export async function handleAnalyticsIngest(request: Request, env: Env, origin: string, log: Logger, ctx?: ExecutionContext): Promise<Response> {
   // Bound decoded bytes even when Content-Length is absent or describes gzip.
   const parsed = await readTelemetryBody(request);
-  if (parsed.status !== 200) return json({ error: parsed.status === 413 ? "Request body too large" : "Missing events array" }, parsed.status, origin, log);
+  if (parsed.status !== 200) return json({ error: parsed.error ?? (parsed.status === 413 ? "Request body too large" : "Missing events array") }, parsed.status, origin, log);
   const body = parsed.body;
   const events = Array.isArray(body?.events) ? body.events : null;
   if (!events) return json({ error: "Missing events array" }, 400, origin, log);
@@ -435,7 +436,7 @@ export async function handleQuestionStatsReport(
 ): Promise<Response> {
   if (!session && !guest) return json({ error: "Guest credential required" }, 401, origin, log);
   const parsed = await readTelemetryBody(request);
-  if (parsed.status !== 200) return json({ error: parsed.status === 413 ? "Request body too large" : "Missing uid or answers" }, parsed.status, origin, log);
+  if (parsed.status !== 200) return json({ error: parsed.error ?? (parsed.status === 413 ? "Request body too large" : "Missing uid or answers") }, parsed.status, origin, log);
   const body = parsed.body;
   const uid = sanitizeStatsId(body?.uid);
   const answers = Array.isArray(body?.answers) ? body.answers : null;
