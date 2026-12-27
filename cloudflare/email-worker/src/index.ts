@@ -22,6 +22,7 @@
 //     ".", which sidesteps SMTP dot-stuffing entirely.
 
 import { connect } from "cloudflare:sockets";
+import { BodyRefusalError, readBoundedJson } from "../../worker/src/json-body.ts";
 import { relayAuthFailure } from "./auth";
 import { alreadyDelivered, rememberDelivered } from "./idempotency";
 
@@ -41,7 +42,46 @@ type SmtpSocket = ReturnType<typeof connect>;
 
 const SMTP_HOST = "smtp.gmail.com";
 const SMTP_PORT = 587;
-const MAX_BODY_BYTES = 1_000_000;
+/** Per-field ceiling: text/html are sliced to this many characters
+ *  before a message is built, whatever the caller sent. */
+const MAX_FIELD_CHARS = 1_000_000;
+
+/** Whole-request ceiling, enforced while streaming so an oversized
+ *  body is refused (413) without first being buffered whole. A /batch
+ *  call fans out 50 messages, so this is twice the AI worker's 8 MB
+ *  seam cap — 50 transactional templates at ~320 KB of JSON each,
+ *  far above anything the main worker builds — while still bounding
+ *  what one call can make this isolate parse and hold. Bare
+ *  request-body JSON parsing buffered whatever arrived. */
+const MAX_REQUEST_BYTES = 16_000_000;
+
+/** Envelope fields read by exact spelling where ignoring a case
+ *  variant silently changes what is sent: `IdempotencyKey` on a
+ *  /batch message read as no key, so a queue retry mailed the
+ *  student twice; `Html` beside `text` dropped the HTML part (the
+ *  part carrying the reset link) without a word. The main worker's
+ *  table does not carry these — content data may legitimately hold
+ *  a "Text" or "Html" key — so they are named here, at the seam
+ *  that reads them. */
+const EMAIL_KNOWN_FIELDS = [
+  "html", "idempotencyKey", "messages", "subject", "text", "to",
+] as const;
+
+/** Null for a merely malformed body (the routes answer their own
+ *  400); a refusal — duplicate key, case-variant known field,
+ *  oversized, too deep — rethrows to the entry, which answers it
+ *  naming the field. Bare request-body JSON parsing read a repeat
+ *  last-value-wins, so {"to":"student@x","to":"other@x"} mailed
+ *  the second address and {"idempotencyKey":"k","idempotencyKey":""}
+ *  on a /batch message read as no key and deduped nothing. */
+async function readJson(request: Request): Promise<any | null> {
+  try {
+    return await readBoundedJson(request, MAX_REQUEST_BYTES, EMAIL_KNOWN_FIELDS);
+  } catch (error) {
+    if (error instanceof BodyRefusalError) throw error;
+    return null;
+  }
+}
 
 // In-isolate rate limits: a leaked token must not burn through Gmail's
 // ~500/day sending budget in one burst. Isolate-scoped (best-effort — a
@@ -250,17 +290,20 @@ async function handleSend(request: Request, env: Env): Promise<Response> {
   const authFailure = relayAuthFailure(request, env);
   if (authFailure) return authFailure;
 
-  let payload: { to?: unknown; subject?: unknown; text?: unknown; html?: unknown };
-  try {
-    payload = await request.json();
-  } catch {
+  const payload = (await readJson(request)) as
+    | { to?: unknown; subject?: unknown; text?: unknown; html?: unknown }
+    | null;
+  // A body that parses to a non-object ("null", a bare string) is as
+  // unusable as one that does not parse — and reading fields off null
+  // used to throw past the entry as a 500.
+  if (!payload || typeof payload !== "object") {
     return Response.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
   const to = cleanAddress(payload.to);
   const subject = typeof payload.subject === "string" ? payload.subject.replace(/[\r\n]+/g, " ").slice(0, 500) : "";
-  const text = typeof payload.text === "string" ? payload.text.slice(0, MAX_BODY_BYTES) : "";
-  const html = typeof payload.html === "string" ? payload.html.slice(0, MAX_BODY_BYTES) : undefined;
+  const text = typeof payload.text === "string" ? payload.text.slice(0, MAX_FIELD_CHARS) : "";
+  const html = typeof payload.html === "string" ? payload.html.slice(0, MAX_FIELD_CHARS) : undefined;
   if (!to || !subject || (!text && !html)) {
     return Response.json({ error: "Missing or invalid fields: to, subject, text/html" }, { status: 400 });
   }
@@ -380,10 +423,8 @@ async function handleBatch(request: Request, env: Env): Promise<Response> {
   const authFailure = relayAuthFailure(request, env);
   if (authFailure) return authFailure;
 
-  let payload: { messages?: unknown };
-  try {
-    payload = await request.json();
-  } catch {
+  const payload = (await readJson(request)) as { messages?: unknown } | null;
+  if (!payload || typeof payload !== "object") {
     return Response.json({ error: "Invalid JSON" }, { status: 400 });
   }
   const list = Array.isArray(payload.messages) ? payload.messages : null;
@@ -407,8 +448,8 @@ async function handleBatch(request: Request, env: Env): Promise<Response> {
     const idempotencyKey = typeof m.idempotencyKey === "string" && m.idempotencyKey ? m.idempotencyKey : null;
     const to = cleanAddress(m.to);
     const subject = typeof m.subject === "string" ? m.subject.replace(/[\r\n]+/g, " ").slice(0, 500) : "";
-    const text = typeof m.text === "string" ? m.text.slice(0, MAX_BODY_BYTES) : "";
-    const html = typeof m.html === "string" ? m.html.slice(0, MAX_BODY_BYTES) : undefined;
+    const text = typeof m.text === "string" ? m.text.slice(0, MAX_FIELD_CHARS) : "";
+    const html = typeof m.html === "string" ? m.html.slice(0, MAX_FIELD_CHARS) : undefined;
     if (!to || !subject || (!text && !html)) {
       return { index, to: null, message: null, error: "invalid fields", idempotencyKey };
     }
@@ -466,20 +507,37 @@ async function handleBatch(request: Request, env: Env): Promise<Response> {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-    if (request.method === "GET" && url.pathname === "/health") {
-      // Unauthenticated, so it must not leak the Gmail address (a phishing
-      // and spam target) — and "ok" must mean the relay can actually send,
-      // not merely that the worker is up.
-      const configured = Boolean(env.GMAIL_USER && env.GMAIL_APP_PASSWORD && (env.EMAIL_TOKEN ?? "").trim().length >= 16);
-      return Response.json({ ok: configured }, { status: configured ? 200 : 503 });
+    try {
+      return await handleFetch(request, env);
+    } catch (error) {
+      // A refused body answers as itself, naming the field, exactly as
+      // the main and AI workers' entries do — never collapsed into
+      // the generic "Invalid JSON" a merely unparseable body gets,
+      // and never a 500 for a request that will fail identically on
+      // retry. Auth still runs first inside each handler, so an
+      // unauthenticated caller learns nothing from the refusal.
+      if (error instanceof BodyRefusalError) {
+        return Response.json({ error: error.message }, { status: error.status });
+      }
+      throw error;
     }
-    if (request.method === "POST" && url.pathname === "/send") {
-      return handleSend(request, env);
-    }
-    if (request.method === "POST" && url.pathname === "/batch") {
-      return handleBatch(request, env);
-    }
-    return new Response("Not found", { status: 404 });
   },
 } satisfies ExportedHandler<Env>;
+
+async function handleFetch(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  if (request.method === "GET" && url.pathname === "/health") {
+    // Unauthenticated, so it must not leak the Gmail address (a phishing
+    // and spam target) — and "ok" must mean the relay can actually send,
+    // not merely that the worker is up.
+    const configured = Boolean(env.GMAIL_USER && env.GMAIL_APP_PASSWORD && (env.EMAIL_TOKEN ?? "").trim().length >= 16);
+    return Response.json({ ok: configured }, { status: configured ? 200 : 503 });
+  }
+  if (request.method === "POST" && url.pathname === "/send") {
+    return handleSend(request, env);
+  }
+  if (request.method === "POST" && url.pathname === "/batch") {
+    return handleBatch(request, env);
+  }
+  return new Response("Not found", { status: 404 });
+}

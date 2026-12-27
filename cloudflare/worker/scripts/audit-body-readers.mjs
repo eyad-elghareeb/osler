@@ -215,24 +215,31 @@ for (const file of files) {
   }
 }
 
-// The AI worker is the seam that holds the provider keys; round 86
-// found it reading bodies with bare request.json() — duplicate keys
-// last-wins, unbounded — while the main worker refused. It must read
-// through the shared bounded reader and rethrow the refusal to its
-// entry, never collapse it into the malformed-body null.
-{
-  const aiIndex = readFileSync(
-    fileURLToPath(new URL("../../ai-worker/src/index.ts", import.meta.url)),
+// The side workers are seams of their own: the AI worker holds the
+// provider keys (round 86 found it reading bodies with bare
+// request.json() — duplicate keys last-wins, unbounded — while the
+// main worker refused) and the email relay holds the Gmail account,
+// where a duplicate "to" mailed the second address and a duplicate
+// "idempotencyKey" read as no key (round 87). Both must read through
+// the shared bounded reader with their own known fields and rethrow
+// the refusal to their entry, never collapse it into the
+// malformed-body null.
+for (const [label, readerCall] of [
+  ["ai-worker", /readBoundedJson\(request, MAX_BODY_BYTES, AI_KNOWN_FIELDS\)/],
+  ["email-worker", /readBoundedJson\(request, MAX_REQUEST_BYTES, EMAIL_KNOWN_FIELDS\)/],
+]) {
+  const sideIndex = readFileSync(
+    fileURLToPath(new URL(`../../${label}/src/index.ts`, import.meta.url)),
     "utf8",
   );
-  if (/request\.json\(\)/.test(aiIndex)) {
-    failures.push("ai-worker/src/index.ts reads a body with bare request.json() — duplicates last-wins, unbounded");
+  if (/request\.json\(\)/.test(sideIndex)) {
+    failures.push(`${label}/src/index.ts reads a body with bare request.json() — duplicates last-wins, unbounded`);
   }
-  if (!/readBoundedJson\(request, MAX_BODY_BYTES, AI_KNOWN_FIELDS\)/.test(aiIndex)) {
-    failures.push("ai-worker/src/index.ts must read bodies through readBoundedJson with its known fields");
+  if (!readerCall.test(sideIndex)) {
+    failures.push(`${label}/src/index.ts must read bodies through readBoundedJson with its known fields`);
   }
-  if (!/if \(error instanceof BodyRefusalError\) throw error;/.test(aiIndex)) {
-    failures.push("ai-worker/src/index.ts must rethrow a body refusal, not swallow it into null");
+  if (!/if \(error instanceof BodyRefusalError\) throw error;/.test(sideIndex)) {
+    failures.push(`${label}/src/index.ts must rethrow a body refusal, not swallow it into null`);
   }
 }
 
