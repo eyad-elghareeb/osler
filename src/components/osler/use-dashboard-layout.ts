@@ -127,10 +127,21 @@ export function useDashboardLayout() {
     haptic("selection");
   }, [save]);
 
-  const resetLayout = React.useCallback(() => {
+  // Reset is one tap with no confirm, so it hands the previous layout back
+  // to the caller for an Undo toast — a mis-tap must not cost the student
+  // the arrangement they built. Restoring goes through the same save path,
+  // so the undo is account-scoped and synced like every other edit.
+  const resetLayout = React.useCallback((): DashLayout => {
     haptic("selection");
+    const previous = layout;
     save(defaultDashLayout());
+    return previous;
+  }, [layout, save]);
+
+  const restoreLayout = React.useCallback((previous: DashLayout) => {
+    haptic("selection");
+    save(previous);
   }, [save]);
 
-  return { order: layout.order, hidden: layout.hidden, moveSection, toggleSection, resetLayout };
+  return { order: layout.order, hidden: layout.hidden, moveSection, toggleSection, resetLayout, restoreLayout };
 }
