@@ -67,9 +67,11 @@ function sanitizeInlineLinks(markdown: string): string {
   );
 }
 
-/** Reference-style definitions: `[label]: javascript:…`. */
+/** Reference-style definitions: `[label]: javascript:…`. CommonMark
+ *  also lets the destination sit on the next line (`[label]:\n  javascript:…`),
+ *  which the same-line shape alone left intact. */
 function sanitizeReferenceDefinitions(markdown: string): string {
-  return markdown.replace(/^(\s*\[[^\]]+\]:[ \t]*)(\S[^\s]*)/gm,
+  return markdown.replace(/^(\s*\[[^\]]+\]:[ \t]*(?:\r?\n[ \t]*)?)(\S[^\s]*)/gm,
     (full, head: string, target: string) => isDangerous(target) ? `${head}#` : full,
   );
 }
