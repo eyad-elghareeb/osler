@@ -10,6 +10,8 @@
  * formulas with fixed wobble, no randomness, no browser.
  */
 import { createRequire } from "node:module";
+
+const CLAIM = "runs: the real recogniser over generated distorted shapes, writing-like strokes and scribbles, checking kinds, targets and smoothing bounds";
 import { runNpx } from "./lib/npx.mjs";
 
 runNpx([
@@ -304,3 +306,4 @@ if (failures.length) {
   process.exit(1);
 }
 console.log("test-ink-smart: all checks passed");
+console.log(`  ${CLAIM}`);
