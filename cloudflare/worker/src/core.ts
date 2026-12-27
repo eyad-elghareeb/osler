@@ -82,6 +82,28 @@ export function parseExpectedUpdatedAt(value: unknown): number | null | undefine
   if (value === undefined) return undefined;
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
+/** A query parameter repeated with conflicting values, same contract:
+ *  the name of the first such parameter, or null when every repeat
+ *  agrees (an identical repeat is unambiguous). `searchParams.get`
+ *  reads first-value-wins, so `?cohort=all&cohort=2026` answered for
+ *  every cohort while a caller — or an intermediary merging query
+ *  strings last-wins — believed the 2026 filter was on. The caller
+ *  refuses before scope, auth or any scan. Names in `multiValue`
+ *  (chapter/tag on the student questions route, read with getAll)
+ *  may repeat with different values. */
+export function conflictingQueryParam(
+  params: URLSearchParams,
+  multiValue: ReadonlySet<string> = new Set(),
+): string | null {
+  const seen = new Map<string, string>();
+  for (const [name, value] of params) {
+    if (multiValue.has(name)) continue;
+    const first = seen.get(name);
+    if (first === undefined) seen.set(name, value);
+    else if (first !== value) return name;
+  }
+  return null;
+}
 export function parseContentLanguage(value: unknown): "en" | "ar" | null {
   if (value === undefined) return "en";
   return value === "en" || value === "ar" ? value : null;

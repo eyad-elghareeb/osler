@@ -50,6 +50,7 @@ import {
   now,
   id,
   parseIntParam,
+  conflictingQueryParam,
 } from "./core";
 import type { Env, UserRow, SessionRow, Session, Logger } from "./env";
 import { syncDbProgressTotals, SYNC_SHARD_COUNT, allSyncDbs, boundSyncDbs, d1ShardCount, D1_FREE_TIER_DB_BYTES, ensureShardSchema, syncDb, syncShardForUserId, telemetryDb, userSyncShard } from "./d1";
@@ -1393,6 +1394,23 @@ export default {
     if (cfgError) return json({ error: cfgError }, 503, origin, { requestId: "misconfigured" });
 
     const url = new URL(request.url);
+    // A repeated query parameter with conflicting values is ambiguous:
+    // every reader below takes the first value, so ?cohort=all&cohort=2026
+    // answered for every cohort while the caller believed 2026 was the
+    // filter. Refuse before scope, auth or any scan; an identical repeat
+    // is unambiguous and answers as before. chapter/tag are the one
+    // multi-value pair (read with getAll on the student questions route).
+    const barePath = pathWithoutCohort(url.pathname);
+    if (barePath.startsWith("/v1/")) {
+      const multiValue = /^\/v1\/question-banks\/[^/]+\/questions$/.test(barePath)
+        ? new Set(["chapter", "tag"])
+        : undefined;
+      const conflict = conflictingQueryParam(url.searchParams, multiValue);
+      if (conflict !== null) {
+        const named = /^[A-Za-z0-9_-]{1,64}$/.test(conflict) ? conflict : "query parameter";
+        return json({ error: `${named} must appear once or with one value` }, 400, origin, { requestId: "ambiguous-query" });
+      }
+    }
     // Paid packs are guarded at the binding, not at each route: a key under a
     // paid pack this caller holds no grant for reads as missing, on every route
     // in this handler — including one written after this comment. It costs
