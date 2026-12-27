@@ -37,6 +37,40 @@ const int = (description: string) => ({ type: "integer", description });
 
 const SYNC_KIND_SET = new Set<string>(SYNC_KINDS);
 
+/** Round 96: a present-but-unusable selector refuses, it never coerces,
+ *  drops or widens — the student suite was the last one still reading
+ *  query:["digoxin"] as a search, query:null as "list my recent notes",
+ *  a typo'd argument as the unfiltered call, and delete:[["it-1"]] as
+ *  the real card. Omitted stays the one spelling of "no selector";
+ *  documented nulls/empties (setSubject null, notes_search "") keep
+ *  their meaning. Validation runs before any sync/R2 read or ledger
+ *  spend, so a refused call costs nothing. */
+function refuseUnknown(args: any, allowed: readonly string[]): void {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return;
+  for (const key of Object.keys(args)) {
+    if (!allowed.includes(key)) throw new ToolError(`unknown argument "${key}" — this tool takes ${allowed.length ? allowed.join(", ") : "no arguments"}`);
+  }
+}
+/** An optional exact id: present means a non-empty, unpadded string.
+ *  Trim-matching " bd-1 " executed against a board the caller did not
+ *  exactly name, the spelling the admin suite already refuses. */
+function optionalExactId(args: any, field: string, omitHint: string): string | undefined {
+  const value = args?.[field];
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || !value || value.trim() !== value) {
+    throw new ToolError(`${field} must be a non-empty string — omit it ${omitHint}`);
+  }
+  return value;
+}
+/** A search query: present means a string. String(args.query) read
+ *  ["digoxin"] as the search and null as the unfiltered list. */
+function queryArg(args: any): string | undefined {
+  const value = args?.query;
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw new ToolError("query must be a string");
+  return value;
+}
+
 /* ── paid packs ─────────────────────────────────────────────────────────────
  *
  * The study suite reads published packs, and some of them are sold. The rule
@@ -192,9 +226,12 @@ function parseKinds(raw: unknown): string[] {
   if (!Array.isArray(raw) || raw.length === 0 || raw.some((k) => typeof k !== "string")) {
     throw new ToolError(`kinds must be a non-empty array subset of: ${SYNC_KINDS.join(", ")} — omit it for all kinds`);
   }
-  const kinds = raw.filter((k) => SYNC_KIND_SET.has(k));
-  if (!kinds.length) throw new ToolError(`kinds must be a subset of: ${SYNC_KINDS.join(", ")}`);
-  return [...new Set(kinds)];
+  // An unknown kind used to filter away, so kinds:["notes","notez"]
+  // answered ok having read only half of what was asked for.
+  for (const k of raw as string[]) {
+    if (!SYNC_KIND_SET.has(k)) throw new ToolError(`Unknown kind '${k}' — one of: ${SYNC_KINDS.join(", ")}`);
+  }
+  return [...new Set(raw as string[])];
 }
 
 /** The OCC token argument, read strictly: a present token that cannot
@@ -470,7 +507,9 @@ function isIsoDate(value: unknown): value is string {
  *  under content-files/<category>/<path>/, so an empty path would sweep the
  *  whole category instead of one pack. */
 function safePackPath(raw: unknown): string {
-  const p = String(raw ?? "").replace(/\\/g, "/").replace(/^\/+/, "");
+  // String(raw) read packPath:["cardiology/afib"] as that pack.
+  if (typeof raw !== "string") throw new ToolError("packPath must be a string — the content_search result's `path`");
+  const p = raw.replace(/\\/g, "/").replace(/^\/+/, "");
   if (!p) throw new ToolError("packPath must name a pack (the content_search result's `path`) — an empty path is the category root, not a pack");
   if (p.includes("..") || p.includes("//")) throw new ToolError("packPath must be a manifest node `path` under the category");
   return p.endsWith("/") ? p : `${p}/`;
@@ -506,7 +545,8 @@ export const STUDENT_TOOLS: ToolDef[] = [
     description:
       "Snapshot of the token owner's own synced study data: per-kind live record counts, last-updated tokens and storage quota. Read this FIRST — every other tool works on these kinds, and this tells you which exist.",
     inputSchema: { type: "object", properties: {} },
-    async run(ctx) {
+    async run(ctx, args) {
+      refuseUnknown(args, []);
       const { read } = requireSync(ctx);
       spend(ctx);
       const { docs, quota } = await read([...SYNC_KINDS]);
@@ -530,9 +570,10 @@ export const STUDENT_TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
-      const { read } = requireSync(ctx);
+      refuseUnknown(args, ["kinds", "limitPerKind"]);
       const kinds = parseKinds(args.kinds);
       const limit = parseWindowArg("limitPerKind", args.limitPerKind, 1, 500, 200);
+      const { read } = requireSync(ctx);
       spend(ctx);
       const { docs, quota } = await read(kinds);
       const out: Record<string, unknown> = { quotaNote: "quota.usedBytes covers the kinds read here", quota };
@@ -566,6 +607,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
       required: ["records"],
     },
     async run(ctx, args) {
+      refuseUnknown(args, ["records", "sinceByKind"]);
       const { write } = requireSync(ctx);
       const body = args.records;
       if (!body || typeof body !== "object" || Array.isArray(body)) throw new ToolError("records must be a kind → { id: record } object");
@@ -585,6 +627,9 @@ export const STUDENT_TOOLS: ToolDef[] = [
           }
         }
       }
+      if (!Object.values(body as Record<string, unknown>).some((rows) => Object.keys(rows as object).length)) {
+        throw new ToolError("records must name at least one record — an empty write changes nothing");
+      }
       // A record with no updatedAt is treated by the merge as infinitely old —
       // it can be stored but never win a later merge, and the client's own
       // normalizer drops it outright. Stamp the missing ones instead of
@@ -596,13 +641,19 @@ export const STUDENT_TOOLS: ToolDef[] = [
         prepared[kind] = {};
         for (const [id, record] of Object.entries(rows)) {
           const raw = record?.updatedAt;
-          const asNumber = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : Number.NaN;
-          if (Number.isFinite(asNumber) && asNumber > 0) {
-            prepared[kind][id] = { ...record, updatedAt: asNumber };
-          } else {
+          if (raw === undefined) {
             prepared[kind][id] = { ...record, updatedAt: Date.now() };
             stamped += 1;
+            continue;
           }
+          // Present but unusable used to stamp Date.now() too, so a typo'd
+          // token ("garbage", null, {}) won last-writer-wins over the
+          // student's newer device data. Only a missing token stamps.
+          const asNumber = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw) : Number.NaN;
+          if (!Number.isFinite(asNumber) || asNumber <= 0) {
+            throw new ToolError(`records['${kind}']['${id}'].updatedAt must be a positive ms number — omit it to stamp the current time`);
+          }
+          prepared[kind][id] = { ...record, updatedAt: asNumber };
         }
       }
       // Refuse a bad OCC token before spending ledger on the write.
@@ -642,14 +693,14 @@ export const STUDENT_TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
-      if (args?.boardId !== undefined && (typeof args.boardId !== "string" || !args.boardId.trim())) throw new ToolError("boardId must be a non-empty string — omit it for every board");
+      refuseUnknown(args, ["boardId", "itemLimit"]);
+      const only = optionalExactId(args, "boardId", "for every board") ?? "";
       const limit = parseWindowArg("itemLimit", args?.itemLimit, 1, 200, 50);
       const { read } = requireSync(ctx);
       spend(ctx);
       const { docs } = await read(["tracker"]);
       const doc: SyncDoc = docs.tracker ?? { records: {}, updatedAt: 0 };
       const today = todayIso();
-      const only = typeof args?.boardId === "string" ? args.boardId.trim() : "";
       const records = trackerRecords(doc);
       const boards = [...records.entries()].filter(([, row]) => recordType(row) === "board" && !row.deletedAt);
       const items = [...records.entries()].filter(([, row]) => recordType(row) === "item" && !row.deletedAt);
@@ -721,6 +772,15 @@ export const STUDENT_TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
+      // Shape first, before the read: a typo'd family (delet) used to
+      // answer ok:true "Nothing changed", and a bare-string delete list
+      // dropped silently while its neighbours applied.
+      refuseUnknown(args, ["move", "setStatus", "setDueDate", "reschedule", "setSubject", "setFieldValue", "rename", "setNotes", "setDone", "toggleTodo", "promote", "delete"]);
+      for (const family of ["move", "setStatus", "setDueDate", "reschedule", "setSubject", "setFieldValue", "rename", "setNotes", "setDone", "toggleTodo", "promote", "delete"]) {
+        if (args?.[family] !== undefined && !Array.isArray(args[family])) {
+          throw new ToolError(`${family} must be an array of operations — omit it for no ${family} edits`);
+        }
+      }
       const { read, write } = requireSync(ctx);
       spend(ctx, 2);
       const { docs } = await read(["tracker"]);
@@ -732,12 +792,50 @@ export const STUDENT_TOOLS: ToolDef[] = [
       const applied: string[] = [];
       const skipped: { id: string; reason: string }[] = [];
       const skip = (id: string, reason: string) => skipped.push({ id, reason });
+      /** The keys each op family takes. An unknown key inside an op
+       *  (move {ordr:3}) used to drop while the rest of the op applied,
+       *  so the agent believed the order had landed. */
+      const OP_KEYS: Record<string, readonly string[]> = {
+        move: ["id", "lane", "order"],
+        setStatus: ["id", "status"],
+        setDueDate: ["id", "dueDate"],
+        reschedule: ["id", "dueDate", "from", "to"],
+        setSubject: ["id", "subjectId"],
+        setFieldValue: ["id", "fieldId", "optionId"],
+        rename: ["id", "title"],
+        setNotes: ["id", "notes"],
+        setDone: ["id", "done"],
+        toggleTodo: ["id", "todoId", "done"],
+        promote: ["id", "todoId"],
+      };
+      const opRefusal = (family: string, op: any): string | null => {
+        if (!op || typeof op !== "object" || Array.isArray(op)) return `${family} operation must be an object`;
+        for (const key of Object.keys(op)) {
+          if (!OP_KEYS[family].includes(key)) return `unknown key "${key}" — ${family} takes ${OP_KEYS[family].join(", ")}`;
+        }
+        return null;
+      };
+      /** Ops of one family with shape refusals already skipped. */
+      const opsOf = (family: string): any[] =>
+        asArray(args?.[family]).filter((op) => {
+          // promote's legacy bare-string form is reported by its own loop.
+          if (family === "promote" && typeof op === "string") return true;
+          const refusal = opRefusal(family, op);
+          if (!refusal) return true;
+          skip(typeof op?.id === "string" && op.id ? op.id : "(missing)", refusal);
+          return false;
+        });
 
       /** The current row for an id — later edits see earlier ones. */
       const rowOf = (id: string): any => working.get(id) ?? records.get(id);
       /** Apply an edit to a card; the callback returns null to decline. */
       const patch = (rawId: unknown, fn: (row: any) => any): void => {
-        const id = String(rawId ?? "");
+        // String(rawId) read id:["it-1"] as the real card and edited it.
+        if (typeof rawId !== "string" || !rawId || rawId.trim() !== rawId) {
+          skip(typeof rawId === "string" && rawId ? rawId : "(missing)", "id must be a non-empty string");
+          return;
+        }
+        const id = rawId;
         const row = rowOf(id);
         if (!id || !row || row.deletedAt) {
           skip(id || "(missing)", "no such live card");
@@ -798,12 +896,17 @@ export const STUDENT_TOOLS: ToolDef[] = [
         return { ...row, fieldValues, updatedAt: now };
       };
 
-      for (const op of asArray(args?.move)) {
-        const id = String(op?.id ?? "");
+      for (const op of opsOf("move")) {
+        const id = op?.id;
         const lane = typeof op?.lane === "string" ? op.lane.trim() : "";
         if (!lane) {
           patch(id, () => null);
-          skip(id, "move needs a lane — a lane key from tracker_summary, e.g. status:done");
+          skip(typeof id === "string" && id ? id : "(missing)", "move needs a lane — a lane key from tracker_summary, e.g. status:done");
+          continue;
+        }
+        if (op?.order !== undefined && !(typeof op.order === "number" && Number.isFinite(op.order))) {
+          patch(id, () => null);
+          skip(id, "move order must be a number when present");
           continue;
         }
         patch(id, (row) => {
@@ -827,9 +930,9 @@ export const STUDENT_TOOLS: ToolDef[] = [
         });
       }
 
-      for (const op of asArray(args?.setStatus)) {
+      for (const op of opsOf("setStatus")) {
         patch(op?.id, (row) => {
-          const status = String(op?.status ?? "");
+          const status = typeof op?.status === "string" ? op.status : "";
           if (!(TRACKER_STATUSES as readonly string[]).includes(status)) {
             skip(String(op?.id ?? ""), `status must be one of ${TRACKER_STATUSES.join(", ")}`);
             return null;
@@ -838,7 +941,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
         });
       }
 
-      for (const op of asArray(args?.setDueDate)) {
+      for (const op of opsOf("setDueDate")) {
         patch(op?.id, (row) => {
           const raw = op?.dueDate;
           if (raw === null) return { ...row, dueDate: null, updatedAt: now };
@@ -852,8 +955,8 @@ export const STUDENT_TOOLS: ToolDef[] = [
 
       // `reschedule` was the old name for the same edit; a from/to pair has
       // no meaning here (one due date per card) and is reported, not ignored.
-      for (const op of asArray(args?.reschedule)) {
-        const id = String(op?.id ?? "");
+      for (const op of opsOf("reschedule")) {
+        const id = op?.id;
         if (op?.dueDate !== undefined) {
           patch(id, (row) => {
             const raw = op.dueDate;
@@ -867,10 +970,10 @@ export const STUDENT_TOOLS: ToolDef[] = [
           continue;
         }
         patch(id, () => null);
-        skip(id, "the planner keeps ONE due date per card — use setDueDate { id, dueDate: 'YYYY-MM-DD' }");
+        skip(typeof id === "string" && id ? id : "(missing)", "the planner keeps ONE due date per card — use setDueDate { id, dueDate: 'YYYY-MM-DD' }");
       }
 
-      for (const op of asArray(args?.setSubject)) {
+      for (const op of opsOf("setSubject")) {
         patch(op?.id, (row) => {
           const board = boardOf(row);
           if (!board) {
@@ -878,7 +981,13 @@ export const STUDENT_TOOLS: ToolDef[] = [
             return null;
           }
           const subjectId = op?.subjectId;
-          if (subjectId === null || subjectId === undefined || subjectId === "") return { ...row, subjectId: null, updatedAt: now };
+          // A missing subjectId used to clear the subject; null is the
+          // one documented clear spelling.
+          if (subjectId === null) return { ...row, subjectId: null, updatedAt: now };
+          if (typeof subjectId !== "string" || !subjectId) {
+            skip(String(op?.id ?? ""), "setSubject needs subjectId — an id on the board, or null to clear it");
+            return null;
+          }
           const subjects = Array.isArray(board.subjects) ? board.subjects : [];
           if (!subjects.some((s: any) => s.id === subjectId)) {
             skip(String(op?.id ?? ""), `no subject '${subjectId}' on this board`);
@@ -888,14 +997,14 @@ export const STUDENT_TOOLS: ToolDef[] = [
         });
       }
 
-      for (const op of asArray(args?.setFieldValue)) {
+      for (const op of opsOf("setFieldValue")) {
         patch(op?.id, (row) => {
           const board = boardOf(row);
           if (!board) {
             skip(String(op?.id ?? ""), "the card's board is missing");
             return null;
           }
-          const fieldId = String(op?.fieldId ?? "");
+          const fieldId = typeof op?.fieldId === "string" ? op.fieldId : "";
           const field = (Array.isArray(board.fields) ? board.fields : []).find((f: any) => f.id === fieldId);
           if (!field) {
             skip(String(op?.id ?? ""), `no field '${fieldId}' on this board`);
@@ -903,8 +1012,11 @@ export const STUDENT_TOOLS: ToolDef[] = [
           }
           const optionId = op?.optionId;
           const fieldValues = { ...(row.fieldValues ?? {}) };
-          if (optionId === null || optionId === undefined || optionId === "") {
+          if (optionId === null) {
             delete fieldValues[fieldId];
+          } else if (typeof optionId !== "string" || !optionId) {
+            skip(String(op?.id ?? ""), "setFieldValue needs optionId — an option id on the field, or null to clear it");
+            return null;
           } else {
             const options = Array.isArray(field.options) ? field.options : [];
             if (!options.some((o: any) => o.id === optionId)) {
@@ -917,7 +1029,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
         });
       }
 
-      for (const op of asArray(args?.rename)) {
+      for (const op of opsOf("rename")) {
         patch(op?.id, (row) => {
           const title = typeof op?.title === "string" ? op.title.trim() : "";
           if (!title) {
@@ -932,7 +1044,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
         });
       }
 
-      for (const op of asArray(args?.setNotes)) {
+      for (const op of opsOf("setNotes")) {
         patch(op?.id, (row) => {
           // A non-string notes used to read as "" and wipe the card;
           // over-long clipped. Both skip with a reason now.
@@ -944,7 +1056,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
         });
       }
 
-      for (const op of asArray(args?.setDone)) {
+      for (const op of opsOf("setDone")) {
         // done: "true" used to mark the card not_started and untick
         // every checklist row; a non-boolean skips, like every other
         // malformed tracker op.
@@ -966,7 +1078,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
         });
       }
 
-      for (const op of asArray(args?.toggleTodo)) {
+      for (const op of opsOf("toggleTodo")) {
         // A present non-boolean done used to mean "toggle", so
         // done: "false" could tick the row it was asked to untick.
         // Absent still toggles.
@@ -977,7 +1089,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
         }
         patch(op?.id, (row) => {
           const todos = Array.isArray(row.todos) ? row.todos : [];
-          const todoId = String(op?.todoId ?? "");
+          const todoId = typeof op?.todoId === "string" ? op.todoId : "";
           if (!todos.some((t: any) => t?.id === todoId)) {
             skip(String(op?.id ?? ""), `no checklist row '${todoId}' on this card`);
             return null;
@@ -988,12 +1100,12 @@ export const STUDENT_TOOLS: ToolDef[] = [
         });
       }
 
-      for (const op of asArray(args?.promote)) {
-        const id = typeof op === "string" ? op : String(op?.id ?? "");
-        const todoId = typeof op === "string" ? "" : String(op?.todoId ?? "");
+      for (const op of opsOf("promote")) {
+        const id = typeof op === "string" ? op : op?.id;
+        const todoId = typeof op === "string" ? "" : typeof op?.todoId === "string" ? op.todoId : "";
         if (!todoId) {
           patch(id, () => null);
-          skip(id, "promote needs { id, todoId } — a checklist row becomes its own card");
+          skip(typeof id === "string" && id ? id : "(missing)", "promote needs { id, todoId } — a checklist row becomes its own card");
           continue;
         }
         patch(id, (row) => {
@@ -1027,7 +1139,12 @@ export const STUDENT_TOOLS: ToolDef[] = [
       }
 
       for (const rawId of asArray(args?.delete)) {
-        const id = String(rawId ?? "");
+        // String(rawId) read delete:[["it-1"]] as "it-1" and deleted it.
+        if (typeof rawId !== "string" || !rawId || rawId.trim() !== rawId) {
+          skip(typeof rawId === "string" && rawId ? rawId : "(missing)", "id must be a non-empty string");
+          continue;
+        }
+        const id = rawId;
         const row = rowOf(id);
         if (!id || !row) {
           skip(id, "no such record");
@@ -1083,9 +1200,12 @@ export const STUDENT_TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
-      const { read } = requireSync(ctx);
+      refuseUnknown(args, ["query", "limit"]);
       const limit = parseWindowArg("limit", args.limit, 1, 50, 20);
-      const q = String(args.query ?? "").toLowerCase();
+      // "" stays the documented list-recent spelling; null/array/number
+      // used to widen or coerce into a search the caller never typed.
+      const q = (queryArg(args) ?? "").toLowerCase();
+      const { read } = requireSync(ctx);
       spend(ctx);
       const { docs } = await read(["notes"]);
       const all = liveRows(docs.notes).map(([id, r]) => ({ id, ...r }));
@@ -1115,6 +1235,9 @@ export const STUDENT_TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
+      refuseUnknown(args, ["query", "categories", "limit"]);
+      const query = queryArg(args);
+      if (query !== undefined && !query.trim()) throw new ToolError("query must be a non-empty string — omit it to browse");
       requirePublishedCohort(ctx, "content_search");
       // A non-array/empty categories used to widen to every category.
       if (args.categories !== undefined && (!Array.isArray(args.categories) || args.categories.length === 0 || args.categories.some((c: unknown) => typeof c !== "string"))) {
@@ -1126,7 +1249,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
       }
       const useCats = cats.length ? cats : Object.keys(CATEGORY_TYPE_MAP);
       const limit = parseWindowArg("limit", args.limit, 1, 40, 20);
-      const q = String(args.query ?? "").toLowerCase();
+      const q = (query ?? "").toLowerCase();
       const blocked = await blockedFor(ctx);
       const results: any[] = [];
       for (const cat of useCats) {
@@ -1185,10 +1308,11 @@ export const STUDENT_TOOLS: ToolDef[] = [
       required: ["query"],
     },
     async run(ctx, args) {
-      requirePublishedCohort(ctx, "search_published_questions");
-      const query = String(args?.query ?? "").trim();
+      refuseUnknown(args, ["query", "limit", "offset", "categories"]);
+      const query = (queryArg(args) ?? "").trim();
       if (!query) throw new ToolError("query required");
       if (query.length > 200) throw new ToolError("query must be 200 characters or fewer");
+      requirePublishedCohort(ctx, "search_published_questions");
       // Like question_read count, this limit is a security cap: over-cap
       // clamps to 20 by design, unusable spellings refuse.
       const limit = Math.min(20, parseWindowArg("limit", args.limit, 1, 100000, 10));
@@ -1260,14 +1384,20 @@ export const STUDENT_TOOLS: ToolDef[] = [
       required: ["category", "packPath"],
     },
     async run(ctx, args) {
-      requirePublishedCohort(ctx, "question_read");
-      const cat = String(args.category ?? "");
+      refuseUnknown(args, ["category", "packPath", "offset", "count", "reveal"]);
+      // String(args.category) read category:["qbank"] as qbank.
+      if (typeof args.category !== "string") throw new ToolError(`category must be a string — one of: ${Object.keys(CATEGORY_TYPE_MAP).join(", ")}`);
+      const cat = args.category;
       if (!(Object.hasOwn(CATEGORY_TYPE_MAP, cat))) throw new ToolError(`Unknown category '${cat}' — one of: ${Object.keys(CATEGORY_TYPE_MAP).join(", ")}`);
       const packPath = safePackPath(args.packPath);
       // count is a security cap, not a window: over-cap clamps to 5 by
       // design (anti-bulk), but an unusable spelling still refuses.
       const budget = Math.min(5, parseWindowArg("count", args.count, 1, 100000, 2));
       const offset = parseWindowArg("offset", args.offset, 0, 10_000, 0);
+      // Truthiness revealed answers for reveal: "false".
+      const revealFlag = parseBooleanFlag(args.reveal, false);
+      if (revealFlag === null) throw new ToolError("reveal must be a boolean");
+      requirePublishedCohort(ctx, "question_read");
       const refusal = await packRefusal(ctx, cat, packPath);
       if (refusal) throw new ToolError(refusal);
       // Reveal is a review affordance, and this is what makes it one: staff
@@ -1275,9 +1405,6 @@ export const STUDENT_TOOLS: ToolDef[] = [
       // actually attempted in the app. Without this the tool is an answer-key
       // feed for any published pack, which is wrong whether or not it is sold.
       const staff = ctx.scope === "admin" || ctx.scope === "content_admin";
-      // Truthiness revealed answers for reveal: "false".
-      const revealFlag = parseBooleanFlag(args.reveal, false);
-      if (revealFlag === null) throw new ToolError("reveal must be a boolean");
       let reveal = revealFlag;
       let revealWithheld: string | undefined;
       if (reveal && !staff && !(await hasAttemptedPack(ctx, cat, packPath))) {
@@ -1362,10 +1489,10 @@ export const STUDENT_TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
+      refuseUnknown(args, ["limit", "packUid"]);
       const limit = parseWindowArg("limit", args.limit, 1, 100, 25);
-      if (args.packUid !== undefined && (typeof args.packUid !== "string" || !args.packUid.trim())) throw new ToolError("packUid must be a non-empty string — omit it for every pack");
+      const packUid = optionalExactId(args, "packUid", "for every pack") ?? null;
       const { read } = requireSync(ctx);
-      const packUid = typeof args.packUid === "string" ? args.packUid.trim() : null;
       spend(ctx);
       const { docs } = await read(["sessions"]);
       const rows = liveRows(docs.sessions)
