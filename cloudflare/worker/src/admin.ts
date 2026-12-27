@@ -38,7 +38,7 @@ import { emailProviderName, emailProviderReady, sendEmail, testEmail } from "./e
 import { grantEntitlement, listEntitlements, parseBillingSettings, parseGrant, readEntitlementsForUser, resolveAccess, revokeEntitlement, validateBillingSettings } from "./entitlements";
 import { Env, Logger, Session, SessionRow, UserRow } from "./env";
 import { ensureExamSchema, examAdminStats, examAttemptsForUser, examDb, handleExamAdminRoutes, type ExamRouteCtx } from "./exams";
-import { SECURITY_HEADERS, clampPageSize, clientIp, cors, json, jsonDepth, bodyFallback, BodyRefusalError, readBodyOrNull, readJson, rethrowBodyRefusal, readJsonBody, readJsonLarge, requestBodyText, safeParseJSON, validate } from "./http";
+import { SECURITY_HEADERS, clientIp, cors, json, jsonDepth, bodyFallback, BodyRefusalError, readBodyOrNull, readJson, rethrowBodyRefusal, readJsonBody, readJsonLarge, requestBodyText, safeParseJSON, validate } from "./http";
 import { imageDimensions, imageTooLargeMessage } from "./image-probe";
 import { isFolderIconName } from "./folder-icons";
 import { instanceHealth } from "./instance-health";
@@ -50,7 +50,7 @@ import { queueContentPublished } from "./push";
 import { MAX_PUBLISH_PER_RUN, dedupeStagedKeys, isStagedKey, publishStagedBatch } from "./publish-staged";
 import { handleQbankAnalysisRoutes, type AnalysisCtx } from "./qbank-analysis";
 import { handleQuestionBankRoutes, type QuestionBankCtx } from "./question-banks";
-import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, assertImportAssetShape, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong } from "./r2-keys";
+import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, assertImportAssetShape, guessImageContentType, isArticleMetaFileName, r2KeyTooLong } from "./r2-keys";
 import { RATE_LIMIT_WINDOW_MS, adminRateBucket, rateLimit, rateLimitUser } from "./rate-limit";
 import { emailEnv, validPassword } from "./request-helpers";
 import { SEARCH_CATEGORIES, refreshCategory, searchStatus } from "./search-index";
@@ -1072,7 +1072,13 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
   /* ── Audit log ── */
   if (request.method === "GET" && path === "/v1/admin/audit") {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
-    const page = clampInt(url.searchParams.get("page"), 1, 100000);
+    // A present-but-unusable page/limit refuses: clampInt read
+    // page=garbage as page 1 and limit=9999 as 100, answering ok
+    // with a different window than the one asked for (round 101,
+    // the doors round 99 did not reach). Absent keeps 1/50.
+    const pageParam = parseIntParam(url.searchParams.get("page"), 1, 100000);
+    if (pageParam === null) return json({ error: "page must be an integer from 1 to 100000" }, 400, origin, log);
+    const page = pageParam ?? 1;
     const action = (url.searchParams.get("action") || "").trim();
     // Actor/target search + date range. `q` matches actor username, actor
     // display name, target id, and action via LIKE; `from`/`to` are ms-epoch
@@ -1092,8 +1098,11 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     const bound = (name: string): number | null => {
       const raw = url.searchParams.get(name);
       if (raw === null) return 0;
+      // Canonical digits only: Number() read from=1e3 and to=0x10 as
+      // bounds nobody typed, answering ok under a different range.
+      if (!/^(0|[1-9]\d*)$/.test(raw)) return null;
       const n = Number(raw);
-      return Number.isSafeInteger(n) && n >= 0 ? n : null;
+      return Number.isSafeInteger(n) ? n : null;
     };
     const from = bound("from");
     const to = bound("to");
@@ -1101,7 +1110,9 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     if (from > 0 && to > 0 && from > to) return json({ error: "from must not be after to" }, 400, origin, log);
     // Page size is client-selectable (Admin Settings → Behavior). Defaults to
     // the previous hardcoded 50 so existing links are unchanged.
-    const limit = clampPageSize(url.searchParams.get("limit"), 50);
+    const limitParam = parseIntParam(url.searchParams.get("limit"), 1, 100);
+    if (limitParam === null) return json({ error: "limit must be an integer from 1 to 100" }, 400, origin, log);
+    const limit = limitParam ?? 50;
     const offset = (page - 1) * limit;
     const conds: string[] = [];
     const args: (string | number)[] = [];
@@ -1234,13 +1245,17 @@ function parseAuditDetail(raw: unknown): unknown {
       return json({ ok: true }, 200, origin, log);
     }
     if (request.method === "GET" && path === "/v1/admin/tickets") {
-      const page = clampInt(url.searchParams.get("page"), 1, 100000);
+      const pageParam = parseIntParam(url.searchParams.get("page"), 1, 100000);
+      if (pageParam === null) return json({ error: "page must be an integer from 1 to 100000" }, 400, origin, log);
+      const page = pageParam ?? 1;
       const statusParam = url.searchParams.get("status") || "";
       // Absent is every ticket; status= used to widen to that same list.
       if (url.searchParams.get("status") !== null && statusParam !== "active" && statusParam !== "all" && !TICKET_STATUSES.has(statusParam)) {
         return json({ error: "status must be active, open, in_progress, resolved or all" }, 400, origin, log);
       }
-      const limit = clampPageSize(url.searchParams.get("limit"), 25);
+      const limitParam = parseIntParam(url.searchParams.get("limit"), 1, 100);
+      if (limitParam === null) return json({ error: "limit must be an integer from 1 to 100" }, 400, origin, log);
+      const limit = limitParam ?? 25;
       const offset = (page - 1) * limit;
       const activeOnly = statusParam === "active";
       const where = activeOnly
@@ -1286,8 +1301,20 @@ function parseAuditDetail(raw: unknown): unknown {
       return false;
     };
     if (request.method === "GET" && path === "/v1/admin/users") {
-      const page = clampInt(url.searchParams.get("page"), 1, 100000);
-      const limit = clampPageSize(url.searchParams.get("limit"), 25);
+      // Same refusal as the audit/ticket windows: a clamped page or
+      // limit still paid this list's scans for a window nobody asked
+      // for. Absent keeps 1/25, and the guest window below defaults
+      // to the account window only when it is absent.
+      const pageParam = parseIntParam(url.searchParams.get("page"), 1, 100000);
+      if (pageParam === null) return json({ error: "page must be an integer from 1 to 100000" }, 400, origin, log);
+      const page = pageParam ?? 1;
+      const limitParam = parseIntParam(url.searchParams.get("limit"), 1, 100);
+      if (limitParam === null) return json({ error: "limit must be an integer from 1 to 100" }, 400, origin, log);
+      const limit = limitParam ?? 25;
+      const guestPageParam = parseIntParam(url.searchParams.get("guestPage"), 1, 100000);
+      if (guestPageParam === null) return json({ error: "guestPage must be an integer from 1 to 100000" }, 400, origin, log);
+      const guestLimitParam = parseIntParam(url.searchParams.get("guestLimit"), 1, 100);
+      if (guestLimitParam === null) return json({ error: "guestLimit must be an integer from 1 to 100" }, 400, origin, log);
       const offset = (page - 1) * limit;
       // Attribute filters + sort live in admin-users.ts (pure, unit-tested).
       // Every filter is tri-state ("1" / "0" / absent); a present-but-
@@ -1353,8 +1380,8 @@ function parseAuditDetail(raw: unknown): unknown {
       let guestTotal = 0;
       // Guests paginate independently of the account list: their own page,
       // page size defaulting to the account page size.
-      const guestPage = clampInt(url.searchParams.get("guestPage"), 1, 100000);
-      const guestLimit = clampPageSize(url.searchParams.get("guestLimit"), limit);
+      const guestPage = guestPageParam ?? 1;
+      const guestLimit = guestLimitParam ?? limit;
       const guestOffset = (guestPage - 1) * guestLimit;
       try {
         if (!showGuests) throw new Error("guests are instance-wide");
@@ -1799,12 +1826,15 @@ function parseAuditDetail(raw: unknown): unknown {
         // without an admin session is useless), with an x-upload-id header
         // accepted as well so it never has to appear in access logs.
         const uploadId = (url.searchParams.get("uploadId") || request.headers.get("x-upload-id") || "").trim();
-        const partNumber = Number(url.searchParams.get("partNumber"));
+        // Canonical digits only: Number() read partNumber=1e1/0x2/+2
+        // as parts 10/2/2, staging bytes under a part nobody named.
+        const partNumberParam = parseIntParam(url.searchParams.get("partNumber"), 1, MULTIPART_MAX_PARTS);
+        const partNumber = partNumberParam ?? 0;
         const keyError = contentWriteKeyError(key);
         if (keyError) return json({ error: keyError }, 400, origin, log);
         if (uploadKeyspaceRefusal(session, key, actor, cohortOf(env))) return json({ error: "Content admins upload to content-staging/ only; publishing is an admin action" }, 403, origin, log);
         if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
-        if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > MULTIPART_MAX_PARTS) {
+        if (partNumberParam === null || partNumberParam === undefined) {
           return json({ error: "partNumber must be an integer between 1 and " + MULTIPART_MAX_PARTS }, 400, origin, log);
         }
         // The upload must be one this server is tracking: an unknown uploadId
@@ -3363,8 +3393,12 @@ function parseAuditDetail(raw: unknown): unknown {
       // instead of listing published answering ok.
       const status = url.searchParams.get("status") ?? "published";
       const q = (url.searchParams.get("q") || "").trim();
-      const page = clampInt(url.searchParams.get("page"), 1, 100000);
-      const limit = clampInt(url.searchParams.get("limit"), 50, 100);
+      const pageParam = parseIntParam(url.searchParams.get("page"), 1, 100000);
+      if (pageParam === null) return json({ error: "page must be an integer from 1 to 100000" }, 400, origin, log);
+      const page = pageParam ?? 1;
+      const limitParam = parseIntParam(url.searchParams.get("limit"), 1, 100);
+      if (limitParam === null) return json({ error: "limit must be an integer from 1 to 100" }, 400, origin, log);
+      const limit = limitParam ?? 50;
       const offset = (page - 1) * limit;
       // An unknown status used to list published packs answering ok.
       if (!["draft","pending","published","rejected","all"].includes(status)) {

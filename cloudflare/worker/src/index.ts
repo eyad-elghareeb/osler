@@ -68,7 +68,6 @@ import {
   requestOrigin,
   originConfigError,
   clientIp,
-  clampPageSize,
   requestBodyText,
   readJson,
   bodyFallback,
