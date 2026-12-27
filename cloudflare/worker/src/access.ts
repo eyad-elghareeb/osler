@@ -332,21 +332,32 @@ export function parseMintInvite(body: unknown, nowMs: number): { ok: true; value
   let note: string | null = null;
   if (raw.note !== undefined && raw.note !== null) {
     if (typeof raw.note !== "string") return { ok: false, error: "note must be a string" };
-    note = raw.note.trim().slice(0, 200) || null;
+    // Refused, never clipped: a note cut at 200 chars is a different
+    // instruction than the admin wrote, stored answering ok.
+    if (raw.note.trim().length > 200) return { ok: false, error: "note must be at most 200 characters" };
+    note = raw.note.trim() || null;
   }
+
+  // A count of uses and a count of days are whole numbers. Number()
+  // coercion read `true` as one use / one day and Math.floor read
+  // 2.9 uses as 2, so the minted invite was not the one asked for.
+  // Numeric strings stay (the panel has always been able to send
+  // "5"); every other present spelling refuses.
+  const whole = (value: unknown): number =>
+    typeof value === "number" || typeof value === "string" ? Number(value) : NaN;
 
   let maxUses = 1;
   if (raw.maxUses !== undefined && raw.maxUses !== null) {
-    const n = typeof raw.maxUses === "number" ? raw.maxUses : Number(raw.maxUses);
-    if (!Number.isFinite(n) || n < 1 || n > MAX_INVITE_USES) return { ok: false, error: `maxUses must be between 1 and ${MAX_INVITE_USES}` };
-    maxUses = Math.floor(n);
+    const n = whole(raw.maxUses);
+    if (!Number.isInteger(n) || n < 1 || n > MAX_INVITE_USES) return { ok: false, error: `maxUses must be between 1 and ${MAX_INVITE_USES}` };
+    maxUses = n;
   }
 
   let expiresAt: number | null = null;
   if (raw.expiresInDays !== undefined && raw.expiresInDays !== null) {
-    const n = typeof raw.expiresInDays === "number" ? raw.expiresInDays : Number(raw.expiresInDays);
-    if (!Number.isFinite(n) || n <= 0 || n > MAX_INVITE_DAYS) return { ok: false, error: `expiresInDays must be between 1 and ${MAX_INVITE_DAYS}` };
-    expiresAt = nowMs + Math.floor(n * 86_400_000);
+    const n = whole(raw.expiresInDays);
+    if (!Number.isInteger(n) || n < 1 || n > MAX_INVITE_DAYS) return { ok: false, error: `expiresInDays must be between 1 and ${MAX_INVITE_DAYS}` };
+    expiresAt = nowMs + n * 86_400_000;
   }
 
   return { ok: true, value: { cohortId, semesterId, note, maxUses, expiresAt } };

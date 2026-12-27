@@ -275,6 +275,74 @@ export async function allocateTicketNumber(db: D1Database): Promise<number | nul
   }
 }
 
+export interface SupportTicketCreateInput {
+  id: string;
+  category: string;
+  source: string;
+  subject: string;
+  message: string;
+  /** Serialised context, or null. Always valid JSON within the cap. */
+  context: string | null;
+  requestedThreadId: string | null;
+  threadAccessToken?: string;
+  accessToken?: string;
+}
+
+/**
+ * A filing as the client sends it, refused rather than repaired.
+ *
+ * The route used to slice subject/message at their caps (a report
+ * cut mid-sentence filed answering ok), slice the serialised
+ * context at 16,000 chars (storing JSON no reader can parse, so the
+ * question the admin needed vanished), drop a non-object context, an
+ * over-long threadId (the follow-up filed as a new thread) and a
+ * malformed access token (a guest's receipt token silently replaced
+ * or a signed-in filing losing the token it named). The real client
+ * already caps subject/message/context on the device and mints
+ * well-formed ids/tokens, so refusing present-but-invalid here
+ * changes no legitimate filing. Absent/null context and tokens keep
+ * meaning "none".
+ */
+export function parseSupportTicketCreate(body: unknown): { ok: true; value: SupportTicketCreateInput } | { ok: false } {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false };
+  const r = body as Record<string, unknown>;
+  const id = typeof r.id === "string" && r.id.length > 0 && r.id.length <= SUPPORT_ID_MAX_LENGTH && !/[\x00-\x1f\x7f]/.test(r.id) ? r.id : null;
+  const category = typeof r.category === "string" && TICKET_CATEGORIES.has(r.category) ? r.category : null;
+  const source = asTicketSource(r.source);
+  const subject = typeof r.subject === "string" ? r.subject.trim() : "";
+  const message = typeof r.message === "string" ? r.message.trim() : "";
+  if (!id || !category || !source || !subject || subject.length > 200 || !message || message.length > 5000) return { ok: false };
+  let context: string | null = null;
+  let requestedThreadId: string | null = null;
+  if (r.context !== undefined && r.context !== null) {
+    if (typeof r.context !== "object" || Array.isArray(r.context)) return { ok: false };
+    // QBank reports attach the full question (stem + choices +
+    // explanation), which can reach a few KB of text — cap
+    // generously but bounded, and refuse past it instead of storing
+    // a truncated, unparseable prefix.
+    try { context = JSON.stringify(r.context); } catch { return { ok: false }; }
+    if (!context || context.length > 16_000) return { ok: false };
+    const threadId = (r.context as Record<string, unknown>).threadId;
+    if (threadId !== undefined && threadId !== null) {
+      if (typeof threadId !== "string" || !threadId || threadId.length > SUPPORT_ID_MAX_LENGTH || /[\x00-\x1f\x7f]/.test(threadId)) return { ok: false };
+      requestedThreadId = threadId;
+    }
+  }
+  const token = (value: unknown): string | undefined | null =>
+    value === undefined || value === null
+      ? undefined
+      : typeof value === "string" && value.length >= 32 && value.length <= 256
+        ? value
+        : null;
+  const threadAccessToken = token(r.threadAccessToken);
+  const accessToken = token(r.accessToken);
+  if (threadAccessToken === null || accessToken === null) return { ok: false };
+  return {
+    ok: true,
+    value: { id, category, source, subject, message, context, requestedThreadId, threadAccessToken, accessToken },
+  };
+}
+
 export async function handleSupportTicketCreate(request: Request, env: Env, session: Session | null, origin: string, log: Logger): Promise<Response> {
   let body: any;
   try {
@@ -288,33 +356,18 @@ export async function handleSupportTicketCreate(request: Request, env: Env, sess
       log,
     );
   }
-  if (!body || typeof body !== "object") return json({ error: "Invalid request" }, 400, origin, log);
-  const tid = typeof body.id === "string" && body.id.length > 0 && body.id.length <= 64 && !/[\x00-\x1f\x7f]/.test(body.id) ? body.id : null;
-  const category = typeof body.category === "string" && TICKET_CATEGORIES.has(body.category) ? body.category : null;
-  const source = asTicketSource(body.source);
-  const subject = typeof body.subject === "string" ? body.subject.trim().slice(0, 200) : "";
-  const message = typeof body.message === "string" ? body.message.trim().slice(0, 5000) : "";
-  if (!tid || !category || !source || !subject || !message) return json({ error: "Invalid ticket payload" }, 400, origin, log);
-  let context: string | null = null;
-  if (body.context && typeof body.context === "object") {
-    // QBank reports attach the full question (stem + choices + explanation),
-    // which can reach a few KB of text — cap generously but bounded.
-    try { context = JSON.stringify(body.context).slice(0, 16_000); } catch { context = null; }
-  }
+  const parsed = parseSupportTicketCreate(body);
+  if (!parsed.ok) return json({ error: "Invalid ticket payload" }, 400, origin, log);
+  const { id: tid, category, source, subject, message, requestedThreadId, threadAccessToken } = parsed.value;
+  let context = parsed.value.context;
   const t = now();
   // A follow-up names its thread; see ticketThreadIdFor. The token is the one
   // the guest already holds for that thread (signed-in callers need none).
-  const requestedThreadId = typeof body.context?.threadId === "string" && body.context.threadId.length <= 64 ? body.context.threadId : null;
-  const threadAccessToken = typeof body.threadAccessToken === "string" && body.threadAccessToken.length >= 32 && body.threadAccessToken.length <= 256
-    ? body.threadAccessToken
-    : undefined;
   const callerCanReadThread = requestedThreadId == null || requestedThreadId === tid
     ? true
     : (await supportThreadAccess(env, requestedThreadId, session, threadAccessToken)) != null;
   let threadId = ticketThreadIdFor({ ticketId: tid, requestedThreadId, callerCanReadThread });
-  const accessToken = typeof body.accessToken === "string" && body.accessToken.length >= 32 && body.accessToken.length <= 256
-    ? body.accessToken
-    : session ? null : b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const accessToken = parsed.value.accessToken ?? (session ? null : b64url(crypto.getRandomValues(new Uint8Array(32))));
   // Joining an existing thread is a follow-up: it reopens the thread
   // below. A named thread the caller could read is one; so is the
   // ticket's own id when a thread already stands under it AND the
@@ -419,7 +472,7 @@ export async function handleSupportTicketCreate(request: Request, env: Env, sess
             const parsed = JSON.parse(context);
             if (parsed && typeof parsed === "object" && parsed.threadId === tid) {
               parsed.threadId = threadId;
-              context = JSON.stringify(parsed).slice(0, 16_000);
+              context = JSON.stringify(parsed);
             }
           } catch { /* the context is advisory; the message is not */ }
         }
