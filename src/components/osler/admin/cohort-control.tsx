@@ -10,11 +10,14 @@
  *    would change what every existing admin sees the moment it shipped.
  * 2. The selection lives in the URL (`?cohort=`), so a link keeps its filter
  *    and a refresh cannot silently widen it.
- * 3. It shows what the last read ANSWERED FOR, not what it asked for. That
+ * 3. It knows what the last read ANSWERED FOR, not what it asked for. That
  *    comes from the `x-osler-cohort` header (see admin-cohort.ts in the
  *    Worker): a cohort id, "all", "instance", or nothing at all when the
  *    Worker predates the header - and then the control says so instead of
- *    repeating the selection back as if it were true.
+ *    repeating the selection back as if it were true. The answer rides in
+ *    the trigger's title only: the visible "all cohorts" label beside the
+ *    dropdown was removed at the owner's request (2026-12-27), so the bar
+ *    shows the selection alone and the fact stays one hover away.
  *
  * A single-cohort instance gets no control: there is nothing to choose, and an
  * always-present select with one option is noise that suggests otherwise.
@@ -112,11 +115,6 @@ export function CohortControl({ variant = "bar" }: { variant?: "bar" | "sheet" }
           <SelectItem value={ALL}>{state.global ? t("admin.cohort.all") : t("admin.cohort.allMine")}</SelectItem>
         </SelectContent>
       </Select>
-      {/* What the screen actually answered for. Separate from the select on
-          purpose: the selection is an intention, this is the fact. */}
-      <span className={cn("text-muted-foreground", sheet ? "max-w-[38%] shrink-0 truncate text-xs" : "hidden max-w-32 truncate text-2xs lg:inline")} data-cohort-answer>
-        {answeredLabel}
-      </span>
     </div>
   );
 }

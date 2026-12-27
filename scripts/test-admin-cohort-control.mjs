@@ -8,8 +8,9 @@
  *
  *   it starts on the cohort the server reports, never on "all";
  *   the selection lives in the URL, so a link keeps its filter;
- *   it shows what the last read answered for, and says so when the Worker
- *   reports nothing.
+ *   it carries what the last read answered for in the trigger's title (no
+ *   visible label beside the dropdown - the owner hid it), and says so when
+ *   the Worker reports nothing.
  *
  * Plus the two things that make those rules real rather than decorative: the
  * selection is only sent to the reads that honour it, and the Worker echoes the
@@ -69,13 +70,13 @@ check(/params\.set\("cohort", next\)/.test(control),
 check(/params\.delete\("cohort"\)/.test(control),
   "choosing the server's own cohort must drop the param, so the default stays implicit");
 
-/* ── 3. It shows the answer, not the request ──────────────────────────────── */
-check(control.includes("onCohortEcho") && control.includes("data-cohort-answer"),
-  "the control must render the cohort the read answered for");
+/* ── 3. It carries the answer, not the request ────────────────────────────── */
+check(control.includes("onCohortEcho") && !control.includes("data-cohort-answer"),
+  "the answered-for label must not render visibly beside the dropdown (owner hid it); the echo still feeds the title");
 check(control.includes("admin.cohort.answerUnknown"),
   "with no echo the control must say it was not reported, not repeat the selection");
-check(/const answeredLabel =/.test(control) && /data-cohort-answer[^>]*>\s*\{answeredLabel\}/.test(control),
-  "the rendered answer must be the echo-derived label, not the selection");
+check(/const answeredLabel =/.test(control) && /title=\{`[^`]*admin\.cohort\.answered[^`]*answeredLabel/.test(control),
+  "the title's answer must be the echo-derived label, not the selection");
 check(control.includes("admin.cohort.answerAll") && control.includes("admin.cohort.answerInstance"),
   "the control must distinguish all-cohorts from no-cohort-dimension");
 check(control.includes('answered === ALL') && control.includes('answered === "instance"'),
@@ -140,4 +141,4 @@ if (failures.length) {
   for (const failure of failures) console.error(`  · ${failure}`);
   process.exit(1);
 }
-console.log("test:admin-cohort-control — default is the server's cohort, selection is in the URL, answer is rendered, param reaches only the scoped reads");
+console.log("test:admin-cohort-control — default is the server's cohort, selection is in the URL, answer rides in the title with no visible label, param reaches only the scoped reads");

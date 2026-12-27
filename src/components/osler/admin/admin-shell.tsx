@@ -408,8 +408,9 @@ function AdminShellInner({ children }: AdminShellProps) {
               hairline so the destructive-ish menu reads as a different plane. */}
           <div className="ms-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
           {/* Which cohort this screen is looking at. Renders nothing on a
-              single-cohort instance, and always shows what the last read
-              answered for rather than what it asked for (cohort-control.tsx). */}
+              single-cohort instance; what the last read answered for rides
+              in the control's title, with no visible label beside it
+              (cohort-control.tsx). */}
           {instanceAdmin && <CohortControl />}
           {/* Global admin search. The label names the shortcut so the
               keybinding is discoverable from the only control that opens it. */}
