@@ -134,5 +134,34 @@ export const adminDashboardSpec = {
         return "drawer announced as dialog, focus returned to the menu button";
       },
     },
+    {
+      // A click on the header search button is captured as the palette's
+      // opener, but the Ctrl+K open this palette exists for has no opener
+      // to capture and Escape dropped focus to <body>.
+      name: "command palette opened by Ctrl+K returns focus to the search button",
+      covers: ["/admin/dashboard"],
+      route: "/admin/dashboard",
+      async run({ page, visit }) {
+        await visit(page, "/admin/dashboard", { timeout: 180_000 });
+        const search = page.locator("[data-osler-admin-search]");
+        await search.waitFor({ timeout: 60_000 });
+        await page.evaluate(() => document.activeElement?.blur());
+        await page.keyboard.press("Control+k");
+        await page.getByRole("dialog").first().waitFor({ timeout: 15_000 });
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(
+          () => !document.querySelector("[role=dialog]"),
+          null,
+          { timeout: 15_000 },
+        );
+        const active = await page.evaluate(
+          () => document.activeElement?.hasAttribute("data-osler-admin-search") ?? false,
+        );
+        if (!active) {
+          throw new Error("focus did not return to the admin search button after Escape");
+        }
+        return "focus returned to the admin search button after Ctrl+K + Escape";
+      },
+    },
   ],
 };

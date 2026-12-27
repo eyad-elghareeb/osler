@@ -413,6 +413,7 @@ function AdminShellInner({ children }: AdminShellProps) {
               keybinding is discoverable from the only control that opens it. */}
           <button
             type="button"
+            data-osler-admin-search=""
             onClick={() => {
               haptic("selection");
               setPaletteOpen(true);

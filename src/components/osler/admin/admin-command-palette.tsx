@@ -192,7 +192,22 @@ export function AdminCommandPalette({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="top-[15%] translate-y-0 p-0 gap-0 overflow-hidden sm:max-w-lg" aria-label={t("admin.search.title")}>
+      <DialogContent
+        className="top-[15%] translate-y-0 p-0 gap-0 overflow-hidden sm:max-w-lg"
+        aria-label={t("admin.search.title")}
+        // A click on the header search button is captured as the opener by
+        // the dialog primitive, but a Ctrl+K open has no opener — focus
+        // dropped to <body> on Escape. Name the destination either way.
+        onCloseAutoFocus={(event) => {
+          const button = document.querySelector<HTMLElement>(
+            "[data-osler-admin-search]",
+          );
+          if (button && button.getClientRects().length > 0) {
+            event.preventDefault();
+            button.focus();
+          }
+        }}
+      >
         <DialogTitle className="sr-only">{t("admin.search.title")}</DialogTitle>
         <div className="flex items-center gap-2 border-b border-border px-3">
           <SearchIcon className="size-4 text-muted-foreground shrink-0" />
