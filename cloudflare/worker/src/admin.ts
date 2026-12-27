@@ -35,7 +35,7 @@ import { decryptField, hmac, id, now, parseBooleanFlag, parseContentLanguage, pa
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { telemetryDb } from "./d1";
 import { emailProviderName, emailProviderReady, sendEmail, testEmail } from "./email";
-import { grantEntitlement, listEntitlements, parseBillingSettings, parseGrant, readEntitlementsForUser, resolveAccess, revokeEntitlement } from "./entitlements";
+import { grantEntitlement, listEntitlements, parseBillingSettings, parseGrant, readEntitlementsForUser, resolveAccess, revokeEntitlement, validateBillingSettings } from "./entitlements";
 import { Env, Logger, Session, SessionRow, UserRow } from "./env";
 import { ensureExamSchema, examAdminStats, examAttemptsForUser, examDb, handleExamAdminRoutes, type ExamRouteCtx } from "./exams";
 import { SECURITY_HEADERS, clampPageSize, clientIp, cors, json, jsonDepth, bodyFallback, BodyRefusalError, readBodyOrNull, readJson, rethrowBodyRefusal, readJsonBody, readJsonLarge, requestBodyText, validate } from "./http";
@@ -63,7 +63,7 @@ import { getAllDocuments, type SyncUser } from "./sync-store";
 import { DEFAULT_COHORT, cohortOf } from "./tenant";
 import { MAX_UPLOAD_BYTES, MULTIPART_DEFAULT_PART_BYTES, MULTIPART_MAX_PARTS, MULTIPART_MAX_PART_BYTES, MULTIPART_MIN_PART_BYTES, completePartsError, contentWriteKeyError, planParts, readBinaryBody } from "./upload-multipart";
 import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
-import { billingSettings, cohortSettings, invalidateWorkerPlan, isPaidPlan } from "./worker-plan";
+import { billingSettings, cohortSettings, invalidateWorkerPlan, isPaidPlan, validateInstanceConfig } from "./worker-plan";
 import { loadAccessSettings } from "./request-scope";
 import { grantView, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, parseGrantInput, targetIsCohortMember, type ActorScope } from "./staff-scope";
 import { countPendingSemesterRequests, decideSemesterRequest, listSemesterRequests, semesterRequestBatches } from "./semester-requests";
@@ -4681,13 +4681,14 @@ function parseAuditDetail(raw: unknown): unknown {
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request);
       if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Body must be an object" }, 400, origin, log);
-      const rawPlans = Array.isArray((body as Record<string, unknown>).plans) ? ((body as Record<string, unknown>).plans as unknown[]) : [];
-      const rawPacks = Array.isArray((body as Record<string, unknown>).paidPacks) ? ((body as Record<string, unknown>).paidPacks as unknown[]) : [];
+      // A dropped plan is a silent price change, and a clamped or typo'd
+      // field is a silent terms change, so refuse rather than save what
+      // the parser would quietly rewrite.
+      const billingVerdict = validateBillingSettings(body);
+      if (!billingVerdict.ok) {
+        return json({ error: billingVerdict.errors[0], errors: billingVerdict.errors, code: "invalid_billing_config" }, 400, origin, log);
+      }
       const billing = parseBillingSettings(body);
-      // A dropped plan is a silent price change, so refuse rather than save a
-      // list the parser quietly shortened.
-      if (billing.plans.length !== rawPlans.length) return json({ error: "One or more plans were rejected: check the id (lowercase, 1-40 characters) and that ids are unique" }, 400, origin, log);
-      if (billing.paidPacks.length !== rawPacks.length) return json({ error: "One or more paid packs were rejected: each must be a category/pack path" }, 400, origin, log);
       const existing = await env.CONTENT.get(WORKER_CONFIG_KEY);
       let cfg: Record<string, unknown> = {};
       if (existing) {
@@ -4858,6 +4859,15 @@ function parseAuditDetail(raw: unknown): unknown {
       );
       if (!accessVerdict.ok) {
         return json({ error: accessVerdict.errors[0], errors: accessVerdict.errors, code: "invalid_access_config" }, 400, origin, log);
+      }
+      // The rest of what the plan read consumes from this document —
+      // paidPlan, guestEpoch, billing, cohorts, origins, engines — had no
+      // write check: "true" read as a free instance, a garbage guestEpoch
+      // un-revoked every guest credential, a dropped paid pack opened for
+      // free. Refuse what the lenient readers would reinterpret.
+      const instanceVerdict = validateInstanceConfig(body);
+      if (!instanceVerdict.ok) {
+        return json({ error: instanceVerdict.errors[0], errors: instanceVerdict.errors, code: "invalid_worker_config" }, 400, origin, log);
       }
       // worker.ai.gatewayUrl is where student/instance keys are sent on
       // every proxied AI call. Refuse a private or credential-carrying

@@ -213,6 +213,125 @@ export function parseProtection(raw: unknown): ProtectionSettings {
   };
 }
 
+/**
+ * The write-side twin of parseBillingSettings, for every door that stores
+ * `worker.billing` (the billing route, admin config PUT, MCP update_config).
+ * The reader stays lenient for configs stored before this check, but a save
+ * the reader would rewrite must refuse where the admin can fix it: a paid
+ * pack id the parser drops opens that pack for free, a typo'd plan field
+ * (`answersPerday`) vanishes, answers/voice/storage clamp or floor, a name
+ * or price label clips, and protection `"false"` stays on. Absent/null
+ * keeps each default; a blank plan name/price keeps the reader's fallback,
+ * which is the billing panel's own new-plan shape.
+ */
+export function validateBillingSettings(raw: unknown): { ok: true } | { ok: false; errors: string[] } {
+  if (raw === undefined || raw === null) return { ok: true };
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, errors: ["worker.billing must be an object"] };
+  }
+  const billing = raw as Record<string, unknown>;
+  const errors: string[] = [];
+  for (const key of Object.keys(billing)) {
+    if (!["plans", "paidPacks", "protection"].includes(key)) {
+      errors.push(`worker.billing.${key}: unknown field (known: plans, paidPacks, protection)`);
+    }
+  }
+  const intField = (where: string, value: unknown, max: number): void => {
+    if (value === undefined) return;
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > max) {
+      errors.push(`${where} must be a whole number between 1 and ${max}`);
+    }
+  };
+  const packList = (where: string, value: unknown): void => {
+    if (value === undefined) return;
+    if (!Array.isArray(value)) {
+      errors.push(`${where} must be a list of category/pack ids`);
+      return;
+    }
+    if (value.length > MAX_PAID_PACKS) errors.push(`${where}: at most ${MAX_PAID_PACKS} packs`);
+    const seen = new Set<string>();
+    for (const entry of value) {
+      const id = normalizePackId(entry);
+      if (!id || id !== entry) {
+        errors.push(`${where}: ${JSON.stringify(entry)} is not a category/pack id the reader keeps as written`);
+      } else if (seen.has(id)) {
+        errors.push(`${where}: "${id}" is listed twice`);
+      }
+      if (id) seen.add(id);
+    }
+  };
+  if (billing.plans !== undefined) {
+    if (!Array.isArray(billing.plans)) {
+      errors.push("worker.billing.plans must be a list of plans");
+    } else {
+      if (billing.plans.length > MAX_PLANS) errors.push(`worker.billing.plans: at most ${MAX_PLANS} plans`);
+      const seen = new Set<string>();
+      billing.plans.forEach((entry, index) => {
+        const where = `worker.billing.plans[${index}]`;
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+          errors.push(`${where} must be an object`);
+          return;
+        }
+        const plan = entry as Record<string, unknown>;
+        for (const key of Object.keys(plan)) {
+          if (!["id", "name", "priceLabel", "answersPerDay", "aiAllowance", "voiceMinutesPerDay", "storageBytes", "packIds"].includes(key)) {
+            errors.push(`${where}.${key}: unknown field`);
+          }
+        }
+        if (typeof plan.id !== "string" || !PLAN_ID.test(plan.id)) {
+          errors.push(`${where}.id must be lowercase letters, digits and dashes, 1-${MAX_PLAN_ID} characters`);
+        } else if (seen.has(plan.id)) {
+          errors.push(`${where}.id: "${plan.id}" is listed twice`);
+        } else {
+          seen.add(plan.id);
+        }
+        if (plan.name !== undefined && (typeof plan.name !== "string" || plan.name.trim().length > 40)) {
+          errors.push(`${where}.name must be a string of at most 40 characters`);
+        }
+        if (plan.priceLabel !== undefined && (typeof plan.priceLabel !== "string" || plan.priceLabel.trim().length > MAX_PRICE_LABEL)) {
+          errors.push(`${where}.priceLabel must be a string of at most ${MAX_PRICE_LABEL} characters`);
+        }
+        intField(`${where}.answersPerDay`, plan.answersPerDay, MAX_ANSWERS_PER_DAY);
+        intField(`${where}.voiceMinutesPerDay`, plan.voiceMinutesPerDay, MAX_VOICE_MINUTES_PER_DAY);
+        intField(`${where}.storageBytes`, plan.storageBytes, MAX_PLAN_STORAGE_BYTES);
+        if (plan.aiAllowance !== undefined) {
+          if (!plan.aiAllowance || typeof plan.aiAllowance !== "object" || Array.isArray(plan.aiAllowance)) {
+            errors.push(`${where}.aiAllowance must be an object`);
+          } else {
+            const allowance = plan.aiAllowance as Record<string, unknown>;
+            for (const key of Object.keys(allowance)) {
+              if (!["tokensPerDay", "usdPerDay"].includes(key)) errors.push(`${where}.aiAllowance.${key}: unknown field`);
+            }
+            intField(`${where}.aiAllowance.tokensPerDay`, allowance.tokensPerDay, Number.MAX_SAFE_INTEGER);
+            if (
+              allowance.usdPerDay !== undefined &&
+              (typeof allowance.usdPerDay !== "number" || !Number.isFinite(allowance.usdPerDay) || allowance.usdPerDay <= 0)
+            ) {
+              errors.push(`${where}.aiAllowance.usdPerDay must be a number of dollars above 0`);
+            }
+          }
+        }
+        packList(`${where}.packIds`, plan.packIds);
+      });
+    }
+  }
+  packList("worker.billing.paidPacks", billing.paidPacks);
+  if (billing.protection !== undefined) {
+    if (!billing.protection || typeof billing.protection !== "object" || Array.isArray(billing.protection)) {
+      errors.push("worker.billing.protection must be an object");
+    } else {
+      for (const [key, value] of Object.entries(billing.protection as Record<string, unknown>)) {
+        if (!["blockCopy", "blockPrint", "blockSelect", "blockContextMenu"].includes(key)) {
+          errors.push(`worker.billing.protection.${key}: unknown switch`);
+        } else if (typeof value !== "boolean") {
+          errors.push(`worker.billing.protection.${key} must be true or false`);
+        }
+      }
+    }
+  }
+  return errors.length ? { ok: false, errors } : { ok: true };
+}
+
 /** The `x-osler-protect` value: the switches that are on, or `none`. The app
  *  reads it from the content response itself, so the setting travels with the
  *  bytes it applies to and a student cannot ask for a different answer. */

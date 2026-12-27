@@ -15,12 +15,13 @@
 
 import { clearWorkerConfigMemo, coalesce, readConfigForRequest } from "./caching";
 import { ACCESS_OPEN, parseAccessSettings, type AccessSettings } from "./access";
-import { EMPTY_COHORTS, allowedOriginSet, parseCohortSettings, type CohortSettings } from "./tenant";
-import { EMPTY_BILLING, parseBillingSettings, type BillingSettings } from "./entitlements";
+import { EMPTY_COHORTS, allowedOriginSet, parseCohortSettings, validateCohortSettings, validateWorkerOrigins, type CohortSettings } from "./tenant";
+import { EMPTY_BILLING, parseBillingSettings, validateBillingSettings, type BillingSettings } from "./entitlements";
 import {
   categoryEnabledIn,
   engineEnabledIn,
   parseEngineSettings,
+  validateEngineSettings,
   type EngineId,
   type EngineSettings,
 } from "./engine-gate";
@@ -68,6 +69,52 @@ export function parseEmailProvider(raw: unknown): EmailProviderChoice | null {
   if (typeof value !== "string") return null;
   const name = value.trim().toLowerCase();
   return name === "cloudflare" || name === "binding" || name === "relay" || name === "resend" ? name : null;
+}
+
+/**
+ * The write-side check for the sections refreshWorkerPlan reads, for the
+ * two config doors (admin PUT, MCP update_config). `ai` and `worker.access`
+ * have their own validators; this covers the rest of the same document,
+ * whose readers are all lenient by design: `paidPlan: "true"` read as a
+ * free instance, a `guestEpoch` that is not a whole number read as epoch
+ * 0/1 and quietly un-revoked every guest credential, and billing, cohort,
+ * origin and engine entries the parsers drop or rewrite (see each
+ * validator). Absent sections keep their defaults; unknown `worker` keys
+ * are left alone for the sections other validators own.
+ */
+export function validateInstanceConfig(raw: unknown): { ok: true } | { ok: false; errors: string[] } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, errors: ["config must be an object"] };
+  }
+  const config = raw as Record<string, unknown>;
+  const errors: string[] = [];
+  const worker = config.worker;
+  if (worker !== undefined) {
+    if (!worker || typeof worker !== "object" || Array.isArray(worker)) {
+      errors.push("worker must be an object");
+    } else {
+      const section = worker as Record<string, unknown>;
+      if (section.paidPlan !== undefined && typeof section.paidPlan !== "boolean") {
+        errors.push("worker.paidPlan must be true or false");
+      }
+      if (
+        section.guestEpoch !== undefined &&
+        (typeof section.guestEpoch !== "number" || !Number.isSafeInteger(section.guestEpoch) || section.guestEpoch < 0)
+      ) {
+        errors.push("worker.guestEpoch must be a whole number of at least 0");
+      }
+      for (const verdict of [
+        validateBillingSettings(section.billing),
+        validateCohortSettings(section.cohorts),
+        validateWorkerOrigins(section.origins),
+      ]) {
+        if (!verdict.ok) errors.push(...verdict.errors);
+      }
+    }
+  }
+  const engines = validateEngineSettings(config.engines);
+  if (!engines.ok) errors.push(...engines.errors);
+  return errors.length ? { ok: false, errors } : { ok: true };
 }
 
 let planGeneration = 0;
