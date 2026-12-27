@@ -562,7 +562,7 @@ export function answer(route, url, world, role, overrides = {}) {
   }
   if (path.endsWith("/admin/exams")) return jsonBody(route, 200, JSON.stringify({ exams: [], total: 0 }));
   if (path.endsWith("/admin/exams/folders")) return jsonBody(route, 200, JSON.stringify({ folders: [] }));
-  if (path.endsWith("/admin/tickets")) return jsonBody(route, 200, JSON.stringify({ tickets: [], total: 0 }));
+  if (path.endsWith("/admin/tickets")) return jsonBody(route, 200, JSON.stringify({ tickets: [], total: 0, openCount: 0 }));
   if (path.endsWith("/support/threads")) return jsonBody(route, 200, JSON.stringify({ threads: [] }));
   if (path.endsWith("/support/tickets")) return jsonBody(route, 200, JSON.stringify({ tickets: [] }));
   if (path.endsWith("/admin/notifications")) return jsonBody(route, 200, JSON.stringify({ items: [], total: 0 }));

@@ -322,7 +322,7 @@ export const qidSurfacesSpec = {
         // that has not mounted its handler opens nothing.
         await page.getByRole("button", { name: /search everything/i }).first().waitFor({ timeout: 60_000 });
         await page.keyboard.press("Control+k");
-        const input = page.getByRole("textbox").first();
+        const input = page.getByRole("combobox").first();
         await input.waitFor({ timeout: 30_000 });
         await input.fill("1042");
 

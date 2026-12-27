@@ -18,6 +18,15 @@
  * and content-studio.tsx contain the h1 elements named below, and the
  * en/ar admin dictionaries and studio call sites contain the singular
  * item-count keys and choices named below.
+ *
+ * A follow-up round (184 screens, mobile/tablet/desktop, ar/en, plus
+ * admin load-data and keyboard flows) found the raw-file editor with no
+ * h1, a second nested <main> in the Library (desktop/tablet) and quiz
+ * view, aria-controls pointing at panels that are not in the DOM (QBank
+ * inactive tabs, the closed admin-assistant launcher, the closed
+ * combobox), a search palette whose highlighted row was visual only,
+ * and the tickets header printing "undefined" when openCount was absent.
+ * Those pins live below too.
  */
 const CLAIM = "source: library.tsx, settings/index.tsx, admin/settings/page.tsx and content-studio.tsx contain the h1 elements named below, and the en/ar admin dictionaries and studio call sites contain the singular item-count keys and choices named below";
 void CLAIM;
@@ -61,8 +70,35 @@ for (const [file, needle] of [
   check(`${file} picks the singular at one`, read(file).includes(needle));
 }
 
+// ── Raw editor h1, single main, live aria-controls, search combobox ────
+for (const [file, needle] of [
+  ["src/app/admin/content/raw/page.tsx", '<h1 className="sr-only">{t("admin.content.raw.missingKeyTitle")}</h1>'],
+  ["src/app/admin/content/raw/page.tsx", '<h1 className="sr-only" dir="ltr">'],
+  ["src/components/osler/qbank/home-view.tsx", "aria-controls={active ? `qbank-panel-${tab.id}` : undefined}"],
+  ["src/components/osler/combobox.tsx", "aria-controls={open ? listId : undefined}"],
+  ["src/components/osler/global-search-panel.tsx", 'role="combobox"'],
+  ["src/components/osler/global-search-panel.tsx", "aria-activedescendant={activeOptionId}"],
+  ["src/components/osler/global-search-panel.tsx", 'role="listbox" id={listId}'],
+  ["src/components/osler/global-search-panel.tsx", 'role="option"'],
+  ["scripts/e2e/lib/world.mjs", "openCount: 0"],
+  ["src/components/osler/admin/support-tickets-table.tsx", "setOpenCount(r.openCount ?? 0)"],
+]) {
+  check(`${file} keeps ${needle.slice(0, 48)}`, read(file).includes(needle));
+}
+// The app shell owns the one <main>; views nested inside it must not add
+// a second landmark.
+for (const file of ["src/components/osler/library.tsx", "src/components/osler/qbank/quiz-view.tsx"]) {
+  check(`${file} has no nested <main>`, !read(file).includes("<main"));
+}
+// The closed assistant launcher's window is not in the DOM, so it must
+// not claim to control it; aria-expanded carries the state instead.
+check("assistant launcher has no dangling aria-controls",
+  !read("src/components/osler/admin/admin-assistant-window.tsx").includes('aria-controls="admin-assistant-window"'));
+check("assistant launcher reports aria-expanded",
+  read("src/components/osler/admin/admin-assistant-window.tsx").includes("aria-expanded={false}"));
+
 if (failures) {
   console.log(`test:page-headings — ${failures} failure(s)`);
   process.exit(1);
 }
-console.log("test:page-headings — page h1s and singular item counts pinned");
+console.log("test:page-headings — page h1s, singular counts, single main, live aria-controls and search combobox pinned");

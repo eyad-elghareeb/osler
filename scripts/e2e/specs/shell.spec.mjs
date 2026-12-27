@@ -83,7 +83,7 @@ export const shellSpec = {
         await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
         await page.getByRole("button", { name: /search everything/i }).first().waitFor({ timeout: 60_000 });
         await page.keyboard.press("Control+k");
-        const input = page.getByRole("textbox").first();
+        const input = page.getByRole("combobox").first();
         await input.waitFor({ timeout: 15_000 });
         await input.fill("cardio");
         // The index covers articles, packs, decks, settings and nav; a query
@@ -100,13 +100,14 @@ export const shellSpec = {
         // nothing matched, so a search that rendered an empty state echoing
         // the query passed without opening anything - a conditional around an
         // assertion is a check that has already decided to pass.
-        // The results are BUTTONS with data-idx (global-search-panel.tsx:417),
-        // inside a Radix popover - not role="option" and not a link. Searching
+        // The results are role="option" rows with data-idx inside the
+        // combobox's listbox (global-search-panel.tsx), in a Radix popover.
+        // Searching
         // for the wrong element here made a working search look broken, which
         // is the same mistake as the login word list one screen over.
         const panel = page.locator('[data-radix-popper-content-wrapper], [role="dialog"]').first();
         if (!(await panel.count())) throw new Error("the search opened no panel");
-        const rows = panel.locator("button[data-idx]");
+        const rows = panel.locator("[role=\"option\"][data-idx]");
         const optionRows = panel.getByRole("option");
         // Ranking is not the contract here: a video lecture can outrank
         // the fixture question for "cardio" (and did, after the search

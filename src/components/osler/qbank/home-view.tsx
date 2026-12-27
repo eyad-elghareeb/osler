@@ -475,7 +475,7 @@ export function HomeView({
                     role="tab"
                     id={`qbank-tab-${tab.id}`}
                     aria-selected={active}
-                    aria-controls={`qbank-panel-${tab.id}`}
+                    aria-controls={active ? `qbank-panel-${tab.id}` : undefined}
                     aria-label={"badge" in tab && (tab.badge ?? 0) > 0
                       ? `${tab.label} — ${t("qbank.home.inProgressBadge", { n: tab.badge ?? 0 })}`
                       : tab.label}
