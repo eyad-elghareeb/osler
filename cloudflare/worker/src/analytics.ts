@@ -41,6 +41,7 @@ import { base64ToBytes, gunzipBytes } from "./sync-docs";
 import { baseKindOfRow, kindRowPredicate, kindRowsPredicate, splitSegmentKind } from "./sync-orchestrator";
 import { AeEvent, telemetryAnalyticsEnabled, writeAeEvents } from "./telemetry-ae";
 import { VitalRow, aggregateClsRoutes, aggregateMetrics, aggregateShiftSources } from "./web-vitals";
+import { readAdminAiKeyStats, readAdminAnalyticsDailyRollup, readQuestionChoiceStatsTotals } from "./admin-reads";
 
 export const ANALYTICS_MAX_BATCH = 50;
 export const ANALYTICS_MAX_PATH_LEN = 255;
@@ -1346,17 +1347,11 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
     // whole UTC days: the first day of the range is included whole (a few
     // events before `since` may enter the sum; sessions across the boundary
     // count once per day they appear).
-    const [rollupRow, dayStatsRow, row, allRollupRow] = await Promise.all([
-      telemetryDb(env).prepare(
-        `SELECT
-           COALESCE(SUM(events), 0) AS total_events,
-           COALESCE(SUM(CASE WHEN event_type = 'page_view'    THEN events ELSE 0 END), 0) AS page_views,
-           COALESCE(SUM(CASE WHEN event_type = 'js_error'     THEN events ELSE 0 END), 0) AS js_errors,
-           COALESCE(SUM(CASE WHEN event_type = 'web_vital'    THEN events ELSE 0 END), 0) AS web_vitals,
-           COALESCE(SUM(CASE WHEN event_type = 'api_call'     THEN events ELSE 0 END), 0) AS api_calls,
-           COALESCE(SUM(CASE WHEN event_type = 'route_change' THEN events ELSE 0 END), 0) AS route_changes
-         FROM analytics_daily WHERE day >= ? AND day < ? AND event_type != 'ping'`
-      ).bind(utcDateString(since), todayIso).first<any>().catch(() => null),
+    const [rollupRow, dayStatsRow, row] = await Promise.all([
+      // Range and all-time rollups in one scan (efficiency 122); the
+      // zero fallback answers for both, as the two catches answered.
+      readAdminAnalyticsDailyRollup(telemetryDb(env), { sinceDay: utcDateString(since), todayDay: todayIso })
+        .catch(() => null),
       telemetryDb(env).prepare(
         "SELECT COALESCE(SUM(sessions), 0) AS n FROM analytics_day_stats WHERE day >= ? AND day < ?"
       ).bind(utcDateString(since), todayIso).first<{ n: number }>().catch(() => ({ n: 0 })),
@@ -1369,9 +1364,8 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
       // analytics_events — they upsert analytics_presence, which is what
       // the live "visitors now" tickers read instead).
       analyticsLiveRow(telemetryDb(env), Math.max(since, Date.parse(todayIso)), since24h, Date.parse(todayIso)),
-      telemetryDb(env).prepare("SELECT COALESCE(SUM(events), 0) AS n FROM analytics_daily WHERE day < ? AND event_type != 'ping'").bind(todayIso).first<{ n: number }>().catch(() => ({ n: 0 })),
     ]);
-    const allTimeEvents = (Number(allRollupRow?.n) || 0) + (Number(row.today_events) || 0);
+    const allTimeEvents = (Number(rollupRow?.all_time) || 0) + (Number(row.today_events) || 0);
     const payload = {
       range: analyticsRangeLabel(url),
       totalEvents:          (Number(rollupRow?.total_events) || 0) + (Number(row.total_events) || 0),
@@ -1407,25 +1401,13 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
     // still comes from the D1 `users` table (BYOK state, not telemetry).
     const aeAi = await aeAnalyticsEnabled(env) ? await aeAiUsage(env, since) : null;
     if (aeAi) {
-      const [keyRow, modelRows] = await Promise.all([
-        env.DB.prepare(
-          `SELECT COUNT(*) AS total,
-             SUM(CASE WHEN gemini_api_key IS NOT NULL THEN 1 ELSE 0 END) AS with_key
-           FROM users`
-        ).first<any>(),
-        env.DB.prepare(
-          `SELECT gemini_model AS model, COUNT(*) AS n
-           FROM users WHERE gemini_api_key IS NOT NULL
-           GROUP BY gemini_model ORDER BY n DESC LIMIT 10`
-        ).all<any>(),
-      ]);
-      const totalUsers = Number(keyRow?.total) || 0;
-      const usersWithKey = Number(keyRow?.with_key) || 0;
+      // Key presence and model mix in one statement (efficiency 122).
+      const { totalUsers, usersWithKey, models } = await readAdminAiKeyStats(env.DB);
       const activeSessions = (await aeActiveSessions(env, since)) ?? 0;
       return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, {
         range,
         keys: { totalUsers, usersWithKey, pct: totalUsers > 0 ? Math.round((usersWithKey / totalUsers) * 1000) / 10 : 0 },
-        models: (modelRows.results || []).map((r: any) => ({ model: r.model ?? null, users: Number(r.n) || 0 })),
+        models,
         usage: {
           proxyCalls: aeAi.proxyCalls,
           aiSessions: aeAi.aiSessions,
@@ -1434,17 +1416,9 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
         },
       });
     }
-    const [keyRow, modelRows, usageRow, sessionsRow, todayRow] = await Promise.all([
-      env.DB.prepare(
-        `SELECT COUNT(*) AS total,
-           SUM(CASE WHEN gemini_api_key IS NOT NULL THEN 1 ELSE 0 END) AS with_key
-         FROM users`
-      ).first<any>(),
-      env.DB.prepare(
-        `SELECT gemini_model AS model, COUNT(*) AS n
-         FROM users WHERE gemini_api_key IS NOT NULL
-         GROUP BY gemini_model ORDER BY n DESC LIMIT 10`
-      ).all<any>(),
+    const [{ totalUsers, usersWithKey, models }, usageRow, sessionsRow, todayRow] = await Promise.all([
+      // Key presence and model mix in one statement (efficiency 122).
+      readAdminAiKeyStats(env.DB),
       telemetryDb(env).prepare(
         `SELECT COUNT(*) AS calls, COUNT(DISTINCT session_id) AS sessions
          FROM analytics_events
@@ -1460,8 +1434,6 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
         "SELECT COUNT(DISTINCT session_id) AS n FROM analytics_events WHERE created_at >= ?"
       ).bind(Math.max(since, Date.parse(utcDateString(now())))).first<any>(),
     ]);
-    const totalUsers = Number(keyRow?.total) || 0;
-    const usersWithKey = Number(keyRow?.with_key) || 0;
     const activeSessions = (Number(sessionsRow?.n) || 0) + (Number(todayRow?.n) || 0);
     const aiSessions = Number(usageRow?.sessions) || 0;
     const payload = {
@@ -1471,7 +1443,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
         usersWithKey,
         pct: totalUsers > 0 ? Math.round((usersWithKey / totalUsers) * 1000) / 10 : 0,
       },
-      models: (modelRows.results || []).map((r: any) => ({ model: r.model ?? null, users: Number(r.n) || 0 })),
+      models,
       usage: {
         proxyCalls: Number(usageRow?.calls) || 0,
         aiSessions,
@@ -1898,7 +1870,6 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
       dailyRollupRow,
       analyticsTodayRow,
       qstatsRow,
-      qstatsTodayRow,
       progressRow,
       contentRow,
       auditRow,
@@ -1931,8 +1902,9 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
         .first<{ month_to_date: number; last30: number }>()
         .catch(() => ({ month_to_date: 0, last30: 0 })),
       telemetryDb(env).prepare("SELECT n FROM daily_counters WHERE name = 'analytics' AND day = ?").bind(utcDateString(startOfToday)).first<{ n: number }>().catch(() => ({ n: 0 })),
-      telemetryDb(env).prepare("SELECT COUNT(*) AS total, SUM(count) AS total_responses FROM question_choice_stats").first<{ total: number; total_responses: number }>().catch(() => ({ total: 0, total_responses: 0 })),
-      telemetryDb(env).prepare("SELECT COUNT(*) AS n FROM question_choice_stats WHERE updated_at >= ?").bind(startOfToday).first<{ n: number }>().catch(() => ({ n: 0 })),
+      // All-time and today in one statement (efficiency 122); the
+      // zero fallback answers for both halves, as the two catches did.
+      readQuestionChoiceStatsTotals(telemetryDb(env), startOfToday).catch(() => ({ total: 0, total_responses: 0, today: 0 })),
       syncDbProgressTotals(env),
       env.DB.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'published' THEN 1 ELSE 0 END) AS published, SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) AS drafts FROM content_objects").first<{ total: number; published: number; drafts: number }>().catch(() => ({ total: 0, published: 0, drafts: 0 })),
       env.DB.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END) AS today FROM admin_audit").bind(startOfToday).first<{ total: number; today: number }>().catch(() => ({ total: 0, today: 0 })),
@@ -1950,7 +1922,7 @@ export async function handleAnalytics(request: Request, env: Env, url: URL, orig
     const analyticsThisMonth = (Number(dailyRollupRow?.month_to_date) || 0) + analyticsToday;
     const auditToday = Number(auditRow?.today) || 0;
     const sessionsToday = Number(sessionsRow?.today) || 0;
-    const qstatsToday = Number(qstatsTodayRow?.n) || 0;
+    const qstatsToday = Number(qstatsRow?.today) || 0;
 
     // Live Cloudflare usage (all-null + connected:false when no API token is
     // configured) and real R2 bucket bytes via list() as the storage fallback
