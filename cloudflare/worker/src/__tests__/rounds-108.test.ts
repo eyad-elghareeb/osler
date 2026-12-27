@@ -69,20 +69,29 @@ const grant = (subjectId: string, days: number): GrantInput => ({
 });
 
 /** A DB that revokes `revokeId` just before the extend UPDATE runs —
- *  the read has already seen the row live, the write has not landed. */
+ *  the grant has already decided to extend, the write has not landed.
+ *  Since efficiency 114 the extend is the grant's first statement
+ *  (UPDATE … RETURNING by identity, read back with .first()), so the
+ *  revoke is forced on both .run() and .first() of that statement. */
 function dbRevokingOnExtend(real: D1Database, revokeId: string): D1Database {
   let done = false;
+  const maybeRevoke = async (sql: string) => {
+    if (!done && sql.includes("UPDATE entitlements SET expires_at")) {
+      done = true;
+      await revokeEntitlement(real, revokeId, "admin2", NOW + 1);
+    }
+  };
   const wrap = (stmt: D1PreparedStatement, sql: string): D1PreparedStatement =>
     ({
       bind: (...args: unknown[]) => wrap(stmt.bind(...args), sql),
-      first: (...args: unknown[]) => (stmt.first as (...a: unknown[]) => unknown)(...args),
+      first: async (...args: unknown[]) => {
+        await maybeRevoke(sql);
+        return (stmt.first as (...a: unknown[]) => unknown)(...args);
+      },
       all: (...args: unknown[]) => (stmt.all as (...a: unknown[]) => unknown)(...args),
       raw: (...args: unknown[]) => (stmt.raw as (...a: unknown[]) => unknown)(...args),
       run: async (...args: unknown[]) => {
-        if (!done && sql.includes("UPDATE entitlements SET expires_at")) {
-          done = true;
-          await revokeEntitlement(real, revokeId, "admin2", NOW + 1);
-        }
+        await maybeRevoke(sql);
         return (stmt.run as (...a: unknown[]) => unknown)(...args);
       },
     }) as unknown as D1PreparedStatement;
@@ -102,8 +111,8 @@ describe("grant racing a revoke", () => {
     });
     expect(first.extended).toBe(false);
 
-    // The re-grant reads the row live; the revoke lands before its
-    // extend UPDATE. The answer must be a new live grant, not an
+    // The re-grant sets out to extend the live row; the revoke lands
+    // before its extend UPDATE. The answer must be a new live grant, not an
     // "extension" of the row that just died.
     const second = await grantEntitlement(dbRevokingOnExtend(env.DB, first.id), grant(subject, 60), {
       id: `ent-${subject}-2`,

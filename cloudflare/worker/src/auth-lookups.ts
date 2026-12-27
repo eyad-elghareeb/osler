@@ -9,6 +9,12 @@
  * then re-read the user it had just updated. Each fold keeps the same
  * answers, refusals and fallbacks; the statement counts are pinned at
  * the D1 boundary in efficiency-auth-lookups.test.ts.
+ *
+ * Efficiency 114 adds three more: the Google username probe asked
+ * "taken?" once per candidate (up to fifty sequential statements),
+ * the email-verify confirm read its token and then the account's
+ * current address, and a profile save re-read the row it had just
+ * updated. Counts pinned in efficiency-114.test.ts.
  */
 
 import type { UserRow } from "./env";
@@ -93,4 +99,77 @@ export async function markEmailVerified(
   } catch {
     return await db.prepare("SELECT * FROM users WHERE id = ?").bind(user.id).first<UserRow>() ?? user;
   }
+}
+
+/**
+ * The first free username derived from a Google address: the local
+ * part, then `-1`, `-2`, … The probe used to ask "taken?" once per
+ * candidate, sequentially — a common local part on a busy instance
+ * paid a statement per collision, up to fifty. Candidates are now
+ * checked ten at a time in one `IN (…)` statement, so the usual
+ * no-collision and shallow-collision cases answer in one statement
+ * (the same count as before when nothing collided, without probing
+ * all fifty names), twenty-five collisions answer in three instead
+ * of twenty-six, and the all-taken fallback is reached in five
+ * instead of fifty. The candidate sequence and the fallback are
+ * unchanged; `username` carries COLLATE NOCASE, so the IN list
+ * matches case-insensitively exactly as the per-candidate probe did.
+ */
+export async function availableGoogleUsername(
+  db: D1Database,
+  email: string,
+  fallback: () => string,
+): Promise<string> {
+  const seed = (email.split("@")[0].toLowerCase().replace(/[^a-z0-9_.-]/g, "-").replace(/^-+|-+$/g, "") || "google-user").slice(0, 26);
+  const candidates = Array.from({ length: 50 }, (_, suffix) =>
+    suffix ? `${seed.slice(0, 32 - String(suffix).length - 1)}-${suffix}` : seed);
+  for (let start = 0; start < candidates.length; start += 10) {
+    const chunk = candidates.slice(start, start + 10);
+    const rows = await db.prepare(
+      `SELECT username FROM users WHERE username IN (${chunk.map(() => "?").join(", ")})`,
+    ).bind(...chunk).all<{ username: string }>();
+    const taken = new Set((rows.results ?? []).map((row) => row.username.toLowerCase()));
+    const free = chunk.find((candidate) => !taken.has(candidate));
+    if (free) return free;
+  }
+  return fallback();
+}
+
+/**
+ * A live email-verify token with the account's CURRENT address, in
+ * one statement. The confirm route read the token and then the user
+ * to check the link was issued for the address the account still
+ * holds; one LEFT JOIN answers both, and a deleted account answers
+ * `current_email: null` — the same "different address" refusal the
+ * second read produced. An unknown, spent or expired token answers
+ * null, as before.
+ */
+export async function readEmailVerifyToken(
+  db: D1Database,
+  tokenHash: string,
+  nowMs: number,
+): Promise<{ id: string; user_id: string; email: string | null; current_email: string | null } | null> {
+  return await db.prepare(
+    `SELECT t.id, t.user_id, t.email, u.email AS current_email
+       FROM email_verify_tokens t
+       LEFT JOIN users u ON u.id = t.user_id
+      WHERE t.token_hash = ? AND t.used_at IS NULL AND t.expires_at > ?`,
+  ).bind(tokenHash, nowMs).first<any>() ?? null;
+}
+
+/**
+ * Save a profile edit and answer with the fresh user row, in one
+ * statement. The route updated the row and then re-read it for the
+ * account payload; UPDATE … RETURNING carries the same row (and the
+ * caller's own write, not a concurrent edit that landed between).
+ * A duplicate address still throws for the caller's 409; a row that
+ * vanished mid-request answers null.
+ */
+export async function updateAccountProfile(
+  db: D1Database,
+  input: { userId: string; displayName: string; email: string | null; emailVerifiedAt: number | null; nowMs: number },
+): Promise<UserRow | null> {
+  return await db.prepare(
+    "UPDATE users SET display_name = ?, email = ?, email_verified_at = ?, updated_at = ? WHERE id = ? RETURNING *",
+  ).bind(input.displayName, input.email, input.emailVerifiedAt, input.nowMs, input.userId).first<UserRow>() ?? null;
 }
