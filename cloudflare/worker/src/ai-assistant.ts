@@ -31,7 +31,7 @@
 //     authority a proposal did not already have - the client cannot ask
 //     for an inverse, choose its arguments, or replay it.
 
-import { TOOLS, toolForScope, type McpCtx, type ToolDef } from "./mcp/tools";
+import { TOOLS, toolForScope, unknownToolArgument, type McpCtx, type ToolDef } from "./mcp/tools";
 import type { TokenScope } from "./mcp/auth";
 import { buildProposalPreview, type ProposalPreview } from "./ai-assistant-preview";
 
@@ -148,7 +148,9 @@ export function assistantTools(scope: TokenScope, opts: { publishTier?: boolean 
 }> {
   return TOOLS.filter((tool) => toolAllowedForScope(tool.name, scope, opts)).map((tool) => ({
     type: "function" as const,
-    function: { name: tool.name, description: tool.description, parameters: tool.inputSchema },
+    // Closed, like the MCP tools/list schema: an argument the tool
+    // does not name refuses instead of being ignored.
+    function: { name: tool.name, description: tool.description, parameters: { ...tool.inputSchema, additionalProperties: false as const } },
   }));
 }
 
@@ -359,6 +361,12 @@ export async function runAssistant(options: RunAssistantOptions): Promise<Assist
       if (!toolAllowedForScope(write.name, options.scope, options)) {
         return { kind: "refused", reason: `This token scope cannot call ${write.name}`, tool: write.name };
       }
+      // A typo'd argument beside valid ones used to ride into the
+      // signed proposal and be ignored at confirm time, so the admin
+      // approved a call that did something other than what its
+      // arguments said. Refuse before the preview, before signing.
+      const unknownWrite = unknownToolArgument(tool, write.args);
+      if (unknownWrite) return { kind: "refused", reason: unknownWrite, tool: write.name };
       const preview = await guardedProposalPreview(write.name, write.args, options.scope, options.runTool, (name) =>
         announce({ type: "status", phase: "tool", tool: name, kind: "read" }),
       );
@@ -398,6 +406,12 @@ export async function runAssistant(options: RunAssistantOptions): Promise<Assist
       if (!tool || !toolAllowedForScope(call.name, options.scope, options)) {
         used.push({ name: call.name, kind: toolKind(call.name), ok: false });
         messages.push(toolResultMessage(call.id, call.name, { error: `Tool ${call.name} is not available to you` }));
+        continue;
+      }
+      const unknownRead = unknownToolArgument(tool, call.args);
+      if (unknownRead) {
+        used.push({ name: call.name, kind: "read", ok: false });
+        messages.push(toolResultMessage(call.id, call.name, { error: unknownRead }));
         continue;
       }
       // Announced only here, past the scope check and immediately before the
@@ -695,13 +709,15 @@ export function inverseForExecutedCall(input: {
 
   if (tool === "set_review_weight") {
     if (!nonEmptyString(args.key)) return null;
-    const weight = Number(args.weight);
-    if (!Number.isFinite(weight)) return null;
+    const weight = args.weight;
+    if (typeof weight !== "number" || !Number.isInteger(weight) || weight < 0 || weight > 100) return null;
     // The prior weight must have been captured, and the call must have
     // changed it: undoing a no-op (including the already-clear case the
-    // tool reports as changed:false) would offer a pointless write.
-    if (typeof prior.reviewWeight !== "number" || !Number.isFinite(prior.reviewWeight)) return null;
-    if (prior.reviewWeight === Math.round(weight)) return null;
+    // tool reports as changed:false) would offer a pointless write. A
+    // hand-authored fractional prior weight cannot be restored through
+    // the tool (integer 0-100), so no undo is offered for it.
+    if (typeof prior.reviewWeight !== "number" || !Number.isInteger(prior.reviewWeight) || prior.reviewWeight < 0 || prior.reviewWeight > 100) return null;
+    if (prior.reviewWeight === weight) return null;
     if (result.changed === false) return null;
     // The inverse is guarded by the body the executed call left behind:
     // if the file moved on since, the tool refuses the undo itself.

@@ -46,7 +46,7 @@ describe("assistant tools: derived from the MCP catalogue", () => {
     const tool = assistantTools("admin").find((entry) => entry.function.name === "get_content_object")!;
     const source = findTool("get_content_object")!;
     expect(tool.function.description).toBe(source.description);
-    expect(tool.function.parameters).toBe(source.inputSchema);
+    expect(tool.function.parameters).toEqual({ ...source.inputSchema, additionalProperties: false });
   });
 
   it("hides admin-only tools from a content admin", () => {
@@ -314,7 +314,7 @@ describe("status events", () => {
     const events: AssistantStatusEvent[] = [];
     const { result } = await drive(
       [
-        { toolCalls: [{ id: "c1", name: "list_review_queue", args: { limit: 5 } }] },
+        { toolCalls: [{ id: "c1", name: "list_review_queue", args: {} }] },
         { content: "Three packs are pending." },
       ],
       { onStatus: (event) => events.push(event) },
@@ -331,7 +331,7 @@ describe("status events", () => {
     const events: AssistantStatusEvent[] = [];
     await drive(
       [
-        { toolCalls: [{ id: "c1", name: "get_ticket", args: { ticketId: "t-secret-1", note: "do not show" } }] },
+        { toolCalls: [{ id: "c1", name: "get_ticket", args: { id: "t-secret-1" } }] },
         { content: "Here is the ticket." },
       ],
       { onStatus: (event) => events.push(event) },
@@ -459,7 +459,7 @@ describe("prompt injection: a tool result is data", () => {
         toolMessage = messages.find((message) => message.role === "tool");
         step += 1;
         return step === 1
-          ? { toolCalls: [{ id: "c1", name: "read_content_file", args: { path: "x" } }] }
+          ? { toolCalls: [{ id: "c1", name: "read_content_file", args: { key: "x" } }] }
           : { content: "done" };
       },
       runTool: async () => ({ body: "x".repeat(50_000) }),

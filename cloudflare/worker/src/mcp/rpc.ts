@@ -5,7 +5,7 @@
  */
 
 import { PROTOCOL_VERSION, PROMPTS, SERVER_INSTRUCTIONS, STUDENT_INSTRUCTIONS, SERVER_NAME, SERVER_VERSION } from "./instructions";
-import { findTool, toolForScope, TOOLS, ALL_TOOLS, ToolError, type McpCtx, type McpResponseMode } from "./tools";
+import { findTool, toolForScope, unknownToolArgument, TOOLS, ALL_TOOLS, ToolError, type McpCtx, type McpResponseMode } from "./tools";
 
 const JSON_RPC_VERSION = "2.0";
 
@@ -151,7 +151,15 @@ function envelopeRefusal(entry: unknown): string | null {
   return null;
 }
 
-interface Refusal { message: string; code: number }
+interface Refusal {
+  message: string;
+  code: number;
+  /** A tool-level refusal (isError result) when dispatched singly,
+   *  rather than a protocol error. In a batch it still refuses the
+   *  whole batch as a JSON-RPC error, like every preflight refusal:
+   *  nothing in the batch may run. */
+  toolError?: boolean;
+}
 
 /** The tools/call refusals knowable without running the tool, or the
  *  tool itself. Dispatch throws from this and the batch preflight
@@ -177,6 +185,13 @@ function checkToolCall(ctx: McpCtx, params: any): { tool: NonNullable<ReturnType
     const exists = tool && ALL_TOOLS.some((t) => t.name === name);
     return { refusal: { message: exists ? `Tool '${name}' requires a different token scope (this token is '${ctx.scope}')` : `Unknown tool: ${name}`, code: ERR_METHOD } };
   }
+  // An argument the schema does not name is knowable without running
+  // anything, so it belongs to the preflight: the authoring, exam
+  // and folder-icon suites used to ignore a typo and answer ok doing
+  // something else, and the admin/student suites refused only while
+  // their entry executed — after earlier batch entries had run.
+  const unknown = unknownToolArgument(tool, params.arguments);
+  if (unknown) return { refusal: { message: unknown, code: ERR_PARAMS, toolError: true } };
   return { tool };
 }
 
@@ -356,11 +371,25 @@ async function dispatch(ctx: McpCtx, req: JsonRpcRequest): Promise<unknown> {
       // Scope-filtered: a student token sees only the student suite, authoring
       // scopes see the full authoring/exam catalog (never the student suite).
       return {
-        tools: ALL_TOOLS.filter((tool) => toolForScope(tool, ctx.scope)).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+        tools: ALL_TOOLS.filter((tool) => toolForScope(tool, ctx.scope)).map(({ name, description, inputSchema }) => ({
+          name,
+          description,
+          // The dispatcher refuses an argument the schema does not
+          // name; advertise the closed schema it enforces.
+          inputSchema: { ...inputSchema, additionalProperties: false as const },
+        })),
       };
     case "tools/call": {
       const checked = checkToolCall(ctx, req.params);
-      if ("refusal" in checked) throwRefusal(checked.refusal);
+      if ("refusal" in checked) {
+        // Singly, an unknown argument answers in the isError shape
+        // the admin/student handlers already used; only a batch
+        // turns it into a protocol error (see Refusal.toolError).
+        if (checked.refusal.toolError) {
+          return shapeErrorResult(checked.refusal.message, { error: checked.refusal.message }, responseModeFor(ctx, req.params));
+        }
+        throwRefusal(checked.refusal);
+      }
       const tool = checked.tool;
       // Tool-logic failures are results with isError:true so the agent can
       // read and react to them; only protocol problems become JSON-RPC errors.

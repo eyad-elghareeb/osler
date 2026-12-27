@@ -753,6 +753,11 @@ export const STUDENT_TOOLS: ToolDef[] = [
           description: "Set a card's single due date: { id, dueDate: 'YYYY-MM-DD' } (null clears it)",
           items: { type: "object", additionalProperties: true },
         },
+        reschedule: {
+          type: "array",
+          description: "Legacy alias of setDueDate: { id, dueDate: 'YYYY-MM-DD' } (null clears it). A from/to pair is reported, not ignored — the planner keeps ONE due date per card",
+          items: { type: "object", additionalProperties: true },
+        },
         setSubject: {
           type: "array",
           description: "Set a card's subject: { id, subjectId } (null clears it; the id must exist on the board)",

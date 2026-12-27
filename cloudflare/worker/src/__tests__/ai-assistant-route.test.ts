@@ -331,7 +331,7 @@ describe("POST /v1/admin/ai/assistant with stream: true", () => {
 
   it("streams thinking and the running tool, then the same result as JSON", async () => {
     const h = harness({
-      script: [readCall("read_config", { probe: "do-not-leak" }), answer("The site is called Osler.")],
+      script: [readCall("validate_content", { contentType: "quiz", body: "do-not-leak" }), answer("The site is called Osler.")],
     });
     const response = await handleAiRoutes(
       withBody(h.ctx, "/v1/admin/ai/assistant", {
@@ -346,7 +346,7 @@ describe("POST /v1/admin/ai/assistant with stream: true", () => {
     const frames = await lines(response!);
     expect(frames.slice(0, -1)).toEqual([
       { type: "status", phase: "thinking" },
-      { type: "status", phase: "tool", tool: "read_config", kind: "read" },
+      { type: "status", phase: "tool", tool: "validate_content", kind: "read" },
       { type: "status", phase: "thinking" },
     ]);
     // The status lines name the tool only; its arguments stay out of them.
@@ -355,7 +355,7 @@ describe("POST /v1/admin/ai/assistant with stream: true", () => {
     expect(closing.type).toBe("result");
     expect(closing.result.kind).toBe("content");
     expect(closing.result.content).toBe("The site is called Osler.");
-    expect(closing.result.toolCalls).toEqual([{ name: "read_config", kind: "read", ok: true }]);
+    expect(closing.result.toolCalls).toEqual([{ name: "validate_content", kind: "read", ok: true }]);
   });
 
   it("streams a proposal as the closing result and runs no write", async () => {

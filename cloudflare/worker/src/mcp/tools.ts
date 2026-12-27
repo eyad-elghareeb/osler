@@ -221,7 +221,7 @@ const str = (description: string) => ({ type: "string", description });
 export interface ToolDef {
   name: string;
   description: string;
-  inputSchema: { type: "object"; properties: Record<string, unknown>; required?: string[] };
+  inputSchema: { type: "object"; properties: Record<string, unknown>; required?: string[]; additionalProperties?: false };
   run(ctx: McpCtx, args: any): Promise<unknown>;
   /** Token scopes this tool is visible/callable from. Omit for the default:
    *  authoring-tier machinery, callable from admin and content_admin only —
@@ -229,6 +229,27 @@ export interface ToolDef {
    *  error on a direct call. Student-suite tools list all three scopes: the
    *  suite is a superset every tier can use, always owner-bound. */
   scopes?: readonly TokenScope[];
+}
+
+/** The first argument the tool's own schema does not name, as a
+ *  refusal message, or null when every argument is one the tool
+ *  takes. Rounds 95/96 refused a typo'd argument inside the admin
+ *  and student handlers, but the authoring, exam and folder-icon
+ *  suites ignored one and answered ok doing something else — and a
+ *  handler-level refusal is discovered while its batch entry runs,
+ *  after earlier entries have executed. The schema is the one list
+ *  every suite already maintains, so the dispatcher (and the admin
+ *  assistant, which shares this catalogue) refuses from it before
+ *  anything runs. */
+export function unknownToolArgument(tool: ToolDef, args: unknown): string | null {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return null;
+  const allowed = Object.keys(tool.inputSchema.properties);
+  for (const key of Object.keys(args)) {
+    if (!allowed.includes(key)) {
+      return `unknown argument "${key}" — this tool takes ${allowed.length ? allowed.join(", ") : "no arguments"}`;
+    }
+  }
+  return null;
 }
 
 /** Scope gate for tools/list and tools/call. */
@@ -1068,6 +1089,16 @@ export function parseWindowArg(name: string, value: unknown, min: number, max: n
   return value;
 }
 
+/** A PDF payload off the wire: a non-empty string, exactly as
+ *  supplied. String(args.pdfDataUri) read ["JVBERi0="] as that PDF
+ *  and null as an empty payload the decoder then blamed on base64. */
+function parsePdfDataUriArg(value: unknown): string {
+  if (typeof value !== "string" || !value) {
+    throw new ToolError("pdfDataUri must be a non-empty string");
+  }
+  return value;
+}
+
 /** The pointer and the cap are two different selectors for one read:
  *  together, one of them would be silently ignored. */
 function parseBodySelectors(args: any): { pointer: string; maxChars: number | undefined } {
@@ -1813,16 +1844,27 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       requireEnv(ctx);
-      const filename = String(args?.filename ?? "").trim();
-      if (!filename) throw new ToolError("filename required");
-      let bytes: Uint8Array;
-      if (typeof args?.dataUri === "string" && args.dataUri) {
-        bytes = decodeDataUri(args.dataUri).bytes;
-      } else if (typeof args?.text === "string") {
-        bytes = new TextEncoder().encode(args.text);
-      } else {
-        throw new ToolError("Provide dataUri or text");
+      // String(args.filename) read ["pack.json"] as the real name, and
+      // a present-but-unusable payload beside a usable one was dropped
+      // silently — dataUri:42 with text staged the text, both payloads
+      // staged the dataUri. Present means usable, and the two payload
+      // spellings are alternatives, not a precedence order.
+      if (typeof args?.filename !== "string" || !args.filename.trim()) {
+        throw new ToolError("filename must be a non-empty string");
       }
+      const filename = args.filename.trim();
+      if (args?.dataUri !== undefined && (typeof args.dataUri !== "string" || !args.dataUri)) {
+        throw new ToolError("dataUri must be a non-empty string");
+      }
+      if (args?.text !== undefined && typeof args.text !== "string") {
+        throw new ToolError("text must be a string");
+      }
+      if ((args?.dataUri !== undefined) === (args?.text !== undefined)) {
+        throw new ToolError("Provide exactly one of dataUri or text");
+      }
+      const bytes = args.dataUri !== undefined
+        ? decodeDataUri(args.dataUri).bytes
+        : new TextEncoder().encode(args.text);
       try {
         const staged = await stageUpload(ctxUploadStore(ctx), ctx.userId, { filename, bytes });
         await ctx.audit("mcp_stage_upload", null, { filename: staged.filename, size: staged.size, via: "mcp" });
@@ -1856,7 +1898,13 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       requireEnv(ctx);
-      const uploadId = String(args?.uploadId ?? "").trim();
+      // String(args.uploadId) read [id] as the real staged upload and
+      // minted its confirm token; a padded id trim-matched the same
+      // target. The id is exact or it refuses, before any token.
+      if (typeof args?.uploadId !== "string" || !args.uploadId || args.uploadId.trim() !== args.uploadId) {
+        throw new ToolError("uploadId must be a non-empty string");
+      }
+      const uploadId = args.uploadId;
       await requireConfirmation(ctx, "delete_upload", uploadId, args, `the staged upload "${uploadId}" will be deleted.`);
       const removed = await deleteUpload(ctxUploadStore(ctx), ctx.userId, uploadId);
       if (!removed) throw new ToolError(`No staged upload '${uploadId}' for this token`);
@@ -2357,7 +2405,7 @@ export const TOOLS: ToolDef[] = [
     },
     async run(_ctx, args) {
       const maxPages = parseWindowArg("maxPages", args?.maxPages, 1, 400, 120);
-      const bytes = decodePdfInput(String(args?.pdfDataUri ?? ""));
+      const bytes = decodePdfInput(parsePdfDataUriArg(args?.pdfDataUri));
       const result = await extractPdfPages(bytes, maxPages);
       const likelyScanned = result.pages.every((p) => !p.trim());
       return {
@@ -2385,7 +2433,7 @@ export const TOOLS: ToolDef[] = [
     },
     async run(_ctx, args) {
       const maxPages = parseWindowArg("maxPages", args?.maxPages, 1, 400, 120);
-      const bytes = decodePdfInput(String(args?.pdfDataUri ?? ""));
+      const bytes = decodePdfInput(parsePdfDataUriArg(args?.pdfDataUri));
       const result = await extractPdfPages(bytes, maxPages);
       const parsed = parseMcqText(result.pages);
       return {
@@ -2413,7 +2461,7 @@ export const TOOLS: ToolDef[] = [
     },
     async run(_ctx, args) {
       const maxPages = parseWindowArg("maxPages", args?.maxPages, 1, 400, 120);
-      const bytes = decodePdfInput(String(args?.pdfDataUri ?? ""));
+      const bytes = decodePdfInput(parsePdfDataUriArg(args?.pdfDataUri));
       const result = await extractPdfPages(bytes, maxPages);
       const parsed = parseWrittenText(result.pages);
       return {
@@ -3104,7 +3152,7 @@ export const TOOLS: ToolDef[] = [
       type: "object",
       properties: {
         key: str('Published R2 key under content-files/, e.g. "content-files/qbank/ent/final-2024/questions.json"'),
-        weight: { type: "number", description: "0-100. Above 0 puts this file in the student Review tab; 0 removes the field and takes the file out of it." },
+        weight: { type: "integer", description: "Integer 0-100. Above 0 puts this file in the student Review tab; 0 removes the field and takes the file out of it." },
         expectedCurrentBody: str("Required safety guard: the SHA-1 of the file's current body (read_content_file's bodySha1)"),
         silent: { type: "boolean", description: "Skip the student 'questions changed' notification. Use for a weight-only change, which edits no question." },
       },
@@ -3112,9 +3160,13 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       requirePublish(ctx, "set_review_weight");
-      const raw = Number(args?.weight);
-      if (!Number.isFinite(raw) || raw < 0 || raw > 100) throw new ToolError("weight must be a number from 0 to 100");
-      const weight = Math.round(raw);
+      // Number(args.weight) read "", false and null as 0 — removing
+      // the weight — and [50]/"50" as 50; 50.5 rounded to a weight
+      // nobody asked for. The weight is an integer 0-100 or it refuses.
+      if (typeof args?.weight !== "number" || !Number.isInteger(args.weight) || args.weight < 0 || args.weight > 100) {
+        throw new ToolError("weight must be an integer from 0 to 100");
+      }
+      const weight = args.weight;
       const ops = weight > 0
         ? [{ op: "set", pointer: "/reviewWeight", value: weight }]
         : [{ op: "remove", pointer: "/reviewWeight" }];
