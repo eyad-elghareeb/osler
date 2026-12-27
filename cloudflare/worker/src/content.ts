@@ -1052,6 +1052,34 @@ async function fanOutManifestToSemesters(env: Env, category: string, ledger?: Op
   return { skipped };
 }
 
+/**
+ * Drop nodes that cannot be opened as content: a folder holding only
+ * `images/` (an orphan left by a rename, or a pack whose last data file was
+ * deleted) is not a pack. Both writers used to emit it as a leaf with
+ * `files: []`, so the hub listed it and tapping it failed behind a toast
+ * blaming the connection (TEST, 2026-12-27: 19 such ENT packs). A branch
+ * may still carry images without files of its own — it is kept while any
+ * descendant survives, and goes when its last real pack does. The category
+ * root ("") always stays: it is the tree's shape, not a pack.
+ */
+function pruneEmptyLeafNodes(nodes: Map<string, any>): void {
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const parents = new Set<string>();
+    for (const fp of nodes.keys()) {
+      const slash = fp.lastIndexOf("/");
+      if (slash > 0) parents.add(fp.slice(0, slash));
+    }
+    for (const [fp, node] of [...nodes.entries()]) {
+      if (!fp || parents.has(fp)) continue;
+      if (Array.isArray(node?.files) && node.files.length > 0) continue;
+      nodes.delete(fp);
+      changed = true;
+    }
+  }
+}
+
 export async function regenerateManifestForCategory(env: Env, category: string, ledger?: OpLedger, opts?: { poke?: boolean; report?: { listingTruncated?: boolean } }): Promise<any> {
   const log = ledger ?? ledgerFrom(env);
   const reserve = opReserve(log.cap);
@@ -1159,9 +1187,10 @@ export async function regenerateManifestForCategory(env: Env, category: string, 
     } else if (rolled.length) {
       // The parent holds no data files of its own, so the listing never
       // created it - but its asset folder still has to land somewhere. Create
-      // the parent and let the node builder below give it a node: without
-      // this, a full rebuild silently drops the images of a folder whose last
-      // data file was deleted, while the incremental writer keeps them.
+      // the parent and let the node builder below give it a node: a branch
+      // folder keeps its images this way, matching the incremental writer.
+      // If nothing real sits under it, pruneEmptyLeafNodes removes the leaf
+      // again before the manifest is written.
       folders.set(parentPath, { files: [], images: [...rolled], sizes: {}, etags: {} });
     }
     folders.delete(path);
@@ -1220,6 +1249,11 @@ export async function regenerateManifestForCategory(env: Env, category: string, 
   // but the duplicated charge was a trap for any later edit that gated work on
   // the ledger.
   log.used += metaBudget.used;
+  // Image-only folders are not packs (see pruneEmptyLeafNodes). Prune before
+  // branch synthesis so a grouping folder over nothing but orphans is never
+  // created; the truncated path merges into the old tree and persist prunes
+  // there as well.
+  pruneEmptyLeafNodes(nodes);
   if (listingTruncated && oldNodes.size > 0) {
     // Partial scan: merge what was seen into the previous tree instead of
     // rewriting from it. Unseen folders stay exactly as they were (possibly
@@ -1881,6 +1915,10 @@ export async function persistManifestTree(env: Env, category: string, flatNodes:
       else delete node.icon;
     }
   }
+  // Image-only folders are not packs (see pruneEmptyLeafNodes): the
+  // incremental writer keeps such a node while rebuilding its folder, and
+  // this shared finalize is where it stops reaching students.
+  pruneEmptyLeafNodes(flatNodes);
   // Rebuild tree
   for (const n of flatNodes.values()) n.items = [];
   const roots: any[] = [];

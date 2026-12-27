@@ -358,7 +358,7 @@ export async function loadManifestTree(
     try {
       const manifest = (await res.json()) as CategoryManifest;
       if (!Array.isArray(manifest?.items)) throw new Error(`Malformed ${folder}/manifest.json`);
-      items = unwrapCategoryDuplicateRoots(manifest.items, folder);
+      items = pruneEmptyPackNodes(unwrapCategoryDuplicateRoots(manifest.items, folder));
     } catch (parseError) {
       // A 200 with an unparseable body used to fail the whole hub even
       // though a usable bundled manifest sat beside it — the one failure
@@ -372,7 +372,7 @@ export async function loadManifestTree(
       if (!fallbackRes?.ok) throw parseError;
       const manifest = (await fallbackRes.json().catch(() => null)) as CategoryManifest | null;
       if (!Array.isArray(manifest?.items)) throw parseError;
-      items = unwrapCategoryDuplicateRoots(manifest.items, folder);
+      items = pruneEmptyPackNodes(unwrapCategoryDuplicateRoots(manifest.items, folder));
       failure = { status: null };
     }
     if (isRemotePrimary && failure && failure.status !== 404) {
@@ -467,6 +467,29 @@ function unwrapCategoryDuplicateRoots(nodes: ContentTreeNode[], folder: string):
     const stripped = node.path.replace(/\/$/, "");
     return stripped === "" || stripped === folder ? node.items : [node];
   });
+}
+
+/**
+ * Drop leaves that cannot be opened as content. A folder holding only
+ * `images/` — an orphan a rename left beside the real pack, or a pack whose
+ * last data file was deleted — used to be listed in the manifest as a leaf
+ * with `files: []`; the hub rendered it and tapping it threw "No JSON data
+ * files" behind a toast blaming the connection (TEST, 2026-12-27: 19 such
+ * ENT packs). The Worker writers no longer emit these leaves, but a
+ * manifest already published or bundled still carries them, so the tree is
+ * pruned on load. A branch may carry images without files of its own: it
+ * stays while a real pack sits under it and goes when none does. The
+ * category root (path "") always stays — it is the tree's shape, not a pack.
+ */
+function pruneEmptyPackNodes(nodes: ContentTreeNode[]): ContentTreeNode[] {
+  const kept: ContentTreeNode[] = [];
+  for (const node of nodes) {
+    const items = pruneEmptyPackNodes(node.items ?? []);
+    const hasFiles = (node.files?.length ?? 0) > 0;
+    if (!hasFiles && items.length === 0 && node.path !== "") continue;
+    kept.push(items === node.items ? node : { ...node, items });
+  }
+  return kept;
 }
 
 /**

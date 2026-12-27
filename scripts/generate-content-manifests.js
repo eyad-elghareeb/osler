@@ -555,6 +555,9 @@ function scanDirectory(dirPath, relativePath, parentType, category = "", inherit
       // Branch node — has subfolders, recurse
       const folderWeight = readFolderWeight(childPath);
       const children = scanDirectory(childPath, childRelative, parentType, category, folderWeight > 0 ? folderWeight : inheritedWeight);
+      // A branch over nothing but image-only orphans is not content either
+      // (mirrors pruneEmptyLeafNodes in the worker and the client's prune).
+      if (children.length === 0 && getDataFileNames(childPath).length === 0) continue;
       const type = parentType || inferTypeFromFolder(childPath) || "quiz";
       const uid = buildUid(type, childRelative.split("/"));
       nodes.push({
@@ -574,10 +577,13 @@ function scanDirectory(dirPath, relativePath, parentType, category = "", inherit
         ...(folderWeight > 0 ? { folderWeight } : {}),
       });
     } else {
-      // Leaf node — has data files, no subfolders
+      // Leaf node — has data files, no subfolders. A folder holding only
+      // images/ is an orphan a rename left behind, not a pack: listing it
+      // gave students a card that could never load.
+      const files = getDataFileNames(childPath);
+      if (files.length === 0) continue;
       const type = parentType || inferTypeFromFolder(childPath) || "quiz";
       const uid = buildUid(type, childRelative.split("/"));
-      const files = getDataFileNames(childPath);
       const ownWeight = readFolderWeight(childPath);
       const metadata = getPackMetadata(childPath, files);
       // The exam's own number wins; with none, it inherits the nearest folder
