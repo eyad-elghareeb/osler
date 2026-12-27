@@ -42,7 +42,7 @@ describe("blank examId must not widen the grading export", () => {
 describe("blank list filters refuse instead of widening", () => {
   it("tickets and content status, content semester", () => {
     expect(admin).toContain('url.searchParams.get("status") !== null && statusParam !== "active"');
-    expect(admin).toContain("statusParam !== null && !statusParam");
+    expect(admin).toContain('url.searchParams.get("status") ?? "published"');
     expect(admin).toContain("semesterRaw !== null && !semesterRaw.trim()");
   });
 

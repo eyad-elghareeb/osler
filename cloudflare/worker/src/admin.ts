@@ -3281,10 +3281,9 @@ function parseAuditDetail(raw: unknown): unknown {
       return json({ items: rows.results || [] }, 200, origin, log);
     }
     if (request.method === "GET" && path === "/v1/admin/content") {
-      // Absent is published; status= used to list published answering ok.
-      const statusParam = url.searchParams.get("status");
-      if (statusParam !== null && !statusParam) return json({ error: "status must be draft, pending, published, rejected or all" }, 400, origin, log);
-      const status = statusParam || "published";
+      // Absent is published; status= refuses in the enum check below
+      // instead of listing published answering ok.
+      const status = url.searchParams.get("status") ?? "published";
       const q = (url.searchParams.get("q") || "").trim();
       const page = clampInt(url.searchParams.get("page"), 1, 100000);
       const limit = clampInt(url.searchParams.get("limit"), 50, 100);
@@ -3315,7 +3314,7 @@ function parseAuditDetail(raw: unknown): unknown {
       const cohort = actor.filterFor("co.cohort_id", url.searchParams.get("cohort"), cohortOf(env));
       if (!cohort.ok) return forbidden();
       if (cohort.clause) { where.push(cohort.clause.replace(/^ AND /, "")); params.push(...cohort.params); }
-      // Absent is every semester; semester= used to widen to that list.
+      // Absent is every semester; semester= must not widen to it.
       const semesterRaw = url.searchParams.get("semester");
       if (semesterRaw !== null && !semesterRaw.trim()) return json({ error: "semester must name a semester or be omitted" }, 400, origin, log);
       const semesterParam = (semesterRaw || "").trim().toLowerCase();
