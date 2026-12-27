@@ -255,6 +255,58 @@ export async function readWorkerConfigForFlags(env: CacheEnv): Promise<Record<st
   return cfg ?? null;
 }
 
+export type WorkerConfigMutation<T> =
+  | { ok: true; value: T }
+  | { ok: false; reason: "corrupt" | "changed" };
+
+/**
+ * Edit one section of the config document without overwriting a write
+ * that landed in between. The partial writers (guest revoke, billing
+ * plans) used to read the whole document, change their section, and
+ * put the whole document back unconditionally: a billing save racing
+ * the guest kill switch put guestEpoch back to the value the revoke
+ * had just invalidated, and a revoke racing a billing save restored
+ * the old plans — both answering ok.
+ *
+ * The put is conditional on the etag that was read (the content-backup
+ * manifest precedent); a document that moved is re-read and the
+ * mutation re-applied on the fresh copy, so `mutate` must be a pure
+ * function of the document it is handed. Bounded: a document that
+ * keeps moving answers "changed" and nothing is written. A missing
+ * document starts from {} and the put only lands if it is still
+ * missing; a stored document that is not a JSON object is "corrupt"
+ * and is never overwritten.
+ */
+export async function mutateWorkerConfig<T>(
+  env: CacheEnv,
+  mutate: (cfg: Record<string, unknown>) => T,
+): Promise<WorkerConfigMutation<T>> {
+  const bucket = env.CONTENT;
+  if (!bucket) return { ok: false, reason: "changed" };
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const existing = await bucket.get(WORKER_CONFIG_KEY);
+    let cfg: Record<string, unknown> = {};
+    if (existing) {
+      try {
+        const parsed = JSON.parse(await existing.text()) as unknown;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return { ok: false, reason: "corrupt" };
+        }
+        cfg = parsed as Record<string, unknown>;
+      } catch {
+        return { ok: false, reason: "corrupt" };
+      }
+    }
+    const value = mutate(cfg);
+    const written = await bucket.put(WORKER_CONFIG_KEY, JSON.stringify(cfg, null, 2), {
+      httpMetadata: { contentType: "application/json" },
+      onlyIf: existing ? { etagMatches: existing.etag } : { etagDoesNotMatch: "*" },
+    });
+    if (written !== null) return { ok: true, value };
+  }
+  return { ok: false, reason: "changed" };
+}
+
 /** Drop the KV config snapshot after an admin write. R2 stays authoritative.
  *  The in-isolate memo goes too, or the write would be invisible here for
  *  up to CONFIG_MEMO_TTL_MS despite the explicit invalidation. */
