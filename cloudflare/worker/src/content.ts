@@ -421,6 +421,105 @@ export async function hybridPublish(env: Env, obj: any, body: string, targetPath
   return { hybridKeys, moved, previousKey, publishedKey: r2Key, assets: assetReport };
 }
 
+/**
+ * Claim a pack for publishing BEFORE any student byte is written.
+ *
+ * The guarded deciding UPDATE used to run after hybridPublish, so it
+ * decided the row, not the bytes: a reject landing during the
+ * snapshot read won the row and answered 409 while the refused pack
+ * was already live in content-files/ and the manifest. Claiming
+ * first — guarded on the status and updated_at the caller read, plus
+ * the schedule stamp for the sweep — makes a transition that landed
+ * first refuse before anything is written, and makes the review
+ * doors lose honestly against the claim (reject/submit are guarded
+ * on pending / not-published). Returns the claim stamp
+ * (reviewed_at), or null when the row moved since the read.
+ */
+export async function claimPublish(
+  env: Env,
+  obj: any,
+  reviewerId: string,
+  opts: { scheduledPublishAt?: number } = {},
+): Promise<number | null> {
+  const stamp = now();
+  const statusClause = obj.status == null ? "status IS NULL" : "status = ?";
+  const binds: unknown[] = [reviewerId, stamp, stamp, obj.id];
+  if (obj.status != null) binds.push(obj.status);
+  binds.push(obj.updated_at);
+  let sql = `UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ? AND ${statusClause} AND updated_at = ?`;
+  if (opts.scheduledPublishAt !== undefined) {
+    sql += " AND scheduled_publish_at = ?";
+    binds.push(opts.scheduledPublishAt);
+  }
+  const claimed = await env.DB.prepare(sql).bind(...binds).run();
+  return (claimed.meta?.changes ?? 0) === 0 ? null : stamp;
+}
+
+/** Undo a publish claim after a refused/failed hybrid publish, so the
+ *  pack returns to the status (and review fields) it was claimed
+ *  from instead of sitting 'published' with no student file. Guarded
+ *  on the claim stamp: a transition that landed during the copy
+ *  (unpublish, delete) is newer and stands. */
+export async function revertPublishClaim(env: Env, obj: any, stamp: number): Promise<void> {
+  try {
+    await env.DB.prepare(
+      "UPDATE content_objects SET status = ?, reviewed_by = ?, reviewed_at = ?, rejection_reason = ?, updated_at = ? WHERE id = ? AND status = 'published' AND reviewed_at = ?",
+    ).bind(obj.status ?? null, obj.reviewed_by ?? null, obj.reviewed_at ?? null, obj.rejection_reason ?? null, now(), obj.id, stamp).run();
+  } catch (e) {
+    console.error("publish claim revert failed:", e);
+  }
+}
+
+/**
+ * Verify the claim still owns the row after the copy. An unpublish or
+ * delete landing during hybridPublish claimed the row first and
+ * deleted the old key; the copy then wrote the file again under a
+ * non-published row. Roll those bytes back — written keys deleted,
+ * manifest refreshed, published key cleared — unless a newer publish
+ * owns the key now, in which case its file must not be touched.
+ * Returns the finish stamp, or null when the claim was lost.
+ */
+export async function finishPublishClaim(
+  env: Env,
+  objectId: string,
+  stamp: number,
+  hybridKeys: string[],
+  publishedKey: string,
+): Promise<number | null> {
+  const finishStamp = now();
+  const owned = await env.DB.prepare(
+    "UPDATE content_objects SET updated_at = ? WHERE id = ? AND status = 'published' AND reviewed_at = ?",
+  ).bind(finishStamp, objectId, stamp).run();
+  if ((owned.meta?.changes ?? 0) > 0) return finishStamp;
+  const current = await env.DB.prepare("SELECT status FROM content_objects WHERE id = ?")
+    .bind(objectId).first<any>().catch(() => null);
+  if (current?.status === "published") return null;
+  if (env.CONTENT) {
+    for (const key of hybridKeys) {
+      try { await env.CONTENT.delete(key); } catch (e) { console.error("publish rollback delete failed:", e); }
+    }
+  }
+  if (publishedKey) {
+    try {
+      await env.DB.prepare("UPDATE content_objects SET published_r2_key = NULL, published_body_sha1 = NULL WHERE id = ? AND status != 'published' AND published_r2_key = ?")
+        .bind(objectId, publishedKey).run();
+    } catch {
+      try {
+        await env.DB.prepare("UPDATE content_objects SET published_r2_key = NULL WHERE id = ? AND status != 'published' AND published_r2_key = ?")
+          .bind(objectId, publishedKey).run();
+      } catch {}
+    }
+    if (publishedKey.startsWith("content-files/")) {
+      const rel = publishedKey.slice("content-files/".length);
+      const cat = rel.split("/")[0];
+      if (cat && Object.hasOwn(CATEGORY_TYPE_MAP, cat)) {
+        try { await updateManifestIncremental(env, cat, [rel]); } catch { try { await regenerateManifestForCategory(env, cat); } catch {} }
+      }
+    }
+  }
+  return null;
+}
+
 /** Helper for publishing a content object from MCP or API. */
 export async function publishContentObject(env: Env, objectId: string, reviewerId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean; requireStatus?: string; scheduledPublishAt?: number }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assetsCopied: number; assetsFailed: number; assetsTruncated: boolean; assetsSkipped: number; assetsFailedKeys: string[] }> {
   if (!env.CONTENT) throw new Error("Content storage not configured");
@@ -456,27 +555,30 @@ export async function publishContentObject(env: Env, objectId: string, reviewerI
       obj.target_path = targetPath;
     } catch {}
   }
-  const pub = await hybridPublish(env, obj, draft, targetPath, opts);
+  // Claim the row before writing student bytes (see claimPublish):
+  // a decision landing during the draft read refuses here, with
+  // nothing written, instead of losing the row after the file and
+  // manifest already went live.
+  const claimStamp = await claimPublish(env, obj, reviewerId, { scheduledPublishAt: opts?.scheduledPublishAt });
+  if (claimStamp === null) {
+    throw new Error("This pack was already decided while it was publishing — check its current status before retrying");
+  }
+  let pub;
+  try {
+    pub = await hybridPublish(env, obj, draft, targetPath, opts);
+  } catch (e) {
+    await revertPublishClaim(env, obj, claimStamp);
+    throw e;
+  }
+  const hybridKeys = pub.hybridKeys;
+  if ((await finishPublishClaim(env, objectId, claimStamp, hybridKeys, pub.publishedKey)) === null) {
+    throw new Error("This pack was already decided while it was publishing — check its current status before retrying");
+  }
   // The published slot mirrors the draft only once the student file actually
   // landed — writing it before hybridPublish meant a refused publish (move
   // guard, live-divergence guard) left the slot ahead of the file, and the
   // next editor load showed bytes students never saw.
   await r2Put(env, r2Published(obj.r2_key_base), draft);
-  const hybridKeys = pub.hybridKeys;
-  const decided = await env.DB.prepare(
-    opts?.requireStatus
-      ? "UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ? AND status = ?"
-      : opts?.scheduledPublishAt !== undefined
-        ? "UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ? AND status = 'draft' AND scheduled_publish_at = ?"
-        : "UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?",
-  ).bind(...(opts?.requireStatus
-    ? [reviewerId, now(), now(), objectId, opts.requireStatus]
-    : opts?.scheduledPublishAt !== undefined
-      ? [reviewerId, now(), now(), objectId, opts.scheduledPublishAt]
-      : [reviewerId, now(), now(), objectId])).run();
-  if ((opts?.requireStatus || opts?.scheduledPublishAt !== undefined) && (decided.meta?.changes ?? 0) === 0) {
-    throw new Error("This pack was already decided while it was publishing — check its current status before retrying");
-  }
   // Queue the "new content" push event (deduplicated per object per
   // day, fanned out by the hourly cron once enabled). Best-effort.
   if (obj.status !== "published" && !opts?.silent && !(obj.semester_id ?? env.SEMESTER)) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), cohortId: obj.cohort_id ?? null });

@@ -453,23 +453,39 @@ async function buildOne(env: Env, row: ApkgExportRow, nowMs: number): Promise<vo
   }
 }
 
+/**
+ * Claim one export row for building, or answer null when it is not
+ * claimable (unknown, already building elsewhere, or done). The claim
+ * UPDATE RETURNs the row it claimed, so the build reads it from the
+ * claim itself instead of paying a third statement to re-read it.
+ * `priorClaimedAt` is read before the claim overwrites it: the retry
+ * ceiling in buildApkgExport is a day of retries, not a day in the
+ * queue — a first attempt that waited out a backlog must not go
+ * terminal on one transient error.
+ */
+export async function claimApkgExport(
+  db: D1Database,
+  id: string,
+  nowMs: number,
+): Promise<{ row: ApkgExportRow; priorClaimedAt: number | null } | null> {
+  const prior = await db.prepare("SELECT claimed_at FROM apkg_exports WHERE id = ?")
+    .bind(id).first<{ claimed_at: number | null }>();
+  if (!prior) return null;
+  const row = await db.prepare(
+    `UPDATE apkg_exports SET status = 'building', claimed_at = ?
+     WHERE id = ? AND (status = 'queued' OR (status = 'building' AND COALESCE(claimed_at, created_at) < ?))
+     RETURNING *`,
+  ).bind(nowMs, id, nowMs - STALE_BUILD_MS).first<ApkgExportRow>();
+  if (!row) return null;
+  return { row, priorClaimedAt: prior.claimed_at };
+}
+
 /** Claim and build one export by id. Returns false when it was not claimable
  *  (already building elsewhere, done, or unknown). */
 export async function buildApkgExport(env: Env, id: string, nowMs = Date.now()): Promise<boolean> {
-  // Whether a previous attempt already claimed this row, read before
-  // this attempt overwrites claimed_at: the retry ceiling below is a
-  // day of retries, not a day in the queue — a first attempt that
-  // waited out a backlog must not go terminal on one transient error.
-  const prior = await env.DB.prepare("SELECT claimed_at FROM apkg_exports WHERE id = ?")
-    .bind(id).first<{ claimed_at: number | null }>();
-  if (!prior) return false;
-  const claimed = await env.DB.prepare(
-    `UPDATE apkg_exports SET status = 'building', claimed_at = ?
-     WHERE id = ? AND (status = 'queued' OR (status = 'building' AND COALESCE(claimed_at, created_at) < ?))`,
-  ).bind(nowMs, id, nowMs - STALE_BUILD_MS).run();
-  if (!claimed.meta.changes) return false;
-  const row = await env.DB.prepare("SELECT * FROM apkg_exports WHERE id = ?").bind(id).first<ApkgExportRow>();
-  if (!row) return false;
+  const claimed = await claimApkgExport(env.DB, id, nowMs);
+  if (!claimed) return false;
+  const { row, priorClaimedAt } = claimed;
   try {
     await buildOne(env, row, nowMs);
   } catch (error) {
@@ -479,7 +495,7 @@ export async function buildApkgExport(env: Env, id: string, nowMs = Date.now()):
       // newer attempt's row (claim-lost above is the sharp case).
       await env.DB.prepare("UPDATE apkg_exports SET status = 'failed', error = ? WHERE id = ? AND status = 'building' AND claimed_at = ?")
         .bind(error.code, id, nowMs).run().catch(() => undefined);
-    } else if (prior.claimed_at !== null && nowMs - row.created_at > 24 * 3600 * 1000) {
+    } else if (priorClaimedAt !== null && nowMs - row.created_at > 24 * 3600 * 1000) {
       // A deterministic non-ExportFailure (corrupt manifest, build bug)
       // would otherwise retry hourly forever as a poison row occupying
       // a batch slot. A day of retries is the ceiling.

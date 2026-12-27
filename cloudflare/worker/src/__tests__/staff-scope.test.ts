@@ -116,16 +116,26 @@ describe("grant input", () => {
 });
 
 describe("grant target membership", () => {
-  // A two-query fake: membership rows for (user, cohort), then the legacy
-  // mirror. `memberships: null` is the pre-0044 instance with no table.
+  // A fake for the one-statement membership decision (efficiency 113):
+  // the CASE answers `member` from the membership rows and the legacy
+  // mirror together. `memberships: null` is the pre-0044 instance with
+  // no table, whose statement fails and falls back to the mirror read.
   const fakeDb = (memberships: { left_at: number | null }[] | null, mirror: string | null) => ({
     prepare: (sql: string) => ({
-      bind: () => ({
+      bind: (...args: unknown[]) => ({
         all: async () => {
           if (memberships === null) throw new Error("no such table: user_cohorts");
           return { results: memberships };
         },
-        first: async () => (sql.includes("FROM users") ? { cohort_id: mirror } : null),
+        first: async () => {
+          if (sql.includes("AS member")) {
+            if (memberships === null) throw new Error("no such table: user_cohorts");
+            if (memberships.some((r) => r.left_at === null)) return { member: 1 };
+            if (memberships.length > 0) return { member: 0 };
+            return { member: mirror === args[1] ? 1 : 0 };
+          }
+          return sql.includes("FROM users") ? { cohort_id: mirror } : null;
+        },
       }),
     }),
   }) as any;

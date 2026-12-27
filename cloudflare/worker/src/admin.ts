@@ -25,7 +25,7 @@ import { ADOPT_IMAGE_LIMIT, adoptOneBackfillFile } from "./backfill-adopt";
 import { BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, copyPageSize, escapeLike, ledgerFrom, listingPageCap, opReserve, parseBackfillScope, parseCopyPrefix, type OpLedger } from "./backfill-scope";
 import { WORKER_CONFIG_KEY, invalidateWorkerConfigCache, readConfigForRequest, resetCacheFlags } from "./caching";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
-import { CATEGORY_TYPE_TO_TYPE, COPY_MARKER_FILE, PACK_ASSET_FOLDERS, adoptInsertStmt, countInserted, deleteManagedBase, lastAssetCopyReports, hybridPublish, propagateContentWrite, publishContentObject, r2Draft, r2Pending, r2Published, r2Put, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, staleManifestFolders, updateManifestIncremental, writeImportAssetsHttp } from "./content";
+import { CATEGORY_TYPE_TO_TYPE, COPY_MARKER_FILE, PACK_ASSET_FOLDERS, adoptInsertStmt, claimPublish, countInserted, deleteManagedBase, finishPublishClaim, lastAssetCopyReports, hybridPublish, propagateContentWrite, publishContentObject, r2Draft, r2Pending, r2Published, r2Put, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, revertPublishClaim, staleManifestFolders, updateManifestIncremental, writeImportAssetsHttp } from "./content";
 import { abandonContentRestore, backupChunk, contentBackupWarnings, listContentBackups, restoreContentBackup, startContentBackup, verifyContentBackup } from "./content-backup";
 import { batchBackupKey, planUndo, type BatchItemFacts, undoCategories } from "./content-batch-undo";
 import { DRY_RUN_ITEM_LIMIT, dryRunContent, dryRunVerdict, stagedRelative, type StagedFacts } from "./content-pipeline";
@@ -4343,18 +4343,22 @@ function parseAuditDetail(raw: unknown): unknown {
           doHybrid = hybrid; allowMove = move; force = forced; silent = quiet;
         }
         if (targetPath && (obj as any).target_path !== targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
+        // Claim the row before writing student bytes (see
+        // claimPublish): this flip used to be unguarded and last, so
+        // an unpublish landing during the draft read was overwritten
+        // and the retracted pack went back up.
+        const claimStamp = await claimPublish(env, obj, session.user.id);
+        if (claimStamp === null) return json({ error: "This pack changed while it was publishing — check its current status before retrying" }, 409, origin, log);
         let pub = { hybridKeys: [] as string[], moved: false, previousKey: obj.published_r2_key ?? null, publishedKey: obj.published_r2_key ?? "" };
         if (doHybrid) {
           try {
             pub = await hybridPublish(env, obj, draft, targetPath, { allowMove, force, silent });
           } catch (e: any) {
+            await revertPublishClaim(env, obj, claimStamp);
             const msg = String(e?.message ?? "Publish failed");
             if (msg.startsWith("Refusing to ")) return json({ error: msg }, 409, origin, log);
             throw e;
           }
-          // Mirror the draft into the published slot only now that the
-          // student file landed — see publishContentObject.
-          await r2Put(env, r2Published(obj.r2_key_base), draft);
         }
         const hybridKeys = pub.hybridKeys;
         if (!doHybrid) {
@@ -4362,8 +4366,13 @@ function parseAuditDetail(raw: unknown): unknown {
           // from a previous hybrid publish.
           try { await env.DB.prepare("UPDATE content_objects SET published_r2_key = NULL WHERE id = ?").bind(objectId).run(); } catch {}
         }
-        const publishStamp = now();
-        await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?").bind(session.user.id, publishStamp, publishStamp, objectId).run();
+        const publishStamp = await finishPublishClaim(env, objectId, claimStamp, hybridKeys, doHybrid ? pub.publishedKey : "");
+        if (publishStamp === null) return json({ error: "This pack changed while it was publishing — check its current status before retrying" }, 409, origin, log);
+        if (doHybrid) {
+          // Mirror the draft into the published slot only now that the
+          // student file landed — see publishContentObject.
+          await r2Put(env, r2Published(obj.r2_key_base), draft);
+        }
         const assetReport = lastAssetCopyReports.get(objectId);
         const assetsTruncated = assetReport?.truncated === true;
         const assetsFailed = assetReport?.failed.length ?? 0;
@@ -4404,20 +4413,26 @@ function parseAuditDetail(raw: unknown): unknown {
           allowMove = move; force = forced; silent = quiet;
         }
         if (targetPath && (obj as any).target_path !== targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
+        // Claim the row before writing student bytes (see
+        // claimPublish): the pending guard used to run after
+        // hybridPublish, so a reject landing during the snapshot
+        // read won the row while the refused bytes were already live.
+        const claimStamp = await claimPublish(env, obj, session.user.id);
+        if (claimStamp === null) return json({ error: "This pack was already decided while it was publishing — check its current status before retrying" }, 409, origin, log);
         let hybridKeys: string[] = []; let moved = false; let previousKey: string | null = obj.published_r2_key ?? null; let publishedKey = obj.published_r2_key ?? "";
         try {
           const pub = await hybridPublish(env, obj, pending, targetPath, { allowMove, force, silent });
           hybridKeys = pub.hybridKeys; moved = pub.moved; previousKey = pub.previousKey; publishedKey = pub.publishedKey;
         } catch (e: any) {
+          await revertPublishClaim(env, obj, claimStamp);
           const msg = String(e?.message ?? "Approve failed");
           if (msg.startsWith("Refusing to ")) return json({ error: msg }, 409, origin, log);
           throw e;
         }
+        if ((await finishPublishClaim(env, objectId, claimStamp, hybridKeys, publishedKey)) === null) return json({ error: "This pack was already decided while it was publishing — check its current status before retrying" }, 409, origin, log);
         // Mirror into the published slot only now that the student file
         // landed — see publishContentObject.
         await r2Put(env, r2Published(obj.r2_key_base), pending);
-        const decided = await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ? AND status = 'pending'").bind(session.user.id, now(), now(), objectId).run();
-        if ((decided.meta?.changes ?? 0) === 0) return json({ error: "This pack was already decided while it was publishing — check its current status before retrying" }, 409, origin, log);
         const assetReport = lastAssetCopyReports.get(objectId);
         const assetsTruncated = assetReport?.truncated === true;
         const assetsFailed = assetReport?.failed.length ?? 0;
