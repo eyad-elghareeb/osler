@@ -9,7 +9,7 @@
  */
 import { accessPreview, generateInviteCode, inviteCodeHash, parseMintInvite, validateAccessConfig } from "./access";
 import { deletionGuardSql, insertUnlessDeleting } from "./mcp/auth";
-import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, isStaffRole, parseScopes, roleWritePlan } from "./roles";
+import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, isStaffRole, parseScopes, roleWritePlan, userSnapshotGuard } from "./roles";
 import { setMemberships, syncMembership, syncStaffGrant } from "./scope-sync";
 import { adminCohortScope, cohortParamHonoured, cohortParamValid } from "./admin-cohort";
 import { parseCohortPatch, parseCreateCohort, parseCreateSemester, planMembershipChecklist, readCohortRegistry, readUserMemberships, type CohortPatch } from "./cohort-admin";
@@ -1669,7 +1669,23 @@ function parseAuditDetail(raw: unknown): unknown {
         }
         const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason.trim() : null;
         const plan = roleWritePlan(newRole);
-        await env.DB.prepare("UPDATE users SET role = ?, display_name = ?, cohort_id = ?, updated_at = ? WHERE id = ?").bind(plan.storedRole, newName, cohortId, now(), targetId).run();
+        // Guarded on the snapshot read above (roles.ts): absent fields
+        // were filled from that row, so a bare WHERE id = ? let a stale
+        // PATCH overwrite an edit that landed in between — a name-only
+        // edit racing a demotion re-promoted the account, re-synced its
+        // staff grant and audited it as this admin's change. Zero rows
+        // changed is a 409, and nothing below (scope row, syncs, audit)
+        // runs.
+        const guard = userSnapshotGuard(user);
+        const written = await env.DB.prepare(
+          `UPDATE users SET role = ?, display_name = ?, cohort_id = ?, updated_at = ? WHERE id = ? AND ${guard.clause}`,
+        ).bind(plan.storedRole, newName, cohortId, now(), targetId, ...guard.binds).run();
+        if (((written as any)?.meta?.changes ?? 0) === 0) {
+          return json(
+            { error: "This account changed since you read it. Reload it and re-apply your edit.", code: "user_changed" },
+            409, origin, log,
+          );
+        }
         // The tier `users.role` cannot hold. A delete is cleanup of a grant that
         // is already gone from the effective role, so it is best-effort; an
         // insert is the grant itself, so a failure there is the admin's to see.
