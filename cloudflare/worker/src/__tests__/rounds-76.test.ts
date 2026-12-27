@@ -63,7 +63,7 @@ describe("admin users list filters refuse unknown values", () => {
   });
 
   it("the route validates before the list query and guestsOnly is tri-state", () => {
-    expect(admin).toContain("validateAdminUsersListParams({");
+    expect(admin).toContain("validateAdminUsersListParams(usersParams)");
     expect(admin).toContain('guestsOnlyParam !== null && guestsOnlyParam !== "1" && guestsOnlyParam !== "0"');
   });
 });

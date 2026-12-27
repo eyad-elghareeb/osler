@@ -1249,7 +1249,8 @@ function parseAuditDetail(raw: unknown): unknown {
       // Every filter is tri-state ("1" / "0" / absent); a present-but-
       // unknown role/flag/sort refuses instead of dropping its
       // constraint and listing everybody answering ok.
-      const usersFilterError = validateAdminUsersListParams({
+      const usersParams = {
+        q: url.searchParams.get("q"),
         role: url.searchParams.get("role"),
         hasPassword: url.searchParams.get("hasPassword"),
         hasGoogle: url.searchParams.get("hasGoogle"),
@@ -1257,7 +1258,8 @@ function parseAuditDetail(raw: unknown): unknown {
         hasKey: url.searchParams.get("hasKey"),
         verified: url.searchParams.get("verified"),
         sort: url.searchParams.get("sort"),
-      });
+      };
+      const usersFilterError = validateAdminUsersListParams(usersParams);
       if (usersFilterError) return json({ error: usersFilterError }, 400, origin, log);
       const guestsOnlyParam = url.searchParams.get("guestsOnly");
       if (guestsOnlyParam !== null && guestsOnlyParam !== "1" && guestsOnlyParam !== "0") {
@@ -1268,14 +1270,7 @@ function parseAuditDetail(raw: unknown): unknown {
       // not applied the cohort chain has no user_cohorts, so the same list
       // retries on the legacy column alone instead of 500ing.
       const listQuery = (membership: boolean) => buildAdminUsersListQuery({
-        q: url.searchParams.get("q"),
-        role: url.searchParams.get("role"),
-        hasPassword: url.searchParams.get("hasPassword"),
-        hasGoogle: url.searchParams.get("hasGoogle"),
-        hasEmail: url.searchParams.get("hasEmail"),
-        hasKey: url.searchParams.get("hasKey"),
-        verified: url.searchParams.get("verified"),
-        sort: url.searchParams.get("sort"),
+        ...usersParams,
         // Absent narrows nothing: the list answered for every cohort before the
         // parameter existed, and it still does.
         cohort: (() => { const f = actor.usersFilterFor(url.searchParams.get("cohort"), cohortOf(env), membership, "manage"); return f.ok ? { all: !f.clause, cohort: f.cohort, clause: f.clause, params: f.params } : { all: false, cohort: "none", clause: " AND 1 = 0", params: [] }; })(),
