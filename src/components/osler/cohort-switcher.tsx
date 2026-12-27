@@ -310,7 +310,7 @@ export function CohortMenuSection() {
                       <span className="min-w-0 flex-1">
                         <span className="block break-words font-medium leading-snug">{cohort.label}</span>
                         {(suffix || (cohortActive && active?.semester)) && (
-                          <span className="block truncate text-xs text-muted-foreground">
+                          <span className="block break-words text-xs leading-snug text-muted-foreground">
                             {[
                               cohortActive && active?.semester ? active.semester.name : null,
                               suffix || null,
@@ -343,7 +343,7 @@ export function CohortMenuSection() {
                             className="min-h-11 cursor-pointer py-2.5 ps-8 pe-2"
                             onSelect={(event) => event.preventDefault()}
                           >
-                            <span className="min-w-0 truncate">
+                            <span className="min-w-0 break-words leading-snug">
                               {choice.semester ? choice.semester.name : cohort.label}
                             </span>
                             {isActive(choice) && (
@@ -377,9 +377,9 @@ export function CohortMenuSection() {
                                   }}
                                 >
                                   <div className="min-w-0 flex-1">
-                                    <div className="truncate text-sm">{semester.name}</div>
+                                    <div className="break-words text-sm leading-snug">{semester.name}</div>
                                     {semester.requestStatus === "rejected" && (
-                                      <div className="truncate text-xs text-muted-foreground">
+                                      <div className="break-words text-xs leading-snug text-muted-foreground">
                                         {t("cohort.switcher.requestRejected")}
                                       </div>
                                     )}

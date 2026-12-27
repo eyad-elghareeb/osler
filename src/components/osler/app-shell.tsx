@@ -598,7 +598,8 @@ export function AppShell({ children }: AppShellProps) {
               onPointerEnter={() => prefetch("dashboard")}
               onTouchStart={() => prefetch("dashboard")}
               onFocus={() => prefetch("dashboard")}
-              className="flex items-center gap-2.5 shrink-0"
+              aria-label={t("app.name")}
+              className="flex min-h-11 min-w-11 items-center justify-center gap-2.5 shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring lg:justify-start"
             >
               <OslerMark variant="line" className="size-6 text-primary shrink-0" />
               <div className="hidden lg:block leading-tight text-start">
@@ -1147,7 +1148,8 @@ function MobileScrollAwayBar({
         {/* Logo + brand name (name hidden on very narrow screens) */}
         <button
           onClick={() => navigate("dashboard")}
-          className="flex items-center gap-2.5 shrink-0 min-w-0"
+          aria-label={t("app.name")}
+          className="flex min-h-11 min-w-11 items-center justify-center gap-2.5 shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring sm:justify-start"
         >
           <OslerMark variant="line" className="size-6 text-primary shrink-0" />
           <div className="hidden sm:block leading-tight text-start min-w-0">
