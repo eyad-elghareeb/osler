@@ -64,7 +64,8 @@ export type ReaderIconName =
   | "clear-page"
   | "input-pencil"
   | "input-touch"
-  | "grip";
+  | "grip"
+  | "smart-shapes";
 
 const INK = "var(--osler-ink, #2f6fed)";
 /** Ink lifted toward white so a near-black pen keeps its body on the

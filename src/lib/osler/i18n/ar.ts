@@ -1385,6 +1385,8 @@ export const ar = {
     "pdf.reader.inputMode": "الرسم بإيه",
     "pdf.reader.inputMode.pencilOnly": "القلم بس",
     "pdf.reader.inputMode.touch": "الرسم باللمس",
+    "pdf.reader.smartInk": "أشكال ذكية",
+    "pdf.reader.smartInkHint": "ارسم خط أو دايرة أو مربع أو مثلث أو سهم واثبت لحظة — هيتظبط لوحده. وشخبط على كتابة واثبت عليها عشان تمسحها. والتراجع بيرجعها.",
     "pdf.reader.clearPage": "امسح الصفحة دي",
     "pdf.reader.clearPageConfirm": "تمسح كل العلامات اللي على صفحة {page}؟ التراجع بيرجّعها.",
     "pdf.reader.clearPageAction": "امسح الصفحة",

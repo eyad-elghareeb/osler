@@ -42,6 +42,7 @@ import {
 } from "@/lib/osler/annotation-tools";
 import { notes as notesStore, settings } from "@/lib/osler/storage";
 import { DRAW_INPUT_MODE_KEY, pointerMayPaint, readDrawInputMode, toolDrawsInk, type DrawInputMode } from "@/lib/osler/ink-input";
+import { SMART_INK_KEY, readSmartInk } from "@/lib/osler/ink-smart";
 import { CHROME_SCROLL_END_MS, chromeReducer, initialChromeState } from "@/lib/osler/pdf-chrome";
 import { DEFAULT_TOOLBAR_DOCK, TOOLBAR_DOCK_KEY, readToolbarDock, serialiseToolbarDock, type ToolbarDock } from "@/lib/osler/pdf-toolbar-dock";
 import { formatPercent } from "@/lib/number-format";
@@ -142,6 +143,25 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   const changeInputMode = React.useCallback((mode: DrawInputMode) => {
     setInputMode(mode);
     if (inputModeLoaded.current) void settings.set(DRAW_INPUT_MODE_KEY, mode).catch(() => {});
+  }, []);
+  // Smart shapes and scribble-to-erase: on unless switched off in the
+  // bar's more menu. The hold is the intent signal, so the default
+  // cannot rewrite handwriting; the switch is remembered like the
+  // input mode, on the account.
+  const [smartInk, setSmartInk] = React.useState(true);
+  const smartInkLoaded = React.useRef(false);
+  React.useEffect(() => {
+    let cancelled = false;
+    void settings.get(SMART_INK_KEY).then((raw) => {
+      if (cancelled) return;
+      smartInkLoaded.current = true;
+      setSmartInk(readSmartInk(raw));
+    }).catch(() => { smartInkLoaded.current = true; });
+    return () => { cancelled = true; };
+  }, []);
+  const changeSmartInk = React.useCallback((on: boolean) => {
+    setSmartInk(on);
+    if (smartInkLoaded.current) void settings.set(SMART_INK_KEY, on ? "on" : "off").catch(() => {});
   }, []);
   // Where the mark-up bar is docked: a preference on the account, in
   // the synced settings store like the pens, so the bar is where the
@@ -1431,6 +1451,8 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
     inputMode: t("pdf.reader.inputMode"),
     pencilOnly: t("pdf.reader.inputMode.pencilOnly"),
     touchDrawing: t("pdf.reader.inputMode.touch"),
+    smartInk: t("pdf.reader.smartInk"),
+    smartInkHint: t("pdf.reader.smartInkHint"),
     clearPage: t("pdf.reader.clearPage"),
     clearPageConfirm: t("pdf.reader.clearPageConfirm", { page }),
     clearPageAction: t("pdf.reader.clearPageAction"),
@@ -1732,6 +1754,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
             weight={activePen.size}
             opacity={activePen.opacity}
             inputMode={inputMode}
+            smartInk={smartInk}
             onPinchPreview={showPreview}
             onPinchEnd={commitPreview}
             texts={texts}
@@ -2055,6 +2078,8 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           onUndo={undo}
           inputMode={inputMode}
           onInputMode={changeInputMode}
+          smartInk={smartInk}
+          onSmartInk={changeSmartInk}
           canClearPage={canClearPage}
           onClearPage={clearCurrentPage}
           page={page}
