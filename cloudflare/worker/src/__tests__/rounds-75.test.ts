@@ -115,8 +115,10 @@ describe("analytics range/window/live refuse present garbage", () => {
 
 describe("filter/window doors refuse instead of widening", () => {
   it("question-bank status garbage refuses instead of listing all", () => {
-    expect(banks).toContain("status && !QUESTION_BANK_STATUSES.includes(status as any)");
-    expect(banks).not.toContain("if (status && QUESTION_BANK_STATUSES.includes(status as any))");
+    // Round 105: the filter enum is the question lifecycle
+    // (draft/published), not the bank's (draft/open/closed).
+    expect(banks).toContain("status && !QUESTION_STATUSES.includes(status as any)");
+    expect(banks).not.toContain("if (status && QUESTION_STATUSES.includes(status as any))");
   });
 
   it("audit bounds and search refuse garbage, inversion and clipping", () => {
