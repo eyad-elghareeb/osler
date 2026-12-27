@@ -144,7 +144,10 @@ describe("rounds-90: MCP envelope refusal", () => {
     expect(ok.result.messages[0].content.text).toContain("/docs/x.pdf");
   });
 
-  it("a bad entry in a batch refuses while its neighbours still answer", async () => {
+  it("a bad entry in a batch refuses the batch and its neighbours do not run", async () => {
+    // Round 91 tightened this: neighbours used to answer, which meant
+    // a tools/call neighbour had already executed before the refusal
+    // was seen. The batch is validated whole first now.
     const { ctx, reads } = makeCtx();
     const r: any = await handleRpc(ctx, [
       { jsonrpc: "2.0", id: 1, method: "ping" },
@@ -153,8 +156,8 @@ describe("rounds-90: MCP envelope refusal", () => {
     ]);
     expect(reads()).toBe(0);
     expect(r).toHaveLength(3);
-    expect(r[0].result).toEqual({});
+    expect(r[0].error.message).toContain("not executed");
     expect(r[1].error.message).toContain("id");
-    expect(r[2].result).toEqual({});
+    expect(r[2].error.message).toContain("not executed");
   });
 });
