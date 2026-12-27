@@ -632,10 +632,50 @@ export function validateAiConfig(raw: unknown): { ok: true } | { ok: false; erro
   if (typeof raw !== "object" || Array.isArray(raw)) return { ok: false, errors: ["ai must be an object"] };
   const ai = raw as Record<string, unknown>;
 
+  // Numeric fields refuse present-but-invalid for the same reason money
+  // does below: readAiSettings swaps garbage, a fraction or an out-of-range
+  // value for a default/clamp, so the saved number and the enforced number
+  // would disagree while the save answered ok.
+  const intField = (where: string, value: unknown, min: number, max?: number): void => {
+    if (value === undefined) return;
+    if (
+      typeof value !== "number" || !Number.isSafeInteger(value) || value < min ||
+      (max !== undefined && value > max)
+    ) {
+      errors.push(
+        max === undefined
+          ? `${where} must be a whole number of at least ${min}`
+          : `${where} must be a whole number between ${min} and ${max}`,
+      );
+    }
+  };
+  const allowanceField = (where: string, value: unknown): void => {
+    if (value === undefined) return;
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      errors.push(`${where} must be an object`);
+      return;
+    }
+    const allowance = value as Record<string, unknown>;
+    intField(`${where}.tokensPerDay`, allowance.tokensPerDay, 0);
+    if (
+      allowance.usdPerDay !== undefined &&
+      (typeof allowance.usdPerDay !== "number" || !Number.isFinite(allowance.usdPerDay) || allowance.usdPerDay < 0)
+    ) {
+      errors.push(`${where}.usdPerDay must be a number of dollars`);
+    }
+  };
+
   const providerList = (field: string, value: unknown): void => {
     if (value === undefined) return;
     if (!Array.isArray(value)) {
       errors.push(`ai.${field} must be a list of provider ids`);
+      return;
+    }
+    // An empty list reads back as the default list, so "no providers" (or
+    // "no student keys") silently re-enabled google / every student-key
+    // provider. Naming none is not a spelling this config has.
+    if (value.length === 0) {
+      errors.push(`ai.${field} must name at least one provider (an empty list reads as the default)`);
       return;
     }
     const seen = new Set<string>();
@@ -711,6 +751,26 @@ export function validateAiConfig(raw: unknown): { ok: true } | { ok: false; erro
         if (feature.enabled !== undefined && typeof feature.enabled !== "boolean") {
           errors.push(`ai.features.${name}.enabled must be true or false`);
         }
+        if (
+          feature.temperature !== undefined &&
+          (typeof feature.temperature !== "number" || !Number.isFinite(feature.temperature) || feature.temperature < 0)
+        ) {
+          errors.push(`ai.features.${name}.temperature must be a number of at least 0`);
+        }
+        intField(`ai.features.${name}.maxTokens`, feature.maxTokens, 0);
+        // The reader trims and clips the prompt at 4,000 chars, so a longer
+        // one saved cleanly and ran truncated; a non-string ran the built-in.
+        if (
+          feature.prompt !== undefined &&
+          (typeof feature.prompt !== "string" || feature.prompt.trim().length > 4_000)
+        ) {
+          errors.push(`ai.features.${name}.prompt must be a string of at most 4000 characters`);
+        }
+        if (feature.cache !== undefined && typeof feature.cache !== "boolean") {
+          errors.push(`ai.features.${name}.cache must be true or false`);
+        }
+        intField(`ai.features.${name}.cacheTtlSec`, feature.cacheTtlSec, 1);
+        allowanceField(`ai.features.${name}.allowance`, feature.allowance);
       }
     }
   }
@@ -731,6 +791,24 @@ export function validateAiConfig(raw: unknown): { ok: true } | { ok: false; erro
       if (voice.enabled !== undefined && typeof voice.enabled !== "boolean") {
         errors.push("ai.voice.enabled must be true or false");
       }
+      // Voice ceilings/price were unchecked here while caps below were not:
+      // maxSeconds clamped/floored, minutes 0/garbage read as the 60-minute
+      // default, a 0 dollar cap read as the $1/$10 default (unlike ai.caps,
+      // where 0 is documented no-cap), and price 0 read as 23,000 micros —
+      // the panel cleared the price box to 0 and the instance still billed
+      // at the default rate. Null stays "no cap" for the money/minute caps.
+      intField("ai.voice.maxSecondsPerSession", voice.maxSecondsPerSession, MIN_VOICE_SECONDS, MAX_VOICE_SECONDS);
+      if (voice.minutesPerDayPerStudent !== null) {
+        intField("ai.voice.minutesPerDayPerStudent", voice.minutesPerDayPerStudent, 1);
+      }
+      for (const field of ["usdPerDayPerStudent", "usdPerDay"] as const) {
+        const value = voice[field];
+        if (value === undefined || value === null || value === "") continue;
+        if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+          errors.push(`ai.voice.${field} must be a number of dollars above 0, or empty for no cap`);
+        }
+      }
+      intField("ai.voice.priceMicrosPerMin", voice.priceMicrosPerMin, 1);
     }
   }
 
@@ -753,31 +831,23 @@ export function validateAiConfig(raw: unknown): { ok: true } | { ok: false; erro
       moneyField("ai.caps.studentUsdPerDay", caps.studentUsdPerDay);
     }
   }
-  if (ai.defaultAllowance !== undefined) {
-    if (!ai.defaultAllowance || typeof ai.defaultAllowance !== "object" || Array.isArray(ai.defaultAllowance)) {
-      errors.push("ai.defaultAllowance must be an object");
-    } else {
-      const allowance = ai.defaultAllowance as Record<string, unknown>;
-      moneyField("ai.defaultAllowance.usdPerDay", allowance.usdPerDay);
-      if (
-        allowance.tokensPerDay !== undefined &&
-        (typeof allowance.tokensPerDay !== "number" || !Number.isFinite(allowance.tokensPerDay) || allowance.tokensPerDay < 0)
-      ) {
-        errors.push("ai.defaultAllowance.tokensPerDay must be a number of tokens");
-      }
-    }
-  }
+  allowanceField("ai.defaultAllowance", ai.defaultAllowance);
 
   if (ai.gateway !== undefined && ai.gateway !== null) {
     const gateway = ai.gateway as Record<string, unknown>;
     if (
       typeof ai.gateway !== "object" ||
       Array.isArray(ai.gateway) ||
-      typeof gateway.accountId !== "string" ||
-      typeof gateway.id !== "string"
+      typeof gateway.accountId !== "string" || !gateway.accountId.trim() ||
+      typeof gateway.id !== "string" || !gateway.id.trim()
     ) {
       errors.push("ai.gateway must be null or { accountId, id }");
     }
+  }
+
+  intField("ai.studentKeyRateLimitPerMin", ai.studentKeyRateLimitPerMin, 0);
+  if (ai.logPayloads !== undefined && typeof ai.logPayloads !== "boolean") {
+    errors.push("ai.logPayloads must be true or false");
   }
 
   return errors.length ? { ok: false, errors } : { ok: true };

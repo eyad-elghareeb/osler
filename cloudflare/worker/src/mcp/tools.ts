@@ -26,6 +26,7 @@ import { collectListedObjects, deleteUpload, listUploads, readUpload, stageUploa
 import { imageDimensions, imageTooLargeMessage, imageDisplayAdvisory } from "../image-probe";
 import { DEFAULT_COHORT } from "../tenant";
 import { validateAiConfig } from "../ai-policy";
+import { validateAccessConfig } from "../access";
 import { validGatewayBaseUrl } from "../webhook-url";
 
 /** The cohort the calling request belongs to, bound by the scope seam from
@@ -3721,6 +3722,21 @@ export const TOOLS: ToolDef[] = [
       if ((args.config as Record<string, unknown>).ai !== undefined) {
         const verdict = validateAiConfig((args.config as Record<string, unknown>).ai);
         if (!verdict.ok) throw new ToolError(`Invalid ai config: ${verdict.errors.join("; ")}`);
+      }
+      // Same access/email validation as the admin config route: a mode
+      // that leaves registration open, or a mail provider that is not one,
+      // is refused at save time whoever is saving.
+      const accessVerdict = validateAccessConfig((args.config as Record<string, any>)?.worker?.access);
+      if (!accessVerdict.ok) throw new ToolError(`Invalid access config: ${accessVerdict.errors.join("; ")}`);
+      const emailSection = (args.config as Record<string, any>)?.worker?.email;
+      if (emailSection !== undefined) {
+        const provider = emailSection && typeof emailSection === "object" && !Array.isArray(emailSection)
+          ? emailSection.provider
+          : emailSection;
+        if (provider !== undefined && provider !== null && provider !== "" &&
+            !(typeof provider === "string" && ["cloudflare", "binding", "relay", "resend"].includes(provider.trim().toLowerCase()))) {
+          throw new ToolError("Invalid worker.email.provider: use cloudflare, binding, relay or resend");
+        }
       }
       const gatewayUrl = (args.config as Record<string, any>)?.worker?.ai?.gatewayUrl;
       if (gatewayUrl !== undefined && gatewayUrl !== null && gatewayUrl !== "" &&

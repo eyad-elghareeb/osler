@@ -7,7 +7,7 @@
  * share is the file: at 3,481 lines it was most of index.ts, and everything it
  * needs now lives in a module below it.
  */
-import { accessPreview, generateInviteCode, inviteCodeHash, parseMintInvite } from "./access";
+import { accessPreview, generateInviteCode, inviteCodeHash, parseMintInvite, validateAccessConfig } from "./access";
 import { deletionGuardSql, insertUnlessDeleting } from "./mcp/auth";
 import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, isStaffRole, parseScopes, roleWritePlan } from "./roles";
 import { setMemberships, syncMembership, syncStaffGrant } from "./scope-sync";
@@ -2035,12 +2035,14 @@ function parseAuditDetail(raw: unknown): unknown {
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const category = (url.searchParams.get("prefix") || "").trim();
-      const scopeParam = url.searchParams.get("scope") || "content-files";
       // "content" lists managed draft bases (content/<type>/<uuid>/…) for
       // the bundle export's image pass — read-only like the other scopes.
-      const scope = scopeParam === "content-staging" ? "content-staging" : scopeParam === "content" ? "content" : "content-files";
+      // An unknown scope used to list content-files, answering a listing
+      // of a different tree than the one named.
+      const scope = parseOptionalEnum(url.searchParams.get("scope") ?? undefined, ["content-files", "content-staging", "content"] as const);
+      if (scope === null) return json({ error: 'scope must be "content-files", "content-staging" or "content"' }, 400, origin, log);
       if (category.includes("..") || category.includes("\\")) return json({ error: "Invalid prefix" }, 400, origin, log);
-      const listed = await env.CONTENT.list({ prefix: scope + "/" + category, limit: 1000, cursor: url.searchParams.get("cursor") || undefined });
+      const listed = await env.CONTENT.list({ prefix: (scope ?? "content-files") + "/" + category, limit: 1000, cursor: url.searchParams.get("cursor") || undefined });
       return json({ items: (listed.objects || []).map((o: any) => ({ key: o.key, size: o.size, uploaded: o.uploaded?.toISOString?.() ?? null })), cursor: listed.truncated ? listed.cursor : null }, 200, origin, log);
     }
     if (request.method === "DELETE" && path === "/v1/admin/content/r2-key") {
@@ -4476,9 +4478,13 @@ function parseAuditDetail(raw: unknown): unknown {
     if (cohortParam && cohortParam !== "all" && (!cohortId || (batches !== null && !batches.includes(cohortId)))) {
       return forbidden();
     }
+    // A present-but-unknown status used to list the pending queue, so an
+    // admin asking for decided requests worked the wrong list answering ok.
+    const statusFilter = parseOptionalEnum(url.searchParams.get("status") ?? undefined, ["pending", "all"] as const);
+    if (statusFilter === null) return json({ error: 'status must be "pending" or "all"' }, 400, origin, log);
     const { requests, pendingCount } = await listSemesterRequests(env.DB, {
       batches,
-      status: url.searchParams.get("status") === "all" ? "all" : "pending",
+      status: statusFilter ?? "pending",
       cohortId,
     });
     return json({
@@ -4647,10 +4653,13 @@ function parseAuditDetail(raw: unknown): unknown {
   if (path === "/v1/admin/entitlements") {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     if (request.method === "GET") {
-      const subjectType = url.searchParams.get("subjectType") === "cohort" ? "cohort" : "user";
+      // An unknown subjectType used to look the id up as a user, so a
+      // cohort grant check answered "no entitlements" for the wrong subject.
+      const subjectType = parseOptionalEnum(url.searchParams.get("subjectType") ?? undefined, ["user", "cohort"] as const);
+      if (subjectType === null) return json({ error: 'subjectType must be "user" or "cohort"' }, 400, origin, log);
       const subjectId = (url.searchParams.get("subjectId") ?? "").trim();
       if (!subjectId) return json({ error: "subjectId is required" }, 400, origin, log);
-      return json({ entitlements: await listEntitlements(env.DB, subjectType, subjectId) }, 200, origin, log);
+      return json({ entitlements: await listEntitlements(env.DB, subjectType ?? "user", subjectId) }, 200, origin, log);
     }
     if (request.method === "POST") {
       const parsed = parseGrant(await readJson(request), billingSettings(), Date.now());
@@ -4736,6 +4745,15 @@ function parseAuditDetail(raw: unknown): unknown {
         if (!verdict.ok) {
           return json({ error: verdict.errors[0], errors: verdict.errors, code: "invalid_ai_config" }, 400, origin, log);
         }
+      }
+      // worker.access decides who may join. A misspelled mode used to save
+      // cleanly and leave registration open; refuse it at the write (the
+      // read side stays lenient for configs stored before this check).
+      const accessVerdict = validateAccessConfig(
+        (body as Record<string, any>)?.worker?.access,
+      );
+      if (!accessVerdict.ok) {
+        return json({ error: accessVerdict.errors[0], errors: accessVerdict.errors, code: "invalid_access_config" }, 400, origin, log);
       }
       // worker.ai.gatewayUrl is where student/instance keys are sent on
       // every proxied AI call. Refuse a private or credential-carrying

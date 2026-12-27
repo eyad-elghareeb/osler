@@ -557,6 +557,7 @@ export function AiProviderSettingsSection() {
                       className="min-h-[64px] w-full rounded-md border border-input bg-background p-2 text-sm"
                       dir="auto"
                       value={current.prompt ?? ""}
+                      maxLength={4000}
                       placeholder={t("admin.ai.feature.promptPlaceholder")}
                       onChange={(event) => setFeature(feature, { prompt: event.target.value })}
                     />
