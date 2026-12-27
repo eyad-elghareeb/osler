@@ -25,12 +25,18 @@ const exams = readFileSync(EXAMS, "utf8");
 const failures = [];
 const check = (ok, message) => { if (!ok) failures.push(message); };
 
-/** The route handler's opening window: enough to see its scope and its query. */
+/** The route handler's own text: from its marker to the next route
+ *  handler (capped), so validation added above the scope cannot push
+ *  the scope out of a fixed window — and a neighbouring handler's
+ *  scope cannot answer for this one. */
 function handler(source, marker) {
   // The last occurrence: an "exams are not configured" early return repeats the
   // same route line above the real handler.
   const at = source.lastIndexOf(marker);
-  return at === -1 ? null : source.slice(at, at + 2200);
+  if (at === -1) return null;
+  const rest = source.slice(at + marker.length, at + 8000);
+  const next = rest.search(/\n\s*if \((?:request\.method|path ===|pathUnder\()/);
+  return source.slice(at, next === -1 ? at + 8000 : at + marker.length + next);
 }
 
 const READS = [
