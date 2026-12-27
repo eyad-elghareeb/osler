@@ -1612,8 +1612,16 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
    *  result. The extra row is read-only by construction — /start still gates
    *  on the CURRENT cohort, so it can only be opened, never retaken. */
   if (request.method === "GET" && path === "/v1/exams") {
+    // Columns are named, not e.*: the star hauled content_id and the
+    // audit stamps into every hub open for fields examPublic never reads.
     const rows = await examDb(env).prepare(
-      "SELECT e.*, f.name AS folder_name FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id WHERE e.status IN ('active','closed') AND (COALESCE(NULLIF(trim(e.cohort_id), ''), 'default') = ? OR e.id IN (SELECT exam_id FROM exam_attempts WHERE user_id = ?)) ORDER BY e.created_at DESC LIMIT 200"
+      `SELECT e.id, e.title, e.status, e.language, e.duration_minutes, e.attempts_policy, e.max_attempts,
+              e.available_from, e.available_until, e.release_policy, e.show_answers, e.passing_percent,
+              e.shuffle_questions, e.shuffle_choices, e.question_count, e.released_at, e.release_at,
+              e.folder_id, e.cohort_id, e.created_at, f.name AS folder_name
+         FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id
+        WHERE e.status IN ('active','closed') AND (COALESCE(NULLIF(trim(e.cohort_id), ''), 'default') = ? OR e.id IN (SELECT exam_id FROM exam_attempts WHERE user_id = ?))
+        ORDER BY e.created_at DESC LIMIT 200`
     ).bind(env.COHORT?.trim() || session.user.cohort_id?.trim() || "default", session.user.id).all<any>();
     const exams = rows.results ?? [];
     let mine: any[] = [];
@@ -1623,11 +1631,28 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
       // student had ever made — answer and result blobs included — on
       // every hub open, so the cost grew with their whole history instead
       // of with the 200 exams being listed.
-      const placeholders = exams.map(() => "?").join(", ");
-      const attemptRows = await examDb(env).prepare(
-        `SELECT id, exam_id, status, score_percent, correct_count, total_questions, submitted_at, started_at, deadline_at, attempt_number, grading_status
-         FROM exam_attempts WHERE user_id = ? AND exam_id IN (${placeholders}) ORDER BY started_at ASC`
-      ).bind(session.user.id, ...exams.map((e) => e.id)).all<any>();
+      //
+      // One bind per listed exam was 201 binds at this route's own
+      // 200-exam cap — past D1's 100-bind ceiling, so a cohort with more
+      // than 99 visible exams got "too many SQL variables" on hub open,
+      // not a slower list. Up to 90 ids the plain IN list is the cheapest
+      // form there is; past that the ids ride one JSON bind through
+      // json_each (the search index's shape for the same ceiling), so
+      // the decoration stays one statement with two binds. Measured on
+      // a local D1 at 150 exams and 3 attempts: json_each reads 153
+      // rows, re-running the list criteria as a subquery reads 305, and
+      // chunked IN lists re-scan the student's attempt history once per
+      // chunk. Same attempt rows either way.
+      const examIds = exams.map((e) => e.id);
+      const attemptRows = examIds.length <= 90
+        ? await examDb(env).prepare(
+            `SELECT id, exam_id, status, score_percent, correct_count, total_questions, submitted_at, started_at, deadline_at, attempt_number, grading_status
+             FROM exam_attempts WHERE user_id = ? AND exam_id IN (${examIds.map(() => "?").join(", ")}) ORDER BY started_at ASC`
+          ).bind(session.user.id, ...examIds).all<any>()
+        : await examDb(env).prepare(
+            `SELECT id, exam_id, status, score_percent, correct_count, total_questions, submitted_at, started_at, deadline_at, attempt_number, grading_status
+             FROM exam_attempts WHERE user_id = ? AND exam_id IN (SELECT value FROM json_each(?)) ORDER BY started_at ASC`
+          ).bind(session.user.id, JSON.stringify(examIds)).all<any>();
       mine = attemptRows.results ?? [];
     }
     const byExam = new Map<string, any[]>();
@@ -3437,11 +3462,39 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     }
     // Immediate-release exams fire when their LAST written item settles —
     // checked across the whole exam, not just the imported attempts.
-    for (const examId of touchedExams) {
-      const fresh = await getExam(ctx, examId);
-      if (!fresh || fresh.released_at != null || fresh.release_policy !== "immediate") continue;
-      const pending = await db.prepare("SELECT COUNT(*) AS n FROM exam_attempts WHERE exam_id = ? AND grading_status = 'pending'").bind(examId).first<any>();
-      if (Number(pending?.n ?? 0) === 0) await releaseExamInternal(ctx, fresh);
+    // The fresh rows and the pending counts ride chunked reads (90 ids
+    // a chunk, under the bind ceiling), not a getExam plus a point
+    // count per touched exam: a 21-exam import paid 41 sequential
+    // statements here after grading. released_at is still re-read
+    // fresh — never the memo above — and the flip in
+    // releaseExamInternal stays guarded per exam, so a release racing
+    // this snapshot still wins exactly once. Only immediate, still
+    // unreleased exams are counted; a manual exam's pending rows are
+    // not this check's business. Columns are the ones the release
+    // path reads (id, title and notify_email for the email fan-out).
+    const touchedIds = [...touchedExams];
+    const freshById = new Map<string, any>();
+    for (let i = 0; i < touchedIds.length; i += 90) {
+      const chunk = touchedIds.slice(i, i + 90);
+      const rows = await db.prepare(
+        `SELECT id, title, notify_email, released_at, release_policy FROM exams WHERE id IN (${chunk.map(() => "?").join(", ")})`,
+      ).bind(...chunk).all<any>();
+      for (const row of rows.results ?? []) freshById.set(row.id, row);
+    }
+    const immediateIds = touchedIds.filter((examId) => {
+      const fresh = freshById.get(examId);
+      return fresh && fresh.released_at == null && fresh.release_policy === "immediate";
+    });
+    const pendingByExam = new Map<string, number>();
+    for (let i = 0; i < immediateIds.length; i += 90) {
+      const chunk = immediateIds.slice(i, i + 90);
+      const rows = await db.prepare(
+        `SELECT exam_id, COUNT(*) AS n FROM exam_attempts WHERE grading_status = 'pending' AND exam_id IN (${chunk.map(() => "?").join(", ")}) GROUP BY exam_id`,
+      ).bind(...chunk).all<any>();
+      for (const row of rows.results ?? []) pendingByExam.set(row.exam_id, Number(row.n ?? 0));
+    }
+    for (const examId of immediateIds) {
+      if ((pendingByExam.get(examId) ?? 0) === 0) await releaseExamInternal(ctx, freshById.get(examId));
     }
     // The exam id goes on the row: someone reading the log a term later needs
     // to know which exam a change belongs to without correlating timestamps.
