@@ -277,6 +277,38 @@ describe("manifest writers agree", () => {
     expect(stable(incremental)).toEqual(stable(full));
   });
 
+  // Regression (TEST, 2026-12-27): a rename left orphan image-only folders
+  // beside the real packs (ENT/Extra wahba-*/araby-*/oxford-*). Both writers
+  // emitted them as leaf packs with files: [], so the QBank hub listed 19
+  // packs that could never load and tapping one toasted "Could not load
+  // this pack — check your connection". A leaf with no data files is not a
+  // pack; only a branch may carry images without files of its own.
+  it("neither writer lists an image-only folder as a pack", async () => {
+    const withOrphan = (): Record<string, string> => ({
+      "content-files/qbank/ent/part-1/passages.json": PACK,
+      "content-files/qbank/ent/part-1/images/fig1.png": "png-bytes",
+      "content-files/qbank/ent/wahba-part-1/images/fig1.png": "png-bytes",
+      "content-files/qbank/ent/only-orphan/images/fig1.png": "png-bytes",
+      "content-files/qbank/solo/orphan/images/fig1.png": "png-bytes",
+    });
+
+    const full = await fullRebuild(fakeBucket(withOrphan()), "qbank");
+    expect(findNode(full, "ent/part-1")?.files).toContain("passages.json");
+    expect(findNode(full, "ent/wahba-part-1")).toBeUndefined();
+    expect(findNode(full, "ent/only-orphan")).toBeUndefined();
+    // A branch whose only descendant was an orphan goes with it.
+    expect(findNode(full, "solo")).toBeUndefined();
+
+    const incrementalBucket = fakeBucket(withOrphan());
+    await fullRebuild(incrementalBucket, "qbank");
+    const incremental = await updateManifestIncremental(envFor(incrementalBucket), "qbank", [
+      "content-files/qbank/ent/wahba-part-1/images/fig1.png",
+    ]);
+    expect(findNode(incremental, "ent/part-1")?.files).toContain("passages.json");
+    expect(findNode(incremental, "ent/wahba-part-1")).toBeUndefined();
+    expect(stable(incremental)).toEqual(stable(full));
+  });
+
   it("stamps a version on both paths", async () => {
     const bucket = fakeBucket(tree());
     const full = await fullRebuild(bucket, "library");
