@@ -71,6 +71,15 @@ function makeCtx(opts: {
           return null;
         },
         all: async () => {
+          // Efficiency 122 folds: the user page carries its total and
+          // the user detail its session count as marker columns.
+          if (/__total/i.test(sql) && /FROM users/i.test(sql)) {
+            const users = opts.users ?? [];
+            return { results: users.length
+              ? users.map((u: any) => ({ ...u, __present: 1, __total: users.length }))
+              : [{ __present: null, __total: 0 }] };
+          }
+          if (/__sessions/i.test(sql)) return { results: [{ __present: null, __sessions: 2 }] };
           if (/FROM content_objects/i.test(sql)) return { results: [] };
           if (/FROM invites/i.test(sql)) return { results: opts.invites ?? [] };
           if (/FROM access_requests/i.test(sql)) return { results: opts.accessRequests ?? [] };
