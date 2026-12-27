@@ -569,3 +569,157 @@ export async function readMcpTicketPage(
   }
   return { rows, countsByStatus };
 }
+
+/* ── Efficiency round 122 folds ──
+ *
+ * Five more admin reads paid two statements where one carries the
+ * answer: the MCP user page and its total, the MCP user detail's
+ * session count and content (through `readAdminUserSessionsAndContent`
+ * above, which the panel already used), the analytics overview's
+ * range and all-time daily rollups, the AI-adoption key/model
+ * counts, and the question-choice totals with today's count. Same payloads, ordering,
+ * filters and empty-page totals throughout; the count/marker columns
+ * are stripped before rows reach the callers.
+ */
+
+/**
+ * The MCP user page with its filtered total in one statement (was the
+ * page plus a COUNT in parallel). `columns` and `orderBy` are the
+ * caller's own fixed lists, `whereSql` its predicate over `users`
+ * (the cohort predicate names `users.id`, so the table keeps its
+ * name, unaliased, in both halves). A pre-membership database still
+ * fails naming `user_cohorts`, so the caller's legacy retry is
+ * unchanged, and an empty page past the end answers the honest total.
+ */
+export async function readMcpUserPage(
+  db: D1Database,
+  page: { columns: string; whereSql: string; params: unknown[]; orderBy: string; limit: number; offset: number },
+): Promise<{ rows: Array<Record<string, unknown>>; total: number }> {
+  const { results } = await db
+    .prepare(
+      `WITH total AS (SELECT COUNT(*) AS n FROM users${page.whereSql}),
+            page AS (SELECT ${page.columns}, 1 AS __present
+                       FROM users${page.whereSql}
+                      ORDER BY ${page.orderBy} LIMIT ? OFFSET ?)
+       SELECT page.*, total.n AS __total
+         FROM total LEFT JOIN page ON 1 = 1
+        ORDER BY page.${page.orderBy}`,
+    )
+    .bind(...page.params, ...page.params, page.limit, page.offset)
+    .all<Record<string, unknown>>();
+  const { rows, counts } = splitCountedPage(results, ["__total"]);
+  return { rows, total: Number(counts.__total ?? 0) };
+}
+
+/**
+ * The analytics overview's daily rollups in one scan (was the range
+ * rollup plus the all-time total in parallel, both over
+ * `analytics_daily` before today, so the range rows were read
+ * twice). The per-type sums keep the range window as a CASE over
+ * the one scan; `ping` stays excluded and today stays out, exactly
+ * as the two reads answered. A missing table fails the one
+ * statement and the caller's zero fallback answers for both halves,
+ * as the two catches answered. Days are ISO date strings.
+ */
+export async function readAdminAnalyticsDailyRollup(
+  db: D1Database,
+  days: { sinceDay: string; todayDay: string },
+): Promise<{
+  total_events: number;
+  page_views: number;
+  js_errors: number;
+  web_vitals: number;
+  api_calls: number;
+  route_changes: number;
+  all_time: number;
+}> {
+  const row = await db
+    .prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN day >= ? THEN events ELSE 0 END), 0) AS total_events,
+         COALESCE(SUM(CASE WHEN day >= ? AND event_type = 'page_view' THEN events ELSE 0 END), 0) AS page_views,
+         COALESCE(SUM(CASE WHEN day >= ? AND event_type = 'js_error' THEN events ELSE 0 END), 0) AS js_errors,
+         COALESCE(SUM(CASE WHEN day >= ? AND event_type = 'web_vital' THEN events ELSE 0 END), 0) AS web_vitals,
+         COALESCE(SUM(CASE WHEN day >= ? AND event_type = 'api_call' THEN events ELSE 0 END), 0) AS api_calls,
+         COALESCE(SUM(CASE WHEN day >= ? AND event_type = 'route_change' THEN events ELSE 0 END), 0) AS route_changes,
+         COALESCE(SUM(events), 0) AS all_time
+       FROM analytics_daily WHERE day < ? AND event_type != 'ping'`,
+    )
+    .bind(days.sinceDay, days.sinceDay, days.sinceDay, days.sinceDay, days.sinceDay, days.sinceDay, days.todayDay)
+    .first<Record<string, number>>();
+  return {
+    total_events: Number(row?.total_events) || 0,
+    page_views: Number(row?.page_views) || 0,
+    js_errors: Number(row?.js_errors) || 0,
+    web_vitals: Number(row?.web_vitals) || 0,
+    api_calls: Number(row?.api_calls) || 0,
+    route_changes: Number(row?.route_changes) || 0,
+    all_time: Number(row?.all_time) || 0,
+  };
+}
+
+/**
+ * The AI-adoption panel's key presence and model mix in one statement
+ * (was the totals plus the grouped model counts in parallel, in both
+ * the AE and D1 usage branches). The keys row rides first and the
+ * model rows follow by user count, capped at the same top 10; a
+ * key-holder with no model still groups under a null model, and an
+ * empty users table answers zeroes and no models.
+ */
+export async function readAdminAiKeyStats(
+  db: D1Database,
+): Promise<{ totalUsers: number; usersWithKey: number; models: Array<{ model: string | null; users: number }> }> {
+  const { results } = await db
+    .prepare(
+      `SELECT kind, model, n, total, with_key FROM (
+         SELECT 'keys' AS kind, NULL AS model, NULL AS n,
+                COUNT(*) AS total,
+                SUM(CASE WHEN gemini_api_key IS NOT NULL THEN 1 ELSE 0 END) AS with_key
+           FROM users
+         UNION ALL
+         SELECT 'model', gemini_model, COUNT(*), NULL, NULL
+           FROM users WHERE gemini_api_key IS NOT NULL
+          GROUP BY gemini_model
+       ) ORDER BY (kind = 'model'), n DESC LIMIT 11`,
+    )
+    .all<{ kind: string; model: string | null; n: number | null; total: number | null; with_key: number | null }>();
+  let totalUsers = 0;
+  let usersWithKey = 0;
+  const models: Array<{ model: string | null; users: number }> = [];
+  for (const row of results ?? []) {
+    if (row.kind === "keys") {
+      totalUsers = Number(row.total) || 0;
+      usersWithKey = Number(row.with_key) || 0;
+    } else {
+      models.push({ model: row.model ?? null, users: Number(row.n) || 0 });
+    }
+  }
+  return { totalUsers, usersWithKey, models };
+}
+
+/**
+ * The question-choice totals with today's count in one statement
+ * (was the all-time aggregate plus a today COUNT in parallel, both
+ * over the same telemetry table). `updated_at` is in the table's
+ * original schema on both bindings, so a missing table fails the one
+ * statement and the caller's zero fallback answers for both halves,
+ * exactly as the two catches answered.
+ */
+export async function readQuestionChoiceStatsTotals(
+  db: D1Database,
+  startOfToday: number,
+): Promise<{ total: number; total_responses: number; today: number }> {
+  const row = await db
+    .prepare(
+      `SELECT COUNT(*) AS total, SUM(count) AS total_responses,
+              SUM(CASE WHEN updated_at >= ? THEN 1 ELSE 0 END) AS today
+         FROM question_choice_stats`,
+    )
+    .bind(startOfToday)
+    .first<{ total: number; total_responses: number; today: number }>();
+  return {
+    total: Number(row?.total) || 0,
+    total_responses: Number(row?.total_responses) || 0,
+    today: Number(row?.today) || 0,
+  };
+}

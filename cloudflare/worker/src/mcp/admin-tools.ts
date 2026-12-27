@@ -30,6 +30,7 @@ import { parseBooleanFlag, parseOptionalEnum } from "../core";
 import { deletionGuardSql, insertUnlessDeleting, revokeApiTokens } from "./auth";
 import { grantView, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, parseGrantInput, targetIsCohortMember, usersCohortPredicate, type ActorScope } from "../staff-scope";
 import { parseCreateSemester, readCohortRegistry } from "../cohort-admin";
+import { readAdminUserSessionsAndContent, readMcpUserPage } from "../admin-reads";
 
 const str = (description: string) => ({ type: "string", description });
 const int = (description: string) => ({ type: "integer", description });
@@ -201,16 +202,22 @@ export const ADMIN_TOOLS: ToolDef[] = [
         const conds = predicate.clause ? [...where, predicate.clause.replace(/^ AND /, "")] : where;
         const allBinds = [...binds, ...predicate.params];
         const whereSql = conds.length ? ` WHERE ${conds.join(" AND ")}` : "";
-        return Promise.all([
-          ctx.env.DB.prepare(`SELECT ${USER_COLUMNS} FROM users${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`).bind(...allBinds, limit, (page - 1) * limit).all<any>(),
-          ctx.env.DB.prepare(`SELECT COUNT(*) AS n FROM users${whereSql}`).bind(...allBinds).first<{ n: number }>(),
-        ]);
+        // Page and total in one statement (efficiency 122); a
+        // pre-membership database still fails naming user_cohorts.
+        return readMcpUserPage(ctx.env.DB, {
+          columns: USER_COLUMNS,
+          whereSql,
+          params: allBinds,
+          orderBy,
+          limit,
+          offset: (page - 1) * limit,
+        });
       };
-      const [rows, total] = await runList(true).catch((error) => {
+      const { rows, total } = await runList(true).catch((error) => {
         if (!isMissingUserCohortsTable(error)) throw error;
         return runList(false);
       });
-      return { users: (rows.results ?? []).map(publicUser), total: total?.n ?? 0, page, limit };
+      return { users: rows.map(publicUser), total, page, limit };
     },
   },
   {
@@ -232,19 +239,20 @@ export const ADMIN_TOOLS: ToolDef[] = [
         "SELECT u.*, (SELECT group_concat(scope) FROM user_scopes WHERE user_id = u.id) AS _scopes FROM users u WHERE u.id = ?",
       ).bind(id).first<any>();
       if (!user) throw new ToolError("User not found");
-      const [sessions, content] = await Promise.all([
-        ctx.env.DB.prepare("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?").bind(id, Date.now()).first<{ n: number }>(),
-        actor.isInstance
-          ? ctx.env.DB.prepare("SELECT id, title, status, content_type, updated_at FROM content_objects WHERE created_by = ? ORDER BY updated_at DESC LIMIT 25").bind(id).all<any>()
-          : ctx.env.DB.prepare(`SELECT id, title, status, content_type, updated_at FROM content_objects WHERE created_by = ? AND cohort_id IN (${actor.batches.filter((c) => actor.canPublish(c)).map(() => "?").join(", ") || "NULL"}) ORDER BY updated_at DESC LIMIT 25`).bind(id, ...actor.batches.filter((c) => actor.canPublish(c))).all<any>(),
-      ]);
+      // Session count and recent content in one statement
+      // (efficiency 122), through the panel user detail's fold.
+      const { activeSessionCount, content } = await readAdminUserSessionsAndContent(ctx.env.DB, {
+        targetId: id,
+        nowMs: Date.now(),
+        cohorts: actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c)),
+      });
       return {
         ...publicUser(user),
         hasPassword: !!user.has_password,
         hasGeminiKey: !!user.gemini_api_key,
         emailVerified: !!user.email_verified_at && user.email_verified_at > 0,
-        activeSessionCount: sessions?.n ?? 0,
-        content: (content.results ?? []).map((c: any) => ({ id: c.id, title: c.title, status: c.status, contentType: c.content_type, updatedAt: c.updated_at })),
+        activeSessionCount,
+        content: content.map((c: any) => ({ id: c.id, title: c.title, status: c.status, contentType: c.content_type, updatedAt: c.updated_at })),
         note: "Exam attempts and per-user progress are not exposed here; read them from the panel or the exams tools.",
       };
     },
