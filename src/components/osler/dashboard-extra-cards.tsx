@@ -219,6 +219,7 @@ export function DashboardExamsCard() {
   const { t, lang } = useI18n();
   const { navigate } = useOslerRouter();
   const [exams, setExams] = React.useState<ExamSummary[] | null>(null);
+  const [examsOff, setExamsOff] = React.useState(false);
 
   React.useEffect(() => {
     let alive = true;
@@ -245,6 +246,9 @@ export function DashboardExamsCard() {
       .then((cfg) => {
         if (!alive) return;
         if (cfg.engines.exam?.enabled !== true) {
+          // "No exams right now" would be a lie on an instance with the
+          // exam engine off; say which fact it is.
+          setExamsOff(true);
           setExams([]);
           return;
         }
@@ -263,7 +267,7 @@ export function DashboardExamsCard() {
       {exams === null ? (
         <LoadingLines />
       ) : exams.length === 0 ? (
-        <EmptyLine>{t("dash.extra.examsEmpty")}</EmptyLine>
+        <EmptyLine>{t(examsOff ? "dash.extra.examsDisabled" : "dash.extra.examsEmpty")}</EmptyLine>
       ) : (
         <div className="space-y-1">
           {exams.map((exam) => {
