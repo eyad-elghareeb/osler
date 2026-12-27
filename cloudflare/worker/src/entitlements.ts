@@ -683,12 +683,19 @@ export async function grantEntitlement(
       )
       .bind(input.subjectType, input.subjectId, input.kind, input.itemKey, input.cohortId ?? "", input.semesterId ?? "")
       .first<{ id: string }>();
-  const extend = async (id: string) => {
-    await db
-      .prepare("UPDATE entitlements SET expires_at = ?, granted_by = ?, granted_at = ?, note = ? WHERE id = ?")
+  // Guarded on the row still being live, and null when it is not: a
+  // revoke landing between the read above and this write used to
+  // take the extension on the dead row — the caller answered ok and
+  // audited an extension, the student had no access, and the revoked
+  // history row was rewritten with the new expiry. Null sends the
+  // caller to its guarded insert, which lands a fresh live row (or
+  // extends whoever won instead).
+  const extend = async (id: string): Promise<{ id: string; extended: true } | null> => {
+    const result = await db
+      .prepare("UPDATE entitlements SET expires_at = ?, granted_by = ?, granted_at = ?, note = ? WHERE id = ? AND revoked_at IS NULL")
       .bind(input.expiresAt, meta.actorId, meta.nowMs, input.note, id)
       .run();
-    return { id, extended: true };
+    return (result.meta?.changes ?? 0) > 0 ? { id, extended: true } : null;
   };
   let existing: { id: string } | null;
   try {
@@ -707,7 +714,10 @@ export async function grantEntitlement(
         .bind(input.subjectType, input.subjectId, input.kind, input.itemKey)
         .first<{ id: string }>();
     existing = await unscoped();
-    if (existing) return extend(existing.id);
+    if (existing) {
+      const extended = await extend(existing.id);
+      if (extended) return extended;
+    }
     // Guarded insert: a concurrent grant for the same subject and item
     // lands between the read above and this write, and the live-row
     // unique index turned the loser into a 500 instead of an extension.
@@ -723,10 +733,16 @@ export async function grantEntitlement(
       .run();
     if ((inserted.meta?.changes ?? 0) > 0) return { id: meta.id, extended: false };
     const winner = await unscoped();
-    if (winner) return extend(winner.id);
+    if (winner) {
+      const extended = await extend(winner.id);
+      if (extended) return extended;
+    }
     throw new Error("entitlement grant raced a revoke; retry");
   }
-  if (existing) return extend(existing.id);
+  if (existing) {
+    const extended = await extend(existing.id);
+    if (extended) return extended;
+  }
   const inserted = await db
     .prepare(
       "INSERT INTO entitlements (id, subject_type, subject_id, kind, item_key, cohort_id, semester_id, source, note, granted_by, granted_at, expires_at)" +
@@ -739,7 +755,10 @@ export async function grantEntitlement(
     .run();
   if ((inserted.meta?.changes ?? 0) > 0) return { id: meta.id, extended: false };
   const winner = await scoped();
-  if (winner) return extend(winner.id);
+  if (winner) {
+    const extended = await extend(winner.id);
+    if (extended) return extended;
+  }
   throw new Error("entitlement grant raced a revoke; retry");
 }
 
