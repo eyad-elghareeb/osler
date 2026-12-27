@@ -214,7 +214,7 @@ describe("admin/student windows and selectors", () => {
     ["content_search", { query: "x", limit: 41 }, "limit"],
     ["content_search", { query: "x", categories: "qbank" }, "categories"],
     ["content_search", { query: "x", categories: [] }, "categories"],
-    ["search_published_questions", { query: "x", limit: 21 }, "limit"],
+    ["search_published_questions", { query: "x", limit: 0 }, "limit"],
     ["search_published_questions", { query: "x", offset: -1 }, "offset"],
     ["search_published_questions", { query: "x", categories: "qbank" }, "categories"],
     ["question_read", { category: "qbank", packPath: "a/b", count: 0 }, "count"],

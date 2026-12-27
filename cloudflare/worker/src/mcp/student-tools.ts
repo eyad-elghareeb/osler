@@ -1189,7 +1189,9 @@ export const STUDENT_TOOLS: ToolDef[] = [
       const query = String(args?.query ?? "").trim();
       if (!query) throw new ToolError("query required");
       if (query.length > 200) throw new ToolError("query must be 200 characters or fewer");
-      const limit = parseWindowArg("limit", args.limit, 1, 20, 10);
+      // Like question_read count, this limit is a security cap: over-cap
+      // clamps to 20 by design, unusable spellings refuse.
+      const limit = Math.min(20, parseWindowArg("limit", args.limit, 1, 100000, 10));
       const offset = parseWindowArg("offset", args.offset, 0, 500, 0);
       if (args.categories !== undefined && (!Array.isArray(args.categories) || args.categories.length === 0 || args.categories.some((c: unknown) => typeof c !== "string" || !Object.hasOwn(CATEGORY_TYPE_MAP, c)))) {
         throw new ToolError(`categories must be a non-empty array subset of: ${Object.keys(CATEGORY_TYPE_MAP).join(", ")} — omit it for all categories`);
