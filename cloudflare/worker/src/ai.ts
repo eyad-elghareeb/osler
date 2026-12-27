@@ -145,6 +145,38 @@ export function resetAiKeyCaches(): void {
   legacyKeyCache.clear();
 }
 
+/** A present-but-non-string field refuses, never coerces: String()
+ *  read provider:["deepseek"] / apiKey:["secret"] / feature:["explain"]
+ *  as the plain string and stored or ran it answering ok. Absent/null
+ *  keeps the empty reading the required-field checks already refuse. */
+function strictTrimmed(value: unknown): string | null {
+  if (value === undefined || value === null) return "";
+  return typeof value === "string" ? value.trim() : null;
+}
+
+/** The chat door's exact message shape — the one real client sends
+ *  {role: system|user|assistant, content: string} and nothing else.
+ *  Messages used to forward verbatim to the provider while the budget
+ *  pre-flight priced only string content/text/name, so image_url /
+ *  input_audio / tool_calls parts and tool/developer roles reached the
+ *  provider unpriced on the instance's key. Anything outside the shape
+ *  refuses before any key lookup; the normalized copy is what forwards,
+ *  so no extra field can ride along. */
+function strictChatMessages(value: unknown): Array<{ role: string; content: string }> | null {
+  if (!Array.isArray(value)) return null;
+  const out: Array<{ role: string; content: string }> = [];
+  for (const message of value) {
+    if (!message || typeof message !== "object" || Array.isArray(message)) return null;
+    const keys = Object.keys(message as Record<string, unknown>);
+    if (keys.length !== 2 || !keys.includes("role") || !keys.includes("content")) return null;
+    const { role, content } = message as { role: unknown; content: unknown };
+    if (role !== "system" && role !== "user" && role !== "assistant") return null;
+    if (typeof content !== "string") return null;
+    out.push({ role, content });
+  }
+  return out;
+}
+
 /** Presence (never the value) of the pre-gateway Gemini key column, cached
  *  like the gateway key lists: the status endpoints report it as a funding
  *  source, and Decisions grading and voice spend it before any other key. */
@@ -358,14 +390,18 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
       );
     }
     const body = request.method === "DELETE" ? null : await ctx.readJson(request);
-    const provider = String(body?.provider ?? url.searchParams.get("provider") ?? "").trim();
+    const provider = body?.provider !== undefined && body?.provider !== null
+      ? strictTrimmed(body.provider)
+      : (url.searchParams.get("provider") ?? "").trim();
+    if (provider === null) return ctx.json({ error: "provider must be a string" }, 400, origin, log);
     if (!provider) return ctx.json({ error: "provider is required" }, 400, origin, log);
     if (request.method !== "DELETE" && !(settings.studentKeyProviders ?? []).includes(provider)) {
       return ctx.json({ error: `This instance does not accept a ${provider} key` }, 400, origin, log);
     }
     if (!aiBinding(env)) return ctx.json({ error: "AI is not configured on this instance" }, 503, origin, log);
     if (request.method === "PUT") {
-      const apiKey = String(body?.apiKey ?? "").trim();
+      const apiKey = strictTrimmed(body?.apiKey);
+      if (apiKey === null) return ctx.json({ error: "apiKey must be a string" }, 400, origin, log);
       if (!apiKey || apiKey.length > 200) return ctx.json({ error: "A valid API key is required" }, 400, origin, log);
       if (!(await ctx.rateLimitUser(userId, "ai:key"))) return ctx.json({ error: "Too many attempts" }, 429, origin, log);
       const response = await callAiWorker(env, "/keys/user", {
@@ -467,7 +503,8 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
   const body = await ctx.readJson(request);
   if (!body || typeof body !== "object") return json({ error: "Malformed request body" }, 400, origin, log);
 
-  const featureName = String(body.feature ?? "").trim();
+  const featureName = strictTrimmed(body.feature);
+  if (featureName === null) return json({ error: "feature must be a string" }, 400, origin, log);
   const feature = featureConfig(settings, featureName);
   if (!feature) return json({ error: "Unknown AI feature" }, 400, origin, log);
   if (featureName === "decisions") {
@@ -479,9 +516,10 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
   }
   if (feature.enabled === false) return json({ error: "This feature is turned off" }, 403, origin, log);
 
-  const messages = Array.isArray(body.messages) ? body.messages : null;
-  if (!messages || messages.length === 0) return json({ error: "messages is required" }, 400, origin, log);
-  if (messages.length > 60) return json({ error: "Too many messages" }, 400, origin, log);
+  if (!Array.isArray(body.messages) || body.messages.length === 0) return json({ error: "messages is required" }, 400, origin, log);
+  if (body.messages.length > 60) return json({ error: "Too many messages" }, 400, origin, log);
+  const messages = strictChatMessages(body.messages);
+  if (!messages) return json({ error: "messages must be {role, content} with a system, user or assistant role and string content" }, 400, origin, log);
 
   const targets = targetsFromModels(feature.model ?? "", feature.fallback);
   if (targets.length === 0) return json({ error: "No model is configured for this feature" }, 503, origin, log);
@@ -1831,8 +1869,10 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
     }
     if (request.method === "PUT") {
       const body = await ctx.readJson(request);
-      const provider = String(body?.provider ?? "").trim();
-      const apiKey = String(body?.apiKey ?? "").trim();
+      const provider = strictTrimmed(body?.provider);
+      const apiKey = strictTrimmed(body?.apiKey);
+      if (provider === null) return json({ error: "provider must be a string" }, 400, origin, log);
+      if (apiKey === null) return json({ error: "apiKey must be a string" }, 400, origin, log);
       if (!provider || !apiKey) return json({ error: "provider and apiKey are required" }, 400, origin, log);
       const response = await callAiWorker(env, "/keys/instance", {
         method: "PUT",
