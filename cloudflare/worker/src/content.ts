@@ -635,21 +635,84 @@ export async function unpublishContentObject(
   return { ok: true };
 }
 
-/** Helper for deleting a content object from MCP or API. */
-export async function deleteContentObject(env: Env, objectId: string, actorId: string): Promise<{ ok: boolean }> {
-  const obj = await env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(objectId).first<any>();
-  if (!obj) throw new Error("Content object not found");
+/** The row a delete caller authorized against, plus the limits of that
+ *  authorization. `snapshot` is the row as the caller read it; without
+ *  one the helper reads it here. `ownerId` / `unpublishedOnly` /
+ *  `cohortId` restate a non-publisher's limits so a snapshot that
+ *  already breaks them refuses instead of deleting. */
+export interface ContentDeleteClaim {
+  snapshot?: any;
+  ownerId?: string;
+  unpublishedOnly?: boolean;
+  cohortId?: string;
+}
+
+/** Helper for deleting a content object from MCP or API.
+ *
+ *  The row is claimed before any byte is deleted, guarded on the
+ *  snapshot the caller authorized against (status / owner / cohort /
+ *  managed base / published key, IS-compared so a NULL key compares).
+ *  Deleting bytes first and the row unguarded let an author racing a
+ *  publish delete the now-published pack, and a publisher racing a
+ *  republish orphan the new student file with no row and no manifest
+ *  prune. A row that moved answers ok:false and deletes nothing; a
+ *  row already gone answers gone:true. Only the fields the
+ *  authorization and the byte cleanup depend on are guarded, so a
+ *  racing rename still lands beside the delete. */
+export async function deleteContentObject(
+  env: Env,
+  objectId: string,
+  actorId: string,
+  claim?: ContentDeleteClaim,
+): Promise<{ ok: boolean; gone?: boolean }> {
+  void actorId;
+  const obj = claim?.snapshot
+    ?? await env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(objectId).first<any>();
+  if (!obj) return { ok: false, gone: true };
+  const rowCohort = typeof obj.cohort_id === "string" && obj.cohort_id.trim() ? obj.cohort_id.trim() : DEFAULT_COHORT;
+  if (
+    (claim?.ownerId !== undefined && obj.created_by !== claim.ownerId)
+    || (claim?.unpublishedOnly && obj.status === "published")
+    || (claim?.cohortId !== undefined && rowCohort !== claim.cohortId)
+  ) {
+    return { ok: false };
+  }
+  const claimed = await env.DB.prepare(
+    `DELETE FROM content_objects
+      WHERE id = ? AND status IS ? AND created_by IS ? AND cohort_id IS ?
+        AND r2_key_base IS ? AND published_r2_key IS ?`,
+  ).bind(
+    objectId,
+    obj.status ?? null,
+    obj.created_by ?? null,
+    obj.cohort_id ?? null,
+    obj.r2_key_base ?? null,
+    obj.published_r2_key ?? null,
+  ).run();
+  if (Number((claimed as any)?.meta?.changes ?? 0) === 0) {
+    const current = await env.DB.prepare("SELECT id FROM content_objects WHERE id = ?")
+      .bind(objectId).first().catch(() => null);
+    return current ? { ok: false } : { ok: false, gone: true };
+  }
   const pubKey = obj.published_r2_key;
-  if (obj.r2_key_base) await deleteManagedBase(env, obj.r2_key_base);
+  // The row is already claimed, so a managed-base failure must not
+  // strand the student file and manifest prune behind it.
+  if (obj.r2_key_base) {
+    try { await deleteManagedBase(env, obj.r2_key_base); } catch (e) { console.error("delete managed base failed:", e); }
+  }
   if (pubKey && env.CONTENT) {
     try { await env.CONTENT.delete(pubKey); } catch (e) { console.error("delete r2 cleanup failed:", e); }
   }
-  await env.DB.prepare("DELETE FROM content_objects WHERE id = ?").bind(objectId).run();
   if (pubKey && pubKey.startsWith("content-files/")) {
     const rel = pubKey.slice("content-files/".length);
     const cat = rel.split("/")[0];
     if (cat && Object.hasOwn(CATEGORY_TYPE_MAP, cat)) {
-      try { await updateManifestIncremental(env, cat, [rel]); } catch (e) { console.error("manifest regen failed:", e); }
+      // The HTTP door's fallback, kept when the doors unified here: a
+      // failed incremental prune regenerates rather than leaving the
+      // manifest pointing at the deleted student file.
+      try { await updateManifestIncremental(env, cat, [rel]); } catch (e) {
+        try { await regenerateManifestForCategory(env, cat); } catch { console.error("manifest regen failed:", e); }
+      }
     }
   }
   return { ok: true };

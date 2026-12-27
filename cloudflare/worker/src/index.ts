@@ -3605,7 +3605,7 @@ export default {
           validateContent,
           publishObject: async (e, id, rev, target, opts) => publishContentObject(e, id, rev, target, opts),
           unpublishObject: async (e, id, act) => unpublishContentObject(e, id, act),
-          deleteObject: async (e, id, act) => deleteContentObject(e, id, act),
+          deleteObject: async (e, id, act, claim) => deleteContentObject(e, id, act, claim),
           updateManifestIncremental: async (e, cat, paths, ledger) => updateManifestIncremental(e, cat, paths, ledger),
           regenerateManifestScope: async (e, cat, folder, preloaded, ledger) => regenerateManifestForScope(e, cat, folder, preloaded, ledger),
           getConfig: async (e) => {
@@ -3732,7 +3732,7 @@ export default {
           validateContent,
           publishObject: async (e, id, rev, target, opts) => publishContentObject(e, id, rev, target, opts),
           unpublishObject: async (e, id, act) => unpublishContentObject(e, id, act),
-          deleteObject: async (e, id, act) => deleteContentObject(e, id, act),
+          deleteObject: async (e, id, act, claim) => deleteContentObject(e, id, act, claim),
           updateManifestIncremental: async (e, cat, paths, ledger) => updateManifestIncremental(e, cat, paths, ledger),
           regenerateManifestScope: async (e, cat, folder, preloaded, ledger) => regenerateManifestForScope(e, cat, folder, preloaded, ledger),
           getConfig: async (e) => {

@@ -17,7 +17,7 @@ function makeCtx(overrides: Partial<McpCtx> = {}): McpCtx {
   // Minimal D1/R2 stand-ins so handlers pass their configured-storage guards.
   const db = {
     prepare: (_sql: string) => ({
-      bind: (..._args: unknown[]) => ({ first: async () => ownedObject, all: async () => ({ results: [] }), run: async () => {} }),
+      bind: (..._args: unknown[]) => ({ first: async () => ownedObject, all: async () => ({ results: [] }), run: async () => ({ meta: { changes: 1 } }) }),
     }),
   } as unknown as McpCtx["env"]["DB"];
   return {
