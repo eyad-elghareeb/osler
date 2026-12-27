@@ -124,6 +124,13 @@ export interface AiRouteCtx {
    *  forgotten wiring is a compile error, not a silent fail-open. */
   readDailyCounterStrict: (env: any, name: string) => Promise<number>;
   sumDailyCountersByDayStrict: (env: any, namePrefix: string, fromDay: string, toDay: string) => Promise<Map<string, number>>;
+  /** The by-day scan with one named counter riding it (readSpend's
+   *  student row, voice's student micros), and several prefixes by
+   *  day in one scan (the usage chart). Optional like the plural
+   *  reads: hand-built ctxs keep the separate reads. */
+  sumDailyCountersByDayWithName?: (env: any, namePrefix: string, fromDay: string, toDay: string, name: string, namedDay: string) => Promise<{ byDay: Map<string, number>; named: number }>;
+  sumDailyCountersByDayWithNameStrict?: (env: any, namePrefix: string, fromDay: string, toDay: string, name: string, namedDay: string) => Promise<{ byDay: Map<string, number>; named: number }>;
+  sumDailyCounterPrefixesByDay?: (env: any, namePrefixes: readonly string[], fromDay: string, toDay: string) => Promise<Array<Map<string, number>>>;
   sumDailyCountersStrict: (env: any, namePrefix: string, fromDay: string, toDay: string) => Promise<number>;
   bumpDailyCounter: (env: any, name: string, delta: number) => Promise<void>;
   /** Several bumps, one batch/subrequest. Optional so hand-built ctxs in
@@ -334,16 +341,24 @@ function utcDay(): string {
  *  own total is the one row. Student-funded spend is in neither: their key,
  *  their bill, and no cap here may refuse it. */
 export async function readSpend(
-  ctx: Pick<AiRouteCtx, "readDailyCounter" | "sumDailyCountersByDay" | "readDailyCounterStrict" | "sumDailyCountersByDayStrict">,
+  ctx: Pick<AiRouteCtx, "readDailyCounter" | "sumDailyCountersByDay" | "readDailyCounterStrict" | "sumDailyCountersByDayStrict" | "sumDailyCountersByDayWithName" | "sumDailyCountersByDayWithNameStrict">,
   env: any, userId: string, opts?: { strict?: boolean },
 ): Promise<CapUse & { windows: ReturnType<typeof capWindows> }> {
   const windows = capWindows(new Date());
-  const [byDay, studentToday] = await Promise.all([
-    opts?.strict
-      ? ctx.sumDailyCountersByDayStrict(env, "ai_cost_micros_inst:", windows.monthStart, windows.day)
-      : ctx.sumDailyCountersByDay(env, "ai_cost_micros_inst:", windows.monthStart, windows.day),
-    opts?.strict ? ctx.readDailyCounterStrict(env, costCounter(userId)) : ctx.readDailyCounter(env, costCounter(userId)),
-  ]);
+  // The student's row sits under the scanned prefix, so it rides the
+  // month scan instead of paying its own point read beside it — one
+  // statement where the wiring offers the folded read, the separate
+  // pair otherwise, with the same strict refusals either way.
+  const folded = opts?.strict ? ctx.sumDailyCountersByDayWithNameStrict : ctx.sumDailyCountersByDayWithName;
+  const [byDay, studentToday] = folded
+    ? await folded(env, "ai_cost_micros_inst:", windows.monthStart, windows.day, costCounter(userId), windows.day)
+        .then(({ byDay, named }) => [byDay, named] as const)
+    : await Promise.all([
+        opts?.strict
+          ? ctx.sumDailyCountersByDayStrict(env, "ai_cost_micros_inst:", windows.monthStart, windows.day)
+          : ctx.sumDailyCountersByDay(env, "ai_cost_micros_inst:", windows.monthStart, windows.day),
+        opts?.strict ? ctx.readDailyCounterStrict(env, costCounter(userId)) : ctx.readDailyCounter(env, costCounter(userId)),
+      ]);
   const instanceToday = byDay.get(windows.day) ?? 0;
   const instanceMonth = [...byDay.values()].reduce((sum, n) => sum + n, 0);
   return {
@@ -1681,12 +1696,16 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
       const date = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - offset));
       labels.push(date.toISOString().slice(0, 10));
     }
-    // Two grouped scans total, not two per day: each prefix sum visits
-    // every retained row under the prefix, so 30 days × 2 was 60 scans.
-    const [microsByDay, tokensByDay] = await Promise.all([
-      ctx.sumDailyCountersByDay(env, "ai_cost_micros_inst:", labels[0], labels[labels.length - 1]),
-      ctx.sumDailyCountersByDay(env, "ai_tokens_inst:", labels[0], labels[labels.length - 1]),
-    ]);
+    // One grouped scan total, not two per day (30 days × 2 was 60
+    // scans) and no longer one per prefix either: both prefixes sum
+    // through their own CASE in a single statement where the wiring
+    // offers it, the two scans otherwise.
+    const [microsByDay, tokensByDay] = ctx.sumDailyCounterPrefixesByDay
+      ? await ctx.sumDailyCounterPrefixesByDay(env, ["ai_cost_micros_inst:", "ai_tokens_inst:"], labels[0], labels[labels.length - 1])
+      : await Promise.all([
+          ctx.sumDailyCountersByDay(env, "ai_cost_micros_inst:", labels[0], labels[labels.length - 1]),
+          ctx.sumDailyCountersByDay(env, "ai_tokens_inst:", labels[0], labels[labels.length - 1]),
+        ]);
     const series = labels.map((day) => ({
       day,
       usd: fromMicroUsd(microsByDay.get(day) ?? 0),

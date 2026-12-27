@@ -249,6 +249,109 @@ export async function sumDailyCountersByDayStrict(
   return map;
 }
 
+/** sumDailyCountersByDay plus one named counter on one day in the
+ *  range, in the same statement. readSpend paid the month prefix scan
+ *  AND a point read for the student's own row — a row the scan already
+ *  visits, since the student's counter sits under the prefix — on
+ *  every instance-funded AI call (chat, assistant, decisions) and
+ *  every spend-status read. The named value rides the grouped scan as
+ *  a MAX over the one matching row (the PK makes it at most one), so
+ *  it answers exactly what the point read did, corrupt text included.
+ *  A failed read is an empty map and zero, like the two reads it
+ *  replaces failing on the same table. */
+export interface DailyByDayWithName {
+  byDay: Map<string, number>;
+  named: number;
+}
+
+async function queryDailyByDayWithName(
+  env: Env, namePrefix: string, fromDay: string, toDay: string, name: string, namedDay: string,
+): Promise<Array<{ day: string; n: number; min_n: number; named_raw: unknown }>> {
+  const rows = await telemetryDb(env)
+    .prepare(
+      `SELECT day, COALESCE(SUM(n), 0) AS n, MIN(n) AS min_n,
+              MAX(CASE WHEN name = ? AND day = ? THEN n END) AS named_raw
+       FROM daily_counters WHERE name >= ? AND name < ? AND day >= ? AND day <= ? GROUP BY day`,
+    )
+    .bind(name, namedDay, namePrefix, `${namePrefix}\uffff`, fromDay, toDay)
+    .all<{ day: string; n: number; min_n: number; named_raw: unknown }>();
+  return rows.results ?? [];
+}
+
+export async function sumDailyCountersByDayWithName(
+  env: Env, namePrefix: string, fromDay: string, toDay: string, name: string, namedDay: string,
+): Promise<DailyByDayWithName> {
+  try {
+    const rows = await queryDailyByDayWithName(env, namePrefix, fromDay, toDay, name, namedDay);
+    const byDay = new Map(rows.map((row) => [row.day, Number(row.n ?? 0)]));
+    const namedRow = rows.find((row) => row.day === namedDay);
+    return { byDay, named: Number(namedRow?.named_raw ?? 0) };
+  } catch {
+    return { byDay: new Map(), named: 0 };
+  }
+}
+
+/** The strict twin, for money enforcement: a corrupt row in the scan
+ *  throws like sumDailyCountersByDayStrict, and a corrupt named row
+ *  throws naming its counter, like the strict point read did — the
+ *  MIN(n) alone would hide a text value behind numeric neighbours. */
+export async function sumDailyCountersByDayWithNameStrict(
+  env: Env, namePrefix: string, fromDay: string, toDay: string, name: string, namedDay: string,
+): Promise<DailyByDayWithName> {
+  const rows = await queryDailyByDayWithName(env, namePrefix, fromDay, toDay, name, namedDay);
+  const byDay = new Map<string, number>();
+  let named = 0;
+  for (const row of rows) {
+    const n = Number(row.n ?? 0);
+    if (!Number.isFinite(n) || n < 0 || typeof row.min_n !== "number" || row.min_n < 0) {
+      throw new Error("daily counter sum is corrupt");
+    }
+    byDay.set(row.day, n);
+    if (row.day === namedDay && row.named_raw != null) {
+      if (typeof row.named_raw !== "number" || !Number.isFinite(row.named_raw) || row.named_raw < 0) {
+        throw new Error(`daily counter ${name} is corrupt`);
+      }
+      named = row.named_raw;
+    }
+  }
+  return { byDay, named };
+}
+
+/** Several prefixes grouped by day in ONE statement. The admin usage
+ *  chart scanned the cost prefix and the token prefix as two grouped
+ *  statements over the same table and window; each prefix now sums
+ *  through its own CASE in a single scan of both ranges, and a day
+ *  with no rows under a prefix stays absent from that prefix's map,
+ *  exactly as its own scan answered. A failed read is empty maps. */
+export async function sumDailyCounterPrefixesByDay(
+  env: Env, namePrefixes: readonly string[], fromDay: string, toDay: string,
+): Promise<Array<Map<string, number>>> {
+  if (!namePrefixes.length) return [];
+  const sums = namePrefixes.map((_, i) =>
+    `COALESCE(SUM(CASE WHEN name >= ? AND name < ? THEN n ELSE 0 END), 0) AS n${i}, ` +
+    `SUM(CASE WHEN name >= ? AND name < ? THEN 1 ELSE 0 END) AS c${i}`).join(", ");
+  const ranges = namePrefixes.map(() => "(name >= ? AND name < ?)").join(" OR ");
+  const bounds = namePrefixes.flatMap((prefix) => [prefix, `${prefix}\uffff`]);
+  // The sums interleave each prefix's value and count CASEs, so their
+  // binds repeat each prefix's bounds twice before the ranges' once.
+  const sumBounds = namePrefixes.flatMap((prefix) => [prefix, `${prefix}\uffff`, prefix, `${prefix}\uffff`]);
+  try {
+    const rows = await telemetryDb(env)
+      .prepare(`SELECT day, ${sums} FROM daily_counters WHERE (${ranges}) AND day >= ? AND day <= ? GROUP BY day`)
+      .bind(...sumBounds, ...bounds, fromDay, toDay)
+      .all<Record<string, unknown>>();
+    const maps = namePrefixes.map(() => new Map<string, number>());
+    for (const row of rows.results ?? []) {
+      namePrefixes.forEach((_, i) => {
+        if (Number(row[`c${i}`] ?? 0) > 0) maps[i].set(String(row.day), Number(row[`n${i}`] ?? 0));
+      });
+    }
+    return maps;
+  } catch {
+    return namePrefixes.map(() => new Map());
+  }
+}
+
 export async function sumDailyCountersStrict(
   env: Env, namePrefix: string, fromDay: string, toDay: string,
 ): Promise<number> {
