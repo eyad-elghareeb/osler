@@ -55,6 +55,95 @@ export function parseRequestedSyncKinds(raw: string | null): SyncKind[] | null |
  *  lockstep with this list. */
 export const RETIRED_SYNC_KINDS = ["highlights", "writtenDrafts"] as const;
 
+/* ── OCC snapshot tokens ──────────────────────────────────────────────
+ *
+ * The per-kind optimistic-concurrency token is the guard that stops one
+ * device overwriting another's newer document. A token that is PRESENT
+ * but unreadable must refuse, never drop: dropping it pushes
+ * unconditionally, which is exactly the overwrite the caller asked to
+ * be protected from. Absent is different — an unguarded push is a
+ * legitimate choice every door has always allowed.
+ *
+ * The one spelling a producer emits is String(occ): integer
+ * milliseconds, no sign, no fraction, no exponent. Anything else —
+ * garbage, a duplicated header the platform combined into "111, 222",
+ * an HTTP-date in the legacy blanket header, a numeric string in the
+ * MCP argument — is refused naming the header/field, so the caller
+ * learns its guard never ran instead of believing it did. */
+export type SyncSinceParse =
+  | { ok: true; sinceByKind: Record<string, number> | undefined }
+  | { ok: false; error: string };
+
+const SYNC_KIND_SET = new Set<string>(SYNC_KINDS);
+
+function isSnapshotToken(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function parseSnapshotToken(raw: string): number | null {
+  if (!/^\d+$/.test(raw)) return null;
+  const value = Number(raw);
+  return isSnapshotToken(value) ? value : null;
+}
+
+/** The MCP `sinceByKind` argument: absent/null/empty is no guard, a map
+ *  of known kinds to integer-millisecond tokens is the guard, and every
+ *  other present spelling refuses. Filtering unknowns out (the old
+ *  sanitize) wrote with no guard while the agent believed it had one. */
+export function parseSinceByKind(raw: unknown): SyncSinceParse {
+  if (raw === undefined || raw === null) return { ok: true, sinceByKind: undefined };
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "sinceByKind must be an object mapping sync kinds to snapshot tokens" };
+  }
+  const out: Record<string, number> = {};
+  for (const [kind, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!SYNC_KIND_SET.has(kind)) {
+      return { ok: false, error: `sinceByKind.${kind.slice(0, 64)} does not name a known sync kind` };
+    }
+    if (!isSnapshotToken(value)) {
+      return { ok: false, error: `sinceByKind.${kind} must be a sync snapshot token (integer milliseconds)` };
+    }
+    out[kind] = value;
+  }
+  return { ok: true, sinceByKind: Object.keys(out).length ? out : undefined };
+}
+
+/** The HTTP OCC headers: `x-sync-since-<kind>` per kind, with the legacy
+ *  blanket `If-Unmodified-Since` (a numeric token under a date header's
+ *  name — the spelling old clients used) guarding every kind a per-kind
+ *  header does not name. Header names arrive lowercased, so camelCase
+ *  kinds match by their lowercase form. A retired kind's header is an
+ *  old client's leftover and stays ignored; an unknown kind's header
+ *  refuses, because that caller believes a guard is in force. */
+export function parseSyncSinceHeaders(headers: Headers): SyncSinceParse {
+  const kindByHeaderSuffix = new Map(SYNC_KINDS.map((kind) => [kind.toLowerCase(), kind]));
+  const retiredSuffixes = new Set(RETIRED_SYNC_KINDS.map((kind) => kind.toLowerCase()));
+  const perKind: Record<string, number> = {};
+  for (const [name, value] of headers) {
+    if (!name.startsWith("x-sync-since-")) continue;
+    const suffix = name.slice("x-sync-since-".length);
+    if (retiredSuffixes.has(suffix)) continue;
+    const kind = kindByHeaderSuffix.get(suffix);
+    if (!kind) return { ok: false, error: `${name} does not name a known sync kind` };
+    const token = parseSnapshotToken(value);
+    if (token === null) {
+      return { ok: false, error: `${name} must be a sync snapshot token (integer milliseconds) or be omitted` };
+    }
+    perKind[kind] = token;
+  }
+  const fallbackRaw = headers.get("if-unmodified-since");
+  if (fallbackRaw === null) {
+    return { ok: true, sinceByKind: Object.keys(perKind).length ? perKind : undefined };
+  }
+  const fallback = parseSnapshotToken(fallbackRaw);
+  if (fallback === null) {
+    return { ok: false, error: "if-unmodified-since must be a sync snapshot token (integer milliseconds) or be omitted" };
+  }
+  const sinceByKind: Record<string, number> = {};
+  for (const kind of SYNC_KINDS) sinceByKind[kind] = perKind[kind] ?? fallback;
+  return { ok: true, sinceByKind };
+}
+
 /* ── Merge ──────────────────────────────────────────────────────────── */
 
 export interface MergeResult {

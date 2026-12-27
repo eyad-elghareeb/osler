@@ -278,6 +278,30 @@ for (const file of files) {
   }
 }
 
+// Round 89: the sync OCC token is the same refusal shape on a
+// different channel. A present-but-unreadable token used to drop
+// (Number() + NaN filter on the headers, a filtering sanitize on the
+// MCP argument, a finite check at the seam) and the push went through
+// unconditionally — the overwrite the guard exists to prevent. All
+// three doors must read the token through the strict parser.
+{
+  const index = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  if (!/parseSyncSinceHeaders\(request\.headers\)/.test(index)) {
+    failures.push("index.ts must read sync OCC headers through parseSyncSinceHeaders");
+  }
+  if (/!isNaN\(since\)/.test(index)) {
+    failures.push("index.ts drops an unreadable sync OCC token instead of refusing");
+  }
+  const studentTools = readFileSync(new URL("../src/mcp/student-tools.ts", import.meta.url), "utf8");
+  if (!/parseSinceByKind\(raw\)/.test(studentTools) || /sanitizeSince/.test(studentTools)) {
+    failures.push("mcp/student-tools.ts must read sinceByKind through parseSinceByKind, not a filtering sanitize");
+  }
+  const syncStore = readFileSync(new URL("../src/sync-store.ts", import.meta.url), "utf8");
+  if (!/parseSinceByKind\(opts\.sinceByKind\)/.test(syncStore)) {
+    failures.push("sync-store.ts must validate sinceByKind at the shared push seam");
+  }
+}
+
 if (failures.length) {
   console.error("audit:body-readers — FAILED\n");
   for (const f of failures) console.error(`  ${f}`);

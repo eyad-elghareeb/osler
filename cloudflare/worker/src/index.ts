@@ -82,7 +82,7 @@ import {
   validate,
 } from "./http";
 
-import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gunzipBytesBounded, base64ToBytes, MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES, parseRequestedSyncKinds, type SyncKind } from "./sync-docs";
+import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gunzipBytesBounded, base64ToBytes, MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES, parseRequestedSyncKinds, parseSyncSinceHeaders, type SyncKind } from "./sync-docs";
 import { instanceHealth } from "./instance-health";
 import { reportExamsSchemaDrift } from "./exams-schema";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
@@ -5453,6 +5453,15 @@ export default {
         if (!(await allowWithAppeal(env, session.user.id, "sync_user", { user: true })) || !(await allowWithAppeal(env, ip, "sync_ip"))) {
           return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         }
+        // Per-kind OCC: the x-sync-since-<kind> value wins; kinds without one
+        // fall back to the legacy blanket If-Unmodified-Since header. Kinds
+        // with neither push unconditionally (same as absent headers). A
+        // present token that cannot be read refuses — Number() + a NaN
+        // filter used to drop it and push unconditionally, removing the
+        // very guard the caller asked for — and it refuses before the
+        // body is read, so a bad token never pays for decompression.
+        const parsedSince = parseSyncSinceHeaders(request.headers);
+        if (!parsedSince.ok) return json({ error: parsedSince.error }, 400, origin, log);
         let body: any;
         try {
           body = await readJsonBody(request, MAX_GZIP_BODY_BYTES);
@@ -5468,16 +5477,6 @@ export default {
             log,
           );
         }
-        // Per-kind OCC: the x-sync-since-<kind> value wins; kinds without one
-        // fall back to the legacy blanket If-Unmodified-Since header. Kinds
-        // with neither push unconditionally (same as absent headers).
-        const sinceByKind: Record<string, number> = {};
-        const fallbackSince = request.headers.get("If-Unmodified-Since");
-        for (const kind of SYNC_KINDS) {
-          const raw = request.headers.get(`x-sync-since-${kind}`) ?? fallbackSince;
-          const since = Number(raw);
-          if (raw != null && !isNaN(since)) sinceByKind[kind] = since;
-        }
         // applySyncPush throws SyncPushError for client-side faults (invalid
         // body, conflict, quota) — re-throwing would surface them as a 500
         // from the catch below and send clients into an endless retry loop.
@@ -5485,7 +5484,7 @@ export default {
         let pushed: { response: SyncPushResponse; quota: { usedBytes: number; limitBytes: number } };
         try {
           pushed = await applySyncPush(env, session.user, body, {
-            sinceByKind: Object.keys(sinceByKind).length ? sinceByKind : undefined,
+            sinceByKind: parsedSince.sinceByKind,
             realtimeConn: request.headers.get("x-osler-realtime-conn"),
             waitUntil: (promise) => ctx.waitUntil(promise),
           });
