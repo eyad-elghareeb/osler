@@ -22,7 +22,7 @@
  *    not re-buy answers already paid for.
  */
 
-import { bankCohortScope, questionBankDb, rowInScope, type CohortScope } from "./question-banks";
+import { bankCohortScope, questionBankDb, questionCount, rowInScope, type CohortScope } from "./question-banks";
 import { pathUnder } from "./shared/path";
 import { parseIntParam, parseOptionalEnum } from "./core";
 
@@ -705,22 +705,22 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
   const scope = bankCohortScope(ctx, ctx.url.searchParams.get("cohort"));
   if (path === "/v1/admin/qbank-analysis/banks" && request.method === "GET") {
     const banks = (await env.DB
-      .prepare("SELECT * FROM question_banks WHERE 1 = 1" + scope.clause + " ORDER BY created_at DESC")
+      .prepare("SELECT id, slug, name, status, db_binding, table_name FROM question_banks WHERE 1 = 1" + scope.clause + " ORDER BY created_at DESC")
       .bind(...scope.params)
       .all()).results ?? [];
-    const out = [];
-    for (const b of banks as any[]) {
+    // Counts ride the admin list's one-minute coalesced cache
+    // (questionCount): this list used to run a raw COUNT(*) — a full scan
+    // of every bank's table — per bank, sequentially, on every open, so
+    // 20 banks of 5,000 questions billed ~100k rows read each time the
+    // analysis page opened and 0 on a repeat open inside the window now.
+    // The estimate it feeds is a preview; the run start below still
+    // counts fresh before anything is created or spent. A missing
+    // binding or table still counts 0, as before.
+    const out = await Promise.all((banks as any[]).map(async (b) => {
       const db = questionBankDb(env, b.db_binding);
-      let count = 0;
-      if (db) {
-        try {
-          count = Number(((await db.prepare(`SELECT COUNT(*) AS n FROM ${b.table_name}`).first()) as any)?.n ?? 0);
-        } catch {
-          count = 0;
-        }
-      }
-      out.push({ id: b.id, slug: b.slug, name: b.name, status: b.status, questions: count, estimate: estimateRun(count) });
-    }
+      const count = db ? await questionCount(db, b.db_binding, b.table_name, now()) : 0;
+      return { id: b.id, slug: b.slug, name: b.name, status: b.status, questions: count, estimate: estimateRun(count) };
+    }));
     return json({ banks: out, cohort: scope.all ? "all" : scope.cohort, model: DECISION_MODEL, tokensPerItem: TOKENS_PER_ITEM }, 200, origin, log);
   }
 
