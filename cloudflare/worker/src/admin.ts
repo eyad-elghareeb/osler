@@ -42,7 +42,7 @@ import { SECURITY_HEADERS, clientIp, cors, json, jsonDepth, bodyFallback, BodyRe
 import { imageDimensions, imageTooLargeMessage } from "./image-probe";
 import { isFolderIconName } from "./folder-icons";
 import { instanceHealth } from "./instance-health";
-import { isVersionString, readRecordedVersion, readSchemaVersion, readUpgrades, recordVersion } from "./instance-version";
+import { isVersionString, readInstanceVersionSnapshot, recordVersion } from "./instance-version";
 import { listApiTokens, mintApiToken, parseTokenExpiresInDays, revokeApiToken, revokeApiTokens, revokePendingCredentials } from "./mcp";
 import { copyPackAssets } from "./pack-assets";
 import { syncDraftFromLive } from "./publish-guard";
@@ -248,6 +248,78 @@ async function backupCohortCoverage(env: Env): Promise<{ knownCohorts: string[];
     }
   } catch { /* no cohort column yet: registry and config still answer */ }
   return { knownCohorts: [...known], sharedHasContent };
+}
+
+export interface AdminStatsCore {
+  userCount: number;
+  sessionCount: number;
+  contentCount: number;
+  pendingCount: number;
+  publishedCount: number;
+  draftCount: number;
+  guestCount: number;
+  ticketCount: number;
+  ticketTotalCount: number;
+  stalestActiveTicketAt: number | null;
+}
+
+/**
+ * The core half of GET /v1/admin/stats in one statement. People,
+ * content, tickets and guests were four parallel statements behind
+ * the 60s cache; each table still scans once, as its own CTE built
+ * from the same aggregate SQL the separate reads used, so the rows
+ * read do not move — only the statements do (four to one). A
+ * database without `guest_presence` (migration 0005 pending) retries
+ * without the guest CTE and reads zero guests, exactly as the
+ * separate guest count degraded; any other failure still throws, as
+ * the people/content/ticket reads did.
+ */
+export async function readAdminStatsCore(db: D1Database, nowMs: number): Promise<AdminStatsCore> {
+  const read = (withGuests: boolean) =>
+    db
+      .prepare(
+        `WITH people AS (${ADMIN_STATS_PEOPLE_SQL}),
+              content AS (${ADMIN_STATS_CONTENT_SQL}),
+              tickets AS (${ADMIN_STATS_TICKETS_SQL})${withGuests ? `,
+              guests AS (SELECT COUNT(*) AS n FROM guest_presence)` : ""}
+         SELECT people.user_count, people.session_count,
+                content.total AS content_total, content.pending, content.published, content.draft,
+                tickets.active AS ticket_active, tickets.total AS ticket_total, tickets.stalest_at,
+                ${withGuests ? "guests.n" : "0"} AS guest_count
+           FROM people, content, tickets${withGuests ? ", guests" : ""}`,
+      )
+      .bind(nowMs)
+      .first<{
+        user_count: number;
+        session_count: number;
+        content_total: number;
+        pending: number;
+        published: number;
+        draft: number;
+        ticket_active: number;
+        ticket_total: number;
+        stalest_at: number | null;
+        guest_count: number;
+      }>();
+  let row: Awaited<ReturnType<typeof read>>;
+  try {
+    row = await read(true);
+  } catch (error) {
+    if (!/no such table:\s*guest_presence\b/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    row = await read(false);
+  }
+  return {
+    userCount: Number(row?.user_count ?? 0),
+    sessionCount: Number(row?.session_count ?? 0),
+    contentCount: Number(row?.content_total ?? 0),
+    pendingCount: Number(row?.pending ?? 0),
+    publishedCount: Number(row?.published ?? 0),
+    draftCount: Number(row?.draft ?? 0),
+    guestCount: Number(row?.guest_count ?? 0),
+    ticketCount: Number(row?.ticket_active ?? 0),
+    ticketTotalCount: Number(row?.ticket_total ?? 0),
+    stalestActiveTicketAt: row?.stalest_at ?? null,
+  };
 }
 
 export async function handleAdmin(request: Request, env: Env, session: Session, url: URL, origin: string, log: Logger, ctx: ExecutionContext): Promise<Response | null> {
@@ -764,11 +836,9 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
   if (path === "/v1/admin/instance/version") {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     if (request.method === "GET") {
-      const [recorded, schema, upgrades] = await Promise.all([
-        readRecordedVersion(env.DB).catch(() => null),
-        readSchemaVersion(env.DB),
-        readUpgrades(env.DB, 10).catch(() => []),
-      ]);
+      // One statement for the three answers (instance-version.ts);
+      // a half-migrated database keeps the per-table fallbacks there.
+      const { recorded, schema, upgrades } = await readInstanceVersionSnapshot(env.DB, 10);
       return json({
         instanceVersion: recorded?.version ?? null,
         recordedAt: recorded?.recordedAt ?? null,
@@ -1138,32 +1208,27 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     const cached = adminStatsCache.get(env.DB, "stats", now());
     if (cached) return json(cached, 200, origin, log);
-    const [people, content, tickets, guestCount, exams] = await Promise.all([
-      env.DB.prepare(ADMIN_STATS_PEOPLE_SQL).bind(now()).first<{ user_count: number; session_count: number }>(),
-      env.DB.prepare(ADMIN_STATS_CONTENT_SQL).first<{ total: number; pending: number; published: number; draft: number }>(),
-      env.DB.prepare(ADMIN_STATS_TICKETS_SQL).first<{ active: number; total: number; stalest_at: number | null }>(),
-      // Guests (local-only sessions reporting via /v1/guest/presence).
-      // Missing table (migration 0005 pending) reads as zero, never a 500.
-      env.DB.prepare("SELECT COUNT(*) as n FROM guest_presence").first<{ n: number }>()
-        .then((r) => r?.n ?? 0).catch(() => 0),
-      // Exam counters come from the exams DB (or core fallback) and degrade
-      // to zero when the tables are absent — an older Worker keeps working.
+    // The core counts are one statement (readAdminStatsCore); the
+    // exam counters stay beside it on their own database and degrade
+    // to zero when the tables are absent — an older Worker keeps working.
+    const [core, exams] = await Promise.all([
+      readAdminStatsCore(env.DB, now()),
       examAdminStats(env),
     ]);
     const payload = {
-      userCount: Number(people?.user_count ?? 0),
-      sessionCount: Number(people?.session_count ?? 0),
-      contentCount: Number(content?.total ?? 0),
-      pendingCount: Number(content?.pending ?? 0),
-      publishedCount: Number(content?.published ?? 0),
-      draftCount: Number(content?.draft ?? 0),
-      guestCount,
-      ticketCount: Number(tickets?.active ?? 0),
-      ticketTotalCount: Number(tickets?.total ?? 0),
+      userCount: core.userCount,
+      sessionCount: core.sessionCount,
+      contentCount: core.contentCount,
+      pendingCount: core.pendingCount,
+      publishedCount: core.publishedCount,
+      draftCount: core.draftCount,
+      guestCount: core.guestCount,
+      ticketCount: core.ticketCount,
+      ticketTotalCount: core.ticketTotalCount,
       // The longest-untouched active ticket, as a bare timestamp: the
       // assistant's stale-ticket card shows an age and a count, never a
       // subject, a message, or who filed it.
-      stalestActiveTicketAt: tickets?.stalest_at ?? null,
+      stalestActiveTicketAt: core.stalestActiveTicketAt,
       activeExams: exams.activeExams,
       pendingGrading: exams.pendingGrading,
     };
