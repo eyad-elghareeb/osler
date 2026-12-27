@@ -295,22 +295,48 @@ export const GRANT_TARGET_NOT_MEMBER =
  */
 export async function targetIsCohortMember(db: D1Database, userId: string, cohortId: string): Promise<boolean> {
   try {
+    // One statement for the whole decision, in the order the two reads
+    // used to make it: a live membership answers yes, a left one answers
+    // no (the stale mirror must not resurrect it), and only no row at
+    // all lets the legacy mirror speak.
+    const row = await db
+      .prepare(
+        `SELECT CASE
+           WHEN EXISTS (SELECT 1 FROM user_cohorts WHERE user_id = ? AND cohort_id = ? AND left_at IS NULL) THEN 1
+           WHEN EXISTS (SELECT 1 FROM user_cohorts WHERE user_id = ? AND cohort_id = ?) THEN 0
+           WHEN EXISTS (SELECT 1 FROM users WHERE id = ? AND cohort_id = ?) THEN 1
+           ELSE 0 END AS member`,
+      )
+      .bind(userId, cohortId, userId, cohortId, userId, cohortId)
+      .first<{ member: number }>();
+    return Number(row?.member ?? 0) === 1;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/no such table:\s*user_cohorts\b/i.test(message)) {
+      // Predates the membership tables: the legacy mirror alone decides,
+      // exactly as the two-read form fell through to it.
+      const legacy = await db
+        .prepare("SELECT cohort_id FROM users WHERE id = ?")
+        .bind(userId)
+        .first<{ cohort_id: string | null }>()
+        .catch(() => null);
+      return legacy?.cohort_id === cohortId;
+    }
+    if (!/no such (table:\s*users|column:[^\n]*cohort_id)\b/i.test(message)) throw error;
+    // No mirror to consult: membership rows alone decide, and no row at
+    // all is the same no the mirror read used to answer.
     const rows = await db
       .prepare("SELECT left_at FROM user_cohorts WHERE user_id = ? AND cohort_id = ?")
       .bind(userId, cohortId)
-      .all<{ left_at: number | null }>();
-    const memberships = rows.results ?? [];
-    if (memberships.some((r) => r.left_at === null || r.left_at === undefined)) return true;
-    if (memberships.length > 0) return false;
-  } catch (error) {
-    if (!/no such table:\s*user_cohorts\b/i.test(error instanceof Error ? error.message : String(error))) throw error;
+      .all<{ left_at: number | null }>()
+      .catch((fallbackError) => {
+        if (/no such table:\s*user_cohorts\b/i.test(fallbackError instanceof Error ? fallbackError.message : String(fallbackError))) {
+          return { results: [] as Array<{ left_at: number | null }> };
+        }
+        throw fallbackError;
+      });
+    return (rows.results ?? []).some((r) => r.left_at === null || r.left_at === undefined);
   }
-  const legacy = await db
-    .prepare("SELECT cohort_id FROM users WHERE id = ?")
-    .bind(userId)
-    .first<{ cohort_id: string | null }>()
-    .catch(() => null);
-  return legacy?.cohort_id === cohortId;
 }
 
 /** The public shape of one grant row, with the holder named. */

@@ -71,11 +71,14 @@ export async function readRecordedVersion(db: D1Database): Promise<RecordedVersi
  *  the caller should see rather than a 500. */
 export async function readSchemaVersion(db: D1Database): Promise<{ last: string | null; count: number }> {
   try {
+    // One statement: the last migration and how many there are are two
+    // scalar answers about the same table, not two round trips.
     const row = await db
-      .prepare("SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1")
-      .first<{ name: string }>();
-    const countRow = await db.prepare("SELECT COUNT(*) AS n FROM d1_migrations").first<{ n: number }>();
-    return { last: row?.name ? String(row.name) : null, count: Number(countRow?.n ?? 0) };
+      .prepare(
+        "SELECT (SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1) AS last, (SELECT COUNT(*) FROM d1_migrations) AS n",
+      )
+      .first<{ last: string | null; n: number }>();
+    return { last: row?.last ? String(row.last) : null, count: Number(row?.n ?? 0) };
   } catch {
     return { last: null, count: 0 };
   }

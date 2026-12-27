@@ -44,6 +44,16 @@ function makeCtx(opts: {
   // on a parameterless statement, and two of these tools rely on that.
   const statement = (sql: string, args: unknown[]) => ({
         first: async () => {
+          // The membership decision is one CASE statement answering
+          // `member` (efficiency 113), and it names both tables, so it
+          // is recognised before the plain user read below. The stub's
+          // memberships are the live rows; no live row lets the mirror
+          // (the user's cohort_id) speak.
+          if (/AS member/i.test(sql)) {
+            const live = opts.memberships?.[String(args[0])] ?? [];
+            const mirror = opts.userById?.[String(args[0])]?.cohort_id;
+            return { member: live.includes(String(args[1])) || mirror === args[1] ? 1 : 0 };
+          }
           if (/SELECT role FROM users/i.test(sql)) return callerRole === null ? null : { role: callerRole };
           // The role tool reads the user with their scope rows joined in, so the
           // stub has to recognise the qualified form too.
