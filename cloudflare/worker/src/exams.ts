@@ -3362,8 +3362,28 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     const db = examDb(env);
     const changes: Array<{ attemptId: string; examId: string; previousScorePercent: number | null; scorePercent: number; items: number }> = [];
     let changesTruncated = 0;
+    // Fetch the attempts in chunked IN reads, not one point read per
+    // attempt: a full 200-attempt import sent 200 SELECTs before grading
+    // anything, and 200 more getExam reads for what is usually one exam.
+    // 90 ids a chunk stays under D1's 100-bind ceiling; the rows read are
+    // the same rows. A snapshot taken up front is safe here because
+    // persistWrittenGrades guards its UPDATE on the standing
+    // question_results and re-reads on a lost guard, so an attempt graded
+    // concurrently mid-import still settles against the fresh verdict.
+    const attemptById = new Map<string, any>();
+    for (let i = 0; i < attemptIds.length; i += 90) {
+      const chunk = attemptIds.slice(i, i + 90);
+      const rows = await db.prepare(
+        `SELECT * FROM exam_attempts WHERE id IN (${chunk.map(() => "?").join(", ")})`,
+      ).bind(...chunk).all<any>();
+      for (const row of rows.results ?? []) attemptById.set(row.id, row);
+    }
+    // One getExam per distinct exam in the import. The release check
+    // below still re-reads fresh: released_at is the field that must not
+    // be served from this memo.
+    const examById = new Map<string, any>();
     for (const attemptId of attemptIds) {
-      const attempt = await db.prepare("SELECT * FROM exam_attempts WHERE id = ?").bind(attemptId).first<any>();
+      const attempt = attemptById.get(attemptId);
       if (!attempt) {
         errors.push({ attemptId, error: "not_found" });
         continue;
@@ -3372,7 +3392,8 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
         errors.push({ attemptId, error: "not_submitted" });
         continue;
       }
-      const exam = await getExam(ctx, attempt.exam_id);
+      if (!examById.has(attempt.exam_id)) examById.set(attempt.exam_id, await getExam(ctx, attempt.exam_id));
+      const exam = examById.get(attempt.exam_id);
       if (!exam) {
         errors.push({ attemptId, error: "exam_unavailable" });
         continue;
