@@ -107,61 +107,91 @@ ok(G.widthForPressure(0, 2) > 0, "no pressure still leaves a visible line");
 ok(G.widthForPressure(1, 2) > G.widthForPressure(0, 2), "more pressure is a wider line");
 near(G.widthForPressure(Number.NaN, 2), G.widthForPressure(0.5, 2), "a device with no pressure behaves as half");
 
-// ── outline ─────────────────────────────────────────────────────────────────
-const outline = G.strokeOutline(
-  [{ x: 0, y: 0 }, { x: 100, y: 0 }],
-  [0.5, 0.5],
-  10,
-);
-eq(outline.length, 4, "a two point stroke outlines to four corners");
-ok(outline.some((point) => point.y < -1), "the outline has a side above the stroke");
-ok(outline.some((point) => point.y > 1), "and a side below it");
-const tapered = G.strokeOutline(
-  [{ x: 0, y: 0 }, { x: 100, y: 0 }],
-  [0.1, 0.9],
-  10,
-);
-const halfWidths = tapered.map((point) => Math.abs(point.y));
-ok(
-  Math.max(...halfWidths) > 2 * Math.min(...halfWidths),
-  "more pressure draws a visibly wider stroke at that sample",
-);
-eq(G.strokeOutline([{ x: 5, y: 5 }], [0.5], 10).length, 4, "a tap outlines to a dot");
-eq(G.strokeOutline([], [], 10), [], "an empty stroke has no outline");
-
-// ── chisel nib ──────────────────────────────────────────────────────────────
+// ── flat nib sweep (chisel / highlighter) ───────────────────────────────────
+// The nib is swept as quads grouped by winding. The failure this pins down:
+// one outline polygon crosses itself wherever the hand loops or writes over
+// its own line, and the fill cancels there — bands of the stroke vanished
+// exactly where it overlapped itself.
 const NIB = Math.PI / 4;
-// pulling along the nib's own angle: the edge travels with the hand, so the
-// stroke comes out a hairline
-const alongNib = G.strokeOutline(
-  [{ x: 0, y: 0 }, { x: 100, y: 100 }],
-  [0.5, 0.5],
-  10,
-  1,
-  1,
-  1,
-  true,
-  NIB,
+const signedArea = (polygon) =>
+  polygon.reduce((area, point, i) => {
+    const next = polygon[(i + 1) % polygon.length];
+    return area + point.x * next.y - next.x * point.y;
+  }, 0) / 2;
+const covered = (swept, point) =>
+  [...swept.positive, ...swept.negative].some((quad) => G.pointInPolygon(quad, point));
+const densify = (pts, step = 4) => {
+  const out = [{ x: pts[0][0], y: pts[0][1] }];
+  for (let i = 1; i < pts.length; i += 1) {
+    const [x0, y0] = pts[i - 1];
+    const [x1, y1] = pts[i];
+    const n = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / step));
+    for (let j = 1; j <= n; j += 1) out.push({ x: x0 + ((x1 - x0) * j) / n, y: y0 + ((y1 - y0) * j) / n });
+  }
+  return out;
+};
+const sweep = (pts, base = 30) => G.sweptNibQuads(pts, pts.map(() => 0.91), base, NIB);
+
+// Winding groups are pure: one fill can never cancel inside itself.
+const loopPts = Array.from({ length: 220 }, (_, i) => {
+  const t = i / 219;
+  const a = t * Math.PI * 2.6;
+  return { x: 200 + Math.cos(a) * 95 * (1 - t * 0.25), y: 95 + Math.sin(a) * 62 };
+});
+const loop = sweep(loopPts);
+ok(loop.positive.length > 0 && loop.negative.length > 0, "a loop winds both ways, so it needs both groups");
+ok(loop.positive.every((quad) => signedArea(quad) > 0), "every positive quad winds positive");
+ok(loop.negative.every((quad) => signedArea(quad) < 0), "every negative quad winds negative");
+// The loop's band is solid where it crosses itself (the old outline left a
+// hole on the right side of this exact stroke).
+ok(covered(loop, { x: 260, y: 55 }), "the loop is solid where it overlaps itself");
+ok(covered(loop, { x: 130, y: 60 }), "the loop's far side is solid too");
+ok(!covered(loop, { x: 200, y: 95 }), "the loop's middle stays paper");
+
+// Retracing: write right, come back over the same line slightly lower.
+const retrace = sweep(densify([[40, 90], [360, 90], [360, 100], [40, 100]]));
+for (const x of [80, 200, 320]) {
+  ok(covered(retrace, { x, y: 90 }), `retraced line is solid at x=${x} (upper pass)`);
+  ok(covered(retrace, { x, y: 100 }), `retraced line is solid at x=${x} (lower pass)`);
+  ok(covered(retrace, { x, y: 95 }), `retraced line is solid at x=${x} (between passes)`);
+}
+
+// Scribble fill: one zigzag stroke over itself. The old outline reduced the
+// middle bands to hairlines; the sweep is a solid block.
+const scribble = sweep(densify(Array.from({ length: 9 }, (_, i) => [i % 2 ? 350 : 50, 35 + i * 16])));
+for (const y of [45, 75, 105, 135]) {
+  ok(covered(scribble, { x: 200, y }), `scribble fill is solid at y=${y}`);
+}
+
+// A hard reversal between samples bow-ties the quad; both lobes still paint.
+const reversal = sweep([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 20, y: 6 }]);
+ok(covered(reversal, { x: 60, y: 0 }), "the outward leg of a reversal paints");
+ok(covered(reversal, { x: 60, y: 4 }), "the return leg of a reversal paints over it");
+
+// Pulling along the nib's own angle: the edge travels with the hand, so the
+// stroke comes out a hairline. Pulling across it shows the whole nib.
+const alongNib = sweep(densify([[0, 0], [100, 100]]), 10);
+const alongQuads = [...alongNib.positive, ...alongNib.negative];
+const offLine = Math.max(...alongQuads.flat().map((point) => Math.abs(point.y - point.x) / Math.SQRT2));
+ok(alongQuads.length > 0 && offLine < 1, "pulling along the chisel's angle draws a hairline, not nothing");
+const acrossNib = sweep(densify([[0, 0], [100, -100]]), 10);
+const acrossOff = Math.max(
+  ...[...acrossNib.positive, ...acrossNib.negative].flat().map((point) => Math.abs(point.y + point.x) / Math.SQRT2),
 );
-const offLine = Math.max(...alongNib.map((point) => Math.abs(point.y - point.x) / Math.SQRT2));
-ok(offLine < 0.001, "pulling along the chisel's angle draws a hairline");
-// pulling across it: the full width of the edge shows
-const acrossNib = G.strokeOutline(
-  [{ x: 0, y: 0 }, { x: 100, y: -100 }],
-  [0.5, 0.5],
-  10,
-  1,
-  1,
-  1,
-  true,
-  NIB,
-);
-const acrossOff = Math.max(...acrossNib.map((point) => Math.abs(point.y + point.x) / Math.SQRT2));
-near(acrossOff, 5, "pulling across the chisel's angle shows the whole nib", 0.01);
-ok(
-  acrossOff > offLine + 4,
-  "the same nib draws thick one way and thin the other",
-);
+ok(acrossOff > 4, "pulling across the chisel's angle shows the nib");
+ok(acrossOff > offLine + 4, "the same nib draws thick one way and thin the other");
+
+// Pressure still shapes the nib: a firm sample sweeps wider than a light one.
+const light = G.sweptNibQuads([{ x: 0, y: 0 }, { x: 100, y: 0 }], [0.1, 0.1], 10, NIB);
+const firm = G.sweptNibQuads([{ x: 0, y: 0 }, { x: 100, y: 0 }], [0.9, 0.9], 10, NIB);
+const extent = (swept) => Math.max(...[...swept.positive, ...swept.negative].flat().map((point) => Math.abs(point.y)));
+ok(extent(firm) > 1.8 * extent(light), "more pressure sweeps a visibly wider nib");
+
+// A tap is the nib stamped once, turned to its angle; nothing is nothing.
+const stamp = G.sweptNibQuads([{ x: 5, y: 5 }], [0.5], 10, NIB);
+eq(stamp.positive.length + stamp.negative.length, 1, "a tap stamps the nib once");
+ok(covered(stamp, { x: 5, y: 5 }), "the stamp covers where the pen touched");
+eq(G.sweptNibQuads([], [], 10, NIB), { positive: [], negative: [] }, "an empty stroke sweeps nothing");
 
 // ── width from the hand's speed ────────────────────────────────────────────
 // A finger, a trackpad and a mouse have no pressure sensor, so the width comes

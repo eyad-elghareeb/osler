@@ -41,7 +41,8 @@ import {
   type ToolSettings,
 } from "@/lib/osler/annotation-tools";
 import { notes as notesStore, settings } from "@/lib/osler/storage";
-import { DRAW_INPUT_MODE_KEY, readDrawInputMode, toolDrawsInk, type DrawInputMode } from "@/lib/osler/ink-input";
+import { DRAW_INPUT_MODE_KEY, pointerMayPaint, readDrawInputMode, toolDrawsInk, type DrawInputMode } from "@/lib/osler/ink-input";
+import { CHROME_SCROLL_END_MS, chromeReducer, initialChromeState } from "@/lib/osler/pdf-chrome";
 import { DEFAULT_TOOLBAR_DOCK, TOOLBAR_DOCK_KEY, readToolbarDock, serialiseToolbarDock, type ToolbarDock } from "@/lib/osler/pdf-toolbar-dock";
 import { formatPercent } from "@/lib/number-format";
 import { cn } from "@/lib/utils";
@@ -188,18 +189,6 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   // Extra pens the student added, unlimited, persisted with the pens.
   const [penPresets, setPenPresets] = React.useState<PenPreset[]>([]);
   const [activePresetId, setActivePresetId] = React.useState<string | null>(null);
-  // Chrome hides while writing or scrolling and returns after 2s idle.
-  const [chromeHidden, setChromeHidden] = React.useState(false);
-  const chromeTimer = React.useRef<number | null>(null);
-  const userScrollAt = React.useRef(0);
-  const pokeChrome = React.useCallback(() => {
-    setChromeHidden(true);
-    if (chromeTimer.current !== null) window.clearTimeout(chromeTimer.current);
-    chromeTimer.current = window.setTimeout(() => setChromeHidden(false), 2000);
-  }, []);
-  React.useEffect(() => () => {
-    if (chromeTimer.current !== null) window.clearTimeout(chromeTimer.current);
-  }, []);
   const penInHand: AnnotationToolId = ANNOTATION_TOOL_IDS.includes(tool as AnnotationToolId)
     ? (tool as AnnotationToolId)
     : lastPen;
@@ -259,6 +248,42 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   // never jumps as pages arrive.
   const [pageSizes, setPageSizes] = React.useState<Array<{ width: number; height: number }>>([]);
   const [panel, setPanel] = React.useState<"none" | "outline" | "thumbs" | "search">("none");
+  // Chrome hides while writing or scrolling and returns after two idle
+  // seconds. The decision is the pdf-chrome state machine (travel before
+  // hiding, no return while a hand is down, panels/focus hold it, a reading
+  // tap or an edge arrival asks it back); here we only feed it events and
+  // run the timers it asks for.
+  const [chrome, dispatchChrome] = React.useReducer(chromeReducer, initialChromeState);
+  const chromeHidden = chrome.hidden;
+  const chromeRef = React.useRef(chrome);
+  chromeRef.current = chrome;
+  const [barPanelsOpen, setBarPanelsOpen] = React.useState(false);
+  const [focusInChrome, setFocusInChrome] = React.useState(false);
+  const chromeHeld = panel !== "none" || marksOpen || editingText !== null || barPanelsOpen || focusInChrome;
+  React.useEffect(() => {
+    dispatchChrome({ type: "hold", held: chromeHeld });
+  }, [chromeHeld]);
+  React.useEffect(() => {
+    if (chrome.revealAt === null) return;
+    const revealAt = chrome.revealAt;
+    const timer = window.setTimeout(
+      () => dispatchChrome({ type: "tick", now: revealAt }),
+      Math.max(0, revealAt - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [chrome.revealAt]);
+  const userScrollAt = React.useRef(0);
+  const lastScrollTop = React.useRef(0);
+  const lastScrollEventAt = React.useRef(0);
+  const scrollEndTimer = React.useRef<number | null>(null);
+  React.useEffect(() => () => {
+    if (scrollEndTimer.current !== null) window.clearTimeout(scrollEndTimer.current);
+  }, []);
+  // Pointers on the page, for telling a stroke from a tap from a pinch. A
+  // touch arriving while the pen is down is a palm, not a second finger.
+  const chromePointers = React.useRef(new Map<number, string>());
+  const chromePointer = React.useRef<{ id: number; x: number; y: number; at: number; stroke: boolean; moved: boolean } | null>(null);
+  const chromePinch = React.useRef(false);
   const [outline, setOutline] = React.useState<OutlineItem[]>([]);
   const [query, setQuery] = React.useState("");
   const [hits, setHits] = React.useState<SearchHit[]>([]);
@@ -1505,7 +1530,24 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
         }
       `}</style>
 
-      <div className="relative flex-1 min-h-0">
+      <div
+        className="relative flex-1 min-h-0"
+        onFocusCapture={(event) => {
+          // Keyboard focus (or a text field) inside the chrome holds it: it
+          // must not fade from under someone tabbing through it. A mouse
+          // click's focus does not hold — selecting a pen then writing
+          // still hides the chrome, as it should.
+          const target = event.target as HTMLElement;
+          if (!target.closest("[data-osler-chrome]")) return;
+          if (target.matches("input, textarea, select") || target.matches(":focus-visible")) {
+            setFocusInChrome(true);
+          }
+        }}
+        onBlurCapture={(event) => {
+          const next = event.relatedTarget as HTMLElement | null;
+          if (!next?.closest("[data-osler-chrome]")) setFocusInChrome(false);
+        }}
+      >
         <div
           ref={(node) => {
             containerRef.current = node;
@@ -1513,21 +1555,108 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           }}
           onWheel={() => { userScrollAt.current = Date.now(); }}
           onTouchMove={() => { userScrollAt.current = Date.now(); }}
-          onScroll={() => {
+          onKeyDown={(event) => {
+            if (["PageDown", "PageUp", "ArrowDown", "ArrowUp", " ", "Home", "End"].includes(event.key)) {
+              userScrollAt.current = Date.now();
+            }
+          }}
+          onScroll={(event) => {
+            const top = event.currentTarget.scrollTop;
+            const delta = top - lastScrollTop.current;
+            lastScrollTop.current = top;
             // Only the student's own scroll hides the chrome: zoom and
             // page-jump buttons scroll programmatically, and hiding the
-            // chrome (and its focus) right after the tap strands them.
-            if (Date.now() - userScrollAt.current < 1200) pokeChrome();
+            // chrome (and its focus) right after the tap strands them. A
+            // pinch is not a scroll either, however far it drags the page.
+            if (Date.now() - userScrollAt.current >= 1200 || chromePinch.current) return;
+            lastScrollEventAt.current = Date.now();
+            if (scrollEndTimer.current !== null) window.clearTimeout(scrollEndTimer.current);
+            scrollEndTimer.current = window.setTimeout(() => {
+              scrollEndTimer.current = null;
+              dispatchChrome({ type: "scroll-end", now: lastScrollEventAt.current });
+            }, CHROME_SCROLL_END_MS);
+            // Already hidden and scrolling: the machine has nothing to
+            // decide until the scroll ends, so do not re-render per event.
+            if (chromeRef.current.hidden && chromeRef.current.scrolling) return;
+            dispatchChrome({ type: "scroll", delta, now: lastScrollEventAt.current });
           }}
           onPointerDown={(event) => {
-            // Writing hides the chrome; a plain tap to read does not.
-            if (drawingTool && event.pointerType !== "mouse") pokeChrome();
-            else if (drawingTool && event.pointerType === "mouse" && event.button === 0) pokeChrome();
+            if (event.pointerType === "mouse" && event.button !== 0) return;
+            const pointers = chromePointers.current;
+            if (event.pointerType === "touch" && [...pointers.values()].includes("pen")) return;
+            pointers.set(event.pointerId, event.pointerType);
+            if (pointers.size > 1) {
+              // A pinch: neither a stroke nor a tap, and it must not leave
+              // a reveal counting down under the gesture.
+              chromePinch.current = true;
+              if (chromePointer.current?.stroke) dispatchChrome({ type: "stroke-end", now: Date.now() });
+              chromePointer.current = null;
+              return;
+            }
+            // A stroke is a pointer the ink layer would paint with, held by
+            // a tool that works the page. The text tool only taps a box
+            // open; reading tools only tap. Neither hides the chrome.
+            const stroke =
+              tool !== "text" &&
+              (toolDrawsInk(tool) || tool === "eraser" || tool === "lasso" || tool === "ruler") &&
+              pointerMayPaint({ pointerType: event.pointerType, tool, pencilDown: false, mode: inputMode });
+            chromePointer.current = {
+              id: event.pointerId,
+              x: event.clientX,
+              y: event.clientY,
+              at: Date.now(),
+              stroke,
+              moved: false,
+            };
+            if (stroke) dispatchChrome({ type: "stroke-start" });
           }}
           onPointerMove={(event) => {
-            // A stroke longer than the 2s idle must not get the chrome
-            // back mid-line: movement with the pen down renews the hide.
-            if (drawingTool && event.buttons > 0) pokeChrome();
+            const tracked = chromePointer.current;
+            if (tracked && tracked.id === event.pointerId && event.buttons > 0) {
+              const travel = Math.hypot(event.clientX - tracked.x, event.clientY - tracked.y);
+              if (travel > 10) tracked.moved = true;
+              // Dispatch only until it hides: after that the machine has
+              // nothing to decide until the pen lifts, however long the
+              // stroke runs or rests.
+              if (tracked.stroke && !chromeRef.current.hidden) {
+                dispatchChrome({ type: "stroke-move", travel });
+              }
+              return;
+            }
+            // A mouse arriving at an edge is asking for the chrome back.
+            if (event.pointerType === "mouse" && event.buttons === 0 && chromeRef.current.hidden) {
+              const rect = event.currentTarget.getBoundingClientRect();
+              const x = event.clientX - rect.left;
+              const y = event.clientY - rect.top;
+              if (y < 56 || y > rect.height - 72 || x < 40 || x > rect.width - 40) {
+                dispatchChrome({ type: "reveal" });
+              }
+            }
+          }}
+          onPointerUp={(event) => {
+            const pointers = chromePointers.current;
+            const wasPinch = chromePinch.current;
+            pointers.delete(event.pointerId);
+            if (pointers.size === 0) chromePinch.current = false;
+            const tracked = chromePointer.current;
+            if (!tracked || tracked.id !== event.pointerId) return;
+            chromePointer.current = null;
+            if (tracked.stroke) {
+              dispatchChrome({ type: "stroke-end", now: Date.now() });
+            } else if (!wasPinch && !tracked.moved && Date.now() - tracked.at < 500) {
+              // A reading tap asks for the chrome back now, not in two
+              // seconds. A drag that scrolled is not a tap and does not.
+              dispatchChrome({ type: "reveal" });
+            }
+          }}
+          onPointerCancel={(event) => {
+            chromePointers.current.delete(event.pointerId);
+            if (chromePointers.current.size === 0) chromePinch.current = false;
+            const tracked = chromePointer.current;
+            if (tracked && tracked.id === event.pointerId) {
+              chromePointer.current = null;
+              if (tracked.stroke) dispatchChrome({ type: "stroke-end", now: Date.now() });
+            }
           }}
           className="osler-pdf-scroll osler-page absolute inset-0 overflow-auto overscroll-contain !pb-0"
           style={{ touchAction: "pan-x pan-y", WebkitOverflowScrolling: "touch" }}
@@ -1600,9 +1729,14 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           <div
             aria-hidden={chromeHidden || undefined}
             inert={chromeHidden || undefined}
+            data-osler-chrome=""
             className={cn(
-              "pointer-events-none absolute inset-x-0 z-20 flex items-start justify-between gap-2 px-2 transition-opacity duration-300 motion-reduce:transition-none",
-              chromeHidden && "opacity-0 [&_*]:!pointer-events-none",
+              // Same timing as the mark-up bar, drifting up toward its edge
+              // as it leaves; visibility flips after the fade out and back
+              // as the fade in starts, so it never blocks or flashes.
+              "pointer-events-none absolute inset-x-0 z-20 flex items-start justify-between gap-2 px-2 [transition:opacity_320ms_ease-out,transform_320ms_ease-out,visibility_0s] motion-reduce:transition-none",
+              chromeHidden &&
+                "invisible -translate-y-2 opacity-0 [transition:opacity_200ms_ease,transform_200ms_ease,visibility_0s_linear_200ms] [&_*]:!pointer-events-none",
             )}
             style={{ top: "calc(var(--osler-top-inset, 0px) + 0.5rem)" }}
           >
@@ -1902,6 +2036,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           onAddPreset={addPreset}
           onRemovePreset={removePreset}
           hidden={chromeHidden}
+          onPanelsOpenChange={setBarPanelsOpen}
           labels={barLabels}
         />
       )}
