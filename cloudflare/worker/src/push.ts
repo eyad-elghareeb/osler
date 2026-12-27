@@ -507,7 +507,11 @@ async function queueDueReminders(env: PushEnv, ledger: PushLedger, sends: number
     const rows = prefs?.results ?? [];
     if (rows.length === 0) break;
     cursor = rows[rows.length - 1].user_id;
-    const inserts: D1PreparedStatement[] = [];
+    // Bind rows, not prepared statements: the survivors ride multi-row
+    // INSERTs below (one statement per reminder sent 90 statements in
+    // the batch for 90 rows), and the per-row fallback rebuilds its
+    // statement from the same binds if the batch ever fails whole.
+    const inserts: unknown[][] = [];
     const formatters = new Map<string, Intl.DateTimeFormat>();
     for (const pref of rows) {
       let localMinutes: number;
@@ -539,25 +543,37 @@ async function queueDueReminders(env: PushEnv, ledger: PushLedger, sends: number
       // a late-night choice still queues exactly once a day.
       const chosenMinutes = Number(pref.reminder_time.slice(0, 2)) * 60 + Number(pref.reminder_time.slice(3, 5));
       if ((localMinutes - chosenMinutes + 1440) % 1440 >= 60) continue;
-      inserts.push(env.DB.prepare(
-        "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, user_id, created_at) VALUES (?, 'review', ?, ?, '/flashcards/', ?, ?)",
-      ).bind(`review:${pref.user_id}:${localDay}`, "Reviews due", String(pref.due_count), pref.user_id, now()));
+      inserts.push([`review:${pref.user_id}:${localDay}`, "Reviews due", String(pref.due_count), pref.user_id, now()]);
     }
     inserts.splice(Math.max(0, Math.max(500, sends * 12) - queued));
     for (let i = 0; i < inserts.length; i += 90) {
       if (remaining(ledger) < 1 + 8) break;
       ledger.used += 1;
       const chunk = inserts.slice(i, i + 90);
-      const results = await env.DB.batch(chunk).catch((err) => { console.warn("push reminder batch failed", err); return null; });
+      // 16 rows x 5 binds under the 100-bind ceiling: a 90-reminder
+      // chunk sends 6 statements, not 90. INSERT OR IGNORE keeps the
+      // one-per-student-per-day dedupe row for row, and meta.changes
+      // on a multi-row statement counts the rows it actually landed,
+      // so the queued total is the same number.
+      const statements: D1PreparedStatement[] = [];
+      for (let j = 0; j < chunk.length; j += 16) {
+        const rowsChunk = chunk.slice(j, j + 16);
+        statements.push(env.DB.prepare(
+          `INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, user_id, created_at) VALUES ${rowsChunk.map(() => "(?, 'review', ?, ?, '/flashcards/', ?, ?)").join(", ")}`,
+        ).bind(...rowsChunk.flat()));
+      }
+      const results = await env.DB.batch(statements).catch((err) => { console.warn("push reminder batch failed", err); return null; });
       if (results) {
-        for (const r of results) if (Number((r as any).meta?.changes ?? 0) > 0) queued += 1;
+        for (const r of results) queued += Number((r as any).meta?.changes ?? 0);
       } else {
         // Batch is transactional: one failure would lose the whole chunk's
         // reminders for the day. Fall back to per-row inserts.
-        for (const stmt of chunk) {
+        for (const binds of chunk) {
           if (remaining(ledger) < 1 + 8) break;
           ledger.used += 1;
-          const r = await stmt.run().catch(() => null);
+          const r = await env.DB.prepare(
+            "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, user_id, created_at) VALUES (?, 'review', ?, ?, '/flashcards/', ?, ?)",
+          ).bind(...binds).run().catch(() => null);
           if (!r) break;
           if (Number((r as any).meta?.changes ?? 0) > 0) queued += 1;
         }
@@ -790,9 +806,14 @@ export async function runPushCron(
       }
       if (goneIds.length) {
         ledger.used += 1;
-        await env.DB.batch(goneIds.map((id) =>
-          env.DB.prepare("DELETE FROM push_subscriptions WHERE id = ?").bind(id),
-        )).catch(() => {});
+        // One IN delete for the page's dead devices (a page is at most
+        // FANOUT_PAGE ids, under the bind ceiling), not one statement
+        // per device in the batch. Same rows removed; a failed delete
+        // is retried by the next fan-out that meets the dead endpoint,
+        // exactly as a failed per-row batch was.
+        await env.DB.prepare(
+          `DELETE FROM push_subscriptions WHERE id IN (${goneIds.map(() => "?").join(", ")})`,
+        ).bind(...goneIds).run().catch(() => {});
       }
       // Persist progress (and renew the lease) after every page.
       // Conditioned on our token: if the lease was lost mid-page,

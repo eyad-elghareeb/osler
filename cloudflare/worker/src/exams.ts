@@ -435,11 +435,32 @@ export function parseExamPack(body: string | null): ExamItem[] | null {
 
 const packCache = new Map<string, { at: number; items: ExamItem[] }>();
 
+/** The content object behind a pack, memoised on the same clock as the
+ *  parse. loadExamPack read the row on EVERY call — cache hit or not —
+ *  so a hall of 200 students starting together paid 200 core-DB point
+ *  reads for one r2_key_base that cannot move inside the pack TTL (the
+ *  only writer that touches the row mid-flight, convert, changes
+ *  content_type and invalidates below; the pack parse itself was
+ *  already served stale for the same window). Only hits are cached: a
+ *  missing object is re-read next call, so a pack created a second
+ *  later is never masked by a negative entry. */
+const contentObjectCache = new Map<string, { at: number; obj: any }>();
+
 /** Drop the cached parse for one draft key (called after convert rewrites
- *  the draft, and useful for tests). */
+ *  the draft, and useful for tests). The content-object memo drops with
+ *  it: convert rewrites the row's content_type in the same breath, and
+ *  a memo that outlived the parse it vouched for would hand the next
+ *  load a pre-convert object. */
 export function invalidateExamPackCache(r2Key?: string): void {
-  if (r2Key) packCache.delete(r2Key);
-  else packCache.clear();
+  if (r2Key) {
+    packCache.delete(r2Key);
+    for (const [contentId, entry] of contentObjectCache) {
+      if (`${entry.obj?.r2_key_base}/draft.json` === r2Key) contentObjectCache.delete(contentId);
+    }
+  } else {
+    packCache.clear();
+    contentObjectCache.clear();
+  }
 }
 
 /* ── Deterministic shuffle ─────────────────────────────────────────────── */
@@ -1306,7 +1327,26 @@ async function getContentObject(ctx: ExamRouteCtx, contentId: string): Promise<a
  * Exported for the regression test: the burst cost is the point.
  */
 export async function loadExamPack(ctx: ExamRouteCtx, exam: any): Promise<{ pack: ExamItem[]; obj: any } | null> {
-  const obj = await getContentObject(ctx, exam.content_id);
+  const contentId = String(exam.content_id ?? "");
+  const memo = contentObjectCache.get(contentId);
+  // Coalesced like the parse below: a cold isolate at exam start paid
+  // one content_objects read per student in the herd before the first
+  // memo entry landed. One read fills it for the burst.
+  const obj = memo && Date.now() - memo.at < PACK_CACHE_TTL_MS
+    ? memo.obj
+    : await coalesce(`exam-content|${contentId}`, async () => {
+        const filled = contentObjectCache.get(contentId);
+        if (filled && Date.now() - filled.at < PACK_CACHE_TTL_MS) return filled.obj;
+        const row = await getContentObject(ctx, exam.content_id);
+        if (row) {
+          if (contentObjectCache.size >= PACK_CACHE_MAX) {
+            const oldest = contentObjectCache.keys().next().value;
+            if (oldest) contentObjectCache.delete(oldest);
+          }
+          contentObjectCache.set(contentId, { at: Date.now(), obj: row });
+        }
+        return row;
+      });
   if (!obj) return null;
   const draftKey = `${obj.r2_key_base}/draft.json`;
   const cached = packCache.get(draftKey);
@@ -1464,7 +1504,7 @@ async function attemptStartPayload(ctx: ExamRouteCtx, exam: any, obj: any, pack:
  * items settle either at grading time (empty answer) or the first time an
  * admin grades them, then only adjust on re-grade. One D1 batch per call.
  */
-async function applyQuestionStats(
+export async function applyQuestionStats(
   env: ExamEnv,
   examId: string,
   results: ExamVerdictItem[],
@@ -1472,33 +1512,61 @@ async function applyQuestionStats(
 ): Promise<void> {
   const stmts: D1PreparedStatement[] = [];
   const settle = opts.settleIds;
+  // Aggregate by question first, then ride multi-row upserts: one
+  // statement per question sent 100 statements for a 100-question
+  // submit (200 students at the bell: 20,000 statements in batches to
+  // write 100 counter rows each). Aggregating is also what makes the
+  // multi-row form exact — SQLite refuses an upsert that would affect
+  // the same row twice in one statement, and a duplicated id in the
+  // verdict (dropped at parse time today, but this door does not get
+  // to assume it) summed in memory lands the same totals the per-row
+  // form wrote. Rows written are unchanged; only statements drop:
+  // 14 settle rows x 7 binds under the 100-bind ceiling, so a
+  // 100-question submit sends 8 statements, not 100.
+  const settled = new Map<string, { attempts: number; correct: number; wrong: number; skipped: number; score: number }>();
   for (const r of results) {
     if (settle && !settle.has(r.id)) continue;
     if (r.pending) continue;
     const isWritten = r.type === "written";
-    const score100 = isWritten ? Math.round((r.score ?? 0) * 1000) / 10 : r.correct ? 100 : 0;
-    const correct = isWritten ? 0 : r.correct ? 1 : 0;
-    const wrong = isWritten ? 0 : !r.correct && r.chosen != null ? 1 : 0;
-    const skipped = isWritten ? 0 : r.chosen == null ? 1 : 0;
+    const row = settled.get(r.id) ?? { attempts: 0, correct: 0, wrong: 0, skipped: 0, score: 0 };
+    row.attempts += 1;
+    row.correct += isWritten ? 0 : r.correct ? 1 : 0;
+    row.wrong += isWritten ? 0 : !r.correct && r.chosen != null ? 1 : 0;
+    row.skipped += isWritten ? 0 : r.chosen == null ? 1 : 0;
+    row.score += isWritten ? Math.round((r.score ?? 0) * 1000) / 10 : r.correct ? 100 : 0;
+    settled.set(r.id, row);
+  }
+  const settledRows = [...settled.entries()];
+  for (let i = 0; i < settledRows.length; i += 14) {
+    const chunk = settledRows.slice(i, i + 14);
     stmts.push(
       examDb(env).prepare(
         `INSERT INTO exam_question_stats (exam_id, question_id, attempts, correct, wrong, skipped, score_sum)
-         VALUES (?, ?, 1, ?, ?, ?, ?)
+         VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?, ?)").join(", ")}
          ON CONFLICT(exam_id, question_id) DO UPDATE SET
-           attempts = attempts + 1, correct = correct + excluded.correct, wrong = wrong + excluded.wrong,
-           skipped = skipped + excluded.skipped, score_sum = score_sum + excluded.score_sum`
-      ).bind(examId, r.id, correct, wrong, skipped, score100),
+           attempts = attempts + excluded.attempts, correct = correct + excluded.correct,
+           wrong = wrong + excluded.wrong, skipped = skipped + excluded.skipped,
+           score_sum = score_sum + excluded.score_sum`
+      ).bind(...chunk.flatMap(([id, row]) => [examId, id, row.attempts, row.correct, row.wrong, row.skipped, row.score])),
     );
   }
+  // Adjusts fold the same way (32 rows x 3 binds): a bulk re-grade of
+  // every written item in a 100-question exam was one statement each.
+  const adjusted = new Map<string, number>();
   for (const adj of opts.adjust ?? []) {
     const delta = Math.round((adj.nextScore - (adj.prevScore ?? 0)) * 1000) / 10;
     if (delta === 0) continue;
+    adjusted.set(adj.id, (adjusted.get(adj.id) ?? 0) + delta);
+  }
+  const adjustedRows = [...adjusted.entries()];
+  for (let i = 0; i < adjustedRows.length; i += 32) {
+    const chunk = adjustedRows.slice(i, i + 32);
     stmts.push(
       examDb(env).prepare(
         `INSERT INTO exam_question_stats (exam_id, question_id, attempts, correct, wrong, skipped, score_sum)
-         VALUES (?, ?, 0, 0, 0, 0, ?)
+         VALUES ${chunk.map(() => "(?, ?, 0, 0, 0, 0, ?)").join(", ")}
          ON CONFLICT(exam_id, question_id) DO UPDATE SET score_sum = score_sum + excluded.score_sum`
-      ).bind(examId, adj.id, delta),
+      ).bind(...chunk.flatMap(([id, delta]) => [examId, id, delta])),
     );
   }
   if (stmts.length === 0) return;
