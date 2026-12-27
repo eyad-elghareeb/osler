@@ -588,7 +588,8 @@ export function AppShell({ children }: AppShellProps) {
         {t("a11y.skipToContent")}
       </a>
       {/* Top bar — desktop only on mobile. The mobile layout uses the
-          scroll-away top bar (logo + search + user menu) plus the 4-tab
+          scroll-away two-row top bar (logo/shield/avatar + search pill)
+          plus the 4-tab
           bottom bar, so this header is hidden to reclaim screen space.
           The header stays mounted (just CSS-hidden) so the global search
           sheet + user dropdown state isn't reset on view changes. */}
@@ -815,10 +816,10 @@ export function AppShell({ children }: AppShellProps) {
         ref={mainRef}
         className="flex-1 min-h-0 relative overflow-hidden flex flex-col pt-[var(--osler-top-inset,0px)] md:pt-0 outline-none"
       >
-        {/* Mobile scroll-away top bar — a slim bar with the centered site name
-            + search icon that hides when the user scrolls down and reappears
-            on scroll up. Instagram-style collapse. Desktop uses the full top
-            bar above. */}
+        {/* Mobile scroll-away top bar — two rows (logo/shield/avatar over
+            a full-width search pill) that hide when the user scrolls down
+            and reappear on scroll up. Instagram-style collapse. Desktop
+            uses the full top bar above. */}
         <MobileScrollAwayBar
           view={view}
           cloudSession={cloudSession}
@@ -970,6 +971,7 @@ function UserMenu({
   onToggleTheme,
   onSignOut,
   hideChevron = false,
+  largeAvatar = false,
 }: {
   cloudSession: CloudSession | null;
   username?: string | null;
@@ -977,6 +979,8 @@ function UserMenu({
   onToggleTheme: () => void;
   onSignOut: () => void;
   hideChevron?: boolean;
+  /** Phone top bar only: the avatar carries the row's end at mockup size. */
+  largeAvatar?: boolean;
 }) {
   const { t } = useI18n();
   const { navigate } = useOslerRouter();
@@ -992,7 +996,7 @@ function UserMenu({
           aria-label={`${t("nav.profile")} (${initials})${unread > 0 ? ` — ${unread} ${t("nav.notifications")}` : ""}`}
           className="relative flex items-center justify-center gap-1.5 h-10 min-w-11 px-2 rounded-md hover:bg-muted/60 transition-colors shrink-0"
         >
-          <div aria-hidden="true" className="size-7 rounded-full bg-gradient-to-br from-primary/80 to-primary/40 flex items-center justify-center text-xs font-semibold text-primary-foreground">
+          <div aria-hidden="true" className={cn("rounded-full bg-gradient-to-br from-primary/80 to-primary/40 flex items-center justify-center font-semibold text-primary-foreground", largeAvatar ? "size-9 text-sm" : "size-7 text-xs")}>
             {initials}
           </div>
           {unread > 0 && (
@@ -1064,10 +1068,12 @@ function UserMenu({
 }
 
 /**
- * MobileScrollAwayBar — the old top-bar split (logo + name, search, cloud
- * sync, PWA install, user menu) rebuilt in scroll-away form for mobile.
- * Hides when the user scrolls down and reappears on scroll up
- * (Instagram-style collapse).
+ * MobileScrollAwayBar — two-row phone top bar (owner-chosen mockup,
+ * option 3): row one is the logo + name with the admin shield and avatar
+ * at the end, row two is a full-width search pill. Cloud sync (sm+) and
+ * the PWA install button keep their row-one places when they appear, so
+ * no affordance is lost to the new shape. Hides when the user scrolls
+ * down and reappears on scroll up (Instagram-style collapse).
  *
  * The bar is a normal flex child of <main> (not absolute) so content
  * flows below it naturally. When it collapses (height → 0, opacity → 0),
@@ -1168,12 +1174,12 @@ function MobileScrollAwayBar({
         // keeps the first row below it), which is what makes the top scroll
         // edge fade mean something. Absolute rather than fixed so it stays
         // inside the shell and cannot escape the view-transition snapshot.
-        // A detached capsule like the bottom tab bar — .osler-mobile-topbar
-        // owns the geometry (top offset folding --osler-top-inset, side
-        // inset, stadium radius, hairline, shadow); inset-x-0 here is the
-        // no-CSS floor. .osler-wco-bar keeps the strip draggable and the
-        // caption controls clear in a narrow Window Controls Overlay window,
-        // where this bar — not the hidden desktop header — owns the top.
+        // Flat and full-width, not a capsule — .osler-mobile-topbar owns
+        // the geometry (top offset folding --osler-top-inset, page-coloured
+        // material); inset-x-0 here is the no-CSS floor. .osler-wco-bar
+        // keeps the strip draggable and the caption controls clear in a
+        // narrow Window Controls Overlay window, where this bar — not the
+        // hidden desktop header — owns the top.
         "osler-vt-mobile-topbar osler-mobile-topbar osler-wco-bar osler-chrome-surface md:hidden absolute inset-x-0 z-40 overflow-hidden",
         // contain scopes the per-frame layout invalidation of the height
         // tween to this subtree; pointer-events-none keeps the collapsed
@@ -1184,82 +1190,87 @@ function MobileScrollAwayBar({
       inert={hidden || immersive ? true : undefined}
       aria-hidden={hidden || immersive || undefined}
     >
-      {/* .osler-titlebar-safe-x reserves the WCO caption-controls column on
-          this row (physical padding-right, only under data-wco) so the user
-          menu never sits under the native buttons. px-4 keeps the logo and
-          avatar clear of the capsule's stadium ends. */}
-      <div className="osler-titlebar-safe-x h-13 flex items-center gap-2 px-4">
-        {/* Logo + brand name (name hidden on very narrow screens) */}
-        <button
-          onClick={() => navigate("dashboard")}
-          aria-label={t("app.name")}
-          className="flex min-h-11 min-w-11 items-center justify-center gap-2.5 shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring sm:justify-start"
-        >
-          <OslerMark variant="line" className="size-6 text-primary shrink-0" />
-          <div className="hidden sm:block leading-tight text-start min-w-0">
-            <div className="text-sm font-semibold truncate">{t("app.name")}</div>
-            <div className="text-2xs text-muted-foreground truncate">
-              {t("app.tagline")}
-            </div>
-          </div>
-        </button>
+      {/* .osler-titlebar-safe-x reserves the WCO caption-controls column
+          (physical padding-right, only under data-wco) so the user menu
+          never sits under the native buttons. Two rows, 117px in total
+          (8 + 44 + 8 + 44 + 12 + 1px hairline) — --osler-mobile-header-h
+          in globals.css
+          carries the same sum for the scroller reserve beneath the bar. */}
+      <div className="osler-titlebar-safe-x flex flex-col gap-2 px-4 pt-2 pb-3">
+        {/* Row one: logo + name at the start, shield + avatar at the end. */}
+        <div className="h-11 flex items-center gap-1">
+          <button
+            onClick={() => navigate("dashboard")}
+            aria-label={t("app.name")}
+            className="flex min-h-11 min-w-11 items-center gap-2 shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <OslerMark variant="line" className="size-6 text-primary shrink-0" />
+            <span className="text-base font-semibold leading-tight truncate">
+              {t("app.name")}
+            </span>
+          </button>
 
-        {/* Search — opens the mobile search sheet. No aria-label: the
-            visible placeholder text names the button (an aria-label here
-            must contain that text, ellipsis included). */}
+          <div className="flex-1" />
+
+          {/* Cloud sync indicator — sm+ only (hidden on phones, as before) */}
+          {cloudSession && (
+            <button
+              onClick={() => navigate("settings", { section: "account" })}
+              aria-label={t("settings.account.syncTitle")}
+              title={syncStatus === "synced" ? t("settings.account.syncSynced") : syncStatus === "syncing" ? t("settings.account.syncSyncing") : syncStatus === "error" ? t("settings.account.syncError") : syncStatus === "off" ? t("settings.account.syncOff") : t("settings.account.syncOffline")}
+              className="hidden sm:flex items-center gap-1.5 h-8 px-2 rounded-full border border-border bg-muted/40 hover:bg-muted/60 transition-colors shrink-0"
+            >
+              <span className={cn("size-2 rounded-full shrink-0", syncStatus === "synced" ? "bg-success" : syncStatus === "syncing" ? "bg-warning animate-pulse" : syncStatus === "error" ? "bg-destructive" : "bg-muted")} />
+              <Cloud className="size-3.5 text-muted-foreground" />
+            </button>
+          )}
+
+          {/* Admin panel shortcut — plain shield, as in the mockup; the
+              44px box keeps the touch target the bordered pill had.
+              Access itself is enforced by the admin route guard + the
+              Worker's role checks; this merely surfaces the entrance. */}
+          {isAdminUser && (
+            <Link
+              href="/admin"
+              prefetch={false}
+              onClick={() => haptic("selection")}
+              aria-label={t("nav.adminPanel")}
+              title={t("nav.adminPanel")}
+              className="flex items-center justify-center size-11 rounded-full hover:bg-muted/60 active:bg-muted/80 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
+            >
+              <ShieldCheck className="size-5 text-foreground" />
+            </Link>
+          )}
+
+          {/* PWA install */}
+          <PwaInstallButton />
+
+          {/* User menu */}
+          <UserMenu
+            cloudSession={cloudSession}
+            username={username}
+            isDark={isDark}
+            onToggleTheme={onToggleTheme}
+            onSignOut={onSignOut}
+            hideChevron
+            largeAvatar
+          />
+        </div>
+
+        {/* Row two: full-width search pill — opens the mobile search
+            sheet. No aria-label: the visible placeholder text names the
+            button (an aria-label here must contain that text, ellipsis
+            included). */}
         <button
           data-osler-mobile-search=""
           onClick={onSearchOpen}
-          // Stadium inside a stadium: the search pill's radius is the
-          // capsule's minus its vertical inset, so the two curves stay
-          // concentric instead of a rounded rect rattling in a pill.
-          className="flex items-center gap-2 h-10 px-3.5 flex-1 min-w-11 rounded-full border border-border bg-muted/40 hover:bg-muted/60 transition-colors text-sm text-muted-foreground"
+          className="flex items-center gap-2.5 h-11 w-full px-4 rounded-full border border-border bg-muted/40 hover:bg-muted/60 transition-colors text-sm text-muted-foreground"
         >
-          <Search className="size-3.5 shrink-0" />
-          <span className="flex-1 text-start truncate">{t("common.search")}…</span>
+          <Search className="size-4 shrink-0" />
+          <span className="flex-1 text-start truncate">
+            {t("search.mobilePlaceholder")}
+          </span>
         </button>
-
-        {/* Cloud sync indicator — tablet+ (hidden on phones like the old bar) */}
-        {cloudSession && (
-          <button
-            onClick={() => navigate("settings", { section: "account" })}
-            aria-label={t("settings.account.syncTitle")}
-            title={syncStatus === "synced" ? t("settings.account.syncSynced") : syncStatus === "syncing" ? t("settings.account.syncSyncing") : syncStatus === "error" ? t("settings.account.syncError") : syncStatus === "off" ? t("settings.account.syncOff") : t("settings.account.syncOffline")}
-            className="hidden sm:flex items-center gap-1.5 h-8 px-2 rounded-full border border-border bg-muted/40 hover:bg-muted/60 transition-colors shrink-0"
-          >
-            <span className={cn("size-2 rounded-full shrink-0", syncStatus === "synced" ? "bg-success" : syncStatus === "syncing" ? "bg-warning animate-pulse" : syncStatus === "error" ? "bg-destructive" : "bg-muted")} />
-            <Cloud className="size-3.5 text-muted-foreground" />
-          </button>
-        )}
-
-        {/* Admin panel shortcut — mirrors the desktop top-bar shield.
-            Access itself is enforced by the admin route guard + the Worker's
-            role checks; this button merely surfaces the entrance. */}
-        {isAdminUser && (
-          <Link
-            href="/admin"
-            prefetch={false}
-            onClick={() => haptic("selection")}
-            aria-label={t("nav.adminPanel")}
-            title={t("nav.adminPanel")}
-            className="flex items-center justify-center size-8 rounded-full border border-border bg-muted/40 hover:bg-muted/60 active:bg-muted/80 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
-          >
-            <ShieldCheck className="size-3.5 text-primary" />
-          </Link>
-        )}
-
-        {/* PWA install */}
-        <PwaInstallButton />
-
-        {/* User menu */}
-        <UserMenu
-          cloudSession={cloudSession}
-          username={username}
-          isDark={isDark}
-          onToggleTheme={onToggleTheme}
-          onSignOut={onSignOut}
-          hideChevron
-        />
       </div>
     </Motion.div>
   );

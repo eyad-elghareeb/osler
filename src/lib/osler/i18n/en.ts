@@ -3108,6 +3108,7 @@ export const en = {
 
     /* ── Global search ──────────────────────────────────────────────── */
     "search.globalPlaceholder": "Search everything: articles, decks, videos, settings…",
+    "search.mobilePlaceholder": "Search articles, questions, PDFs...",
     "search.globalHint": "Tip: press Ctrl+K or ⌘K anywhere to open search.",
     "search.placeholder.learn": "Search articles, question banks, flashcards…",
     "search.placeholder.library": "Search articles…",
