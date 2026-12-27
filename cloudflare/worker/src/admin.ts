@@ -67,7 +67,7 @@ import { billingSettings, cohortSettings, invalidateWorkerPlan, isPaidPlan } fro
 import { loadAccessSettings } from "./request-scope";
 import { grantView, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, parseGrantInput, targetIsCohortMember, type ActorScope } from "./staff-scope";
 import { countPendingSemesterRequests, decideSemesterRequest, listSemesterRequests, semesterRequestBatches } from "./semester-requests";
-import { validGatewayBaseUrl, validWebhookUrl } from "./webhook-url";
+import { parseWebhookEvents, validGatewayBaseUrl, validWebhookUrl, WEBHOOK_EVENT_NAMES } from "./webhook-url";
 // ─── Admin helpers ───────────────────────────────────────────────────────────
 
 export function isAdmin(session: SessionRow | null): boolean { return isAdminRole(session?.user?.role); }
@@ -1046,11 +1046,21 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     // Actor/target search + date range. `q` matches actor username, actor
     // display name, target id, and action via LIKE; `from`/`to` are ms-epoch
     // bounds on created_at (same unit the audit writer stores).
-    const q = (url.searchParams.get("q") || "").trim().slice(0, 100);
-    const fromRaw = Number(url.searchParams.get("from") || 0);
-    const toRaw = Number(url.searchParams.get("to") || 0);
-    const from = Number.isFinite(fromRaw) && fromRaw > 0 ? Math.floor(fromRaw) : 0;
-    const to = Number.isFinite(toRaw) && toRaw > 0 ? Math.floor(toRaw) : 0;
+    const q = (url.searchParams.get("q") || "").trim();
+    // A clipped search matched a different actor set than the one typed,
+    // and a garbage/negative/fractional bound read as "no bound" — the
+    // whole log answering ok under a filter the admin believed was on.
+    if (q.length > 100) return json({ error: "q must be at most 100 characters" }, 400, origin, log);
+    const bound = (name: string): number | null => {
+      const raw = url.searchParams.get(name);
+      if (raw === null || raw === "") return 0;
+      const n = Number(raw);
+      return Number.isSafeInteger(n) && n >= 0 ? n : null;
+    };
+    const from = bound("from");
+    const to = bound("to");
+    if (from === null || to === null) return json({ error: "from and to must be non-negative ms-epoch integers" }, 400, origin, log);
+    if (from > 0 && to > 0 && from > to) return json({ error: "from must not be after to" }, 400, origin, log);
     // Page size is client-selectable (Admin Settings → Behavior). Defaults to
     // the previous hardcoded 50 so existing links are unchanged.
     const limit = clampPageSize(url.searchParams.get("limit"), 50);
@@ -4234,22 +4244,27 @@ function parseAuditDetail(raw: unknown): unknown {
     }
     if (request.method === "POST") {
       const body = await readJson(request);
-      const val = validate(body, [{ field: "url", type: "string", required: true, min: 1, max: 2048 }, { field: "events", type: "string", required: true, min: 2 }, { field: "secret", type: "string", min: 1, max: 512 }]);
+      const val = validate(body, [{ field: "url", type: "string", required: true, min: 1, max: 2048 }, { field: "events", type: "string", required: true, min: 2, max: 1024 }, { field: "secret", type: "string", min: 1, max: 512 }]);
       if (!val.valid) return json({ error: val.errors.join("; ") }, 400, origin, log);
       const webhookCheck = validWebhookUrl(body.url);
       if (!webhookCheck.ok) return json({ error: webhookCheck.reason }, 400, origin, log);
-      let eventsList: unknown;
-      try { eventsList = JSON.parse(body.events); } catch { return json({ error: "events must be a JSON array string" }, 400, origin, log); }
-      if (!Array.isArray(eventsList) || !eventsList.every((e) => typeof e === "string")) {
-        return json({ error: "events must be a JSON array of event names" }, 400, origin, log);
-      }
+      // Empty/unknown/duplicate events saved a hook that could never fire
+      // as registered; `enabled: false` was ignored and the hook went
+      // live; a blank secret became the HMAC key. Refuse all three
+      // before the insert, and store the canonical event list.
+      const eventsList = parseWebhookEvents(body.events);
+      if (!eventsList) return json({ error: `events must be a JSON array naming each of ${WEBHOOK_EVENT_NAMES.join(", ")} at most once` }, 400, origin, log);
+      const enabled = parseBooleanFlag(body.enabled, true);
+      if (enabled === null) return json({ error: "enabled must be a boolean" }, 400, origin, log);
+      if (typeof body.secret === "string" && !body.secret.trim()) return json({ error: "secret must not be blank" }, 400, origin, log);
+      const eventsJson = JSON.stringify(eventsList);
       const webhookMinted = await insertUnlessDeleting((guard) => env.DB.prepare(
-        `INSERT INTO webhooks (id, url, events, secret, enabled, created_by, created_at) SELECT ?, ?, ?, ?, 1, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
+        `INSERT INTO webhooks (id, url, events, secret, enabled, created_by, created_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
       ).bind(...(guard
-        ? [id(), body.url, body.events, body.secret || null, session.user.id, now(), session.user.id]
-        : [id(), body.url, body.events, body.secret || null, session.user.id, now()])).run());
+        ? [id(), body.url, eventsJson, body.secret || null, enabled ? 1 : 0, session.user.id, now(), session.user.id]
+        : [id(), body.url, eventsJson, body.secret || null, enabled ? 1 : 0, session.user.id, now()])).run());
       if (!webhookMinted) return forbidden();
-      await auditLog(env, session.user.id, "create_webhook", null, { url: body.url, events: body.events }, log);
+      await auditLog(env, session.user.id, "create_webhook", null, { url: body.url, events: eventsJson, enabled }, log);
       return json({ ok: true }, 201, origin, log);
     }
   }

@@ -1571,8 +1571,13 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
   // that refuses a call cannot disagree. One grouped scan per prefix rather
   // than a new table: the ledger is already the record of what was spent.
   if (request.method === "GET" && url.pathname === "/v1/admin/ai/usage/daily") {
-    const requestedDays = Number(url.searchParams.get("days") ?? 14);
-    const days = Number.isFinite(requestedDays) ? Math.min(30, Math.max(7, Math.floor(requestedDays))) : 14;
+    // Garbage read as 14 and out-of-range clamped (1 -> 7, 90 -> 30): the
+    // chart answered ok for a window nobody asked for.
+    const rawDays = url.searchParams.get("days");
+    if (rawDays !== null && (!/^\d+$/.test(rawDays) || Number(rawDays) < 7 || Number(rawDays) > 30)) {
+      return json({ error: "days must be an integer from 7 to 30" }, 400, origin, log);
+    }
+    const days = rawDays === null ? 14 : Number(rawDays);
     const settings = readAiSettings(await ctx.readConfig().catch(() => null));
     const cap = settings.caps?.instanceUsdPerDay ?? null;
     const today = new Date();

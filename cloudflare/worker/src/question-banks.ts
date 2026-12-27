@@ -968,7 +968,12 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
       where.push("stem LIKE ? ESCAPE '\\'");
       binds.push(`%${escapeLike(q)}%`);
     }
-    if (status && QUESTION_BANK_STATUSES.includes(status as any)) {
+    // An unknown status used to drop the filter and list every question
+    // answering ok — the wider result, not the queue asked for.
+    if (status && !QUESTION_BANK_STATUSES.includes(status as any)) {
+      return ctx.json({ error: `status must be ${QUESTION_BANK_STATUSES.join(", ")}` }, 400, ctx.origin, ctx.log);
+    }
+    if (status) {
       where.push("status = ?");
       binds.push(status);
     }

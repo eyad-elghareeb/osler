@@ -247,6 +247,7 @@ export function AuditLogTable() {
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t("admin.audit.searchPlaceholder")}
               aria-label={t("admin.audit.searchPlaceholder")}
+              maxLength={100}
               className="w-full ps-8 pe-7 h-9"
             />
             {query && (
