@@ -47,9 +47,9 @@ eq(clientBytes, workerBytes, "the browser and the MCP path accept the same maxim
 
 // --- the page cap ----------------------------------------------------------
 eq(DEFAULT_MAX_PAGES, 120, "the browser defaults to 120 pages");
-const mcpDefault = numericLiteral(TOOLS, /clampInt\(args\?\.maxPages, (\d+), \d+\)/, "the MCP page default");
+const mcpDefault = numericLiteral(TOOLS, /parseWindowArg\("maxPages", args\?\.maxPages, 1, \d+, (\d+)\)/, "the MCP page default");
 eq(mcpDefault, DEFAULT_MAX_PAGES, "and the MCP tools default to the same page count");
-const mcpCeiling = numericLiteral(TOOLS, /clampInt\(args\?\.maxPages, \d+, (\d+)\)/, "the MCP page ceiling");
+const mcpCeiling = numericLiteral(TOOLS, /parseWindowArg\("maxPages", args\?\.maxPages, 1, (\d+), \d+\)/, "the MCP page ceiling");
 ok(mcpCeiling >= mcpDefault, "the MCP ceiling is not below its default");
 
 // Both paths must report the same three fields, because the parsers and the

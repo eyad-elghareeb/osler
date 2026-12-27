@@ -11,7 +11,7 @@ import type { McpEnv, TokenScope } from "./auth";
 import { decodePdfInput, extractPdfPages } from "./pdf-text";
 import { parseMcqText, parseWrittenText } from "./pdf-structure";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT } from "../backfill-adopt";
-import { clampInt, r2KeyTooLong, bytesToDataUri, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape, CATEGORY_TYPE_MAP } from "../r2-keys";
+import { r2KeyTooLong, bytesToDataUri, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape, CATEGORY_TYPE_MAP } from "../r2-keys";
 import { diffPublishedBodies, recordContentEditEvent } from "../content-edit-events";
 import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
 import { sha1Hex, syncDraftFromLive } from "../publish-guard";
@@ -1052,6 +1052,22 @@ function parseMaxCharsArg(value: unknown, max?: number): number | undefined {
   return value;
 }
 
+/** A window argument (limit/page/days/offset/…) off the wire: absent is
+ *  the documented default, an in-range integer is itself, and every
+ *  other present spelling refuses. These used to clamp or fall back —
+ *  limit:999 read 100 rows, limit:"10"/1.5/null read the default,
+ *  page:0 read page 1, maxPages:-5 read the full parse — answering ok
+ *  for a window the caller never asked for. The HTTP windows learned
+ *  to refuse in rounds 75-77; this is the MCP twin, shared by the
+ *  authoring, student and admin suites so they cannot drift apart. */
+export function parseWindowArg(name: string, value: unknown, min: number, max: number, fallback: number): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max) {
+    throw new ToolError(`${name} must be an integer from ${min} to ${max} — omit it for the default (${fallback})`);
+  }
+  return value;
+}
+
 /** The pointer and the cap are two different selectors for one read:
  *  together, one of them would be silently ignored. */
 function parseBodySelectors(args: any): { pointer: string; maxChars: number | undefined } {
@@ -1674,8 +1690,9 @@ export const TOOLS: ToolDef[] = [
       if (args?.cohortId !== undefined && (typeof args.cohortId !== "string" || !args.cohortId.trim())) throw new ToolError("cohortId must be a non-empty string");
       if (args?.semesterId !== undefined && (typeof args.semesterId !== "string" || !args.semesterId.trim())) throw new ToolError("semesterId must be a non-empty string");
       const like = typeof args?.q === "string" && args.q.trim() ? `%${escapeLike(args.q.trim())}%` : null;
-      const limit = clampInt(args?.limit, 50, 100);
-      const offset = (clampInt(args?.page, 1, 100000) - 1) * limit;
+      const limit = parseWindowArg("limit", args?.limit, 1, 100, 50);
+      const page = parseWindowArg("page", args?.page, 1, 100000, 1);
+      const offset = (page - 1) * limit;
       const where: string[] = [];
       const params: unknown[] = [];
 
@@ -1735,7 +1752,7 @@ export const TOOLS: ToolDef[] = [
           .bind(...params)
           .first<{ n: number }>(),
       ]);
-      return { items: rows.results ?? [], total: total?.n ?? 0, page: clampInt(args?.page, 1, 100000), limit };
+      return { items: rows.results ?? [], total: total?.n ?? 0, page, limit };
     },
   },
   {
@@ -2339,8 +2356,8 @@ export const TOOLS: ToolDef[] = [
       required: ["pdfDataUri"],
     },
     async run(_ctx, args) {
+      const maxPages = parseWindowArg("maxPages", args?.maxPages, 1, 400, 120);
       const bytes = decodePdfInput(String(args?.pdfDataUri ?? ""));
-      const maxPages = clampInt(args?.maxPages, 120, 400);
       const result = await extractPdfPages(bytes, maxPages);
       const likelyScanned = result.pages.every((p) => !p.trim());
       return {
@@ -2367,8 +2384,8 @@ export const TOOLS: ToolDef[] = [
       required: ["pdfDataUri"],
     },
     async run(_ctx, args) {
+      const maxPages = parseWindowArg("maxPages", args?.maxPages, 1, 400, 120);
       const bytes = decodePdfInput(String(args?.pdfDataUri ?? ""));
-      const maxPages = clampInt(args?.maxPages, 120, 400);
       const result = await extractPdfPages(bytes, maxPages);
       const parsed = parseMcqText(result.pages);
       return {
@@ -2395,8 +2412,8 @@ export const TOOLS: ToolDef[] = [
       required: ["pdfDataUri"],
     },
     async run(_ctx, args) {
+      const maxPages = parseWindowArg("maxPages", args?.maxPages, 1, 400, 120);
       const bytes = decodePdfInput(String(args?.pdfDataUri ?? ""));
-      const maxPages = clampInt(args?.maxPages, 120, 400);
       const result = await extractPdfPages(bytes, maxPages);
       const parsed = parseWrittenText(result.pages);
       return {
@@ -3307,13 +3324,13 @@ export const TOOLS: ToolDef[] = [
       if (!parsedScope) throw new ToolError("prefix required, e.g. content-files/qbank/cardio/");
       const scope = parsedScope.scope;
       const seg = parsedScope.cat;
-      const perRun = clampInt(args?.limit, 20, 40);
+      const perRun = parseWindowArg("limit", args?.limit, 1, 40, 20);
       // Generous, because a Workers Free instance adopts only a handful of packs per
       // run where a paid one adopts 40 — a 200-pack folder needs ~50 runs there.
       // Each run is one HTTP round trip and the whole point of this tool is that
       // agents do NOT hand-loop, so a low cap just pushes the loop onto the
       // caller. Matches the admin client's auto-looper backstop.
-      const runs = clampInt(args?.maxRuns, 25, 200);
+      const runs = parseWindowArg("maxRuns", args?.maxRuns, 1, 200, 25);
       const reserve = opReserve(ctx.ledger.cap);
       let backfilled = 0;
       let existing = 0;
@@ -3431,14 +3448,16 @@ export const TOOLS: ToolDef[] = [
       if (!parsedScope) throw new ToolError("prefix required, e.g. content-files/qbank/cardio/");
       const scope = parsedScope.scope;
       const seg = parsedScope.cat;
-      const maxFiles = clampInt(args?.limit, 20, 40);
+      const maxFiles = parseWindowArg("limit", args?.limit, 1, 40, 20);
       const reserve = opReserve(ctx.ledger.cap);
       const keys: string[] = [];
       // Cursor-resumed listing: rescan-from-top only when something seen was
       // left unadopted (registry makes re-seen keys harmless); otherwise
       // resume past fully-processed keys. The listing may spend only a
       // quarter of the ledger — see listingPageCap.
-      let cursor: string | undefined = typeof args?.cursor === "string" && args.cursor ? args.cursor : undefined;
+      // A non-string cursor used to rescan from the top answering ok.
+      if (args?.cursor !== undefined && (typeof args.cursor !== "string" || !args.cursor)) throw new ToolError("cursor must be a non-empty string — omit it to start from the top");
+      let cursor: string | undefined = args?.cursor;
       let truncated = false;
       let nextCursor: string | undefined = undefined;
       for (let page = 0; page < listingPageCap(ctx.ledger, reserve); page++) {
@@ -3539,7 +3558,7 @@ export const TOOLS: ToolDef[] = [
       }
       const from = parsed.from;
       const to = parsed.to;
-      const maxKeys = clampInt(args?.limit, 15, 40);
+      const maxKeys = parseWindowArg("limit", args?.limit, 1, 40, 15);
       const reserve = opReserve(ctx.ledger.cap);
       let copied = 0;
       let skippedLongKeys = 0;
@@ -3550,7 +3569,9 @@ export const TOOLS: ToolDef[] = [
       if (overwrite === null) throw new ToolError("overwrite must be a boolean");
       let skippedExisting = 0;
       let overwritten = 0;
-      let cursor: string | undefined = typeof args?.cursor === "string" && args.cursor ? args.cursor : undefined;
+      // A non-string cursor used to rescan from the top answering ok.
+      if (args?.cursor !== undefined && (typeof args.cursor !== "string" || !args.cursor)) throw new ToolError("cursor must be a non-empty string — omit it to start from the top");
+      let cursor: string | undefined = args?.cursor;
       let complete = false;
       // Same in-flight marker as the HTTP route: while it sits in the
       // destination, a manifest rebuild for that category refuses, so a copy
@@ -3702,6 +3723,17 @@ export const TOOLS: ToolDef[] = [
       const dot = base.lastIndexOf(".");
       const sidecarKey = `content-files/library/${dir}${dot > 0 ? base.slice(0, dot) : base}.meta.json`;
 
+      // Present-but-unusable fields refuse before any read/write: a
+      // numeric title was coerced, readTimeMin clamped, a non-array
+      // tags / unknown lang silently dropped, all answering ok.
+      for (const field of ["title", "specialty", "system"] as const) {
+        if (args[field] !== undefined && typeof args[field] !== "string") throw new ToolError(`${field} must be a string`);
+      }
+      if (args.readTimeMin !== undefined) parseWindowArg("readTimeMin", args.readTimeMin, 1, 600, 5);
+      if (args.tags !== undefined && (!Array.isArray(args.tags) || args.tags.some((t: unknown) => typeof t !== "string"))) {
+        throw new ToolError("tags must be an array of strings");
+      }
+      if (args.lang !== undefined && args.lang !== "en" && args.lang !== "ar") throw new ToolError('lang must be "en" or "ar"');
       const existingRaw = await ctx.r2Get(sidecarKey);
       let meta: Record<string, any> = {};
       if (existingRaw) {
@@ -3709,12 +3741,12 @@ export const TOOLS: ToolDef[] = [
           meta = JSON.parse(existingRaw);
         } catch {}
       }
-      if (args.title !== undefined) meta.title = String(args.title).trim();
-      if (args.specialty !== undefined) meta.specialty = String(args.specialty).trim();
-      if (args.system !== undefined) meta.system = String(args.system).trim();
-      if (args.readTimeMin !== undefined) meta.readTimeMin = clampInt(args.readTimeMin, 5, 600);
-      if (Array.isArray(args.tags)) meta.tags = args.tags.map(String).filter(Boolean);
-      if (args.lang === "en" || args.lang === "ar") meta.lang = args.lang;
+      if (args.title !== undefined) meta.title = args.title.trim();
+      if (args.specialty !== undefined) meta.specialty = args.specialty.trim();
+      if (args.system !== undefined) meta.system = args.system.trim();
+      if (args.readTimeMin !== undefined) meta.readTimeMin = args.readTimeMin;
+      if (args.tags !== undefined) meta.tags = args.tags.filter(Boolean);
+      if (args.lang !== undefined) meta.lang = args.lang;
 
       const payload = JSON.stringify(meta, null, 2);
       await ctx.r2Put(sidecarKey, payload, "application/json");
@@ -3773,7 +3805,7 @@ export const TOOLS: ToolDef[] = [
         sql += " AND language = ?";
         params.push(languageFilter);
       }
-      const limit = clampInt(args?.limit, 50, 100);
+      const limit = parseWindowArg("limit", args?.limit, 1, 100, 50);
       sql += " ORDER BY updated_at DESC LIMIT ?";
       params.push(limit);
       const rows = await ctx.env.DB.prepare(sql).bind(...params).all();
@@ -4012,8 +4044,11 @@ export const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       requireAdmin(ctx, "get_audit_trail");
       if (!ctx.getAuditTrail) throw new ToolError("Audit trail not wired on this host");
-      const page = clampInt(args?.page, 1, 100000);
-      const action = typeof args?.action === "string" && args.action.trim() ? args.action.trim() : undefined;
+      const page = parseWindowArg("page", args?.page, 1, 100000, 1);
+      // A non-string/blank action used to drop the filter and list every
+      // action answering ok.
+      if (args?.action !== undefined && (typeof args.action !== "string" || !args.action.trim())) throw new ToolError("action must be a non-empty string — omit it to list every action");
+      const action = typeof args?.action === "string" ? args.action.trim() : undefined;
       const { items, total } = await ctx.getAuditTrail({ page, action });
       return { page, total, count: items.length, items };
     },
@@ -4030,7 +4065,9 @@ export const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       requireAdmin(ctx, "get_analytics_overview");
       if (!ctx.getAnalyticsOverview) throw new ToolError("Analytics store not wired on this host");
-      const days = [1, 7, 30].includes(Number(args?.days)) ? Number(args.days) : 7;
+      // days:14/"7"/null used to read a 7-day window answering ok.
+      if (args?.days !== undefined && args.days !== 1 && args.days !== 7 && args.days !== 30) throw new ToolError("days must be 1, 7 or 30 — omit it for the default (7)");
+      const days = args?.days ?? 7;
       return { days, ...(await ctx.getAnalyticsOverview(days)) };
     },
   },
@@ -4047,8 +4084,8 @@ export const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       requireAdmin(ctx, "get_js_errors");
       if (!ctx.getJsErrors) throw new ToolError("Analytics store not wired on this host");
-      const days = clampInt(args?.days, 7, 30);
-      const limit = clampInt(args?.limit, 20, 100);
+      const days = parseWindowArg("days", args?.days, 1, 30, 7);
+      const limit = parseWindowArg("limit", args?.limit, 1, 100, 20);
       const items = await ctx.getJsErrors({ since: Date.now() - days * 86_400_000, limit });
       return { days, count: items.length, items };
     },
@@ -4079,7 +4116,7 @@ export const TOOLS: ToolDef[] = [
       if (category === null && args?.category !== undefined) throw new ToolError("category must be bug, content, feature or other");
       if (args?.q !== undefined && (typeof args.q !== "string" || args.q.trim().length > 100)) throw new ToolError("q must be a string of at most 100 characters");
       const q = typeof args?.q === "string" && args.q.trim() ? args.q.trim() : null;
-      const limit = clampInt(args?.limit, 20, 50);
+      const limit = parseWindowArg("limit", args?.limit, 1, 50, 20);
       const where = ["deleted_at IS NULL"];
       const params: unknown[] = [];
       if (status) { where.push("status = ?"); params.push(status); }
