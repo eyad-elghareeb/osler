@@ -787,15 +787,18 @@ async function pokeContentVersion(env: Env, version: string): Promise<void> {
   try {
     // Membership, not home batch: a student active in a group cohort
     // whose account lives in batch 61 must still hear that the group's
-    // content moved. The legacy home-cohort clause stays for accounts
-    // with no membership row (pre-multi-membership instances).
+    // content moved. The legacy home-cohort clause stays only for
+    // accounts with no membership row in that cohort — a left row is a
+    // removal, and poking them would announce another batch's content.
     const active = await env.DB.prepare(
       `SELECT DISTINCT s.user_id FROM sessions s JOIN users u ON u.id = s.user_id
         WHERE s.revoked_at IS NULL AND s.expires_at > ?
-          AND (u.cohort_id = ? OR EXISTS (
+          AND ((u.cohort_id = ? AND NOT EXISTS (
+            SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ?))
+            OR EXISTS (
             SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ? AND uc.left_at IS NULL))
         LIMIT ?`,
-    ).bind(Date.now(), cohortOf(env), cohortOf(env), MAX_REALTIME_POKE_FANOUT).all<{ user_id: string }>()
+    ).bind(Date.now(), cohortOf(env), cohortOf(env), cohortOf(env), MAX_REALTIME_POKE_FANOUT).all<{ user_id: string }>()
       .catch(() => env.DB.prepare(
         "SELECT DISTINCT s.user_id FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.revoked_at IS NULL AND s.expires_at > ? AND u.cohort_id = ? LIMIT ?",
       ).bind(Date.now(), cohortOf(env), MAX_REALTIME_POKE_FANOUT).all<{ user_id: string }>());

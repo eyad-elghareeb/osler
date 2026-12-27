@@ -85,9 +85,15 @@ export function usersCohortPredicate(
   const home = cohorts.length === 1 ? "users.cohort_id = ?" : `users.cohort_id IN (${marks})`;
   if (!membership) return { clause: ` AND ${home}`, params: [...cohorts] };
   const member = cohorts.length === 1 ? "uc.cohort_id = ?" : `uc.cohort_id IN (${marks})`;
+  // The home column answers ONLY for an account with no membership row
+  // in the named cohorts. A row that exists and was left is a removal:
+  // `home OR live-membership` resurrected it, listing (and exposing to a
+  // batch admin) a student an admin had unchecked from that batch.
   return {
-    clause: ` AND (${home} OR EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = users.id AND ${member} AND uc.left_at IS NULL))`,
-    params: [...cohorts, ...cohorts],
+    clause:
+      ` AND ((${home} AND NOT EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = users.id AND ${member}))` +
+      ` OR EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = users.id AND ${member} AND uc.left_at IS NULL))`,
+    params: [...cohorts, ...cohorts, ...cohorts],
   };
 }
 
