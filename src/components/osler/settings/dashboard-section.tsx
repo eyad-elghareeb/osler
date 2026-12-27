@@ -40,6 +40,19 @@ export function DashboardSettingsSection() {
   };
 
   const sectionName = (id: DashSection) => t(`dash.section.${id}` as never);
+  // Screen readers get the new position, not just a silently swapped row:
+  // the focused button keeps its label after a move, so without this the
+  // student hears nothing change.
+  const [announcement, setAnnouncement] = React.useState("");
+  const onMove = (id: DashSection, idx: number, dir: -1 | 1) => {
+    const next = idx + dir;
+    if (next < 0 || next >= order.length) return;
+    moveSection(id, dir);
+    const message = t("dash.movedSection", { name: sectionName(id), position: next + 1, total: order.length });
+    // Alternate a trailing nbsp so moving a row back to a position it just
+    // announced still re-announces instead of diffing to no change.
+    setAnnouncement((prev) => (prev.endsWith("\u00a0") ? message : `${message}\u00a0`));
+  };
 
   return (
     <div className="space-y-4">
@@ -49,12 +62,13 @@ export function DashboardSettingsSection() {
             <h2 className="text-base font-semibold">{t("settings.dashboard.title")}</h2>
             <p className="mt-1 text-sm text-muted-foreground">{t("dash.customizeHint")}</p>
           </div>
-          <Button size="sm" variant="outline" onClick={() => navigate("dashboard")}>
+          <Button size="sm" variant="outline" className="h-10" onClick={() => navigate("dashboard")}>
             <LayoutDashboard className="size-3.5 me-1.5" />
             {t("settings.dashboard.open")}
           </Button>
         </div>
 
+        <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
         <ul className="mt-4 space-y-1">
           {order.map((id, idx) => {
             const isHidden = hidden.has(id);
@@ -87,28 +101,33 @@ export function DashboardSettingsSection() {
                     </span>
                   )}
                 </span>
+                {/* aria-disabled, never disabled: disabling the focused
+                    button when its row reaches the end drops keyboard
+                    focus to <body>, and the student loses their place. */}
                 <Button
                   size="icon"
                   variant="ghost"
-                  disabled={idx === 0}
-                  onClick={() => moveSection(id, -1)}
+                  aria-disabled={idx === 0 || undefined}
+                  onClick={() => onMove(id, idx, -1)}
                   aria-label={t("dash.moveUp", { name: sectionName(id) })}
+                  className={idx === 0 ? "opacity-40" : undefined}
                 >
                   <ArrowUp className="size-3.5" />
                 </Button>
                 <Button
                   size="icon"
                   variant="ghost"
-                  disabled={idx === order.length - 1}
-                  onClick={() => moveSection(id, 1)}
+                  aria-disabled={idx === order.length - 1 || undefined}
+                  onClick={() => onMove(id, idx, 1)}
                   aria-label={t("dash.moveDown", { name: sectionName(id) })}
+                  className={idx === order.length - 1 ? "opacity-40" : undefined}
                 >
                   <ArrowDown className="size-3.5" />
                 </Button>
                 <Button
                   size="sm"
                   variant="ghost"
-                  aria-pressed={!isHidden}
+                  data-dash-shown={!isHidden}
                   onClick={() => toggleSection(id)}
                   aria-label={t(isHidden ? "dash.showSection" : "dash.hideSection", { name: sectionName(id) })}
                   className="h-10 min-w-20 justify-start"

@@ -7,9 +7,10 @@
  * dashboard the student already arranged, or a corrupt value could blank
  * the page — both invisible until a student opens the dashboard.
  */
-const CLAIM = "runs: parseDashLayout over default, pre-extra, shown-extra, and corrupt stored layouts";
+const CLAIM = "runs: parseDashLayout over default, pre-extra, shown-extra, and corrupt stored layouts; dashboard settings rows keep focus at the ends and announce moves";
 import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 
 const OUT = "out/.dashboard-layout.cjs";
 runNpx(
@@ -60,6 +61,15 @@ eq(layout(JSON.stringify({ order: "stats", hidden: "due" })), layout(null),
 const custom = { order: ["weekly", "stats", "due"], hidden: new Set(["stats"]) };
 eq(layout(L.serializeDashLayout(custom)).order.slice(0, 3), ["weekly", "stats", "due"],
   "serialize/parse round-trips the order");
+
+/* ── settings rows: focus, announcement, honest toggle semantics ─────── */
+const section = readFileSync("src/components/osler/settings/dashboard-section.tsx", "utf8");
+if (/(?<!aria-)disabled=\{idx/.test(section)) failures.push("boundary move buttons must not use disabled (drops keyboard focus to body)");
+if (!section.includes("aria-disabled")) failures.push("boundary move buttons need aria-disabled");
+if (!section.includes('aria-live="polite"') || !section.includes("dash.movedSection")) failures.push("moves must announce the new position");
+if (section.includes("aria-pressed")) failures.push("show/hide toggle must not carry aria-pressed beside its Hide/Show action label");
+const cards = readFileSync("src/components/osler/dashboard-extra-cards.tsx", "utf8");
+if (!cards.includes("dash.extra.examsDisabled")) failures.push("exams card must say when the exam engine is off, not claim no exams");
 
 if (failures.length) {
   console.error(`FAIL - ${failures.length} dashboard-layout problem(s):`);
