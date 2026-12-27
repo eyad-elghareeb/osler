@@ -286,6 +286,19 @@ export function GlobalSearchPanel({
   // Flat list of results for keyboard navigation (preserves group order).
   const flat = React.useMemo(() => visibleGroups.flatMap((g) => g.items), [visibleGroups]);
 
+  // "1 result(s)" is not a sentence in either language, and Arabic needs
+  // four forms (نتيجة واحدة / نتيجتان / ٣ نتائج / ١١ نتيجة). Pick by the
+  // language's own plural rules instead of one string for every count.
+  const countLabel = React.useMemo(() => {
+    const category = new Intl.PluralRules(lang).select(results.length);
+    const key = {
+      one: "search.countResultsOne",
+      two: "search.countResultsTwo",
+      few: "search.countResultsFew",
+    }[category as "one" | "two" | "few"] ?? "search.countResultsOther";
+    return t(key as never, { n: results.length });
+  }, [lang, results.length, t]);
+
   // Combobox semantics: the input owns the listbox, arrow keys move the
   // active option without moving focus, and aria-activedescendant is how a
   // screen reader hears which row Enter would open. Without it the
@@ -702,6 +715,15 @@ export function GlobalSearchPanel({
       {/* Keyboard footer — desktop only (hidden on mobile sheet). The count
           reflects total matches across groups, which can exceed the capped
           rows rendered above. */}
+      {/* The count is announced, not just painted: a screen-reader user
+          typing in the combobox otherwise hears options appear with no
+          idea how many matched. The sheet has no footer, so there the
+          live region is visually hidden. */}
+      {flat.length > 0 && isSheet && (
+        <span className="sr-only" role="status">
+          {countLabel}
+        </span>
+      )}
       {flat.length > 0 && !isSheet && (
         <div className="border-t border-border px-3 py-1.5 text-2xs text-muted-foreground flex items-center gap-3">
           <span className="flex items-center gap-1">
@@ -713,7 +735,9 @@ export function GlobalSearchPanel({
             <kbd className="px-1 py-0.5 rounded border border-border">↵</kbd>
             {t("common.confirm")}
           </span>
-          <span className="ms-auto">{t("search.countResults", { n: results.length })}</span>
+          <span className="ms-auto" role="status">
+            {countLabel}
+          </span>
         </div>
       )}
     </div>
