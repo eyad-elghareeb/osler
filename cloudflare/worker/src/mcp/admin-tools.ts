@@ -26,6 +26,7 @@ import { planUndo, undoCategories, type BatchItemFacts } from "../content-batch-
 import { effectiveRole, parseScopes, ROLES, roleWritePlan, type Role } from "../roles";
 import { syncMembership, syncStaffGrant } from "../scope-sync";
 import { parseWindowArg, requireConfirmation, ToolError, type McpCtx, type ToolDef } from "./tools";
+import { parseBooleanFlag, parseOptionalEnum } from "../core";
 import { deletionGuardSql, insertUnlessDeleting, revokeApiTokens } from "./auth";
 import { grantView, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, parseGrantInput, targetIsCohortMember, usersCohortPredicate, type ActorScope } from "../staff-scope";
 import { parseCreateSemester, readCohortRegistry } from "../cohort-admin";
@@ -110,6 +111,40 @@ function publicUser(user: any) {
   };
 }
 
+
+/** Round 95 (admin slice): a present-but-unusable selector refuses, it
+ *  never coerces, drops or widens. String(args.id) read id:["u1"] as
+ *  "u1" and executed the role change / session revocation; a blank
+ *  optional batchId/cohortId widened to the unfiltered list; an unknown
+ *  status answered the pending queue. Omitted stays the one spelling
+ *  of "no selector", and documented nulls (update_user cohortId,
+ *  grant_staff cohortId) keep their meaning. Validation runs before
+ *  any database read, so a refused call costs no D1 rows. */
+function refuseUnknown(args: any, allowed: readonly string[]): void {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return;
+  for (const key of Object.keys(args)) {
+    if (!allowed.includes(key)) throw new ToolError(`unknown argument "${key}" — this tool takes ${allowed.length ? allowed.join(", ") : "no arguments"}`);
+  }
+}
+function exactId(args: any, field: string): string {
+  const value = args?.[field];
+  if (typeof value !== "string" || !value || value.trim() !== value) {
+    throw new ToolError(`${field} must be a non-empty string`);
+  }
+  return value;
+}
+function optionalExactId(args: any, field: string): string | undefined {
+  return args?.[field] === undefined ? undefined : exactId(args, field);
+}
+/** A present null is not "omitted" in this suite unless the tool
+ *  documents it as such; the shared panel parsers read null as absent,
+ *  so the MCP layer refuses it before dispatch. */
+function refuseNulls(args: any, fields: readonly string[]): void {
+  for (const field of fields) {
+    if (args?.[field] === null) throw new ToolError(`${field} must not be null — omit it instead`);
+  }
+}
+
 const USER_COLUMNS = "id, username, display_name, role, email, cohort_id, created_at, updated_at";
 
 export const ADMIN_TOOLS: ToolDef[] = [
@@ -131,13 +166,14 @@ export const ADMIN_TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
+      refuseUnknown(args, ["q", "role", "sort", "page", "limit", "cohortId"]);
       const page = parseWindowArg("page", args?.page, 1, 100000, 1);
       const limit = parseWindowArg("limit", args?.limit, 1, 100, 25);
       // Present-but-unusable filters used to drop and widen the list.
-      if (args?.q !== undefined && typeof args.q !== "string") throw new ToolError("q must be a string");
+      if (args?.q !== undefined && (typeof args.q !== "string" || !args.q.trim())) throw new ToolError("q must be a non-empty string — omit it for every account");
       if (args?.role !== undefined && !(ROLES as readonly string[]).includes(args.role)) throw new ToolError(`role must be one of ${ROLES.join(", ")}`);
       if (args?.sort !== undefined && !["newest", "oldest", "name", "updated"].includes(args.sort)) throw new ToolError("sort must be newest, oldest, name or updated");
-      if (args?.cohortId !== undefined && (typeof args.cohortId !== "string" || !args.cohortId.trim())) throw new ToolError("cohortId must be a non-empty string — omit it for every cohort you manage");
+      optionalExactId(args, "cohortId");
       const actor = await requireBatchAdmin(ctx);
       const where: string[] = [];
       const binds: unknown[] = [];
@@ -188,15 +224,14 @@ export const ADMIN_TOOLS: ToolDef[] = [
       required: ["id"],
     },
     async run(ctx, args) {
+      refuseUnknown(args, ["id"]);
+      const id = exactId(args, "id");
       const actor = await requireBatchAdmin(ctx);
-      const id = String(args?.id ?? "").trim();
-      if (!id) throw new ToolError("id is required");
       if (!(await targetInBatches(ctx, actor, id))) throw new ToolError("User not found");
       const user = await ctx.env.DB.prepare(
         "SELECT u.*, (SELECT group_concat(scope) FROM user_scopes WHERE user_id = u.id) AS _scopes FROM users u WHERE u.id = ?",
       ).bind(id).first<any>();
       if (!user) throw new ToolError("User not found");
-      const currentRole = effectiveRole(user.role, parseScopes(user._scopes));
       const [sessions, content] = await Promise.all([
         ctx.env.DB.prepare("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?").bind(id, Date.now()).first<{ n: number }>(),
         actor.isInstance
@@ -230,9 +265,9 @@ export const ADMIN_TOOLS: ToolDef[] = [
       required: ["id"],
     },
     async run(ctx, args) {
+      refuseUnknown(args, ["id", "displayName", "cohortId", "role"]);
+      const id = exactId(args, "id");
       const actor = await requireBatchAdmin(ctx);
-      const id = String(args?.id ?? "").trim();
-      if (!id) throw new ToolError("id is required");
       if (!(await targetInBatches(ctx, actor, id))) throw new ToolError("User not found");
       const user = await ctx.env.DB.prepare(
         "SELECT u.*, (SELECT group_concat(scope) FROM user_scopes WHERE user_id = u.id) AS _scopes FROM users u WHERE u.id = ?",
@@ -243,8 +278,8 @@ export const ADMIN_TOOLS: ToolDef[] = [
 
       // Role first: it is the field with the blast radius.
       let newRole: string = currentRole;
-      if (args?.role !== undefined && args?.role !== null) {
-        const wanted = String(args.role);
+      if (args?.role !== undefined) {
+        const wanted = args.role;
         if (wanted === "admin") {
           throw new ToolError("This tool cannot grant the admin role. Promote an account to admin in the panel, where the change is deliberate and visible.");
         }
@@ -260,7 +295,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
         newRole = wanted;
       }
 
-      if (args?.displayName !== undefined && args?.displayName !== null &&
+      if (args?.displayName !== undefined &&
           (typeof args.displayName !== "string" || !args.displayName.trim() || args.displayName.trim().length > 80)) {
         throw new ToolError("displayName must contain 1-80 characters");
       }
@@ -269,7 +304,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
       let cohortId = user.cohort_id?.trim() || "default";
       if (args?.cohortId !== undefined) {
         if (args.cohortId === null) cohortId = "default";
-        else if (typeof args.cohortId === "string" && args.cohortId.trim().length > 0 && args.cohortId.trim().length <= 80) cohortId = args.cohortId.trim();
+        else if (typeof args.cohortId === "string" && args.cohortId.trim() === args.cohortId && args.cohortId.length > 0 && args.cohortId.length <= 80) cohortId = args.cohortId;
         else throw new ToolError("cohortId must be null or 1-80 characters");
       }
 
@@ -325,9 +360,9 @@ export const ADMIN_TOOLS: ToolDef[] = [
       required: ["id"],
     },
     async run(ctx, args) {
+      refuseUnknown(args, ["id"]);
+      const id = exactId(args, "id");
       const actor = await requireBatchAdmin(ctx);
-      const id = String(args?.id ?? "").trim();
-      if (!id) throw new ToolError("id is required");
       if (!(await targetInBatches(ctx, actor, id))) throw new ToolError("User not found");
       const user = await ctx.env.DB.prepare("SELECT id, username FROM users WHERE id = ?").bind(id).first<any>();
       if (!user) throw new ToolError("User not found");
@@ -351,7 +386,8 @@ export const ADMIN_TOOLS: ToolDef[] = [
     description:
       "The 200 most recent invite codes as metadata only — id, the last four characters as a hint, cohort, note, uses/maxUses, expiry, revocation, who minted it. The code itself is never stored, so it can never be listed: a lost code is replaced, not recovered. (Admin only).",
     inputSchema: { type: "object", properties: {} },
-    async run(ctx) {
+    async run(ctx, args) {
+      refuseUnknown(args, []);
       const actor = await requireBatchAdmin(ctx);
       const scope = batchesClause(actor, "cohort_id");
       const rows = await ctx.env.DB.prepare(
@@ -393,6 +429,15 @@ export const ADMIN_TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
+      refuseUnknown(args, ["cohortId", "semesterId", "note", "maxUses", "expiresInDays"]);
+      refuseNulls(args, ["cohortId", "semesterId", "note", "maxUses", "expiresInDays"]);
+      optionalExactId(args, "cohortId");
+      optionalExactId(args, "semesterId");
+      for (const field of ["maxUses", "expiresInDays"] as const) {
+        if (args?.[field] !== undefined && (typeof args[field] !== "number" || !Number.isInteger(args[field]))) {
+          throw new ToolError(`${field} must be a whole number`);
+        }
+      }
       const actor = await requireBatchAdmin(ctx);
       const parsed = parseMintInvite(args ?? {}, Date.now());
       if (!parsed.ok) throw new ToolError(parsed.error);
@@ -429,9 +474,9 @@ export const ADMIN_TOOLS: ToolDef[] = [
       required: ["id"],
     },
     async run(ctx, args) {
+      refuseUnknown(args, ["id"]);
+      const id = exactId(args, "id");
       const actor = await requireBatchAdmin(ctx);
-      const id = String(args?.id ?? "").trim();
-      if (!id) throw new ToolError("id is required");
       const invite = await ctx.env.DB.prepare("SELECT cohort_id FROM invites WHERE id = ?").bind(id).first<any>().catch(() => null);
       if (invite && !actor.canManageBatch(invite.cohort_id)) throw new ToolError("No such invite, or it is already revoked");
       const result: any = await ctx.env.DB.prepare("UPDATE invites SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(Date.now(), id).run();
@@ -452,8 +497,11 @@ export const ADMIN_TOOLS: ToolDef[] = [
       properties: { status: { type: "string", enum: ["pending", "all"], description: "Which requests to list (default pending)" } },
     },
     async run(ctx, args) {
+      refuseUnknown(args, ["status"]);
+      const status = parseOptionalEnum(args?.status, ["pending", "all"] as const);
+      if (status === null) throw new ToolError("status must be pending or all");
       const actor = await requireBatchAdmin(ctx);
-      const onlyPending = args?.status !== "all";
+      const onlyPending = status !== "all";
       const scope = batchesClause(actor, "cohort_id", true);
       const rows = await ctx.env.DB.prepare(
         onlyPending
@@ -473,20 +521,25 @@ export const ADMIN_TOOLS: ToolDef[] = [
       properties: {
         id: str("Access request id from list_access_requests"),
         decision: { type: "string", enum: ["approve", "deny"], description: "approve mints a single-use invite; deny closes the request" },
+        cohortId: str("Cohort the approved invite lands in (default: the request's cohort)"),
+        semesterId: str("Semester inside that cohort the approved invite lands in"),
       },
       required: ["id", "decision"],
     },
     async run(ctx, args) {
+      refuseUnknown(args, ["id", "decision", "cohortId", "semesterId"]);
+      const id = exactId(args, "id");
+      const decision = parseOptionalEnum(args?.decision, ["approve", "deny"] as const);
+      if (!decision) throw new ToolError("decision must be approve or deny");
+      const namedCohort = optionalExactId(args, "cohortId");
+      const namedSemester = optionalExactId(args, "semesterId");
       const actor = await requireBatchAdmin(ctx);
-      const id = String(args?.id ?? "").trim();
-      const decision = args?.decision === "approve" ? "approve" : args?.decision === "deny" ? "deny" : "";
-      if (!id || !decision) throw new ToolError("id and decision (approve or deny) are required");
       const row = await ctx.env.DB.prepare("SELECT id, email, cohort_id FROM access_requests WHERE id = ? AND status = 'pending'").bind(id).first<{ id: string; email: string; cohort_id?: string | null }>();
       if (!row) throw new ToolError("No pending request with that id — it may already have been decided");
       if (!actor.isInstance && !actor.canManageBatch(row.cohort_id || "default")) throw new ToolError("That request is outside your batches.");
-      const approveCohort = (typeof args?.cohortId === "string" && args.cohortId.trim()) || row.cohort_id || "default";
+      const approveCohort = namedCohort || row.cohort_id || "default";
       if (!actor.canManageBatch(approveCohort)) throw new ToolError("That cohort is outside your batches.");
-      const approveSemester = typeof args?.semesterId === "string" && args.semesterId.trim() ? args.semesterId.trim() : null;
+      const approveSemester = namedSemester ?? null;
       const stamp = Date.now();
       if (decision === "deny") {
         await ctx.env.DB.prepare("UPDATE access_requests SET status = 'denied', decided_at = ?, decided_by = ? WHERE id = ? AND status = 'pending'").bind(stamp, ctx.userId, id).run();
@@ -520,8 +573,9 @@ export const ADMIN_TOOLS: ToolDef[] = [
       properties: { batchId: str("Optional: list the files of this batch instead of the batch list") },
     },
     async run(ctx, args) {
+      refuseUnknown(args, ["batchId"]);
+      const batchId = optionalExactId(args, "batchId");
       await requireAdminRole(ctx);
-      const batchId = String(args?.batchId ?? "").trim();
       if (batchId) {
         const batch = await ctx.env.DB.prepare("SELECT * FROM content_publish_batches WHERE id = ?").bind(batchId).first<any>();
         if (!batch) throw new ToolError("No such batch");
@@ -560,10 +614,12 @@ export const ADMIN_TOOLS: ToolDef[] = [
       required: ["batchId"],
     },
     async run(ctx, args) {
+      refuseUnknown(args, ["batchId", "confirm", "continueToken"]);
+      const batchId = exactId(args, "batchId");
+      if (parseBooleanFlag(args?.confirm, false) === null) throw new ToolError("confirm must be a boolean");
+      optionalExactId(args, "continueToken");
       await requireAdminRole(ctx);
       if (isManagedOnly(ctx.env as any)) throw new ToolError("Direct R2 operations are disabled in managed-only mode");
-      const batchId = String(args?.batchId ?? "").trim();
-      if (!batchId) throw new ToolError("batchId is required");
       const batch = await ctx.env.DB.prepare("SELECT * FROM content_publish_batches WHERE id = ?").bind(batchId).first<any>();
       if (!batch) throw new ToolError("No such batch");
       if (batch.status === "undone") throw new ToolError("That batch is already undone");
@@ -666,7 +722,8 @@ export const ADMIN_TOOLS: ToolDef[] = [
     description:
       "The cohort/semester registry you may administer: batches with their semesters and member counts. A scoped admin sees only their batches. Also reports your own scope (global or batches) and the active cohort/semester this request resolved to.",
     inputSchema: { type: "object", properties: {} },
-    async run(ctx) {
+    async run(ctx, args) {
+      refuseUnknown(args, []);
       const actor = await loadActorScope(ctx.env.DB, ctx.userId, ctx.role);
       if (!actor.isStaff) throw new ToolError("This action requires a staff grant.");
       const full = await readCohortRegistry(ctx.env.DB);
@@ -692,12 +749,25 @@ export const ADMIN_TOOLS: ToolDef[] = [
         label: str("Display label"),
         listed: { type: "boolean", description: "Show in pickers (default true)" },
         guestOpen: { type: "boolean", description: "Guests may enter (default true)" },
+        id: str("Semester id (default <cohort>-<slug>)"),
+        startsOn: str("First day, YYYY-MM-DD"),
+        endsOn: str("Last day, YYYY-MM-DD"),
+        sortOrder: int("Order in pickers (default 0)"),
       },
       required: ["cohortId", "slug"],
     },
     async run(ctx, args) {
+      refuseUnknown(args, ["cohortId", "slug", "label", "listed", "guestOpen", "id", "startsOn", "endsOn", "sortOrder"]);
+      refuseNulls(args, ["cohortId", "slug", "label", "listed", "guestOpen", "id", "startsOn", "endsOn", "sortOrder"]);
+      const cohortId = exactId(args, "cohortId");
+      if (cohortId !== cohortId.toLowerCase()) throw new ToolError("cohortId must be a lowercase cohort slug");
+      for (const field of ["listed", "guestOpen"] as const) {
+        if (parseBooleanFlag(args?.[field], true) === null) throw new ToolError(`${field} must be a boolean`);
+      }
+      if (args?.sortOrder !== undefined && (typeof args.sortOrder !== "number" || !Number.isInteger(args.sortOrder))) {
+        throw new ToolError("sortOrder must be a whole number");
+      }
       const actor = await requireBatchAdmin(ctx);
-      const cohortId = String(args?.cohortId ?? "").trim().toLowerCase();
       if (!actor.canManageBatch(cohortId)) throw new ToolError("That cohort is outside your batches.");
       const parsed = parseCreateSemester(args ?? {}, cohortId);
       if (!parsed.ok) throw new ToolError(parsed.error);
@@ -726,17 +796,19 @@ export const ADMIN_TOOLS: ToolDef[] = [
       properties: { cohortId: str("Only grants on this cohort"), userId: str("Only grants held by this user") },
     },
     async run(ctx, args) {
+      refuseUnknown(args, ["cohortId", "userId"]);
+      const requested = optionalExactId(args, "cohortId") ?? null;
+      const namedUser = optionalExactId(args, "userId");
       const actor = await loadActorScope(ctx.env.DB, ctx.userId, ctx.role);
       if (!actor.isStaff) throw new ToolError("This action requires a staff grant.");
-      const requested = typeof args?.cohortId === "string" && args.cohortId ? args.cohortId : null;
       if (requested && !actor.scope.global && !actor.covers(requested)) throw new ToolError("That cohort is outside your batches.");
       const scope = batchesClause(actor, "g.cohort_id");
       const globalClause = actor.isInstance ? " OR g.cohort_id IS NULL" : "";
       const rows = await ctx.env.DB.prepare(
         `SELECT g.*, u.username, u.display_name FROM staff_grants g JOIN users u ON u.id = g.user_id
-          WHERE g.revoked_at IS NULL AND (1 = 1${scope.clause}${globalClause})${requested ? " AND g.cohort_id = ?" : ""}${args?.userId ? " AND g.user_id = ?" : ""}
+          WHERE g.revoked_at IS NULL AND (1 = 1${scope.clause}${globalClause})${requested ? " AND g.cohort_id = ?" : ""}${namedUser ? " AND g.user_id = ?" : ""}
           ORDER BY g.cohort_id, g.role, u.username LIMIT 500`,
-      ).bind(...scope.params, ...(requested ? [requested] : []), ...(args?.userId ? [String(args.userId)] : [])).all<any>().catch(() => ({ results: [] }));
+      ).bind(...scope.params, ...(requested ? [requested] : []), ...(namedUser ? [namedUser] : [])).all<any>().catch(() => ({ results: [] }));
       return { grants: (rows.results ?? []).map(grantView) };
     },
   },
@@ -749,6 +821,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
       type: "object",
       properties: {
         userId: str("Account receiving the grant"),
+        username: str("Account receiving the grant, by username (alternative to userId)"),
         role: { type: "string", enum: ["batch_admin", "content_admin", "instance_admin"], description: "Role to grant" },
         cohortId: str("Batch the grant is bound to (required except instance_admin)"),
         note: str("Why this grant exists"),
@@ -756,6 +829,13 @@ export const ADMIN_TOOLS: ToolDef[] = [
       required: ["userId", "role"],
     },
     async run(ctx, args) {
+      refuseUnknown(args, ["userId", "username", "role", "cohortId", "note"]);
+      refuseNulls(args, ["userId", "username", "role", "note"]);
+      optionalExactId(args, "userId");
+      optionalExactId(args, "username");
+      // cohortId:null is the documented global spelling; "" used to
+      // widen a cohort grant to the global tier the same way.
+      if (args?.cohortId !== undefined && args.cohortId !== null) exactId(args, "cohortId");
       const actor = await loadActorScope(ctx.env.DB, ctx.userId, ctx.role);
       const parsed = parseGrantInput(args ?? {});
       if (!parsed.ok) throw new ToolError(parsed.error);
@@ -805,9 +885,9 @@ export const ADMIN_TOOLS: ToolDef[] = [
       required: ["id"],
     },
     async run(ctx, args) {
+      refuseUnknown(args, ["id"]);
+      const id = exactId(args, "id");
       const actor = await loadActorScope(ctx.env.DB, ctx.userId, ctx.role);
-      const id = String(args?.id ?? "").trim();
-      if (!id) throw new ToolError("id is required");
       const row = await ctx.env.DB.prepare("SELECT * FROM staff_grants WHERE id = ? AND revoked_at IS NULL").bind(id).first<any>().catch(() => null);
       if (!row) throw new ToolError("No such grant");
       if (row.user_id === ctx.userId && row.role === "instance_admin") throw new ToolError("You cannot revoke your own instance admin grant");
