@@ -19,25 +19,43 @@ export function scopedStatsUid(cohort: string, semester: string | null | undefin
   return `${cohort}/${semester ?? ""}/${uid}`;
 }
 
+/**
+ * A stats id (pack uid or question id) exactly as named, or null.
+ * Never clipped: slice(0, 160) read an over-long uid as the pack
+ * whose uid is its prefix (the read doors refused that spelling in
+ * rounds 79/80; the write door still authorised and wrote into
+ * the clipped pack), and merged two question ids sharing a
+ * 160-char prefix into one counter. A control past the cap was
+ * clipped away with it, so it never even reached the check.
+ */
 export function sanitizeStatsId(raw: unknown): string | null {
-  if (typeof raw !== "string" || raw.length === 0) return null;
-  const v = raw.slice(0, QBANK_STATS_ID_MAX_LEN);
-  return /[\x00-\x1f\x7f]/.test(v) ? null : v;
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > QBANK_STATS_ID_MAX_LEN) return null;
+  return /[\x00-\x1f\x7f]/.test(raw) ? null : raw;
 }
 
 function normalizedAnswers(input: unknown[]): Answer[] {
   const answers: Answer[] = [];
   const seen = new Set<string>();
   for (const pair of input) {
-    if (!Array.isArray(pair) || pair.length < 2) continue;
+    if (!Array.isArray(pair) || pair.length < 2 || pair.length > 3) continue;
     const qid = sanitizeStatsId(pair[0]);
     const choice = pair[1];
     if (!qid || seen.has(qid) || !Number.isInteger(choice) || choice < 0 || choice >= QBANK_STATS_MAX_OPTIONS) continue;
-    const optionsCount = typeof pair[2] === "number" && Number.isFinite(pair[2])
-      ? Math.max(0, Math.min(QBANK_STATS_MAX_OPTIONS, Math.floor(pair[2])))
-      : 0;
+    // Absent is the one "unknown" spelling (stored 0, which the
+    // drift guard ignores). A present optionsCount must be the
+    // count it claims: clamping 999 to 12 / flooring 2.5 stored a
+    // count no question had, and oc aggregates as a max across
+    // rows, so one such report hid the peer percentages for
+    // everyone. A count at or below the chosen index is equally
+    // impossible — the choice it carries could not exist.
+    const optionsCount = pair.length === 2 ? 0 : pair[2];
+    if (
+      !Number.isInteger(optionsCount) || (optionsCount as number) < 0 ||
+      (optionsCount as number) > QBANK_STATS_MAX_OPTIONS ||
+      (optionsCount !== 0 && (optionsCount as number) <= (choice as number))
+    ) continue;
     seen.add(qid);
-    answers.push([qid, choice, optionsCount]);
+    answers.push([qid, choice, optionsCount as number]);
   }
   return answers;
 }

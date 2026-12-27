@@ -228,11 +228,13 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
   // back to a user. The client is expected to send a rotated per-tab id.
   const clientSessionId = sanitizeAnalyticsString(body?.sessionId, 64) || id();
   const t = now();
-  const candidates: ShedCandidate<D1PreparedStatement | null>[] = [];
-  // Parallel metadata for the optional Analytics Engine mirror. Keyed by the
-  // prepared statement so only events D1 actually KEPT are mirrored — the two
-  // stores must not drift on shed decisions.
-  const aeByStatement = new Map<D1PreparedStatement, AeEvent>();
+  // Candidates carry their bind values, not prepared statements: the
+  // shed decision comes first, and only the survivors are built into
+  // multi-row INSERTs below (one statement per event was 50 statements
+  // for a full batch). The AE mirror metadata rides the same object, so
+  // only events D1 actually KEPT are mirrored — the two stores must not
+  // drift on shed decisions.
+  const candidates: ShedCandidate<{ binds: unknown[]; ae: AeEvent } | null>[] = [];
   let jsErrorCount = 0;
   let latestPing: AeEvent | undefined;
 
@@ -277,29 +279,28 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
       eventType, path, metricName, value,
       browser, device, connection, detail, createdAt: clientTs, sessionId: clientSessionId,
     };
-    const aeStmt = telemetryDb(env).prepare(
-      "INSERT OR IGNORE INTO analytics_events (id, session_id, event_type, path, metric_name, value, detail, browser, device, connection, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-    ).bind(
-        // The client's own id when it sent one, so a re-delivered batch is
-        // ignored instead of stored twice. Older clients send no id and fall
-        // back to a server-generated one.
-        ANALYTICS_EVENT_ID_RE.test(typeof (ev as any).id === "string" ? (ev as any).id : "")
-          ? (ev as any).id
-          : id(),
-        clientSessionId,
-        eventType,
-        path,
-        metricName,
-        value,
-        detail,
-        browser,
-        device,
-        connection,
-        clientTs,
-      );
-    aeByStatement.set(aeStmt, aeEvent);
     candidates.push({
-      item: aeStmt,
+      item: {
+        binds: [
+          // The client's own id when it sent one, so a re-delivered batch is
+          // ignored instead of stored twice. Older clients send no id and fall
+          // back to a server-generated one.
+          ANALYTICS_EVENT_ID_RE.test(typeof (ev as any).id === "string" ? (ev as any).id : "")
+            ? (ev as any).id
+            : id(),
+          clientSessionId,
+          eventType,
+          path,
+          metricName,
+          value,
+          detail,
+          browser,
+          device,
+          connection,
+          clientTs,
+        ],
+        ae: aeEvent,
+      },
       // Ping rows never reach this statement branch - they were routed to
       // analytics_presence above - so the only shed class left here is js_error.
       cls: eventType === "js_error" ? eventType : null,
@@ -332,9 +333,19 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
   // index entry and a counter bump every minute for a 5-minute window.
   // Skipped entirely when the presence budget is spent.
   const touchPresence = !presenceAtCap;
-  const eventStatements = kept.filter((row): row is D1PreparedStatement => row !== null);
+  const keptEvents = kept.filter((row): row is { binds: unknown[]; ae: AeEvent } => row !== null);
+  // Multi-row INSERT OR IGNORE, 9 events per statement (11 binds each,
+  // under D1's 100-bind ceiling): a full 50-event batch is 6 statements
+  // instead of 50, same rows written, same ignore-on-replay per row.
+  const eventStatements: D1PreparedStatement[] = [];
+  for (let i = 0; i < keptEvents.length; i += 9) {
+    const chunk = keptEvents.slice(i, i + 9);
+    eventStatements.push(telemetryDb(env).prepare(
+      `INSERT OR IGNORE INTO analytics_events (id, session_id, event_type, path, metric_name, value, detail, browser, device, connection, created_at) VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ")}`,
+    ).bind(...chunk.flatMap((row) => row.binds)));
+  }
   const presenceWrites = touchPresence ? 1 : 0;
-  const eventWritten = eventStatements.length;
+  const eventWritten = keptEvents.length;
 
   if (kept.length === 0 && !touchPresence) {
     // Nothing may be stored. Answer 200 with the shed counts rather than 429:
@@ -393,7 +404,7 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
   // cannot affect the response, and every AE read falls back to D1.
   const aeWork = telemetryAnalyticsEnabled(env).then((on) => {
     if (!on) return;
-    const events = eventStatements.map((stmt) => aeByStatement.get(stmt)).filter((e): e is AeEvent => !!e);
+    const events = keptEvents.map((row) => row.ae);
     if (latestPing && kept.includes(null)) events.push(latestPing);
     writeAeEvents(env, events);
   }).catch(() => {});
