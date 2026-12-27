@@ -3085,6 +3085,7 @@ export const ar = {
 
     /* ── البحث الشامل ─────────────────────────────────────────────── */
     "search.globalPlaceholder": "ابحث في كل شيء: المقالات، البطاقات، الفيديوهات، الإعدادات…",
+    "search.mobilePlaceholder": "ابحث في المقالات والأسئلة وملفات PDF…",
     "search.globalHint": "نصيحة: اضغط Ctrl+K أو ⌘K من أي مكان لفتح البحث.",
     "search.placeholder.learn": "ابحث في المقالات، بنوك الأسئلة، البطاقات…",
     "search.placeholder.library": "ابحث في المقالات…",

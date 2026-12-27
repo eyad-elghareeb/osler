@@ -1940,48 +1940,55 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
  * scroller's own bottom edge, which sits at the viewport bottom behind the bar.
  * A longer fade dims content that is not actually under the chrome. */
 @media (max-width: 767.98px) {
-  /* Top scroll edge. The phone header is a floating capsule (see
-   * .osler-mobile-topbar below), so content passing beneath it fades out at
-   * the top instead of meeting a hard edge — this is what makes floating
-   * worth doing. 70px = the capsule's bottom edge (8px gap + 54px bar)
-   * plus a short lead-in, measured from the scroller's top edge, which sits
-   * below the safe-area inset the capsule's own offset already absorbed. */
+  /* Top scroll edge. The phone header floats over the page (see
+   * .osler-mobile-topbar below), so content passing beneath it fades out
+   * at the top instead of meeting a hard edge. The fade ends one short
+   * lead-in below the bar's bottom edge (--osler-mobile-header-h),
+   * measured from the scroller's top edge, which sits below the
+   * safe-area inset the bar's own offset already absorbed. */
   .osler-page--fade-top {
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 70px);
-    mask-image: linear-gradient(to bottom, transparent 0, #000 70px);
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      transparent 0,
+      #000 calc(var(--osler-mobile-header-h, 117px) + 8px)
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      transparent 0,
+      #000 calc(var(--osler-mobile-header-h, 117px) + 8px)
+    );
   }
   /* Both edges at once: ONE mask, so the two never fight over mask-image. */
   .osler-page--fade-top.osler-page--fade-bottom {
     -webkit-mask-image: linear-gradient(
       to bottom,
       transparent 0,
-      #000 70px,
+      #000 calc(var(--osler-mobile-header-h, 117px) + 8px),
       #000 calc(100% - 82px),
       transparent 100%
     );
     mask-image: linear-gradient(
       to bottom,
       transparent 0,
-      #000 56px,
+      #000 calc(var(--osler-mobile-header-h, 117px) + 8px),
       #000 calc(100% - 82px),
       transparent 100%
     );
   }
-  /* The header floats, so the scroller runs the full height of the screen and
-   * its content starts below the capsule instead of beside it: the capsule's
-   * bottom edge (--osler-mobile-header-h, gap included) plus the same 8px
-   * of air the capsule keeps from the top edge, so the first row rests
-   * under it rather than touching it. */
+  /* The header floats, so the scroller runs the full height of the screen
+   * and its content starts below the bar instead of beside it: the bar's
+   * bottom edge (--osler-mobile-header-h) plus 8px of air, so the first
+   * row rests under it rather than touching it. */
   .osler-vt-content .osler-page {
-    padding-top: calc(var(--osler-mobile-header-h, 62px) + 0.5rem);
+    padding-top: calc(var(--osler-mobile-header-h, 117px) + 0.5rem);
   }
-  /* The floating header has to let the page show through it, or floating it
-   * buys nothing: with blur off (the default) the chrome material is opaque, so
-   * the header gets a slightly translucent card instead. No backdrop-filter —
-   * that stays the user's opt-in — just enough see-through for content to read
-   * as passing beneath the bar rather than stopping at it. */
+  /* The two-row header is flat on the page colour (the chosen mockup has
+   * no card strip at the top), so its material is the page background
+   * slightly translucent: at rest it is indistinguishable from the page,
+   * and scrolled content reads as passing beneath it. No backdrop-filter
+   * at rest — that stays the user's opt-in. */
   [data-blur="off"] .osler-vt-mobile-topbar {
-    background-color: color-mix(in oklch, var(--card) 88%, transparent);
+    background-color: color-mix(in oklch, var(--background) 88%, transparent);
   }
   /* Once something has actually slid under the bar, 88% is not a wash: page
    * text stayed readable as words through the header at 390, which reads as a
@@ -1992,7 +1999,7 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
    * a full-width backdrop pass every frame is the most expensive thing on the
    * screen. */
   [data-blur="off"] .osler-vt-mobile-topbar[data-scrolled="true"] {
-    background-color: color-mix(in oklch, var(--card) 94%, transparent);
+    background-color: color-mix(in oklch, var(--background) 94%, transparent);
   }
   [data-blur="off"]:not([data-perf="minimal"]) .osler-vt-mobile-topbar[data-scrolled="true"] {
     -webkit-backdrop-filter: blur(14px) saturate(1.4);
@@ -2017,18 +2024,22 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
 }
 
 /* ── Shared chrome material ────────────────────────────────────────────────
- * One definition for every floating chrome surface (phone tab bar, phone
- * header, wide tab capsule): the theme's card at 78% with a real backdrop
+ * One definition for every floating chrome surface (phone tab bar, wide
+ * tab capsule; the phone header borrows its blur and hairline but sits
+ * flat on the page colour): the theme's card at 78% with a real backdrop
  * pass, a hairline edge, a lit top edge, and the per-theme depth below. If a
  * surface needs a different value it is a different material, not a tweak of
  * this one. */
 :root {
-  /* Phone header extent: the capsule's 8px top gap + h-13 (52px) + its two
-   * hairlines = 62px from the scroller's top edge to the capsule's bottom
-   * edge. One value, used by the scroller padding beneath it and by views
-   * that pad their own header (QBank home) — both add their own air on top,
-   * so neither has to know the gap/height split. */
-  --osler-mobile-header-h: 62px;
+  /* Phone header extent: the two-row bar's 8px top padding + 44px logo
+   * row + 8px gap + 44px search pill + 12px bottom padding + the 1px
+   * scroll-edge hairline = 117px from
+   * the scroller's top edge to the bar's bottom edge (the safe-area
+   * inset is absorbed by the bar's own top offset and the scroller's
+   * position, so it is not part of this sum). One value, used by the
+   * scroller padding and scroll-edge fade beneath it and by views that
+   * pad their own header (QBank home) — both add their own air on top. */
+  --osler-mobile-header-h: 117px;
   --osler-chrome-bg: color-mix(in oklch, var(--card) 78%, transparent);
   --osler-chrome-blur: blur(20px) saturate(1.8);
   --osler-chrome-edge: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
@@ -2053,9 +2064,10 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
 }
 
 /* The shared material as a class, for chrome that is full-width rather than a
- * capsule (the phone header). Same background/blur/hairline as the bar; depth
- * is left to the surface, because a full-width bar needs far less of it than
- * a floating capsule. */
+ * capsule (the phone header, which overrides the background to the page
+ * colour in .osler-mobile-topbar below). Same blur/hairline as the bar;
+ * depth is left to the surface, because a full-width bar needs far less
+ * of it than a floating capsule. */
 .osler-chrome-surface {
   background: var(--osler-chrome-bg);
   -webkit-backdrop-filter: var(--osler-chrome-blur);
@@ -2073,31 +2085,26 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   border-bottom-color: color-mix(in oklch, var(--border) 65%, transparent);
 }
 
-/* Floating phone top bar — the bottom capsule's counterpart at the top edge:
- * detached from every edge, stadium radius, same chrome material, hairline
- * and depth, so the two bars read as one family. Geometry lives here rather
- * than in the component's utilities, like .osler-tabbar: `inset-x-0` in
- * app-shell.tsx is the no-JS floor and this unlayered rule wins over it.
+/* Two-row phone top bar — flat and full-width on the page colour, per
+ * the owner-chosen mockup (option 3): logo/shield/avatar over a
+ * full-width search pill, no capsule, radius or shadow of its own; the
+ * bottom tab bar keeps its floating capsule unchanged. Geometry lives
+ * here rather than in the component's utilities, like .osler-tabbar:
+ * `inset-x-0` in app-shell.tsx is the no-JS floor and this unlayered
+ * rule wins over it.
  *
  * The top offset folds --osler-top-inset (never the raw env — AGENTS.md
- * rule 14): on a notched phone the capsule rests 8px below the status-bar
- * band, under the Window Controls Overlay the var collapses to 0 and the
- * bar carries .osler-wco-bar + .osler-titlebar-safe-x so the caption
- * controls keep their corner, and in a plain browser tab it is simply 8px
- * of air. The side inset matches the bottom capsule's (12px), and the
- * shadow is the tab bar's own token — a lighter one here would make the
- * top bar read as a different, cheaper material than the bottom one.
- * The full hairline replaces the chrome surface's scroll-edge divider:
- * a detached capsule has an edge on every side at rest, exactly like the
- * bottom bar, so the border no longer waits for content to slide under it
- * (data-scrolled still thickens the material — see the blur-off rules
- * above). */
+ * rule 14): on a notched phone the bar starts below the status-bar
+ * band, under the Window Controls Overlay the var collapses to 0 and
+ * the bar carries .osler-wco-bar + .osler-titlebar-safe-x so the
+ * caption controls keep their corner. The material is the page
+ * background slightly translucent (overriding the chrome surface's
+ * card tint; its backdrop blur and scroll-edge hairline still apply),
+ * so at rest the bar and the page are one surface and the hairline
+ * only appears once content has slid beneath it. */
 .osler-mobile-topbar {
-  top: calc(var(--osler-top-inset, 0px) + 0.5rem);
-  margin-inline: 0.75rem;
-  border: var(--osler-chrome-edge);
-  border-radius: 999px;
-  box-shadow: var(--osler-tabbar-shadow), var(--osler-chrome-lit);
+  top: var(--osler-top-inset, 0px);
+  background: color-mix(in oklch, var(--background) 82%, transparent);
 }
 
 /* Depth for the capsule. The app's --shadow-e3 is tuned for light surfaces and
@@ -2527,9 +2534,15 @@ html:has([data-slot="alert-dialog-overlay"][data-state="open"]) #main * {
      reduced transparency gets a solid capsule regardless of the in-app blur
      preference — the bar stays legible either way, and the preference the
      person actually set at the OS level is not silently ignored. */
-  .osler-tabbar,
-  .osler-mobile-topbar {
+  .osler-tabbar {
     background: var(--card) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  /* The phone top bar is flat on the page colour, so its solid form is
+   * the background token, not the tab bar's card. */
+  .osler-mobile-topbar {
+    background: var(--background) !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
