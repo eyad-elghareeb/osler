@@ -13,6 +13,8 @@ import * as React from "react";
 import { ArrowDown, ArrowUp, Eye, EyeOff, LayoutDashboard, RotateCcw } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { ToastAction } from "@/components/ui/toast";
+import { useToast } from "@/hooks/use-toast";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useDashboardLayout } from "@/components/osler/use-dashboard-layout";
 import { isDashExtraSection, type DashSection } from "@/lib/osler/dashboard-layout";
@@ -22,7 +24,20 @@ import { cn } from "@/lib/utils";
 export function DashboardSettingsSection() {
   const { t } = useI18n();
   const { navigate } = useOslerRouter();
-  const { order, hidden, moveSection, toggleSection, resetLayout } = useDashboardLayout();
+  const { toast } = useToast();
+  const { order, hidden, moveSection, toggleSection, resetLayout, restoreLayout } = useDashboardLayout();
+
+  const onReset = () => {
+    const previous = resetLayout();
+    toast({
+      title: t("dash.layoutReset"),
+      action: (
+        <ToastAction altText={t("dash.undoLayoutReset")} onClick={() => restoreLayout(previous)}>
+          {t("dash.undoLayoutReset")}
+        </ToastAction>
+      ),
+    });
+  };
 
   const sectionName = (id: DashSection) => t(`dash.section.${id}` as never);
 
@@ -48,7 +63,9 @@ export function DashboardSettingsSection() {
               <li
                 key={id}
                 className={cn(
-                  "flex items-center gap-1 rounded-lg px-2 py-1.5 hover:bg-muted/50 sm:gap-2",
+                  // gap-2 keeps the 44px coarse-pointer hit halos of the
+                  // neighbouring controls from overlapping each other.
+                  "flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-muted/50",
                   isHidden && "opacity-60",
                 )}
               >
@@ -56,19 +73,22 @@ export function DashboardSettingsSection() {
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                     <span className="truncate text-sm font-medium">{sectionName(id)}</span>
                     {extra && (
-                      <span className="rounded-full bg-primary-soft px-1.5 py-0.5 text-2xs font-medium text-foreground">
+                      <span className="shrink-0 rounded-full bg-primary-soft px-1.5 py-0.5 text-2xs font-medium text-foreground">
                         {t("settings.dashboard.extraBadge")}
                       </span>
                     )}
                   </span>
                   {extra && (
-                    <span className="block truncate text-xs text-muted-foreground">
+                    // Wrap, never truncate: on a phone the controls leave
+                    // ~140px for the label column, and a one-line ellipsis
+                    // cut every extra card's description mid-word.
+                    <span className="block text-xs leading-snug text-muted-foreground">
                       {t(`dash.section.${id}.desc` as never)}
                     </span>
                   )}
                 </span>
                 <Button
-                  size="iconSm"
+                  size="icon"
                   variant="ghost"
                   disabled={idx === 0}
                   onClick={() => moveSection(id, -1)}
@@ -77,7 +97,7 @@ export function DashboardSettingsSection() {
                   <ArrowUp className="size-3.5" />
                 </Button>
                 <Button
-                  size="iconSm"
+                  size="icon"
                   variant="ghost"
                   disabled={idx === order.length - 1}
                   onClick={() => moveSection(id, 1)}
@@ -91,7 +111,7 @@ export function DashboardSettingsSection() {
                   aria-pressed={!isHidden}
                   onClick={() => toggleSection(id)}
                   aria-label={t(isHidden ? "dash.showSection" : "dash.hideSection", { name: sectionName(id) })}
-                  className="min-w-20 justify-start"
+                  className="h-10 min-w-20 justify-start"
                 >
                   {isHidden ? <EyeOff className="size-3.5 me-1.5" /> : <Eye className="size-3.5 me-1.5" />}
                   {t(isHidden ? "settings.dashboard.hidden" : "settings.dashboard.shown")}
@@ -102,7 +122,7 @@ export function DashboardSettingsSection() {
         </ul>
 
         <div className="mt-3 flex justify-end border-t border-border pt-3">
-          <Button size="sm" variant="ghost" onClick={resetLayout}>
+          <Button size="sm" variant="ghost" className="h-10" onClick={onReset}>
             <RotateCcw className="size-3.5 me-1.5" />
             {t("dash.resetLayout")}
           </Button>

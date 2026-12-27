@@ -513,7 +513,12 @@ export function GlobalSearchPanel({
              (previously mobile-sheet only) plus recent picks, so the panel
              is useful on first open even without a query. */
           <div className="px-2 py-4 space-y-4">
-            <p className="text-xs text-muted-foreground px-2">{t("search.globalHint")}</p>
+            {/* The keyboard shortcut is a desktop affordance; the phone
+                sheet is opened by tapping the search pill, so the Ctrl+K
+                tip there only teaches a gesture the device cannot make. */}
+            {!isSheet && (
+              <p className="text-xs text-muted-foreground px-2">{t("search.globalHint")}</p>
+            )}
             {recent.length > 0 && (
               <div>
                 <div className="flex items-center justify-between px-2 mb-2">

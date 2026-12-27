@@ -33,6 +33,7 @@ import { formatPercent } from "@/lib/number-format";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { OslerCard, SectionHeading } from "@/components/osler/ui-primitives";
+import { Skeleton } from "@/components/ui/skeleton";
 import { FadeIn } from "@/components/osler/motion-primitives";
 import { cn } from "@/lib/utils";
 import type { LucideIcon } from "lucide-react";
@@ -64,6 +65,18 @@ function CardShell({
 
 function EmptyLine({ children }: { children: React.ReactNode }) {
   return <p className="text-sm text-muted-foreground">{children}</p>;
+}
+
+/** While a card's data is still loading it says so with the shared shimmer,
+ *  never with its empty state — "no exams" and "not loaded yet" are
+ *  different facts, and the empty line flashing first reads as the former. */
+function LoadingLines() {
+  return (
+    <div className="space-y-2" aria-hidden="true">
+      <Skeleton className="h-4 w-2/3" />
+      <Skeleton className="h-4 w-1/2" />
+    </div>
+  );
 }
 
 function LinkRow({
@@ -205,7 +218,7 @@ export function DashboardWeakTopicsCard({ progressRev }: ExtraCardProps) {
 export function DashboardExamsCard() {
   const { t, lang } = useI18n();
   const { navigate } = useOslerRouter();
-  const [exams, setExams] = React.useState<ExamSummary[]>([]);
+  const [exams, setExams] = React.useState<ExamSummary[] | null>(null);
 
   React.useEffect(() => {
     let alive = true;
@@ -230,20 +243,26 @@ export function DashboardExamsCard() {
     // the resolved config instead of flashing exams on a disabled instance.
     void loadConfig()
       .then((cfg) => {
-        if (!alive || cfg.engines.exam?.enabled !== true) return;
+        if (!alive) return;
+        if (cfg.engines.exam?.enabled !== true) {
+          setExams([]);
+          return;
+        }
         refresh();
         void hydrateExamCache().then(refresh).catch(() => undefined);
         window.addEventListener(EXAMS_EVENT, refresh);
         cleanup = () => window.removeEventListener(EXAMS_EVENT, refresh);
       })
-      .catch(() => undefined);
+      .catch(() => { if (alive) setExams([]); });
     return () => { alive = false; cleanup?.(); };
   }, []);
 
   const now = Date.now();
   return (
     <CardShell icon={FileBadge} title={t("dash.section.exams")}>
-      {exams.length === 0 ? (
+      {exams === null ? (
+        <LoadingLines />
+      ) : exams.length === 0 ? (
         <EmptyLine>{t("dash.extra.examsEmpty")}</EmptyLine>
       ) : (
         <div className="space-y-1">
@@ -289,7 +308,9 @@ export function DashboardNotesCard() {
 
   return (
     <CardShell icon={NotebookPen} title={t("dash.section.notes")}>
-      {recent !== null && recent.length === 0 ? (
+      {recent === null ? (
+        <LoadingLines />
+      ) : recent.length === 0 ? (
         <EmptyLine>{t("dash.extra.notesEmpty")}</EmptyLine>
       ) : (
         <div className="space-y-1">
@@ -331,7 +352,7 @@ export function DashboardWeeklyCard({ progressRev }: ExtraCardProps) {
           <div
             className="mt-3 flex h-24 items-end gap-2"
             role="img"
-            aria-label={t("dash.insight.studyCurve")}
+            aria-label={`${t("dash.insight.studyCurve")}: ${t("dash.extra.weeklyTotal", { n: total })}`}
           >
             {days.map((day) => (
               <div key={day.date} className="flex min-w-0 flex-1 flex-col items-center gap-1.5">

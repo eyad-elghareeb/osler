@@ -656,6 +656,8 @@ export const en = {
     "dash.quickActions": "Quick Actions",
     "dash.customizeHint": "Reorder or hide dashboard cards, or add the extra ones. Saved to your account.",
     "dash.resetLayout": "Reset to default",
+    "dash.layoutReset": "Dashboard layout reset to default",
+    "dash.undoLayoutReset": "Undo",
     "dash.layoutSaveFailed": "Could not save your dashboard layout",
     "dash.moveUp": "Move {name} up",
     "dash.moveDown": "Move {name} down",

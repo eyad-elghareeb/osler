@@ -656,6 +656,8 @@ export const ar = {
     "dash.quickActions": "إجراءات سريعة",
     "dash.customizeHint": "رتّب كروت الداشبورد أو أخفها، أو ضيف الكروت الإضافية. يُحفظ على حسابك.",
     "dash.resetLayout": "إعادة للترتيب الافتراضي",
+    "dash.layoutReset": "رجع ترتيب الداشبورد للافتراضي",
+    "dash.undoLayoutReset": "تراجع",
     "dash.layoutSaveFailed": "تعذّر حفظ ترتيب لوحة التحكم",
     "dash.moveUp": "نقل {name} لأعلى",
     "dash.moveDown": "نقل {name} لأسفل",
