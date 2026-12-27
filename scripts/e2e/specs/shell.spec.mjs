@@ -337,8 +337,7 @@ export const shellSpec = {
           ["/notes", /notes/i],
         ];
         const seen = [];
-        for (const [route, pattern] of expected) {
-          await visit(page, route, { timeout: 180_000 });
+        const waitForTitle = async (route, pattern) => {
           await page
             .waitForFunction(
               (src) => new RegExp(src, "i").test(document.title),
@@ -348,6 +347,22 @@ export const shellSpec = {
             .catch(async () => {
               throw new Error(`${route} title stayed "${await page.title()}"`);
             });
+        };
+        for (const [route, pattern] of expected) {
+          await visit(page, route, { timeout: 180_000 });
+          await waitForTitle(route, pattern);
+          // The generic title is Next's metadata landing after the shell
+          // effect, and under load it lands arbitrarily late — past the
+          // 300ms re-apply window the hook used to rely on, which is how
+          // this flow went red on a different route each run. Clobber the
+          // title back to generic well after that window and require the
+          // screen to name itself again, so the race is proven won rather
+          // than merely not lost this time.
+          await page.waitForTimeout(600);
+          await page.evaluate(() => {
+            document.title = "Osler — Medical Study Platform";
+          });
+          await waitForTitle(route, pattern);
           seen.push(`${route}="${await page.title()}"`);
         }
         return seen.join(" ");
