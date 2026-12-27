@@ -54,7 +54,13 @@ export function parseAnnouncementInput(raw: unknown): { ok: true; item: Announce
   const bodyMd = typeof r.bodyMd === "string" ? r.bodyMd : "";
   if (title.length < 1 || title.length > 200) return { ok: false, code: "invalid_title" };
   if (!bodyMd.trim() || bodyMd.length > MAX_ANNOUNCEMENT_BODY_CHARS) return { ok: false, code: "invalid_body_md" };
-  const level: AnnouncementLevel = r.level === "important" || r.level === "exam" ? r.level : "info";
+  // Absent is a plain notice; a present-but-unlisted level ("urgent",
+  // "exam ") used to post as "info" too, so the exam notice the author
+  // marked urgent reached students with no mark at all, answering ok.
+  if (r.level !== undefined && r.level !== "info" && r.level !== "important" && r.level !== "exam") {
+    return { ok: false, code: "invalid_level" };
+  }
+  const level: AnnouncementLevel = r.level === undefined ? "info" : r.level;
   // Pinned spelled "true" used to store unpinned. 0/1 stay, as
   // the stored column's own spelling.
   if (r.pinned !== undefined && typeof r.pinned !== "boolean" && r.pinned !== 0 && r.pinned !== 1) {
@@ -283,7 +289,13 @@ export function parseExportRequest(raw: unknown): { ok: true; request: ExportReq
   // the prefix, and the queue dedupe then answered with that twin. Control
   // characters are refused for the same reason ticket ids refuse them — a
   // ref carrying one is not an id any pack or deck was issued.
-  const scopeRef = typeof r.scopeRef === "string" && r.scopeRef ? r.scopeRef : null;
+  // Absent/null is no ref. A present non-string/empty ref used to drop
+  // to null too: scope "all" then queued the whole collection the ref
+  // was meant to narrow, answering ok.
+  if (r.scopeRef !== undefined && r.scopeRef !== null && (typeof r.scopeRef !== "string" || !r.scopeRef)) {
+    return { ok: false, code: "invalid_scope_ref" };
+  }
+  const scopeRef = typeof r.scopeRef === "string" ? r.scopeRef : null;
   if (scopeRef && (scopeRef.length > 128 || /[\u0000-\u001f\u007f]/.test(scopeRef))) {
     return { ok: false, code: "invalid_scope_ref" };
   }

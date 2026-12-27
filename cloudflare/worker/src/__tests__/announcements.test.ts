@@ -103,8 +103,8 @@ describe("parseAnnouncementInput", () => {
     });
   });
 
-  it("defaults an unknown level to info rather than storing it", () => {
-    expect(parseAnnouncementInput({ ...valid, level: "urgent" })).toMatchObject({ ok: true, item: { level: "info" } });
+  it("refuses an unknown level rather than posting it as info (rounds-69)", () => {
+    expect(parseAnnouncementInput({ ...valid, level: "urgent" })).toEqual({ ok: false, code: "invalid_level" });
   });
 });
 
