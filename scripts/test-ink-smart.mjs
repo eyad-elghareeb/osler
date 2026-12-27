@@ -234,6 +234,58 @@ const cornerIndex = 25;
 near(hookSmoothed[cornerIndex * 2], 0.2, "sharp corner x is untouched", 1e-9);
 near(hookSmoothed[cornerIndex * 2 + 1] * ASPECT, 0.62, "sharp corner y is untouched", 1e-9);
 
+// ── Scribble to erase ─────────────────────────────────────────────────
+// Back-and-forth scratch over a word, drifting down a little per pass.
+const scratch = [];
+for (let pass = 0; pass < 5; pass += 1) {
+  const y = 0.47 + pass * 0.016;
+  const seg = pass % 2 === 0 ? along([0.22, y], [0.62, y + 0.008], 36) : along([0.62, y], [0.22, y + 0.008], 36);
+  scratch.push(...(pass === 0 ? seg : seg.slice(1)));
+}
+eq(S.isScribbleStroke(flat(scratch), ASPECT), true, "horizontal scratch-out is a scribble");
+// Vertical scratch over a column.
+const scratchV = [];
+for (let pass = 0; pass < 5; pass += 1) {
+  const x = 0.4 + pass * 0.018;
+  const seg = pass % 2 === 0 ? along([x, 0.3], [x + 0.006, 0.72], 36) : along([x, 0.72], [x + 0.006, 0.3], 36);
+  scratchV.push(...(pass === 0 ? seg : seg.slice(1)));
+}
+eq(S.isScribbleStroke(flat(scratchV), ASPECT), true, "vertical scratch-out is a scribble");
+// Tight zigzag across the writing (the Scribble delete gesture).
+const zigzag = [];
+for (let tooth = 0; tooth <= 10; tooth += 1) {
+  zigzag.push([0.2 + tooth * 0.042, tooth % 2 === 0 ? 0.44 : 0.56]);
+}
+const zigzagPts = join(...zigzag.slice(1).map((pt, i) => along(zigzag[i], pt, 10)));
+eq(S.isScribbleStroke(flat(zigzagPts), ASPECT), true, "tight zigzag is a scribble");
+// Writing is not: a word, cursive loops, a double underline, shapes.
+eq(S.isScribbleStroke(flat(word), ASPECT), false, "a written word is not a scribble");
+const cursive = Array.from({ length: 160 }, (_, i) => {
+  const t = i / 159;
+  return [0.15 + t * 0.5 + 0.02 * Math.sin(t * Math.PI * 10), 0.5 + 0.035 * Math.cos(t * Math.PI * 10)];
+});
+eq(S.isScribbleStroke(flat(cursive), ASPECT), false, "cursive loops are not a scribble");
+const doubleUnderline = join(
+  along([0.2, 0.6], [0.65, 0.6], 44),
+  along([0.65, 0.6], [0.2, 0.625], 44),
+  along([0.2, 0.625], [0.65, 0.625], 44),
+);
+eq(S.isScribbleStroke(flat(doubleUnderline), ASPECT), false, "a double underline is emphasis, not erasing");
+eq(S.isScribbleStroke(flat(rectPts), ASPECT), false, "a rectangle is not a scribble");
+eq(S.isScribbleStroke(flat(ellipsePts), ASPECT), false, "an ellipse is not a scribble");
+eq(S.isScribbleStroke(flat(arrowBoth), ASPECT), false, "an arrow is not a scribble");
+eq(S.isScribbleStroke(flat(underline), ASPECT), false, "a line is not a scribble");
+
+// What the scribble covers: the word under it goes whole, the dot
+// outside the area and a far stroke stay, a long stroke passing
+// through stays.
+const wordStroke = { points: flat(word.map(([x, y]) => [x * 0.62 + 0.13, y])) };
+const dotStroke = { points: flat([[0.42, 0.4], [0.425, 0.405]]) };
+const farStroke = { points: flat(along([0.15, 0.95], [0.6, 0.95], 30)) };
+const longStroke = { points: flat(along([0.05, 0.5], [0.95, 0.5], 80)) };
+const targets = S.scribbleEraseTargets(flat(scratch), [wordStroke, dotStroke, farStroke, longStroke], ASPECT);
+eq(JSON.stringify(targets), JSON.stringify([0]), "scribble erases the covered word only");
+
 // ── Setting and tools ─────────────────────────────────────────────────
 eq(S.readSmartInk(null), true, "smart ink defaults on");
 eq(S.readSmartInk("on"), true, "smart ink on reads on");

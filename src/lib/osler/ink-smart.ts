@@ -531,3 +531,207 @@ export function smoothSmartStroke(flat: number[], aspect = 1.294): number[] {
   }
   return out.flatMap((p) => [p.x, p.y / safeAspect]);
 }
+
+/** Isotropic points from a flat normalised stroke, or null if unusable. */
+function isotropicPoints(flat: number[], aspect: number): Pt[] | null {
+  const safeAspect = Number.isFinite(aspect) && aspect > 0.2 && aspect < 5 ? aspect : 1.294;
+  const pts: Pt[] = [];
+  for (let i = 0; i + 1 < flat.length; i += 2) {
+    const x = flat[i];
+    const y = flat[i + 1] * safeAspect;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    if (!pts.length || dist(pts[pts.length - 1], { x, y }) > 1e-5) pts.push({ x, y });
+  }
+  return pts.length >= 5 ? pts : null;
+}
+
+/**
+ * Direction reversals along one axis: how many times the hand turned
+ * back after travelling a real fraction of the stroke's extent.
+ * Jitter and letter humps retreat a few percent; a scratch-out
+ * retreats across the whole word, every pass. The first significant
+ * travel only sets the direction — it is not itself a reversal,
+ * whichever end the hand started from.
+ */
+function axisReversals(values: number[], extent: number): number {
+  if (extent <= 0 || !values.length) return 0;
+  const retreat = 0.38 * extent;
+  let trend = 0;
+  let extreme = values[0];
+  let reversals = 0;
+  for (const value of values) {
+    if (trend === 0) {
+      if (value - extreme > retreat) {
+        trend = 1;
+        extreme = value;
+      } else if (extreme - value > retreat) {
+        trend = -1;
+        extreme = value;
+      }
+      continue;
+    }
+    if (trend > 0) {
+      extreme = Math.max(extreme, value);
+      if (extreme - value > retreat) {
+        reversals += 1;
+        trend = -1;
+        extreme = value;
+      }
+    } else {
+      extreme = Math.min(extreme, value);
+      if (value - extreme > retreat) {
+        reversals += 1;
+        trend = 1;
+        extreme = value;
+      }
+    }
+  }
+  return reversals;
+}
+
+/**
+ * Is this stroke a scratch-out scribble? Apple Notes erases when the
+ * student scratches back and forth over writing and then holds the
+ * pencil down; GoodNotes erases on the scribble alone, which its own
+ * reviewers note sometimes eats real writing. The hold is kept here
+ * as the intent signal (the caller only asks on hold), and the
+ * geometry still has to be unmistakably a scribble:
+ *
+ * - back-and-forth: at least three full reversals along the stroke's
+ *   main axis inside a tight band, path length several times the
+ *   extent — a double underline (two reversals) is emphasis, not
+ *   erasing, and stays;
+ * - or a tight zigzag across the writing: repeated full-amplitude
+ *   teeth with sharp turns, the Scribble delete gesture.
+ *
+ * A written word fails both: it progresses along its axis without
+ * reversing across it, and its humps are neither full-amplitude nor
+ * sharp. Cursive loops backtrack only a letter's width, far under
+ * the reversal retreat. Cross-hatching held still over ink does
+ * count — it is geometrically a scribble — which is why the toggle
+ * exists.
+ */
+export function isScribbleStroke(flat: number[], aspect = 1.294): boolean {
+  const raw = isotropicPoints(flat, aspect);
+  if (!raw) return false;
+  const length = pathLength(raw);
+  if (length < 0.16) return false;
+  const sampled = resample(raw, 96);
+  const cx = sampled.reduce((s, p) => s + p.x, 0) / sampled.length;
+  const cy = sampled.reduce((s, p) => s + p.y, 0) / sampled.length;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (const p of sampled) {
+    sxx += (p.x - cx) ** 2;
+    syy += (p.y - cy) ** 2;
+    sxy += (p.x - cx) * (p.y - cy);
+  }
+  const theta = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  const axis = { x: Math.cos(theta), y: Math.sin(theta) };
+  const alongAxis = sampled.map((p) => (p.x - cx) * axis.x + (p.y - cy) * axis.y);
+  const acrossAxis = sampled.map((p) => -(p.x - cx) * axis.y + (p.y - cy) * axis.x);
+  const extentAlong = Math.max(...alongAxis) - Math.min(...alongAxis);
+  const extentAcross = Math.max(...acrossAxis) - Math.min(...acrossAxis);
+  if (extentAlong < 0.045) return false;
+
+  const box = bounds(raw);
+  const diag = Math.hypot(box.w, box.h);
+  const verts = simplify(raw, Math.max(0.003, diag * 0.02));
+  let sharpTurns = 0;
+  for (let i = 1; i < verts.length - 1; i += 1) {
+    if (angleAt(verts[i], verts[i - 1], verts[i + 1]) < 85) sharpTurns += 1;
+  }
+
+  const reversalsAlong = axisReversals(alongAxis, extentAlong);
+  if (
+    reversalsAlong >= 3 &&
+    length >= 2.6 * extentAlong &&
+    extentAcross <= 0.7 * extentAlong &&
+    sharpTurns >= 3
+  ) return true;
+
+  // Zigzag across the writing: teeth that reach both edges of their
+  // band, again and again, while progressing along it.
+  const reversalsAcross = axisReversals(acrossAxis, extentAcross);
+  const low = Math.min(...acrossAxis);
+  const high = Math.max(...acrossAxis);
+  let fullTeeth = 0;
+  for (let i = 1; i < acrossAxis.length - 1; i += 1) {
+    const isExtreme =
+      (acrossAxis[i] >= acrossAxis[i - 1] && acrossAxis[i] >= acrossAxis[i + 1]) ||
+      (acrossAxis[i] <= acrossAxis[i - 1] && acrossAxis[i] <= acrossAxis[i + 1]);
+    if (!isExtreme) continue;
+    if (acrossAxis[i] - low <= 0.18 * extentAcross || high - acrossAxis[i] <= 0.18 * extentAcross) {
+      fullTeeth += 1;
+    }
+  }
+  return (
+    reversalsAcross >= 4 &&
+    extentAcross >= 0.18 * extentAlong &&
+    length >= 2.0 * extentAlong &&
+    sharpTurns >= 4 &&
+    fullTeeth >= 4
+  );
+}
+
+/**
+ * Which existing strokes a scribble covers, as indices into `marks`.
+ * Whole strokes go, the way Osler's eraser already works: a stroke
+ * mostly inside the scribbled area, or centred in it with a real
+ * share inside. A dot outside the area stays — GoodNotes behaves
+ * the same and tells the student to cover it — and a long stroke
+ * merely passing through the area stays too, however much of the
+ * scribble it crosses.
+ */
+export function scribbleEraseTargets(
+  scribbleFlat: number[],
+  marks: Array<{ points: number[] }>,
+  aspect = 1.294,
+): number[] {
+  const safeAspect = Number.isFinite(aspect) && aspect > 0.2 && aspect < 5 ? aspect : 1.294;
+  const scribble: Pt[] = [];
+  for (let i = 0; i + 1 < scribbleFlat.length; i += 2) {
+    scribble.push({ x: scribbleFlat[i], y: scribbleFlat[i + 1] });
+  }
+  if (scribble.length < 2) return [];
+  const box = bounds(scribble);
+  const scribbleDiag = Math.hypot(box.w, box.h * safeAspect);
+  const padX = Math.max(0.012, box.w * 0.08);
+  const padY = Math.max(0.012 / safeAspect, box.h * 0.15);
+  const area = {
+    minX: box.minX - padX,
+    maxX: box.maxX + padX,
+    minY: box.minY - padY,
+    maxY: box.maxY + padY,
+  };
+  const targets: number[] = [];
+  marks.forEach((mark, index) => {
+    const count = Math.floor(mark.points.length / 2);
+    if (!count) return;
+    let inside = 0;
+    let sumX = 0;
+    let sumY = 0;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (let i = 0; i < count; i += 1) {
+      const x = mark.points[i * 2];
+      const y = mark.points[i * 2 + 1];
+      sumX += x;
+      sumY += y;
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+      if (x >= area.minX && x <= area.maxX && y >= area.minY && y <= area.maxY) inside += 1;
+    }
+    const fraction = inside / count;
+    const markDiag = Math.hypot(maxX - minX, (maxY - minY) * safeAspect);
+    // A stroke far bigger than the scribble is passing through it,
+    // not sitting under it, unless the scribble covers nearly all
+    // of it anyway.
+    if (markDiag > 1.9 * scribbleDiag && fraction < 0.8) return;
+    const centreInside =
+      sumX / count >= area.minX && sumX / count <= area.maxX &&
+      sumY / count >= area.minY && sumY / count <= area.maxY;
+    if (fraction >= 0.45 || (centreInside && fraction >= 0.25)) targets.push(index);
+  });
+  return targets;
+}
