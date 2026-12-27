@@ -683,9 +683,15 @@ async function submitPackForReview(ctx: McpCtx, id: unknown) {
   const draft = await ctx.r2Get(ctx.draftKey(obj.r2_key_base));
   if (!draft) throw new ToolError("Draft is empty");
   await ctx.r2Put(ctx.pendingKey(obj.r2_key_base), draft);
-  await ctx.env.DB.prepare("UPDATE content_objects SET status = 'pending', submitted_at = ?, reviewed_by = NULL, reviewed_at = NULL, rejection_reason = NULL, updated_at = ? WHERE id = ?")
+  // Guarded on not-published, like the HTTP twin: a publish landing
+  // during the draft read must not be flipped back to 'pending' while
+  // its student file stays live.
+  const submitted = await ctx.env.DB.prepare("UPDATE content_objects SET status = 'pending', submitted_at = ?, reviewed_by = NULL, reviewed_at = NULL, rejection_reason = NULL, updated_at = ? WHERE id = ? AND status != 'published'")
     .bind(now(), now(), obj.id)
     .run();
+  if (((submitted as any)?.meta?.changes ?? 0) === 0) {
+    throw new ToolError("Published objects cannot be submitted — this pack was published while it was being submitted; unpublish to draft first");
+  }
   await ctx.audit("mcp_submit_content", obj.id, { title: obj.title, via: "mcp" });
   return { ok: true as const, id: obj.id, status: "pending", note: "Awaiting approval." };
 }
@@ -2971,12 +2977,23 @@ export const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       requirePublish(ctx, "unpublish_content");
       const obj = await loadOwnedObject(ctx, args?.id, true);
+      // The description says "retract a published object": unpublishing
+      // a pending pack cancelled its review and answered ok.
+      if (obj.status !== "published") {
+        throw new ToolError(`Object status is '${obj.status}', expected 'published' — only a published pack can be unpublished`);
+      }
       if (ctx.unpublishObject) {
-        await ctx.unpublishObject(obj.id);
+        const result = await ctx.unpublishObject(obj.id);
+        if (!result.ok) throw new ToolError("This pack is no longer published — re-read it before retrying");
       } else {
+        // Claim the row first, guarded on published, so a transition
+        // landing since the read wins and nothing is deleted under it.
+        const claimed = await ctx.env.DB.prepare("UPDATE content_objects SET status = 'draft', published_r2_key = NULL, updated_at = ? WHERE id = ? AND status = 'published'").bind(now(), obj.id).run();
+        if (((claimed as any)?.meta?.changes ?? 0) === 0) {
+          throw new ToolError("This pack is no longer published — re-read it before retrying");
+        }
         const staleKey = obj.published_r2_key;
         if (staleKey) await ctx.r2Delete(staleKey).catch(() => {});
-        await ctx.env.DB.prepare("UPDATE content_objects SET status = 'draft', published_r2_key = NULL, updated_at = ? WHERE id = ?").bind(now(), obj.id).run();
       }
       await ctx.audit("mcp_unpublish_content", obj.id, { title: obj.title, via: "mcp" });
       return { ok: true, status: "draft" };

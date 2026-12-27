@@ -477,16 +477,28 @@ export async function unpublishContentObject(
   if (opts.scheduledUnpublishAt !== undefined && obj.scheduled_unpublish_at !== opts.scheduledUnpublishAt) {
     return { ok: false };
   }
+  // Only a published pack can be unpublished. The sweep selects
+  // published rows, but a pack manually unpublished and resubmitted
+  // during the publish batch is pending by the time this runs — the
+  // stamp check above cannot see that, and flipping it to draft would
+  // cancel the review. ok:false is the sweep's "nothing to do"; the
+  // MCP door checks the status itself and throws.
+  if (obj.status !== "published") return { ok: false };
   const staleKey = obj.published_r2_key;
+  // Claim the row first, guarded on published, so a transition landing
+  // since the re-read wins and nothing is deleted under it.
+  // published_body_sha1 may not exist on a not-yet-migrated DB — fall
+  // back to the pre-migration column set rather than failing the
+  // unpublish.
+  let claimed;
+  try {
+    claimed = await env.DB.prepare("UPDATE content_objects SET status = 'draft', published_r2_key = NULL, published_body_sha1 = NULL, updated_at = ? WHERE id = ? AND status = 'published'").bind(now(), objectId).run();
+  } catch {
+    claimed = await env.DB.prepare("UPDATE content_objects SET status = 'draft', published_r2_key = NULL, updated_at = ? WHERE id = ? AND status = 'published'").bind(now(), objectId).run();
+  }
+  if ((claimed.meta?.changes ?? 0) === 0) return { ok: false };
   if (staleKey && env.CONTENT) {
     try { await env.CONTENT.delete(staleKey); } catch (e) { console.error("unpublish r2 cleanup failed:", e); }
-  }
-  // published_body_sha1 may not exist on a not-yet-migrated DB — fall back
-  // to the pre-migration column set rather than failing the unpublish.
-  try {
-    await env.DB.prepare("UPDATE content_objects SET status = 'draft', published_r2_key = NULL, published_body_sha1 = NULL, updated_at = ? WHERE id = ?").bind(now(), objectId).run();
-  } catch {
-    await env.DB.prepare("UPDATE content_objects SET status = 'draft', published_r2_key = NULL, updated_at = ? WHERE id = ?").bind(now(), objectId).run();
   }
   if (staleKey && staleKey.startsWith("content-files/")) {
     const rel = staleKey.slice("content-files/".length);
