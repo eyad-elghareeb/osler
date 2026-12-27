@@ -16,7 +16,7 @@ import { diffPublishedBodies, recordContentEditEvent } from "../content-edit-eve
 import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
 import { sha1Hex, syncDraftFromLive } from "../publish-guard";
 import { readCurriculumDoc, writeCurriculumDoc, countTreeNodes, type MinimalEnv } from "../curriculum";
-import { parseBooleanFlag } from "../core";
+import { parseBooleanFlag, parseContentLanguage, parseOptionalEnum } from "../core";
 import { ToolError } from "./errors";
 import { EXAM_TOOLS } from "./exam-tools";
 import { FOLDER_ICON_TOOLS } from "./folder-icon-tools";
@@ -782,6 +782,8 @@ export function parsePackSpecFlags(spec: PackSpec): {
 async function createPack(ctx: McpCtx, spec: PackSpec) {
   const flags = parsePackSpecFlags(spec);
   if (!flags) throw new ToolError("validateFirst, submit, publishImmediately and allowMove must be booleans");
+  const language = parseContentLanguage(spec?.language);
+  if (language === null) throw new ToolError('language must be "en" or "ar"');
   const bucket = requireEnv(ctx);
   const contentType = checkType(spec?.contentType);
   const title = typeof spec?.title === "string" ? spec.title.trim().slice(0, 200) : "";
@@ -813,11 +815,11 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
   await ctx.r2Put(ctx.draftKey(r2Base), body);
   try {
     await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id, semester_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)")
-      .bind(objectId, r2Base, contentType, title, spec?.language === "ar" ? "ar" : "en", targetPath, ctx.userId, now(), now(), cohort, semesterId)
+      .bind(objectId, r2Base, contentType, title, language, targetPath, ctx.userId, now(), now(), cohort, semesterId)
       .run();
   } catch {
     await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)")
-      .bind(objectId, r2Base, contentType, title, spec?.language === "ar" ? "ar" : "en", ctx.userId, now(), now(), cohort)
+      .bind(objectId, r2Base, contentType, title, language, ctx.userId, now(), now(), cohort)
       .run();
   }
 
@@ -879,6 +881,9 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
  *  (preferred) or publishedKey, or stage a create. Validation runs before any
  *  write; dryRun resolves + validates without writing anything. */
 async function importOnePack(ctx: McpCtx, spec: Record<string, unknown>, validateFirst: boolean, dryRun: boolean) {
+  // A bundle language the create path would refuse must refuse in the
+  // dry-run preview too, not preview Ready and fail at apply time.
+  if (parseContentLanguage(spec?.language) === null) throw new ToolError('language must be "en" or "ar"');
   const body = await resolveBodyText(ctx, spec?.body, spec?.bodyUploadId);
   let obj: any = null;
   let action: "updated" | "created" = "updated";
@@ -1568,7 +1573,19 @@ export const TOOLS: ToolDef[] = [
       // mineOnly: "false" used to narrow the list to the caller's own.
       const mineOnly = parseBooleanFlag(args?.mineOnly, false);
       if (mineOnly === null) throw new ToolError("mineOnly must be a boolean");
-      const status = ["draft", "pending", "rejected", "published"].includes(args?.status) ? args.status : null;
+      // An unknown filter value refuses instead of widening the list:
+      // status: "archived" used to return every status answering ok,
+      // and a non-string cohortId dropped the cohort narrowing entirely.
+      const statusFilter = parseOptionalEnum(args?.status, ["draft", "pending", "rejected", "published", "all"] as const);
+      if (statusFilter === null) throw new ToolError("status must be draft, pending, rejected, published or all");
+      const status = statusFilter && statusFilter !== "all" ? statusFilter : null;
+      const contentTypeFilter = parseOptionalEnum(args?.contentType, CONTENT_TYPES);
+      if (contentTypeFilter === null) throw new ToolError(`contentType must be one of ${CONTENT_TYPES.join(", ")}`);
+      const languageFilter = parseOptionalEnum(args?.language, ["en", "ar"] as const);
+      if (languageFilter === null) throw new ToolError('language must be "en" or "ar"');
+      if (args?.q !== undefined && typeof args.q !== "string") throw new ToolError("q must be a string");
+      if (args?.cohortId !== undefined && (typeof args.cohortId !== "string" || !args.cohortId.trim())) throw new ToolError("cohortId must be a non-empty string");
+      if (args?.semesterId !== undefined && (typeof args.semesterId !== "string" || !args.semesterId.trim())) throw new ToolError("semesterId must be a non-empty string");
       const like = typeof args?.q === "string" && args.q.trim() ? `%${escapeLike(args.q.trim())}%` : null;
       const limit = clampInt(args?.limit, 50, 100);
       const offset = (clampInt(args?.page, 1, 100000) - 1) * limit;
@@ -1609,13 +1626,13 @@ export const TOOLS: ToolDef[] = [
         where.push("co.status = ?");
         params.push(status);
       }
-      if (typeof args?.contentType === "string" && (CONTENT_TYPES as readonly string[]).includes(args.contentType)) {
+      if (contentTypeFilter) {
         where.push("co.content_type = ?");
-        params.push(args.contentType);
+        params.push(contentTypeFilter);
       }
-      if (args?.language === "en" || args?.language === "ar") {
+      if (languageFilter) {
         where.push("co.language = ?");
-        params.push(args.language);
+        params.push(languageFilter);
       }
 
       if (like) {
@@ -1778,17 +1795,19 @@ export const TOOLS: ToolDef[] = [
         ? await resolveBodyText(ctx, args?.content, args?.contentUploadId)
         : JSON.stringify({ title: title || "Untitled" }, null, 2);
       const targetPath = sanitizeTargetPath(args?.targetPath);
+      const language = parseContentLanguage(args?.language);
+      if (language === null) throw new ToolError('language must be "en" or "ar"');
       // One authority for the row and the bytes (see authoringCohort).
       const cohort = authoringCohort(ctx, "Creating content");
       const semesterId = await resolveSemester(ctx, cohort, args?.semesterId);
       await ctx.r2Put(ctx.draftKey(r2Base), initial);
       try {
         await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id, semester_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)")
-          .bind(objectId, r2Base, contentType, title, args?.language === "ar" ? "ar" : "en", targetPath, ctx.userId, now(), now(), cohort, semesterId)
+          .bind(objectId, r2Base, contentType, title, language, targetPath, ctx.userId, now(), now(), cohort, semesterId)
           .run();
       } catch {
         await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)")
-          .bind(objectId, r2Base, contentType, title, args?.language === "ar" ? "ar" : "en", ctx.userId, now(), now(), cohort)
+          .bind(objectId, r2Base, contentType, title, language, ctx.userId, now(), now(), cohort)
           .run();
       }
       await ctx.audit("mcp_create_content", objectId, { title, contentType, targetPath, via: "mcp" });
@@ -3608,6 +3627,12 @@ export const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       const q = typeof args?.query === "string" ? args.query.trim() : "";
       if (!q) throw new ToolError("query required");
+      const contentTypeFilter = parseOptionalEnum(args?.contentType, CONTENT_TYPES);
+      if (contentTypeFilter === null) throw new ToolError(`contentType must be one of ${CONTENT_TYPES.join(", ")}`);
+      const statusFilter = parseOptionalEnum(args?.status, ["draft", "pending", "rejected", "published", "all"] as const);
+      if (statusFilter === null) throw new ToolError("status must be draft, pending, rejected, published or all");
+      const languageFilter = parseOptionalEnum(args?.language, ["en", "ar"] as const);
+      if (languageFilter === null) throw new ToolError('language must be "en" or "ar"');
       const like = `%${escapeLike(q)}%`;
       const params: any[] = [like];
       let sql = "SELECT id, content_type, title, language, status, target_path, published_r2_key, created_at, updated_at FROM content_objects WHERE title LIKE ? ESCAPE '\\'";
@@ -3617,17 +3642,17 @@ export const TOOLS: ToolDef[] = [
         sql += " AND created_by = ?";
         params.push(ctx.userId);
       }
-      if (args.contentType) {
+      if (contentTypeFilter) {
         sql += " AND content_type = ?";
-        params.push(args.contentType);
+        params.push(contentTypeFilter);
       }
-      if (args.status && args.status !== "all") {
+      if (statusFilter && statusFilter !== "all") {
         sql += " AND status = ?";
-        params.push(args.status);
+        params.push(statusFilter);
       }
-      if (args.language === "en" || args.language === "ar") {
+      if (languageFilter) {
         sql += " AND language = ?";
-        params.push(args.language);
+        params.push(languageFilter);
       }
       const limit = clampInt(args?.limit, 50, 100);
       sql += " ORDER BY updated_at DESC LIMIT ?";
@@ -3825,7 +3850,10 @@ export const TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
-      const status = args?.status === "rejected" ? "rejected" : "pending";
+      // status: "approved" used to list the pending queue answering ok.
+      const statusFilter = parseOptionalEnum(args?.status, ["pending", "rejected"] as const);
+      if (statusFilter === null) throw new ToolError("status must be pending or rejected");
+      const status = statusFilter ?? "pending";
       const scopeFilter = ctx.scope === "admin" ? "" : "AND created_by = ?";
       const params: unknown[] = ctx.scope === "admin" ? [status] : [status, ctx.userId];
       const rows = await ctx.env.DB.prepare(
@@ -3910,9 +3938,13 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       requireAdmin(ctx, "list_tickets");
-      const status = ["open", "in_progress", "resolved"].includes(args?.status) ? args.status : null;
-      const category = ["bug", "content", "feature", "other"].includes(args?.category) ? args.category : null;
-      const q = typeof args?.q === "string" && args.q.trim() && args.q.length <= 100 ? args.q.trim() : null;
+      const statusFilter = parseOptionalEnum(args?.status, ["open", "in_progress", "resolved", "all"] as const);
+      if (statusFilter === null) throw new ToolError("status must be open, in_progress, resolved or all");
+      const status = statusFilter && statusFilter !== "all" ? statusFilter : null;
+      const category = parseOptionalEnum(args?.category, ["bug", "content", "feature", "other"] as const) ?? null;
+      if (category === null && args?.category !== undefined) throw new ToolError("category must be bug, content, feature or other");
+      if (args?.q !== undefined && (typeof args.q !== "string" || args.q.trim().length > 100)) throw new ToolError("q must be a string of at most 100 characters");
+      const q = typeof args?.q === "string" && args.q.trim() ? args.q.trim() : null;
       const limit = clampInt(args?.limit, 20, 50);
       const where = ["deleted_at IS NULL"];
       const params: unknown[] = [];
@@ -4009,11 +4041,18 @@ export const TOOLS: ToolDef[] = [
       const id = typeof args?.id === "string" && args.id.length > 0 && args.id.length <= 64 && !/[\x00-\x1f\x7f]/.test(args.id) ? args.id : null;
       if (!id) throw new ToolError("Valid ticket id required");
       if (!Number.isInteger(args?.expectedVersion)) throw new ToolError("expectedVersion (number) is required — read it from list_tickets or get_ticket");
-      const status = ["open", "in_progress", "resolved"].includes(args?.status) ? args.status : null;
+      // A present-but-unknown status used to be dropped while the reply
+      // landed (and the version bumped), so "closed" answered ok with
+      // the ticket still open; a non-string reply was dropped the same
+      // way, and an over-long one was silently cut at 2000 chars.
+      const status = parseOptionalEnum(args?.status, ["open", "in_progress", "resolved"] as const) ?? null;
+      if (status === null && args?.status !== undefined) throw new ToolError("status must be open, in_progress or resolved");
+      if (args?.reply !== undefined && args.reply !== null && typeof args.reply !== "string") throw new ToolError("reply must be a string");
       if (typeof args?.reply === "string" && !args.reply.trim()) throw new ToolError("reply must not be empty — omit it when there is no message");
+      if (typeof args?.reply === "string" && args.reply.trim().length > 2000) throw new ToolError("reply must be at most 2000 characters");
       const reply = args?.reply === null || args?.reply === undefined
         ? undefined
-        : typeof args.reply === "string" ? args.reply.trim().slice(0, 2000) || null : undefined;
+        : args.reply.trim();
       if (!status && reply === undefined) throw new ToolError("Nothing to update — pass status and/or reply");
       const expected = Number(args.expectedVersion);
 

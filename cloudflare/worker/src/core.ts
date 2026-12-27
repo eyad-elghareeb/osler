@@ -44,6 +44,25 @@ export function parseBooleanFlag(value: unknown, fallback: boolean): boolean | n
   if (value === undefined) return fallback;
   return typeof value === "boolean" ? value : null;
 }
+/** An enum field off the wire, same contract: absent is undefined (the
+ *  caller keeps its default / no filter), a listed value is honoured,
+ *  and every other present spelling is null — the caller refuses.
+ *  Reading an unknown status/language/type as "no filter" (or as the
+ *  default queue) answered ok with a wider or different result than
+ *  the one asked for, which is how a triage list silently lies. */
+export function parseOptionalEnum<T extends string>(value: unknown, allowed: readonly T[]): T | null | undefined {
+  if (value === undefined) return undefined;
+  return typeof value === "string" && (allowed as readonly string[]).includes(value) ? (value as T) : null;
+}
+/** A content pack's language: absent is English, "en"/"ar" are
+ *  honoured, and anything else present ("arabic", "AR", 1, null) is
+ *  null — the caller refuses before writing. `=== "ar" ? "ar" : "en"`
+ *  filed an Arabic pack as English answering ok, and the admin route
+ *  stored the raw word, which no en/ar filter could ever find again. */
+export function parseContentLanguage(value: unknown): "en" | "ar" | null {
+  if (value === undefined) return "en";
+  return value === "en" || value === "ar" ? value : null;
+}
 export function b64url(bytes: ArrayBuffer | Uint8Array): string {
   const arr = new Uint8Array(bytes);
   let str = "";

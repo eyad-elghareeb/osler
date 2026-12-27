@@ -31,7 +31,7 @@ import { batchBackupKey, planUndo, type BatchItemFacts, undoCategories } from ".
 import { DRY_RUN_ITEM_LIMIT, dryRunContent, dryRunVerdict, stagedRelative, type StagedFacts } from "./content-pipeline";
 import { contentServeDecision } from "./content-serve";
 import { validateContent } from "./content-validation";
-import { decryptField, hmac, id, now, parseBooleanFlag, passwordHash, safeDecodePathSegment } from "./core";
+import { decryptField, hmac, id, now, parseBooleanFlag, parseContentLanguage, parseOptionalEnum, passwordHash, safeDecodePathSegment } from "./core";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { telemetryDb } from "./d1";
 import { emailProviderName, emailProviderReady, sendEmail, testEmail } from "./email";
@@ -739,7 +739,9 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
   if (path === "/v1/admin/instance/content-backup" && request.method === "POST") {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     const body = await readJson(request);
-    const action = typeof body?.action === "string" ? body.action : "start";
+    // Absent/non-string action used to mean "start": a malformed call
+    // minted a backup run instead of refusing. Only a named action acts.
+    const action = parseOptionalEnum(body?.action, ["start", "chunk", "verify", "restore", "restore-dry-run", "restore-abandon"] as const);
     if (action === "start") {
       const runId = id();
       const started = await startContentBackup(env, { runId, now: now() });
@@ -858,7 +860,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       }
       return json({ runId, ...restored }, 200, origin, log);
     }
-    return json({ error: "action must be start, chunk, verify, restore or restore-dry-run" }, 400, origin, log);
+    return json({ error: "action must be start, chunk, verify, restore, restore-dry-run or restore-abandon" }, 400, origin, log);
   }
 
   /* ── Cloudflare Access email (for the admin shell's "protected" gate) ──
@@ -1119,8 +1121,15 @@ function parseAuditDetail(raw: unknown): unknown {
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
       if (!Number.isInteger(body.expectedVersion)) return json({ error: "expectedVersion is required" }, 400, origin, log);
       const expectedVersion = body.expectedVersion as number;
-      const status = typeof body.status === "string" && TICKET_STATUSES.has(body.status) ? body.status : null;
-      const reply = body.reply === null || body.reply === undefined ? null : typeof body.reply === "string" ? body.reply.trim().slice(0, 2000) || null : undefined;
+      // Present-but-unknown status/reply used to be dropped while the
+      // other half landed and the version bumped; an absent reply
+      // cleared the stored one (only explicit null clears now), and an
+      // over-long reply was silently cut at 2000 chars.
+      const status = parseOptionalEnum(body.status, ["open", "in_progress", "resolved"] as const) ?? null;
+      if (status === null && body.status !== undefined) return json({ error: "status must be open, in_progress or resolved" }, 400, origin, log);
+      if (body.reply !== undefined && body.reply !== null && typeof body.reply !== "string") return json({ error: "reply must be a string or null" }, 400, origin, log);
+      if (typeof body.reply === "string" && body.reply.trim().length > 2000) return json({ error: "reply must be at most 2000 characters" }, 400, origin, log);
+      const reply = body.reply === undefined ? undefined : body.reply === null ? null : body.reply.trim() || null;
       if (!status && reply === undefined) return json({ error: "Nothing to update" }, 400, origin, log);
       const tid = safeDecodePathSegment(ticketPatch[1]);
       const existing = await env.DB.prepare("SELECT * FROM support_tickets WHERE id = ?").bind(tid).first<any>();
@@ -1174,6 +1183,9 @@ function parseAuditDetail(raw: unknown): unknown {
     if (request.method === "GET" && path === "/v1/admin/tickets") {
       const page = clampInt(url.searchParams.get("page"), 1, 100000);
       const statusParam = url.searchParams.get("status") || "";
+      if (statusParam && statusParam !== "active" && statusParam !== "all" && !TICKET_STATUSES.has(statusParam)) {
+        return json({ error: "status must be active, open, in_progress, resolved or all" }, 400, origin, log);
+      }
       const limit = clampPageSize(url.searchParams.get("limit"), 25);
       const offset = (page - 1) * limit;
       const activeOnly = statusParam === "active";
@@ -3224,7 +3236,11 @@ function parseAuditDetail(raw: unknown): unknown {
       const page = clampInt(url.searchParams.get("page"), 1, 100000);
       const limit = clampInt(url.searchParams.get("limit"), 50, 100);
       const offset = (page - 1) * limit;
-      const safeStatus = ["draft","pending","published","rejected","all"].includes(status) ? status : "published";
+      // An unknown status used to list published packs answering ok.
+      if (!["draft","pending","published","rejected","all"].includes(status)) {
+        return json({ error: "status must be draft, pending, published, rejected or all" }, 400, origin, log);
+      }
+      const safeStatus = status;
       const like = q ? "%" + escapeLike(q) + "%" : null;
       const where: string[] = []; const params: any[] = [];
       // A content admin sees only what he created. Listing every object meant
@@ -3282,6 +3298,11 @@ function parseAuditDetail(raw: unknown): unknown {
       if (typeof body.cohortId === "string" && body.cohortId && normalizeCohortId(body.cohortId) !== cohortOf(env)) return forbidden();
       if (typeof body.semesterId === "string" && body.semesterId && normalizeSemesterId(body.semesterId) !== (env.SEMESTER ?? null)) return forbidden();
       if (!actor.canAuthor(cohortOf(env))) return forbidden();
+      const language = parseContentLanguage(body.language);
+      if (language === null) return json({ error: 'language must be "en" or "ar"' }, 400, origin, log);
+      if (body.content !== undefined && body.content !== null && typeof body.content !== "string") {
+        return json({ error: "content must be a string" }, 400, origin, log);
+      }
       const objectId = id();
       const r2Base = "content/" + body.contentType + "/" + objectId;
       const title = typeof body.title === "string" ? body.title.trim().slice(0, 200) : null;
@@ -3305,10 +3326,10 @@ function parseAuditDetail(raw: unknown): unknown {
       const seedContent = body.content || JSON.stringify({ title: title || "Untitled", ...(SKELETONS[body.contentType] as Record<string, unknown> | undefined) }, null, 2);
       await r2Put(env, r2Draft(r2Base), seedContent);
       try {
-        await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id, semester_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)").bind(objectId, r2Base, body.contentType, title, body.language || "en", targetPathVal, session.user.id, now(), now(), cohortOf(env), env.SEMESTER ?? null).run();
+        await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id, semester_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)").bind(objectId, r2Base, body.contentType, title, language, targetPathVal, session.user.id, now(), now(), cohortOf(env), env.SEMESTER ?? null).run();
       } catch {
         // Pre-migration DB without target_path column — fall back to the old shape.
-        await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)").bind(objectId, r2Base, body.contentType, title, body.language || "en", session.user.id, now(), now(), cohortOf(env)).run();
+        await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)").bind(objectId, r2Base, body.contentType, title, language, session.user.id, now(), now(), cohortOf(env)).run();
       }
       await auditLog(env, session.user.id, "create_content", objectId, { title, contentType: body.contentType, targetPath: targetPathVal }, log);
       return json({ id: objectId, r2KeyBase: r2Base, status: "draft" }, 201, origin, log);
@@ -3371,6 +3392,8 @@ function parseAuditDetail(raw: unknown): unknown {
           if (obj && !actor.canPublish(obj.cohort_id ?? cohortOf(env)) && obj.created_by !== session.user.id) throw new Error("Forbidden");
           const contentType = obj ? obj.content_type : String(spec.contentType ?? "");
           if (!["quiz", "bank", "flashcard", "written", "mixed", "osce", "library", "video", "exam"].includes(contentType)) throw new Error("Invalid content type");
+          const language = parseContentLanguage(spec.language);
+          if (language === null) throw new Error('language must be "en" or "ar"');
           let validationErrors: string[] = [];
           if (validateFirst && contentType !== "library") {
             let parsed: unknown;
@@ -3447,9 +3470,9 @@ function parseAuditDetail(raw: unknown): unknown {
             await r2Put(env, r2Draft(r2Base), text);
             const createdAssets = await writeImportAssetsHttp(env, r2Base, spec.assets);
             try {
-              await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title, spec.language === "ar" ? "ar" : "en", rawTarget || null, session.user.id, stamp, stamp, cohortOf(env)).run();
+              await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title, language, rawTarget || null, session.user.id, stamp, stamp, cohortOf(env)).run();
             } catch {
-              await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title, spec.language === "ar" ? "ar" : "en", session.user.id, stamp, stamp, cohortOf(env)).run();
+              await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title, language, session.user.id, stamp, stamp, cohortOf(env)).run();
             }
             await auditLog(env, session.user.id, "import_content", objectId, { action: "created", title, contentType, assetsUploaded: createdAssets.uploaded, assetsFailed: createdAssets.failed.length }, log);
             results.push({
