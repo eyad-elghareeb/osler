@@ -36,11 +36,41 @@ export const ADMIN_READ_CACHE_TTL_MS = 60_000;
  * them as the only binds. The ticket count is instance-wide, exactly like
  * the tickets list's openCount it replaces.
  */
-export function adminBadgesSql(cohortClause: string): string {
+export function adminBadgesSql(cohortClause: string, semesterClause?: string): string {
+  // The semester-request count rides the same statement as a third scalar
+  // subquery (its scope clause binds after the cohort params). It used to
+  // be a second, sequential statement on every shell navigation. The
+  // caller retries without it on a pre-0061 database, where the table
+  // does not exist and the count is zero by construction.
+  const semester = semesterClause === undefined
+    ? ""
+    : `,
+    (SELECT COUNT(*) FROM semester_requests WHERE status = 'pending'${semesterClause}) AS semester_request_count`;
   return `SELECT
     (SELECT COUNT(*) FROM content_objects co WHERE co.status = 'pending'${cohortClause}) AS pending_count,
-    (SELECT COUNT(*) FROM support_tickets WHERE status = 'open' AND deleted_at IS NULL) AS open_ticket_count`;
+    (SELECT COUNT(*) FROM support_tickets WHERE status = 'open' AND deleted_at IS NULL) AS open_ticket_count${semester}`;
 }
+
+/**
+ * The ticket queue's two counts in one scan. The list used to run the
+ * filtered total and the open count as two COUNT statements over the
+ * same table; both are conditional aggregates over one pass now.
+ * `filter` is the list's own status predicate ("" = every live ticket,
+ * a status bind, or the active pair); its bind, when present, is the
+ * statement's only bind.
+ */
+export function adminTicketCountsSql(filter: string): string {
+  return `SELECT
+    COALESCE(SUM(deleted_at IS NULL${filter}), 0) AS total,
+    COALESCE(SUM(status = 'open' AND deleted_at IS NULL), 0) AS open_count
+    FROM support_tickets`;
+}
+
+/** Access preview counts in one statement (was three COUNTs). Bind: now. */
+export const ADMIN_ACCESS_PREVIEW_SQL = `SELECT
+  (SELECT COUNT(*) FROM invites WHERE revoked_at IS NULL AND uses < max_uses AND (expires_at IS NULL OR expires_at > ?)) AS active_invites,
+  (SELECT COUNT(*) FROM access_requests WHERE status = 'pending') AS pending_requests,
+  (SELECT COUNT(*) FROM users) AS registered_users`;
 
 /* ── Stats ── */
 

@@ -490,24 +490,20 @@ export async function listSemesterRequests(
   }
 }
 
-/** Pending count for the nav badge, scoped the same way as the queue.
- *  Zero for an actor who holds no batch, without spending a query. */
-export async function countPendingSemesterRequests(
-  db: D1Database,
+/** The badge count's scope clause, for a caller folding the count into
+ *  a wider statement (the admin badges read). Null when the actor holds
+ *  no batch: the count is zero and no clause may be spent on it. */
+export function pendingSemesterRequestsScope(
   batches: string[] | null,
-): Promise<number> {
-  if (batches !== null && !batches.length) return 0;
-  const scope = scopeClause(batches, "cohort_id");
-  try {
-    const row = await db
-      .prepare(`SELECT COUNT(*) AS n FROM semester_requests WHERE status = 'pending'${scope.sql}`)
-      .bind(...scope.params)
-      .first<{ n: number }>();
-    return Number(row?.n ?? 0);
-  } catch (error) {
-    if (isMissingTable(error, "semester_requests")) return 0;
-    throw error;
-  }
+): { sql: string; params: string[] } | null {
+  if (batches !== null && !batches.length) return null;
+  return scopeClause(batches, "cohort_id");
+}
+
+/** Whether a failure is the pre-0061 missing queue table, whose pending
+ *  count is zero rather than an error. */
+export function isMissingSemesterRequestsTable(error: unknown): boolean {
+  return isMissingTable(error, "semester_requests");
 }
 
 export type DecideSemesterRequestResult =
