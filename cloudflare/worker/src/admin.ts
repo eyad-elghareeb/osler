@@ -38,7 +38,7 @@ import { emailProviderName, emailProviderReady, sendEmail, testEmail } from "./e
 import { grantEntitlement, listEntitlements, parseBillingSettings, parseGrant, readEntitlementsForUser, resolveAccess, revokeEntitlement, validateBillingSettings } from "./entitlements";
 import { Env, Logger, Session, SessionRow, UserRow } from "./env";
 import { ensureExamSchema, examAdminStats, examAttemptsForUser, examDb, handleExamAdminRoutes, type ExamRouteCtx } from "./exams";
-import { SECURITY_HEADERS, clampPageSize, clientIp, cors, json, jsonDepth, bodyFallback, BodyRefusalError, readBodyOrNull, readJson, rethrowBodyRefusal, readJsonBody, readJsonLarge, requestBodyText, validate } from "./http";
+import { SECURITY_HEADERS, clampPageSize, clientIp, cors, json, jsonDepth, bodyFallback, BodyRefusalError, readBodyOrNull, readJson, rethrowBodyRefusal, readJsonBody, readJsonLarge, requestBodyText, safeParseJSON, validate } from "./http";
 import { imageDimensions, imageTooLargeMessage } from "./image-probe";
 import { isFolderIconName } from "./folder-icons";
 import { instanceHealth } from "./instance-health";
@@ -71,6 +71,26 @@ import { parseWebhookEvents, validGatewayBaseUrl, validWebhookUrl, WEBHOOK_EVENT
 // ─── Admin helpers ───────────────────────────────────────────────────────────
 
 export function isAdmin(session: SessionRow | null): boolean { return isAdminRole(session?.user?.role); }
+
+/** A bulk run's window off the wire, same contract the MCP twins
+ *  enforce through parseWindowArg: absent is the door's default, an
+ *  in-range integer is itself, and every other present spelling is
+ *  null — the caller refuses. These doors used to clamp or default
+ *  (limit:999 ran 40, limit:"20"/1.5/null ran the default), answering
+ *  ok for a run the caller never asked for, on routes that write. */
+function parseBulkLimit(value: unknown, fallback: number): number | null {
+  if (value === undefined) return fallback;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= 40 ? value : null;
+}
+
+/** A bulk walk's resume cursor, same contract: absent starts from
+ *  the top, a non-empty string resumes, and every other present
+ *  spelling is null — the caller refuses instead of silently
+ *  restarting the walk and re-adopting/re-copying from page one. */
+function parseBulkCursor(value: unknown): string | undefined | null {
+  if (value === undefined) return undefined;
+  return typeof value === "string" && value ? value : null;
+}
 export function isAdminOrContent(session: SessionRow | null): boolean { return isStaffRole(session?.user?.role); }
 /** Rows per keyset page in verifyAuditChain. The table keeps a year of
  *  admin actions; one unbounded SELECT materialised all of it (detail
@@ -2714,23 +2734,41 @@ function parseAuditDetail(raw: unknown): unknown {
       // budget on listing. The frontend loops until `complete`.
       let scope: string | null = null;
       let scopeCat = "";
-      let maxFilesThisRun = 8;
+      // An EMPTY body is the documented whole-bucket run (the operator
+      // script sends no body at all). A present body that is malformed,
+      // not an object, or carries a blank/null prefix used to fall
+      // through to that same unscoped sweep — a scoped run whose body
+      // was garbled widened instead of refusing, and a duplicate-key
+      // refusal was swallowed with it. Present means parsed and
+      // honoured exactly, or a 400 before any scan or write.
+      const bodyText = await requestBodyText(request, 1_000_000);
+      let raw: any = {};
+      if (bodyText.trim()) {
+        try {
+          raw = safeParseJSON(bodyText, 32);
+        } catch (error) {
+          rethrowBodyRefusal(error);
+          return json({ error: "Invalid JSON body" }, 400, origin, log);
+        }
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+          return json({ error: "backfill body must be an object — omit the body for a whole-bucket run" }, 400, origin, log);
+        }
+      }
+      if (raw.prefix !== undefined && (typeof raw.prefix !== "string" || !raw.prefix.trim())) {
+        return json({ error: "prefix must name a folder or be omitted for a whole-bucket run" }, 400, origin, log);
+      }
       try {
-        const raw: any = await readJson(request);
-        const parsed = parseBackfillScope(raw?.prefix);
+        const parsed = parseBackfillScope(raw.prefix);
         if (parsed) {
           scope = parsed.scope;
           scopeCat = parsed.cat;
         }
-        const lim = raw?.limit;
-        if (Number.isInteger(lim)) maxFilesThisRun = Math.min(40, Math.max(1, lim));
       } catch (err: any) {
-        // Empty / non-JSON body: full-bucket run with defaults. A *validation*
-        // failure is a real 400 — its message matches below, while a
-        // body-read SyntaxError falls through to the defaults.
-        if (err instanceof Error && /^(Invalid prefix|Prefix must)/.test(err.message)) {
-          return json({ error: err.message }, 400, origin, log);
-        }
+        return json({ error: err instanceof Error ? err.message : "Invalid prefix" }, 400, origin, log);
+      }
+      const maxFilesThisRun = parseBulkLimit(raw.limit, 8);
+      if (maxFilesThisRun === null) {
+        return json({ error: "limit must be an integer from 1 to 40 — omit it for the default (8)" }, 400, origin, log);
       }
 
       // Exact-match registry only. A previous version ALSO matched on the bare
@@ -3044,8 +3082,14 @@ function parseAuditDetail(raw: unknown): unknown {
         return json({ error: err instanceof Error ? err.message : "Invalid prefix" }, 400, origin, log);
       }
       if (!scope) return json({ error: "prefix required, e.g. content-files/qbank/cardio/" }, 400, origin, log);
-      const lim = raw?.limit;
-      const maxFilesThisRun = Number.isInteger(lim) ? Math.min(40, Math.max(1, lim)) : 20;
+      const maxFilesThisRun = parseBulkLimit(raw?.limit, 20);
+      if (maxFilesThisRun === null) {
+        return json({ error: "limit must be an integer from 1 to 40 — omit it for the default (20)" }, 400, origin, log);
+      }
+      const resumeCursor = parseBulkCursor(raw?.cursor);
+      if (resumeCursor === null) {
+        return json({ error: "cursor must be a non-empty string — omit it to start from the top" }, 400, origin, log);
+      }
       // Shared invocation ledger (free-safe by default): listing, registry,
       // adopts and the manifest rebuild below all draw from it, so a free
       // plan adopts a few files per run and converges instead of 500ing.
@@ -3055,7 +3099,7 @@ function parseAuditDetail(raw: unknown): unknown {
       // Cursor-resumed listing: enormous prefixes converge across runs
       // instead of re-scanning the same head forever. The registry check
       // below makes re-seen keys harmless.
-      let cursor: string | undefined = typeof raw?.cursor === "string" && raw.cursor ? raw.cursor : undefined;
+      let cursor: string | undefined = resumeCursor;
       let truncated = false;
       let nextCursor: string | undefined = undefined;
       // Listing gets at most a quarter of the remaining budget (see
@@ -3169,8 +3213,14 @@ function parseAuditDetail(raw: unknown): unknown {
       } catch (err: any) {
         return json({ error: err instanceof Error ? err.message : "Invalid prefix" }, 400, origin, log);
       }
-      const lim = raw?.limit;
-      const maxKeys = Number.isInteger(lim) ? Math.min(40, Math.max(1, lim)) : 15;
+      const maxKeys = parseBulkLimit(raw?.limit, 15);
+      if (maxKeys === null) {
+        return json({ error: "limit must be an integer from 1 to 40 — omit it for the default (15)" }, 400, origin, log);
+      }
+      const resumeCursor = parseBulkCursor(raw?.cursor);
+      if (resumeCursor === null) {
+        return json({ error: "cursor must be a non-empty string — omit it to start from the top" }, 400, origin, log);
+      }
       // Shared invocation ledger: get+put per key plus listing pages draw
       // from it, so free plans copy a few keys per run and converge via the
       // cursor instead of dying on the cap.
@@ -3188,7 +3238,7 @@ function parseAuditDetail(raw: unknown): unknown {
       if (overwrite === null) return json({ error: "overwrite must be a boolean" }, 400, origin, log);
       let skippedExisting = 0;
       let overwritten = 0;
-      let cursor: string | undefined = typeof raw?.cursor === "string" && raw.cursor ? raw.cursor : undefined;
+      let cursor: string | undefined = resumeCursor;
       let complete = false;
       const markerKey = `${parsed.to}${COPY_MARKER_FILE}`;
       // Abandoning a copy has to be possible: the marker blocks manifest
