@@ -85,7 +85,7 @@ describe("bulk content limits refuse, never clamp or default", () => {
 
 describe("bulk content cursors refuse, never restart the walk", () => {
   it("adopt-folder refuses a present-but-unusable cursor", async () => {
-    for (const cursor of ["", null, 123, true, ["abc"], { at: "abc" }]) {
+    for (const cursor of ["", "   ", null, 123, true, ["abc"], { at: "abc" }]) {
       const { post, calls } = harness();
       const res = await post("/v1/admin/content/adopt-folder", { prefix: "content-files/qbank/cardio/", cursor });
       expect(res.status, `cursor=${JSON.stringify(cursor)}`).toBe(400);
@@ -95,7 +95,7 @@ describe("bulk content cursors refuse, never restart the walk", () => {
   });
 
   it("copy-prefix refuses a present-but-unusable cursor", async () => {
-    for (const cursor of ["", null, 123, true, ["abc"], { at: "abc" }]) {
+    for (const cursor of ["", "   ", null, 123, true, ["abc"], { at: "abc" }]) {
       const { post, calls } = harness();
       const res = await post("/v1/admin/content/copy-prefix", {
         from: "content-files/qbank/cardio/", to: "content-files/qbank/cardio-v2/", cursor,
@@ -118,7 +118,7 @@ describe("backfill body must not widen to the whole bucket", () => {
   });
 
   it("refuses a present-but-blank or null prefix instead of sweeping unscoped", async () => {
-    for (const prefix of ["", null, 123, ["content-files/qbank/cardio/"]]) {
+    for (const prefix of ["", "   ", null, 123, ["content-files/qbank/cardio/"]]) {
       const { post, calls } = harness();
       const res = await post("/v1/admin/content/backfill", { prefix });
       expect(res.status, `prefix=${JSON.stringify(prefix)}`).toBe(400);

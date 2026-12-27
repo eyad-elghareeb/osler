@@ -89,7 +89,7 @@ function parseBulkLimit(value: unknown, fallback: number): number | null {
  *  restarting the walk and re-adopting/re-copying from page one. */
 function parseBulkCursor(value: unknown): string | undefined | null {
   if (value === undefined) return undefined;
-  return typeof value === "string" && value ? value : null;
+  return typeof value === "string" && value.trim() ? value : null;
 }
 export function isAdminOrContent(session: SessionRow | null): boolean { return isStaffRole(session?.user?.role); }
 /** Rows per keyset page in verifyAuditChain. The table keeps a year of
