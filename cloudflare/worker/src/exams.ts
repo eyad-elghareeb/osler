@@ -3151,11 +3151,14 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
    *  answers for offline grading: JSON for LLM pipelines, CSV for spreadsheets
    *  (Excel/Sheets round-trip). MUST be matched before the /:id routes (a
    *  bare "grading" would be a valid exam id). */
-  if (request.method === "GET" && path === "/v1/admin/exams/grading/export.csv") {
-    return gradingExportCsv(ctx, (url.searchParams.get("examId") || "").trim() || null);
-  }
-  if (request.method === "GET" && path === "/v1/admin/exams/grading/export") {
-    return gradingExport(ctx, (url.searchParams.get("examId") || "").trim() || null);
+  if (request.method === "GET" && (path === "/v1/admin/exams/grading/export.csv" || path === "/v1/admin/exams/grading/export")) {
+    // Absent is every exam's pending written answers; a present-but-blank
+    // examId used to widen to that same all-exams export (student answers
+    // and model answers included) answering ok.
+    const examIdParam = url.searchParams.get("examId");
+    if (examIdParam !== null && !examIdParam.trim()) return json({ error: "examId must name an exam or be omitted" }, 400, origin, log);
+    const examIdFilter = examIdParam?.trim() || null;
+    return path.endsWith(".csv") ? gradingExportCsv(ctx, examIdFilter) : gradingExport(ctx, examIdFilter);
   }
 
   /* POST /v1/admin/exams/grading/import — apply graded written answers in

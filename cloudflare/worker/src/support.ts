@@ -180,11 +180,11 @@ export async function handleSupportThreadsList(request: Request, env: Env, sessi
   // missing cursor to "0" filtered `updated_at < 0`, so a signed-in
   // student's first page was always empty and cross-device history never
   // loaded through this route. A present cursor must be the
-  // `<updated_at>:<id>` this route minted — garbage is refused rather
-  // than answered with that same empty page.
+  // `<updated_at>:<id>` this route minted — garbage (blank included) is refused rather
+  // than answered with that same empty page or the first page again.
   const rawCursor = url.searchParams.get("cursor");
   let cursor: { at: number; id: string } | null = null;
-  if (rawCursor !== null && rawCursor !== "") {
+  if (rawCursor !== null) {
     const sep = rawCursor.indexOf(":");
     const at = sep > 0 ? Number(rawCursor.slice(0, sep)) : NaN;
     const id = sep > 0 ? rawCursor.slice(sep + 1) : "";
