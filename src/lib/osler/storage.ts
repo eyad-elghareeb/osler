@@ -22,6 +22,7 @@
  */
 
 import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
+import { pageScope, type PageScope } from "./scope-path";
 import { getConfig } from "./config";
 import { resetPatch } from "./exam-settings";
 import type { EngineType, ProgressResolution } from "./types";
@@ -740,6 +741,14 @@ function pruneHighlightTombstones(list: HighlightItem[]): HighlightItem[] {
 export interface QuestionRecord {
   uid: string;
   qid: string;
+  /** The cohort/semester scope this answer was given in. The same pack
+   *  uid can be published in two cohorts (or two semesters) with
+   *  different questions, so progress keyed by uid alone merged the two
+   *  cohorts' results into one record. Absent on records written before
+   *  scoping; those are adopted into the primary cohort on first
+   *  membership read (`adoptLegacyProgress`). */
+  cohortId?: string;
+  semesterId?: string | null;
   engine: EngineType;
   selected?: number;
   correct: boolean;
@@ -937,6 +946,38 @@ function firstMatching(a?: number, b?: number): number | undefined {
   return a ?? b;
 }
 
+/** The storage key for a progress record in a scope. Scoped keys carry
+ *  the cohort/semester so the same pack in two scopes is two records —
+ *  locally, in the sync document, and on every device that merges it.
+ *  Unscoped (no scope known: a single-cohort instance before any switch)
+ *  keeps the legacy `uid:qid` shape byte for byte. */
+export function progressKey(uid: string, qid: string, scope: PageScope | null): string {
+  return scope ? `scope:${scope.cohortId}|${scope.semesterId ?? "-"}|${uid}:${qid}` : `${uid}:${qid}`;
+}
+
+/** Does a record belong to the scope being read? No scope named = the
+ *  pre-switch single-scope shape, where every record is this reader's.
+ *  A legacy unscoped record counts until adoption stamps it (see
+ *  `adoptLegacyProgress`); a scoped record counts only in its scope. */
+export function progressInScope(record: QuestionRecord, scope: PageScope | null): boolean {
+  if (!scope) return true;
+  if (!record.cohortId) return true;
+  return record.cohortId === scope.cohortId && (record.semesterId ?? null) === (scope.semesterId ?? null);
+}
+
+/** Records visible in the current scope, one per question: when a
+ *  scoped record and its legacy unscoped ancestor both exist, the
+ *  scoped one is the record and the ancestor is history already carried
+ *  into it — counting both would double the question. */
+export function scopedProgressRecords(records: QuestionRecord[], scope: PageScope | null): QuestionRecord[] {
+  const visible = records.filter((r) => progressInScope(r, scope));
+  if (!scope) return visible;
+  const scopedKeys = new Set(
+    visible.filter((r) => r.cohortId).map((r) => `${r.uid}:${r.qid}`),
+  );
+  return visible.filter((r) => r.cohortId || !scopedKeys.has(`${r.uid}:${r.qid}`));
+}
+
 /**
  * Combine a newer (higher-timestamp) incoming record with the local one
  * without letting either device clobber the other's accumulated counters.
@@ -1013,11 +1054,15 @@ export const storage = {
     }
   ) {
     const { selected, correct, flagged = false, dismissed, timeMs, tags, difficulty, answeredVersion } = options;
-    const key = `${uid}:${qid}`;
+    const scope = pageScope();
+    const key = progressKey(uid, qid, scope);
     // Preserve existing dismissed flag if caller doesn't explicitly pass one
     // (so a wrong answer during a "remove on correct" review doesn't accidentally
     // re-show a previously dismissed question).
-    const existing = getCached<QuestionRecord>("progress", key);
+    // A legacy unscoped record is this scope's history until adoption
+    // stamps it; carry its counters into the scoped record.
+    const existing = getCached<QuestionRecord>("progress", key)
+      ?? (scope ? getCached<QuestionRecord>("progress", `${uid}:${qid}`) : null);
     const finalDismissed = dismissed ?? existing?.dismissed ?? false;
 
     const prevAttempts = existing?.attempts ?? 0;
@@ -1032,6 +1077,7 @@ export const storage = {
     const record: QuestionRecord = {
       uid,
       qid,
+      ...(scope ? { cohortId: scope.cohortId, semesterId: scope.semesterId } : {}),
       engine,
       selected,
       correct,
@@ -1066,11 +1112,14 @@ export const storage = {
     flagged: boolean,
     metadata: { tags?: string[]; difficulty?: string } = {},
   ) {
-    const key = `${uid}:${qid}`;
-    const existing = getCached<QuestionRecord>("progress", key);
+    const scope = pageScope();
+    const key = progressKey(uid, qid, scope);
+    const existing = getCached<QuestionRecord>("progress", key)
+      ?? (scope ? getCached<QuestionRecord>("progress", `${uid}:${qid}`) : null);
     const record: QuestionRecord = {
       uid,
       qid,
+      ...(scope ? { cohortId: scope.cohortId, semesterId: scope.semesterId } : {}),
       engine,
       selected: existing?.selected,
       correct: existing?.correct ?? false,
@@ -1098,7 +1147,9 @@ export const storage = {
   },
 
   getRecord(uid: string, qid: string): QuestionRecord | null {
-    const record = getCached<QuestionRecord>("progress", `${uid}:${qid}`);
+    const scope = pageScope();
+    const record = getCached<QuestionRecord>("progress", progressKey(uid, qid, scope))
+      ?? (scope ? getCached<QuestionRecord>("progress", `${uid}:${qid}`) : null);
     return record?.deletedAt ? null : record;
   },
 
@@ -1250,7 +1301,7 @@ export const storage = {
         records.push(v as QuestionRecord);
       }
     }
-    return summarizeProgress(uid, records);
+    return summarizeProgress(uid, scopedProgressRecords(records, pageScope()));
   },
 
   /**
@@ -1278,7 +1329,8 @@ export const storage = {
       }
     }
     const out = new Map<string, PackProgress>();
-    for (const uid of wanted) out.set(uid, summarizeProgress(uid, byUid.get(uid) ?? []));
+    const scope = pageScope();
+    for (const uid of wanted) out.set(uid, summarizeProgress(uid, scopedProgressRecords(byUid.get(uid) ?? [], scope)));
     return out;
   },
 
@@ -1292,7 +1344,10 @@ export const storage = {
         byUid.set(r.uid, list);
       }
     }
-    return Array.from(byUid.entries()).map(([uid, records]) => summarizeProgress(uid, records));
+    const scope = pageScope();
+    return Array.from(byUid.entries())
+      .map(([uid, records]) => summarizeProgress(uid, scopedProgressRecords(records, scope)))
+      .filter((progress) => progress.attempted > 0);
   },
 
   /**
@@ -1311,7 +1366,7 @@ export const storage = {
       if (r.deletedAt != null) continue;
       if (set.has(r.uid)) out.push(r);
     }
-    return out;
+    return scopedProgressRecords(out, pageScope());
   },
 
   /**
@@ -1328,7 +1383,7 @@ export const storage = {
       if (r.deletedAt != null) continue;
       out.push(r);
     }
-    return out;
+    return scopedProgressRecords(out, pageScope());
   },
 
   /**
@@ -1346,7 +1401,7 @@ export const storage = {
       if (r.dismissed) continue;
       if (!r.correct || r.flagged) out.push(r);
     }
-    return out;
+    return scopedProgressRecords(out, pageScope());
   },
 
   subscribe(cb: () => void): () => void {
@@ -1409,11 +1464,41 @@ export const storage = {
     const result: Record<string, QuestionRecord> = {};
     for (const [k, v] of memoryCache) {
       if (k.startsWith("progress:")) {
-        const record = v as QuestionRecord;
-        result[`${record.uid}:${record.qid}`] = record;
+        // The stored key, never a rebuilt `uid:qid`: rebuilding collapsed
+        // the same pack's records from two cohorts into one sync entry,
+        // and whichever cohort exported last overwrote the other.
+        result[k.slice("progress:".length)] = v as QuestionRecord;
       }
     }
     return result;
+  },
+
+  /**
+   * Stamp legacy unscoped progress records into the primary cohort.
+   * Records written before scoping carry no cohort; they were studied
+   * in the home batch (the only scope that existed for the reader), so
+   * adoption names that batch rather than leaving them visible in every
+   * cohort the student later switches into. Idempotent; a record that
+   * already has a scoped twin is left for the scoped one to supersede.
+   */
+  async adoptLegacyProgress(cohortId: string, semesterId: string | null): Promise<number> {
+    if (!cohortId) return 0;
+    await hydrateCache().catch(() => {});
+    const scope: PageScope = { cohortId, semesterId };
+    const entries: { key: string; value: QuestionRecord }[] = [];
+    for (const [k, v] of memoryCache) {
+      if (!k.startsWith("progress:")) continue;
+      const record = v as QuestionRecord;
+      if (!record || record.cohortId || !record.uid || !record.qid) continue;
+      const key = progressKey(record.uid, record.qid, scope);
+      if (getCached<QuestionRecord>("progress", key)) continue;
+      entries.push({ key, value: { ...record, cohortId, semesterId } });
+    }
+    if (!entries.length) return 0;
+    await idbPutBatch("progress", entries);
+    entries.forEach((entry) => setCached("progress", entry.key, entry.value));
+    dispatchChange("osler-progress-changed");
+    return entries.length;
   },
 
   /** Merge server records without allowing an older device to overwrite newer local work. */
