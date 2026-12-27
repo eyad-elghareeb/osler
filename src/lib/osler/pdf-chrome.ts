@@ -4,9 +4,11 @@
  * The rule Eyad settled (2026-12-27, replacing the two-idle-seconds return):
  * the chrome hides while writing or scrolling and then STAYS hidden until
  * the student asks for it — one finger tap on the page (touch, never the
- * pen: a pen tap is a dot of ink, not a request), or the small corner
- * button that is always on screen. Waiting out a timer every time was the
- * hassle; asking is instant and predictable. A mouse arriving at a screen
+ * pen: a pen tap is a dot of ink, not a request), or the eye in the corner
+ * that appears only while the chrome is hidden (Eyad, 2026-12-27: no
+ * floating button over the paper while the tools are already there).
+ * Waiting out a timer every time was the hassle; asking is instant and
+ * predictable. A mouse arriving at a screen
  * edge, a mouse reading tap, and anything holding the chrome (an open
  * panel, keyboard focus inside it, a text box being edited) also reveal
  * it at once, as before.
@@ -57,7 +59,7 @@ export type ChromeEvent =
    *  show the chrome now. The caller classifies the tap; a pen tap never
    *  becomes this event. */
   | { type: "finger-tap" }
-  /** The always-visible corner button: show when hidden, hide when shown. */
+  /** The corner eye, on screen only while hidden: it only ever shows. */
   | { type: "corner-button" }
   /** A mouse edge arrival or reading tap: show it now. */
   | { type: "reveal" }
@@ -99,8 +101,11 @@ export function chromeReducer(state: ChromeState, event: ChromeEvent): ChromeSta
       if (!state.hidden && state.scrollTravel === 0) return state;
       return { ...state, hidden: false, scrollTravel: 0 };
     case "corner-button":
-      if (state.held) return state.hidden ? { ...state, hidden: false } : state;
-      return { ...state, hidden: !state.hidden, scrollTravel: 0 };
+      // Reveal only: the eye is not rendered while the chrome is shown,
+      // so it can never be the thing that hides it. A stray event with
+      // the chrome already up changes nothing.
+      if (!state.hidden && state.scrollTravel === 0) return state;
+      return { ...state, hidden: false, scrollTravel: 0 };
     case "reveal":
       if (!state.hidden && state.scrollTravel === 0) return state;
       return { ...state, hidden: false, scrollTravel: 0 };

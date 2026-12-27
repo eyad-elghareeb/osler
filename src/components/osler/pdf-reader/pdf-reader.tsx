@@ -18,7 +18,7 @@
  */
 
 import * as React from "react";
-import { Loader2, SlidersHorizontal } from "lucide-react";
+import { Eye, Loader2 } from "lucide-react";
 import { ReaderIcon } from "./tool-icons";
 import { setImmersiveMode } from "../immersive-mode";
 import { AnnotationsBar, BAR_MATERIAL, type BarTool } from "./annotations-bar";
@@ -270,8 +270,9 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   const [pageSizes, setPageSizes] = React.useState<Array<{ width: number; height: number }>>([]);
   const [panel, setPanel] = React.useState<"none" | "outline" | "thumbs" | "search">("none");
   // Chrome hides while writing or scrolling and stays hidden until the
-  // student asks for it: one finger tap, or the corner button that is
-  // always on screen. No idle timer brings it back (Eyad, 2026-12-27:
+  // student asks for it: one finger tap, or the eye in the corner that
+  // appears only while the chrome is hidden. No idle timer brings it
+  // back (Eyad, 2026-12-27:
   // waiting two seconds every time was the hassle). The decision is the
   // pdf-chrome state machine; here we only feed it events.
   const [chrome, dispatchChrome] = React.useReducer(chromeReducer, initialChromeState);
@@ -2096,30 +2097,32 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
         />
       )}
 
-      {/* The way back that is always there: a small corner button, 44px,
-          above the page whether the chrome is shown or hidden. Writing or
-          scrolling hides the bars; this (or one finger tap) brings them
-          back at once — nothing waits on a timer. It keeps its corner
-          whatever edge the mark-up bar is docked to, and the bar's dock,
-          minimised state and extra pens are untouched by it. */}
-      {status === "ready" && (
+      {/* The way back, only while there is something to bring back: an eye
+          in the corner, 44px, rendered solely when the chrome is hidden —
+          while the tools are on screen it is not on the page at all, so
+          nothing floats over the paper for no reason (Eyad, 2026-12-27).
+          Writing or scrolling hides the bars; this eye (or one finger tap)
+          brings them back at once — nothing waits on a timer. It keeps its
+          corner whatever edge the mark-up bar is docked to, and the bar's
+          dock, minimised state and extra pens are untouched by it. */}
+      {status === "ready" && chromeHidden && (
         <button
           type="button"
           data-osler-chrome-corner=""
-          aria-expanded={!chromeHidden}
-          aria-label={chromeHidden ? t("pdf.reader.expand") : t("pdf.reader.minimise")}
-          title={chromeHidden ? t("pdf.reader.expand") : t("pdf.reader.minimise")}
+          aria-expanded={false}
+          aria-label={t("pdf.reader.expand")}
+          title={t("pdf.reader.expand")}
           onClick={() => {
             haptic("selection");
             dispatchChrome({ type: "corner-button" });
           }}
           className={cn(
             BAR_MATERIAL,
-            "absolute end-3 z-30 grid size-11 place-items-center rounded-full text-foreground/70 outline-none transition-transform duration-150 focus-visible:ring-2 focus-visible:ring-ring active:scale-95 motion-reduce:transition-none",
+            "absolute end-3 z-30 grid size-11 place-items-center rounded-full text-foreground/80 outline-none transition-transform duration-150 focus-visible:ring-2 focus-visible:ring-ring active:scale-95 motion-reduce:transition-none",
           )}
           style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + 0.75rem)" }}
         >
-          <SlidersHorizontal className="size-5" aria-hidden />
+          <Eye className="size-6" strokeWidth={2} aria-hidden />
         </button>
       )}
     </div>
