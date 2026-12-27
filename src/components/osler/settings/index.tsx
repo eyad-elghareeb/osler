@@ -298,6 +298,7 @@ export function Settings({
           rtl={rtl}
           home={
             <div className="max-w-2xl mx-auto px-4 pt-3 pb-[calc(min(env(safe-area-inset-bottom,0px),2.5rem)+4.75rem)]">
+              <h1 className="sr-only">{t("settings.title")}</h1>
               <div className="text-2xs uppercase tracking-wider text-muted-foreground px-1 mb-2">
                 {t("settings.mobileHomeSubtitle")}
               </div>

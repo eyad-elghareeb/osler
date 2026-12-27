@@ -221,6 +221,7 @@ function AdminSettingsView() {
             rtl={rtl}
             home={
               <div className="max-w-2xl mx-auto px-4 py-3">
+                <h1 className="sr-only">{t("admin.settings.title")}</h1>
                 <div className="text-2xs uppercase tracking-wider text-muted-foreground px-1 mb-2">
                   {t("admin.settings.mobileHomeSubtitle")}
                 </div>

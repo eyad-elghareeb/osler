@@ -142,7 +142,7 @@ export function CategoryRail({
         onClick={() => onSelect("")}
         icon={null}
         label={t("admin.studio.allCategories")}
-        description={t("admin.studio.items", { n: String(totalCount) })}
+        description={totalCount === 1 ? t("admin.studio.itemsOne") : t("admin.studio.items", { n: String(totalCount) })}
         count={totalCount}
         accent="slate"
       />
