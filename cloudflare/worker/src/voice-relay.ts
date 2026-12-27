@@ -17,6 +17,7 @@
 // nothing in the app.
 
 import { DurableObject } from "cloudflare:workers";
+import { MAX_VOICE_SECONDS, MIN_VOICE_SECONDS } from "./ai-policy";
 import type { Env } from "./env";
 import { BodyRefusalError, readBoundedJson } from "./json-body";
 import { AI_AGG_VOICE_COUNTER, bumpDailyCounters } from "./shared/daily";
@@ -138,6 +139,50 @@ export class VoiceRelay extends DurableObject<Env> {
       if (!body?.sessionId || !body.userId || !body.ticket || !body.upstreamUrl) {
         return new Response("Bad session", { status: 400 });
       }
+      // The envelope as written or not at all (round 107): round 88
+      // refused a duplicate/case-variant field instead of ignoring it
+      // into the defaults below, but a correctly-spelled unusable
+      // value still took them — maxSeconds null/"60"/0 stored a
+      // 600s/30s ceiling nobody granted and 99999 clamped to 1800,
+      // priceMicrosPerMin null/-5 priced an instance session at 0,
+      // inputRate null/-1 forwarded audio at a made-up rate, and
+      // String() stored ticket 123456 as the guessable "123456" and
+      // an object sessionId as "[object Object]". The one caller
+      // always sends the documented shape, so anything else refuses
+      // before storage instead of minting a differently-billed
+      // session answering ok.
+      const badSession = () => new Response("Bad session", { status: 400 });
+      if (
+        typeof body.sessionId !== "string" || typeof body.userId !== "string" ||
+        typeof body.ticket !== "string" || typeof body.upstreamUrl !== "string" ||
+        (body.modelId !== undefined && typeof body.modelId !== "string") ||
+        (body.voice !== undefined && typeof body.voice !== "string")
+      ) return badSession();
+      let upstream: URL;
+      try { upstream = new URL(body.upstreamUrl); } catch { return badSession(); }
+      if (upstream.protocol !== "wss:" && upstream.protocol !== "ws:") return badSession();
+      if (
+        !Number.isInteger(body.maxSeconds) ||
+        (body.maxSeconds as number) < MIN_VOICE_SECONDS ||
+        (body.maxSeconds as number) > MAX_VOICE_SECONDS ||
+        !Number.isSafeInteger(body.priceMicrosPerMin) ||
+        (body.priceMicrosPerMin as number) < 0 ||
+        // Catalog rates are 16k/24k; the band leaves room for a
+        // future provider without forwarding at a nonsense rate.
+        !Number.isInteger(body.inputRate) ||
+        (body.inputRate as number) < 8_000 ||
+        (body.inputRate as number) > 48_000
+      ) return badSession();
+      if (body.upstreamHeaders !== undefined) {
+        const headers = body.upstreamHeaders as unknown;
+        if (!headers || typeof headers !== "object" || Array.isArray(headers)) return badSession();
+        for (const [name, value] of Object.entries(headers)) {
+          if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name) ||
+              typeof value !== "string" || /[\u0000-\u001f\u007f]/.test(value)) {
+            return badSession();
+          }
+        }
+      }
       // Refuse a protocol this build cannot speak here rather than opening a
       // socket that would forward frames nobody understands.
       const protocolId = String(body.protocol ?? "");
@@ -152,20 +197,18 @@ export class VoiceRelay extends DurableObject<Env> {
       // one owns the object.
       if (existing?.startedAt) return new Response("Session already started", { status: 409 });
       const state: RelaySession = {
-        sessionId: String(body.sessionId),
-        userId: String(body.userId),
+        sessionId: body.sessionId,
+        userId: body.userId,
         funding: body.funding,
-        maxSeconds: Math.max(30, Math.min(1800, Math.floor(Number(body.maxSeconds) || 600))),
-        priceMicrosPerMin: Math.max(0, Math.floor(Number(body.priceMicrosPerMin) || 0)),
-        ticket: String(body.ticket),
-        upstreamUrl: String(body.upstreamUrl),
-        ...(body.upstreamHeaders && typeof body.upstreamHeaders === "object"
-          ? { upstreamHeaders: body.upstreamHeaders as Record<string, string> }
-          : {}),
+        maxSeconds: body.maxSeconds as number,
+        priceMicrosPerMin: body.priceMicrosPerMin as number,
+        ticket: body.ticket,
+        upstreamUrl: body.upstreamUrl,
+        ...(body.upstreamHeaders ? { upstreamHeaders: body.upstreamHeaders } : {}),
         protocol: protocolId,
-        inputRate: Math.floor(Number(body.inputRate) || 16_000),
-        modelId: String(body.modelId ?? ""),
-        voice: String(body.voice ?? ""),
+        inputRate: body.inputRate as number,
+        modelId: body.modelId ?? "",
+        voice: body.voice ?? "",
       };
       await this.ctx.storage.put(STATE_KEY, state);
       // A prepared session that never gets a socket must not sit here forever:
