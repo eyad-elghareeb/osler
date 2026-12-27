@@ -3064,7 +3064,13 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     /* DELETE /v1/admin/exams/folders/:id[?cascade=1] — the subtree's exams
      *  move up to the deleted folder's parent; cascading removes nested
      *  folders too. Nothing is ever lost to the void. */
-    const cascade = url.searchParams.get("cascade") === "1";
+    // cascade=yes used to read as no-cascade on a destructive delete;
+    // the flag is 1, 0 or absent, refused before anything moves.
+    const cascadeParam = url.searchParams.get("cascade");
+    if (cascadeParam !== null && cascadeParam !== "1" && cascadeParam !== "0") {
+      return json({ error: "cascade must be 1 or 0", code: "invalid_cascade" }, 400, origin, log);
+    }
+    const cascade = cascadeParam === "1";
     const foldersNow = await loadExamFolders(env);
     const children = folderChildrenRows(foldersNow, folderId);
     if (children.length > 0 && !cascade) {
