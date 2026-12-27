@@ -28,9 +28,8 @@ import { planLimits } from "./plan-limits";
 import { bumpDailyCounter, dailyWriteCountOk } from "./shared/daily";
 import { pathUnder } from "./shared/path";
 import { escapeLike } from "./backfill-scope";
-import { clampInt } from "./r2-keys";
 import { bodyFallback } from "./http";
-import { parseOptionalEnum } from "./core";
+import { parseIntParam, parseOptionalEnum } from "./core";
 import { EMPTY_BILLING, normalizePackId, readEntitlementsForUser, resolveAccess, type BillingSettings } from "./entitlements";
 
 export interface QuestionBankRow {
@@ -957,11 +956,16 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
   if (!QUESTION_BANK_TABLE_PATTERN.test(table)) return ctx.json({ error: "This bank's table name is not usable", code: "invalid_table" }, 500, ctx.origin, ctx.log);
 
   if (ctx.request.method === "GET" && !questionId) {
-    // clampInt, not Math.min/max over Number(): a fractional page or
-    // limit survived that expression into LIMIT/OFFSET, SQLite answered
-    // "datatype mismatch", and this list's catch reported an empty bank.
-    const page = clampInt(ctx.url.searchParams.get("page"), 1, 100000);
-    const limit = clampInt(ctx.url.searchParams.get("limit"), 25, 100);
+    // A present-but-unusable page/limit refuses: clampInt read
+    // page=garbage as page 1 and limit=9999 as 100, answering ok
+    // with a different window than the one asked for (and a
+    // fractional spelling floored into it). Absent keeps 1/25.
+    const pageParam = parseIntParam(ctx.url.searchParams.get("page"), 1, 100000);
+    if (pageParam === null) return ctx.json({ error: "page must be an integer from 1 to 100000" }, 400, ctx.origin, ctx.log);
+    const limitParam = parseIntParam(ctx.url.searchParams.get("limit"), 1, 100);
+    if (limitParam === null) return ctx.json({ error: "limit must be an integer from 1 to 100" }, 400, ctx.origin, ctx.log);
+    const page = pageParam ?? 1;
+    const limit = limitParam ?? 25;
     const q = (ctx.url.searchParams.get("q") ?? "").trim();
     const status = (ctx.url.searchParams.get("status") ?? "").trim();
     // Absent is every status; status= used to drop the filter and list
@@ -1357,11 +1361,15 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
   const resolved = await resolveStudentBank(ctx, id);
   if (resolved instanceof Response) return resolved;
   const { bank, bankDb } = resolved;
-  // clampInt for the same reason as the admin list: a fractional
-  // page/limit is a datatype mismatch in SQLite, answered here as a
-  // 503 "bank unavailable" for a bank that is fine.
-  const page = clampInt(ctx.url.searchParams.get("page"), 1, 100000);
-  const limit = clampInt(ctx.url.searchParams.get("limit"), 20, 50);
+  // Same refusal as the admin list: a present-but-unusable
+  // page/limit is a 400, never a clamped window answering ok.
+  // Absent keeps 1/20.
+  const pageParam = parseIntParam(ctx.url.searchParams.get("page"), 1, 100000);
+  if (pageParam === null) return ctx.json({ error: "page must be an integer from 1 to 100000", code: "invalid_page" }, 400, ctx.origin, ctx.log);
+  const limitParam = parseIntParam(ctx.url.searchParams.get("limit"), 1, 50);
+  if (limitParam === null) return ctx.json({ error: "limit must be an integer from 1 to 50", code: "invalid_limit" }, 400, ctx.origin, ctx.log);
+  const page = pageParam ?? 1;
+  const limit = limitParam ?? 20;
   // Custom-test filters from the topic selector. Repeated params, because
   // chapter and tag names may themselves contain commas. Bounded so a
   // crafted URL cannot turn into an unbounded bind list.

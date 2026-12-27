@@ -24,8 +24,7 @@
 
 import { bankCohortScope, questionBankDb, rowInScope, type CohortScope } from "./question-banks";
 import { pathUnder } from "./shared/path";
-import { clampInt } from "./r2-keys";
-import { parseOptionalEnum } from "./core";
+import { parseIntParam, parseOptionalEnum } from "./core";
 
 export const DECISION_MODEL = "gemini-decision-2";
 export const DECISION_PATH = "/decisions";
@@ -762,7 +761,11 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
     if (cls === null) return json({ error: `class must be one of ${ANALYSIS_CLASSES.join(", ")}` }, 400, origin, log);
     const status = parseOptionalEnum(ctx.url.searchParams.get("status") ?? undefined, ["open", "agreed", "ignored"] as const);
     if (status === null) return json({ error: "status must be open, agreed or ignored" }, 400, origin, log);
-    const limit = clampInt(ctx.url.searchParams.get("limit"), 50, 200);
+    // A present-but-unusable limit refuses instead of clamping to
+    // a different page size answering ok; absent keeps 50.
+    const limitParam = parseIntParam(ctx.url.searchParams.get("limit"), 1, 200);
+    if (limitParam === null) return json({ error: "limit must be an integer from 1 to 200" }, 400, origin, log);
+    const limit = limitParam ?? 50;
     const cursor = ctx.url.searchParams.get("cursor");
     // Absent is the first page; a present-but-blank cursor used to
     // restart there answering ok, and "qid:" widened past the named
