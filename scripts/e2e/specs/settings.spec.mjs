@@ -15,6 +15,7 @@ const SECTIONS = [
   "account",
   "sessions",
   "appearance",
+  "dashboard",
   "language",
   "ai",
   "flashcards",

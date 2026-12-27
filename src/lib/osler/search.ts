@@ -106,6 +106,7 @@ export const SETTINGS_CATALOG: SettingCatalogItem[] = [
   { section: "account", labelKey: "settings.section.account", keywords: "account profile email password auth google sync status export delete logout cloud الحساب" },
   { section: "sessions", labelKey: "settings.section.sessions", keywords: "sessions devices sign out logout security active login revoke الجلسات والأجهزة" },
   { section: "appearance", labelKey: "settings.theme.title", keywords: "theme appearance dark light color palette custom السمة" },
+  { section: "dashboard", labelKey: "settings.section.dashboard", descKey: "settings.section.dashboard.desc", keywords: "dashboard cards customize reorder hide show sections home widgets extra الداشبورد تخصيص كروت ترتيب إخفاء" },
   { section: "language", labelKey: "settings.section.language", keywords: "language arabic english rtl ui direction locale اللغة" },
   { section: "ai", labelKey: "settings.section.ai", keywords: "ai assistant gemini api key model osce voice مساعد الذكاء الاصطناعي" },
   { section: "aiKeys", labelKey: "settings.section.aiKeys", keywords: "ai provider key deepseek openai google usage tokens allowance bring your own مزوّدو الذكاء الاصطناعي" },

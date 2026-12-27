@@ -15,11 +15,6 @@ import {
   Flame,
   PlayCircle,
   RotateCcw,
-  ArrowUp,
-  ArrowDown,
-  Eye,
-  EyeOff,
-  SlidersHorizontal,
 } from "lucide-react";
 import {
   loadCategoryTree,
@@ -33,12 +28,10 @@ import {
 import { enabledEngines } from "@/lib/osler/config";
 import type { AnyContent, ContentTreeNode } from "@/lib/osler/types";
 import {
-  accountScopedKey,
   storage,
   videoProgress,
   flashcardReview,
   articleHighlights,
-  settings,
   VIDEO_PROGRESS_EVENT,
   type PackProgress,
 } from "@/lib/osler/storage";
@@ -64,11 +57,19 @@ import { useCountUp } from "@/hooks/use-count-up";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { haptic } from "@/lib/osler/native";
-import { useToast } from "@/hooks/use-toast";
 
 import { StreakCard } from "./streak-card";
 import { DashboardToday } from "./dashboard-today";
 import { DashboardInsights } from "./dashboard-insights";
+import {
+  DashboardDueCard,
+  DashboardExamsCard,
+  DashboardNotesCard,
+  DashboardWeakTopicsCard,
+  DashboardWeeklyCard,
+} from "./dashboard-extra-cards";
+import { useDashboardLayout } from "./use-dashboard-layout";
+import type { DashSection } from "@/lib/osler/dashboard-layout";
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, routeForContentNode } from "@/lib/osler/deep-link";
 import { useOslerSession } from "@/lib/osler/session-context";
@@ -77,27 +78,6 @@ import {
   useActiveSession,
   ResumeSessionDialog,
 } from "./resume-session-dialog";
-
-const DASH_SECTIONS = ["stats", "streak", "insights", "quick", "recent"] as const;
-type DashSection = (typeof DASH_SECTIONS)[number];
-
-function parseDashLayout(raw: string | null): { order: DashSection[]; hidden: Set<DashSection> } {
-  const order: DashSection[] = [];
-  const hidden = new Set<DashSection>();
-  try {
-    const parsed = raw ? JSON.parse(raw) as { order?: string[]; hidden?: string[] } : null;
-    for (const id of parsed?.order ?? []) {
-      if ((DASH_SECTIONS as readonly string[]).includes(id) && !order.includes(id as DashSection)) {
-        order.push(id as DashSection);
-      }
-    }
-    for (const id of parsed?.hidden ?? []) {
-      if ((DASH_SECTIONS as readonly string[]).includes(id)) hidden.add(id as DashSection);
-    }
-  } catch { /* a corrupt layout falls back to the default order */ }
-  for (const id of DASH_SECTIONS) if (!order.includes(id)) order.push(id);
-  return { order, hidden };
-}
 
 interface DashboardProps {
   username?: string;
@@ -248,101 +228,10 @@ export function Dashboard({
   // rather than intent — a number says what it means.
   const [progressRev, setProgressRev] = React.useState(0);
 
-  // Dashboard layout: section order + hidden sections, saved account-scoped
-  // in the synced settings store so the arrangement follows the account
-  // across devices and never leaks to the next account on a shared device.
-  const { toast } = useToast();
-  const [dashOrder, setDashOrder] = React.useState<DashSection[]>([...DASH_SECTIONS]);
-  const [dashHidden, setDashHidden] = React.useState<Set<DashSection>>(new Set());
-  const [customizing, setCustomizing] = React.useState(false);
-  const dashDirtyRef = React.useRef(false);
-  const dashSaveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dashPendingRef = React.useRef<{ key: string; value: string } | null>(null);
-  React.useEffect(() => {
-    let alive = true;
-    let loadGeneration = 0;
-    const load = () => {
-      const generation = ++loadGeneration;
-      void settings.get(accountScopedKey("dashboard-layout-v1")).then((raw) => {
-        // A local edit made before the first load lands wins over it, and a
-        // slow read from the previous account never overwrites the new one.
-        if (!alive || generation !== loadGeneration || dashDirtyRef.current) return;
-        const layout = parseDashLayout(raw);
-        setDashOrder((prev) => JSON.stringify(prev) === JSON.stringify(layout.order) ? prev : layout.order);
-        setDashHidden((prev) => prev.size === layout.hidden.size && [...prev].every((id) => layout.hidden.has(id)) ? prev : layout.hidden);
-      }).catch(() => undefined);
-    };
-    load();
-    const onSettings = () => { if (!dashDirtyRef.current) load(); };
-    const onScope = () => {
-      // Flush any pending edit to the account it was made under (the key
-      // was captured at edit time), then load the new account's layout.
-      if (dashSaveTimerRef.current) clearTimeout(dashSaveTimerRef.current);
-      if (dashPendingRef.current) {
-        void settings.set(dashPendingRef.current.key, dashPendingRef.current.value).catch(() => undefined);
-        dashPendingRef.current = null;
-      }
-      dashDirtyRef.current = false;
-      load();
-    };
-    window.addEventListener("osler-settings-changed", onSettings);
-    window.addEventListener("osler-account-scope-changed", onScope);
-    return () => {
-      alive = false;
-      window.removeEventListener("osler-settings-changed", onSettings);
-      window.removeEventListener("osler-account-scope-changed", onScope);
-      if (dashSaveTimerRef.current) clearTimeout(dashSaveTimerRef.current);
-      if (dashPendingRef.current) {
-        void settings.set(dashPendingRef.current.key, dashPendingRef.current.value).catch(() => undefined);
-      }
-    };
-  }, []);
-  const saveDashLayout = React.useCallback((order: DashSection[], hidden: Set<DashSection>) => {
-    dashDirtyRef.current = true;
-    setDashOrder(order);
-    setDashHidden(hidden);
-    // Capture the account-scoped key NOW: evaluating it when the debounce
-    // fires would write this account's layout under the next account's key
-    // after a switch inside the window.
-    dashPendingRef.current = {
-      key: accountScopedKey("dashboard-layout-v1"),
-      value: JSON.stringify({ order, hidden: [...hidden] }),
-    };
-    if (dashSaveTimerRef.current) clearTimeout(dashSaveTimerRef.current);
-    // Debounced: ten taps in customize mode are one settings write + sync,
-    // not ten.
-    dashSaveTimerRef.current = setTimeout(() => {
-      const pending = dashPendingRef.current;
-      dashPendingRef.current = null;
-      if (!pending) return;
-      void settings.set(pending.key, pending.value)
-        .then(() => { dashDirtyRef.current = false; })
-        .catch(() => {
-          dashDirtyRef.current = false;
-          haptic("error");
-          toast({ title: t("dash.layoutSaveFailed"), variant: "destructive" });
-        });
-    }, 600);
-  }, [t, toast]);
-  const moveSection = (id: DashSection, dir: -1 | 1) => {
-    const idx = dashOrder.indexOf(id);
-    const next = [...dashOrder];
-    const swap = idx + dir;
-    if (swap < 0 || swap >= next.length) return;
-    [next[idx], next[swap]] = [next[swap], next[idx]];
-    haptic("selection");
-    saveDashLayout(next, dashHidden);
-  };
-  const toggleSection = (id: DashSection) => {
-    const hidden = new Set(dashHidden);
-    if (hidden.has(id)) hidden.delete(id); else hidden.add(id);
-    haptic("selection");
-    saveDashLayout(dashOrder, hidden);
-  };
-  const resetDashLayout = () => {
-    haptic("selection");
-    saveDashLayout([...DASH_SECTIONS], new Set());
-  };
+  // Dashboard layout: section order + hidden sections, edited in
+  // Settings → Dashboard and saved on the account. The dashboard only
+  // renders it — there is no Customize button here anymore.
+  const { order: dashOrder, hidden: dashHidden } = useDashboardLayout();
 
   React.useEffect(() => {
     const unsubHydrated = storage.onHydrated(() => setHydrated(true));
@@ -784,6 +673,11 @@ export function Dashboard({
         </Stagger>
         </div>
     ),
+    due: <DashboardDueCard progressRev={progressRev} />,
+    weak: <DashboardWeakTopicsCard progressRev={progressRev} />,
+    exams: <DashboardExamsCard />,
+    notes: <DashboardNotesCard />,
+    weekly: <DashboardWeeklyCard progressRev={progressRev} />,
     recent: recentPacks.length > 0 ? (
           <div className="mb-6">
             <SectionHeading>{t("dash.recentActivity")}</SectionHeading>
@@ -1024,54 +918,9 @@ export function Dashboard({
           </Motion.div>
         )}
 
-        <div className="mb-3 flex justify-end">
-          <Button size="sm" variant="ghost" aria-pressed={customizing} onClick={() => { haptic("selection"); setCustomizing((v) => !v); }}>
-            <SlidersHorizontal className="size-3.5 me-1.5" />
-            {t("dash.customize")}
-          </Button>
-        </div>
-        {customizing && (
-          <div className="mb-6 rounded-xl border border-border bg-card p-3">
-            <p className="mb-2 text-xs text-muted-foreground">{t("dash.customizeHint")}</p>
-            <ul className="space-y-1">
-              {dashOrder.map((id, idx) => (
-                <li key={id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-muted/50">
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{t(`dash.section.${id}` as never)}</span>
-                  <Button size="iconSm" variant="ghost" disabled={idx === 0} onClick={() => moveSection(id, -1)} aria-label={t("dash.moveUp", { name: t(`dash.section.${id}` as never) })}>
-                    <ArrowUp className="size-3.5" />
-                  </Button>
-                  <Button size="iconSm" variant="ghost" disabled={idx === dashOrder.length - 1} onClick={() => moveSection(id, 1)} aria-label={t("dash.moveDown", { name: t(`dash.section.${id}` as never) })}>
-                    <ArrowDown className="size-3.5" />
-                  </Button>
-                  <Button size="iconSm" variant="ghost" aria-pressed={dashHidden.has(id)} onClick={() => toggleSection(id)} aria-label={t(dashHidden.has(id) ? "dash.showSection" : "dash.hideSection", { name: t(`dash.section.${id}` as never) })}>
-                    {dashHidden.has(id) ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-                  </Button>
-                </li>
-              ))}
-            </ul>
-            <div className="mt-2 flex justify-end">
-              <Button size="sm" variant="ghost" onClick={resetDashLayout}>
-                <RotateCcw className="size-3.5 me-1.5" />
-                {t("dash.resetLayout")}
-              </Button>
-            </div>
-          </div>
+        {dashOrder.map((id) =>
+          dashHidden.has(id) ? null : <div key={id}>{dashSections[id]}</div>,
         )}
-
-        {dashOrder.map((id) => {
-          const hidden = dashHidden.has(id);
-          if (hidden && !customizing) return null;
-          return (
-            <div
-              key={id}
-              className={hidden ? "opacity-45" : undefined}
-              aria-hidden={hidden || undefined}
-              inert={hidden || undefined}
-            >
-              {dashSections[id]}
-            </div>
-          );
-        })}
       </div>
 
     </div>
