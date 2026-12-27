@@ -85,6 +85,16 @@ for (const [file, needle] of [
 ]) {
   check(`${file} keeps ${needle.slice(0, 48)}`, read(file).includes(needle));
 }
+// The bare admin faces render outside the admin shell's <main>, so each
+// carries its own: the OAuth consent route and the access-denied dead end
+// were the two admin surfaces with no main landmark at all (183-screen
+// UX/QC round, ar/en, mobile/desktop).
+for (const [file, needle] of [
+  ["src/components/osler/admin/admin-shell.tsx", '<main className="min-h-dvh bg-background safe-pt safe-pb">{children}</main>'],
+  ["src/components/osler/admin/admin-route-guard.tsx", '<main className="flex h-screen'],
+]) {
+  check(`${file} keeps its bare-face <main>`, read(file).includes(needle));
+}
 // The app shell owns the one <main>; views nested inside it must not add
 // a second landmark.
 for (const file of ["src/components/osler/library.tsx", "src/components/osler/qbank/quiz-view.tsx"]) {
