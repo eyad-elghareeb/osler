@@ -98,8 +98,10 @@ Worker-side). `npm run test:pdf-viewer-default` pins the absence.
     input mode — the async placement meant no keyboard and a tool
     that looked dead.
 - `pdf-reader/tool-icons.tsx` — the reader's icon set, drawn from
-  scratch: one 24 grid, one 1.8 stroke, round caps, `currentColor`
-  with the armed ink as the single accent.
+  scratch: filled, coloured, one bold silhouette per tool on a 24
+  grid (at most two shapes, nothing that turns to mush at the bar's
+  20–23px); the pen family wears its ink colour and is told apart
+  by width and tip. Directional icons mirror in RTL.
 - Marks persist in `annotationsStore` in the established format
   (highlight/ink/textbox records, per-mark ids), so existing marks and
   sync are untouched.
@@ -123,11 +125,17 @@ Worker-side). `npm run test:pdf-viewer-default` pins the absence.
   scribble held over existing ink erases the whole strokes it
   covers — one undo step, the scribble itself never stored.
   Lifting straight away keeps the freehand stroke, so handwriting
-  is never rewritten; the recogniser is plain geometry ($1-style
-  resampling, fit-error scoring against a PCA line, a bounding
-  ellipse and an RDP polygon, reversal counting for the scribble),
-  not a model. Only the writing pens (pen, pencil, technical pen)
-  take part — the chisel and marker keep their flat-nib sweep
-  untouched. On by default, switchable in the bar's more menu
+  is never rewritten; a clear pause ended by lifting counts as the
+  hold. The recogniser is plain geometry ($1-style resampling,
+  fit-error scoring against a PCA line, a bounding ellipse and an
+  RDP polygon, reversal counting for the scribble), not a model,
+  and it forgives how hands actually draw: closure gaps, overshoot
+  past the start corner, and the jitter cluster the hold itself
+  leaves. Every ink pen takes part — pen, pencil, technical pen,
+  chisel and marker (the shape is stored in the tool's own nib).
+  Hold detection is a dwell tracker whose anchor follows settling
+  drift, so a resting hand's jitter cannot postpone the snap; the
+  stroke pointer is captured so a hold at the page edge cannot lose
+  its samples. On by default, switchable in the bar's more menu
   ("Smart shapes", remembered in settings); an unsnapped stroke
   gets one light corner-preserving smoothing pass on commit.
