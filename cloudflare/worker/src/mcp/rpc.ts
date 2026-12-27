@@ -96,6 +96,65 @@ export function shapeCallResult(value: unknown, mode: McpResponseMode): Record<s
   return { content: [{ type: "text", text: toolText(value) }], structuredContent: value };
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The canonical spelling of the first envelope field sent under a case
+ *  variant, or null. Checked at the envelope level only: tool
+ *  `arguments` are arbitrary caller data (a content pack may carry a
+ *  "Name" key as data), so the body-wide known-field scan must not
+ *  learn these names — but `Params`/`Arguments` beside the exact
+ *  spelling the dispatcher reads was silently ignored, and the call
+ *  ran on the defaults the variant was meant to replace. */
+function caseVariantField(obj: Record<string, unknown>, canonical: readonly string[]): string | null {
+  const byLower = new Map(canonical.map((name) => [name.toLowerCase(), name] as const));
+  for (const key of Object.keys(obj)) {
+    const exact = byLower.get(key.toLowerCase());
+    if (exact !== undefined && exact !== key) return exact;
+  }
+  return null;
+}
+
+function paramsError(message: string): Error {
+  return Object.assign(new Error(message), { rpcCode: ERR_PARAMS });
+}
+
+/** Validate the envelope before anything executes. Returns the refusal
+ *  message, or null when the entry may dispatch. The shape this
+ *  replaces treated a missing or null id as a notification for EVERY
+ *  method, so a tools/call with no id ran the tool and suppressed the
+ *  response — a mutation the caller never saw succeed, inviting a
+ *  duplicate retry — and handed a non-object `arguments` to the tool
+ *  (or replaced null with {}), running it on defaults. Absent stays
+ *  absent: notifications are the one id-less request, and omitted
+ *  params/arguments keep their defaults. */
+function envelopeRefusal(entry: unknown): string | null {
+  if (!isPlainObject(entry)) return "Not a JSON-RPC 2.0 request";
+  const variant = caseVariantField(entry, ["jsonrpc", "id", "method", "params"]);
+  if (variant) return `JSON-RPC field must use its exact spelling "${variant}"`;
+  if (entry.jsonrpc !== JSON_RPC_VERSION || typeof entry.method !== "string") {
+    return "Not a JSON-RPC 2.0 request";
+  }
+  // `undefined` is how an absent key arrives from an in-process caller;
+  // JSON.parse never produces it, so it reads as absent, not present.
+  if (entry.id === undefined) {
+    if (!entry.method.startsWith("notifications/")) {
+      return `id is required for ${entry.method} — only notifications/* requests omit it`;
+    }
+  } else if (typeof entry.id !== "string" && !(typeof entry.id === "number" && Number.isFinite(entry.id))) {
+    return "id must be a string or a number";
+  }
+  if (entry.params !== undefined && !isPlainObject(entry.params)) {
+    return "params must be an object";
+  }
+  if ((entry.method === "tools/call" || entry.method === "prompts/get") && isPlainObject(entry.params)) {
+    const paramsVariant = caseVariantField(entry.params, ["name", "arguments"]);
+    if (paramsVariant) return `params field must use its exact spelling "${paramsVariant}"`;
+  }
+  return null;
+}
+
 /** Handles one batch-or-single JSON-RPC payload. Returns null for pure notifications (→ HTTP 202). */
 export async function handleRpc(ctx: McpCtx, body: unknown): Promise<unknown[] | unknown | null> {
   // JSON-RPC 2.0 §6: the response shape mirrors the request — a batch gets an
@@ -111,12 +170,15 @@ export async function handleRpc(ctx: McpCtx, body: unknown): Promise<unknown[] |
   const responses: unknown[] = [];
   let sawNotification = false;
   for (const entry of entries as JsonRpcRequest[]) {
-    if (!entry || entry.jsonrpc !== JSON_RPC_VERSION || typeof entry.method !== "string") {
-      responses.push(error(entry?.id ?? null, ERR_PARSE, "Not a JSON-RPC 2.0 request"));
+    const refusal = envelopeRefusal(entry);
+    if (refusal) {
+      const id = isPlainObject(entry) && (typeof entry.id === "string" || typeof entry.id === "number") ? entry.id : null;
+      responses.push(error(id, refusal.startsWith("Not a JSON-RPC") ? ERR_PARSE : ERR_PARAMS, refusal));
       continue;
     }
-    const isNotification = entry.id === undefined || entry.id === null;
-    if (isNotification && entry.method.startsWith("notifications/")) {
+    const isNotification = entry.id === undefined;
+    if (isNotification) {
+      // envelopeRefusal already proved this is a notifications/* method.
       sawNotification = true;
       continue;
     }
@@ -126,9 +188,8 @@ export async function handleRpc(ctx: McpCtx, body: unknown): Promise<unknown[] |
         sawNotification = true;
         continue;
       }
-      responses.push(isNotification ? null : result(entry.id, outcome));
+      responses.push(result(entry.id, outcome));
     } catch (e: any) {
-      if (isNotification) continue;
       const code = typeof e?.rpcCode === "number" ? e.rpcCode : e instanceof SyntaxError ? ERR_PARSE : -32000;
       responses.push(error(entry.id, code, String(e?.message ?? "Internal error")));
     }
@@ -162,7 +223,16 @@ async function dispatch(ctx: McpCtx, req: JsonRpcRequest): Promise<unknown> {
         tools: ALL_TOOLS.filter((tool) => toolForScope(tool, ctx.scope)).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
       };
     case "tools/call": {
-      const name = typeof req.params?.name === "string" ? req.params.name : "";
+      if (typeof req.params?.name !== "string" || !req.params.name) {
+        throw paramsError("params.name must be the tool name string");
+      }
+      const name = req.params.name;
+      // Present-but-not-an-object arguments used to reach the tool (or
+      // become {} when null), so it ran on defaults the caller never
+      // chose. Omitted arguments stay {} — no-arg tools rely on it.
+      if (req.params && req.params.arguments !== undefined && !isPlainObject(req.params.arguments)) {
+        throw paramsError("params.arguments must be an object");
+      }
       const tool = findTool(name);
       if (!tool || !toolForScope(tool, ctx.scope)) {
         // A different-scope tool reports the same shape as an unknown one to a
@@ -179,7 +249,7 @@ async function dispatch(ctx: McpCtx, req: JsonRpcRequest): Promise<unknown> {
       // read and react to them; only protocol problems become JSON-RPC errors.
       let value: unknown;
       try {
-        value = await tool.run(ctx, req.params?.arguments ?? {});
+        value = await tool.run(ctx, req.params.arguments !== undefined ? req.params.arguments : {});
       } catch (e) {
         if (!(e instanceof ToolError)) throw e;
         value = { error: e.message };
@@ -208,12 +278,24 @@ async function dispatch(ctx: McpCtx, req: JsonRpcRequest): Promise<unknown> {
         })),
       };
     case "prompts/get": {
-      const prompt = PROMPTS.find((p) => p.name === req.params?.name);
+      if (typeof req.params?.name !== "string" || !req.params.name) {
+        throw paramsError("params.name must be the prompt name string");
+      }
+      const prompt = PROMPTS.find((p) => p.name === req.params.name);
       if (!prompt || ctx.scope === "student") {
         throw Object.assign(new Error(prompt ? "Prompt templates require a content_admin or admin token scope" : "Unknown prompt"), { rpcCode: ERR_METHOD });
       }
+      if (req.params && req.params.arguments !== undefined && !isPlainObject(req.params.arguments)) {
+        throw paramsError("params.arguments must be an object");
+      }
       const args: Record<string, string> = {};
-      for (const [k, v] of Object.entries(req.params?.arguments ?? {})) args[k] = String(v ?? "");
+      for (const [k, v] of Object.entries(req.params.arguments !== undefined ? req.params.arguments : {})) {
+        // String(v) baked "[object Object]" or a joined array into the
+        // prompt the agent then acted on; a prompt argument is a string
+        // or it is refused naming the argument.
+        if (typeof v !== "string") throw paramsError(`params.arguments.${k} must be a string`);
+        args[k] = v;
+      }
       return {
         description: prompt.description,
         messages: [
