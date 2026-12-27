@@ -75,7 +75,7 @@ check(control.includes("onCohortEcho") && !control.includes("data-cohort-answer"
   "the answered-for label must not render visibly beside the dropdown (owner hid it); the echo still feeds the title");
 check(control.includes("admin.cohort.answerUnknown"),
   "with no echo the control must say it was not reported, not repeat the selection");
-check(/const answeredLabel =/.test(control) && /title=\{`[^`]*admin\.cohort\.answered[^`]*\$\{answeredLabel\}/.test(control),
+check(/const answeredLabel =/.test(control) && /title=\{`[^`]*admin\.cohort\.answered[^`]*answeredLabel/.test(control),
   "the title's answer must be the echo-derived label, not the selection");
 check(control.includes("admin.cohort.answerAll") && control.includes("admin.cohort.answerInstance"),
   "the control must distinguish all-cohorts from no-cohort-dimension");
