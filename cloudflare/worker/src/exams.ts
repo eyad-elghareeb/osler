@@ -3396,9 +3396,67 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     return json({ ok: true, changed: released }, 200, origin, log);
   }
 
+  /* GET /v1/admin/exams/:id — one exam in full: schedule config, pack
+   *  summary, per-question difficulty stats and the attempts list.
+   *  ?include=attempts answers the attempt list only; ?include=scores
+   *  answers the scores panel payload below; any other include refuses
+   *  instead of silently reading the default view. This route did not
+   *  exist: the MCP get_exam tool dispatched here (its header promises
+   *  the exact web-admin code path) and every call answered 404. */
+  const includeParam = request.method === "GET" && !action && idMatch ? url.searchParams.get("include") : null;
+  if (includeParam !== null && includeParam !== "scores" && includeParam !== "attempts") {
+    return json({ error: "include must be scores or attempts, or omitted" }, 400, origin, log);
+  }
+  if (request.method === "GET" && !action && idMatch && includeParam !== "scores") {
+    const db = examDb(env);
+    const aggByExam = await examAttemptAggregates(db, [examId]);
+    const attemptRows = await db.prepare(
+      `SELECT id, exam_id, user_id, attempt_number, status, started_at, deadline_at,
+              submitted_at, time_spent_ms, score_percent, correct_count, total_questions,
+              auto_submitted, grading_status, graded_at
+         FROM exam_attempts WHERE exam_id = ? ORDER BY attempt_number ASC LIMIT 2000`
+    ).bind(examId).all<any>();
+    const attemptList = attemptRows.results ?? [];
+    const attemptUsers = await usersById(ctx.env, attemptList.map((a: any) => a.user_id));
+    const attempts = attemptList.map((a: any) => ({
+      ...attemptPublic(a),
+      userId: a.user_id,
+      username: attemptUsers.get(a.user_id)?.username ?? a.user_id,
+      displayName: attemptUsers.get(a.user_id)?.display_name ?? "",
+    }));
+    const examPublic = adminExamPublic(exam, aggByExam.get(examId));
+    if (includeParam === "attempts") return json({ exam: examPublic, attempts }, 200, origin, log);
+    const loaded = await loadExamPack(ctx, exam);
+    const byType: Record<string, number> = {};
+    for (const item of loaded?.pack ?? []) byType[item.type] = (byType[item.type] ?? 0) + 1;
+    const statsRows = await db.prepare(
+      "SELECT question_id, attempts, correct, wrong, skipped, score_sum FROM exam_question_stats WHERE exam_id = ? LIMIT 2000"
+    ).bind(examId).all<any>();
+    const statsById = new Map((statsRows.results ?? []).map((r: any) => [r.question_id, r]));
+    const questions = (loaded?.pack ?? []).map((item) => {
+      const st = statsById.get(item.id);
+      const seen = Number(st?.attempts ?? 0);
+      return {
+        id: item.id,
+        type: item.type,
+        stem: item.question.slice(0, 220),
+        attempts: seen,
+        correct: Number(st?.correct ?? 0),
+        wrong: Number(st?.wrong ?? 0),
+        skipped: Number(st?.skipped ?? 0),
+        avgScore: seen > 0 ? Math.round((Number(st.score_sum) / seen) * 100) / 100 : null,
+      };
+    });
+    return json(
+      { exam: examPublic, pack: { itemCount: loaded?.pack.length ?? 0, byType }, questions, attempts },
+      200, origin, log,
+    );
+  }
+
   /* GET /v1/admin/exams/:id/scores — the scores panel payload. Per-question
-   *  analytics come from the precomputed stats table (no blob inflation). */
-  if (request.method === "GET" && action === "scores") {
+   *  analytics come from the precomputed stats table (no blob inflation).
+   *  ?include=scores on the detail route answers this same payload. */
+  if (request.method === "GET" && (action === "scores" || includeParam === "scores")) {
     const db = examDb(env);
     // Explicit columns, never SELECT *: the panel reads attemptPublic's
     // fields plus user_id and the first attempt's question_order, but *

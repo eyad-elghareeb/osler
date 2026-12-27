@@ -11,10 +11,60 @@
  * for content_admin tokens, and this module surfaces that as a ToolError.
  */
 import { handleExamAdminRoutes, type ExamRouteCtx } from "../exams";
+import { parseOptionalEnum } from "../core";
 import { readJson } from "../http";
 import { ToolError, type McpCtx, type ToolDef } from "./tools";
 
 const str = (description: string) => ({ type: "string", description });
+
+/** The config keys create_exam/update_exam forward to the exam routes. */
+const EXAM_CONFIG_KEYS = [
+  "durationMinutes", "attemptsPolicy", "maxAttempts", "availableFrom", "availableUntil",
+  "releasePolicy", "releaseAt", "showAnswers", "passingPercent", "shuffleQuestions",
+  "shuffleChoices", "notifyEmail", "folderId",
+] as const;
+
+/** A key this tool does not read must refuse, not drop: a typo'd selector
+ *  beside valid keys (or an examId on the unscoped grading queue) used to
+ *  answer ok with a wider or different result than the one asked for. */
+function checkArgs(args: any, allowed: readonly string[]): void {
+  for (const key of Object.keys(args ?? {})) {
+    if (!allowed.includes(key)) {
+      throw new ToolError(
+        allowed.length
+          ? `Unknown argument "${key}" — this tool accepts: ${allowed.join(", ")}`
+          : `Unknown argument "${key}" — this tool takes no arguments`,
+      );
+    }
+  }
+}
+
+/** An id argument, exact: String() coercion read examId: ["x"] as "x"
+ *  and trimming read a padded id as the real one, both answering ok. */
+function requireIdArg(args: any, key: string): string {
+  const value = args?.[key];
+  if (typeof value !== "string" || !value || value.trim() !== value) {
+    throw new ToolError(`${key} must be the exact id string`);
+  }
+  return value;
+}
+
+/** An optional scoping id: omitted is the one spelling of "every exam".
+ *  A present-but-blank/non-string value used to be stripped here, which
+ *  defeated the HTTP route's own blank-examId refusal and widened the
+ *  grading export / gradebook to every exam answering ok. */
+function optionalIdArg(args: any, key: string): string | undefined {
+  if (args?.[key] === undefined) return undefined;
+  return requireIdArg(args, key);
+}
+
+/** An optional enum argument: absent keeps the default, a listed value
+ *  is honoured, anything else present refuses naming the field. */
+function optionalEnumArg<T extends string>(args: any, key: string, allowed: readonly T[]): T | undefined {
+  const parsed = parseOptionalEnum(args?.[key], allowed);
+  if (parsed === null) throw new ToolError(`${key} must be one of: ${allowed.join(", ")}`);
+  return parsed;
+}
 
 /** Builds a minimal ExamRouteCtx around an MCP context. The fabricated
  *  request carries the MCP request's real origin so asset tickets and
@@ -118,7 +168,10 @@ export const EXAM_TOOLS: ToolDef[] = [
       "List every scheduled exam with aggregate attempt stats (attempts, distinct students, submitted, in-progress, pending grading, average score). " +
       "Answers { notConfigured: true } when the instance has no dedicated exams database.",
     inputSchema: { type: "object", properties: {} },
-    run: async (ctx) => examAdmin(ctx, "/v1/admin/exams"),
+    run: async (ctx, args) => {
+      checkArgs(args, []);
+      return examAdmin(ctx, "/v1/admin/exams");
+    },
   },
   {
     name: "get_exam",
@@ -134,10 +187,10 @@ export const EXAM_TOOLS: ToolDef[] = [
       required: ["examId"],
     },
     run: async (ctx, args) => {
-      const id = String(args?.examId ?? "").trim();
-      if (!id) throw new ToolError("examId is required");
-      const include = args?.include === "scores" ? "?include=scores" : args?.include === "attempts" ? "?include=attempts" : "";
-      return examAdmin(ctx, `/v1/admin/exams/${encodeURIComponent(id)}${include}`);
+      checkArgs(args, ["examId", "include"]);
+      const id = requireIdArg(args, "examId");
+      const include = optionalEnumArg(args, "include", ["scores", "attempts"] as const);
+      return examAdmin(ctx, `/v1/admin/exams/${encodeURIComponent(id)}${include ? `?include=${include}` : ""}`);
     },
   },
   {
@@ -155,9 +208,9 @@ export const EXAM_TOOLS: ToolDef[] = [
       required: ["contentId", "durationMinutes", "attemptsPolicy", "releasePolicy"],
     },
     run: async (ctx, args) => {
-      const body: Record<string, unknown> = { contentId: String(args?.contentId ?? "").trim() };
-      if (!body.contentId) throw new ToolError("contentId is required");
-      for (const key of ["title", "durationMinutes", "attemptsPolicy", "maxAttempts", "availableFrom", "availableUntil", "releasePolicy", "releaseAt", "showAnswers", "passingPercent", "shuffleQuestions", "shuffleChoices", "notifyEmail", "folderId"]) {
+      checkArgs(args, ["contentId", "title", ...EXAM_CONFIG_KEYS]);
+      const body: Record<string, unknown> = { contentId: requireIdArg(args, "contentId") };
+      for (const key of ["title", ...EXAM_CONFIG_KEYS]) {
         if (args?.[key] !== undefined) body[key] = args[key];
       }
       return examAdmin(ctx, "/v1/admin/exams", { method: "POST", body });
@@ -169,14 +222,14 @@ export const EXAM_TOOLS: ToolDef[] = [
       "Edit an exam's schedule config (window, attempts, duration, pass mark, release policy, answer visibility). Affects NEW attempts only — in-flight attempts keep their original contract. Requires the admin scope.",
     inputSchema: {
       type: "object",
-      properties: { examId: str("Exam id."), ...examConfigProps },
+      properties: { examId: str("Exam id."), title: { type: "string", description: "Display title." }, ...examConfigProps },
       required: ["examId"],
     },
     run: async (ctx, args) => {
-      const id = String(args?.examId ?? "").trim();
-      if (!id) throw new ToolError("examId is required");
+      checkArgs(args, ["examId", "title", ...EXAM_CONFIG_KEYS]);
+      const id = requireIdArg(args, "examId");
       const body: Record<string, unknown> = {};
-      for (const key of ["durationMinutes", "attemptsPolicy", "maxAttempts", "availableFrom", "availableUntil", "releasePolicy", "releaseAt", "showAnswers", "passingPercent", "shuffleQuestions", "shuffleChoices", "notifyEmail", "folderId"]) {
+      for (const key of ["title", ...EXAM_CONFIG_KEYS]) {
         if (args?.[key] !== undefined) body[key] = args[key];
       }
       if (Object.keys(body).length === 0) throw new ToolError("Provide at least one config field to update");
@@ -198,14 +251,13 @@ export const EXAM_TOOLS: ToolDef[] = [
       required: ["examId", "action"],
     },
     run: async (ctx, args) => {
-      const id = encodeURIComponent(String(args?.examId ?? "").trim());
-      const action = String(args?.action ?? "");
-      if (!id) throw new ToolError("examId is required");
-      if (action === "close") return examAdmin(ctx, `/v1/admin/exams/${id}/close`, { method: "POST" });
-      if (action === "release") return examAdmin(ctx, `/v1/admin/exams/${id}/release`, { method: "POST" });
-      if (action === "convert") return examAdmin(ctx, `/v1/admin/exams/${id}/convert`, { method: "POST" });
+      checkArgs(args, ["examId", "action"]);
+      const id = encodeURIComponent(requireIdArg(args, "examId"));
+      // Exact enum: String(["delete"]) read as "delete" and deleted.
+      const action = optionalEnumArg(args, "action", ["close", "release", "convert", "delete"] as const);
+      if (action === undefined) throw new ToolError("action must be close, release, convert or delete");
       if (action === "delete") return examAdmin(ctx, `/v1/admin/exams/${id}`, { method: "DELETE" });
-      throw new ToolError("action must be close, release, convert or delete");
+      return examAdmin(ctx, `/v1/admin/exams/${id}/${action}`, { method: "POST" });
     },
   },
   {
@@ -218,9 +270,9 @@ export const EXAM_TOOLS: ToolDef[] = [
       required: ["examId", "attemptId"],
     },
     run: async (ctx, args) => {
-      const id = encodeURIComponent(String(args?.examId ?? "").trim());
-      const attemptId = encodeURIComponent(String(args?.attemptId ?? "").trim());
-      if (!id || !attemptId) throw new ToolError("examId and attemptId are required");
+      checkArgs(args, ["examId", "attemptId"]);
+      const id = encodeURIComponent(requireIdArg(args, "examId"));
+      const attemptId = encodeURIComponent(requireIdArg(args, "attemptId"));
       return examAdmin(ctx, `/v1/admin/exams/${id}/attempts/${attemptId}`);
     },
   },
@@ -229,7 +281,10 @@ export const EXAM_TOOLS: ToolDef[] = [
     description:
       "Every submitted attempt with written answers still awaiting a grade — the student's answer alongside the model answer and rubric, plus any partial grades already applied. Oldest first, capped at 100.",
     inputSchema: { type: "object", properties: {} },
-    run: async (ctx) => examAdmin(ctx, "/v1/admin/exams/grading"),
+    run: async (ctx, args) => {
+      checkArgs(args, []);
+      return examAdmin(ctx, "/v1/admin/exams/grading");
+    },
   },
   {
     name: "export_grading_queue",
@@ -244,9 +299,10 @@ export const EXAM_TOOLS: ToolDef[] = [
       },
     },
     run: async (ctx, args) => {
-      const id = String(args?.examId ?? "").trim();
-      const csv = args?.format === "csv";
-      return examAdmin(ctx, `/v1/admin/exams/grading/export${csv ? ".csv" : ""}${id ? `?examId=${encodeURIComponent(id)}` : ""}`);
+      checkArgs(args, ["examId", "format"]);
+      const id = optionalIdArg(args, "examId");
+      const format = optionalEnumArg(args, "format", ["json", "csv"] as const) ?? "json";
+      return examAdmin(ctx, `/v1/admin/exams/grading/export${format === "csv" ? ".csv" : ""}${id ? `?examId=${encodeURIComponent(id)}` : ""}`);
     },
   },
   {
@@ -275,9 +331,18 @@ export const EXAM_TOOLS: ToolDef[] = [
       },
     },
     run: async (ctx, args) => {
-      const csv = typeof args?.csv === "string" ? args.csv : "";
-      if (csv.trim()) {
-        return examAdmin(ctx, "/v1/admin/exams/grading/import", { method: "POST", contentType: "text/csv", bodyText: csv });
+      checkArgs(args, ["grades", "csv"]);
+      // One input or the other: csv beside grades used to win silently
+      // and the grades were never applied, answering ok; a blank or
+      // non-string csv fell through to grades the same way.
+      if (args?.csv !== undefined) {
+        if (typeof args.csv !== "string" || !args.csv.trim()) {
+          throw new ToolError("csv must be the non-empty CSV text from export_grading_queue");
+        }
+        if (args?.grades !== undefined) {
+          throw new ToolError("Pass either csv or grades, not both — one of them would be dropped");
+        }
+        return examAdmin(ctx, "/v1/admin/exams/grading/import", { method: "POST", contentType: "text/csv", bodyText: args.csv });
       }
       const grades = args?.grades;
       if (!Array.isArray(grades) || grades.length === 0) throw new ToolError("grades must be a non-empty array, or pass csv text");
@@ -306,11 +371,11 @@ export const EXAM_TOOLS: ToolDef[] = [
       required: ["examId", "attemptId", "written"],
     },
     run: async (ctx, args) => {
-      const id = encodeURIComponent(String(args?.examId ?? "").trim());
-      const attemptId = encodeURIComponent(String(args?.attemptId ?? "").trim());
+      checkArgs(args, ["examId", "attemptId", "written"]);
+      const id = encodeURIComponent(requireIdArg(args, "examId"));
+      const attemptId = encodeURIComponent(requireIdArg(args, "attemptId"));
       const written = args?.written;
-      if (!id || !attemptId) throw new ToolError("examId and attemptId are required");
-      if (!written || typeof written !== "object" || Object.keys(written).length === 0) throw new ToolError("written must map at least one question id to a score");
+      if (!written || typeof written !== "object" || Array.isArray(written) || Object.keys(written).length === 0) throw new ToolError("written must map at least one question id to a score");
       return examAdmin(ctx, `/v1/admin/exams/${id}/attempts/${attemptId}/grade`, { method: "POST", body: { written } });
     },
   },
@@ -324,7 +389,8 @@ export const EXAM_TOOLS: ToolDef[] = [
       properties: { examId: { type: "string", description: "Omit for the cross-exam gradebook." } },
     },
     run: async (ctx, args) => {
-      const id = String(args?.examId ?? "").trim();
+      checkArgs(args, ["examId"]);
+      const id = optionalIdArg(args, "examId");
       return examAdmin(ctx, id ? `/v1/admin/exams/${encodeURIComponent(id)}/scores.csv` : "/v1/admin/exams/gradebook.csv");
     },
   },
