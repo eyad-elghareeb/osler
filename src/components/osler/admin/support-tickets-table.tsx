@@ -788,8 +788,8 @@ export function SupportTicketsTable() {
     adminApi.tickets(page, filter, pageSize)
       .then((r) => {
         setTickets(r.items ?? []);
-        setTotal(r.total);
-        setOpenCount(r.openCount);
+        setTotal(r.total ?? 0);
+        setOpenCount(r.openCount ?? 0);
         setFailed(false);
       })
       .catch((err) => {

@@ -37,7 +37,14 @@ function AdminRawContentView() {
 
   if (!key) return <MissingKeyView />;
 
-  return <ContentEditor rawR2Key={key} focusId={focusId} returnTicketId={returnTicketId} capabilities={identity.capabilities} />;
+  // The editor chrome has no visible page header; the sr-only h1 names the
+  // file being edited so a screen reader lands on a titled page.
+  return (
+    <>
+      <h1 className="sr-only" dir="ltr">{key.split("/").pop() || key}</h1>
+      <ContentEditor rawR2Key={key} focusId={focusId} returnTicketId={returnTicketId} capabilities={identity.capabilities} />
+    </>
+  );
 }
 
 export default function AdminRawContentEditorPage() {
@@ -54,6 +61,7 @@ function MissingKeyView() {
   const router = useRouter();
   return (
     <div className="h-full flex items-center justify-center">
+      <h1 className="sr-only">{t("admin.content.raw.missingKeyTitle")}</h1>
       <EmptyState
         icon={FileX2}
         title={t("admin.content.raw.missingKeyTitle")}

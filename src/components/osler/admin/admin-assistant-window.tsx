@@ -376,7 +376,7 @@ export function AdminAssistantWindow() {
         ref={launcherRef}
         type="button"
         aria-haspopup="dialog"
-        aria-controls="admin-assistant-window"
+        aria-expanded={false}
         onClick={() => {
           assistant.setCollapsed(false);
           assistant.setOpen(true);
@@ -395,7 +395,7 @@ export function AdminAssistantWindow() {
         ref={launcherRef}
         type="button"
         aria-haspopup="dialog"
-        aria-controls="admin-assistant-window"
+        aria-expanded={false}
         onClick={() => assistant.setOpen(true)}
         className={cn(anchorClass, "flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-medium text-primary-foreground shadow-e3")}
       >

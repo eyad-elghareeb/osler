@@ -78,7 +78,7 @@ export function Combobox({
           type="button"
           role="combobox"
           aria-expanded={open}
-          aria-controls={listId}
+          aria-controls={open ? listId : undefined}
           aria-label={rest["aria-label"]}
           disabled={disabled}
           className={cn(

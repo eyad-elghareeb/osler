@@ -286,6 +286,14 @@ export function GlobalSearchPanel({
   // Flat list of results for keyboard navigation (preserves group order).
   const flat = React.useMemo(() => visibleGroups.flatMap((g) => g.items), [visibleGroups]);
 
+  // Combobox semantics: the input owns the listbox, arrow keys move the
+  // active option without moving focus, and aria-activedescendant is how a
+  // screen reader hears which row Enter would open. Without it the
+  // highlight was visual only.
+  const listId = `osler-search-${React.useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const hasOptions = flat.length > 0 || (!query && !kindFilter && recent.length > 0);
+  const activeOptionId = hasOptions ? `${listId}-option-${activeIdx}` : undefined;
+
   // Reset active index when the query or kind filter changes.
   React.useEffect(() => { setActiveIdx(0); }, [query, kindFilter]);
   // Async results can replace the list under a stale index; Enter must
@@ -406,6 +414,11 @@ export function GlobalSearchPanel({
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
             aria-label={placeholder}
+            role="combobox"
+            aria-expanded={hasOptions}
+            aria-controls={hasOptions ? listId : undefined}
+            aria-activedescendant={activeOptionId}
+            aria-autocomplete="list"
             // iOS keyboard: Search return key, and no autocorrect /
             // autocapitalization fighting the query.
             enterKeyHint="search"
@@ -502,12 +515,15 @@ export function GlobalSearchPanel({
                     {t("search.clear")}
                   </button>
                 </div>
-                <div className="space-y-0.5">
+                <div className="space-y-0.5" role="listbox" id={listId} aria-label={t("search.recent")}>
                   {recent.map((r, i) => {
                     const Icon = KIND_ICON[r.kind] ?? SearchIcon;
                     return (
-                      <button
+                      <div
                         key={r.id}
+                        role="option"
+                        id={`${listId}-option-${i}`}
+                        aria-selected={i === activeIdx}
                         data-idx={i}
                         onClick={() => handleSelect(r)}
                         onMouseEnter={() => {
@@ -515,7 +531,7 @@ export function GlobalSearchPanel({
                           setActiveIdx(i);
                         }}
                         className={cn(
-                          "w-full text-start px-2 rounded-lg transition-colors flex items-center gap-3",
+                          "w-full cursor-pointer text-start px-2 rounded-lg transition-colors flex items-center gap-3",
                           isSheet ? "py-2.5" : "py-2",
                           i === activeIdx ? "bg-primary/10 text-foreground" : "hover:bg-muted/60",
                         )}
@@ -534,7 +550,7 @@ export function GlobalSearchPanel({
                             </div>
                           )}
                         </div>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -593,11 +609,14 @@ export function GlobalSearchPanel({
           // faded out and back in instead of swapping cleanly).
           <div className="space-y-3">
               {notices}
+              <div role="listbox" id={listId} aria-label={placeholder} className="space-y-3">
               {visibleGroups.map((group) => {
                 const Icon = KIND_ICON[group.kind];
                 return (
                   <Motion.div
                     key={group.kind}
+                    role="group"
+                    aria-label={t(SEARCH_GROUP_LABEL_KEY[group.kind])}
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={MOTION_TRANSITION.fast}
@@ -613,8 +632,11 @@ export function GlobalSearchPanel({
                         const isActive = idx === activeIdx;
                         const title = localiseResultTitle(r, t, lang);
                         return (
-                          <button
+                          <div
                             key={r.id}
+                            role="option"
+                            id={`${listId}-option-${idx}`}
+                            aria-selected={isActive}
                             data-idx={idx}
                             onClick={() => {
                               handleSelect(r);
@@ -624,7 +646,7 @@ export function GlobalSearchPanel({
                               setActiveIdx(idx);
                             }}
                             className={cn(
-                              "relative w-full text-start px-2 rounded-lg transition-colors flex items-center gap-3",
+                              "relative w-full cursor-pointer text-start px-2 rounded-lg transition-colors flex items-center gap-3",
                               isSheet ? "py-2.5" : "py-2",
                               isActive ? "bg-primary/10 text-foreground" : "hover:bg-muted/60",
                             )}
@@ -660,7 +682,7 @@ export function GlobalSearchPanel({
                                 )}
                               />
                             )}
-                          </button>
+                          </div>
                         );
                       })}
                       {group.hidden > 0 && (
@@ -672,6 +694,7 @@ export function GlobalSearchPanel({
                   </Motion.div>
                 );
               })}
+              </div>
           </div>
         )}
       </div>

@@ -717,12 +717,12 @@ export function QuizView({
 
   // Notes panel state — replaced sticky-note floating cards. Notes are
   // persisted in IndexedDB and shared across the profile page.
-  const questionBodyRef = React.useRef<HTMLElement>(null);
+  const questionBodyRef = React.useRef<HTMLDivElement>(null);
   // Both action bars own the bottom edge of the screen (one at a time: the
   // desktop row from lg, the touch row below it), so toasts, the shortcut hint
   // and any floating pill rest above the bar instead of on its buttons.
-  const actionBarRef = React.useRef<HTMLElement>(null);
-  const deskActionBarRef = React.useRef<HTMLElement>(null);
+  const actionBarRef = React.useRef<HTMLDivElement>(null);
+  const deskActionBarRef = React.useRef<HTMLDivElement>(null);
   usePinnedBottomBar(actionBarRef);
   usePinnedBottomBar(deskActionBarRef);
 
@@ -1753,7 +1753,7 @@ export function QuizView({
         </div>
 
         {/* Center — Question panel */}
-        <main ref={questionBodyRef} className="flex-1 min-w-0 flex flex-col bg-background">
+        <div ref={questionBodyRef} className="flex-1 min-w-0 flex flex-col bg-background">
 
           {/* Mobile tab switcher — phones AND tablets in split mode. Always
               mounted while the split layout is active (never gated on
@@ -2557,7 +2557,7 @@ export function QuizView({
               </Button>
             )}
           </footer>
-        </main>
+        </div>
       </div>
 
       {/* Pause lock — root-level so it covers the header and navigator as

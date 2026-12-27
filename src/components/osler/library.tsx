@@ -1077,7 +1077,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
         />
       </aside>
 
-      <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
         {staleBanner ? (
           <div className="shrink-0 px-4 pt-3 md:px-6">
             <div className="mx-auto w-full max-w-3xl">{staleBanner}</div>
@@ -1213,7 +1213,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
             />
           </>
         )}
-      </main>
+      </div>
       {clipButton}
       <PdfExportDialog
         open={pdfDialogOpen}
