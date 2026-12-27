@@ -89,6 +89,46 @@ export const DEFAULT_GUEST_RENEWAL_DAYS = 180;
 export const MAX_GUEST_RENEWAL_DAYS = 3_650;
 
 /**
+ * The write-side twin of parseAccessSettings, for the two config doors
+ * (admin PUT /v1/admin/config and MCP update_config). The read side stays
+ * lenient for configs stored before this check — a typo there must not lock
+ * a running instance — but a save that names a mode/flag the reader would
+ * read as something else must refuse where the admin can fix it:
+ * mode "invite-only" saved cleanly and left registration OPEN,
+ * allowGuests/requireEmail "true" saved and stayed off, requestsOpen
+ * "false" saved and stayed open, and guestRenewalDays garbage/0/fractional
+ * read as the 180-day default or a floored/clamped chain. Absent/null
+ * keeps each default.
+ */
+export function validateAccessConfig(raw: unknown): { ok: true } | { ok: false; errors: string[] } {
+  if (raw === undefined || raw === null) return { ok: true };
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, errors: ["worker.access must be an object"] };
+  }
+  const access = raw as Record<string, unknown>;
+  const errors: string[] = [];
+  if (access.mode !== undefined && access.mode !== null) {
+    const mode = typeof access.mode === "string" ? access.mode.trim().toLowerCase() : "";
+    if (mode !== "open" && mode !== "invite") {
+      errors.push('worker.access.mode must be "open" or "invite"');
+    }
+  }
+  for (const field of ["allowGuests", "requestsOpen", "requireEmail"] as const) {
+    if (access[field] !== undefined && access[field] !== null && typeof access[field] !== "boolean") {
+      errors.push(`worker.access.${field} must be true or false`);
+    }
+  }
+  const days = access.guestRenewalDays;
+  if (
+    days !== undefined && days !== null &&
+    (typeof days !== "number" || !Number.isSafeInteger(days) || days < 1 || days > MAX_GUEST_RENEWAL_DAYS)
+  ) {
+    errors.push(`worker.access.guestRenewalDays must be a whole number of days between 1 and ${MAX_GUEST_RENEWAL_DAYS}, or null for the default`);
+  }
+  return errors.length ? { ok: false, errors } : { ok: true };
+}
+
+/**
  * The age at which a guest renewal chain stops, or null when it does not.
  *
  * Only an instance that has CLOSED its anonymous tier bounds the chain: that is
