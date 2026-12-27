@@ -53,12 +53,11 @@ describe("list filter never widens past the actor", () => {
     });
     expect(batchAdmin.filterFor("co.cohort_id", "not a slug!", "2026")).toEqual({ ok: false });
   });
-  it("global: historical behaviour, malformed narrows to the request cohort", () => {
+  it("global: absent/all is unfiltered, blank/malformed refuse", () => {
     expect(instance.filterFor("cohort_id", null, "2026")).toEqual({ ok: true, clause: "", params: [], cohort: "all" });
     expect(instance.filterFor("cohort_id", "2027", "2026").ok).toBe(true);
-    expect(instance.filterFor("cohort_id", "!!", "2026")).toEqual({
-      ok: true, clause: " AND cohort_id = ?", params: ["2026"], cohort: "2026",
-    });
+    expect(instance.filterFor("cohort_id", "!!", "2026")).toEqual({ ok: false });
+    expect(instance.filterFor("cohort_id", "", "2026")).toEqual({ ok: false });
   });
   it("no batches means 1 = 0, never unfiltered", () => {
     const f = student.filterFor("cohort_id", null, "2026");

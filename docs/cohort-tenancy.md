@@ -74,8 +74,9 @@ that cohort, a list answers for the request's cohort, `?cohort=<id>` reads one
 cohort by name and `?cohort=all` is the cross-cohort view staff work in. A bank
 outside the scope answers "not found" — not "forbidden", which would confirm
 the id exists in another cohort — for the list, the patch, the questions read
-and the backfill. A malformed cohort name falls back to the request's own
-cohort, so a typo narrows a view instead of widening it.
+and the backfill. A present-but-blank or malformed cohort name is refused
+with a 400 (round 80): it used to widen to every cohort or silently answer
+for the home cohort, a list lying about its scope.
 
 The analysis routes follow the bank, not a second column: a run names its
 `bank_id` and nothing else, so the run's cohort is the bank's, and every run
@@ -143,7 +144,7 @@ ever narrows (for a global actor; a scoped actor is confined as above):
 | no `?cohort=` | every cohort's rows — exactly what these lists returned before the parameter existed |
 | `?cohort=<id>` | that cohort's rows |
 | `?cohort=all` | every cohort's rows, spelled out |
-| a malformed name | the request's own cohort (a typo narrows; it never widens) |
+| a blank/malformed name | refused with a 400; the selectors also fail closed (match nothing) |
 
 That default is deliberate and it is what the admin Content Studio opens on:
 staff read across cohorts on purpose, so the panel says "all cohorts" for those
@@ -358,7 +359,7 @@ real SQLite database built from the real migrations: the migration puts every
 pre-cohort row in the default cohort, two cohorts may use one slug, a list
 answers for the request's cohort with `?cohort=<id>` and `?cohort=all` as the
 explicit wider views, a bank outside the scope is not found for patch, questions
-and backfill, a malformed cohort name narrows rather than widens, and a fresh
+and backfill, a malformed cohort name matches nothing rather than widening, and a fresh
 schema built by `ensureQuestionBankSchema` has the same columns and the same
 per-cohort uniqueness as a migrated one.
 

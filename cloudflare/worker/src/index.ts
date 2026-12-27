@@ -1542,7 +1542,12 @@ export default {
         if (!(await allowWithAppeal(env, clientIp(request), "content:search"))) {
           return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         }
-        const rawQuery = (url.searchParams.get("q") ?? "").slice(0, 200);
+        // Absent/blank used to run the index for an empty query and an
+        // over-long q clipped at 200 to a different search, both ok.
+        const rawQuery = url.searchParams.get("q") ?? "";
+        if (!rawQuery.trim() || rawQuery.length > 200) {
+          return json({ error: "q must name a search of at most 200 characters" }, 400, origin, log);
+        }
         // limit=10abc/1.5 partial-parsed and limit=999/offset=-5
         // clamped: a different window than asked, answering ok.
         const limitParam = parseIntParam(url.searchParams.get("limit"), 1, 50);
@@ -3300,7 +3305,13 @@ export default {
         if (!(await questionStatsReadAllowed(request, env, ctx, url))) {
           return json({ error: "Content requires a student session or guest credential" }, 401, origin, log);
         }
-        const refusal = await packUidRefusal(sanitizeStatsId(url.searchParams.get("uid")));
+        // An over-long/control uid used to clip to a different pack's
+        // peer percentages (the admin door was fixed in round 79).
+        const rawStatsUid = url.searchParams.get("uid");
+        if (rawStatsUid !== null && sanitizeStatsId(rawStatsUid) !== rawStatsUid) {
+          return json({ error: "uid must name a pack" }, 400, origin, log);
+        }
+        const refusal = await packUidRefusal(sanitizeStatsId(rawStatsUid));
         if (refusal) return refusal;
         return handleQuestionStatsGet(url, env, origin, log, request.headers.get("if-none-match"));
       }

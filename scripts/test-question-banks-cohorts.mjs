@@ -23,8 +23,8 @@
  *    `?cohort=<id>` is one cohort by name.
  * 5. **A bank outside the scope is not found** — for patch, questions and
  *    backfill — rather than forbidden, which would confirm the id exists.
- * 6. **A malformed cohort name narrows, never widens.** The fallback is the
- *    request's own cohort.
+ * 6. **A malformed cohort name matches nothing, never widens** (the admin
+ *    handler refuses it with a 400; the selector fails closed).
  * 7. **A bank can belong to one semester.** Semester 9 and 10 of one batch
  *    each hold an `ent` bank; a student lists, reads and answers only
  *    their semester's plus the batch-wide banks (migration 0052).
@@ -200,11 +200,11 @@ const patchedByStaff = await call(db, { cohort: "2026", method: "PATCH", path: `
 equal("staff can change it with the cross-cohort view", patchedByStaff.status, 200);
 equal("and the change landed", db.raw.prepare("SELECT name FROM question_banks WHERE id = ?").get(bank2027.id).name, "Renamed by staff");
 
-// 6. A malformed name narrows to the request's own cohort.
+// 6. A malformed name matches nothing (the admin handler refuses it
+// with a 400 first; the selector itself fails closed).
 const weird = await call(db, { cohort: "2027", path: "/v1/admin/question-banks?cohort=../../all" });
 const weirdBody = await weird.json();
-equal("a malformed cohort name falls back to the request's cohort", weirdBody.banks.map((x) => x.cohortId), ["2027"]);
-equal("and reports which cohort it answered for", weirdBody.cohort, "2027");
+equal("a malformed cohort name lists no banks", weirdBody.banks.map((x) => x.cohortId), []);
 
 /* ── 7. A fresh instance and a migrated one agree ───────────────────────── */
 

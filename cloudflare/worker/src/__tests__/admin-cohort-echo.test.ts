@@ -25,10 +25,10 @@ describe("what an admin read says it answered for", () => {
     expect(echo("/v1/admin/qbank-analysis", "?cohort=ALL")).toBe(ALL_COHORTS);
   });
 
-  it("accepts a name with surrounding space, and narrows on a malformed one", () => {
+  it("accepts a name with surrounding space; blank/malformed echo host, never all", () => {
     expect(echo("/v1/admin/question-banks", "?cohort=%202027%20", "2026")).toBe("2027");
-    // A name that survives trimming and matches the cohort-id rule is used as
-    // given; anything else falls back to the request's own cohort.
+    // Blank/malformed is refused with a 400 by the handler (round 80);
+    // the echo on that refusal names the host, never `all`.
     for (const bad of ["", "Two Thousand", "../etc", "a".repeat(80), "2027!"]) {
       expect(echo("/v1/admin/question-banks", `?cohort=${encodeURIComponent(bad)}`, "2026")).toBe("2026");
     }
@@ -75,7 +75,6 @@ describe("the scope a narrowing read applies", () => {
 
   it("adds no predicate when the parameter is absent, which is today's behaviour", () => {
     expect(scope(null)).toEqual({ all: true, cohort: ALL_COHORTS, clause: "", params: [] });
-    expect(scope("")).toEqual({ all: true, cohort: ALL_COHORTS, clause: "", params: [] });
   });
 
   it("treats all as the same view spelled out", () => {
@@ -88,9 +87,9 @@ describe("the scope a narrowing read applies", () => {
     expect(adminCohortScope("2026", "2027", "e.cohort_id").clause).toBe(" AND e.cohort_id = ?");
   });
 
-  it("narrows a malformed name to the request's own cohort rather than widening", () => {
-    for (const bad of ["Two Thousand", "../etc", "2027!", "a".repeat(80)]) {
-      expect(scope(bad)).toEqual({ all: false, cohort: "2026", clause: " AND co.cohort_id = ?", params: ["2026"] });
+  it("fails closed on a blank/malformed name rather than widening or falling back", () => {
+    for (const bad of ["", "  ", "Two Thousand", "../etc", "2027!", "a".repeat(80)]) {
+      expect(scope(bad)).toEqual({ all: false, cohort: "2026", clause: " AND 1 = 0", params: [] });
     }
   });
 });

@@ -399,6 +399,9 @@ export function GlobalSearchPanel({
           <input
             ref={inputRef}
             value={query}
+            // The Worker refuses q over 200 chars instead of clipping it
+            // to a different search; cap the box at the same bound.
+            maxLength={200}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
