@@ -418,21 +418,101 @@ async function loadRun(env: any, id: string): Promise<RunRow | null> {
   return (row as RunRow | null) ?? null;
 }
 
+/** The cohort clause every scoped run read shares, against the bank
+ *  join: a run inherits its bank's cohort, so the bank row is the
+ *  scope check and there is no cohort copy on the run to drift. */
+function runScopeClause(scope: CohortScope): { clause: string; params: string[] } {
+  if (scope.all) return { clause: "", params: [] };
+  if (scope.batches) {
+    return {
+      clause: ` AND b.cohort_id IN (${scope.batches.map(() => "?").join(", ") || "NULL"})`,
+      params: [...scope.batches],
+    };
+  }
+  return { clause: " AND b.cohort_id = ?", params: [scope.cohort] };
+}
+
 /**
  * A run, if it belongs to a bank this request may see.
  *
  * A run inherits its bank's cohort, and the join is the check: adding a second
  * cohort column to the run row would be a copy that can drift from the bank it
- * names. The scoped read is the one every run route uses, so an admin on one
+ * names. The scoped read is the one the run routes use, so an admin on one
  * cohort's host cannot read, step, flag or pause another cohort's run by id —
  * and gets "not found" rather than "forbidden", which would confirm the id.
  */
 async function loadRunInScope(env: any, id: string, scope: CohortScope): Promise<RunRow | null> {
-  const clause = scope.all ? "" : scope.batches ? ` AND b.cohort_id IN (${scope.batches.map(() => "?").join(", ") || "NULL"})` : " AND b.cohort_id = ?";
+  const { clause, params } = runScopeClause(scope);
   const sql = "SELECT r.* FROM qbank_analysis_runs r JOIN question_banks b ON b.id = r.bank_id WHERE r.id = ?" + clause;
-  const stmt = env.DB.prepare(sql).bind(id, ...(scope.all ? [] : scope.batches ?? [scope.cohort]));
+  const stmt = env.DB.prepare(sql).bind(id, ...params);
   const row = await stmt.first();
   return (row as RunRow | null) ?? null;
+}
+
+export interface AnalysisStepState {
+  run: RunRow;
+  bank: { db_binding: string; table_name: string; name: string } | null;
+  encryptedKey: string | null;
+  last: string | null;
+}
+
+/**
+ * Everything one analysis step reads before it spends anything, in ONE
+ * statement. A step used to pay four sequential reads — the scoped
+ * run, the bank row again (the scope join had just touched it), the
+ * admin's stored key, and the resume point — and the client steps
+ * until the run is done, so a long run paid the four per batch. The
+ * bank columns ride the join, the key and the resume point ride as
+ * scalars. Scope refusals are the scoped read's own: another
+ * cohort's run is still "not found", and a bank deleted under a run
+ * now answers that same not-found instead of a separate bank 404. A
+ * database missing one of the folded tables (a fixture, a
+ * half-migrated instance) falls back to the separate reads, so the
+ * scope refusal still lands before the key table is touched.
+ *
+ * Exported for the statement-count test.
+ */
+export async function loadAnalysisStepState(
+  db: D1Database,
+  runId: string,
+  scope: CohortScope,
+  userId: string | null,
+): Promise<AnalysisStepState | null> {
+  const { clause, params } = runScopeClause(scope);
+  let row: any;
+  try {
+    row = await db.prepare(
+      `SELECT r.*,
+              b.db_binding AS bank_db_binding,
+              b.table_name AS bank_table_name,
+              b.name AS bank_name_col,
+              (SELECT gemini_api_key FROM users WHERE id = ?) AS step_gemini_api_key,
+              (SELECT MAX(question_id) FROM qbank_analysis_checks WHERE run_id = r.id) AS step_last
+         FROM qbank_analysis_runs r
+         JOIN question_banks b ON b.id = r.bank_id
+        WHERE r.id = ?${clause}`,
+    ).bind(userId, runId, ...params).first<any>();
+  } catch {
+    const run = await loadRunInScope({ DB: db }, runId, scope);
+    if (!run) return null;
+    const bank = await loadBank({ DB: db }, run.bank_id);
+    const keyRow = (await db.prepare("SELECT gemini_api_key FROM users WHERE id = ?").bind(userId).first()) as { gemini_api_key?: string | null } | null;
+    const last = (await db.prepare("SELECT MAX(question_id) AS last FROM qbank_analysis_checks WHERE run_id = ?").bind(runId).first()) as { last?: string | null } | null;
+    return {
+      run,
+      bank: bank ? { db_binding: bank.db_binding, table_name: bank.table_name, name: bank.name } : null,
+      encryptedKey: keyRow?.gemini_api_key ?? null,
+      last: last?.last ?? null,
+    };
+  }
+  if (!row) return null;
+  const { bank_db_binding, bank_table_name, bank_name_col, step_gemini_api_key, step_last, ...run } = row;
+  return {
+    run: run as RunRow,
+    bank: { db_binding: bank_db_binding, table_name: bank_table_name, name: bank_name_col },
+    encryptedKey: step_gemini_api_key ?? null,
+    last: step_last ?? null,
+  };
 }
 
 async function loadBank(env: any, id: string) {
@@ -533,24 +613,22 @@ async function step(ctx: AnalysisCtx, runId: string): Promise<Response> {
   const { env, json, origin, log, now } = ctx;
   // Scoped like every other run route: this one spends the admin's own model
   // quota, so a run id from another cohort must not be steppable.
-  const run = await loadRunInScope(env, runId, bankCohortScope(ctx, ctx.url.searchParams.get("cohort")));
-  if (!run) return json({ error: "Run not found" }, 404, origin, log);
+  const state = await loadAnalysisStepState(env.DB, runId, bankCohortScope(ctx, ctx.url.searchParams.get("cohort")), ctx.userId);
+  if (!state) return json({ error: "Run not found" }, 404, origin, log);
+  const { run, bank } = state;
   if (run.status === "paused") return json({ error: "Run is paused", run: runView(run) }, 409, origin, log);
   if (run.status === "done") return json({ run: runView(run), remaining: 0, added: 0 }, 200, origin, log);
 
-  const bank = await loadBank(env, run.bank_id);
   if (!bank) return json({ error: "Bank not found" }, 404, origin, log);
   const db = questionBankDb(env, bank.db_binding);
   if (!db) return json({ error: `This Worker has no binding named ${bank.db_binding}` }, 400, origin, log);
 
-  const keyRow = (await env.DB.prepare("SELECT gemini_api_key FROM users WHERE id = ?").bind(ctx.userId).first()) as { gemini_api_key?: string | null } | null;
-  const apiKey = keyRow?.gemini_api_key ? await ctx.decryptField(keyRow.gemini_api_key, env.GEMINI_ENCRYPTION_KEY) : null;
+  const apiKey = state.encryptedKey ? await ctx.decryptField(state.encryptedKey, env.GEMINI_ENCRYPTION_KEY) : null;
   if (!apiKey) return json({ error: "No Gemini API key saved on this account" }, 400, origin, log);
 
   // Resume point: the last question this run recorded, so a step never re-asks
   // about one it already paid for.
-  const last = (await env.DB.prepare("SELECT MAX(question_id) AS last FROM qbank_analysis_checks WHERE run_id = ?").bind(runId).first()) as { last?: string | null } | null;
-  const batch = await loadQuestions(db, bank.table_name, { limit: DEFAULT_STEP_ITEMS, after: last?.last ?? null });
+  const batch = await loadQuestions(db, bank.table_name, { limit: DEFAULT_STEP_ITEMS, after: state.last });
   if (!batch.length) {
     const at = now();
     await env.DB.prepare("UPDATE qbank_analysis_runs SET status = 'done', finished_at = ?, updated_at = ? WHERE id = ?").bind(at, at, runId).run();
