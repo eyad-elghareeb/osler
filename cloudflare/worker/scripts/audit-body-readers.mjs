@@ -243,6 +243,41 @@ for (const [label, readerCall] of [
   }
 }
 
+// Round 88 closed the last bare body reads inside the main worker:
+// the voice relay's /prepare (a duplicate "funding"/"maxSeconds"
+// read last-value-wins against the bill and the ceiling the object
+// exists to enforce), the MCP exam ctx (req.json() where the web
+// admin path it claims to mirror refuses), and the voice client's
+// wire frames. No shipped source may read a request body bare again;
+// comment lines naming the old shape are not reads.
+for (const file of files) {
+  for (let i = 0; i < file.lines.length; i++) {
+    const line = file.lines[i];
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith("//") || trimmed.startsWith("*")) continue;
+    if (/\b(?:request|req)\.json\(\)/.test(line)) {
+      failures.push(`${file.file.slice(SRC.length)} L${i + 1} reads a body with bare request.json() — duplicates last-wins, unbounded`);
+    }
+  }
+}
+{
+  const relay = readFileSync(new URL("../src/voice-relay.ts", import.meta.url), "utf8");
+  if (!/readBoundedJson\(request, MAX_PREPARE_BYTES, VOICE_KNOWN_FIELDS\)/.test(relay)) {
+    failures.push("voice-relay.ts must read /prepare through readBoundedJson with its known fields");
+  }
+  if (!/error instanceof BodyRefusalError/.test(relay)) {
+    failures.push("voice-relay.ts must answer a body refusal as itself, not swallow it into Bad session");
+  }
+  const examTools = readFileSync(new URL("../src/mcp/exam-tools.ts", import.meta.url), "utf8");
+  if (!/readJson: \(req\) => readJson\(req\)/.test(examTools)) {
+    failures.push("mcp/exam-tools.ts must give exam routes the web path's readJson, not a bare read");
+  }
+  const voiceProtocol = readFileSync(new URL("../src/voice-protocol.ts", import.meta.url), "utf8");
+  if (!/safeParseJSON\(raw, 32, VOICE_FRAME_FIELDS\)/.test(voiceProtocol)) {
+    failures.push("voice-protocol.ts must read client frames through safeParseJSON with its known fields");
+  }
+}
+
 if (failures.length) {
   console.error("audit:body-readers — FAILED\n");
   for (const f of failures) console.error(`  ${f}`);

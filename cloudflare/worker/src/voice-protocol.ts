@@ -9,6 +9,8 @@
 //
 // Everything here is pure: a frame in, events out. No socket, no env, no clock.
 
+import { safeParseJSON } from "./json-body";
+
 /** One normalized event, `osler-voice/1`. A client that speaks this never sees
  *  a provider's event names, and a new provider maps into it rather than
  *  adding a branch to the app. */
@@ -284,13 +286,31 @@ export type ClientFrameRead =
  *  unbounded one is unbounded input cost the ceiling timer cannot see. */
 const VOICE_TEXT_MAX_CHARS = 20_000;
 
+/** Frame fields read by exact spelling where ignoring a case variant
+ *  silently changes the conversation: `Transcripts` beside a setup
+ *  read as transcripts-off, and a history turn's `Role` was filtered
+ *  out, dropping the turn without a word. Named here, at the seam
+ *  that reads them; the main table deliberately omits "text"/"audio",
+ *  which content data may carry. */
+const VOICE_FRAME_FIELDS = [
+  "audio", "history", "role", "systemPrompt", "text", "transcripts", "type",
+] as const;
+
 /** A client frame from the wire. This is the one place a client's message is
  *  judged, so a provider added later inherits every guard here. */
 export function readClientFrame(raw: string): ClientFrameRead {
   if (typeof raw !== "string" || raw.length > 2_000_000) return { kind: "reject" };
   let data: Record<string, unknown>;
   try {
-    data = JSON.parse(raw) as Record<string, unknown>;
+    // The shared refusal scan, like every request body (rounds
+    // 82-87): bare JSON.parse read a duplicate "type" or
+    // "systemPrompt" last-value-wins, so the frame the relay acted
+    // on was not the frame a first-value reader — or the client's
+    // own log — believed was sent, and nesting was unbounded. The
+    // scan skips string values natively, so an audio frame's base64
+    // costs an indexOf walk, not a JS loop. A refusal is a protocol
+    // error: reject, and the relay closes the socket.
+    data = safeParseJSON(raw, 32, VOICE_FRAME_FIELDS) as Record<string, unknown>;
   } catch {
     return { kind: "reject" };
   }

@@ -18,6 +18,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env";
+import { BodyRefusalError, readBoundedJson } from "./json-body";
 import { AI_AGG_VOICE_COUNTER, bumpDailyCounters } from "./shared/daily";
 import {
   readClientFrame,
@@ -32,6 +33,26 @@ import {
 /** How long a prepared session may wait for its socket. A browser prompts for
  *  mic permission before connecting, so this is not instant. */
 export const VOICE_TICKET_TTL_MS = 120_000;
+
+/** Whole-request ceiling for /prepare: ids, a ticket, a provider URL
+ *  and its headers are a few hundred bytes; 64 KB is generous headroom
+ *  for a long provider credential header while still bounding what one
+ *  call can make this object parse and hold. Bare request-body JSON
+ *  parsing buffered whatever arrived. */
+const MAX_PREPARE_BYTES = 64_000;
+
+/** Envelope fields read by exact spelling where ignoring a case
+ *  variant silently changes the bill: `MaxSeconds` read as absent and
+ *  the ceiling defaulted to 600s whatever the plan said, and
+ *  `PriceMicrosPerMin` read as absent and priced the session at 0.
+ *  The main worker's table does not carry these — content data may
+ *  legitimately hold a "Voice" key — so they are named here, at the
+ *  seam that reads them. */
+const VOICE_KNOWN_FIELDS = [
+  "funding", "inputRate", "maxSeconds", "modelId", "priceMicrosPerMin",
+  "protocol", "sessionId", "ticket", "upstreamHeaders", "upstreamUrl",
+  "userId", "voice",
+] as const;
 
 const STATE_KEY = "session";
 const SETUP_KEY = "setup";
@@ -99,8 +120,19 @@ export class VoiceRelay extends DurableObject<Env> {
     if (request.method === "POST" && url.pathname === "/prepare") {
       let body: Partial<RelaySession> | null = null;
       try {
-        body = (await request.json()) as Partial<RelaySession>;
-      } catch {
+        // The shared bounded reader, like every other worker seam
+        // (rounds 82-87): a duplicate "funding" read last-value-wins
+        // could bill the instance for a student-funded session, a
+        // duplicate "maxSeconds" could raise the ceiling this object
+        // exists to enforce, and a duplicate "upstreamUrl"/"ticket"
+        // swapped where the provider socket goes or who may open it.
+        body = (await readBoundedJson(request, MAX_PREPARE_BYTES, VOICE_KNOWN_FIELDS)) as Partial<RelaySession>;
+      } catch (error) {
+        // A refusal answers as itself, naming the field (413 when
+        // oversized); a merely malformed body is the Bad session below.
+        if (error instanceof BodyRefusalError) {
+          return new Response(error.message, { status: error.status });
+        }
         body = null;
       }
       if (!body?.sessionId || !body.userId || !body.ticket || !body.upstreamUrl) {
