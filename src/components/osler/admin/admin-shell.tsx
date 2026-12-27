@@ -9,7 +9,7 @@ import { CohortControl } from "@/components/osler/admin/cohort-control";
 import { m as Motion } from "framer-motion";
 import { Activity, BarChart3, ChevronDown, ChevronRight, ClipboardList, CreditCard, FileBadge, FileDown, FileText, GitBranch, GraduationCap, Home, KeyRound, LayoutDashboard, LifeBuoy, LogOut, Mail, Megaphone, Menu, Moon, ScrollText, Search, Settings as SettingsIcon, Share2, Sun, Users } from "lucide-react";
 import { AdminAccessDenied } from "./admin-route-guard";
-import { buildAdminNav } from "./admin-nav";
+import { ADMIN_NAV, buildAdminNav } from "./admin-nav";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -42,6 +42,7 @@ import { useShortcutBindings } from "@/hooks/use-shortcuts";
 import { useWindowControlsOverlay } from "@/hooks/use-native";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { usePinnedBottomBar } from "@/hooks/use-pinned-bottom-bar";
+import { useDocumentTitle } from "@/hooks/use-document-title";
 
 interface AdminShellProps {
   children: React.ReactNode;
@@ -258,6 +259,19 @@ function AdminShellInner({ children }: AdminShellProps) {
     window.addEventListener("keydown", cb);
     return () => window.removeEventListener("keydown", cb);
   }, [isAuthorizeRoute]);
+
+  // Name the section in the tab/history: every admin route shipped the
+  // generic site title, so twenty open sections were twenty identical
+  // tabs. Longest href wins, the same rule the top bar's wayfinding uses,
+  // but read from the ungated table so the title lands before identity.
+  const titleSection = ADMIN_NAV
+    .filter((item) => pathname === item.href || (pathname ?? "").startsWith(`${item.href}/`))
+    .sort((a, b) => b.href.length - a.href.length)[0];
+  useDocumentTitle(
+    titleSection
+      ? `${t(titleSection.labelKey as never)} · ${t("nav.adminPanel")} · ${t("app.name")}`
+      : `${t("nav.adminPanel")} · ${t("app.name")}`,
+  );
 
   // ── Render: loading
   if (loading) {

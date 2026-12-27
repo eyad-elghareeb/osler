@@ -734,7 +734,7 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
         </button>
         <div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground">
           <FileBadge className="size-3.5" style={{ color: ENGINE_META.exam.color }} />
-          <span style={{ color: ENGINE_META.exam.color }}>{t("engine.exam")}</span>
+          <span>{t("engine.exam")}</span>
         </div>
         <h1 className="mb-1 text-2xl font-bold tracking-tight md:text-3xl">{t("exam.hub.results")}</h1>
         <p className="text-sm text-muted-foreground">{t("exam.hub.resultsCount", { n: String(releasedResults.length) })}</p>
@@ -771,7 +771,7 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
         <div>
           <div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground">
             <FileBadge className="size-3.5" style={{ color }} />
-            <span style={{ color }}>{t("engine.exam")}</span>
+            <span>{t("engine.exam")}</span>
           </div>
           <h1 className="mb-1 text-2xl font-bold tracking-tight md:text-3xl">{folder.name}</h1>
           <p className="text-sm text-muted-foreground">

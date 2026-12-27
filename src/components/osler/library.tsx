@@ -1423,19 +1423,14 @@ function MobileArticleRow({
 }) {
   const { t, dir } = useI18n();
   return (
+    // Stretched title button, not a role=button row: the row also carries
+    // the cache and bookmark buttons, and a button inside a button is
+    // nested interactive — Space on "Bookmark article" bubbled to the row
+    // and opened the article instead of bookmarking it.
     <div
-      role="button"
-      tabIndex={0}
-      onClick={() => onOpenArticle(a.file)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onOpenArticle(a.file);
-        }
-      }}
       {...ctxLinkAttrs(routeFor("library", { article: a.file }), a.title)}
       className={cn(
-        "w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-start transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+        "relative w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-start transition-colors cursor-pointer",
         "bg-card border border-border hover:border-primary/30 hover:bg-primary/[0.02] active:bg-muted/60 active:border-primary/40",
         a.file === activeFile && "border-primary/40 bg-primary/5",
       )}
@@ -1453,7 +1448,17 @@ function MobileArticleRow({
         {a.contentType === "pdf" ? <FileText className="size-4" /> : <BookOpen className="size-4" />}
       </div>
       <div className="flex-1 min-w-0">
-        <div dir="auto" lang={a.lang ?? undefined} className={cn("truncate text-sm font-medium text-start", a.lang === "ar" && "osler-ar-text")} title={a.title}>{a.title}</div>
+        <button
+          type="button"
+          dir="auto"
+          lang={a.lang ?? undefined}
+          onClick={() => onOpenArticle(a.file)}
+          aria-current={a.file === activeFile ? "true" : undefined}
+          className={cn("block w-full truncate text-sm font-medium text-start after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40", a.lang === "ar" && "osler-ar-text")}
+          title={a.title}
+        >
+          {a.title}
+        </button>
         <div dir={dir} className="flex items-center gap-2 text-2xs text-muted-foreground mt-0.5">
           {a.readTimeMin && (
             <span className="flex items-center gap-1">
@@ -1466,14 +1471,14 @@ function MobileArticleRow({
           )}
         </div>
       </div>
-      <ContentCacheButton packId={`library:${a.file}`} urls={[contentFileUrl("library", a.file)]} />
+      <ContentCacheButton packId={`library:${a.file}`} urls={[contentFileUrl("library", a.file)]} className="relative z-10" />
       <button
         onClick={(e) => {
           e.stopPropagation();
           onToggleBookmark(a.file);
         }}
         className={cn(
-          "size-8 rounded-lg flex items-center justify-center shrink-0 transition-colors",
+          "relative z-10 size-8 rounded-lg flex items-center justify-center shrink-0 transition-colors",
           isBookmarked
             ? "text-primary-bright bg-primary/10"
             : "text-muted-foreground/40 hover:text-muted-foreground hover:bg-muted/60"

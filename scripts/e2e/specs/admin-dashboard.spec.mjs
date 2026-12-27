@@ -163,5 +163,49 @@ export const adminDashboardSpec = {
         return "focus returned to the admin search button after Ctrl+K + Escape";
       },
     },
+    {
+      // Every admin route shipped the generic site title — twenty sections,
+      // twenty identical tabs. And the export source row was a pressable
+      // row around its checkbox (nested interactive): the title button
+      // stretches over the row now, the checkbox sits above it, and Space
+      // on either toggles exactly once.
+      name: "admin sections name themselves and export rows toggle once",
+      covers: ["/admin/users", "/admin/export"],
+      route: "/admin/users",
+      viewport: { width: 390, height: 844 },
+      async run({ page, visit }) {
+        await visit(page, "/admin/users", { timeout: 180_000 });
+        await page.waitForFunction(() => /users/i.test(document.title), null, { timeout: 30_000 });
+        const usersTitle = await page.title();
+        await visit(page, "/admin/export", { timeout: 180_000 });
+        await page.waitForFunction(() => /export/i.test(document.title), null, { timeout: 30_000 });
+        const nested = await page.evaluate(
+          () => [...document.querySelectorAll('[role="button"]')].filter((el) => el.querySelector("button")).length,
+        );
+        if (nested) throw new Error(`${nested} role=button row(s) still wrap a real button on /admin/export`);
+        const title = page.locator('button[aria-pressed]').first();
+        await title.waitFor({ timeout: 60_000 });
+        const name = (await title.innerText()).trim();
+        if ((await title.getAttribute("aria-pressed")) !== "false") {
+          throw new Error(`"${name}" starts pressed`);
+        }
+        await title.focus();
+        await page.keyboard.press("Space");
+        await page.waitForFunction(
+          () => document.querySelector('button[aria-pressed="true"]'),
+          null,
+          { timeout: 15_000 },
+        );
+        const checkbox = page.getByRole("checkbox").first();
+        await checkbox.focus();
+        await page.keyboard.press("Space");
+        await page.waitForTimeout(600);
+        const pressed = await page.locator('button[aria-pressed="true"]').count();
+        if (pressed !== 0) {
+          throw new Error(`Space on the checkbox left ${pressed} row(s) pressed — it toggled twice or not at all`);
+        }
+        return `"${usersTitle}"; "${name}" toggled on by its title, off by its checkbox`;
+      },
+    },
   ],
 };

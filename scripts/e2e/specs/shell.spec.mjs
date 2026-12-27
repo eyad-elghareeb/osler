@@ -322,5 +322,70 @@ export const shellSpec = {
         return "focus returned to the mobile search pill after Ctrl+K + Escape";
       },
     },
+    {
+      // Only the six SEO sections carry static metadata; every other route
+      // shipped the generic site title, so tabs, history and the screen
+      // reader could not tell Plan from Profile from Settings.
+      name: "each screen names itself in the document title",
+      covers: ["/plan", "/profile", "/settings", "/notes"],
+      route: "/plan",
+      async run({ page, visit }) {
+        const expected = [
+          ["/plan", /plan/i],
+          ["/profile", /profile/i],
+          ["/settings", /settings/i],
+          ["/notes", /notes/i],
+        ];
+        const seen = [];
+        for (const [route, pattern] of expected) {
+          await visit(page, route, { timeout: 180_000 });
+          await page
+            .waitForFunction(
+              (src) => new RegExp(src, "i").test(document.title),
+              pattern.source,
+              { timeout: 30_000 },
+            )
+            .catch(async () => {
+              throw new Error(`${route} title stayed "${await page.title()}"`);
+            });
+          seen.push(`${route}="${await page.title()}"`);
+        }
+        return seen.join(" ");
+      },
+    },
+    {
+      // The mobile article row was a role=button div around the bookmark
+      // button: Space on "Bookmark article" bubbled to the row and opened
+      // the article, and the bookmark never toggled. The title is a
+      // stretched button now and the bookmark sits above it.
+      name: "Space on a library bookmark bookmarks instead of opening the article",
+      covers: ["/library"],
+      route: "/library",
+      viewport: { width: 390, height: 844 },
+      async run({ page, visit }) {
+        await visit(page, "/library", { timeout: 180_000 });
+        const nested = await page.evaluate(
+          () => [...document.querySelectorAll('[role="button"]')].filter((el) => el.querySelector("button")).length,
+        );
+        if (nested) throw new Error(`${nested} role=button row(s) still wrap a real button`);
+        const bookmark = page.locator('button[aria-label*="ookmark"]').first();
+        await bookmark.waitFor({ timeout: 60_000 });
+        const before = await bookmark.getAttribute("aria-label");
+        await bookmark.focus();
+        await page.keyboard.press("Space");
+        await page.waitForTimeout(800);
+        if (page.url().includes("article=")) {
+          throw new Error(`Space on "${before}" opened the article (${page.url()}) instead of bookmarking`);
+        }
+        const after = await page.evaluate(() => {
+          const b = [...document.querySelectorAll("button[aria-label]")].find((x) =>
+            /bookmark/i.test(x.getAttribute("aria-label") || ""),
+          );
+          return b?.getAttribute("aria-label") ?? null;
+        });
+        if (after === before) throw new Error(`bookmark label never changed ("${before}")`);
+        return `"${before}" -> "${after}", still on the library list`;
+      },
+    },
   ],
 };

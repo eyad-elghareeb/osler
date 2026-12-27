@@ -54,6 +54,7 @@ import { CohortMenuSection } from "./cohort-switcher";
 import { useImmersiveMode } from "./immersive-mode";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useScrollMemory } from "@/hooks/use-scroll-memory";
+import { useDocumentTitle } from "@/hooks/use-document-title";
 import { PwaInstallButton } from "./pwa-install-button";
 import { LightboxProvider } from "./lightbox-provider";
 import { ContentContextMenu } from "./content-context-menu";
@@ -108,6 +109,29 @@ export const LEARN_SUBVIEWS: ReadonlySet<OslerView> = new Set([
   "study-tracker",
   "notes",
 ]);
+
+/**
+ * The document title per view. Only the six SEO sections carry static
+ * metadata (section-metadata.ts); every other route shipped the generic
+ * site title, so browser tabs, history and the screen reader's page
+ * announcement could not tell Plan from Profile from Settings. The shell
+ * names the screen in the student's own language instead.
+ */
+const VIEW_TITLE_KEY: Record<OslerView, StringKey> = {
+  dashboard: "nav.dashboard",
+  plan: "plan.title",
+  learn: "learn.title",
+  library: "nav.library",
+  pdfs: "pdfs.title",
+  qbank: "nav.qbank",
+  flashcards: "nav.flashcards",
+  osce: "nav.osce",
+  videos: "nav.videos",
+  "study-tracker": "studyTracker.title",
+  notes: "qbank.notes.title",
+  profile: "nav.profile",
+  settings: "nav.settings",
+};
 
 function viewIndex(v: OslerView): number {
   const i = VIEW_ORDER.indexOf(v);
@@ -166,6 +190,10 @@ export function AppShell({ children }: AppShellProps) {
   const { username, cloudSession: sessionContextCloudSession, logout } = useOslerSession();
   const view = useCurrentView();
   const { navigate, prefetch, prefetchAll } = useOslerRouter();
+  // Name the screen in the tab/history (see VIEW_TITLE_KEY). `t` changes
+  // identity when the language or its dictionary lands, so the title
+  // follows a language switch without a reload.
+  useDocumentTitle(`${t(VIEW_TITLE_KEY[view])} · ${t("app.name")}`);
   // Window Controls Overlay: publishes the data-wco flag on <html> so the
   // WCO-capable top bars can absorb the OS title area (see globals.css).
   useWindowControlsOverlay();
