@@ -141,6 +141,7 @@ describe("profile save fold", () => {
     seen.length = 0;
     const fresh = await updateAccountProfile(countingDb, {
       userId: "eff114-d", displayName: "New Name", email: "new@example.com", emailVerifiedAt: null, nowMs: NOW,
+      expected: { displayName: "X", email: "old@example.com", emailVerifiedAt: null, updatedAt: null },
     });
     expect(fresh).toMatchObject({ id: "eff114-d", display_name: "New Name", email: "new@example.com", updated_at: NOW });
     expect(seen).toHaveLength(1);
@@ -150,6 +151,7 @@ describe("profile save fold", () => {
     seen.length = 0;
     expect(await updateAccountProfile(countingDb, {
       userId: "eff114-gone", displayName: "X", email: null, emailVerifiedAt: null, nowMs: NOW,
+      expected: { displayName: "X", email: null, emailVerifiedAt: null, updatedAt: null },
     })).toBeNull();
     expect(seen).toHaveLength(1);
   });

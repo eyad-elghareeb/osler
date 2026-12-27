@@ -162,14 +162,41 @@ export async function readEmailVerifyToken(
  * statement. The route updated the row and then re-read it for the
  * account payload; UPDATE … RETURNING carries the same row (and the
  * caller's own write, not a concurrent edit that landed between).
- * A duplicate address still throws for the caller's 409; a row that
- * vanished mid-request answers null.
+ * A duplicate address still throws for the caller's 409.
+ *
+ * Guarded on the snapshot the save was computed from (rounds 119):
+ * absent fields were filled from that row, so a bare `WHERE id = ?`
+ * let a stale save overwrite an edit that landed in between — a
+ * name-only save racing an address move restored the old address and
+ * its verified stamp, undoing the move with no proof. The snapshot
+ * fields (not updated_at alone) are the guard, so a race inside the
+ * same millisecond is still caught; IS keeps NULL email/verification
+ * comparable. A row that moved (or vanished) answers null and the
+ * caller refuses, writing nothing else.
  */
 export async function updateAccountProfile(
   db: D1Database,
-  input: { userId: string; displayName: string; email: string | null; emailVerifiedAt: number | null; nowMs: number },
+  input: {
+    userId: string;
+    displayName: string;
+    email: string | null;
+    emailVerifiedAt: number | null;
+    nowMs: number;
+    expected: {
+      displayName: string;
+      email: string | null;
+      emailVerifiedAt: number | null;
+      updatedAt: number | null;
+    };
+  },
 ): Promise<UserRow | null> {
   return await db.prepare(
-    "UPDATE users SET display_name = ?, email = ?, email_verified_at = ?, updated_at = ? WHERE id = ? RETURNING *",
-  ).bind(input.displayName, input.email, input.emailVerifiedAt, input.nowMs, input.userId).first<UserRow>() ?? null;
+    `UPDATE users SET display_name = ?, email = ?, email_verified_at = ?, updated_at = ?
+      WHERE id = ? AND display_name IS ? AND email IS ? AND email_verified_at IS ? AND updated_at IS ?
+      RETURNING *`,
+  ).bind(
+    input.displayName, input.email, input.emailVerifiedAt, input.nowMs, input.userId,
+    input.expected.displayName, input.expected.email,
+    input.expected.emailVerifiedAt, input.expected.updatedAt,
+  ).first<UserRow>() ?? null;
 }
