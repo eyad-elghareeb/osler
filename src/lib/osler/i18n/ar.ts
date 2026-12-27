@@ -3425,7 +3425,7 @@ export const ar = {
     "mcp.auth.firstTime": "أول مرة يطلب فيها هذا التطبيق وصولًا على هذه النسخة.",
     "mcp.auth.confirmHostLabel": "اكتب النطاق للتأكيد",
     "mcp.auth.confirmHostHint":
-      "وصول الإدارة الكاملة لتطبيق على نطاق آخر يبقى حتى تلغيه (أو ٦٠ يومًا، أيهما أقرب). اكتب {host} بالضبط.",
+      "وصول الطاقم لتطبيق على نطاق آخر يبقى حتى تلغيه (أو ٦٠ يومًا، أيهما أقرب). اكتب {host} بالضبط.",
     "mcp.auth.confirmHostMismatch": "هذا لا يطابق النطاق أعلاه.",
     "admin.tokens.expires": "ينتهي",
     "admin.tokens.revoke": "إلغاء",

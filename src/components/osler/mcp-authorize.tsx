@@ -1,6 +1,7 @@
 "use client";
 
 import { isAdminRole, isStaffRole } from "@/lib/osler/roles";
+import { needsTypedHostConfirmation, type McpGrantScope } from "@/lib/osler/mcp-consent";
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Bot, GraduationCap, PenLine, ShieldCheck, TriangleAlert } from "lucide-react";
@@ -28,8 +29,7 @@ import { cn } from "@/lib/utils";
  * only — their connected agent sees their own study data, nothing else.
  */
 
-type AuthzError = "invalid_client" | "invalid_request" | "invalid_scope" | "invalid_target" | "server_error";
-type GrantScope = "student" | "content_admin" | "admin";
+type AuthzError = "invalid_client" | "invalid_request" | "invalid_scope" | "invalid_target" | "unsupported_response_type" | "server_error";
 
 function isSafeRedirectUri(raw: string): boolean {
   try {
@@ -50,6 +50,7 @@ const ERROR_KEYS: Record<AuthzError, string> = {
   invalid_request: "mcp.auth.error.invalid",
   invalid_scope: "mcp.auth.error.invalid",
   invalid_target: "mcp.auth.error.invalid",
+  unsupported_response_type: "mcp.auth.error.invalid",
   server_error: "mcp.auth.error.generic",
 };
 
@@ -75,7 +76,7 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
   // Only `admin` approvers may grant the unrestricted tier — content_admin
   // approvers are capped at content authoring; student accounts at student
   // access (enforced server-side too).
-  const [grantScope, setGrantScope] = React.useState<GrantScope>(
+  const [grantScope, setGrantScope] = React.useState<McpGrantScope>(
     isFullAdmin && requestedScope === "admin" ? "admin" : isStaff ? "content_admin" : "student",
   );
 
@@ -109,7 +110,7 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
   const redirectHost = params.get("redirect_host") || hostOf(redirectUri);
   const ownHost = params.get("own_host") !== "0";
   const firstTime = params.get("first_time") === "1";
-  const needsTypedHost = grantScope === "admin" && !ownHost;
+  const needsTypedHost = needsTypedHostConfirmation(grantScope, ownHost);
   const typedHostOk = !needsTypedHost || typedHost.trim().toLowerCase() === redirectHost.toLowerCase();
 
   // Deny: per RFC 6749 §4.1.2.1 the user-agent is redirected back to the
@@ -234,7 +235,7 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
             value={grantScope}
             onChange={(v) => {
               haptic("selection");
-              setGrantScope(v as GrantScope);
+              setGrantScope(v as McpGrantScope);
             }}
             options={[
               { value: "student", label: t("mcp.auth.scopeStudent"), icon: GraduationCap },

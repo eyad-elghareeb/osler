@@ -149,7 +149,21 @@ async function readBody(request: Request): Promise<OAuthBody> {
   if (type.includes("application/json")) {
     try {
       const body = await readJsonBody(request, 1_000_000);
-      params = new URLSearchParams(Object.entries(body ?? {}).map(([k, v]) => [k, v == null ? "" : String(v)]));
+      // OAuth fields are strings. String()-coercing the JSON form read
+      // scope:["admin"] as an admin grant, scope:null as "no scope
+      // named" (the staff default), and grant_type:["authorization_code"]
+      // as a code exchange — a different grant than the payload named.
+      // A present field that is not a string refuses, as does a body
+      // that is not an object of fields at all.
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        throw new BodyRefusalError("Body must be an object of string fields");
+      }
+      for (const [k, v] of Object.entries(body)) {
+        if (typeof v !== "string") {
+          throw new BodyRefusalError(`${/^[A-Za-z0-9_-]{1,64}$/.test(k) ? k : "field"} must be a string`);
+        }
+      }
+      params = new URLSearchParams(Object.entries(body) as [string, string][]);
     } catch (error) {
       // A refused JSON body (duplicate/case-variant field, oversized)
       // is not an empty one: empty answered as a missing-field 400,
@@ -261,8 +275,23 @@ export async function handleRegister(request: Request, env: McpOAuthEnv, origin:
   // (RFC 7591: the server returns the granted subset) instead of rejecting
   // the registration outright — rejecting broke Claude with a bare
   // "Couldn't register" error.
-  if (body?.grant_types && !(Array.isArray(body.grant_types) && body.grant_types.every((g: string) => g === "authorization_code" || g === "refresh_token"))) {
+  if (body?.grant_types !== undefined && !(Array.isArray(body.grant_types) && body.grant_types.every((g: string) => g === "authorization_code" || g === "refresh_token"))) {
     return oauthError(400, "invalid_client_metadata", "Only the authorization_code grant is supported", origin);
+  }
+  // Metadata with no supported value in it must not register the flow
+  // it never asked for: grant_types:["refresh_token"] and
+  // response_types:["token"] both used to land as code-flow clients,
+  // and a client_secret auth method as a public client. A superset
+  // that includes the supported value still registers, with the
+  // granted subset returned below (the refresh_token case above).
+  if (Array.isArray(body?.grant_types) && !body.grant_types.includes("authorization_code")) {
+    return oauthError(400, "invalid_client_metadata", "grant_types must include authorization_code", origin);
+  }
+  if (body?.response_types !== undefined && !(Array.isArray(body.response_types) && body.response_types.includes("code"))) {
+    return oauthError(400, "invalid_client_metadata", "response_types must include code", origin);
+  }
+  if (body?.token_endpoint_auth_method !== undefined && body.token_endpoint_auth_method !== "none") {
+    return oauthError(400, "invalid_client_metadata", "Only the none token endpoint auth method is supported", origin);
   }
 
   // The name is what the authorizing admin reads to decide: a coerced
@@ -298,7 +327,11 @@ interface AuthorizeParams {
   clientId: string;
   redirectUri: string;
   state: string;
-  scope: string;
+  /** Null when absent (the approver's default applies); a present-but-
+   *  blank scope is a different spelling and refuses in validation. */
+  scope: string | null;
+  /** Null when absent; only "code" is implemented. */
+  responseType: string | null;
   codeChallenge: string;
   codeChallengeMethod: string;
   resource: string;
@@ -309,7 +342,8 @@ function paramsFromSearch(search: URLSearchParams): AuthorizeParams {
     clientId: search.get("client_id") ?? "",
     redirectUri: search.get("redirect_uri") ?? "",
     state: search.get("state") ?? "",
-    scope: search.get("scope") ?? "content_admin",
+    scope: search.get("scope"),
+    responseType: search.get("response_type"),
     codeChallenge: search.get("code_challenge") ?? "",
     codeChallengeMethod: search.get("code_challenge_method") ?? "",
     resource: (search.get("resource") ?? "").replace(/\/$/, ""),
@@ -318,6 +352,15 @@ function paramsFromSearch(search: URLSearchParams): AuthorizeParams {
 
 /** Shared validation for both authorize steps; returns the client row or an error code. */
 async function validateAuthorize(env: McpOAuthEnv, params: AuthorizeParams, expectedResource: string): Promise<{ client_name: string } | { error: string; description: string }> {
+  // response_type was never read, so response_type=token ran the code
+  // flow answering ok; a blank scope read as "none named" and granted
+  // the staff default. Both refuse before any client lookup.
+  if (params.responseType !== null && params.responseType !== "code") {
+    return { error: "unsupported_response_type", description: "Only response_type=code is supported" };
+  }
+  if (params.scope !== null && !params.scope.trim()) {
+    return { error: "invalid_scope", description: "scope must name a scope or be omitted" };
+  }
   if (!params.clientId) return { error: "invalid_request", description: "client_id is required" };
   if (params.resource && params.resource !== expectedResource) {
     return { error: "invalid_target", description: "resource must be the Osler MCP endpoint URL" };
