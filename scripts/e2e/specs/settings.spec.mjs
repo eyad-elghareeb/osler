@@ -107,16 +107,15 @@ const voicePanelFlow = {
   route: "/settings",
   async run({ page }) {
     await page.goto(`${BASE}/admin/settings`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-    // The panel is reached by choosing its rail entry: "AI providers"
-    // (admin.settings.section.aiProviders), which puts ?section=aiProviders
-    // in the URL - the reload below depends on that.
-    const rail = page.getByRole("button", { name: /AI providers|مزوّدو الذكاء/i }).first();
+    // The panel is reached by choosing the one AI rail entry, which
+    // opens the instance tab for a full admin.
+    const rail = page.getByRole("button", { name: /^(AI|الذكاء الاصطناعي)$/ }).first();
     const picked = await rail.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
     if (!picked) {
       const buttons = await page.evaluate(() =>
         [...document.querySelectorAll("button")].map((b) => (b.textContent || "").trim()).filter(Boolean).slice(0, 30),
       );
-      throw new Error(`no "AI providers" rail entry on /admin/settings. Buttons: ${buttons.join(" | ")}`);
+      throw new Error(`no AI rail entry on /admin/settings. Buttons: ${buttons.join(" | ")}`);
     }
     await rail.click();
     const heading = page.getByText("Voice sessions", { exact: false }).first();
@@ -203,16 +202,15 @@ const voiceSaveFlow = {
   route: "/settings",
   async run({ page, world }) {
     await page.goto(`${BASE}/admin/settings`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-    // The panel is reached by choosing its rail entry: "AI providers"
-    // (admin.settings.section.aiProviders), which puts ?section=aiProviders
-    // in the URL - the reload below depends on that.
-    const rail = page.getByRole("button", { name: /AI providers|مزوّدو الذكاء/i }).first();
+    // The panel is reached by choosing the one AI rail entry, which
+    // opens the instance tab for a full admin.
+    const rail = page.getByRole("button", { name: /^(AI|الذكاء الاصطناعي)$/ }).first();
     const picked = await rail.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
     if (!picked) {
       const buttons = await page.evaluate(() =>
         [...document.querySelectorAll("button")].map((b) => (b.textContent || "").trim()).filter(Boolean).slice(0, 30),
       );
-      throw new Error(`no "AI providers" rail entry on /admin/settings. Buttons: ${buttons.join(" | ")}`);
+      throw new Error(`no AI rail entry on /admin/settings. Buttons: ${buttons.join(" | ")}`);
     }
     await rail.click();
     const heading = page.getByText("Voice sessions", { exact: false }).first();
@@ -402,10 +400,10 @@ const adminSectionUrlFlow = {
         .then(() => true)
         .catch(() => false);
     await page.goto(`${BASE}/admin/settings?section=appearance`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-    const rail = page.getByRole("button", { name: /AI providers|مزوّدو الذكاء/i }).first();
+    const rail = page.getByRole("button", { name: /^(AI|الذكاء الاصطناعي)$/ }).first();
     await rail.waitFor({ timeout: 30_000 });
     await rail.click();
-    if (!(await sectionIs("aiProviders"))) {
+    if (!(await sectionIs("ai"))) {
       throw new Error(`choosing a panel did not put it in the URL: ${page.url()}`);
     }
     await page.goBack({ waitUntil: "domcontentloaded" });
