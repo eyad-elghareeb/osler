@@ -107,7 +107,7 @@ Osler has three roles. The role is stored on the `users` table and granted only 
 | `student` (default) | Every newly registered user | No admin access. Sign-in at `/admin` returns "Access Denied". |
 | `content_admin` | Trusted editors and contributors | `/admin/content` only: create content, inspect all managed content (read-only), edit/submit/delete their own non-published objects. Cannot publish directly, cannot edit or delete others' work, cannot review, cannot see users, tickets, or audit log. |
 | `admin` | Operators / school IT | Everything: dashboard, users, content (all of it, including direct publish and unpublish), review queue, audit log. |
-| batch admin (grant) | One batch's coordinator | Their batch only: users, invites, access, review/publishing, exams, question banks, curriculum, semesters, and granting content admins in that batch. No other batch, no instance settings/audit/analytics/billing. |
+| batch admin (grant) | One batch's coordinator | Their batch only, autonomously: dashboard stats, users, invites, access, review/publishing (incl. pipeline/bulk storage), exams, question banks, curriculum, semesters, announcements, their batch's support tickets, paid grants for their students (plans read-only), their own MCP token, and granting content admins in that batch. No other batch; instance settings/audit/analytics/AI keys/email stay with the instance admin. |
 | content admin (grant) | One batch's editors | Authoring in their batch only: own content shelf, submit for review. Cannot publish or see people. |
 
 Batch/content grants are managed in **Batches & semesters → Batch staff**
