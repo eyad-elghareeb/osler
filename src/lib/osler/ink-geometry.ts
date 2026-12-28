@@ -447,6 +447,71 @@ export function sweptNibQuads(
   return out;
 }
 
+/**
+ * Densify a round nib's samples before they reach perfect-freehand.
+ *
+ * A fast hand outruns the sample rate: at 120Hz a stroke moving
+ * 1500–3000px/s lands a sample every 12–25px, and perfect-freehand's
+ * streamline only moves each rendered point part-way toward the
+ * sample it was handed, so the outline chords across every curve
+ * and hairpin — measured on a cursive path, the ink covered 82% of
+ * the line the hand actually travelled at 12px spacing and 30% at
+ * 25px, which is the stroke visibly breaking up and losing pieces
+ * at speed. The flat nib never had this: `sweptNibQuads` already
+ * subdivides long segments along a Catmull-Rom. This is the same
+ * subdivision for the round nib — interpolated points on the curve
+ * through the samples, width carried linearly so pressure, speed
+ * and tilt keep shaping the line — and with samples a few pixels
+ * apart the streamline lag shrinks to under a pixel, so the ink
+ * stays on the nib without giving up the stabilisation.
+ *
+ * The deviation from the straight segment is clamped to a third of
+ * its length, so a hard reversal rounds a little instead of the
+ * spline spiking past the turn. Slow, dense writing is untouched:
+ * segments already shorter than `step` pass through as recorded.
+ * Stored points never change — this is render-only, so erasing,
+ * lassoing, recognising and sync all keep the hand's own samples.
+ */
+export interface StrokeSample {
+  x: number;
+  y: number;
+  /** Width factor for this sample, as the renderer computed it. */
+  width: number;
+}
+
+export function densifyStrokeSamples(samples: StrokeSample[], step: number): StrokeSample[] {
+  if (samples.length < 3 || !(step > 0)) return samples;
+  const out: StrokeSample[] = [samples[0]];
+  for (let i = 1; i < samples.length; i += 1) {
+    const from = samples[i - 1];
+    const to = samples[i];
+    const length = Math.hypot(to.x - from.x, to.y - from.y);
+    const subdivisions = Math.min(16, Math.max(1, Math.ceil(length / step)));
+    if (subdivisions === 1) {
+      out.push(to);
+      continue;
+    }
+    const before = samples[Math.max(0, i - 2)];
+    const after = samples[Math.min(samples.length - 1, i + 1)];
+    const limit = Math.max(2, length * 0.35);
+    for (let j = 1; j <= subdivisions; j += 1) {
+      const t = j / subdivisions;
+      let x = from.x + (to.x - from.x) * t;
+      let y = from.y + (to.y - from.y) * t;
+      if (j < subdivisions) {
+        const t2 = t * t;
+        const t3 = t2 * t;
+        const cr = (p0: number, p1: number, p2: number, p3: number) =>
+          0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
+        x += Math.max(-limit, Math.min(limit, cr(before.x, from.x, to.x, after.x) - x));
+        y += Math.max(-limit, Math.min(limit, cr(before.y, from.y, to.y, after.y) - y));
+      }
+      out.push({ x, y, width: from.width + (to.width - from.width) * t });
+    }
+  }
+  return out;
+}
+
 /** The stroke's bounding box, for culling and for selection handles. */
 export function strokeBounds(stroke: InkStroke): { x: number; y: number; width: number; height: number } {
   const { points } = stroke;

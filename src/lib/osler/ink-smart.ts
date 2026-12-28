@@ -748,14 +748,41 @@ function recognizePrepared(raw: Pt[], safeAspect: number): SmartShape | null {
 
   // ── Closed shapes ──────────────────────────────────────────────────
   const closure = dist(start, end);
-  if (closure > Math.max(0.05, 0.62 * Math.min(box.w, box.h))) return null;
+  // The gap a hand leaves is measured against the shape it was
+  // drawing, not its short side: a wide oval started at the top
+  // and stopped 12% short ends a long way from its start along the
+  // long axis — 0.16 of the page on a 0.47×0.17 oval — and a limit
+  // set by the short side alone refused it before the ellipse fit
+  // ever saw it, however perfectly the stroke hugged one. The long
+  // side sets a second limit; angular coverage and fit error below
+  // are what keep a C-arc or a letter from walking through it.
+  if (closure > Math.max(0.05, 0.62 * Math.min(box.w, box.h), 0.48 * Math.max(box.w, box.h))) return null;
   if (box.w < 0.028 || box.h < 0.024) return null;
+
+  const sampled = resample(pts, 128);
+  // How far the hand travelled, measured on a lightly smoothed
+  // path. Raw length counts every jitter zigzag: a fast, rough
+  // circle's samples inflated it to 1.64× the fitted perimeter,
+  // which failed the ellipse's length bar and handed the stroke
+  // to the quadrilateral by invalidity. Smoothing over a few
+  // resampled points removes the zigzag and keeps the travel —
+  // a spiral or scribble is still far longer than its perimeter.
+  const travelled = pathLength(
+    sampled.map((_, i) => {
+      let x = 0, y = 0, count = 0;
+      for (let k = -2; k <= 2; k += 1) {
+        const q = sampled[Math.min(sampled.length - 1, Math.max(0, i + k))];
+        x += q.x;
+        y += q.y;
+        count += 1;
+      }
+      return { x: x / count, y: y / count };
+    }),
+  );
   // A closed outline's length is about its perimeter. Much longer is
   // a spiral or a scribble that happened to end near its start.
   const perimeterScale = box.w + box.h;
-  if (length < 1.0 * perimeterScale || length > 2.9 * perimeterScale) return null;
-
-  const sampled = resample(pts, 128);
+  if (travelled < 0.92 * perimeterScale || travelled > 2.9 * perimeterScale) return null;
 
   // Ellipse candidate: a fitted ellipse (centre, radii, rotation —
   // see fitEllipse), judged by trimmed distance to the curve, plus
@@ -794,14 +821,14 @@ function recognizePrepared(raw: Pt[], safeAspect: number): SmartShape | null {
   const ellipseScore = fit.trimmedDev / diag;
   const ellipseValid =
     (radialError <= 0.13 || meanRadialDev <= 0.0075) && bins.size >= 12 &&
-    length / ellipsePerimeter >= 0.62 && length / ellipsePerimeter <= 1.4;
+    travelled / ellipsePerimeter >= 0.62 && travelled / ellipsePerimeter <= 1.4;
   // Plausible is the bar for competing, valid the bar for standing
   // alone: a noisy or squarish circle can miss the strict radial
   // bar while still hugging its fitted ellipse far closer than any
   // quadrilateral hugs it, and it must not lose by invalidity.
   const ellipsePlausible =
     bins.size >= 12 && ellipseScore <= 0.048 &&
-    length / ellipsePerimeter >= 0.62 && length / ellipsePerimeter <= 1.4;
+    travelled / ellipsePerimeter >= 0.62 && travelled / ellipsePerimeter <= 1.4;
 
   // Polygon candidate: RDP at growing tolerance until the ring is a
   // triangle or a quadrilateral, then judged by how closely the raw
