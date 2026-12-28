@@ -5212,8 +5212,6 @@ function parseAuditDetail(raw: unknown): unknown {
     (row.subject_type === "cohort"
       ? paidManagedCohorts.includes(row.subject_id)
       : !row.cohort_id || paidManagedCohorts.includes(row.cohort_id));
-      ? paidManagedCohorts.includes(row.subject_id)
-      : !!row.cohort_id && paidManagedCohorts.includes(row.cohort_id));
   // The batches a student belongs to, for the paid gates: live
   // memberships, with the legacy home column answering only where no
   // membership row exists for a managed batch (a left row is a removal
