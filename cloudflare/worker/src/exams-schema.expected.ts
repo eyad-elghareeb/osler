@@ -80,4 +80,5 @@ export const EXPECTED_EXAM_COLUMNS: { table: string; column: string; migration: 
   {"table":"exams","column":"cohort_id","migration":"0003_exam_cohort_id.sql"},
   {"table":"exam_attempts","column":"answer_key","migration":"0005_exam_attempt_answer_key.sql"},
   {"table":"exam_folders","column":"cohort_id","migration":"0006_exam_folders_cohort.sql"},
+  {"table":"exams","column":"semester_id","migration":"0007_exam_semester_id.sql"},
 ];

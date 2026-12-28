@@ -30,7 +30,7 @@ import { validateAccessConfig } from "../access";
 import { validateInstanceConfig } from "../worker-plan";
 import { validGatewayBaseUrl } from "../webhook-url";
 import { readInstanceOverviewCounts, readMcpContentPage, readMcpTicketPage } from "../admin-reads";
-import { ticketCohortPredicate } from "../staff-scope";
+import { pairClause, ticketScopePredicate, type ScopePair } from "../staff-scope";
 
 /** The cohort the calling request belongs to, bound by the scope seam from
  *  the token owner's memberships/grants. The MCP server runs inside the
@@ -77,7 +77,19 @@ function authoringCohort(ctx: McpCtx, actionName: string): string {
 export function canPublishHere(ctx: McpCtx): boolean {
   if (ctx.scope === "admin") return true;
   const request = cohortOf(ctx.env as { COHORT?: string });
+  if (ctx.publishPairs !== undefined && ctx.publishPairs !== null) {
+    const semester = ctx.semesterId ?? null;
+    return ctx.publishPairs.some((pair) => pair.cohortId === request && (pair.semesterId === null || pair.semesterId === semester));
+  }
   return !!ctx.publishBatches?.includes(request);
+}
+
+/** Publish-tier over one content row's own slice. */
+function canPublishRow(ctx: McpCtx, rowCohort: string, rowSemester: string | null): boolean {
+  if (ctx.publishPairs !== undefined && ctx.publishPairs !== null) {
+    return ctx.publishPairs.some((pair) => pair.cohortId === rowCohort && (pair.semesterId === null || pair.semesterId === rowSemester));
+  }
+  return !!ctx.publishBatches?.includes(rowCohort);
 }
 /** The semester a new object lands in: the one named, else the active one
  *  the seam bound. A named semester must belong to the cohort — a pack
@@ -90,6 +102,13 @@ export async function resolveSemester(ctx: McpCtx, cohort: string, requested: un
     throw new ToolError("semesterId must be a string");
   }
   const wanted = typeof requested === "string" && requested.trim() ? requested.trim().toLowerCase() : ctx.semesterId ?? null;
+  // A semester-bound author creates only inside their slice: naming a
+  // sibling semester (or none, for a batch-wide pack) is refused here,
+  // before any row is stamped with it.
+  if (ctx.authorPairs !== undefined && ctx.authorPairs !== null
+    && !ctx.authorPairs.some((pair) => pair.cohortId === cohort && (pair.semesterId === null || pair.semesterId === wanted))) {
+    throw new ToolError(`Semester "${wanted ?? "batch-wide"}" in cohort "${cohort}" is outside your staff scope.`);
+  }
   if (!wanted) return null;
   const row = await ctx.env.DB.prepare("SELECT id FROM semesters WHERE id = ? AND cohort_id = ? AND status = 'active'")
     .bind(wanted, cohort).first<any>().catch(() => null);
@@ -109,11 +128,17 @@ export function requirePublish(ctx: McpCtx, actionName: string = "This action") 
  *  a refusal for everyone else (a plain content_admin has no people
  *  tier). Returns the ticket cohort predicate for list/by-id queries. */
 function requireTicketScope(ctx: McpCtx, actionName: string): { clause: string; params: string[] } {
-  if (ctx.scope === "admin") return ticketCohortPredicate(null);
+  if (ctx.scope === "admin") return ticketScopePredicate(null);
+  if (ctx.publishPairs !== undefined && ctx.publishPairs !== null) {
+    if (!ctx.publishPairs.length) {
+      throw new ToolError(`${actionName} requires an instance admin or a batch_admin grant (current scope: '${ctx.scope}').`);
+    }
+    return ticketScopePredicate(ctx.publishPairs);
+  }
   if (!ctx.publishBatches?.length) {
     throw new ToolError(`${actionName} requires an instance admin or a batch_admin grant (current scope: '${ctx.scope}').`);
   }
-  return ticketCohortPredicate(ctx.publishBatches);
+  return ticketScopePredicate(ctx.publishBatches.map((cohortId) => ({ cohortId, semesterId: null })));
 }
 
 async function requireTicketInScope(ctx: McpCtx, actionName: string, ticketId: string): Promise<void> {
@@ -160,6 +185,9 @@ export interface McpCtx {
   /** Batches the holder may act in; null/absent = global. */
   actorBatches?: string[] | null;
   publishBatches?: string[] | null;
+  /** (batch, semester) publish/author slices; null/absent = global/legacy. */
+  publishPairs?: ScopePair[] | null;
+  authorPairs?: ScopePair[] | null;
   isInstance?: boolean;
   /** Active semester bound by the seam, when the request named one. */
   /** The resolved scope's semester, for scoped paid grants. */
@@ -353,7 +381,7 @@ function deleteClaimFor(ctx: McpCtx, obj: any): ContentDeleteClaim {
   // published content there, as the panel allows; the claim still
   // names the cohort so a row that moved batches cannot be deleted
   // under the stale authorization.
-  if (ctx.publishBatches?.includes(rowCohort)) return { snapshot: obj, cohortId: rowCohort };
+  if (canPublishRow(ctx, rowCohort, obj.semester_id ?? null)) return { snapshot: obj, cohortId: rowCohort };
   return { snapshot: obj, ownerId: ctx.userId, unpublishedOnly: true, cohortId: rowCohort };
 }
 
@@ -399,7 +427,7 @@ function canSeeUnpublishedSlots(ctx: McpCtx, obj: any): boolean {
   // The batch's publish tier reviews its authors' drafts — that is the
   // review queue's whole job, and the panel already shows them.
   const rowCohort = typeof obj.cohort_id === "string" && obj.cohort_id.trim() ? obj.cohort_id.trim() : DEFAULT_COHORT;
-  return !!ctx.publishBatches?.includes(rowCohort);
+  return canPublishRow(ctx, rowCohort, obj.semester_id ?? null);
 }
 
 async function loadAccessibleObject(ctx: McpCtx, id: unknown) {
@@ -1827,11 +1855,20 @@ export const TOOLS: ToolDef[] = [
       // Same created_by rule the HTTP list applies. Full admin scope still sees
       // everything.
       if (ctx.scope !== "admin" && !mineOnly) {
-        const publishBatches = ctx.publishBatches ?? [];
-        if (publishBatches.length === 0) { where.push("co.created_by = ?"); params.push(ctx.userId); }
-        else {
-          where.push(`(co.created_by = ? OR co.cohort_id IN (${publishBatches.map(() => "?").join(", ")}))`);
-          params.push(ctx.userId, ...publishBatches);
+        if (ctx.publishPairs !== undefined && ctx.publishPairs !== null) {
+          if (ctx.publishPairs.length === 0) { where.push("co.created_by = ?"); params.push(ctx.userId); }
+          else {
+            const shelf = pairClause(ctx.publishPairs, "co.cohort_id", "co.semester_id");
+            where.push(`(co.created_by = ?${shelf.clause.replace(/^ AND /, " OR (")}))`);
+            params.push(ctx.userId, ...shelf.params);
+          }
+        } else {
+          const publishBatches = ctx.publishBatches ?? [];
+          if (publishBatches.length === 0) { where.push("co.created_by = ?"); params.push(ctx.userId); }
+          else {
+            where.push(`(co.created_by = ? OR co.cohort_id IN (${publishBatches.map(() => "?").join(", ")}))`);
+            params.push(ctx.userId, ...publishBatches);
+          }
         }
       }
       if (ctx.actorBatches) {

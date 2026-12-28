@@ -71,6 +71,7 @@ export function CohortsPanel() {
   const [grantUsername, setGrantUsername] = React.useState("");
   const [grantRole, setGrantRole] = React.useState<AdminStaffGrant["role"]>("content_admin");
   const [grantCohort, setGrantCohort] = React.useState("");
+  const [grantSemester, setGrantSemester] = React.useState("");
 
   const [newId, setNewId] = React.useState("");
   const [newLabel, setNewLabel] = React.useState("");
@@ -158,13 +159,25 @@ export function CohortsPanel() {
   const batches = registry.filter((c) => c.kind !== "instance");
   const shared = registry.find((c) => c.kind === "instance");
   const isInstance = scope?.instance !== false;
-  const publishBatches = new Set(
-    (scope?.grants ?? []).filter((g) => g.role === "batch_admin" && g.cohortId).map((g) => g.cohortId as string),
-  );
+  const manageGrants = (scope?.grants ?? []).filter((g) => g.role === "batch_admin" && g.cohortId);
+  const publishBatches = new Set(manageGrants.map((g) => g.cohortId as string));
+  const wholeBatches = new Set(manageGrants.filter((g) => !g.semesterId).map((g) => g.cohortId as string));
   const canManageBatch = (id: string) => isInstance || publishBatches.has(id);
   const canGrant = isInstance || publishBatches.size > 0;
   const grantableBatches = batches.filter((c) => canManageBatch(c.id));
   const effectiveGrantCohort = grantCohort || grantableBatches[0]?.id || "";
+  // Semesters the grant form may bind to: a whole-batch (or instance)
+  // admin picks any semester of the batch or the whole batch; a
+  // semester admin appoints only inside their own semester.
+  const grantCohortRow = grantableBatches.find((c) => c.id === effectiveGrantCohort);
+  const ownSemesters = manageGrants.filter((g) => g.cohortId === effectiveGrantCohort && g.semesterId).map((g) => g.semesterId as string);
+  const grantableSemesters = (grantCohortRow?.semesters ?? []).filter(
+    (sem) => isInstance || wholeBatches.has(effectiveGrantCohort) || ownSemesters.includes(sem.id),
+  );
+  const mayGrantWholeBatch = isInstance || wholeBatches.has(effectiveGrantCohort);
+  const effectiveGrantSemester = grantSemester && grantableSemesters.some((sem) => sem.id === grantSemester)
+    ? grantSemester
+    : mayGrantWholeBatch ? "" : grantableSemesters[0]?.id ?? "";
 
   const submitGrant = () =>
     void run(
@@ -174,6 +187,7 @@ export function CohortsPanel() {
           username: grantUsername.trim(),
           role: grantRole,
           cohortId: grantRole === "instance_admin" ? null : effectiveGrantCohort,
+          semesterId: grantRole === "instance_admin" ? null : effectiveGrantSemester || null,
         });
         setGrantUsername("");
       },
@@ -398,7 +412,7 @@ export function CohortsPanel() {
         </div>
         <p className="mt-1 text-sm text-muted-foreground">{t("admin.staff.subtitle")}</p>
         {canGrant ? (
-          <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end">
+          <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_1fr_1fr_1fr_auto] sm:items-end">
             <div className="space-y-1.5">
               <Label htmlFor="staff-grant-username">{t("admin.staff.username")}</Label>
               <Input id="staff-grant-username" value={grantUsername} onChange={(e) => setGrantUsername(e.target.value)} dir="ltr" style={{ unicodeBidi: "isolate" }} />
@@ -423,6 +437,17 @@ export function CohortsPanel() {
                 </SelectContent>
               </Select>
             </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="staff-grant-semester">{t("admin.staff.semester")}</Label>
+              <Select value={effectiveGrantSemester || "whole"} onValueChange={(value) => setGrantSemester(value === "whole" ? "" : value)} disabled={grantRole === "instance_admin"}>
+                <SelectTrigger id="staff-grant-semester" className="min-h-11 w-full" aria-label={t("admin.staff.semester")}><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {mayGrantWholeBatch ? <SelectItem value="whole">{t("admin.staff.wholeBatch")}</SelectItem> : null}
+                  {grantableSemesters.map((sem) => (<SelectItem key={sem.id} value={sem.id}>{sem.label} ({sem.slug})</SelectItem>))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">{t("admin.staff.semesterHint")}</p>
+            </div>
             <Button type="button" disabled={!grantUsername.trim() || (grantRole !== "instance_admin" && !effectiveGrantCohort) || busy === "grant-staff"} onClick={submitGrant} className="min-h-11 gap-1.5">
               {busy === "grant-staff" ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Plus className="size-4" aria-hidden />}
               {t("admin.staff.grant")}
@@ -441,7 +466,8 @@ export function CohortsPanel() {
                   {grant.role === "instance_admin" ? t("admin.staff.roleInstanceAdmin") : grant.role === "batch_admin" ? t("admin.staff.roleBatchAdmin") : t("admin.staff.roleContentAdmin")}
                 </Badge>
                 <Badge variant="outline" dir="ltr" style={{ unicodeBidi: "isolate" }}>{grant.cohortId ?? t("admin.staff.global")}</Badge>
-                {canGrant && (isInstance || (grant.cohortId && publishBatches.has(grant.cohortId))) ? (
+                {grant.semesterId ? <Badge variant="outline" dir="ltr" style={{ unicodeBidi: "isolate" }}>{grant.semesterId}</Badge> : null}
+                {canGrant && (isInstance || (grant.cohortId && (wholeBatches.has(grant.cohortId) || (grant.semesterId && manageGrants.some((g) => g.cohortId === grant.cohortId && g.semesterId === grant.semesterId))))) ? (
                   <Button type="button" variant="ghost" size="sm" className="ms-auto min-h-11 gap-1.5" disabled={busy === grant.id}
                     onClick={() => void run(grant.id, async () => { await adminApi.revokeStaffGrant(grant.id); }, "admin.staff.revoked")}>
                     <Trash2 className="size-4" aria-hidden />{t("admin.staff.revoke")}

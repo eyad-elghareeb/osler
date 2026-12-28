@@ -75,7 +75,7 @@ beforeAll(async () => {
     id TEXT PRIMARY KEY, cohort_id TEXT
   )`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS staff_grants (
-    user_id TEXT NOT NULL, cohort_id TEXT, role TEXT, revoked_at INTEGER
+    user_id TEXT NOT NULL, cohort_id TEXT, semester_id TEXT, role TEXT, revoked_at INTEGER
   )`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS account_deletion_intents (
     user_id TEXT PRIMARY KEY, created_at INTEGER
@@ -136,7 +136,7 @@ describe("auth overhead (local D1)", () => {
     const again = await loadAccountScope(counted, USER, SID, opts);
     expect(again).toBe(rows);
     expect(rows.memberships).toEqual([{ cohortId: "default", role: "student", isPrimary: false, semesterId: null }]);
-    expect(rows.grants).toEqual([{ cohortId: null, role: "instance_admin" }]);
+    expect(rows.grants).toEqual([{ cohortId: null, semesterId: null, role: "instance_admin" }]);
     expect(rows.semesterId).toBe("sem-1");
     expect(rows.semesterHistory).toEqual(["sem-1"]);
     expect(rows.emailVerified).toBe(true);

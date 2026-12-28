@@ -236,15 +236,15 @@ async function readAccountScope(
   // membership order the batch guaranteed (primary, then joined, then id).
   // Nothing is cached across requests: a revoked grant or a left batch
   // still takes effect on the very next request.
-  const build = (level: "full" | "pre-0070" | "pre-0059" | "legacy") => {
+  const build = (level: "full" | "pre-0072" | "pre-0070" | "pre-0059" | "legacy") => {
     const branches = [
       level === "legacy"
         ? `SELECT 'm' AS tag, cohort_id, role, 0 AS flag, NULL AS semester_id, 0 AS joined_at
              FROM user_cohorts WHERE user_id = ? AND left_at IS NULL`
         : `SELECT 'm' AS tag, cohort_id, role, is_primary AS flag,
-                  ${level === "full" || level === "pre-0070" ? "semester_id" : "NULL AS semester_id"}, joined_at
+                  ${level === "full" || level === "pre-0072" || level === "pre-0070" ? "semester_id" : "NULL AS semester_id"}, joined_at
              FROM user_cohorts WHERE user_id = ? AND left_at IS NULL`,
-      `SELECT 'g', cohort_id, role, 0, NULL, 0
+      `SELECT 'g', cohort_id, role, 0, ${level === "full" ? "semester_id" : "NULL"}, 0
          FROM staff_grants WHERE user_id = ? AND revoked_at IS NULL`,
       level === "legacy"
         ? `SELECT 's', NULL, NULL, 0, semester_id, 0 FROM user_semesters WHERE user_id = ?`
@@ -280,6 +280,12 @@ async function readAccountScope(
     // than refusing every scoped request until migrations land.
     if (!/no such (column|table)/i.test(error instanceof Error ? error.message : String(error))) throw error;
     try {
+      // Pre-0072: no staff_grants.semester_id yet; every grant reads
+      // whole-batch, which is what its absence already meant.
+      rows = (await build("pre-0072").all<Record<string, unknown>>()).results ?? [];
+    } catch (preSemesterGrantError) {
+      if (!/no such (column|table)/i.test(preSemesterGrantError instanceof Error ? preSemesterGrantError.message : String(preSemesterGrantError))) throw preSemesterGrantError;
+      try {
       // Pre-0070: no sessions.active_semester_id yet. The switched-to
       // semester then lives only in the scoped URL, as before.
       rows = (await build("pre-0070").all<Record<string, unknown>>()).results ?? [];
@@ -290,6 +296,7 @@ async function readAccountScope(
       } catch (legacyError) {
         if (!/no such (column|table)/i.test(legacyError instanceof Error ? legacyError.message : String(legacyError))) throw legacyError;
         rows = (await build("legacy").all<Record<string, unknown>>()).results ?? [];
+      }
       }
     }
   }
@@ -309,6 +316,7 @@ async function readAccountScope(
     })),
     grants: byTag("g").map((r) => ({
       cohortId: r.cohort_id === null || r.cohort_id === undefined ? null : String(r.cohort_id),
+      semesterId: r.semester_id === null || r.semester_id === undefined ? null : String(r.semester_id),
       role: (r.role === "instance_admin" || r.role === "batch_admin" ? r.role : "content_admin") as AccountScopeRows["grants"][number]["role"],
     })),
     activeCohortId: known ? known.activeCohortId : sessionRow.cohort_id ? String(sessionRow.cohort_id) : null,

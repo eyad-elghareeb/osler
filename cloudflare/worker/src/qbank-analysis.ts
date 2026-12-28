@@ -90,6 +90,7 @@ export interface AnalysisCtx {
   log: any;
   isAdmin: boolean;
   actorBatches?: string[] | null;
+  actorPairs?: import("./staff-scope").ScopePair[] | null;
   userId: string | null;
   json: (payload: unknown, status?: number, origin?: string, log?: any) => Response;
   readJson: (req: Request) => Promise<any>;
