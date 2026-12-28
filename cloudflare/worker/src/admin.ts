@@ -14,7 +14,7 @@ import { setMemberships, syncMembership, syncStaffGrant } from "./scope-sync";
 import { adminCohortScope, cohortParamHonoured, cohortParamValid } from "./admin-cohort";
 import { parseCohortPatch, parseCreateCohort, parseCreateSemester, planMembershipChecklist, readCohortRegistry, readUserMemberships, type CohortPatch } from "./cohort-admin";
 import { normalizeCohortId, normalizeSemesterId, SHARED_COHORT } from "./cohort-context";
-import { ADMIN_STATS_CONTENT_SQL, ADMIN_STATS_PEOPLE_SQL, ADMIN_STATS_TICKETS_SQL, adminAuditCountQuery, adminAuditTotalCache, adminAuditTotalKey, ADMIN_ACCESS_PREVIEW_SQL, adminBadgesSql, adminStatsCache, readAdminContentPage, readAdminEmailLog, readAdminGuestPage, readAdminTicketPage, readAdminUserSessionsAndContent, shouldCountContent } from "./admin-reads";
+import { ADMIN_STATS_CONTENT_SQL, ADMIN_STATS_PEOPLE_SQL, ADMIN_STATS_TICKETS_SQL, adminAuditCountQuery, adminAuditTotalCache, adminAuditTotalKey, ADMIN_ACCESS_PREVIEW_SQL, adminBadgesSql, adminStatsCache, readAdminContentPage, readAdminEmailLog, readAdminGuestPage, readAdminTicketPage, readAdminUserPage, readAdminUserSessionsAndContent, shouldCountContent } from "./admin-reads";
 import { closeRealtimeSockets } from "./realtime-close";
 import { beginAccountDeletion, completePersistedAccountDeletion, findAccountDeletionIntent } from "./account-deletion-complete";
 import { buildAdminUsersListQuery, validateAdminUsersListParams } from "./admin-users";
@@ -1514,24 +1514,17 @@ function parseAuditDetail(raw: unknown): unknown {
         // parameter existed, and it still does.
         cohort: (() => { const f = actor.usersFilterFor(url.searchParams.get("cohort"), cohortOf(env), membership, "manage"); return f.ok ? { all: !f.clause, cohort: f.cohort, clause: f.clause, params: f.params } : { all: false, cohort: "none", clause: " AND 1 = 0", params: [] }; })(),
       });
+      // Page and total ride one statement (admin-reads.ts), scopes
+      // included so a content admin is not listed as a student; the
+      // pre-migration no-scopes shape is the reader's own retry.
       const runList = (membership: boolean) => {
         const { where, binds, orderBy } = listQuery(membership);
-        return Promise.all([
-          // The list carries the scopes for the same reason: a content admin is a
-          // scope row, and the panel must not list them as students. The fallback
-          // is the pre-migration shape.
-          env.DB.prepare(`SELECT users.*, (SELECT group_concat(scope) FROM user_scopes us2 WHERE us2.user_id = users.id) AS _scopes FROM users ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`).bind(...binds, limit, offset).all()
-            .catch((error) => {
-              if (!isMissingScopeTable(error)) throw error;
-              return env.DB.prepare(`SELECT * FROM users ${where} ORDER BY ${orderBy} LIMIT ? OFFSET ?`).bind(...binds, limit, offset).all();
-            }),
-          env.DB.prepare(`SELECT COUNT(*) as n FROM users ${where}`).bind(...binds).first(),
-        ]);
+        return readAdminUserPage(env.DB, { where, binds, orderBy, limit, offset });
       };
       // Guest pagination refetches guests alone; skipping the account
       // queries keeps a guest page turn from re-reading the users list.
       const guestsOnly = guestsOnlyParam === "1";
-      const [rows, total] = guestsOnly ? [{ results: [] }, { n: 0 }] as const : await runList(true)
+      const { rows, total } = guestsOnly ? { rows: [], total: 0 } : await runList(true)
         .catch((error) => {
           if (!isMissingUserCohortsTable(error)) throw error;
           return runList(false);
@@ -1576,7 +1569,7 @@ function parseAuditDetail(raw: unknown): unknown {
       } catch {
         // migration 0005 not applied yet — guests stay empty
       }
-      return json({ users: ((rows.results as any[]) || []).map(adminPublicUser), total: (total as any)?.n ?? 0, page, limit, guests, guestTotal, guestPage, guestLimit }, 200, origin, log);
+      return json({ users: (rows as any[]).map(adminPublicUser), total, page, limit, guests, guestTotal, guestPage, guestLimit }, 200, origin, log);
     }
     const sessionsMatch = path.match(/^\/v1\/admin\/users\/([^/]+)\/sessions$/);
     if (sessionsMatch && request.method === "GET") {
