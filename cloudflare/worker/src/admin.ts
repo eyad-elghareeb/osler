@@ -1859,7 +1859,25 @@ function parseAuditDetail(raw: unknown): unknown {
       const user = await adminUserRow(env, targetId);
       if (!user) return json({ error: "User not found" }, 404, origin, log);
       if (!user.gemini_api_key) return json({ error: "User has no Gemini API key stored" }, 404, origin, log);
-      await env.DB.prepare("UPDATE users SET gemini_api_key = NULL, gemini_model = NULL, gemini_max_wait = NULL, updated_at = ? WHERE id = ?").bind(now(), targetId).run();
+      // The clear is the claim (round 135): guarded on the key, model
+      // and max-wait just read, so a student save landing in the window
+      // — a new key, or a model-only save keeping the old one — is
+      // never wiped unseen by an admin who saw only the old settings,
+      // and a racing clear is neither answered ok nor re-audited as
+      // this one. IS ? so a NULL model/max-wait compares instead of
+      // never matching. A claim landing nowhere re-reads to answer
+      // gone 404 (already cleared) or moved 409, writing nothing.
+      const claimed = await env.DB.prepare(
+        "UPDATE users SET gemini_api_key = NULL, gemini_model = NULL, gemini_max_wait = NULL, updated_at = ? WHERE id = ? AND gemini_api_key IS ? AND gemini_model IS ? AND gemini_max_wait IS ?",
+      ).bind(now(), targetId, user.gemini_api_key, user.gemini_model ?? null, user.gemini_max_wait ?? null).run();
+      if (Number(claimed?.meta?.changes ?? 0) === 0) {
+        const current = await env.DB.prepare("SELECT gemini_api_key FROM users WHERE id = ?").bind(targetId).first<any>();
+        if (!current?.gemini_api_key) return json({ error: "User has no Gemini API key stored" }, 404, origin, log);
+        return json(
+          { error: "This account changed since you read it. Reload it and re-apply your edit.", code: "user_changed" },
+          409, origin, log,
+        );
+      }
       await auditLog(env, session.user.id, "clear_gemini_key", targetId, { username: user.username }, log);
       return json({ ok: true }, 200, origin, log);
     }
