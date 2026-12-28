@@ -122,7 +122,7 @@ describe("filter/window doors refuse instead of widening", () => {
   });
 
   it("audit bounds and search refuse garbage, inversion and clipping", () => {
-    const door = admin.slice(admin.indexOf('path === "/v1/admin/audit"'), admin.indexOf("/v1/admin/audit/verify"));
+    const door = admin.slice(admin.indexOf('request.method === "GET" && path === "/v1/admin/audit"'), admin.lastIndexOf("/v1/admin/audit/verify"));
     expect(door).toContain("q must be at most 100 characters");
     expect(door).toContain("from and to must be non-negative ms-epoch integers");
     expect(door).toContain("from must not be after to");

@@ -192,7 +192,7 @@ describe("content_admin uploads stage, they do not publish", () => {
     expect(staged.status).toBe(200);
 
     const admin = await sessionToken(db, "u-admin", "admin");
-    const direct = await call(env, "/v1/admin/content/upload-file", authed(admin, { key: "content-files/qbank/paid-pack/pack.json", body: "{}" }));
+    const direct = await call(env, "/v1/admin/content/upload-file?cohort=default", authed(admin, { key: "content-files/qbank/paid-pack/pack.json", body: "{}" }));
     expect(direct.status).toBe(200);
   });
 
@@ -266,7 +266,7 @@ describe("the admin announcement route is reachable", () => {
   it("lets an admin post into their batch instead of answering the namespace 404", async () => {
     const { db, env } = await instance();
     const admin = await sessionToken(db, "u-admin", "admin");
-    const res = await call(env, "/v1/admin/announcements", authed(admin, { title: "Exam moved", bodyMd: "Room 4" }));
+    const res = await call(env, "/v1/admin/announcements?cohort=default", authed(admin, { title: "Exam moved", bodyMd: "Room 4" }));
     expect(res.status).toBe(201);
     const row = await db.prepare("SELECT cohort_id, title, status FROM announcements").first<any>();
     expect(row).toMatchObject({ cohort_id: "default", title: "Exam moved", status: "published" });

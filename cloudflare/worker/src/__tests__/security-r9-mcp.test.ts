@@ -124,7 +124,7 @@ describe("MCP cohort isolation on content rows", () => {
     const { ctx } = makeCtx({ object: { cohort_id: "cohort-b" }, files: slotFiles });
     const out = await tool(ctx, "get_content_object", { id: OBJ_ID });
     expect(out.isError).toBe(true);
-    expect(out.content[0].text).toMatch(/cohort/i);
+    expect(out.content[0].text).toContain("Content object not found");
   });
 
   it("refuses writing an own draft that belongs to another cohort", async () => {

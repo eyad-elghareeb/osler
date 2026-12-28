@@ -41,6 +41,12 @@ export interface ActorScope {
   grants: StaffGrant[];
   /** Global instance_admin: instance surfaces, every batch. */
   isInstance: boolean;
+  /** Legacy global content_admin (null-cohort grant / user_scopes row):
+   *  author tier in every batch, publish tier in none. Distinct from
+   *  isInstance and from a cohort-bound author: its pairs lists are
+   *  empty because no pair can spell "every batch", so consumers must
+   *  ask this flag instead of reading empty pairs as "nowhere". */
+  isGlobalAuthor: boolean;
   /** Any staff power at all (legacy tier or a live grant). */
   isStaff: boolean;
   /** Batches this actor may act in (any semester); empty when global. */
@@ -171,6 +177,20 @@ export function ticketCohortPredicate(
 }
 
 /**
+ * A content row's cohort as SQL: a NULL/blank `cohort_id` is the
+ * `default` cohort — the column's own legacy default — on every
+ * surface. The panel by-id door used to spell NULL as "whatever
+ * workspace this request named", so any named workspace claimed a
+ * legacy row (and wrote its bytes under that batch's prefix), while
+ * MCP spelled it `default`; lists spelled it nowhere, so the row
+ * vanished from the default shelf it belonged to. One expression,
+ * used by every content predicate, keeps the three answers one.
+ */
+export function contentCohortColumn(column: string): string {
+  return `COALESCE(NULLIF(trim(${column}), ''), 'default')`;
+}
+
+/**
  * The pair clause for a table carrying both columns: whole-batch pairs
  * match every row of their batch, semester pairs only their semester's
  * rows (batch-wide `NULL` rows belong to the whole-batch tier alone).
@@ -295,6 +315,7 @@ export function actorScopeFrom(input: {
   }
   const scope = staffScope({ kind: "account", userId: null, grants });
   const isInstance = grants.some((g) => g.cohortId === null && g.role === "instance_admin");
+  const isGlobalAuthor = !isInstance && grants.some((g) => g.cohortId === null && g.role === "content_admin");
   const covers = (cohortId: string | null | undefined, semesterId?: string | null) =>
     typeof cohortId === "string" && cohortId.length > 0 && scope.covers(cohortId, semesterId);
   // Pairs at a tier, from the grants themselves (a pair held at two tiers
@@ -377,6 +398,7 @@ export function actorScopeFrom(input: {
     scope,
     grants,
     isInstance,
+    isGlobalAuthor,
     isStaff: grants.length > 0,
     batches: scope.batches,
     publishBatches: scope.batches.filter((c) => scope.holds("instance_admin", c) || scope.holds("batch_admin", c)),

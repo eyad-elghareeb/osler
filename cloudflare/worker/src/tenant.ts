@@ -245,6 +245,22 @@ export function studentCohortAllowed(userCohort: string | null | undefined, curr
  * Instance-level documents (`_osler.*`) pass through unprefixed on purpose —
  * see INSTANCE_KEY.
  */
+/** The unscoped binding under a scoped view. A by-id target write whose
+ *  row lives in another batch than the request bound must rebind to the
+ *  ROW's prefix (request-scope.ts `rebindScope`); wrapping the already
+ *  scoped view again would prefix twice and write into a tenant nobody
+ *  owns. The symbol is module-private: only `rawBucket` unwraps. */
+const RAW_BUCKET = Symbol("osler.rawBucket");
+
+export function rawBucket(bucket: R2Bucket): R2Bucket {
+  let current: unknown = bucket;
+  for (;;) {
+    const raw = (current as Record<symbol, unknown> | null)?.[RAW_BUCKET];
+    if (!raw || raw === current) return current as R2Bucket;
+    current = raw;
+  }
+}
+
 export function scopedBucket(bucket: R2Bucket, prefix: string): R2Bucket {
   if (!prefix) return bucket;
   const toKey = (key: string) => (INSTANCE_KEY.test(key) ? key : prefix + key);
@@ -255,6 +271,7 @@ export function scopedBucket(bucket: R2Bucket, prefix: string): R2Bucket {
   };
   return new Proxy(bucket, {
     get(target, prop, receiver) {
+      if (prop === RAW_BUCKET) return bucket;
       const value = Reflect.get(target, prop, receiver);
       if (typeof value !== "function") return value;
       switch (prop) {
@@ -350,6 +367,7 @@ export function semesterScopedBucket(bucket: R2Bucket, batchPrefix: string, seme
   const ownSemester = /^s\/([^/]+)\/$/.exec(relative)?.[1] ?? null;
   return new Proxy(semester, {
     get(target, prop, receiver) {
+      if (prop === RAW_BUCKET) return bucket;
       const value = Reflect.get(target, prop, receiver);
       if (typeof value !== "function") return value;
       if (prop === "get" || prop === "head") {
