@@ -66,6 +66,9 @@ const hrefs = (nav) => [...nav.work, ...nav.system].map((i) => i.href);
   for (const href of ["/admin/dashboard", "/admin/users", "/admin/audit", "/admin/billing", "/admin/exams", "/admin/content"]) {
     check(`full admin sees ${href}`, got.includes(href), got.join(", "));
   }
+  // Health is a Dashboard section now, not a tab: no role gets a nav entry
+  // for it, and /admin/health only redirects to the section.
+  check("full admin does NOT see /admin/health as a tab", !got.includes("/admin/health"), got.join(", "));
 }
 
 // ── A Worker older than manageInstance: the pre-change nav, not a bare one ─

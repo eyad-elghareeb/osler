@@ -9,6 +9,7 @@ import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { StatsOverview } from "@/components/osler/admin/stats-overview";
 import { ContentInventory } from "@/components/osler/admin/content-inventory";
 import { AdminQuickActions } from "@/components/osler/admin/admin-quick-actions";
+import { HealthPanel } from "@/components/osler/admin/health-panel";
 import { Skeleton } from "@/components/ui/skeleton";
 import { RouteReady } from "@/components/osler/route-ready";
 import { FadeIn } from "@/components/osler/motion-primitives";
@@ -67,6 +68,11 @@ export default function AdminDashboardPage() {
             <StatsOverview />
           </FadeIn>
           <FadeIn y={8} delay={0.05}>
+            {/* Instance health lives here, not in a tab of its own; the old
+                /admin/health route redirects to this section's anchor. */}
+            <HealthPanel />
+          </FadeIn>
+          <FadeIn y={8} delay={0.08}>
             <ContentInventory />
           </FadeIn>
           {instanceAdmin ? (
