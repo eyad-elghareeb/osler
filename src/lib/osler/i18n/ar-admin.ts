@@ -1997,7 +1997,7 @@ export const arAdmin = {
     "admin.userDetail.paid.loadFailed": "ما قدرناش نحمّل الوصول المدفوع للطالب ده.",
     "admin.userDetail.paid.voice": "{n} دقيقة صوت/يوم",
     "admin.userDetail.paid.answers": "{n} إجابة/يوم",
-    "admin.userDetail.paid.includesPacks": "بيشمل {n} باك",
+    "admin.userDetail.paid.includesPacks": "باكات معاه: {n}",
     "admin.userDetail.paid.until": "لحد {date}",
     "admin.userDetail.paid.noEnd": "من غير نهاية",
     "admin.userDetail.paid.expired": "خلص {date}",

@@ -1997,7 +1997,7 @@ export const enAdmin = {
     "admin.userDetail.paid.loadFailed": "Could not load this student's paid access.",
     "admin.userDetail.paid.voice": "{n} voice min/day",
     "admin.userDetail.paid.answers": "{n} answers/day",
-    "admin.userDetail.paid.includesPacks": "Includes {n} packs",
+    "admin.userDetail.paid.includesPacks": "Bundled packs: {n}",
     "admin.userDetail.paid.until": "Until {date}",
     "admin.userDetail.paid.noEnd": "No end",
     "admin.userDetail.paid.expired": "Expired {date}",
