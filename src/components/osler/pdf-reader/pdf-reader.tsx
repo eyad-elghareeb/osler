@@ -2023,6 +2023,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           <MarksPanel
             rows={markRowList}
             open={marksOpen}
+            dock={toolbarDock}
             onToggle={toggleMarks}
             onJump={goToPage}
             onDelete={removeMark}
