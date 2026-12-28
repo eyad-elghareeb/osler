@@ -608,6 +608,15 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
    *  exactly as drawn instead of trapping the student in the shape. */
   const smartRef = React.useRef<{
     timer: number | null;
+    /** When the armed hold timer is due, so a sample that does not
+     *  move the deadline does not clear and re-arm it. A desktop
+     *  mouse reports hundreds of samples a second and every one used
+     *  to churn a setTimeout/clearTimeout pair. */
+    timerDeadline: number;
+    /** The stroke a snap attempt already refused, by length and end
+     *  point: re-recognising an unchanged stroke is deterministic
+     *  refusal at ~15ms a try, on the main thread, during the hold. */
+    refusedKey: string | null;
     tracker: SmartHoldTracker;
     /** Last snap attempt, so a resting hand whose shape was refused
      *  retries a few times a second, not once per jitter sample. */
@@ -618,7 +627,7 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
      *  must never commit; moving on starts a fresh stroke in the
      *  same touch, so a remaining dot can be scribbled away too. */
     erased: boolean;
-  }>({ timer: null, tracker: createSmartHoldTracker(), lastTryAt: 0, original: null, snappedAt: null, erased: false });
+  }>({ timer: null, timerDeadline: 0, refusedKey: null, tracker: createSmartHoldTracker(), lastTryAt: 0, original: null, snappedAt: null, erased: false });
   const lassoRef = React.useRef<{ page: number; points: number[] } | null>(null);
   /** The wet stroke: the SVG path element per page, the `d` built up as the
    *  pencil moves, and where it last was. Written to directly on the DOM rather
@@ -673,7 +682,7 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
     // as a glitch. Only a very long stroke strides, and it keeps its last
     // sample so the nib never lags. One stride for every per-sample
     // array, so pressures stay aligned with points.
-    const stride = current.points.length > 2400 ? 3 : current.points.length > 900 ? 2 : 1;
+    const stride = current.points.length > 2600 ? 4 : current.points.length > 1400 ? 3 : current.points.length > 700 ? 2 : 1;
     let preview: InkMark = stride === 1
       ? current
       : {
@@ -700,20 +709,25 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
     // group grows path children as a long flat stroke crosses chunk
     // boundaries; that is direct DOM work, still no React render per sample.
     const paths = pathsFor(preview, box, nibAngleRef.current, true);
-    group.setAttribute("opacity", String(current.opacity));
+    // Attribute writes invalidate style even when the value is the
+    // same; only `d` changes frame to frame, so the rest are written
+    // only when they actually differ.
+    if (group.getAttribute("opacity") !== String(current.opacity)) {
+      group.setAttribute("opacity", String(current.opacity));
+    }
     while (group.children.length < paths.length) {
       group.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "path"));
     }
     for (let index = 0; index < group.children.length; index += 1) {
       const path = group.children[index];
       path.setAttribute("d", paths[index] ?? "");
-      path.setAttribute("fill", current.colour);
-      path.setAttribute("fill-rule", "nonzero");
+      if (path.getAttribute("fill") !== current.colour) path.setAttribute("fill", current.colour);
+      if (path.getAttribute("fill-rule") !== "nonzero") path.setAttribute("fill-rule", "nonzero");
       // No stroke: the committed mark is a filled shape with no outline of
       // its own, and a 0.75px stroke on the wet path made a stroke look
       // heavier while it was being drawn than it did the moment the pencil
       // lifted.
-      path.setAttribute("stroke", "none");
+      if (path.getAttribute("stroke") !== "none") path.setAttribute("stroke", "none");
     }
   }, [pages]);
 
@@ -886,10 +900,12 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
     const clearSmartHold = () => {
       if (smartRef.current.timer !== null) window.clearTimeout(smartRef.current.timer);
       smartRef.current.timer = null;
+      smartRef.current.timerDeadline = 0;
     };
     const resetSmart = () => {
       clearSmartHold();
       smartRef.current.tracker.reset();
+      smartRef.current.refusedKey = null;
       smartRef.current.original = null;
       smartRef.current.snappedAt = null;
       smartRef.current.erased = false;
@@ -929,8 +945,14 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
           return true;
         }
       }
+      const refusedKey = `${current.points.length}:${current.points[current.points.length - 2]}:${current.points[current.points.length - 1]}`;
+      if (smartRef.current.refusedKey === refusedKey) return true;
       const shape = recognizeSmartShape(current.points, aspect);
-      if (!shape) return false;
+      if (!shape) {
+        smartRef.current.refusedKey = refusedKey;
+        return false;
+      }
+      smartRef.current.refusedKey = null;
       const pressure = medianOf(current.pressures, 0.5);
       const tilt = medianOf(current.tilts, Math.PI / 2);
       const azimuth = current.azimuths?.[current.azimuths.length - 1] ?? 0;
@@ -970,15 +992,26 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
       const state = drawing.current;
       if (!state) return;
       const fired = smartRef.current.tracker.sample(u * state.width, v * state.height, timeMs);
-      clearSmartHold();
       if (fired) {
+        clearSmartHold();
         if (!trySmartSnap()) scheduleSmartRetry();
         return;
       }
       let remaining = SMART_HOLD_MS - smartRef.current.tracker.stillFor(timeMs);
-      if (remaining <= 0) remaining = Math.max(0, 300 - (timeMs - smartRef.current.lastTryAt));
+      if (remaining <= 0) remaining = Math.max(0, 150 - (timeMs - smartRef.current.lastTryAt));
+      // The deadline is when the hand came to rest plus the hold;
+      // samples that do not move it (the mouse reporting at hundreds
+      // of hertz while drawing, jitter while resting) keep the timer
+      // already armed instead of clearing and re-arming per sample.
+      // A mouse that stops moving sends no more samples, so the
+      // timer armed by its last travelling sample is what fires.
+      const deadline = timeMs + Math.max(0, remaining);
+      if (smartRef.current.timer !== null && Math.abs(deadline - smartRef.current.timerDeadline) < 60) return;
+      clearSmartHold();
+      smartRef.current.timerDeadline = deadline;
       smartRef.current.timer = window.setTimeout(() => {
         smartRef.current.timer = null;
+        smartRef.current.timerDeadline = 0;
         if (!drawing.current || !draftRef.current) return;
         if (smartRef.current.tracker.stillFor(performance.now()) < SMART_HOLD_MS - 5) return;
         if (!trySmartSnap()) scheduleSmartRetry();
@@ -986,11 +1019,13 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
     };
     const scheduleSmartRetry = () => {
       clearSmartHold();
+      smartRef.current.timerDeadline = performance.now() + 150;
       smartRef.current.timer = window.setTimeout(() => {
         smartRef.current.timer = null;
+        smartRef.current.timerDeadline = 0;
         if (!drawing.current || !draftRef.current) return;
         if (!trySmartSnap()) scheduleSmartRetry();
-      }, 300);
+      }, 150);
     };
 
     const noteTapDown = (event: PointerEvent) => {
@@ -1305,42 +1340,50 @@ export const InkLayer = React.memo(function InkLayer(props: InkLayerProps) {
       // the difference between the curve that was drawn and a straight line
       // between frames. Each sample goes through the same path as before, in
       // the order it was produced, so widths and taper are untouched.
+      // One layout read per move event, shared by its coalesced
+      // samples: getBoundingClientRect per sample forced layout
+      // work into the middle of a high-rate mouse stream.
+      const drawingBox = drawing.current;
+      const pageBox = drawingBox
+        ? (pages.length ? pages : measurePages(container)).find((candidate) => candidate.page === drawingBox.page)
+        : undefined;
+      const pageRect = pageBox?.element.getBoundingClientRect();
       const coalesced = typeof event.getCoalescedEvents === "function" ? event.getCoalescedEvents() : [];
       if (coalesced.length > 1) {
-        for (const sample of coalesced) addSample(sample);
+        for (const sample of coalesced) addSample(sample, pageBox, pageRect);
       } else {
-        addSample(event);
+        addSample(event, pageBox, pageRect);
       }
-      // One predicted sample ahead for the wet stroke only.
-      const predicted =
-        typeof event.getPredictedEvents === "function" ? event.getPredictedEvents() : [];
+      // One predicted sample ahead for the wet stroke only — for a
+      // pen. Prediction exists to hide pen latency; a desktop mouse
+      // already reports faster than the screen paints, and its
+      // extrapolated tip overshot on every direction change and was
+      // pulled back by the next real sample: the flicker at the tip
+      // Eyad saw drawing with the mouse.
+      const predicted = event.pointerType === "pen" && typeof event.getPredictedEvents === "function"
+        ? event.getPredictedEvents()
+        : [];
       const next = predicted[predicted.length - 1];
-      const box = drawing.current;
-      if (next && box && draftRef.current) {
-        const page = pages.find((candidate) => candidate.page === box.page);
-        if (page) {
-          const rect = page.element.getBoundingClientRect();
-          predictedRef.current = {
-            u: (next.clientX - rect.left) / rect.width,
-            v: (next.clientY - rect.top) / rect.height,
-          };
-          scheduleWet();
-        }
+      if (next && drawingBox && pageRect && draftRef.current) {
+        predictedRef.current = {
+          u: (next.clientX - pageRect.left) / pageRect.width,
+          v: (next.clientY - pageRect.top) / pageRect.height,
+        };
+        scheduleWet();
       } else {
         predictedRef.current = null;
       }
     };
 
-    const addSample = (event: PointerEvent) => {
+    const addSample = (event: PointerEvent, pageBox?: PageBox, pageRect?: DOMRect) => {
       const box = drawing.current;
       if (!box) return;
       // A palm sliding across the page while the pencil writes is not the hand
       // drawing: only the pointer that started the stroke moves it.
       if (!pointerOwnsStroke(event.pointerId, owns())) return;
-      const boxes = pages.length ? pages : measurePages(container);
-      const page = boxes.find((candidate) => candidate.page === box.page);
+      const page = pageBox ?? (pages.length ? pages : measurePages(container)).find((candidate) => candidate.page === box.page);
       if (!page) return;
-      const rect = page.element.getBoundingClientRect();
+      const rect = pageRect ?? page.element.getBoundingClientRect();
       const u = (event.clientX - rect.left) / rect.width;
       const v = (event.clientY - rect.top) / rect.height;
       const samplePressure = event.pressure || 0.5;
