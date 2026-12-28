@@ -21,7 +21,7 @@ const api = read("src/components/osler/admin/admin-api.ts");
 
 // ── nothing is written before a preview exists ─────────────────────────────
 check(/if \(!body \|\| !preview\) return;/.test(dialog), "apply must refuse without a preview");
-check(/signature: preview\.signature/.test(dialog), "apply must send back the signature the preview was issued with");
+check(/let signature = preview\.signature;/.test(dialog) && /signature \}/.test(dialog), "apply must send back the signature the preview was issued with");
 check(/setPreview\(null\)/.test(dialog), "a new source or bank must clear the old plan");
 check(/disabled=\{busy\}/.test(dialog), "the confirm must not fire while a request is in flight");
 
@@ -59,9 +59,23 @@ for (const key of [
   "admin.banks.backfill.nothingToInsert",
   "admin.banks.backfill.reason.fingerprint",
   "admin.banks.backfill.reason.missing_parent",
+  "admin.banks.backfill.sourceFile",
+  "admin.banks.backfill.fileError.no_database",
+  "admin.banks.backfill.reportBody",
+  "admin.banks.backfill.targetBank",
+  "admin.banks.backfill.fileHint",
 ]) {
   check(DICTS.every((d) => d.includes(`"${key}"`)), `both dictionaries must carry ${key}`);
 }
+
+// ── a bundle file is a first-class source ──────────────────────────────────
+check(/parseBundleFiles/.test(dialog), "the dialog must parse an uploaded bundle file");
+check(/accept="\.zip,\.db,\.sqlite,\.sqlite3,\.json"/.test(dialog), "the picker must accept the bundle shapes");
+check(/file\.counts\.refused/.test(dialog) && /file\.refused\.slice/.test(dialog), "rows refused while reading the file must be listed");
+check(/fileName: file\.fileName/.test(dialog) && /format: file\.format/.test(dialog), "the file identity must ride along for the audit");
+check(/admin\.banks\.backfill\.targetBank/.test(dialog), "the target bank (with its cohort/semester) must be choosable");
+check(/role="progressbar"/.test(dialog), "a multi-pass apply must show progress");
+check(/admin\.banks\.backfill\.reportBody/.test(dialog), "a finished apply must leave a result report");
 
 if (failures.length) {
   console.error(`FAIL - ${failures.length} backfill screen problem(s):`);

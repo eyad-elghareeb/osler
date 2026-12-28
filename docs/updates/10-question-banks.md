@@ -104,8 +104,9 @@ the viewport and Save sat below the fold. It caps at 85vh and scrolls now.
 
 ## What is not built
 
-- No import from a file into a bank other than the two sources above (a pack on
-  the instance, or the PDF review's accepted set).
+- ~~No import from a file into a bank~~ - done: the backfill dialog takes a
+  bundle file (zipped manifest + SQLite, the bare database, or questions
+  JSON), parsed in the browser; see `docs/bundle-backfill.md`.
 - No export from a bank back to a pack.
 - No per-bank media upload path beyond `media_prefix`.
 - The only routes are under `/v1/admin/question-banks`. Nothing on the student
