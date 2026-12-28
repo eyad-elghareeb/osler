@@ -525,6 +525,68 @@ const smallCircle = Array.from({ length: 90 }, (_, i) => {
   return [0.45 + Math.cos(t) * r, 0.5 + Math.sin(t) * r];
 });
 eq(kindOf(smallCircle), "ellipse", "small circle (~70px) around a word snaps");
+// Circles and ellipses the way a hand actually leaves them, which
+// used to snap to rectangle: a hand ellipse is rarely axis-aligned
+// (the wrist tilts it), a hand circle has flattened sides where the
+// hand changed direction, and a noisy circle's bounding-ellipse
+// radial error crossed the validity bar so the quadrilateral won by
+// invalidity without beating the ellipse's fit. Eyad: "circles
+// often become rectangle/square".
+const tiltedEllipse = ({ rx, ry, deg, start = 0, sweep = 1, noise = 0.04, drift = 0 }) =>
+  Array.from({ length: 130 }, (_, i) => {
+    const t = i / 129;
+    const th = start + t * sweep * Math.PI * 2;
+    const r = 1 + noise * Math.sin(th * 3 + 1) + noise * 0.6 * Math.cos(th * 2);
+    const x = Math.cos(th) * rx * r;
+    const y = Math.sin(th) * ry * r;
+    const d = (deg * Math.PI) / 180;
+    return [
+      0.45 + x * Math.cos(d) - y * Math.sin(d) + drift * t,
+      0.52 + x * Math.sin(d) + y * Math.cos(d) + drift * 0.5 * t,
+    ];
+  });
+eq(kindOf(tiltedEllipse({ rx: 0.17, ry: 0.102, deg: 25 })), "ellipse",
+  "ellipse tilted 25° is an ellipse, not a rectangle");
+eq(kindOf(tiltedEllipse({ rx: 0.17, ry: 0.102, deg: -35, start: 1.2 })), "ellipse",
+  "ellipse tilted -35° from a diagonal start is an ellipse");
+eq(kindOf(tiltedEllipse({ rx: 0.16, ry: 0.096, deg: 40, start: 0.6, sweep: 0.92, noise: 0.06 })), "ellipse",
+  "tilted ellipse stopped short of closing is an ellipse");
+eq(kindOf(tiltedEllipse({ rx: 0.19, ry: 0.1045, deg: -22, start: 2.8, sweep: 1.06, drift: 0.015 })), "ellipse",
+  "tilted ellipse with overshoot and drift is an ellipse");
+eq(kindOf(tiltedEllipse({ rx: 0.18, ry: 0.117, deg: 20, start: -Math.PI / 2, sweep: 1.1 })), "ellipse",
+  "tilted ellipse from the top with overshoot is an ellipse");
+// A squarish hand circle: sides flattened where the hand turned,
+// corners still round — a superellipse, not a rounded square with
+// straight runs meeting at corners.
+const squarishCircle = Array.from({ length: 130 }, (_, i) => {
+  const th = 0.7 + (i / 129) * Math.PI * 2;
+  const c = Math.cos(th);
+  const s = Math.sin(th);
+  const r = 1 + 0.03 * Math.sin(th * 3);
+  return [
+    0.45 + 0.15 * r * Math.sign(c) * Math.abs(c) ** (2 / 3),
+    0.52 + 0.14 * r * Math.sign(s) * Math.abs(s) ** (2 / 3),
+  ];
+});
+eq(kindOf(squarishCircle), "ellipse", "squarish hand circle is an ellipse, not a square");
+const flatSidedCircle = Array.from({ length: 130 }, (_, i) => {
+  const th = -0.4 + (i / 129) * Math.PI * 2;
+  let x = Math.cos(th) * 0.15;
+  let y = Math.sin(th) * 0.15;
+  const lim = 0.15 * 0.92;
+  if (Math.abs(x) > lim) x = Math.sign(x) * (lim + (Math.abs(x) - lim) * 0.15);
+  if (Math.abs(y) > lim) y = Math.sign(y) * (lim + (Math.abs(y) - lim) * 0.15);
+  return [0.45 + x, 0.52 + y];
+});
+eq(kindOf(flatSidedCircle), "ellipse", "circle with flattened sides is an ellipse");
+// A noisy circle: several wobble harmonics at once, the radius
+// wandering ~15% — still plainly a circle to the eye.
+const noisyCircle = Array.from({ length: 130 }, (_, i) => {
+  const th = (i / 129) * Math.PI * 2;
+  const r = 0.15 * (1 + 0.12 * Math.sin(th * 5 + 1) + 0.084 * Math.sin(th * 9) + 0.096 * Math.cos(th * 2 - 0.5));
+  return [0.45 + Math.cos(th) * r, 0.52 + Math.sin(th) * r];
+});
+eq(kindOf(noisyCircle), "ellipse", "noisy circle is an ellipse, not a rectangle");
 // A line whose end hooks as the pen decelerates into the hold.
 eq(kindOf(join(along([0.15, 0.4], [0.72, 0.41], 60), along([0.72, 0.41], [0.75, 0.45], 10, 0.001))),
   "line", "line with a deceleration hook at the end snaps");

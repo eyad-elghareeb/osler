@@ -355,6 +355,206 @@ function densify(pts: Pt[], step = 0.008): Pt[] {
 
 const DEG = Math.PI / 180;
 
+interface EllipseFit {
+  centre: Pt;
+  radiusX: number;
+  radiusY: number;
+  /** Rotation of the radiusX axis, radians. */
+  theta: number;
+  /** Trimmed mean distance from the sampled points to the ellipse. */
+  trimmedDev: number;
+}
+
+/**
+ * Fit an ellipse — centre, radii and rotation — minimising the
+ * trimmed mean distance from the sampled points to the curve
+ * (Nelder–Mead from the bounding-box and PCA starts, the better
+ * kept). The bounding ellipse this replaced was axis-aligned, and a
+ * hand ellipse is rarely axis-aligned: the wrist tilts it, the
+ * bounding fit's radial error crossed the validity bar, and the
+ * quadrilateral candidate won by invalidity — Eyad's circles
+ * snapping to rectangles. Trimming the worst 15% is the robust
+ * part: the closure hook and the one wobble spike are not the shape.
+ * Distance is the first-order approximation |f| / |∇f| for
+ * f = (u/rx)² + (v/ry)² − 1, exact on the curve and close near it,
+ * which is the only place the score is read.
+ */
+function fitEllipse(sampled: Pt[], box: { x1: number; x2: number; y1: number; y2: number }): EllipseFit {
+  const diag = Math.hypot(box.x2 - box.x1, box.y2 - box.y1);
+  const objective = (par: number[]): number => {
+    const [cx, cy, logRx, logRy, theta] = par;
+    const rx = Math.exp(logRx);
+    const ry = Math.exp(logRy);
+    if (rx < 0.08 * diag || ry < 0.08 * diag || rx > 0.75 * diag || ry > 0.75 * diag) return 1e6;
+    const cos = Math.cos(theta);
+    const sin = Math.sin(theta);
+    const devs: number[] = [];
+    for (const p of sampled) {
+      const dx = p.x - cx;
+      const dy = p.y - cy;
+      const u = dx * cos + dy * sin;
+      const v = -dx * sin + dy * cos;
+      const f = (u / rx) ** 2 + (v / ry) ** 2 - 1;
+      const grad = Math.hypot((2 * u) / (rx * rx), (2 * v) / (ry * ry));
+      devs.push(grad > 1e-9 ? Math.abs(f) / grad : Math.hypot(dx, dy));
+    }
+    devs.sort((a, b) => a - b);
+    const kept = Math.max(1, Math.floor(devs.length * 0.85));
+    let total = 0;
+    for (let i = 0; i < kept; i += 1) total += devs[i];
+    // The centre stays near the box the hand actually reached; a
+    // centre wandering off fits an arc of something else.
+    const wander =
+      Math.max(0, Math.abs(cx - (box.x1 + box.x2) / 2) - (box.x2 - box.x1) * 0.35) +
+      Math.max(0, Math.abs(cy - (box.y1 + box.y2) / 2) - (box.y2 - box.y1) * 0.35);
+    return total / kept + wander * 2;
+  };
+  const nelderMead = (start: number[]): { par: number[]; value: number } => {
+    const n = start.length;
+    const steps = [0.01, 0.01, 0.08, 0.08, 0.15];
+    let simplex = [start];
+    for (let i = 0; i < n; i += 1) {
+      const point = [...start];
+      point[i] += steps[i];
+      simplex.push(point);
+    }
+    let values = simplex.map(objective);
+    for (let iter = 0; iter < 260; iter += 1) {
+      const order = values.map((_, i) => i).sort((a, b) => values[a] - values[b]);
+      simplex = order.map((i) => simplex[i]);
+      values = order.map((i) => values[i]);
+      if (Math.abs(values[n] - values[0]) < 1e-7) break;
+      const centroid = Array.from({ length: n }, (_, j) =>
+        simplex.slice(0, n).reduce((sum, point) => sum + point[j], 0) / n);
+      const worst = simplex[n];
+      const reflected = centroid.map((c, j) => c + (c - worst[j]));
+      const reflectedValue = objective(reflected);
+      if (reflectedValue < values[0]) {
+        const expanded = centroid.map((c, j) => c + 2 * (c - worst[j]));
+        const expandedValue = objective(expanded);
+        if (expandedValue < reflectedValue) {
+          simplex[n] = expanded;
+          values[n] = expandedValue;
+        } else {
+          simplex[n] = reflected;
+          values[n] = reflectedValue;
+        }
+      } else if (reflectedValue < values[n - 1]) {
+        simplex[n] = reflected;
+        values[n] = reflectedValue;
+      } else {
+        const contracted = centroid.map((c, j) => c + 0.5 * (worst[j] - c));
+        const contractedValue = objective(contracted);
+        if (contractedValue < values[n]) {
+          simplex[n] = contracted;
+          values[n] = contractedValue;
+        } else {
+          for (let i = 1; i <= n; i += 1) {
+            simplex[i] = simplex[i].map((v, j) => simplex[0][j] + 0.5 * (v - simplex[0][j]));
+            values[i] = objective(simplex[i]);
+          }
+        }
+      }
+    }
+    const best = values.indexOf(Math.min(...values));
+    return { par: simplex[best], value: values[best] };
+  };
+  // PCA start: the axes a tilted ellipse actually lies on. Points
+  // spread around an ellipse have variance rx²/2 along its axis, so
+  // √2·σ estimates the radius before refinement.
+  const mean = {
+    x: sampled.reduce((s, p) => s + p.x, 0) / sampled.length,
+    y: sampled.reduce((s, p) => s + p.y, 0) / sampled.length,
+  };
+  let sxx = 0, syy = 0, sxy = 0;
+  for (const p of sampled) {
+    sxx += (p.x - mean.x) ** 2;
+    syy += (p.y - mean.y) ** 2;
+    sxy += (p.x - mean.x) * (p.y - mean.y);
+  }
+  const pcaTheta = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  const pcaCos = Math.cos(pcaTheta);
+  const pcaSin = Math.sin(pcaTheta);
+  const sigma = (project: (p: Pt) => number) =>
+    Math.sqrt(sampled.reduce((sum, p) => sum + project(p) ** 2, 0) / sampled.length);
+  const starts = [
+    [
+      (box.x1 + box.x2) / 2,
+      (box.y1 + box.y2) / 2,
+      Math.log(Math.max(0.01, (box.x2 - box.x1) / 2)),
+      Math.log(Math.max(0.01, (box.y2 - box.y1) / 2)),
+      0,
+    ],
+    [
+      mean.x,
+      mean.y,
+      Math.log(Math.max(0.01, sigma((p) => (p.x - mean.x) * pcaCos + (p.y - mean.y) * pcaSin) * Math.SQRT2)),
+      Math.log(Math.max(0.01, sigma((p) => -(p.x - mean.x) * pcaSin + (p.y - mean.y) * pcaCos) * Math.SQRT2)),
+      pcaTheta,
+    ],
+  ];
+  const best = starts.map(nelderMead).sort((a, b) => a.value - b.value)[0];
+  const [cx, cy, logRx, logRy, theta] = best.par;
+  return {
+    centre: { x: cx, y: cy },
+    radiusX: Math.exp(logRx),
+    radiusY: Math.exp(logRy),
+    theta,
+    trimmedDev: best.value,
+  };
+}
+
+/**
+ * How much the stroke itself looks like it has corners: straight
+ * runs (little turning over a window of the resampled path) plus
+ * turning concentrated into a few places, against curvature spread
+ * evenly all the way round. A rounded square scores high — its
+ * sides are straight and its turning lives in four corner arcs; a
+ * circle scores near zero. A tilted ellipse's long sides are
+ * straightish too, which is why this only sets the margin the
+ * quadrilateral must beat the ellipse by, never the winner alone:
+ * the ellipse's fit on a true ellipse is far closer than any quad's.
+ */
+function cornerEvidence(sampled: Pt[]): number {
+  const smoothed = sampled.map((_, i) => {
+    let x = 0, y = 0, count = 0;
+    for (let k = -4; k <= 4; k += 1) {
+      const q = sampled[Math.min(sampled.length - 1, Math.max(0, i + k))];
+      x += q.x;
+      y += q.y;
+      count += 1;
+    }
+    return { x: x / count, y: y / count };
+  });
+  const turnAt = (i: number, k: number): number => {
+    const a = smoothed[i - k];
+    const p = smoothed[i];
+    const b = smoothed[i + k];
+    const v1 = { x: p.x - a.x, y: p.y - a.y };
+    const v2 = { x: b.x - p.x, y: b.y - p.y };
+    const m = Math.hypot(v1.x, v1.y) * Math.hypot(v2.x, v2.y);
+    if (m === 0) return 0;
+    const cos = Math.max(-1, Math.min(1, (v1.x * v2.x + v1.y * v2.y) / m));
+    return (Math.acos(cos) * 180) / Math.PI;
+  };
+  let straight = 0;
+  let judged = 0;
+  for (let i = 8; i < smoothed.length - 8; i += 1) {
+    judged += 1;
+    if (turnAt(i, 8) < 14) straight += 1;
+  }
+  const segmentTurns: number[] = [];
+  for (let i = 4; i + 8 < smoothed.length; i += 4) segmentTurns.push(turnAt(i + 4, 4));
+  const totalTurn = segmentTurns.reduce((sum, t) => sum + t, 0) || 1;
+  const concentrated =
+    [...segmentTurns].sort((a, b) => b - a).slice(0, 8).reduce((sum, t) => sum + t, 0) / totalTurn;
+  const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+  return (
+    0.5 * clamp01((straight / Math.max(1, judged) - 0.08) / 0.3) +
+    0.5 * clamp01((concentrated - 0.32) / 0.25)
+  );
+}
+
 /**
  * Recognise a finished stroke as a shape to snap to, or null to leave
  * it exactly as drawn. `flat` is page-normalised [x, y, …]; `aspect`
@@ -542,9 +742,12 @@ function recognizePrepared(raw: Pt[], safeAspect: number): SmartShape | null {
 
   const sampled = resample(pts, 128);
 
-  // Ellipse candidate: radial error against the bounding ellipse
-  // (percentile bounds, so one wobble spike cannot inflate it), plus
-  // angular coverage so an arc that closes with a chord is not one.
+  // Ellipse candidate: a fitted ellipse (centre, radii, rotation —
+  // see fitEllipse), judged by trimmed distance to the curve, plus
+  // angular coverage in the ellipse's own frame so an arc that
+  // closes with a chord is not one. Percentile bounds seed the fit
+  // and the rectangle candidate below, so one wobble spike cannot
+  // inflate either.
   const percentile = (values: number[], q: number) => {
     const sorted = [...values].sort((a, b) => a - b);
     return sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(q * sorted.length)))];
@@ -553,28 +756,36 @@ function recognizePrepared(raw: Pt[], safeAspect: number): SmartShape | null {
   const x2 = percentile(sampled.map((p) => p.x), 0.99);
   const y1 = percentile(sampled.map((p) => p.y), 0.01);
   const y2 = percentile(sampled.map((p) => p.y), 0.99);
-  const centre = { x: (x1 + x2) / 2, y: (y1 + y2) / 2 };
-  let radiusX = Math.max(0.01, (x2 - x1) / 2);
-  let radiusY = Math.max(0.01, (y2 - y1) / 2);
+  const fit = fitEllipse(sampled, { x1, x2, y1, y2 });
+  const centre = fit.centre;
+  let radiusX = fit.radiusX;
+  let radiusY = fit.radiusY;
+  const ellipseTheta = fit.theta;
   let radialError = 0;
-  const radialDevs: number[] = [];
   const bins = new Set<number>();
+  const fitCos = Math.cos(ellipseTheta);
+  const fitSin = Math.sin(ellipseTheta);
   for (const p of sampled) {
-    const nx = (p.x - centre.x) / radiusX;
-    const ny = (p.y - centre.y) / radiusY;
-    const dev = Math.abs(Math.hypot(nx, ny) - 1);
-    radialError += dev;
-    radialDevs.push(dev * ((radiusX + radiusY) / 2));
+    const dx = p.x - centre.x;
+    const dy = p.y - centre.y;
+    const nx = (dx * fitCos + dy * fitSin) / radiusX;
+    const ny = (-dx * fitSin + dy * fitCos) / radiusY;
+    radialError += Math.abs(Math.hypot(nx, ny) - 1);
     bins.add(Math.floor(((Math.atan2(ny, nx) + Math.PI) / (2 * Math.PI)) * 16) % 16);
   }
   radialError /= sampled.length;
-  radialDevs.sort((a, b) => a - b);
-  const keptDevs = Math.max(1, Math.floor(radialDevs.length * 0.85));
-  const trimmedRadialDev = radialDevs.slice(0, keptDevs).reduce((sum, d) => sum + d, 0) / keptDevs;
   const ellipsePerimeter = Math.PI * (radiusX + radiusY);
   const meanRadialDev = radialError * ((radiusX + radiusY) / 2);
+  const ellipseScore = fit.trimmedDev / diag;
   const ellipseValid =
     (radialError <= 0.13 || meanRadialDev <= 0.0075) && bins.size >= 12 &&
+    length / ellipsePerimeter >= 0.62 && length / ellipsePerimeter <= 1.4;
+  // Plausible is the bar for competing, valid the bar for standing
+  // alone: a noisy or squarish circle can miss the strict radial
+  // bar while still hugging its fitted ellipse far closer than any
+  // quadrilateral hugs it, and it must not lose by invalidity.
+  const ellipsePlausible =
+    bins.size >= 12 && ellipseScore <= 0.048 &&
     length / ellipsePerimeter >= 0.62 && length / ellipsePerimeter <= 1.4;
 
   // Polygon candidate: RDP at growing tolerance until the ring is a
@@ -714,14 +925,28 @@ function recognizePrepared(raw: Pt[], safeAspect: number): SmartShape | null {
   // rounded and small squares to the ellipse.) A circle's points
   // bulge ~0.04 of the diagonal from its diamond simplification
   // while hugging the ellipse; a rounded square hugs its rectangle
-  // and sits far inside its bounding ellipse at the corners. The
-  const ellipseScore = trimmedRadialDev / diag;
-  if (polygon && (!ellipseValid || polygon.score <= ellipseScore * 0.85)) {
-    return finish(polygon.kind, polygon.verts, polygon.score);
+  // and sits far inside its fitted ellipse at the corners.
+  //
+  // The quadrilateral must beat a plausible ellipse on score, by a
+  // margin the stroke's own corner evidence sets: straight runs and
+  // turning concentrated at four corners (a rounded square, or a
+  // small answer-box square whose wobble is large against its size)
+  // let it win at 0.95× the ellipse's score, while curvature spread
+  // all the way round (a squarish hand circle, whose sides flattened
+  // where the hand turned) makes it win at 0.5× or not at all. It never
+  // wins merely because the ellipse missed the stricter validity
+  // bar — that was the tilted/noisy circle becoming a rectangle.
+  if (polygon) {
+    const margin = polygon.kind === "rectangle"
+      ? 0.5 + 0.45 * cornerEvidence(sampled)
+      : 0.85;
+    if (!ellipsePlausible || polygon.score <= ellipseScore * margin) {
+      return finish(polygon.kind, polygon.verts, polygon.score);
+    }
   }
-  if (ellipseValid) {
+  if (ellipseValid || ellipsePlausible) {
     // Near-circular snaps to a true circle; a deliberate ellipse
-    // keeps its radii.
+    // keeps its radii and the tilt the hand gave it.
     const ratio = radiusX / radiusY;
     if (ratio >= 0.88 && ratio <= 1.14) {
       const r = (radiusX + radiusY) / 2;
@@ -732,7 +957,12 @@ function recognizePrepared(raw: Pt[], safeAspect: number): SmartShape | null {
     const steps = 72;
     for (let i = 0; i <= steps; i += 1) {
       const t = (i / steps) * 2 * Math.PI;
-      ring.push({ x: centre.x + Math.cos(t) * radiusX, y: centre.y + Math.sin(t) * radiusY });
+      const u = Math.cos(t) * radiusX;
+      const v = Math.sin(t) * radiusY;
+      ring.push({
+        x: centre.x + u * fitCos - v * fitSin,
+        y: centre.y + u * fitSin + v * fitCos,
+      });
     }
     return finish("ellipse", ring, radialError);
   }
