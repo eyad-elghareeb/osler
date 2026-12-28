@@ -145,11 +145,11 @@ function rowsFromDatabase(bytes: Uint8Array): BundleRows {
     throw new BundleFileError("missing_tables", `the database has no ${missing} table - it is not a bundle database`);
   }
   return {
-    questions: asRows(questions.rows) as BundleRows["questions"],
-    answers: asRows(answers.rows) as BundleRows["answers"],
-    meta: asRows(tables.get("QuestionMeta")?.rows ?? []) as BundleRows["meta"],
-    subjects: asRows(tables.get("Subjects")?.rows ?? []) as BundleRows["subjects"],
-    systems: asRows(tables.get("Systems")?.rows ?? []) as BundleRows["systems"],
+    questions: asRows(questions.rows) as unknown as BundleRows["questions"],
+    answers: asRows(answers.rows) as unknown as BundleRows["answers"],
+    meta: asRows(tables.get("QuestionMeta")?.rows ?? []) as unknown as BundleRows["meta"],
+    subjects: asRows(tables.get("Subjects")?.rows ?? []) as unknown as BundleRows["subjects"],
+    systems: asRows(tables.get("Systems")?.rows ?? []) as unknown as BundleRows["systems"],
   };
 }
 
@@ -229,11 +229,11 @@ function fromJson(file: BundleFileInput): ParsedBundleFile {
   if (looksLikeBundleRows) {
     const manifest = (root.manifest && typeof root.manifest === "object" ? root.manifest : {}) as BundleManifest;
     const rows: BundleRows = {
-      questions: questions as BundleRows["questions"],
-      answers: (Array.isArray(root.answers) ? root.answers : []) as BundleRows["answers"],
-      meta: (Array.isArray(root.meta) ? root.meta : []) as BundleRows["meta"],
-      subjects: (Array.isArray(root.subjects) ? root.subjects : []) as BundleRows["subjects"],
-      systems: (Array.isArray(root.systems) ? root.systems : []) as BundleRows["systems"],
+      questions: questions as unknown as BundleRows["questions"],
+      answers: (Array.isArray(root.answers) ? root.answers : []) as unknown as BundleRows["answers"],
+      meta: (Array.isArray(root.meta) ? root.meta : []) as unknown as BundleRows["meta"],
+      subjects: (Array.isArray(root.subjects) ? root.subjects : []) as unknown as BundleRows["subjects"],
+      systems: (Array.isArray(root.systems) ? root.systems : []) as unknown as BundleRows["systems"],
     };
     return fromBundleRows(
       "bundle-json",
@@ -252,7 +252,7 @@ function fromJson(file: BundleFileInput): ParsedBundleFile {
     label,
     platform: typeof root.platform === "string" && root.platform.trim() ? root.platform.trim() : "file",
     fileName: file.name,
-    questions: questions as SourceQuestion[],
+    questions: questions as unknown as SourceQuestion[],
     refused: [],
     counts: { inFile: questions.length, mapped: questions.length, refused: 0, answers: 0, media: 0 },
     absent: null,

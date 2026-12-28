@@ -80,12 +80,12 @@ class Reader {
 
   /** A varint at `offset` inside `buf`: [value, bytes used]. */
   private varint(buf: Uint8Array, offset: number): [bigint, number] {
-    let value = 0n;
+    let value = BigInt(0);
     for (let i = 0; i < 9; i += 1) {
       if (offset + i >= buf.length) throw new SqliteReadError("corrupt", "varint runs past its page");
       const byte = buf[offset + i];
-      if (i === 8) return [(value << 8n) | BigInt(byte), 9];
-      value = (value << 7n) | BigInt(byte & 0x7f);
+      if (i === 8) return [(value << BigInt(8)) | BigInt(byte), 9];
+      value = (value << BigInt(7)) | BigInt(byte & 0x7f);
       if ((byte & 0x80) === 0) return [value, i + 1];
     }
     throw new SqliteReadError("corrupt", "varint is too long");
@@ -121,10 +121,10 @@ class Reader {
         case 0: values.push(null); break;
         case 1: case 2: case 3: case 4: case 5: case 6: {
           const len = [1, 2, 3, 4, 6, 8][type - 1];
-          let v = 0n;
-          for (const byte of take(len)) v = (v << 8n) | BigInt(byte);
-          const signBit = 1n << BigInt(len * 8 - 1);
-          if (v & signBit) v -= 1n << BigInt(len * 8);
+          let v = BigInt(0);
+          for (const byte of take(len)) v = (v << BigInt(8)) | BigInt(byte);
+          const signBit = BigInt(1) << BigInt(len * 8 - 1);
+          if (v & signBit) v -= BigInt(1) << BigInt(len * 8);
           values.push(v >= BigInt(Number.MIN_SAFE_INTEGER) && v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : v);
           break;
         }
