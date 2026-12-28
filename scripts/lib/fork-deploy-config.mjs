@@ -38,6 +38,12 @@ function replaceLine(toml, pattern, line, label) {
  */
 export function applyForkDeployConfig(toml, { siteUrl, workerName } = {}) {
   const worker = (workerName || "").trim();
+  // The workflow guard refuses osler-mu61 before any deploy step, but a
+  // manual deploy script run never passes through it. Refuse here too,
+  // at the one transform every generated config goes through.
+  if (/osler-mu61/i.test(worker) || /osler-mu61/i.test(siteUrl || "")) {
+    throw new Error("Refusing: SITE_URL or the worker name points at osler-mu61, which is off limits.");
+  }
   let out = toml;
 
   if (worker) {
