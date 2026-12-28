@@ -268,6 +268,52 @@ export function toSyncPushBody(body: Record<string, Record<string, any>>): Recor
  * echoing whole documents back on every push was pure payload. Per-kind
  * structural refusals ride the same envelope under `errors`.
  */
+/**
+ * The push baseline in ONE statement: every stored document's size row
+ * plus the `__quota__` snapshot the cross-kind fence CASes. These were
+ * two reads — the quota row first, alone, then the size scan beside the
+ * document batch — so every sync PUT paid a sequential round trip
+ * before its parallel reads could start. The fence proof the ordering
+ * carried survives the fold and tightens: one statement reads one
+ * snapshot, so a concurrent commit either lands before it (its bytes
+ * are in the scan and its token is the one read) or after it (it
+ * transitions the quota row, and this push's CAS fails). The marker
+ * column keeps a corrupt `__quota__` document row in the size rows and
+ * a NULL-token quota row present-but-zero, exactly as the two reads
+ * answered them.
+ */
+export async function readSyncPushBaseline(
+  db: D1Database,
+  userId: string,
+): Promise<{
+  quotaPresent: boolean;
+  quotaExpected: number;
+  sizeRows: Array<{ kind: string; raw_bytes: number }>;
+}> {
+  const rows = await db
+    .prepare(
+      `SELECT kind, raw_bytes, 0 AS is_quota, NULL AS quota_updated_at
+         FROM progress_documents WHERE user_id = ?
+       UNION ALL
+       SELECT '__quota__', NULL, 1, updated_at
+         FROM sync_document_snapshots WHERE user_id = ? AND kind = '__quota__'`,
+    )
+    .bind(userId, userId)
+    .all<{ kind: string; raw_bytes: number; is_quota: number; quota_updated_at: number | null }>();
+  let quotaPresent = false;
+  let quotaExpected = 0;
+  const sizeRows: Array<{ kind: string; raw_bytes: number }> = [];
+  for (const row of rows.results || []) {
+    if (row.is_quota) {
+      quotaPresent = true;
+      quotaExpected = Number(row.quota_updated_at) || 0;
+    } else {
+      sizeRows.push({ kind: row.kind, raw_bytes: row.raw_bytes });
+    }
+  }
+  return { quotaPresent, quotaExpected, sizeRows };
+}
+
 export type SyncPushResponse = Record<string, { updatedAt: number }> & { errors?: Record<string, string> };
 
 export async function applySyncPush(
@@ -315,30 +361,29 @@ export async function applySyncPush(
     throw new SyncPushError(400, { error: "Invalid progress document", kindErrors });
   }
   // Fetch the storage budget and every in-flight document in parallel, in
-  // two statements total however many kinds the push carries: the size
-  // scan, and the batch reader the pull path already uses. Each kind used
-  // to be fetched with its own SELECT here, and segmented kinds were then
-  // re-read — payloads and gunzip included — for the unchanged-segment
-  // comparison below, which the batch reader now answers from the rows it
-  // already decoded (`storedJson`).
+  // two statements total however many kinds the push carries: the folded
+  // baseline (size scan + quota snapshot, readSyncPushBaseline), and the
+  // batch reader the pull path already uses. Each kind used to be fetched
+  // with its own SELECT here, and segmented kinds were then re-read —
+  // payloads and gunzip included — for the unchanged-segment comparison
+  // below, which the batch reader now answers from the rows it already
+  // decoded (`storedJson`).
   // Cross-kind quota fence. The projection below is computed from the
   // size scan, but the per-kind claims only fence same-kind racers:
   // concurrent pushes on disjoint kinds each projected against the same
   // baseline and all committed (~12x the ceiling worst case). Every
   // document-writing batch therefore CASes a per-user `__quota__`
-  // snapshot row, and the row is read BEFORE the size scan — that
-  // ordering is the proof: any commit after this read transitions the
-  // row and fails our CAS; any commit before it is inside the scan.
-  const quotaRow = await syncDb(env, syncShard)
-    .prepare("SELECT updated_at FROM sync_document_snapshots WHERE user_id = ? AND kind = '__quota__'")
-    .bind(user.id).first<{ updated_at: number }>();
-  const quotaExpected = Number(quotaRow?.updated_at) || 0;
-  const quotaToken = Math.max(now(), quotaExpected + 1);
-  const quotaClaimKind = `__claim__:__quota__:${id()}`;
-  const [sizeRows, current] = await Promise.all([
-    syncDb(env, syncShard).prepare("SELECT kind, raw_bytes FROM progress_documents WHERE user_id = ?").bind(user.id).all<{ kind: string; raw_bytes: number }>(),
+  // snapshot row, read in the same statement as the size scan — one
+  // snapshot is the proof: any commit after it transitions the row and
+  // fails our CAS; any commit before it is inside the scan.
+  const [baseline, current] = await Promise.all([
+    readSyncPushBaseline(syncDb(env, syncShard), user.id),
     getDocumentsBatch(env, user, pushKinds),
   ]);
+  const { quotaPresent, quotaExpected } = baseline;
+  const sizeRows = { results: baseline.sizeRows };
+  const quotaToken = Math.max(now(), quotaExpected + 1);
+  const quotaClaimKind = `__claim__:__quota__:${id()}`;
   const currentByKind = new Map<string, { records: Record<string, any>; updatedAt: number }>(
     pushKinds.map((kind) => [kind, current.docs[kind] ?? { records: {}, updatedAt: 0 }]),
   );
@@ -571,11 +616,11 @@ export async function applySyncPush(
   // a partial commit could land the growth half of a net-shrink push).
   // No-op/empty pushes claim nothing.
   const quotaStatements: D1PreparedStatement[] = snapshotClaims.length ? [
-    ...(quotaRow ? [] : [syncDb(env, syncShard).prepare("INSERT INTO sync_document_snapshots (user_id, kind, updated_at) VALUES (?, '__quota__', ?) ON CONFLICT(user_id, kind) DO NOTHING").bind(user.id, quotaExpected)]),
+    ...(quotaPresent ? [] : [syncDb(env, syncShard).prepare("INSERT INTO sync_document_snapshots (user_id, kind, updated_at) VALUES (?, '__quota__', ?) ON CONFLICT(user_id, kind) DO NOTHING").bind(user.id, quotaExpected)]),
     syncDb(env, syncShard).prepare("UPDATE sync_document_snapshots SET updated_at = ? WHERE user_id = ? AND kind = '__quota__' AND updated_at = ?").bind(quotaToken, user.id, quotaExpected),
     syncDb(env, syncShard).prepare("INSERT INTO sync_document_snapshots (user_id, kind, updated_at) SELECT ?, ?, ? WHERE changes() = 1").bind(user.id, quotaClaimKind, quotaToken),
   ] : [];
-  const quotaUpdateIndex = quotaRow ? 0 : 1;
+  const quotaUpdateIndex = quotaPresent ? 0 : 1;
   if (snapshotClaims.length) claimCleanupStatements.push(syncDb(env, syncShard).prepare("DELETE FROM sync_document_snapshots WHERE user_id = ? AND kind = ?").bind(user.id, quotaClaimKind));
   if (snapshotStatements.length || statements.length || retiredCleanup.length) {
     const results = await syncDb(env, syncShard).batch([...quotaStatements, ...snapshotStatements, ...statements, ...claimCleanupStatements, ...retiredCleanup]);
