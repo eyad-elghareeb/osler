@@ -165,10 +165,26 @@ describe("resolveGuestClaim", () => {
     expect(await resolveGuestClaim(env, { ...base, namedCohort: "batch-z" })).toEqual({ ok: false, code: "cohort_unknown" });
   });
 
-  it("takes the instance's batch when the guest names none, without a read", async () => {
-    const { env, calls } = envWith(null);
+  it("takes the instance's batch when a fresh guest names none, after one registry read", async () => {
+    // Naming none is still a FIRST claim on the instance batch: the guest
+    // holds no credential carrying it, so it is checked like a named one.
+    // Omitting the name must not be a way around a closed default batch.
+    const { env, calls } = envWith(openBatch("batch-a"));
     expect(await resolveGuestClaim(env, base)).toEqual({ ok: true, cohort: "batch-a", semester: null });
-    expect(calls).toHaveLength(0);
+    expect(calls).toEqual([[null, "batch-a"]]);
+  });
+
+  it("refuses a fresh unnamed guest when the instance's batch is closed or archived", async () => {
+    for (const row of [{ ...openBatch("batch-a"), cohort_guest_open: 0 }, { ...openBatch("batch-a"), cohort_status: "archived" }]) {
+      const { env, calls } = envWith(row);
+      expect(await resolveGuestClaim(env, base)).toEqual({ ok: false, code: "cohort_guest_closed" });
+      expect(calls).toHaveLength(1);
+    }
+  });
+
+  it("refuses a fresh unnamed guest when the instance's batch is not in the registry", async () => {
+    const { env } = envWith(null);
+    expect(await resolveGuestClaim(env, base)).toEqual({ ok: false, code: "cohort_unknown" });
   });
 
   it("accepts a semester the registry opens to guests", async () => {
@@ -188,6 +204,16 @@ describe("resolveGuestClaim", () => {
     const { env, calls } = envWith(null);
     const claim = await resolveGuestClaim(env, { ...base, carriedCohort: "batch-b", carriedSemester: "sem-7" });
     expect(claim).toEqual({ ok: true, cohort: "batch-b", semester: "sem-7" });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("renews a carried claim on the instance's batch without a read, even unnamed", async () => {
+    // The renewal grace the fresh-mint check must not eat: a credential
+    // minted before the default batch closed keeps renewing until it
+    // lapses, exactly as a named carried claim does. The stub answering
+    // null proves the registry is never consulted.
+    const { env, calls } = envWith(null);
+    expect(await resolveGuestClaim(env, { ...base, carriedCohort: "batch-a" })).toEqual({ ok: true, cohort: "batch-a", semester: null });
     expect(calls).toHaveLength(0);
   });
 });
