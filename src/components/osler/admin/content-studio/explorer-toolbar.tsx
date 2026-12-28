@@ -21,7 +21,7 @@ import {
   ChevronLeft, ChevronRight, ArrowUp, RefreshCw, Search,
   LayoutGrid, List as ListIcon, ListTree, FolderPlus, FilePlus, Upload,
   Plus, Sparkles, Loader2, Home, PanelLeft, PanelRight, MoreHorizontal,
-  Trash2, Filter, FolderSearch, Copy, X, Pin, PinOff, ArchiveRestore, FileText,
+  Trash2, FolderSearch, Copy, X, Pin, PinOff, ArchiveRestore, FileText, ChevronDown,
   Folder,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -32,7 +32,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
   Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
@@ -197,11 +197,10 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
       <TooltipProvider>
         <Tooltip>
           <TooltipTrigger asChild>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Filter className="size-3.5 shrink-0 text-muted-foreground" />
+            <div className="flex shrink-0 items-center">
               <Select value={statusFilter} onValueChange={(v) => onStatusFilterChange(v as StatusFilter)}>
                 <SelectTrigger
-                  className="h-8 w-28 sm:w-36 shrink-0 text-xs bg-background/50"
+                  className="h-8 w-28 shrink-0 text-xs bg-background/50"
                   aria-label={t("admin.studio.filterLabel")}
                 >
                   <SelectValue />
@@ -270,8 +269,9 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
         </span>
       )}
 
-      {/* More actions (admin only) — overflow for secondary commands */}
-      {canManage && (
+      {/* More actions — the open folder's own actions and the maintenance
+          sweeps, grouped under labels. Creation lives in the Add menu. */}
+      {(canManage || folderPin || folderIcon) && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button size="iconSm" variant="ghost" aria-label={t("admin.studio.moreActions")}>
@@ -279,9 +279,25 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={onNewFile}>
-              <FilePlus className="me-2 size-3.5" /> {t("admin.studio.newFile")}
-            </DropdownMenuItem>
+            {(folderPin || folderIcon) && (
+              <>
+                <DropdownMenuLabel>{t("admin.studio.folderActions")}</DropdownMenuLabel>
+                {folderIcon && (
+                  <DropdownMenuItem onClick={folderIcon.onPick}>
+                    {(() => { const Icon = folderIconComponent(folderIcon.icon) ?? Folder; return <Icon className="me-2 size-3.5" />; })()}
+                    {t("admin.studio.folderIcon.open")}
+                  </DropdownMenuItem>
+                )}
+                {folderPin && (
+                  <DropdownMenuItem onClick={folderPin.onToggle}>
+                    {folderPin.pinned ? <PinOff className="me-2 size-3.5" /> : <Pin className="me-2 size-3.5" />}
+                    {t(folderPin.pinned ? "admin.studio.unpinFolder" : "admin.studio.pinFolder")}
+                  </DropdownMenuItem>
+                )}
+                {canManage && <DropdownMenuSeparator />}
+              </>
+            )}
+            {canManage && <DropdownMenuLabel>{t("admin.studio.maintenance")}</DropdownMenuLabel>}
             {onRegenerateManifests && (
               <DropdownMenuItem onClick={onRegenerateManifests} disabled={regenerating}>
                 {regenerating ? (
@@ -341,43 +357,47 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
         </DropdownMenu>
       )}
 
-      {/* Divider before primary actions */}
-      <div className="hidden sm:block h-5 w-px shrink-0 bg-border" />
-
-      {/* Primary actions. Every one of these writes straight to the content
-          R2 bucket, which the Worker gates behind isAdmin -- so all three
-          are behind `canManage`. Upload used to sit outside that gate and
-          handed a content_admin a button that 403'd on click. */}
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        {canManage && (
-          <>
-            <Button size="sm" variant="outline" onClick={onUpload} title={t("admin.studio.uploadTip")} className="h-8 shadow-2xs">
-              <Upload className="size-3.5 text-muted-foreground" />
-              <span className="hidden lg:inline">{t("admin.studio.upload")}</span>
+      {/* One Add menu for every way content arrives — new content, a new
+          folder, an upload, a bundle or PDF import, an empty file. Five
+          separate buttons crowded the row; the menu keeps each one a
+          labelled tap away. All of these write to the content bucket, so
+          the whole menu sits behind canManage, as the buttons did. */}
+      {canManage && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="sm" className="h-8 shrink-0 gap-1 shadow-2xs font-medium" aria-label={t("admin.studio.add")}>
+              <Plus className="size-3.5" />
+              <span className="hidden sm:inline">{t("admin.studio.add")}</span>
+              <ChevronDown className="size-3 opacity-70" />
             </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onClick={onNewContent}>
+              <Plus className="me-2 size-3.5" /> {t("admin.studio.newContent")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={onNewFolder}>
+              <FolderPlus className="me-2 size-3.5" /> {t("admin.studio.newFolder")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={onUpload}>
+              <Upload className="me-2 size-3.5" /> {t("admin.studio.upload")}
+            </DropdownMenuItem>
             {onImport && (
-              <Button size="sm" variant="outline" onClick={onImport} title={t("admin.studio.importBundleTip")} className="h-8 shadow-2xs">
-                <ArchiveRestore className="size-3.5 text-muted-foreground" />
-                <span className="hidden lg:inline">{t("admin.studio.importBundle")}</span>
-              </Button>
+              <DropdownMenuItem onClick={onImport}>
+                <ArchiveRestore className="me-2 size-3.5" /> {t("admin.studio.importBundle")}
+              </DropdownMenuItem>
             )}
             {onPdfImport && (
-              <Button size="sm" variant="outline" onClick={onPdfImport} title={t("admin.studio.pdfImportTip")} className="h-8 shadow-2xs">
-                <FileText className="size-3.5 text-muted-foreground" />
-                <span className="hidden lg:inline">{t("admin.studio.pdfImport")}</span>
-              </Button>
+              <DropdownMenuItem onClick={onPdfImport}>
+                <FileText className="me-2 size-3.5" /> {t("admin.studio.pdfImport")}
+              </DropdownMenuItem>
             )}
-            <Button size="sm" variant="outline" onClick={onNewFolder} title={t("admin.studio.newFolderTip")} className="h-8 shadow-2xs">
-              <FolderPlus className="size-3.5 text-muted-foreground" />
-              <span className="hidden lg:inline">{t("admin.studio.newFolder")}</span>
-            </Button>
-            <Button size="sm" onClick={onNewContent} title={t("admin.studio.newContentTip")} className="h-8 shadow-2xs font-medium">
-              <Plus className="size-3.5" />
-              <span className="hidden lg:inline">{t("admin.studio.newContent")}</span>
-            </Button>
-          </>
-        )}
-      </div>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={onNewFile}>
+              <FilePlus className="me-2 size-3.5" /> {t("admin.studio.newFile")}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
 
       {/* Detail toggle */}
       <IconActionButton
@@ -387,28 +407,6 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
         onClick={onToggleDetail}
         className={detailOpen ? "text-primary-bright bg-primary/10" : "text-muted-foreground"}
       />
-      {/* The open folder's icon — the same choice the MCP exposes to agents,
-          made here for a human. It shows the current glyph, so the toolbar
-          doubles as the folder's identity at a glance. */}
-      {folderIcon && (
-        <IconActionButton
-          icon={folderIconComponent(folderIcon.icon) ?? Folder}
-          label={t("admin.studio.folderIcon.open")}
-          size="iconSm"
-          onClick={folderIcon.onPick}
-          className={folderIcon.icon ? "text-primary-bright bg-primary/10" : "text-muted-foreground"}
-        />
-      )}
-      {/* Pin the open folder for quick access (rail shortcuts) */}
-      {folderPin && (
-        <IconActionButton
-          icon={folderPin.pinned ? PinOff : Pin}
-          label={t(folderPin.pinned ? "admin.studio.unpinFolder" : "admin.studio.pinFolder")}
-          size="iconSm"
-          onClick={folderPin.onToggle}
-          className={folderPin.pinned ? "text-primary-bright bg-primary/10" : "text-muted-foreground"}
-        />
-      )}
     </div>
   );
 }

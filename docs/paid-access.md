@@ -147,7 +147,11 @@ admin takes payment outside the app (bank transfer, InstaPay, cash) and flips th
 entitlement by hand. That makes `POST /v1/admin/entitlements` a payment endpoint
 in everything but name, and it is treated as one:
 
-- **Admin only.** `isAdmin(session)`, the same check the config route uses.
+- **Admin only, scoped like the people routes.** The instance admin acts
+  everywhere; a `batch_admin` grants and revokes only inside a batch they
+  manage, for a student in that batch (see the Users section below).
+  Rewriting what the instance sells (`PUT /v1/admin/billing/plans`) stays
+  an instance act.
 - **Audited.** `grant_entitlement`, `extend_entitlement` and `revoke_entitlement`
   are written to `admin_audit`, the hash-chained log, with the actor, the
   subject, the plan or pack, the expiry and the note. A grant with no record is
@@ -510,3 +514,26 @@ assumed. Known remaining gap, deliberately not in this round: client
 sync progress documents are keyed by pack uid globally, so the same uid
 in two cohorts shares local progress (server attempt/score tables are
 scoped).
+
+## Activating paid items from Users (2026-12-28)
+
+A student's page in admin Users carries a Paid access section under the
+cohort checklist: every plan (with its answers, voice minutes and
+bundled packs) and every pack sold on its own is a switch, flipped
+immediately for that student — no typing a student id into the billing
+form. The scope selector above the switches says where a flip opens:
+one of the student's cohorts, one semester inside it, or everywhere.
+Each switch reflects the grant at exactly the chosen scope; when the
+item is already open there through another grant (global, cohort-wide,
+a plan bundle) the row says so, and the grant list under the switches
+labels every live grant with its scope and subject.
+
+The Worker confines a `batch_admin` to that shape: they read the plan
+catalog and their own students' access, grant only scoped to a batch
+they manage for a student in it, and revoke only grants sold for their
+batch. A global grant, another batch's grant and another batch's
+student are refused, and the access view (`allScopes=1`, the toggles'
+read) never shows a grant scoped to an unmanaged batch — a global user
+grant is shown read-only, because it opens content for their student
+too. Every flip is the same audited grant/revoke as the billing form;
+the revoke record names the row it killed.
