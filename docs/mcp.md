@@ -83,8 +83,11 @@ batches and by-id reads in another batch are refused. New drafts/packs stamp
 the active cohort and semester, or a validated `semesterId` inside that
 cohort. People/invites/access tools filter to the actor's batches;
 `create_semester`, `list_staff_grants`, `grant_staff` and
-`revoke_staff_grant` mirror the panel, strictly downward. Config, audit,
-analytics and tickets remain instance-only.
+`revoke_staff_grant` mirror the panel, strictly downward. Ticket triage (`list_tickets` / `get_ticket` / `update_ticket`) answers
+for the batches the token's owner manages — the batch stamped on the
+support thread at filing — and published-content deletion follows publish
+rights in the row's batch. Config, audit and analytics remain
+instance-only.
 
 ### `admin` — unrestricted (trusted agents only)
 

@@ -2898,15 +2898,23 @@ export function normalizeGradingCsv(text: string): { grades: Array<{ attemptId: 
 /** Cheap exam counters for the admin dashboard stats endpoint. Each query
  *  is an indexed COUNT on the exams DB and degrades to zero on an older
  *  worker or missing tables. */
-export async function examAdminStats(env: ExamEnv): Promise<{ activeExams: number; pendingGrading: number }> {
+export async function examAdminStats(env: ExamEnv, batches?: string[] | null): Promise<{ activeExams: number; pendingGrading: number }> {
   try {
     if (!examsAvailable(env)) return { activeExams: 0, pendingGrading: 0 };
     const db = examDb(env);
+    // A scoped admin's dashboard counts their batches' exams only; a
+    // legacy NULL cohort reads as the default batch, as everywhere else.
+    const scoped = batches !== undefined && batches !== null;
+    const marks = scoped ? batches.map(() => "?").join(", ") || "NULL" : "";
+    const examClause = scoped ? ` AND COALESCE(NULLIF(trim(cohort_id), ''), 'default') IN (${marks})` : "";
+    const pendingClause = scoped
+      ? ` AND exam_id IN (SELECT id FROM exams WHERE COALESCE(NULLIF(trim(cohort_id), ''), 'default') IN (${marks}))`
+      : "";
     const row = await db.prepare(
       `SELECT
-         (SELECT COUNT(*) FROM exams WHERE status = 'active') AS active,
-         (SELECT COUNT(*) FROM exam_attempts WHERE grading_status = 'pending' AND status IN ('submitted','expired')) AS pending`,
-    ).first<{ active: number; pending: number }>();
+         (SELECT COUNT(*) FROM exams WHERE status = 'active'${examClause}) AS active,
+         (SELECT COUNT(*) FROM exam_attempts WHERE grading_status = 'pending' AND status IN ('submitted','expired')${pendingClause}) AS pending`,
+    ).bind(...(scoped ? [...batches, ...batches] : [])).first<{ active: number; pending: number }>();
     return { activeExams: Number(row?.active ?? 0), pendingGrading: Number(row?.pending ?? 0) };
   } catch {
     return { activeExams: 0, pendingGrading: 0 };

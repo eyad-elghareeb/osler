@@ -11,7 +11,7 @@ export default function AdminTicketsPage() {
   const { t } = useI18n();
 
   return (
-    <AdminRouteGuard requireSuperAdmin>
+    <AdminRouteGuard requireBatchAdmin>
       <RouteReady />
       <AdminPageFrame
         title={t("admin.nav.tickets")}
