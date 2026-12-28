@@ -61,6 +61,8 @@ import { loadActorScope, type ActorScope } from "./staff-scope";
 import { allowanceForPlan, readEntitlementsForUser, resolveAccess, type ResolvedAccess } from "./entitlements";
 import {
   AI_FEATURES,
+  AI_PROVIDERS,
+  CUSTOM_PROVIDER_ID,
   DEFAULT_VOICE,
   allowanceChecks,
   allowanceFor,
@@ -1728,6 +1730,21 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
       return json({ error: "baseUrl and providerId must be strings", models: [] }, 400, origin, log);
     }
     if (!baseUrl) return json({ error: "baseUrl is required", models: [] }, 400, origin, log);
+    // Discovery names a CUSTOM provider, never a built-in: the AI
+    // worker attaches that provider's instance key to the fetch, so a
+    // built-in id here would aim a write-only key at a named host.
+    // The seam enforces the same rule; this door refuses first so the
+    // admin hears it as their input, not a provider failure.
+    if (providerId && (!CUSTOM_PROVIDER_ID.test(providerId) || AI_PROVIDERS.includes(providerId))) {
+      return json({ error: "providerId must name a custom provider", models: [] }, 400, origin, log);
+    }
+    // A key may ride to the named host, so the act is audited like a
+    // key save is — origin only, never the full URL an admin typed.
+    let baseOrigin = "";
+    try { baseOrigin = new URL(baseUrl).origin; } catch { /* the AI worker refuses it below */ }
+    await ctx.auditLog(env, ctx.session.user.id, "ai_discover_models", null, {
+      provider: providerId || null, baseOrigin: baseOrigin || null,
+    }, log);
     const response = await callAiWorker(env, "/discover", {
       method: "POST",
       body: JSON.stringify({ baseUrl, providerId }),
