@@ -65,7 +65,7 @@ import { MAX_UPLOAD_BYTES, MULTIPART_DEFAULT_PART_BYTES, MULTIPART_MAX_PARTS, MU
 import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
 import { billingSettings, cohortSettings, invalidateWorkerPlan, isPaidPlan, validateInstanceConfig } from "./worker-plan";
 import { loadAccessSettings } from "./request-scope";
-import { grantView, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, parseGrantInput, targetIsCohortMember, type ActorScope } from "./staff-scope";
+import { grantView, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, parseGrantInput, targetIsCohortMember, ticketCohortPredicate, usersCohortPredicate, type ActorScope } from "./staff-scope";
 import { decideSemesterRequest, isMissingSemesterRequestsTable, listSemesterRequests, pendingSemesterRequestsScope, semesterRequestBatches } from "./semester-requests";
 import { parseWebhookEvents, validGatewayBaseUrl, validWebhookUrl, WEBHOOK_EVENT_NAMES } from "./webhook-url";
 // ─── Admin helpers ───────────────────────────────────────────────────────────
@@ -322,6 +322,47 @@ export async function readAdminStatsCore(db: D1Database, nowMs: number): Promise
   };
 }
 
+/**
+ * The same dashboard counts, confined to a batch_admin's batches:
+ * people by live membership, content and tickets by their cohort
+ * predicates. Guest presence carries no cohort, so a scoped admin
+ * reads zero guests rather than the instance's anonymous tier.
+ */
+export async function readScopedStatsCore(db: D1Database, nowMs: number, batches: string[]): Promise<AdminStatsCore> {
+  const people = usersCohortPredicate(batches);
+  const tickets = ticketCohortPredicate(batches);
+  const marks = batches.map(() => "?").join(", ") || "NULL";
+  const row = await db.prepare(
+    `SELECT
+       (SELECT COUNT(*) FROM users WHERE 1 = 1${people.clause}) AS user_count,
+       (SELECT COUNT(*) FROM sessions s JOIN users ON users.id = s.user_id
+         WHERE s.revoked_at IS NULL AND s.expires_at > ?${people.clause}) AS session_count,
+       (SELECT COUNT(*) FROM content_objects WHERE cohort_id IN (${marks})) AS content_total,
+       (SELECT COUNT(*) FROM content_objects WHERE cohort_id IN (${marks}) AND status = 'pending') AS pending,
+       (SELECT COUNT(*) FROM content_objects WHERE cohort_id IN (${marks}) AND status = 'published') AS published,
+       (SELECT COUNT(*) FROM content_objects WHERE cohort_id IN (${marks}) AND status = 'draft') AS draft,
+       (SELECT COUNT(*) FROM support_tickets t WHERE t.deleted_at IS NULL AND t.status IN ('open', 'in_progress')${tickets.clause}) AS ticket_active,
+       (SELECT COUNT(*) FROM support_tickets t WHERE t.deleted_at IS NULL${tickets.clause}) AS ticket_total,
+       (SELECT MIN(t.updated_at) FROM support_tickets t WHERE t.deleted_at IS NULL AND t.status IN ('open', 'in_progress')${tickets.clause}) AS stalest_at`,
+  ).bind(
+    ...people.params, nowMs, ...people.params,
+    ...batches, ...batches, ...batches, ...batches,
+    ...tickets.params, ...tickets.params, ...tickets.params,
+  ).first<Record<string, number | null>>();
+  return {
+    userCount: Number(row?.user_count ?? 0),
+    sessionCount: Number(row?.session_count ?? 0),
+    contentCount: Number(row?.content_total ?? 0),
+    pendingCount: Number(row?.pending ?? 0),
+    publishedCount: Number(row?.published ?? 0),
+    draftCount: Number(row?.draft ?? 0),
+    guestCount: 0,
+    ticketCount: Number(row?.ticket_active ?? 0),
+    ticketTotalCount: Number(row?.ticket_total ?? 0),
+    stalestActiveTicketAt: row?.stalest_at ?? null,
+  };
+}
+
 export async function handleAdmin(request: Request, env: Env, session: Session, url: URL, origin: string, log: Logger, ctx: ExecutionContext): Promise<Response | null> {
   const path = url.pathname;
   // The family is a segment, not a string prefix: /v1/adminXYZ is an unknown
@@ -408,7 +449,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
    * searchable one) and answers with what actually landed, so an admin can tell
    * "indexed 412 questions" apart from "it quietly did nothing". */
   if (pathUnder(path, "/v1/admin/search")) {
-    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
     if (request.method === "GET" && path === "/v1/admin/search/status") {
       // The ceiling is the free plan's by default; a paid instance sets
       // D1_SIZE_CEILING_MB so the warning keeps meaning something.
@@ -804,20 +845,26 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     }, capabilities: {
       manageUsers: anyBatch, manageContent: actor.isStaff,
       approveContent: anyBatch, publishDirect: anyBatch,
-      viewStats: actor.isInstance, viewAudit: actor.isInstance, manageSessions: anyBatch,
+      // Stats are cohort-counted for a scoped admin (their batches only),
+      // so the dashboard is a batch surface; audit has no cohort
+      // dimension and stays instance-only.
+      viewStats: anyBatch, viewAudit: actor.isInstance, manageSessions: anyBatch,
       // Bulk storage: adopt-folder, backfill, copy-prefix, gc-orphans,
-      // discard-staged, manifest rebuilds. Every one of these writes straight
-      // to the content R2 bucket and is gated behind isAdmin on the route, so
-      // the studio needs its own name for it — gating these on `manageUsers`
-      // was a proxy that read as a coincidence and would break silently if the
+      // discard-staged, manifest rebuilds. Every one writes straight to
+      // the content R2 bucket — through the cohort-scoped bucket view,
+      // so publish-tier in a batch is confined to that batch's prefix
+      // and the routes gate on exactly that. The studio needs its own
+      // name for it — gating these on `manageUsers` was a proxy that
+      // read as a coincidence and would break silently if the
       // capability set were ever split.
-      bulkStorage: actor.isInstance,
-      // The instance-owner surfaces: users, audit, billing, access, pipeline,
-      // health, email, announcements, exams, tickets, curriculum, analytics.
-      // Every one is gated behind isAdmin on its route, and the admin nav used
-      // to say `isAdmin` itself. One flag for the group, for the same reason
-      // `bulkStorage` exists: a gate that names the thing it needs does not
-      // read as a coincidence, and the nav stops caring what a role is called.
+      bulkStorage: anyBatch,
+      // The instance-owner surfaces: audit, analytics, health, email,
+      // config, billing plans, AI settings. Every one is gated behind
+      // isAdmin on its route, and the admin nav used to say `isAdmin`
+      // itself. One flag for the group, for the same reason
+      // `bulkStorage` exists: a gate that names the thing it needs does
+      // not read as a coincidence, and the nav stops caring what a role
+      // is called.
       manageInstance: actor.isInstance,
     },
     // The one `worker.*` fact the panel itself needs, projected as a single
@@ -1187,23 +1234,42 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     // badges statement as a third scalar subquery instead of a second
     // sequential read; an actor holding no batch spends no clause.
     const semesterScope = pendingSemesterRequestsScope(semesterRequestBatches(actor));
+    // The ticket badge counts the queue this actor can actually work:
+    // every ticket for the instance admin, their batches' tickets for a
+    // batch_admin, none for a content_admin (no people tier).
+    const ticketScope = ticketCohortPredicate(actor.isInstance ? null : actor.manageBatches);
     type BadgeRow = { pending_count: number; open_ticket_count: number; semester_request_count?: number };
     let row: BadgeRow | null;
     try {
-      row = await env.DB.prepare(adminBadgesSql(cohort.clause, semesterScope?.sql))
-        .bind(...cohort.params, ...(semesterScope?.params ?? []))
+      row = await env.DB.prepare(adminBadgesSql(cohort.clause, semesterScope?.sql, ticketScope.clause))
+        .bind(...cohort.params, ...ticketScope.params, ...(semesterScope?.params ?? []))
         .first<BadgeRow>();
     } catch (error) {
-      // Pre-0061 database: no semester queue yet, so its count is zero
-      // and the other two badges still answer, exactly as the separate
-      // count read behaved.
-      if (!semesterScope || !isMissingSemesterRequestsTable(error)) throw error;
-      row = await env.DB.prepare(adminBadgesSql(cohort.clause)).bind(...cohort.params).first<BadgeRow>();
+      // A schema predating the ticket cohort stamp (no support_threads,
+      // or no thread_id/user_id on tickets) cannot answer the scoped
+      // ticket count; it reads zero and the other badges still answer.
+      const ticketSchemaMissing = !!ticketScope.clause
+        && /no such (table|column):\s*(support_threads|user_cohorts|t\.(thread_id|user_id))\b/i.test(error instanceof Error ? error.message : String(error));
+      if (ticketSchemaMissing) {
+        try {
+          row = await env.DB.prepare(adminBadgesSql(cohort.clause, semesterScope?.sql, " AND 1 = 0"))
+            .bind(...cohort.params, ...(semesterScope?.params ?? [])).first<BadgeRow>();
+        } catch (retryError) {
+          if (!semesterScope || !isMissingSemesterRequestsTable(retryError)) throw retryError;
+          row = await env.DB.prepare(adminBadgesSql(cohort.clause, undefined, " AND 1 = 0"))
+            .bind(...cohort.params).first<BadgeRow>();
+        }
+      } else {
+        // Pre-0061 database: no semester queue yet, so its count is zero
+        // and the other two badges still answer, exactly as the separate
+        // count read behaved.
+        if (!semesterScope || !isMissingSemesterRequestsTable(error)) throw error;
+        row = await env.DB.prepare(adminBadgesSql(cohort.clause, undefined, ticketScope.clause))
+          .bind(...cohort.params, ...ticketScope.params).first<BadgeRow>();
+      }
     }
     const semesterRequestCount = Number(row?.semester_request_count ?? 0);
-    // Tickets are an instance surface: a scoped admin's badge must not count
-    // another batch's support queue.
-    return json({ pendingCount: Number(row?.pending_count ?? 0), openTicketCount: actor.isInstance ? Number(row?.open_ticket_count ?? 0) : 0, semesterRequestCount, semesterRequests: semesterRequestCount }, 200, origin, log);
+    return json({ pendingCount: Number(row?.pending_count ?? 0), openTicketCount: Number(row?.open_ticket_count ?? 0), semesterRequestCount, semesterRequests: semesterRequestCount }, 200, origin, log);
   }
 
   /* ── Stats ──
@@ -1212,15 +1278,19 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
    * behind a 60s per-binding cache (admin-reads.ts). The payload is
    * unchanged; a count can lag a write by at most the TTL. */
   if (request.method === "GET" && path === "/v1/admin/stats") {
-    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
-    const cached = adminStatsCache.get(env.DB, "stats", now());
+    if (!actor.isInstance && !actor.manageBatches.length) return forbidden();
+    // The cache key names the scope: a scoped payload must never answer
+    // the instance admin (or another batch's admin) from the same slot.
+    const cacheKey = actor.isInstance ? "stats" : `stats:${[...actor.manageBatches].sort().join(",")}`;
+    const cached = adminStatsCache.get(env.DB, cacheKey, now());
     if (cached) return json(cached, 200, origin, log);
-    // The core counts are one statement (readAdminStatsCore); the
-    // exam counters stay beside it on their own database and degrade
-    // to zero when the tables are absent — an older Worker keeps working.
+    // The core counts are one statement (readAdminStatsCore, or its
+    // batch-confined twin); the exam counters stay beside it on their
+    // own database and degrade to zero when the tables are absent — an
+    // older Worker keeps working.
     const [core, exams] = await Promise.all([
-      readAdminStatsCore(env.DB, now()),
-      examAdminStats(env),
+      actor.isInstance ? readAdminStatsCore(env.DB, now()) : readScopedStatsCore(env.DB, now(), actor.manageBatches),
+      examAdminStats(env, actor.isInstance ? null : actor.manageBatches),
     ]);
     const payload = {
       userCount: core.userCount,
@@ -1239,7 +1309,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       activeExams: exams.activeExams,
       pendingGrading: exams.pendingGrading,
     };
-    adminStatsCache.set(env.DB, "stats", payload, now());
+    adminStatsCache.set(env.DB, cacheKey, payload, now());
     return json(payload, 200, origin, log);
   }
 
@@ -1344,14 +1414,29 @@ function parseAuditDetail(raw: unknown): unknown {
 
 /* ── Support tickets ── */
   if (pathUnder(path, "/v1/admin/tickets")) {
-    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    // A batch_admin works their own batches' queue; the ticket cohort
+    // predicate (thread stamp, else reporter membership) confines the
+    // list and every by-id read/write. A content_admin has no people
+    // tier and stays out.
+    if (!actor.isInstance && !actor.manageBatches.length) return forbidden();
+    const ticketScope = ticketCohortPredicate(actor.isInstance ? null : actor.manageBatches);
+    const ticketInScope = async (ticketId: string): Promise<boolean> => {
+      if (actor.isInstance) return true;
+      const row = await env.DB.prepare(`SELECT 1 AS ok FROM support_tickets t WHERE t.id = ?${ticketScope.clause}`)
+        .bind(ticketId, ...ticketScope.params).first<any>().catch(() => null);
+      return !!row;
+    };
     const ticketPatch = path.match(/^\/v1\/admin\/tickets\/([^/]+)$/);
     const ticketThread = path.match(/^\/v1\/admin\/tickets\/([^/]+)\/thread$/);
     if (request.method === "GET" && ticketThread) {
       const tid = safeDecodePathSegment(ticketThread[1]);
       const rows = await env.DB.prepare(
-        "SELECT * FROM support_tickets WHERE (thread_id = ? OR id = ?) AND deleted_at IS NULL ORDER BY created_at ASC"
-      ).bind(tid, tid).all();
+        `SELECT t.* FROM support_tickets t WHERE (t.thread_id = ? OR t.id = ?) AND t.deleted_at IS NULL${ticketScope.clause} ORDER BY t.created_at ASC`
+      ).bind(tid, tid, ...ticketScope.params).all();
+      // Fail closed: a scoped admin naming a thread outside their
+      // batches (or one that does not exist) gets the same refusal,
+      // never an empty list that reads as "no such conversation".
+      if (!actor.isInstance && !(rows.results || []).length) return forbidden();
       return json({ tickets: (rows.results || []).map(mapTicketRow) }, 200, origin, log);
     }
     if (request.method === "PATCH" && ticketPatch) {
@@ -1372,6 +1457,7 @@ function parseAuditDetail(raw: unknown): unknown {
       const tid = safeDecodePathSegment(ticketPatch[1]);
       const existing = await env.DB.prepare("SELECT * FROM support_tickets WHERE id = ?").bind(tid).first<any>();
       if (!existing || existing.deleted_at) return json({ error: "Ticket not found" }, 404, origin, log);
+      if (!(await ticketInScope(tid))) return forbidden();
       if (expectedVersion !== Number(existing.version ?? 1)) {
         return json({ error: "Ticket changed; reload before saving" }, 409, origin, log);
       }
@@ -1404,6 +1490,7 @@ function parseAuditDetail(raw: unknown): unknown {
       const tid = safeDecodePathSegment(ticketPatch[1]);
       const existing = await env.DB.prepare("SELECT status, thread_id, deleted_at, version FROM support_tickets WHERE id = ?").bind(tid).first<{ status: string; thread_id: string | null; deleted_at: number | null; version: number | null }>();
       if (!existing || existing.deleted_at) return json({ error: "Ticket not found" }, 404, origin, log);
+      if (!(await ticketInScope(tid))) return forbidden();
       const existingThreadId = existing.thread_id ?? tid;
       if (existing.status !== "resolved") return json({ error: "Only resolved tickets can be deleted" }, 409, origin, log);
       const t = now();
@@ -1448,10 +1535,10 @@ function parseAuditDetail(raw: unknown): unknown {
       const limit = limitParam ?? 25;
       const offset = (page - 1) * limit;
       const activeOnly = statusParam === "active";
-      const where = activeOnly
+      const where = (activeOnly
         ? "WHERE t.status IN ('open', 'in_progress') AND t.deleted_at IS NULL"
-        : TICKET_STATUSES.has(statusParam) ? "WHERE t.status = ? AND t.deleted_at IS NULL" : "WHERE t.deleted_at IS NULL";
-      const binds: unknown[] = !activeOnly && TICKET_STATUSES.has(statusParam) ? [statusParam] : [];
+        : TICKET_STATUSES.has(statusParam) ? "WHERE t.status = ? AND t.deleted_at IS NULL" : "WHERE t.deleted_at IS NULL") + ticketScope.clause;
+      const binds: unknown[] = [...(!activeOnly && TICKET_STATUSES.has(statusParam) ? [statusParam] : []), ...ticketScope.params];
       // The filtered total and the open count are conditional
       // aggregates over one scan (admin-reads.ts), not two COUNT
       // statements over the same table.
@@ -1460,7 +1547,7 @@ function parseAuditDetail(raw: unknown): unknown {
         : TICKET_STATUSES.has(statusParam) ? " AND status = ?" : "";
       // Page and counts ride one statement (admin-reads.ts), empty
       // pages past the end included.
-      const ticketPage = await readAdminTicketPage(env.DB, { where, countsFilter, binds, limit, offset });
+      const ticketPage = await readAdminTicketPage(env.DB, { where, countsFilter, ticketClause: ticketScope.clause, binds, limit, offset });
       return json({
         items: ticketPage.rows.map(mapTicketRow),
         total: ticketPage.total,
@@ -1923,7 +2010,13 @@ function parseAuditDetail(raw: unknown): unknown {
     }
   }
 
-  /* ── Content ── */
+  /* ── Content ──
+   * The bulk/storage routes below gate on publish-tier in the RESOLVED
+   * cohort, not on the legacy admin role: env.CONTENT is already the
+   * cohort-scoped bucket view (tenants/<cohort>/, request-scope.ts), so
+   * a batch_admin's r2-keys/publish-staged/backfill can only ever name
+   * keys inside their own batch's prefix, exactly as the MCP publish
+   * tools already allowed. A content_admin still stages only. */
   if (pathUnder(path, "/v1/admin/content")) {
     if (!actor.isStaff) return forbidden();
     if (request.method === "POST" && path === "/v1/admin/content/upload-file") {
@@ -2358,7 +2451,7 @@ function parseAuditDetail(raw: unknown): unknown {
       }, 200, origin, log);
     }
     if (request.method === "GET" && path === "/v1/admin/content/r2-keys") {
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       // Absent lists the whole tree; prefix= used to do the same
@@ -2382,7 +2475,7 @@ function parseAuditDetail(raw: unknown): unknown {
       return json({ items: (listed.objects || []).map((o: any) => ({ key: o.key, size: o.size, uploaded: o.uploaded?.toISOString?.() ?? null })), cursor: listed.truncated ? listed.cursor : null }, 200, origin, log);
     }
     if (request.method === "DELETE" && path === "/v1/admin/content/r2-key") {
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const key = (url.searchParams.get("key") || "").trim();
@@ -2398,7 +2491,7 @@ function parseAuditDetail(raw: unknown): unknown {
       return json({ ok: true }, 200, origin, log);
     }
     if (request.method === "GET" && path === "/v1/admin/content/r2-content") {
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const key = (url.searchParams.get("key") || "").trim();
@@ -2455,7 +2548,7 @@ function parseAuditDetail(raw: unknown): unknown {
     // Same ledger as the publish itself, so a free instance checks a few files
     // per run and the screen says how many it managed.
     if (request.method === "POST" && path === "/v1/admin/content/pipeline/dry-run") {
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request).catch(bodyFallback(null));
@@ -2542,7 +2635,7 @@ function parseAuditDetail(raw: unknown): unknown {
     // back. The copy happens BEFORE the overwrite: an etag cannot be turned
     // back into an object.
     if (request.method === "POST" && path === "/v1/admin/content/publish-batch") {
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request);
@@ -2625,12 +2718,16 @@ function parseAuditDetail(raw: unknown): unknown {
     {
       const undoMatch = /^\/v1\/admin\/content\/batches\/([A-Za-z0-9_-]{1,64})\/undo$/.exec(path);
       if (undoMatch && request.method === "POST") {
-        if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+        if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
         if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         const batchId = undoMatch[1];
         const batch = await env.DB.prepare("SELECT * FROM content_publish_batches WHERE id = ?").bind(batchId).first<any>();
         if (!batch) return json({ error: "No such batch" }, 404, origin, log);
+        // No cohort on the row: a scoped admin undoes only their own
+        // runs (the bucket view already confines the bytes to their
+        // batch, but another admin's batch is not theirs to revert).
+        if (!actor.isInstance && batch.actor_id !== session.user.id) return forbidden();
         if (batch.status === "undone") return json({ error: "That batch is already undone" }, 409, origin, log);
         const rows = await env.DB.prepare("SELECT * FROM content_publish_batch_items WHERE batch_id = ?").bind(batchId).all<any>();
         const items = rows.results ?? [];
@@ -2709,12 +2806,16 @@ function parseAuditDetail(raw: unknown): unknown {
     }
 
     if (request.method === "GET" && path === "/v1/admin/content/batches") {
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
-      const rows = await env.DB.prepare("SELECT id, actor_id, created_at, files, published, failed, status, undone_at FROM content_publish_batches ORDER BY created_at DESC LIMIT 20").all<any>();
+      if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
+      // A publish batch row carries no cohort, so a scoped admin sees
+      // only their own runs; the instance admin keeps the whole list.
+      const rows = actor.isInstance
+        ? await env.DB.prepare("SELECT id, actor_id, created_at, files, published, failed, status, undone_at FROM content_publish_batches ORDER BY created_at DESC LIMIT 20").all<any>()
+        : await env.DB.prepare("SELECT id, actor_id, created_at, files, published, failed, status, undone_at FROM content_publish_batches WHERE actor_id = ? ORDER BY created_at DESC LIMIT 20").bind(session.user.id).all<any>();
       return json({ batches: rows.results ?? [] }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/publish-staged") {
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request);
@@ -2751,7 +2852,7 @@ function parseAuditDetail(raw: unknown): unknown {
       return json({ ok: true, published: outcome.published, remaining: outcome.remaining, complete: outcome.complete, failed: outcome.failed, failedKeys: outcome.failedKeys, skippedKeys: outcome.skippedKeys, manifestStale }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/discard-staged") {
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request);
@@ -2771,7 +2872,7 @@ function parseAuditDetail(raw: unknown): unknown {
       return json({ ok: true, deleted, remaining: discardRemaining, complete: discardRemaining === 0 }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/r2-rename") {
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request);
@@ -2820,7 +2921,7 @@ function parseAuditDetail(raw: unknown): unknown {
       return json({ ok: true, from, to, manifestStale }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/r2-folder") {
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request);
@@ -2856,7 +2957,7 @@ function parseAuditDetail(raw: unknown): unknown {
       return keys;
     };
     if (request.method === "POST" && path === "/v1/admin/content/r2-delete-prefix") {
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request);
@@ -2933,7 +3034,7 @@ function parseAuditDetail(raw: unknown): unknown {
       return json({ ok: true, deleted, remaining, complete, manifestStale }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/r2-rename-prefix") {
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request);
@@ -3009,7 +3110,7 @@ function parseAuditDetail(raw: unknown): unknown {
       return json({ ok: true, moved, skippedLongKeys, remaining, complete, manifestStale }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/backfill") {
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
 
       // Optional folder scope: { prefix: "content-files/qbank/cardio/", limit: 20 }.
@@ -3191,7 +3292,7 @@ function parseAuditDetail(raw: unknown): unknown {
       return json({ ok: true, backfilled, existing, scanned, total: backfilled + existing, errors, complete, remaining: stoppedEarly ? 1 : 0, scope }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/gc-orphans") {
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const rows = await env.DB.prepare("SELECT r2_key_base FROM content_objects WHERE r2_key_base IS NOT NULL").all<any>();
       const referenced = new Set<string>();
@@ -3243,7 +3344,7 @@ function parseAuditDetail(raw: unknown): unknown {
     if (request.method === "POST" && path === "/v1/admin/content/verify-prefix") {
       // Read-only preflight for the rclone-first workflow (admin only):
       // confirms what an out-of-band upload actually landed before backfill.
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       let raw: any = {};
       try { raw = await readJson(request); } catch (error) { rethrowBodyRefusal(error); raw = {}; }
@@ -3296,7 +3397,7 @@ function parseAuditDetail(raw: unknown): unknown {
       return json({ ok: true, scope: scope.scope, category: scope.cat, keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, adopted, truncated, sample: dataFiles.slice(0, 20) }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/regenerate-manifest") {
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request);
       const cat = typeof body.category === "string" ? body.category.trim() : "";
@@ -3356,7 +3457,7 @@ function parseAuditDetail(raw: unknown): unknown {
       // adopt unregistered packs via the shared core, then rebuild just that
       // folder's manifest branch. Re-call with the same prefix until
       // `complete:true` — each run is bounded by the subrequest budget.
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       let raw: any = {};
       try { raw = await readJson(request); } catch (error) { rethrowBodyRefusal(error); raw = {}; }
@@ -3487,7 +3588,7 @@ function parseAuditDetail(raw: unknown): unknown {
       // client. Pure file op (admin only) — D1 records are NOT repointed, so
       // run backfill/adopt-folder on the destination to adopt the copies.
       // Manifests for both touched categories regenerate on completion.
-      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!actor.canPublish(cohortOf(env))) return json({ error: "Forbidden" }, 403, origin, log);
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       let raw: any = {};
@@ -5092,8 +5193,13 @@ function parseAuditDetail(raw: unknown): unknown {
   // terms come from the config this instance already owns. See
   // docs/paid-access.md for why the split is drawn here.
   if (path === "/v1/admin/billing/plans") {
+    // Plans are instance terms: a batch_admin reads them (their grant
+    // form names a plan id) but only the instance admin reprices.
+    if (request.method === "GET") {
+      if (!actor.isInstance && !actor.manageBatches.length) return forbidden();
+      return json({ billing: billingSettings() }, 200, origin, log);
+    }
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
-    if (request.method === "GET") return json({ billing: billingSettings() }, 200, origin, log);
     if (request.method === "PUT") {
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request);
@@ -5131,7 +5237,7 @@ function parseAuditDetail(raw: unknown): unknown {
   }
 
   if (path === "/v1/admin/billing/access") {
-    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (!actor.isInstance && !actor.manageBatches.length) return forbidden();
     // An admin knows a username, not a row id, so both are accepted: the id the
     // panel got from a previous lookup, or the username typed into the box.
     // A present-but-blank identity/scope used to fall through: userId=
@@ -5150,7 +5256,12 @@ function parseAuditDetail(raw: unknown): unknown {
       : await env.DB.prepare("SELECT id, username, cohort_id FROM users WHERE lower(username) = lower(?)").bind(username).first<{ id: string; username: string; cohort_id: string | null }>();
     if (!user) return json({ error: "Not found" }, 404, origin, log);
     const billing = billingSettings();
-    const viewCohort = (url.searchParams.get("cohortId") ?? "").trim().toLowerCase() || user.cohort_id || null;
+    const viewCohort = (url.searchParams.get("cohortId") ?? "").trim().toLowerCase()
+      || (actor.isInstance ? user.cohort_id || null : actor.canManageBatch(cohortOf(env)) ? cohortOf(env) : actor.manageBatches[0]);
+    // A scoped admin views a student's access only inside a batch they
+    // manage and the student belongs to — never the global grant list.
+    if (!actor.isInstance && (!viewCohort || !actor.canManageBatch(viewCohort)
+      || !(await targetIsCohortMember(env.DB, user.id, viewCohort).catch(() => false)))) return forbidden();
     const viewSemester = (url.searchParams.get("semesterId") ?? "").trim() || null;
     const rows = await readEntitlementsForUser(env.DB, user.id, viewCohort, viewSemester);
     const access = resolveAccess(rows, billing, Date.now());
@@ -5171,7 +5282,7 @@ function parseAuditDetail(raw: unknown): unknown {
   }
 
   if (path === "/v1/admin/entitlements") {
-    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (!actor.isInstance && !actor.manageBatches.length) return forbidden();
     if (request.method === "GET") {
       // An unknown subjectType used to look the id up as a user, so a
       // cohort grant check answered "no entitlements" for the wrong subject.
@@ -5179,7 +5290,17 @@ function parseAuditDetail(raw: unknown): unknown {
       if (subjectType === null) return json({ error: 'subjectType must be "user" or "cohort"' }, 400, origin, log);
       const subjectId = (url.searchParams.get("subjectId") ?? "").trim();
       if (!subjectId) return json({ error: "subjectId is required" }, 400, origin, log);
-      return json({ entitlements: await listEntitlements(env.DB, subjectType ?? "user", subjectId) }, 200, origin, log);
+      const rows = await listEntitlements(env.DB, subjectType ?? "user", subjectId);
+      if (actor.isInstance) return json({ entitlements: rows }, 200, origin, log);
+      if ((subjectType ?? "user") === "cohort") {
+        if (!actor.canManageBatch(subjectId)) return forbidden();
+        return json({ entitlements: rows }, 200, origin, log);
+      }
+      const memberOf = await Promise.all(actor.manageBatches.map((c) => targetIsCohortMember(env.DB, subjectId, c).catch(() => false)));
+      if (!memberOf.some(Boolean)) return forbidden();
+      // Only this batch's grants: a global (NULL-cohort) grant is the
+      // instance admin's record, not a batch admin's to inspect.
+      return json({ entitlements: rows.filter((r: any) => r.cohort_id && actor.canManageBatch(r.cohort_id)) }, 200, origin, log);
     }
     if (request.method === "POST") {
       const parsed = parseGrant(await readJson(request), billingSettings(), Date.now());
@@ -5205,6 +5326,17 @@ function parseAuditDetail(raw: unknown): unknown {
           .bind(parsed.value.cohortId).first().catch(() => undefined);
         if (cohort === null) return json({ error: "cohortId does not name a known cohort" }, 400, origin, log);
       }
+      if (!actor.isInstance) {
+        // A batch_admin grants paid access inside their batch only: the
+        // grant must name that batch (directly, through its semester,
+        // or as the cohort subject) and a user subject must belong to
+        // it. An unscoped grant would open paid content everywhere.
+        const effectiveCohort = parsed.value.subjectType === "cohort" ? parsed.value.subjectId : parsed.value.cohortId;
+        if (!effectiveCohort || !actor.canManageBatch(effectiveCohort)) return forbidden();
+        if (parsed.value.subjectType === "user"
+          && !(await targetIsCohortMember(env.DB, parsed.value.subjectId, effectiveCohort).catch(() => false))) return forbidden();
+        if (parsed.value.subjectType === "cohort" && !parsed.value.cohortId) parsed.value.cohortId = effectiveCohort;
+      }
       const grantId = id();
       const result = await grantEntitlement(env.DB, parsed.value, { id: grantId, actorId: session.user.id, nowMs: now() });
       // A hand grant is a money path: the admin took payment outside the app,
@@ -5225,9 +5357,15 @@ function parseAuditDetail(raw: unknown): unknown {
   }
 
   if (path.startsWith("/v1/admin/entitlements/") && request.method === "DELETE") {
-    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (!actor.isInstance && !actor.manageBatches.length) return forbidden();
     const entitlementId = path.slice("/v1/admin/entitlements/".length).trim();
     if (!entitlementId) return json({ error: "id is required" }, 400, origin, log);
+    if (!actor.isInstance) {
+      const row = await env.DB.prepare("SELECT subject_type, subject_id, cohort_id FROM entitlements WHERE id = ?")
+        .bind(entitlementId).first<any>().catch(() => null);
+      const rowCohort = row?.cohort_id ?? (row?.subject_type === "cohort" ? row.subject_id : null);
+      if (!row || !rowCohort || !actor.canManageBatch(rowCohort)) return forbidden();
+    }
     const revoked = await revokeEntitlement(env.DB, entitlementId, session.user.id, now());
     if (!revoked) return json({ error: "Not found" }, 404, origin, log);
     await auditLog(env, session.user.id, "revoke_entitlement", entitlementId, null, log);

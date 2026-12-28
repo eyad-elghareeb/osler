@@ -38,19 +38,21 @@ export const ADMIN_READ_CACHE_TTL_MS = 60_000;
  * them as the only binds. The ticket count is instance-wide, exactly like
  * the tickets list's openCount it replaces.
  */
-export function adminBadgesSql(cohortClause: string, semesterClause?: string): string {
+export function adminBadgesSql(cohortClause: string, semesterClause?: string, ticketClause = ""): string {
   // The semester-request count rides the same statement as a third scalar
-  // subquery (its scope clause binds after the cohort params). It used to
-  // be a second, sequential statement on every shell navigation. The
-  // caller retries without it on a pre-0061 database, where the table
-  // does not exist and the count is zero by construction.
+  // subquery (its scope clause binds after the cohort and ticket params).
+  // It used to be a second, sequential statement on every shell
+  // navigation. The caller retries without it on a pre-0061 database,
+  // where the table does not exist and the count is zero by construction.
+  // `ticketClause` is the ticket cohort predicate (staff-scope.ts) for a
+  // scoped admin; empty keeps the instance-wide count.
   const semester = semesterClause === undefined
     ? ""
     : `,
     (SELECT COUNT(*) FROM semester_requests WHERE status = 'pending'${semesterClause}) AS semester_request_count`;
   return `SELECT
     (SELECT COUNT(*) FROM content_objects co WHERE co.status = 'pending'${cohortClause}) AS pending_count,
-    (SELECT COUNT(*) FROM support_tickets WHERE status = 'open' AND deleted_at IS NULL) AS open_ticket_count${semester}`;
+    (SELECT COUNT(*) FROM support_tickets t WHERE t.status = 'open' AND t.deleted_at IS NULL${ticketClause}) AS open_ticket_count${semester}`;
 }
 
 /**
@@ -61,11 +63,13 @@ export function adminBadgesSql(cohortClause: string, semesterClause?: string): s
  * a status bind, or the active pair); its bind, when present, is the
  * statement's only bind.
  */
-export function adminTicketCountsSql(filter: string): string {
+export function adminTicketCountsSql(filter: string, ticketClause = ""): string {
+  // Bind order matches the page clause (status filter, then the ticket
+  // cohort predicate), so one binds array serves both halves.
   return `SELECT
-    COALESCE(SUM(deleted_at IS NULL${filter}), 0) AS total,
-    COALESCE(SUM(status = 'open' AND deleted_at IS NULL), 0) AS open_count
-    FROM support_tickets`;
+    COALESCE(SUM(CASE WHEN 1 = 1${filter} THEN 1 ELSE 0 END), 0) AS total,
+    COALESCE(SUM(t.status = 'open'), 0) AS open_count
+    FROM support_tickets t WHERE t.deleted_at IS NULL${ticketClause}`;
 }
 
 /** Access preview counts in one statement (was three COUNTs). Bind: now. */
@@ -298,11 +302,11 @@ function splitCountedPage<T extends Record<string, unknown>>(
  */
 export async function readAdminTicketPage(
   db: D1Database,
-  page: { where: string; countsFilter: string; binds: unknown[]; limit: number; offset: number },
+  page: { where: string; countsFilter: string; ticketClause?: string; binds: unknown[]; limit: number; offset: number },
 ): Promise<{ rows: Array<Record<string, unknown>>; total: number; openCount: number }> {
   const { results } = await db
     .prepare(
-      `WITH counts AS (${adminTicketCountsSql(page.countsFilter)}),
+      `WITH counts AS (${adminTicketCountsSql(page.countsFilter, page.ticketClause ?? "")}),
             page AS (SELECT t.*, u.username AS acct_username, u.display_name AS acct_display_name,
                             u.email AS acct_email, u.role AS acct_role, u.created_at AS acct_created_at,
                             1 AS __present
@@ -541,7 +545,7 @@ export async function readInstanceOverviewCounts(
  */
 export async function readMcpTicketPage(
   db: D1Database,
-  page: { where: string; params: unknown[]; limit: number },
+  page: { where: string; params: unknown[]; limit: number; countsClause?: string; countsParams?: unknown[] },
 ): Promise<{ rows: Array<Record<string, unknown>>; countsByStatus: Record<string, number> }> {
   const { results } = await db
     .prepare(
@@ -549,15 +553,15 @@ export async function readMcpTicketPage(
          SELECT * FROM (
            SELECT id, status, version, category, source, user_id, username, subject, message,
                   created_at, updated_at, 1 AS __present, NULL AS __count_status, NULL AS __count_n
-             FROM support_tickets WHERE ${page.where} ORDER BY updated_at DESC LIMIT ?
+             FROM support_tickets t WHERE ${page.where} ORDER BY t.updated_at DESC LIMIT ?
          )
          UNION ALL
          SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-                NULL, status, COUNT(*)
-           FROM support_tickets WHERE deleted_at IS NULL GROUP BY status
+                NULL, t.status, COUNT(*)
+           FROM support_tickets t WHERE t.deleted_at IS NULL${page.countsClause ?? ""} GROUP BY t.status
        ) ORDER BY (__present IS NULL), updated_at DESC`,
     )
-    .bind(...page.params, page.limit)
+    .bind(...page.params, page.limit, ...(page.countsParams ?? []))
     .all<Record<string, unknown>>();
   const rows: Array<Record<string, unknown>> = [];
   const countsByStatus: Record<string, number> = {};

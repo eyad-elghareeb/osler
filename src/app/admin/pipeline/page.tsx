@@ -10,14 +10,16 @@ import { RouteReady } from "@/components/osler/route-ready";
 /**
  * Pipeline — the safe publish loop: dry run, publish the batch, undo it.
  *
- * Admin-only: /v1/admin/content/publish-batch and the undo endpoint refuse a
- * content_admin, so the guard keeps that person off a page that would only 403.
+ * Publish-tier: /v1/admin/content/publish-batch and the undo endpoint run
+ * inside the resolved cohort's bucket prefix, so a batch_admin publishes
+ * their own batch and a content_admin is refused — the guard keeps that
+ * person off a page that would only 403.
  */
 export default function AdminPipelinePage() {
   const { t } = useI18n();
 
   return (
-    <AdminRouteGuard requireSuperAdmin>
+    <AdminRouteGuard requireBatchAdmin>
       <RouteReady />
       <AdminPageFrame title={t("admin.nav.pipeline")} subtitle={t("admin.pipeline.subtitle")} inlineIcon={GitBranch}>
         <PipelinePanel />

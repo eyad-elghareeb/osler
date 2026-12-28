@@ -42,22 +42,23 @@ export interface AdminCapabilities {
 }
 
 export const ADMIN_NAV: AdminNavEntry[] = [
-  { href: "/admin/dashboard", icon: LayoutDashboard, labelKey: "admin.nav.dashboard", gate: "instance", group: "work" },
+  { href: "/admin/dashboard", icon: LayoutDashboard, labelKey: "admin.nav.dashboard", gate: "batch", group: "work" },
   { href: "/admin/content", icon: FileText, labelKey: "admin.nav.content", gate: "content", group: "work" },
   // Export and the card studio read the content library and write a file into
   // the admin's own browser, so they need no publishing rights.
   { href: "/admin/export", icon: FileDown, labelKey: "admin.nav.export", gate: "content", group: "work" },
   { href: "/admin/cards", icon: Share2, labelKey: "admin.nav.cards", gate: "content", group: "work" },
   { href: "/admin/review", icon: ClipboardList, labelKey: "admin.nav.review", gate: "batch", group: "work" },
-  // Exams are admin-only in the worker, and a plugin: engines.exam hides it.
+  // Exams are publish-tier in the worker, and a plugin: engines.exam hides it.
   { href: "/admin/exams", icon: FileBadge, labelKey: "admin.nav.exams", gate: "batch", group: "work", engine: "exam" },
-  { href: "/admin/tickets", icon: LifeBuoy, labelKey: "admin.nav.tickets", gate: "instance", group: "work" },
-  { href: "/admin/pipeline", icon: GitBranch, labelKey: "admin.nav.pipeline", gate: "instance", group: "work" },
+  { href: "/admin/tickets", icon: LifeBuoy, labelKey: "admin.nav.tickets", gate: "batch", group: "work" },
+  { href: "/admin/pipeline", icon: GitBranch, labelKey: "admin.nav.pipeline", gate: "batch", group: "work" },
   { href: "/admin/access", icon: KeyRound, labelKey: "admin.nav.access", gate: "batch", group: "work" },
   { href: "/admin/cohorts", icon: GraduationCap, labelKey: "admin.nav.cohorts", gate: "batch", group: "work" },
-  // A grant is a money path; the Worker refuses it to a content_admin.
-  { href: "/admin/billing", icon: CreditCard, labelKey: "admin.nav.billing", gate: "instance", group: "work" },
-  { href: "/admin/notifications", icon: Megaphone, labelKey: "admin.nav.notifications", gate: "instance", group: "work" },
+  // A grant is a money path; the Worker confines a batch_admin to their
+  // batches and refuses it to a content_admin. Plans stay read-only there.
+  { href: "/admin/billing", icon: CreditCard, labelKey: "admin.nav.billing", gate: "batch", group: "work" },
+  { href: "/admin/notifications", icon: Megaphone, labelKey: "admin.nav.notifications", gate: "batch", group: "work" },
   { href: "/admin/health", icon: Activity, labelKey: "admin.nav.health", gate: "instance", group: "work" },
   { href: "/admin/users", icon: Users, labelKey: "admin.nav.users", gate: "batch", group: "system" },
   { href: "/admin/curriculum", icon: GraduationCap, labelKey: "admin.curriculum.title", gate: "batch", group: "system" },
