@@ -257,7 +257,7 @@ function AdminSettingsView() {
                         </span>
                         <span className="flex-1 min-w-0">
                           <span className="block text-sm font-medium truncate">{t(s.labelKey as any)}</span>
-                          <span className="block text-2xs text-muted-foreground truncate">{t(s.descriptionKey as any)}</span>
+                          <span className="block text-2xs leading-snug text-muted-foreground line-clamp-2">{t(s.descriptionKey as any)}</span>
                         </span>
                         <ChevronRight className={cn("size-4 text-muted-foreground shrink-0", rtl && "rtl-flip-x")} />
                       </button>
