@@ -26,7 +26,7 @@ Osler is an open-source medical study platform: question banks, flashcards, OSCE
 - **Native-app feel** — offline content, haptics, slide transitions, safe-area layout, wake lock.
 - **Yours to brand** — one `osler.config.json` controls identity, engines, themes and defaults; the desktop app automates setup and updates.
 
-Full capability list: [`docs/overview.md`](docs/overview.md).
+Full capability list: [`docs/overview.md`](docs/overview.md). Screenshots and showcase assets: [`docs/assets/`](docs/assets/README.md).
 
 ## Quick start (development)
 
