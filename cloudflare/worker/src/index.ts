@@ -93,6 +93,7 @@ import { percentile } from "./shared/stats";
 import { pathUnder } from "./shared/path";
 import { SESSION_BEAT_INTERVAL_MS, requireUser, writeSessionHeartbeat } from "./shared/session";
 import { resolveSessionCohort, SessionScopeRefused } from "./session-scope";
+import { mintRefreshToken } from "./refresh-tokens";
 import { setStudentSemester, syncMembership, syncSemester } from "./scope-sync";
 import { readGuestCohorts, readUserMemberships } from "./cohort-admin";
 import { UNAUTH_WRITE_SESSION_RESERVE, unauthWriteDailyCapFor, guestWriteCounter, contentAccessGranted } from "./shared/access";
@@ -956,32 +957,20 @@ async function issueRefreshToken(env: Env, userId: string, sessionId: string | n
   // Same LRU cap as sessions: a user with more live devices than
   // MAX_SESSIONS_PER_USER loses the OLDEST device's refresh path first, so
   // the table can't grow unboundedly and evicted devices stay evicted
-  // instead of silently re-authenticating behind the cap.
-  const active = await env.DB.prepare(
-    "SELECT id FROM refresh_tokens WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at ASC"
-  ).bind(userId, now()).all<{ id: string }>();
-  const rows = active.results || [];
-  const overflow = rows.length - (MAX_SESSIONS_PER_USER - 1);
-  const tokenHash = await sha256(refreshToken);
-  const mintBatch = (guard: boolean) => {
-    const batch = [];
-    for (let i = 0; i < overflow; i++) {
-      batch.push(env.DB.prepare(`UPDATE refresh_tokens SET revoked_at = ? WHERE id = ?${guard ? deletionGuard("?") : ""}`)
-        .bind(...(guard ? [now(), rows[i].id, userId] : [now(), rows[i].id])));
-    }
-    batch.push(
-      env.DB.prepare(
-        `INSERT INTO refresh_tokens (id, user_id, token_hash, session_id, expires_at, created_at, revoked_at, user_agent, last_used_at) SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ? WHERE 1 = 1${guard ? deletionGuard("?") : ""}`
-      ).bind(...(guard
-        ? [id(), userId, tokenHash, sessionId, refreshExpiresAt, now(), ua, now(), userId]
-        : [id(), userId, tokenHash, sessionId, refreshExpiresAt, now(), ua, now()]))
-    );
-    return env.DB.batch(batch);
-  };
-  let batchResults;
-  try { batchResults = await mintBatch(true); }
-  catch (error) { if (!deletionTableMissing(error)) throw error; batchResults = await mintBatch(false); }
-  if (Number((batchResults[batchResults.length - 1] as any)?.meta?.changes ?? 0) === 0) throw new SessionScopeRefused();
+  // instead of silently re-authenticating behind the cap. The cap is
+  // decided inside the mint (refresh-tokens.ts): one statement while
+  // there is room, the eviction batch only when the cap refuses.
+  const minted = await mintRefreshToken(env.DB, {
+    id: id(),
+    userId,
+    tokenHash: await sha256(refreshToken),
+    sessionId,
+    expiresAt: refreshExpiresAt,
+    nowMs: now(),
+    userAgent: ua,
+    cap: MAX_SESSIONS_PER_USER,
+  });
+  if (!minted) throw new SessionScopeRefused();
   return { refreshToken, refreshExpiresAt };
 }
 
