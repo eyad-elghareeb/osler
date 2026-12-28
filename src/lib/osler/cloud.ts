@@ -1373,6 +1373,48 @@ export async function getCloudAccount(session: CloudSession): Promise<CloudAccou
   return request<CloudAccount>("/v1/auth/me", { method: "GET" }, session.token);
 }
 
+/** Whether this session may open the admin panel through a scoped staff
+ *  grant (batch_admin / cohort content_admin) rather than a staff role.
+ *  The role on the local session cannot say so — a grant holder may carry
+ *  the plain student role — and the Worker computes the capability from
+ *  live grants, so the profile menu asks /v1/admin/me when it opens and
+ *  only then: no request rides every page load for the students who will
+ *  never see the entry, and a 403 (student, guest) simply keeps it hidden.
+ *  Memoized per token for 30s, like fetchMyCohorts, so reopening the menu
+ *  does not refetch while a fresh grant or revoke still lands quickly.
+ *  This is an entrance affordance only; the admin route guard and every
+ *  /v1/admin endpoint re-verify access on the server. */
+const ADMIN_ACCESS_MEMO_MS = 30_000;
+let adminAccessMemo: { token: string; at: number; value: boolean } | null = null;
+let adminAccessInFlight: { token: string; promise: Promise<boolean> } | null = null;
+
+export async function fetchAdminPanelAccess(): Promise<boolean> {
+  const session = readCloudSession();
+  if (!session?.token) return false;
+  const token = session.token;
+  if (adminAccessMemo?.token === token && Date.now() - adminAccessMemo.at < ADMIN_ACCESS_MEMO_MS) {
+    return adminAccessMemo.value;
+  }
+  if (adminAccessInFlight?.token === token) return adminAccessInFlight.promise;
+  const promise = (async (): Promise<boolean> => {
+    let value = false;
+    try {
+      const identity = await request<{ capabilities?: { manageContent?: unknown } }>(
+        "/v1/admin/me", { method: "GET" }, token,
+      );
+      value = identity.capabilities?.manageContent === true;
+    } catch {
+      value = false;
+    } finally {
+      if (adminAccessInFlight?.token === token) adminAccessInFlight = null;
+    }
+    adminAccessMemo = { token, at: Date.now(), value };
+    return value;
+  })();
+  adminAccessInFlight = { token, promise };
+  return promise;
+}
+
 export interface AccountUpdateResult extends CloudAccount {
   /** Present only when an address change was refused: the rest of the edit was
    *  saved, the address was not, and this says why. The account in the same
