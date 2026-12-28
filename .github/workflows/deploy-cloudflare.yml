@@ -1,0 +1,263 @@
+name: Deploy to Cloudflare (fork)
+
+# Push-to-deploy for a FORK of Osler: pushing the fork's main branch builds
+# the app and deploys the fork's own Cloudflare instance (one Worker serving
+# the app and the API, D1 osler-cloud + osler-exams, R2 osler-content).
+# Full click-by-click setup: docs/fork-deploy.md (Arabic: docs/fork-deploy.ar.md).
+#
+# This never deploys upstream. Three independent guards see to that:
+#   1. The job-level `if` below skips the whole job in eyad-elghareeb/osler
+#      and wherever ALLOW_PRODUCTION_DEPLOY is not exactly "true" — a skip,
+#      not a failure, so a fresh fork can push safely before setup. Upstream
+#      dev pushes do not even trigger this workflow (main only), and upstream
+#      deploys stay manual in deploy.yml.
+#   2. scripts/fork-deploy-guard.mjs re-decides inside the job (tested in
+#      prebuild): upstream / switch-off skip, osler-mu61 in SITE_URL or the
+#      worker name is a hard refusal, a real deploy needs main plus a valid
+#      https SITE_URL.
+#   3. The Cloudflare token lives on the `production` environment, which the
+#      fork restricts to main; a job that does not declare that environment
+#      cannot read it, and pull requests never trigger this workflow.
+#
+# A manual dispatch with dry_run true builds only and reads no Cloudflare
+# credential. Run it from main: the job declares the production environment,
+# whose branch restriction applies to dry runs too.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build only and deploy nothing (no Cloudflare credential is read)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-deploy-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: "Build and deploy this fork to Cloudflare"
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) || (vars.ALLOW_PRODUCTION_DEPLOY == 'true' && github.repository != 'eyad-elghareeb/osler') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: production
+      url: ${{ vars.SITE_URL }}
+    env:
+      SITE_URL: ${{ vars.SITE_URL }}
+      WORKER_NAME: ${{ vars.OSLER_WORKER_NAME || 'osler-cloud' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # The rule lives in scripts/fork-deploy-guard.mjs so it can be tested
+      # without dispatching anything. A change that lets a deploy through
+      # upstream, off main, or at osler-mu61 fails here first.
+      - name: Test the guard rule itself
+        run: node --test scripts/fork-deploy-guard.test.mjs scripts/fork-deploy-config.test.mjs
+
+      - name: Decide whether this run may deploy
+        id: guard
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REPOSITORY: ${{ github.repository }}
+          ALLOW: ${{ vars.ALLOW_PRODUCTION_DEPLOY }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: node scripts/fork-deploy-guard.mjs >> "$GITHUB_OUTPUT"
+
+      # Fail before touching Cloudflare if the fork config would ship the app
+      # in local mode: worker-only hosting is same-origin, so cloud must be
+      # enabled with apiUrl "same-origin" (or this SITE_URL). See
+      # docs/fork-deploy.md, "Point the app at its own origin".
+      - name: Check the fork config enables cloud (same-origin)
+        if: steps.guard.outputs.deploy == 'true'
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const config = JSON.parse(fs.readFileSync("public/osler.config.json", "utf8"));
+          const cloud = config.cloud ?? {};
+          const siteUrl = (process.env.SITE_URL || "").replace(/\/$/, "");
+          if (cloud.enabled !== true || (cloud.apiUrl !== "same-origin" && cloud.apiUrl !== siteUrl)) {
+            console.error(
+              "::error::public/osler.config.json must set cloud.enabled=true and " +
+                'cloud.apiUrl="same-origin" for fork push-deploy (docs/fork-deploy.md). ' +
+                `Found enabled=${JSON.stringify(cloud.enabled)} apiUrl=${JSON.stringify(cloud.apiUrl)}.`,
+            );
+            process.exit(1);
+          }
+          const configSite = (config.site?.url || "").replace(/\/$/, "");
+          if (configSite && configSite !== siteUrl) {
+            console.log(`::warning::config site.url is ${configSite} but SITE_URL is ${siteUrl}; social previews will use site.url.`);
+          }
+          console.log("Fork config: cloud enabled, same-origin.");
+          NODE
+
+      - name: Install
+        if: steps.guard.outputs.deploy == 'true' || steps.guard.outputs.dry_run == 'true'
+        run: npm ci
+
+      - name: Generate content manifests
+        if: steps.guard.outputs.deploy == 'true' || steps.guard.outputs.dry_run == 'true'
+        run: npm run generate-manifests
+
+      - name: Build
+        if: steps.guard.outputs.deploy == 'true' || steps.guard.outputs.dry_run == 'true'
+        env:
+          NEXT_PUBLIC_SITE_URL: ${{ vars.SITE_URL || 'http://localhost:3000' }}
+        run: npm run build
+
+      - name: Install worker dependencies
+        if: steps.guard.outputs.deploy == 'true'
+        working-directory: cloudflare/worker
+        run: npm ci
+
+      # Create only what is missing, delete nothing, ever. Existing resources
+      # with these names are reused as they are — use a Cloudflare account
+      # dedicated to this instance (docs/fork-deploy.md). No database_ids are
+      # committed: wrangler resolves the D1 bindings by database_name.
+      - name: Ensure D1 databases and R2 bucket exist
+        if: steps.guard.outputs.deploy == 'true'
+        working-directory: cloudflare/worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "::error::The production environment secret CLOUDFLARE_API_TOKEN is not set. See docs/fork-deploy.md."
+            exit 1
+          fi
+          if [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            echo "::error::The production environment variable CF_ACCOUNT_ID is not set. See docs/fork-deploy.md."
+            exit 1
+          fi
+          {
+            echo "### Cloudflare resources"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+          databases=$(npx wrangler d1 list --json)
+          for db in osler-cloud osler-exams; do
+            if printf '%s' "$databases" | jq -e --arg name "$db" \
+                '(if type == "array" then . else (.result // []) end) | any(.[]; .name == $name)' > /dev/null; then
+              echo "D1 $db already exists; reusing it."
+              echo "- D1 \`$db\`: already existed, reused" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "D1 $db does not exist; creating it."
+              npx wrangler d1 create "$db"
+              echo "- D1 \`$db\`: created" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          buckets=$(npx wrangler r2 bucket list)
+          if printf '%s\n' "$buckets" | grep -Eq '(^|[^A-Za-z0-9-])osler-content([^A-Za-z0-9-]|$)'; then
+            echo "R2 osler-content already exists; reusing it."
+            echo "- R2 \`osler-content\`: already existed, reused" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "R2 osler-content does not exist; creating it."
+            npx wrangler r2 bucket create osler-content
+            echo "- R2 \`osler-content\`: created" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # The undo comes before the change, in the same run. Time Travel
+      # restores a database to a moment, and this schema cannot be exported
+      # (it has an FTS5 virtual table), so a bookmark is the only undo there
+      # is. Both bookmarks land in the run summary: that is the rollback
+      # record for this deploy.
+      - name: Record Time Travel bookmarks before migrating
+        if: steps.guard.outputs.deploy == 'true'
+        working-directory: cloudflare/worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          {
+            echo ""
+            echo "### D1 Time Travel bookmarks (before this deploy's migrations)"
+            echo ""
+            echo "| Database | Bookmark |"
+            echo "| --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for db in osler-cloud osler-exams; do
+            out=$(npx wrangler d1 time-travel info "$db" --json)
+            bookmark=$(printf '%s' "$out" | jq -r '.bookmark // .result.bookmark // empty')
+            if [ -z "$bookmark" ]; then
+              echo "::error::wrangler reported no bookmark for $db, so nothing was changed."
+              exit 1
+            fi
+            echo "$db bookmark: $bookmark"
+            echo "| \`$db\` | \`$bookmark\` |" >> "$GITHUB_STEP_SUMMARY"
+          done
+          {
+            echo ""
+            echo "Restoring a bookmark puts that database back to the moment before this run; see the rollback section of docs/fork-deploy.md."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Migrations before the Worker, always: a Worker deployed against an
+      # old schema fails in production, silently. Core first, then exams.
+      - name: Apply core D1 migrations (DB)
+        if: steps.guard.outputs.deploy == 'true'
+        working-directory: cloudflare/worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+        run: npx wrangler d1 migrations apply DB --remote
+
+      - name: Apply exams D1 migrations (EXAMS_DB)
+        if: steps.guard.outputs.deploy == 'true'
+        working-directory: cloudflare/worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+        run: npx wrangler d1 migrations apply EXAMS_DB --remote
+
+      # One upload: the Worker plus the static export in out/. BUILD_COMMIT is
+      # the pushed SHA and /v1/health reports it; SITE_URL points the
+      # generated config at this fork (workers_dev only for *.workers.dev).
+      # The post-deploy check runs as the next step with its fork flags, so
+      # the deploy script's own copy is deferred, not skipped.
+      - name: Deploy the Worker (app + API, one origin)
+        if: steps.guard.outputs.deploy == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+          BUILD_COMMIT: ${{ github.sha }}
+          OSLER_WORKER_NAME: ${{ vars.OSLER_WORKER_NAME }}
+          OSLER_POST_DEPLOY_CHECK: "off"
+        run: npm run deploy:worker
+
+      # A fresh fork has no published content yet, so empty content is
+      # allowed here and only here; render, health, cloud and the serving
+      # commit are all asserted. Retries outlast the 60s health edge cache.
+      - name: Post-deploy check (serving commit must be the pushed commit)
+        if: steps.guard.outputs.deploy == 'true'
+        run: |
+          node scripts/check-post-deploy.mjs \
+            --url "$SITE_URL" \
+            --allow-empty-content \
+            --expect-commit "$GITHUB_SHA" \
+            --retries 20
+
+      - name: Summary
+        if: always() && steps.guard.outputs.deploy == 'true'
+        run: |
+          {
+            echo ""
+            echo "### Fork deploy"
+            echo ""
+            echo "- Site: $SITE_URL"
+            echo "- Worker: \`$WORKER_NAME\`"
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo "- Result: ${{ job.status }}"
+            echo ""
+            echo "Rollback: revert the commit on main and push (redeploys), or restore a bookmark above. See docs/fork-deploy.md."
+          } >> "$GITHUB_STEP_SUMMARY"

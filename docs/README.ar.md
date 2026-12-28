@@ -9,6 +9,7 @@
 | لو عايز… | اقرأ أولاً |
 |---|---|
 | إنشاء نسخة كاملة من الصفر خطوة بخطوة | [`../SELF-HOSTING.ar.md`](../SELF-HOSTING.ar.md) |
+| عمل Fork والنشر على Cloudflare بتاعك بالدفع على `main` | [`fork-deploy.ar.md`](./fork-deploy.ar.md) ([English](fork-deploy.md)) |
 | تكليف وكيل ذكي بإعداد نسخة لك | [`agent-setup.md`](./agent-setup.md) |
 | فهم حدود الخطة المجانية والسعة وتكاليف D1 | [`hosting-costs.md`](./hosting-costs.md) |
 | نظرة شاملة على المحركات والتقنيات | [`overview.md`](./overview.md) |

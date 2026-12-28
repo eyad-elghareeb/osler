@@ -72,6 +72,12 @@ export interface Env {
    *  the deploy script. Absent on an instance deployed before this existed,
    *  which reads as unknown rather than as an error. */
   BUILD_VERSION?: string;
+  /** The git commit the running bundle was deployed from, set at deploy time
+   *  by the deploy script when BUILD_COMMIT is in its environment (the fork
+   *  push-deploy workflow passes the pushed SHA). /v1/health reports it so a
+   *  post-deploy check can prove the pushed commit is the serving commit.
+   *  Absent on a manual deploy that did not pass it: health reports null. */
+  BUILD_COMMIT?: string;
   AUDIT_HMAC_KEY?: string;
   ALLOWED_ORIGIN: string;
   TURNSTILE_ENABLED?: string;
