@@ -33,13 +33,15 @@ for (const needle of [
   if (!src.includes(needle)) failures.push(`folder-tree chevron: missing ${JSON.stringify(needle)}`);
 }
 
-/* 44px hit area: 18px visual box + 13px ::after on every side, layout held
- * by the same -m-0.5 negative margins as before. */
+/* 44px hit area: 18px visual box + 13px ::after on every side. Round 133
+ * moved the chevron to an overlay on the row button (the negative margins
+ * had left the row padding as a dead zone); layout is held by the spacer
+ * slot in the row button instead. */
 if (!src.includes("after:absolute after:-inset-[13px]")) {
   failures.push("folder-tree chevron: 44px ::after hit area (after:-inset-[13px]) is missing");
 }
-if (!src.includes("relative shrink-0 rounded p-0.5 -m-0.5")) {
-  failures.push("folder-tree chevron: visual box / negative margins changed — row layout would move");
+if (!src.includes("absolute top-1/2 z-10 -translate-y-1/2 rounded p-0.5")) {
+  failures.push("folder-tree chevron: overlay position changed — row layout would move");
 }
 
 if (failures.length) {
