@@ -71,6 +71,7 @@ import {
   StatTile as SharedStatTile,
   OslerCard,
   HubSkeleton,
+  SegmentedControl,
   type StatTileProps,
 } from "./ui-primitives";
 
@@ -910,29 +911,22 @@ const ProfileStreakSection = React.memo(function ProfileStreakSection() {
     barGap,
   });
 
+  /* The shared SegmentedControl, not a hand-rolled pair of buttons: the
+   * hand-rolled version measured 28px tall even on coarse pointers and
+   * carried the selection in colour alone (no radiogroup, no
+   * aria-checked, both options in the tab order). The primitive brings
+   * the radio semantics, roving focus and the 44px coarse-pointer target
+   * every other segmented toggle in the app already has. */
   const toggleControls = (
-    <div className="flex items-center gap-1 bg-muted/60 p-0.5 rounded-lg border border-border">
-      <button
-        type="button"
-        onClick={() => { haptic("selection"); setView("chart"); }}
-        className={cn(
-          "px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer",
-          view === "chart" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-        )}
-      >
-        {t("profile.streak.days30")}
-      </button>
-      <button
-        type="button"
-        onClick={() => { haptic("selection"); setView("heatmap"); }}
-        className={cn(
-          "px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer",
-          view === "heatmap" ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-        )}
-      >
-        {t("profile.streak.modeActivity")}
-      </button>
-    </div>
+    <SegmentedControl<"chart" | "heatmap">
+      label={t("profile.streak.title")}
+      value={view}
+      options={[
+        { value: "chart", label: t("profile.streak.days30") },
+        { value: "heatmap", label: t("profile.streak.modeActivity") },
+      ]}
+      onChange={(next) => { haptic("selection"); setView(next); }}
+    />
   );
 
   return (
