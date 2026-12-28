@@ -3104,14 +3104,15 @@ export interface AdminPushEvents {
   userRegistered: boolean;
   userLogin: boolean;
   semesterRequest: boolean;
+  questionFlagged: boolean;
 }
 export interface PushConfig {
   enabled: boolean;
   publicKey: string | null;
   subscriptions: number;
   preferences: { contentEnabled: boolean; reviewEnabled: boolean; reminderTime: string | null; timezone: string | null } | null;
-  /** Per-event admin alerts; null when this account holds no people
-   *  queue (student or content-only staff). */
+  /** Per-event admin alerts; null for students. Content staff hold
+   *  the question-flag alert even without a people queue. */
   adminEvents: AdminPushEvents | null;
 }
 export async function pushConfig(): Promise<PushConfig> {

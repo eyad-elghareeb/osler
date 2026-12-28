@@ -16,7 +16,7 @@
  */
 
 import * as React from "react";
-import { Bell, BellOff, BellRing, Clock3, GraduationCap, LifeBuoy, LogIn, MessagesSquare, Newspaper, ShieldCheck, Smartphone, UserPlus } from "lucide-react";
+import { Bell, BellOff, BellRing, Clock3, Flag, GraduationCap, LifeBuoy, LogIn, MessagesSquare, Newspaper, ShieldCheck, Smartphone, UserPlus } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -288,6 +288,7 @@ export function NotificationsSettingsSection() {
               ["userRegistered", UserPlus],
               ["userLogin", LogIn],
               ["semesterRequest", GraduationCap],
+              ["questionFlagged", Flag],
             ] as const).map(([event, Icon]) => (
               <div key={event} className="flex items-start gap-3">
                 <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">

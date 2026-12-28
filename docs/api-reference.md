@@ -3588,6 +3588,25 @@ and from the stored histogram otherwise. `answers24h` is `null` when that path i
 off. The endpoint is cached at the edge for the analytics TTL, like the other
 `/v1/admin/analytics/*` routes.
 
+#### Suspicious-question flags — `/v1/admin/question-flags`
+
+Auto-flagged questions with a very low correct rate (possible wrong key),
+from tutor and exam aggregates evaluated separately. Staff-scoped: a scoped
+admin reads and acts only inside their cohort/semester pairs; settings are
+instance-admin only. The rule, defaults (10% / 30 answered) and workflow
+are documented in the admin guide (*Question flags*).
+
+| Route | Who | What |
+| --- | --- | --- |
+| `GET /v1/admin/question-flags?status=active\|open\|confirmed\|fixed\|false_positive\|all&cohort=` | staff | `{ settings, canConfigure, counts, flags }` — flags carry the stats snapshot (rate, Wilson interval, discrimination, top-band rate, option distribution, reasons, severity, still-suspicious) |
+| `PATCH /v1/admin/question-flags/status` | staff in scope | `{ source, cohortId, semesterId, packUid, itemId, status, note? }` — `open`, `confirmed`, `fixed` or `false_positive` (permanent until manually reopened) |
+| `PUT /v1/admin/question-flags/settings` | instance admin | `{ enabled?, threshold?, minAttempts? }` — threshold is a fraction; applies immediately, no redeploy |
+| `POST /v1/admin/question-flags/recompute` | staff | Bounded re-check of historical aggregates inside the actor's scope; `{ disabled, scanned, created, reopened, updated, suppressedFalsePositive }` |
+
+Writes are audited as `question_flag_status`, `question_flag_settings` and
+`question_flag_recompute`. New flags notify through the `questionFlagged`
+admin push event (aggregated per scope, 15-minute rate window).
+
 #### POST /v1/admin/content/pipeline/dry-run
 
 What a batch publish would change and what it would refuse, writing nothing.

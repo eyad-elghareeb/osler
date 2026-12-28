@@ -8,7 +8,7 @@
  * without a DOM, which is what scripts/test-admin-nav.mjs does.
  */
 import type { ElementType } from "react";
-import { BarChart3, ClipboardList, CreditCard, FileBadge, FileDown, FileText, GitBranch, GraduationCap, KeyRound, LayoutDashboard, LifeBuoy, Mail, Megaphone, ScrollText, Settings as SettingsIcon, Share2, Users } from "lucide-react";
+import { BarChart3, ClipboardList, CreditCard, FileBadge, FileDown, FileText, Flag, GitBranch, GraduationCap, KeyRound, LayoutDashboard, LifeBuoy, Mail, Megaphone, ScrollText, Settings as SettingsIcon, Share2, Users } from "lucide-react";
 
 export type NavGate = "content" | "batch" | "instance";
 export type NavGroup = "work" | "system";
@@ -52,6 +52,9 @@ export const ADMIN_NAV: AdminNavEntry[] = [
   // Exams are publish-tier in the worker, and a plugin: engines.exam hides it.
   { href: "/admin/exams", icon: FileBadge, labelKey: "admin.nav.exams", gate: "batch", group: "work", engine: "exam" },
   { href: "/admin/tickets", icon: LifeBuoy, labelKey: "admin.nav.tickets", gate: "batch", group: "work" },
+  // Suspicious-question flags are content work: every staff tier, scoped
+  // to its own cohorts by the Worker.
+  { href: "/admin/question-flags", icon: Flag, labelKey: "admin.nav.questionFlags", gate: "content", group: "work" },
   { href: "/admin/pipeline", icon: GitBranch, labelKey: "admin.nav.pipeline", gate: "batch", group: "work" },
   { href: "/admin/access", icon: KeyRound, labelKey: "admin.nav.access", gate: "batch", group: "work" },
   { href: "/admin/cohorts", icon: GraduationCap, labelKey: "admin.nav.cohorts", gate: "batch", group: "work" },

@@ -3235,6 +3235,8 @@ export const en = {
     "settings.notifications.admin.userLogin.desc": "At most one alert per student per day. Off by default.",
     "settings.notifications.admin.semesterRequest": "Semester access requests",
     "settings.notifications.admin.semesterRequest.desc": "When a student asks you to open a semester for them.",
+    "settings.notifications.admin.questionFlagged": "Suspicious questions",
+    "settings.notifications.admin.questionFlagged.desc": "When a question is auto-flagged because almost nobody answers it correctly.",
     "settings.section.privacy": "Privacy & Analytics",
     "settings.section.privacy.desc": "Anonymous usage telemetry and your opt-out",
     "settings.privacy.title": "Anonymous usage analytics",
