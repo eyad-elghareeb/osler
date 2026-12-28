@@ -1,9 +1,12 @@
 /**
  * Web Push, Worker-side.
  *
- * Two events only, by Eyad's decision: new content/exam published, and
- * a due-review reminder at a time the student chose (no default).
- * Everything else that could notify stays in-app.
+ * Two student events only, by Eyad's decision: new content/exam
+ * published, and a due-review reminder at a time the student chose
+ * (no default). Staff additionally choose per-event admin alerts
+ * (ticket, registration, login, semester request) in admin-push.ts,
+ * sent immediately through sendPush below. Everything else that could
+ * notify stays in-app.
  *
  * The payload is the declarative shape ({web_push:8030, notification})
  * so iOS 18.4+ renders it with no service-worker code; older browsers

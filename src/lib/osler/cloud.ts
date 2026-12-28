@@ -3072,11 +3072,21 @@ export async function answerD1Question(bankId: string, questionId: string, chose
 /** ── Web Push ──
  * The subscription lives in the browser (PushManager) and its endpoint
  * on the Worker; these are the only calls the settings UI makes. */
+export interface AdminPushEvents {
+  ticketCreated: boolean;
+  ticketReply: boolean;
+  userRegistered: boolean;
+  userLogin: boolean;
+  semesterRequest: boolean;
+}
 export interface PushConfig {
   enabled: boolean;
   publicKey: string | null;
   subscriptions: number;
   preferences: { contentEnabled: boolean; reviewEnabled: boolean; reminderTime: string | null; timezone: string | null } | null;
+  /** Per-event admin alerts; null when this account holds no people
+   *  queue (student or content-only staff). */
+  adminEvents: AdminPushEvents | null;
 }
 export async function pushConfig(): Promise<PushConfig> {
   return requestWithAuthRetry<PushConfig>("/v1/push/config", { method: "GET" });
@@ -3136,6 +3146,13 @@ export async function reconcilePushSubscription(): Promise<void> {
   }
 }
 
+export async function pushSaveAdminPreferences(toggles: Partial<AdminPushEvents>): Promise<AdminPushEvents> {
+  const result = await requestWithAuthRetry<{ ok: boolean; adminEvents: AdminPushEvents }>("/v1/push/admin-preferences", {
+    method: "PUT",
+    body: JSON.stringify(toggles),
+  });
+  return result.adminEvents;
+}
 export async function pushTest(): Promise<{ ok: boolean; sent: number }> {
   return requestWithAuthRetry("/v1/push/test", { method: "POST" });
 }

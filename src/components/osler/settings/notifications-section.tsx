@@ -3,8 +3,11 @@
 /**
  * Notifications settings — Web Push for iPhone/iPad, Android, desktop.
  *
- * Two events: new content/exam published, and a due-review reminder at
- * a time the student chooses here (there is no default time). The
+ * Two student events: new content/exam published, and a due-review
+ * reminder at a time the student chooses here (there is no default
+ * time). Staff who hold a people queue additionally choose per-event
+ * admin alerts (ticket, registration, sign-in, semester request) in
+ * the card below — the server decides who sees it. The
  * subscription itself is the browser's; this section asks permission,
  * subscribes with the instance VAPID key, and posts the subscription
  * to the Worker. iOS only delivers push to an installed (Home Screen)
@@ -13,12 +16,12 @@
  */
 
 import * as React from "react";
-import { Bell, BellOff, BellRing, Clock3, Newspaper, Smartphone } from "lucide-react";
+import { Bell, BellOff, BellRing, Clock3, GraduationCap, LifeBuoy, LogIn, MessagesSquare, Newspaper, ShieldCheck, Smartphone, UserPlus } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
-import { clearPushSubscriptionStash, pushConfig, pushSavePreferences, pushSubscribe, pushTest, pushUnsubscribe } from "@/lib/osler/cloud";
+import { clearPushSubscriptionStash, pushConfig, pushSaveAdminPreferences, pushSavePreferences, pushSubscribe, pushTest, pushUnsubscribe, type AdminPushEvents } from "@/lib/osler/cloud";
 import { ToggleSwitch } from "@/components/osler/settings/backup-native-section";
 
 function vapidKeyBytes(base64url: string): Uint8Array {
@@ -32,6 +35,7 @@ export function NotificationsSettingsSection() {
   const [contentEnabled, setContentEnabled] = React.useState(true);
   const [reviewEnabled, setReviewEnabled] = React.useState(false);
   const [reminderTime, setReminderTime] = React.useState("");
+  const [adminEvents, setAdminEvents] = React.useState<AdminPushEvents | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [message, setMessage] = React.useState<string | null>(null);
   const saveGenerationRef = React.useRef(0);
@@ -49,6 +53,7 @@ export function NotificationsSettingsSection() {
     try {
       const config = await pushConfig();
       if (!config.enabled || !config.publicKey) { setState("not-configured"); return; }
+      setAdminEvents(config.adminEvents ?? null);
       if (config.preferences) {
         setContentEnabled(config.preferences.contentEnabled);
         setReviewEnabled(config.preferences.reviewEnabled);
@@ -90,6 +95,19 @@ export function NotificationsSettingsSection() {
     const run = saveQueueRef.current.then(() => savePrefsNow(next, generation), () => savePrefsNow(next, generation));
     saveQueueRef.current = run;
     return run;
+  };
+
+  const toggleAdminEvent = async (event: keyof AdminPushEvents) => {
+    if (!adminEvents) return;
+    const next = !adminEvents[event];
+    setAdminEvents({ ...adminEvents, [event]: next });
+    try {
+      setAdminEvents(await pushSaveAdminPreferences({ [event]: next }));
+      haptic("selection");
+    } catch {
+      setAdminEvents((current) => (current ? { ...current, [event]: !next } : current));
+      setMessage(t("settings.notifications.failed"));
+    }
   };
 
   const enable = async () => {
@@ -250,6 +268,44 @@ export function NotificationsSettingsSection() {
             />
           </Card>
         </>
+      )}
+
+      {adminEvents && state !== "not-configured" && (
+        <Card className="p-5">
+          <div className="flex items-start gap-3">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <ShieldCheck className="size-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm font-semibold">{t("settings.notifications.admin.title")}</h3>
+              <p className="mt-1 text-xs text-muted-foreground">{t("settings.notifications.admin.desc")}</p>
+            </div>
+          </div>
+          <div className="mt-4 space-y-4">
+            {([
+              ["ticketCreated", LifeBuoy],
+              ["ticketReply", MessagesSquare],
+              ["userRegistered", UserPlus],
+              ["userLogin", LogIn],
+              ["semesterRequest", GraduationCap],
+            ] as const).map(([event, Icon]) => (
+              <div key={event} className="flex items-start gap-3">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <Icon className="size-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="text-sm font-semibold">{t(`settings.notifications.admin.${event}`)}</h4>
+                  <p className="mt-1 text-xs text-muted-foreground">{t(`settings.notifications.admin.${event}.desc`)}</p>
+                </div>
+                <ToggleSwitch
+                  checked={adminEvents[event]}
+                  label={t(`settings.notifications.admin.${event}`)}
+                  onChange={() => void toggleAdminEvent(event)}
+                />
+              </div>
+            ))}
+          </div>
+        </Card>
       )}
     </div>
   );
