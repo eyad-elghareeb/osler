@@ -81,7 +81,7 @@ This report groups the changes by what they mean for learners, admins and operat
 - framer-motion features lazy-loaded through `LazyMotion` across 79 files: 462 → 433 KB gzip on first load and lower TBT.
 - QBank session and results views deferred from the hub: `/qbank` first load 553 → 474 KB gzip.
 - Eight woff2 families self-hosted; no Google Fonts fetch in dev/build.
-- Measurement notes and framework alternatives live in `docs/frontend-performance-alternatives.md`.
+- Measurement notes: Lighthouse 12, headless Chrome, mobile emulation, local static server, cold cache (framework-alternatives research note removed in the wave-6 cleanup; the numbers above are the record).
 
 ## Worker, cloud & infrastructure
 

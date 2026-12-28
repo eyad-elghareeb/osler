@@ -48,6 +48,40 @@ Move to Workers Paid when any of these is true:
 
 Otherwise stay on free. Revisit the numbers in the admin → Analytics → Cloudflare Free Tier panel before changing plans.
 
+## Search, caching and D1 read discipline
+
+Folded in from the December 2025 performance/caching/search round so the
+guidance survives that round note's removal:
+
+- **FTS queries must drive from the FTS table.** A plain JOIN from
+  `search_fts` to `search_docs` filtered by cohort/semester/category let
+  SQLite's planner drive from the covering index and evaluate MATCH once
+  per document (a common-term count did not finish in 60s locally at
+  8,000 docs). `CROSS JOIN` is a join-order constraint in SQLite, so the
+  fix is structural; D1 has no ANALYZE statistics to rescue a plain join.
+  Keep the candidate layer narrow (`id/title_fold/score`), join display
+  columns back for the page rows only, and use `instr()` over the padded
+  folded title for word-boundary boosts instead of `LIKE '% form%'`.
+- **Bound search billing by a candidate pool.** Exact totals, `bm25()`
+  and boost ordering each force a full walk (40,034 rows_read for a
+  common term's 20-row page). FTS5 `rank` with `ORDER BY rank LIMIT n`
+  is a top-k walk; the pool is 500, title boosts re-rank inside it, and
+  a filled pool reports `total` as a flagged lower bound (`totalCapped`).
+  After: ~1,052 rows_read for the common term, bounded by the pool
+  whatever the library size. The bounded recall risk: a title-boosted
+  document ranked below the pool by weighted bm25 cannot enter the page.
+- **Cache keys carry the full scope.** Canonical Cache API keys include
+  cohort and semester, purge on publish, coalesce misses, serve
+  ETag/304 on edge and R2 hits, store range slices as 200 and re-state
+  as 206, never put paid bytes in the shared cache, and bar the service
+  worker from `no-store` bytes. A published-set key that omitted the
+  semester once let two semesters share one set — scope every key.
+- **Deferred, deliberately:** D1 read replication (Sessions API) until it
+  can roll out route-by-route with bookmarks, because a lagging read on
+  auth/entitlements/cohort membership is an isolation bug, not a latency
+  trade; and negative caching of content 404s, because a path uploaded a
+  second later would 404 for the negative TTL.
+
 ## See also
 
 [Hosting targets](hosting.md) · [Deployment runbooks](deployment.md) · [Environment & config](environment.md) · [Live quota panel](cloudflare-analytics.md) · [Rclone bulk upload](rclone-direct-upload.md) · [Agent setup guide](agent-setup.md)
