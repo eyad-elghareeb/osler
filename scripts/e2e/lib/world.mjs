@@ -283,6 +283,59 @@ export function makeWorld() {
       transport: "relay",
     },
   ];
+  /** Suspicious-question flags: settings plus one tutor flag, one exam
+   *  flag and one hidden false positive, shaped as question-flags.ts
+   *  answers. Stateful so a status change round-trips. */
+  world.questionFlagSettings = { enabled: true, threshold: 0.1, minAttempts: 30 };
+  world.questionFlags = [
+    {
+      source: "tutor", cohortId: "batch-a", semesterId: "sem-1",
+      packUid: "obj-review", packTitle: "Acid-base disorders", itemId: "q-12",
+      status: "open", note: null, attempts: 132, answered: 120, correct: 7,
+      correctRate: 0.058, wilsonLow: 0.028, wilsonHigh: 0.116,
+      discrimination: -0.18, upperAnswered: 36, upperCorrectRate: 0.03,
+      reasons: ["low_correct_rate", "wilson_below_chance", "negative_discrimination", "distractor_beats_key", "top_performers_fail"],
+      severity: "high",
+      options: [
+        { index: 0, chosen: 7, share: 0.058, upperShare: 0.03 },
+        { index: 1, chosen: 78, share: 0.65, upperShare: 0.72 },
+        { index: 2, chosen: 21, share: 0.175, upperShare: 0.14 },
+        { index: 3, chosen: 14, share: 0.117, upperShare: 0.11 },
+      ],
+      stillSuspicious: true, firstSeenAt: NOW - 86_400_000, lastSeenAt: NOW - 3_600_000,
+      statusChangedAt: null, statusChangedBy: null, updatedAt: NOW - 3_600_000,
+    },
+    {
+      source: "exam", cohortId: "batch-a", semesterId: "sem-1",
+      packUid: "obj-review", packTitle: "Acid-base disorders", itemId: "q-31",
+      status: "confirmed", note: "Checked the source: key should be B.",
+      attempts: 64, answered: 60, correct: 4, correctRate: 0.067,
+      wilsonLow: 0.026, wilsonHigh: 0.159, discrimination: null,
+      upperAnswered: null, upperCorrectRate: null,
+      reasons: ["low_correct_rate", "wilson_below_chance"], severity: "medium",
+      options: [], stillSuspicious: true,
+      firstSeenAt: NOW - 172_800_000, lastSeenAt: NOW - 7_200_000,
+      statusChangedAt: NOW - 86_400_000, statusChangedBy: "u-admin", updatedAt: NOW - 7_200_000,
+    },
+    {
+      source: "tutor", cohortId: "batch-a", semesterId: "sem-1",
+      packUid: "obj-review", packTitle: "Acid-base disorders", itemId: "q-40",
+      status: "false_positive", note: "Verified against the lecture: genuinely hard.",
+      attempts: 90, answered: 84, correct: 6, correctRate: 0.071,
+      wilsonLow: 0.033, wilsonHigh: 0.147, discrimination: 0.12,
+      upperAnswered: 25, upperCorrectRate: 0.16,
+      reasons: ["low_correct_rate", "wilson_below_chance", "weak_discrimination", "top_performers_fail"],
+      severity: "high",
+      options: [
+        { index: 0, chosen: 40, share: 0.476, upperShare: 0.4 },
+        { index: 1, chosen: 6, share: 0.071, upperShare: 0.16 },
+        { index: 2, chosen: 24, share: 0.286, upperShare: 0.28 },
+        { index: 3, chosen: 14, share: 0.167, upperShare: 0.16 },
+      ],
+      stillSuspicious: true, firstSeenAt: NOW - 259_200_000, lastSeenAt: NOW - 3_600_000,
+      statusChangedAt: NOW - 172_800_000, statusChangedBy: "u-admin", updatedAt: NOW - 3_600_000,
+    },
+  ];
   world.sessionFor = (role) => ({
     token: `ui-token-${role}`,
     expiresAt: Date.now() + 3_600_000,
@@ -456,6 +509,45 @@ export function answer(route, url, world, role, overrides = {}) {
     return jsonBody(route, 200, JSON.stringify({ ok: true }));
   }
   if (path.endsWith("/media/token")) return jsonBody(route, 200, JSON.stringify({ token: "media-token", expiresAt: Date.now() + 900_000 }));
+
+  // ── Suspicious-question flags ──
+  if (path === "/v1/admin/question-flags" && method === "GET") {
+    const status = url.searchParams.get("status") || "active";
+    const wanted = status === "active" ? ["open", "confirmed"]
+      : status === "all" ? ["open", "confirmed", "fixed", "false_positive"]
+      : [status];
+    const counts = { open: 0, confirmed: 0, fixed: 0, false_positive: 0 };
+    for (const flag of world.questionFlags) counts[flag.status] += 1;
+    return jsonBody(route, 200, JSON.stringify({
+      settings: world.questionFlagSettings,
+      canConfigure: role === "admin",
+      counts,
+      flags: world.questionFlags.filter((flag) => wanted.includes(flag.status)),
+    }));
+  }
+  if (path === "/v1/admin/question-flags/status" && method === "PATCH") {
+    const body = JSON.parse(route.request().postData() || "{}");
+    const flag = world.questionFlags.find((f) =>
+      f.source === body.source && f.cohortId === body.cohortId
+      && f.semesterId === body.semesterId && f.packUid === body.packUid
+      && f.itemId === body.itemId);
+    if (!flag) return jsonBody(route, 404, JSON.stringify({ error: "No such flag" }));
+    flag.status = body.status;
+    if (body.note !== undefined) flag.note = body.note;
+    flag.statusChangedAt = Date.now();
+    return jsonBody(route, 200, JSON.stringify({ ok: true, flag }));
+  }
+  if (path === "/v1/admin/question-flags/settings" && method === "PUT") {
+    const body = JSON.parse(route.request().postData() || "{}");
+    world.questionFlagSettings = { ...world.questionFlagSettings, ...body };
+    return jsonBody(route, 200, JSON.stringify({ ok: true, settings: world.questionFlagSettings }));
+  }
+  if (path === "/v1/admin/question-flags/recompute" && method === "POST") {
+    return jsonBody(route, 200, JSON.stringify({
+      ok: true, disabled: !world.questionFlagSettings.enabled,
+      scanned: 3, created: 0, reopened: 0, updated: 3, suppressedFalsePositive: 1,
+    }));
+  }
 
   // ── Content studio ──
   if (path === "/v1/admin/content" && method === "GET") {
