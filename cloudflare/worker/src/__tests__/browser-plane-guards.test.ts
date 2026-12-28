@@ -113,7 +113,7 @@ describe("credential-bearing upstream fetches do not follow redirects", () => {
     ["gemini proxy + google token exchange", indexSource, 4], // + webhook dispatch and its comment
     ["decisions grading", decisionsSource, 1],
     ["qbank analysis", qbankAnalysisSource, 1],
-    ["ai-worker decisions + chat", aiWorkerSource, 2],
+    ["ai-worker decisions + chat + model discovery", aiWorkerSource, 3],
     ["cloudflare live probes", cloudflareLiveSource, 1],
     ["cloudflare usage", cloudflareUsageSource, 2],
     ["analytics engine", aeAnalyticsSource, 1],
