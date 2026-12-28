@@ -927,7 +927,12 @@ export const ADMIN_TOOLS: ToolDef[] = [
       if (!row) throw new ToolError("No such grant");
       if (row.user_id === ctx.userId && row.role === "instance_admin") throw new ToolError("You cannot revoke your own instance admin grant");
       if (!actor.isInstance && !actor.mayGrant(row.role, row.cohort_id)) throw new ToolError("That grant is outside your reach.");
-      await ctx.env.DB.prepare("UPDATE staff_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL").bind(Date.now(), ctx.userId, id).run();
+      // The revoke is the claim (round 136), as on the panel door: a
+      // racing revoke that landed first makes this UPDATE change
+      // nothing, and answering ok with a second audit would attribute
+      // the removal to a caller who removed nothing.
+      const claimed: any = await ctx.env.DB.prepare("UPDATE staff_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL").bind(Date.now(), ctx.userId, id).run();
+      if (Number(claimed?.meta?.changes ?? 0) === 0) throw new ToolError("No such grant");
       await ctx.audit("mcp_revoke_staff", row.user_id, { role: row.role, cohortId: row.cohort_id, via: "mcp" });
       return { ok: true, id };
     },
