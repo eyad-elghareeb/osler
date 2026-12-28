@@ -636,7 +636,7 @@ async function createBank(ctx: QuestionBankCtx): Promise<Response> {
 async function listBanks(ctx: QuestionBankCtx): Promise<Response> {
   const bindings = availableD1Bindings(ctx.env);
   const db = questionBankDb(ctx.env, bindings.includes("DB") ? "DB" : (bindings[0] ?? "DB"));
-  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  if (!db) return ctx.json({ error: "Question banks are not available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const scope = bankCohortScope(ctx, ctx.url.searchParams.get("cohort"));
   const rows = await db
     .prepare("SELECT * FROM question_banks WHERE 1 = 1" + scope.clause + " ORDER BY created_at DESC")
@@ -659,7 +659,7 @@ async function listBanks(ctx: QuestionBankCtx): Promise<Response> {
 async function updateBank(ctx: QuestionBankCtx, id: string): Promise<Response> {
   const body = ((await ctx.readJson(ctx.request).catch(bodyFallback({}))) ?? {}) as { status?: unknown; name?: unknown; paidPackId?: unknown; semesterId?: unknown };
   const db = questionBankDb(ctx.env, "DB");
-  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  if (!db) return ctx.json({ error: "Question banks are not available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const row = await db.prepare("SELECT * FROM question_banks WHERE id = ?").bind(id).first<QuestionBankRow>();
   // A bank outside the caller's cohort is "not found", not "forbidden": the
   // difference would tell an admin which ids exist in another cohort.
@@ -894,7 +894,7 @@ async function loadSourceQuestions(
  *  POST /v1/admin/question-banks/:id/backfill/apply */
 async function backfill(ctx: QuestionBankCtx, id: string, apply: boolean): Promise<Response> {
   const db = questionBankDb(ctx.env, "DB");
-  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  if (!db) return ctx.json({ error: "Question banks are not available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const row = await db.prepare("SELECT * FROM question_banks WHERE id = ?").bind(id).first<QuestionBankRow>();
   if (!row || !rowInScope(row, bankCohortScope(ctx, ctx.url.searchParams.get("cohort")))) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
   const bankDb = questionBankDb(ctx.env, row.db_binding);
@@ -1091,7 +1091,7 @@ function publicQuestion(row: any): Record<string, unknown> {
 /** GET/POST /v1/admin/question-banks/:id/questions, PATCH …/:questionId */
 async function questions(ctx: QuestionBankCtx, id: string, questionId: string | null): Promise<Response> {
   const db = questionBankDb(ctx.env, "DB");
-  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  if (!db) return ctx.json({ error: "Question banks are not available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const bank = await db.prepare("SELECT * FROM question_banks WHERE id = ?").bind(id).first<QuestionBankRow>();
   if (!bank || !rowInScope(bank, bankCohortScope(ctx, ctx.url.searchParams.get("cohort")))) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
   const bankDb = questionBankDb(ctx.env, bank.db_binding);
@@ -1445,7 +1445,7 @@ function bankPaidRefusal(ctx: QuestionBankCtx, bank: QuestionBankRow, allowed: S
 
 async function openBanksForStudent(ctx: QuestionBankCtx): Promise<Response> {
   const db = questionBankDb(ctx.env, "DB");
-  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  if (!db) return ctx.json({ error: "Question banks are not available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const scope = bankCohortScope(ctx);
   const rows = await db.prepare(`SELECT * FROM question_banks WHERE status = 'open'${scope.clause} ORDER BY name`).bind(...scope.params).all<QuestionBankRow>();
   // A paid bank the caller cannot open is omitted, not redacted — the same
@@ -1500,7 +1500,7 @@ type StudentBank = { bank: QuestionBankRow; bankDb: D1Database };
  *  gates can never drift between "see the topics" and "sit the questions". */
 async function resolveStudentBank(ctx: QuestionBankCtx, id: string): Promise<StudentBank | Response> {
   const db = questionBankDb(ctx.env, "DB");
-  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  if (!db) return ctx.json({ error: "Question banks are not available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const bank = await db.prepare("SELECT * FROM question_banks WHERE id = ? AND status = 'open'").bind(id).first<QuestionBankRow>();
   if (!bank || !rowInScope(bank, bankCohortScope(ctx)) || !bankVisibleToSemester(bank, ctx)) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
   const refusal = bankPaidRefusal(ctx, bank, await allowedPaidPacks(ctx, db, [bank]));
@@ -1781,7 +1781,7 @@ async function answerQuestion(ctx: QuestionBankCtx, id: string): Promise<Respons
     return ctx.json({ error: "Too many requests" }, 429, ctx.origin, ctx.log);
   }
   const db = questionBankDb(ctx.env, "DB");
-  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  if (!db) return ctx.json({ error: "Question banks are not available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   // Autosubmit grades on the tap, so this route is latency-critical: the
   // daily-cap read, the registry row and the body parse are independent
   // and run together instead of as three sequential round-trips. The cap
