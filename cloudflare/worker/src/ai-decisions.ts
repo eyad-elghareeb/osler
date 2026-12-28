@@ -31,23 +31,20 @@
 import { parseUsageHeader } from "./ai-usage";
 import {
   callAiWorker,
+  checkInstanceAllowance,
   instanceProviders,
   planAccessFor,
-  readDailyCountersStrictFor,
   readSpend,
   recordUsage,
   studentProviders,
   type AiRouteCtx,
 } from "./ai";
-import { allowanceForPlan } from "./entitlements";
 import {
-  allowanceFor,
   catalogModel,
   estimateCostMicros,
   effectiveFeature,
   featureConfig,
   fromMicroUsd,
-  overAllowance,
   overCap,
   projectCapUse,
   targetsFromModels,
@@ -146,37 +143,28 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
   // ── Allowance and caps (instance-funded only, like chat) ──
   if (funding === "instance") {
     const access = await planAccessFor(env, userId);
-    const baseAllowance = allowanceFor(funding, feature, settings);
-    const allowance = access?.plan && baseAllowance ? allowanceForPlan(baseAllowance, access) : baseAllowance;
     const estInput = estimateDecisionsTokens(ctx.body);
-    const estMicros = estimateCostMicros(targets.map((t) => t.model), estInput, 0);
-    if (allowance) {
-      let tokensToday: number, microsToday: number;
-      try {
-        [tokensToday, microsToday] = await readDailyCountersStrictFor(ctx, env, [
-          `ai_tokens_inst:${userId}`,
-          `ai_cost_micros_inst:${userId}`,
-        ]);
-      } catch {
-        return unavailable(ctx, "AI budget is temporarily unavailable");
-      }
-      const projected = tokensToday + estInput;
-      const verdict = overAllowance(
-        { tokensToday: projected, usdToday: fromMicroUsd(microsToday + estMicros) }, allowance);
-      if (verdict.over) {
-        return ctx.json(
-          {
-            error: { code: "ai_allowance_reached", message: "Today's AI allowance on this instance is used up" },
-            code: "ai_allowance_reached",
-            reason: verdict.reason,
-            allowance,
-            resetsAt: `${new Date().toISOString().slice(0, 10)}T24:00:00Z`,
-          },
-          429,
-          ctx.origin,
-          ctx.log,
-        );
-      }
+    const estMicros = estimateCostMicros(targets.map((t) => t.model), estInput, 0, settings.customProviders);
+    let verdict;
+    try {
+      verdict = await checkInstanceAllowance(ctx, env, userId, settings, "decisions", access, estInput, estMicros);
+    } catch {
+      return unavailable(ctx, "AI budget is temporarily unavailable");
+    }
+    if (verdict.over) {
+      return ctx.json(
+        {
+          error: { code: "ai_allowance_reached", message: "Today's AI allowance on this instance is used up" },
+          code: "ai_allowance_reached",
+          reason: verdict.reason,
+          scope: verdict.scope,
+          allowance: verdict.allowance,
+          resetsAt: `${new Date().toISOString().slice(0, 10)}T24:00:00Z`,
+        },
+        429,
+        ctx.origin,
+        ctx.log,
+      );
     }
     let spend;
     try { spend = await readSpend(ctx, env, userId, { strict: true }); }
@@ -239,11 +227,11 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
       const estInput = estimateDecisionsTokens(ctx.body);
       recordUsage(ctx, funding, userId, {
         input: estInput, output: 0,
-        costUsd: estimateCostMicros(targets.map((t) => t.model), estInput, 0) / 1_000_000,
-      });
+        costUsd: estimateCostMicros(targets.map((t) => t.model), estInput, 0, settings.customProviders) / 1_000_000,
+      }, "decisions");
     };
     const parsedUsage = parseUsageHeader(header);
-    if (parsedUsage) recordUsage(ctx, funding, userId, parsedUsage);
+    if (parsedUsage) recordUsage(ctx, funding, userId, parsedUsage, "decisions");
     else recordEstimate();
     return new Response(text, {
       status: upstream.status,
@@ -307,7 +295,7 @@ async function directLegacyCall(ctx: DecisionsCtx, modelId: string): Promise<Res
       input,
       output: 0,
       costUsd: entry ? (input / 1_000_000) * entry.priceIn : 0,
-    });
+    }, "decisions");
   }
   return new Response(text, {
     status: response.status,
