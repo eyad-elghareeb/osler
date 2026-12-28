@@ -366,8 +366,16 @@ export async function recordContentEditEvent(
 }
 
 /** Public, cursor-based read used by the client notification refresh.
- *  The common case (nothing new) costs ONE cheap indexed D1 query: the row
- *  window is only read when a newer event actually exists. */
+ *
+ * One statement either way (efficiency 130). The watermark read and
+ * the row window were two sequential statements whenever anything had
+ * changed — and after a publish every student's next poll is a
+ * changed one. The window now carries the watermark as a scalar
+ * subquery over the same visible predicate, and an empty window (the
+ * common unchanged poll) never evaluates the scalar at all. An empty
+ * window is exactly "no visible row past the cursor", which is the
+ * old `latestId <= since` answer with the same `latestId: since`.
+ */
 export async function listContentEditEvents(
   env: EditEnv,
   since: number,
@@ -382,29 +390,32 @@ export async function listContentEditEvents(
     // no semester resolved sees batch-wide only (the announcements rule).
     const visible = semester ? "(semester_id IS NULL OR semester_id = ?)" : "semester_id IS NULL";
     const scopeBinds = semester ? [semester] : [];
-    let max: { id: number | null } | null;
+    const latest = `(SELECT MAX(id) FROM content_edit_events WHERE cohort_id = ? AND ${visible})`;
+    const latestBinds = [cohort, ...scopeBinds];
+    let rows: Array<ContentEditEventRow & { __latest_id: number | null }>;
     try {
-      max = await env.DB.prepare(`SELECT MAX(id) AS id FROM content_edit_events WHERE cohort_id = ? AND ${visible}`)
-        .bind(cohort, ...scopeBinds).first<{ id: number | null }>();
+      const result = await env.DB.prepare(
+        `SELECT *, ${latest} AS __latest_id FROM content_edit_events
+          WHERE id > ? AND cohort_id = ? AND ${visible} ORDER BY id ASC LIMIT ?`,
+      )
+        .bind(...latestBinds, since, cohort, ...scopeBinds, MAX_LIST)
+        .all<ContentEditEventRow & { __latest_id: number | null }>();
+      rows = result.results ?? [];
     } catch (e) {
       if (!/no such column/i.test(String((e as Error)?.message ?? e))) throw e;
       // Pre-0060: every row is batch-wide by construction.
-      max = await env.DB.prepare("SELECT MAX(id) AS id FROM content_edit_events WHERE cohort_id = ?").bind(cohort).first<{ id: number | null }>();
-      const latestId = max?.id ?? since;
-      if (latestId <= since) return { events: [], latestId: since, unchanged: true };
-      const rows = await env.DB.prepare(
-        "SELECT * FROM content_edit_events WHERE id > ? AND cohort_id = ? ORDER BY id ASC LIMIT ?",
-      ).bind(since, cohort, MAX_LIST).all<ContentEditEventRow>();
-      return { events: rows.results ?? [], latestId, unchanged: false };
+      const result = await env.DB.prepare(
+        `SELECT *, (SELECT MAX(id) FROM content_edit_events WHERE cohort_id = ?) AS __latest_id
+           FROM content_edit_events WHERE id > ? AND cohort_id = ? ORDER BY id ASC LIMIT ?`,
+      ).bind(cohort, since, cohort, MAX_LIST).all<ContentEditEventRow & { __latest_id: number | null }>();
+      rows = result.results ?? [];
     }
-    const latestId = max?.id ?? since;
-    if (latestId <= since) return { events: [], latestId: since, unchanged: true };
-    const rows = await env.DB.prepare(
-      `SELECT * FROM content_edit_events WHERE id > ? AND cohort_id = ? AND ${visible} ORDER BY id ASC LIMIT ?`,
-    )
-      .bind(since, cohort, ...scopeBinds, MAX_LIST)
-      .all<ContentEditEventRow>();
-    return { events: rows.results ?? [], latestId, unchanged: false };
+    if (!rows.length) return { events: [], latestId: since, unchanged: true };
+    const latestId = rows[0].__latest_id ?? since;
+    // The watermark column is this read's own scaffolding; the events
+    // keep exactly the stored columns the two-read answer carried.
+    const events = rows.map(({ __latest_id: _latestId, ...row }) => row);
+    return { events, latestId, unchanged: false };
   } catch {
     return null;
   }
