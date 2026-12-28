@@ -20,6 +20,7 @@
 
 import * as React from "react";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { formatNumber } from "@/lib/number-format";
 
 export interface UsageDay {
   day: string;
@@ -122,8 +123,8 @@ export function AiUsageChart({ days, capUsdPerDay }: Props) {
         <h3 className="text-sm font-semibold">{t("admin.ai.usage.title")}</h3>
         <p className="text-[11px] tabular-nums text-muted-foreground">
           {t("admin.ai.usage.total", { value: iso(money(total)) })}
-          {today ? ` · ${t("admin.ai.usage.tokens", { value: iso(today.tokens.toLocaleString()) })}` : ""}
-          {today?.ownTokens ? ` · ${t("admin.ai.usage.ownTokens", { value: iso(today.ownTokens.toLocaleString()) })}` : ""}
+          {today ? ` · ${t("admin.ai.usage.tokens", { value: iso(formatNumber(today.tokens)) })}` : ""}
+          {today?.ownTokens ? ` · ${t("admin.ai.usage.ownTokens", { value: iso(formatNumber(today.ownTokens)) })}` : ""}
         </p>
       </div>
       <p className="text-xs text-muted-foreground">{t("admin.ai.usage.desc")}</p>

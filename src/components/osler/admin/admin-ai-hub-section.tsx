@@ -75,7 +75,6 @@ export function AdminAiHubSection({ initialTab }: { initialTab?: AdminAiTab }) {
     prevInitialRef.current = initialTab;
     if (initialTab && tabs.some((entry) => entry.id === initialTab)) setTab(initialTab);
     // tabs identity changes per render; the initialTab change is the signal.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialTab]);
 
   const pickTab = (next: string) => {
