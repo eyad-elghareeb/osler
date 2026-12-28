@@ -232,7 +232,7 @@ Pick exactly one padding scale per card, and prefer `.osler-card--*` CSS classes
 
 - **Default** size: `rounded-xl p-4` with `text-2xl font-bold tabular-nums` value.
 - **Compact** size (`compact` prop): `rounded-xl p-3.5` with `text-xl font-bold` value. Use in dense 3-column grids (QBank / Flashcard hub stat bars).
-- The label is always `text-[11px] font-medium uppercase tracking-wider text-muted-foreground`.
+- The label is always `.osler-stat-tile__label` (`text-2xs` 11px, medium, uppercase, tracking-wider, muted; +10% in Arabic).
 - Never duplicate the StatTile component across views — import from `ui-primitives.tsx`.
 
 ### Empty states (`<EmptyState>`)
@@ -373,10 +373,10 @@ Never hardcode `bottom-4` / `bottom-24` for a floating surface. The number is on
 | Card subtitle / metadata | `text-xs text-muted-foreground` |
 | Body text | `text-sm` (default) |
 | Code | `font-[var(--font-code)]` (JetBrains Mono) |
-| Caption / micro label | `text-[11px]` (use sparingly — prefer `text-xs`) |
+| Caption / micro label | `text-2xs` (11px meta step of the 14/12/11 ladder) |
 | Stat value | `text-2xl font-bold tabular-nums` (or `text-xl` in compact stat tiles) |
 
-**Never** use `text-[10px]`, `text-[9px]`, or other sub-11px sizes for visible text. Use `text-xs` (12px) instead.
+**Never** use `text-[10px]`, `text-[9px]`, or other sub-11px sizes for visible text. Use `text-2xs` (11px) instead; `npm run audit:design-tokens` enforces the floor and the token value.
 
 ### Spacing scale
 

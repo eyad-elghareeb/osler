@@ -11,6 +11,12 @@
  * `rounded-[Npx]` and the stock `shadow-xs|sm|md|lg|xl` steps are the same
  * drift with the value spelled out.
  *
+ * The type floor is guarded here too: `--text-2xs` is the 11px meta step of
+ * the 14/12/11 ladder (DESIGN.md "Typography"), and no visible text renders
+ * below it. The token once sat at 0.75rem, indistinguishable from `text-xs`,
+ * while the docs claimed an 11px floor - the value check below is what keeps
+ * the token and the docs from drifting apart again.
+ *
  * Exempt, deliberately:
  * - NBME / UWorld exam skins: they imitate the real exam chrome pixel for
  *   pixel; Osler's radius scale would make them less faithful, not more
@@ -50,6 +56,8 @@ const RULES = [
   [/(?<=[\s"'`:])shadow-(?:xs|sm|md|lg|xl|2xl)(?=[\s"'`]|$)/g, "stock shadow step - use shadow-e1..e4"],
   [/(?<=[\s"'`:])(?:p|px|py|pt|pb|ps|pe|m|mx|my|mt|mb|ms|me|gap|gap-x|gap-y)-\[\d+(?:\.\d+)?(?:px|rem)\]/g,
    "arbitrary spacing - use the 4px scale, or a named --osler-indent-* token for alignment indents"],
+  [/(?<=[\s"'`:])text-\[(?:[0-9]|10)(?:\.\d+)?px\]/g,
+   "sub-11px text - 11px (`text-2xs`) is the floor, Arabic x-height sits below the Latin faces"],
 ];
 const files = [];
 (function walk(dir) {
@@ -81,8 +89,14 @@ for (const file of files) {
     }
   });
 }
+// The meta step itself: exactly 11px, distinct from `text-xs` (12px).
+const globals = readFileSync(join(root, "app", "globals.css"), "utf8");
+const metaStep = globals.match(/--text-2xs:\s*([0-9.]+rem)/)?.[1];
+if (metaStep !== "0.6875rem") {
+  hits.push(`src/app/globals.css  --text-2xs is ${metaStep ?? "missing"} - the meta step is 0.6875rem (11px), the floor of the 14/12/11 ladder`);
+}
 if (hits.length) {
   console.error(`design-token audit: ${hits.length} off-scale value(s)\n` + hits.join("\n"));
   process.exit(1);
 }
-console.log(`design-token audit: clean (${files.length} files, radius/shadow/spacing on token scale)`);
+console.log(`design-token audit: clean (${files.length} files, radius/shadow/spacing/type floor on token scale)`);

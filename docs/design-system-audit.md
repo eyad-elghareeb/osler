@@ -80,13 +80,19 @@ the PR that next touches that file.
 Typography and icons alter the design system's identity, so nothing below
 was implemented. Options with samples are in the audit report to Eyad.
 
-- **Type scale**: `text-2xs` and `text-xs` are both 12px — the documented
-  "11px floor" is not what renders, and the two tokens are indistinguishable.
-  `text-xs` (1,571 uses) dominates `text-sm` (780): the UI reads dense.
-  Six families ship (Google Sans, Oswald, Playfair, Newsreader, Cairo,
-  JetBrains Mono + Geist). Options: (a) keep, rename/document honestly;
-  (b) make 2xs a true 11px meta step; (c) raise body to a clearer
-  14/12/11 ladder and cut one display family.
+- **Type scale**: `text-2xs` and `text-xs` were both 12px — the documented
+  "11px floor" was not what rendered, and the two tokens were
+  indistinguishable. Eyad asked for a trial and a judgement; option (b)
+  was measured in Chromium (Arabic RTL + English, 390/820/1280, light and
+  dark, dashboard/library/QBank/settings/admin settings) and implemented:
+  `text-2xs` is now a true 11px meta step, completing the 14/12/11 ladder.
+  Ellipsised meta text on mobile settings roughly halved, no new clipping
+  or horizontal overflow appeared, and touch targets were unchanged in
+  count. The trial also found the Arabic +10% label rule resolving against
+  the 16px parent (all three label recipes rendered 17.6px); it now adds
+  10% to each label's own step. `text-xs` (1,571 uses) still dominates
+  `text-sm` (780) and six families still ship — density and family count
+  remain open, separate decisions.
 - **Icons**: Lucide in 303 files; Phosphor only in the PDF toolbar (Eyad's
   pick there). Options: (a) keep Lucide app-wide, Phosphor in PDF only,
   unify size/stroke tokens; (b) migrate app-wide to Phosphor (large,

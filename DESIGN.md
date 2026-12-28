@@ -149,9 +149,11 @@ status meaning, nowhere else.
 - **Title** (600, 1.25rem): inline hub headers, card titles.
 - **Body** (400, 0.875rem): UI text, subtitles (muted, max-w-2xl).
 - **Label** (500, 0.75rem, uppercase, tracking-wider): eyebrows, section labels.
-- **Meta** (400, 0.75rem `text-2xs`): badges, timestamps, helper text. Nothing renders
-  smaller except a few decorative spots; 11px is the floor because Arabic x-height sits
-  below the Latin faces.
+- **Meta** (400, 0.6875rem `text-2xs`): badges, timestamps, helper text. The ladder is
+  14/12/11 (`text-sm`/`text-xs`/`text-2xs`); nothing renders smaller than the 11px meta
+  step except a few decorative spots, because Arabic x-height sits below the Latin
+  faces. `text-2xs` inherits the body line-height (1.5 Latin, 1.85 Arabic) so vocalised
+  marks do not clip, and Arabic label recipes add +10% on their own step.
 
 ## Layout
 

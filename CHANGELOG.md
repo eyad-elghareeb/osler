@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Metadata text gets its own 11px step
+
+Badges, timestamps and helper text now render at 11px (`text-2xs`),
+distinct from secondary text at 12px (`text-xs`) and body text at 14px.
+The two smallest steps previously rendered at the same 12px, so metadata
+competed with the content beside it and long labels ellipsised sooner on
+phones. Arabic labels keep their +10% optical compensation, now measured
+from each label's own size; the page eyebrow, section headings and stat
+labels previously rendered at 17.6px in Arabic, larger than body text.
+
 ### Sync pushes only what changed for the heavy kinds
 
 Answering one question no longer re-uploads the whole question bank.

@@ -23,12 +23,15 @@
   --font-serif: var(--font-newsreader);
   --font-display: var(--font-playfair);
   --font-code: var(--font-jetbrains-mono);
-  /* Type floor. 11px is 8.25pt: hard to read on a phone at arm's length, and
-     smaller still in Arabic, where Cairo's x-height sits below the Latin faces.
-     Metadata, badges, timestamps and helper text use `text-2xs`; nothing in the
-     app is smaller except four decorative spots (a unit suffix, a ring caption
-     and a 9px count inside a 15px pill). */
-  --text-2xs: 0.75rem;
+  /* Meta step of the 14/12/11 ladder: body `text-sm` 14px, secondary
+     `text-xs` 12px, metadata/badges/timestamps/helper text `text-2xs` 11px.
+     11px is the floor - nothing renders smaller except a few decorative
+     spots - because Arabic x-height sits below the Latin faces. The step
+     carries no line-height of its own: it inherits the body leading
+     (1.5 Latin, 1.85 Arabic), which is what keeps vocalised Arabic marks
+     from clipping at this size. Arabic label recipes add the documented
+     +10% on top of their own step (see the html.osler-ar label rules). */
+  --text-2xs: 0.6875rem;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -3515,10 +3518,19 @@ html.osler-ar .osler-section-heading {
 html.osler-ar .uppercase {
   text-transform: none;
 }
-html.osler-ar .osler-page-header__eyebrow,
-html.osler-ar .osler-section-heading,
+/* +10% of each label's OWN step. A bare `font-size: 110%` resolves against
+ * the parent (16px), which rendered all three labels at 17.6px - larger
+ * than body text - instead of 13.2 / 15.4 / 12.1px. */
+html.osler-ar .osler-page-header__eyebrow {
+  font-size: calc(0.75rem * 1.1);
+  line-height: 1.6;
+}
+html.osler-ar .osler-section-heading {
+  font-size: calc(0.875rem * 1.1);
+  line-height: 1.6;
+}
 html.osler-ar .osler-stat-tile__label {
-  font-size: 110%;
+  font-size: calc(var(--text-2xs) * 1.1);
   line-height: 1.6;
 }
 html.osler-ar .osler-page-header__title,
