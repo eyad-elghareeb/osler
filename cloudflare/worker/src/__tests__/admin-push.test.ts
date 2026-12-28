@@ -221,3 +221,60 @@ describe("toggles", () => {
     await upsertAdminPushPreferences(db(), "global-admin", { userLogin: false }, Date.now());
   });
 });
+
+describe("recipient read cost", () => {
+  it("a login event reads staff-sized rows, not every student's subscription", async () => {
+    // Production shape: semester columns and the indexes the audience
+    // branches ride (0062 subscriptions-by-user, 0044 grants-by-cohort,
+    // 0075 partial legacy-admin).
+    await db().prepare("ALTER TABLE staff_grants ADD COLUMN semester_id TEXT").run().catch(() => {});
+    await db().prepare("ALTER TABLE user_cohorts ADD COLUMN semester_id TEXT").run().catch(() => {});
+    await db().prepare("CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions(user_id)").run();
+    await db().prepare("CREATE INDEX IF NOT EXISTS staff_grants_cohort ON staff_grants(cohort_id, role) WHERE revoked_at IS NULL").run();
+    await db().prepare("CREATE INDEX IF NOT EXISTS idx_users_admin_role ON users(id) WHERE role = 'admin'").run();
+    await db().prepare("CREATE INDEX IF NOT EXISTS user_cohorts_user_live ON user_cohorts(user_id, cohort_id) WHERE left_at IS NULL").run();
+    // 1,000 subscribed students in the event's cohort. The old
+    // subscription-driven recipient query examined every one of them
+    // (plus users/preference probes) on every sign-in, toggle off or
+    // not; the audience-first query must stay staff-sized.
+    const seed: unknown[] = [];
+    for (let i = 0; i < 1000; i++) {
+      seed.push(db().prepare("INSERT INTO users (id, username, display_name, role, cohort_id) VALUES (?, ?, ?, 'student', 'batch-a')")
+        .bind(`bulk-${i}`, `bulk-${i}`, `bulk-${i}`));
+      seed.push(db().prepare("INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth) VALUES (?, ?, 'https://web.push.apple.com/bulk', 'p', 'a')")
+        .bind(`sub-bulk-${i}`, `bulk-${i}`));
+    }
+    await db().batch(seed);
+
+    let rowsRead = 0;
+    const countingDb = {
+      prepare(sql: string) {
+        const stmt: any = db().prepare(sql);
+        const wrap = (s: any): any => ({
+          bind: (...args: unknown[]) => wrap(s.bind(...args)),
+          all: async () => {
+            const r = await s.all();
+            rowsRead += Number(r.meta?.rows_read ?? 0);
+            return r;
+          },
+          first: async () => s.first(),
+          run: async () => s.run(),
+        });
+        return wrap(stmt);
+      },
+      batch: (statements: unknown[]) => db().batch(statements),
+    } as any;
+
+    sentTo.length = 0;
+    const result = await notifyAdmins({ ...pushEnv, DB: countingDb }, "userLogin", {
+      cohortId: "batch-a", subjectUserId: "bulk-1", detail: "bulk-1",
+      navigate: "/admin/users/", fetchFn: fakeFetch as never,
+    });
+    // Login alerts are off for every admin here, so nothing sends —
+    // and finding that out must not scan the student body.
+    expect(result.sent).toBe(0);
+    expect(sentTo).toEqual([]);
+    expect(rowsRead).toBeGreaterThan(0);
+    expect(rowsRead).toBeLessThan(100);
+  });
+});
