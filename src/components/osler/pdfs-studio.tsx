@@ -464,13 +464,13 @@ export function PdfsStudio({ initialArticle, initialPackUid, initialPage, initia
     );
   };
 
-  // While a drawing tool is in the hand the page's own horizontal gestures
-  // stand down: the swipe-back that NavigationStack owns must not turn a
-  // pencil stroke into a dismiss.
-  const [penArmed, setPenArmed] = React.useState(false);
+  // While any tool is in the hand the page's own horizontal gestures stand
+  // down: the swipe-back that NavigationStack owns must not turn a stroke,
+  // a lasso loop or an edge pan into a dismiss.
+  const [toolArmed, setToolArmed] = React.useState(false);
   React.useEffect(() => {
-    if (!activeFile && penArmed) setPenArmed(false);
-  }, [activeFile, penArmed]);
+    if (!activeFile && toolArmed) setToolArmed(false);
+  }, [activeFile, toolArmed]);
 
   const readerLayer = !activeFile ? null : articleError ? (
     <div key="pdf-unavailable" className="osler-page">
@@ -486,7 +486,7 @@ export function PdfsStudio({ initialArticle, initialPackUid, initialPage, initia
       url={activeArticle.fileUrl}
       startPage={initialPage}
       onBack={closeFile}
-      onDrawingChange={setPenArmed}
+      onDrawingChange={setToolArmed}
     />
   ) : (
     <div key="pdf-loading" className="grid h-full place-items-center bg-background">
@@ -498,7 +498,7 @@ export function PdfsStudio({ initialArticle, initialPackUid, initialPage, initia
     // WEBKIT-FLEX-HEIGHT FIX: flex sizing down to the stack, not `h-full`.
     <Motion.div className="flex min-h-0 w-full flex-1 flex-col">
       <NavigationStack
-        swipeDisabled={penArmed}
+        swipeDisabled={toolArmed}
         className="flex-1 min-h-0"
         homeClassName=""
         subpageClassName=""

@@ -39,6 +39,8 @@ export function PdfViewer({
   title: string;
   startPage?: number;
   sourcePath?: string;
+  /** Any reader tool armed (pen through pan): the host holds its
+   *  swipe-back/dismiss gesture off until this reports false. */
   onDrawingChange?: (drawing: boolean) => void;
   /** Carried by the reader's floating chrome; the host needs no header. */
   onBack?: () => void;

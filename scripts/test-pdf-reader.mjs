@@ -225,12 +225,55 @@ for (const lang of ["en", "ar"]) {
 ok(/-webkit-user-select: none/.test(reader) && /user-select: none/.test(reader)
    && /-webkit-touch-callout: none/.test(reader),
   "the page, canvas and text layer take no selection and no touch callout");
-ok(/onSelectStart/.test(reader) && /closest\("\.pdfViewer \.page"\)/.test(reader)
+ok(/onSelectStart/.test(reader) && !/closest\("\.pdfViewer \.page"\)/.test(reader)
    && /input, textarea, select, \[contenteditable\]/.test(reader),
-  "a selection cannot start on the page, and editors are exempt");
+  "a selection cannot start anywhere on the page surface, margins included, and editors are exempt");
 ok(!/::selection/.test(reader), "no selection paint remains on the text layer");
 ok(/userSelect: "text"/.test(inkLayer),
   "a typed text box being edited still selects its own text");
+
+// ── swipe-back and the context menu (Eyad, 2026-12-28) ─────────────────────
+// Some tools still triggered swipe-to-go-back, and a long press sometimes
+// opened the context menu. Three holes, pinned shut here: the reader told
+// its host only about some tools, two hosts never listened at all, and the
+// no-callout CSS covered the page but not the margins or the chrome.
+ok(/toolHoldsHostGestures\(tool\)/.test(reader) && /onDrawingChange\?\.\(toolArmed\)/.test(reader),
+  "the reader tells its host about every armed tool, pan/lasso/ruler included");
+ok(!/const drawingTool =/.test(reader),
+  "the old partial tool list that let lasso/ruler/pan swipe back is gone");
+const pdfsStudio = read("src/components/osler/pdfs-studio.tsx");
+ok(/swipeDisabled=\{toolArmed\}/.test(pdfsStudio) && /onDrawingChange=\{setToolArmed\}/.test(pdfsStudio),
+  "the PDFs shelf holds its swipe-back off while a tool is armed");
+const library = read("src/components/osler/library.tsx");
+ok(/swipeDisabled=\{hlCtrl\.tool !== null \|\| pdfToolArmed\}/.test(library),
+  "the library's mobile stack holds swipe-back off while a PDF tool is armed");
+ok(/disabled: \(isMobile \? !!activeFile : false\) \|\| hlCtrl\.tool !== null \|\| pdfToolArmed/.test(library),
+  "the library's desktop/iPad swipe-dismiss stands down while a PDF tool is armed");
+ok(/onDrawingChange=\{setPdfToolArmed\}/.test(library)
+   && /onDrawingChange=\{onPdfToolArmed\}/.test(library)
+   && /onPdfToolArmed=\{setPdfToolArmed\}/.test(library),
+  "both library readers (desktop and mobile) report the armed tool up");
+const articleModal = read("src/components/osler/article-modal.tsx");
+ok(/disabled: !isPhone \|\| showSidebar \|\| pdfToolArmed/.test(articleModal)
+   && /onDrawingChange=\{setPdfToolArmed\}/.test(articleModal),
+  "the article modal's drag-dismiss stands down while a PDF tool is armed");
+// The menu itself: refused on the reader surface, editors exempt.
+ok(/onContextMenu=/.test(reader) && /readerOwnsContextMenu\(/.test(reader)
+   && /input, textarea, select, \[contenteditable\]/.test(reader),
+  "the reader refuses the context menu on its surface, editors exempt");
+ok(/data-osler-tool-armed/.test(reader),
+  "the reader root names the armed state its gesture CSS keys off");
+ok(/data-suppress-ctx-longpress=\{toolArmed \|\| undefined\}/.test(reader),
+  "while a tool is armed the reader opts out of the app-wide long-press menu (a smart-ink hold is not a menu request)");
+ok(/\.osler-pdf-reader\[data-osler-tool-armed\] \{[^}]*touch-action: pan-y/.test(reader),
+  "while a tool is armed a horizontal swipe starting on the chrome is not the browser's");
+ok(/\.osler-pdf-reader \.osler-pdf-scroll \{[^}]*-webkit-touch-callout: none/.test(reader)
+   && /\.osler-pdf-reader \.osler-pdf-scroll \{[^}]*overscroll-behavior: contain/.test(reader),
+  "the margins around the page take no callout and chain no overscroll, like the page");
+ok(/overscroll-contain/.test(reader) && /touchAction: "pan-x pan-y"/.test(reader),
+  "the scroller still pans natively for reading and the pan tool");
+ok(/toolHoldsPageGestures\(tool\)/.test(inkLayer) && /style\.touchAction = "none"/.test(inkLayer),
+  "an ink tool still takes the page's pan/pinch off the browser");
 
 if (failures.length) {
   console.error(`test:pdf-reader - FAILED (${failures.length})`);

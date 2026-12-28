@@ -68,6 +68,36 @@ export function toolHoldsPageGestures(tool: string): boolean {
   return tool !== "pan" && tool !== "none";
 }
 
+/** Whether an armed tool holds the HOST's swipe-back off. Every armed
+ *  tool does — wider than toolHoldsPageGestures, because the host's
+ *  drag-to-dismiss is not the page's pan: a lasso loop, a ruled line and
+ *  a pan that starts at the edge are all horizontal gestures the host
+ *  would otherwise read as "go back" (Eyad, 2026-12-28: some tools still
+ *  triggered swipe-to-go-back — the ones this list used to miss). The
+ *  pan tool still moves the page; it just moves the page instead of
+ *  dismissing it. Putting the tool down hands swipe-back back. */
+export function toolHoldsHostGestures(tool: string): boolean {
+  return tool !== "none";
+}
+
+/** Whether a context menu on the reader surface is the reader's to
+ *  refuse. While a tool is armed the whole surface refuses it — a long
+ *  press mid-stroke, in the margins or on the chrome, must not pop the
+ *  browser's menu or callout over the annotation. With no tool armed
+ *  the page surface (page, margins, ink) still refuses it: paper is
+ *  not a link, and its callout is already off in CSS. The chrome keeps
+ *  its native menu while reading, and an editor — a typed box being
+ *  written in, the search field, a mark's note — always keeps its own:
+ *  its paste menu is the student's, not the reader's to take. */
+export function readerOwnsContextMenu(input: {
+  tool: string;
+  editable: boolean;
+  onPageSurface: boolean;
+}): boolean {
+  if (input.editable) return false;
+  return input.onPageSurface || toolHoldsHostGestures(input.tool);
+}
+
 /** Whether this pointer starts a stroke. `pencilDown` means a pencil is
  *  already on the screen; `penNearby` means one was seen hovering a
  *  moment ago, so a touch now is the palm that follows it. */

@@ -68,6 +68,9 @@ export function FloatingArticleModal({
   const [bookmarks, setBookmarks] = React.useState<Set<string>>(new Set());
   const [article, setArticle] = React.useState<Article | null>(null);
   const [allArticles, setAllArticles] = React.useState<ArticleMeta[]>([]);
+  // A PDF tool in the hand holds the drag-dismiss off: a stroke that
+  // travels down the page is annotation, not a dismissal.
+  const [pdfToolArmed, setPdfToolArmed] = React.useState(false);
 
   const hlCtrl = useArticleHighlighter({
     source: "library",
@@ -270,6 +273,7 @@ export function FloatingArticleModal({
   React.useEffect(() => {
     if (!articleId) {
       hlCtrl.setHighlightMode(false);
+      setPdfToolArmed(false);
     }
   }, [articleId]);
 
@@ -286,7 +290,7 @@ export function FloatingArticleModal({
     onDismiss: () => onClose(),
     direction: "vertical",
     rtl,
-    disabled: !isPhone || showSidebar,
+    disabled: !isPhone || showSidebar || pdfToolArmed,
   });
 
   return (
@@ -449,7 +453,7 @@ export function FloatingArticleModal({
               >
                 {article ? (
                   article.contentType === "pdf" ? (
-                    <PdfViewer url={article.fileUrl!} title={article.title} />
+                    <PdfViewer url={article.fileUrl!} title={article.title} onDrawingChange={setPdfToolArmed} />
                   ) : article.contentType === "epub" ? (
                     <div className="flex-1 min-h-0 flex flex-col">
                       <EpubReader
