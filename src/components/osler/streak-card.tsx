@@ -235,11 +235,13 @@ export const StreakCard = React.memo(function StreakCard() {
                 {t("dash.goal.percentAchieved", { percent: percentAchieved })}
               </span>
               <span>·</span>
+              {/* 44px finger target; the negative margins keep the text row
+                  (and the card) exactly where the 16px text button sat. */}
               <button
                 ref={goalTriggerRef}
                 type="button"
                 onClick={openGoal}
-                className="text-xs font-medium text-muted-foreground hover:text-foreground underline underline-offset-4 active:scale-[0.97] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-sm"
+                className="-mx-2 -my-3.5 inline-flex min-h-11 items-center px-2 text-xs font-medium text-muted-foreground hover:text-foreground underline underline-offset-4 active:scale-[0.97] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-sm"
               >
                 {t("dash.goal.changeGoal")}
               </button>
