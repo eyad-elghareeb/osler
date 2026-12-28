@@ -8,7 +8,7 @@
  * without a DOM, which is what scripts/test-admin-nav.mjs does.
  */
 import type { ElementType } from "react";
-import { Activity, BarChart3, ClipboardList, CreditCard, FileBadge, FileDown, FileText, GitBranch, GraduationCap, KeyRound, LayoutDashboard, LifeBuoy, Mail, Megaphone, ScrollText, Settings as SettingsIcon, Share2, Users } from "lucide-react";
+import { BarChart3, ClipboardList, CreditCard, FileBadge, FileDown, FileText, GitBranch, GraduationCap, KeyRound, LayoutDashboard, LifeBuoy, Mail, Megaphone, ScrollText, Settings as SettingsIcon, Share2, Users } from "lucide-react";
 
 export type NavGate = "content" | "batch" | "instance";
 export type NavGroup = "work" | "system";
@@ -58,8 +58,10 @@ export const ADMIN_NAV: AdminNavEntry[] = [
   // A grant is a money path; the Worker confines a batch_admin to their
   // batches and refuses it to a content_admin. Plans stay read-only there.
   { href: "/admin/billing", icon: CreditCard, labelKey: "admin.nav.billing", gate: "batch", group: "work" },
+  // No Health entry: instance health is a section of the Dashboard now
+  // (/admin/health redirects to /admin/dashboard#health). Four read-only
+  // rows never justified a tab of their own.
   { href: "/admin/notifications", icon: Megaphone, labelKey: "admin.nav.notifications", gate: "batch", group: "work" },
-  { href: "/admin/health", icon: Activity, labelKey: "admin.nav.health", gate: "instance", group: "work" },
   { href: "/admin/users", icon: Users, labelKey: "admin.nav.users", gate: "batch", group: "system" },
   { href: "/admin/curriculum", icon: GraduationCap, labelKey: "admin.curriculum.title", gate: "batch", group: "system" },
   { href: "/admin/analytics", icon: BarChart3, labelKey: "admin.nav.analytics", gate: "instance", group: "system" },

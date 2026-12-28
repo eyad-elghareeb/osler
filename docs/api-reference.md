@@ -3264,6 +3264,7 @@ check that fails as a whole says nothing about which dependency went down.
 | `version` | Worker build id when the platform supplies one (`CF_VERSION_METADATA`), else `null` |
 | `database` | `{ ok, users, invites }` — D1 reachable, plus the two counts that say whether it holds a real instance (`null` when a count could not be read) |
 | `storage` | `{ ok, bound }` — the `CONTENT` bucket answered a one-object list |
+| `examsSchema` | `{ ok, checked, divergences }` — the exams database against `migrations-exams`; `checked: false` when no exams database is bound, each divergence naming the missing table or column and its migration |
 | `now` | The server clock, so a client with a wrong clock can compare |
 
 ```bash
@@ -3275,6 +3276,7 @@ curl -H "Authorization: Bearer $TOKEN" https://api.example.com/v1/admin/health
   "version": "3fce7ebb",
   "database": { "ok": true, "users": 412, "invites": 3 },
   "storage": { "ok": true, "bound": true },
+  "examsSchema": { "ok": true, "checked": true, "divergences": [] },
   "now": 1766156400000
 }
 ```
