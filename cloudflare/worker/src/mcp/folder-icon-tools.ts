@@ -172,10 +172,23 @@ export const FOLDER_ICON_TOOLS: ToolDef[] = [
         return { ok: true, key, icon, changed: false, note: "That folder already has this icon." };
       }
 
-      const next = { ...current };
-      if (icon) next[key] = icon;
-      else delete next[key];
-      await writeConfig(ctx, { ...config, folderIcons: next });
+      if (ctx.mutateConfig) {
+        // One key on the current document, through the conditional put:
+        // writing the whole document back would restore every section
+        // this read saw, overwriting a toggle/billing/guest write that
+        // landed in between.
+        await ctx.mutateConfig((cfg) => {
+          const map = iconMap(cfg);
+          if (icon) map[key] = icon;
+          else delete map[key];
+          cfg.folderIcons = map;
+        });
+      } else {
+        const next = { ...current };
+        if (icon) next[key] = icon;
+        else delete next[key];
+        await writeConfig(ctx, { ...config, folderIcons: next });
+      }
 
       // The config is the storage; the manifest is the delivery. Without the
       // rebuild a student keeps the old glyph until some unrelated content

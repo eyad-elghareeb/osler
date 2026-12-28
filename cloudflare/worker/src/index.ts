@@ -250,6 +250,7 @@ import {
   weakEtagFor,
   getCacheFlags,
   invalidateWorkerConfigCache,
+  mutateWorkerConfig,
   purgePublishedCache,
   readConfigForRequest,
   readR2JsonMemo,
@@ -3639,6 +3640,16 @@ export default {
             resetCacheFlags();
             invalidateWorkerPlan();
           },
+          mutateConfig: async (e, mutate) => {
+            if (!e.CONTENT) throw new Error("Content storage not configured");
+            const mutated = await mutateWorkerConfig(e, mutate);
+            if (!mutated.ok) {
+              throw new Error(mutated.reason === "corrupt" ? "Corrupt config" : "The config changed while saving; retry");
+            }
+            await invalidateWorkerConfigCache(e);
+            resetCacheFlags();
+            invalidateWorkerPlan();
+          },
           readContentVersion: async (e) => readContentVersion(e),
           getAuditTrail: async (e, opts) => {
             const limit = clampInt(opts.limit, 50, 100);
@@ -3756,6 +3767,16 @@ export default {
           putConfig: async (e, cfg) => {
             if (!e.CONTENT) throw new Error("Content storage not configured");
             await e.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(cfg, null, 2), { httpMetadata: { contentType: "application/json" } });
+            await invalidateWorkerConfigCache(e);
+            resetCacheFlags();
+            invalidateWorkerPlan();
+          },
+          mutateConfig: async (e, mutate) => {
+            if (!e.CONTENT) throw new Error("Content storage not configured");
+            const mutated = await mutateWorkerConfig(e, mutate);
+            if (!mutated.ok) {
+              throw new Error(mutated.reason === "corrupt" ? "Corrupt config" : "The config changed while saving; retry");
+            }
             await invalidateWorkerConfigCache(e);
             resetCacheFlags();
             invalidateWorkerPlan();

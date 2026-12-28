@@ -16,6 +16,7 @@ import { diffPublishedBodies, recordContentEditEvent } from "../content-edit-eve
 import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
 import { sha1Hex, syncDraftFromLive } from "../publish-guard";
 import { readCurriculumDoc, writeCurriculumDoc, countTreeNodes, type MinimalEnv } from "../curriculum";
+import { changedConfigKeys, isConfigRecord, validateConfigDocument } from "../config-validation";
 import { parseBooleanFlag, parseContentLanguage, parseExpectedUpdatedAt, parseOptionalEnum } from "../core";
 import { ToolError } from "./errors";
 import { EXAM_TOOLS } from "./exam-tools";
@@ -25,10 +26,6 @@ import { ADMIN_TOOLS } from "./admin-tools";
 import { collectListedObjects, deleteUpload, listUploads, readUpload, stageUpload, type UploadStore } from "./uploads";
 import { imageDimensions, imageTooLargeMessage, imageDisplayAdvisory } from "../image-probe";
 import { DEFAULT_COHORT } from "../tenant";
-import { validateAiConfig } from "../ai-policy";
-import { validateAccessConfig } from "../access";
-import { validateInstanceConfig } from "../worker-plan";
-import { validGatewayBaseUrl } from "../webhook-url";
 import { readInstanceOverviewCounts, readMcpContentPage, readMcpTicketPage } from "../admin-reads";
 import { ticketCohortPredicate } from "../staff-scope";
 
@@ -192,6 +189,11 @@ export interface McpCtx {
   regenerateManifestScope?(category: string, scopeFolder: string, preloaded?: Map<string, string>): Promise<{ manifest: any; partial: boolean; staleFolders: string[]; listingTruncated?: boolean }>;
   getConfig?(): Promise<any>;
   putConfig?(config: any): Promise<void>;
+  /** Conditional-put section edit of the config document (the host's
+   *  mutateWorkerConfig): the mutation re-applies on the fresh document
+   *  if a write landed in between, so a one-key edit cannot restore a
+   *  stale copy of every other section. */
+  mutateConfig?(mutate: (cfg: Record<string, any>) => void): Promise<void>;
   uuid(): string;
   /** The MCP request's own origin — exam asset tickets and release emails
    *  embed it so student-facing URLs resolve. Absent = tools fabricate URLs
@@ -3979,48 +3981,38 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       requireAdmin(ctx, "update_config");
-      if (!args.config || typeof args.config !== "object") throw new ToolError("config must be an object");
-      // Same ai-section validation as the admin config route: a model that
-      // cannot run is refused at save time, whoever is saving.
-      if ((args.config as Record<string, unknown>).ai !== undefined) {
-        const verdict = validateAiConfig((args.config as Record<string, unknown>).ai);
-        if (!verdict.ok) throw new ToolError(`Invalid ai config: ${verdict.errors.join("; ")}`);
-      }
-      // Same access/email validation as the admin config route: a mode
-      // that leaves registration open, or a mail provider that is not one,
-      // is refused at save time whoever is saving.
-      const accessVerdict = validateAccessConfig((args.config as Record<string, any>)?.worker?.access);
-      if (!accessVerdict.ok) throw new ToolError(`Invalid access config: ${accessVerdict.errors.join("; ")}`);
-      // Same worker/engines validation as the admin config route: a
-      // paidPlan/guestEpoch/billing/cohort/origin/engine spelling the
-      // lenient readers would reinterpret is refused whoever is saving.
-      const instanceVerdict = validateInstanceConfig(args.config);
-      if (!instanceVerdict.ok) throw new ToolError(`Invalid worker config: ${instanceVerdict.errors.join("; ")}`);
-      const emailSection = (args.config as Record<string, any>)?.worker?.email;
-      if (emailSection !== undefined) {
-        const provider = emailSection && typeof emailSection === "object" && !Array.isArray(emailSection)
-          ? emailSection.provider
-          : emailSection;
-        if (provider !== undefined && provider !== null && provider !== "" &&
-            !(typeof provider === "string" && ["cloudflare", "binding", "relay", "resend"].includes(provider.trim().toLowerCase()))) {
-          throw new ToolError("Invalid worker.email.provider: use cloudflare, binding, relay or resend");
-        }
-      }
-      const gatewayUrl = (args.config as Record<string, any>)?.worker?.ai?.gatewayUrl;
-      if (gatewayUrl !== undefined && gatewayUrl !== null && gatewayUrl !== "" &&
-          (typeof gatewayUrl !== "string" || !validGatewayBaseUrl(gatewayUrl.trim()).ok)) {
-        throw new ToolError("Invalid worker.ai.gatewayUrl: use a public https URL without credentials");
-      }
-      const serialized = JSON.stringify(args.config, null, 2);
+      // The same envelope as the admin door (config-validation.ts): this
+      // tool used to check a subset and accept an ARRAY as the whole
+      // config, an unknown section, and a secret stored under a public
+      // section — every one of which the admin PUT refused. One validator,
+      // whoever is saving.
+      const serialized = JSON.stringify(args.config, null, 2) ?? "";
       if (serialized.length > MAX_CONFIG_BYTES) {
         throw new ToolError(`config too large — up to ${MAX_CONFIG_BYTES / 1_000_000} MB serialized`);
       }
+      const verdict = validateConfigDocument(args.config);
+      if (!verdict.ok) {
+        const label = verdict.code === "invalid_ai_config" ? "Invalid ai config" : "Invalid config";
+        throw new ToolError(`${label}: ${verdict.errors.join("; ")}`);
+      }
+      // Name what actually changed in the audit row, like the admin door.
+      // Best-effort: an unreadable previous document must not block a
+      // valid write that replaces it whole.
+      let changedKeys: string[] | undefined;
+      try {
+        const previous = ctx.getConfig
+          ? await ctx.getConfig()
+          : JSON.parse((await ctx.r2Get("_osler.config.json")) ?? "null");
+        if (isConfigRecord(previous)) {
+          changedKeys = changedConfigKeys(previous, args.config as Record<string, unknown>);
+        }
+      } catch { /* audit detail only */ }
       if (ctx.putConfig) {
         await ctx.putConfig(args.config);
       } else {
         await ctx.r2Put("_osler.config.json", serialized, "application/json");
       }
-      await ctx.audit("mcp_update_config", null, { via: "mcp" });
+      await ctx.audit("mcp_update_config", null, { via: "mcp", ...(changedKeys ? { changedKeys } : {}) });
       return { ok: true };
     },
   },

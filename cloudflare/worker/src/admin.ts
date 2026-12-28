@@ -7,7 +7,7 @@
  * share is the file: at 3,481 lines it was most of index.ts, and everything it
  * needs now lives in a module below it.
  */
-import { accessPreview, generateInviteCode, inviteCodeHash, parseMintInvite, validateAccessConfig } from "./access";
+import { accessPreview, generateInviteCode, inviteCodeHash, parseMintInvite } from "./access";
 import { deletionGuardSql, insertUnlessDeleting } from "./mcp/auth";
 import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, isStaffRole, parseScopes, roleWritePlan, userSnapshotGuard } from "./roles";
 import { setMemberships, syncMembership, syncStaffGrant } from "./scope-sync";
@@ -20,10 +20,10 @@ import { beginAccountDeletion, completePersistedAccountDeletion, findAccountDele
 import { buildAdminUsersListQuery, validateAdminUsersListParams } from "./admin-users";
 import { handleAnalytics } from "./analytics";
 import { auditLog } from "./audit";
-import { validateAiConfig } from "./ai-policy";
 import { ADOPT_IMAGE_LIMIT, adoptOneBackfillFile } from "./backfill-adopt";
 import { BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, copyPageSize, escapeLike, ledgerFrom, listingPageCap, opReserve, parseBackfillScope, parseCopyPrefix, type OpLedger } from "./backfill-scope";
 import { WORKER_CONFIG_KEY, invalidateWorkerConfigCache, mutateWorkerConfig, readConfigForRequest, resetCacheFlags } from "./caching";
+import { applyConfigPatch, changedConfigKeys, isConfigRecord, validateConfigDocument, validateConfigPatch } from "./config-validation";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
 import { CATEGORY_TYPE_TO_TYPE, COPY_MARKER_FILE, PACK_ASSET_FOLDERS, adoptInsertStmt, claimPublish, countInserted, deleteContentObject, deleteManagedBase, finishPublishClaim, lastAssetCopyReports, hybridPublish, propagateContentWrite, publishContentObject, r2Draft, r2Pending, r2Published, r2Put, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, revertPublishClaim, staleManifestFolders, updateManifestIncremental, writeImportAssetsHttp } from "./content";
 import { abandonContentRestore, backupChunk, contentBackupWarnings, listContentBackups, restoreContentBackup, startContentBackup, verifyContentBackup } from "./content-backup";
@@ -38,9 +38,8 @@ import { emailProviderName, emailProviderReady, sendEmail, testEmail } from "./e
 import { grantEntitlement, listEntitlements, parseBillingSettings, parseGrant, readEntitlementsForUser, resolveAccess, revokeEntitlement, validateBillingSettings } from "./entitlements";
 import { Env, Logger, Session, SessionRow, UserRow } from "./env";
 import { ensureExamSchema, examAdminStats, examAttemptsForUser, examDb, handleExamAdminRoutes, type ExamRouteCtx } from "./exams";
-import { SECURITY_HEADERS, clientIp, cors, json, jsonDepth, bodyFallback, BodyRefusalError, readBodyOrNull, readJson, rethrowBodyRefusal, readJsonBody, readJsonLarge, requestBodyText, safeParseJSON, validate } from "./http";
+import { SECURITY_HEADERS, clientIp, cors, json, bodyFallback, BodyRefusalError, readBodyOrNull, readJson, rethrowBodyRefusal, readJsonBody, readJsonLarge, requestBodyText, safeParseJSON, validate } from "./http";
 import { imageDimensions, imageTooLargeMessage } from "./image-probe";
-import { isFolderIconName } from "./folder-icons";
 import { instanceHealth } from "./instance-health";
 import { isVersionString, readInstanceVersionSnapshot, recordVersion } from "./instance-version";
 import { listApiTokens, mintApiToken, parseTokenExpiresInDays, revokeApiToken, revokeApiTokens, revokePendingCredentials } from "./mcp";
@@ -63,7 +62,7 @@ import { getAllDocuments, type SyncUser } from "./sync-store";
 import { DEFAULT_COHORT, cohortOf } from "./tenant";
 import { MAX_UPLOAD_BYTES, MULTIPART_DEFAULT_PART_BYTES, MULTIPART_MAX_PARTS, MULTIPART_MAX_PART_BYTES, MULTIPART_MIN_PART_BYTES, completePartsError, contentWriteKeyError, planParts, readBinaryBody } from "./upload-multipart";
 import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
-import { billingSettings, cohortSettings, invalidateWorkerPlan, isPaidPlan, validateInstanceConfig } from "./worker-plan";
+import { billingSettings, cohortSettings, invalidateWorkerPlan, isPaidPlan } from "./worker-plan";
 import { loadAccessSettings } from "./request-scope";
 import { grantView, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, parseGrantInput, targetIsCohortMember, ticketCohortPredicate, usersCohortPredicate, type ActorScope } from "./staff-scope";
 import { decideSemesterRequest, isMissingSemesterRequestsTable, listSemesterRequests, pendingSemesterRequestsScope, semesterRequestBatches } from "./semester-requests";
@@ -5450,117 +5449,122 @@ function parseAuditDetail(raw: unknown): unknown {
   }
 
   if (path === "/v1/admin/config") {
+    // The config is instance-wide (one document, every cohort), so only an
+    // instance admin reads or writes it. A student, a content_admin, and a
+    // cohort-bound batch_admin all refuse here — a batch's reach never
+    // widens to the document that names every batch.
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
     if (request.method === "GET") {
-      const obj = await env.CONTENT.get("_osler.config.json");
-      if (!obj) return json({ site: { name: "Osler", shortName: "Osler", tagline: "Your medical companion", githubRepo: "", organisation: "", supportEmail: "" }, engines: {}, themes: { default: "light", custom: [] }, defaults: { view: "dashboard", language: { ui: "en", content: "all" }, quiz: { count: 10, secPerQuestion: 90, tutor: false, shuffle: true }, ai: { model: "gemini-3.5-flash-lite", enabled: true, temperature: 0.4 }, sync: { method: "webrtc", room: "" } }, wizard: { completed: false } }, 200, origin, log);
+      const obj = await env.CONTENT.get(WORKER_CONFIG_KEY);
+      // No document yet: the panel edits the defaults, and the etag names
+      // the absence so a guarded PUT can refuse if a document appeared.
+      if (!obj) {
+        return new Response(
+          JSON.stringify({ site: { name: "Osler", shortName: "Osler", tagline: "Your medical companion", githubRepo: "", organisation: "", supportEmail: "" }, engines: {}, themes: { default: "light", custom: [] }, defaults: { view: "dashboard", language: { ui: "en", content: "all" }, quiz: { count: 10, secPerQuestion: 90, tutor: false, shuffle: true }, ai: { model: "gemini-3.5-flash-lite", enabled: true, temperature: 0.4 }, sync: { method: "webrtc", room: "" } }, wizard: { completed: false } }),
+          { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", etag: '"osler-config-absent"', ...cors(origin), ...SECURITY_HEADERS, "x-request-id": log.requestId } as any },
+        );
+      }
       const text = await obj.text();
       try { JSON.parse(text); } catch { return json({ error: "Corrupt config" }, 500, origin, log); }
-      return new Response(text, { status: 200, headers: { "content-type": "application/json; charset=utf-8", ...cors(origin), ...SECURITY_HEADERS, "x-request-id": log.requestId } as any });
+      return new Response(text, {
+        status: 200,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+          etag: obj.etag,
+          ...cors(origin),
+          ...SECURITY_HEADERS,
+          "x-request-id": log.requestId,
+        } as any,
+      });
+    }
+    if (request.method === "PATCH") {
+      // The web panel's write: a section patch deep-merged onto the CURRENT
+      // document through the conditional-put mutate path. Every panel
+      // writer used to read the whole document, change one section, and
+      // PUT the whole document back unconditionally — a billing, guest or
+      // MCP write landing in between was silently overwritten. A patch
+      // cannot carry a stale copy of a section it does not name, and the
+      // conditional put re-applies it on the fresh document if one moved.
+      const body = await readJson(request);
+      const patch = isConfigRecord(body) ? body.patch : undefined;
+      const patchVerdict = validateConfigPatch(patch);
+      if (!patchVerdict.ok) {
+        return json({ error: patchVerdict.errors[0], errors: patchVerdict.errors, code: patchVerdict.code }, 400, origin, log);
+      }
+      let invalid: { errors: string[]; code: string } | null = null;
+      let mutated;
+      try {
+        mutated = await mutateWorkerConfig(env, (cfg) => {
+          const merged = applyConfigPatch(cfg, patch as Record<string, unknown>);
+          // Validate the document that would be stored, not just the
+          // patch: a toggle's type and a section's cross-field rules are
+          // properties of the merged whole. Refusing here, inside the
+          // mutate, means a racing document that makes the merge invalid
+          // also refuses instead of storing.
+          const verdict = validateConfigDocument(merged);
+          if (!verdict.ok) {
+            invalid = { errors: verdict.errors, code: verdict.code };
+            throw new Error("invalid_config_patch");
+          }
+          const changedKeys = changedConfigKeys(cfg, merged);
+          for (const key of Object.keys(cfg)) delete cfg[key];
+          Object.assign(cfg, merged);
+          return changedKeys;
+        });
+      } catch (err) {
+        if (!invalid) throw err;
+        const refusal = invalid as { errors: string[]; code: string };
+        return json({ error: refusal.errors[0], errors: refusal.errors, code: refusal.code }, 400, origin, log);
+      }
+      if (!mutated.ok) {
+        return mutated.reason === "corrupt"
+          ? json({ error: "Corrupt config" }, 500, origin, log)
+          : json({ error: "The config changed while saving; retry", code: "config_changed" }, 409, origin, log);
+      }
+      // R2 is written first; drop the KV snapshot, the edge copy and the
+      // in-isolate caches so the change takes effect with no redeploy.
+      await invalidateWorkerConfigCache(env);
+      resetCacheFlags();
+      invalidateWorkerPlan();
+      await auditLog(env, session.user.id, "update_config", null, { via: "patch", changedKeys: mutated.value }, log);
+      return json({ ok: true, changedKeys: mutated.value }, 200, origin, log);
     }
     if (request.method === "PUT") {
-      // The config drives theme CSS injection, engine enablement, and default
-      // URLs on every client — validate the envelope before storing: object
-      // shape, bounded nesting depth, and a sane top-level key allowlist so a
-      // typo'd or hostile write can't smuggle arbitrary sections in.
+      // Whole-document replace, for the native manager and external
+      // tooling. The config drives theme CSS injection, engine enablement
+      // and default URLs on every client, so the shared validator
+      // (config-validation.ts) refuses a document the lenient readers
+      // would reinterpret — the same envelope PATCH and MCP enforce.
       const body = await readJson(request);
-      const text = JSON.stringify(body ?? {});
-      if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Config must be a JSON object" }, 400, origin, log);
-      const CONFIG_KEYS = new Set(["site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync", "curriculum", "contentOrder", "folderIcons", "worker", "ai", "schemaVersion", "$schema", "$comment"]);
-      for (const key of Object.keys(body)) {
-        if (!CONFIG_KEYS.has(key)) return json({ error: `Unknown config section: ${key}` }, 400, origin, log);
+      const verdict = validateConfigDocument(body);
+      if (!verdict.ok) {
+        return json({ error: verdict.errors[0], errors: verdict.errors, code: verdict.code }, 400, origin, log);
       }
-      if (jsonDepth(text) > 16) return json({ error: "Config is too deeply nested" }, 400, origin, log);
-      // The ai section names models, fallbacks and providers. A wrong one
-      // used to save cleanly and fail at call time, in front of a student;
-      // refuse it here, where the admin who typed it can fix it.
-      if ((body as Record<string, unknown>).ai !== undefined) {
-        const verdict = validateAiConfig((body as Record<string, unknown>).ai);
-        if (!verdict.ok) {
-          return json({ error: verdict.errors[0], errors: verdict.errors, code: "invalid_ai_config" }, 400, origin, log);
-        }
+      const document = body as Record<string, unknown>;
+      // Optional optimistic guard: a caller that read the document (GET
+      // answers its etag) can refuse to overwrite a newer one instead of
+      // silently restoring every section it read earlier. Checked before
+      // any write — including the curriculum forwarding below — and again
+      // by the conditional put itself.
+      const ifMatch = request.headers.get("if-match")?.trim() || null;
+      const existing = await env.CONTENT.get(WORKER_CONFIG_KEY);
+      const existingEtag = existing ? existing.etag : '"osler-config-absent"';
+      if (ifMatch && ifMatch !== existingEtag) {
+        return json({ error: "The config changed since it was read; re-read and retry", code: "config_changed" }, 409, origin, log);
       }
-      // worker.access decides who may join. A misspelled mode used to save
-      // cleanly and leave registration open; refuse it at the write (the
-      // read side stays lenient for configs stored before this check).
-      const accessVerdict = validateAccessConfig(
-        (body as Record<string, any>)?.worker?.access,
-      );
-      if (!accessVerdict.ok) {
-        return json({ error: accessVerdict.errors[0], errors: accessVerdict.errors, code: "invalid_access_config" }, 400, origin, log);
-      }
-      // The rest of what the plan read consumes from this document —
-      // paidPlan, guestEpoch, billing, cohorts, origins, engines — had no
-      // write check: "true" read as a free instance, a garbage guestEpoch
-      // un-revoked every guest credential, a dropped paid pack opened for
-      // free. Refuse what the lenient readers would reinterpret.
-      const instanceVerdict = validateInstanceConfig(body);
-      if (!instanceVerdict.ok) {
-        return json({ error: instanceVerdict.errors[0], errors: instanceVerdict.errors, code: "invalid_worker_config" }, 400, origin, log);
-      }
-      // worker.ai.gatewayUrl is where student/instance keys are sent on
-      // every proxied AI call. Refuse a private or credential-carrying
-      // base here, at the write, not in front of a student at call time.
-      const workerSection = (body as Record<string, unknown>).worker;
-      if (workerSection && typeof workerSection === "object" && !Array.isArray(workerSection)) {
-        const aiSection = (workerSection as Record<string, unknown>).ai;
-        if (aiSection && typeof aiSection === "object" && !Array.isArray(aiSection)) {
-          const gatewayUrl = (aiSection as Record<string, unknown>).gatewayUrl;
-          if (gatewayUrl !== undefined && gatewayUrl !== null && gatewayUrl !== "") {
-            if (typeof gatewayUrl !== "string" || !validGatewayBaseUrl(gatewayUrl.trim()).ok) {
-              return json({ error: "Invalid worker.ai.gatewayUrl: use a public https URL without credentials", code: "invalid_gateway_url" }, 400, origin, log);
-            }
-          }
-        }
-      }
-      // worker.email.provider selects the delivery provider. A typo used to
-      // be silently read as "unset", so mail went out through a different
-      // provider (and From address) than the operator picked, with no error
-      // anywhere. Reject unknown values at the write; the read side stays
-      // lenient for configs stored before this check existed.
-      const emailSection = (body as Record<string, unknown>).worker;
-      if (emailSection && typeof emailSection === "object" && !Array.isArray(emailSection)) {
-        const email = (emailSection as Record<string, unknown>).email;
-        if (email !== undefined) {
-          const provider = email && typeof email === "object" && !Array.isArray(email)
-            ? (email as Record<string, unknown>).provider
-            : email;
-          if (provider !== undefined && provider !== null && provider !== "" &&
-              !(typeof provider === "string" && ["cloudflare", "binding", "relay", "resend"].includes(provider.trim().toLowerCase()))) {
-            return json({ error: "Invalid worker.email.provider: use cloudflare, binding, relay or resend" }, 400, origin, log);
-          }
-        }
-      }
-      // contentOrder is written by the Studio with plain integer ranks, but a
-      // raw admin PUT can send anything. Bound it here as well as in the
-      // client's mergeConfig so a hostile map cannot bloat the shared config.
-      if (body.contentOrder !== undefined) {
-        const co = body.contentOrder;
-        if (!co || typeof co !== "object" || Array.isArray(co)) return json({ error: "Invalid contentOrder" }, 400, origin, log);
-        const entries = Object.entries(co as Record<string, unknown>);
-        if (entries.length > 2000) return json({ error: "contentOrder has too many entries" }, 400, origin, log);
-        if (entries.some(([key, rank]) => key.length > 200 || typeof rank !== "number" || !Number.isFinite(rank))) {
-          return json({ error: "Invalid contentOrder entry" }, 400, origin, log);
-        }
-      }
-      // folderIcons — the same bounded map shape as contentOrder, but every
-      // value must be one of the curated icon ids: the manifest stamps it
-      // straight onto a student node, so an unknown name would render as a
-      // hole in the folder grid.
-      if (body.folderIcons !== undefined) {
-        const fi = body.folderIcons;
-        if (!fi || typeof fi !== "object" || Array.isArray(fi)) return json({ error: "Invalid folderIcons" }, 400, origin, log);
-        const entries = Object.entries(fi as Record<string, unknown>);
-        if (entries.length > 2000) return json({ error: "folderIcons has too many entries" }, 400, origin, log);
-        if (entries.some(([key, name]) => key.length > 200 || !isFolderIconName(name))) {
-          return json({ error: "Invalid folderIcons entry" }, 400, origin, log);
-        }
+      let previous: Record<string, unknown> = {};
+      if (existing) {
+        try {
+          const parsed = JSON.parse(await existing.text()) as unknown;
+          if (isConfigRecord(parsed)) previous = parsed;
+        } catch { /* a corrupt stored document is replaced whole by PUT */ }
       }
       // The curriculum lives in its own R2 doc now — a `curriculum` section on
       // the envelope is forwarded through the dedicated writer and stripped
       // from the stored config so the doc stays the single source of truth.
-      const { curriculum, ...stored } = body as Record<string, unknown>;
+      const { curriculum, ...stored } = document;
       if (curriculum !== undefined) {
         try {
           await writeCurriculumDoc(env, curriculum, session.user.id);
@@ -5569,16 +5573,30 @@ function parseAuditDetail(raw: unknown): unknown {
         }
         await auditLog(env, session.user.id, "update_curriculum", null, { via: "config_put" }, log);
       }
-      await env.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(stored, null, 2), { httpMetadata: { contentType: "application/json" } });
-      // R2 is written first; drop the KV snapshot and recompute cache flags so
-      // a toggle change takes effect on the very next request.
+      const written = await env.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(stored, null, 2), {
+        httpMetadata: { contentType: "application/json" },
+        ...(ifMatch
+          ? { onlyIf: existing ? { etagMatches: existing.etag } : { etagDoesNotMatch: "*" } }
+          : {}),
+      });
+      if (written === null) {
+        return json({ error: "The config changed since it was read; re-read and retry", code: "config_changed" }, 409, origin, log);
+      }
+      // R2 is written first; drop the KV snapshot, the edge copy and the
+      // in-isolate caches so the change takes effect with no redeploy.
       await invalidateWorkerConfigCache(env);
       resetCacheFlags();
       invalidateWorkerPlan();
-      await auditLog(env, session.user.id, "update_config", null, { updatedKeys: Object.keys(stored) }, log);
-      return json({ ok: true }, 200, origin, log);
+      await auditLog(env, session.user.id, "update_config", null, {
+        via: "put",
+        changedKeys: changedConfigKeys(previous, stored),
+        updatedKeys: Object.keys(stored),
+      }, log);
+      return json({ ok: true, changedKeys: changedConfigKeys(previous, stored) }, 200, origin, log);
     }
+    return json({ error: "Method not allowed" }, 405, origin, log);
   }
+
 
   /* ── Curriculum — the dedicated R2 doc ── */
   // Admin/content-admin tooling: the studio editor and MCP-style flows write

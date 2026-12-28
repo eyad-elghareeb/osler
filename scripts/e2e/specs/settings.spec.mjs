@@ -280,7 +280,7 @@ const voiceSaveFlow = {
     // the page made. It used to be read from the stub's own `world.configSaves`,
     // which stayed empty while the PUT was provably on the wire - a check that
     // could not see a save it had just recorded, and so could never pass.
-    const configPuts = writes.filter((w) => w.method === "PUT" && w.url.includes("/admin/config"));
+    const configPuts = writes.filter((w) => w.method === "PATCH" && w.url.includes("/admin/config"));
     const alerts = async () =>
       page
         .evaluate(() =>
@@ -299,7 +299,7 @@ const voiceSaveFlow = {
         }))
         .catch(() => null);
       throw new Error(
-        `pressing Save sent no PUT to /admin/config, so nothing was persisted. ` +
+        `pressing Save sent no PATCH to /admin/config, so nothing was persisted. ` +
           `Non-GET requests the page made: ${shown()}. ` +
           `The Save control clicked: ${JSON.stringify(saveName)}. ` +
           `Panel alerts: ${(await alerts()).join(" | ") || "(none)"}.`,
@@ -308,14 +308,14 @@ const voiceSaveFlow = {
     const voiceBlocks = configPuts
       .map((w) => {
         try {
-          return JSON.parse(w.body)?.ai?.voice ?? null;
+          return JSON.parse(w.body)?.patch?.ai?.voice ?? null;
         } catch {
           return null;
         }
       })
       .filter(Boolean);
     if (!voiceBlocks.length) {
-      throw new Error(`the PUT to /admin/config carried no ai.voice block, so the rate was not in it. Requests: ${shown()}`);
+      throw new Error(`the PATCH to /admin/config carried no patch.ai.voice block, so the rate was not in it. Requests: ${shown()}`);
     }
     const saved = voiceBlocks[voiceBlocks.length - 1];
     if (saved.priceMicrosPerMin !== 500_000) {
