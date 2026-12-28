@@ -17,7 +17,6 @@ import {
   ShieldCheck,
   ArrowLeft,
   ChevronRight,
-  Bot,
   Gauge,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -59,11 +58,9 @@ import {
 import { toast } from "@/hooks/use-toast";
 import { LanguageSettingsSection } from "@/components/osler/settings/language-section";
 import { ThemeSettingsSection } from "@/components/osler/settings/theme-section";
-import { AiSettingsSection } from "@/components/osler/settings/ai-section";
-import { ApiTokensSection } from "@/components/osler/settings/api-tokens-section";
+import { AdminAiHubSection, type AdminAiTab } from "@/components/osler/admin/admin-ai-hub-section";
 import { EnginesSettingsSection } from "@/components/osler/settings/engines-section";
 import { PlanSettingsSection } from "@/components/osler/settings/plan-section";
-import { AiProviderSettingsSection } from "@/components/osler/settings/ai-provider-section";
 import { InstanceSettingsSection } from "@/components/osler/settings/instance-section";
 import { NavigationStack } from "@/components/osler/navigation-stack";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -81,10 +78,8 @@ const SECTIONS: AdminSectionDef[] = [
   { id: "language", labelKey: "admin.settings.section.language", descriptionKey: "admin.settings.section.language.desc", icon: Languages },
   { id: "ai", labelKey: "admin.settings.section.ai", descriptionKey: "admin.settings.section.ai.desc", icon: Sparkles },
   { id: "engines", labelKey: "admin.settings.section.engines", descriptionKey: "admin.settings.section.engines.desc", icon: LayoutGrid },
-  { id: "apiTokens", labelKey: "admin.settings.section.apiTokens", descriptionKey: "admin.settings.section.apiTokens.desc", icon: Bot },
   { id: "plan", labelKey: "admin.settings.section.plan", descriptionKey: "admin.settings.section.plan.desc", icon: Gauge },
   { id: "instance", labelKey: "admin.settings.section.instance", descriptionKey: "admin.settings.section.instance.desc", icon: ShieldCheck },
-  { id: "aiProviders", labelKey: "admin.settings.section.aiProviders", descriptionKey: "admin.settings.section.aiProviders.desc", icon: Bot },
   { id: "behavior", labelKey: "admin.settings.section.behavior", descriptionKey: "admin.settings.section.behavior.desc", icon: RotateCcw },
   { id: "about", labelKey: "admin.settings.section.about", descriptionKey: "admin.settings.section.about.desc", icon: Info },
   { id: "danger", labelKey: "admin.settings.section.danger", descriptionKey: "admin.settings.section.danger.desc", icon: ShieldAlert },
@@ -103,28 +98,30 @@ const LANDING_OPTIONS: [AdminLanding, string, "all" | "admin"][] = [
 /** Landings only a super-admin can actually open (see AdminHomeRedirect). */
 const SUPER_ADMIN_ONLY = new Set<string>(["dashboard", "review", "audit", "tickets", "users", "analytics", "notifications", "email"]);
 
-function renderSection(id: string) {
+/** Section ids that used to be their own rail entries and are now tabs
+ *  inside the one AI section, like the student hub's aliases. The old
+ *  deep links keep opening the panel they name. */
+const SECTION_ALIASES: Record<string, AdminAiTab> = {
+  aiProviders: "instance",
+  apiTokens: "agents",
+};
+
+function renderSection(id: string, aiTab?: AdminAiTab) {
   switch (id) {
     case "appearance":
       return <ThemeSettingsSection />;
     case "language":
       return <LanguageSettingsSection />;
     case "ai":
-      return <AiSettingsSection />;
+      return <AdminAiHubSection initialTab={aiTab} />;
     case "engines":
       return <EnginesSettingsSection />;
-    case "apiTokens":
-      return <ApiTokensSection />;
     case "plan":
       return <PlanSettingsSection />;
     case "instance":
       // Version and content backups. Reading them is admin-only, and the
       // backup runs on the Worker, so a content admin never sees this.
       return <InstanceSettingsSection />;
-    case "aiProviders":
-      // Provider keys and models write the Worker's config, which a content
-      // admin cannot do.
-      return <AiProviderSettingsSection />;
     case "behavior":
       return <BehaviorSettingsSection />;
     case "about":
@@ -158,7 +155,7 @@ function AdminSettingsView() {
   // A content admin would only get a 403 from it, so the section is not offered
   // to them rather than offered and refused.
   const sections = React.useMemo(
-    () => SECTIONS.filter((s) => (s.id !== "plan" && s.id !== "aiProviders") || isAdminRole(identity.user.role)),
+    () => SECTIONS.filter((s) => s.id !== "plan" || isAdminRole(identity.user.role)),
     [identity.user.role],
   );
 
@@ -171,8 +168,22 @@ function AdminSettingsView() {
   // step, and a section the rail would not offer is not reachable by URL either.
   const requested = searchParams.get("section");
   const linkable = React.useMemo(() => new Set(sections.map((s) => s.id)), [sections]);
-  const linked = Boolean(requested && linkable.has(requested));
-  const section = linked ? (requested as string) : "appearance";
+  // An alias names the AI section with a tab open. The instance tab is
+  // super-admin only, so its alias is not linkable for a content admin:
+  // the parameter drops and they land on the default panel, as with any
+  // section their role cannot open.
+  const aliasTab = requested ? SECTION_ALIASES[requested] : undefined;
+  const aliasLinked = Boolean(
+    aliasTab && (aliasTab !== "instance" || isAdminRole(identity.user.role)),
+  );
+  const linked = Boolean(requested && (linkable.has(requested) || aliasLinked));
+  const section = aliasLinked ? "ai" : linked ? (requested as string) : "appearance";
+  const tabParam = searchParams.get("tab");
+  const aiTab: AdminAiTab | undefined =
+    aliasTab ??
+    (tabParam === "voice" || tabParam === "providers" || tabParam === "instance" || tabParam === "agents"
+      ? tabParam
+      : undefined);
   const mobileHome = !linked;
 
   const goToSection = React.useCallback(
@@ -201,8 +212,8 @@ function AdminSettingsView() {
   // drops the parameter and lands on the default panel rather than rendering
   // nothing at all.
   React.useEffect(() => {
-    if (requested && !linkable.has(requested)) goToSection(null, "replace");
-  }, [requested, linkable, goToSection]);
+    if (requested && !linkable.has(requested) && !aliasLinked) goToSection(null, "replace");
+  }, [requested, linkable, aliasLinked, goToSection]);
 
   const activeMeta = sections.find((s) => s.id === section);
 
@@ -268,7 +279,7 @@ function AdminSettingsView() {
                     {renderIcon(activeMeta)}
                     {activeMeta ? t(activeMeta.labelKey as any) : t("admin.settings.title")}
                   </h1>
-                  {renderSection(section)}
+                  {renderSection(section, aiTab)}
                 </div>
               )
             }
@@ -327,7 +338,7 @@ function AdminSettingsView() {
                 animate={{ opacity: 1, y: 0 }}
                 transition={MOTION_TRANSITION.quick}
               >
-                {renderSection(section)}
+                {renderSection(section, aiTab)}
               </Motion.div>
             </div>
           </div>
