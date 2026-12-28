@@ -97,6 +97,37 @@ const section = (body: string) =>
   check("openEpubBook installs the block", /installRemoteResourceBlock\(book\)/.test(open));
 }
 
+// 10. Spellings a browser still resolves off-device. The section document's
+//     base is a blob:/about: URL, so `https:host/path` (no slashes) is an
+//     absolute remote URL there, backslashes count as slashes for special
+//     schemes, and tabs/newlines inside the scheme are stripped by the URL
+//     parser. A `<base>` re-points every relative reference at the network,
+//     a refresh `<meta>` navigates the section away by itself, a legacy
+//     `background` attribute still fetches, and CSS escapes hide the same
+//     URL from a plain-text match.
+{
+  const cases: Array<[string, string]> = [
+    ["scheme without slashes", '<img src="https:tracker.example/p.gif"/>'],
+    ["backslashes as slashes", '<img src="https:\\\\tracker.example\\p.gif"/>'],
+    ["protocol-relative backslashes", '<img src="\\\\tracker.example\\p.gif"/>'],
+    ["tab inside the scheme", '<img src="ht&#9;tps://tracker.example/p.gif"/>'],
+    ["remote base re-points relative refs", '<base href="https://tracker.example/"/><img src="p.gif"/>'],
+    ["meta refresh navigates away", '<meta http-equiv="refresh" content="0; url=https://tracker.example/"/>'],
+    ["legacy background attribute", '<table background="https://tracker.example/p.gif"><tr><td>x</td></tr></table>'],
+    ["css-escaped url()", '<p style="background:url(https\\:\\/\\/tracker.example/p.png)">x</p>'],
+    ["css-escaped @import", '<style>@import "https\\:\\/\\/tracker.example/s.css";</style>'],
+    ["srcset scheme without slashes", '<img srcset="a.png 1x, https:tracker.example/b.png 2x" src="a.png"/>'],
+  ];
+  for (const [label, body] of cases) {
+    const { markup, blocked } = stripRemoteResources(section(body));
+    check(`${label} neutralised`, !markup.includes("tracker.example") && blocked >= 1, markup);
+  }
+  // The local spellings of the same shapes stay.
+  const local = section('<base href="images/"/><meta http-equiv="refresh" content="30"/><p style="background:url(images/tile.png)">x</p>');
+  const kept = stripRemoteResources(local);
+  check("local base/refresh/url() untouched", kept.markup === local && kept.blocked === 0, kept.markup);
+}
+
 if (failures.length) {
   for (const f of failures) console.error("FAIL: " + f);
   process.exit(1);
