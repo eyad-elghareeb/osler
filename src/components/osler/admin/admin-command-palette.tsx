@@ -38,6 +38,8 @@ import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import { adminApi, type AdminUser } from "@/components/osler/admin/admin-api";
 import { isEngineEnabled } from "@/lib/osler/config";
+import { useCohortWorkspaceOptional } from "@/components/osler/admin/cohort-workspace";
+import { withCohortParam } from "@/components/osler/admin/admin-api/cohort";
 
 interface AdminPage {
   href: string;
@@ -76,6 +78,7 @@ export function AdminCommandPalette({
 }) {
   const { t, rtl } = useI18n();
   const router = useRouter();
+  const workspace = useCohortWorkspaceOptional();
   const [query, setQuery] = React.useState("");
   const [activeIdx, setActiveIdx] = React.useState(0);
   const [users, setUsers] = React.useState<AdminUser[]>([]);
@@ -167,9 +170,9 @@ export function AdminCommandPalette({
     (href: string) => {
       haptic("selection");
       onOpenChange(false);
-      router.push(href);
+      router.push(withCohortParam(href, workspace?.selected ?? null));
     },
-    [onOpenChange, router],
+    [onOpenChange, router, workspace?.selected],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {

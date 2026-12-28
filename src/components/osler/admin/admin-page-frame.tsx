@@ -8,6 +8,8 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import type { LucideIcon } from "lucide-react";
+import { useCohortWorkspaceOptional } from "@/components/osler/admin/cohort-workspace";
+import { withCohortParam } from "@/components/osler/admin/admin-api/cohort";
 
 export interface AdminBreadcrumb {
   label: string;
@@ -43,27 +45,38 @@ export function AdminPageFrame({
   children,
 }: AdminPageFrameProps) {
   const { t } = useI18n();
+  const workspace = useCohortWorkspaceOptional();
+  // The batch is the breadcrumb root and the eyebrow on every workspace
+  // page, so scope is visible in the page itself — not only in the top
+  // bar switcher. Pages that pass their own trail keep it after the root.
+  const batchLabel = workspace?.status === "ready" ? workspace.label : null;
+  const trail: AdminBreadcrumb[] = batchLabel
+    ? [
+        { label: batchLabel, href: withCohortParam("/admin/dashboard", workspace?.selected ?? null) },
+        ...(breadcrumbs ?? [{ label: title }]),
+      ]
+    : breadcrumbs ?? [];
   return (
     <div className="osler-page">
       <div className="osler-page__inner--wide">
-        {breadcrumbs && breadcrumbs.length > 0 && (
+        {trail.length > 0 && (
           <nav aria-label={t("admin.shell.breadcrumb")} className="mb-2">
             <ol className="flex items-center gap-1 text-xs text-muted-foreground flex-wrap">
-              {breadcrumbs.map((crumb, i) => {
-                const last = i === breadcrumbs.length - 1;
+              {trail.map((crumb, i) => {
+                const last = i === trail.length - 1;
                 return (
-                  <li key={i} className="flex min-h-9 items-center gap-1 min-w-0">
+                  <li key={i} className="flex min-h-11 items-center gap-1 min-w-0">
                     {i > 0 && <ChevronRight className="size-3 shrink-0 rtl-flip-x" />}
                     {crumb.href && !last ? (
                       <Link
                         href={crumb.href}
                         onClick={() => haptic("selection")}
-                        className="inline-flex min-h-9 items-center px-1 -mx-1 hover:text-foreground transition-colors truncate"
+                        className="inline-flex min-h-11 items-center px-1 -mx-1 rounded-md hover:text-foreground transition-colors truncate outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                       >
                         {crumb.label}
                       </Link>
                     ) : (
-                      <span className={cn("truncate", last && "text-foreground font-medium")} aria-current={last ? "page" : undefined}>
+                      <span dir="auto" className={cn("truncate", last && "text-foreground font-medium")} aria-current={last ? "page" : undefined}>
                         {crumb.label}
                       </span>
                     )}
@@ -74,7 +87,7 @@ export function AdminPageFrame({
           </nav>
         )}
         <PageHeader
-          eyebrow={eyebrow}
+          eyebrow={batchLabel ? <span dir="auto">{batchLabel}</span> : eyebrow}
           inline={!!inlineIcon}
           inlineIcon={inlineIcon}
           title={title}

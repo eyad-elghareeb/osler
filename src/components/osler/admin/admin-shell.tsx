@@ -6,10 +6,12 @@ import Link from "next/link";
 import { OslerMark } from "@/components/osler/osler-mark";
 import { usePathname, useRouter } from "next/navigation";
 import { CohortControl } from "@/components/osler/admin/cohort-control";
+import { CohortWorkspaceProvider, useCohortWorkspaceState } from "@/components/osler/admin/cohort-workspace";
+import { withCohortParam } from "@/components/osler/admin/admin-api/cohort";
 import { m as Motion } from "framer-motion";
-import { Activity, BarChart3, ChevronDown, ChevronRight, ClipboardList, CreditCard, FileBadge, FileDown, FileText, GitBranch, GraduationCap, Home, KeyRound, LayoutDashboard, LifeBuoy, LogOut, Mail, Megaphone, Menu, Moon, ScrollText, Search, Settings as SettingsIcon, Share2, Sun, Users } from "lucide-react";
+import { Activity, AlertTriangle, BarChart3, ChevronDown, ChevronRight, ClipboardList, CreditCard, FileBadge, FileDown, FileText, GitBranch, GraduationCap, Home, KeyRound, LayoutDashboard, LifeBuoy, LogOut, Mail, Megaphone, Menu, Moon, ScrollText, RotateCcw, Search, Settings as SettingsIcon, Share2, Sun, Users, X } from "lucide-react";
 import { AdminAccessDenied } from "./admin-route-guard";
-import { ADMIN_NAV, buildAdminNav } from "./admin-nav";
+import { ADMIN_NAV, buildAdminNav, splitWorkspaceNav } from "./admin-nav";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -100,8 +102,6 @@ function AdminShellInner({ children }: AdminShellProps) {
   const [identity, setIdentity] = React.useState<AdminIdentity | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [pendingCount, setPendingCount] = React.useState(0);
-  const [openTicketCount, setOpenTicketCount] = React.useState(0);
-  const [semesterRequestCount, setSemesterRequestCount] = React.useState(0);
   const [mobileNavOpen, setMobileNavOpen] = React.useState(false);
   const isMobile = useIsMobile();
   const [paletteOpen, setPaletteOpen] = React.useState(false);
@@ -186,10 +186,23 @@ function AdminShellInner({ children }: AdminShellProps) {
   // Skipped on the OAuth consent route, which renders bare (no nav chrome, so
   // no badges) and returns after these hooks have run - the two requests
   // there were issued and their results never displayed.
+  const isAdmin = identity?.capabilities.manageInstance ?? isAdminRole(identity?.user.role);
+  // A cohort-bound grant holder may carry the plain student role; the
+  // capability the Worker computed from live grants is the access truth.
+  const canAccess = isStaffRole(identity?.user.role) || identity?.capabilities.manageContent === true;
+  const isAuthorizeRouteEarly = (pathname ?? "").replace(/\/$/, "") === "/admin/mcp-authorize";
+  // مساحة الدفعة: the active batch workspace. Resolved before any page
+  // data loads; the main region stays gated until it is ready, so no
+  // admin request fires pathless under an unnamed scope.
+  const workspace = useCohortWorkspaceState(identity, !!identity && canAccess && !isAuthorizeRouteEarly);
   const isConsentRoute = pathname.includes("/mcp-authorize");
   const isAdminForBadges = identity?.capabilities.approveContent === true || isAdminRole(identity?.user.role);
   React.useEffect(() => {
-    if (!isAdminForBadges || isConsentRoute) return;
+    // Badges belong to the workspace: clear the old batch's counts the
+    // moment the batch changes, refetch scoped to the new one, and never
+    // paint batch A's badge inside batch B.
+    setPendingCount(0);
+    if (!isAdminForBadges || isConsentRoute || workspace.status !== "ready") return;
     let cancelled = false;
     const load = (force: boolean) => {
       adminApi
@@ -197,8 +210,6 @@ function AdminShellInner({ children }: AdminShellProps) {
         .then((r) => {
           if (cancelled) return;
           setPendingCount(r.pendingCount);
-          setOpenTicketCount(r.openTicketCount);
-          setSemesterRequestCount(r.semesterRequests ?? 0);
         })
         .catch(() => {});
     };
@@ -211,7 +222,7 @@ function AdminShellInner({ children }: AdminShellProps) {
       cancelled = true;
       window.removeEventListener(ADMIN_BADGES_STALE_EVENT, onStale);
     };
-  }, [isAdminForBadges, pathname, isConsentRoute]);
+  }, [isAdminForBadges, pathname, isConsentRoute, workspace.selected, workspace.status]);
 
   const signOut = React.useCallback(() => {
     haptic("light");
@@ -228,17 +239,6 @@ function AdminShellInner({ children }: AdminShellProps) {
     update("sidebarCollapsed", !settings.sidebarCollapsed);
   }, [settings.sidebarCollapsed, update]);
 
-  const isAdmin = identity?.capabilities.manageInstance ?? isAdminRole(identity?.user.role);
-  // A cohort-bound grant holder may carry the plain student role; the
-  // capability the Worker computed from live grants is the access truth.
-  const canAccess = isStaffRole(identity?.user.role) || identity?.capabilities.manageContent === true;
-  // Content admin is the staff role that is not the full admin. Derived, so a
-  // third staff tier would join it without editing this line.
-  const isCAdmin = canAccess && !isAdmin;
-  // Which cohort this screen may choose: the same capability the Worker
-  // reserves for instance-wide reads, so the control cannot appear for a
-  // content admin whose reads would ignore it.
-  const instanceAdmin = identity?.capabilities.manageInstance ?? identity?.capabilities.manageUsers ?? false;
 
   // Global admin search — Ctrl/⌘K jumps to any section or user. The
   // studio's own Ctrl+K (ContentSearchModal) keeps working inside Content;
@@ -269,8 +269,8 @@ function AdminShellInner({ children }: AdminShellProps) {
     .sort((a, b) => b.href.length - a.href.length)[0];
   useDocumentTitle(
     titleSection
-      ? `${t(titleSection.labelKey as never)} · ${t("nav.adminPanel")} · ${t("app.name")}`
-      : `${t("nav.adminPanel")} · ${t("app.name")}`,
+      ? `${t(titleSection.labelKey as never)}${workspace.label ? ` · ${workspace.label}` : ""} · ${t("nav.adminPanel")} · ${t("app.name")}`
+      : `${workspace.label ? `${workspace.label} · ` : ""}${t("nav.adminPanel")} · ${t("app.name")}`,
   );
 
   // ── Render: loading
@@ -301,9 +301,11 @@ function AdminShellInner({ children }: AdminShellProps) {
   // app shell, this face had none.
   if (canAccess && isAuthorizeRoute) {
     return (
-      <AdminProvider identity={identity}>
-        <main className="min-h-dvh bg-background safe-pt safe-pb">{children}</main>
-      </AdminProvider>
+      <CohortWorkspaceProvider value={workspace}>
+        <AdminProvider identity={identity}>
+          <main className="min-h-dvh bg-background safe-pt safe-pb">{children}</main>
+        </AdminProvider>
+      </CohortWorkspaceProvider>
     );
   }
 
@@ -318,14 +320,18 @@ function AdminShellInner({ children }: AdminShellProps) {
   // counts are state, and the table is constant.
   const nav = buildAdminNav(identity.capabilities, {
     engineEnabled: isEngineEnabled,
+    // Only the pending-review badge is batch-scoped server-side. The
+    // ticket and semester-request counts aggregate across batches for a
+    // super admin, so badging them inside a workspace would mislabel
+    // other batches' work as this batch's — they stay unbadged until the
+    // Worker scopes them (counts are still cleared/refetched on switch).
     badges: {
       "/admin/review": { count: pendingCount, tone: "warning" },
-      "/admin/tickets": { count: openTicketCount, tone: "info" },
-      "/admin/access": { count: semesterRequestCount, tone: "warning" },
     },
   });
-  const workItems: NavItemDef[] = nav.work;
-  const systemItems: NavItemDef[] = nav.system;
+  const { doors: doorItems, more: moreItems } = splitWorkspaceNav(nav);
+  const workItems: NavItemDef[] = doorItems;
+  const systemItems: NavItemDef[] = moreItems;
 
   const sidebarCollapsed = settings.sidebarCollapsed;
   // Wayfinding in the top bar: the section you are in, derived from the same
@@ -337,6 +343,7 @@ function AdminShellInner({ children }: AdminShellProps) {
 
   // ── Render: full shell
   return (
+    <CohortWorkspaceProvider value={workspace}>
     <div
       className={cn(
         "admin-shell osler-shell-height h-screen supports-[height:100dvh]:h-[100dvh] flex flex-col bg-background overflow-hidden",
@@ -408,24 +415,23 @@ function AdminShellInner({ children }: AdminShellProps) {
               inline-end — dropping it on desktop (lg:flex-none) clustered
               every control at the start with the rest of the bar empty. */}
           {currentSection ? (
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 ps-1 sm:gap-2">
+            <div className="hidden min-w-0 flex-1 items-center gap-1.5 ps-1 sm:flex sm:gap-2">
               <ChevronRight className="hidden size-3.5 shrink-0 text-muted-foreground/50 rtl-flip-x sm:block" aria-hidden="true" />
               <span className="truncate text-sm font-semibold text-foreground/90 lg:font-medium lg:text-foreground/80" aria-current="location" title={t(currentSection.labelKey as never)}>
                 {t(currentSection.labelKey as never)}
               </span>
             </div>
           ) : (
-            <div className="flex-1" />
+            <div className="hidden flex-1 sm:block" />
           )}
 
           {/* One toolbar cluster — tools grouped, account separated by a
               hairline so the destructive-ish menu reads as a different plane. */}
           <div className="ms-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
-          {/* Which cohort this screen is looking at. Renders nothing on a
-              single-cohort instance; what the last read answered for rides
-              in the control's title, with no visible label beside it
-              (cohort-control.tsx). */}
-          {instanceAdmin && <CohortControl />}
+          {/* مساحة الدفعة: always visible in the top bar, phones included.
+              Super admin switches from here; a cohort admin sees their
+              locked batch identity in the same place. */}
+          <CohortControl />
           {/* Global admin search. The label names the shortcut so the
               keybinding is discoverable from the only control that opens it. */}
           <button
@@ -437,7 +443,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             }}
             aria-label={searchLabel}
             title={searchLabel}
-            className="flex size-11 shrink-0 items-center justify-center gap-2 rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground active:bg-muted lg:h-10 lg:w-64 lg:justify-start lg:border lg:border-border lg:bg-muted/40 lg:px-3 xl:w-72"
+            className="flex size-11 shrink-0 items-center justify-center gap-2 rounded-md text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground active:bg-muted lg:h-11 lg:w-64 lg:justify-start lg:border lg:border-border lg:bg-muted/40 lg:px-3 xl:w-72"
           >
             <Search className="size-[1.125rem] shrink-0" />
             <span className="hidden min-w-0 flex-1 truncate text-start text-sm lg:block">{t("common.search")}</span>
@@ -453,7 +459,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             asChild
             variant="ghost"
             size="icon"
-            className="size-11 shrink-0 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted"
+            className="hidden size-11 shrink-0 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted sm:flex"
           >
             <Link
             href="/"
@@ -472,7 +478,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             onClick={handleThemeToggle}
             aria-label={t("admin.shell.toggleTheme")}
             title={t("admin.shell.toggleTheme")}
-            className="size-11 shrink-0 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted"
+            className="hidden size-11 shrink-0 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground active:bg-muted sm:flex"
           >
             {theme === "dark" ? (
               <Sun className="size-[1.125rem]" />
@@ -512,7 +518,7 @@ function AdminShellInner({ children }: AdminShellProps) {
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 className="min-h-11 cursor-pointer"
-                onClick={() => router.push("/admin/settings")}
+                onClick={() => router.push(withCohortParam("/admin/settings", workspace.selected))}
               >
                 <SettingsIcon className="size-4 me-2" />
                 {t("admin.settings.title")}
@@ -529,6 +535,48 @@ function AdminShellInner({ children }: AdminShellProps) {
           </div>
         </div>
       </header>
+
+      {/* Screen-reader announcement for workspace switches. */}
+      <div aria-live="polite" role="status" className="sr-only">
+        {workspace.announcement
+          ? t(workspace.announcement.key as never, {
+              cohort: workspace.announcement.cohort,
+              target: workspace.announcement.target ?? "",
+            } as never)
+          : ""}
+      </div>
+      {workspace.switchError && (
+        <div
+          role="alert"
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-destructive/30 bg-destructive-soft px-4 py-2 text-sm text-foreground"
+        >
+          <AlertTriangle className="size-4 shrink-0 text-destructive" aria-hidden="true" />
+          <span className="min-w-0 flex-1">
+            {t("admin.workspace.switchFailed", {
+              target: workspace.switchError.target,
+              cohort: workspace.label ?? "",
+            })}
+          </span>
+          {!workspace.locked && (
+          <button
+            type="button"
+            onClick={() => { haptic("selection"); workspace.retrySwitch(); }}
+            className="flex min-h-11 items-center gap-1.5 rounded-md px-3 font-medium outline-none hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          >
+            <RotateCcw className="size-4" aria-hidden="true" />
+            {t("admin.workspace.retry")}
+          </button>
+          )}
+          <button
+            type="button"
+            aria-label={t("admin.workspace.dismiss")}
+            onClick={() => workspace.dismissSwitchError()}
+            className="flex size-11 items-center justify-center rounded-md outline-none hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       <div className="flex flex-1 min-h-0 overflow-hidden">
         {/* Desktop sidebar, flush with the content plane like the main
@@ -548,8 +596,9 @@ function AdminShellInner({ children }: AdminShellProps) {
             systemItems={systemItems}
             pathname={pathname}
             collapsed={sidebarCollapsed}
-            sectionWorkLabel={t("admin.shell.navSection.work")}
-            sectionSystemLabel={t("admin.shell.navSection.system")}
+            sectionWorkLabel={workspace.label ?? t("admin.workspace.label")}
+            sectionSystemLabel={t("admin.workspace.more")}
+            cohort={workspace.selected}
           />
         </aside>
 
@@ -576,22 +625,17 @@ function AdminShellInner({ children }: AdminShellProps) {
                   </div>
                 </div>
               </div>
-              {/* The cohort switcher lives in the top bar from md up; on a
-                  phone it was simply absent, so an instance admin could not
-                  change cohort at all. The drawer is its mobile home. */}
-              {instanceAdmin && (
-                <div className="shrink-0 border-b border-border px-4 py-3">
-                  <CohortControl variant="sheet" />
-                </div>
-              )}
+              {/* The batch switcher/identity lives in the top bar at every
+                  width now; the drawer does not duplicate it. */}
               <div className="flex-1 overflow-y-auto p-3 safe-pb">
                 <SidebarNav
                   workItems={workItems}
                   systemItems={systemItems}
                   pathname={pathname}
                   collapsed={false}
-                  sectionWorkLabel={t("admin.shell.navSection.work")}
-                  sectionSystemLabel={t("admin.shell.navSection.system")}
+                  sectionWorkLabel={workspace.label ?? t("admin.workspace.label")}
+                  sectionSystemLabel={t("admin.workspace.more")}
+                  cohort={workspace.selected}
                   onNavigate={() => setMobileNavOpen(false)}
                   // Must differ from the desktop aside: that one stays mounted
                   // behind `hidden md:flex`, so a shared layoutId put two
@@ -611,13 +655,75 @@ function AdminShellInner({ children }: AdminShellProps) {
             unavailable. Each admin page already renders its own skeleton /
             loading state while its data fetches, so the swap is instant and
             the identity provider stays mounted across navigations. */}
-        <main className="min-w-0 flex-1 min-h-0 overflow-y-auto overflow-x-hidden osler-scroll-y">
+        <main
+          className="min-w-0 flex-1 min-h-0 overflow-y-auto overflow-x-hidden osler-scroll-y"
+          aria-busy={workspace.switchingTo ? true : undefined}
+        >
           <AdminProvider identity={identity}>
-            {/* EpubReader (studio/detail + review previews) calls
-                useLightbox for its image viewer — the student app-shell owns
-                the provider there, the admin shell owns it here. */}
             <LightboxProvider>
-              <div className="h-full">{children}</div>
+              {workspace.scopeMismatch ? (
+                <div className="flex h-full items-center justify-center p-6">
+                  <div className="max-w-md text-center" role="alert">
+                    <AlertTriangle className="mx-auto size-8 text-destructive" aria-hidden="true" />
+                    <p className="mt-3 text-sm text-muted-foreground">{t("admin.workspace.scopeMismatch")}</p>
+                    <button
+                      type="button"
+                      onClick={() => window.location.reload()}
+                      className="mt-4 inline-flex min-h-11 items-center rounded-md border border-border px-4 text-sm font-medium outline-none hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    >
+                      {t("admin.workspace.reload")}
+                    </button>
+                  </div>
+                </div>
+              ) : workspace.status === "loading" || workspace.status === "idle" ? (
+                <div className="flex h-full items-center justify-center">
+                  <LoadingState />
+                </div>
+              ) : workspace.status === "error" ? (
+                <div className="flex h-full items-center justify-center p-6">
+                  <div className="max-w-md text-center" role="alert">
+                    <p className="text-sm text-muted-foreground">{t("admin.workspace.loadFailed")}</p>
+                    <button
+                      type="button"
+                      onClick={() => workspace.reload()}
+                      className="mt-4 inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border px-4 text-sm font-medium outline-none hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    >
+                      <RotateCcw className="size-4" aria-hidden="true" />
+                      {t("admin.workspace.retry")}
+                    </button>
+                  </div>
+                </div>
+              ) : workspace.status === "empty" && pathname !== "/admin/cohorts" ? (
+                <div className="flex h-full items-center justify-center p-6">
+                  <div className="max-w-md text-center">
+                    <GraduationCap className="mx-auto size-8 text-muted-foreground" aria-hidden="true" />
+                    <h1 className="mt-3 text-lg font-semibold">{t("admin.workspace.emptyTitle")}</h1>
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      {workspace.isSuper ? t("admin.workspace.emptySuper") : t("admin.workspace.emptyLocked")}
+                    </p>
+                    {workspace.isSuper && (
+                      <button
+                        type="button"
+                        onClick={() => router.push("/admin/cohorts")}
+                        className="mt-4 inline-flex min-h-11 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                      >
+                        {t("admin.cohorts.createTitle")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                // Keyed by batch: switching remounts the whole page subtree
+                // (selection, drawers, filters, assistant) so nothing from
+                // the old batch can render or act inside the new one. While
+                // a switch probes, the old page is dimmed and inert.
+                <div
+                  key={workspace.selected ?? "none"}
+                  className={cn("h-full", workspace.switchingTo && "pointer-events-none opacity-60 motion-reduce:opacity-100")}
+                >
+                  {children}
+                </div>
+              )}
             </LightboxProvider>
           </AdminProvider>
         </main>
@@ -626,6 +732,7 @@ function AdminShellInner({ children }: AdminShellProps) {
       {!pathname.startsWith("/admin/content") && (
         <AdminMobileBar
           items={[...workItems, ...systemItems]}
+          cohort={workspace.selected}
           pathname={pathname}
           moreOpen={mobileNavOpen}
           onMore={() => setMobileNavOpen(true)}
@@ -633,6 +740,7 @@ function AdminShellInner({ children }: AdminShellProps) {
       )}
       <AdminCommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} isAdmin={isAdmin} />
     </div>
+    </CohortWorkspaceProvider>
   );
 }
 
@@ -645,6 +753,7 @@ interface SidebarNavProps {
   collapsed: boolean;
   sectionWorkLabel: string;
   sectionSystemLabel: string;
+  cohort?: string | null;
   onNavigate?: () => void;
   /**
    * Namespaces the sliding active-tint layoutId. The desktop aside stays
@@ -662,6 +771,7 @@ function SidebarNav({
   collapsed,
   sectionWorkLabel,
   sectionSystemLabel,
+  cohort,
   onNavigate,
   tintScope = "desktop",
 }: SidebarNavProps) {
@@ -676,6 +786,7 @@ function SidebarNav({
             pathname === item.href || pathname.startsWith(item.href + "/")
           }
           collapsed={collapsed}
+          cohort={cohort}
           onNavigate={onNavigate}
           tintScope={tintScope}
         />
@@ -692,6 +803,7 @@ function SidebarNav({
             pathname === item.href || pathname.startsWith(item.href + "/")
           }
           collapsed={collapsed}
+          cohort={cohort}
           tintScope={tintScope}
           onNavigate={onNavigate}
         />
@@ -711,7 +823,7 @@ function SidebarSectionLabel({
     return <div className="mx-auto my-1 h-px w-6 bg-border/60" aria-hidden />;
   }
   return (
-    <p className="px-3 pt-1 pb-0.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+    <p dir="auto" className="truncate px-3 pt-1 pb-0.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
       {children}
     </p>
   );
@@ -721,12 +833,14 @@ function SidebarLink({
   item,
   active,
   collapsed,
+  cohort,
   onNavigate,
   tintScope,
 }: {
   item: NavItemDef;
   active: boolean;
   collapsed: boolean;
+  cohort?: string | null;
   onNavigate?: () => void;
   tintScope: "desktop" | "mobile";
 }) {
@@ -734,9 +848,10 @@ function SidebarLink({
   const router = useRouter();
   const Icon = item.icon;
   const label = t(item.labelKey as any);
+  const href = withCohortParam(item.href, cohort ?? null);
   return (
     <Link
-      href={item.href}
+      href={href}
       onClick={(e) => {
         // Let modified clicks / middle clicks / non-left clicks keep native
         // link behavior (new tab, etc.).
@@ -749,11 +864,11 @@ function SidebarLink({
         // different layouts ghosted visibly. The sidebar's shared-layout
         // active tint still slides, so the navigation reads as responsive
         // without a full-page snapshot roundtrip on every click.
-        router.push(item.href);
+        router.push(href);
       }}
       title={collapsed ? label : undefined}
       className={cn(
-        "group relative flex min-h-11 items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors lg:min-h-9",
+        "group relative flex min-h-11 items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
         collapsed && "justify-center px-0",
         // Apple §12 (materials): hover is a subtle structural lift via the
         // dedicated sidebar-accent material — never the saturated generic
@@ -812,11 +927,13 @@ function SidebarLink({
  *  drawer behind More. Same .osler-tabbar recipe as the student bar. */
 function AdminMobileBar({
   items,
+  cohort,
   pathname,
   moreOpen,
   onMore,
 }: {
   items: NavItemDef[];
+  cohort?: string | null;
   pathname: string;
   moreOpen: boolean;
   onMore: () => void;
@@ -825,7 +942,7 @@ function AdminMobileBar({
   const router = useRouter();
   const barRef = React.useRef<HTMLElement | null>(null);
   usePinnedBottomBar(barRef);
-  const wanted = ["/admin/dashboard", "/admin/content", "/admin/review"];
+  const wanted = ["/admin/dashboard", "/admin/content", "/admin/users"];
   const tabs = wanted
     .map((href) => items.find((item) => item.href === href))
     .filter((item): item is NavItemDef => !!item);
@@ -849,7 +966,7 @@ function AdminMobileBar({
             aria-label={t(item.labelKey as never)}
             onClick={() => {
               haptic("selection");
-              router.push(item.href);
+              router.push(withCohortParam(item.href, cohort ?? null));
             }}
             className={cn("osler-tabbar-item osler-no-select relative", active && "active")}
           >
