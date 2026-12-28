@@ -82,7 +82,7 @@ async function reqInner<T>(path: string, method: string = "GET", body?: unknown,
     init.body = typeof body === "string" ? body : JSON.stringify(body);
   }
 
-  const requested = withCohortSelection(path, selection);
+  const requested = withCohortSelection(path, selection, method);
   const res = await fetch(`${base}${requested}`, init);
   // Every admin response carries this; record it before the status check so a
   // refused read also stops the panel showing the previous answer.

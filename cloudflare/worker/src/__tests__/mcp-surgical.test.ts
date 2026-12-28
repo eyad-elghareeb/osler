@@ -127,7 +127,7 @@ describe("get_content_object jsonPointer", () => {
   it("keeps the ownership rule: another author's draft is not readable by a content_admin", async () => {
     const { ctx } = makeCtx({ obj: { ...OBJ, created_by: "user-2" }, draft: PACK });
     const msg = await callError(ctx, "get_content_object", { id: OBJ.id, jsonPointer: "/questions/0" });
-    expect(msg).toContain("Not authorized");
+    expect(msg).toContain("Content object not found");
   });
 
   it("bulk read applies one pointer across every id (a QA sweep without the bodies)", async () => {

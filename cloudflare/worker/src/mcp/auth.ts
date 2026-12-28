@@ -35,6 +35,14 @@ export interface McpEnv {
    *  an env by hand), which reads as the default cohort. */
   COHORT?: string;
   SEMESTER?: string | null;
+  /** False when the seam could only fall back to a home/shared
+   *  workspace for global/legacy staff (nobody selected a batch).
+   *  Authoring tools refuse on it; absent in hand-built test envs. */
+  WORKSPACE_EXPLICIT?: boolean;
+  /** True when the workspace was named in the URL: lists/by-id reads
+   *  confine to that batch even for a super admin. Pathless is the
+   *  separate instance/global read door. */
+  WORKSPACE_NAMED?: boolean;
   COHORT_DEFAULT?: string;
   /** Dedicated exams database — optional: every exams MCP tool answers
    *  exams_not_configured when the binding is absent (mirrors the HTTP
@@ -87,6 +95,9 @@ export interface TokenAuthResult {
   publishPairs: import("../staff-scope").ScopePair[] | null;
   authorPairs: import("../staff-scope").ScopePair[] | null;
   isInstance: boolean;
+  /** Legacy global content_admin: authorPairs is null (every batch),
+   *  publishPairs stays [] (no publish tier anywhere). */
+  isGlobalAuthor: boolean;
 }
 
 function b64url(bytes: ArrayBuffer | Uint8Array): string {
@@ -188,9 +199,14 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
   const actorBatches = actor && !actor.scope.global ? actor.batches : null;
   const publishBatches = actor ? (actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c))) : null;
   const publishPairs = actor ? (actor.isInstance ? null : actor.publishPairs) : null;
-  const authorPairs = actor ? (actor.isInstance ? null : actor.authorPairs) : null;
+  // A legacy global author has NO pairs (no pair spells every batch);
+  // spelling that as [] read as "author nowhere" and hid their own
+  // packs. Null is the global spelling, with isGlobalAuthor saying
+  // which global tier it is (publishPairs [] keeps publish closed).
+  const authorPairs = actor ? (actor.isInstance || actor.isGlobalAuthor ? null : actor.authorPairs) : null;
+  const isGlobalAuthor = !!actor?.isGlobalAuthor;
   if (row.scopes === "student") {
-    return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.membership_cohort_id ?? row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope: "student", actorBatches, publishBatches, publishPairs, authorPairs, isInstance: !!actor?.isInstance };
+    return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.membership_cohort_id ?? row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope: "student", actorBatches, publishBatches, publishPairs, authorPairs, isInstance: !!actor?.isInstance, isGlobalAuthor };
   }
   // Authoring needs staff power NOW: legacy tier or a live cohort grant.
   // A batch_admin's token is content_admin scope confined to their batch;
@@ -198,7 +214,7 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
   if (!actor?.isStaff) return null;
   const scope: "admin" | "content_admin" =
     actor.isInstance && (row.scopes === "admin" || row.scopes === "full_admin") ? "admin" : "content_admin";
-  return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.membership_cohort_id ?? row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope, actorBatches, publishBatches, publishPairs, authorPairs, isInstance: actor.isInstance };
+  return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.membership_cohort_id ?? row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope, actorBatches, publishBatches, publishPairs, authorPairs, isInstance: actor.isInstance, isGlobalAuthor };
 }
 
 const nowMs = () => Date.now();

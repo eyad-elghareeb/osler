@@ -5,7 +5,7 @@
  */
 
 import { PROTOCOL_VERSION, PROMPTS, SERVER_INSTRUCTIONS, STUDENT_INSTRUCTIONS, SERVER_NAME, SERVER_VERSION } from "./instructions";
-import { findTool, toolForScope, unknownToolArgument, TOOLS, ALL_TOOLS, ToolError, type McpCtx, type McpResponseMode } from "./tools";
+import { findTool, toolForScope, unknownToolArgument, workspaceWriteRefusal, TOOLS, ALL_TOOLS, ToolError, type McpCtx, type McpResponseMode } from "./tools";
 
 const JSON_RPC_VERSION = "2.0";
 
@@ -192,6 +192,11 @@ function checkToolCall(ctx: McpCtx, params: any): { tool: NonNullable<ReturnType
   // their entry executed — after earlier batch entries had run.
   const unknown = unknownToolArgument(tool, params.arguments);
   if (unknown) return { refusal: { message: unknown, code: ERR_PARAMS, toolError: true } };
+  // A workspace write on a request that selected no workspace is
+  // knowable here too, so a batch containing one refuses whole
+  // instead of running its earlier entries into the fallback cohort.
+  const workspace = workspaceWriteRefusal(ctx, tool.name);
+  if (workspace) return { refusal: { message: workspace, code: ERR_PARAMS, toolError: true } };
   return { tool };
 }
 
