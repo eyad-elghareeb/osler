@@ -307,6 +307,27 @@ export async function notifyAdmins(
     // cohort-less grant of a managing tier. Scoped: a grant on the
     // event's cohort, or on a cohort the subject account belongs to
     // through a live membership.
+    //
+    // A semester request is the exception: it is a queue item for
+    // exactly the slice being requested INTO, so the subject's
+    // current memberships must not widen it — the semester admin of
+    // where the student sits today (or of another batch they belong
+    // to) cannot open that request, and the push names the student.
+    const exactSlice = kind === "semesterRequest";
+    const scopedClause = exactSlice
+      ? `EXISTS (SELECT 1 FROM staff_grants g
+            WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.role IN ${scopedRoles}
+              AND g.cohort_id = ?
+              AND (g.semester_id IS NULL OR g.semester_id = ?))`
+      : `EXISTS (SELECT 1 FROM staff_grants g
+            WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.role IN ${scopedRoles}
+              AND (g.cohort_id = ?
+                OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM user_cohorts uc
+                      WHERE uc.user_id = ? AND uc.cohort_id = g.cohort_id AND uc.left_at IS NULL)))
+              AND ${semesterClause}
+                OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM user_cohorts uc
+                      WHERE uc.user_id = ? AND uc.cohort_id = g.cohort_id AND uc.left_at IS NULL
+                        AND uc.semester_id = g.semester_id))))`;
     const audience = ticketEvent
       ? `(u.role = 'admin' OR EXISTS (SELECT 1 FROM staff_grants g
             WHERE g.user_id = u.id AND g.revoked_at IS NULL
@@ -315,20 +336,16 @@ export async function notifyAdmins(
           OR EXISTS (SELECT 1 FROM staff_grants g
             WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.cohort_id IS NULL
               AND g.role IN ${globalRoles})
-          OR EXISTS (SELECT 1 FROM staff_grants g
-            WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.role IN ${scopedRoles}
-              AND (g.cohort_id = ?
-                OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM user_cohorts uc
-                      WHERE uc.user_id = ? AND uc.cohort_id = g.cohort_id AND uc.left_at IS NULL)))
-              AND ${semesterClause}
-                OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM user_cohorts uc
-                      WHERE uc.user_id = ? AND uc.cohort_id = g.cohort_id AND uc.left_at IS NULL
-                        AND uc.semester_id = g.semester_id)))))`;
+          OR ${scopedClause})`;
     const binds: unknown[] = [input.excludeUserId ?? ""];
     if (!ticketEvent) {
-      binds.push(input.cohortId ?? null, input.subjectUserId ?? null, input.subjectUserId ?? null);
-      if (kind === "questionFlagged") binds.push(input.semesterId ?? null);
-      binds.push(input.semesterId ?? null, input.subjectUserId ?? null, input.subjectUserId ?? null);
+      if (exactSlice) {
+        binds.push(input.cohortId ?? null, input.semesterId ?? null);
+      } else {
+        binds.push(input.cohortId ?? null, input.subjectUserId ?? null, input.subjectUserId ?? null);
+        if (kind === "questionFlagged") binds.push(input.semesterId ?? null);
+        binds.push(input.semesterId ?? null, input.subjectUserId ?? null, input.subjectUserId ?? null);
+      }
     }
     const readRecipients = (audienceSql: string, audienceBinds: unknown[]) => env.DB.prepare(
       `SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, pp.language
@@ -345,16 +362,21 @@ export async function notifyAdmins(
     // whole-batch — the audience this code had before the tier existed.
     const rows = await readRecipients(audience, binds).catch((error) => {
       if (ticketEvent || !/no such column/i.test(String(error))) throw error;
+      const legacyScoped = exactSlice
+        ? `EXISTS (SELECT 1 FROM staff_grants g
+            WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.role IN ${scopedRoles}
+              AND g.cohort_id = ?)`
+        : `EXISTS (SELECT 1 FROM staff_grants g
+            WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.role IN ${scopedRoles}
+              AND (g.cohort_id = ?
+                OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM user_cohorts uc
+                      WHERE uc.user_id = ? AND uc.cohort_id = g.cohort_id AND uc.left_at IS NULL))))`;
       const legacyAudience = `(u.role = 'admin'
           OR EXISTS (SELECT 1 FROM staff_grants g
             WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.cohort_id IS NULL
               AND g.role IN ${globalRoles})
-          OR EXISTS (SELECT 1 FROM staff_grants g
-            WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.role IN ${scopedRoles}
-              AND (g.cohort_id = ?
-                OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM user_cohorts uc
-                      WHERE uc.user_id = ? AND uc.cohort_id = g.cohort_id AND uc.left_at IS NULL)))))`;
-      return readRecipients(legacyAudience, binds.slice(0, 4));
+          OR ${legacyScoped})`;
+      return readRecipients(legacyAudience, exactSlice ? binds.slice(0, 2) : binds.slice(0, 4));
     });
     const recipients = rows.results ?? [];
     if (!recipients.length) return counts;

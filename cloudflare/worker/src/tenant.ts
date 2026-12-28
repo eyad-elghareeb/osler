@@ -342,6 +342,12 @@ export function semesterScopedBucket(bucket: R2Bucket, batchPrefix: string, seme
   if (!semesterPrefix) return scopedBucket(bucket, batchPrefix);
   const semester = scopedBucket(bucket, semesterPrefix);
   const batch = scopedBucket(bucket, batchPrefix);
+  // The semester this view is confined to, spelled in its own prefix
+  // (`tenants/<batch>/s/<id>/`, or bare `s/<id>/` over a batch view).
+  const relative = semesterPrefix.startsWith(batchPrefix)
+    ? semesterPrefix.slice(batchPrefix.length)
+    : semesterPrefix;
+  const ownSemester = /^s\/([^/]+)\/$/.exec(relative)?.[1] ?? null;
   return new Proxy(semester, {
     get(target, prop, receiver) {
       const value = Reflect.get(target, prop, receiver);
@@ -350,6 +356,14 @@ export function semesterScopedBucket(bucket: R2Bucket, batchPrefix: string, seme
         return async (key: string, ...rest: unknown[]) => {
           const hit = await (value as (k: string, ...r: unknown[]) => Promise<unknown>)(key, ...rest);
           if (hit) return hit;
+          // `s/<id>/…` is the semester namespace itself, never a
+          // batch-wide key: falling back with it would read the named
+          // semester's object, so a caller-supplied key (the bank
+          // backfill pack source) could spell a sibling semester and
+          // ride the fallback straight into it. Only this view's own
+          // semester may be spelled out; every other `s/` key stops
+          // at the semester prefix above.
+          if ((key === "s" || key.startsWith("s/")) && key.split("/")[1] !== ownSemester) return null;
           const batchValue = Reflect.get(batch, prop) as (k: string, ...r: unknown[]) => Promise<unknown>;
           return batchValue.call(batch, key, ...rest);
         };

@@ -105,6 +105,23 @@ describe("semesterScopedBucket", () => {
     expect(await (await scoped.get("_osler.config.json"))?.text()).toBe("config");
   });
 
+  it("never falls back into a sibling semester named in the key", async () => {
+    // A caller-supplied key (the bank backfill pack source) that spells
+    // the sibling prefix must not ride the batch-wide fallback there:
+    // the fallback is "this semester OR the whole batch", and
+    // s/sem-8/… is neither.
+    const bucket = fakeBucket({ [`${BATCH}s/sem-8/content-files/a.json`]: "sibling" });
+    const scoped = semesterScopedBucket(bucket, BATCH, SEMESTER);
+    expect(await scoped.get("s/sem-8/content-files/a.json")).toBeNull();
+    expect(await scoped.head("s/sem-8/content-files/a.json")).toBeNull();
+  });
+
+  it("still reads its own semester when the key spells it out", async () => {
+    const bucket = fakeBucket({ [`${SEMESTER}content-files/a.json`]: "semester" });
+    const scoped = semesterScopedBucket(bucket, BATCH, SEMESTER);
+    expect(await (await scoped.get("s/sem-7/content-files/a.json"))?.text()).toBe("semester");
+  });
+
   it("with no semester, is just the batch view", async () => {
     const bucket = fakeBucket({ [`${BATCH}content-files/a.json`]: "batch" });
     const scoped = semesterScopedBucket(bucket, BATCH, "");

@@ -38,7 +38,7 @@ which stays deferred and unwired: nothing is sent to an outside URL.
 | Ticket reply (student follow-up) | on | instance admins |
 | New registration (password or Google) | on | instance admins + the batch_admin of the new account's cohort |
 | Student sign-in (password, email code, or Google; never a refresh-token rotation) | **off** | instance admins + the batch_admin of a cohort the account belongs to |
-| Semester access request | on | instance admins + the batch_admin of the request's cohort |
+| Semester access request | on | instance admins + the batch_admin of the requested cohort/semester (never the requester's current slices) |
 
 The audience mirrors the admin surface each event belongs to, so a
 scoped admin only hears about their own cohort, a global admin hears
