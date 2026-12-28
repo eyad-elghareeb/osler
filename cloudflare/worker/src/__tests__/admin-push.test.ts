@@ -10,6 +10,7 @@ import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   ADMIN_PUSH_DEFAULTS,
+  adminPushAudienceKinds,
   adminPushCopy,
   notifyAdmins,
   parseAdminPushToggles,
@@ -155,6 +156,12 @@ describe("cohort scoping", () => {
       "https://web.push.apple.com/content-a",
       "https://web.push.apple.com/global-admin",
     ]);
+  });
+
+  it("content-only staff are offered only the question-flag toggle", async () => {
+    expect(await adminPushAudienceKinds(db(), "content-a", "content_admin")).toEqual(["questionFlagged"]);
+    expect(await adminPushAudienceKinds(db(), "batch-a-admin", "batch_admin")).toContain("semesterRequest");
+    expect(await adminPushAudienceKinds(db(), "student-a", "student")).toEqual([]);
   });
 
   it("tickets are instance-only, like the ticket queue", async () => {

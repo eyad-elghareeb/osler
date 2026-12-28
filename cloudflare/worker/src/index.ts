@@ -209,7 +209,7 @@ import { validGatewayBaseUrl, validWebhookUrl, webhookSubscribes } from "./webho
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
 import { fanOut, isPushEndpoint, parsePushPreferenceFlags, pushConfigured, pushCopy, readPushConfigState, readPushTestState, upsertPushPreferences } from "./push";
-import { isAdminPushAudience, notifyAdmins, parseAdminPushToggles, readAdminPushPreferences, upsertAdminPushPreferences, type AdminPushEvent, type AdminPushNotifyInput } from "./admin-push";
+import { adminPushAudienceKinds, isAdminPushAudience, notifyAdmins, parseAdminPushToggles, readAdminPushPreferences, upsertAdminPushPreferences, type AdminPushEvent, type AdminPushNotifyInput } from "./admin-push";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
 import { measureR2Bytes } from "./r2-size";
 import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove, folderNodeTitle, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "./r2-keys";
@@ -4625,10 +4625,11 @@ export default {
         // Staff who hold a people queue also choose which instance
         // events reach them (admin-push.ts); everyone else gets null
         // and Settings draws no admin card.
-        const adminEvents = await isAdminPushAudience(env.DB, session.user.id, session.user.role)
+        const adminEventKinds = await adminPushAudienceKinds(env.DB, session.user.id, session.user.role);
+        const adminEvents = adminEventKinds.length
           ? await readAdminPushPreferences(env.DB, session.user.id)
           : null;
-        return json({ enabled: pushConfigured(env), publicKey: pushConfigured(env) ? env.VAPID_PUBLIC_KEY : null, subscriptions: state.subscriptions, preferences: state.preferences, adminEvents }, 200, origin, log);
+        return json({ enabled: pushConfigured(env), publicKey: pushConfigured(env) ? env.VAPID_PUBLIC_KEY : null, subscriptions: state.subscriptions, preferences: state.preferences, adminEvents, adminEventKinds }, 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/push/subscriptions") {
         if (!pushConfigured(env)) return json({ error: "Push notifications are not configured on this instance" }, 503, origin, log);

@@ -36,6 +36,7 @@ export function NotificationsSettingsSection() {
   const [reviewEnabled, setReviewEnabled] = React.useState(false);
   const [reminderTime, setReminderTime] = React.useState("");
   const [adminEvents, setAdminEvents] = React.useState<AdminPushEvents | null>(null);
+  const [adminEventKinds, setAdminEventKinds] = React.useState<Array<keyof AdminPushEvents> | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [message, setMessage] = React.useState<string | null>(null);
   const saveGenerationRef = React.useRef(0);
@@ -54,6 +55,7 @@ export function NotificationsSettingsSection() {
       const config = await pushConfig();
       if (!config.enabled || !config.publicKey) { setState("not-configured"); return; }
       setAdminEvents(config.adminEvents ?? null);
+      setAdminEventKinds(config.adminEventKinds ?? null);
       if (config.preferences) {
         setContentEnabled(config.preferences.contentEnabled);
         setReviewEnabled(config.preferences.reviewEnabled);
@@ -289,7 +291,7 @@ export function NotificationsSettingsSection() {
               ["userLogin", LogIn],
               ["semesterRequest", GraduationCap],
               ["questionFlagged", Flag],
-            ] as const).map(([event, Icon]) => (
+            ] as const).filter(([event]) => !adminEventKinds || adminEventKinds.includes(event)).map(([event, Icon]) => (
               <div key={event} className="flex items-start gap-3">
                 <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                   <Icon className="size-4" />

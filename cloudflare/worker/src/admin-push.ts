@@ -181,10 +181,10 @@ export function parseAdminPushToggles(
   return { ok: true, value };
 }
 
-/** Is this account in the audience at all (instance or batch admin)?
- *  Drives whether Settings shows the toggles and whether the save
- *  route accepts them. A database predating staff_grants answers from
- *  the legacy role alone. */
+/** Is this account in the audience at all (any staff tier)? Drives
+ *  whether Settings shows the toggles and whether the save route
+ *  accepts them. A database predating staff_grants answers from the
+ *  legacy role alone. */
 export async function isAdminPushAudience(
   db: D1Database,
   userId: string,
@@ -199,6 +199,29 @@ export async function isAdminPushAudience(
     .first<{ ok: number }>()
     .catch(() => null);
   return row != null;
+}
+
+/** Which event toggles this account should be offered: every event for
+ *  instance/batch tiers, only question flags for content-only staff
+ *  (the people queues never reach them, so offering those toggles
+ *  would promise alerts that cannot arrive). Empty for students. */
+export async function adminPushAudienceKinds(
+  db: D1Database,
+  userId: string,
+  legacyRole: string | null | undefined,
+): Promise<AdminPushEvent[]> {
+  if (legacyRole === "admin") return [...ADMIN_PUSH_EVENTS];
+  const rows = await db
+    .prepare(
+      "SELECT DISTINCT role FROM staff_grants WHERE user_id = ? AND revoked_at IS NULL AND role IN ('instance_admin', 'batch_admin', 'content_admin')",
+    )
+    .bind(userId)
+    .all<{ role: string }>()
+    .catch(() => ({ results: [] as Array<{ role: string }> }));
+  const roles = new Set((rows.results ?? []).map((row) => row.role));
+  if (roles.has("instance_admin") || roles.has("batch_admin")) return [...ADMIN_PUSH_EVENTS];
+  if (roles.has("content_admin")) return ["questionFlagged"];
+  return [];
 }
 
 export function adminPushCopy(

@@ -3114,6 +3114,9 @@ export interface PushConfig {
   /** Per-event admin alerts; null for students. Content staff hold
    *  the question-flag alert even without a people queue. */
   adminEvents: AdminPushEvents | null;
+  /** Which toggles to offer: content-only staff get question flags
+   *  only. Absent on an older Worker — offer everything. */
+  adminEventKinds?: Array<keyof AdminPushEvents>;
 }
 export async function pushConfig(): Promise<PushConfig> {
   return requestWithAuthRetry<PushConfig>("/v1/push/config", { method: "GET" });
