@@ -1877,7 +1877,22 @@ function parseAuditDetail(raw: unknown): unknown {
       if (!user) return json({ error: "User not found" }, 404, origin, log);
       if (!user.email && body.verified) return json({ error: "User has no email address to verify" }, 400, origin, log);
       const verifiedAt = body.verified ? now() : null;
-      await env.DB.prepare("UPDATE users SET email_verified_at = ?, updated_at = ? WHERE id = ?").bind(verifiedAt, now(), targetId).run();
+      // The flip is the claim (round 133): guarded on the address and
+      // stamp just read, so an address change landing in the window -
+      // the profile door moves the address and nulls the stamp in one
+      // write - is never stamped verified by an operator who vouched
+      // only for the old address, and a token verification landing in
+      // the window is neither overwritten nor re-audited as this flip.
+      // IS ? so a NULL address/stamp compares instead of never matching.
+      const claimed = await env.DB.prepare(
+        "UPDATE users SET email_verified_at = ?, updated_at = ? WHERE id = ? AND email IS ? AND email_verified_at IS ?",
+      ).bind(verifiedAt, now(), targetId, user.email ?? null, user.email_verified_at ?? null).run();
+      if (Number(claimed?.meta?.changes ?? 0) === 0) {
+        return json(
+          { error: "This account changed since you read it. Reload it and re-apply your edit.", code: "user_changed" },
+          409, origin, log,
+        );
+      }
       await auditLog(env, session.user.id, body.verified ? "verify_email" : "unverify_email", targetId, { username: user.username, email: user.email }, log);
       return json({ ok: true, emailVerifiedAt: verifiedAt }, 200, origin, log);
     }
