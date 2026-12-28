@@ -38,6 +38,9 @@ const ALLOWED_LANDINGS = {
   // The admin landing is a router: /admin has no screen of its own and sends an
   // operator to the dashboard.
   "/admin": ["/admin/dashboard"],
+  // Health is a Dashboard section now; the route survives as a redirect to
+  // its anchor so old bookmarks still resolve.
+  "/admin/health": ["/admin/dashboard"],
   // Cram is the Review tab inside Q-Bank now; the route survives as a redirect
   // so old bookmarks and an installed app's history still resolve.
   "/cram": ["/qbank"],
