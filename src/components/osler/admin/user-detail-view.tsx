@@ -66,6 +66,7 @@ import {
 } from "@/components/osler/admin/admin-api";
 import { SectionHeading, LoadingState, EmptyState, StatTile, AnimatedDisclosure } from "@/components/osler/ui-primitives";
 import { UserCohortsChecklist } from "@/components/osler/admin/user-cohorts-checklist";
+import { UserPaidAccess } from "@/components/osler/admin/user-paid-access";
 import { useToast } from "@/hooks/use-toast";
 import { dateLocale } from "@/lib/osler/i18n";
 import { formatPercent } from "@/lib/number-format";
@@ -423,6 +424,15 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
         onSaved={(memberships, primaryId) =>
           setUser((prev) => (prev ? { ...prev, memberships, cohortId: primaryId } : prev))
         }
+      />
+
+      {/* Paid items for this student, scoped to a cohort/semester or
+          global — right under the cohort checklist that decides where
+          they study, so batch choice and paid activation sit together. */}
+      <UserPaidAccess
+        userId={user.id}
+        memberships={user.memberships}
+        fallbackCohortId={user.cohortId}
       />
 
       {/* Gemini key — stored-key status plus the non-sensitive preferences
