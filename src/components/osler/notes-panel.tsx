@@ -1006,9 +1006,11 @@ function ListView({
               return (
                 <button
                   key={tag}
+                  type="button"
+                  aria-pressed={active}
                   onClick={() => onTagFilterChange(active ? null : tag)}
                   className={cn(
-                    "px-2 py-0.5 rounded-full text-2xs font-medium border transition-colors",
+                    "min-h-8 rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                     active
                       ? "bg-primary/15 text-primary-bright border-primary/30"
                       : "text-muted-foreground border-border hover:text-foreground hover:bg-muted",
