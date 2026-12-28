@@ -1,8 +1,13 @@
 # Importing a question bank from a resource bundle
 
 A bundle is a directory a reader app can open: `manifest.json`, a SQLite file
-named by `primaryDb`, an icon and a `media/` folder. This tool reads one into a
-D1 question bank on an Osler instance.
+named by `primaryDb`, an icon and a `media/` folder.
+
+The easy way is the admin panel: **Content -> Question banks -> Backfill ->
+A bundle file** takes the zipped bundle, the bare `.db`, or a questions JSON
+and backfills it with a preview (see `docs/bundle-backfill.md`). This tool is
+the command-line equivalent for a bundle directory on disk; it reads one into
+a D1 question bank on an Osler instance through the same API.
 
 ```bash
 # 1. build the mapper (TypeScript, shared with the app)
@@ -21,12 +26,12 @@ why, and which numbers the bundle did not carry. It writes nothing.
 
 ## Why the parse happens here
 
-A Worker cannot open a SQLite file, and shipping a wasm SQLite to every admin
-to read one file is a lot of weight. Node 22 carries `node:sqlite`, so the read
-costs no dependency at all - nothing to licence, nothing to bundle - and the
-tool drives the same backfill API the admin screens use. The plan, the
-duplicate rules, the refusals and the confirm-before-write are therefore the
-tested ones, not a second implementation that could drift.
+A Worker cannot open a SQLite file. The admin dialog parses the file in the
+browser with a small read-only SQLite reader; this tool uses Node 22's
+`node:sqlite`. Either way the read costs no dependency at all - nothing to
+licence, nothing to bundle - and both drive the same backfill API. The plan,
+the duplicate rules, the refusals and the confirm-before-write are therefore
+the tested ones, not a second implementation that could drift.
 
 ## What the importer will not do
 

@@ -245,6 +245,7 @@ export function QuestionBanksPanel() {
 
       <QuestionBankBackfillDialog
         bank={backfillFor}
+        banks={state.kind === "ready" ? state.banks : undefined}
         open={backfillFor != null}
         onOpenChange={(open) => {
           if (!open) setBackfillFor(null);
