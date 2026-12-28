@@ -19,6 +19,7 @@ import {
   type AdminCohort,
 } from "@/components/osler/admin/admin-api";
 import { PackPicker } from "@/components/osler/admin/pack-picker";
+import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import {
   packOptionsFromContent,
   withConfiguredPacks,
@@ -62,6 +63,11 @@ function formatDate(ts: number | null, lang: Parameters<typeof dateLocale>[0]): 
 export function BillingPanel() {
   const { t, lang } = useI18n();
   const { toast } = useToast();
+  const identity = useAdminIdentity();
+  // Plans are instance terms: a batch_admin reads them and grants inside
+  // their batches; repricing stays with the instance admin (the Worker
+  // refuses the PUT either way — this keeps the screen honest).
+  const instanceAdmin = identity.capabilities.manageInstance ?? identity.capabilities.manageUsers ?? false;
 
   const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
@@ -138,6 +144,10 @@ export function BillingPanel() {
       ]),
     [catalog, billing, packId],
   );
+  React.useEffect(() => {
+    if (!instanceAdmin && !grantCohort && cohorts.length > 0) setGrantCohort(cohorts[0].id);
+  }, [instanceAdmin, grantCohort, cohorts]);
+
   const scopeSemesters = React.useMemo(
     () =>
       cohorts
@@ -232,12 +242,14 @@ export function BillingPanel() {
   return (
     <div className="space-y-6">
       {/* ── What this instance sells ── */}
+      <fieldset disabled={!instanceAdmin} className="min-w-0">
       <section className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold">{t("admin.billing.plans.title")}</h2>
             <p className="text-sm text-muted-foreground">{t("admin.billing.plans.desc")}</p>
           </div>
+          {instanceAdmin ? (
           <div className="flex w-full gap-2 sm:w-auto">
             <Button variant="outline" size="sm" className="h-11 flex-1 sm:h-8 sm:flex-none" onClick={addPlan}>
               <Plus className="me-1 h-4 w-4" /> {t("admin.billing.plan.add")}
@@ -247,6 +259,7 @@ export function BillingPanel() {
               {t("admin.billing.save")}
             </Button>
           </div>
+          ) : null}
         </div>
 
         {billing.plans.length === 0 ? (
@@ -400,6 +413,7 @@ export function BillingPanel() {
           </div>
         </div>
       </section>
+      </fieldset>
 
       {/* ── Who has it ── */}
       <section className="space-y-4">

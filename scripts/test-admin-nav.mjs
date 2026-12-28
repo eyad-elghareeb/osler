@@ -78,10 +78,10 @@ const hrefs = (nav) => [...nav.work, ...nav.system].map((i) => i.href);
   // A batch_admin: manageInstance false, manageUsers true. Their batch
   // surfaces show; instance surfaces never do.
   const nav2 = buildAdminNav({ manageContent: true, manageInstance: false, manageUsers: true }, { engineEnabled: engineOn });
-  for (const href of ["/admin/users", "/admin/exams", "/admin/cohorts", "/admin/review", "/admin/access", "/admin/curriculum", "/admin/content"]) {
+  for (const href of ["/admin/users", "/admin/exams", "/admin/cohorts", "/admin/review", "/admin/access", "/admin/curriculum", "/admin/content", "/admin/dashboard", "/admin/tickets", "/admin/billing", "/admin/pipeline", "/admin/notifications"]) {
     check(`batch admin sees ${href}`, hrefs(nav2).includes(href), hrefs(nav2).join(", "));
   }
-  for (const href of ["/admin/dashboard", "/admin/audit", "/admin/billing", "/admin/tickets", "/admin/analytics", "/admin/email", "/admin/health", "/admin/pipeline", "/admin/notifications"]) {
+  for (const href of ["/admin/audit", "/admin/analytics", "/admin/email", "/admin/health"]) {
     check(`batch admin does NOT see ${href}`, !hrefs(nav2).includes(href), hrefs(nav2).join(", "));
   }
 }

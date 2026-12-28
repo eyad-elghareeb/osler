@@ -127,7 +127,9 @@ export interface AdminCapabilities {
   /**
    * Bulk storage operations: adopt-folder, backfill, copy-prefix, gc-orphans,
    * discard-staged, manifest rebuilds. All of these write straight to the
-   * content R2 bucket and 403 for a `content_admin` on the route.
+   * content R2 bucket — through the resolved cohort's prefix, so publish
+   * tier in a batch is confined to that batch — and 403 for a
+   * `content_admin` on the route.
    *
    * Separate from `manageUsers` on purpose — every bulk-storage action in the
    * studio used to be gated on `manageUsers` as a stand-in for "is admin",
@@ -136,9 +138,10 @@ export interface AdminCapabilities {
    */
   bulkStorage?: boolean;
   /**
-   * The instance-owner surfaces: users, audit, billing, access, pipeline,
-   * health, email, announcements, exams, tickets, curriculum, analytics. True
-   * for the full admin only.
+   * The instance-owner surfaces: audit, analytics, health, email, config,
+   * billing plans, AI settings. True for the full admin only; a
+   * batch_admin's surfaces (users, tickets, billing grants, pipeline…)
+   * gate on `manageUsers` and are confined to their batches server-side.
    *
    * The admin nav gates on this instead of comparing a role string, and falls
    * back to `manageUsers` when talking to a worker that predates it, so an
