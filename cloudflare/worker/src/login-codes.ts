@@ -259,25 +259,27 @@ export async function spendLoginCode(
   input: { userId: string; purpose: LoginCodePurpose; code: string; nowMs: number },
 ): Promise<SpendResult> {
   const { userId, purpose, code, nowMs } = input;
-  const row = await db
-    .prepare(
-      "SELECT * FROM login_codes WHERE user_id = ? AND purpose = ? AND consumed_at IS NULL ORDER BY created_at DESC LIMIT 1",
-    )
-    .bind(userId, purpose)
-    .first<LoginCodeRow>();
-  const verdict = codeVerdict(row, nowMs);
-  if (!verdict.usable) return { ok: false, reason: verdict.reason };
-  const live = row as LoginCodeRow;
-
-  // Claim this guess. The guards repeat the verdict's conditions because the
-  // row may have been spent, exhausted or expired since the read — the claim
-  // is the authoritative check, the read only names the refusal.
+  // Claim this guess against the newest live row, selected inside
+  // the UPDATE itself (efficiency 133): the route used to read that
+  // row first only to name it and check the verdict, a whole extra
+  // statement on every spend. The guards ARE the verdict's
+  // conditions — unconsumed, under the cap, unexpired — so a code
+  // that cannot claim is refused uncompared exactly as before, and
+  // a newest expired/exhausted row still shadows an older usable
+  // one, because the subquery picks the newest live row and the
+  // guards then refuse it. RETURNING carries the hash the guess is
+  // compared against and the claimed count.
   const claimed = await db
     .prepare(
-      "UPDATE login_codes SET attempts = attempts + 1 WHERE id = ? AND consumed_at IS NULL AND attempts < ? AND expires_at > ? RETURNING attempts",
+      `UPDATE login_codes SET attempts = attempts + 1
+        WHERE id = (SELECT id FROM login_codes
+                     WHERE user_id = ? AND purpose = ? AND consumed_at IS NULL
+                     ORDER BY created_at DESC LIMIT 1)
+          AND consumed_at IS NULL AND attempts < ? AND expires_at > ?
+        RETURNING id, code_hash, attempts`,
     )
-    .bind(live.id, LOGIN_CODE_MAX_ATTEMPTS, nowMs)
-    .first<{ attempts: number }>();
+    .bind(userId, purpose, LOGIN_CODE_MAX_ATTEMPTS, nowMs)
+    .first<{ id: string; code_hash: string; attempts: number }>();
   if (!claimed) {
     const fresh = await db
       .prepare(
@@ -288,15 +290,15 @@ export async function spendLoginCode(
     const freshVerdict = codeVerdict(fresh, nowMs);
     return { ok: false, reason: freshVerdict.usable ? "exhausted" : freshVerdict.reason };
   }
-  // The claimed count, from the UPDATE itself — the read above is stale the
-  // moment a parallel guess claims first.
+  // The claimed count, from the UPDATE itself — any earlier read
+  // would be stale the moment a parallel guess claims first.
   const attempt = claimed.attempts;
 
-  if (!constantTimeEqual(live.code_hash, await loginCodeHash(userId, purpose, code))) {
+  if (!constantTimeEqual(claimed.code_hash, await loginCodeHash(userId, purpose, code))) {
     if (attempt >= LOGIN_CODE_MAX_ATTEMPTS) {
       await db
         .prepare("UPDATE login_codes SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL AND attempts >= ?")
-        .bind(nowMs, live.id, LOGIN_CODE_MAX_ATTEMPTS)
+        .bind(nowMs, claimed.id, LOGIN_CODE_MAX_ATTEMPTS)
         .run()
         .catch(() => {});
     }
@@ -305,7 +307,7 @@ export async function spendLoginCode(
 
   const spent = await db
     .prepare("UPDATE login_codes SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL")
-    .bind(nowMs, live.id)
+    .bind(nowMs, claimed.id)
     .run();
   if ((spent.meta?.rows_written ?? 0) < 1) return { ok: false, reason: "consumed" };
   return { ok: true };
