@@ -14,7 +14,18 @@
  * fit error, the way $1 scores templates by point distance — but the
  * candidates are fitted shapes (a PCA line, a bounding ellipse, an
  * RDP-simplified polygon), not stored templates, because the output
- * has to be the shape the student drew, at its size and place.
+ * has to be the shape the student drew, at its size and place. The
+ * competitive-scoring shape of the whole thing — Douglas–Peucker
+ * simplification plus candidates scored against each other in the
+ * same units, closest wins — follows the open-source note apps that
+ * ship this exact gesture (FineNotes, Joost-8/FineNotes; Notate,
+ * alexdremov/notate, whose ShapeRecognizer is documented as
+ * "Douglas-Peucker + competitive scoring"), and the scribble branch
+ * follows GoodNotes' Scribble to Erase: a tight zigzag or a
+ * back-and-forth scratch over writing, with a scribble on empty
+ * paper staying ink. No code is copied from any of them; the
+ * thresholds here are fitted against the hand-like strokes in
+ * scripts/test-ink-smart.mjs.
  * Smoothing stays light on purpose: perfect-freehand already
  * streamlines the rendered outline (see ink-layer), so all that is
  * added here is a corner-preserving pass over the stored points that
@@ -80,21 +91,33 @@ export function smartToolEligible(tool: string): boolean {
  * the same. Lifting straight away (well under this) keeps the
  * freehand stroke, exactly as in Notes.
  */
-export const SMART_HOLD_LIFT_MS = 280;
+export const SMART_HOLD_LIFT_MS = 240;
 
 /**
  * Hold-still detection over real pointer samples, in CSS pixels.
  *
  * A resting pencil is never still: it jitters a few pixels at
- * 120Hz and drifts as the hand settles onto the glass. The first
- * version re-armed its timer whenever the hand strayed 7px from an
- * anchor, so ordinary settling drift postponed the snap past any
- * patience — the gesture simply never fired on a real hand. Here the
- * anchor follows the hand with a short time constant, so slow drift
- * and jitter stay "still" while drawing at writing speed (hundreds
- * of px/s) outruns the anchor and resets the clock. The radius is
- * generous because the recogniser and the move-to-restore preview
- * are the guards against a wrong snap, not the dwell radius.
+ * 120Hz and drifts as the hand settles onto the glass. Two earlier
+ * rules both failed on a real hand, in opposite directions. A fixed
+ * anchor re-armed whenever the hand strayed 7px, so settling drift
+ * postponed the snap past any patience. A following anchor (lag =
+ * speed × time constant) fixed the drift but called careful drawing
+ * "still": at 70px/s — exactly how a student draws a shape they
+ * mean — the lag stayed inside the radius, the hold fired
+ * mid-stroke on a partial shape, and the spent tracker then had
+ * nothing left for the real rest at the end.
+ *
+ * So stillness is judged by speed, the way dwell detectors in
+ * pen-input research do it: how far a lightly smoothed position
+ * travels inside a short trailing window. Jitter reverses itself
+ * and the smoothing attenuates it; drift and tremor travel slower
+ * than ~58px/s; a deliberate stroke, however careful, travels
+ * faster and keeps resetting the clock. When the window first
+ * proves stillness, the clock is backdated to the window's start —
+ * the hand was resting throughout it, we just could not prove it
+ * sooner. A generous displacement cap restarts the clock if the
+ * resting hand wanders across the page, so a slow slide is not a
+ * hold either.
  *
  * `sample` returns true once, when the hold completes; moving on
  * re-arms it, so a second hold in the same stroke fires again.
@@ -108,36 +131,68 @@ export interface SmartHoldTracker {
   reset: () => void;
 }
 
-const SMART_HOLD_RADIUS_PX = 18;
-const SMART_HOLD_ANCHOR_TAU_MS = 220;
+const SMART_HOLD_SMOOTH_TAU_MS = 40;
+const SMART_HOLD_WINDOW_MS = 120;
+/** Smoothed travel inside the window that still counts as resting:
+ *  7px in 120ms ≈ 58px/s. Careful drawing is faster than that;
+ *  drift and tremor are slower. */
+const SMART_HOLD_WINDOW_TRAVEL_PX = 7;
+/** A resting hand may drift this far during one hold. */
+const SMART_HOLD_DRIFT_CAP_PX = 34;
 
 export function createSmartHoldTracker(holdMs: number = SMART_HOLD_MS): SmartHoldTracker {
-  let anchor: { x: number; y: number } | null = null;
+  let smoothed: { x: number; y: number } | null = null;
+  let window: Array<{ x: number; y: number; t: number }> = [];
   let stillSince: number | null = null;
+  let stillAt: { x: number; y: number } | null = null;
   let lastAt = 0;
   let fired = false;
   return {
     sample(x, y, timeMs) {
-      if (!anchor || stillSince === null) {
-        anchor = { x, y };
+      if (!smoothed) {
+        smoothed = { x, y };
+        window = [{ x, y, t: timeMs }];
         stillSince = timeMs;
+        stillAt = { x, y };
         lastAt = timeMs;
         fired = false;
         return false;
       }
       const dt = Math.max(0, timeMs - lastAt);
       lastAt = timeMs;
-      if (Math.hypot(x - anchor.x, y - anchor.y) > SMART_HOLD_RADIUS_PX) {
-        anchor = { x, y };
-        stillSince = timeMs;
+      const follow = 1 - Math.exp(-dt / SMART_HOLD_SMOOTH_TAU_MS);
+      smoothed = {
+        x: smoothed.x + (x - smoothed.x) * follow,
+        y: smoothed.y + (y - smoothed.y) * follow,
+      };
+      window.push({ x: smoothed.x, y: smoothed.y, t: timeMs });
+      while (window.length > 2 && window[1].t <= timeMs - SMART_HOLD_WINDOW_MS) window.shift();
+      const oldest = window[0];
+      const age = Math.max(1, timeMs - oldest.t);
+      const travel = Math.hypot(smoothed.x - oldest.x, smoothed.y - oldest.y);
+      // Travel scaled to the full window, so a young buffer at the
+      // start of a stroke is judged by the same speed.
+      const windowTravel = travel * (SMART_HOLD_WINDOW_MS / age);
+      if (age >= 40 && windowTravel > SMART_HOLD_WINDOW_TRAVEL_PX) {
+        // Drawing, however carefully: not a hold, and any spent
+        // hold re-arms for the rest that ends the stroke.
+        stillSince = null;
+        stillAt = null;
         fired = false;
         return false;
       }
-      const follow = 1 - Math.exp(-dt / SMART_HOLD_ANCHOR_TAU_MS);
-      anchor = {
-        x: anchor.x + (x - anchor.x) * follow,
-        y: anchor.y + (y - anchor.y) * follow,
-      };
+      if (stillSince === null || !stillAt) {
+        // The window just proved the hand was already resting
+        // throughout it, so stillness starts at its beginning,
+        // not at the moment we could first prove it.
+        stillSince = oldest.t;
+        stillAt = { x, y };
+      }
+      if (!fired && Math.hypot(x - stillAt.x, y - stillAt.y) > SMART_HOLD_DRIFT_CAP_PX) {
+        stillSince = oldest.t;
+        stillAt = { x, y };
+        return false;
+      }
       if (!fired && timeMs - stillSince >= holdMs) {
         fired = true;
         return true;
@@ -148,8 +203,10 @@ export function createSmartHoldTracker(holdMs: number = SMART_HOLD_MS): SmartHol
       return stillSince === null ? 0 : Math.max(0, timeMs - stillSince);
     },
     reset() {
-      anchor = null;
+      smoothed = null;
+      window = [];
       stillSince = null;
+      stillAt = null;
       fired = false;
     },
   };
@@ -255,7 +312,12 @@ function angleAt(at: Pt, a: Pt, b: Pt): number {
 
 /** Mean distance from resampled points to a closed polygon's edges. */
 function polygonFitError(sampled: Pt[], polygon: Pt[]): number {
-  let total = 0;
+  // Trimmed mean: the closest 85% of points. A rounded corner's
+  // points sit inside the sharp corner the hand meant, and scoring
+  // them at full weight handed every well-rounded square to the
+  // ellipse; a circle's bulge from its diamond simplification is
+  // spread along every edge, so trimming does not rescue it.
+  const distances: number[] = [];
   for (const p of sampled) {
     let best = Infinity;
     for (let i = 0; i < polygon.length; i += 1) {
@@ -267,9 +329,13 @@ function polygonFitError(sampled: Pt[], polygon: Pt[]): number {
       const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
       best = Math.min(best, Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy)));
     }
-    total += best;
+    distances.push(best);
   }
-  return total / Math.max(1, sampled.length);
+  distances.sort((a, b) => a - b);
+  const kept = Math.max(1, Math.floor(distances.length * 0.85));
+  let total = 0;
+  for (let i = 0; i < kept; i += 1) total += distances[i];
+  return total / kept;
 }
 
 /** Densify a polyline so the renderer, eraser and lasso see the same
@@ -299,15 +365,7 @@ const DEG = Math.PI / 180;
  * closely. Anything else — a word, a check mark, a spiral, a wavy
  * underline — comes back null even when the student held still.
  */
-export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape | null {
-  const safeAspect = Number.isFinite(aspect) && aspect > 0.2 && aspect < 5 ? aspect : 1.294;
-  const raw: Pt[] = [];
-  for (let i = 0; i + 1 < flat.length; i += 2) {
-    const x = flat[i];
-    const y = flat[i + 1] * safeAspect;
-    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-    if (!raw.length || dist(raw[raw.length - 1], { x, y }) > 1e-5) raw.push({ x, y });
-  }
+function recognizePrepared(raw: Pt[], safeAspect: number): SmartShape | null {
   if (raw.length < 5) return null;
   // The hold itself leaves a cluster of jitter samples where the
   // pencil rested, spread over several millimetres. Collapse the
@@ -350,7 +408,7 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
   const box = bounds(pts);
   const diag = Math.hypot(box.w, box.h);
   // Smaller than this is handwriting: a letter "o", a dot, a tick.
-  if (length < 0.04 || diag < 0.032) return null;
+  if (length < 0.04 || diag < 0.055) return null;
 
   const finish = (kind: SmartShapeKind, clean: Pt[], score: number): SmartShape => ({
     kind,
@@ -365,7 +423,13 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
   // ratio (its long arm is the second segment), an "L" fails the
   // reversal angle, a "V" fails the ratio the other way.
   const arrow = ((): SmartShape | null => {
-    const verts = simplify(pts, Math.max(0.006, diag * 0.03));
+    // A bowed shaft leaves an extra RDP vertex at fine tolerance;
+    // growing the tolerance (the same ladder the polygon candidate
+    // uses) straightens the shaft on paper until the barb corners
+    // are what remains. The ratio/angle guards below are unchanged,
+    // so a check mark, an L and a V fail at every rung.
+    for (const factor of [0.03, 0.05, 0.075]) {
+    const verts = simplify(pts, Math.max(0.006, diag * factor));
     const build = (tail: Pt, tip: Pt, barbLength: number, score: number) => {
       const shaft = dist(tail, tip);
       const back = Math.atan2(tail.y - tip.y, tail.x - tip.x);
@@ -388,7 +452,7 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
       if (interior < 10 || interior > 75) return null;
       return build(tail, tip, barbLength, interior / 180);
     };
-    if (verts.length === 3) return oneBarb(verts[0], verts[1], verts[2]);
+    if (verts.length === 3) { const hit = oneBarb(verts[0], verts[1], verts[2]); if (hit) return hit; continue; }
     if (verts.length === 5) {
       const [tail, tip, barb1, tipAgain, barb2] = verts;
       const shaft = dist(tail, tip);
@@ -399,6 +463,7 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
       if (dist(tipAgain, barb2) < 0.12 * shaft || dist(tipAgain, barb2) > 0.7 * shaft) return null;
       const midTip = { x: (tip.x + tipAgain.x) / 2, y: (tip.y + tipAgain.y) / 2 };
       return build(tail, midTip, barbLength, first.score);
+    }
     }
     return null;
   })();
@@ -412,7 +477,7 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
   const start = pts[0];
   const end = pts[pts.length - 1];
   const chord = dist(start, end);
-  if (chord >= 0.045 && length / chord <= 1.14) {
+  if (chord >= 0.035 && length / chord <= 1.9) {
     const sampled = resample(pts, 48);
     const cx = sampled.reduce((s, p) => s + p.x, 0) / sampled.length;
     const cy = sampled.reduce((s, p) => s + p.y, 0) / sampled.length;
@@ -432,7 +497,21 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
       sumDev += dev;
     }
     const meanDev = sumDev / sampled.length;
-    if (maxDev <= Math.max(0.009, chord * 0.045) && meanDev <= chord * 0.018) {
+    // Path length alone cannot judge a line: sample jitter inflates
+    // it far past the chord on a short stroke. What a line never
+    // does is travel backwards along itself, so measure that.
+    let backtrack = 0;
+    let prevT = -Infinity;
+    for (const p of sampled) {
+      const t = (p.x - cx) * dir.x + (p.y - cy) * dir.y;
+      if (t < prevT) backtrack += prevT - t;
+      prevT = Math.max(prevT, t);
+    }
+    if (
+      maxDev <= Math.max(0.011, chord * 0.055) &&
+      meanDev <= Math.max(0.0038, chord * 0.02) &&
+      backtrack <= 0.12 * chord
+    ) {
       const project = (p: Pt) => (p.x - cx) * dir.x + (p.y - cy) * dir.y;
       const t0 = project(start);
       const t1 = project(end);
@@ -454,12 +533,12 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
 
   // ── Closed shapes ──────────────────────────────────────────────────
   const closure = dist(start, end);
-  if (closure > Math.max(0.035, 0.38 * Math.min(box.w, box.h))) return null;
+  if (closure > Math.max(0.05, 0.62 * Math.min(box.w, box.h))) return null;
   if (box.w < 0.028 || box.h < 0.024) return null;
   // A closed outline's length is about its perimeter. Much longer is
   // a spiral or a scribble that happened to end near its start.
   const perimeterScale = box.w + box.h;
-  if (length < 1.15 * perimeterScale || length > 2.9 * perimeterScale) return null;
+  if (length < 1.0 * perimeterScale || length > 2.9 * perimeterScale) return null;
 
   const sampled = resample(pts, 128);
 
@@ -478,18 +557,25 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
   let radiusX = Math.max(0.01, (x2 - x1) / 2);
   let radiusY = Math.max(0.01, (y2 - y1) / 2);
   let radialError = 0;
+  const radialDevs: number[] = [];
   const bins = new Set<number>();
   for (const p of sampled) {
     const nx = (p.x - centre.x) / radiusX;
     const ny = (p.y - centre.y) / radiusY;
-    radialError += Math.abs(Math.hypot(nx, ny) - 1);
+    const dev = Math.abs(Math.hypot(nx, ny) - 1);
+    radialError += dev;
+    radialDevs.push(dev * ((radiusX + radiusY) / 2));
     bins.add(Math.floor(((Math.atan2(ny, nx) + Math.PI) / (2 * Math.PI)) * 16) % 16);
   }
   radialError /= sampled.length;
+  radialDevs.sort((a, b) => a - b);
+  const keptDevs = Math.max(1, Math.floor(radialDevs.length * 0.85));
+  const trimmedRadialDev = radialDevs.slice(0, keptDevs).reduce((sum, d) => sum + d, 0) / keptDevs;
   const ellipsePerimeter = Math.PI * (radiusX + radiusY);
+  const meanRadialDev = radialError * ((radiusX + radiusY) / 2);
   const ellipseValid =
-    radialError <= 0.105 && bins.size >= 13 &&
-    length / ellipsePerimeter >= 0.72 && length / ellipsePerimeter <= 1.35;
+    (radialError <= 0.13 || meanRadialDev <= 0.0075) && bins.size >= 12 &&
+    length / ellipsePerimeter >= 0.62 && length / ellipsePerimeter <= 1.4;
 
   // Polygon candidate: RDP at growing tolerance until the ring is a
   // triangle or a quadrilateral, then judged by how closely the raw
@@ -517,9 +603,46 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
         }
       }
     }
+    // A shape stopped short of closing leaves five RDP vertices:
+    // the corners plus an endpoint on an edge. Dropping either
+    // endpoint recovers the ring the hand was drawing; the fit
+    // score judges whether that recovery is honest.
+    // The percentile bounding box is a candidate too: a rounded
+    // rectangle's RDP vertices lie on its corner arcs, so the
+    // polygon through them cuts the corners it should restore,
+    // while the box the hand actually reached is the rectangle.
+    // A circle's box fits far worse than its ellipse, so the
+    // score comparison below keeps the two apart.
+    const candidateSets = [
+      verts,
+      verts.slice(1),
+      verts.slice(0, -1),
+      [
+        { x: x1, y: y1 },
+        { x: x2, y: y1 },
+        { x: x2, y: y2 },
+        { x: x1, y: y2 },
+      ],
+    ];
+    // Rounded corners leave RDP more than four vertices — the arc
+    // is several short runs. The canonical-polygon step from the
+    // $1 family: keep the sharpest-turning vertices as the corners
+    // and let the fit score judge them. A circle's sharpest four
+    // are its diamond, which the ellipse out-scores; a rounded
+    // square's are its corners, which nothing else explains.
+    if (verts.length > 4) {
+      const bySharpness = verts
+        .map((v, i) => ({ i, angle: angleAt(v, verts[(i + verts.length - 1) % verts.length], verts[(i + 1) % verts.length]) }))
+        .sort((a, b) => a.angle - b.angle);
+      for (const keep of [4, 3]) {
+        const chosen = new Set(bySharpness.slice(0, keep).map((entry) => entry.i));
+        candidateSets.push(verts.filter((_, i) => chosen.has(i)));
+      }
+    }
+    for (const verts of candidateSets) {
     if (verts.length !== 3 && verts.length !== 4) continue;
     const fit = polygonFitError(sampled, verts) / diag;
-    if (fit > 0.05) continue;
+    if (fit > 0.065) continue;
     if (verts.length === 3) {
       const sides = [dist(verts[0], verts[1]), dist(verts[1], verts[2]), dist(verts[2], verts[0])];
       const area = Math.abs(
@@ -537,8 +660,10 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
         if (angle <= 6 * DEG) { const y = (a.y + b.y) / 2; a.y = y; b.y = y; }
         else if (angle >= 84 * DEG) { const x = (a.x + b.x) / 2; a.x = x; b.x = x; }
       }
-      polygon = { kind: "triangle", verts: [...clean, clean[0]], score: fit };
-      break;
+      if (!polygon || fit < polygon.score) {
+        polygon = { kind: "triangle", verts: [...clean, clean[0]], score: fit };
+      }
+      continue;
     }
     const angles = verts.map((v, i) =>
       angleAt(v, verts[(i + 3) % 4], verts[(i + 1) % 4]));
@@ -576,17 +701,22 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
       { x: c.x + u.x + v.x, y: c.y + u.y + v.y },
       { x: c.x - u.x + v.x, y: c.y - u.y + v.y },
     ];
-    polygon = { kind: "rectangle", verts: [...corners, corners[0]], score: fit };
-    break;
+    if (!polygon || fit < polygon.score) {
+      polygon = { kind: "rectangle", verts: [...corners, corners[0]], score: fit };
+    }
+    }
   }
 
-  // The closer fit wins. A rectangle's radial error against its
-  // bounding ellipse is ~0.12 and a circle's distance to its diamond
-  // simplification is ~0.04 of the diagonal, so the two scores do not
-  // compete on the same stroke in practice; comparing them keeps a
-  // rounded rectangle (both fits mediocre) with whichever it is
-  // nearer to being.
-  if (polygon && (!ellipseValid || polygon.score * 2.2 <= radialError)) {
+  // The closer fit wins, with both scores in the same units: mean
+  // distance from the hand's points to the candidate, over the
+  // diagonal. (Comparing polygon fit/diag against the ellipse's
+  // dimensionless radial error, as before, systematically handed
+  // rounded and small squares to the ellipse.) A circle's points
+  // bulge ~0.04 of the diagonal from its diamond simplification
+  // while hugging the ellipse; a rounded square hugs its rectangle
+  // and sits far inside its bounding ellipse at the corners. The
+  const ellipseScore = trimmedRadialDev / diag;
+  if (polygon && (!ellipseValid || polygon.score <= ellipseScore * 0.85)) {
     return finish(polygon.kind, polygon.verts, polygon.score);
   }
   if (ellipseValid) {
@@ -607,6 +737,51 @@ export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape 
     return finish("ellipse", ring, radialError);
   }
   if (polygon) return finish(polygon.kind, polygon.verts, polygon.score);
+  return null;
+}
+
+/**
+ * Recognise a held stroke, trying the stroke as drawn first and
+ * then with its tail trimmed. The tail is where a real hand spoils
+ * an otherwise plain shape: the hook as the pen decelerates into
+ * the hold, the drift while it rests there. $1-style recognisers
+ * score the closest candidate rather than demanding the whole
+ * sample stream be the shape; trimming the last few percent of
+ * path and re-scoring is that idea applied to the one place the
+ * gesture itself adds ink. A trimmed match is only used when the
+ * full stroke matches nothing, and it must pass every guard the
+ * full stroke would — a word, a check mark and a wavy underline
+ * stay themselves at every trim.
+ */
+export function recognizeSmartShape(flat: number[], aspect = 1.294): SmartShape | null {
+  const safeAspect = Number.isFinite(aspect) && aspect > 0.2 && aspect < 5 ? aspect : 1.294;
+  const raw: Pt[] = [];
+  for (let i = 0; i + 1 < flat.length; i += 2) {
+    const x = flat[i];
+    const y = flat[i + 1] * safeAspect;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    if (!raw.length || dist(raw[raw.length - 1], { x, y }) > 1e-5) raw.push({ x, y });
+  }
+  if (raw.length < 5) return null;
+  const whole = recognizePrepared(raw, safeAspect);
+  if (whole) return whole;
+  const total = pathLength(raw);
+  if (total <= 0) return null;
+  for (const keepFraction of [0.94, 0.88]) {
+    const budget = total * keepFraction;
+    let travelled = 0;
+    let cut = raw.length;
+    for (let i = 1; i < raw.length; i += 1) {
+      travelled += dist(raw[i - 1], raw[i]);
+      if (travelled >= budget) {
+        cut = i + 1;
+        break;
+      }
+    }
+    if (cut < 5 || cut >= raw.length) continue;
+    const trimmed = recognizePrepared(raw.slice(0, cut), safeAspect);
+    if (trimmed) return trimmed;
+  }
   return null;
 }
 
@@ -782,13 +957,67 @@ export function isScribbleStroke(flat: number[], aspect = 1.294): boolean {
       fullTeeth += 1;
     }
   }
-  return (
+  if (
     reversalsAcross >= 3 &&
     extentAcross >= 0.15 * extentAlong &&
     length >= 1.8 * extentAlong &&
     sharpTurns >= 3 &&
     fullTeeth >= 3
-  );
+  ) return true;
+
+  // The canonical zigzag at a hand's pitch over a word is wider
+  // than it is tall, so its path is barely longer than its extent
+  // and its teeth are obtuse — the length/sharpness guards above
+  // refused exactly the gesture GoodNotes illustrates. What sets
+  // it apart from cursive humps is that its teeth are straight
+  // runs between peaks: fit the polyline through the alternating
+  // extremes and the hand's points hug it, where a sine-like word
+  // bulges away from every chord.
+  if (extentAcross < 0.12 * extentAlong || length < 1.08 * extentAlong) return false;
+  const extremes: Array<{ along: number; across: number }> = [];
+  let seeking: "high" | "low" | null = null;
+  let extremeIndex = 0;
+  for (let i = 0; i < acrossAxis.length; i += 1) {
+    if (seeking === null) {
+      extremeIndex = i;
+      if (acrossAxis[i] - low >= 0.75 * extentAcross) seeking = "high";
+      else if (high - acrossAxis[i] >= 0.75 * extentAcross) seeking = "low";
+      continue;
+    }
+    const better = seeking === "high"
+      ? acrossAxis[i] >= acrossAxis[extremeIndex]
+      : acrossAxis[i] <= acrossAxis[extremeIndex];
+    if (better) extremeIndex = i;
+    const retreated = seeking === "high"
+      ? acrossAxis[extremeIndex] - acrossAxis[i] >= 0.55 * extentAcross
+      : acrossAxis[i] - acrossAxis[extremeIndex] >= 0.55 * extentAcross;
+    if (retreated) {
+      extremes.push({ along: alongAxis[extremeIndex], across: acrossAxis[extremeIndex] });
+      seeking = seeking === "high" ? "low" : "high";
+      extremeIndex = i;
+    }
+  }
+  if (seeking !== null) {
+    extremes.push({ along: alongAxis[extremeIndex], across: acrossAxis[extremeIndex] });
+  }
+  if (extremes.length < 4) return false;
+  let deviation = 0;
+  for (let i = 0; i < sampled.length; i += 1) {
+    let best = Infinity;
+    for (let j = 1; j < extremes.length; j += 1) {
+      const a = extremes[j - 1];
+      const b = extremes[j];
+      const dx = b.along - a.along;
+      const dy = b.across - a.across;
+      const len2 = dx * dx + dy * dy;
+      const t = len2 === 0 ? 0 : Math.max(0, Math.min(1,
+        ((alongAxis[i] - a.along) * dx + (acrossAxis[i] - a.across) * dy) / len2));
+      best = Math.min(best, Math.hypot(alongAxis[i] - (a.along + t * dx), acrossAxis[i] - (a.across + t * dy)));
+    }
+    deviation += best;
+  }
+  deviation /= sampled.length;
+  return deviation <= 0.055 * extentAcross;
 }
 
 /**

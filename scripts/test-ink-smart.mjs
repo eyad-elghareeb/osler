@@ -464,6 +464,112 @@ const feed = (tracker, samples) => {
   ok(second !== null && second > first, `second hold after moving fires again (second=${second})`);
 }
 
+// ── The shapes a real hand actually leaves (round: "not working") ────
+// Eyad held shapes on the iPad and nothing snapped. Probing the
+// recogniser with hand-like strokes (rounded corners, a closure gap
+// where the hand stopped short, word-sized shapes, a hook where the
+// pen decelerated, a curved arrow shaft, the canonical GoodNotes
+// zigzag) showed every one of these refused, while the clean
+// formulas above passed. The hold is the intent signal, so the
+// geometry bar has to sit where a hand lands, not where a formula
+// does — the $1 recogniser's whole point is scoring the closest
+// candidate, not demanding a near-perfect one.
+const roundedRect = (cx, cy, w, h, r, gap = 0) => {
+  const pts = [];
+  const per = 2 * (w + h) - 8 * r + 2 * Math.PI * r;
+  const straight = [w - 2 * r, h - 2 * r, w - 2 * r, h - 2 * r];
+  const corners = [
+    [cx + w / 2 - r, cy - h / 2 + r, -Math.PI / 2],
+    [cx + w / 2 - r, cy + h / 2 - r, 0],
+    [cx - w / 2 + r, cy + h / 2 - r, Math.PI / 2],
+    [cx - w / 2 + r, cy - h / 2 + r, Math.PI],
+  ];
+  for (let i = 0; i < 140; i += 1) {
+    let d = (i / 139) * (1 - gap) * per;
+    let side = 0;
+    while (d > straight[side] + (Math.PI * r) / 2) {
+      d -= straight[side] + (Math.PI * r) / 2;
+      side = (side + 1) % 4;
+    }
+    let x, y;
+    if (d < straight[side]) {
+      if (side === 0) { x = cx - w / 2 + r + d; y = cy - h / 2; }
+      else if (side === 1) { x = cx + w / 2; y = cy - h / 2 + r + d; }
+      else if (side === 2) { x = cx + w / 2 - r - d; y = cy + h / 2; }
+      else { x = cx - w / 2; y = cy + h / 2 - r - d; }
+    } else {
+      const [ccx, ccy, a0] = corners[side];
+      const ang = a0 + (d - straight[side]) / r;
+      x = ccx + Math.cos(ang) * r;
+      y = ccy + Math.sin(ang) * r;
+    }
+    pts.push([x + wobble(i, 0.003) * 0.5, y + wobble(i + 9, 0.003) * 0.5]);
+  }
+  return pts;
+};
+eq(kindOf(roundedRect(0.45, 0.5, 0.34, 0.34, 0.1)), "rectangle",
+  "square with well-rounded corners is a rectangle, not an ellipse");
+eq(kindOf(roundedRect(0.45, 0.5, 0.34, 0.34, 0.03, 0.12)), "rectangle",
+  "square stopped 12% short of closing still snaps");
+eq(kindOf(roundedRect(0.45, 0.5, 0.11, 0.11, 0.02)), "rectangle",
+  "word-sized square (~90px) snaps as a rectangle");
+const gapCircle15 = Array.from({ length: 120 }, (_, i) => {
+  const t = (i / 119) * Math.PI * 2 * 0.85;
+  const r = 0.14 * (1 + 0.03 * Math.sin(i * 1.9));
+  return [0.45 + Math.cos(t) * r, 0.5 + Math.sin(t) * r];
+});
+eq(kindOf(gapCircle15), "ellipse", "circle stopped 15% short of closing still snaps");
+const smallCircle = Array.from({ length: 90 }, (_, i) => {
+  const t = (i / 89) * Math.PI * 2;
+  const r = 0.045 * (1 + 0.06 * Math.sin(i * 1.9));
+  return [0.45 + Math.cos(t) * r, 0.5 + Math.sin(t) * r];
+});
+eq(kindOf(smallCircle), "ellipse", "small circle (~70px) around a word snaps");
+// A line whose end hooks as the pen decelerates into the hold.
+eq(kindOf(join(along([0.15, 0.4], [0.72, 0.41], 60), along([0.72, 0.41], [0.75, 0.45], 10, 0.001))),
+  "line", "line with a deceleration hook at the end snaps");
+// A short underline, one word long, with ordinary wobble.
+eq(kindOf(along([0.3, 0.4], [0.45, 0.41], 40)), "line", "short word underline snaps");
+// The hold itself: the resting hand drifts ~20px while it waits.
+{
+  const line = along([0.15, 0.4], [0.75, 0.42], 70);
+  const drift = Array.from({ length: 40 }, (_, i) => [0.75 + (0.025 * i) / 39, 0.42 + (0.02 * i) / 39]);
+  eq(kindOf([...line, ...drift]), "line", "line held with a drifting rest still snaps");
+}
+// Arrow with a bowed shaft, and the V-head form (barb, dip, barb).
+eq(kindOf(join(
+  along([0.15, 0.55], [0.7, 0.48], 55, 0.003).map(([x, y], i, a) => [x, y + 0.03 * Math.sin((i / (a.length - 1)) * Math.PI)]),
+  along([0.7, 0.48], [0.6, 0.4], 18),
+  along([0.6, 0.4], [0.7, 0.48], 18),
+  along([0.7, 0.48], [0.61, 0.57], 18),
+)), "arrow", "arrow with a bowed shaft snaps");
+eq(kindOf(join(
+  along([0.15, 0.5], [0.7, 0.5], 55),
+  along([0.7, 0.5], [0.6, 0.42], 18),
+  along([0.6, 0.42], [0.62, 0.5], 10),
+  along([0.62, 0.5], [0.6, 0.58], 18),
+)), "arrow", "V-head arrow snaps");
+// The canonical scribble: a tight zigzag across the writing, at the
+// pitch a hand makes over a word (GoodNotes' own illustration).
+for (const teeth of [4, 6]) {
+  const peaks = Array.from({ length: teeth + 1 }, (_, i) => [0.3 + (0.32 * i) / teeth, 0.5 + (i % 2 ? 0.03 : -0.03)]);
+  const pts = join(...peaks.slice(1).map((pt, i) => along(peaks[i], pt, 12, 0.002)));
+  eq(S.isScribbleStroke(flat(pts), ASPECT), true, `tight zigzag (${teeth} teeth) is a scribble`);
+}
+// Drawing carefully is not holding: a slow, deliberate shape at
+// ~70px/s must not fire the hold mid-stroke (the following anchor's
+// lag alone called that "still"), and the rest after it must.
+{
+  const tracker = S.createSmartHoldTracker();
+  const samples = [];
+  for (let i = 0; i <= 360; i += 1) samples.push([100 + i * 0.58, 300, i * 8.33]); // ~70px/s for 3s
+  eq(feed(tracker, samples), null, "slow careful drawing never fires the hold");
+  const rest = [];
+  for (let i = 1; i <= 90; i += 1) rest.push([309 + 2 * Math.sin(i), 300 + 2 * Math.cos(i * 1.3), 3000 + i * 8.33]);
+  const firedAt = feed(tracker, rest);
+  ok(firedAt !== null && firedAt <= 3000 + 800, `rest after slow drawing fires (firedAt=${firedAt})`);
+}
+
 if (failures.length) {
   console.error(`test-ink-smart: ${failures.length} failure(s)`);
   for (const failure of failures) console.error(`  - ${failure}`);
