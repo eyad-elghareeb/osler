@@ -19,8 +19,52 @@
  * through its own handler.
  */
 
-/** A URL that leaves the device. Protocol-relative counts: it inherits https. */
-const REMOTE_URL = /^(?:https?:)?\/\//i;
+/**
+ * A URL that leaves the device, judged the way the browser's URL parser
+ * will judge it — not by its spelling. The section document's base is a
+ * blob:/about: URL, so `https:host/path` with no slashes at all is already
+ * an absolute remote URL there; backslashes count as slashes for special
+ * schemes (`https:\\host`, `\\host`); tabs and newlines anywhere in the
+ * value are stripped before parsing (`ht&#9;tps://…`); and leading C0
+ * controls and spaces are dropped. Local references are relative, `data:`
+ * or `blob:` — none of them starts with an http(s) scheme or a slash pair,
+ * so those two shapes are the whole test.
+ */
+function isRemoteUrl(raw: string): boolean {
+  const value = decodeEntities(raw)
+    .replace(/[\t\n\r]/g, "")
+    .replace(/^[\u0000-\u0020]+/, "");
+  return /^https?:/i.test(value) || /^[/\\]{2}/.test(value);
+}
+
+/** The character references a serialized attribute can carry a scheme
+ *  behind. One pass, so `&amp;#9;` (a literal `&#9;` in the value) is not
+ *  decoded twice into the tab it merely spells. */
+function decodeEntities(value: string): string {
+  return value.replace(
+    /&(?:#x([0-9a-f]+)|#(\d+)|(tab|newline|colon|sol|bsol|amp));/gi,
+    (whole, hex?: string, dec?: string, named?: string) => {
+      if (named) {
+        return { tab: "\t", newline: "\n", colon: ":", sol: "/", bsol: "\\", amp: "&" }[
+          named.toLowerCase() as "tab" | "newline" | "colon" | "sol" | "bsol" | "amp"
+        ];
+      }
+      const code = hex ? parseInt(hex, 16) : Number(dec);
+      return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : whole;
+    },
+  );
+}
+
+/** CSS escapes: `\:` is a colon, `\/` a slash, `\68 ` an `h`. A stylesheet
+ *  that spells its tracker `url(https\:\/\/host)` fetches exactly what the
+ *  plain spelling fetches. */
+function cssUnescape(value: string): string {
+  return value.replace(/\\(?:([0-9a-f]{1,6})\s?|(.))/gi, (_whole, hex?: string, ch?: string) =>
+    hex ? String.fromCodePoint(parseInt(hex, 16)) : (ch ?? ""),
+  );
+}
 
 /** The placeholder each element gets instead. Anything that cannot fetch. */
 const FRAME_PLACEHOLDER = "about:blank";
@@ -42,6 +86,17 @@ const LOADING_ATTRS: Record<string, { attrs: readonly string[]; placeholder: str
   source: { attrs: ["src", "srcset"], placeholder: RESOURCE_PLACEHOLDER },
   track: { attrs: ["src"], placeholder: RESOURCE_PLACEHOLDER },
   input: { attrs: ["src"], placeholder: RESOURCE_PLACEHOLDER },
+  // A remote <base> fetches nothing itself; it re-points every relative
+  // reference after it at the network, including the ones this table
+  // just judged local. about:blank cannot serve as a base, so the
+  // document's own base takes over again.
+  base: { attrs: ["href"], placeholder: FRAME_PLACEHOLDER },
+  // The legacy presentational attribute still maps to background-image.
+  body: { attrs: ["background"], placeholder: RESOURCE_PLACEHOLDER },
+  table: { attrs: ["background"], placeholder: RESOURCE_PLACEHOLDER },
+  tr: { attrs: ["background"], placeholder: RESOURCE_PLACEHOLDER },
+  td: { attrs: ["background"], placeholder: RESOURCE_PLACEHOLDER },
+  th: { attrs: ["background"], placeholder: RESOURCE_PLACEHOLDER },
 };
 
 const TAG = /<([a-zA-Z][\w:.-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g;
@@ -58,7 +113,7 @@ function stripSrcset(value: string): string | null {
   const kept = value
     .split(",")
     .map((entry) => entry.trim())
-    .filter((entry) => entry && !REMOTE_URL.test(entry));
+    .filter((entry) => entry && !isRemoteUrl(entry));
   return kept.length ? kept.join(", ") : null;
 }
 
@@ -76,16 +131,41 @@ function rewriteTag(name: string, attrs: string, rule: { attrs: readonly string[
       blocked++;
       return `${attrName}${eq}"${kept ?? ""}"`;
     }
-    if (!REMOTE_URL.test(value.trim())) return whole;
+    if (!isRemoteUrl(value)) return whole;
     blocked++;
     return `${attrName}${eq}"${rule.placeholder}"`;
   });
   return { attrs: next, blocked };
 }
 
-/** `url(https://…)` and `@import "https://…"` inside a style block or attribute. */
-const CSS_URL = /url\(\s*(['"]?)(?:https?:)?\/\/[^)'"]*\1\s*\)/gi;
-const CSS_IMPORT = /@import\s+(?:url\(\s*)?(['"])(?:https?:)?\/\/[^'"]*\1\s*\)?\s*;?/gi;
+/**
+ * A refresh `<meta>` navigates the section by itself — no click, no script
+ * rights needed. Only a remote target is neutralised (the `content` is
+ * emptied, so the refresh itself goes with it); a bare timed reload of the
+ * same section is the book's own business.
+ */
+function rewriteMetaRefresh(attrs: string): { attrs: string; blocked: number } {
+  let equiv = "";
+  let content: string | null = null;
+  for (const match of attrs.matchAll(new RegExp(ATTR.source, "g"))) {
+    const value = match[4] ?? match[5] ?? match[6] ?? "";
+    if (localName(match[1]) === "http-equiv") equiv = decodeEntities(value).trim().toLowerCase();
+    if (localName(match[1]) === "content") content = value;
+  }
+  if (equiv !== "refresh" || content === null) return { attrs, blocked: 0 };
+  const target = /url\s*=\s*(.+)$/i.exec(decodeEntities(content))?.[1]?.trim().replace(/^['"]|['"]$/g, "");
+  if (!target || !isRemoteUrl(target)) return { attrs, blocked: 0 };
+  const next = attrs.replace(ATTR, (whole, attrName: string, eq: string) =>
+    localName(attrName) === "content" ? `${attrName}${eq}""` : whole,
+  );
+  return { attrs: next, blocked: 1 };
+}
+
+/** `url(…)` and `@import "…"` inside a style block or attribute. The
+ *  target is captured and judged after CSS unescaping, so an escaped
+ *  spelling cannot walk past a plain-text match. */
+const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*?))\s*\)/gi;
+const CSS_IMPORT = /@import\s+(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^\s;]+))\s*\)?\s*;?/gi;
 
 export interface StripResult {
   markup: string;
@@ -103,19 +183,28 @@ export function stripRemoteResources(markup: string): StripResult {
   let blocked = 0;
   const rewritten = markup.replace(TAG, (whole, rawName: string, rawAttrs: string) => {
     const name = localName(rawName);
+    if (name === "meta") {
+      const result = rewriteMetaRefresh(rawAttrs);
+      blocked += result.blocked;
+      return result.blocked ? `<${rawName}${result.attrs}>` : whole;
+    }
     const rule = LOADING_ATTRS[name];
     if (!rule) return whole;
     const result = rewriteTag(name, rawAttrs, rule);
     blocked += result.blocked;
     return result.blocked ? `<${rawName}${result.attrs}>` : whole;
   });
-  const withoutCss = rewritten.replace(CSS_URL, () => {
-    blocked++;
-    return 'url("")';
-  }).replace(CSS_IMPORT, () => {
-    blocked++;
-    return "";
-  });
+  const withoutCss = rewritten
+    .replace(CSS_IMPORT, (whole, dq?: string, sq?: string, bare?: string) => {
+      if (!isRemoteUrl(cssUnescape(dq ?? sq ?? bare ?? ""))) return whole;
+      blocked++;
+      return "";
+    })
+    .replace(CSS_URL, (whole, dq?: string, sq?: string, bare?: string) => {
+      if (!isRemoteUrl(cssUnescape(dq ?? sq ?? bare ?? ""))) return whole;
+      blocked++;
+      return 'url("")';
+    });
   return { markup: withoutCss, blocked };
 }
 
