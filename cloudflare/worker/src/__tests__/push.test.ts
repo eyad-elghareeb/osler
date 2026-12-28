@@ -120,7 +120,8 @@ describe("exam publish hook", () => {
     const opens = Date.now() + 7 * 24 * 3600 * 1000;
     await queueExamPublished({ DB: db, ...configured } as never,
       { examId: "e2", title: "Later", cohortId: null, availableFrom: opens });
-    expect(calls[0].binds[5]).toBe(opens);
+    expect(calls[0].binds[5]).toBeNull();
+    expect(calls[0].binds[6]).toBe(opens);
   });
 
   it("queues nothing when VAPID is unconfigured", async () => {
@@ -346,6 +347,30 @@ describe("runPushCron fan-out pagination and resume", () => {
       expect(mock.sent).toHaveLength(25);
       expect(new Set(mock.sent).size).toBe(25);
       expect((await eventRow("content:pack-1:today")).sent_at).not.toBeNull();
+    } finally { mock.restore(); }
+  }, 30_000);
+
+  it("fans a semester exam event out to that semester only", async () => {
+    await db().batch([
+      db().prepare("ALTER TABLE users ADD COLUMN semester_id TEXT"),
+      db().prepare("ALTER TABLE user_cohorts ADD COLUMN semester_id TEXT"),
+      db().prepare("ALTER TABLE push_events ADD COLUMN semester_id TEXT"),
+    ]);
+    await seedStudents(3);
+    await db().batch([
+      db().prepare("INSERT INTO user_cohorts (user_id, cohort_id, left_at, semester_id) VALUES ('user-0001', 'batch-10', NULL, 's9')"),
+      db().prepare("INSERT INTO user_cohorts (user_id, cohort_id, left_at, semester_id) VALUES ('user-0002', 'batch-10', NULL, 's10')"),
+      // No membership row: the legacy home pointer decides.
+      db().prepare("UPDATE users SET semester_id = 's9' WHERE id = 'user-0003'"),
+      db().prepare(
+        "INSERT INTO push_events (event_key, kind, title, body, navigate, cohort_id, semester_id, created_at) VALUES ('exam:s9-exam', 'exam', 'New exam published', 'S9 exam', '/', 'batch-10', 's9', ?)",
+      ).bind(Date.now()),
+    ]);
+    const mock = mockFetch();
+    try {
+      const result = await runPushCron(cronEnv());
+      expect(result.events).toBe(1);
+      expect(mock.sent).toEqual([subId(1), subId(3)]);
     } finally { mock.restore(); }
   }, 30_000);
 
