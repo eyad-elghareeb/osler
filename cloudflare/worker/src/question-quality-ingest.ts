@@ -183,8 +183,8 @@ export async function ingestSessionItemStats(
   userId: string,
   records: Record<string, SessionRecord>,
   opts: { maxSessions?: number; nowMs?: number } = {},
-): Promise<{ sessions: number; items: number; skipped: number }> {
-  const empty = { sessions: 0, items: 0, skipped: 0 };
+): Promise<{ sessions: number; items: number; skipped: number; touched: Array<{ packUid: string; itemId: string }> }> {
+  const empty = { sessions: 0, items: 0, skipped: 0, touched: [] as Array<{ packUid: string; itemId: string }> };
   try {
     const candidates = completedSessions(records, opts.maxSessions ?? QQ_MAX_SESSIONS_PER_PUSH);
     if (!candidates.length) return empty;
@@ -230,6 +230,10 @@ export async function ingestSessionItemStats(
     const statements: D1PreparedStatement[] = [];
     const sourceRows: unknown[][] = [];
     let itemRows = 0;
+    // The items this ingest moved, for the incremental suspicious-
+    // question check (question-flags.ts): it re-reads only these
+    // aggregates, never the table.
+    const touched = new Map<string, { packUid: string; itemId: string }>();
     // Legacy rows can carry a short matrix (written before the full
     // grid); the conflict side pads before incrementing, the same shape
     // attempts.ts uses, so a cell past the stored length still lands.
@@ -240,6 +244,7 @@ export async function ingestSessionItemStats(
       const counters = sessionItemCounters(session.deltas);
       for (const c of counters) {
         itemRows += 1;
+        touched.set(`${c.packUid}\u0000${c.itemId}`, { packUid: c.packUid, itemId: c.itemId });
         // One guarded upsert per item instead of insert-or-ignore plus
         // UPDATE: a 40-item session sent 80 counter statements to write
         // 40 rows. The INSERT side carries the delta itself, matrices
@@ -331,7 +336,7 @@ export async function ingestSessionItemStats(
         deps.log?.("question-quality: learning points failed", e);
       }
     }
-    return { sessions: usable.length, items: itemRows, skipped };
+    return { sessions: usable.length, items: itemRows, skipped, touched: [...touched.values()] };
   } catch (e) {
     deps.log?.("question-quality: ingest failed", userId, e);
     return empty;

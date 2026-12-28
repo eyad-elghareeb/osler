@@ -14,10 +14,14 @@
  *   userRegistered / userLogin   instance admins, plus a batch_admin
  *   semesterRequest              of the event's cohort (the users and
  *                                access surfaces are batch-scoped).
+ *   questionFlagged              instance admins, plus any staff tier
+ *                                (batch/content admin) of the flagged
+ *                                question's cohort/semester — fixing
+ *                                questions is content work.
  *
  * A scoped admin therefore only hears about their own cohort and a
  * global admin hears everything. content_admin holds no people queue,
- * so none of these events reach that tier.
+ * so the people events never reach that tier; question flags do.
  *
  * Delivery is immediate and best-effort (the test-send path, not the
  * hourly student fan-out: a ticket alert an hour late is a log entry,
@@ -42,6 +46,7 @@ export const ADMIN_PUSH_EVENTS = [
   "userRegistered",
   "userLogin",
   "semesterRequest",
+  "questionFlagged",
 ] as const;
 export type AdminPushEvent = (typeof ADMIN_PUSH_EVENTS)[number];
 export type AdminPushPreferences = Record<AdminPushEvent, boolean>;
@@ -54,6 +59,7 @@ export const ADMIN_PUSH_DEFAULTS: AdminPushPreferences = {
   userRegistered: true,
   userLogin: false,
   semesterRequest: true,
+  questionFlagged: true,
 };
 
 const COLUMN: Record<AdminPushEvent, string> = {
@@ -62,6 +68,7 @@ const COLUMN: Record<AdminPushEvent, string> = {
   userRegistered: "user_registered",
   userLogin: "user_login",
   semesterRequest: "semester_request",
+  questionFlagged: "question_flagged",
 };
 
 /** The table, spelled once for the self-heal below. Migration 0071
@@ -76,6 +83,7 @@ const ADMIN_PUSH_DDL =
      user_registered INTEGER NOT NULL DEFAULT 1,
      user_login INTEGER NOT NULL DEFAULT 0,
      semester_request INTEGER NOT NULL DEFAULT 1,
+     question_flagged INTEGER NOT NULL DEFAULT 1,
      updated_at INTEGER NOT NULL
    )`;
 
@@ -90,6 +98,12 @@ function ensureAdminPushSchema(db: D1Database): Promise<void> {
   if (cached) return cached;
   const run = (async () => {
     await db.prepare(ADMIN_PUSH_DDL).run();
+    // A table created before migration 0074 has no question_flagged
+    // column; CREATE IF NOT EXISTS cannot add it. The ALTER is the
+    // self-heal, and "duplicate column" is the already-migrated case.
+    await db.prepare(
+      "ALTER TABLE admin_push_preferences ADD COLUMN question_flagged INTEGER NOT NULL DEFAULT 1",
+    ).run().catch(() => {});
   })();
   schemaReady.set(db, run);
   run.catch(() => {
@@ -115,7 +129,7 @@ export async function readAdminPushPreferences(
 ): Promise<AdminPushPreferences> {
   const row = await db
     .prepare(
-      "SELECT ticket_created, ticket_reply, user_registered, user_login, semester_request FROM admin_push_preferences WHERE user_id = ?",
+      "SELECT ticket_created, ticket_reply, user_registered, user_login, semester_request, question_flagged FROM admin_push_preferences WHERE user_id = ?",
     )
     .bind(userId)
     .first<Record<string, unknown>>()
@@ -140,8 +154,8 @@ export async function upsertAdminPushPreferences(
   ).join(", ");
   await db
     .prepare(
-      `INSERT INTO admin_push_preferences (user_id, ticket_created, ticket_reply, user_registered, user_login, semester_request, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO admin_push_preferences (user_id, ticket_created, ticket_reply, user_registered, user_login, semester_request, question_flagged, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id) DO UPDATE SET ${updates}, updated_at = excluded.updated_at`,
     )
     .bind(
@@ -179,7 +193,7 @@ export async function isAdminPushAudience(
   if (legacyRole === "admin") return true;
   const row = await db
     .prepare(
-      "SELECT 1 AS ok FROM staff_grants WHERE user_id = ? AND revoked_at IS NULL AND role IN ('instance_admin', 'batch_admin') LIMIT 1",
+      "SELECT 1 AS ok FROM staff_grants WHERE user_id = ? AND revoked_at IS NULL AND role IN ('instance_admin', 'batch_admin', 'content_admin') LIMIT 1",
     )
     .bind(userId)
     .first<{ ok: number }>()
@@ -200,6 +214,7 @@ export function adminPushCopy(
       case "userRegistered": return { title: "طالب جديد سجّل", body: safeDetail };
       case "userLogin": return { title: "تسجيل دخول", body: safeDetail };
       case "semesterRequest": return { title: "طلب فتح ترم جديد", body: safeDetail };
+      case "questionFlagged": return { title: "أسئلة مشبوهة إحصائيًا", body: `ظهر ${safeDetail} سؤال جديد محتاج مراجعة (نسبة إجابة صحيحة منخفضة جدًا)` };
     }
   }
   switch (kind) {
@@ -208,6 +223,7 @@ export function adminPushCopy(
     case "userRegistered": return { title: "New student registered", body: safeDetail };
     case "userLogin": return { title: "Student signed in", body: safeDetail };
     case "semesterRequest": return { title: "New semester access request", body: safeDetail };
+    case "questionFlagged": return { title: "Statistically suspicious questions", body: `${safeDetail} new question(s) need review (very low correct rate)` };
   }
 }
 
@@ -250,10 +266,24 @@ export async function notifyAdmins(
     const column = COLUMN[kind];
     const fallback = ADMIN_PUSH_DEFAULTS[kind] ? 1 : 0;
     const ticketEvent = kind === "ticketCreated" || kind === "ticketReply";
+    // Question flags are content work: a content_admin of the scope is
+    // in the audience alongside batch_admin. Every other scoped event
+    // is a people queue content_admin does not hold.
+    const scopedRoles = kind === "questionFlagged"
+      ? "('batch_admin', 'content_admin')"
+      : "('batch_admin')";
+    const globalRoles = kind === "questionFlagged"
+      ? "('instance_admin', 'batch_admin', 'content_admin')"
+      : "('instance_admin', 'batch_admin')";
+    // A batch-wide flag (no semester) is every semester admin's to fix;
+    // a people event with no semester stays whole-batch tier only.
+    const semesterClause = kind === "questionFlagged"
+      ? "(g.semester_id IS NULL OR ? IS NULL OR g.semester_id = ?"
+      : "(g.semester_id IS NULL OR g.semester_id = ?";
     // The audience predicate. Global: the legacy admin role or a
-    // cohort-less grant of a managing tier. Scoped (people events
-    // only): a batch_admin grant on the event's cohort, or on a cohort
-    // the subject account belongs to through a live membership.
+    // cohort-less grant of a managing tier. Scoped: a grant on the
+    // event's cohort, or on a cohort the subject account belongs to
+    // through a live membership.
     const audience = ticketEvent
       ? `(u.role = 'admin' OR EXISTS (SELECT 1 FROM staff_grants g
             WHERE g.user_id = u.id AND g.revoked_at IS NULL
@@ -261,20 +291,21 @@ export async function notifyAdmins(
       : `(u.role = 'admin'
           OR EXISTS (SELECT 1 FROM staff_grants g
             WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.cohort_id IS NULL
-              AND g.role IN ('instance_admin', 'batch_admin'))
+              AND g.role IN ${globalRoles})
           OR EXISTS (SELECT 1 FROM staff_grants g
-            WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.role = 'batch_admin'
+            WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.role IN ${scopedRoles}
               AND (g.cohort_id = ?
                 OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM user_cohorts uc
                       WHERE uc.user_id = ? AND uc.cohort_id = g.cohort_id AND uc.left_at IS NULL)))
-              AND (g.semester_id IS NULL
-                OR g.semester_id = ?
+              AND ${semesterClause}
                 OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM user_cohorts uc
                       WHERE uc.user_id = ? AND uc.cohort_id = g.cohort_id AND uc.left_at IS NULL
                         AND uc.semester_id = g.semester_id)))))`;
     const binds: unknown[] = [input.excludeUserId ?? ""];
     if (!ticketEvent) {
-      binds.push(input.cohortId ?? null, input.subjectUserId ?? null, input.subjectUserId ?? null, input.semesterId ?? null, input.subjectUserId ?? null, input.subjectUserId ?? null);
+      binds.push(input.cohortId ?? null, input.subjectUserId ?? null, input.subjectUserId ?? null);
+      if (kind === "questionFlagged") binds.push(input.semesterId ?? null);
+      binds.push(input.semesterId ?? null, input.subjectUserId ?? null, input.subjectUserId ?? null);
     }
     const readRecipients = (audienceSql: string, audienceBinds: unknown[]) => env.DB.prepare(
       `SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, pp.language
@@ -294,9 +325,9 @@ export async function notifyAdmins(
       const legacyAudience = `(u.role = 'admin'
           OR EXISTS (SELECT 1 FROM staff_grants g
             WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.cohort_id IS NULL
-              AND g.role IN ('instance_admin', 'batch_admin'))
+              AND g.role IN ${globalRoles})
           OR EXISTS (SELECT 1 FROM staff_grants g
-            WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.role = 'batch_admin'
+            WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.role IN ${scopedRoles}
               AND (g.cohort_id = ?
                 OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM user_cohorts uc
                       WHERE uc.user_id = ? AND uc.cohort_id = g.cohort_id AND uc.left_at IS NULL)))))`;

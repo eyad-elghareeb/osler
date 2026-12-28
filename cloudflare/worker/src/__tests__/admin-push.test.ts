@@ -86,13 +86,14 @@ beforeAll(async () => {
 });
 
 describe("defaults", () => {
-  it("ticket, registration and access request on; login off", () => {
+  it("ticket, registration, access request and question flags on; login off", () => {
     expect(ADMIN_PUSH_DEFAULTS).toEqual({
       ticketCreated: true,
       ticketReply: true,
       userRegistered: true,
       userLogin: false,
       semesterRequest: true,
+      questionFlagged: true,
     });
   });
 
@@ -101,7 +102,7 @@ describe("defaults", () => {
   });
 
   it("copy is never empty in either language (no silent push)", () => {
-    for (const kind of ["ticketCreated", "ticketReply", "userRegistered", "userLogin", "semesterRequest"] as const) {
+    for (const kind of ["ticketCreated", "ticketReply", "userRegistered", "userLogin", "semesterRequest", "questionFlagged"] as const) {
       for (const lang of ["en", "ar"]) {
         const copy = adminPushCopy(lang, kind, "detail");
         expect(copy.title.length).toBeGreaterThan(0);
@@ -139,6 +140,19 @@ describe("cohort scoping", () => {
     expect(sentTo).not.toContain("https://web.push.apple.com/batch-a-admin");
     expect(sentTo.sort()).toEqual([
       "https://web.push.apple.com/batch-b-admin",
+      "https://web.push.apple.com/global-admin",
+    ]);
+  });
+
+  it("a question flag in batch-a reaches its content staff too, never batch-b", async () => {
+    sentTo.length = 0;
+    const result = await notifyAdmins(pushEnv, "questionFlagged", {
+      cohortId: "batch-a", detail: "3", navigate: "/admin/question-flags/", fetchFn: fakeFetch as never,
+    });
+    expect(result.sent).toBe(3);
+    expect(sentTo.sort()).toEqual([
+      "https://web.push.apple.com/batch-a-admin",
+      "https://web.push.apple.com/content-a",
       "https://web.push.apple.com/global-admin",
     ]);
   });

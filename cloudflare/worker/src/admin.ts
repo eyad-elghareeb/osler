@@ -18,7 +18,7 @@ import { ADMIN_STATS_CONTENT_SQL, ADMIN_STATS_PEOPLE_SQL, ADMIN_STATS_TICKETS_SQ
 import { closeRealtimeSockets } from "./realtime-close";
 import { beginAccountDeletion, completePersistedAccountDeletion, findAccountDeletionIntent } from "./account-deletion-complete";
 import { buildAdminUsersListQuery, validateAdminUsersListParams } from "./admin-users";
-import { handleAnalytics } from "./analytics";
+import { handleAnalytics, questionPackKeyLoader } from "./analytics";
 import { auditLog } from "./audit";
 import { ADOPT_IMAGE_LIMIT, adoptOneBackfillFile } from "./backfill-adopt";
 import { BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, copyPageSize, escapeLike, ledgerFrom, listingPageCap, opReserve, parseBackfillScope, parseCopyPrefix, type OpLedger } from "./backfill-scope";
@@ -48,6 +48,12 @@ import { syncDraftFromLive } from "./publish-guard";
 import { queueContentPublished } from "./push";
 import { MAX_PUBLISH_PER_RUN, dedupeStagedKeys, isStagedKey, publishStagedBatch } from "./publish-staged";
 import { handleQbankAnalysisRoutes, type AnalysisCtx } from "./qbank-analysis";
+import {
+  countQuestionFlags, listQuestionFlags, parseQuestionFlagSettingsPatch,
+  readQuestionFlag, readQuestionFlagSettings, recomputeQuestionFlags,
+  updateQuestionFlagSettings, updateQuestionFlagStatus,
+  type QuestionFlagStatus,
+} from "./question-flags";
 import { handleQuestionBankRoutes, type QuestionBankCtx } from "./question-banks";
 import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, assertImportAssetShape, guessImageContentType, isArticleMetaFileName, r2KeyTooLong } from "./r2-keys";
 import { RATE_LIMIT_WINDOW_MS, adminRateBucket, rateLimit, rateLimitUser } from "./rate-limit";
@@ -553,6 +559,133 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     };
     const examResponse = await handleExamAdminRoutes(examCtx);
     if (examResponse) return examResponse;
+    return json({ error: "Not found" }, 404, origin, log);
+  }
+
+
+  /* ── Suspicious-question flags: /v1/admin/question-flags* ──
+   * Auto-flagged questions with a very low correct rate (possible
+   * wrong key), from tutor and exam aggregates separately
+   * (question-flags.ts). Unlike the analytics panels this is NOT
+   * instance-only: fixing questions is scoped staff work, so any staff
+   * tier reads and acts inside its own cohort/semester pairs and never
+   * sees another batch's flags. The settings (threshold, minimum
+   * attempts, instance on/off) are instance-level: only an instance
+   * admin changes them. */
+  if (pathUnder(path, "/v1/admin/question-flags")) {
+    if (!actor.isStaff) return forbidden();
+    // The pairs this request answers for: global actor = all (or the
+    // named cohort), scoped actor = their author pairs, narrowed by
+    // ?cohort= and refused outside them.
+    const requestedCohort = url.searchParams.get("cohort");
+    let flagPairs: ScopePair[] | null;
+    if (actor.scope.global) {
+      const named = (requestedCohort ?? "").trim().toLowerCase();
+      flagPairs = !named || named === "all" ? null : [{ cohortId: named, semesterId: null }];
+    } else if (requestedCohort && requestedCohort.trim().toLowerCase() !== "all") {
+      const named = requestedCohort.trim().toLowerCase();
+      flagPairs = actor.authorPairs.filter((pair) => pair.cohortId === named);
+      if (!flagPairs.length) return forbidden();
+    } else {
+      flagPairs = actor.authorPairs;
+    }
+    const coversFlag = (cohortId: string, semesterId: string) =>
+      flagPairs === null
+      || flagPairs.some((pair) => pair.cohortId === cohortId
+        && (pair.semesterId === null || semesterId === "" || pair.semesterId === semesterId));
+
+    if (request.method === "GET" && path === "/v1/admin/question-flags") {
+      const rawStatus = url.searchParams.get("status") ?? "active";
+      const statusMap: Record<string, QuestionFlagStatus[]> = {
+        active: ["open", "confirmed"],
+        open: ["open"],
+        confirmed: ["confirmed"],
+        fixed: ["fixed"],
+        false_positive: ["false_positive"],
+        all: ["open", "confirmed", "fixed", "false_positive"],
+      };
+      const statuses = statusMap[rawStatus];
+      if (!statuses) return json({ error: "status must be active, open, confirmed, fixed, false_positive or all" }, 400, origin, log);
+      const [settings, counts, flags] = await Promise.all([
+        readQuestionFlagSettings(env.DB),
+        countQuestionFlags(env.DB, flagPairs),
+        listQuestionFlags(env.DB, { pairs: flagPairs, statuses }),
+      ]);
+      // Pack titles for the page being shown (one bounded IN read).
+      const packUids = [...new Set(flags.map((flag) => flag.packUid))];
+      const titles = new Map<string, string | null>();
+      for (let i = 0; i < packUids.length; i += 90) {
+        const chunk = packUids.slice(i, i + 90);
+        const rows = await env.DB.prepare(
+          `SELECT id, title FROM content_objects WHERE id IN (${chunk.map(() => "?").join(", ")})`,
+        ).bind(...chunk).all<any>().catch(() => ({ results: [] as any[] }));
+        for (const row of rows.results ?? []) titles.set(String(row.id), row.title ?? null);
+      }
+      return json({
+        settings,
+        canConfigure: actor.isInstance,
+        counts,
+        flags: flags.map((flag) => ({ ...flag, packTitle: titles.get(flag.packUid) ?? null })),
+      }, 200, origin, { ...log, cacheControl: "no-store" });
+    }
+
+    if (request.method === "PUT" && path === "/v1/admin/question-flags/settings") {
+      if (!actor.isInstance) return forbidden();
+      const body = await readJson(request).catch(bodyFallback(null));
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return json({ error: "settings object required" }, 400, origin, log);
+      }
+      const parsed = parseQuestionFlagSettingsPatch(body);
+      if (!parsed.ok) return json({ error: `invalid ${parsed.field}` }, 400, origin, log);
+      const settings = await updateQuestionFlagSettings(env.DB, parsed.value, session.user.id, now());
+      await auditLog(env, session.user.id, "question_flag_settings", null, { ...settings }, log);
+      return json({ ok: true, settings }, 200, origin, log);
+    }
+
+    if (request.method === "POST" && path === "/v1/admin/question-flags/recompute") {
+      const result = await recomputeQuestionFlags(env, questionPackKeyLoader(env), {
+        now: now(), pairs: flagPairs,
+      });
+      await auditLog(env, session.user.id, "question_flag_recompute", null, {
+        scanned: result.scanned, created: result.created, reopened: result.reopened,
+      }, log);
+      return json({ ok: true, ...result }, 200, origin, log);
+    }
+
+    if (request.method === "PATCH" && path === "/v1/admin/question-flags/status") {
+      const body = await readJson(request).catch(bodyFallback(null));
+      const identity = {
+        source: body?.source === "exam" ? "exam" as const : body?.source === "tutor" ? "tutor" as const : null,
+        cohortId: typeof body?.cohortId === "string" ? body.cohortId : null,
+        semesterId: typeof body?.semesterId === "string" ? body.semesterId : null,
+        packUid: typeof body?.packUid === "string" && body.packUid ? body.packUid : null,
+        itemId: typeof body?.itemId === "string" && body.itemId ? body.itemId : null,
+      };
+      const status = ["open", "false_positive", "confirmed", "fixed"].includes(body?.status)
+        ? body.status as QuestionFlagStatus
+        : null;
+      if (!identity.source || identity.cohortId === null || identity.semesterId === null
+        || !identity.packUid || !identity.itemId || !status) {
+        return json({ error: "source, cohortId, semesterId, packUid, itemId and a valid status are required" }, 400, origin, log);
+      }
+      if (body?.note !== undefined && body.note !== null && typeof body.note !== "string") {
+        return json({ error: "note must be a string or null" }, 400, origin, log);
+      }
+      if (!coversFlag(identity.cohortId, identity.semesterId)) return forbidden();
+      const existing = await readQuestionFlag(env.DB, {
+        source: identity.source, cohortId: identity.cohortId,
+        semesterId: identity.semesterId, packUid: identity.packUid, itemId: identity.itemId,
+      });
+      if (!existing) return json({ error: "No such flag", code: "question_flag_unknown" }, 404, origin, log);
+      const flag = await updateQuestionFlagStatus(env.DB, existing, {
+        status, note: body?.note === undefined ? undefined : body.note,
+      }, session.user.id, now());
+      await auditLog(env, session.user.id, "question_flag_status",
+        `${identity.packUid}/${identity.itemId}`,
+        { source: identity.source, cohortId: identity.cohortId, semesterId: identity.semesterId, from: existing.status, to: status }, log);
+      return json({ ok: true, flag }, 200, origin, log);
+    }
+
     return json({ error: "Not found" }, 404, origin, log);
   }
 

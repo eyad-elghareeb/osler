@@ -91,6 +91,8 @@ import { parseHttpRange } from "./http-range";
 import { getObjectMeta, setObjectMeta } from "./media-meta";
 import { mintExamAssetTicket, verifyExamAssetTicket } from "./exam-asset-ticket";
 import { dropExamPublished, dropExamsPublished, queueExamPublished, syncExamPublished } from "./push";
+import { checkExamQuestionFlags } from "./question-flags";
+import type { Env } from "./env";
 
 // The asset ticket itself lives in exam-asset-ticket.ts: the scope seam
 // verifies it too, and neither side may grow its own copy. Re-exported here
@@ -1727,6 +1729,17 @@ export async function applyQuestionStats(
     await examDb(env).batch(stmts);
   } catch (e) {
     console.error("exam stats upsert failed", examId, e);
+    return;
+  }
+  // Incremental suspicious-question check over exactly the questions
+  // this grading settled/adjusted (question-flags.ts): one settings
+  // read (the instance toggle stops it immediately), one exam read,
+  // one aggregate over this pack's exams. Best-effort — a flag check
+  // must never fail a submit.
+  const touchedIds = [...settled.keys(), ...adjusted.keys()];
+  if (touchedIds.length) {
+    await checkExamQuestionFlags(env as Env, examId, touchedIds, { now: Date.now() })
+      .catch(() => null);
   }
 }
 
