@@ -3,21 +3,64 @@
 import type { ReactNode } from "react";
 
 /**
- * The PDF reader's icon set, drawn from scratch for this surface
- * and kept as simple as a drawing can be while staying itself —
- * Eyad's direction, superseding the filled, coloured set: one
- * monochrome stroke drawing per tool, no fills, no second colour,
- * nothing that turns to mush at the bar's 20–23px. The pen family
- * is told apart by tip alone — slim mono, round pen, flat chisel,
- * chunky marker — and wears the ink it will lay down
- * (`--osler-ink`, set by the bar per tool and per extra-pen
- * preset); everything else takes the surrounding text colour.
- * Directional drawings (undo, back, external) mirror in RTL via
- * `.rtl-flip-x`; there is no redo, by Eyad's decision.
+ * The PDF reader's icon set. The eighteen toolbar glyphs are Phosphor
+ * Icons (option 2 of the four licensed sets rendered for Eyad on
+ * 2026-12-28; he picked Phosphor) vendored below as inline SVG path
+ * data from `@phosphor-icons/core@2.1.1` — no icon font, no
+ * whole-library import, no runtime fetch. Inactive tools wear the
+ * `regular` weight; the armed tool (and an open More menu, smart
+ * shapes switched on, an active extra-pen preset) wears `duotone`,
+ * whose 20% second layer takes the same colour, so an armed pen is
+ * duotone in the ink it will lay down (`--osler-ink`, set by the bar
+ * per tool and per extra-pen preset). At rest every glyph takes the
+ * surrounding text colour, as in the rendered examples Eyad chose —
+ * an inactive pen in its ink colour is near-black on the dark bar,
+ * and an extra-pen preset keeps its identity from its colour dot. Directional glyphs (undo, back, external)
+ * mirror in RTL via `.rtl-flip-x`; there is no redo, by Eyad's
+ * decision.
  *
- * This file is the one deliberate exception to the lucide-only
- * rule: the reader's tools are product drawings (a chisel nib, a
- * lasso, a smart-inking sparkle), not generic UI glyphs.
+ * Mapping (Osler name -> Phosphor glyph): pan `hand-palm`, pen `pen`,
+ * chisel `paint-brush`, mono `pen-nib`, pencil `pencil`, marker
+ * `highlighter`, eraser `eraser`, lasso `lasso`, ruler `ruler`, text
+ * `text-t`, undo `arrow-counter-clockwise`, more `dots-three`, eye
+ * `eye`, palette `palette`, clear-page `trash` (the marks panel's
+ * remove-a-mark bin wears the same glyph), marks `list-checks`,
+ * smart-shapes `shapes`, settings `sliders-horizontal`.
+ *
+ * The glyphs Phosphor was not asked for (grip, plus/minus, chevrons,
+ * the top-chrome set) keep their hand-drawn stroke art below.
+ *
+ * This file is the one deliberate exception to the lucide-only rule:
+ * the reader's tools are product glyphs (a chisel nib, a lasso, a
+ * fountain pen), not generic UI icons, and Eyad chose this set from
+ * rendered examples at real toolbar size.
+ *
+ * Phosphor Icons licence (MIT), kept with the vendored path data as
+ * the licence requires:
+ *
+ *   MIT License
+ *
+ *   Copyright (c) 2023 Phosphor Icons
+ *
+ *   Permission is hereby granted, free of charge, to any person
+ *   obtaining a copy of this software and associated documentation
+ *   files (the "Software"), to deal in the Software without
+ *   restriction, including without limitation the rights to use, copy,
+ *   modify, merge, publish, distribute, sublicense, and/or sell copies
+ *   of the Software, and to permit persons to whom the Software is
+ *   furnished to do so, subject to the following conditions:
+ *
+ *   The above copyright notice and this permission notice shall be
+ *   included in all copies or substantial portions of the Software.
+ *
+ *   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ *   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+ *   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+ *   NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+ *   HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ *   WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ *   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ *   DEALINGS IN THE SOFTWARE.
  */
 
 export type ToolName =
@@ -37,6 +80,8 @@ export type ReaderIconName =
   | "smart"
   | "smart-shapes"
   | "palette"
+  | "settings"
+  | "eye"
   | "add-pen"
   | "undo"
   | "plus"
@@ -64,86 +109,215 @@ export type ReaderIconName =
 
 const INK = "var(--osler-ink, currentColor)";
 
-/** Smart inking: a rough square snapping clean, one sparkle. */
-const SMART_ART: ReactNode = (
-  <>
-    <rect x="3.5" y="9" width="11" height="11" rx="1.5" />
-    <path d="M17.5 3l.9 2.6L21 6.5l-2.6.9-.9 2.6-.9-2.6L14 6.5l2.6-.9z" />
-  </>
-);
+/** The pen family wears its ink when armed; at rest it is text-coloured. */
+const INK_TOOLS: ReadonlySet<ReaderIconName> = new Set([
+  "pen",
+  "chisel",
+  "mono",
+  "pencil",
+  "marker",
+]);
 
-const ART: Record<ReaderIconName, ReactNode> = {
-  // Round pen: one body, one band near the tip.
-  pen: (
-    <g stroke={INK}>
-      <path d="M4 20l1.2-4.2L16.6 4.4a2.12 2.12 0 0 1 3 3L8.2 18.8z" />
-      <path d="M14.5 6.5l3 3" />
-    </g>
-  ),
-  // Chisel: same body, ending in a flat edge instead of a point.
-  chisel: (
-    <g stroke={INK}>
-      <path d="M3.5 15.5L14.8 4.2a2.12 2.12 0 0 1 3 0l1.7 1.7a2.12 2.12 0 0 1 0 3L8.2 20.2z" />
-      <path d="M3.5 15.5l4.7 4.7" />
-    </g>
-  ),
-  // Mono: the slim pen, long fine point.
-  mono: (
-    <g stroke={INK}>
-      <path d="M4.5 19.5l.8-3.3L17.2 4.3a1.6 1.6 0 0 1 2.3 0l.2.2a1.6 1.6 0 0 1 0 2.3L7.8 18.7z" />
-      <path d="M15.6 5.9l2.5 2.5" />
-    </g>
-  ),
-  // Pencil: pen body with a cap line at the top.
-  pencil: (
-    <>
-      <path d="M4 20l1.2-4.2L16.6 4.4a2.12 2.12 0 0 1 3 3L8.2 18.8z" />
-      <path d="M14.5 6.5l3 3M6.8 13.6l3.6 3.6" />
-    </>
-  ),
-  // Marker: short chunky body, wide flat tip.
-  marker: (
-    <g stroke={INK}>
-      <path d="M4.5 15l2-5.8L14.6 5.1a2.4 2.4 0 0 1 3.4 0l1 1a2.4 2.4 0 0 1 0 3.4l-8.1 8.1z" />
-      <path d="M4.5 15l4.5 4.5" />
-    </g>
-  ),
-  // Eraser: one tilted block, one sleeve line.
-  eraser: (
-    <g transform="rotate(-30 12 12)">
-      <rect x="3.5" y="8" width="17" height="8" rx="2" />
-      <path d="M14.5 8v8" />
-    </g>
-  ),
-  // Lasso: one dashed loop, one bead.
-  lasso: (
-    <>
-      <ellipse cx="11" cy="10.5" rx="7.5" ry="6" strokeDasharray="3.5 3" />
-      <circle cx="18.5" cy="18.5" r="1.6" fill="currentColor" stroke="none" />
-    </>
-  ),
-  // Ruler: one bar, three ticks.
-  ruler: (
-    <>
-      <rect x="3" y="8.5" width="18" height="7" rx="1.5" />
-      <path d="M8 8.5v3M12 8.5v4M16 8.5v3" />
-    </>
-  ),
-  // Pan: move arrows, nothing else.
-  pan: <path d="M12 3.5v17M3.5 12h17M9 6l3-2.5L15 6M9 18l3 2.5L15 18M6 9L3.5 12 6 15M18 9l2.5 3L18 15" />,
-  // Text: one T.
-  text: <path d="M5 5h14M12 5v14" />,
-  smart: SMART_ART,
-  "smart-shapes": SMART_ART,
-  // Colours: a disc with three dots.
-  palette: (
-    <>
-      <circle cx="12" cy="12" r="8.5" />
-      <circle cx="9" cy="9.5" r="1.3" fill="currentColor" stroke="none" />
-      <circle cx="14.5" cy="8.5" r="1.3" fill="currentColor" stroke="none" />
-      <circle cx="15" cy="14" r="1.3" fill="currentColor" stroke="none" />
-    </>
-  ),
+interface GlyphPath {
+  d: string;
+  opacity?: number;
+}
+
+interface Glyph {
+  regular: GlyphPath[];
+  duotone: GlyphPath[];
+}
+
+/** The vendored Phosphor set: regular at rest, duotone when active. */
+const PHOSPHOR: Partial<Record<ReaderIconName, Glyph>> = {
+  // hand-palm
+  "pan": {
+    regular: [
+      { d: "M188,88a27.75,27.75,0,0,0-12,2.71V60a28,28,0,0,0-41.36-24.6A28,28,0,0,0,80,44v6.71A27.75,27.75,0,0,0,68,48,28,28,0,0,0,40,76v76a88,88,0,0,0,176,0V116A28,28,0,0,0,188,88Zm12,64a72,72,0,0,1-144,0V76a12,12,0,0,1,24,0v44a8,8,0,0,0,16,0V44a12,12,0,0,1,24,0v68a8,8,0,0,0,16,0V60a12,12,0,0,1,24,0v68.67A48.08,48.08,0,0,0,120,176a8,8,0,0,0,16,0,32,32,0,0,1,32-32,8,8,0,0,0,8-8V116a12,12,0,0,1,24,0Z" },
+    ],
+    duotone: [
+      { d: "M208,116v36a80,80,0,0,1-160,0V76a20,20,0,0,1,40,0V44a20,20,0,0,1,40,0V60a20,20,0,0,1,40,0v56a20,20,0,0,1,40,0Z", opacity: 0.2 },
+      { d: "M188,88a27.75,27.75,0,0,0-12,2.71V60a28,28,0,0,0-41.36-24.6A28,28,0,0,0,80,44v6.71A27.75,27.75,0,0,0,68,48,28,28,0,0,0,40,76v76a88,88,0,0,0,176,0V116A28,28,0,0,0,188,88Zm12,64a72,72,0,0,1-144,0V76a12,12,0,0,1,24,0v44a8,8,0,0,0,16,0V44a12,12,0,0,1,24,0v68a8,8,0,0,0,16,0V60a12,12,0,0,1,24,0v68.67A48.08,48.08,0,0,0,120,176a8,8,0,0,0,16,0,32,32,0,0,1,32-32,8,8,0,0,0,8-8V116a12,12,0,0,1,24,0Z" },
+    ],
+  },
+  // pen
+  "pen": {
+    regular: [
+      { d: "M227.32,73.37,182.63,28.69a16,16,0,0,0-22.63,0L36.69,152A15.86,15.86,0,0,0,32,163.31V208a16,16,0,0,0,16,16H92.69A15.86,15.86,0,0,0,104,219.31l83.67-83.66,3.48,13.9-36.8,36.79a8,8,0,0,0,11.31,11.32l40-40a8,8,0,0,0,2.11-7.6l-6.9-27.61L227.32,96A16,16,0,0,0,227.32,73.37ZM48,179.31,76.69,208H48Zm48,25.38L51.31,160,136,75.31,180.69,120Zm96-96L147.32,64l24-24L216,84.69Z" },
+    ],
+    duotone: [
+      { d: "M221.66,90.34,192,120,136,64l29.66-29.66a8,8,0,0,1,11.31,0L221.66,79A8,8,0,0,1,221.66,90.34Z", opacity: 0.2 },
+      { d: "M227.32,73.37,182.63,28.69a16,16,0,0,0-22.63,0L36.69,152A15.86,15.86,0,0,0,32,163.31V208a16,16,0,0,0,16,16H92.69A15.86,15.86,0,0,0,104,219.31l83.67-83.66,3.48,13.9-36.8,36.79a8,8,0,0,0,11.31,11.32l40-40a8,8,0,0,0,2.11-7.6l-6.9-27.61L227.32,96A16,16,0,0,0,227.32,73.37ZM48,208V179.31L76.69,208Zm48-3.31L51.31,160,136,75.31,180.69,120Zm96-96L147.32,64l24-24L216,84.69Z" },
+    ],
+  },
+  // paint-brush
+  "chisel": {
+    regular: [
+      { d: "M232,32a8,8,0,0,0-8-8c-44.08,0-89.31,49.71-114.43,82.63A60,60,0,0,0,32,164c0,30.88-19.54,44.73-20.47,45.37A8,8,0,0,0,16,224H92a60,60,0,0,0,57.37-77.57C182.3,121.31,232,76.08,232,32ZM92,208H34.63C41.38,198.41,48,183.92,48,164a44,44,0,1,1,44,44Zm32.42-94.45q5.14-6.66,10.09-12.55A76.23,76.23,0,0,1,155,121.49q-5.9,4.94-12.55,10.09A60.54,60.54,0,0,0,124.42,113.55Zm42.7-2.68a92.57,92.57,0,0,0-22-22c31.78-34.53,55.75-45,69.9-47.91C212.17,55.12,201.65,79.09,167.12,110.87Z" },
+    ],
+    duotone: [
+      { d: "M224,32c0,32.81-31.64,67.43-58.64,91.05A84.39,84.39,0,0,0,133,90.64C156.57,63.64,191.19,32,224,32Z", opacity: 0.2 },
+      { d: "M232,32a8,8,0,0,0-8-8c-44.08,0-89.31,49.71-114.43,82.63A60,60,0,0,0,32,164c0,30.88-19.54,44.73-20.47,45.37A8,8,0,0,0,16,224H92a60,60,0,0,0,57.37-77.57C182.3,121.31,232,76.08,232,32ZM92,208H34.63C41.38,198.41,48,183.92,48,164a44,44,0,1,1,44,44Zm32.42-94.45q5.14-6.66,10.09-12.55A76.23,76.23,0,0,1,155,121.49q-5.9,4.94-12.55,10.09A60.54,60.54,0,0,0,124.42,113.55Zm42.7-2.68a92.57,92.57,0,0,0-22-22c31.78-34.53,55.75-45,69.9-47.91C212.17,55.12,201.65,79.09,167.12,110.87Z" },
+    ],
+  },
+  // pen-nib
+  "mono": {
+    regular: [
+      { d: "M248,92.68a15.86,15.86,0,0,0-4.69-11.31L174.63,12.68a16,16,0,0,0-22.63,0L123.57,41.11l-58,21.77A16.06,16.06,0,0,0,55.35,75.23L32.11,214.68A8,8,0,0,0,40,224a8.4,8.4,0,0,0,1.32-.11l139.44-23.24a16,16,0,0,0,12.35-10.17l21.77-58L243.31,104A15.87,15.87,0,0,0,248,92.68Zm-69.87,92.19L63.32,204l47.37-47.37a28,28,0,1,0-11.32-11.32L52,192.7,71.13,77.86,126,57.29,198.7,130ZM112,132a12,12,0,1,1,12,12A12,12,0,0,1,112,132Zm96-15.32L139.31,48l24-24L232,92.68Z" },
+    ],
+    duotone: [
+      { d: "M128,48,68.32,70.38a8,8,0,0,0-5.08,6.17L40,216l139.45-23.24a8,8,0,0,0,6.17-5.08L208,128Zm-4,104a20,20,0,1,1,20-20A20,20,0,0,1,124,152Z", opacity: 0.2 },
+      { d: "M248,92.68a15.86,15.86,0,0,0-4.69-11.31L174.63,12.68a16,16,0,0,0-22.63,0L123.57,41.11l-58,21.77A16.06,16.06,0,0,0,55.35,75.23L32.11,214.68A8,8,0,0,0,40,224a8.4,8.4,0,0,0,1.32-.11l139.44-23.24a16,16,0,0,0,12.35-10.17l21.77-58L243.31,104A15.87,15.87,0,0,0,248,92.68Zm-69.87,92.19L63.32,204l47.37-47.37a28,28,0,1,0-11.32-11.32L52,192.7,71.13,77.86,126,57.29,198.7,130ZM112,132a12,12,0,1,1,12,12A12,12,0,0,1,112,132Zm96-15.32L139.31,48l24-24L232,92.68Z" },
+    ],
+  },
+  // pencil
+  "pencil": {
+    regular: [
+      { d: "M227.31,73.37,182.63,28.68a16,16,0,0,0-22.63,0L36.69,152A15.86,15.86,0,0,0,32,163.31V208a16,16,0,0,0,16,16H92.69A15.86,15.86,0,0,0,104,219.31L227.31,96a16,16,0,0,0,0-22.63ZM51.31,160,136,75.31,152.69,92,68,176.68ZM48,179.31,76.69,208H48Zm48,25.38L79.31,188,164,103.31,180.69,120Zm96-96L147.31,64l24-24L216,84.68Z" },
+    ],
+    duotone: [
+      { d: "M221.66,90.34,192,120,136,64l29.66-29.66a8,8,0,0,1,11.31,0L221.66,79A8,8,0,0,1,221.66,90.34Z", opacity: 0.2 },
+      { d: "M227.31,73.37,182.63,28.68a16,16,0,0,0-22.63,0L36.69,152A15.86,15.86,0,0,0,32,163.31V208a16,16,0,0,0,16,16H92.69A15.86,15.86,0,0,0,104,219.31L227.31,96a16,16,0,0,0,0-22.63ZM51.31,160,136,75.31,152.69,92,68,176.68ZM48,179.31,76.69,208H48Zm48,25.38L79.31,188,164,103.31,180.69,120Zm96-96L147.31,64l24-24L216,84.68Z" },
+    ],
+  },
+  // highlighter
+  "marker": {
+    regular: [
+      { d: "M253.66,106.34a8,8,0,0,0-11.32,0L192,156.69,107.31,72l50.35-50.34a8,8,0,1,0-11.32-11.32L96,60.69A16,16,0,0,0,93.18,79.5L72,100.69a16,16,0,0,0,0,22.62L76.69,128,18.34,186.34a8,8,0,0,0,3.13,13.25l72,24A7.88,7.88,0,0,0,96,224a8,8,0,0,0,5.66-2.34L136,187.31l4.69,4.69a16,16,0,0,0,22.62,0l21.19-21.18A16,16,0,0,0,203.31,168l50.35-50.34A8,8,0,0,0,253.66,106.34ZM93.84,206.85l-55-18.35L88,139.31,124.69,176ZM152,180.69,83.31,112,104,91.31,172.69,160Z" },
+    ],
+    duotone: [
+      { d: "M136,176,96,216,24,192l64-64Z", opacity: 0.2 },
+      { d: "M253.66,106.34a8,8,0,0,0-11.32,0L192,156.69,109.66,74.34h0L107.31,72l50.35-50.34a8,8,0,1,0-11.32-11.32L96,60.69A16,16,0,0,0,93.18,79.5L72,100.69a16,16,0,0,0,0,22.62L76.69,128,18.34,186.34a8,8,0,0,0,3.13,13.25l72,24A7.88,7.88,0,0,0,96,224a8,8,0,0,0,5.66-2.34L136,187.31l4.69,4.69a16,16,0,0,0,22.62,0l21.18-21.18A16,16,0,0,0,203.31,168l50.35-50.34A8,8,0,0,0,253.66,106.34ZM93.84,206.85l-55-18.35L88,139.31,124.69,176ZM152,180.69l-10.34-10.35h0l-48-48h0L83.31,112,104,91.31,172.69,160Z" },
+    ],
+  },
+  // eraser
+  "eraser": {
+    regular: [
+      { d: "M225,80.4,183.6,39a24,24,0,0,0-33.94,0L31,157.66a24,24,0,0,0,0,33.94l30.06,30.06A8,8,0,0,0,66.74,224H216a8,8,0,0,0,0-16h-84.7L225,114.34A24,24,0,0,0,225,80.4ZM108.68,208H70.05L42.33,180.28a8,8,0,0,1,0-11.31L96,115.31,148.69,168Zm105-105L160,156.69,107.31,104,161,50.34a8,8,0,0,1,11.32,0l41.38,41.38a8,8,0,0,1,0,11.31Z" },
+    ],
+    duotone: [
+      { d: "M160,168l-48,48H66.75L36.69,185.94a16,16,0,0,1,0-22.63L96,104Z", opacity: 0.2 },
+      { d: "M225,80.4,183.6,39a24,24,0,0,0-33.94,0L31,157.66a24,24,0,0,0,0,33.94l30.06,30.06A8,8,0,0,0,66.74,224H216a8,8,0,0,0,0-16h-84.7L225,114.34A24,24,0,0,0,225,80.4ZM108.68,208H70.05L42.33,180.28a8,8,0,0,1,0-11.31L96,115.31,148.69,168Zm105-105L160,156.69,107.31,104,161,50.34a8,8,0,0,1,11.32,0l41.38,41.38a8,8,0,0,1,0,11.31Z" },
+    ],
+  },
+  // lasso
+  "lasso": {
+    regular: [
+      { d: "M205.73,59.93C184.85,47.08,157.24,40,128,40S71.15,47.08,50.27,59.93C28.17,73.52,16,92,16,112S28.17,150.44,50.27,164c19,11.67,43.49,18.56,69.73,19.73v0a37.35,37.35,0,0,1-18.58,33c-14.64,8.86-34.62,9.52-49.72,1.64a8,8,0,1,0-7.4,14.18A66.4,66.4,0,0,0,75,240a67.31,67.31,0,0,0,34.74-9.5c17-10.27,26.29-26.86,26.29-46.7v0c26.24-1.17,50.76-8.06,69.73-19.73C227.83,150.44,240,132,240,112S227.83,73.52,205.73,59.93ZM67.41,155.18c5.24-9.55,15.44-12,23.53-11,10.9,1.42,21.86,9.13,26.61,23.42C99.11,166.45,81.85,162.16,67.41,155.18Zm129.94-4.77c-16.95,10.43-39.17,16.53-63.13,17.43a54.37,54.37,0,0,0-11.39-23.07A47.17,47.17,0,0,0,93,128.35c-17-2.2-31.72,5.11-39.38,18.7C39.64,137,32,124.73,32,112c0-14.21,9.47-27.86,26.65-38.43C77.05,62.23,101.68,56,128,56S179,62.23,197.35,73.55C214.53,84.12,224,97.77,224,112S214.53,139.84,197.35,150.41Z" },
+    ],
+    duotone: [
+      { d: "M232,112c0,35.35-46.56,64-104,64S24,147.35,24,112,70.56,48,128,48,232,76.65,232,112Z", opacity: 0.2 },
+      { d: "M205.73,59.93C184.85,47.08,157.24,40,128,40S71.15,47.08,50.27,59.93C28.17,73.52,16,92,16,112S28.17,150.44,50.27,164c19,11.67,43.49,18.56,69.73,19.73v0a37.35,37.35,0,0,1-18.58,33c-14.64,8.86-34.62,9.52-49.72,1.64a8,8,0,1,0-7.4,14.18A66.4,66.4,0,0,0,75,240a67.31,67.31,0,0,0,34.74-9.5c17-10.27,26.29-26.86,26.29-46.7v0c26.24-1.17,50.76-8.06,69.73-19.73C227.83,150.44,240,132,240,112S227.83,73.52,205.73,59.93ZM67.41,155.18c5.24-9.55,15.45-12,23.53-11,10.9,1.42,21.86,9.13,26.61,23.42C99.11,166.45,81.85,162.16,67.41,155.18Zm129.94-4.77c-16.95,10.43-39.17,16.53-63.13,17.43a54.37,54.37,0,0,0-11.39-23.07A47.17,47.17,0,0,0,93,128.35c-17-2.2-31.72,5.11-39.38,18.7C39.64,137,32,124.73,32,112c0-14.21,9.47-27.86,26.65-38.43C77.05,62.23,101.68,56,128,56S179,62.23,197.35,73.55C214.53,84.12,224,97.77,224,112S214.53,139.84,197.35,150.41Z" },
+    ],
+  },
+  // ruler
+  "ruler": {
+    regular: [
+      { d: "M235.32,73.37,182.63,20.69a16,16,0,0,0-22.63,0L20.68,160a16,16,0,0,0,0,22.63l52.69,52.68a16,16,0,0,0,22.63,0L235.32,96A16,16,0,0,0,235.32,73.37ZM84.68,224,32,171.31l32-32,26.34,26.35a8,8,0,0,0,11.32-11.32L75.31,128,96,107.31l26.34,26.35a8,8,0,0,0,11.32-11.32L107.31,96,128,75.31l26.34,26.35a8,8,0,0,0,11.32-11.32L139.31,64l32-32L224,84.69Z" },
+    ],
+    duotone: [
+      { d: "M229.66,90.34,90.34,229.66a8,8,0,0,1-11.31,0L26.34,177a8,8,0,0,1,0-11.31L165.66,26.34a8,8,0,0,1,11.31,0L229.66,79A8,8,0,0,1,229.66,90.34Z", opacity: 0.2 },
+      { d: "M235.32,73.37,182.63,20.69a16,16,0,0,0-22.63,0L20.68,160a16,16,0,0,0,0,22.63l52.69,52.68a16,16,0,0,0,22.63,0L235.32,96A16,16,0,0,0,235.32,73.37ZM84.68,224,32,171.31l32-32,26.34,26.35a8,8,0,0,0,11.32-11.32L75.31,128,96,107.31l26.34,26.35a8,8,0,0,0,11.32-11.32L107.31,96,128,75.31l26.34,26.35a8,8,0,0,0,11.32-11.32L139.31,64l32-32L224,84.69Z" },
+    ],
+  },
+  // text-t
+  "text": {
+    regular: [
+      { d: "M208,56V88a8,8,0,0,1-16,0V64H136V192h24a8,8,0,0,1,0,16H96a8,8,0,0,1,0-16h24V64H64V88a8,8,0,0,1-16,0V56a8,8,0,0,1,8-8H200A8,8,0,0,1,208,56Z" },
+    ],
+    duotone: [
+      { d: "M200,56V184a16,16,0,0,1-16,16H72a16,16,0,0,1-16-16V56Z", opacity: 0.2 },
+      { d: "M208,56V88a8,8,0,0,1-16,0V64H136V192h24a8,8,0,0,1,0,16H96a8,8,0,0,1,0-16h24V64H64V88a8,8,0,0,1-16,0V56a8,8,0,0,1,8-8H200A8,8,0,0,1,208,56Z" },
+    ],
+  },
+  // arrow-counter-clockwise
+  "undo": {
+    regular: [
+      { d: "M224,128a96,96,0,0,1-94.71,96H128A95.38,95.38,0,0,1,62.1,197.8a8,8,0,0,1,11-11.63A80,80,0,1,0,71.43,71.39a3.07,3.07,0,0,1-.26.25L44.59,96H72a8,8,0,0,1,0,16H24a8,8,0,0,1-8-8V56a8,8,0,0,1,16,0V85.8L60.25,60A96,96,0,0,1,224,128Z" },
+    ],
+    duotone: [
+      { d: "M216,128a88,88,0,1,1-88-88A88,88,0,0,1,216,128Z", opacity: 0.2 },
+      { d: "M224,128a96,96,0,0,1-94.71,96H128A95.38,95.38,0,0,1,62.1,197.8a8,8,0,0,1,11-11.63A80,80,0,1,0,71.43,71.39a3.07,3.07,0,0,1-.26.25L44.59,96H72a8,8,0,0,1,0,16H24a8,8,0,0,1-8-8V56a8,8,0,0,1,16,0V85.8L60.25,60A96,96,0,0,1,224,128Z" },
+    ],
+  },
+  // dots-three
+  "more": {
+    regular: [
+      { d: "M140,128a12,12,0,1,1-12-12A12,12,0,0,1,140,128Zm56-12a12,12,0,1,0,12,12A12,12,0,0,0,196,116ZM60,116a12,12,0,1,0,12,12A12,12,0,0,0,60,116Z" },
+    ],
+    duotone: [
+      { d: "M240,96v64a16,16,0,0,1-16,16H32a16,16,0,0,1-16-16V96A16,16,0,0,1,32,80H224A16,16,0,0,1,240,96Z", opacity: 0.2 },
+      { d: "M140,128a12,12,0,1,1-12-12A12,12,0,0,1,140,128Zm56-12a12,12,0,1,0,12,12A12,12,0,0,0,196,116ZM60,116a12,12,0,1,0,12,12A12,12,0,0,0,60,116Z" },
+    ],
+  },
+  // eye
+  "eye": {
+    regular: [
+      { d: "M247.31,124.76c-.35-.79-8.82-19.58-27.65-38.41C194.57,61.26,162.88,48,128,48S61.43,61.26,36.34,86.35C17.51,105.18,9,124,8.69,124.76a8,8,0,0,0,0,6.5c.35.79,8.82,19.57,27.65,38.4C61.43,194.74,93.12,208,128,208s66.57-13.26,91.66-38.34c18.83-18.83,27.3-37.61,27.65-38.4A8,8,0,0,0,247.31,124.76ZM128,192c-30.78,0-57.67-11.19-79.93-33.25A133.47,133.47,0,0,1,25,128,133.33,133.33,0,0,1,48.07,97.25C70.33,75.19,97.22,64,128,64s57.67,11.19,79.93,33.25A133.46,133.46,0,0,1,231.05,128C223.84,141.46,192.43,192,128,192Zm0-112a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Z" },
+    ],
+    duotone: [
+      { d: "M128,56C48,56,16,128,16,128s32,72,112,72,112-72,112-72S208,56,128,56Zm0,112a40,40,0,1,1,40-40A40,40,0,0,1,128,168Z", opacity: 0.2 },
+      { d: "M247.31,124.76c-.35-.79-8.82-19.58-27.65-38.41C194.57,61.26,162.88,48,128,48S61.43,61.26,36.34,86.35C17.51,105.18,9,124,8.69,124.76a8,8,0,0,0,0,6.5c.35.79,8.82,19.57,27.65,38.4C61.43,194.74,93.12,208,128,208s66.57-13.26,91.66-38.34c18.83-18.83,27.3-37.61,27.65-38.4A8,8,0,0,0,247.31,124.76ZM128,192c-30.78,0-57.67-11.19-79.93-33.25A133.47,133.47,0,0,1,25,128,133.33,133.33,0,0,1,48.07,97.25C70.33,75.19,97.22,64,128,64s57.67,11.19,79.93,33.25A133.46,133.46,0,0,1,231.05,128C223.84,141.46,192.43,192,128,192Zm0-112a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Z" },
+    ],
+  },
+  // palette
+  "palette": {
+    regular: [
+      { d: "M200.77,53.89A103.27,103.27,0,0,0,128,24h-1.07A104,104,0,0,0,24,128c0,43,26.58,79.06,69.36,94.17A32,32,0,0,0,136,192a16,16,0,0,1,16-16h46.21a31.81,31.81,0,0,0,31.2-24.88,104.43,104.43,0,0,0,2.59-24A103.28,103.28,0,0,0,200.77,53.89Zm13,93.71A15.89,15.89,0,0,1,198.21,160H152a32,32,0,0,0-32,32,16,16,0,0,1-21.31,15.07C62.49,194.3,40,164,40,128a88,88,0,0,1,87.09-88h.9a88.35,88.35,0,0,1,88,87.25A88.86,88.86,0,0,1,213.81,147.6ZM140,76a12,12,0,1,1-12-12A12,12,0,0,1,140,76ZM96,100A12,12,0,1,1,84,88,12,12,0,0,1,96,100Zm0,56a12,12,0,1,1-12-12A12,12,0,0,1,96,156Zm88-56a12,12,0,1,1-12-12A12,12,0,0,1,184,100Z" },
+    ],
+    duotone: [
+      { d: "M224,127.17a96.48,96.48,0,0,1-2.39,22.18A24,24,0,0,1,198.21,168H152a24,24,0,0,0-24,24,24,24,0,0,1-32,22.61C58.73,201.44,32,169.81,32,128a96,96,0,0,1,95-96C179.84,31.47,223.55,74.35,224,127.17Z", opacity: 0.2 },
+      { d: "M200.77,53.89A103.27,103.27,0,0,0,128,24h-1.07A104,104,0,0,0,24,128c0,43,26.58,79.06,69.36,94.17A32,32,0,0,0,136,192a16,16,0,0,1,16-16h46.21a31.81,31.81,0,0,0,31.2-24.88,104.43,104.43,0,0,0,2.59-24A103.28,103.28,0,0,0,200.77,53.89Zm13,93.71A15.89,15.89,0,0,1,198.21,160H152a32,32,0,0,0-32,32,16,16,0,0,1-21.31,15.07C62.49,194.3,40,164,40,128a88,88,0,0,1,87.09-88h.9a88.35,88.35,0,0,1,88,87.25A88.86,88.86,0,0,1,213.81,147.6ZM140,76a12,12,0,1,1-12-12A12,12,0,0,1,140,76ZM96,100A12,12,0,1,1,84,88,12,12,0,0,1,96,100Zm0,56a12,12,0,1,1-12-12A12,12,0,0,1,96,156Zm88-56a12,12,0,1,1-12-12A12,12,0,0,1,184,100Z" },
+    ],
+  },
+  // trash
+  "clear-page": {
+    regular: [
+      { d: "M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z" },
+    ],
+    duotone: [
+      { d: "M200,56V208a8,8,0,0,1-8,8H64a8,8,0,0,1-8-8V56Z", opacity: 0.2 },
+      { d: "M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z" },
+    ],
+  },
+  // list-checks
+  "marks": {
+    regular: [
+      { d: "M224,128a8,8,0,0,1-8,8H128a8,8,0,0,1,0-16h88A8,8,0,0,1,224,128ZM128,72h88a8,8,0,0,0,0-16H128a8,8,0,0,0,0,16Zm88,112H128a8,8,0,0,0,0,16h88a8,8,0,0,0,0-16ZM82.34,42.34,56,68.69,45.66,58.34A8,8,0,0,0,34.34,69.66l16,16a8,8,0,0,0,11.32,0l32-32A8,8,0,0,0,82.34,42.34Zm0,64L56,132.69,45.66,122.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Zm0,64L56,196.69,45.66,186.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Z" },
+    ],
+    duotone: [
+      { d: "M216,64V192H128V64Z", opacity: 0.2 },
+      { d: "M224,128a8,8,0,0,1-8,8H128a8,8,0,0,1,0-16h88A8,8,0,0,1,224,128ZM128,72h88a8,8,0,0,0,0-16H128a8,8,0,0,0,0,16Zm88,112H128a8,8,0,0,0,0,16h88a8,8,0,0,0,0-16ZM82.34,42.34,56,68.69,45.66,58.34A8,8,0,0,0,34.34,69.66l16,16a8,8,0,0,0,11.32,0l32-32A8,8,0,0,0,82.34,42.34Zm0,64L56,132.69,45.66,122.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Zm0,64L56,196.69,45.66,186.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Z" },
+    ],
+  },
+  // shapes
+  "smart-shapes": {
+    regular: [
+      { d: "M71.59,61.47a8,8,0,0,0-15.18,0l-40,120A8,8,0,0,0,24,192h80a8,8,0,0,0,7.59-10.53ZM35.1,176,64,89.3,92.9,176ZM208,76a52,52,0,1,0-52,52A52.06,52.06,0,0,0,208,76Zm-88,0a36,36,0,1,1,36,36A36,36,0,0,1,120,76Zm104,68H136a8,8,0,0,0-8,8v56a8,8,0,0,0,8,8h88a8,8,0,0,0,8-8V152A8,8,0,0,0,224,144Zm-8,56H144V160h72Z" },
+    ],
+    duotone: [
+      { d: "M64,64l40,120H24ZM200,76a44,44,0,1,0-44,44A44,44,0,0,0,200,76Zm-64,76v56h88V152Z", opacity: 0.2 },
+      { d: "M224,144H136a8,8,0,0,0-8,8v56a8,8,0,0,0,8,8h88a8,8,0,0,0,8-8V152A8,8,0,0,0,224,144Zm-8,56H144V160h72ZM71.59,61.47a8,8,0,0,0-15.18,0l-40,120A8,8,0,0,0,24,192h80a8,8,0,0,0,7.59-10.53ZM35.1,176,64,89.3,92.9,176ZM208,76a52,52,0,1,0-52,52A52.06,52.06,0,0,0,208,76Zm-88,0a36,36,0,1,1,36,36A36,36,0,0,1,120,76Z" },
+    ],
+  },
+  // sliders-horizontal
+  "settings": {
+    regular: [
+      { d: "M40,88H73a32,32,0,0,0,62,0h81a8,8,0,0,0,0-16H135a32,32,0,0,0-62,0H40a8,8,0,0,0,0,16Zm64-24A16,16,0,1,1,88,80,16,16,0,0,1,104,64ZM216,168H199a32,32,0,0,0-62,0H40a8,8,0,0,0,0,16h97a32,32,0,0,0,62,0h17a8,8,0,0,0,0-16Zm-48,24a16,16,0,1,1,16-16A16,16,0,0,1,168,192Z" },
+    ],
+    duotone: [
+      { d: "M128,80a24,24,0,1,1-24-24A24,24,0,0,1,128,80Zm40,72a24,24,0,1,0,24,24A24,24,0,0,0,168,152Z", opacity: 0.2 },
+      { d: "M40,88H73a32,32,0,0,0,62,0h81a8,8,0,0,0,0-16H135a32,32,0,0,0-62,0H40a8,8,0,0,0,0,16Zm64-24A16,16,0,1,1,88,80,16,16,0,0,1,104,64ZM216,168H199a32,32,0,0,0-62,0H40a8,8,0,0,0,0,16h97a32,32,0,0,0,62,0h17a8,8,0,0,0,0-16Zm-48,24a16,16,0,1,1,16-16A16,16,0,0,1,168,192Z" },
+    ],
+  },
+};
+// `smart` is the same shapes glyph under its older name, and removing
+// one mark wears the clear-page bin: one glyph, two doors.
+PHOSPHOR.smart = PHOSPHOR["smart-shapes"];
+PHOSPHOR.trash = PHOSPHOR["clear-page"];
+
+/** Hand-drawn stroke art for the glyphs outside the Phosphor eighteen. */
+const ART: Partial<Record<ReaderIconName, ReactNode>> = {
   // Add a pen: the pen, a plus.
   "add-pen": (
     <>
@@ -151,18 +325,9 @@ const ART: Record<ReaderIconName, ReactNode> = {
       <path d="M18.5 14.5v6M15.5 17.5h6" />
     </>
   ),
-  undo: <path d="M8.5 6.5L4.5 10l4 3.5M4.5 10H14a5.5 5.5 0 0 1 0 11h-3" />,
   plus: <path d="M12 5v14M5 12h14" />,
   minus: <path d="M5 12h14" />,
-  more: (
-    <>
-      <circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none" />
-      <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
-      <circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none" />
-    </>
-  ),
   check: <path d="M4.5 12.5l5 5L19.5 6.5" />,
-  marks: <path d="M4 6.5h16M4 12h16M4 17.5h16" />,
   outline: <path d="M4 6.5h16M7 12h13M10 17.5h10" />,
   pages: (
     <>
@@ -180,14 +345,6 @@ const ART: Record<ReaderIconName, ReactNode> = {
   ),
   fit: <path d="M9 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H15" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
-  // A bin: lid, body, one rib. Removing a mark is not closing a panel,
-  // and the two must not wear the same cross.
-  trash: (
-    <>
-      <path d="M4.5 6.5h15M9.5 6.5v-2h5v2M6.5 6.5l1 13h9l1-13" />
-      <path d="M12 10v6" />
-    </>
-  ),
   back: <path d="M14.5 4.5L7 12l7.5 7.5" />,
   download: <path d="M12 4v11M7 10.5l5 5 5-5M4.5 20h15" />,
   external: <path d="M10 5H6a1.5 1.5 0 0 0-1.5 1.5v11A1.5 1.5 0 0 0 6 19h11a1.5 1.5 0 0 0 1.5-1.5V14M13.5 4H20v6.5M20 4l-7 7" />,
@@ -195,13 +352,6 @@ const ART: Record<ReaderIconName, ReactNode> = {
   "chevron-down": <path d="M5 9l7 7 7-7" />,
   minimise: <path d="M5 9l7 7 7-7" />,
   expand: <path d="M5 15l7-7 7 7" />,
-  // A page, crossed out.
-  "clear-page": (
-    <>
-      <path d="M6.5 3.5h7l4 4v13h-11z" />
-      <path d="M13.5 3.5v4h4M9.5 12.5l5 5M14.5 12.5l-5 5" />
-    </>
-  ),
   "input-pencil": (
     <>
       <path d="M4 20l1.2-4.2L16.6 4.4a2.12 2.12 0 0 1 3 3L8.2 18.8z" />
@@ -232,13 +382,37 @@ const DIRECTIONAL: ReadonlySet<ReaderIconName> = new Set(["undo", "back", "exter
 export function ReaderIcon({
   name,
   size = 22,
+  active = false,
   className,
 }: {
   name: ReaderIconName;
   size?: number;
+  /** The armed/open/on state: Phosphor glyphs switch regular -> duotone. */
+  active?: boolean;
   className?: string;
 }) {
   const flip = DIRECTIONAL.has(name) ? "rtl-flip-x" : undefined;
+  const cls = [flip, className].filter(Boolean).join(" ") || undefined;
+  const glyph = PHOSPHOR[name];
+  if (glyph) {
+    return (
+      <svg
+        viewBox="0 0 256 256"
+        width={size}
+        height={size}
+        fill={active && INK_TOOLS.has(name) ? INK : "currentColor"}
+        className={cls}
+        data-osler-icon={name}
+        data-osler-icon-weight={active ? "duotone" : "regular"}
+        aria-hidden
+        focusable="false"
+      >
+        {(active ? glyph.duotone : glyph.regular).map((path, i) => (
+          <path key={i} d={path.d} opacity={path.opacity} />
+        ))}
+      </svg>
+    );
+  }
   return (
     <svg
       viewBox="0 0 24 24"
@@ -249,7 +423,8 @@ export function ReaderIcon({
       strokeWidth="1.9"
       strokeLinecap="round"
       strokeLinejoin="round"
-      className={[flip, className].filter(Boolean).join(" ") || undefined}
+      className={cls}
+      data-osler-icon={name}
       aria-hidden
       focusable="false"
     >
@@ -260,6 +435,14 @@ export function ReaderIcon({
 
 /** The tool in the bar, at the bar's one icon size. Kept as its own name
  *  because the bar thinks in tools, not icons. */
-export function ToolArt({ name, size = 22 }: { name: ToolName; size?: number }) {
-  return <ReaderIcon name={name} size={size} />;
+export function ToolArt({
+  name,
+  size = 22,
+  active = false,
+}: {
+  name: ToolName;
+  size?: number;
+  active?: boolean;
+}) {
+  return <ReaderIcon name={name} size={size} active={active} />;
 }

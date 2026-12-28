@@ -300,7 +300,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
             : "[&_svg]:opacity-90 [&_svg]:saturate-[.92]",
         )}
       >
-        <ToolArt name={id} size={23} />
+        <ToolArt name={id} size={23} active={isArmed} />
         {isArmed && ink ? (
           <span aria-hidden className="absolute bottom-1 size-1.5 rounded-full" style={{ background: ink }} />
         ) : null}
@@ -472,7 +472,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
         className="flex min-h-11 w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-start outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className="grid size-5 shrink-0 place-items-center text-foreground/55">
-          <ReaderIcon name="smart-shapes" size={18} />
+          <ReaderIcon name="smart-shapes" size={18} active={smartInk} />
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-medium text-foreground/85">{labels.smartInk}</span>
@@ -697,7 +697,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
               "pointer-events-auto flex size-11 items-center justify-center rounded-full text-foreground/70 outline-none transition-transform duration-150 focus-visible:ring-2 focus-visible:ring-ring active:scale-95 motion-reduce:transition-none",
             )}
           >
-            <ToolArt name={armed ? (tool as ToolName) : "pen"} size={22} />
+            <ToolArt name={armed ? (tool as ToolName) : "pen"} size={22} active={armed} />
           </button>
         ) : (
           <div className="relative flex">
@@ -760,7 +760,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                   style={{ "--osler-ink": preset.colour } as React.CSSProperties}
                   className={cn(barButton, activePresetId === preset.id ? "bg-primary/12 text-foreground shadow-[inset_0_0_0_1px_var(--border-strong,rgba(0,0,0,.12))]" : "[&_svg]:opacity-90 [&_svg]:saturate-[.92]")}
                 >
-                  <ToolArt name={preset.tool} size={23} />
+                  <ToolArt name={preset.tool} size={23} active={activePresetId === preset.id} />
                   <span aria-hidden className="absolute bottom-1 size-1.5 rounded-full" style={{ background: preset.colour }} />
                 </button>
               ))}
@@ -807,7 +807,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                 title={labels.more}
                 className={cn(barButton, menu && "bg-foreground/[0.09] text-foreground")}
               >
-                <ReaderIcon name="more" size={22} />
+                <ReaderIcon name="more" size={22} active={menu} />
               </button>
             </div>
 

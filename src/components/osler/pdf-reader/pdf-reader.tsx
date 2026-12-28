@@ -18,7 +18,7 @@
  */
 
 import * as React from "react";
-import { Eye, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { ReaderIcon } from "./tool-icons";
 import { setImmersiveMode } from "../immersive-mode";
 import { AnnotationsBar, BAR_MATERIAL, type BarTool } from "./annotations-bar";
@@ -2206,7 +2206,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           )}
           style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + 0.75rem)" }}
         >
-          <Eye className="size-6" strokeWidth={2} aria-hidden />
+          <ReaderIcon name="eye" size={24} />
         </button>
       )}
     </div>

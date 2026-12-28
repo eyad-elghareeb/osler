@@ -212,7 +212,7 @@ ok(/type: "finger-tap"/.test(reader) && /event\.pointerType === "touch"/.test(re
 // hidden — with the chrome up it must not be on the page at all.
 const cornerEye = reader.slice(reader.indexOf("data-osler-chrome-corner") - 400, reader.indexOf("data-osler-chrome-corner") + 900);
 ok(/status === "ready" && chromeHidden && \(/.test(cornerEye)
-   && /<Eye className="size-6"/.test(cornerEye) && !/SlidersHorizontal/.test(reader)
+   && /<ReaderIcon name="eye" size=\{24\} \/>/.test(cornerEye) && !/SlidersHorizontal/.test(reader)
    && /size-11/.test(cornerEye) && /type: "corner-button"/.test(cornerEye)
    && /aria-label=\{t\("pdf\.reader\.expand"\)\}/.test(cornerEye)
    && /env\(safe-area-inset-bottom/.test(cornerEye),
