@@ -558,6 +558,16 @@
 .zoom175 .column { max-width: 88vw; }
 .zoom200 .column { max-width: 98vw; }
 
+/* …but not on a narrow screen. The ≤900px block above already asks for a
+   full-width stem; these zoom caps are two-class selectors further down the
+   file, so they silently outranked it and a phone (or an iPad in portrait)
+   read the stem squeezed into 56vw beside dead space. Restated here, after
+   the caps and at matching specificity, so narrow really is full width at
+   every zoom step — the text still grows, the column is already the screen. */
+@media (max-width: 900px) {
+  .skin .column { max-width: 100%; }
+}
+
 /* Settings menu: the capture's small dropdown under the gear */
 .menu {
   position: absolute;

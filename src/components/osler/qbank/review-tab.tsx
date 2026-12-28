@@ -397,7 +397,7 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
                 aria-expanded={!isCollapsed}
                 aria-label={t("review.toggleGroup", { group: groupLabel })}
                 onClick={() => { haptic("selection"); setCollapsed((current) => toggleIn(current, group.key)); }}
-                className="flex w-full items-center gap-2 rounded-md text-start text-xs font-semibold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                className="flex min-h-10 w-full items-center gap-2 rounded-md text-start text-xs font-semibold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
                 <ChevronDown className={cn("h-3.5 w-3.5 shrink-0 transition-transform duration-200 motion-reduce:transition-none", isCollapsed && "-rotate-90 rtl:rotate-90")} aria-hidden />
                 <span className="min-w-0 truncate">{groupLabel}</span>
@@ -472,7 +472,7 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
                                 haptic("light");
                                 setExpanded((current) => toggleIn(current, row.key));
                               }}
-                              className="ms-auto inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium text-primary-bright transition-colors hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                              className="ms-auto inline-flex min-h-9 items-center gap-1 rounded-full px-2.5 py-1 font-medium text-primary-bright transition-colors hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                             >
                               {t(isExpanded ? "review.collapseWhy" : "review.expandWhy")}
                               <ChevronDown className={cn("size-3.5 transition-transform duration-200 motion-reduce:transition-none", isExpanded && "rotate-180")} aria-hidden />
