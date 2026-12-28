@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { EmptyState, SegmentedControl } from "@/components/osler/ui-primitives";
 import { haptic } from "@/lib/osler/native";
-import { loadContentForTypes, loadManifestTree } from "@/lib/osler/content";
+import { categoryFolder, flattenTree, isFolderNotPublished, loadManifestTree, loadNodeContent } from "@/lib/osler/content";
+import { REVIEW_CHUNK, growVisible, initialVisible, visibleForCursor, windowGroups } from "@/lib/osler/review-window";
 import { contentToQuestions, type PoolQuestion } from "@/lib/osler/qbank-pool";
 import { quizSettings, storage } from "@/lib/osler/storage";
 import { summarizeMetrics } from "@/lib/osler/metrics";
@@ -35,6 +36,15 @@ import type { ReviewGateState } from "@/lib/osler/qbank-tabs";
  *
  * The whole tab is gated on the instance having at least one weighted file: an
  * unconfigured Review is worse than no Review, so it simply is not there.
+ *
+ * Rendering is windowed (`review-window.ts`): with 1400+ questions, mounting
+ * every row at once was tens of thousands of DOM nodes and a full-list
+ * re-render per keypress. One chunk mounts on open, more mount as the
+ * student scrolls (or asks), rows are memoized so a cursor move re-renders
+ * two rows, and each row derives its display text only when it mounts.
+ * Pack bodies still all load — the ranking needs every question's id and
+ * tags, and packs are static files with no paginated question API — but
+ * they load with bounded concurrency and only the qbank manifest is read.
  */
 
 /** Row of the list: the question, its ordered position, and the pack it came
@@ -49,12 +59,10 @@ interface ReviewRow {
   localId: string;
   ranked: RankedReview;
   packTitle: string;
-  stem: string;
-  answerLabels: string;
-  answerText: string;
-  why: string;
-  /** Full plain-text explanation, revealed on demand under the one-line why. */
-  explanation: string;
+  /** The pool question itself. Display text (stem, answer, one-line why,
+   *  full explanation) is derived by the row when it mounts, so opening the
+   *  tab never pays plain-text conversion for questions not yet rendered. */
+  question: PoolQuestion | null;
 }
 
 interface ReviewLoad {
@@ -121,6 +129,162 @@ function answerParts(question: PoolQuestion): { labels: string; text: string } {
   return { labels, text };
 }
 
+/** Map with at most `limit` loads in flight, preserving input order. Pack
+ *  bodies are whole JSON files; firing every pack at once made the browser
+ *  parse megabytes in one burst on the main thread. Six keeps the pipe full
+ *  without the burst, and the ranking still sees packs in manifest order. */
+async function mapBounded<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const index = next;
+        next += 1;
+        out[index] = await fn(items[index]);
+      }
+    }),
+  );
+  return out;
+}
+
+type Translate = ReturnType<typeof useI18n>["t"];
+
+function reasonText(t: Translate, reason: ReviewReason, packTitle: string): string {
+  switch (reason.key) {
+    case "wrong":
+      return t("review.reason.wrong", { n: reason.params.n ?? 1 });
+    case "flagged":
+      return t("review.reason.flagged");
+    case "weightedFile":
+      return t("review.reason.weightedFile", { file: packTitle });
+    case "unseen":
+      return t("review.reason.unseen");
+    case "dismissed":
+      return t("review.reason.dismissed");
+    default:
+      return t("review.reason.rest");
+  }
+}
+
+function reasonTone(reason: ReviewReason): string {
+  return reason.key === "wrong" ? "bg-destructive-soft text-destructive"
+    : reason.key === "flagged" ? "bg-warning-soft text-warning"
+    : reason.key === "weightedFile" ? "bg-info-soft text-info"
+    : reason.key === "rest" ? "bg-success-soft text-success"
+    : "bg-muted text-muted-foreground";
+}
+
+/**
+ * One review row, memoized: a cursor move changes `active` on two rows, and
+ * only those two re-render. Display text is derived here, on mount, so the
+ * plain-text conversion cost is paid per rendered chunk, not per question
+ * in the library. `content-visibility: auto` lets the browser skip layout
+ * and paint for rendered rows far offscreen, so chunks scrolled past stay
+ * mounted (scroll position, find-in-page, expanded state) at no cost.
+ */
+const ReviewRowItem = React.memo(function ReviewRowItem({
+  row,
+  index,
+  active,
+  isExpanded,
+  onSelect,
+  onToggleWhy,
+  registerRef,
+}: {
+  row: ReviewRow;
+  index: number;
+  active: boolean;
+  isExpanded: boolean;
+  onSelect: (index: number) => void;
+  onToggleWhy: (key: string) => void;
+  registerRef: (key: string, node: HTMLElement | null) => void;
+}) {
+  const { t } = useI18n();
+  const display = React.useMemo(() => {
+    const question = row.question;
+    const parts = question ? answerParts(question) : { labels: "", text: "" };
+    const why = oneLineWhy(question?.explanation);
+    const explanation = cramPlainText(question?.explanation ?? "");
+    return {
+      stem: cramStem(question?.stem ?? ""),
+      answerLabels: parts.labels,
+      answerText: parts.text,
+      why,
+      explanation,
+      hasMoreWhy: explanation.length > why.length + 1,
+    };
+  }, [row.question]);
+
+  return (
+    <li
+      ref={(node) => registerRef(row.key, node)}
+      aria-current={active || undefined}
+      onClick={() => onSelect(index)}
+      className={cn(
+        "scroll-mt-14 cursor-pointer rounded-xl border bg-card p-4 transition-[border-color,box-shadow] duration-200 [content-visibility:auto] [contain-intrinsic-size:auto_11rem] motion-reduce:transition-none",
+        active
+          ? "border-primary/60 shadow-e1 ring-1 ring-primary/30"
+          : "border-border hover:border-primary/40 hover:shadow-e1",
+      )}
+    >
+      <div className="flex gap-3">
+        <span className={cn(
+          "mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold tabular-nums",
+          active ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground",
+        )}>{index + 1}</span>
+        <div className="min-w-0 flex-1">
+          <p className="max-w-prose text-base leading-relaxed [text-align:start] [unicode-bidi:isolate]" dir="auto">{display.stem}</p>
+          <div className="mt-3 flex items-start gap-2.5 rounded-lg bg-success-soft px-3 py-2.5">
+            <span className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-success text-success-foreground">
+              <Check className="size-3" aria-hidden />
+            </span>
+            <p className="min-w-0 text-sm leading-relaxed [text-align:start] [unicode-bidi:isolate]" dir="auto">
+              <span
+                className="me-2 inline-flex h-5 min-w-5 items-center justify-center rounded bg-card px-1 align-middle text-xs font-bold text-success"
+                dir="ltr"
+                style={{ unicodeBidi: "isolate" }}
+              >
+                {display.answerLabels || "—"}
+              </span>
+              <span className="font-medium">{display.answerText || t("review.noAnswer")}</span>
+            </p>
+          </div>
+          {display.why ? (
+            <div className="mt-2.5 flex items-start gap-2 text-sm leading-relaxed text-muted-foreground">
+              <Lightbulb className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+              <p className="min-w-0 max-w-prose [text-align:start] [unicode-bidi:isolate]" dir="auto">{isExpanded ? display.explanation : display.why}</p>
+            </div>
+          ) : null}
+          <p className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
+            <span data-qid-chip className="rounded-full bg-muted px-2 py-0.5 font-mono text-2xs text-muted-foreground" dir="auto">
+              {row.qid ? t("qid.question", { n: row.qid }) : t("qid.localId", { id: row.localId })}
+            </span>
+            <span className={cn("rounded-full px-2 py-0.5 font-medium", reasonTone(row.ranked.reason))} dir="auto">
+              {reasonText(t, row.ranked.reason, row.packTitle)}
+            </span>
+            {display.hasMoreWhy ? (
+              <button
+                type="button"
+                aria-expanded={isExpanded}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  haptic("light");
+                  onToggleWhy(row.key);
+                }}
+                className="ms-auto inline-flex min-h-9 items-center gap-1 rounded-full px-2.5 py-1 font-medium text-primary-bright transition-colors hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              >
+                {t(isExpanded ? "review.collapseWhy" : "review.expandWhy")}
+                <ChevronDown className={cn("size-3.5 transition-transform duration-200 motion-reduce:transition-none", isExpanded && "rotate-180")} aria-hidden />
+              </button>
+            ) : null}
+          </p>
+        </div>
+      </div>
+    </li>
+  );
+});
+
 export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
   const { t } = useI18n();
   const [state, setState] = React.useState<"loading" | "ready" | "empty" | "failed">("loading");
@@ -130,7 +294,13 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
   const [cursor, setCursor] = React.useState(0);
   const [collapsed, setCollapsed] = React.useState<ReadonlySet<string>>(new Set());
   const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(new Set());
+  // How many rows are rendered. Grows by chunks as the student scrolls,
+  // asks for more, or moves the keyboard cursor past the rendered end;
+  // never shrinks, so scroll position and expanded rows survive.
+  const [visible, setVisible] = React.useState(REVIEW_CHUNK);
   const rowRefs = React.useRef<Map<string, HTMLElement>>(new Map());
+  const scrollRef = React.useRef<HTMLDivElement | null>(null);
+  const sentinelRef = React.useRef<HTMLDivElement | null>(null);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -140,7 +310,30 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
         const byQuestion = recordIndex(records);
         const resolution = quizSettings.getSync().progressResolution;
         const weakTopics = weakTopicSet(records);
-        const { items: loaded, failedFolders } = await loadContentForTypes(["quiz", "bank"]);
+        // Only the qbank manifest: quiz and bank share that folder, and the
+        // old loadContentForTypes path also fetched every other engine's
+        // manifest (flashcards, OSCE, videos) to answer a qbank question,
+        // then fired every pack body at once. The leaves and their order
+        // are the same; the concurrency is bounded and an unrelated
+        // folder's failure no longer warns on this tab. A manifest that is
+        // simply not published here is an empty list, not a failure —
+        // the same distinction loadContentForTypes made.
+        let leaves: ReturnType<typeof flattenTree> = [];
+        let failedFolders = 0;
+        try {
+          leaves = flattenTree(await loadManifestTree(categoryFolder("quiz")));
+        } catch (error) {
+          if (!isFolderNotPublished(error)) failedFolders = 1;
+        }
+        if (cancelled) return;
+        const loaded = await mapBounded(leaves, 6, async (node) => {
+          try {
+            return { node, content: await loadNodeContent(node) };
+          } catch (error) {
+            console.warn(`Failed to load ${node.path}:`, error);
+            return { node, content: null };
+          }
+        });
         if (cancelled) return;
 
         const packs: ReviewPack[] = [];
@@ -167,19 +360,14 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
         const candidates = buildReviewCandidates(packs, byQuestion, resolution);
         const ranked = rankReview(candidates, { now: Date.now(), weakTopics });
         const rows: ReviewRow[] = ranked.map((item) => {
-          const question = questionsByKey.get(`${item.candidate.uid}:${item.candidate.id}`);
-          const parts = question ? answerParts(question) : { labels: "", text: "" };
+          const question = questionsByKey.get(`${item.candidate.uid}:${item.candidate.id}`) ?? null;
           return {
             key: `${item.candidate.uid}:${item.candidate.id}`,
             qid: question?.qid,
             localId: question?.id ?? item.candidate.id,
             ranked: item,
             packTitle: titleByUid.get(item.candidate.uid) ?? "",
-            stem: cramStem(question?.stem ?? ""),
-            answerLabels: parts.labels,
-            answerText: parts.text,
-            why: oneLineWhy(question?.explanation),
-            explanation: cramPlainText(question?.explanation ?? ""),
+            question,
           };
         });
         if (cancelled) return;
@@ -187,11 +375,12 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
           rows,
           packs: packs.length,
           failedPacks,
-          failedFolders: failedFolders.length,
+          failedFolders,
           counts: reviewTierCounts(ranked),
           seen: candidates.filter((candidate) => candidate.attempts > 0).length,
         });
-        setState(rows.length ? "ready" : failedFolders.length ? "failed" : "empty");
+        setVisible((current) => Math.max(current, initialVisible(rows.length)));
+        setState(rows.length ? "ready" : failedFolders ? "failed" : "empty");
       } catch {
         // A failed read is not an empty list: say so, with a retry, rather
         // than telling the student they have nothing to review.
@@ -226,9 +415,59 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
 
   const flat = React.useMemo(() => groups.filter((group) => !collapsed.has(group.key)).flatMap((group) => group.rows), [groups, collapsed]);
 
+  // The rendered slice of each group. Group headers always show the full
+  // count; only the rows are windowed.
+  const windowed = React.useMemo(() => windowGroups(groups, collapsed, visible), [groups, collapsed, visible]);
+
   React.useEffect(() => {
     setCursor((current) => (flat.length ? Math.min(current, flat.length - 1) : 0));
   }, [flat.length]);
+
+  // The keyboard cursor is always rendered: stepping past the window grows
+  // it, End renders through the last row. Growing never shrinks it back.
+  React.useEffect(() => {
+    setVisible((current) => visibleForCursor(cursor, current, flat.length));
+  }, [cursor, flat.length]);
+
+  // Scrolling near the end of the rendered rows mounts the next chunk,
+  // well before the student reaches it. The observer is rebuilt after each
+  // growth so a sentinel still in range (a very tall viewport) keeps
+  // growing until it is pushed out of range or the list is complete.
+  // Where IntersectionObserver is unavailable the Show-more button below
+  // the list is the same growth, asked for explicitly.
+  const remaining = windowed.remaining;
+  const lastRenderedGroup = windowed.groups.reduce(
+    (last, slice, index) => (slice.rows.length > 0 ? index : last),
+    -1,
+  );
+  React.useEffect(() => {
+    if (remaining <= 0 || typeof IntersectionObserver === "undefined") return;
+    const sentinel = sentinelRef.current;
+    if (!sentinel) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible((current) => growVisible(current, flat.length));
+        }
+      },
+      { root: scrollRef.current, rootMargin: "800px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [remaining, visible, flat.length, state]);
+
+  const registerRef = React.useCallback((key: string, node: HTMLElement | null) => {
+    if (node) rowRefs.current.set(key, node);
+    else rowRefs.current.delete(key);
+  }, []);
+  const selectRow = React.useCallback((index: number) => setCursor(index), []);
+  const toggleWhy = React.useCallback((key: string) => {
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+  }, []);
 
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -262,8 +501,11 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
     if (!navigated.current) { navigated.current = cursor !== 0; if (cursor === 0) return; }
     const row = flat[cursor];
     if (!row) return;
+    // A cursor jump past the window (End) mounts the row in the same commit
+    // that grows the window; `visible` in the deps re-runs this once the
+    // row exists, instead of scrolling to a row that was not there yet.
     rowRefs.current.get(row.key)?.scrollIntoView({ block: "nearest" });
-  }, [cursor, flat]);
+  }, [cursor, flat, visible]);
 
   if (state === "loading") {
     return (
@@ -294,23 +536,6 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
     return <EmptyState icon={BookOpenCheck} title={t("review.empty")} description={t("review.emptyHint")} />;
   }
 
-  const reasonText = (reason: ReviewReason, packTitle: string) => {
-    switch (reason.key) {
-      case "wrong":
-        return t("review.reason.wrong", { n: reason.params.n ?? 1 });
-      case "flagged":
-        return t("review.reason.flagged");
-      case "weightedFile":
-        return t("review.reason.weightedFile", { file: packTitle });
-      case "unseen":
-        return t("review.reason.unseen");
-      case "dismissed":
-        return t("review.reason.dismissed");
-      default:
-        return t("review.reason.rest");
-    }
-  };
-
   const toggleIn = (set: ReadonlySet<string>, key: string) => {
     const next = new Set(set);
     if (next.has(key)) next.delete(key); else next.add(key);
@@ -320,12 +545,6 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
     haptic("selection");
     setCursor((current) => stepCramIndex(current, delta, flat.length));
   };
-  const reasonTone = (reason: ReviewReason) =>
-    reason.key === "wrong" ? "bg-destructive-soft text-destructive"
-    : reason.key === "flagged" ? "bg-warning-soft text-warning"
-    : reason.key === "weightedFile" ? "bg-info-soft text-info"
-    : reason.key === "rest" ? "bg-success-soft text-success"
-    : "bg-muted text-muted-foreground";
   const stats = [
     { label: t("review.stat.total"), value: data.rows.length, tone: "bg-primary-soft text-foreground" },
     { label: t("review.stat.toFix"), value: data.counts.wrong, tone: "bg-destructive-soft text-destructive" },
@@ -334,7 +553,6 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
   ];
   const progress = flat.length ? ((cursor + 1) / flat.length) * 100 : 0;
 
-  let flatIndex = 0;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Reading column, not the full pane: a review row is prose, and prose
@@ -384,9 +602,10 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-4xl px-4 py-4 md:px-6">
-        {groups.map((group) => {
+        {groups.map((group, groupIndex) => {
+          const slice = windowed.groups[groupIndex];
           const groupLabel = "labelKey" in group ? t(group.labelKey as Parameters<typeof t>[0]) : group.labelText;
           const isCollapsed = collapsed.has(group.key);
           return (
@@ -404,91 +623,50 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
                 <span className="rounded-full bg-muted px-1.5 py-0.5 tabular-nums">{group.rows.length}</span>
               </button>
             </h2>
-            {isCollapsed ? null : (
+            {isCollapsed || !slice || slice.rows.length === 0 ? null : (
             <ul className="space-y-2.5">
-              {group.rows.map((row) => {
-                const index = flatIndex;
-                flatIndex += 1;
-                const active = index === cursor;
-                const isExpanded = expanded.has(row.key);
-                const hasMoreWhy = row.explanation.length > row.why.length + 1;
+              {slice.rows.map((row, rowIndex) => {
+                const index = slice.start + rowIndex;
                 return (
-                  <li
+                  <ReviewRowItem
                     key={row.key}
-                    ref={(node) => {
-                      if (node) rowRefs.current.set(row.key, node);
-                      else rowRefs.current.delete(row.key);
-                    }}
-                    aria-current={active || undefined}
-                    onClick={() => setCursor(index)}
-                    className={cn(
-                      "scroll-mt-14 cursor-pointer rounded-xl border bg-card p-4 transition-[border-color,box-shadow] duration-200 motion-reduce:transition-none",
-                      active
-                        ? "border-primary/60 shadow-e1 ring-1 ring-primary/30"
-                        : "border-border hover:border-primary/40 hover:shadow-e1",
-                    )}
-                  >
-                    <div className="flex gap-3">
-                      <span className={cn(
-                        "mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold tabular-nums",
-                        active ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground",
-                      )}>{index + 1}</span>
-                      <div className="min-w-0 flex-1">
-                        <p className="max-w-prose text-base leading-relaxed [text-align:start] [unicode-bidi:isolate]" dir="auto">{row.stem}</p>
-                        <div className="mt-3 flex items-start gap-2.5 rounded-lg bg-success-soft px-3 py-2.5">
-                          <span className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-success text-success-foreground">
-                            <Check className="size-3" aria-hidden />
-                          </span>
-                          <p className="min-w-0 text-sm leading-relaxed [text-align:start] [unicode-bidi:isolate]" dir="auto">
-                            <span
-                              className="me-2 inline-flex h-5 min-w-5 items-center justify-center rounded bg-card px-1 align-middle text-xs font-bold text-success"
-                              dir="ltr"
-                              style={{ unicodeBidi: "isolate" }}
-                            >
-                              {row.answerLabels || "—"}
-                            </span>
-                            <span className="font-medium">{row.answerText || t("review.noAnswer")}</span>
-                          </p>
-                        </div>
-                        {row.why ? (
-                          <div className="mt-2.5 flex items-start gap-2 text-sm leading-relaxed text-muted-foreground">
-                            <Lightbulb className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-                            <p className="min-w-0 max-w-prose [text-align:start] [unicode-bidi:isolate]" dir="auto">{isExpanded ? row.explanation : row.why}</p>
-                          </div>
-                        ) : null}
-                        <p className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
-                          <span data-qid-chip className="rounded-full bg-muted px-2 py-0.5 font-mono text-2xs text-muted-foreground" dir="auto">
-                            {row.qid ? t("qid.question", { n: row.qid }) : t("qid.localId", { id: row.localId })}
-                          </span>
-                          <span className={cn("rounded-full px-2 py-0.5 font-medium", reasonTone(row.ranked.reason))} dir="auto">
-                            {reasonText(row.ranked.reason, row.packTitle)}
-                          </span>
-                          {hasMoreWhy ? (
-                            <button
-                              type="button"
-                              aria-expanded={isExpanded}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                haptic("light");
-                                setExpanded((current) => toggleIn(current, row.key));
-                              }}
-                              className="ms-auto inline-flex min-h-9 items-center gap-1 rounded-full px-2.5 py-1 font-medium text-primary-bright transition-colors hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                            >
-                              {t(isExpanded ? "review.collapseWhy" : "review.expandWhy")}
-                              <ChevronDown className={cn("size-3.5 transition-transform duration-200 motion-reduce:transition-none", isExpanded && "rotate-180")} aria-hidden />
-                            </button>
-                          ) : null}
-                        </p>
-                      </div>
-                    </div>
-                  </li>
+                    row={row}
+                    index={index}
+                    active={index === cursor}
+                    isExpanded={expanded.has(row.key)}
+                    onSelect={selectRow}
+                    onToggleWhy={toggleWhy}
+                    registerRef={registerRef}
+                  />
                 );
               })}
             </ul>
             )}
+            {remaining > 0 && groupIndex === lastRenderedGroup ? (
+              // Sentinel: scrolling this into range mounts the next chunk.
+              // It sits after the last rendered row, not after the list:
+              // unrendered group headers below (topic mode has many) must
+              // not push it out of the observer's range.
+              <div ref={sentinelRef} aria-hidden className="h-px w-full" />
+            ) : null}
           </section>
           );
         })}
+        {remaining > 0 ? (
+          <div className="mt-2 flex flex-col items-center gap-2 pb-2 text-center">
+            <p className="text-xs tabular-nums text-muted-foreground">
+              {t("review.showing", { shown: `\u2066${windowed.shown}\u2069`, total: `\u2066${flat.length}\u2069` })}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => { haptic("selection"); setVisible((current) => growVisible(current, flat.length)); }}
+            >
+              {t("review.showMore")}
+              <ChevronDown className="size-4" aria-hidden />
+            </Button>
+          </div>
+        ) : null}
         {/* Next-action suggestion, last under the review list. */}
         {footer}
         </div>
