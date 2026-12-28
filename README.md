@@ -18,6 +18,43 @@
 
 Osler is an open-source medical study platform: question banks, flashcards, OSCE stations, articles and video lessons in one installable PWA, with full Arabic RTL support, optional cloud accounts and cross-device sync. It is local-first by default and can be self-hosted on the Cloudflare free tier.
 
+## Showcase
+
+Real screens from the running app with the bundled demo content and a demo
+student account — no real student data. Arabic screenshots live in the
+[Arabic README](README.ar.md#معرض-الصور).
+
+<img alt="Osler dashboard with continue-learning card, attempt stats, accuracy, day streak and daily goal" src="docs/assets/screenshots/desktop/dashboard-en-1280.webp" width="1024">
+
+| Today's study plan | Custom question bank builder |
+|---|---|
+| <img alt="Today's plan mixing due reviews, weak-topic practice and new questions" src="docs/assets/screenshots/desktop/study-plan-en-1280.webp" width="500"> | <img alt="Custom Q-Bank builder: pick source packs, test mode and question count" src="docs/assets/screenshots/desktop/qbank-custom-en-1280.webp" width="500"> |
+
+**Tutor mode with instant explanations**
+
+<img alt="Animated: answering a clinical vignette in tutor mode and getting the explanation immediately" src="docs/assets/screenshots/desktop/qbank-session-en-1280.gif" width="880">
+
+| Flashcards hub | Reveal and rate on mobile |
+|---|---|
+| <img alt="Flashcards hub with due counts, new/learning/mature breakdown and decks" src="docs/assets/screenshots/desktop/flashcards-en-1280.webp" width="500"> | <img alt="Animated: revealing a flashcard answer on mobile and rating it Good" src="docs/assets/screenshots/mobile/flashcards-en-390.gif" width="300"> |
+
+**PDF reader with smart inking** — draw-and-hold snaps a freehand loop to a clean shape.
+
+<img alt="Animated: circling a heading in a lecture PDF, the stroke snapping to a clean ellipse, then underlining a table row" src="docs/assets/screenshots/pdf/pdf-ink-en-1280.gif" width="880">
+
+| PDF tools | Article library |
+|---|---|
+| <img alt="PDF reader toolbar with pens, chisel nib, marker, eraser, lasso and ink colours" src="docs/assets/screenshots/pdf/pdf-reader-en-1280.webp" width="500"> | <img alt="Article library reading a heart-failure article with specialty sidebar" src="docs/assets/screenshots/desktop/library-en-1280.webp" width="500"> |
+
+| Admin: batches & semesters (cohorts) | Mobile dashboard |
+|---|---|
+| <img alt="Admin batches and semesters page for cohort and semester management" src="docs/assets/screenshots/admin/admin-batches-en-1280.webp" width="500"> | <img alt="Osler dashboard on a phone with bottom tab bar" src="docs/assets/screenshots/mobile/dashboard-en-390.webp" width="300"> |
+
+More detail: [full capability list](docs/overview.md) ·
+[documentation index](docs/README.md) · [self-hosting guide](SELF-HOSTING.md) ·
+[PDF reader](docs/pdf-reader.md) · [admin guide](docs/admin-guide.md) ·
+[how these images are made](docs/assets/README.md)
+
 ## Features
 
 - **Seven toggleable engines** — quiz, bank, written, flashcard, OSCE, library, video. Disable any of them without deleting content.
@@ -26,7 +63,7 @@ Osler is an open-source medical study platform: question banks, flashcards, OSCE
 - **Native-app feel** — offline content, haptics, slide transitions, safe-area layout, wake lock.
 - **Yours to brand** — one `osler.config.json` controls identity, engines, themes and defaults; the desktop app automates setup and updates.
 
-Full capability list: [`docs/overview.md`](docs/overview.md).
+Full capability list: [`docs/overview.md`](docs/overview.md). Screenshots and showcase assets: [`docs/assets/`](docs/assets/README.md).
 
 ## Quick start (development)
 
@@ -43,6 +80,8 @@ Add the Worker backend with `npm run dev:full` (http://localhost:8787). Nothing 
 ## Deploy your own instance
 
 The complete A→Z walkthrough is **[`SELF-HOSTING.md`](SELF-HOSTING.md)** ([Arabic](SELF-HOSTING.ar.md)). For a shorter intro see [`docs/hosting.md`](docs/hosting.md); for cost and capacity see **[`docs/hosting-costs.md`](docs/hosting-costs.md)**.
+
+Forking instead? Connect your own Cloudflare account once and every push to your fork's `main` deploys your instance — **[`docs/fork-deploy.md`](docs/fork-deploy.md)** ([Arabic](docs/fork-deploy.ar.md)).
 
 Telling an agent to set up an instance? Give it **[`docs/agent-setup.md`](docs/agent-setup.md)**.
 Every operational job — setup, local run, deploy, migrations, content, backup/restore, health — has instructions and a CLI in **[`docs/agent-operations.md`](docs/agent-operations.md)** (`npm run osler -- ops`).

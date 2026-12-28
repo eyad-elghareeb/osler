@@ -97,7 +97,7 @@ export function StatsOverview() {
                 <div key={i} className="osler-stat-tile">
                   <div className="flex items-center justify-between mb-2">
                     <Skeleton className="h-3 w-20" />
-                    <Skeleton className="size-4 rounded" />
+                    <Skeleton className="size-4 rounded-xs" />
                   </div>
                   <Skeleton className="h-7 w-16" />
                 </div>

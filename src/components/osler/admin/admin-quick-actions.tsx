@@ -21,6 +21,7 @@ import { HoverLift, Pressable, Stagger, StaggerItem } from "@/components/osler/m
 import { haptic } from "@/lib/osler/native";
 import { isEngineEnabled } from "@/lib/osler/config";
 import { cn } from "@/lib/utils";
+import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 
 /**
  * AdminQuickActions — shortcut cards to the admin sections an admin
@@ -54,8 +55,15 @@ const ACTIONS: QuickActionDef[] = [
 
 export function AdminQuickActions() {
   const { t, rtl } = useI18n();
-  // Exams console appears only when the exam plugin is on (engines.exam).
-  const actions = ACTIONS.filter((a) => a.href !== "/admin/exams" || isEngineEnabled("exam"));
+  const identity = useAdminIdentity();
+  const instanceAdmin = identity.capabilities.manageInstance ?? identity.capabilities.manageUsers ?? false;
+  // Exams console appears only when the exam plugin is on (engines.exam);
+  // instance surfaces (email/analytics/audit) never offer a batch_admin a
+  // card that would only 403.
+  const instanceOnly = new Set(["/admin/email", "/admin/analytics", "/admin/audit"]);
+  const actions = ACTIONS.filter(
+    (a) => (a.href !== "/admin/exams" || isEngineEnabled("exam")) && (instanceAdmin || !instanceOnly.has(a.href)),
+  );
 
   return (
     <section>

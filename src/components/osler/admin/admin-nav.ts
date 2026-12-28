@@ -8,7 +8,7 @@
  * without a DOM, which is what scripts/test-admin-nav.mjs does.
  */
 import type { ElementType } from "react";
-import { Activity, BarChart3, ClipboardList, CreditCard, FileBadge, FileDown, FileText, GitBranch, GraduationCap, KeyRound, LayoutDashboard, LifeBuoy, Mail, Megaphone, ScrollText, Settings as SettingsIcon, Share2, Users } from "lucide-react";
+import { BarChart3, ClipboardList, CreditCard, FileBadge, FileDown, FileText, Flag, GitBranch, GraduationCap, KeyRound, LayoutDashboard, LifeBuoy, Mail, Megaphone, ScrollText, Settings as SettingsIcon, Share2, Users } from "lucide-react";
 
 export type NavGate = "content" | "batch" | "instance";
 export type NavGroup = "work" | "system";
@@ -42,23 +42,29 @@ export interface AdminCapabilities {
 }
 
 export const ADMIN_NAV: AdminNavEntry[] = [
-  { href: "/admin/dashboard", icon: LayoutDashboard, labelKey: "admin.nav.dashboard", gate: "instance", group: "work" },
+  { href: "/admin/dashboard", icon: LayoutDashboard, labelKey: "admin.nav.dashboard", gate: "batch", group: "work" },
   { href: "/admin/content", icon: FileText, labelKey: "admin.nav.content", gate: "content", group: "work" },
   // Export and the card studio read the content library and write a file into
   // the admin's own browser, so they need no publishing rights.
   { href: "/admin/export", icon: FileDown, labelKey: "admin.nav.export", gate: "content", group: "work" },
   { href: "/admin/cards", icon: Share2, labelKey: "admin.nav.cards", gate: "content", group: "work" },
   { href: "/admin/review", icon: ClipboardList, labelKey: "admin.nav.review", gate: "batch", group: "work" },
-  // Exams are admin-only in the worker, and a plugin: engines.exam hides it.
+  // Exams are publish-tier in the worker, and a plugin: engines.exam hides it.
   { href: "/admin/exams", icon: FileBadge, labelKey: "admin.nav.exams", gate: "batch", group: "work", engine: "exam" },
-  { href: "/admin/tickets", icon: LifeBuoy, labelKey: "admin.nav.tickets", gate: "instance", group: "work" },
-  { href: "/admin/pipeline", icon: GitBranch, labelKey: "admin.nav.pipeline", gate: "instance", group: "work" },
+  { href: "/admin/tickets", icon: LifeBuoy, labelKey: "admin.nav.tickets", gate: "batch", group: "work" },
+  // Suspicious-question flags are content work: every staff tier, scoped
+  // to its own cohorts by the Worker.
+  { href: "/admin/question-flags", icon: Flag, labelKey: "admin.nav.questionFlags", gate: "content", group: "work" },
+  { href: "/admin/pipeline", icon: GitBranch, labelKey: "admin.nav.pipeline", gate: "batch", group: "work" },
   { href: "/admin/access", icon: KeyRound, labelKey: "admin.nav.access", gate: "batch", group: "work" },
   { href: "/admin/cohorts", icon: GraduationCap, labelKey: "admin.nav.cohorts", gate: "batch", group: "work" },
-  // A grant is a money path; the Worker refuses it to a content_admin.
-  { href: "/admin/billing", icon: CreditCard, labelKey: "admin.nav.billing", gate: "instance", group: "work" },
-  { href: "/admin/notifications", icon: Megaphone, labelKey: "admin.nav.notifications", gate: "instance", group: "work" },
-  { href: "/admin/health", icon: Activity, labelKey: "admin.nav.health", gate: "instance", group: "work" },
+  // A grant is a money path; the Worker confines a batch_admin to their
+  // batches and refuses it to a content_admin. Plans stay read-only there.
+  { href: "/admin/billing", icon: CreditCard, labelKey: "admin.nav.billing", gate: "batch", group: "work" },
+  // No Health entry: instance health is a section of the Dashboard now
+  // (/admin/health redirects to /admin/dashboard#health). Four read-only
+  // rows never justified a tab of their own.
+  { href: "/admin/notifications", icon: Megaphone, labelKey: "admin.nav.notifications", gate: "batch", group: "work" },
   { href: "/admin/users", icon: Users, labelKey: "admin.nav.users", gate: "batch", group: "system" },
   { href: "/admin/curriculum", icon: GraduationCap, labelKey: "admin.curriculum.title", gate: "batch", group: "system" },
   { href: "/admin/analytics", icon: BarChart3, labelKey: "admin.nav.analytics", gate: "instance", group: "system" },

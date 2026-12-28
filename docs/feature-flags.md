@@ -31,6 +31,64 @@ Manager / editing the document), unless a row says otherwise. A student's own
 choice (theme, language, AI model, grading mode) always wins over an instance
 default once they have made one.
 
+### Build copy vs live copy — and editing it without a redeploy
+
+There are two copies of the public half, and they answer different questions:
+
+| Copy | Where | When it changes | What it is for |
+| --- | --- | --- | --- |
+| **Baked** | the public projection of `public/osler.config.json`, inlined into the frontend bundle at build (`NEXT_PUBLIC_OSLER_CONFIG`) | a rebuild/redeploy | First paint with the real site name, engine toggles and API URL — no fetch, no flash of defaults. Also the whole config of a static-only instance. |
+| **Live** | the admin document in R2 (`_osler.config.json`), projected by `GET /v1/config` | an admin edit, immediately (below) | The authoritative copy on a cloud instance. The client overlays it on the baked copy at boot. |
+
+So the repo file is the **seed and the build-time identity** (`site.url`,
+`cloud.imageHosts` and the CSP are build-time only, as their rows say), and
+the R2 document is what an operator actually runs. Editing the repo file of
+a deployed instance changes nothing live until a rebuild; editing the live
+document needs no rebuild at all.
+
+**Editing the live document.** Only an **instance admin** may read or write
+it — the document is instance-wide, so a student, a `content_admin` and a
+cohort-bound `batch_admin` all get `403`, and the web panel does not offer
+the config-backed sections (Sections, Plan, AI providers, Instance) to
+them. The doors, all behind the one validator
+(`cloudflare/worker/src/config-validation.ts`):
+
+- `PATCH /v1/admin/config` with `{ "patch": { "<section>": { … } } }` —
+  what the web panel writes. The patch deep-merges onto the **current**
+  document through a conditional put (`null` deletes a key, arrays
+  replace), so a toggle save cannot restore a stale copy of a section it
+  does not name, and a racing billing/guest/MCP write survives it. The
+  merged document is validated whole; an invalid patch refuses with `400`
+  and writes nothing. Answers `{ ok, changedKeys }`.
+- `PUT /v1/admin/config` — whole-document replace for the native manager
+  and external tooling. Send the `ETag` from `GET /v1/admin/config` as
+  `If-Match` to refuse (`409`) instead of overwriting a newer document. A
+  `curriculum` section is forwarded to the curriculum document, as before.
+- MCP `update_config` (admin token) — the same validator, the same refusal
+  of an array, an unknown section, a wrong-typed toggle, or a secret.
+
+**No secrets, enforced at the write.** A secret-named key (`apiKey`,
+`turnstileSecret`, `relay_token`, …) anywhere in the document refuses the
+write; the public names `cloud.turnstileSiteKey` and
+`ai.studentKeyProviders` are exempt. The projection is the second wall: it
+publishes only allowlisted fields with scalar values, known palette
+fields, and passthrough sections scrubbed of secret-named keys at any
+depth — so even a document stored before this check cannot publish a
+nested secret. Genuine secrets stay in the Worker environment
+(`wrangler secret put`).
+
+**Cache invalidation and fallback.** A write lands in R2 first, then drops
+the KV snapshot, the in-isolate memo/plan/flags, and the edge copies of
+`/v1/config` + `/v1/curriculum` (best-effort per colo; the 60 s edge TTL
+and the browser's stale-while-revalidate window bound the rest, so a flip
+is live within a minute at the outside, usually on the next load). Every
+write audits `update_config` with the sections that actually changed. If
+the live document is missing or corrupt, `GET /v1/config` answers `404`
+and the client falls back to the last overlay it saw, then the baked
+copy — the app always boots; a corrupt stored document is never
+overwritten by a patch (`500`), only replaced whole by a deliberate
+`PUT`.
+
 ## 1. Public config (projected to students)
 
 ### 1.1 Identity & engines
@@ -123,8 +181,8 @@ temperature is fixed per call site.
 
 ## 2. Admin-only `worker.*` (never projected, except the shop window)
 
-Read by the Worker from the same document, cached ~60 s per isolate, so a
-flip lands within a minute without a redeploy. The only projected part is
+Read by the Worker from the same document, cached ~60 s per isolate and
+invalidated on write, so a flip lands within a minute without a redeploy. The only projected part is
 `worker.billing.plans[]` reduced to `id`, `name`, `priceLabel`,
 `answersPerDay`, `voiceMinutesPerDay`, `storageBytes` (the pricing surface) — never `packIds`,
 `paidPacks`, cohorts, or any flag below.

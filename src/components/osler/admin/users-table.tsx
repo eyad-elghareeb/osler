@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Search, ChevronLeft, ChevronRight, ChevronDown, Check, Filter, KeyRound, Eye, MoreVertical, ShieldCheck, Trash2, UserRound, Loader2, X } from "lucide-react";
+import { Search, ChevronLeft, ChevronRight, ChevronDown, Check, CreditCard, Filter, KeyRound, Eye, MoreVertical, ShieldCheck, Trash2, UserRound, Loader2, X } from "lucide-react";
 import { m as Motion } from "framer-motion";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -499,6 +499,12 @@ export function UsersTable() {
                         <Link href={detailHref}>
                           <Eye className="me-2 size-3.5" />
                           {t("admin.users.view")}
+                        </Link>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem asChild>
+                        <Link href={`${detailHref}#paid-access`}>
+                          <CreditCard className="me-2 size-3.5" />
+                          {t("admin.users.paidAccess")}
                         </Link>
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />

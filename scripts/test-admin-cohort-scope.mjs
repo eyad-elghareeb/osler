@@ -6,7 +6,7 @@
  * The rule that makes the control safe to ship: with no `?cohort=`, a global
  * actor's reads return exactly what they returned before the parameter
  * existed, and a scoped actor's reads are confined to their batches by
- * `actor.filterFor` (staff-scope.ts) — the parameter can only narrow. The
+ * `actor.filterFor` / `actor.pairFilterFor` (staff-scope.ts) — the parameter can only narrow. The
  * people list spells the same selection through `actor.usersFilterFor`,
  * which scopes by live membership (`user_cohorts`, `left_at IS NULL`) as
  * well as the home column, so a second membership lists there too.
@@ -63,8 +63,8 @@ for (const read of READS) {
       && /uc\.left_at IS NULL/.test(staffScope),
       `${read.name}: usersFilterFor must check a live user_cohorts membership (left_at IS NULL)`);
   } else {
-    check(new RegExp(`(?:adminCohortScope|actor\\.filterFor)\\([\\s\\S]{0,200}?"${read.column.replace(".", "\\.")}"`).test(block),
-      `${read.name}: must scope on ${read.column} through adminCohortScope/actor.filterFor`);
+    check(new RegExp(`(?:adminCohortScope|actor\\.(?:pairF|f)ilterFor)\\([\\s\\S]{0,200}?"${read.column.replace(".", "\\.")}"`).test(block),
+      `${read.name}: must scope on ${read.column} through adminCohortScope/actor.filterFor/actor.pairFilterFor`);
   }
   check(block.includes(read.binds),
     `${read.name}: must bind the scope's params (${read.binds})`);

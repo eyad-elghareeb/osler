@@ -387,6 +387,21 @@ secrets, Turnstile's secret key - belong in the Worker's environment via
 drops admin-only sections and fields, that the loader fetches no config
 document, and (after a build) that `out/osler.config.json` is gone.
 
+**Editing the live copy.** The baked copy is build-time identity; the
+running instance reads the R2 document. An instance admin edits it live —
+no rebuild, no redeploy — through the web panel (Admin → Settings →
+Sections / Plan / AI providers, which send section patches to
+`PATCH /v1/admin/config`), a whole-document `PUT /v1/admin/config`
+(optionally guarded by the `ETag`/`If-Match` pair), or the MCP
+`update_config` tool. All three doors share one validator
+(`cloudflare/worker/src/config-validation.ts`): unknown sections,
+wrong-typed toggles and secret-named keys anywhere in the document
+refuse the write, so a secret cannot be stored here even by mistake.
+Writes invalidate the Worker's config caches and audit the sections
+that changed; the full flow, the cache bounds and the fallback when the
+live document is missing or corrupt are in
+[feature-flags.md](feature-flags.md) ("Build copy vs live copy").
+
 ### 4.1 `schemaVersion`
 
 | | |

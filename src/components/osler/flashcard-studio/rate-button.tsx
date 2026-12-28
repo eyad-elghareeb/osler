@@ -138,7 +138,7 @@ export function RateButton({
       {/* Desktop only: the bar's footprint is reserved permanently now, so
           every pixel here is permanent mobile height. The same binding is
           listed in the hint strip below the grid on larger screens. */}
-      <kbd className="hidden sm:inline text-2xs px-1 py-0.5 rounded border border-current/20 opacity-50">
+      <kbd className="hidden sm:inline text-2xs px-1 py-0.5 rounded-xs border border-current/20 opacity-50">
         {shortcut}
       </kbd>
     </Button>

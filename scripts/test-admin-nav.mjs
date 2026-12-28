@@ -66,6 +66,9 @@ const hrefs = (nav) => [...nav.work, ...nav.system].map((i) => i.href);
   for (const href of ["/admin/dashboard", "/admin/users", "/admin/audit", "/admin/billing", "/admin/exams", "/admin/content"]) {
     check(`full admin sees ${href}`, got.includes(href), got.join(", "));
   }
+  // Health is a Dashboard section now, not a tab: no role gets a nav entry
+  // for it, and /admin/health only redirects to the section.
+  check("full admin does NOT see /admin/health as a tab", !got.includes("/admin/health"), got.join(", "));
 }
 
 // ── A Worker older than manageInstance: the pre-change nav, not a bare one ─
@@ -78,10 +81,10 @@ const hrefs = (nav) => [...nav.work, ...nav.system].map((i) => i.href);
   // A batch_admin: manageInstance false, manageUsers true. Their batch
   // surfaces show; instance surfaces never do.
   const nav2 = buildAdminNav({ manageContent: true, manageInstance: false, manageUsers: true }, { engineEnabled: engineOn });
-  for (const href of ["/admin/users", "/admin/exams", "/admin/cohorts", "/admin/review", "/admin/access", "/admin/curriculum", "/admin/content"]) {
+  for (const href of ["/admin/users", "/admin/exams", "/admin/cohorts", "/admin/review", "/admin/access", "/admin/curriculum", "/admin/content", "/admin/dashboard", "/admin/tickets", "/admin/billing", "/admin/pipeline", "/admin/notifications"]) {
     check(`batch admin sees ${href}`, hrefs(nav2).includes(href), hrefs(nav2).join(", "));
   }
-  for (const href of ["/admin/dashboard", "/admin/audit", "/admin/billing", "/admin/tickets", "/admin/analytics", "/admin/email", "/admin/health", "/admin/pipeline", "/admin/notifications"]) {
+  for (const href of ["/admin/audit", "/admin/analytics", "/admin/email", "/admin/health"]) {
     check(`batch admin does NOT see ${href}`, !hrefs(nav2).includes(href), hrefs(nav2).join(", "));
   }
 }

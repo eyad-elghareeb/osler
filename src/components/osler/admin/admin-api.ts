@@ -127,7 +127,9 @@ export interface AdminCapabilities {
   /**
    * Bulk storage operations: adopt-folder, backfill, copy-prefix, gc-orphans,
    * discard-staged, manifest rebuilds. All of these write straight to the
-   * content R2 bucket and 403 for a `content_admin` on the route.
+   * content R2 bucket — through the resolved cohort's prefix, so publish
+   * tier in a batch is confined to that batch — and 403 for a
+   * `content_admin` on the route.
    *
    * Separate from `manageUsers` on purpose — every bulk-storage action in the
    * studio used to be gated on `manageUsers` as a stand-in for "is admin",
@@ -136,9 +138,10 @@ export interface AdminCapabilities {
    */
   bulkStorage?: boolean;
   /**
-   * The instance-owner surfaces: users, audit, billing, access, pipeline,
-   * health, email, announcements, exams, tickets, curriculum, analytics. True
-   * for the full admin only.
+   * The instance-owner surfaces: audit, analytics, health, email, config,
+   * billing plans, AI settings. True for the full admin only; a
+   * batch_admin's surfaces (users, tickets, billing grants, pipeline…)
+   * gate on `manageUsers` and are confined to their batches server-side.
    *
    * The admin nav gates on this instead of comparing a role string, and falls
    * back to `manageUsers` when talking to a worker that predates it, so an
@@ -153,7 +156,9 @@ export interface AdminScope {
   global: boolean;
   instance: boolean;
   batches: string[];
-  grants: Array<{ role: string; cohortId: string | null }>;
+  grants: Array<{ role: string; cohortId: string | null; semesterId?: string | null }>;
+  /** (batch, semester) slices; semesterId null = whole batch. */
+  pairs?: Array<{ cohortId: string; semesterId: string | null }>;
   cohort: string | null;
   semester: string | null;
 }
@@ -415,6 +420,34 @@ export function errText(err: unknown): string {
   return raw.replace(/^AdminApiError:\s*/, "").trim() || "unknown error";
 }
 
+/**
+ * The minimal section patch that turns `before` into `after`, in the
+ * Worker's PATCH vocabulary (`PATCH /v1/admin/config`): records diff
+ * key by key, a removed key is `null` (delete), arrays and scalars
+ * replace outright. `undefined` when nothing changed.
+ *
+ * Panel writers that edit a whole section on screen (the AI providers,
+ * the studio's folder order) send this instead of the whole document,
+ * so the save names only what the admin actually changed and cannot
+ * restore a stale copy of anything else.
+ */
+export function configSectionPatch(before: unknown, after: unknown): unknown {
+  const isRecord = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === "object" && !Array.isArray(value);
+  if (JSON.stringify(before ?? null) === JSON.stringify(after ?? null)) return undefined;
+  if (!isRecord(before) || !isRecord(after)) return after === undefined ? null : after;
+  const patch: Record<string, unknown> = {};
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (!(key in after) || after[key] === undefined) {
+      if (key in before) patch[key] = null;
+      continue;
+    }
+    const delta = configSectionPatch(before[key], after[key]);
+    if (delta !== undefined) patch[key] = delta;
+  }
+  return Object.keys(patch).length ? patch : undefined;
+}
+
 // ── Large-file upload ─────────────────────────────────────────────────────────
 
 
@@ -491,11 +524,22 @@ export interface QuestionBankSummary {
   bindingAvailable?: boolean;
 }
 
-/** A backfill source: a pack already on the instance, or the questions a PDF
- *  import review accepted. */
+/** A backfill source: a pack already on the instance, or questions handed
+ *  in the body - an uploaded bundle file the browser parsed, or the
+ *  questions a PDF import review accepted. `fileName`/`format` ride along
+ *  for the audit trail. */
 export type BackfillRequest =
   | { source: { kind: "pack"; key: string; platform?: string } }
-  | { source: { kind: "questions"; label?: string; platform?: string; questions: unknown[] } };
+  | {
+      source: {
+        kind: "questions";
+        label?: string;
+        platform?: string;
+        fileName?: string;
+        format?: string;
+        questions: unknown[];
+      };
+    };
 
 export interface BackfillPreview {
   insert: number;
@@ -505,7 +549,14 @@ export interface BackfillPreview {
   failedByReason: Record<string, number>;
   signature: string;
   sourceBank: string;
-  target: { id: string; name: string; tableName: string; currentCount: number };
+  target: {
+    id: string;
+    name: string;
+    tableName: string;
+    currentCount: number;
+    cohortId?: string;
+    semesterId?: string | null;
+  };
   sample: { id: string | null; stem: string }[];
   skippedSample: { id: string | null; reason: string }[];
   failedSample: { id: string | null; reason: string }[];
@@ -733,7 +784,7 @@ export const adminApi = {
   createSemester:  (cohortId: string, input: AdminSemesterInput) => req<{ ok: boolean; semester: AdminSemester | null }>(`/v1/admin/cohorts/${encodeURIComponent(cohortId)}/semesters`, "POST", input),
   updateSemester:  (id: string, patch: AdminCohortPatch) => req<{ ok: boolean; semester: AdminSemester | null }>(`/v1/admin/semesters/${encodeURIComponent(id)}`, "PATCH", patch),
   staffGrants:     ()                            => req<{ grants: AdminStaffGrant[]; scope: AdminScope }>("/v1/admin/staff-grants"),
-  grantStaff:      (input: { username: string; role: AdminStaffGrant["role"]; cohortId?: string | null }) =>
+  grantStaff:      (input: { username: string; role: AdminStaffGrant["role"]; cohortId?: string | null; semesterId?: string | null }) =>
                                                     req<{ ok: boolean; grant: AdminStaffGrant }>("/v1/admin/staff-grants", "POST", input),
   revokeStaffGrant:(id: string)                  => req<{ ok: boolean }>(`/v1/admin/staff-grants/${encodeURIComponent(id)}`, "DELETE"),
 
@@ -801,12 +852,15 @@ export const adminApi = {
   // audits every one of these calls.
   billingPlans:    ()                            => req<{ billing: AdminBilling }>("/v1/admin/billing/plans"),
   saveBillingPlans: (billing: AdminBilling)      => req<{ ok: boolean; billing: AdminBilling }>("/v1/admin/billing/plans", "PUT", billing),
-  userAccess:      (query: { userId?: string; username?: string; cohortId?: string; semesterId?: string }) => {
+  userAccess:      (query: { userId?: string; username?: string; cohortId?: string; semesterId?: string; allScopes?: boolean }) => {
     const params = new URLSearchParams();
     if (query.userId) params.set("userId", query.userId);
     if (query.username) params.set("username", query.username);
     if (query.cohortId) params.set("cohortId", query.cohortId);
     if (query.semesterId) params.set("semesterId", query.semesterId);
+    // Every live grant with its scope, for the user-detail toggles; the
+    // resolved plan/packs still answer for the viewed cohort/semester.
+    if (query.allScopes) params.set("allScopes", "1");
     return req<AdminAccessView>(`/v1/admin/billing/access?${params.toString()}`);
   },
   grantEntitlement: (input: { subjectType: "user" | "cohort"; subjectId: string; kind: "plan" | "pack"; planId?: string; packId?: string; cohortId?: string | null; semesterId?: string | null; expiresInDays?: number; note?: string | null }) =>
@@ -827,13 +881,21 @@ export const adminApi = {
   rejectSemesterRequest: (id: string) => req<{ ok: boolean }>(`/v1/admin/semester-requests/${encodeURIComponent(id)}/reject`, "POST", {})
     .then((r) => { invalidateAdminBadges(); return r; }),
 
-  // Site config (admin only) — full-envelope reads and writes of
-  // `_osler.config.json` in R2. The Worker validates top-level keys and
-  // nesting depth. The curriculum has its own doc (`_osler.curriculum.json`)
-  // — use getCurriculum/putCurriculum for it; a `curriculum` section sent
-  // through putSiteConfig is forwarded to the doc by the Worker.
+  // Site config (instance admin only) — `_osler.config.json` in R2.
+  // Reads are the full document. Writes from this panel are section
+  // PATCHes: the Worker deep-merges the patch onto the current document
+  // through a conditional put, so a toggle save cannot restore a stale
+  // copy of a section it does not name (the old read-whole/PUT-whole
+  // flow silently overwrote a billing, guest or MCP write that landed
+  // in between — and the studio's filtered echo dropped the `ai`
+  // section outright). `null` in a patch deletes a key. The curriculum
+  // has its own doc (`_osler.curriculum.json`) — use
+  // getCurriculum/putCurriculum for it. (Whole-document PUT stays a
+  // Worker endpoint for the native manager and external tooling; this
+  // panel deliberately has no whole-document writer.)
   getSiteConfig:   () => req<Record<string, unknown>>("/v1/admin/config"),
-  putSiteConfig:   (config: Record<string, unknown>) => req<{ ok: boolean }>("/v1/admin/config", "PUT", config),
+  patchSiteConfig: (patch: Record<string, unknown>) =>
+    req<{ ok: boolean; changedKeys: string[] }>("/v1/admin/config", "PATCH", { patch }),
 
   // Curriculum (admin + content_admin) — the dedicated R2 document.
   getCurriculum:   () => req<{ tracks: unknown[]; tree: unknown[]; courses: unknown[]; updatedAt: number | null; updatedBy: string | null }>("/v1/admin/curriculum"),
@@ -1461,6 +1523,86 @@ export const questionQualityApi = {
     ),
 };
 
+/* ── Suspicious-question flags (auto-flagged low correct rate) ──
+ * The rule lives in the worker (question-flags.ts): answered attempts
+ * >= the instance minimum, correct rate under the instance threshold,
+ * Wilson upper bound below chance, naturally-hard questions suppressed.
+ * This client only renders and moves the workflow. */
+
+export type QuestionFlagSource = "tutor" | "exam";
+export type QuestionFlagStatus = "open" | "false_positive" | "confirmed" | "fixed";
+export type QuestionFlagReason =
+  | "low_correct_rate" | "wilson_below_chance" | "negative_discrimination"
+  | "weak_discrimination" | "distractor_beats_key" | "top_performers_fail";
+
+export interface QuestionFlagSettings {
+  enabled: boolean;
+  /** Fraction, 0.10 = 10%. */
+  threshold: number;
+  minAttempts: number;
+}
+
+export interface QuestionFlagRow {
+  source: QuestionFlagSource;
+  cohortId: string;
+  semesterId: string;
+  packUid: string;
+  packTitle: string | null;
+  itemId: string;
+  status: QuestionFlagStatus;
+  note: string | null;
+  attempts: number;
+  answered: number;
+  correct: number;
+  correctRate: number;
+  wilsonLow: number;
+  wilsonHigh: number;
+  discrimination: number | null;
+  upperAnswered: number | null;
+  upperCorrectRate: number | null;
+  reasons: QuestionFlagReason[];
+  severity: "high" | "medium";
+  options: Array<{ index: number; chosen: number; share: number; upperShare: number }>;
+  stillSuspicious: boolean;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  statusChangedAt: number | null;
+  statusChangedBy: string | null;
+  updatedAt: number;
+}
+
+export interface QuestionFlagList {
+  settings: QuestionFlagSettings;
+  canConfigure: boolean;
+  counts: Record<QuestionFlagStatus, number>;
+  flags: QuestionFlagRow[];
+}
+
+export interface QuestionFlagRecompute {
+  ok: boolean;
+  disabled: boolean;
+  scanned: number;
+  created: number;
+  reopened: number;
+  updated: number;
+  suppressedFalsePositive: number;
+}
+
+export const questionFlagsApi = {
+  list: (status: string) =>
+    req<QuestionFlagList>(`/v1/admin/question-flags?status=${encodeURIComponent(status)}`),
+  setStatus: (flag: Pick<QuestionFlagRow, "source" | "cohortId" | "semesterId" | "packUid" | "itemId">,
+    status: QuestionFlagStatus, note?: string | null) =>
+    req<{ ok: boolean; flag: QuestionFlagRow }>("/v1/admin/question-flags/status", "PATCH", {
+      source: flag.source, cohortId: flag.cohortId, semesterId: flag.semesterId,
+      packUid: flag.packUid, itemId: flag.itemId, status,
+      ...(note !== undefined ? { note } : {}),
+    }),
+  updateSettings: (patch: Partial<QuestionFlagSettings>) =>
+    req<{ ok: boolean; settings: QuestionFlagSettings }>("/v1/admin/question-flags/settings", "PUT", patch),
+  recompute: () => req<QuestionFlagRecompute>("/v1/admin/question-flags/recompute", "POST", {}),
+};
+
 // ── Gemini key management (per-user, stored in D1) ──────────────────────────
 //
 // These endpoints live on /v1/account/* (not /v1/admin/*) so any signed-in
@@ -1596,10 +1738,21 @@ export interface AiUsage {
     instanceTokens: number;
     ownTokens: number;
     tokens: number;
+    inputTokens?: number;
+    outputTokens?: number;
+    cachedInputTokens?: number;
     instanceCostUsd: number;
     instanceCalls: number;
     ownCalls: number;
+    calls?: number;
   };
+  features?: Array<{
+    feature: string;
+    instanceTokens: number;
+    instanceCostUsd: number;
+    ownTokens: number;
+    allowance: { tokensPerDay: number; usdPerDay: number } | null;
+  }>;
   allowance: { tokensPerDay: number; usdPerDay: number } | null;
   caps: AiCaps;
   spend: { studentUsdToday: number; instanceUsdToday: number; instanceUsdThisMonth: number };
@@ -1622,7 +1775,13 @@ export const aiApi = {
       "DELETE",
     ),
   /** The caller's own keys, plus which providers the instance pays for. */
-  keys: () => authedFetch<{ providers: string[]; instanceProviders: string[] }>("/v1/ai/keys"),
+  keys: () =>
+    authedFetch<{
+      providers: string[];
+      instanceProviders: string[];
+      studentKeyProviders?: string[];
+      providerLabels?: Record<string, string>;
+    }>("/v1/ai/keys"),
   saveKey: (provider: string, apiKey: string) =>
     authedFetch<{ ok: boolean; provider: string }>("/v1/ai/keys", "PUT", { provider, apiKey }),
   clearKey: (provider: string) =>
@@ -1638,6 +1797,21 @@ export const aiApi = {
    *  built-in list rather than offering nothing. Rows are untrusted wire
    *  data; `normalizeAiCatalog` in ai-instance-protocol shapes them. */
   models: () => authedFetch<{ models: unknown[]; error?: string }>("/v1/admin/ai/models"),
+  /** Ask a custom provider for its model list (the AI worker fetches
+   *  `<baseUrl>/models`, with the instance key when one is stored). */
+  discover: (providerId: string, baseUrl: string) =>
+    authedFetch<{
+      models: Array<{
+        model: string;
+        label: string;
+        priceIn: number;
+        priceOut: number;
+        priceCachedIn?: number;
+        contextTokens?: number;
+        maxOutputTokens?: number;
+      }>;
+      error?: string;
+    }>("/v1/admin/ai/discover", "POST", { providerId, baseUrl }),
   /** The live-model catalog and the voice settings, so the panel can turn a
    *  dollar cap into stations without keeping a second price list. */
   voice: () =>
@@ -1673,7 +1847,7 @@ export const aiApi = {
   ) => assistantTurn(messages, onActivity),
   /** Instance spend per UTC day, from the ledger the caps enforce. */
   usageDaily: (days = 14) =>
-    authedFetch<{ days: Array<{ day: string; usd: number; tokens: number }>; capUsdPerDay: number | null }>(
+    authedFetch<{ days: Array<{ day: string; usd: number; tokens: number; ownTokens?: number }>; capUsdPerDay: number | null }>(
       `/v1/admin/ai/usage/daily?days=${days}`,
     ),
   /** The admin's own conversation, as it was left. */
@@ -1697,7 +1871,7 @@ export const aiApi = {
       undo?: AssistantUndoProposal | null;
     }>("/v1/admin/ai/assistant/confirm", "POST", { token }),
   getConfig: () => adminApi.getSiteConfig(),
-  putConfig: (config: Record<string, unknown>) => adminApi.putSiteConfig(config),
+  patchConfig: (patch: Record<string, unknown>) => adminApi.patchSiteConfig(patch),
 };
 
 export interface InstanceVersionState {
@@ -2048,6 +2222,8 @@ export interface AdminStaffGrant {
   displayName: string | null;
   role: "instance_admin" | "batch_admin" | "content_admin";
   cohortId: string | null;
+  /** The one semester the grant is bound to; null = whole batch. */
+  semesterId?: string | null;
   note: string | null;
   createdAt: number;
 }
@@ -2140,6 +2316,15 @@ export interface AdminInstanceHealth {
   version: string | null;
   database: { ok: boolean; users: number | null; invites: number | null };
   storage: { ok: boolean; bound: boolean };
+  /** The exams database against its migrations. Optional: a Worker that
+   *  predates the probe omits it, and the panel reads that as unknown.
+   *  `checked: false` means no exams database is bound at all. */
+  examsSchema?: {
+    ok: boolean;
+    checked: boolean;
+    divergences: Array<{ kind: "table" | "column"; table: string; column?: string; migration: string }>;
+    error?: string;
+  };
   now: number;
 }
 
@@ -2217,9 +2402,17 @@ export interface AdminAccessView {
   userId: string;
   username: string;
   cohortId: string | null;
+  semesterId?: string | null;
   plan: { id: string; name: string; priceLabel: string; expiresAt: number | null } | null;
   packs: string[];
   entitlements: AdminEntitlement[];
+  /** The student's memberships as this actor may see them (a batch_admin
+   *  sees only their batches). Absent on older Workers. */
+  memberships?: AdminMembership[];
+  /** What the actor may flip: global grants are instance-only, a
+   *  batch_admin grants only inside `managedCohorts`. Absent on older
+   *  Workers — treat as instance (the old gate). */
+  actor?: { instanceAdmin: boolean; managedCohorts: string[] };
 }
 
 export interface AdminAccessPreview {
@@ -2276,6 +2469,9 @@ export interface AdminPublishBatchResult {
   remaining: number;
   complete: boolean;
   categories: string[];
+  /** The files moved but a category manifest could not be rebuilt.
+   *  Optional: a Worker that predates the field omits it. */
+  manifestStale?: boolean;
 }
 
 export interface AdminPublishBatch {
@@ -2296,7 +2492,12 @@ export interface AdminUndoResult {
   restored: string[];
   deleted: string[];
   conflicts: Array<{ dstKey: string; reason?: "changed_since_batch" | "missing_now" }>;
-  skipped: Array<{ dstKey: string; reason?: string }>;
+  skipped: Array<{ dstKey: string; reason?: "already_undone" | "nothing_published" }>;
+  /** Categories whose manifest was rebuilt, and whether a rebuild failed:
+   *  the files are back but the tree needs a retry. Optional for an older
+   *  Worker. */
+  categories?: string[];
+  manifestStale?: boolean;
   remaining: number;
   complete: boolean;
 }

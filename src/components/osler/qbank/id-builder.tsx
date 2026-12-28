@@ -245,7 +245,7 @@ export function IdBuilder({
                     try again. */}
                 <button
                   type="button"
-                  className="shrink-0 rounded border border-border px-2 py-0.5 text-2xs hover:bg-muted"
+                  className="shrink-0 rounded-xs border border-border px-2 py-0.5 text-2xs hover:bg-muted"
                   onClick={() => {
                     resetQuestionRefIndexCache();
                     setIndex(null);
@@ -267,7 +267,7 @@ export function IdBuilder({
                     <span
                       key={ref}
                       dir="ltr"
-                      className="rounded bg-destructive/10 px-1.5 py-0.5 font-mono text-2xs text-destructive"
+                      className="rounded-xs bg-destructive/10 px-1.5 py-0.5 font-mono text-2xs text-destructive"
                     >
                       {ref}
                     </span>
@@ -286,7 +286,7 @@ export function IdBuilder({
                     <span
                       key={`${token}-${i}`}
                       dir="ltr"
-                      className="rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground"
+                      className="rounded-xs bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground"
                     >
                       {token}
                     </span>

@@ -95,7 +95,7 @@ import { SESSION_BEAT_INTERVAL_MS, requireUser, writeSessionHeartbeat } from "./
 import { resolveSessionCohort, SessionScopeRefused } from "./session-scope";
 import { mintRefreshToken } from "./refresh-tokens";
 import { setStudentSemester, syncMembership, syncSemester } from "./scope-sync";
-import { readGuestCohorts, readUserMemberships } from "./cohort-admin";
+import { planSignupChoice, readGuestCohorts, readSignupCohorts, readUserMemberships } from "./cohort-admin";
 import { UNAUTH_WRITE_SESSION_RESERVE, unauthWriteDailyCapFor, guestWriteCounter, contentAccessGranted } from "./shared/access";
 import { r2Get } from "./shared/r2";
 import {
@@ -209,6 +209,7 @@ import { validGatewayBaseUrl, validWebhookUrl, webhookSubscribes } from "./webho
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
 import { fanOut, isPushEndpoint, parsePushPreferenceFlags, pushConfigured, pushCopy, readPushConfigState, readPushTestState, upsertPushPreferences } from "./push";
+import { adminPushAudienceKinds, isAdminPushAudience, notifyAdmins, parseAdminPushToggles, readAdminPushPreferences, upsertAdminPushPreferences, type AdminPushEvent, type AdminPushNotifyInput } from "./admin-push";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
 import { measureR2Bytes } from "./r2-size";
 import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove, folderNodeTitle, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "./r2-keys";
@@ -249,6 +250,7 @@ import {
   weakEtagFor,
   getCacheFlags,
   invalidateWorkerConfigCache,
+  mutateWorkerConfig,
   purgePublishedCache,
   readConfigForRequest,
   readR2JsonMemo,
@@ -1115,7 +1117,14 @@ async function verifyGoogleIdToken(token: string, env: Env, nonce: string): Prom
   return claims;
 }
 
-async function googleUser(env: Env, claims: any, cohortId: string = "default", semesterId: string | null = null): Promise<UserRow | null> {
+/** Fire an admin push event without holding the response: the act that
+ *  caused it (a filing, a registration, a sign-in) has already landed,
+ *  and notifyAdmins is best-effort by design. */
+function adminPush(ctx: ExecutionContext, env: Env, kind: AdminPushEvent, input: AdminPushNotifyInput): void {
+  ctx.waitUntil(notifyAdmins(env, kind, input).catch(() => {}));
+}
+
+async function googleUser(env: Env, claims: any, cohortId: string = "default", semesterId: string | null = null, source: "invite" | "self" = "self", onRegistered?: (user: UserRow) => void): Promise<UserRow | null> {
   const existingIdentity = await env.DB.prepare("SELECT u.* FROM auth_identities i JOIN users u ON u.id = i.user_id WHERE i.provider = 'google' AND i.provider_subject = ?").bind(claims.sub).first<UserRow>();
   if (existingIdentity) return existingIdentity;
   let user = await env.DB.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE").bind(claims.email.toLowerCase()).first<UserRow>();
@@ -1152,8 +1161,9 @@ async function googleUser(env: Env, claims: any, cohortId: string = "default", s
       user = (await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<UserRow>())!;
       // The seam resolves from memberships, not the legacy column this
       // insert stamped — without the row, the first login is refused.
-      await syncMembership(env.DB, { userId, cohortId: cohortId || "default", source: semesterId ? "invite" : "self", nowMs: now() });
+      await syncMembership(env.DB, { userId, cohortId: cohortId || "default", source, nowMs: now() });
       if (semesterId) await syncSemester(env.DB, { userId, cohortId: cohortId || "default", semesterId, nowMs: now() });
+      onRegistered?.(user);
     }
   }
   try {
@@ -1484,7 +1494,7 @@ export default {
             // me a code" entry on: the option must not appear on an
             // instance that has no way to deliver the mail, or it is a dead
             // end dressed as a feature.
-            const body = JSON.stringify({ ok: true, googleEnabled: googleReady(env), turnstileEnabled: env.TURNSTILE_ENABLED === "true", emailCodeEnabled: emailProviderReady(emailEnv(env)) && await emailEnabled(env) });
+            const body = JSON.stringify({ ok: true, googleEnabled: googleReady(env), turnstileEnabled: env.TURNSTILE_ENABLED === "true", emailCodeEnabled: emailProviderReady(emailEnv(env)) && await emailEnabled(env), buildCommit: typeof env.BUILD_COMMIT === "string" && env.BUILD_COMMIT ? env.BUILD_COMMIT : null });
             return new Response(body, {
               status: 200,
               headers: {
@@ -1502,12 +1512,16 @@ export default {
       }
 
       // ── The guest picker: which batches/semesters a guest may enter ──
+      // ── The signup picker: which batches a new account may choose ──
       // Same edge treatment: the registry read is three D1 queries and the
       // answer is public and identical for every guest, yet it ran per
       // login-screen load. 60s matches the max-age the route already
       // promised browsers; a cohort an admin just opened surfaces within
-      // that window. Only the miss is metered.
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/v1/cohorts") {
+      // that window. Only the miss is metered. The two lists differ on
+      // purpose (cohort-admin.ts): guest-open gates the guest door, not
+      // enrolment, and only batches — never groups — are a signup pick.
+      if ((request.method === "GET" || request.method === "HEAD") &&
+          (url.pathname === "/v1/cohorts" || url.pathname === "/v1/auth/signup-cohorts")) {
         const result = await servePublicMetadata({
           key: canonicalCacheKey(url.pathname, env.COHORT, env.COHORT_DEFAULT, env.SEMESTER),
           cache: (await getCacheFlags(env)).enabled ? caches.default : undefined,
@@ -1515,7 +1529,11 @@ export default {
           waitUntil: (work) => ctx.waitUntil(work),
           ifNoneMatch: request.headers.get("if-none-match"),
           load: async () => {
-            const body = JSON.stringify({ cohorts: await readGuestCohorts(env.DB) });
+            const body = JSON.stringify({
+              cohorts: url.pathname === "/v1/cohorts"
+                ? await readGuestCohorts(env.DB)
+                : await readSignupCohorts(env.DB),
+            });
             return new Response(body, {
               status: 200,
               headers: {
@@ -2368,10 +2386,10 @@ export default {
         // Stranding JSON on the Worker origin leaves the user mid-sign-in
         // with no way back — when returnTo is valid, send them home with an
         // error flag instead. Only an unusable returnTo keeps the JSON.
-        const startFail = (status: number, error: string): Response => {
+        const startFail = (status: number, error: string, code: "google" | "cohort" = "google"): Response => {
           if (validatedReturnTo && originAllowed(validatedReturnTo.origin, requestOrigins(env))) {
             const rt = returnTo.replace(/\/$/, "");
-            return Response.redirect(`${rt}${rt.includes("?") ? "&" : "/?"}cloudAuthError=google`, 302);
+            return Response.redirect(`${rt}${rt.includes("?") ? "&" : "/?"}cloudAuthError=${code}`, 302);
           }
           return json({ error }, status, origin, log);
         };
@@ -2391,6 +2409,7 @@ export default {
         // id so the callback that creates the account can spend the use. The
         // gate is on creation only — an existing account signs in as before.
         let inviteId: string | null = null;
+        let inviteRow: InviteRow | null = null;
         const submittedInvite = url.searchParams.get("invite") || "";
         if ((await loadAccessSettings(env)).mode === "invite" || submittedInvite.trim()) {
           // A supplied code is validated and parked in open mode too: it
@@ -2399,6 +2418,25 @@ export default {
           const verdict = inviteVerdict(await findInviteByCode(env.DB, submittedInvite), now());
           if (!verdict.usable) return startFail(403, "This instance is invite-only");
           inviteId = verdict.invite.id;
+          inviteRow = verdict.invite;
+        }
+        // The batch picked on the register form rides the state too.
+        // A supplied pick is validated here so a bad one never costs a
+        // round trip to Google; naming none is not refused here — an
+        // existing account signing in owes no pick, and the callback
+        // is where creation is decided.
+        const pickedCohort = url.searchParams.get("cohort") || "";
+        const pickedSemester = url.searchParams.get("semester") || "";
+        let signupChoice: { cohortId: string; semesterId: string | null } | null = null;
+        if (pickedCohort || pickedSemester) {
+          const choice = planSignupChoice({
+            available: await readSignupCohorts(env.DB),
+            cohortId: pickedCohort || undefined,
+            semesterId: pickedSemester || undefined,
+            invite: inviteRow ? { cohortId: inviteRow.cohort_id, semesterId: inviteRow.semester_id ?? null } : null,
+          });
+          if (!choice.ok) return startFail(400, choice.error, "cohort");
+          signupChoice = choice;
         }
         const state = `${id()}${id()}`;
         const nonce = `${id()}${id()}`;
@@ -2409,6 +2447,17 @@ export default {
           // then refuses to create an account (see its invite check) instead of
           // creating one without a key.
           await env.DB.prepare("UPDATE oauth_states SET invite_id = ? WHERE state = ?").bind(inviteId, state).run().catch(() => {});
+        }
+        if (signupChoice && !inviteRow) {
+          // Parked the same way, but a pick that cannot be parked must
+          // refuse here: the callback would read no pick and enrol the
+          // new account in a batch the student never chose.
+          try {
+            await env.DB.prepare("UPDATE oauth_states SET signup_cohort_id = ?, signup_semester_id = ? WHERE state = ?")
+              .bind(signupChoice.cohortId, signupChoice.semesterId, state).run();
+          } catch {
+            return startFail(400, "Choose your batch", "cohort");
+          }
         }
         const authorize = new URL("https://accounts.google.com/o/oauth2/v2/auth");
         authorize.search = new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID || "", redirect_uri: workerCallback(env), response_type: "code", scope: "openid email profile", state, nonce, prompt: "select_account" }).toString();
@@ -2425,7 +2474,7 @@ export default {
         // which would strand the user mid-sign-in with no way back. Prefer the
         // stored return_to (already origin-pinned at /start time); fall back
         // to /login when the state itself is missing or expired.
-        const googleFail = (code: "google" | "email_claimed" | "invite"): Response => {
+        const googleFail = (code: "google" | "email_claimed" | "invite" | "cohort"): Response => {
           const rt = typeof authState?.return_to === "string" ? authState.return_to : "";
           if (rt) {
             const rtHasQuery = rt.includes("?");
@@ -2461,12 +2510,13 @@ export default {
           // and given back if the insert does not happen.
           let claimedInvite: InviteRow | null = null;
           const signInSettings = await loadAccessSettings(env);
+          const accountExists = await googleAccountExists(env.DB, claims);
           {
             const parked = typeof authState.invite_id === "string" && authState.invite_id ? authState.invite_id : "";
             const parkedInvite = parked ? await env.DB.prepare("SELECT * FROM invites WHERE id = ?").bind(parked).first<InviteRow>() : null;
             const gate = googleSignInGate({
               settings: signInSettings,
-              accountExists: await googleAccountExists(env.DB, claims),
+              accountExists,
               parkedInvite,
               nowMs: now(),
             });
@@ -2479,7 +2529,32 @@ export default {
               claimedInvite = gate.invite;
             }
           }
-          const user = await googleUser(env, claims, claimedInvite?.cohort_id, claimedInvite?.semester_id ?? null);
+          // Creation without an invite enrols where the register form's
+          // pick said, re-checked against the registry as it stands now
+          // (a batch archived mid-round-trip refuses rather than
+          // enrolling). Naming none between several batches refuses
+          // too — Google is not a way around choosing. An existing
+          // account is untouched by any of this.
+          let enrolCohort = claimedInvite?.cohort_id;
+          let enrolSemester = claimedInvite?.semester_id ?? null;
+          if (!claimedInvite && !accountExists) {
+            const choice = planSignupChoice({
+              available: await readSignupCohorts(env.DB),
+              cohortId: typeof authState.signup_cohort_id === "string" && authState.signup_cohort_id ? authState.signup_cohort_id : undefined,
+              semesterId: typeof authState.signup_semester_id === "string" && authState.signup_semester_id ? authState.signup_semester_id : undefined,
+            });
+            if (!choice.ok) {
+              log.info("google sign-up refused: batch choice", { code: choice.code });
+              return googleFail("cohort");
+            }
+            enrolCohort = choice.cohortId;
+            enrolSemester = choice.semesterId;
+          }
+          const user = await googleUser(env, claims, enrolCohort, enrolSemester, claimedInvite ? "invite" : "self", (created) =>
+            adminPush(ctx, env, "userRegistered", {
+              cohortId: enrolCohort || "default", subjectUserId: created.id, excludeUserId: created.id,
+              detail: String(created.display_name || created.username || ""), navigate: "/admin/users/",
+            }));
           if (!user && claimedInvite) {
             // The account was not created (or the linking guard refused), so
             // the use goes back: a spent use on a single-use invite is a person
@@ -2520,6 +2595,10 @@ export default {
         const session = await issueSessionWithRefresh(user, env, request.headers.get("user-agent"));
         const spent = await env.DB.prepare("UPDATE auth_handoffs SET used_at = ? WHERE id = ? AND used_at IS NULL").bind(now(), handoff.handoffId).run();
         if ((spent.meta?.changes ?? 0) === 0) return json({ error: "This sign-in link is invalid or expired" }, 400, origin, log);
+        adminPush(ctx, env, "userLogin", {
+          cohortId: user.cohort_id ?? null, subjectUserId: user.id, excludeUserId: user.id,
+          detail: String(user.display_name || user.username || ""), navigate: "/admin/users/",
+        });
         return json(session, 200, origin, log);
       }
 
@@ -2571,6 +2650,24 @@ export default {
           const verdict = inviteVerdict(await findInviteByCode(env.DB, submittedCode), now());
           if (!verdict.usable) return json({ error: INVITE_REFUSED_MESSAGE, code: "invite_required" }, 403, origin, log);
           invite = verdict.invite;
+        }
+        // The batch the student picked on the form — or the invite's,
+        // which decides when a code was supplied. Validated against the
+        // registry here, before the invite use is claimed: a refusal
+        // must not spend a single-use code, and a pick the registry
+        // does not offer (a group, an archived or unlisted batch, a
+        // semester of another batch) must not quietly land in default.
+        // An invite with no pick beside it needs no registry read.
+        const picked = body.cohortId !== undefined && body.cohortId !== null && body.cohortId !== ""
+          || body.semesterId !== undefined && body.semesterId !== null && body.semesterId !== "";
+        const choice = planSignupChoice({
+          available: invite && !picked ? [] : await readSignupCohorts(env.DB),
+          cohortId: body.cohortId,
+          semesterId: body.semesterId,
+          invite: invite ? { cohortId: invite.cohort_id, semesterId: invite.semester_id ?? null } : null,
+        });
+        if (!choice.ok) return json({ error: choice.error, code: choice.code }, 400, origin, log);
+        if (invite) {
           // Take the use BEFORE creating the account: two people racing for the
           // last use of one code cannot both win, and a use that is taken and
           // then fails is given back below.
@@ -2580,15 +2677,15 @@ export default {
         }
         const userId = id(); const password = await passwordHash(body.password);
         try {
-          await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)").bind(userId, username, email, displayName, password.hash, password.salt, syncShardForUserId(userId), now(), now(), invite?.cohort_id || "default").run();
+          await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)").bind(userId, username, email, displayName, password.hash, password.salt, syncShardForUserId(userId), now(), now(), choice.cohortId).run();
         } catch {
           // The account was not created, so the use it claimed goes back: a
           // spent use on a single-use invite is a person who cannot join.
           if (invite) await releaseInviteUse(env.DB, invite.id).catch(() => {});
           return json({ error: "That username or email is already in use" }, 409, origin, log);
         }
-        await syncMembership(env.DB, { userId, cohortId: invite?.cohort_id || "default", source: invite ? "invite" : "self", nowMs: now() });
-        if (invite?.semester_id) await syncSemester(env.DB, { userId, cohortId: invite.cohort_id, semesterId: invite.semester_id, nowMs: now() });
+        await syncMembership(env.DB, { userId, cohortId: choice.cohortId, source: invite ? "invite" : "self", nowMs: now() });
+        if (choice.semesterId) await syncSemester(env.DB, { userId, cohortId: choice.cohortId, semesterId: choice.semesterId, nowMs: now() });
         if (invite) {
           // The audit row outlives the account: the invite spent a use whether
           // or not that person stays.
@@ -2596,6 +2693,10 @@ export default {
           await auditLog(env, userId, "redeem_invite", invite.id, { cohortId: invite.cohort_id, semesterId: invite.semester_id ?? null, via: "register" }, log);
         }
         const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<any>();
+        adminPush(ctx, env, "userRegistered", {
+          cohortId: invite?.cohort_id || "default", subjectUserId: userId, excludeUserId: userId,
+          detail: displayName, navigate: "/admin/users/",
+        });
         // Email signups verify before their first session: the account is
         // created and the link goes out, but no session is issued — a wallet
         // of unverified bot accounts stays inert. (Signup is username-only;
@@ -2662,7 +2763,12 @@ export default {
           await issueVerifyEmail(env, user.id, user.email);
           return json({ error: "Verify your email address to sign in — use the link we sent, or request a new one.", code: "email_unverified" }, 403, origin, log);
         }
-        return json(await issueSessionWithRefresh(user, env, request.headers.get("user-agent")), 200, origin, log);
+        const session = await issueSessionWithRefresh(user, env, request.headers.get("user-agent"));
+        adminPush(ctx, env, "userLogin", {
+          cohortId: user.cohort_id ?? null, subjectUserId: user.id, excludeUserId: user.id,
+          detail: String(user.display_name || user.username || ""), navigate: "/admin/users/",
+        });
+        return json(session, 200, origin, log);
       }
 
       // ── Sign in with a one-time code ──
@@ -2725,7 +2831,12 @@ export default {
         // verified now. That is what lets a student whose first verification
         // mail went to spam get in without an operator resetting anything.
         const fresh = await markEmailVerified(env.DB, user, now());
-        return json(await issueSessionWithRefresh(fresh, env, request.headers.get("user-agent")), 200, origin, log);
+        const session = await issueSessionWithRefresh(fresh, env, request.headers.get("user-agent"));
+        adminPush(ctx, env, "userLogin", {
+          cohortId: fresh.cohort_id ?? null, subjectUserId: fresh.id, excludeUserId: fresh.id,
+          detail: String(fresh.display_name || fresh.username || ""), navigate: "/admin/users/",
+        });
+        return json(session, 200, origin, log);
       }
 
       // ── Logout ──
@@ -3486,7 +3597,7 @@ export default {
         if (!(await dailyWriteCountOk(env, "unauth", unauthWriteDailyCapFor(!!ticketSession)))) {
           return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         }
-        const filed = await handleSupportTicketCreate(request, env, ticketSession, origin, log);
+        const filed = await handleSupportTicketCreate(request, env, ticketSession, origin, log, (work) => ctx.waitUntil(work));
         if (filed.status === 200) await bumpDailyCounter(env, "unauth", 1);
         return filed;
       }
@@ -3608,6 +3719,16 @@ export default {
             resetCacheFlags();
             invalidateWorkerPlan();
           },
+          mutateConfig: async (e, mutate) => {
+            if (!e.CONTENT) throw new Error("Content storage not configured");
+            const mutated = await mutateWorkerConfig(e, mutate);
+            if (!mutated.ok) {
+              throw new Error(mutated.reason === "corrupt" ? "Corrupt config" : "The config changed while saving; retry");
+            }
+            await invalidateWorkerConfigCache(e);
+            resetCacheFlags();
+            invalidateWorkerPlan();
+          },
           readContentVersion: async (e) => readContentVersion(e),
           getAuditTrail: async (e, opts) => {
             const limit = clampInt(opts.limit, 50, 100);
@@ -3725,6 +3846,16 @@ export default {
           putConfig: async (e, cfg) => {
             if (!e.CONTENT) throw new Error("Content storage not configured");
             await e.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(cfg, null, 2), { httpMetadata: { contentType: "application/json" } });
+            await invalidateWorkerConfigCache(e);
+            resetCacheFlags();
+            invalidateWorkerPlan();
+          },
+          mutateConfig: async (e, mutate) => {
+            if (!e.CONTENT) throw new Error("Content storage not configured");
+            const mutated = await mutateWorkerConfig(e, mutate);
+            if (!mutated.ok) {
+              throw new Error(mutated.reason === "corrupt" ? "Corrupt config" : "The config changed while saving; retry");
+            }
             await invalidateWorkerConfigCache(e);
             resetCacheFlags();
             invalidateWorkerPlan();
@@ -4491,7 +4622,14 @@ export default {
       if (request.method === "GET" && url.pathname === "/v1/push/config") {
         if (!rateLimitUser(session.user.id, "student_read_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const state = await readPushConfigState(env.DB, session.user.id);
-        return json({ enabled: pushConfigured(env), publicKey: pushConfigured(env) ? env.VAPID_PUBLIC_KEY : null, subscriptions: state.subscriptions, preferences: state.preferences }, 200, origin, log);
+        // Staff who hold a people queue also choose which instance
+        // events reach them (admin-push.ts); everyone else gets null
+        // and Settings draws no admin card.
+        const adminEventKinds = await adminPushAudienceKinds(env.DB, session.user.id, session.user.role);
+        const adminEvents = adminEventKinds.length
+          ? await readAdminPushPreferences(env.DB, session.user.id)
+          : null;
+        return json({ enabled: pushConfigured(env), publicKey: pushConfigured(env) ? env.VAPID_PUBLIC_KEY : null, subscriptions: state.subscriptions, preferences: state.preferences, adminEvents, adminEventKinds }, 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/push/subscriptions") {
         if (!pushConfigured(env)) return json({ error: "Push notifications are not configured on this instance" }, 503, origin, log);
@@ -4601,6 +4739,19 @@ export default {
           requireSubscription: dueCount !== null && !hasPrefs && !timezone && !language,
         });
         return json({ ok: true }, 200, origin, log);
+      }
+      if (request.method === "PUT" && url.pathname === "/v1/push/admin-preferences") {
+        if (!pushConfigured(env)) return json({ error: "Push notifications are not configured on this instance" }, 503, origin, log);
+        if (!rateLimitUser(session.user.id, "push:write")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        if (!(await isAdminPushAudience(env.DB, session.user.id, session.user.role))) {
+          return json({ error: "Forbidden" }, 403, origin, log);
+        }
+        const body = await readBodyOrNull(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
+        const toggles = parseAdminPushToggles(body);
+        if (!toggles.ok) return json({ error: `${toggles.field} must be a boolean` }, 400, origin, log);
+        const adminEvents = await upsertAdminPushPreferences(env.DB, session.user.id, toggles.value, now());
+        return json({ ok: true, adminEvents }, 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/push/test") {
         if (!pushConfigured(env)) return json({ error: "Push notifications are not configured on this instance" }, 503, origin, log);
@@ -4861,7 +5012,7 @@ export default {
         const placement = planAnnouncementPlacement({
           scopeCohort: resolution.cohortId,
           scopeSemester: resolution.semesterId,
-          mayPost: actorScope.covers(resolution.cohortId),
+          mayPost: actorScope.covers(resolution.cohortId, resolution.semesterId),
         });
         if (!placement.ok) return json({ error: "You cannot post in this batch", code: placement.code }, 403, origin, log);
         const item = parsed.item;
@@ -5240,6 +5391,11 @@ export default {
         });
         switch (result.kind) {
           case "created":
+            adminPush(ctx, env, "semesterRequest", {
+              cohortId, semesterId, subjectUserId: session.user.id, excludeUserId: session.user.id,
+              detail: `${String(session.user.display_name || session.user.username || "")} · ${cohortId}`,
+              navigate: "/admin/access/",
+            });
             return json({ ok: true, status: "pending", requestId: result.requestId, cohortId, semesterId, createdAt: result.createdAt }, 201, origin, log);
           case "already_pending":
             return json({ ok: true, status: "pending", requestId: result.requestId, cohortId, semesterId, createdAt: result.createdAt, alreadyPending: true }, 200, origin, log);

@@ -143,7 +143,7 @@ described the Tauri app as the thing that exists, with no banner:
 | `docs/hosting.md`, `docs/troubleshooting.md` | "the Tauri admin app deploys to Cloudflare only" |
 | `docs/troubleshooting.md` | "the Tauri admin's `validate.rs` can lint packs" — no `validate.rs` exists in the tree |
 | `docs/cloudflare-adoption.md`, `docs/rclone-direct-upload.md` | A rule that holds "in `tauri-admin`" |
-| `docs/study-tracker-plan.md` | The Curriculum tab is in the "Tauri admin panel" |
+| `docs/study-tracker-plan.md` *(removed in wave-6 cleanup)* | The Curriculum tab is in the "Tauri admin panel" |
 | `docs/environment.md` §3 | An orphan table of `tauri.conf.json` keys left behind by the removal rewrite |
 
 A documentation sweep on branch `docs/accuracy-sweep` corrects all of them against

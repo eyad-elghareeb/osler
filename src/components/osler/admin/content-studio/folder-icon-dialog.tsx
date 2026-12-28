@@ -99,7 +99,7 @@ export function FolderIconDialog({
               type="button"
               onClick={() => setQuery("")}
               aria-label={t("admin.studio.folderIcon.clearSearch")}
-              className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+              className="rounded-xs p-0.5 text-muted-foreground hover:text-foreground"
             >
               <X className="size-3.5" />
             </button>

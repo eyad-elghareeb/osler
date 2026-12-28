@@ -150,7 +150,7 @@ function PreviewChangeRow({
         </p>
       ) : (
         <div className="mt-1 grid grid-cols-[1fr_auto_1fr] items-start gap-1.5">
-          <div className="min-w-0 rounded border-s-2 border-destructive/50 bg-destructive-soft px-1.5 py-1">
+          <div className="min-w-0 rounded-xs border-s-2 border-destructive/50 bg-destructive-soft px-1.5 py-1">
             <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
               {t("admin.assistant.preview.before")}
             </p>
@@ -159,7 +159,7 @@ function PreviewChangeRow({
             </p>
           </div>
           <ArrowRight className="rtl-flip-x mt-3 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <div className="min-w-0 rounded border-s-2 border-success/60 bg-success-soft px-1.5 py-1">
+          <div className="min-w-0 rounded-xs border-s-2 border-success/60 bg-success-soft px-1.5 py-1">
             <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
               {t("admin.assistant.preview.after")}
             </p>
@@ -830,7 +830,7 @@ export function AdminAssistantWindow() {
                 <pre
                   dir="ltr"
                   style={{ unicodeBidi: "isolate", overflowWrap: "anywhere" }}
-                  className="mt-1.5 rounded bg-background/60 p-2 text-start text-[11px] leading-snug whitespace-pre-wrap break-words"
+                  className="mt-1.5 rounded-xs bg-background/60 p-2 text-start text-[11px] leading-snug whitespace-pre-wrap break-words"
                 >
                   {assistant.proposal.call.name}(
                   {JSON.stringify(redactProposalArgsForDisplay(assistant.proposal.call.arguments), null, 2)})
@@ -840,7 +840,7 @@ export function AdminAssistantWindow() {
               <pre
                 dir="ltr"
                 style={{ unicodeBidi: "isolate", overflowWrap: "anywhere" }}
-                className="mt-2 rounded bg-background/60 p-2 text-start text-[11px] leading-snug whitespace-pre-wrap break-words"
+                className="mt-2 rounded-xs bg-background/60 p-2 text-start text-[11px] leading-snug whitespace-pre-wrap break-words"
               >
                 {assistant.proposal.call.name}(
                 {JSON.stringify(redactProposalArgsForDisplay(assistant.proposal.call.arguments), null, 2)})

@@ -170,7 +170,7 @@ export const MarksPanel = React.memo(function MarksPanel({ rows, open, dock, onT
       style={marksPanelStyle(dock)}
       className={cn(
         BAR_MATERIAL,
-        "absolute z-10 flex max-h-[70dvh] w-72 flex-col overflow-hidden rounded-[20px] outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "absolute z-10 flex max-h-[70dvh] w-72 flex-col overflow-hidden rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring",
         // Beside a side-docked bar the panel gives up the bar's width
         // too, or a phone screen cannot hold both.
         isVerticalDock(dock) ? "max-w-[calc(100vw-5.75rem)]" : "max-w-[calc(100vw-1.5rem)]",

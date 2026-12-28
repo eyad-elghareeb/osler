@@ -42,8 +42,9 @@ The native app carries its own set under `native-instance-manager/`: `AGENTS.md`
 - **`docs/security.md`**, **`docs/api-reference.md`**, **`docs/mcp.md`**,
   **`docs/deployment.md`**, **`docs/hosting.md`**, **`docs/cloudflare-backend.md`**,
   **`docs/cloudflare-adoption.md`**, **`docs/admin-guide.md`**,
-  **`docs/routing-migration-plan.md`**: updated for the new routes, keys, gates and
-  flows.
+  **`docs/routing-migration-plan.md`** *(since removed in the wave-6 cleanup;
+  current routing is in `docs/cloudflare-static-worker.md` and `docs/security.md`)*:
+  updated for the new routes, keys, gates and flows.
 - **`1cfc609b`** rewrote every statement about the origin rule in the docs to
   describe the rule the code uses, because several had drifted from it.
 

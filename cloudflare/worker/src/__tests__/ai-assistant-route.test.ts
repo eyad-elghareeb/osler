@@ -90,7 +90,7 @@ function harness(opts: { isAdmin?: boolean; script?: Array<Record<string, unknow
         .run();
       return { ok: true };
     },
-    getConfig: async () => ({ siteName: "Osler" }),
+    getConfig: async () => ({ site: { name: "Osler" } }),
     putConfig: async (_env: any, cfg: Record<string, unknown>) => {
       configWrites.push(cfg);
     },
@@ -279,7 +279,7 @@ describe("POST /v1/admin/ai/assistant", () => {
   });
 
   it("proposes a write and does not perform it", async () => {
-    const h = harness({ script: [readCall("update_config", { config: { siteName: "Osler Two" } })] });
+    const h = harness({ script: [readCall("update_config", { config: { site: { name: "Osler Two" } } })] });
     const response = await handleAiRoutes(
       withBody(h.ctx, "/v1/admin/ai/assistant", { messages: [{ role: "user", content: "rename the site" }] }),
     );
@@ -288,7 +288,7 @@ describe("POST /v1/admin/ai/assistant", () => {
     expect(response!.status).toBe(200);
     expect(body.kind).toBe("proposal");
     expect(body.tool).toBe("update_config");
-    expect(body.args).toEqual({ config: { siteName: "Osler Two" } });
+    expect(body.args).toEqual({ config: { site: { name: "Osler Two" } } });
     expect(body.summary.toLowerCase()).toContain("update");
     expect(body.token).toContain(".");
     // The card's before/after: the current site name beside the proposed
@@ -296,7 +296,7 @@ describe("POST /v1/admin/ai/assistant", () => {
     expect(body.preview.kind).toBe("update");
     expect(body.preview.currentAvailable).toBe(true);
     expect(body.preview.changes).toContainEqual({
-      label: "config.siteName",
+      label: "config.site.name",
       before: "Osler",
       after: "Osler Two",
     });
@@ -359,7 +359,7 @@ describe("POST /v1/admin/ai/assistant with stream: true", () => {
   });
 
   it("streams a proposal as the closing result and runs no write", async () => {
-    const h = harness({ script: [readCall("update_config", { config: { siteName: "Osler Two" } })] });
+    const h = harness({ script: [readCall("update_config", { config: { site: { name: "Osler Two" } } })] });
     const response = await handleAiRoutes(
       withBody(h.ctx, "/v1/admin/ai/assistant", {
         messages: [{ role: "user", content: "rename the site" }],
@@ -377,7 +377,7 @@ describe("POST /v1/admin/ai/assistant with stream: true", () => {
     expect(closing.result.kind).toBe("proposal");
     expect(closing.result.tool).toBe("update_config");
     expect(closing.result.preview.changes).toContainEqual({
-      label: "config.siteName",
+      label: "config.site.name",
       before: "Osler",
       after: "Osler Two",
     });
@@ -410,7 +410,7 @@ describe("POST /v1/admin/ai/assistant with stream: true", () => {
 
 describe("POST /v1/admin/ai/assistant/confirm", () => {
   it("runs exactly the call the token was signed for", async () => {
-    const h = harness({ script: [readCall("update_config", { config: { siteName: "Osler Two" } })] });
+    const h = harness({ script: [readCall("update_config", { config: { site: { name: "Osler Two" } } })] });
     const proposed = await handleAiRoutes(
       withBody(h.ctx, "/v1/admin/ai/assistant", { messages: [{ role: "user", content: "rename the site" }] }),
     );
@@ -423,7 +423,7 @@ describe("POST /v1/admin/ai/assistant/confirm", () => {
 
     expect(confirmed!.status).toBe(200);
     expect(body.ok).toBe(true);
-    expect(h.configWrites).toEqual([{ siteName: "Osler Two" }]);
+    expect(h.configWrites).toEqual([{ site: { name: "Osler Two" } }]);
     const writeAudit = h.audits.find((row) => row.detail?.kind === "write");
     expect(writeAudit?.detail).toMatchObject({ assistant: true, confirmed: true, tool: "update_config" });
   });
@@ -459,7 +459,7 @@ describe("POST /v1/admin/ai/assistant/confirm", () => {
       userId: "admin-1",
       scope: "admin",
       tool: "update_config",
-      args: { config: { siteName: "Something else" } },
+      args: { config: { site: { name: "Something else" } } },
       argsHash: "not-the-hash-of-those-args",
       exp: Date.now() + 60_000,
     });
@@ -469,7 +469,7 @@ describe("POST /v1/admin/ai/assistant/confirm", () => {
   });
 
   it("refuses a replay of the same confirmation", async () => {
-    const h = harness({ script: [readCall("update_config", { config: { siteName: "Osler Two" } })] });
+    const h = harness({ script: [readCall("update_config", { config: { site: { name: "Osler Two" } } })] });
     const proposed = await handleAiRoutes(
       withBody(h.ctx, "/v1/admin/ai/assistant", { messages: [{ role: "user", content: "rename the site" }] }),
     );
@@ -487,7 +487,7 @@ describe("POST /v1/admin/ai/assistant/confirm", () => {
   });
 
   it("does not run a write it cannot audit", async () => {
-    const h = harness({ script: [readCall("update_config", { config: { siteName: "Osler Two" } })] });
+    const h = harness({ script: [readCall("update_config", { config: { site: { name: "Osler Two" } } })] });
     const proposed = await handleAiRoutes(
       withBody(h.ctx, "/v1/admin/ai/assistant", { messages: [{ role: "user", content: "rename the site" }] }),
     );
@@ -553,7 +553,7 @@ describe("undo: an inverse proposal, confirmed the same way", () => {
 
   it("offers no undo for a non-reversible action", async () => {
     const h = harness();
-    const proposal = await propose(h, "update_config", { config: { siteName: "Osler Two" } });
+    const proposal = await propose(h, "update_config", { config: { site: { name: "Osler Two" } } });
     const executed = await confirm(h, proposal.token);
     expect(executed.status).toBe(200);
     expect(executed.body.undo).toBeNull();

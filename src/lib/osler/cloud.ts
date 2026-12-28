@@ -297,6 +297,11 @@ export async function registerCloudAccount(input: {
   turnstileToken?: string;
   /** Required on an invite-only instance; ignored where registration is open. */
   inviteCode?: string;
+  /** The batch the student picked; the Worker validates it against the
+   *  registry and refuses a pick that is not on offer. An invite code
+   *  decides instead when one is supplied. */
+  cohortId?: string;
+  semesterId?: string;
 }): Promise<CloudSession | { ok: boolean; verifySent: boolean }> {
   const res = await request<AuthResponse & { ok?: boolean; verifySent?: boolean }>("/v1/auth/register", { method: "POST", body: JSON.stringify(input) });
   // Email signups get no session until they verify — only persist when the
@@ -340,6 +345,19 @@ export interface GuestCohortOption {
 export async function fetchGuestCohorts(): Promise<GuestCohortOption[]> {
   try {
     const result = await request<{ cohorts?: GuestCohortOption[] }>("/v1/cohorts");
+    return Array.isArray(result.cohorts) ? result.cohorts : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Batches a new account may choose (GET /v1/auth/signup-cohorts):
+ *  active listed batches — guest-open does not gate enrolment, and a
+ *  group cohort is never a signup pick. Empty hides the picker and
+ *  registration lands in the default batch, as it always did. */
+export async function fetchSignupCohorts(): Promise<GuestCohortOption[]> {
+  try {
+    const result = await request<{ cohorts?: GuestCohortOption[] }>("/v1/auth/signup-cohorts");
     return Array.isArray(result.cohorts) ? result.cohorts : [];
   } catch {
     return [];
@@ -588,7 +606,13 @@ export async function requestAddressCode(session: CloudSession): Promise<{ ok: b
   return request<{ ok: boolean; retryAfterMs?: number }>("/v1/account/address-code", { method: "POST", body: JSON.stringify({}) }, session.token);
 }
 
-export function startGoogleLogin(returnTo?: string, inviteCode?: string): void {
+export function startGoogleLogin(
+  returnTo?: string,
+  inviteCode?: string,
+  /** The batch/semester picked on the register form, parked on the OAuth
+   *  state so a Google sign-up enrols where the student chose. */
+  choice?: { cohortId?: string; semesterId?: string },
+): void {
   if (typeof window === "undefined") return;
   const config = getConfig();
   // Same-origin absolute URLs only — the Worker also pins returnTo to
@@ -612,8 +636,10 @@ export function startGoogleLogin(returnTo?: string, inviteCode?: string): void {
   // An invite-only instance needs the code to travel with the OAuth state: the
   // start route validates it before any round trip to Google.
   const invite = inviteCode?.trim() ? `&invite=${encodeURIComponent(inviteCode.trim())}` : "";
+  const cohort = choice?.cohortId ? `&cohort=${encodeURIComponent(choice.cohortId)}` : "";
+  const semester = choice?.semesterId ? `&semester=${encodeURIComponent(choice.semesterId)}` : "";
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-  window.location.assign(`${apiUrl}/v1/auth/google/start?returnTo=${encodeURIComponent(returnUrl)}${invite}`);
+  window.location.assign(`${apiUrl}/v1/auth/google/start?returnTo=${encodeURIComponent(returnUrl)}${invite}${cohort}${semester}`);
 }
 
 export async function consumeGoogleLogin(ticket: string): Promise<CloudSession> {
@@ -1371,6 +1397,48 @@ export interface CloudAccount {
 
 export async function getCloudAccount(session: CloudSession): Promise<CloudAccount> {
   return request<CloudAccount>("/v1/auth/me", { method: "GET" }, session.token);
+}
+
+/** Whether this session may open the admin panel through a scoped staff
+ *  grant (batch_admin / cohort content_admin) rather than a staff role.
+ *  The role on the local session cannot say so — a grant holder may carry
+ *  the plain student role — and the Worker computes the capability from
+ *  live grants, so the profile menu asks /v1/admin/me when it opens and
+ *  only then: no request rides every page load for the students who will
+ *  never see the entry, and a 403 (student, guest) simply keeps it hidden.
+ *  Memoized per token for 30s, like fetchMyCohorts, so reopening the menu
+ *  does not refetch while a fresh grant or revoke still lands quickly.
+ *  This is an entrance affordance only; the admin route guard and every
+ *  /v1/admin endpoint re-verify access on the server. */
+const ADMIN_ACCESS_MEMO_MS = 30_000;
+let adminAccessMemo: { token: string; at: number; value: boolean } | null = null;
+let adminAccessInFlight: { token: string; promise: Promise<boolean> } | null = null;
+
+export async function fetchAdminPanelAccess(): Promise<boolean> {
+  const session = readCloudSession();
+  if (!session?.token) return false;
+  const token = session.token;
+  if (adminAccessMemo?.token === token && Date.now() - adminAccessMemo.at < ADMIN_ACCESS_MEMO_MS) {
+    return adminAccessMemo.value;
+  }
+  if (adminAccessInFlight?.token === token) return adminAccessInFlight.promise;
+  const promise = (async (): Promise<boolean> => {
+    let value = false;
+    try {
+      const identity = await request<{ capabilities?: { manageContent?: unknown } }>(
+        "/v1/admin/me", { method: "GET" }, token,
+      );
+      value = identity.capabilities?.manageContent === true;
+    } catch {
+      value = false;
+    } finally {
+      if (adminAccessInFlight?.token === token) adminAccessInFlight = null;
+    }
+    adminAccessMemo = { token, at: Date.now(), value };
+    return value;
+  })();
+  adminAccessInFlight = { token, promise };
+  return promise;
 }
 
 export interface AccountUpdateResult extends CloudAccount {
@@ -3072,11 +3140,25 @@ export async function answerD1Question(bankId: string, questionId: string, chose
 /** ── Web Push ──
  * The subscription lives in the browser (PushManager) and its endpoint
  * on the Worker; these are the only calls the settings UI makes. */
+export interface AdminPushEvents {
+  ticketCreated: boolean;
+  ticketReply: boolean;
+  userRegistered: boolean;
+  userLogin: boolean;
+  semesterRequest: boolean;
+  questionFlagged: boolean;
+}
 export interface PushConfig {
   enabled: boolean;
   publicKey: string | null;
   subscriptions: number;
   preferences: { contentEnabled: boolean; reviewEnabled: boolean; reminderTime: string | null; timezone: string | null } | null;
+  /** Per-event admin alerts; null for students. Content staff hold
+   *  the question-flag alert even without a people queue. */
+  adminEvents: AdminPushEvents | null;
+  /** Which toggles to offer: content-only staff get question flags
+   *  only. Absent on an older Worker — offer everything. */
+  adminEventKinds?: Array<keyof AdminPushEvents>;
 }
 export async function pushConfig(): Promise<PushConfig> {
   return requestWithAuthRetry<PushConfig>("/v1/push/config", { method: "GET" });
@@ -3136,6 +3218,13 @@ export async function reconcilePushSubscription(): Promise<void> {
   }
 }
 
+export async function pushSaveAdminPreferences(toggles: Partial<AdminPushEvents>): Promise<AdminPushEvents> {
+  const result = await requestWithAuthRetry<{ ok: boolean; adminEvents: AdminPushEvents }>("/v1/push/admin-preferences", {
+    method: "PUT",
+    body: JSON.stringify(toggles),
+  });
+  return result.adminEvents;
+}
 export async function pushTest(): Promise<{ ok: boolean; sent: number }> {
   return requestWithAuthRetry("/v1/push/test", { method: "POST" });
 }

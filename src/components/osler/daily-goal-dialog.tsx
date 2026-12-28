@@ -90,7 +90,7 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget, anchorRef }
                   className={cn(
                     "p-3 rounded-xl border text-start transition-[border-color,box-shadow,background-color,transform,width] flex flex-col justify-between h-20",
                     active
-                      ? "border-primary bg-primary/10 text-primary-bright shadow-sm"
+                      ? "border-primary bg-primary/10 text-primary-bright shadow-e1"
                       : "border-border bg-card hover:border-border/80 text-foreground"
                   )}
                 >

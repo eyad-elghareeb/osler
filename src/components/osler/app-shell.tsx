@@ -26,7 +26,7 @@ import { OslerMark } from "@/components/osler/osler-mark";
 import { applyExperimentFromUrl } from "@/lib/osler/experimental";
 import { usePaidProtection } from "@/lib/osler/paid-protection";
 
-import { getSyncStatus, readCloudSession, syncGeminiKeyFromCloud, type CloudSession, type CloudSyncStatus } from "@/lib/osler/cloud";
+import { fetchAdminPanelAccess, getSyncStatus, readCloudSession, syncGeminiKeyFromCloud, type CloudSession, type CloudSyncStatus } from "@/lib/osler/cloud";
 
 import {
   DropdownMenu,
@@ -564,10 +564,11 @@ export function AppShell({ children }: AppShellProps) {
   // An instance can switch the QBank hub off entirely (quiz, bank, written and
   // exams all disabled); the tab goes with it.
   const qbankAvailable = useViewAvailable("qbank");
-  // Admins (and content admins) get a topbar shortcut to /admin. The role
-  // comes from the local cloud session — the admin APIs re-verify it on
-  // every request, so this is purely an entrance affordance.
-  const isAdminUser = isStaffRole(cloudSession?.user.role);
+  // The admin entrance lives inside the profile menu (UserMenu), never in
+  // the top bar, so a screenshot of the app shows no admin affordance. The
+  // staff role comes from the local cloud session; scoped grant holders
+  // are resolved lazily when the menu opens. Either way the admin APIs
+  // re-verify access on every request — this only draws the entrance.
   // The Learn tab is highlighted while inside any Learn-hub sub-view
   // (learn hub itself, library, flashcards, osce, videos).
   const isLearnActive = LEARN_SUBVIEWS.has(view);
@@ -588,7 +589,7 @@ export function AppShell({ children }: AppShellProps) {
         {t("a11y.skipToContent")}
       </a>
       {/* Top bar — desktop only on mobile. The mobile layout uses the
-          scroll-away two-row top bar (logo/shield/avatar + search pill)
+          scroll-away two-row top bar (logo/avatar + search pill)
           plus the 4-tab
           bottom bar, so this header is hidden to reclaim screen space.
           The header stays mounted (just CSS-hidden) so the global search
@@ -686,7 +687,7 @@ export function AppShell({ children }: AppShellProps) {
                   <span className="flex-1 text-start truncate min-w-0">
                     {searchPlaceholder}
                   </span>
-                  <kbd className="hidden xl:inline-flex items-center gap-0.5 text-2xs px-1.5 py-0.5 rounded border border-border bg-background/60 font-mono shrink-0">
+                  <kbd className="hidden xl:inline-flex items-center gap-0.5 text-2xs px-1.5 py-0.5 rounded-xs border border-border bg-background/60 font-mono shrink-0">
                     Ctrl+K
                   </kbd>
                 </button>
@@ -705,28 +706,8 @@ export function AppShell({ children }: AppShellProps) {
             </Popover>
           </div>
 
-          {/* Right section: admin shortcut + cloud sync + PWA + user menu */}
+          {/* Right section: cloud sync + PWA + user menu */}
           <div className="flex items-center gap-2 shrink-0">
-            {/* Admin panel shortcut — only surfaced to admins/content admins.
-             * Access itself is enforced by the admin route guard + the
-             * Worker's role checks on every /v1/admin endpoint; this button
-             * merely hides the entrance for normal users. */}
-            {/* Default Link prefetching is OFF here on purpose: with a static
-                export the /admin prefetch payload doesn't exist, so the
-                prefetch 404s (wasted request + console noise) and warms
-                nothing — entering /admin cold-loads its chunks either way. */}
-            {isAdminUser && (
-              <Link
-                href="/admin"
-                prefetch={false}
-                onClick={() => haptic("selection")}
-                aria-label={t("nav.adminPanel")}
-                title={t("nav.adminPanel")}
-                className="flex items-center gap-1.5 h-8 px-2 rounded-md border border-border bg-muted/40 hover:bg-muted/60 active:bg-muted/80 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
-              >
-                <ShieldCheck className="size-3.5 text-primary" />
-              </Link>
-            )}
             {cloudSession && (
               <button
                 onClick={() => navigate("settings", { section: "account" })}
@@ -816,7 +797,7 @@ export function AppShell({ children }: AppShellProps) {
         ref={mainRef}
         className="flex-1 min-h-0 relative overflow-hidden flex flex-col pt-[var(--osler-top-inset,0px)] md:pt-0 outline-none"
       >
-        {/* Mobile scroll-away top bar — two rows (logo/shield/avatar over
+        {/* Mobile scroll-away top bar — two rows (logo/avatar over
             a full-width search pill) that hide when the user scrolls down
             and reappear on scroll up. Instagram-style collapse. Desktop
             uses the full top bar above. */}
@@ -826,7 +807,6 @@ export function AppShell({ children }: AppShellProps) {
           username={username}
           syncStatus={syncStatus}
           isDark={isDark}
-          isAdminUser={isAdminUser}
           onSearchOpen={() => setSearchOpen(true)}
           onToggleTheme={toggleTheme}
           onSignOut={logout}
@@ -962,7 +942,13 @@ function NavButton({
 
 /**
  * UserMenu — the avatar dropdown (Profile, Settings, Theme toggle, Sign out)
- * shared by the desktop top bar and the mobile scroll-away bar.
+ * shared by the desktop top bar and the mobile scroll-away bar. The admin
+ * panel entrance lives here and nowhere else in the chrome: staff roles
+ * (admin, content_admin) see it at once, a scoped staff-grant holder
+ * (batch_admin / cohort content_admin, who may carry the student role)
+ * sees it once the lazy capability probe answers, and students and guests
+ * never see it. Keeping it behind the avatar means screenshots of the app
+ * carry no admin affordance.
  */
 function UserMenu({
   cloudSession,
@@ -986,11 +972,27 @@ function UserMenu({
   const { navigate } = useOslerRouter();
   const { unread } = useNotifications();
   const [notifOpen, setNotifOpen] = React.useState(false);
+  const staffRole = isStaffRole(cloudSession?.user.role);
+  // Keyed by user id, never a bare boolean: the shell stays mounted across
+  // sign-out/sign-in, and one account's grant must not draw the entry for
+  // the next account (or for a guest) on the same device.
+  const [scopedAdminFor, setScopedAdminFor] = React.useState<string | null>(null);
+  // A grant can be given or revoked while the app sits open, and the probe
+  // memoizes for 30s, so re-ask on every open rather than once on mount —
+  // and only on open, so students who never open the menu pay no request.
+  const handleMenuOpenChange = React.useCallback((open: boolean) => {
+    if (!open || staffRole || !cloudSession) return;
+    const userId = cloudSession.user.id;
+    void fetchAdminPanelAccess().then((allowed) => {
+      setScopedAdminFor(allowed ? userId : null);
+    });
+  }, [staffRole, cloudSession]);
+  const showAdminEntry = staffRole || (cloudSession != null && scopedAdminFor === cloudSession.user.id);
   // Avatar initials are visible text — fold them into the accessible name so
   // voice control ("click Profile P E") matches what sighted users see.
   const initials = (cloudSession?.user.displayName || username || "U").slice(0, 2).toUpperCase();
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={handleMenuOpenChange}>
       <DropdownMenuTrigger asChild>
         <button
           aria-label={`${t("nav.profile")} (${initials})${unread > 0 ? ` — ${unread} ${t("nav.notifications")}` : ""}`}
@@ -1040,6 +1042,21 @@ function UserMenu({
           <UserIcon className="size-4 me-2" />
           {t("nav.profile")}
         </DropdownMenuItem>
+        {showAdminEntry && (
+          <DropdownMenuItem asChild className="cursor-pointer">
+            {/* Default Link prefetching is OFF on purpose: with a static
+                export the /admin prefetch payload doesn't exist, so the
+                prefetch 404s (wasted request + console noise) and warms
+                nothing — entering /admin cold-loads its chunks either way.
+                asChild keeps the real link inside the menu item, so arrow
+                keys, typeahead and Enter reach the panel exactly as they
+                reach every other entry. */}
+            <Link href="/admin" prefetch={false} onClick={() => haptic("selection")}>
+              <ShieldCheck className="size-4 me-2" />
+              {t("nav.adminPanel")}
+            </Link>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem
           className="cursor-pointer"
           onClick={() => navigate("settings")}
@@ -1069,8 +1086,8 @@ function UserMenu({
 
 /**
  * MobileScrollAwayBar — two-row phone top bar (owner-chosen mockup,
- * option 3): row one is the logo + name with the admin shield and avatar
- * at the end, row two is a full-width search pill. Cloud sync (sm+) and
+ * option 3): row one is the logo + name with the avatar at the end, row
+ * two is a full-width search pill. Cloud sync (sm+) and
  * the PWA install button keep their row-one places when they appear, so
  * no affordance is lost to the new shape. Hides when the user scrolls
  * down and reappears on scroll up (Instagram-style collapse).
@@ -1089,7 +1106,6 @@ function MobileScrollAwayBar({
   username,
   syncStatus,
   isDark,
-  isAdminUser = false,
   onSearchOpen,
   onToggleTheme,
   onSignOut,
@@ -1100,8 +1116,6 @@ function MobileScrollAwayBar({
   username?: string | null;
   syncStatus: CloudSyncStatus;
   isDark: boolean;
-  /** Admins get the same shield shortcut the desktop top bar shows. */
-  isAdminUser?: boolean;
   onSearchOpen: () => void;
   onToggleTheme: () => void;
   onSignOut: () => void;
@@ -1197,7 +1211,7 @@ function MobileScrollAwayBar({
           in globals.css
           carries the same sum for the scroller reserve beneath the bar. */}
       <div className="osler-titlebar-safe-x flex flex-col gap-2 px-4 pt-2 pb-3">
-        {/* Row one: logo + name at the start, shield + avatar at the end. */}
+        {/* Row one: logo + name at the start, avatar at the end. */}
         <div className="h-11 flex items-center gap-1">
           <button
             onClick={() => navigate("dashboard")}
@@ -1223,23 +1237,6 @@ function MobileScrollAwayBar({
               <span className={cn("size-2 rounded-full shrink-0", syncStatus === "synced" ? "bg-success" : syncStatus === "syncing" ? "bg-warning animate-pulse" : syncStatus === "error" ? "bg-destructive" : "bg-muted")} />
               <Cloud className="size-3.5 text-muted-foreground" />
             </button>
-          )}
-
-          {/* Admin panel shortcut — plain shield, as in the mockup; the
-              44px box keeps the touch target the bordered pill had.
-              Access itself is enforced by the admin route guard + the
-              Worker's role checks; this merely surfaces the entrance. */}
-          {isAdminUser && (
-            <Link
-              href="/admin"
-              prefetch={false}
-              onClick={() => haptic("selection")}
-              aria-label={t("nav.adminPanel")}
-              title={t("nav.adminPanel")}
-              className="flex items-center justify-center size-11 rounded-full hover:bg-muted/60 active:bg-muted/80 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
-            >
-              <ShieldCheck className="size-5 text-foreground" />
-            </Link>
           )}
 
           {/* PWA install */}

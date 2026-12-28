@@ -17,6 +17,7 @@ import { bodyFallback, BodyRefusalError, json, readJsonBody } from "./http";
 import { b64url, now, parseIntParam, sha256, timingSafeEqual } from "./core";
 import { sha1Hex } from "./publish-guard";
 import { asTicketSource } from "./support-ticket-sources";
+import { notifyAdmins } from "./admin-push";
 import { supportThreadsWithMessages } from "./support-threads";
 import { deletionGuardSql, insertUnlessDeleting } from "./mcp/auth";
 import {
@@ -356,7 +357,7 @@ export function parseSupportTicketCreate(body: unknown): { ok: true; value: Supp
   };
 }
 
-export async function handleSupportTicketCreate(request: Request, env: Env, session: Session | null, origin: string, log: Logger): Promise<Response> {
+export async function handleSupportTicketCreate(request: Request, env: Env, session: Session | null, origin: string, log: Logger, waitUntil?: (work: Promise<unknown>) => void): Promise<Response> {
   let body: any;
   try {
     body = await readJsonBody(request, TICKET_BODY_MAX_BYTES);
@@ -533,6 +534,19 @@ export async function handleSupportTicketCreate(request: Request, env: Env, sess
     log.error("support ticket insert failed", { error: String(error?.message || "") });
     return json({ error: "Could not file the ticket" }, 500, origin, log);
   }
+  // The ticket has landed; tell the instance admins who asked for it
+  // (admin-push.ts). A follow-up on an existing thread is a reply, a
+  // fresh thread is a new ticket — separate toggles. The idempotent
+  // retry above returns before this, so a re-filed receipt never
+  // buzzes twice. Best-effort and off the response path.
+  const alert = notifyAdmins(env, joiningExistingThread ? "ticketReply" : "ticketCreated", {
+    cohortId: env.COHORT ?? null,
+    subjectUserId: session?.user.id ?? null,
+    excludeUserId: session?.user.id ?? null,
+    detail: ticketNo != null ? `#${ticketNo} ${subject}` : subject,
+    navigate: "/admin/tickets/",
+  }).catch(() => {});
+  if (waitUntil) waitUntil(alert);
   return json({ ok: true, id: ticketId, threadId, ...(ticketNo != null ? { ticketNo } : {}), ...(accessToken ? { accessToken } : {}) }, 200, origin, log);
 }
 

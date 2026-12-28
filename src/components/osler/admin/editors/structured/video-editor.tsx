@@ -326,7 +326,7 @@ const VideoRow = React.memo(function VideoRow({
                         <img
                           src={youTubeThumb(ytId)}
                           alt={t("admin.structured.thumbnailPreview")}
-                          className="h-12 rounded border border-border"
+                          className="h-12 rounded-xs border border-border"
                           onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
                           decoding="async" loading="lazy"
                         />

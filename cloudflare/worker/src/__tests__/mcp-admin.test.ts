@@ -442,6 +442,6 @@ describe("grant_staff membership boundary", () => {
     });
     const r = await call(ctx, "update_user", { id: "u-out", role: "content_admin" });
     expect(r.isError).toBeUndefined();
-    expect(r.structuredContent.granted).toEqual({ role: "content_admin", cohortId: "b2" });
+    expect(r.structuredContent.granted).toEqual({ role: "content_admin", cohortId: "b2", semesterId: null });
   });
 });

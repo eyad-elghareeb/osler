@@ -120,6 +120,8 @@ export function HomeView({
   // and coming back reopens the same folder instead of the root (the tab
   // itself unmounts on every switch).
   const [contentFolders, setContentFolders] = React.useState<ContentTreeNode[]>([]);
+  // A question-bank card tapped in Content: Custom opens with it ticked.
+  const [pendingBankId, setPendingBankId] = React.useState<string | null>(null);
   const appliedFolderUidRef = React.useRef<string | null>(null);
   const [exportDialogOpen, setExportDialogOpen] = React.useState(false);
   const [contextMenuNode, setContextMenuNode] = React.useState<ContentTreeNode | null>(null);
@@ -548,6 +550,10 @@ export function HomeView({
                     onPickForCreateTest={onPickForCreateTest}
                     selectedFolders={contentFolders}
                     onSelectedFoldersChange={setContentFolders}
+                    onOpenQuestionBank={(bankId) => {
+                      setPendingBankId(bankId);
+                      onHomeTabChange("create");
+                    }}
                     footer={nextActionStrip}
                   />
                 </div>
@@ -564,6 +570,8 @@ export function HomeView({
                       onSetQuestionLimit={onSetQuestionLimit}
                       initialSourceUid={pendingCreateTestSourceUid}
                       onConsumeInitialSource={onClearPendingCreateTestSource}
+                      initialBankId={pendingBankId}
+                      onConsumeInitialBank={() => setPendingBankId(null)}
                       onStartCustomSession={onStartCustomSession}
                     />
                     {nextActionStrip}

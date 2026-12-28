@@ -383,7 +383,7 @@ export const qbankSpec = {
   role: "student",
   flows: [
     {
-      name: "a D1 bank launches from Custom with a topic selector into the quiz view",
+      name: "a question bank card in Content opens Custom preselected, with a topic selector into the quiz view",
       covers: ["/qbank"],
       role: "student",
       route: "/qbank",
@@ -391,12 +391,23 @@ export const qbankSpec = {
       async run({ page }) {
         const shots = [];
         await page.setViewportSize({ width: 1280, height: 900 });
-        await page.goto(`${BASE}/qbank/?tab=create`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        // The bank is a card in the Content tab; tapping it goes straight
+        // to Custom with the bank already ticked.
+        await page.goto(`${BASE}/qbank/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const bankCard = page.locator('[data-slot="question-bank-card"]').first();
+        await bankCard.waitFor({ timeout: 60_000 });
+        const contentText = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+        if (/\bD1\b/.test(contentText)) throw new Error("the Content tab shows the storage name to the student");
+        await bankCard.getByRole("button", { name: /E2E Bank/ }).click({ timeout: 10_000 });
         const builder = page.locator('[data-slot="d1-custom-builder"]').first();
         await builder.waitFor({ timeout: 60_000 });
         await builder.scrollIntoViewIfNeeded().catch(() => {});
-        // Pick the bank: its topic tree loads with counts.
-        await builder.getByRole("checkbox", { name: "E2E Bank" }).click({ timeout: 10_000 });
+        const bankBox = builder.getByRole("checkbox", { name: "E2E Bank" });
+        if ((await bankBox.getAttribute("aria-checked")) !== "true") {
+          throw new Error("arriving from the Content card did not preselect the bank in Custom");
+        }
+        const customText = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+        if (/\bD1\b/.test(customText)) throw new Error("the Custom tab shows the storage name to the student");
         await builder.getByText("Cardiology").first().waitFor({ timeout: 15_000 });
         const treeText = (await builder.innerText()).replace(/\s+/g, " ");
         if (!/Cardiology \(2\)/.test(treeText) || !/Neurology \(1\)/.test(treeText)) {

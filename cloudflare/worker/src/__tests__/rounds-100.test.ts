@@ -31,10 +31,12 @@ import { validateEngineSettings } from "../engine-gate";
 import { validateInstanceConfig } from "../worker-plan";
 import rawAdmin from "../admin.ts?raw";
 import rawTools from "../mcp/tools.ts?raw";
+import rawConfigValidation from "../config-validation.ts?raw";
 import { sourceText } from "./source-text";
 
 const admin = sourceText(rawAdmin);
 const tools = sourceText(rawTools);
+const configValidation = sourceText(rawConfigValidation);
 
 const VALID_BILLING = {
   plans: [
@@ -210,8 +212,12 @@ describe("the whole config document refuses a reinterpreted worker section", () 
   });
 
   it("both config doors and the billing route enforce it", () => {
-    expect(admin).toContain("validateInstanceConfig(");
+    // Both doors run the one shared document validator, which is where
+    // validateInstanceConfig now lives — a door that grows its own subset
+    // again fails here.
+    expect(admin).toContain("validateConfigDocument(");
     expect(admin).toContain("validateBillingSettings(");
-    expect(tools).toContain("validateInstanceConfig(");
+    expect(tools).toContain("validateConfigDocument(");
+    expect(configValidation).toContain("validateInstanceConfig(");
   });
 });

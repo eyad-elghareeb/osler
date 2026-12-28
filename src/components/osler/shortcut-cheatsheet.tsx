@@ -90,7 +90,7 @@ export function ShortcutCheatsheet() {
                   <div key={row.id} className="flex items-center justify-between gap-3 text-sm">
                     <dt className="text-muted-foreground min-w-0 truncate">{row.label}</dt>
                     <dd className="shrink-0">
-                      <kbd className="px-2 py-0.5 rounded border border-border bg-muted/50 text-xs font-mono tabular-nums">
+                      <kbd className="px-2 py-0.5 rounded-xs border border-border bg-muted/50 text-xs font-mono tabular-nums">
                         {row.keys}
                       </kbd>
                     </dd>

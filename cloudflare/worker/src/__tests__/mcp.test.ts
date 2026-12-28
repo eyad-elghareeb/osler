@@ -380,7 +380,7 @@ describe("MCP bulk_delete_content_objects", () => {
     const ctx = makeCtx({ env: { ...makeCtx().env, DB: db } as any });
     const r = await call(ctx, "tools/call", { name: "bulk_delete_content_objects", arguments: { ids: [ID_A] } });
     expect(r.result.structuredContent.ok).toBe(false);
-    expect(r.result.structuredContent.skipped[0].error).toMatch(/admin privilege/);
+    expect(r.result.structuredContent.skipped[0].error).toMatch(/publish rights in this cohort/);
   });
 });
 

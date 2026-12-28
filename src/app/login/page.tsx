@@ -91,7 +91,7 @@ function LoginContent() {
         <LoginScreen
           onLogin={handleLogin}
           cloudAuthError={
-            cloudAuthError === "google" || cloudAuthError === "email_claimed" || cloudAuthError === "invite"
+            cloudAuthError === "google" || cloudAuthError === "email_claimed" || cloudAuthError === "invite" || cloudAuthError === "cohort"
               ? cloudAuthError
               : undefined
           }

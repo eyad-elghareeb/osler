@@ -178,7 +178,7 @@ function TreeRow({ node, depth, expanded, selectedIds, searching, onToggle, onSe
         {/* Drop target overlay */}
         {dropActive && (
           <span className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-md bg-primary/10">
-            <span className="max-w-[90%] truncate rounded bg-primary px-2 py-0.5 text-2xs font-semibold text-primary-foreground">
+            <span className="max-w-[90%] truncate rounded-xs bg-primary px-2 py-0.5 text-2xs font-semibold text-primary-foreground">
               {t("admin.studio.dropOnFolder", { name: node.name })}
             </span>
           </span>

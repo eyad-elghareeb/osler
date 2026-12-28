@@ -68,6 +68,13 @@ export function CategoryRail({
 }: CategoryRailProps) {
   const { t } = useI18n();
 
+  const hasShortcuts = pinned.length > 0 || recent.length > 0 || pinnedFolders.length > 0;
+  const heading = (label: string) => (
+    <div className="px-1.5 pb-1 pt-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground first:pt-1">
+      {label}
+    </div>
+  );
+
   return (
     <nav
       aria-label={t("admin.studio.allCategories")}
@@ -76,6 +83,55 @@ export function CategoryRail({
         className,
       )}
     >
+      {/* Categories first — the rail's one job. Shortcuts (pinned, recent,
+          pinned folders) sit below under their own heading instead of
+          pushing the categories down the rail. */}
+      {heading(t("admin.studio.categories"))}
+      <CategoryTile
+        active={activeFolder === null}
+        onClick={() => onSelect("")}
+        icon={null}
+        label={t("admin.studio.allCategories")}
+        description={totalCount === 1 ? t("admin.studio.itemsOne") : t("admin.studio.items", { n: String(totalCount) })}
+        count={totalCount}
+        accent="slate"
+      />
+      {CATEGORIES.map((cat) => (
+        <CategoryTile
+          key={cat.folder}
+          active={activeFolder === cat.folder}
+          onClick={() => onSelect(cat.folder)}
+          icon={cat.icon}
+          label={t(cat.labelKey as any)}
+          description={t(cat.descKey as any)}
+          count={counts[cat.folder] ?? 0}
+          accent={cat.accent}
+          dropTarget={onDropFiles ? cat.folder : undefined}
+          dropLabel={t("admin.studio.dropOnFolder", { name: t(cat.labelKey as any) })}
+          onDropFiles={onDropFiles}
+        />
+      ))}
+      {onOpenBanks && (
+        <button
+          type="button"
+          onClick={() => { haptic("selection"); onOpenBanks(); }}
+          aria-pressed={banksActive}
+          className={cn(
+            "group flex w-full items-center gap-2 rounded-md border border-transparent p-1.5 text-start transition-colors hover:bg-muted/50 active:bg-muted",
+            banksActive && "border-primary/30 bg-primary/10",
+          )}
+        >
+          <span className="grid size-7 shrink-0 place-items-center rounded-md border border-border bg-background/60 text-primary">
+            <Database className="size-3.5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-2xs font-semibold">{t("admin.banks.title")}</span>
+            <span className="block truncate text-2xs text-muted-foreground">{t("admin.banks.railHint")}</span>
+          </span>
+        </button>
+      )}
+
+      {hasShortcuts && heading(t("admin.studio.shortcuts"))}
       {pinned.length > 0 && (
         <ShortcutGroup
           label={t("admin.studio.pinned")}
@@ -122,9 +178,6 @@ export function CategoryRail({
           )}
         />
       )}
-      {(pinned.length > 0 || recent.length > 0) && (
-        <div className="my-1 h-px bg-border/60" />
-      )}
       {pinnedFolders.length > 0 && (
         <PinnedFoldersGroup
           folders={pinnedFolders}
@@ -133,62 +186,6 @@ export function CategoryRail({
           onUnpinFolder={onUnpinFolder}
         />
       )}
-      {(pinnedFolders.length > 0) && (
-        <div className="my-1 h-px bg-border/60" />
-      )}
-      {/* All categories tile */}
-      <CategoryTile
-        active={activeFolder === null}
-        onClick={() => onSelect("")}
-        icon={null}
-        label={t("admin.studio.allCategories")}
-        description={totalCount === 1 ? t("admin.studio.itemsOne") : t("admin.studio.items", { n: String(totalCount) })}
-        count={totalCount}
-        accent="slate"
-      />
-
-      <div className="my-1 h-px bg-border/60" />
-
-      {onOpenBanks && (
-        <button
-          type="button"
-          onClick={onOpenBanks}
-          aria-pressed={banksActive}
-          className={cn(
-            "group flex w-full items-center gap-2 rounded-md border border-primary/30 bg-primary/5 p-2 text-start transition-colors hover:bg-primary/10 active:bg-primary/20",
-            banksActive && "bg-primary/15 ring-1 ring-inset ring-primary/40",
-          )}
-        >
-          <span className="grid size-7 shrink-0 place-items-center rounded bg-primary/15 text-primary">
-            <Database className="size-3.5" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="flex items-center gap-1.5">
-              <span className="truncate text-2xs font-semibold">{t("admin.banks.title")}</span>
-              <span className="rounded border border-primary/40 bg-primary/10 px-1 text-2xs font-bold uppercase leading-4 text-primary">D1</span>
-            </span>
-            <span className="block truncate text-2xs text-muted-foreground">{t("admin.banks.railHint")}</span>
-          </span>
-        </button>
-      )}
-
-      <div className="my-1 h-px bg-border/60" />
-
-      {CATEGORIES.map((cat) => (
-        <CategoryTile
-          key={cat.folder}
-          active={activeFolder === cat.folder}
-          onClick={() => onSelect(cat.folder)}
-          icon={cat.icon}
-          label={t(cat.labelKey as any)}
-          description={t(cat.descKey as any)}
-          count={counts[cat.folder] ?? 0}
-          accent={cat.accent}
-          dropTarget={onDropFiles ? cat.folder : undefined}
-          dropLabel={t("admin.studio.dropOnFolder", { name: t(cat.labelKey as any) })}
-          onDropFiles={onDropFiles}
-        />
-      ))}
     </nav>
   );
 }
@@ -224,7 +221,7 @@ function ShortcutGroup({
                 onOpenItem?.(item);
               }}
               title={item.title}
-              className="flex min-w-0 flex-1 items-center gap-1.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               <FileText className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1">
@@ -260,7 +257,7 @@ function ShortcutIconButton({
         haptic("selection");
         onClick();
       }}
-      className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted active:bg-muted/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className="rounded-xs p-1 text-muted-foreground transition-colors hover:bg-muted active:bg-muted/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
       {children}
     </button>
@@ -309,7 +306,7 @@ function PinnedFoldersGroup({
                 }}
                 title={folder}
                 aria-current={active ? "page" : undefined}
-                className="flex min-w-0 flex-1 items-center gap-1.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 <Folder className={cn("size-3.5 shrink-0", active ? "text-primary" : "text-muted-foreground")} />
                 <span className="min-w-0 flex-1">
@@ -402,7 +399,7 @@ function CategoryTile({
             {/* Drop target overlay */}
             {dropActive && (
               <span className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-md bg-primary/10">
-                <span className="max-w-[90%] truncate rounded bg-primary px-2 py-0.5 text-2xs font-semibold text-primary-foreground">
+                <span className="max-w-[90%] truncate rounded-xs bg-primary px-2 py-0.5 text-2xs font-semibold text-primary-foreground">
                   {dropLabel}
                 </span>
               </span>

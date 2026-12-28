@@ -138,7 +138,6 @@ export function QuestionBanksPanel() {
           <h2 className="flex items-center gap-2 text-base font-semibold">
             <Database className="size-4 text-primary" />
             {t("admin.banks.title")}
-            <span className="rounded border border-primary/30 bg-primary/10 px-1.5 py-px text-2xs font-semibold text-primary">D1</span>
           </h2>
           <p className="mt-1 text-xs text-muted-foreground">{t("admin.banks.subtitle")}</p>
         </div>
@@ -161,27 +160,17 @@ export function QuestionBanksPanel() {
                   <p className="truncate text-2xs text-muted-foreground" dir="ltr">
                     {bank.slug} · {bank.dbBinding} · {bank.tableName}
                   </p>
+                  <p className="text-2xs text-muted-foreground">
+                    {t("admin.banks.updated", {
+                      date: new Date(bank.updatedAt).toLocaleDateString(dateLocale(lang)),
+                    })}
+                  </p>
                 </div>
                 <span className="whitespace-nowrap text-2xs tabular-nums text-muted-foreground">
                   {t(questionCountKey(bank.questionCount ?? 0, lang), { n: String(bank.questionCount ?? 0) })}
                 </span>
-                <span className="rounded border border-border px-1.5 py-px text-2xs uppercase tracking-wide text-muted-foreground">
+                <span className="rounded-xs border border-border px-1.5 py-px text-2xs uppercase tracking-wide text-muted-foreground">
                   {t(`admin.banks.status.${bank.status}`)}
-                </span>
-                {bank.semesterId ? (
-                  <span className="rounded border border-border px-1.5 py-px text-2xs font-semibold text-foreground" dir="ltr">
-                    {bank.semesterId}
-                  </span>
-                ) : null}
-                {bank.paidPackId ? (
-                  <span className="rounded border border-primary/30 bg-primary/10 px-1.5 py-px text-2xs font-semibold text-foreground" dir="ltr">
-                    {t("admin.banks.paid")} · {bank.paidPackId}
-                  </span>
-                ) : null}
-                <span className="text-2xs text-muted-foreground">
-                  {t("admin.banks.updated", {
-                    date: new Date(bank.updatedAt).toLocaleDateString(dateLocale(lang)),
-                  })}
                 </span>
                 <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setQuestionsFor(bank)}>
                   {t("admin.banks.questions.open")}
@@ -198,6 +187,11 @@ export function QuestionBanksPanel() {
                 >
                   {t(bank.status === "open" ? "admin.banks.close" : "admin.banks.open")}
                 </Button>
+                <details className="w-full">
+                  <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
+                    {t("admin.banks.settings")}
+                  </summary>
+                  <div className="mt-2 flex flex-col gap-2">
                 <SemesterEditor bank={bank} busy={busyId === bank.id} semesters={semesterOptions(state.registry, bank.cohortId ?? state.cohort)} onSave={async (semesterId) => {
                   setBusyId(bank.id);
                   try {
@@ -226,6 +220,8 @@ export function QuestionBanksPanel() {
                     setBusyId(null);
                   }
                 }} />
+                  </div>
+                </details>
               </Card>
             </li>
           ))}
@@ -245,6 +241,7 @@ export function QuestionBanksPanel() {
 
       <QuestionBankBackfillDialog
         bank={backfillFor}
+        banks={state.kind === "ready" ? state.banks : undefined}
         open={backfillFor != null}
         onOpenChange={(open) => {
           if (!open) setBackfillFor(null);
@@ -404,8 +401,8 @@ function SemesterEditor({
   if (semesters.length === 0 && !bank.semesterId) return null;
   const changed = value !== (bank.semesterId ?? "");
   return (
-    <span className="flex w-full items-center gap-1.5">
-      <label className="sr-only" htmlFor={`bank-semester-${bank.id}`}>{t("admin.banks.fieldSemester")}</label>
+    <span className="flex w-full flex-wrap items-center gap-1.5">
+      <label className="w-36 shrink-0 text-xs text-muted-foreground" htmlFor={`bank-semester-${bank.id}`}>{t("admin.banks.fieldSemester")}</label>
       <select
         id={`bank-semester-${bank.id}`}
         value={value}
@@ -443,8 +440,8 @@ function PaidPackEditor({
   React.useEffect(() => setValue(bank.paidPackId ?? ""), [bank.paidPackId]);
   const changed = value.trim() !== (bank.paidPackId ?? "");
   return (
-    <span className="flex w-full items-center gap-1.5">
-      <label className="sr-only" htmlFor={`paid-pack-${bank.id}`}>{t("admin.banks.fieldPaidPack")}</label>
+    <span className="flex w-full flex-wrap items-center gap-1.5">
+      <label className="w-36 shrink-0 text-xs text-muted-foreground" htmlFor={`paid-pack-${bank.id}`}>{t("admin.banks.fieldPaidPack")}</label>
       <Input
         id={`paid-pack-${bank.id}`}
         value={value}

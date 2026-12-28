@@ -361,7 +361,7 @@ export function TrackerTree({
               <Folder className={cn("size-4 shrink-0", isSelected ? "text-primary" : "text-muted-foreground/70")} aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate">{node.title}</span>
               {!isOpen && node.children.length > 0 && (
-                <span className="shrink-0 whitespace-nowrap rounded bg-muted/40 px-1 text-2xs tabular-nums text-muted-foreground/70">
+                <span className="shrink-0 whitespace-nowrap rounded-xs bg-muted/40 px-1 text-2xs tabular-nums text-muted-foreground/70">
                   +{node.children.length}
                 </span>
               )}
@@ -415,7 +415,7 @@ export function TrackerTree({
           <div key={node.uid}>
             {row}
             {questions.length > 0 && (
-              <div className="ms-[18px] border-s border-border ps-1">
+              <div className="ms-(--osler-indent-tree) border-s border-border ps-1">
                 {questions.map((q) => {
                   const qid = questionRowId(q.key);
                   const chosen = selectedKeys?.has(q.key) ?? false;
@@ -443,7 +443,7 @@ export function TrackerTree({
                     >
                       <span
                         className={cn(
-                          "flex size-4 shrink-0 items-center justify-center rounded border",
+                          "flex size-4 shrink-0 items-center justify-center rounded-xs border",
                           chosen ? "border-primary bg-primary text-primary-foreground" : "border-border-strong",
                         )}
                         aria-hidden="true"
@@ -452,7 +452,7 @@ export function TrackerTree({
                       </span>
                       <span className="min-w-0 flex-1 truncate">{q.title}</span>
                       {q.dismissed && (
-                        <span className="shrink-0 rounded bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground">
+                        <span className="shrink-0 rounded-xs bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground">
                           {t("qbank.tracker.dismissed")}
                         </span>
                       )}
@@ -490,7 +490,7 @@ export function TrackerTree({
                 <div
                   className={cn(
                     "relative flex py-0.5",
-                    depth < 3 && "ms-[14px] border-s border-border",
+                    depth < 3 && "ms-(--osler-indent-tree-tight) border-s border-border",
                   )}
                 >
                   <div className="flex w-full flex-col gap-0.5">

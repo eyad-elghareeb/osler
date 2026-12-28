@@ -16,6 +16,7 @@ import { diffPublishedBodies, recordContentEditEvent } from "../content-edit-eve
 import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
 import { sha1Hex, syncDraftFromLive } from "../publish-guard";
 import { readCurriculumDoc, writeCurriculumDoc, countTreeNodes, type MinimalEnv } from "../curriculum";
+import { changedConfigKeys, isConfigRecord, validateConfigDocument } from "../config-validation";
 import { parseBooleanFlag, parseContentLanguage, parseExpectedUpdatedAt, parseOptionalEnum } from "../core";
 import { ToolError } from "./errors";
 import { EXAM_TOOLS } from "./exam-tools";
@@ -25,11 +26,8 @@ import { ADMIN_TOOLS } from "./admin-tools";
 import { collectListedObjects, deleteUpload, listUploads, readUpload, stageUpload, type UploadStore } from "./uploads";
 import { imageDimensions, imageTooLargeMessage, imageDisplayAdvisory } from "../image-probe";
 import { DEFAULT_COHORT } from "../tenant";
-import { validateAiConfig } from "../ai-policy";
-import { validateAccessConfig } from "../access";
-import { validateInstanceConfig } from "../worker-plan";
-import { validGatewayBaseUrl } from "../webhook-url";
 import { readInstanceOverviewCounts, readMcpContentPage, readMcpTicketPage } from "../admin-reads";
+import { pairClause, ticketScopePredicate, type ScopePair } from "../staff-scope";
 
 /** The cohort the calling request belongs to, bound by the scope seam from
  *  the token owner's memberships/grants. The MCP server runs inside the
@@ -72,11 +70,23 @@ function authoringCohort(ctx: McpCtx, actionName: string): string {
 }
 
 /** Publish-tier in the request cohort: instance admin, or batch_admin of
- *  this batch. Config/audit/analytics/tickets stay instance-only. */
+ *  this batch. Config/audit/analytics stay instance-only. */
 export function canPublishHere(ctx: McpCtx): boolean {
   if (ctx.scope === "admin") return true;
   const request = cohortOf(ctx.env as { COHORT?: string });
+  if (ctx.publishPairs !== undefined && ctx.publishPairs !== null) {
+    const semester = ctx.semesterId ?? null;
+    return ctx.publishPairs.some((pair) => pair.cohortId === request && (pair.semesterId === null || pair.semesterId === semester));
+  }
   return !!ctx.publishBatches?.includes(request);
+}
+
+/** Publish-tier over one content row's own slice. */
+function canPublishRow(ctx: McpCtx, rowCohort: string, rowSemester: string | null): boolean {
+  if (ctx.publishPairs !== undefined && ctx.publishPairs !== null) {
+    return ctx.publishPairs.some((pair) => pair.cohortId === rowCohort && (pair.semesterId === null || pair.semesterId === rowSemester));
+  }
+  return !!ctx.publishBatches?.includes(rowCohort);
 }
 /** The semester a new object lands in: the one named, else the active one
  *  the seam bound. A named semester must belong to the cohort — a pack
@@ -89,6 +99,13 @@ export async function resolveSemester(ctx: McpCtx, cohort: string, requested: un
     throw new ToolError("semesterId must be a string");
   }
   const wanted = typeof requested === "string" && requested.trim() ? requested.trim().toLowerCase() : ctx.semesterId ?? null;
+  // A semester-bound author creates only inside their slice: naming a
+  // sibling semester (or none, for a batch-wide pack) is refused here,
+  // before any row is stamped with it.
+  if (ctx.authorPairs !== undefined && ctx.authorPairs !== null
+    && !ctx.authorPairs.some((pair) => pair.cohortId === cohort && (pair.semesterId === null || pair.semesterId === wanted))) {
+    throw new ToolError(`Semester "${wanted ?? "batch-wide"}" in cohort "${cohort}" is outside your staff scope.`);
+  }
   if (!wanted) return null;
   const row = await ctx.env.DB.prepare("SELECT id FROM semesters WHERE id = ? AND cohort_id = ? AND status = 'active'")
     .bind(wanted, cohort).first<any>().catch(() => null);
@@ -101,6 +118,32 @@ export function requirePublish(ctx: McpCtx, actionName: string = "This action") 
   if (!canPublishHere(ctx)) {
     throw new ToolError(`${actionName} requires publish rights in this cohort (instance admin or its batch_admin).`);
   }
+}
+
+/** The batches whose support queue this token may work: every batch for
+ *  an admin token, the publish batches for a batch_admin's token, and
+ *  a refusal for everyone else (a plain content_admin has no people
+ *  tier). Returns the ticket cohort predicate for list/by-id queries. */
+function requireTicketScope(ctx: McpCtx, actionName: string): { clause: string; params: string[] } {
+  if (ctx.scope === "admin") return ticketScopePredicate(null);
+  if (ctx.publishPairs !== undefined && ctx.publishPairs !== null) {
+    if (!ctx.publishPairs.length) {
+      throw new ToolError(`${actionName} requires an instance admin or a batch_admin grant (current scope: '${ctx.scope}').`);
+    }
+    return ticketScopePredicate(ctx.publishPairs);
+  }
+  if (!ctx.publishBatches?.length) {
+    throw new ToolError(`${actionName} requires an instance admin or a batch_admin grant (current scope: '${ctx.scope}').`);
+  }
+  return ticketScopePredicate(ctx.publishBatches.map((cohortId) => ({ cohortId, semesterId: null })));
+}
+
+async function requireTicketInScope(ctx: McpCtx, actionName: string, ticketId: string): Promise<void> {
+  const scope = requireTicketScope(ctx, actionName);
+  if (!scope.clause) return;
+  const row = await ctx.env.DB.prepare(`SELECT 1 AS ok FROM support_tickets t WHERE t.id = ?${scope.clause}`)
+    .bind(ticketId, ...scope.params).first<any>().catch(() => null);
+  if (!row) throw new ToolError("Ticket not found in your batches");
 }
 
 export interface McpLog {
@@ -139,6 +182,9 @@ export interface McpCtx {
   /** Batches the holder may act in; null/absent = global. */
   actorBatches?: string[] | null;
   publishBatches?: string[] | null;
+  /** (batch, semester) publish/author slices; null/absent = global/legacy. */
+  publishPairs?: ScopePair[] | null;
+  authorPairs?: ScopePair[] | null;
   isInstance?: boolean;
   /** Active semester bound by the seam, when the request named one. */
   /** The resolved scope's semester, for scoped paid grants. */
@@ -171,6 +217,11 @@ export interface McpCtx {
   regenerateManifestScope?(category: string, scopeFolder: string, preloaded?: Map<string, string>): Promise<{ manifest: any; partial: boolean; staleFolders: string[]; listingTruncated?: boolean }>;
   getConfig?(): Promise<any>;
   putConfig?(config: any): Promise<void>;
+  /** Conditional-put section edit of the config document (the host's
+   *  mutateWorkerConfig): the mutation re-applies on the fresh document
+   *  if a write landed in between, so a one-key edit cannot restore a
+   *  stale copy of every other section. */
+  mutateConfig?(mutate: (cfg: Record<string, any>) => void): Promise<void>;
   uuid(): string;
   /** The MCP request's own origin — exam asset tickets and release emails
    *  embed it so student-facing URLs resolve. Absent = tools fabricate URLs
@@ -328,6 +379,11 @@ export interface ContentDeleteClaim {
 function deleteClaimFor(ctx: McpCtx, obj: any): ContentDeleteClaim {
   if (ctx.scope === "admin") return { snapshot: obj };
   const rowCohort = typeof obj.cohort_id === "string" && obj.cohort_id.trim() ? obj.cohort_id.trim() : DEFAULT_COHORT;
+  // Publish-tier in the row's own batch (its batch_admin) deletes
+  // published content there, as the panel allows; the claim still
+  // names the cohort so a row that moved batches cannot be deleted
+  // under the stale authorization.
+  if (canPublishRow(ctx, rowCohort, obj.semester_id ?? null)) return { snapshot: obj, cohortId: rowCohort };
   return { snapshot: obj, ownerId: ctx.userId, unpublishedOnly: true, cohortId: rowCohort };
 }
 
@@ -369,7 +425,11 @@ const deleteRefusal = (gone?: boolean) =>
  *  this first, so the slot a non-owner gets is the one students already
  *  see. */
 function canSeeUnpublishedSlots(ctx: McpCtx, obj: any): boolean {
-  return ctx.scope === "admin" || obj.created_by === ctx.userId;
+  if (ctx.scope === "admin" || obj.created_by === ctx.userId) return true;
+  // The batch's publish tier reviews its authors' drafts — that is the
+  // review queue's whole job, and the panel already shows them.
+  const rowCohort = typeof obj.cohort_id === "string" && obj.cohort_id.trim() ? obj.cohort_id.trim() : DEFAULT_COHORT;
+  return canPublishRow(ctx, rowCohort, obj.semester_id ?? null);
 }
 
 async function loadAccessibleObject(ctx: McpCtx, id: unknown) {
@@ -1797,11 +1857,20 @@ export const TOOLS: ToolDef[] = [
       // Same created_by rule the HTTP list applies. Full admin scope still sees
       // everything.
       if (ctx.scope !== "admin" && !mineOnly) {
-        const publishBatches = ctx.publishBatches ?? [];
-        if (publishBatches.length === 0) { where.push("co.created_by = ?"); params.push(ctx.userId); }
-        else {
-          where.push(`(co.created_by = ? OR co.cohort_id IN (${publishBatches.map(() => "?").join(", ")}))`);
-          params.push(ctx.userId, ...publishBatches);
+        if (ctx.publishPairs !== undefined && ctx.publishPairs !== null) {
+          if (ctx.publishPairs.length === 0) { where.push("co.created_by = ?"); params.push(ctx.userId); }
+          else {
+            const shelf = pairClause(ctx.publishPairs, "co.cohort_id", "co.semester_id");
+            where.push(`(co.created_by = ?${shelf.clause.replace(/^ AND /, " OR (")}))`);
+            params.push(ctx.userId, ...shelf.params);
+          }
+        } else {
+          const publishBatches = ctx.publishBatches ?? [];
+          if (publishBatches.length === 0) { where.push("co.created_by = ?"); params.push(ctx.userId); }
+          else {
+            where.push(`(co.created_by = ? OR co.cohort_id IN (${publishBatches.map(() => "?").join(", ")}))`);
+            params.push(ctx.userId, ...publishBatches);
+          }
         }
       }
       if (ctx.actorBatches) {
@@ -3056,8 +3125,8 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       const obj = await loadOwnedObject(ctx, args?.id, true);
-      if (obj.status === "published" && ctx.scope !== "admin") {
-        throw new ToolError("Deleting published content requires admin privilege");
+      if (obj.status === "published" && !canPublishHere(ctx)) {
+        throw new ToolError("Deleting published content requires publish rights in this cohort (instance admin or its batch_admin)");
       }
       await requireConfirmation(
         ctx,
@@ -3093,8 +3162,8 @@ export const TOOLS: ToolDef[] = [
       for (const id of ids) {
         try {
           const obj = await loadOwnedObject(ctx, id, true);
-          if (obj.status === "published" && ctx.scope !== "admin") {
-            skipped.push({ id, error: "Deleting published content requires admin privilege" });
+          if (obj.status === "published" && !canPublishHere(ctx)) {
+            skipped.push({ id, error: "Deleting published content requires publish rights in this cohort" });
           } else {
             deletable.push(obj);
           }
@@ -3949,48 +4018,38 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       requireAdmin(ctx, "update_config");
-      if (!args.config || typeof args.config !== "object") throw new ToolError("config must be an object");
-      // Same ai-section validation as the admin config route: a model that
-      // cannot run is refused at save time, whoever is saving.
-      if ((args.config as Record<string, unknown>).ai !== undefined) {
-        const verdict = validateAiConfig((args.config as Record<string, unknown>).ai);
-        if (!verdict.ok) throw new ToolError(`Invalid ai config: ${verdict.errors.join("; ")}`);
-      }
-      // Same access/email validation as the admin config route: a mode
-      // that leaves registration open, or a mail provider that is not one,
-      // is refused at save time whoever is saving.
-      const accessVerdict = validateAccessConfig((args.config as Record<string, any>)?.worker?.access);
-      if (!accessVerdict.ok) throw new ToolError(`Invalid access config: ${accessVerdict.errors.join("; ")}`);
-      // Same worker/engines validation as the admin config route: a
-      // paidPlan/guestEpoch/billing/cohort/origin/engine spelling the
-      // lenient readers would reinterpret is refused whoever is saving.
-      const instanceVerdict = validateInstanceConfig(args.config);
-      if (!instanceVerdict.ok) throw new ToolError(`Invalid worker config: ${instanceVerdict.errors.join("; ")}`);
-      const emailSection = (args.config as Record<string, any>)?.worker?.email;
-      if (emailSection !== undefined) {
-        const provider = emailSection && typeof emailSection === "object" && !Array.isArray(emailSection)
-          ? emailSection.provider
-          : emailSection;
-        if (provider !== undefined && provider !== null && provider !== "" &&
-            !(typeof provider === "string" && ["cloudflare", "binding", "relay", "resend"].includes(provider.trim().toLowerCase()))) {
-          throw new ToolError("Invalid worker.email.provider: use cloudflare, binding, relay or resend");
-        }
-      }
-      const gatewayUrl = (args.config as Record<string, any>)?.worker?.ai?.gatewayUrl;
-      if (gatewayUrl !== undefined && gatewayUrl !== null && gatewayUrl !== "" &&
-          (typeof gatewayUrl !== "string" || !validGatewayBaseUrl(gatewayUrl.trim()).ok)) {
-        throw new ToolError("Invalid worker.ai.gatewayUrl: use a public https URL without credentials");
-      }
-      const serialized = JSON.stringify(args.config, null, 2);
+      // The same envelope as the admin door (config-validation.ts): this
+      // tool used to check a subset and accept an ARRAY as the whole
+      // config, an unknown section, and a secret stored under a public
+      // section — every one of which the admin PUT refused. One validator,
+      // whoever is saving.
+      const serialized = JSON.stringify(args.config, null, 2) ?? "";
       if (serialized.length > MAX_CONFIG_BYTES) {
         throw new ToolError(`config too large — up to ${MAX_CONFIG_BYTES / 1_000_000} MB serialized`);
       }
+      const verdict = validateConfigDocument(args.config);
+      if (!verdict.ok) {
+        const label = verdict.code === "invalid_ai_config" ? "Invalid ai config" : "Invalid config";
+        throw new ToolError(`${label}: ${verdict.errors.join("; ")}`);
+      }
+      // Name what actually changed in the audit row, like the admin door.
+      // Best-effort: an unreadable previous document must not block a
+      // valid write that replaces it whole.
+      let changedKeys: string[] | undefined;
+      try {
+        const previous = ctx.getConfig
+          ? await ctx.getConfig()
+          : JSON.parse((await ctx.r2Get("_osler.config.json")) ?? "null");
+        if (isConfigRecord(previous)) {
+          changedKeys = changedConfigKeys(previous, args.config as Record<string, unknown>);
+        }
+      } catch { /* audit detail only */ }
       if (ctx.putConfig) {
         await ctx.putConfig(args.config);
       } else {
         await ctx.r2Put("_osler.config.json", serialized, "application/json");
       }
-      await ctx.audit("mcp_update_config", null, { via: "mcp" });
+      await ctx.audit("mcp_update_config", null, { via: "mcp", ...(changedKeys ? { changedKeys } : {}) });
       return { ok: true };
     },
   },
@@ -4209,7 +4268,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "list_tickets",
     description:
-      "List support tickets in a compact triage view: id, status, version (for update_ticket's optimistic guard), category, source, reporter, subject and a message preview. Full report, attached interaction context and thread ride along only on get_ticket. (Admin only).",
+      "List support tickets in a compact triage view: id, status, version (for update_ticket's optimistic guard), category, source, reporter, subject and a message preview. Full report, attached interaction context and thread ride along only on get_ticket. (Instance admin, or a batch_admin for their batches' tickets).",
     inputSchema: {
       type: "object",
       properties: {
@@ -4220,7 +4279,7 @@ export const TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "list_tickets");
+      const ticketScope = requireTicketScope(ctx, "list_tickets");
       const statusFilter = parseOptionalEnum(args?.status, ["open", "in_progress", "resolved", "all"] as const);
       if (statusFilter === null) throw new ToolError("status must be open, in_progress, resolved or all");
       const status = statusFilter && statusFilter !== "all" ? statusFilter : null;
@@ -4229,17 +4288,20 @@ export const TOOLS: ToolDef[] = [
       if (args?.q !== undefined && (typeof args.q !== "string" || args.q.trim().length > 100)) throw new ToolError("q must be a string of at most 100 characters");
       const q = typeof args?.q === "string" && args.q.trim() ? args.q.trim() : null;
       const limit = parseWindowArg("limit", args?.limit, 1, 50, 20);
-      const where = ["deleted_at IS NULL"];
+      const where = ["t.deleted_at IS NULL"];
       const params: unknown[] = [];
-      if (status) { where.push("status = ?"); params.push(status); }
-      if (category) { where.push("category = ?"); params.push(category); }
-      if (q) { where.push(`(subject LIKE ? ESCAPE '\\' OR message LIKE ? ESCAPE '\\')`); params.push(`%${escapeLike(q)}%`, `%${escapeLike(q)}%`); }
+      if (status) { where.push("t.status = ?"); params.push(status); }
+      if (category) { where.push("t.category = ?"); params.push(category); }
+      if (q) { where.push(`(t.subject LIKE ? ESCAPE '\\' OR t.message LIKE ? ESCAPE '\\')`); params.push(`%${escapeLike(q)}%`, `%${escapeLike(q)}%`); }
+      if (ticketScope.clause) { where.push(ticketScope.clause.replace(/^ AND /, "")); params.push(...ticketScope.params); }
       // Page and per-status counts in one statement (was two
       // parallel reads).
       const { rows, countsByStatus } = await readMcpTicketPage(ctx.env.DB, {
         where: where.join(" AND "),
         params,
         limit,
+        countsClause: ticketScope.clause,
+        countsParams: ticketScope.params,
       });
       const items = (rows as any[]).map((r) => ({
         id: r.id,
@@ -4259,14 +4321,15 @@ export const TOOLS: ToolDef[] = [
   {
     name: "get_ticket",
     description:
-      "One support ticket in full: the report message, the attached context (e.g. the exact QBank question the reporter flagged), reporter information, admin reply, and the whole thread. Pairs with list_tickets for triage and update_ticket to reply/resolve. (Admin only).",
+      "One support ticket in full: the report message, the attached context (e.g. the exact QBank question the reporter flagged), reporter information, admin reply, and the whole thread. Pairs with list_tickets for triage and update_ticket to reply/resolve. (Instance admin, or a batch_admin for their batches' tickets).",
     inputSchema: { type: "object", properties: { id: str("Ticket id (from list_tickets)") }, required: ["id"] },
     async run(ctx, args) {
-      requireAdmin(ctx, "get_ticket");
+      requireTicketScope(ctx, "get_ticket");
       const id = typeof args?.id === "string" && args.id.length > 0 && args.id.length <= 64 && !/[\x00-\x1f\x7f]/.test(args.id) ? args.id : null;
       if (!id) throw new ToolError("Valid ticket id required");
       const row = await ctx.env.DB.prepare("SELECT * FROM support_tickets WHERE id = ? AND deleted_at IS NULL").bind(id).first<any>();
       if (!row) throw new ToolError("Ticket not found");
+      await requireTicketInScope(ctx, "get_ticket", id);
       const threadId = typeof row.thread_id === "string" && row.thread_id ? row.thread_id : id;
       let context: unknown = null;
       try { context = row.context ? JSON.parse(row.context) : null; } catch { context = null; }
@@ -4306,7 +4369,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "update_ticket",
     description:
-      "Act on a support ticket: set status (in_progress while you work, resolved when the fix is live) and/or reply to the reporter. expectedVersion guards against clobbering another admin's edit — a mismatch is refused, not merged. Resolve only after the fix actually landed; a resolved ticket with no reply tells the reporter nothing. Mirrors the change into the SUPPORT thread and pokes the reporter's devices. (Admin only).",
+      "Act on a support ticket: set status (in_progress while you work, resolved when the fix is live) and/or reply to the reporter. expectedVersion guards against clobbering another admin's edit — a mismatch is refused, not merged. Resolve only after the fix actually landed; a resolved ticket with no reply tells the reporter nothing. Mirrors the change into the SUPPORT thread and pokes the reporter's devices. (Instance admin, or a batch_admin for their batches' tickets).",
     inputSchema: {
       type: "object",
       properties: {
@@ -4318,7 +4381,7 @@ export const TOOLS: ToolDef[] = [
       required: ["id", "expectedVersion"],
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "update_ticket");
+      requireTicketScope(ctx, "update_ticket");
       const id = typeof args?.id === "string" && args.id.length > 0 && args.id.length <= 64 && !/[\x00-\x1f\x7f]/.test(args.id) ? args.id : null;
       if (!id) throw new ToolError("Valid ticket id required");
       if (!Number.isInteger(args?.expectedVersion)) throw new ToolError("expectedVersion (number) is required — read it from list_tickets or get_ticket");
@@ -4342,6 +4405,7 @@ export const TOOLS: ToolDef[] = [
       // cleared it.
       const existing = await ctx.env.DB.prepare("SELECT id, thread_id, status, version, user_id, reply FROM support_tickets WHERE id = ? AND deleted_at IS NULL").bind(id).first<any>();
       if (!existing) throw new ToolError("Ticket not found");
+      await requireTicketInScope(ctx, "update_ticket", id);
       if (expected !== Number(existing.version ?? 1)) {
         throw new ToolError(
           `Ticket changed since you read it (it is at v${Number(existing.version ?? 1)}, you expected v${expected}). Re-read with get_ticket and decide again.`,

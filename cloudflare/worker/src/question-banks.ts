@@ -31,6 +31,7 @@ import { escapeLike } from "./backfill-scope";
 import { bodyFallback } from "./http";
 import { parseIntParam, parseOptionalEnum } from "./core";
 import { EMPTY_BILLING, normalizePackId, readEntitlementsForUser, resolveAccess, type BillingSettings } from "./entitlements";
+import { pairClause, type ScopePair } from "./staff-scope";
 
 export interface QuestionBankRow {
   id: string;
@@ -64,9 +65,18 @@ export interface QuestionBankCtx {
   isAdmin: boolean;
   /** Batches the actor may administer; null = global. */
   actorBatches?: string[] | null;
+  /** (batch, semester) slices the actor may publish in; null = global.
+   *  A semester pair administers only that semester's banks; a
+   *  batch-wide bank (semester_id NULL) stays whole-batch tier. */
+  actorPairs?: ScopePair[] | null;
   userId: string | null;
   json: (payload: unknown, status?: number, origin?: string, log?: any) => Response;
   readJson: (req: Request) => Promise<any>;
+  /** The large-body reader, for a backfill source: a whole bundle's
+   *  questions in one body legitimately exceed the 1MB default (the real
+   *  1,281-question bundle maps to ~800KB; a bigger one would 413). The
+   *  backfill route caps it explicitly instead. */
+  readJsonLarge?: (req: Request, maxBytes: number) => Promise<any>;
   /** Reads a content object from R2, for a pack backfill. */
   r2Get: (env: any, key: string) => Promise<string | null>;
   auditLog: (
@@ -135,7 +145,7 @@ export const QUESTION_STATUSES = ["draft", "published"] as const;
  * caller that reaches it anyway, rather than answering for the home
  * cohort under a name nobody asked for.
  */
-export interface CohortScope { all: boolean; cohort: string; clause: string; params: string[]; batches?: string[] | null; mine?: boolean }
+export interface CohortScope { all: boolean; cohort: string; clause: string; params: string[]; batches?: string[] | null; mine?: boolean; pairs?: ScopePair[] | null }
 
 /**
  * Which cohort a question-bank request may see.
@@ -150,10 +160,26 @@ export interface CohortScope { all: boolean; cohort: string; clause: string; par
  * this safe is the role, not the scope: only isAdmin reaches these routes at all
  * (see handleQuestionBankRoutes), and content_admin does not.
  */
-export function bankCohortScope(ctx: { cohort: string; cohortDefault: string; url: URL; actorBatches?: string[] | null }, requested?: string | null): CohortScope {
+export function bankCohortScope(ctx: { cohort: string; cohortDefault: string; url: URL; actorBatches?: string[] | null; actorPairs?: ScopePair[] | null }, requested?: string | null): CohortScope {
   const raw = typeof requested === "string" ? requested.trim().toLowerCase() : "";
   const fallback = normalizeCohort(ctx.cohort) ?? normalizeCohort(ctx.cohortDefault) ?? "default";
   const batches = ctx.actorBatches ?? null;
+  if (ctx.actorPairs !== undefined && ctx.actorPairs !== null) {
+    const pairs = ctx.actorPairs;
+    const pairBatches = [...new Set(pairs.map((pair) => pair.cohortId))];
+    if (typeof requested === "string" && raw !== "all" && !normalizeCohort(raw)) {
+      return { all: false, cohort: fallback, clause: " AND 1 = 0", params: [], batches: pairBatches, pairs: [] };
+    }
+    if (!raw || raw === "all") {
+      const scope = pairClause(pairs, "cohort_id", "semester_id");
+      return { all: false, cohort: fallback, clause: scope.clause, params: scope.params, batches: pairBatches, mine: true, pairs };
+    }
+    const cohort = normalizeCohort(raw) ?? fallback;
+    const mine = pairs.filter((pair) => pair.cohortId === cohort);
+    if (!mine.length) return { all: false, cohort, clause: " AND 1 = 0", params: [], batches: pairBatches, pairs: [] };
+    const scope = pairClause(mine, "cohort_id", "semester_id");
+    return { all: false, cohort, clause: scope.clause, params: scope.params, batches: pairBatches, pairs: mine };
+  }
   if (typeof requested === "string" && raw !== "all" && !normalizeCohort(raw)) {
     return { all: false, cohort: fallback, clause: " AND 1 = 0", params: [], ...(batches ? { batches } : {}) };
   }
@@ -173,8 +199,12 @@ export function bankCohortScope(ctx: { cohort: string; cohortDefault: string; ur
 }
 
 /** True when a loaded row may be read or changed under this scope. */
-export function rowInScope(row: { cohort_id?: string | null }, scope: { all: boolean; cohort: string; batches?: string[] | null; mine?: boolean }): boolean {
+export function rowInScope(row: { cohort_id?: string | null; semester_id?: string | null }, scope: { all: boolean; cohort: string; batches?: string[] | null; mine?: boolean; pairs?: ScopePair[] | null }): boolean {
   const rowCohort = normalizeCohort(row.cohort_id) ?? "default";
+  if (scope.pairs) {
+    const semester = row.semester_id ?? null;
+    return scope.pairs.some((pair) => pair.cohortId === rowCohort && (pair.semesterId === null || pair.semesterId === semester));
+  }
   if (scope.batches) return scope.batches.includes(rowCohort) && (!!scope.mine || rowCohort === scope.cohort);
   if (scope.all) return true;
   return rowCohort === scope.cohort;
@@ -545,6 +575,9 @@ async function createBank(ctx: QuestionBankCtx): Promise<Response> {
   // A new bank belongs to the cohort it was created on. `?cohort=` is accepted
   // so staff can create a bank for another cohort without visiting its host.
   const scope = bankCohortScope(ctx, ctx.url.searchParams.get("cohort"));
+  if (ctx.actorPairs && !ctx.actorPairs.some((pair) => pair.cohortId === scope.cohort && (pair.semesterId === null || pair.semesterId === semester.value))) {
+    return ctx.json({ error: "Forbidden", code: "cohort_forbidden" }, 403, ctx.origin, ctx.log);
+  }
   if (semester.value && !(await semesterBelongsToCohort(db, scope.cohort, semester.value))) {
     return ctx.json({ error: `No active semester "${semester.value}" in cohort "${scope.cohort}"`, code: "invalid_semester" }, 400, ctx.origin, ctx.log);
   }
@@ -631,7 +664,7 @@ async function createBank(ctx: QuestionBankCtx): Promise<Response> {
 async function listBanks(ctx: QuestionBankCtx): Promise<Response> {
   const bindings = availableD1Bindings(ctx.env);
   const db = questionBankDb(ctx.env, bindings.includes("DB") ? "DB" : (bindings[0] ?? "DB"));
-  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  if (!db) return ctx.json({ error: "Question banks are not available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const scope = bankCohortScope(ctx, ctx.url.searchParams.get("cohort"));
   const rows = await db
     .prepare("SELECT * FROM question_banks WHERE 1 = 1" + scope.clause + " ORDER BY created_at DESC")
@@ -654,7 +687,7 @@ async function listBanks(ctx: QuestionBankCtx): Promise<Response> {
 async function updateBank(ctx: QuestionBankCtx, id: string): Promise<Response> {
   const body = ((await ctx.readJson(ctx.request).catch(bodyFallback({}))) ?? {}) as { status?: unknown; name?: unknown; paidPackId?: unknown; semesterId?: unknown };
   const db = questionBankDb(ctx.env, "DB");
-  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  if (!db) return ctx.json({ error: "Question banks are not available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const row = await db.prepare("SELECT * FROM question_banks WHERE id = ?").bind(id).first<QuestionBankRow>();
   // A bank outside the caller's cohort is "not found", not "forbidden": the
   // difference would tell an admin which ids exist in another cohort.
@@ -680,6 +713,9 @@ async function updateBank(ctx: QuestionBankCtx, id: string): Promise<Response> {
   // the whole batch. A named semester must belong to the bank's cohort.
   const semester = "semesterId" in body ? parseBankSemesterId(body.semesterId) : { ok: true as const, value: row.semester_id ?? null };
   if (!semester.ok) return ctx.json({ error: "Semester must be a semester id, or empty for the whole batch", code: "invalid_semester" }, 400, ctx.origin, ctx.log);
+  if (ctx.actorPairs && !ctx.actorPairs.some((pair) => pair.cohortId === row.cohort_id && (pair.semesterId === null || pair.semesterId === semester.value))) {
+    return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
+  }
   if (semester.value && semester.value !== (row.semester_id ?? null) && !(await semesterBelongsToCohort(db, row.cohort_id, semester.value))) {
     return ctx.json({ error: `No active semester "${semester.value}" in cohort "${row.cohort_id}"`, code: "invalid_semester" }, 400, ctx.origin, ctx.log);
   }
@@ -736,9 +772,9 @@ async function existingQuestions(db: D1Database, tableName: string): Promise<Exi
     let lastRowid = 0;
     for (;;) {
       const rows = await db
-        .prepare(`SELECT rowid AS rid, source_id, stem, options FROM ${tableName} WHERE rowid > ? ORDER BY rowid LIMIT ?`)
+        .prepare(`SELECT rowid AS rid, source_id, source_bank, stem, options FROM ${tableName} WHERE rowid > ? ORDER BY rowid LIMIT ?`)
         .bind(lastRowid, page)
-        .all<{ rid: number; source_id: string | null; stem: string; options: string }>();
+        .all<{ rid: number; source_id: string | null; source_bank: string | null; stem: string; options: string }>();
       const batch = rows.results ?? [];
       if (batch.length) lastRowid = Number(batch[batch.length - 1].rid);
       for (const r of batch) {
@@ -749,7 +785,7 @@ async function existingQuestions(db: D1Database, tableName: string): Promise<Exi
         } catch {
           options = [];
         }
-        out.push({ sourceId: r.source_id ?? null, fingerprint: fingerprintQuestion({ stem: r.stem, options }) });
+        out.push({ sourceId: r.source_id ?? null, sourceBank: r.source_bank ?? null, fingerprint: fingerprintQuestion({ stem: r.stem, options }) });
       }
       if (batch.length < page) break;
     }
@@ -760,16 +796,97 @@ async function existingQuestions(db: D1Database, tableName: string): Promise<Exi
   return out;
 }
 
+/** One backfill source, bounded. The body reader caps bytes; this caps
+ *  rows, so a preview plan (and its signature) stays a size a request can
+ *  honestly re-check on apply. */
+export const MAX_BACKFILL_QUESTIONS = 20_000;
+/** A whole bundle's questions in one body. */
+export const MAX_BACKFILL_BODY_BYTES = 16_000_000;
+
+const cappedText = (v: unknown, max = 200): string | null =>
+  typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
+const finiteOrNull = (v: unknown): number | null =>
+  typeof v === "number" && Number.isFinite(v) ? v : null;
+
+/**
+ * One source row, coerced into the shape the planner speaks. A malformed
+ * row (a null, a stem that is a number, options that are not an array)
+ * becomes a row the planner refuses by name in the preview - never a 500
+ * that tells the admin nothing about which row broke.
+ */
+export function normalizeSourceQuestion(raw: unknown): SourceQuestion {
+  const q = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const stemRaw = q.stem ?? q.question;
+  const choiceStats =
+    q.choiceStats && typeof q.choiceStats === "object" && !Array.isArray(q.choiceStats)
+      ? Object.fromEntries(
+          Object.entries(q.choiceStats as Record<string, unknown>)
+            .filter(([, v]) => typeof v === "number" && Number.isFinite(v))
+            .slice(0, 20),
+        )
+      : null;
+  return {
+    id: typeof q.id === "string" || typeof q.id === "number" ? String(q.id) : null,
+    stem: typeof stemRaw === "string" ? stemRaw : typeof stemRaw === "number" ? String(stemRaw) : "",
+    options: Array.isArray(q.options) ? q.options.slice(0, 20).map((o) => String(o ?? "")) : [],
+    correct: Array.isArray(q.correct)
+      ? q.correct.map(Number)
+      : q.correct != null
+        ? [Number(q.correct)]
+        : [],
+    explanation: typeof q.explanation === "string" ? q.explanation : null,
+    tags: Array.isArray(q.tags) ? q.tags.slice(0, 32).map(String) : null,
+    difficulty: cappedText(q.difficulty, 64) ?? (typeof q.difficulty === "number" ? String(q.difficulty) : null),
+    chapter: cappedText(q.chapter),
+    parentQId: typeof q.parentQId === "string" || typeof q.parentQId === "number" ? String(q.parentQId) : null,
+    questionType: finiteOrNull(q.questionType) ?? 0,
+    itemIndex: finiteOrNull(q.itemIndex) ?? 0,
+    originalId: cappedText(q.originalId),
+    contentHash: cappedText(q.contentHash),
+    pplTaken: finiteOrNull(q.pplTaken),
+    corrTaken: finiteOrNull(q.corrTaken),
+    sourcePassRate: finiteOrNull(q.sourcePassRate),
+    sourceDifficulty: finiteOrNull(q.sourceDifficulty),
+    choiceStats: choiceStats && Object.keys(choiceStats).length ? (choiceStats as Record<string, number>) : null,
+    status: q.status === "published" ? "published" : "draft",
+  };
+}
+
+interface LoadedSource {
+  questions: SourceQuestion[];
+  sourceBank: string;
+  platform: string | null;
+  fileName: string | null;
+  format: string | null;
+}
+
 /** The source questions a request asks to backfill from.
  *  - `pack`: a content pack already on the instance, read from R2.
- *  - `questions`: questions handed in the body (the PDF import review's
- *    accepted set), which is how a review reaches a bank without the worker
- *    needing to know where the review was stored. */
-async function loadSourceQuestions(ctx: QuestionBankCtx, body: any): Promise<{ questions: SourceQuestion[]; sourceBank: string } | { error: string; code: string }> {
+ *  - `questions`: questions handed in the body - an uploaded bundle file
+ *    the admin's browser parsed, or the PDF import review's accepted set -
+ *    which is how a file reaches a bank without the worker needing to
+ *    open a SQLite database it cannot open. */
+async function loadSourceQuestions(
+  ctx: QuestionBankCtx,
+  body: any,
+): Promise<LoadedSource | { error: string; code: string; status?: number }> {
   const source = body?.source ?? {};
   if (source.kind === "questions") {
     if (!Array.isArray(source.questions)) return { error: "source.questions must be an array", code: "invalid_source" };
-    return { questions: source.questions as SourceQuestion[], sourceBank: String(source.label ?? "pdf-import") };
+    if (source.questions.length > MAX_BACKFILL_QUESTIONS) {
+      return {
+        error: `A backfill source holds at most ${MAX_BACKFILL_QUESTIONS} questions; this one has ${source.questions.length}`,
+        code: "too_many_questions",
+        status: 413,
+      };
+    }
+    return {
+      questions: source.questions.map(normalizeSourceQuestion),
+      sourceBank: cappedText(source.label) ?? "pdf-import",
+      platform: cappedText(source.platform, 64),
+      fileName: cappedText(source.fileName),
+      format: cappedText(source.format, 32),
+    };
   }
   if (source.kind === "pack") {
     const key = typeof source.key === "string" ? source.key : "";
@@ -783,18 +900,23 @@ async function loadSourceQuestions(ctx: QuestionBankCtx, body: any): Promise<{ q
       return { error: `The pack at ${key} is not valid JSON`, code: "source_invalid" };
     }
     const list = Array.isArray(pack?.questions) ? pack.questions : [];
-    const questions: SourceQuestion[] = list.map((q: any) => ({
-      id: q?.id != null ? String(q.id) : null,
-      stem: String(q?.question ?? q?.stem ?? ""),
-      options: Array.isArray(q?.options) ? q.options.map(String) : [],
-      correct: Array.isArray(q?.correct) ? q.correct.map(Number) : q?.correct != null ? [Number(q.correct)] : [],
-      explanation: q?.explanation ?? null,
-      tags: Array.isArray(q?.tags) ? q.tags.map(String) : null,
-      difficulty: q?.difficulty ?? null,
-      chapter: q?.chapter ?? null,
-      status: "draft",
-    }));
-    return { questions, sourceBank: String(pack?.title ?? key) };
+    if (list.length > MAX_BACKFILL_QUESTIONS) {
+      return {
+        error: `A backfill source holds at most ${MAX_BACKFILL_QUESTIONS} questions; this pack has ${list.length}`,
+        code: "too_many_questions",
+        status: 413,
+      };
+    }
+    // A pack's questions land as drafts, as before: publishing is a
+    // separate, deliberate step.
+    const questions = list.map((q: unknown) => ({ ...normalizeSourceQuestion(q), status: "draft" }));
+    return {
+      questions,
+      sourceBank: cappedText(pack?.title) ?? key.slice(0, 200),
+      platform: cappedText(source.platform, 64),
+      fileName: null,
+      format: "pack",
+    };
   }
   return { error: "source.kind must be pack or questions", code: "invalid_source" };
 }
@@ -803,19 +925,24 @@ async function loadSourceQuestions(ctx: QuestionBankCtx, body: any): Promise<{ q
  *  POST /v1/admin/question-banks/:id/backfill/apply */
 async function backfill(ctx: QuestionBankCtx, id: string, apply: boolean): Promise<Response> {
   const db = questionBankDb(ctx.env, "DB");
-  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  if (!db) return ctx.json({ error: "Question banks are not available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const row = await db.prepare("SELECT * FROM question_banks WHERE id = ?").bind(id).first<QuestionBankRow>();
   if (!row || !rowInScope(row, bankCohortScope(ctx, ctx.url.searchParams.get("cohort")))) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
   const bankDb = questionBankDb(ctx.env, row.db_binding);
   if (!bankDb) {
     return ctx.json({ error: `This instance has no usable binding named "${row.db_binding}"`, code: "unknown_binding" }, 400, ctx.origin, ctx.log);
   }
-  const body = ((await ctx.readJson(ctx.request).catch(bodyFallback({}))) ?? {}) as any;
+  // A bundle file's questions arrive in one body and legitimately exceed
+  // the 1MB default reader; the cap here is explicit, not inherited.
+  const readBody = ctx.readJsonLarge
+    ? (req: Request) => ctx.readJsonLarge!(req, MAX_BACKFILL_BODY_BYTES)
+    : ctx.readJson;
+  const body = ((await readBody(ctx.request).catch(bodyFallback({}))) ?? {}) as any;
   const loaded = await loadSourceQuestions(ctx, body);
-  if ("error" in loaded) return ctx.json({ error: loaded.error, code: loaded.code }, 400, ctx.origin, ctx.log);
+  if ("error" in loaded) return ctx.json({ error: loaded.error, code: loaded.code }, loaded.status ?? 400, ctx.origin, ctx.log);
 
   const existing = await existingQuestions(bankDb, row.table_name);
-  const plan = planBackfill(loaded.questions, existing);
+  const plan = planBackfill(loaded.questions, existing, loaded.sourceBank);
   const summary = planSummary(plan);
 
   if (!apply) {
@@ -825,7 +952,14 @@ async function backfill(ctx: QuestionBankCtx, id: string, apply: boolean): Promi
           ...summary,
           signature: plan.signature,
           sourceBank: loaded.sourceBank,
-          target: { id: row.id, name: row.name, tableName: row.table_name, currentCount: existing.length },
+          target: {
+            id: row.id,
+            name: row.name,
+            tableName: row.table_name,
+            currentCount: existing.length,
+            cohortId: row.cohort_id,
+            semesterId: row.semester_id ?? null,
+          },
           // A sample of the questions themselves, so the admin sees what would
           // land rather than only a count.
           sample: plan.toInsert.slice(0, 100).map((q) => ({ id: q.id ?? null, stem: q.stem.slice(0, 200) })),
@@ -894,7 +1028,7 @@ async function backfill(ctx: QuestionBankCtx, id: string, apply: boolean): Promi
           `q-${crypto.randomUUID()}`,
           q.id ?? null,
           loaded.sourceBank,
-          body?.source?.platform ?? null,
+          loaded.platform,
           nowMs,
           q.originalId ?? null,
           q.contentHash ?? null,
@@ -935,6 +1069,11 @@ async function backfill(ctx: QuestionBankCtx, id: string, apply: boolean): Promi
   if (inserted > 0) invalidateBankCount(row.db_binding, row.table_name);
   await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_backfill", row.id, {
     source: loaded.sourceBank,
+    platform: loaded.platform,
+    fileName: loaded.fileName,
+    format: loaded.format,
+    cohortId: row.cohort_id,
+    semesterId: row.semester_id ?? null,
     inserted,
     remaining,
     rowsWritten,
@@ -983,7 +1122,7 @@ function publicQuestion(row: any): Record<string, unknown> {
 /** GET/POST /v1/admin/question-banks/:id/questions, PATCH …/:questionId */
 async function questions(ctx: QuestionBankCtx, id: string, questionId: string | null): Promise<Response> {
   const db = questionBankDb(ctx.env, "DB");
-  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  if (!db) return ctx.json({ error: "Question banks are not available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const bank = await db.prepare("SELECT * FROM question_banks WHERE id = ?").bind(id).first<QuestionBankRow>();
   if (!bank || !rowInScope(bank, bankCohortScope(ctx, ctx.url.searchParams.get("cohort")))) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
   const bankDb = questionBankDb(ctx.env, bank.db_binding);
@@ -1337,7 +1476,7 @@ function bankPaidRefusal(ctx: QuestionBankCtx, bank: QuestionBankRow, allowed: S
 
 async function openBanksForStudent(ctx: QuestionBankCtx): Promise<Response> {
   const db = questionBankDb(ctx.env, "DB");
-  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  if (!db) return ctx.json({ error: "Question banks are not available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const scope = bankCohortScope(ctx);
   const rows = await db.prepare(`SELECT * FROM question_banks WHERE status = 'open'${scope.clause} ORDER BY name`).bind(...scope.params).all<QuestionBankRow>();
   // A paid bank the caller cannot open is omitted, not redacted — the same
@@ -1392,7 +1531,7 @@ type StudentBank = { bank: QuestionBankRow; bankDb: D1Database };
  *  gates can never drift between "see the topics" and "sit the questions". */
 async function resolveStudentBank(ctx: QuestionBankCtx, id: string): Promise<StudentBank | Response> {
   const db = questionBankDb(ctx.env, "DB");
-  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  if (!db) return ctx.json({ error: "Question banks are not available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const bank = await db.prepare("SELECT * FROM question_banks WHERE id = ? AND status = 'open'").bind(id).first<QuestionBankRow>();
   if (!bank || !rowInScope(bank, bankCohortScope(ctx)) || !bankVisibleToSemester(bank, ctx)) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
   const refusal = bankPaidRefusal(ctx, bank, await allowedPaidPacks(ctx, db, [bank]));
@@ -1673,7 +1812,7 @@ async function answerQuestion(ctx: QuestionBankCtx, id: string): Promise<Respons
     return ctx.json({ error: "Too many requests" }, 429, ctx.origin, ctx.log);
   }
   const db = questionBankDb(ctx.env, "DB");
-  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  if (!db) return ctx.json({ error: "Question banks are not available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   // Autosubmit grades on the tap, so this route is latency-critical: the
   // daily-cap read, the registry row and the body parse are independent
   // and run together instead of as three sequential round-trips. The cap

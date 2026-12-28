@@ -35,6 +35,42 @@ export interface PublicConfigSpec {
   sections: Record<string, SectionSpec>;
 }
 
+/**
+ * The palette fields a `themes.custom[]` entry may publish — the
+ * `CustomThemeConfig` shape in `src/lib/osler/themes.ts`. The array used
+ * to ride the projection verbatim, so any extra key an operator (or a
+ * compromised admin write) put on a palette was published with it.
+ */
+export const PUBLIC_THEME_FIELDS = [
+  "id", "name", "variant",
+  "primary", "primaryForeground", "primaryBright", "primaryHover",
+  "accent", "accentForeground", "background", "foreground",
+  "card", "cardForeground", "popover", "popoverForeground",
+  "secondary", "secondaryForeground", "muted", "mutedForeground",
+  "destructive", "destructiveForeground", "success", "successForeground",
+  "warning", "warningForeground", "info", "infoForeground",
+  "border", "input", "ring",
+  "sidebar", "sidebarForeground", "sidebarPrimary", "sidebarPrimaryForeground",
+  "sidebarAccent", "sidebarAccentForeground", "sidebarBorder", "sidebarRing",
+] as const;
+
+/**
+ * A key name that says "this value is a credential": `apiKey`,
+ * `turnstileSecret`, `relay_token`, `password`, … The projection scrubs
+ * these from passthrough sections at any depth, and the write-side
+ * validator refuses to store them under any section that is projected
+ * to students — a secret belongs in the Worker environment
+ * (`wrangler secret put`), never in the config document. Deliberately
+ * narrow: `turnstileSiteKey` and `studentKeyProviders` are public
+ * names and must not match, and neither may a curriculum field like
+ * `tokenCount`.
+ */
+const SECRET_KEY = /(^|[_-])(secret|token|password|passwd|api[_-]?key|private[_-]?key|credential|jwt)($|[_-])|Secret$|Token$|Password$|ApiKey$|PrivateKey$|Credential/i;
+
+export function isSecretConfigKey(key: string): boolean {
+  return SECRET_KEY.test(key);
+}
+
 export const PUBLIC_CONFIG_FIELDS: PublicConfigSpec = {
   scalar: ["schemaVersion"],
   passthrough: ["curriculum", "contentOrder"],

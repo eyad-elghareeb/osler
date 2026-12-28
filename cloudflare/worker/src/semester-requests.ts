@@ -27,7 +27,7 @@
  * unlisted/archived/foreign semesters all answer the same
  * `semester_unknown` here.
  */
-import type { ActorScope } from "./staff-scope";
+import { pairClause, type ActorScope, type ScopePair } from "./staff-scope";
 
 /** Pending requests one student may hold at once. A queue a human works
  *  through is a flood surface (the ticket bucket's reasoning), and no
@@ -532,6 +532,16 @@ export function semesterRequestBatches(actor: ActorScope): string[] | null {
   return actor.batches.filter((cohortId) => actor.canManageBatch(cohortId));
 }
 
+/**
+ * The same reach as (batch, semester) slices: a semester admin works
+ * only requests INTO their semester; a whole-batch admin every
+ * semester of the batch. Null = every cohort (instance/global).
+ */
+export function semesterRequestPairs(actor: ActorScope): ScopePair[] | null {
+  if (actor.isInstance || actor.canManageBatch(SHARED_PROBE)) return null;
+  return actor.managePairs;
+}
+
 /** A name no cohort-bound grant can cover (cohort ids are slugs). */
 const SHARED_PROBE = " shared-probe ";
 
@@ -539,6 +549,12 @@ function scopeClause(batches: string[] | null, column: string): { sql: string; p
   if (batches === null) return { sql: "", params: [] };
   if (!batches.length) return { sql: " AND 1 = 0", params: [] };
   return { sql: ` AND ${column} IN (${batches.map(() => "?").join(", ")})`, params: [...batches] };
+}
+
+function pairScopeClause(pairs: ScopePair[] | null, cohortColumn: string, semesterColumn: string): { sql: string; params: string[] } {
+  if (pairs === null) return { sql: "", params: [] };
+  const scope = pairClause(pairs, cohortColumn, semesterColumn);
+  return { sql: scope.clause, params: scope.params };
 }
 
 function requestView(row: Record<string, unknown>): SemesterRequestView {
@@ -569,9 +585,11 @@ function requestView(row: Record<string, unknown>): SemesterRequestView {
  */
 export async function listSemesterRequests(
   db: D1Database,
-  input: { batches: string[] | null; status: "pending" | "all"; cohortId?: string | null },
+  input: { batches: string[] | null; pairs?: ScopePair[] | null; status: "pending" | "all"; cohortId?: string | null },
 ): Promise<{ requests: SemesterRequestView[]; pendingCount: number }> {
-  const scope = scopeClause(input.batches, "sr.cohort_id");
+  const scope = input.pairs !== undefined
+    ? pairScopeClause(input.pairs, "sr.cohort_id", "sr.semester_id")
+    : scopeClause(input.batches, "sr.cohort_id");
   const cohortClause = input.cohortId ? " AND sr.cohort_id = ?" : "";
   const cohortParams = input.cohortId ? [input.cohortId] : [];
   try {
@@ -622,7 +640,12 @@ export async function listSemesterRequests(
  *  no batch: the count is zero and no clause may be spent on it. */
 export function pendingSemesterRequestsScope(
   batches: string[] | null,
+  pairs?: ScopePair[] | null,
 ): { sql: string; params: string[] } | null {
+  if (pairs !== undefined) {
+    if (pairs !== null && !pairs.length) return null;
+    return pairScopeClause(pairs, "cohort_id", "semester_id");
+  }
   if (batches !== null && !batches.length) return null;
   return scopeClause(batches, "cohort_id");
 }
@@ -663,8 +686,8 @@ export async function decideSemesterRequest(
     decision: "approve" | "reject";
     actorId: string;
     nowMs: number;
-    /** May this actor hold people in the request's cohort? */
-    canManage: (cohortId: string) => boolean;
+    /** May this actor hold people in the request's slice? */
+    canManage: (cohortId: string, semesterId?: string) => boolean;
   },
 ): Promise<DecideSemesterRequestResult> {
   await ensureSemesterRequestsSchema(db);
@@ -685,7 +708,7 @@ export async function decideSemesterRequest(
     .first<Record<string, unknown>>();
   if (!row) return { kind: "not_found" };
   const view = requestView(row);
-  if (!input.canManage(view.cohortId)) return { kind: "forbidden" };
+  if (!input.canManage(view.cohortId, view.semesterId)) return { kind: "forbidden" };
   if (view.status !== "pending") return { kind: "already_decided", status: view.status };
 
   if (input.decision === "approve") {

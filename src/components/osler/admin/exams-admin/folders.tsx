@@ -217,7 +217,7 @@ export function ExamFolderBar({
                   "inline-flex min-w-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
                   selected
                     ? "border-primary/30 bg-primary/10 text-primary-bright"
-                    : "border-border bg-card text-foreground hover:border-primary/40 hover:shadow-xs",
+                    : "border-border bg-card text-foreground hover:border-primary/40 hover:shadow-e1",
                 )}
               >
                 <Folder className={cn("size-3.5 shrink-0", !selected && "text-muted-foreground")} />

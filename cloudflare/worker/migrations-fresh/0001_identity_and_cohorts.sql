@@ -260,6 +260,9 @@ CREATE TABLE staff_grants (
   id         TEXT PRIMARY KEY,
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   cohort_id  TEXT REFERENCES cohorts(id) ON DELETE CASCADE,
+  -- NULL = the whole batch; otherwise ONE semester of it (0073). A
+  -- semester-bound grant runs that semester only.
+  semester_id TEXT,
   -- 'teacher' is NOT here: teaching is a membership role (what you are in the
   -- batch), not a privilege. A teacher who needs admin powers gets a grant.
   role       TEXT NOT NULL
@@ -272,8 +275,9 @@ CREATE TABLE staff_grants (
   CHECK (role <> 'instance_admin' OR cohort_id IS NULL)
 );
 CREATE UNIQUE INDEX staff_grants_live
-  ON staff_grants(user_id, COALESCE(cohort_id, ''), role) WHERE revoked_at IS NULL;
+  ON staff_grants(user_id, COALESCE(cohort_id, ''), COALESCE(semester_id, ''), role) WHERE revoked_at IS NULL;
 CREATE INDEX staff_grants_cohort ON staff_grants(cohort_id, role) WHERE revoked_at IS NULL;
+CREATE INDEX staff_grants_semester ON staff_grants(cohort_id, semester_id, role) WHERE revoked_at IS NULL;
 
 -- ── Sessions: the cohort a request acts in ───────────────────────────────
 --
@@ -485,12 +489,15 @@ CREATE INDEX auth_identities_user ON auth_identities(user_id);
 
 -- OAuth state carries the invite it arrived with, so a Google sign-up through
 -- an invite link lands in the invite's cohort exactly as a password sign-up
--- does.
+-- does. It also carries the batch/semester a new student picked on the
+-- register form (0071 on the upgraded chain), re-checked at the callback.
 CREATE TABLE oauth_states (
   state       TEXT PRIMARY KEY,
   nonce       TEXT NOT NULL,
   return_to   TEXT NOT NULL,
   invite_id   TEXT REFERENCES invites(id) ON DELETE SET NULL,
+  signup_cohort_id   TEXT,
+  signup_semester_id TEXT,
   expires_at  INTEGER NOT NULL,
   created_at  INTEGER NOT NULL
 );

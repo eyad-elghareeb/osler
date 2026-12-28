@@ -5,6 +5,8 @@ Osler مفتوح المصدر بالكامل ومصمم عشان يتستضاف 
 > **المستودع:** <https://github.com/eyad-elghareeb/osler> · **الترخيص:** GNU Affero General Public License v3.0 only (AGPL-3.0-only) القياسية؛ الاستخدام التجاري والتربح مسموحان مع الحفاظ على إشعارات النسب والترخيص وفتح تعديلات الخدمة الشبكية وفق AGPL — انظر [LICENSE](./LICENSE) و[docs/licensing.md](./docs/licensing.md)
 >
 > الخطوات في **القسم 4** هي التسلسل المعتمد — معالج الإعداد في تطبيق سطح المكتب بيعمل أتمتة للخطوات دي بالضبط.
+>
+> **هتعمل Fork؟** [`docs/fork-deploy.ar.md`](docs/fork-deploy.ar.md) ([English](docs/fork-deploy.md)) هو الطريق الأقصر: وصّل حساب Cloudflare بتاعك مرة واحدة، وكل push على `main` في الـ fork بيبني ويرحّل وينشر نسختك كـ Worker واحد. الدليل ده يفضل هو الـ A→Z اليدوي (Pages + Worker) والمرجع لكل اللي النشر بالدفع بيعمله تلقائياً.
 
 [English](SELF-HOSTING.md) · العربية
 

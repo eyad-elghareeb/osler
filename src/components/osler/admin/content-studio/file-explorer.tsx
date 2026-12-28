@@ -409,7 +409,7 @@ function GridTile({
       onClick={(e) => { haptic("selection"); onClick(e); }}
       onDoubleClick={() => { haptic("light"); onDoubleClick(); }}
       className={cn(
-        "group relative flex h-36 w-full flex-col justify-between overflow-hidden rounded-xl border p-2.5 text-start transition-[border-color,box-shadow,background-color,transform,width]",
+        "group relative flex h-28 w-full flex-col justify-between overflow-hidden rounded-xl border p-3 text-start transition-[border-color,box-shadow,background-color,transform,width]",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         selected
           ? "border-primary/50 bg-primary/10 ring-1 ring-primary/30"
@@ -420,7 +420,7 @@ function GridTile({
       {/* Drop target overlay */}
       {dropActive && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-primary/10">
-          <span className="max-w-[90%] truncate rounded bg-primary px-2 py-0.5 text-xs font-semibold text-primary-foreground">
+          <span className="max-w-[90%] truncate rounded-xs bg-primary px-2 py-0.5 text-xs font-semibold text-primary-foreground">
             {t("admin.studio.dropOnFolder", { name: node.name })}
           </span>
         </div>
@@ -448,7 +448,7 @@ function GridTile({
       <div className="w-full min-w-0 space-y-0.5 my-auto">
         <p
           className={cn(
-            "w-full break-words text-balance font-semibold text-xs leading-snug text-foreground",
+            "w-full break-words text-balance font-semibold text-sm leading-snug text-foreground",
             isFolder ? "line-clamp-2" : "line-clamp-2",
           )}
           title={node.name}
@@ -582,7 +582,7 @@ function ListRow({
       {/* Drop target label — shown as an overlay chip on the row */}
       {dropActive && (
         <span className="col-span-5 inline-flex max-w-full items-center gap-1 overflow-hidden">
-          <span className="max-w-full truncate rounded bg-primary px-1.5 py-0.5 text-xs font-semibold text-primary-foreground">
+          <span className="max-w-full truncate rounded-xs bg-primary px-1.5 py-0.5 text-xs font-semibold text-primary-foreground">
             {t("admin.studio.dropOnFolder", { name: node.name })}
           </span>
         </span>

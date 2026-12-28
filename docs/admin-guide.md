@@ -107,11 +107,12 @@ Osler has three roles. The role is stored on the `users` table and granted only 
 | `student` (default) | Every newly registered user | No admin access. Sign-in at `/admin` returns "Access Denied". |
 | `content_admin` | Trusted editors and contributors | `/admin/content` only: create content, inspect all managed content (read-only), edit/submit/delete their own non-published objects. Cannot publish directly, cannot edit or delete others' work, cannot review, cannot see users, tickets, or audit log. |
 | `admin` | Operators / school IT | Everything: dashboard, users, content (all of it, including direct publish and unpublish), review queue, audit log. |
-| batch admin (grant) | One batch's coordinator | Their batch only: users, invites, access, review/publishing, exams, question banks, curriculum, semesters, and granting content admins in that batch. No other batch, no instance settings/audit/analytics/billing. |
+| batch admin (grant) | One batch's coordinator | Their batch only, autonomously: dashboard stats, users, invites, access, review/publishing (incl. pipeline/bulk storage), exams, question banks, curriculum, semesters, announcements, their batch's support tickets, paid grants for their students (plans read-only), their own MCP token, and granting content admins in that batch. No other batch; instance settings/audit/analytics/AI keys/email stay with the instance admin. |
+| semester admin (grant) | One semester's coordinator | A batch_admin (or content_admin) grant bound to one semester: everything above confined to that semester — its content, exams, banks, students, tickets, paid grants and stats. Batch-wide rows, bulk storage/pipeline, curriculum writes, the access-request queue and exam folders stay with the whole-batch tier. |
 | content admin (grant) | One batch's editors | Authoring in their batch only: own content shelf, submit for review. Cannot publish or see people. |
 
 Batch/content grants are managed in **Batches & semesters → Batch staff**
-(username + role + batch). A grant holder may keep the plain `student` role —
+(username + role + batch + semester; "Whole batch" is the default). A grant holder may keep the plain `student` role —
 the grant is the power, and `GET /v1/admin/me` reports it as `scope`
 (`global`, `instance`, `batches`, `grants`, active `cohort`/`semester`) next
 to the capabilities the shell gates on. Granting is strictly downward, and a
@@ -338,7 +339,7 @@ table below is the full list, taken from
 
 | Page | Route | Who sees it | What it does |
 | --- | --- | --- | --- |
-| Dashboard | `/admin/dashboard` | `admin` | Counts, recent activity and quick actions; the landing page for a full admin |
+| Dashboard | `/admin/dashboard` | `admin` | Counts, instance health, recent activity and quick actions; the landing page for a full admin |
 | Users | `/admin/users` | `admin` | Accounts, roles, sessions, password resets, email verification, deletion |
 | Content | `/admin/content` | every admin role | The Content Studio: drafts, review, publish, R2 browsing, imports and the converters |
 | Export | `/admin/export` | every admin role | A printable question booklet (PDF) or CSV from any selection of packs, filtered by topic |
@@ -349,7 +350,6 @@ table below is the full list, taken from
 | Pipeline | `/admin/pipeline` | `admin` | The safe publish loop: dry run, publish the batch, undo it |
 | Access | `/admin/access` | `admin` | Invites, the join-request queue, the mode preview and the guest kill switch |
 | Notifications | `/admin/notifications` | `admin` | Broadcast an announcement to every user; it lands in the notification center |
-| Health | `/admin/health` | `admin` | What the instance says about itself right now |
 | Curriculum | `/admin/curriculum` | `admin` | Courses, lectures and the content each lecture links to — the structure students import into the Study Tracker |
 | Analytics | `/admin/analytics` | `admin` | Nine panels of usage, performance, content and AI metrics |
 | Audit Log | `/admin/audit` | `admin` | The admin action trail, with the chain verification on `/v1/admin/audit/verify` |
@@ -358,7 +358,8 @@ table below is the full list, taken from
 
 Two more pages exist outside the sidebar: `/admin/content/raw` (the raw file editor
 the Content Studio opens for a single object) and `/admin/mcp-authorize` (the MCP
-consent screen staff see when an agent asks for a token).
+consent screen staff see when an agent asks for a token). `/admin/health` also
+still answers, but only as a redirect to the Dashboard's health section.
 
 Sections 6–10 walk through the Dashboard, Users, Content, Review Queue and Audit
 Log. The other twelve have their own walkthroughs in §17.
@@ -1660,6 +1661,54 @@ The range filter at the top applies to the panels that take one.
 every panel is a read against D1 or Analytics Engine, which is why *Load sections
 automatically* in Settings is off by default on tight plans.
 
+### Question flags — `/admin/question-flags`
+
+**What it is for.** Questions almost nobody answers correctly — the classic
+sign of a wrong answer key or an ambiguous stem. The Worker flags them
+automatically from the aggregates it already keeps: tutor/study results and
+exam results are judged **separately** and never pooled, and each flag belongs
+to the pack's (or exam's) cohort and semester, so scoped staff only ever see
+their own batches.
+
+**The rule.** A question is flagged when at least the minimum number of
+students **answered** it (default 30; skips do not count), fewer than the
+threshold answered correctly (default 10%), and the Wilson 95% interval for
+the correct rate stays below 25% — under four-option guessing chance, so it
+is not small-sample noise. A naturally hard question is **not** flagged when
+it still discriminates (point-biserial ≥ 0.2), at least 25% of the top band
+answers it correctly, and no wrong choice beats the key among top students.
+Negative discrimination, a distractor beating the key, or top students
+failing too raise the severity. Exam aggregates carry no option matrix, so
+exam flags rest on the rate, the minimum and the interval alone (written
+partial credit counts fractionally).
+
+**What you do.** Work the *Needs review* tab: read the stats and the answer
+distribution, jump into the editor with **Edit question** (the same
+resolution the ticket dialog uses), then **Confirm real problem**, **Mark
+fixed**, or **False positive — hide**, with a note saying what you checked.
+A false positive is permanent: it never returns on its own, even if the
+statistics change, and can only be reopened manually from the *Hidden* tab.
+A fixed flag reopens only after a fresh minimum-sized sample still crosses
+the line. **Recompute now** re-checks history (bounded, admin-clicked);
+day-to-day flagging is incremental — tutor ingest and exam grading
+re-evaluate only the questions they just touched, with no cron and no table
+scans.
+
+**Settings and alerts.** Threshold, minimum attempts and the instance
+on/off switch are instance-admin settings on the same page. Turning the
+switch off stops computation and notifications immediately, with no
+redeploy — the free-tier escape hatch; existing flags stay listed. A newly
+created (or reopened) flag sends one aggregated admin push per scope inside
+a 15-minute rate window, deduplicated per question and status transition,
+through the *Suspicious questions* toggle in Settings → Notifications
+(default on; content staff in scope receive it too).
+
+**The dangerous one.** Hiding a real problem as a false positive buries it
+until someone reopens it by hand — that permanence is deliberate (it means
+"checked against the source"), so use the note. Raising the threshold or
+lowering the minimum flags more questions, including merely hard ones the
+discrimination guard cannot clear without option data.
+
 ### Social Cards — `/admin/cards`
 
 **What it is for.** Designing a post for a platform and exporting it as a PNG,
@@ -1753,20 +1802,24 @@ The one to check before sharing a booklet is the **answer key** option: a bookle
 with it in is a different document from one without, and the two look alike until
 someone turns the page.
 
-### Health — `/admin/health`
+### Health — on the Dashboard
 
 **What it is for.** A diagnosis, not a status page: what a running instance can say
 about itself in one call, with each row naming the dependency rather than saying
-"unhealthy".
+"unhealthy". It is a section of the Dashboard rather than a tab of its own; the
+old `/admin/health` address redirects to it.
 
 **What you do.** Read the build id, the database row (users and invites, or
 *unavailable* when the count could not be read), the content storage row (answering,
-bound but refusing, or not bound), and the server clock against your device's.
-**Check again** re-runs it.
+bound but refusing, or not bound), the exams database row (in step with its
+migrations, or each missing table and column named with the migration that
+supplies it), and the server clock against your device's. **Check again** re-runs
+it. Like the other Dashboard sections it loads on request on a free instance, so
+an idle visit costs the database nothing.
 
-**The dangerous one.** None. The page is read-only on purpose: nothing on it changes
-the instance, and it is never cached, because the point of asking is to see the
-instance as it is now.
+**The dangerous one.** None. The section is read-only on purpose: nothing on it
+changes the instance, and it is never cached, because the point of asking is to
+see the instance as it is now.
 
 ### Notifications — `/admin/notifications`
 
@@ -1797,8 +1850,11 @@ able to take it back.
    the packs, and reports what a publish would change, what it would refuse and why,
    and how many files it would move. If the subrequest budget stopped the run short,
    the screen says so; run it again for the rest.
-2. **Publish N** — sends the publishable files. The result says how many landed and
-   how many are left to send, because a free instance moves a batch at a time.
+2. **Publish N** — sends the publishable files. The result says how many landed,
+   how many failed or were skipped (each named), and how many are still staged,
+   because a free instance moves a batch at a time. If the content index could
+   not be rebuilt after the files moved, the result says so (`manifestStale`)
+   instead of reading as a clean publish.
 3. **Recent batches** — every publish records what it changed, so each row can be
    **Undone**.
 

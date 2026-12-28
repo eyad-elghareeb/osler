@@ -751,7 +751,7 @@ export function VideosStudio({
                 </div>
                 {/* Duration badge */}
                 {video.duration != null && (
-                  <div className="absolute bottom-2 end-2 px-1.5 py-0.5 rounded text-2xs font-medium tabular-nums bg-black/70 text-white">
+                  <div className="absolute bottom-2 end-2 px-1.5 py-0.5 rounded-xs text-2xs font-medium tabular-nums bg-black/70 text-white">
                     {formatDuration(video.duration)}
                   </div>
                 )}

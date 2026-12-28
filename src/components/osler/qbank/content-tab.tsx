@@ -17,6 +17,7 @@ import { PackEntry, ENGINE_ICONS, countQuestions, setLastFolderUid } from "./sha
 import { routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs } from "@/lib/osler/deep-link";
 import { formatPercent } from "@/lib/number-format";
+import { listD1Banks, type D1Bank } from "@/lib/osler/cloud";
 
 
 
@@ -244,13 +245,13 @@ export const PackCard = React.memo(function PackCard({
               label itself stays foreground. Engine colours are fills, not
               text: Written measured 2.03:1 on its own tint, Quiz 3.65:1. */}
           <span
-            className="text-2xs px-1.5 py-0.5 rounded font-semibold whitespace-nowrap text-foreground"
+            className="text-2xs px-1.5 py-0.5 rounded-xs font-semibold whitespace-nowrap text-foreground"
             style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)` }}
           >
             {t(`engine.${node.type}` as any)}
           </span>
           {isAr && (
-            <span className="text-2xs px-1.5 py-0.5 rounded bg-primary/15 text-primary-bright font-semibold whitespace-nowrap">
+            <span className="text-2xs px-1.5 py-0.5 rounded-xs bg-primary/15 text-primary-bright font-semibold whitespace-nowrap">
               {t("lang.badge.ar")}
             </span>
           )}
@@ -334,6 +335,56 @@ export function findFolderChain(nodes: ContentTreeNode[], uid: string, trail: Co
   return null;
 }
 
+/** A question bank as a Content-tab card, shaped like the folder cards
+ *  beside it. A bank has no pack to open, so the card goes straight to the
+ *  Custom tab with this bank already ticked — the same integrated builder
+ *  a student reaches from Custom itself, one tap closer. */
+function QuestionBankCard({ bank, onOpen }: { bank: D1Bank; onOpen: () => void }) {
+  const { t, rtl } = useI18n();
+  const questions = bank.questions === 1
+    ? t("qbank.banks.questionOne")
+    : t("qbank.banks.questionMany", { n: String(bank.questions) });
+  return (
+    <div
+      data-slot="question-bank-card"
+      className={cn(
+        "group relative flex h-full flex-col gap-2 rounded-xl border border-border bg-card p-4 text-start transition-[border-color,box-shadow,background-color,transform]",
+        bank.available
+          ? "hover:border-primary/40 hover:shadow-e2 motion-safe:active:scale-[0.98]"
+          : "opacity-60",
+      )}
+    >
+      <div className="flex items-center gap-2.5">
+        <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+          <ListChecks className="size-5" />
+        </div>
+        <span className="text-2xs px-1.5 py-0.5 rounded-xs bg-primary/10 font-semibold whitespace-nowrap text-foreground">
+          {t("qbank.banks.cardLabel")}
+        </span>
+      </div>
+      <h2 dir="auto" className="min-w-0 text-sm font-semibold leading-snug text-foreground" title={bank.name}>
+        <button
+          type="button"
+          dir="auto"
+          disabled={!bank.available}
+          onClick={() => { haptic("light"); onOpen(); }}
+          aria-label={`${bank.name} — ${t("qbank.banks.cardLabel")}, ${bank.available ? questions : t("qbank.banks.unavailable")}`}
+          className="line-clamp-2 w-full break-words text-start after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40 disabled:cursor-not-allowed"
+        >
+          {bank.name}
+        </button>
+      </h2>
+      <p className="text-xs leading-normal text-muted-foreground/80">{t("qbank.banks.cardHint")}</p>
+      <div className="mt-auto flex min-h-7 items-center justify-between gap-3">
+        <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">
+          {bank.available ? questions : t("qbank.banks.unavailable")}
+        </span>
+        <ChevronRight className={cn("size-4 shrink-0 text-muted-foreground/40 transition-colors group-hover:text-primary", rtl && "rtl-flip-x")} />
+      </div>
+    </div>
+  );
+}
+
 export function ContentTab({
   data,
   onLoadPack,
@@ -341,6 +392,7 @@ export function ContentTab({
   onPickForCreateTest,
   selectedFolders,
   onSelectedFoldersChange,
+  onOpenQuestionBank,
   footer,
 }: {
   data: { items: PackEntry[]; trees: Record<string, ContentTreeNode[]> } | null;
@@ -355,10 +407,29 @@ export function ContentTab({
   onSelectedFoldersChange: React.Dispatch<React.SetStateAction<ContentTreeNode[]>>;
   /** Rendered last, under the grid, on the root and every folder layer
    *  (the next-action suggestion lives below the content now). */
+  /** A question-bank card was tapped: open Custom with that bank ticked. */
+  onOpenQuestionBank?: (bankId: string) => void;
   footer?: React.ReactNode;
 }) {
   const { t, rtl, contentFilter, setContentFilter, lang } = useI18n();
   const setSelectedFolders = onSelectedFoldersChange;
+
+  // Question banks sit in the root grid as cards. A failed list simply
+  // leaves the packs as they were — the Custom tab owns the error state
+  // and the retry, so the catalogue never paints a banner over good packs.
+  const [banks, setBanks] = React.useState<D1Bank[]>([]);
+  React.useEffect(() => {
+    let cancelled = false;
+    listD1Banks()
+      .then((res) => { if (!cancelled) setBanks(res.banks ?? []); })
+      .catch(() => { if (!cancelled) setBanks([]); });
+    return () => { cancelled = true; };
+  }, []);
+  const bankCards = onOpenQuestionBank
+    ? banks.map((bank) => (
+        <QuestionBankCard key={bank.id} bank={bank} onOpen={() => onOpenQuestionBank(bank.id)} />
+      ))
+    : [];
 
   // Build a uid → content map for O(1) lookup when computing per-folder stats.
   const contentByUid = React.useMemo(() => {
@@ -470,7 +541,12 @@ export function ContentTab({
     return (
       <div className="osler-page">
         <div className="osler-page__inner">
-          <ComingSoonState icon={Grid3x3} />
+          {bankCards.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">{bankCards}</div>
+          ) : (
+            <ComingSoonState icon={Grid3x3} />
+          )}
+          {footer}
         </div>
       </div>
     );
@@ -480,24 +556,10 @@ export function ContentTab({
   const decksView = (
     <div className="max-w-5xl mx-auto px-4 md:px-6 lg:px-8 py-4 md:py-6">
 
-      {/* Pack / folder grid */}
-      {filteredRootTree.length === 0 ? (
-        contentFilter !== "all" ? (
-          <EmptyState
-            icon={Search}
-            title={t("qbank.home.emptyFilteredTitle")}
-            description={t("qbank.home.emptyFilteredBody")}
-            actions={(
-              <Button variant="outline" onClick={() => { haptic("selection"); setContentFilter("all"); }}>
-                {t("qbank.home.showAllLanguages")}
-              </Button>
-            )}
-          />
-        ) : (
-          <EmptyState icon={Search} title={t("qbank.home.empty")} description={t("qbank.home.emptyBody")} />
-        )
-      ) : (
+      {/* Pack / folder grid, question-bank cards first */}
+      {(bankCards.length > 0 || filteredRootTree.length > 0) && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {bankCards}
           {filteredRootTree.map((node, idx) => {
             const isBranch = node.items.length > 0;
 
@@ -516,6 +578,22 @@ export function ContentTab({
             return <PackCard key={node.uid} node={node} content={contentByUid.get(node.uid)} index={idx} onLoadPack={onLoadPack} onOpenPack={handleNodeClick} />;
           })}
         </div>
+      )}
+      {filteredRootTree.length === 0 && (
+        contentFilter !== "all" ? (
+          <EmptyState
+            icon={Search}
+            title={t("qbank.home.emptyFilteredTitle")}
+            description={t("qbank.home.emptyFilteredBody")}
+            actions={(
+              <Button variant="outline" onClick={() => { haptic("selection"); setContentFilter("all"); }}>
+                {t("qbank.home.showAllLanguages")}
+              </Button>
+            )}
+          />
+        ) : bankCards.length === 0 ? (
+          <EmptyState icon={Search} title={t("qbank.home.empty")} description={t("qbank.home.emptyBody")} />
+        ) : null
       )}
       {footer}
     </div>

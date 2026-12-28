@@ -73,18 +73,22 @@ with the token bound to the exact id set.
 
 ### Cohort/semester scoping (all staff tiers)
 
-Staff tokens are bound to batches by `staff_grants`. Only a global instance
+Staff tokens are bound to batches by `staff_grants`, and a grant may bind to
+one semester of the batch (`grant_staff` `semesterId`). Only a global instance
 admin holds `admin` scope; a batch_admin's token is `content_admin` scope
-confined to their batches, with publish rights inside them, and a
-content_admin authors only in theirs. Call `list_cohorts` first: it returns
+confined to their batches (or their one semester), with publish rights inside
+them, and a content_admin authors only in theirs. Call `list_cohorts` first: it returns
 your batches, their semesters, your grants and the active cohort/semester
 (`/c/<batch>/s/<semester>/v1/mcp` names them). Lists never widen past your
 batches and by-id reads in another batch are refused. New drafts/packs stamp
 the active cohort and semester, or a validated `semesterId` inside that
 cohort. People/invites/access tools filter to the actor's batches;
 `create_semester`, `list_staff_grants`, `grant_staff` and
-`revoke_staff_grant` mirror the panel, strictly downward. Config, audit,
-analytics and tickets remain instance-only.
+`revoke_staff_grant` mirror the panel, strictly downward. Ticket triage (`list_tickets` / `get_ticket` / `update_ticket`) answers
+for the batches the token's owner manages — the batch stamped on the
+support thread at filing — and published-content deletion follows publish
+rights in the row's batch. Config, audit and analytics remain
+instance-only.
 
 ### `admin` — unrestricted (trusted agents only)
 
