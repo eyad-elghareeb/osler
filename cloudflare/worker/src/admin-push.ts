@@ -299,62 +299,85 @@ export async function notifyAdmins(
       ? "('instance_admin', 'batch_admin', 'content_admin')"
       : "('instance_admin', 'batch_admin')";
     // A batch-wide flag (no semester) is every semester admin's to fix;
-    // a people event with no semester stays whole-batch tier only.
+    // a people event with no semester stays whole-batch tier only. The
+    // subject's own semester membership also matches a semester-bound
+    // grant of their cohort, in both scoped branches below.
+    const semesterBinds = kind === "questionFlagged"
+      ? [input.semesterId ?? null, input.semesterId ?? null]
+      : [input.semesterId ?? null];
     const semesterClause = kind === "questionFlagged"
       ? "(g.semester_id IS NULL OR ? IS NULL OR g.semester_id = ?"
       : "(g.semester_id IS NULL OR g.semester_id = ?";
-    // The audience predicate. Global: the legacy admin role or a
-    // cohort-less grant of a managing tier. Scoped: a grant on the
-    // event's cohort, or on a cohort the subject account belongs to
-    // through a live membership.
+    // The audience is built staff-first, then joined to subscriptions
+    // by user. The previous shape drove from push_subscriptions and
+    // tested the audience per row, so every event — including every
+    // credential sign-in, whose toggle defaults off — scanned every
+    // student's subscription (plus a users and two preference probes
+    // each) until 100 staff devices matched: at 5,000 subscribed
+    // students that is >10,000 rows read per login to usually send
+    // nothing. Each UNION branch here is index-bound (the partial
+    // legacy-admin index from migration 0075, staff_grants_cohort for
+    // cohort-less and event-cohort grants, the subject's live
+    // memberships for subject-cohort grants), and CROSS JOIN keeps
+    // the planner from flipping back to a subscription scan to
+    // satisfy ORDER BY s.id; the sort then runs over staff devices
+    // only. Global: the legacy admin role or a cohort-less grant of a
+    // managing tier. Scoped: a grant on the event's cohort, or on a
+    // cohort the subject account belongs to through a live membership.
     const audience = ticketEvent
-      ? `(u.role = 'admin' OR EXISTS (SELECT 1 FROM staff_grants g
-            WHERE g.user_id = u.id AND g.revoked_at IS NULL
-              AND g.cohort_id IS NULL AND g.role = 'instance_admin'))`
-      : `(u.role = 'admin'
-          OR EXISTS (SELECT 1 FROM staff_grants g
-            WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.cohort_id IS NULL
-              AND g.role IN ${globalRoles})
-          OR EXISTS (SELECT 1 FROM staff_grants g
-            WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.role IN ${scopedRoles}
-              AND (g.cohort_id = ?
-                OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM user_cohorts uc
-                      WHERE uc.user_id = ? AND uc.cohort_id = g.cohort_id AND uc.left_at IS NULL)))
-              AND ${semesterClause}
-                OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM user_cohorts uc
-                      WHERE uc.user_id = ? AND uc.cohort_id = g.cohort_id AND uc.left_at IS NULL
-                        AND uc.semester_id = g.semester_id)))))`;
-    const binds: unknown[] = [input.excludeUserId ?? ""];
-    if (!ticketEvent) {
-      binds.push(input.cohortId ?? null, input.subjectUserId ?? null, input.subjectUserId ?? null);
-      if (kind === "questionFlagged") binds.push(input.semesterId ?? null);
-      binds.push(input.semesterId ?? null, input.subjectUserId ?? null, input.subjectUserId ?? null);
-    }
+      ? `SELECT id FROM users WHERE role = 'admin'
+         UNION SELECT user_id FROM staff_grants
+           WHERE revoked_at IS NULL AND cohort_id IS NULL AND role = 'instance_admin'`
+      : `SELECT id FROM users WHERE role = 'admin'
+         UNION SELECT user_id FROM staff_grants
+           WHERE revoked_at IS NULL AND cohort_id IS NULL AND role IN ${globalRoles}
+         UNION SELECT g.user_id FROM staff_grants g
+           WHERE g.revoked_at IS NULL AND g.role IN ${scopedRoles} AND g.cohort_id = ?
+             AND ${semesterClause}
+               OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM user_cohorts uc
+                     WHERE uc.user_id = ? AND uc.cohort_id = g.cohort_id AND uc.left_at IS NULL
+                       AND uc.semester_id = g.semester_id)))
+         UNION SELECT g.user_id FROM user_cohorts uc
+           JOIN staff_grants g ON g.cohort_id = uc.cohort_id
+           WHERE uc.user_id = ? AND uc.left_at IS NULL
+             AND g.revoked_at IS NULL AND g.role IN ${scopedRoles}
+             AND ${semesterClause} OR uc.semester_id = g.semester_id)`;
+    const binds: unknown[] = ticketEvent
+      ? [input.excludeUserId ?? ""]
+      : [
+          input.cohortId ?? null, ...semesterBinds,
+          input.subjectUserId ?? null, input.subjectUserId ?? null,
+          input.subjectUserId ?? null, ...semesterBinds,
+          input.excludeUserId ?? "",
+        ];
     const readRecipients = (audienceSql: string, audienceBinds: unknown[]) => env.DB.prepare(
-      `SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, pp.language
-         FROM push_subscriptions s
-         JOIN users u ON u.id = s.user_id
-         LEFT JOIN admin_push_preferences ap ON ap.user_id = s.user_id
-         LEFT JOIN push_preferences pp ON pp.user_id = s.user_id
-        WHERE u.id <> ?
+      `WITH audience(user_id) AS MATERIALIZED (${audienceSql})
+       SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, pp.language
+         FROM audience a
+         CROSS JOIN users u ON u.id = a.user_id
+         CROSS JOIN push_subscriptions s ON s.user_id = a.user_id
+         LEFT JOIN admin_push_preferences ap ON ap.user_id = a.user_id
+         LEFT JOIN push_preferences pp ON pp.user_id = a.user_id
+        WHERE a.user_id <> ?
           AND COALESCE(ap.${column}, ${fallback}) = 1
-          AND ${audienceSql}
         ORDER BY s.id LIMIT ${MAX_ADMIN_SUBSCRIPTIONS}`,
     ).bind(...audienceBinds).all<PushSubscriptionRow & { language: string | null }>();
     // Pre-0073 database: no semester column, so every grant reads as
     // whole-batch — the audience this code had before the tier existed.
     const rows = await readRecipients(audience, binds).catch((error) => {
       if (ticketEvent || !/no such column/i.test(String(error))) throw error;
-      const legacyAudience = `(u.role = 'admin'
-          OR EXISTS (SELECT 1 FROM staff_grants g
-            WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.cohort_id IS NULL
-              AND g.role IN ${globalRoles})
-          OR EXISTS (SELECT 1 FROM staff_grants g
-            WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.role IN ${scopedRoles}
-              AND (g.cohort_id = ?
-                OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM user_cohorts uc
-                      WHERE uc.user_id = ? AND uc.cohort_id = g.cohort_id AND uc.left_at IS NULL)))))`;
-      return readRecipients(legacyAudience, binds.slice(0, 4));
+      const legacyAudience = `SELECT id FROM users WHERE role = 'admin'
+         UNION SELECT user_id FROM staff_grants
+           WHERE revoked_at IS NULL AND cohort_id IS NULL AND role IN ${globalRoles}
+         UNION SELECT user_id FROM staff_grants
+           WHERE revoked_at IS NULL AND role IN ${scopedRoles} AND cohort_id = ?
+         UNION SELECT g.user_id FROM user_cohorts uc
+           JOIN staff_grants g ON g.cohort_id = uc.cohort_id
+           WHERE uc.user_id = ? AND uc.left_at IS NULL
+             AND g.revoked_at IS NULL AND g.role IN ${scopedRoles}`;
+      return readRecipients(legacyAudience, [
+        input.cohortId ?? null, input.subjectUserId ?? null, input.excludeUserId ?? "",
+      ]);
     });
     const recipients = rows.results ?? [];
     if (!recipients.length) return counts;
