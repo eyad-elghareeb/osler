@@ -1738,10 +1738,21 @@ export interface AiUsage {
     instanceTokens: number;
     ownTokens: number;
     tokens: number;
+    inputTokens?: number;
+    outputTokens?: number;
+    cachedInputTokens?: number;
     instanceCostUsd: number;
     instanceCalls: number;
     ownCalls: number;
+    calls?: number;
   };
+  features?: Array<{
+    feature: string;
+    instanceTokens: number;
+    instanceCostUsd: number;
+    ownTokens: number;
+    allowance: { tokensPerDay: number; usdPerDay: number } | null;
+  }>;
   allowance: { tokensPerDay: number; usdPerDay: number } | null;
   caps: AiCaps;
   spend: { studentUsdToday: number; instanceUsdToday: number; instanceUsdThisMonth: number };
@@ -1764,7 +1775,13 @@ export const aiApi = {
       "DELETE",
     ),
   /** The caller's own keys, plus which providers the instance pays for. */
-  keys: () => authedFetch<{ providers: string[]; instanceProviders: string[] }>("/v1/ai/keys"),
+  keys: () =>
+    authedFetch<{
+      providers: string[];
+      instanceProviders: string[];
+      studentKeyProviders?: string[];
+      providerLabels?: Record<string, string>;
+    }>("/v1/ai/keys"),
   saveKey: (provider: string, apiKey: string) =>
     authedFetch<{ ok: boolean; provider: string }>("/v1/ai/keys", "PUT", { provider, apiKey }),
   clearKey: (provider: string) =>
@@ -1780,6 +1797,21 @@ export const aiApi = {
    *  built-in list rather than offering nothing. Rows are untrusted wire
    *  data; `normalizeAiCatalog` in ai-instance-protocol shapes them. */
   models: () => authedFetch<{ models: unknown[]; error?: string }>("/v1/admin/ai/models"),
+  /** Ask a custom provider for its model list (the AI worker fetches
+   *  `<baseUrl>/models`, with the instance key when one is stored). */
+  discover: (providerId: string, baseUrl: string) =>
+    authedFetch<{
+      models: Array<{
+        model: string;
+        label: string;
+        priceIn: number;
+        priceOut: number;
+        priceCachedIn?: number;
+        contextTokens?: number;
+        maxOutputTokens?: number;
+      }>;
+      error?: string;
+    }>("/v1/admin/ai/discover", "POST", { providerId, baseUrl }),
   /** The live-model catalog and the voice settings, so the panel can turn a
    *  dollar cap into stations without keeping a second price list. */
   voice: () =>
@@ -1815,7 +1847,7 @@ export const aiApi = {
   ) => assistantTurn(messages, onActivity),
   /** Instance spend per UTC day, from the ledger the caps enforce. */
   usageDaily: (days = 14) =>
-    authedFetch<{ days: Array<{ day: string; usd: number; tokens: number }>; capUsdPerDay: number | null }>(
+    authedFetch<{ days: Array<{ day: string; usd: number; tokens: number; ownTokens?: number }>; capUsdPerDay: number | null }>(
       `/v1/admin/ai/usage/daily?days=${days}`,
     ),
   /** The admin's own conversation, as it was left. */

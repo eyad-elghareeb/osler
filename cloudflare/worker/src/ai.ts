@@ -60,10 +60,13 @@ import { billingSettings } from "./worker-plan";
 import { loadActorScope, type ActorScope } from "./staff-scope";
 import { allowanceForPlan, readEntitlementsForUser, resolveAccess, type ResolvedAccess } from "./entitlements";
 import {
+  AI_FEATURES,
   DEFAULT_VOICE,
+  allowanceChecks,
   allowanceFor,
   capWindows,
-  catalogModel,
+  catalogModelFor,
+  knownProviderIds,
   effectiveFeature,
   effectiveFeatures,
   estimateCostMicros,
@@ -309,6 +312,97 @@ function tokenCounter(funding: Funding, userId: string): string {
 function costCounter(userId: string): string {
   return `ai_cost_micros_inst:${userId}`;
 }
+/** Per-feature rows sit OUTSIDE the `ai_tokens_inst:` / `ai_cost_micros_inst:`
+ *  prefixes the caps, the usage chart and the aggregate reconcile sum, so a
+ *  feature row can never double-count into the totals it is part of. */
+function featureTokenCounter(funding: Funding, feature: string, userId: string): string {
+  return `ai_feat_tokens_${funding === "instance" ? "inst" : "own"}:${feature}:${userId}`;
+}
+function featureCostCounter(funding: Funding, feature: string, userId: string): string {
+  return `ai_feat_cost_micros_${funding === "instance" ? "inst" : "own"}:${feature}:${userId}`;
+}
+
+/** The instance-funded allowance check every chat-shaped route shares:
+ *  the global per-student ceiling against the global total, and the
+ *  feature's own ceiling (when the admin set one) against that
+ *  feature's own total. A paid plan raises the global ceiling; the
+ *  feature ceiling is the admin's ration and stays. Throws when the
+ *  ledger cannot be read - callers answer budget-unavailable, never
+ *  fail open on money. */
+export async function checkInstanceAllowance(
+  ctx: Pick<AiRouteCtx, "readDailyCounterStrict" | "readDailyCountersStrict">,
+  env: any,
+  userId: string,
+  settings: AiSettings,
+  featureName: string,
+  access: ResolvedAccess | null,
+  estTokens: number,
+  estMicros: number,
+): Promise<{
+  over: boolean;
+  reason?: "tokens" | "spend";
+  scope?: "global" | "feature";
+  allowance: { tokensPerDay: number; usdPerDay: number };
+  used: { tokens: number; costUsd: number };
+}> {
+  const feature = featureConfig(settings, featureName);
+  const checks = allowanceChecks(settings, feature);
+  const global = access?.plan ? allowanceForPlan(checks.global, access) : checks.global;
+  const names = [tokenCounter("instance", userId), costCounter(userId)];
+  if (checks.feature) {
+    names.push(featureTokenCounter("instance", featureName, userId), featureCostCounter("instance", featureName, userId));
+  }
+  const [tokensToday, microsToday, featureTokens = 0, featureMicros = 0] =
+    await readDailyCountersStrictFor(ctx, env, names);
+  const used = { tokens: tokensToday, costUsd: fromMicroUsd(microsToday) };
+  const globalVerdict = overAllowance(
+    { tokensToday: tokensToday + estTokens, usdToday: fromMicroUsd(microsToday + estMicros) },
+    global,
+  );
+  if (globalVerdict.over) {
+    return { over: true, reason: globalVerdict.reason, scope: "global", allowance: global, used };
+  }
+  if (checks.feature) {
+    const featureVerdict = overAllowance(
+      { tokensToday: featureTokens + estTokens, usdToday: fromMicroUsd(featureMicros + estMicros) },
+      checks.feature,
+    );
+    if (featureVerdict.over) {
+      return {
+        over: true,
+        reason: featureVerdict.reason,
+        scope: "feature",
+        allowance: checks.feature,
+        used: { tokens: featureTokens, costUsd: fromMicroUsd(featureMicros) },
+      };
+    }
+  }
+  return { over: false, allowance: global, used };
+}
+
+/** The custom-provider rows a call's targets may name, in the shape the
+ *  AI worker vets. Only referenced providers ride along. */
+export function customProvidersForTargets(
+  settings: AiSettings,
+  targets: Array<{ provider: string; model: string }>,
+) {
+  const wanted = new Set(targets.map((target) => target.provider));
+  return (settings.customProviders ?? [])
+    .filter((provider) => wanted.has(provider.id))
+    .map((provider) => ({
+      id: provider.id,
+      baseUrl: provider.baseUrl,
+      models: provider.models.map((model) => ({
+        model: model.model,
+        label: model.label,
+        priceIn: model.priceIn,
+        priceOut: model.priceOut,
+        ...(model.priceCachedIn !== undefined ? { priceCachedIn: model.priceCachedIn } : {}),
+        ...(model.contextTokens !== undefined ? { contextTokens: model.contextTokens } : {}),
+        ...(model.maxOutputTokens !== undefined ? { maxOutputTokens: model.maxOutputTokens } : {}),
+      })),
+    }));
+}
 
 /** Several of today's counters, one statement where the wiring offers
  *  the plural read (the real worker does), single reads otherwise. */
@@ -386,17 +480,43 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
 
   if (request.method === "GET" && url.pathname === "/v1/ai/usage") {
     if (!(await ctx.rateLimitUser(userId, "student_read_user"))) return ctx.json({ error: "Too many requests" }, 429, origin, log);
-    // Five of today's counters, one statement: this screen used to
-    // point-read them sequentially, three before the plan resolution
-    // and the two call counts inside the payload below.
-    const [instanceTokens, ownTokens, instanceMicros, instanceCalls, ownCalls] =
-      await readDailyCountersFor(ctx, env, [
-        tokenCounter("instance", userId),
-        tokenCounter("student", userId),
-        costCounter(userId),
-        `ai_calls_inst:${userId}`,
-        `ai_calls_own:${userId}`,
-      ]);
+    // Today's counters, one statement: the totals, the input/output/
+    // cached split, and each feature's own rows - the screen shows all
+    // of them, and point-reading them one by one was the old shape.
+    const featureNames = AI_FEATURES.flatMap((feature) => [
+      featureTokenCounter("instance", feature, userId),
+      featureCostCounter("instance", feature, userId),
+      featureTokenCounter("student", feature, userId),
+    ]);
+    const counters = await readDailyCountersFor(ctx, env, [
+      tokenCounter("instance", userId),
+      tokenCounter("student", userId),
+      costCounter(userId),
+      `ai_calls_inst:${userId}`,
+      `ai_calls_own:${userId}`,
+      `ai_in_tokens_inst:${userId}`,
+      `ai_out_tokens_inst:${userId}`,
+      `ai_cached_tokens_inst:${userId}`,
+      `ai_in_tokens_own:${userId}`,
+      `ai_out_tokens_own:${userId}`,
+      `ai_cached_tokens_own:${userId}`,
+      ...featureNames,
+    ]);
+    const [
+      instanceTokens, ownTokens, instanceMicros, instanceCalls, ownCalls,
+      instanceInput, instanceOutput, instanceCached, ownInput, ownOutput, ownCached,
+    ] = counters;
+    const featureUsage = AI_FEATURES.map((feature, index) => {
+      const base = 11 + index * 3;
+      const checks = allowanceChecks(settings, featureConfig(settings, feature));
+      return {
+        feature,
+        instanceTokens: counters[base] ?? 0,
+        instanceCostUsd: fromMicroUsd(counters[base + 1] ?? 0),
+        ownTokens: counters[base + 2] ?? 0,
+        allowance: checks.feature,
+      };
+    });
     const access = await planAccessFor(env, userId);
     const baseAllowance = allowanceFor("instance", null, settings);
     const allowance = access?.plan && baseAllowance ? allowanceForPlan(baseAllowance, access) : baseAllowance;
@@ -407,10 +527,15 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
           instanceTokens,
           ownTokens,
           tokens: instanceTokens + ownTokens,
+          inputTokens: instanceInput + ownInput,
+          outputTokens: instanceOutput + ownOutput,
+          cachedInputTokens: instanceCached + ownCached,
           instanceCostUsd: fromMicroUsd(instanceMicros),
           instanceCalls,
           ownCalls,
+          calls: instanceCalls + ownCalls,
         },
+        features: featureUsage,
         allowance,
         plan: access?.plan ? { id: access.plan.id, name: access.plan.name, expiresAt: access.planExpiresAt } : null,
         caps: access?.plan ? { ...settings.caps, studentUsdPerDay: null } : settings.caps,
@@ -443,6 +568,14 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
           providers: student,
           instanceProviders: instance,
           hasLegacyGeminiKey: legacy,
+          // Which providers a key may point at, custom ones included, with
+          // the labels the admin gave them: the attach form offers exactly
+          // this list instead of a built-in copy that cannot name a
+          // custom provider.
+          studentKeyProviders: settings.studentKeyProviders ?? [],
+          providerLabels: Object.fromEntries(
+            (settings.customProviders ?? []).map((provider) => [provider.id, provider.label]),
+          ),
           // The effective model and funding source per feature for THIS
           // student, from the same resolution the next call uses - so the
           // screen can say "your key" or "the instance's key" per feature
@@ -597,7 +730,7 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
   // A model saved before config validation existed can still be the wrong
   // kind for chat; say so as a configuration error instead of letting the AI
   // worker drop the target and answer a generic provider failure.
-  const catalogEntry = catalogModel(targets[0].model);
+  const catalogEntry = catalogModelFor(settings, targets[0].model);
   if (catalogEntry && catalogEntry.kind !== "chat") {
     return json(
       { error: `The ${featureName} feature is configured with a decision model, which cannot chat`, code: "ai_model_misconfigured" },
@@ -653,25 +786,20 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
   // is resolved here rather than trusted from the client: the browser sends a
   // feature name and messages, nothing about what it is entitled to.
   const access = funding === "instance" ? await planAccessFor(env, userId) : null;
-  const baseAllowance = allowanceFor(funding, feature, settings);
-  const allowance = access?.plan && baseAllowance ? allowanceForPlan(baseAllowance, access) : baseAllowance;
   const estInputTokens =
     estimateMessageTokens(messages) +
     estimateMessageTokens(feature.prompt ? [{ role: "system", content: feature.prompt }] : []);
-  const estMicros = estimateCostMicros(targets.map((t) => t.model), estInputTokens, feature.maxTokens ?? 0);
-  if (allowance) {
-    let tokensToday: number, microsToday: number;
+  const estMicros = estimateCostMicros(
+    targets.map((t) => t.model), estInputTokens, feature.maxTokens ?? 0, settings.customProviders);
+  if (funding === "instance") {
+    let verdict;
     try {
-      [tokensToday, microsToday] = await readDailyCountersStrictFor(ctx, env, [
-        tokenCounter("instance", userId),
-        costCounter(userId),
-      ]);
+      verdict = await checkInstanceAllowance(
+        ctx, env, userId, settings, featureName, access,
+        estInputTokens + (feature.maxTokens ?? 0), estMicros);
     } catch {
       return json({ error: "AI budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true }, 503, origin, log);
     }
-    const projectedTokens = tokensToday + estInputTokens + (feature.maxTokens ?? 0);
-    const verdict = overAllowance(
-      { tokensToday: projectedTokens, usdToday: fromMicroUsd(microsToday + estMicros) }, allowance);
     if (verdict.over) {
       // A lapsed plan is a different sentence: the student is not being told
       // they hit a limit, they are being told the plan that set it ended.
@@ -684,11 +812,13 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
           planEnded: lapse,
           code: "ai_allowance_reached",
           reason: verdict.reason,
-          allowance,
+          scope: verdict.scope,
+          feature: featureName,
+          allowance: verdict.allowance,
           // The plan, so the refusal can say what the limit was rather than
           // only that one was reached. Absent for the free tier.
           plan: access?.plan ? { id: access.plan.id, name: access.plan.name, answersPerDay: access.plan.answersPerDay ?? null } : null,
-          used: { tokens: tokensToday, costUsd: fromMicroUsd(microsToday) },
+          used: verdict.used,
           estimatedCostUsd: fromMicroUsd(estMicros),
           resetsAt: `${utcDay()}T24:00:00Z`,
           canAddKey: true,
@@ -767,6 +897,7 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
     gateway: settings.gateway ?? null,
     cache: cachePolicyFor(funding, feature),
     logPayloads: settings.logPayloads === true,
+    customProviders: customProvidersForTargets(settings, targets),
   };
 
   const upstream = await callAiWorker(env, "/chat", { method: "POST", body: JSON.stringify(requestBody) });
@@ -799,7 +930,7 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
   }
 
   return relay(upstream, {
-    ctx, funding, userId, stream,
+    ctx, funding, userId, stream, feature: featureName,
     estimate: { input: estInputTokens, output: feature.maxTokens ?? 0, cachedInput: 0, costUsd: estMicros / 1_000_000 },
   });
 }
@@ -837,24 +968,43 @@ async function drainStream(
 
 /** Write one call's usage into the ledger. The relay and the assistant both go
  *  through this, so the two cannot count differently. */
-export function recordUsage(ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "bumpDailyCounters" | "waitUntil">, funding: Funding, userId: string, usage: Partial<UsageEvent> | null): void {
+export function recordUsage(
+  ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "bumpDailyCounters" | "waitUntil">,
+  funding: Funding,
+  userId: string,
+  usage: Partial<UsageEvent> | null,
+  feature?: string,
+): void {
   if (!usage) return;
   const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
-  const tokens = Math.floor(num(usage.input) + num(usage.output));
+  const input = Math.floor(num(usage.input));
+  const output = Math.floor(num(usage.output));
+  const cachedInput = Math.min(input, Math.floor(num(usage.cachedInput)));
+  const tokens = input + output;
   const micros = toMicroUsd(num(usage.costUsd));
+  const side = funding === "instance" ? "inst" : "own";
   const entries: Array<readonly [string, number]> = [
     [funding === "instance" ? `ai_calls_inst:${userId}` : `ai_calls_own:${userId}`, 1],
   ];
   if (tokens > 0) {
     entries.push([tokenCounter(funding, userId), tokens]);
     if (funding === "instance") entries.push([AI_AGG_TOKENS_COUNTER, tokens]);
+    // The split the settings screens show. Cached input is a subset of
+    // input, recorded beside it, never added to the total twice.
+    if (input > 0) entries.push([`ai_in_tokens_${side}:${userId}`, input]);
+    if (output > 0) entries.push([`ai_out_tokens_${side}:${userId}`, output]);
+    if (cachedInput > 0) entries.push([`ai_cached_tokens_${side}:${userId}`, cachedInput]);
+    if (feature) entries.push([featureTokenCounter(funding, feature, userId), tokens]);
   }
-  if (funding === "instance" && micros > 0) {
-    entries.push([costCounter(userId), micros]);
-    // Aggregate total (phase A dual-write): name sits OUTSIDE the
-    // `ai_cost_micros_inst:` prefix range so the current prefix scan never
-    // double-counts it. Reads switch after backfill + next UTC day.
-    entries.push([AI_AGG_COST_COUNTER, micros]);
+  if (micros > 0) {
+    if (funding === "instance") {
+      entries.push([costCounter(userId), micros]);
+      // Aggregate total (phase A dual-write): name sits OUTSIDE the
+      // `ai_cost_micros_inst:` prefix range so the current prefix scan never
+      // double-counts it. Reads switch after backfill + next UTC day.
+      entries.push([AI_AGG_COST_COUNTER, micros]);
+    }
+    if (feature) entries.push([featureCostCounter(funding, feature, userId), micros]);
   }
   ctx.waitUntil(bumpCounters(ctx, entries).catch(() => undefined));
 }
@@ -896,7 +1046,7 @@ export function recordVoiceUsage(
  *  and the cost, and the client has no business seeing either. */
 function relay(
   upstream: Response,
-  args: { ctx: AiRouteCtx; funding: Funding; userId: string; stream: boolean; estimate: ParsedUsage },
+  args: { ctx: AiRouteCtx; funding: Funding; userId: string; stream: boolean; estimate: ParsedUsage; feature?: string },
 ): Response {
   const { ctx, funding, userId } = args;
   const contentType = upstream.headers.get("content-type") ?? "application/json";
@@ -910,7 +1060,7 @@ function relay(
     headers.set(name, value);
   }
 
-  const record = (usage: Partial<UsageEvent> | null) => recordUsage(ctx, funding, userId, usage);
+  const record = (usage: Partial<UsageEvent> | null) => recordUsage(ctx, funding, userId, usage, args.feature);
 
   if (!upstream.body || !contentType.includes("text/event-stream")) {
     return (async () => {
@@ -1333,7 +1483,7 @@ async function callAssistantModel(
   // this worker makes, so it is checked before it is built.
   if (funding === "instance") {
     const estInput = estimateMessageTokens(messages) + Math.ceil(JSON.stringify(tools).length / 2);
-    const estMicros = estimateCostMicros(targets.map((t) => t.model), estInput, feature.maxTokens ?? 0);
+    const estMicros = estimateCostMicros(targets.map((t) => t.model), estInput, feature.maxTokens ?? 0, settings.customProviders);
     let spend;
     try { spend = await readSpend(ctx, env, userId, { strict: true }); }
     catch {
@@ -1351,25 +1501,20 @@ async function callAssistantModel(
         canAddKey: true,
       });
     }
-    const allowance = allowanceFor(funding, feature, settings);
-    let tokensToday: number, microsToday: number;
+    let allowanceVerdict;
     try {
-      [tokensToday, microsToday] = await readDailyCountersStrictFor(ctx, env, [
-        tokenCounter("instance", userId),
-        costCounter(userId),
-      ]);
+      allowanceVerdict = await checkInstanceAllowance(
+        ctx, env, userId, settings, "admin", null, estInput + (feature.maxTokens ?? 0), estMicros);
     } catch {
       throw new AssistantRefusal(503, { error: "AI budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true });
     }
-    const projectedTokens = tokensToday + estInput + (feature.maxTokens ?? 0);
-    const allowanceVerdict = overAllowance(
-      { tokensToday: projectedTokens, usdToday: fromMicroUsd(microsToday + estMicros) }, allowance);
     if (allowanceVerdict.over) {
       throw new AssistantRefusal(429, {
         error: "You have reached today's AI allowance",
         code: "ai_allowance_reached",
         reason: allowanceVerdict.reason,
-        allowance,
+        scope: allowanceVerdict.scope,
+        allowance: allowanceVerdict.allowance,
         resetsAt: spend.windows.dayResetsAt,
         canAddKey: true,
       });
@@ -1397,6 +1542,7 @@ async function callAssistantModel(
       gateway: settings.gateway ?? null,
       cache: { enabled: false },
       logPayloads: settings.logPayloads === true,
+      customProviders: customProvidersForTargets(settings, targets),
     }),
   });
   if (!upstream) throw new AssistantRefusal(503, { error: "AI is not configured on this instance" });
@@ -1416,11 +1562,11 @@ async function callAssistantModel(
     const estInput = estimateMessageTokens(messages) + Math.ceil(JSON.stringify(tools).length / 2);
     recordUsage(ctx, funding, userId, {
       input: estInput, output: feature.maxTokens ?? 0,
-      costUsd: estimateCostMicros(targets.map((t) => t.model), estInput, feature.maxTokens ?? 0) / 1_000_000,
-    });
+      costUsd: estimateCostMicros(targets.map((t) => t.model), estInput, feature.maxTokens ?? 0, settings.customProviders) / 1_000_000,
+    }, "admin");
   };
   const parsedUsage = parseUsageHeader(header);
-  if (parsedUsage) recordUsage(ctx, funding, userId, parsedUsage);
+  if (parsedUsage) recordUsage(ctx, funding, userId, parsedUsage, "admin");
   else recordEstimate();
 
   const payload = (await upstream.json().catch(() => null)) as {
@@ -1545,11 +1691,59 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
   if (request.method === "GET" && url.pathname === "/v1/admin/ai/models") {
     // The catalogue lives with the provider code, which is the AI worker. The
     // panel asks here so it never carries a second copy of the prices.
-    if (!aiBinding(env)) return json({ error: "AI is not configured on this instance", models: [] }, 200, origin, log);
+    const settings = readAiSettings(await ctx.readConfig().catch(() => null));
+    const customModels = (settings.customProviders ?? []).flatMap((provider) =>
+      provider.models.map((model) => ({
+        id: model.id,
+        provider: provider.id,
+        label: model.label,
+        priceIn: model.priceIn,
+        priceOut: model.priceOut,
+        priceCachedIn: model.priceCachedIn ?? null,
+        contextTokens: model.contextTokens ?? null,
+        maxOutputTokens: model.maxOutputTokens ?? null,
+        supportsVision: false,
+        kind: "chat",
+        custom: true,
+      })),
+    );
+    if (!aiBinding(env)) {
+      return json({ error: "AI is not configured on this instance", models: customModels }, 200, origin, log);
+    }
     const response = await callAiWorker(env, "/models");
-    if (!response?.ok) return json({ error: "The AI worker did not answer", models: [] }, 502, origin, log);
+    if (!response?.ok) return json({ error: "The AI worker did not answer", models: customModels }, 502, origin, log);
     const body = (await response.json().catch(() => null)) as { models?: unknown[] } | null;
-    return json({ models: body?.models ?? [] }, 200, origin, log);
+    return json({ models: [...(body?.models ?? []), ...customModels] }, 200, origin, log);
+  }
+
+  // Model discovery for a custom provider being configured. The fetch
+  // itself runs in the AI worker, which holds the instance key some
+  // providers gate their list behind; this route is the admin gate.
+  if (request.method === "POST" && url.pathname === "/v1/admin/ai/discover") {
+    if (!aiBinding(env)) return json({ error: "AI is not configured on this instance", models: [] }, 503, origin, log);
+    const body = await ctx.readJson(request);
+    const baseUrl = strictTrimmed(body?.baseUrl);
+    const providerId = strictTrimmed(body?.providerId);
+    if (baseUrl === null || providerId === null) {
+      return json({ error: "baseUrl and providerId must be strings", models: [] }, 400, origin, log);
+    }
+    if (!baseUrl) return json({ error: "baseUrl is required", models: [] }, 400, origin, log);
+    const response = await callAiWorker(env, "/discover", {
+      method: "POST",
+      body: JSON.stringify({ baseUrl, providerId }),
+    });
+    const payload = (await response?.json().catch(() => null)) as
+      | { models?: unknown[]; message?: string }
+      | null;
+    if (!response?.ok) {
+      return json(
+        { error: payload?.message ?? "The provider did not answer its model list", models: [] },
+        response?.status === 400 ? 400 : 502,
+        origin,
+        log,
+      );
+    }
+    return json({ models: payload?.models ?? [] }, 200, origin, log);
   }
 
   if (request.method === "GET" && url.pathname === "/v1/admin/ai/voice") {
@@ -1703,16 +1897,19 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
     // scans) and no longer one per prefix either: both prefixes sum
     // through their own CASE in a single statement where the wiring
     // offers it, the two scans otherwise.
-    const [microsByDay, tokensByDay] = ctx.sumDailyCounterPrefixesByDay
-      ? await ctx.sumDailyCounterPrefixesByDay(env, ["ai_cost_micros_inst:", "ai_tokens_inst:"], labels[0], labels[labels.length - 1])
+    const [microsByDay, tokensByDay, ownTokensByDay] = ctx.sumDailyCounterPrefixesByDay
+      ? await ctx.sumDailyCounterPrefixesByDay(
+          env, ["ai_cost_micros_inst:", "ai_tokens_inst:", "ai_tokens_own:"], labels[0], labels[labels.length - 1])
       : await Promise.all([
           ctx.sumDailyCountersByDay(env, "ai_cost_micros_inst:", labels[0], labels[labels.length - 1]),
           ctx.sumDailyCountersByDay(env, "ai_tokens_inst:", labels[0], labels[labels.length - 1]),
+          ctx.sumDailyCountersByDay(env, "ai_tokens_own:", labels[0], labels[labels.length - 1]),
         ]);
     const series = labels.map((day) => ({
       day,
       usd: fromMicroUsd(microsByDay.get(day) ?? 0),
       tokens: tokensByDay.get(day) ?? 0,
+      ownTokens: ownTokensByDay.get(day) ?? 0,
     }));
     return json({ days: series, capUsdPerDay: typeof cap === "number" ? cap : null }, 200, origin, log);
   }
@@ -1950,6 +2147,10 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
       if (provider === null) return json({ error: "provider must be a string" }, 400, origin, log);
       if (apiKey === null) return json({ error: "apiKey must be a string" }, 400, origin, log);
       if (!provider || !apiKey) return json({ error: "provider and apiKey are required" }, 400, origin, log);
+      const settings = readAiSettings(await ctx.readConfig().catch(() => null));
+      if (!knownProviderIds(settings).includes(provider)) {
+        return json({ error: `Unknown provider ${provider}: add it as a custom provider first` }, 400, origin, log);
+      }
       const response = await callAiWorker(env, "/keys/instance", {
         method: "PUT",
         body: JSON.stringify({ provider, apiKey }),
