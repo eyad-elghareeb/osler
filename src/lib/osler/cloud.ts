@@ -297,6 +297,11 @@ export async function registerCloudAccount(input: {
   turnstileToken?: string;
   /** Required on an invite-only instance; ignored where registration is open. */
   inviteCode?: string;
+  /** The batch the student picked; the Worker validates it against the
+   *  registry and refuses a pick that is not on offer. An invite code
+   *  decides instead when one is supplied. */
+  cohortId?: string;
+  semesterId?: string;
 }): Promise<CloudSession | { ok: boolean; verifySent: boolean }> {
   const res = await request<AuthResponse & { ok?: boolean; verifySent?: boolean }>("/v1/auth/register", { method: "POST", body: JSON.stringify(input) });
   // Email signups get no session until they verify — only persist when the
@@ -340,6 +345,19 @@ export interface GuestCohortOption {
 export async function fetchGuestCohorts(): Promise<GuestCohortOption[]> {
   try {
     const result = await request<{ cohorts?: GuestCohortOption[] }>("/v1/cohorts");
+    return Array.isArray(result.cohorts) ? result.cohorts : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Batches a new account may choose (GET /v1/auth/signup-cohorts):
+ *  active listed batches — guest-open does not gate enrolment, and a
+ *  group cohort is never a signup pick. Empty hides the picker and
+ *  registration lands in the default batch, as it always did. */
+export async function fetchSignupCohorts(): Promise<GuestCohortOption[]> {
+  try {
+    const result = await request<{ cohorts?: GuestCohortOption[] }>("/v1/auth/signup-cohorts");
     return Array.isArray(result.cohorts) ? result.cohorts : [];
   } catch {
     return [];
@@ -588,7 +606,13 @@ export async function requestAddressCode(session: CloudSession): Promise<{ ok: b
   return request<{ ok: boolean; retryAfterMs?: number }>("/v1/account/address-code", { method: "POST", body: JSON.stringify({}) }, session.token);
 }
 
-export function startGoogleLogin(returnTo?: string, inviteCode?: string): void {
+export function startGoogleLogin(
+  returnTo?: string,
+  inviteCode?: string,
+  /** The batch/semester picked on the register form, parked on the OAuth
+   *  state so a Google sign-up enrols where the student chose. */
+  choice?: { cohortId?: string; semesterId?: string },
+): void {
   if (typeof window === "undefined") return;
   const config = getConfig();
   // Same-origin absolute URLs only — the Worker also pins returnTo to
@@ -612,8 +636,10 @@ export function startGoogleLogin(returnTo?: string, inviteCode?: string): void {
   // An invite-only instance needs the code to travel with the OAuth state: the
   // start route validates it before any round trip to Google.
   const invite = inviteCode?.trim() ? `&invite=${encodeURIComponent(inviteCode.trim())}` : "";
+  const cohort = choice?.cohortId ? `&cohort=${encodeURIComponent(choice.cohortId)}` : "";
+  const semester = choice?.semesterId ? `&semester=${encodeURIComponent(choice.semesterId)}` : "";
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-  window.location.assign(`${apiUrl}/v1/auth/google/start?returnTo=${encodeURIComponent(returnUrl)}${invite}`);
+  window.location.assign(`${apiUrl}/v1/auth/google/start?returnTo=${encodeURIComponent(returnUrl)}${invite}${cohort}${semester}`);
 }
 
 export async function consumeGoogleLogin(ticket: string): Promise<CloudSession> {
