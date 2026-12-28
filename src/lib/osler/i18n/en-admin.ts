@@ -2636,7 +2636,7 @@ export const enAdmin = {
     "admin.health.readOnly": "Read-only. Nothing here changes the instance.",
     "admin.health.examsDb": "Exams database",
     "admin.health.examsOk": "in step with its migrations",
-    "admin.health.examsBehind": "{n} missing — run the exams migrations",
+    "admin.health.examsBehind": "{n} missing — run migrations",
     "admin.health.examsNotChecked": "not bound — not checked",
     "admin.health.examsCheckFailed": "the check itself failed",
     "admin.health.examsMissingTable": "missing table {table} ({migration})",

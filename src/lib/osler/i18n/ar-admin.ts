@@ -2636,7 +2636,7 @@ export const arAdmin = {
     "admin.health.readOnly": "للقراءة فقط. لا شيء هنا يغيّر النسخة.",
     "admin.health.examsDb": "قاعدة بيانات الامتحانات",
     "admin.health.examsOk": "متوافقة مع ترحيلاتها",
-    "admin.health.examsBehind": "{n} عنصر ناقص — شغّل ترحيلات الامتحانات",
+    "admin.health.examsBehind": "{n} ناقص — شغّل الترحيلات",
     "admin.health.examsNotChecked": "غير مربوطة — لم تُفحص",
     "admin.health.examsCheckFailed": "فشل الفحص نفسه",
     "admin.health.examsMissingTable": "جدول ناقص {table} ({migration})",
