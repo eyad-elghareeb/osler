@@ -133,10 +133,12 @@ export function GoalStep() {
             {t("onboarding.goal.targetCustom")}
           </button>
 
-          {isCustom && (
+          {/* The controlled region stays in the DOM while collapsed so
+              aria-controls never points at a missing id. */}
+          <div id="onboarding-goal-custom">
+            {isCustom && (
             <div className="mt-2 flex items-center gap-2">
               <input
-                id="onboarding-goal-custom"
                 type="number"
                 min="5"
                 max="500"
@@ -147,7 +149,8 @@ export function GoalStep() {
               />
               <span className="text-xs text-muted-foreground">{t("onboarding.goal.perDay")}</span>
             </div>
-          )}
+            )}
+          </div>
         </div>
 
         <p className="text-2xs text-muted-foreground italic text-center pt-1">
