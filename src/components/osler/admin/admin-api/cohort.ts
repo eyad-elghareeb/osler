@@ -63,6 +63,10 @@ export function recordCohortEcho(path: string, value: string | null, page: strin
  *  regex below rather than restating it. */
 const COHORT_SCOPED_READS = /^\/v1\/admin\/(question-banks|qbank-analysis|content|users|invites|exams)(\/|$|\?)/;
 
+/** Authoring writes that land in a batch tree but whose reads do not
+ *  honour ?cohort=: a specific selection still names their workspace. */
+const COHORT_AUTHORING_WRITES = /^\/v1\/admin\/(curriculum|announcements|search)(\/|$|\?)/;
+
 /**
  * The cohort an echo answers for, but only when the echo came from `pathname`.
  *
@@ -93,11 +97,33 @@ export function cohortSelectionFromSearch(search: string): string | null {
  * selection would let a request for one cohort join an in-flight request for
  * another and hand back the wrong rows with no error.
  */
-export function withCohortSelection(path: string, selected: string | null): string {
-  if (!COHORT_SCOPED_READS.test(path)) return path;
-  if (!selected) return path;
+export function withCohortSelection(path: string, selected: string | null, method: string = "GET"): string {
+  const mutating = method !== "GET" && method !== "HEAD";
   const [base, query] = path.split("?");
   const params = new URLSearchParams(query ?? "");
+  if (mutating) {
+    // `all` is a cross-batch READ view: a mutation never carries it.
+    // The seam refuses authoring writes under it, and a by-id write
+    // acts on its row's batch — either way the selection must not
+    // ride along and split the request's authority. A SPECIFIC
+    // selection is the opposite: it names the workspace the write
+    // lands in, so scoped/authoring mutations carry it explicitly.
+    // The response echo then names the bound workspace (or
+    // `instance` for a people/instance write); the control renders
+    // that echo, never the `all` the read view was showing.
+    if ((params.get("cohort") ?? "").trim().toLowerCase() === "all") {
+      params.delete("cohort");
+      const rest = params.toString();
+      return rest ? `${base}?${rest}` : base;
+    }
+    if (!selected || selected.trim().toLowerCase() === "all") return path;
+    if (!COHORT_SCOPED_READS.test(path) && !COHORT_AUTHORING_WRITES.test(path)) return path;
+    if (params.has("cohort")) return path;
+    params.set("cohort", selected);
+    return `${base}?${params.toString()}`;
+  }
+  if (!COHORT_SCOPED_READS.test(path)) return path;
+  if (!selected) return path;
   if (params.has("cohort")) return path;
   params.set("cohort", selected);
   return `${base}?${params.toString()}`;

@@ -55,8 +55,9 @@ import { buildProposalPreview, type ProposalPreview } from "./ai-assistant-previ
 import { responseHeaders } from "./http";
 import { pathUnder } from "./shared/path";
 import { createMcpCtx, type McpHost } from "./mcp";
-import { unknownToolArgument } from "./mcp/tools";
+import { unknownToolArgument, workspaceWriteRefusal } from "./mcp/tools";
 import { billingSettings } from "./worker-plan";
+import { cohortOf } from "./tenant";
 import { loadActorScope, type ActorScope } from "./staff-scope";
 import { allowanceForPlan, readEntitlementsForUser, resolveAccess, type ResolvedAccess } from "./entitlements";
 import {
@@ -1254,6 +1255,10 @@ async function mintAssistantProposal(
     args: input.args,
     argsHash,
     exp: expiresAt,
+    workspace: {
+      cohortId: cohortOf(env as never),
+      semesterId: typeof env.SEMESTER === "string" ? env.SEMESTER : null,
+    },
     ...(input.undoOf ? { undoOf: input.undoOf } : {}),
     ...(input.undoGuard ? { undoGuard: input.undoGuard } : {}),
   });
@@ -1626,9 +1631,10 @@ function assistantIdentity(ctx: AiRouteCtx, actor: ActorScope) {
       actorBatches: actor.scope.global ? null : actor.batches,
       publishBatches: actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c)),
       publishPairs: actor.isInstance ? null : actor.publishPairs,
-      authorPairs: actor.isInstance ? null : actor.authorPairs,
+      authorPairs: actor.isInstance || actor.isGlobalAuthor ? null : actor.authorPairs,
       semesterId: typeof env.SEMESTER === "string" ? env.SEMESTER : null,
       isInstance: actor.isInstance,
+      isGlobalAuthor: actor.isGlobalAuthor,
     },
   };
 }
@@ -2007,6 +2013,27 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
     // typo'd argument would be ignored.
     const unknownArg = unknownToolArgument(tool, payload.args);
     if (unknownArg) return json({ error: unknownArg }, 400, origin, log);
+    // Same workspace rule as the MCP dispatcher: a confirmed write
+    // must not land in a home/shared fallback nobody selected. The
+    // proposal token is not spent on this refusal, so naming a
+    // workspace and confirming again still works.
+    const workspaceRefusal = workspaceWriteRefusal({ env } as never, tool.name);
+    if (workspaceRefusal) return json({ error: workspaceRefusal }, 400, origin, log);
+    // The proposal is bound to the workspace it was minted in:
+    // confirming after switching batches refuses (token unspent, so
+    // switching back still works) instead of running the write in
+    // the new batch. A token with no binding predates it and
+    // refuses the same way — re-ask in the current workspace.
+    const boundWorkspace = payload.workspace;
+    const currentCohort = cohortOf(env as never);
+    const currentSemester = typeof env.SEMESTER === "string" ? env.SEMESTER : null;
+    if (!boundWorkspace || boundWorkspace.cohortId !== currentCohort || boundWorkspace.semesterId !== currentSemester) {
+      return json({
+        error: boundWorkspace
+          ? `This proposal was made in batch "${boundWorkspace.cohortId ?? "none"}" and this request is in batch "${currentCohort ?? "none"}" — switch back to confirm it, or ask again here.`
+          : "This proposal predates workspace binding — ask again in the current workspace.",
+      }, 400, origin, log);
+    }
 
     // An undo proposal is an ordinary proposal in every check above and
     // below; these two are consistency checks on what the server minted,

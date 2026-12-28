@@ -3240,7 +3240,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     const title = (typeof body.title === "string" && body.title.trim()) ? body.title.trim() : (obj.title ?? "Untitled exam").slice(0, 200);
     const t = ctx.now();
     const examId = ctx.id();
-    const cohort = parseCohortId(body.cohortId);
+    const cohort = parseCohortId(body.cohortId === undefined ? (ctx.cohort ?? undefined) : body.cohortId);
     if (!cohort.ok) return json({ error: cohort.error }, 400, origin, log);
     if (!examInScope(ctx, { cohort_id: cohort.value, semester_id: obj.semester_id ?? null })) return json({ error: "Forbidden", code: "cohort_forbidden" }, 403, origin, log);
     if (obj.cohort_id && !examInScope(ctx, { cohort_id: String(obj.cohort_id), semester_id: obj.semester_id ?? null })) return json({ error: "Forbidden", code: "cohort_forbidden" }, 403, origin, log);

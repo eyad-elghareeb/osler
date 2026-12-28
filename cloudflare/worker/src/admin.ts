@@ -429,8 +429,8 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     const bankCtx: QuestionBankCtx = {
       request, env, url, origin, log,
       isAdmin: actor.isInstance || actor.publishPairs.length > 0,
-      actorBatches: actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c)),
-      actorPairs: actor.isInstance ? null : actor.publishPairs,
+      actorBatches: (env as any).WORKSPACE_NAMED ? [cohortOf(env)] : actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c)),
+      actorPairs: (env as any).WORKSPACE_NAMED ? [{ cohortId: cohortOf(env), semesterId: env.SEMESTER ?? null }] : actor.isInstance ? null : actor.publishPairs,
       userId: session?.user?.id ?? null,
       json, readJson, readJsonLarge, auditLog, now, r2Get,
       newId: () => id(),
@@ -526,8 +526,8 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     const analysisCtx: AnalysisCtx = {
       request, env, url, origin, log,
       isAdmin: actor.canPublish(cohortOf(env), env.SEMESTER ?? null),
-      actorBatches: actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c)),
-      actorPairs: actor.isInstance ? null : actor.publishPairs,
+      actorBatches: (env as any).WORKSPACE_NAMED ? [cohortOf(env)] : actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c)),
+      actorPairs: (env as any).WORKSPACE_NAMED ? [{ cohortId: cohortOf(env), semesterId: env.SEMESTER ?? null }] : actor.isInstance ? null : actor.publishPairs,
       userId: session?.user?.id ?? null,
       json, readJson, auditLog, now,
       newId: () => id(),
@@ -550,8 +550,8 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       cohort: cohortOf(env),
       semester: env.SEMESTER ?? null,
       isAdmin: actor.isInstance || actor.publishPairs.length > 0,
-      actorBatches: actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c)),
-      actorPairs: actor.isInstance ? null : actor.publishPairs,
+      actorBatches: (env as any).WORKSPACE_NAMED ? [cohortOf(env)] : actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c)),
+      actorPairs: (env as any).WORKSPACE_NAMED ? [{ cohortId: cohortOf(env), semesterId: env.SEMESTER ?? null }] : actor.isInstance ? null : actor.publishPairs,
       json, readJson, r2Get, r2Put, auditLog, id, now,
       rateLimitUser,
       // Release emails outlive the HTTP response (bounded, best-effort).
@@ -4492,6 +4492,11 @@ function parseAuditDetail(raw: unknown): unknown {
       // another batch's object by id, owner or not (its bytes live under
       // that batch's prefix). A global actor is exempt by definition.
       if (!actor.covers(objCohort, obj.semester_id ?? null)) return forbidden();
+      // A named workspace confines even a super admin's by-id access
+      // to that batch; pathless is the instance/global door.
+      if ((env as any).WORKSPACE_NAMED && objCohort !== cohortOf(env)) {
+        return json({ error: "Content not found" }, 404, origin, log);
+      }
       const canPublishObject = actor.canPublish(objCohort, obj.semester_id ?? null);
       const canReadObject = canPublishObject || obj.created_by === session.user.id;
       const denyUnreadable = () => json({ error: "Forbidden" }, 403, origin, log);
@@ -5159,7 +5164,14 @@ function parseAuditDetail(raw: unknown): unknown {
   if (path === "/v1/admin/invites" && request.method === "POST") {
     if (!actor.isInstance && !actor.managePairs.length) return forbidden();
     const body = await readJson(request).catch(bodyFallback(null));
-    const parsed = parseMintInvite(body, now());
+    // Absent cohort/semester default to the selected workspace, not
+    // the literal 'default' batch.
+    const mintBody = body && typeof body === "object" ? { ...body } : body;
+    if (mintBody && typeof mintBody === "object") {
+      if ((mintBody as any).cohortId === undefined) (mintBody as any).cohortId = cohortOf(env);
+      if ((mintBody as any).semesterId === undefined && env.SEMESTER) (mintBody as any).semesterId = env.SEMESTER;
+    }
+    const parsed = parseMintInvite(mintBody, now());
     if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
     if (!actor.canManageBatch(parsed.value.cohortId, parsed.value.semesterId)) return forbidden();
     const targetError = await inviteTargetError(parsed.value.cohortId, parsed.value.semesterId);

@@ -690,12 +690,12 @@ describe("MCP placement guards", () => {
       prepare: (sql: string) => ({
         bind: (...args: unknown[]) => ({
           first: async () => {
-            if (/SELECT id, r2_key_base FROM content_objects WHERE published_r2_key/.test(sql)) return owners[0] ?? null;
+            if (/SELECT id, r2_key_base, cohort_id, semester_id FROM content_objects WHERE published_r2_key/.test(sql)) return owners[0] ?? null;
             if (/SELECT updated_at FROM content_objects/.test(sql)) return { updated_at: row.updated_at };
             return row;
           },
           all: async () => {
-            if (/SELECT id, r2_key_base FROM content_objects WHERE published_r2_key/.test(sql)) return { results: owners };
+            if (/SELECT id, r2_key_base, cohort_id, semester_id FROM content_objects WHERE published_r2_key/.test(sql)) return { results: owners };
             return { results: [] };
           },
           run: async () => {
@@ -721,7 +721,7 @@ describe("MCP placement guards", () => {
 
   it("hotfix syncs the owning pack's published slot so editors match students", async () => {
     const row = { id: OID, r2_key_base: BASE, content_type: "quiz", title: "T", language: "en", status: "published", created_by: "user-1", updated_at: 100 };
-    const ctx = ctxWithDb(row, [{ id: OID, r2_key_base: BASE }]);
+    const ctx = ctxWithDb(row, [{ id: OID, r2_key_base: BASE, cohort_id: "default", semester_id: null }]);
     await ctx.r2Put(FILE_KEY, '{"live":true}');
     const r = await call(ctx, "tools/call", { name: "update_published_content", arguments: { key: FILE_KEY, body: '{"fixed":true}', expectedCurrentBody: await sha1Hex('{"live":true}') } });
     const out = r.result.structuredContent;
@@ -849,7 +849,7 @@ describe("MCP placement guards", () => {
 
   it("sync_draft_from_published heals the draft from the live file", async () => {
     const row = { id: OID, r2_key_base: BASE, content_type: "quiz", title: "T", language: "en", status: "published", created_by: "user-1", updated_at: 100, published_r2_key: FILE_KEY };
-    const ctx = ctxWithDb(row, [{ id: OID, r2_key_base: BASE }]);
+    const ctx = ctxWithDb(row, [{ id: OID, r2_key_base: BASE, cohort_id: "default", semester_id: null }]);
     await ctx.r2Put(FILE_KEY, VALID_QUIZ_LIVE);
     const r = await call(ctx, "tools/call", { name: "sync_draft_from_published", arguments: { id: OID, expectedUpdatedAt: 100 } });
     const out = r.result.structuredContent;

@@ -49,19 +49,64 @@ function cohortOf(env: { COHORT?: string } | undefined): string {
  * into another by naming it in the path. A full admin is deliberately exempt:
  * the studio is instance-wide, and an admin working across batches is the job.
  */
-function authoringCohort(ctx: McpCtx, actionName: string): string {
+/**
+ * The legacy global author tier, distinctly: a null-cohort
+ * content_admin grant authors in every batch and publishes in none.
+ * No (batch, semester) pair can spell that, so the pair lists alone
+ * cannot carry it — auth now sends authorPairs: null plus this flag.
+ * The pre-flag shape (authorPairs: [] with actorBatches: null, the
+ * only shape verifyApiToken produced for this tier) is recognised
+ * too, so a context built by an older host cannot silently demote
+ * the tier to "author nowhere" again. A cohort-bound author always
+ * carries actorBatches as a list, so []+null cannot be one.
+ */
+export function isLegacyGlobalAuthor(ctx: McpCtx): boolean {
+  if (ctx.scope !== "content_admin") return false;
+  if (ctx.isGlobalAuthor) return true;
+  return Array.isArray(ctx.authorPairs) && ctx.authorPairs.length === 0 && ctx.actorBatches === null;
+}
+
+/** Refuse a workspace write nobody selected a workspace for. The seam
+ *  sets WORKSPACE_EXPLICIT=false only when it fell back to a
+ *  home/shared cohort for global/legacy staff; absent (hand-built
+ *  hosts, cron) keeps the historical behaviour. */
+export function requireExplicitWorkspace(ctx: McpCtx, actionName: string): void {
+  if (!workspaceIsExplicit(ctx)) {
+    throw new ToolError(
+      `${actionName} needs a named batch workspace: call /c/<batch>/v1/mcp (list_cohorts shows your batches). This request named none, so no workspace was selected.`,
+    );
+  }
+}
+
+/** Was a workspace explicitly selected for this request? The seam
+ *  binds WORKSPACE_EXPLICIT on every staff resolution; a seam-bound
+ *  env (COHORT_DEFAULT "") missing the flag fails closed rather
+ *  than inheriting the hand-built-host default. Absent on an
+ *  unbound env (tests, cron) keeps the historical behaviour. */
+export function workspaceIsExplicit(ctx: McpCtx): boolean {
+  const env = ctx.env as { WORKSPACE_EXPLICIT?: boolean; COHORT_DEFAULT?: string };
+  if (env.WORKSPACE_EXPLICIT !== undefined) return env.WORKSPACE_EXPLICIT;
+  return env.COHORT_DEFAULT !== "";
+}
+
+/** The workspace was named in the URL: confine to that batch. */
+export function workspaceIsNamed(ctx: McpCtx): boolean {
+  return (ctx.env as { WORKSPACE_NAMED?: boolean }).WORKSPACE_NAMED === true;
+}
+
+function authoringCohort(ctx: McpCtx, actionName: string, opts: { read?: boolean } = {}): string {
   const request = cohortOf(ctx.env as { COHORT?: string });
   // No God-token fallback: a global/legacy token that named no batch
   // workspace (pathless, no grant batch to select) must not write into
   // whichever home/shared cohort resolution fell back to. Naming the
   // workspace — /c/<batch>/v1/mcp — is the selection, and the seam
   // validates it against the owner's grants before this runs.
-  if ((ctx.env as { WORKSPACE_EXPLICIT?: boolean }).WORKSPACE_EXPLICIT === false) {
-    throw new ToolError(
-      `${actionName} needs a named batch workspace: call /c/<batch>/v1/mcp (list_cohorts shows your batches). This request named none, so no workspace was selected.`,
-    );
-  }
+  if (!opts.read) requireExplicitWorkspace(ctx, actionName);
   if (ctx.scope === "admin") return request;
+  // The legacy global tier authors in whichever workspace was named
+  // (the explicit-workspace check above is what keeps that a
+  // selection, not a fallback); publish stays closed via publishPairs.
+  if (isLegacyGlobalAuthor(ctx)) return request;
   if (ctx.actorBatches) {
     if (!ctx.actorBatches.includes(request)) {
       throw new ToolError(
@@ -102,6 +147,7 @@ function canPublishRow(ctx: McpCtx, rowCohort: string, rowSemester: string | nul
 /** Author-tier over one content row's own slice. A semester pair covers
  *  only that semester — never the sibling, never a batch-wide row. */
 function canAuthorRow(ctx: McpCtx, rowCohort: string, rowSemester: string | null): boolean {
+  if (isLegacyGlobalAuthor(ctx)) return true;
   if (ctx.authorPairs !== undefined && ctx.authorPairs !== null) {
     return ctx.authorPairs.some((pair) => pair.cohortId === rowCohort && (pair.semesterId === null || pair.semesterId === rowSemester));
   }
@@ -123,8 +169,16 @@ function contentShelfClause(
   semesterColumn: string,
   createdByColumn: string,
 ): { clause: string; params: unknown[] } {
-  if (ctx.scope === "admin") return { clause: "", params: [] };
-  const ownConfine = ctx.authorPairs !== undefined && ctx.authorPairs !== null
+  if (ctx.scope === "admin") {
+    // A named workspace confines even a super admin's shelf to that
+    // batch; pathless is the instance/global read door.
+    return workspaceIsNamed(ctx)
+      ? { clause: ` AND ${cohortColumn} = ?`, params: [cohortOf(ctx.env as { COHORT?: string })] }
+      : { clause: "", params: [] };
+  }
+  const ownConfine = isLegacyGlobalAuthor(ctx)
+    ? { clause: "", params: [] as string[] }
+    : ctx.authorPairs !== undefined && ctx.authorPairs !== null
     ? pairClause(ctx.authorPairs, cohortColumn, semesterColumn)
     : ctx.actorBatches
       ? { clause: ` AND ${cohortColumn} IN (${ctx.actorBatches.map(() => "?").join(", ") || "NULL"})`, params: [...ctx.actorBatches] }
@@ -144,7 +198,11 @@ function contentShelfClause(
  *  admin, the publish slice for a batch_admin, the caller's own packs
  *  for a plain author — never another batch's totals. */
 function overviewScopeClause(ctx: McpCtx): { clause: string; params: unknown[] } {
-  if (ctx.scope === "admin") return { clause: "", params: [] };
+  if (ctx.scope === "admin") {
+    return workspaceIsNamed(ctx)
+      ? { clause: " AND cohort_id = ?", params: [cohortOf(ctx.env as { COHORT?: string })] }
+      : { clause: "", params: [] };
+  }
   if (ctx.publishPairs !== undefined && ctx.publishPairs !== null && ctx.publishPairs.length) {
     return pairClause(ctx.publishPairs, "cohort_id", "semester_id");
   }
@@ -168,7 +226,7 @@ export async function resolveSemester(ctx: McpCtx, cohort: string, requested: un
   // A semester-bound author creates only inside their slice: naming a
   // sibling semester (or none, for a batch-wide pack) is refused here,
   // before any row is stamped with it.
-  if (ctx.authorPairs !== undefined && ctx.authorPairs !== null
+  if (!isLegacyGlobalAuthor(ctx) && ctx.authorPairs !== undefined && ctx.authorPairs !== null
     && !ctx.authorPairs.some((pair) => pair.cohortId === cohort && (pair.semesterId === null || pair.semesterId === wanted))) {
     throw new ToolError(`Semester "${wanted ?? "batch-wide"}" in cohort "${cohort}" is outside your staff scope.`);
   }
@@ -186,12 +244,33 @@ export function requirePublish(ctx: McpCtx, actionName: string = "This action") 
   }
 }
 
+/** Whole-batch publish tier for raw/R2 surfaces: curriculum, live
+ *  hotfixes, folder copy/backfill/adopt, manifest rebuilds and
+ *  article metadata act on the batch's whole tree, which no semester
+ *  slice owns. A semester-bound batch_admin passes requirePublish
+ *  inside their semester and must still refuse here — the tree
+ *  carries sibling-semester and batch-wide files alike. */
+export function requireWholeBatchPublish(ctx: McpCtx, actionName: string = "This action", opts: { read?: boolean } = {}) {
+  const request = authoringCohort(ctx, actionName, opts);
+  if (ctx.scope === "admin") return;
+  const whole = ctx.publishPairs !== undefined && ctx.publishPairs !== null
+    ? ctx.publishPairs.some((pair) => pair.cohortId === request && pair.semesterId === null)
+    : !!ctx.publishBatches?.includes(request);
+  if (!whole) {
+    throw new ToolError(`${actionName} requires whole-batch publish rights in this cohort (instance admin or its batch_admin); a semester-bound grant does not reach the batch-wide tree.`);
+  }
+}
+
 /** The batches whose support queue this token may work: every batch for
  *  an admin token, the publish batches for a batch_admin's token, and
  *  a refusal for everyone else (a plain content_admin has no people
  *  tier). Returns the ticket cohort predicate for list/by-id queries. */
 function requireTicketScope(ctx: McpCtx, actionName: string): { clause: string; params: string[] } {
-  if (ctx.scope === "admin") return ticketScopePredicate(null);
+  if (ctx.scope === "admin") {
+    return workspaceIsNamed(ctx)
+      ? ticketScopePredicate([{ cohortId: cohortOf(ctx.env as { COHORT?: string }), semesterId: null }])
+      : ticketScopePredicate(null);
+  }
   if (ctx.publishPairs !== undefined && ctx.publishPairs !== null) {
     if (!ctx.publishPairs.length) {
       throw new ToolError(`${actionName} requires an instance admin or a batch_admin grant (current scope: '${ctx.scope}').`);
@@ -252,6 +331,9 @@ export interface McpCtx {
   publishPairs?: ScopePair[] | null;
   authorPairs?: ScopePair[] | null;
   isInstance?: boolean;
+  /** Legacy global content_admin (see staff-scope): author tier in
+   *  every named workspace, publish tier in none. */
+  isGlobalAuthor?: boolean;
   /** Active semester bound by the seam, when the request named one. */
   /** The resolved scope's semester, for scoped paid grants. */
   semesterId?: string | null;
@@ -376,6 +458,53 @@ export function toolForScope(tool: ToolDef, scope: TokenScope): boolean {
   return tool.scopes ? tool.scopes.includes(scope) : scope !== "student";
 }
 
+/** Tools that only read. A pathless global/legacy token may run these:
+ *  the shelf/pair predicates confine what they answer. Everything not
+ *  listed here or in OWN_DATA_WRITE_TOOLS is a workspace write and
+ *  requires an explicitly selected batch (see
+ *  workspaceWriteRefusal) — including any tool added later and
+ *  forgotten here, which is the safe direction. The partition is
+ *  pinned against ALL_TOOLS in mcp-workspace-isolation.test.ts. */
+export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  "list_content_objects", "get_content_object", "bulk_get_content_objects",
+  "list_uploads", "download_folder", "export_content_packs",
+  "validate_content", "bulk_validate",
+  "parse_pdf", "parse_qbank_pdf", "parse_written_pdf",
+  "read_content_file", "list_content_files", "get_object_diff",
+  "get_content_manifest", "verify_prefix", "get_article_details",
+  "search_content", "read_config", "curriculum_read",
+  "get_instance_overview", "list_review_queue", "get_audit_trail",
+  "get_analytics_overview", "get_js_errors",
+  "list_tickets", "get_ticket", "get_content_version",
+  "list_exams", "get_exam", "get_exam_attempt", "list_grading_queue",
+  "export_grading_queue", "export_exam_csv",
+  "list_folder_icons",
+  "sync_state", "sync_read", "tracker_summary", "notes_search",
+  "content_search", "search_published_questions", "question_read",
+  "attempt_summary",
+  "list_users", "get_user", "list_invites", "list_access_requests",
+  "list_publish_batches", "list_cohorts", "list_staff_grants",
+]);
+
+/** Writes to the token owner's OWN data (student suite): no batch
+ *  workspace is involved, so no workspace selection is required. */
+export const OWN_DATA_WRITE_TOOLS: ReadonlySet<string> = new Set([
+  "sync_write", "tracker_organize",
+]);
+
+/** Why this tool may not run on this request, or null when it may.
+ *  One gate for every dispatcher (MCP rpc, admin assistant): a
+ *  mutating authoring/admin/exam/folder tool on a request where the
+ *  seam could only fall back to home/shared refuses instead of
+ *  landing there — delete, bulk, update, submit, sync-from-published,
+ *  upload, config, stage, folder icon, people and exam writes alike,
+ *  not only the ones that happened to call authoringCohort. */
+export function workspaceWriteRefusal(ctx: McpCtx, toolName: string): string | null {
+  if (READ_ONLY_TOOLS.has(toolName) || OWN_DATA_WRITE_TOOLS.has(toolName)) return null;
+  if (workspaceIsExplicit(ctx)) return null;
+  return `${toolName} needs a named batch workspace: call /c/<batch>/v1/mcp (list_cohorts shows your batches). This request named none, so no workspace was selected.`;
+}
+
 // ─── Shared internals ────────────────────────────────────────────────────────
 
 const now = () => Date.now();
@@ -404,9 +533,25 @@ async function loadOwnedObject(ctx: McpCtx, id: unknown, allowPublished = false,
   // found", exactly like a missing row: an out-of-slice id must not be
   // an existence oracle naming the batch or semester it lives in.
   if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) throw new ToolError("Valid object id required");
+  // A by-id WRITE needs a selected workspace whoever asks, checked
+  // BEFORE the row is read: the admin early return used to bypass
+  // WORKSPACE_EXPLICIT (a pathless global token deleted/updated in
+  // the home/shared fallback), and checking after the fetch would
+  // make the refusal an existence oracle. Reads stay pathless (the
+  // shelf/list rules confine them).
+  if (mode === "write") requireExplicitWorkspace(ctx, "This content object");
   const obj = await ctx.env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(id).first<any>();
   if (!obj) throw new ToolError("Content object not found");
-  if (ctx.scope === "admin") return obj;
+  if (ctx.scope === "admin") {
+    // A named workspace confines a super admin's by-id access to
+    // that batch, indistinguishably from missing; pathless is the
+    // instance/global door.
+    if (workspaceIsNamed(ctx)) {
+      const rowCohort = typeof obj.cohort_id === "string" && obj.cohort_id.trim() ? obj.cohort_id.trim() : DEFAULT_COHORT;
+      if (rowCohort !== cohortOf(ctx.env as { COHORT?: string })) throw new ToolError("Content object not found");
+    }
+    return obj;
+  }
   const isOwner = obj.created_by === ctx.userId;
   // One exception, and only on the read side: an AUTHOR keeps reading
   // what they authored after their account moves cohort/semester. The
@@ -425,7 +570,7 @@ async function loadOwnedObject(ctx: McpCtx, id: unknown, allowPublished = false,
   // from the other batch is not reachable until the path names it.
   // authoringCohort also refuses a request cohort the token holds no
   // grant in at all (its message names only the caller's own scope).
-  const requestCohort = authoringCohort(ctx, "This content object");
+  const requestCohort = authoringCohort(ctx, "This content object", { read: mode === "read" });
   const inRequestCohort = rowCohort === requestCohort;
   const publishTier = canPublishRow(ctx, rowCohort, rowSemester);
   const authorTier = canAuthorRow(ctx, rowCohort, rowSemester);
@@ -1582,8 +1727,19 @@ async function assertPublishFresh(ctx: McpCtx, key: string, expectedSha: unknown
 async function healPublishedOwner(ctx: McpCtx, key: string, body: string): Promise<{ ownerId: string | null; objectSynced: boolean; warning?: string }> {
   const base = { ownerId: null as string | null, objectSynced: false };
   try {
-    const owners = await ctx.env.DB.prepare("SELECT id, r2_key_base FROM content_objects WHERE published_r2_key = ?").bind(key).all<any>();
-    const rows = owners.results || [];
+    const owners = await ctx.env.DB.prepare("SELECT id, r2_key_base, cohort_id, semester_id FROM content_objects WHERE published_r2_key = ?").bind(key).all<any>();
+    // Scoped heal: only an owner inside this request's workspace and
+    // the caller's publish slice may be synced. The same key in
+    // another batch (or a sibling semester) is not this hotfix's to
+    // rewrite, and its id is not this caller's to learn.
+    const requestCohort = cohortOf(ctx.env as { COHORT?: string });
+    const rows = (owners.results || []).filter((row: any) => {
+      const rowCohort = typeof row.cohort_id === "string" && row.cohort_id.trim() ? row.cohort_id.trim() : DEFAULT_COHORT;
+      if (rowCohort !== requestCohort) return false;
+      if (ctx.scope === "admin") return true;
+      const rowSemester = typeof row.semester_id === "string" && row.semester_id.trim() ? row.semester_id.trim() : null;
+      return canPublishRow(ctx, rowCohort, rowSemester);
+    });
     if (rows.length === 1 && rows[0]?.r2_key_base) {
       const ownerId = rows[0].id;
       await ctx.r2Put(ctx.publishedKey(rows[0].r2_key_base), body);
@@ -1938,8 +2094,19 @@ export const TOOLS: ToolDef[] = [
       } else if (mineOnly) {
         where.push("co.created_by = ?");
         params.push(ctx.userId);
+        if (workspaceIsNamed(ctx)) {
+          where.push("co.cohort_id = ?");
+          params.push(cohortOf(ctx.env as { COHORT?: string }));
+        }
+      } else if (workspaceIsNamed(ctx)) {
+        const shelf = contentShelfClause(ctx, "co.cohort_id", "co.semester_id", "co.created_by");
+        where.push(shelf.clause.replace(/^ AND /, ""));
+        params.push(...shelf.params);
       }
       if (typeof args?.cohortId === "string" && args.cohortId) {
+        if (workspaceIsNamed(ctx) && args.cohortId !== cohortOf(ctx.env as { COHORT?: string })) {
+          throw new ToolError("That cohort is outside the named workspace.");
+        }
         if (ctx.actorBatches && !ctx.actorBatches.includes(args.cohortId)) throw new ToolError("That cohort is outside your batches.");
         where.push("co.cohort_id = ?"); params.push(args.cohortId);
       }
@@ -2308,7 +2475,7 @@ export const TOOLS: ToolDef[] = [
       // readers enforce. Without it a cohort-bound token naming another
       // batch in the path downloaded that batch's whole published tree —
       // paid packs included — 200 files at a time.
-      authoringCohort(ctx, "download_folder");
+      authoringCohort(ctx, "download_folder", { read: true });
       const raw = typeof args?.prefix === "string" ? args.prefix.trim().replace(/^\/+|\/+$/g, "") : "";
       if (!/^(content-files|content-staging|content-manifests)(\/|$)/.test(raw)) {
         throw new ToolError("prefix must start with content-files/, content-staging/, or content-manifests/");
@@ -2762,7 +2929,7 @@ export const TOOLS: ToolDef[] = [
       // Raw keyspace, no row to check: the request cohort is the only
       // boundary, so prove the token belongs to it before reading bytes
       // the paid guard would hand any staff token.
-      authoringCohort(ctx, "read_content_file");
+      authoringCohort(ctx, "read_content_file", { read: true });
       const bucket = requireEnv(ctx);
       const key = typeof args?.key === "string" ? args.key.trim() : "";
       const allowed = key.startsWith("content-files/") || key.startsWith("content-manifests/");
@@ -2803,7 +2970,7 @@ export const TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
-      authoringCohort(ctx, "list_content_files");
+      authoringCohort(ctx, "list_content_files", { read: true });
       const bucket = requireEnv(ctx);
       const raw = typeof args?.prefix === "string" ? args.prefix.replace(/^\/+/, "") : "";
       if (raw.includes("..") || raw.includes("\\")) throw new ToolError("Invalid prefix");
@@ -2921,9 +3088,18 @@ export const TOOLS: ToolDef[] = [
       // pack duplicated inside one batch registered as 'default' — visible
       // to the wrong cohort's lists and invisible to its own.
       const cohort = authoringCohort(ctx, "Duplicating content");
+      // The clone keeps the source's semester slice: dropping it made
+      // a semester pack batch-wide, visible to every semester and
+      // outside its author's own shelf. A clone landing in a
+      // different batch cannot carry a foreign semester, so it takes
+      // the workspace's active semester through the usual check.
+      const srcCohort = typeof src.cohort_id === "string" && src.cohort_id.trim() ? src.cohort_id.trim() : DEFAULT_COHORT;
+      const semesterId = srcCohort === cohort
+        ? (typeof src.semester_id === "string" && src.semester_id.trim() ? src.semester_id.trim() : null)
+        : await resolveSemester(ctx, cohort, undefined);
       await ctx.r2Put(ctx.draftKey(r2Base), src.body);
-      const insert = "INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)";
-      await ctx.env.DB.prepare(insert).bind(objectId, r2Base, src.content_type, title, src.language === "ar" ? "ar" : "en", ctx.userId, now(), now(), cohort).run();
+      const insert = "INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id, semester_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)";
+      await ctx.env.DB.prepare(insert).bind(objectId, r2Base, src.content_type, title, src.language === "ar" ? "ar" : "en", ctx.userId, now(), now(), cohort, semesterId).run();
 
       // Copy pack assets (images/…), skipping the workflow slot files. Ledger-
       // aware: a pack can ship hundreds of images, and get+put per asset is
@@ -3276,7 +3452,7 @@ export const TOOLS: ToolDef[] = [
       required: ["key", "body", "expectedCurrentBody"],
     },
     async run(ctx, args) {
-      requirePublish(ctx, "update_published_content");
+      requireWholeBatchPublish(ctx, "update_published_content");
       const key = checkPublishedKey(args?.key);
       if (typeof args.body !== "string" || !args.body || args.body.length > MAX_PUBLISHED_BODY_BYTES) {
         throw new ToolError(`body must be a non-empty string up to ${MAX_PUBLISHED_BODY_BYTES / 1_000_000} MB`);
@@ -3332,7 +3508,7 @@ export const TOOLS: ToolDef[] = [
       required: ["key", "ops", "expectedCurrentBody"],
     },
     async run(ctx, args) {
-      requirePublish(ctx, "patch_published_content");
+      requireWholeBatchPublish(ctx, "patch_published_content");
       return applyPublishedBodyEdits(ctx, args, "mcp_patch_published_file");
     },
   },
@@ -3351,7 +3527,7 @@ export const TOOLS: ToolDef[] = [
       required: ["key", "weight", "expectedCurrentBody"],
     },
     async run(ctx, args) {
-      requirePublish(ctx, "set_review_weight");
+      requireWholeBatchPublish(ctx, "set_review_weight");
       // Number(args.weight) read "", false and null as 0 — removing
       // the weight — and [50]/"50" as 50; 50.5 rounded to a weight
       // nobody asked for. The weight is an integer 0-100 or it refuses.
@@ -3423,7 +3599,7 @@ export const TOOLS: ToolDef[] = [
       required: ["category"],
     },
     async run(ctx, args) {
-      authoringCohort(ctx, "get_content_manifest");
+      authoringCohort(ctx, "get_content_manifest", { read: true });
       // The schema lists the categories; the run must too. A typo used
       // to answer exists:false, reading as a real category with no
       // manifest yet — the HTTP regenerate route refuses the same word.
@@ -3452,7 +3628,7 @@ export const TOOLS: ToolDef[] = [
       required: ["category"],
     },
     async run(ctx, args) {
-      requirePublish(ctx, "smart_update_manifest");
+      requireWholeBatchPublish(ctx, "smart_update_manifest");
       // An unlisted category used to run the updater against a manifest
       // key nothing serves and answer ok:true, so a typo'd rebuild
       // looked done while the real category stayed stale. A non-array
@@ -3498,7 +3674,7 @@ export const TOOLS: ToolDef[] = [
       required: ["prefix"],
     },
     async run(ctx, args) {
-      requirePublish(ctx, "verify_prefix");
+      requireWholeBatchPublish(ctx, "verify_prefix", { read: true });
       // One parser for both surfaces (see copy_prefix): the inline copy used
       // to skip the control-character and length guards.
       let parsed;
@@ -3555,7 +3731,7 @@ export const TOOLS: ToolDef[] = [
       required: ["prefix"],
     },
     async run(ctx, args) {
-      requirePublish(ctx, "backfill_folder");
+      requireWholeBatchPublish(ctx, "backfill_folder");
       const bucket = requireEnv(ctx);
       // Single parser for both surfaces: the inline copies skipped the
       // control-character and length guards.
@@ -3678,7 +3854,7 @@ export const TOOLS: ToolDef[] = [
       required: ["prefix"],
     },
     async run(ctx, args) {
-      requirePublish(ctx, "adopt_folder");
+      requireWholeBatchPublish(ctx, "adopt_folder");
       const bucket = requireEnv(ctx);
       if (!ctx.regenerateManifestScope) throw new ToolError("Host scoped manifest rebuilder not wired");
       // Single parser for both surfaces: the inline copies skipped the
@@ -3789,7 +3965,7 @@ export const TOOLS: ToolDef[] = [
       required: ["from", "to"],
     },
     async run(ctx, args) {
-      requirePublish(ctx, "copy_prefix");
+      requireWholeBatchPublish(ctx, "copy_prefix");
       const bucket = requireEnv(ctx);
       // One parser for both surfaces: the inline copy used to skip the
       // control-character and length guards, so a prefix refused by HTTP was
@@ -3889,7 +4065,7 @@ export const TOOLS: ToolDef[] = [
       required: ["prefix"],
     },
     async run(ctx, args) {
-      requirePublish(ctx, "regenerate_manifest_folder");
+      requireWholeBatchPublish(ctx, "regenerate_manifest_folder");
       // Single parser for both surfaces: the inline copies skipped the
       // control-character and length guards.
       let parsedScope;
@@ -3920,7 +4096,7 @@ export const TOOLS: ToolDef[] = [
       required: ["path"],
     },
     async run(ctx, args) {
-      authoringCohort(ctx, "get_article_details");
+      authoringCohort(ctx, "get_article_details", { read: true });
       const rel = typeof args?.path === "string" ? args.path.replace(/^\/+/, "") : "";
       if (!rel || rel.includes("..") || rel.includes("\\")) throw new ToolError("Invalid article path");
       const fileKey = `content-files/library/${rel}`;
@@ -3958,7 +4134,7 @@ export const TOOLS: ToolDef[] = [
       required: ["path"],
     },
     async run(ctx, args) {
-      requirePublish(ctx, "update_article_metadata");
+      requireWholeBatchPublish(ctx, "update_article_metadata");
       const rel = typeof args?.path === "string" ? args.path.replace(/^\/+/, "") : "";
       if (!rel || rel.includes("..") || rel.includes("\\")) throw new ToolError("Invalid article path");
       const slash = rel.lastIndexOf("/");
@@ -4127,7 +4303,7 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       if (ctx.scope === "student") throw new ToolError("curriculum_read requires an admin or content_admin API token (current scope: 'student').");
-      authoringCohort(ctx, "curriculum_read");
+      authoringCohort(ctx, "curriculum_read", { read: true });
       const doc = await readCurriculumDoc(ctx.env as MinimalEnv);
       const tree = doc.tree;
       // Flat walk in document order — an agent links "Lecture 3: Heart
@@ -4195,7 +4371,7 @@ export const TOOLS: ToolDef[] = [
       // Same gate as PUT /v1/admin/curriculum: replacing the cohort's whole
       // teaching plan is publish-tier work, not authoring. A plain
       // content_admin could otherwise wipe it through MCP alone.
-      requirePublish(ctx, "curriculum_write");
+      requireWholeBatchPublish(ctx, "curriculum_write");
       const tree = args?.tree;
       if (!Array.isArray(tree)) throw new ToolError("tree must be an array of folder/lecture nodes");
       // Validate + write the dedicated doc (its own R2 file — the config

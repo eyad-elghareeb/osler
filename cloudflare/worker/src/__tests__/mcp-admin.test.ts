@@ -268,6 +268,22 @@ describe("invites", () => {
     expect(r.structuredContent.note).toContain("only time");
   });
 
+  it("absent cohort defaults to the workspace batch, so a batch_admin can mint", async () => {
+    const { ctx, writes } = makeCtx({
+      scope: "content_admin",
+      ctxRole: "student",
+      callerRole: "student",
+      callerGrants: [{ cohort_id: "batch-61", role: "batch_admin" }],
+      env: { COHORT: "batch-61", WORKSPACE_EXPLICIT: true, WORKSPACE_NAMED: true },
+    });
+    const r = await call(ctx, "create_invite", { maxUses: 2 });
+    expect(r.isError).toBeFalsy();
+    expect(r.structuredContent.cohortId).toBe("batch-61");
+    const insert = writes.find((w) => /INSERT INTO invites/i.test(w.sql))!;
+    expect(insert.args).toContain("batch-61");
+    expect(insert.args).not.toContain("default");
+  });
+
   it("refuses a use count outside 1-500", async () => {
     const { ctx } = makeCtx();
     expect(await callError(ctx, "create_invite", { maxUses: 501 })).toContain("between 1 and 500");

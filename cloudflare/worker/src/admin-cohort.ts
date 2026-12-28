@@ -180,11 +180,80 @@ export function adminCohortScope(host: string, requested: string | null | undefi
  * What this read answered for. The longest matching classification wins, so
  * `/v1/admin/content/r2-keys` is not swallowed by `/v1/admin/content`.
  */
+/**
+ * What a mutating admin route's workspace authority is:
+ *
+ *   authoring  creates/keyspace writes that land in a batch tree
+ *              (content, banks, exams, curriculum, announcements,
+ *              search reindex, analysis). These require an explicitly
+ *              selected workspace and refuse under ?cohort=all.
+ *   target     by-id writes whose row names its own batch (approve,
+ *              PATCH a bank, grade). ?cohort=all is the staff view
+ *              these have always worked under; the row, checked by
+ *              the handler, is the authority.
+ *   instance   instance/people surfaces (cohorts, config, billing,
+ *              tokens, AI, access, grants, users, invites, tickets,
+ *              entitlements, webhooks, email, flags): no batch tree
+ *              receives the write, so no workspace selection is
+ *              required — creating the first cohort cannot require
+ *              naming it. These echo `instance`, never a batch.
+ */
+export type AdminWriteKind = "authoring" | "target" | "instance";
+
+const AUTHORING_WRITE_PREFIXES = [
+  "/v1/admin/content",
+  "/v1/admin/question-banks",
+  "/v1/admin/exams",
+  "/v1/admin/curriculum",
+  "/v1/admin/announcements",
+  "/v1/admin/qbank-analysis",
+  "/v1/admin/search",
+] as const;
+
+/** Collection/keyspace segments under /v1/admin/content: everything
+ *  else there is a content object id (the target). */
+const CONTENT_COLLECTION_SEGMENTS = new Set([
+  "pending", "upload-file", "upload-multipart", "upload-duplicates",
+  "r2-keys", "r2-key", "r2-content", "r2-rename", "r2-rename-prefix",
+  "r2-delete-prefix", "r2-folder", "regenerate-manifest", "validate",
+  "by-r2-key", "adopt", "adopt-folder", "publish-staged",
+  "discard-staged", "backfill", "import", "copy-prefix",
+  "gc-orphans", "verify-prefix", "pipeline", "publish-batch", "batches",
+]);
+
+export function adminWriteKind(path: string): AdminWriteKind {
+  const prefix = AUTHORING_WRITE_PREFIXES.find((candidate) => matches(path, candidate));
+  if (!prefix) return "instance";
+  const rest = path.slice(prefix.length).replace(/^\/+/, "");
+  if (!rest) return "authoring";
+  const [segment] = rest.split("/");
+  if (prefix === "/v1/admin/content") {
+    return CONTENT_COLLECTION_SEGMENTS.has(segment) ? "authoring" : "target";
+  }
+  if (prefix === "/v1/admin/question-banks") return "target";
+  if (prefix === "/v1/admin/exams") {
+    // Folder creation lands in a batch tree; grading acts on exam
+    // rows named in the body, checked by the handler.
+    return segment === "folders" ? "authoring" : "target";
+  }
+  return "authoring";
+}
+
 export function cohortEchoFor(path: string, url: URL, env: { COHORT?: string }, method = "GET"): string {
   const host = cohortOf(env as never);
-  // A write answers for the workspace the seam bound it to — the batch
-  // its rows/bytes landed in — never the read classification below.
-  if (method !== "GET" && method !== "HEAD") return host;
+  if (method !== "GET" && method !== "HEAD") {
+    // Echo honesty: only a workspace-bound write claims a batch. An
+    // instance/people write echoes `instance` (it landed in no batch
+    // tree, whatever the seam bound), and a target write under the
+    // all-view echoes `all` — the row's batch, not the fallback the
+    // seam bound, is what it acted on.
+    const kind = adminWriteKind(path);
+    if (kind === "instance") return INSTANCE_WIDE;
+    if (kind === "target" && (url.searchParams.get("cohort") ?? "").trim().toLowerCase() === ALL_COHORTS) {
+      return ALL_COHORTS;
+    }
+    return host;
+  }
   const requested = (url.searchParams.get("cohort") ?? "").trim().toLowerCase();
   switch (cohortReadKind(path)) {
     case "scoped":

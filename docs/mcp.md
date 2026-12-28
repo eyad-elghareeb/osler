@@ -94,20 +94,53 @@ instance-only.
 
 The workspace rule is one equation on every surface: **agent permission
 = admin permission ∩ token scope ∩ allowed (batch, semester) slice ∩
-item ownership**. The seam binds the workspace before any route runs:
-on staff surfaces (`/v1/admin/*`, `/v1/mcp`) the batch is selected
-among the caller's grants — named by `/c/<batch>/…` or `?cohort=<batch>`
-(validated against grants, never a widening), else the session's active
-batch, else a grant's own batch — so a grant-only batch_admin works
-pathless and a wrong-batch student membership never scopes staff work.
-`?cohort=all` stays a cross-batch read view; a write under it refuses
-(`workspace_required`) instead of guessing a home batch, as does a
-global-admin write with no workspace named and no home batch. A
-global/legacy token that named no workspace gets no authoring tools
-until it calls `/c/<batch>/v1/mcp`. Admin write responses echo the
-bound workspace in `x-osler-cohort`. By-id content tools answer
-out-of-slice ids exactly like missing ones ("Content object not
-found") — no existence oracle naming the owning batch/semester.
+item ownership**. The seam binds the workspace before any route runs.
+Two selections are tracked separately:
+
+- **Explicit** — the workspace was selected, not guessed: named by
+  `/c/<batch>/…` or `?cohort=<batch>`, the session's active batch when a
+  grant covers it, or a single grant batch pathless (unambiguous). A
+  multi-grant holder pathless and a global/legacy identity's home/active
+  batch are **not** explicit. Every mutating MCP tool except own-data
+  student writes (`sync_write`, `tracker_organize`) requires an explicit
+  workspace — one central gate in the dispatcher (a JSON-RPC batch
+  containing a pathless write refuses whole, before any entry runs), the
+  same gate on the admin-assistant confirm path, and proposal tokens
+  bound to the (batch, semester) they were minted in. A seam-bound
+  request missing the explicit flag fails closed.
+- **Named** — the batch was named in the URL. A named workspace confines
+  even a super admin: content/exam/ticket/people lists, by-id reads and
+  writes, and body cohort ids stay inside that batch. Pathless is the
+  explicitly separate instance/global **read** door; pathless global
+  writes refuse instead of landing in a home/shared fallback.
+
+Selectors refuse rather than guess: `/c/<batch>` combined with a
+different `?cohort=` (including `all`) is `cohort_conflict`; a blank,
+malformed, or phantom (not in the cohorts registry, not grant-covered)
+selector is `cohort_unknown`. `?cohort=all` stays a cross-batch read
+view: authoring writes under it refuse (`workspace_required`), by-id
+target writes whose row names its batch keep the established staff-view
+semantics, and instance/people writes (cohort creation, config, billing,
+tokens, AI caps, users, grants, invites, tickets) need no workspace —
+the first-cohort/config chicken-and-egg stays solvable. The panel
+transport strips `cohort=all` on mutations so the seam rule and the UI
+agree. Admin write responses echo honestly in `x-osler-cohort`:
+workspace-bound writes claim their batch, instance/people writes echo
+`instance`, and target writes under `all` echo `all`.
+
+The legacy global `content_admin` tier (null-cohort grant / `user_scopes`
+row) is represented distinctly (`isGlobalAuthor`): author tier in every
+explicitly named workspace, publish tier nowhere, pathless writes
+refused. Raw/R2 whole-tree surfaces — curriculum write, live hotfix,
+copy/backfill/adopt, manifest rebuilds, article metadata, review
+weight — require whole-batch publish rights; a semester-bound
+batch_admin refuses there even inside their semester. Duplicating a pack
+preserves its semester slice, and hotfix owner healing only syncs an
+owner inside the caller's slice. `create_exam`/`create_invite` with no
+cohort named default to the selected workspace, never the literal
+`default` batch. By-id content tools answer out-of-slice ids exactly
+like missing ones ("Content object not found") — no existence oracle
+naming the owning batch/semester.
 
 | Admin capability | Panel | MCP | Slice rule |
 |---|---|---|---|
@@ -117,7 +150,7 @@ found") — no existence oracle naming the owning batch/semester.
 | People / invites / access requests | yes | yes (batch_admin+) | manage pairs; appoint only from inside the slice |
 | Staff grants / semesters | yes | yes, downward only | never wider than the grantor |
 | Tickets | yes | yes (batch_admin+) | reporter's batch/semester |
-| Curriculum | yes | yes | publish tier in the request batch |
+| Curriculum | yes | yes | whole-batch publish tier (semester grant refuses) |
 | Config / audit / analytics | instance only | admin scope only | never a batch token |
 | Announcements, paid entitlements, push, question flags, D1 question banks, social cards, cohort creation | yes | **not yet** | next parity phase; must reuse the panel service layer + pair predicates |
 | Create/promote instance admin, secrets, deploy/migrations, raw SQL/R2 | panel-deliberate / never | never | by design |
@@ -153,6 +186,14 @@ Known gaps, in the order they should close:
    cohort-bound grants, not a code gate.
 5. **Enumeration elsewhere.** Content by-id is indistinguishable;
    some panel by-id routes still answer 403 vs 404 distinctly.
+6. **Publish batches carry no cohort column.** `list_publish_batches` /
+   undo cannot be confined by row to a named workspace; undo bytes are
+   confined by the workspace bucket prefix, but the batch list itself
+   remains an instance-door surface for admin scope.
+7. **People body-target acts are instance-door.** Named workspaces
+   narrow people lists by default, but a super admin's by-id people
+   acts (update user, grants) remain instance acts subject to the
+   actor-scope checks, not workspace-confined.
 
 ### `admin` — unrestricted (trusted agents only)
 

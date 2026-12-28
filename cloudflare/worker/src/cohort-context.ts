@@ -281,7 +281,10 @@ export type CohortRefusalCode =
   | "email_unverified"
   /** A staff write named no workspace and none can be selected from the
    *  caller's grants/home batch — refusing beats landing in `shared`. */
-  | "workspace_required";
+  | "workspace_required"
+  /** The path and ?cohort= name different workspaces (or all): two
+   *  authorities for one request, refused rather than split. */
+  | "cohort_conflict";
 
 export type CohortSource = "session" | "guest" | "staff";
 
@@ -294,11 +297,19 @@ export interface CohortResolutionOk {
    *  asked for when the reader may see it, otherwise the reader's current one. */
   semesterId: string | null;
   source: CohortSource;
-  /** The workspace was selected, not fallen back to: named in the URL,
-   *  the session's active batch, or a staff grant's batch. False only
-   *  for a global/legacy staff identity resolved to a home/shared
-   *  fallback — authoring surfaces refuse to write on that guess. */
+  /** The workspace was selected, not fallen back to. Named in the URL
+   *  always counts. For a cohort-bound grant holder, their session's
+   *  active batch (when a grant covers it) or a single grant batch
+   *  also counts — both are unambiguous. A global/legacy identity's
+   *  home/active batch never counts, and a multi-grant holder pathless
+   *  has not selected among their batches: authoring surfaces refuse
+   *  to write on either guess. */
   workspaceExplicit?: boolean;
+  /** The workspace was NAMED in the URL (path or ?cohort=), as opposed
+   *  to selected by active/grant. A named workspace confines lists
+   *  and by-id reads to that batch even for a super admin; pathless
+   *  is the explicitly separate instance/global door (reads only). */
+  workspaceNamed?: boolean;
   /** Every cohort this reader may READ, narrowest first. Content queries scope
    *  on this, not on `cohortId` alone, so instance-wide content is readable. */
   readableCohorts: string[];
@@ -489,6 +500,9 @@ export function resolveCohortContext(input: {
   /** A mutating staff request: refuse rather than fall back to the
    *  shared workspace when no batch can be selected. */
   requireWorkspace?: boolean;
+  /** An authoring write: refuse unless the workspace was explicitly
+   *  selected (see workspaceExplicit), home fallback included. */
+  requireExplicitWorkspace?: boolean;
 }): CohortResolution {
   const { identity, policy } = input;
   const requestedRaw = input.requested ?? null;
@@ -554,7 +568,16 @@ export function resolveCohortContext(input: {
     const grantBatch = input.staffWorkspace ? scope.batches[0] ?? null : null;
     const chosen = requested ?? activeCovered ?? grantBatch
       ?? activeMembership?.cohortId ?? memberships[0]?.cohortId ?? scope.batches[0] ?? SHARED_COHORT;
-    const workspaceExplicit = !!(requested || activeCovered || grantBatch);
+    // Explicit means selected, not guessed: named always; a scoped
+    // holder's covered active batch or their ONLY grant batch also.
+    // A global identity's home/active batch is a fallback, and a
+    // multi-grant holder's first grant is an arbitrary pick — neither
+    // may receive authoring writes labelled as a selection.
+    const workspaceExplicit = !!requested
+      || (!scope.global && !!(activeCovered || (grantBatch && scope.batches.length === 1)));
+    if (input.requireExplicitWorkspace && !workspaceExplicit) {
+      return { ok: false, code: "workspace_required" };
+    }
     if (input.requireWorkspace && !workspaceExplicit && chosen === SHARED_COHORT) {
       return { ok: false, code: "workspace_required" };
     }
@@ -594,6 +617,7 @@ export function resolveCohortContext(input: {
       semesterId,
       source: "staff",
       workspaceExplicit,
+      workspaceNamed: !!requested,
       readableCohorts: chosen === SHARED_COHORT ? [SHARED_COHORT] : readableCohortsFor(chosen),
       readableSemesters: wholeBatch ? (semesterId ? [semesterId] : []) : grantSemesters,
       role: memberships.find((m) => m.cohortId === chosen)?.role ?? null,

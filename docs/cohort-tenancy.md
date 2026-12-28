@@ -167,19 +167,37 @@ On staff surfaces (`/v1/admin/*`, `/v1/mcp`) the seam selects the
 workspace among the caller's grants before any route runs: the batch
 named by `/c/<batch>/…` or `?cohort=<batch>` (validated against
 grants — a selection, never a widening), else the session's active
-batch when a grant covers it, else a grant's own batch. A grant-only
-batch_admin therefore works pathless, and a dual-role holder's student
-membership in another batch does not scope their staff work; student
-surfaces still resolve by membership. `?cohort=all` is a cross-batch
-read view only — a write under it, or a global-admin write with no
-workspace named and no home batch, refuses with `workspace_required`
-rather than landing in home/`shared`. A global/legacy MCP token that
-named no workspace gets no authoring tools until it calls
-`/c/<batch>/v1/mcp`. Admin write responses echo the bound workspace
-in `x-osler-cohort`. MCP by-id content tools answer out-of-slice ids
-exactly like missing ones. The parity matrix and the remaining gaps
-(token batch/capability binding, human approval, audit dimensions,
-legacy global tiers) are recorded in `docs/mcp.md`.
+batch when a grant covers it, else a single grant's own batch. A
+grant-only batch_admin therefore works pathless, and a dual-role
+holder's student membership in another batch does not scope their staff
+work; student surfaces still resolve by membership.
+
+Explicit and named are separate selections. **Explicit** (named, a
+grant-covered active batch, or one unambiguous grant batch) is what
+every mutating MCP tool and every authoring admin write requires: a
+multi-grant holder pathless and a global/legacy identity's home/active
+batch are not explicit, and their writes refuse with
+`workspace_required` rather than landing in home/`shared`. **Named**
+(the URL named the batch) confines even a super admin's lists, by-id
+access and body cohort ids to that batch; pathless is the separate
+instance/global read door. `/c/<batch>` combined with a different
+`?cohort=` (including `all`) refuses as `cohort_conflict`, and a blank,
+malformed or phantom selector refuses as `cohort_unknown` — handlers
+never split authority between two spellings. `?cohort=all` is a
+cross-batch read view: authoring writes under it refuse, by-id target
+writes keep staff-view semantics (the row names its batch), and
+instance/people writes (cohort creation, config, billing, tokens, AI)
+need no workspace at all. The panel transport strips `cohort=all` on
+mutations to match. Admin write responses echo honestly in
+`x-osler-cohort`: workspace-bound writes claim their batch,
+instance/people writes echo `instance`, target writes under `all` echo
+`all`. The legacy global content_admin tier authors in any explicitly
+named workspace and publishes nowhere. MCP by-id content tools answer
+out-of-slice ids exactly like missing ones. The parity matrix and the
+remaining gaps (token batch/capability binding, human approval, audit
+dimensions, legacy global tiers, publish batches without a cohort
+column, people body-target instance door) are recorded in
+`docs/mcp.md`.
 
 ## What is not scoped yet
 

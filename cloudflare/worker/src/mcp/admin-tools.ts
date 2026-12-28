@@ -25,7 +25,7 @@ import { generateInviteCode, inviteCodeHash, parseMintInvite } from "../access";
 import { planUndo, undoCategories, type BatchItemFacts } from "../content-batch-undo";
 import { effectiveRole, parseScopes, ROLES, roleWritePlan, userSnapshotGuard, type Role } from "../roles";
 import { syncMembership, syncStaffGrant } from "../scope-sync";
-import { parseWindowArg, requireConfirmation, ToolError, type McpCtx, type ToolDef } from "./tools";
+import { parseWindowArg, requireConfirmation, ToolError, workspaceIsNamed, type McpCtx, type ToolDef } from "./tools";
 import { parseBooleanFlag, parseOptionalEnum } from "../core";
 import { deletionGuardSql, insertUnlessDeleting, revokeApiTokens } from "./auth";
 import { grantView, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, pairClause, parseGrantInput, semesterInCohort, targetInSemester, targetIsCohortMember, usersPairPredicate, type ActorScope } from "../staff-scope";
@@ -64,15 +64,25 @@ async function requireBatchAdmin(ctx: McpCtx): Promise<ActorScope> {
   }
   return actor;
 }
-function batchesClause(actor: ActorScope, column: string, nullMeansDefault = false): { clause: string; params: string[] } {
-  if (actor.isInstance) return { clause: "", params: [] };
+function batchesClause(ctx: McpCtx, actor: ActorScope, column: string, nullMeansDefault = false): { clause: string; params: string[] } {
+  // A named workspace confines even an instance admin's list to that
+  // batch; pathless is the instance/global door.
+  if (actor.isInstance) {
+    return workspaceIsNamed(ctx)
+      ? { clause: ` AND ${column} = ?`, params: [String((ctx.env as any).COHORT ?? "default")] }
+      : { clause: "", params: [] };
+  }
   const manage = actor.batches.filter((c) => actor.canManageBatch(c));
   const expr = nullMeansDefault ? `COALESCE(${column}, 'default')` : column;
   return { clause: ` AND ${expr} IN (${manage.map(() => "?").join(", ") || "NULL"})`, params: manage };
 }
 /** Pair clause for rows naming their semester (invites, grants). */
-function pairsClause(actor: ActorScope, cohortColumn: string, semesterColumn: string): { clause: string; params: string[] } {
-  if (actor.isInstance) return { clause: "", params: [] };
+function pairsClause(ctx: McpCtx, actor: ActorScope, cohortColumn: string, semesterColumn: string): { clause: string; params: string[] } {
+  if (actor.isInstance) {
+    return workspaceIsNamed(ctx)
+      ? pairClause([{ cohortId: String((ctx.env as any).COHORT ?? "default"), semesterId: null }], cohortColumn, semesterColumn)
+      : { clause: "", params: [] };
+  }
   return pairClause(actor.managePairs, cohortColumn, semesterColumn);
 }
 async function targetInBatches(ctx: McpCtx, actor: ActorScope, userId: string): Promise<boolean> {
@@ -197,9 +207,12 @@ export const ADMIN_TOOLS: ToolDef[] = [
       // the panel list uses, so a second membership lists here too. A named
       // cohort narrows to it; otherwise a scoped actor sees their batches
       // and a global one everyone. Pre-0044 databases retry legacy-only.
-      const named = typeof args?.cohortId === "string" && args.cohortId ? args.cohortId : null;
+      const named = typeof args?.cohortId === "string" && args.cohortId ? args.cohortId
+        : workspaceIsNamed(ctx) ? String((ctx.env as any).COHORT ?? "default") : null;
       if (named && !actor.isInstance && !actor.managePairs.some((pair) => pair.cohortId === named)) throw new ToolError("That cohort is outside your batches.");
-      const pairs = actor.isInstance ? null : named ? actor.managePairs.filter((pair) => pair.cohortId === named) : actor.managePairs;
+      const pairs = actor.isInstance
+        ? (named ? [{ cohortId: named, semesterId: null }] : null)
+        : named ? actor.managePairs.filter((pair) => pair.cohortId === named) : actor.managePairs;
       const orderBy =
         args?.sort === "oldest" ? "created_at ASC" : args?.sort === "name" ? "display_name ASC" : args?.sort === "updated" ? "updated_at DESC" : "created_at DESC";
       const runList = (membership: boolean) => {
@@ -426,11 +439,11 @@ export const ADMIN_TOOLS: ToolDef[] = [
     async run(ctx, args) {
       refuseUnknown(args, []);
       const actor = await requireBatchAdmin(ctx);
-      const scope = pairsClause(actor, "cohort_id", "semester_id");
+      const scope = pairsClause(ctx, actor, "cohort_id", "semester_id");
       const rows = await ctx.env.DB.prepare(
         `SELECT id, code_hint, cohort_id, semester_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at FROM invites WHERE 1 = 1${scope.clause} ORDER BY created_at DESC LIMIT 200`,
       ).bind(...scope.params).all<any>().catch(async () => {
-        const legacy = batchesClause(actor, "cohort_id");
+        const legacy = batchesClause(ctx, actor, "cohort_id");
         return ctx.env.DB.prepare(
           `SELECT id, code_hint, cohort_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at FROM invites WHERE 1 = 1${legacy.clause} ORDER BY created_at DESC LIMIT 200`,
         ).bind(...legacy.params).all<any>();
@@ -461,7 +474,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        cohortId: str("Cohort the redeemed account lands in (default 'default')"),
+        cohortId: str("Cohort the redeemed account lands in (default: the named workspace batch)"),
         semesterId: str("Semester inside that cohort the account lands in"),
         note: str("Why this invite exists, for the list (≤200 chars)"),
         maxUses: int("Redemptions allowed, 1-500 (default 1)"),
@@ -479,7 +492,14 @@ export const ADMIN_TOOLS: ToolDef[] = [
         }
       }
       const actor = await requireBatchAdmin(ctx);
-      const parsed = parseMintInvite(args ?? {}, Date.now());
+      // Absent cohort/semester default to the workspace this request
+      // selected, never the literal 'default' batch — a batch_admin
+      // minting pathless in their own batch used to be refused for
+      // naming a batch they do not manage.
+      const mintArgs = { ...(args ?? {}) };
+      if (mintArgs.cohortId === undefined) mintArgs.cohortId = String((ctx.env as any).COHORT ?? "default");
+      if (mintArgs.semesterId === undefined && ctx.semesterId) mintArgs.semesterId = ctx.semesterId;
+      const parsed = parseMintInvite(mintArgs, Date.now());
       if (!parsed.ok) throw new ToolError(parsed.error);
       if (!actor.canManageBatch(parsed.value.cohortId, parsed.value.semesterId ?? null)) throw new ToolError("That cohort is outside your batches.");
       const code = generateInviteCode();
@@ -542,7 +562,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
       if (status === null) throw new ToolError("status must be pending or all");
       const actor = await requireBatchAdmin(ctx);
       const onlyPending = status !== "all";
-      const scope = batchesClause(actor, "cohort_id", true);
+      const scope = batchesClause(ctx, actor, "cohort_id", true);
       const rows = await ctx.env.DB.prepare(
         onlyPending
           ? `SELECT * FROM access_requests WHERE status = 'pending'${scope.clause} ORDER BY created_at DESC LIMIT 200`
@@ -577,7 +597,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
       const row = await ctx.env.DB.prepare("SELECT id, email, cohort_id FROM access_requests WHERE id = ? AND status = 'pending'").bind(id).first<{ id: string; email: string; cohort_id?: string | null }>();
       if (!row) throw new ToolError("No pending request with that id — it may already have been decided");
       if (!actor.isInstance && !actor.canManageBatch(row.cohort_id || "default")) throw new ToolError("That request is outside your batches.");
-      const approveCohort = namedCohort || row.cohort_id || "default";
+      const approveCohort = namedCohort || row.cohort_id || String((ctx.env as any).COHORT ?? "default");
       const approveSemester = namedSemester ?? null;
       if (!actor.canManageBatch(approveCohort, approveSemester)) throw new ToolError("That cohort is outside your batches.");
       const stamp = Date.now();
@@ -852,13 +872,14 @@ export const ADMIN_TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       refuseUnknown(args, ["cohortId", "userId"]);
-      const requested = optionalExactId(args, "cohortId") ?? null;
+      const requested = optionalExactId(args, "cohortId")
+        ?? (workspaceIsNamed(ctx) ? String((ctx.env as any).COHORT ?? "default") : null);
       const namedUser = optionalExactId(args, "userId");
       const actor = await loadActorScope(ctx.env.DB, ctx.userId, ctx.role);
       if (!actor.isStaff) throw new ToolError("This action requires a staff grant.");
       if (requested && !actor.scope.global && !actor.covers(requested)) throw new ToolError("That cohort is outside your batches.");
-      const scope = pairsClause(actor, "g.cohort_id", "g.semester_id");
-      const globalClause = actor.isInstance ? " OR g.cohort_id IS NULL" : "";
+      const scope = pairsClause(ctx, actor, "g.cohort_id", "g.semester_id");
+      const globalClause = actor.isInstance && !workspaceIsNamed(ctx) ? " OR g.cohort_id IS NULL" : "";
       const rows = await ctx.env.DB.prepare(
         `SELECT g.*, u.username, u.display_name FROM staff_grants g JOIN users u ON u.id = g.user_id
           WHERE g.revoked_at IS NULL AND (1 = 1${scope.clause}${globalClause})${requested ? " AND g.cohort_id = ?" : ""}${namedUser ? " AND g.user_id = ?" : ""}

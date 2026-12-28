@@ -93,3 +93,39 @@ describe("the scope a narrowing read applies", () => {
     }
   });
 });
+
+import { adminWriteKind } from "../admin-cohort";
+
+describe("admin write kind and echo honesty", () => {
+  const writeEcho = (path: string, query = "", cohort = "2026", method = "POST") =>
+    cohortEchoFor(path, new URL(`https://school.example${path}${query}`), { COHORT: cohort }, method);
+
+  it("classifies authoring, target and instance writes", () => {
+    expect(adminWriteKind("/v1/admin/content")).toBe("authoring");
+    expect(adminWriteKind("/v1/admin/content/upload-file")).toBe("authoring");
+    expect(adminWriteKind("/v1/admin/content/11111111-1111-4111-8111-000000000001/approve")).toBe("target");
+    expect(adminWriteKind("/v1/admin/question-banks")).toBe("authoring");
+    expect(adminWriteKind("/v1/admin/question-banks/bank-1")).toBe("target");
+    expect(adminWriteKind("/v1/admin/exams")).toBe("authoring");
+    expect(adminWriteKind("/v1/admin/exams/folders")).toBe("authoring");
+    expect(adminWriteKind("/v1/admin/exams/exam-1/release")).toBe("target");
+    expect(adminWriteKind("/v1/admin/curriculum")).toBe("authoring");
+    expect(adminWriteKind("/v1/admin/cohorts")).toBe("instance");
+    expect(adminWriteKind("/v1/admin/config")).toBe("instance");
+    expect(adminWriteKind("/v1/admin/billing/plans")).toBe("instance");
+    expect(adminWriteKind("/v1/admin/tokens")).toBe("instance");
+    expect(adminWriteKind("/v1/admin/ai/caps")).toBe("instance");
+    expect(adminWriteKind("/v1/admin/users/user-1")).toBe("instance");
+    expect(adminWriteKind("/v1/admin/invites")).toBe("instance");
+    expect(adminWriteKind("/v1/admin/staff-grants")).toBe("instance");
+  });
+
+  it("only workspace-bound writes claim a batch", () => {
+    expect(writeEcho("/v1/admin/content", "?cohort=2026")).toBe("2026");
+    expect(writeEcho("/v1/admin/config", "?cohort=2026", "2026", "PUT")).toBe(INSTANCE_WIDE);
+    expect(writeEcho("/v1/admin/cohorts")).toBe(INSTANCE_WIDE);
+    expect(writeEcho("/v1/admin/users/user-1", "", "2026", "PATCH")).toBe(INSTANCE_WIDE);
+    expect(writeEcho("/v1/admin/question-banks/bank-1", "?cohort=all", "2026", "PATCH")).toBe(ALL_COHORTS);
+    expect(writeEcho("/v1/admin/question-banks/bank-1", "?cohort=2027", "2027", "PATCH")).toBe("2027");
+  });
+});

@@ -428,6 +428,22 @@ describe("POST /v1/admin/ai/assistant/confirm", () => {
     expect(writeAudit?.detail).toMatchObject({ assistant: true, confirmed: true, tool: "update_config" });
   });
 
+  it("binds the proposal to its workspace: confirming from another batch refuses, token unspent", async () => {
+    const h = harness();
+    const proposal = await propose(h, "update_config", { config: { site: { name: "Osler Two" } } });
+    // The admin switched workspace after the proposal was minted.
+    (h.ctx.env as any).COHORT = "batch-62";
+    const refused = await confirm(h, proposal.token);
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toMatch(/batch/i);
+    expect(h.configWrites).toHaveLength(0);
+    // Back in the minted workspace the same token still confirms.
+    (h.ctx.env as any).COHORT = "default";
+    const confirmed = await confirm(h, proposal.token);
+    expect(confirmed.status).toBe(200);
+    expect(h.configWrites).toEqual([{ site: { name: "Osler Two" } }]);
+  });
+
   it("refuses a token whose signature does not match", async () => {
     const h = harness();
     const confirmed = await handleAiRoutes(
@@ -446,6 +462,7 @@ describe("POST /v1/admin/ai/assistant/confirm", () => {
       args: { config: {} },
       argsHash: "whatever",
       exp: Date.now() + 60_000,
+      workspace: { cohortId: "default", semesterId: null },
     });
     const confirmed = await handleAiRoutes(withBody(h.ctx, "/v1/admin/ai/assistant/confirm", { token }));
     expect(confirmed!.status).toBe(403);
@@ -462,6 +479,7 @@ describe("POST /v1/admin/ai/assistant/confirm", () => {
       args: { config: { site: { name: "Something else" } } },
       argsHash: "not-the-hash-of-those-args",
       exp: Date.now() + 60_000,
+      workspace: { cohortId: "default", semesterId: null },
     });
     const confirmed = await handleAiRoutes(withBody(h.ctx, "/v1/admin/ai/assistant/confirm", { token }));
     expect(confirmed!.status).toBe(400);
@@ -634,6 +652,7 @@ describe("undo: an inverse proposal, confirmed the same way", () => {
       args,
       argsHash: await sha256Hex(canonicalJson(args)),
       exp: Date.now() + 60_000,
+      workspace: { cohortId: "default", semesterId: null },
       undoOf: "publish_content",
     });
     const refused = await confirm(h, token);
@@ -658,6 +677,7 @@ describe("undo: an inverse proposal, confirmed the same way", () => {
       args,
       argsHash: await sha256Hex(canonicalJson(args)),
       exp: Date.now() + 60_000,
+      workspace: { cohortId: "default", semesterId: null },
       undoOf: "publish_content",
     });
     const refused = await confirm(h, token);
@@ -688,6 +708,7 @@ describe("undo: an inverse proposal, confirmed the same way", () => {
       args,
       argsHash: await sha256Hex(canonicalJson(args)),
       exp: Date.now() + 60_000,
+      workspace: { cohortId: "default", semesterId: null },
       undoOf: "publish_content",
       undoGuard: { contentObjectId: otherId, status: "published", updatedAt: 1000 },
     });
@@ -715,6 +736,7 @@ describe("undo: an inverse proposal, confirmed the same way", () => {
       args,
       argsHash: await sha256Hex(canonicalJson(args)),
       exp: Date.now() + 60_000,
+      workspace: { cohortId: "default", semesterId: null },
       undoOf: "set_review_weight",
     });
     const refused = await confirm(h, token);
@@ -735,6 +757,7 @@ describe("undo: an inverse proposal, confirmed the same way", () => {
       args,
       argsHash: await sha256Hex(canonicalJson(args)),
       exp: Date.now() + 60_000,
+      workspace: { cohortId: "default", semesterId: null },
       undoOf: "update_ticket",
     });
     const refused = await confirm(h, token);

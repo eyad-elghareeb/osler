@@ -87,7 +87,7 @@ check(cohortModule.includes("COHORT_SCOPED_READS = /^\\/v1\\/admin\\/(question-b
   "only the reads that honour the parameter may receive the cohort selection");
 check(!/\|stats\||\|audit\||\|health\|/.test(cohortModule),
   "a read that ignores the parameter must not be given the selection");
-check(/const requested = withCohortSelection\(path, selection\);/.test(transport),
+check(/const requested = withCohortSelection\(path, selection, method\);/.test(transport),
   "the selection must be applied to the request path, once");
 check(/recordCohortEcho\(path, res\.headers\.get\("x-osler-cohort"\),/.test(transport),
   "every admin response's echo must be recorded, with the page it was made on");
@@ -111,7 +111,7 @@ await build({
   outfile,
   logLevel: "silent",
 });
-const { cohortAnswerFor } = await import(pathToFileURL(outfile).href);
+const { cohortAnswerFor, withCohortSelection } = await import(pathToFileURL(outfile).href);
 const echo = (page, cohort = "cohort-a") => ({ path: "/v1/admin/users", page, cohort, at: 1 });
 const labelCases = [
   ["its own read on the same screen answers with that cohort", echo("/admin/users"), "/admin/users", "cohort-a"],
@@ -126,6 +126,20 @@ const labelCases = [
 for (const [label, e, pathname, expected] of labelCases) {
   const actual = cohortAnswerFor(e, pathname);
   check(actual === expected, `${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+}
+
+/* ── 6b. Mutations never carry the all-view; a specific selection names the workspace ── */
+const selectionCases = [
+  ["read carries all", withCohortSelection("/v1/admin/content", "all", "GET"), "/v1/admin/content?cohort=all"],
+  ["mutation strips selected all", withCohortSelection("/v1/admin/content", "all", "POST"), "/v1/admin/content"],
+  ["mutation strips an all already in the path", withCohortSelection("/v1/admin/content?cohort=all&x=1", null, "POST"), "/v1/admin/content?x=1"],
+  ["mutation carries a specific workspace", withCohortSelection("/v1/admin/content", "batch-62", "POST"), "/v1/admin/content?cohort=batch-62"],
+  ["authoring mutation carries a specific workspace", withCohortSelection("/v1/admin/curriculum", "batch-62", "PUT"), "/v1/admin/curriculum?cohort=batch-62"],
+  ["instance mutation carries no selection", withCohortSelection("/v1/admin/config", "batch-62", "PUT"), "/v1/admin/config"],
+  ["read on an unscoped route carries nothing", withCohortSelection("/v1/admin/config", "all", "GET"), "/v1/admin/config"],
+];
+for (const [label, actual, expected] of selectionCases) {
+  check(actual === expected, `${label}: expected ${expected}, got ${actual}`);
 }
 
 /* ── 5. The Worker echoes it, once, and the browser can read it ───────────── */

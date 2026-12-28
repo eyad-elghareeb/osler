@@ -341,3 +341,120 @@ describe("a database that cannot answer", () => {
     expect(scope).toMatchObject({ ok: false, code: "scope_unavailable" });
   });
 });
+
+describe("staff workspace seam: conflict, all, invalid, phantom, instance exemption", () => {
+  const envFor = (opts: {
+    grants?: Array<{ cohortId: string | null; role: string; semesterId?: string | null }>;
+    memberships?: string[];
+    registry?: string[];
+  } = {}) => {
+    const grants = opts.grants ?? [{ cohortId: null, role: "instance_admin" }];
+    const memberships = opts.memberships ?? ["batch-61"];
+    const registry = opts.registry ?? ["batch-61", "batch-62"];
+    const db = {
+      prepare: (sql: string) => ({
+        bind: (...args: unknown[]) => ({
+          all: async () => ({
+            results: [
+              ...memberships.map((cohortId) => ({ tag: "m", cohort_id: cohortId, role: "student", flag: 1, semester_id: null, joined_at: 0 })),
+              ...grants.map((g) => ({ tag: "g", cohort_id: g.cohortId, role: g.role, flag: 0, semester_id: g.semesterId ?? null, joined_at: 0 })),
+            ],
+          }),
+          first: async () => {
+            if (/FROM cohorts/i.test(sql)) {
+              return registry.includes(String(args[0])) ? { id: String(args[0]) } : null;
+            }
+            if (/instance_settings/i.test(sql)) return null;
+            return null;
+          },
+          run: async () => ({ meta: { changes: 1 } }),
+        }),
+        first: async () => null,
+        all: async () => ({ results: [] }),
+      }),
+    };
+    return { DB: db } as any;
+  };
+  const scopeFor = async (path: string, method = "POST", env = envFor(), activeCohortId: string | null = "batch-61") => {
+    const url = new URL(`https://worker.example${path}`);
+    const scope = await resolveRequestScope({
+      request: new Request(url, { method }),
+      env,
+      url,
+      session: async () => ({
+        user: { id: "admin-1", role: "admin", cohort_id: "batch-61", semester_id: null, email_verified_at: 1 },
+        sessionId: "s1",
+        activeCohortId,
+      }) as any,
+    });
+    return { scope, url };
+  };
+
+  it("refuses path vs ?cohort= conflicts, including all", async () => {
+    for (const path of [
+      "/c/batch-61/v1/admin/content?cohort=batch-62",
+      "/c/batch-61/v1/admin/content?cohort=all",
+      "/c/batch-61/v1/mcp?cohort=batch-62",
+    ]) {
+      const { scope } = await scopeFor(path);
+      expect(scope, path).toMatchObject({ ok: false, code: "cohort_conflict" });
+    }
+    const same = await scopeFor("/c/batch-61/v1/admin/content?cohort=batch-61");
+    expect(same.scope.ok).toBe(true);
+  });
+
+  it("?cohort=all refuses authoring writes but not target or instance writes", async () => {
+    expect((await scopeFor("/v1/admin/content?cohort=all")).scope)
+      .toMatchObject({ ok: false, code: "workspace_required" });
+    expect((await scopeFor("/v1/admin/question-banks/bank-1?cohort=all", "PATCH")).scope.ok).toBe(true);
+    expect((await scopeFor("/v1/admin/cohorts?cohort=all")).scope.ok).toBe(true);
+    expect((await scopeFor("/v1/admin/config?cohort=all", "PUT")).scope.ok).toBe(true);
+    expect((await scopeFor("/v1/admin/users/user-1?cohort=all", "PATCH")).scope.ok).toBe(true);
+    expect((await scopeFor("/v1/admin/content?cohort=all", "GET")).scope.ok).toBe(true);
+  });
+
+  it("instance writes need no workspace (first-cohort chicken-and-egg); authoring writes do", async () => {
+    const noHome = envFor({ memberships: [] });
+    expect((await scopeFor("/v1/admin/cohorts", "POST", noHome)).scope.ok).toBe(true);
+    expect((await scopeFor("/v1/admin/config", "PUT", noHome)).scope.ok).toBe(true);
+    expect((await scopeFor("/v1/admin/tokens", "POST", noHome)).scope.ok).toBe(true);
+    expect((await scopeFor("/v1/admin/ai/caps", "PUT", noHome)).scope.ok).toBe(true);
+    expect((await scopeFor("/v1/admin/content", "POST", noHome)).scope)
+      .toMatchObject({ ok: false, code: "workspace_required" });
+    // Global home/active is a fallback, not a selection.
+    expect((await scopeFor("/v1/admin/content", "POST")).scope)
+      .toMatchObject({ ok: false, code: "workspace_required" });
+    expect((await scopeFor("/v1/admin/content?cohort=batch-62", "POST")).scope.ok).toBe(true);
+  });
+
+  it("invalid and phantom selectors refuse; a real named batch binds and narrows handlers", async () => {
+    for (const path of ["/v1/admin/content?cohort=", "/v1/admin/content?cohort=Two%20Thousand", "/v1/admin/content?cohort=typo-batch"]) {
+      const { scope } = await scopeFor(path, "GET");
+      expect(scope, path).toMatchObject({ ok: false, code: "cohort_unknown" });
+    }
+    const { scope, url } = await scopeFor("/c/batch-62/v1/admin/content", "GET");
+    expect(scope.ok && scope.kind === "scoped" && scope.cohortId).toBe("batch-62");
+    expect(scope.ok && scope.kind === "scoped" && scope.resolution.workspaceNamed).toBe(true);
+    // Handler-facing narrowing: the named batch rides ?cohort= too.
+    expect(url.searchParams.get("cohort")).toBe("batch-62");
+  });
+
+  it("grant-only batch admin still works pathless; multi-grant must name", async () => {
+    const single = envFor({
+      grants: [{ cohortId: "batch-61", role: "batch_admin" }],
+      memberships: [],
+    });
+    expect((await scopeFor("/v1/admin/content", "POST", single)).scope.ok).toBe(true);
+    const multi = envFor({
+      grants: [
+        { cohortId: "batch-61", role: "batch_admin" },
+        { cohortId: "batch-62", role: "batch_admin" },
+      ],
+      memberships: [],
+    });
+    // No active selection (the MCP-token shape): first grant is a guess.
+    expect((await scopeFor("/v1/admin/content", "POST", multi, null)).scope)
+      .toMatchObject({ ok: false, code: "workspace_required" });
+    expect((await scopeFor("/v1/admin/content?cohort=batch-62", "POST", multi)).scope.ok).toBe(true);
+  });
+});

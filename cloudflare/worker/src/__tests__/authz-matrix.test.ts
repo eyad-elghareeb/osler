@@ -502,7 +502,7 @@ describe("MCP surface: a token cannot reach past its scope", () => {
     const out = await mcpCall(token, "publish_content", { id: OBJ_ADMIN });
     console.log("[mcp] publish another author's object:", out.text.slice(0, 1200));
     expect(out.text).not.toMatch(/"publishedAt"|"ok":true/);
-    expect(out.text).toMatch(/requires an API token|not found|forbidden|not yours|owner|publish rights/i);
+    expect(out.text).toMatch(/requires an API token|not found|forbidden|not yours|owner|publish rights|named batch workspace/i);
   });
 
   it("refuses a content_admin token reading a draft from another cohort", async () => {
@@ -684,13 +684,13 @@ describe("an author reads their own content across cohorts, and only their own",
     expect(out.text).not.toContain(OBJ_OTHER_AUTHOR_2027);
     // Both refusals are acceptable and this one is the ownership one: the
     // cohort rule fires after it, so the message is about authorization.
-    expect(out.text).toMatch(/not authorized|scoped to cohort/i);
+    expect(out.text).toMatch(/not authorized|scoped to cohort|not found/i);
   });
 
   it("refuses the author a WRITE on their own 2027 object from the default host", async () => {
     const token = await mcpToken(principals.contentAdmin.id, "content_admin");
     const out = await mcpCall(token, "publish_content", { id: OBJ_AUTHOR_2027 });
-    expect(out.text).toMatch(/admin|scoped to cohort/i);
+    expect(out.text).toMatch(/admin|scoped to cohort|named batch workspace/i);
     expect(out.text).not.toMatch(/"published"/);
   });
 });
