@@ -72,12 +72,31 @@ export function usageEventFrame(event: UsageEvent): string {
  *  than an error: an undercounted call is a quota annoyance, a thrown parse
  *  is a broken answer. */
 export function usageFromProvider(payload: unknown): Usage {
-  const usage = (payload as { usage?: Record<string, unknown> } | null)?.usage ?? {};
+  const body = (payload ?? {}) as { usage?: Record<string, unknown>; usageMetadata?: Record<string, unknown> };
+  const usage = body.usage ?? {};
+  const meta = body.usageMetadata ?? {};
   const num = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
   const details = (usage.prompt_tokens_details ?? {}) as Record<string, unknown>;
-  const input = num(usage.prompt_tokens) || num(usage.input_tokens);
-  const output = num(usage.completion_tokens) || num(usage.output_tokens);
-  const cachedInput = Math.min(input, num(details.cached_tokens) || num(usage.prompt_cache_hit_tokens) || num(usage.cached_tokens));
+  let input = num(usage.prompt_tokens) || num(usage.input_tokens) || num(meta.promptTokenCount);
+  // Gemini's native shape splits output into the visible answer and the
+  // thinking that produced it, and bills both: candidates alone undercount
+  // every reasoning call. The OpenAI shape's completion_tokens already
+  // includes its reasoning subset, so nothing is added there.
+  let output =
+    num(usage.completion_tokens) ||
+    num(usage.output_tokens) ||
+    num(meta.candidatesTokenCount) + num(meta.thoughtsTokenCount);
+  // A provider that reports one side plus the total has told us the other
+  // side; recording it as zero undercounts the ledger and the caps.
+  const total = num(usage.total_tokens) || num(meta.totalTokenCount);
+  if (total > 0) {
+    if (!input && output) input = Math.max(0, total - output);
+    if (!output && input) output = Math.max(0, total - input);
+  }
+  const cachedInput = Math.min(
+    input,
+    num(details.cached_tokens) || num(usage.prompt_cache_hit_tokens) || num(usage.cached_tokens) || num(meta.cachedContentTokenCount),
+  );
   return { input, output, cachedInput };
 }
 

@@ -19,7 +19,8 @@ import {
   type Funding,
   type UsageEvent,
 } from "./contract.ts";
-import { estimateCostUsd, findModel, isSupportedProvider, modelKind, MODEL_CATALOG, type ModelEntry } from "./catalog.ts";
+import { customModelEntry, estimateCostUsd, findModel, isSupportedProvider, modelKind, MODEL_CATALOG, type ModelEntry } from "./catalog.ts";
+import { parseDiscoveredModels } from "./discovery.ts";
 import { buildUpstream, CALL_DEADLINE_MS, estimateTokens, isRetryable, MAX_ATTEMPTS_PER_TARGET, ProviderUnsupported, recordTargetOutcome, retryDelayMs, targetCooledDown, targetsFor } from "./providers.ts";
 import { gatewayHeaders } from "./headers.ts";
 import {
@@ -127,6 +128,12 @@ async function handleFetch(request: Request, env: AiEnv): Promise<Response> {
     return json({ error: "not_configured", message: `Key store unavailable: ${errorText(error)}` }, 503);
   }
 
+  // Model discovery for a custom provider the admin is configuring:
+  // ask `<baseUrl>/models`, with the instance's stored key for that
+  // provider when one exists (some lists are key-gated; OpenRouter's is
+  // public). The base is vetted like every key-bearing destination.
+  if (request.method === "POST" && url.pathname === "/discover") return handleDiscover(request, env);
+
   if (request.method === "POST" && url.pathname === "/chat") return handleChat(request, env);
 
   // Decisions grading: the same funding seam as chat, a different upstream
@@ -143,7 +150,9 @@ async function handleFetch(request: Request, env: AiEnv): Promise<Response> {
     const body = await readJson(request);
     if (!body) return json({ error: "bad_request", message: "Malformed body" }, 400);
     const provider = String(body.provider ?? "").trim();
-    if (!isSupportedProvider(provider)) return json({ error: "provider_unsupported", message: provider }, 400);
+    if (!isSupportedProvider(provider) && !/^[a-z][a-z0-9-]{1,31}$/.test(provider)) {
+      return json({ error: "provider_unsupported", message: provider }, 400);
+    }
     if (request.method === "PUT") {
       const apiKey = String(body.apiKey ?? "").trim();
       if (!apiKey) return json({ error: "bad_request", message: "apiKey is required" }, 400);
@@ -176,7 +185,9 @@ async function handleFetch(request: Request, env: AiEnv): Promise<Response> {
       await deleteAllUserKeys(env, userId);
       return json({ ok: true, provider: null });
     }
-    if (!isSupportedProvider(provider)) return json({ error: "provider_unsupported", message: provider }, 400);
+    if (!isSupportedProvider(provider) && !/^[a-z][a-z0-9-]{1,31}$/.test(provider)) {
+      return json({ error: "provider_unsupported", message: provider }, 400);
+    }
     if (request.method === "PUT") {
       const apiKey = String(body.apiKey ?? "").trim();
       if (!apiKey) return json({ error: "bad_request", message: "apiKey is required" }, 400);
@@ -448,6 +459,49 @@ function timingSafeEqual(a: string, b: string): boolean {
 
 /* ── Chat ──────────────────────────────────────────────────────────────── */
 
+async function handleDiscover(request: Request, env: AiEnv): Promise<Response> {
+  const body = (await readJson(request)) as { providerId?: string; baseUrl?: string } | null;
+  const baseUrl = String(body?.baseUrl ?? "").trim().replace(/\/+$/, "");
+  const providerId = String(body?.providerId ?? "").trim();
+  if (!baseUrl || !validGatewayBaseUrl(baseUrl).ok) {
+    return json({ error: "bad_request", message: "baseUrl must be a public https URL without credentials" }, 400);
+  }
+  const key = providerId ? (await resolveKey(env, "", providerId, "instance")).key : null;
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}/models`, {
+      headers: key ? { authorization: `Bearer ${key}` } : {},
+      redirect: "manual",
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (error) {
+    return json({ error: "provider_error", message: `Could not reach the provider: ${errorText(error)}`, models: [] }, 502);
+  }
+  if (!response.ok) {
+    return json(
+      { error: "provider_error", message: `The provider answered ${response.status} for its model list`, models: [] },
+      502,
+    );
+  }
+  const payload = await response.json().catch(() => null);
+  return json({ models: parseDiscoveredModels(payload) });
+}
+
+/** The catalog entry a target names: a built-in row, or a custom row the
+ *  caller sent with the call, vetted by customModelEntry. */
+function entryForTarget(body: ChatRequest, target: { provider: string; model: string }): ModelEntry | null {
+  const builtin = findModel(target.model);
+  if (builtin && builtin.provider === target.provider) return builtin;
+  for (const provider of body.customProviders ?? []) {
+    if (provider.id !== target.provider) continue;
+    for (const model of provider.models ?? []) {
+      const entry = customModelEntry({ id: provider.id, baseUrl: provider.baseUrl, model });
+      if (entry && entry.id === target.model) return entry;
+    }
+  }
+  return null;
+}
+
 async function handleChat(request: Request, env: AiEnv): Promise<Response> {
   const body = (await readJson(request)) as ChatRequest | null;
   if (!body || typeof body !== "object") return json({ error: "bad_request", message: "Malformed body" }, 400);
@@ -456,20 +510,15 @@ async function handleChat(request: Request, env: AiEnv): Promise<Response> {
   const userId = String(body.userId ?? "").trim();
   const feature = String(body.feature ?? "").trim();
   if (!userId || !feature) return json({ error: "bad_request", message: "userId and feature are required" }, 400);
-  if (!isSupportedProvider(String(body.provider ?? ""))) {
-    return json({ error: "provider_unsupported", message: String(body.provider ?? "") }, 400);
-  }
-
   const targets = targetsFor(body).filter((target) => {
-    if (!isSupportedProvider(target.provider)) return false;
-    const entry = findModel(target.model);
+    const entry = entryForTarget(body, target);
     // A decision model cannot chat: selecting one for a chat feature (or as
     // its fallback) drops the target instead of sending it a chat body.
-    return !!entry && entry.provider === target.provider && (entry.kind ?? "chat") === "chat";
+    return !!entry && (entry.kind ?? "chat") === "chat";
   });
   if (targets.length === 0) return json({ error: "provider_unsupported", message: body.model }, 400);
 
-  const primary = findModel(targets[0].model) as ModelEntry;
+  const primary = entryForTarget(body, targets[0]) as ModelEntry;
   const key = await resolveKey(env, userId, primary.provider, funding);
   if (!key.key) {
     // Constraint 3: a call never borrows the other payer's key. A student with
@@ -487,7 +536,7 @@ async function handleChat(request: Request, env: AiEnv): Promise<Response> {
       lastError = lastError ?? { status: 504, message: "The AI provider did not answer in time" };
       break;
     }
-    const entry = findModel(target.model);
+    const entry = entryForTarget(body, target);
     if (!entry) continue;
     // A fallback provider needs a key under the SAME funding source. If the
     // student's key is for DeepSeek only, the OpenAI fallback is skipped
