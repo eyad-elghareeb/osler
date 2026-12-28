@@ -3336,15 +3336,69 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       return json({ error: "This folder still contains subfolders — delete them first, or pass cascade=1", code: "folder_not_empty", subfolders: children.length }, 409, origin, log);
     }
     const subtreeIds = folderSubtreeIds(foldersNow, folderId);
-    const placeholders = subtreeIds.map(() => "?").join(",");
+    const subtreeSet = new Set(subtreeIds);
+    const snapshot = foldersNow.filter((f) => subtreeSet.has(f.id));
+    if (!snapshot.some((f) => f.id === folderId)) snapshot.push(folder);
+    const destination = snapshot.find((f) => f.id === folderId)?.parent_id ?? null;
+    // Claim the tree before anything moves, in one DELETE guarded on
+    // the snapshot's structure: every row still sits under the parent
+    // and cohort it was read with (IS-compared, so NULLs match), and
+    // no newcomer child has attached itself to the subtree. Unguarded,
+    // a folder moved in the window still deleted and filed its exams
+    // under the parent it had just left, a subfolder created inside
+    // an "empty" folder was silently cascade-deleted with it, a
+    // descendant moved out of a
+    // cascade was deleted from its new home, and a racing delete
+    // answered ok with an audit for a delete that landed nowhere.
+    // Only structure is guarded, so a racing rename still lands
+    // beside the delete. The snapshot rides as one json_each bind,
+    // not a placeholder per folder (the bind ceiling).
+    const claimed = await db.prepare(
+      `WITH snap AS (
+         SELECT json_extract(value, '$[0]') AS id,
+                json_extract(value, '$[1]') AS parent_id,
+                json_extract(value, '$[2]') AS cohort_id
+           FROM json_each(?)
+       )
+       DELETE FROM exam_folders
+        WHERE id IN (SELECT id FROM snap)
+          AND (SELECT COUNT(*) FROM snap
+                JOIN exam_folders f ON f.id = snap.id
+                 AND f.parent_id IS snap.parent_id
+                 AND f.cohort_id IS snap.cohort_id) = (SELECT COUNT(*) FROM snap)
+          AND NOT EXISTS (SELECT 1 FROM exam_folders c
+                           WHERE c.parent_id IN (SELECT id FROM snap)
+                             AND c.id NOT IN (SELECT id FROM snap))`,
+    ).bind(JSON.stringify(snapshot.map((f) => [f.id, f.parent_id ?? null, f.cohort_id ?? null]))).run();
+    if (Number((claimed as any)?.meta?.changes ?? 0) !== subtreeIds.length) {
+      // The claim landed nowhere; re-read to tell the refusals apart,
+      // as the PATCH door does: gone is the 404 it always was, a
+      // non-cascade folder that gained a child is folder_not_empty,
+      // anything else that moved is folder_changed. Nothing was
+      // moved or audited.
+      const current = await db.prepare("SELECT id FROM exam_folders WHERE id = ?").bind(folderId).first<any>();
+      if (!current) return json({ error: "Folder not found" }, 404, origin, log);
+      if (!cascade) {
+        const nowChildren = folderChildrenRows(await loadExamFolders(env, [folderCohortId(folder)]), folderId);
+        if (nowChildren.length > 0) {
+          return json({ error: "This folder still contains subfolders — delete them first, or pass cascade=1", code: "folder_not_empty", subfolders: nowChildren.length }, 409, origin, log);
+        }
+      }
+      return json(
+        { error: "This folder changed since you read it. Reload it and re-apply your edit.", code: "folder_changed" },
+        409, origin, log,
+      );
+    }
+    // Only a landed claim moves the exams: up to the snapshot parent
+    // if it still exists, else unfiled — never under a folder deleted
+    // in the window.
     const moveExams = await db.prepare(
-      `UPDATE exams SET folder_id = ?, updated_at = ? WHERE folder_id IN (${placeholders})`
-    ).bind(folder.parent_id ?? null, ctx.now(), ...subtreeIds).run();
-    const deleted = await db.prepare(
-      `DELETE FROM exam_folders WHERE id IN (${placeholders})`
-    ).bind(...subtreeIds).run();
+      `UPDATE exams SET folder_id = CASE WHEN ? IS NOT NULL AND EXISTS (SELECT 1 FROM exam_folders WHERE id = ?) THEN ? ELSE NULL END,
+              updated_at = ?
+        WHERE folder_id IN (SELECT value FROM json_each(?))`,
+    ).bind(destination, destination, destination, ctx.now(), JSON.stringify(subtreeIds)).run();
     await ctx.auditLog(env, session.user.id, "exam_folder_delete", folderId, { name: folder.name, cascade, movedExams: moveExams.meta?.changes ?? 0, deletedFolders: subtreeIds.length }, log);
-    return json({ ok: true, movedExams: moveExams.meta?.changes ?? 0, deletedFolders: deleted.meta?.changes ?? subtreeIds.length }, 200, origin, log);
+    return json({ ok: true, movedExams: moveExams.meta?.changes ?? 0, deletedFolders: claimed.meta?.changes ?? subtreeIds.length }, 200, origin, log);
   }
 
   /* GET /v1/admin/exams/grading — the manual grading queue: every submitted
