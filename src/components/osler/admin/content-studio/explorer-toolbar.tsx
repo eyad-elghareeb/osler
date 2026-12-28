@@ -162,7 +162,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
                 onClick={() => !isLast && onBreadcrumbClick(crumb.path)}
                 disabled={isLast}
                 className={cn(
-                  "h-7 shrink-0 rounded px-1.5 text-xs font-medium",
+                  "h-7 shrink-0 rounded-xs px-1.5 text-xs font-medium",
                   isLast ? "max-w-[12rem] truncate text-foreground font-semibold" : "max-w-[10rem] truncate text-muted-foreground hover:bg-muted active:bg-muted/80 hover:text-foreground",
                 )}
               >
@@ -186,7 +186,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
       >
         <Search className="size-3.5 text-muted-foreground" />
         <span className="hidden lg:inline">{t("admin.studio.searchModal.title")}</span>
-        <kbd className="hidden md:inline-flex items-center gap-0.5 rounded border border-border bg-muted/60 px-1 font-mono text-2xs text-muted-foreground">
+        <kbd className="hidden md:inline-flex items-center gap-0.5 rounded-xs border border-border bg-muted/60 px-1 font-mono text-2xs text-muted-foreground">
           Ctrl K
         </kbd>
       </Button>

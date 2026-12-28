@@ -706,7 +706,7 @@ export const ItemRow = React.memo(function ItemRow({
             aria-expanded={!isCollapsed}
             aria-label={isCollapsed ? t("admin.structured.expand") : t("admin.structured.collapse")}
             title={isCollapsed ? t("admin.structured.expand") : t("admin.structured.collapse")}
-            className="size-6 rounded flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground active:bg-primary/15 active:text-primary shrink-0 transition-colors"
+            className="size-6 rounded-xs flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground active:bg-primary/15 active:text-primary shrink-0 transition-colors"
           >
             <span className={cn("flex items-center rtl-flip-x transition-transform duration-150", !isCollapsed && "rotate-90")}>
               <ChevronRight className="size-3.5" />
@@ -751,7 +751,7 @@ export const ItemRow = React.memo(function ItemRow({
             }}
             title={t("qid.copy")}
             data-qid-copy={qid}
-            className="shrink-0 rounded border border-border/70 bg-muted/40 px-1.5 py-0 font-mono text-2xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+            className="shrink-0 rounded-xs border border-border/70 bg-muted/40 px-1.5 py-0 font-mono text-2xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
           >
             {t("admin.content.qidLabel", { n: qid })}
           </button>
@@ -1448,7 +1448,7 @@ export function ImageListField({
     <Field label={label} hint={hint}>
       <div
         className={cn(
-          "space-y-1.5 relative rounded transition-colors",
+          "space-y-1.5 relative rounded-xs transition-colors",
           dragActive && "ring-2 ring-inset ring-primary/60 bg-primary/5",
         )}
         onDrop={handleDrop}
@@ -1563,7 +1563,7 @@ export function ImageListField({
           </div>
         )}
         {dragActive && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-primary/10 border-2 border-dashed border-primary/60 rounded pointer-events-none">
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-primary/10 border-2 border-dashed border-primary/60 rounded-xs pointer-events-none">
             <div className="flex flex-col items-center gap-1 text-primary">
               <ImagePlus className="size-5" />
               <span className="text-2xs font-medium">{t("admin.markdown.dropToUpload")}</span>

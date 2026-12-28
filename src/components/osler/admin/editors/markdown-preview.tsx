@@ -95,7 +95,7 @@ function MermaidPreviewBlock({ code }: { code: string }) {
     return () => { cancelled = true; };
   }, [code]);
   if (error) {
-    return <pre className="bg-destructive/10 text-destructive p-2 rounded text-xs">{t("admin.content.mermaidError", { error, code })}</pre>;
+    return <pre className="bg-destructive/10 text-destructive p-2 rounded-xs text-xs">{t("admin.content.mermaidError", { error, code })}</pre>;
   }
   if (!svg) return <div className="text-xs text-muted-foreground p-4 text-center">{t("admin.content.renderingDiagram")}</div>;
   return <div dangerouslySetInnerHTML={{ __html: svg }} className="my-4 [&_svg]:max-w-full [&_svg]:h-auto" />;

@@ -126,7 +126,7 @@ export function PlayerSpeedControl({
 }) {
   const { t } = useI18n();
   const stepClass = cn(
-    "size-7 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 active:bg-muted/80 transition-colors",
+    "size-7 rounded-xs flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 active:bg-muted/80 transition-colors",
     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
     "disabled:pointer-events-none disabled:opacity-50",
   );
@@ -157,7 +157,7 @@ export function PlayerSpeedControl({
         disabled={disabled}
         aria-label={t("videos.speedReset")}
         title={t("videos.speedReset")}
-        className="min-w-11 px-1 h-7 rounded text-xs font-bold tabular-nums text-foreground hover:bg-muted/60 active:bg-muted/80 transition-colors disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        className="min-w-11 px-1 h-7 rounded-xs text-xs font-bold tabular-nums text-foreground hover:bg-muted/60 active:bg-muted/80 transition-colors disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       >
         {fmtRate(rate)}
       </button>

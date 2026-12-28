@@ -290,7 +290,7 @@ function NavigatorChip({
 function LegendSwatch({ className, label }: { className: string; label: string }) {
   return (
     <span className="inline-flex items-center gap-1.5">
-      <span className={cn("size-2.5 rounded-[4px] shrink-0", className)} />
+      <span className={cn("size-2.5 rounded-xs shrink-0", className)} />
       {label}
     </span>
   );

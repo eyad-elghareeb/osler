@@ -256,7 +256,7 @@ export function ContentSearchModal({
             className={cn(
               "h-6 rounded-md px-2 text-xs font-medium transition-colors",
               selectedCategory === "all"
-                ? "bg-primary text-primary-foreground shadow-xs"
+                ? "bg-primary text-primary-foreground shadow-e1"
                 : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
             )}
           >
@@ -281,7 +281,7 @@ export function ContentSearchModal({
                 className={cn(
                   "h-6 shrink-0 rounded-md px-2 text-xs font-medium transition-colors",
                   active
-                    ? "bg-primary text-primary-foreground shadow-xs"
+                    ? "bg-primary text-primary-foreground shadow-e1"
                     : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
                 )}
               >

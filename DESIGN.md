@@ -43,6 +43,7 @@ typography:
     fontSize: "0.75rem"
     fontWeight: 400
 rounded:
+  xs: "4px"
   sm: "8px"
   md: "10px"
   lg: "12px"
@@ -54,6 +55,12 @@ spacing:
   md: "16px"
   lg: "24px"
   xl: "32px"
+  page-inline: "16px -> 24px (md) -> 32px (lg)"
+  page-block: "24px -> 32px (md)"
+  section-gap: "24px -> 32px (md)"
+  card-compact: "12px"
+  card: "16px"
+  card-roomy: "20px -> 24px (md)"
 components:
   button-primary:
     backgroundColor: "{colors.primary}"
@@ -73,8 +80,9 @@ components:
 # Design System: Osler
 
 Recorded from the incumbent implementation (`src/app/globals.css`, `src/components/ui/`,
-`src/components/osler/ui-primitives/`) on 2026-12-22. This documents what exists; it does
-not introduce a new system. Token values above are the dark-theme defaults unless named
+`src/components/osler/ui-primitives/`) on 2026-12-22; spacing/borders/radius/elevation
+sections updated by the 2026-12-28 audit (`docs/design-system-audit.md`). This documents
+what exists; it does not introduce a new system. Token values above are the dark-theme defaults unless named
 `-light`; light-theme values live in the `.light` block of `globals.css`, and custom
 palettes derive from the same semantic tokens through the theme provider.
 
@@ -94,7 +102,7 @@ for Arabic glyphs.
 **Key Characteristics:**
 - Dark-first navy, light theme at parity, custom palettes via semantic tokens
 - One blue primary; status colors reserved for answer/status meaning
-- 12px base radius — cards 16px, menus 12px, buttons 10px
+- 12px base radius — cards 16px, menus 12px, buttons 10px, small elements 8px, chips/checkboxes 4px
 - Soft layered elevation (`shadow-e1` to `shadow-e4`), glow reserved for one focal element
 - English LTR and Arabic RTL as first-class, mirrored layouts
 
@@ -148,11 +156,21 @@ status meaning, nowhere else.
 ## Layout
 
 Pages sit in `.osler-page__inner` containers: max-w-5xl default, max-w-6xl wide,
-max-w-4xl narrow, fluid for spatial workspaces. Horizontal padding steps 16px → 24px
-(md) → 32px (lg); vertical padding 24px → 32px (md). Hub headers sit 16px under the app
-bar (`pt-3 md:pt-4` via `--bar-tight`). Spacing rhythm is the 4px Tailwind scale;
-section spacing is 24–32px. Safe-area utilities (`.safe-pt`, `.safe-pb`) and the
-`--osler-top-inset` variable govern full-screen overlays and title bars.
+max-w-4xl narrow, fluid for spatial workspaces. The rhythm is tokenised
+(audit 2026-12-28, `docs/design-system-audit.md`): `--osler-pad-page-inline`
+16px → 24px (md) → 32px (lg), `--osler-pad-page-block` and `--osler-gap-section`
+24px → 32px (md), card padding `--osler-pad-card-compact` 12px /
+`--osler-pad-card` 16px / `--osler-pad-card-roomy` 20px → 24px (md). Hub headers
+sit 16px under the app bar (`pt-3 md:pt-4` via `--bar-tight`). Component-internal
+gaps use the 4px Tailwind scale (half steps 6/10/14px allowed); arbitrary
+spacing literals are banned by `npm run audit:design-tokens` — alignment indents
+that cannot sit on the scale use the named `--osler-indent-*` tokens. Density is
+by audience: student surfaces comfortable, admin compact (h-8/h-7 controls,
+denser rows), same tokens at tighter steps; primary touch targets stay ≥44px
+(`--osler-touch-min`), control heights `--osler-control-h-sm` 32 /
+`--osler-control-h` 36 / `--osler-control-h-lg` 40px. Safe-area utilities
+(`.safe-pt`, `.safe-pb`) and the `--osler-top-inset` variable govern full-screen
+overlays and title bars.
 
 ## Elevation & Depth
 
@@ -165,9 +183,16 @@ element per viewport. Borders are white at 14% on dark (`--border`), 48% for
 ## Shapes
 
 Base radius 12px lifts the scale into a soft register: cards 16px (radius-xl), menus
-12px (radius-lg), buttons 10px (radius-md), small elements 8px (radius-sm), large
-sheets 20px (radius-2xl). Chips and pills are fully rounded. Borders are 1px semantic
-tokens, never hardcoded grays.
+12px (radius-lg), buttons/inputs 10px (radius-md), small elements 8px (radius-sm),
+chips/checkboxes/swatches 4px (radius-xs), large sheets and the PDF toolbar 20px
+(radius-2xl). Chips and pills are fully rounded (`--radius-pill`). Bare `rounded`
+and arbitrary `rounded-[Npx]` are banned (guard above); the NBME/UWorld exam skins
+are exempt because they imitate the real exam chrome. Borders are 1px
+(`--osler-border-width`) semantic tokens, never hardcoded grays: `border-border`
+resting, `border-border-strong` for inputs and raised edges — the affordance edge
+that says "type/tap here" — and `hover:border-primary/40` on interactive cards.
+Elevation is only `shadow-e1..e4` (+ `shadow-glow`, `shadow-none`); stock Tailwind
+shadow steps are banned by the same guard.
 
 ## Components
 
@@ -185,7 +210,9 @@ hand-rolled Tailwind recipes.
   inline variant with icon chip and trailing actions that stack on phones.
 - **Status indicators:** semantic status tokens on their `-soft` tints; color never
   carries meaning alone (icon or label always present).
-- **Icons:** lucide-react by name; never inline SVG or emoji as icons.
+- **Icons:** lucide-react by name app-wide; Phosphor in the PDF toolbar (owner's
+  pick there). Never inline SVG or emoji as icons. Whether Phosphor spreads
+  app-wide is an open owner consultation — do not migrate unilaterally.
 - **Motion:** framer-motion, UI durations under 0.3s, `prefers-reduced-motion` honored,
   haptics and view transitions wired on primary actions and navigation.
 

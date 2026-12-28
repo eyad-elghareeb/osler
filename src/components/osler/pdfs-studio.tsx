@@ -554,7 +554,7 @@ function ShelfCard({
         </span>
       ) : (
         /* A page, not a square: taller than wide, with the corner folded. */
-        <span className="relative flex h-11 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[5px] border border-warning/30 bg-warning-soft text-warning">
+        <span className="relative flex h-11 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xs border border-warning/30 bg-warning-soft text-warning">
           <span
             aria-hidden
             className="absolute end-0 top-0 size-2.5 bg-background"

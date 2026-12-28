@@ -213,7 +213,7 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); onDayOpen(iso); }}
-                    className="-mt-0.5 w-fit rounded px-1 text-2xs font-medium text-primary hover:bg-accent"
+                    className="-mt-0.5 w-fit rounded-xs px-1 text-2xs font-medium text-primary hover:bg-accent"
                   >
                     +{dayItems.length - CHIP_CAP} {t("studyTracker.calendar.more")}
                   </button>
@@ -324,7 +324,7 @@ function CalendarChip({
         if (!dragged) onOpen();
       }}
       className={cn(
-        "flex items-center gap-1 truncate rounded px-1 py-0.5 text-start text-2xs font-medium text-foreground transition-opacity hover:opacity-80",
+        "flex items-center gap-1 truncate rounded-xs px-1 py-0.5 text-start text-2xs font-medium text-foreground transition-opacity hover:opacity-80",
         dragged && "opacity-40",
         done && "line-through opacity-60",
       )}

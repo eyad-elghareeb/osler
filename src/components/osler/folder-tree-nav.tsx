@@ -126,7 +126,7 @@ function TreeNodeItem({
             aria-expanded={expanded}
             onClick={() => setExpanded((e) => !e)}
             style={{ insetInlineStart: `${10 + depth * 16}px` }}
-            className="absolute top-1/2 z-10 -translate-y-1/2 rounded p-0.5 hover:bg-muted focus:outline-none after:absolute after:-inset-[13px] after:content-['']"
+            className="absolute top-1/2 z-10 -translate-y-1/2 rounded-xs p-0.5 hover:bg-muted focus:outline-none after:absolute after:-inset-[13px] after:content-['']"
           >
             <ChevronRight
               className={cn(

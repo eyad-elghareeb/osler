@@ -33,7 +33,7 @@ has(tree, "style={{ paddingInlineStart: `${12 + depth * 16}px` }}", "indent sits
 has(tree, "<FileText", "leaf icon rendered");
 has(tree, '<span aria-hidden className="size-3.5 shrink-0" />', "chevron slot spacer holds the layout");
 /* Chevron overlays the row button, 44px hit area intact, above the row. */
-has(tree, "absolute top-1/2 z-10 -translate-y-1/2 rounded p-0.5", "chevron overlays its slot");
+has(tree, "absolute top-1/2 z-10 -translate-y-1/2 rounded-xs p-0.5", "chevron overlays its slot");
 has(tree, "after:absolute after:-inset-[13px]", "chevron 44px hit area");
 lacks(tree, "-m-0.5", "negative-margin layout hack is gone with the overlay");
 /* The wrapper no longer carries padding that would be a dead zone. */

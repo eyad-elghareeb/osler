@@ -280,7 +280,7 @@ function TicketRow({ ticket, threadCount, onOpen }: {
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
           {typeof ticket.ticketNo === "number" ? (
-            <span className="shrink-0 rounded bg-muted px-1.5 py-0 font-mono text-2xs tabular-nums text-muted-foreground">
+            <span className="shrink-0 rounded-xs bg-muted px-1.5 py-0 font-mono text-2xs tabular-nums text-muted-foreground">
               {t("qid.ticket", { n: ticket.ticketNo })}
             </span>
           ) : null}

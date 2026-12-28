@@ -308,7 +308,7 @@ export function QbankAnalysisPanel() {
             {flags.map((f) => (
               <li key={`${f.question_id}-${f.code}`} className="rounded-lg border p-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded bg-muted px-2 py-0.5 text-[11px] uppercase tracking-wide">{t(classLabel(f.code))}</span>
+                  <span className="rounded-xs bg-muted px-2 py-0.5 text-[11px] uppercase tracking-wide">{t(classLabel(f.code))}</span>
                   <Ltr className="text-[11px] text-muted-foreground">
                     <code>{f.question_id}</code>
                   </Ltr>

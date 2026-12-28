@@ -917,7 +917,7 @@ export function DataImagesField({
     <Field label={t("admin.structured.dataImages")} hint={canUpload ? t("admin.structured.dropOrPasteHint") : undefined}>
       <div
         className={cn(
-          "space-y-1.5 relative rounded transition-colors",
+          "space-y-1.5 relative rounded-xs transition-colors",
           dragActive && "ring-2 ring-inset ring-primary/60 bg-primary/5"
         )}
         onDrop={(e) => {
@@ -1003,7 +1003,7 @@ export function DataImagesField({
           </div>
         )}
         {dragActive && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-primary/10 border-2 border-dashed border-primary/60 rounded pointer-events-none">
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-primary/10 border-2 border-dashed border-primary/60 rounded-xs pointer-events-none">
             <div className="flex flex-col items-center gap-1 text-primary">
               <ImagePlus className="size-5" />
               <span className="text-2xs font-medium">{t("admin.markdown.dropToUpload")}</span>

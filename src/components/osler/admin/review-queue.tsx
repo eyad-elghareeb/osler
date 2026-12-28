@@ -749,7 +749,7 @@ export function ReviewQueue() {
                       {item.title ?? <span className="italic text-muted-foreground">{t("admin.review.untitled")}</span>}
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      <span className="rounded bg-muted px-1.5 py-0.5 font-mono">{item.content_type}</span>
+                      <span className="rounded-xs bg-muted px-1.5 py-0.5 font-mono">{item.content_type}</span>
                       {item.creator_username && (
                         <span>{t("admin.review.submittedBy", { name: `@${item.creator_username}` })}</span>
                       )}
@@ -933,7 +933,7 @@ export function ReviewQueue() {
                         {group.keys.length > 0 && (
                           <span className="flex flex-wrap gap-1.5">
                             {group.keys.slice(0, 4).map((f) => (
-                              <span key={f.key} className="rounded bg-muted px-1.5 py-0.5 font-mono">
+                              <span key={f.key} className="rounded-xs bg-muted px-1.5 py-0.5 font-mono">
                                 {f.key.split("/").pop()}
                               </span>
                             ))}

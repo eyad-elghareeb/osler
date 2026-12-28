@@ -245,13 +245,13 @@ export const PackCard = React.memo(function PackCard({
               label itself stays foreground. Engine colours are fills, not
               text: Written measured 2.03:1 on its own tint, Quiz 3.65:1. */}
           <span
-            className="text-2xs px-1.5 py-0.5 rounded font-semibold whitespace-nowrap text-foreground"
+            className="text-2xs px-1.5 py-0.5 rounded-xs font-semibold whitespace-nowrap text-foreground"
             style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)` }}
           >
             {t(`engine.${node.type}` as any)}
           </span>
           {isAr && (
-            <span className="text-2xs px-1.5 py-0.5 rounded bg-primary/15 text-primary-bright font-semibold whitespace-nowrap">
+            <span className="text-2xs px-1.5 py-0.5 rounded-xs bg-primary/15 text-primary-bright font-semibold whitespace-nowrap">
               {t("lang.badge.ar")}
             </span>
           )}
@@ -358,7 +358,7 @@ function QuestionBankCard({ bank, onOpen }: { bank: D1Bank; onOpen: () => void }
         <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
           <ListChecks className="size-5" />
         </div>
-        <span className="text-2xs px-1.5 py-0.5 rounded bg-primary/10 font-semibold whitespace-nowrap text-foreground">
+        <span className="text-2xs px-1.5 py-0.5 rounded-xs bg-primary/10 font-semibold whitespace-nowrap text-foreground">
           {t("qbank.banks.cardLabel")}
         </span>
       </div>

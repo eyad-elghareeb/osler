@@ -214,7 +214,7 @@ export function ReviewPreview({
                 type="button"
                 onClick={() => onSelectFile?.(group, f.key)}
                 className={cn(
-                  "max-w-full truncate rounded border px-1.5 py-0.5 font-mono text-2xs transition-colors",
+                  "max-w-full truncate rounded-xs border px-1.5 py-0.5 font-mono text-2xs transition-colors",
                   f.key === fileKey
                     ? "border-primary/30 bg-primary/10 text-primary-bright"
                     : "border-border bg-muted/40 text-muted-foreground hover:text-foreground",
@@ -232,7 +232,7 @@ export function ReviewPreview({
         <div className="shrink-0 border-b border-border p-3">
           <h3 className="break-words text-sm font-semibold" title={name}>{name}</h3>
           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            {contentType && <span className="rounded bg-muted px-1.5 py-0.5 font-mono">{contentType}</span>}
+            {contentType && <span className="rounded-xs bg-muted px-1.5 py-0.5 font-mono">{contentType}</span>}
             {item?.creator_username && (
               <span>{t("admin.review.submittedBy", { name: `@${item.creator_username}` })}</span>
             )}

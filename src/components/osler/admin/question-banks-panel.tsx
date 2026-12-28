@@ -169,7 +169,7 @@ export function QuestionBanksPanel() {
                 <span className="whitespace-nowrap text-2xs tabular-nums text-muted-foreground">
                   {t(questionCountKey(bank.questionCount ?? 0, lang), { n: String(bank.questionCount ?? 0) })}
                 </span>
-                <span className="rounded border border-border px-1.5 py-px text-2xs uppercase tracking-wide text-muted-foreground">
+                <span className="rounded-xs border border-border px-1.5 py-px text-2xs uppercase tracking-wide text-muted-foreground">
                   {t(`admin.banks.status.${bank.status}`)}
                 </span>
                 <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setQuestionsFor(bank)}>

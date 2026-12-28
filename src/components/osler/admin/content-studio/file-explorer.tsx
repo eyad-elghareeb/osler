@@ -420,7 +420,7 @@ function GridTile({
       {/* Drop target overlay */}
       {dropActive && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-primary/10">
-          <span className="max-w-[90%] truncate rounded bg-primary px-2 py-0.5 text-xs font-semibold text-primary-foreground">
+          <span className="max-w-[90%] truncate rounded-xs bg-primary px-2 py-0.5 text-xs font-semibold text-primary-foreground">
             {t("admin.studio.dropOnFolder", { name: node.name })}
           </span>
         </div>
@@ -582,7 +582,7 @@ function ListRow({
       {/* Drop target label — shown as an overlay chip on the row */}
       {dropActive && (
         <span className="col-span-5 inline-flex max-w-full items-center gap-1 overflow-hidden">
-          <span className="max-w-full truncate rounded bg-primary px-1.5 py-0.5 text-xs font-semibold text-primary-foreground">
+          <span className="max-w-full truncate rounded-xs bg-primary px-1.5 py-0.5 text-xs font-semibold text-primary-foreground">
             {t("admin.studio.dropOnFolder", { name: node.name })}
           </span>
         </span>

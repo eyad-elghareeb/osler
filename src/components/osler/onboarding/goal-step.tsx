@@ -98,7 +98,7 @@ export function GoalStep() {
                 className={cn(
                   "p-3 rounded-xl border text-start transition-[color,background-color,border-color,box-shadow,transform] flex flex-col justify-between h-20",
                   active
-                    ? "border-primary bg-primary/10 text-primary-bright shadow-sm"
+                    ? "border-primary bg-primary/10 text-primary-bright shadow-e1"
                     : "border-border bg-card hover:border-border/80 text-foreground"
                 )}
               >

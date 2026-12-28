@@ -40,7 +40,7 @@ for (const needle of [
 if (!src.includes("after:absolute after:-inset-[13px]")) {
   failures.push("folder-tree chevron: 44px ::after hit area (after:-inset-[13px]) is missing");
 }
-if (!src.includes("absolute top-1/2 z-10 -translate-y-1/2 rounded p-0.5")) {
+if (!src.includes("absolute top-1/2 z-10 -translate-y-1/2 rounded-xs p-0.5")) {
   failures.push("folder-tree chevron: overlay position changed — row layout would move");
 }
 

@@ -209,7 +209,7 @@ export function CloudflareLiveActivity({ sections }: Props) {
                   .map((s) => (
                     <span
                       key={s.status}
-                      className="rounded border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-2xs tabular-nums text-foreground"
+                      className="rounded-xs border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-2xs tabular-nums text-foreground"
                     >
                       {s.status} · {formatNumber(s.errors)}
                     </span>

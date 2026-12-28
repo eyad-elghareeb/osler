@@ -66,7 +66,7 @@ export function SkeletonCard({ header = true, lines = 2, className }: SkeletonCa
       </div>
       <div className="pt-3 border-t border-border flex items-center justify-between">
         <Skeleton className="h-3 w-1/4 max-w-[80px]" />
-        <Skeleton className="size-4 rounded shrink-0" />
+        <Skeleton className="size-4 rounded-xs shrink-0" />
       </div>
     </div>
   );
@@ -148,7 +148,7 @@ export function HubSkeleton({
               <div key={i} className="osler-stat-tile flex flex-col justify-between">
                 <div className="flex items-center justify-between mb-2">
                   <Skeleton className="h-3 w-3/4 max-w-16" />
-                  <Skeleton className="size-4 rounded shrink-0" />
+                  <Skeleton className="size-4 rounded-xs shrink-0" />
                 </div>
                 <Skeleton className="h-7 w-1/2 max-w-20" />
               </div>

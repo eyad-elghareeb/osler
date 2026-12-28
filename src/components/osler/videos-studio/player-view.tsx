@@ -1122,7 +1122,7 @@ export function VideoPlayerView({
                         <Play className="size-5 text-white fill-white" />
                       </div>
                     ) : v.duration != null ? (
-                      <div className="absolute bottom-1 end-1 px-1 py-0.5 rounded text-2xs font-mono font-medium bg-black/75 text-white">
+                      <div className="absolute bottom-1 end-1 px-1 py-0.5 rounded-xs text-2xs font-mono font-medium bg-black/75 text-white">
                         {formatDuration(v.duration)}
                       </div>
                     ) : null}
@@ -1139,7 +1139,7 @@ export function VideoPlayerView({
                       </p>
                     )}
                     {v.specialty && (
-                      <span className="inline-block mt-1 text-2xs font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                      <span className="inline-block mt-1 text-2xs font-medium px-1.5 py-0.5 rounded-xs bg-muted text-muted-foreground">
                         {v.specialty}
                       </span>
                     )}

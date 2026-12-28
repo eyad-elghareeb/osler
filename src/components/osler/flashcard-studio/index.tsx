@@ -2368,8 +2368,8 @@ function FlashcardStudioInner({
                 duplicating them here cost four labels and a line of height. */}
             {flashSettings.showKeyboardHints && (
               <div className="hidden sm:flex items-center justify-center gap-3 mt-1.5 text-2xs text-muted-foreground/40">
-                <span><kbd className="px-1 py-0.5 rounded border border-border text-2xs">←</kbd><kbd className="px-1 py-0.5 rounded border border-border text-2xs">→</kbd> {t("flash.keyboardNav")}</span>
-                <span><kbd className="px-1 py-0.5 rounded border border-border text-2xs">Esc</kbd> {t("flash.exit")}</span>
+                <span><kbd className="px-1 py-0.5 rounded-xs border border-border text-2xs">←</kbd><kbd className="px-1 py-0.5 rounded-xs border border-border text-2xs">→</kbd> {t("flash.keyboardNav")}</span>
+                <span><kbd className="px-1 py-0.5 rounded-xs border border-border text-2xs">Esc</kbd> {t("flash.exit")}</span>
               </div>
             )}
           </div>

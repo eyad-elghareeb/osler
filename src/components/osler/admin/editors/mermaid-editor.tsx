@@ -480,14 +480,14 @@ function StepCard({
                   labelKey="admin.mermaid.clickToEdit"
                 />
                 {branch.targetId ? (
-                  <span className="text-2xs px-1.5 py-0.5 rounded bg-primary/10 text-primary-bright border border-primary/20 truncate max-w-[100px]">
+                  <span className="text-2xs px-1.5 py-0.5 rounded-xs bg-primary/10 text-primary-bright border border-primary/20 truncate max-w-[100px]">
                     {allSteps.find((s) => s.id === branch.targetId)?.label || branch.targetId}
                   </span>
                 ) : (
                   <button
                     type="button"
                     onClick={() => setShowBranchTarget(showBranchTarget === branch.id ? null : branch.id)}
-                    className="text-2xs px-1.5 py-0.5 rounded border border-dashed border-border text-muted-foreground hover:text-primary hover:border-primary/30 transition-colors flex items-center gap-0.5"
+                    className="text-2xs px-1.5 py-0.5 rounded-xs border border-dashed border-border text-muted-foreground hover:text-primary hover:border-primary/30 transition-colors flex items-center gap-0.5"
                   >
                     {t("admin.mermaid.connect")}
                     <ArrowRight className="w-2.5 h-2.5 rtl-flip-x" />
@@ -497,7 +497,7 @@ function StepCard({
                   <button
                     type="button"
                     onClick={() => onSetBranchTarget(step.id, branch.id, null)}
-                    className="w-4 h-4 rounded flex items-center justify-center text-muted-foreground hover:text-destructive opacity-0 group-hover/branch:opacity-100 transition-opacity"
+                    className="w-4 h-4 rounded-xs flex items-center justify-center text-muted-foreground hover:text-destructive opacity-0 group-hover/branch:opacity-100 transition-opacity"
                     title={t("admin.mermaid.disconnect")}
                     aria-label={t("admin.mermaid.disconnect")}
                   >
@@ -508,7 +508,7 @@ function StepCard({
                   <button
                     type="button"
                     onClick={() => onRemoveBranch(step.id, branch.id)}
-                    className="w-4 h-4 rounded flex items-center justify-center text-muted-foreground hover:text-destructive opacity-0 group-hover/branch:opacity-100 transition-opacity"
+                    className="w-4 h-4 rounded-xs flex items-center justify-center text-muted-foreground hover:text-destructive opacity-0 group-hover/branch:opacity-100 transition-opacity"
                     title={t("admin.mermaid.removeBranch")}
                     aria-label={t("admin.mermaid.removeBranch")}
                   >
@@ -544,7 +544,7 @@ function StepCard({
                   }}
                   className="w-full flex items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted/60 active:bg-muted/95 transition-colors text-start"
                 >
-                  <span className={cn("w-4 h-4 rounded flex items-center justify-center text-2xs shrink-0", kindChipClass(target.kind))}>
+                  <span className={cn("w-4 h-4 rounded-xs flex items-center justify-center text-2xs shrink-0", kindChipClass(target.kind))}>
                     {target.id.charAt(0)}
                   </span>
                   <span className="truncate">{target.label}</span>
@@ -887,7 +887,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
                 <button
                   type="button"
                   onClick={() => setShowGuide(false)}
-                  className="absolute top-1.5 end-1.5 w-5 h-5 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 active:bg-muted/95 transition-colors"
+                  className="absolute top-1.5 end-1.5 w-5 h-5 rounded-xs flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 active:bg-muted/95 transition-colors"
                   title={t("common.close")}
                   aria-label={t("common.close")}
                 >

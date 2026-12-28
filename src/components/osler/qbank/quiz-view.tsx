@@ -2667,7 +2667,7 @@ export function QuizView({
                   ([first, second, third, descKey]) => (
                     <div key={descKey} className="flex items-center justify-between text-sm">
                       <span className="text-muted-foreground">{t(descKey)}</span>
-                      <kbd className="px-2 py-0.5 rounded border border-border bg-muted/50 text-xs font-mono tabular-nums">
+                      <kbd className="px-2 py-0.5 rounded-xs border border-border bg-muted/50 text-xs font-mono tabular-nums">
                         {first && describeBinding(bindings[first] ?? "")}
                         {second && ` / ${describeBinding(bindings[second] ?? "")}`}
                         {third && ` / ${describeBinding(bindings[third] ?? "")}`}

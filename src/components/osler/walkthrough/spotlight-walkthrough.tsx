@@ -548,18 +548,18 @@ export function SpotlightWalkthrough({
           </div>
 
           {/* Teaching lines: 1-line summary + optional deeper description */}
-          <p className="text-xs text-muted-foreground leading-relaxed ps-[42px]">
+          <p className="text-xs text-muted-foreground leading-relaxed ps-(--osler-indent-icon)">
             {t(currentStep.subtitleKey)}
           </p>
           {currentStep.descriptionKey && (
-            <p className="text-xs text-muted-foreground/90 leading-relaxed ps-[42px]">
+            <p className="text-xs text-muted-foreground/90 leading-relaxed ps-(--osler-indent-icon)">
               {t(currentStep.descriptionKey)}
             </p>
           )}
 
           {/* Optional coach tip callout */}
           {currentStep.tipKey && (
-            <div className="ms-[42px] rounded-lg border border-warning/25 bg-warning/10 px-2.5 py-1.5">
+            <div className="ms-(--osler-indent-icon) rounded-lg border border-warning/25 bg-warning/10 px-2.5 py-1.5">
               <p className="text-2xs font-semibold uppercase tracking-wider text-warning flex items-center gap-1">
                 <Lightbulb className="size-3" />
                 {t("walkthrough.coachTip")}
@@ -571,7 +571,7 @@ export function SpotlightWalkthrough({
           )}
 
           {/* Progress segments */}
-          <div className="flex gap-1 ps-[42px]">
+          <div className="flex gap-1 ps-(--osler-indent-icon)">
             {steps.map((_, i) => (
               <div
                 key={i}
@@ -584,7 +584,7 @@ export function SpotlightWalkthrough({
           </div>
 
           {/* Footer nav: Back · tap hint · Next/Done */}
-          <div className="flex items-center gap-2 ps-[42px]">
+          <div className="flex items-center gap-2 ps-(--osler-indent-icon)">
             <Button
               variant="ghost"
               size="sm"

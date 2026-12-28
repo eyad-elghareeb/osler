@@ -1511,7 +1511,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                   onClick={() => void loadUnified()}
                   disabled={unifiedLoading}
                   title={t("admin.studio.shortcutRefresh")}
-                  className="flex items-center gap-1 rounded px-1 py-0.5 transition-colors hover:bg-muted/60 active:bg-muted/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-60"
+                  className="flex items-center gap-1 rounded-xs px-1 py-0.5 transition-colors hover:bg-muted/60 active:bg-muted/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-60"
                 >
                   {unifiedLoading ? (
                     <Loader2 className="size-3 animate-spin" />

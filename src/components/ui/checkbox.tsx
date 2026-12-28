@@ -34,7 +34,7 @@ function Checkbox({
       data-slot="checkbox"
       checked={checked}
       className={cn(
-        "peer shrink-0 rounded-md border border-input bg-card shadow-xs",
+        "peer shrink-0 rounded-md border border-input bg-card shadow-e1",
         "transition-[background-color,border-color,color,box-shadow] duration-150",
         "hover:border-primary/50 hover:bg-primary/5",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-0",

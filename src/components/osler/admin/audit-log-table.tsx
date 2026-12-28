@@ -379,7 +379,7 @@ export function AuditLogTable() {
                   ))}
                 </div>
               ) : entry.detail ? (
-                <code className="block max-w-[12rem] overflow-x-auto rounded bg-muted/60 px-2 py-1 font-mono text-xs">
+                <code className="block max-w-[12rem] overflow-x-auto rounded-xs bg-muted/60 px-2 py-1 font-mono text-xs">
                   {JSON.stringify(entry.detail)}
                 </code>
               ) : (
