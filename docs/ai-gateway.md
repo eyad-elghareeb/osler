@@ -271,6 +271,50 @@ section on its own, which is what the tests pass). The shape it writes:
 `gateway` is `{ "accountId": "...", "id": "..." }` to route through a Cloudflare
 AI Gateway.
 
+### Custom OpenAI-compatible providers
+
+Any OpenAI-compatible API can be added beside the built-ins — OpenRouter is
+the worked example. In Admin → Settings → AI → Instance → "Custom providers",
+add id `openrouter`, name `OpenRouter`, base URL
+`https://openrouter.ai/api/v1`, then **Discover models**: the AI worker asks
+`<baseUrl>/models` (with the instance key when one is stored; OpenRouter's
+list is public) and the panel shows the discovered models with their prices,
+searchable. Add the models features may use, save, attach the instance key
+for `openrouter` in the instance-key card, and pick a model per feature —
+for example a DeepSeek model from OpenRouter for **Question explanation**
+while **Decisions grading** stays on `google/gemini-decision-2` (Decisions
+is Google's endpoint; a custom chat model cannot grade it, and validation
+refuses the combination). If discovery fails, models already added stay
+configured and selectable.
+
+The config shape, written by the panel:
+
+```json
+"customProviders": [
+  {
+    "id": "openrouter",
+    "label": "OpenRouter",
+    "baseUrl": "https://openrouter.ai/api/v1",
+    "models": [
+      { "model": "deepseek/deepseek-chat-v3.1", "label": "DeepSeek V3.1",
+        "priceIn": 0.27, "priceOut": 1.1 }
+    ]
+  }
+],
+"providers": ["google", "openrouter"],
+"features": { "explain": { "model": "openrouter/deepseek/deepseek-chat-v3.1" } }
+```
+
+Rules: the id is a lowercase slug that cannot shadow a built-in; the base
+URL must be public https without credentials (a payer's key rides there, and
+the AI worker re-vets it at call time); prices are USD per 1M tokens and are
+what the caps count with, so a discovered price the provider later changes
+is the admin's to update. Funding is unchanged: a student's own key for the
+provider first (when the provider is open to student keys), then the
+instance key, never the other payer's. A feature may also carry its own
+daily ceiling (`features.<name>.allowance`), counted against that feature's
+own spend beside the global per-student allowance.
+
 The shipped numbers are the owner's, settled on 15 December 2026: 60,000 tokens
 and $0.25 a day per student, $8 a day and $120 a month for the instance. They
 were sized against DeepSeek's published prices at roughly $0.0004 per
@@ -292,9 +336,10 @@ Main worker (`/v1/ai` for a signed-in student, `/v1/admin/ai` for an admin):
 | `GET /v1/admin/ai/status` | Binding, reachability, contract version, which instance keys exist, effective model + funding source per feature |
 | `GET /v1/admin/ai/caps` | Caps, allowance, and spend against them |
 | `GET/PUT/DELETE /v1/admin/ai/instance-key` | The instance's own provider key (write-only) |
+| `POST /v1/admin/ai/discover` | A custom provider's model list, fetched by the AI worker from `<baseUrl>/models` |
 
 AI worker, reachable only over the service binding: `GET /health`,
-`POST /chat`, `POST /decisions`, `POST /voice/session`, `GET /models`,
+`POST /chat`, `POST /decisions`, `POST /voice/session`, `GET /models`, `POST /discover`,
 `GET/PUT/DELETE /keys/instance`, `GET/PUT/DELETE /keys/user`.
 
 The relay upgrade is `GET /v1/ai/voice/:id/stream?ticket=…` on this worker,
