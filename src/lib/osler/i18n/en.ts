@@ -727,7 +727,7 @@ export const en = {
     "dash.streak.hoursMinutes": "{h}h {m}m",
     "dash.streak.minutesOnly": "{m}m",
     "dash.streak.best": "Best {n} days",
-    "dash.streak.nextMilestone": "{n} to {milestone} days",
+    "dash.streak.nextMilestone": "{n} days to a {milestone}-day streak",
     "dash.streak.motivation": "{n} more to reach today's goal",
     "dash.streak.todayAccuracy": "{percent}% accurate today",
     "dash.streak.weekly": "This week",

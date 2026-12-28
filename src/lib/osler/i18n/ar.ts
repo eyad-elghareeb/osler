@@ -727,7 +727,7 @@ export const ar = {
     "dash.streak.hoursMinutes": "{h} ساعة و {m} دقيقة",
     "dash.streak.minutesOnly": "{m} دقيقة",
     "dash.streak.best": "أفضل {n} يوم",
-    "dash.streak.nextMilestone": "باقي {n} يوم لـ {milestone} يوم",
+    "dash.streak.nextMilestone": "باقي {n} يوم على إكمال {milestone} يوم متتالية",
     "dash.streak.motivation": "بقي {n} للوصول إلى هدف اليوم",
     "dash.streak.todayAccuracy": "دقة اليوم ٪{percent}",
     "dash.streak.weekly": "هذا الأسبوع",
