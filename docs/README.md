@@ -11,6 +11,7 @@ This folder contains the complete documentation for the Osler medical study plat
 | If you want to… | Read this first |
 | --- | --- |
 | Start a full instance from zero, step by step | [`../SELF-HOSTING.md`](../SELF-HOSTING.md) ([Arabic](../SELF-HOSTING.ar.md)) |
+| Fork and deploy to your own Cloudflare by pushing `main` | [`fork-deploy.md`](./fork-deploy.md) ([Arabic](fork-deploy.ar.md)) |
 | Hand an agent the task of setting up an instance | [`agent-setup.md`](./agent-setup.md) |
 | Have an agent with computer use set up Cloudflare end to end | [`cloudflare-full-setup-agent.md`](./cloudflare-full-setup-agent.md) |
 | Run any operational job (setup, deploy, migrations, content, backup, health) from a terminal or an agent | [`agent-operations.md`](./agent-operations.md) |
@@ -48,6 +49,7 @@ This folder contains the complete documentation for the Osler medical study plat
 | [`hosting.md`](./hosting.md) | Operators | All hosting options (Cloudflare, Vercel, VPS, Docker, static), custom domains, post-deploy verification, monitoring, upgrades. |
 | [`skills/osler-content-authoring.md`](./skills/osler-content-authoring.md) | Content authors & agents | The content-authoring skill for MCP-driven packs, images and chapters, with the question-quality, markdown, figure and explanation rules (§6-§9). |
 | [`forking.md`](./forking.md) | Fork maintainers | Fork workflow, white-labelling, keeping in sync with upstream, resolving merge conflicts, contributing back. |
+| [`fork-deploy.md`](./fork-deploy.md) ([Arabic](fork-deploy.ar.md)) | Fork maintainers | Push-to-deploy a fork to its own Cloudflare account: one GitHub secret, token permissions, runtime secrets, agent patch flow, rollback. |
 | [`demo-content.md`](./demo-content.md) | Fork maintainers / Content authors | The bundled demo packs under `public/osler-content/`, which schema corners each one exercises, and the qid/manifest/validation rules for changing them. |
 | [`deployment.md`](./deployment.md) | Operators / DevOps | Per-host deployment runbooks (Cloudflare Pages+Worker, Vercel, VPS, Docker, GitHub Pages, Netlify), CI/CD pipelines, blue/green & canary, rollback procedures. |
 | [`security.md`](./security.md) | Operators / Security teams | Threat model, authentication, RBAC, CORS, security headers, rate limiting, audit logging, hardening checklist, known limitations. |
