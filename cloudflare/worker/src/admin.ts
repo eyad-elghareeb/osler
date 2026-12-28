@@ -5087,14 +5087,54 @@ function parseAuditDetail(raw: unknown): unknown {
 
   // ── Paid access: what the instance sells, and who has been given it ──
   //
-  // Both routes are admin-only, both audit, and neither accepts a price, an
-  // allowance or a limit from the browser: a request names a plan id, and the
-  // terms come from the config this instance already owns. See
-  // docs/paid-access.md for why the split is drawn here.
+  // Neither route accepts a price, an allowance or a limit from the
+  // browser: a request names a plan id, and the terms come from the config
+  // this instance already owns. See docs/paid-access.md for why the split
+  // is drawn here.
+  //
+  // Who may act: the instance admin everywhere; a batch_admin only inside
+  // a batch they manage — the same confinement as the people routes, so
+  // the admin who opens a student from Users can flip that student's paid
+  // items for their batch and nothing wider. A scoped grant is therefore
+  // always sold for a managed batch to a student in it; a global grant,
+  // another batch's grant and another batch's student stay refused, and
+  // the access view never shows a grant scoped to an unmanaged batch.
+  // Rewriting what the instance sells stays an instance act.
+  const paidManagedCohorts = actor.batches.filter((c) => actor.canManageBatch(c));
+  const canPaidAccess = actor.isInstance || paidManagedCohorts.length > 0;
+  // A grant row a scoped actor may see: their batches' grants, plus a
+  // global user grant (it opens content for their student in their batch
+  // too, so hiding it would make the toggles lie). Seeing is not
+  // revoking — `paidRowRevocable` is the narrower half.
+  const paidRowVisible = (row: { subject_type: string; subject_id: string; cohort_id?: string | null }): boolean =>
+    actor.isInstance ||
+    (row.subject_type === "cohort"
+      ? paidManagedCohorts.includes(row.subject_id)
+      : !row.cohort_id || paidManagedCohorts.includes(row.cohort_id));
+  const paidRowRevocable = (row: { subject_type: string; subject_id: string; cohort_id?: string | null }): boolean =>
+    actor.isInstance ||
+    (row.subject_type === "cohort"
+      ? paidManagedCohorts.includes(row.subject_id)
+      : !!row.cohort_id && paidManagedCohorts.includes(row.cohort_id));
+  // The batches a student belongs to, for the paid gates: live
+  // memberships, with the legacy home column answering only where no
+  // membership row exists for a managed batch (a left row is a removal
+  // the mirror must not resurrect — targetIsCohortMember states it).
+  const paidTargetCohorts = async (targetId: string, known?: Array<{ cohortId: string }>): Promise<string[]> => {
+    const memberships = known ?? await readUserMemberships(env.DB, targetId).catch(() => []);
+    const cohorts = memberships.map((m) => m.cohortId);
+    for (const cohortId of paidManagedCohorts) {
+      if (!cohorts.includes(cohortId) && await targetIsCohortMember(env.DB, targetId, cohortId).catch(() => false)) {
+        cohorts.push(cohortId);
+      }
+    }
+    return cohorts;
+  };
   if (path === "/v1/admin/billing/plans") {
-    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (!canPaidAccess) return json({ error: "Forbidden" }, 403, origin, log);
     if (request.method === "GET") return json({ billing: billingSettings() }, 200, origin, log);
     if (request.method === "PUT") {
+      if (!actor.isInstance) return forbidden();
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request);
       if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Body must be an object" }, 400, origin, log);
@@ -5131,7 +5171,7 @@ function parseAuditDetail(raw: unknown): unknown {
   }
 
   if (path === "/v1/admin/billing/access") {
-    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (!canPaidAccess) return json({ error: "Forbidden" }, 403, origin, log);
     // An admin knows a username, not a row id, so both are accepted: the id the
     // panel got from a previous lookup, or the username typed into the box.
     // A present-but-blank identity/scope used to fall through: userId=
@@ -5150,10 +5190,44 @@ function parseAuditDetail(raw: unknown): unknown {
       : await env.DB.prepare("SELECT id, username, cohort_id FROM users WHERE lower(username) = lower(?)").bind(username).first<{ id: string; username: string; cohort_id: string | null }>();
     if (!user) return json({ error: "Not found" }, 404, origin, log);
     const billing = billingSettings();
-    const viewCohort = (url.searchParams.get("cohortId") ?? "").trim().toLowerCase() || user.cohort_id || null;
+    const memberships = await readUserMemberships(env.DB, user.id).catch(() => []);
+    const targetCohorts = await paidTargetCohorts(user.id, memberships);
+    // A scoped actor opens only their own batches' students, and views
+    // them as one of those batches: naming another batch (or a semester
+    // in one) is refused rather than answered with that batch's grants.
+    if (!actor.isInstance && !targetCohorts.some((c) => paidManagedCohorts.includes(c))) return forbidden();
+    const askedCohort = (url.searchParams.get("cohortId") ?? "").trim().toLowerCase();
+    if (!actor.isInstance && askedCohort && !paidManagedCohorts.includes(askedCohort)) return forbidden();
+    const viewCohort = askedCohort || (actor.isInstance
+      ? user.cohort_id || null
+      : (user.cohort_id && paidManagedCohorts.includes(user.cohort_id)
+        ? user.cohort_id
+        : targetCohorts.find((c) => paidManagedCohorts.includes(c)) ?? null));
     const viewSemester = (url.searchParams.get("semesterId") ?? "").trim() || null;
-    const rows = await readEntitlementsForUser(env.DB, user.id, viewCohort, viewSemester);
-    const access = resolveAccess(rows, billing, Date.now());
+    if (!actor.isInstance && viewSemester) {
+      const semester = await env.DB.prepare("SELECT cohort_id FROM semesters WHERE id = ?")
+        .bind(viewSemester).first<{ cohort_id: string }>().catch(() => null);
+      if (!semester || !paidManagedCohorts.includes(semester.cohort_id)) return forbidden();
+    }
+    const resolvedRows = await readEntitlementsForUser(env.DB, user.id, viewCohort, viewSemester);
+    const access = resolveAccess(resolvedRows, billing, Date.now());
+    // `allScopes=1` is the user-detail toggles' read: every live grant
+    // that could open something for this student, each carrying its
+    // scope, so the panel can label cohort/semester/global instead of
+    // guessing from the resolved answer. The resolved plan/packs above
+    // still answer for the viewed scope alone.
+    let rows = resolvedRows;
+    if (url.searchParams.get("allScopes") === "1") {
+      const cohortSubjects = [...new Set([...targetCohorts, ...(user.cohort_id ? [user.cohort_id] : [])])];
+      const marks = cohortSubjects.map(() => "?").join(", ");
+      const subject = cohortSubjects.length
+        ? `(subject_type = 'user' AND subject_id = ?) OR (subject_type = 'cohort' AND subject_id IN (${marks}))`
+        : "subject_type = 'user' AND subject_id = ?";
+      const all = await env.DB.prepare(
+        `SELECT * FROM entitlements WHERE revoked_at IS NULL AND (${subject}) ORDER BY granted_at DESC LIMIT 200`,
+      ).bind(user.id, ...cohortSubjects).all<any>().catch(() => ({ results: [] as any[] }));
+      rows = (all.results ?? []) as typeof resolvedRows;
+    }
     return json(
       {
         userId: user.id,
@@ -5162,7 +5236,13 @@ function parseAuditDetail(raw: unknown): unknown {
         semesterId: viewSemester,
         plan: access.plan ? { id: access.plan.id, name: access.plan.name, priceLabel: access.plan.priceLabel, expiresAt: access.planExpiresAt } : null,
         packs: [...access.packs],
-        entitlements: rows,
+        entitlements: rows.filter(paidRowVisible),
+        // A scoped actor's view of the student stops at their batches:
+        // another membership is another batch's business.
+        memberships: actor.isInstance ? memberships : memberships.filter((m) => paidManagedCohorts.includes(m.cohortId)),
+        // What this actor may flip, so the panel offers exactly the
+        // scopes the Worker will accept (global only for instance).
+        actor: { instanceAdmin: actor.isInstance, managedCohorts: paidManagedCohorts },
       },
       200,
       origin,
@@ -5171,7 +5251,7 @@ function parseAuditDetail(raw: unknown): unknown {
   }
 
   if (path === "/v1/admin/entitlements") {
-    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (!canPaidAccess) return json({ error: "Forbidden" }, 403, origin, log);
     if (request.method === "GET") {
       // An unknown subjectType used to look the id up as a user, so a
       // cohort grant check answered "no entitlements" for the wrong subject.
@@ -5179,7 +5259,16 @@ function parseAuditDetail(raw: unknown): unknown {
       if (subjectType === null) return json({ error: 'subjectType must be "user" or "cohort"' }, 400, origin, log);
       const subjectId = (url.searchParams.get("subjectId") ?? "").trim();
       if (!subjectId) return json({ error: "subjectId is required" }, 400, origin, log);
-      return json({ entitlements: await listEntitlements(env.DB, subjectType ?? "user", subjectId) }, 200, origin, log);
+      if (!actor.isInstance) {
+        // A scoped actor lists only their batches' cohort grants and
+        // their own students' grants, minus rows scoped elsewhere.
+        const inScope = (subjectType ?? "user") === "cohort"
+          ? paidManagedCohorts.includes(subjectId)
+          : (await paidTargetCohorts(subjectId)).some((c) => paidManagedCohorts.includes(c));
+        if (!inScope) return forbidden();
+      }
+      const listed = await listEntitlements(env.DB, subjectType ?? "user", subjectId);
+      return json({ entitlements: listed.filter(paidRowVisible) }, 200, origin, log);
     }
     if (request.method === "POST") {
       const parsed = parseGrant(await readJson(request), billingSettings(), Date.now());
@@ -5205,6 +5294,16 @@ function parseAuditDetail(raw: unknown): unknown {
           .bind(parsed.value.cohortId).first().catch(() => undefined);
         if (cohort === null) return json({ error: "cohortId does not name a known cohort" }, 400, origin, log);
       }
+      if (!actor.isInstance) {
+        // The scoped half of the money path: the grant must be sold for
+        // a batch this actor manages (a cohort subject is its own
+        // scope), and a user grant's student must belong to that batch.
+        // No cohort named is a global grant — an instance act.
+        const scopeCohort = parsed.value.subjectType === "cohort" ? parsed.value.subjectId : parsed.value.cohortId;
+        if (!scopeCohort || !paidManagedCohorts.includes(scopeCohort)) return forbidden();
+        if (parsed.value.subjectType === "user" &&
+            !(await paidTargetCohorts(parsed.value.subjectId)).includes(scopeCohort)) return forbidden();
+      }
       const grantId = id();
       const result = await grantEntitlement(env.DB, parsed.value, { id: grantId, actorId: session.user.id, nowMs: now() });
       // A hand grant is a money path: the admin took payment outside the app,
@@ -5225,12 +5324,27 @@ function parseAuditDetail(raw: unknown): unknown {
   }
 
   if (path.startsWith("/v1/admin/entitlements/") && request.method === "DELETE") {
-    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (!canPaidAccess) return json({ error: "Forbidden" }, 403, origin, log);
     const entitlementId = path.slice("/v1/admin/entitlements/".length).trim();
     if (!entitlementId) return json({ error: "id is required" }, 400, origin, log);
+    // Read the row before killing it: a scoped actor may revoke only a
+    // grant sold for their batch (never a global or another batch's),
+    // and the audit record names what was revoked, not just its id.
+    const row = await env.DB.prepare("SELECT * FROM entitlements WHERE id = ? AND revoked_at IS NULL")
+      .bind(entitlementId).first<any>().catch(() => null);
+    if (!row) return json({ error: "Not found" }, 404, origin, log);
+    if (!paidRowRevocable(row)) return forbidden();
     const revoked = await revokeEntitlement(env.DB, entitlementId, session.user.id, now());
     if (!revoked) return json({ error: "Not found" }, 404, origin, log);
-    await auditLog(env, session.user.id, "revoke_entitlement", entitlementId, null, log);
+    await auditLog(env, session.user.id, "revoke_entitlement", entitlementId, {
+      entitlementId,
+      subjectType: row.subject_type,
+      subjectId: row.subject_id,
+      kind: row.kind,
+      item: row.item_key,
+      cohortId: row.cohort_id ?? null,
+      semesterId: row.semester_id ?? null,
+    }, log);
     return json({ ok: true }, 200, origin, log);
   }
 
