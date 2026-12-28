@@ -2,10 +2,10 @@
 
 Thanks for your interest in contributing to Osler — a unified medical study platform (Quiz Banks, Flashcards, OSCE, Videos, Article Library) with full Arabic RTL support. This guide walks you through everything you need to make a successful contribution: setting up a dev environment, understanding the conventions, opening a PR, and getting it merged.
 
-Osler is source-available for non-profit educational self-hosting by medical schools, residency programs, study groups, and individual educators. Every contribution — bug reports, feature requests, docs, code, content packs, translations — is welcome.
+Osler is open source under AGPL-3.0-only and can be self-hosted by medical schools, residency programs, study groups, individual educators, and commercial operators. Every contribution — bug reports, feature requests, docs, code, content packs, translations — is welcome.
 
 > **Source repository:** <https://github.com/eyad-elghareeb/osler>
-> **License:** Osler Educational Source License 1.0 (AGPL-3.0 terms plus a no-profit restriction; not pure AGPL or OSI-approved open source) — see [LICENSE](../LICENSE) and [licensing.md](licensing.md).
+> **License:** GNU Affero General Public License v3.0 only (AGPL-3.0-only) — see [LICENSE](../LICENSE) and [licensing.md](licensing.md).
 > **Related guides:** [`forking.md`](./forking.md) · [`hosting.md`](./hosting.md) · [`deployment.md`](./deployment.md) · [`desktop-app.md`](./desktop-app.md) · [`security.md`](./security.md)
 
 ---

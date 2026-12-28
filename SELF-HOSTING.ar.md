@@ -2,7 +2,7 @@
 
 Osler مفتوح المصدر بالكامل ومصمم عشان يتستضاف ذاتياً من أي جهة — كلية طب، برنامج إقامة، مجموعة دراسية، أو معلّم فردي. يأخذك هذا الدليل في إنشاء **نسخة كاملة من الصفر** (واجهة + خادم سحابي + قاعدة بيانات)، ثم تخصيص الهوية، التوسّع، والتحديث.
 
-> **المستودع:** <https://github.com/eyad-elghareeb/osler> · **الترخيص:** Osler Educational Source License 1.0 (شروط AGPL-3.0 مع منع الربح؛ ليس AGPL نقيًا ولا open source معتمدًا) — انظر [LICENSE](./LICENSE) و[docs/licensing.md](./docs/licensing.md)
+> **المستودع:** <https://github.com/eyad-elghareeb/osler> · **الترخيص:** GNU Affero General Public License v3.0 only (AGPL-3.0-only) القياسية؛ الاستخدام التجاري والتربح مسموحان مع الحفاظ على إشعارات النسب والترخيص وفتح تعديلات الخدمة الشبكية وفق AGPL — انظر [LICENSE](./LICENSE) و[docs/licensing.md](./docs/licensing.md)
 >
 > الخطوات في **القسم 4** هي التسلسل المعتمد — معالج الإعداد في تطبيق سطح المكتب بيعمل أتمتة للخطوات دي بالضبط.
 

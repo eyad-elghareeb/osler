@@ -2,6 +2,7 @@
   "name": "osler",
   "version": "0.3.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "engines": {
     "node": ">=22"
   },

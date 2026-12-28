@@ -1,9 +1,9 @@
 # Forking Osler
 
-Osler is source-available for non-profit educational forking and redeployment by a medical school, a residency program, a study group, or an individual educator. A commercial vendor or other for-profit operator needs prior written permission. This guide walks you through the complete fork-and-customise workflow, with emphasis on **staying in sync with upstream** so you can pull in security fixes and new features without losing your customisations.
+Osler is open source under AGPL-3.0-only, so it may be forked and redeployed by a medical school, a residency program, a study group, an individual educator, or a commercial vendor. Commercial use and profit are allowed, subject to the AGPL notice, copyleft, and source-offer duties. This guide walks you through the complete fork-and-customise workflow, with emphasis on **staying in sync with upstream** so you can pull in security fixes and new features without losing your customisations.
 
 > **Source repository:** <https://github.com/eyad-elghareeb/osler>
-> **License:** Osler Educational Source License 1.0 (AGPL-3.0 terms plus a no-profit restriction; not pure AGPL or OSI-approved open source) — see [LICENSE](../LICENSE) and [licensing.md](licensing.md).
+> **License:** GNU Affero General Public License v3.0 only (AGPL-3.0-only) — see [LICENSE](../LICENSE) and [licensing.md](licensing.md).
 > **Related guides:** [`hosting.md`](./hosting.md) · [`deployment.md`](./deployment.md) · [`admin-guide.md`](./admin-guide.md)
 
 ---
@@ -362,6 +362,6 @@ Bug fixes and security fixes are prioritised. Feature additions may take longer 
 
 ## 9. License & attribution
 
-Osler is source-available for non-profit educational use under the Osler Educational Source License 1.0: AGPL-3.0 terms plus an additional no-profit restriction. Because of that additional restriction, this is not pure AGPL and is not OSI-approved open source. Modifications and private instances offered to others must publish their corresponding source under the same terms. The only money that may be collected from students is documented recovery of actual AI and hosting costs, with no markup. Copies already obtained under the previous MIT licence keep their MIT rights. See [`LICENSE`](LICENSE) and [`licensing.md`](licensing.md). This summary is not legal advice; obtain qualified legal review before relying on the licence.
+Osler is licensed under the standard GNU Affero General Public License version 3 only (AGPL-3.0-only). Commercial use and profit are allowed. Preserve copyright, licence, and attribution notices, mark modified versions as changed, and license modified versions under AGPL-3.0-only. Copies already obtained under the previous MIT licence keep their MIT rights. See [`LICENSE`](../LICENSE) and [`licensing.md`](licensing.md). This summary is not legal advice.
 
-If you distribute a modified version or let anyone else use a private instance, publish the complete corresponding source for the version actually running, link it prominently from the interface, license modifications on the same terms, and preserve copyright and licence notices. Do not use closed plugins or additional restrictions to evade those duties. Secrets, API keys, student data, and private content are not part of the source that must be published.
+If you convey a modified version, provide its complete Corresponding Source as AGPL-3.0 requires. If users interact remotely with your modified version through a network, AGPL-3.0 section 13 requires a prominent offer to all those users of access to that Corresponding Source at no charge; a visible Source or About link is the practical way to do this and to retain proper Osler credit. Do not impose further restrictions on recipients' AGPL rights. Secrets, API keys, student data, and private content are not part of the Corresponding Source.
