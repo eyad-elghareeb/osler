@@ -740,9 +740,12 @@ applies to every user of the instance. There is no end-user UI to toggle
 plugins — the in-app Settings → About section shows the enabled plugins as
 read-only badges with an explicit "Admin-controlled" tag. Two admin surfaces
 write plugin state: **Admin → Settings → Sections** in the web admin
-(`src/components/osler/settings/engines-section.tsx`, live through
-`PUT /v1/admin/config`, no rebuild) and the desktop app (Setup Wizard, Instance
-Generator, Config Editor).
+(`src/components/osler/settings/engines-section.tsx`, live through a section
+patch to `PATCH /v1/admin/config`, no rebuild) and the desktop app (Setup
+Wizard, Instance Generator, Config Editor). The config document is
+instance-admin only at every door (PATCH/PUT/MCP share
+`cloudflare/worker/src/config-validation.ts`); see
+`docs/feature-flags.md` "Build copy vs live copy".
 
 **The switch holds in three places.** Disabling an engine (a) removes it from
 the Learn hub, the QBank tab, the mobile tab bar and the dashboard quick

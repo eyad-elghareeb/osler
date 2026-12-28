@@ -28,10 +28,12 @@ import { validateAccessConfig } from "../access";
 import { validateAiConfig } from "../ai-policy";
 import rawAdmin from "../admin.ts?raw";
 import rawTools from "../mcp/tools.ts?raw";
+import rawConfigValidation from "../config-validation.ts?raw";
 import { sourceText } from "./source-text";
 
 const admin = sourceText(rawAdmin);
 const tools = sourceText(rawTools);
+const configValidation = sourceText(rawConfigValidation);
 
 describe("ai config refuses what the reader would rewrite", () => {
   it("accepts a full valid section, defaults and no-cap spellings included", () => {
@@ -119,9 +121,12 @@ describe("access config refuses a mode that would leave the door open", () => {
   });
 
   it("both config doors enforce it, and MCP gained the email check", () => {
-    expect(admin).toContain("validateAccessConfig(");
-    expect(tools).toContain("validateAccessConfig(");
-    expect(tools).toContain("Invalid worker.email.provider");
+    // Both doors run the one shared document validator, which carries the
+    // access and email-provider checks — MCP included.
+    expect(admin).toContain("validateConfigDocument(");
+    expect(tools).toContain("validateConfigDocument(");
+    expect(configValidation).toContain("validateAccessConfig(");
+    expect(configValidation).toContain("worker.email.provider");
   });
 });
 

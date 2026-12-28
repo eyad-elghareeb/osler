@@ -28,7 +28,7 @@
  *     so the client's `DEFAULT_CONFIG` fallback still applies.
  */
 
-import { PUBLIC_CONFIG_FIELDS, type PublicConfigSpec } from "./public-config-fields";
+import { PUBLIC_CONFIG_FIELDS, PUBLIC_THEME_FIELDS, isSecretConfigKey, type PublicConfigSpec } from "./public-config-fields";
 
 type Rec = Record<string, unknown>;
 
@@ -41,11 +41,61 @@ function isRecord(value: unknown): value is Rec {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Copy `keys` that exist on `source`; drop everything else. */
+/**
+ * Copy `keys` that exist on `source`; drop everything else.
+ *
+ * Scalar values only. Every field the allowlist names is a string, a
+ * number, a boolean or null in the schema, so an object or array under
+ * one is never a value the client can render — it is a place a secret
+ * could hide (`site.name = { apiKey: … }` published verbatim before
+ * this check, baked into the bundle and answered by /v1/config). The
+ * two structured exceptions are handled by their own projectors below:
+ * `themes.custom` (palette entries) and the passthrough sections.
+ */
 function pick(source: Rec, keys: readonly string[]): Rec {
   const out: Rec = {};
   for (const key of keys) {
-    if (key in source) out[key] = source[key];
+    const value = source[key];
+    if (key in source && (value === null || ["string", "number", "boolean"].includes(typeof value))) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+/**
+ * A passthrough section, scrubbed: the curriculum is a public teaching
+ * plan and `contentOrder` a rank map, but both are copied whole, so a
+ * secret-named key at any depth (`courses[0].api_token`) used to ride
+ * along. Drop those keys recursively; everything else is the client's
+ * to render. `contentOrder` is stricter still — a rank is a finite
+ * number, and anything else under a path is dropped, not published.
+ */
+function scrubPassthrough(name: string, value: unknown): unknown {
+  if (name === "contentOrder") {
+    if (!isRecord(value)) return undefined;
+    const out: Rec = {};
+    for (const [key, rank] of Object.entries(value)) {
+      if (typeof rank === "number" && Number.isFinite(rank)) out[key] = rank;
+    }
+    return out;
+  }
+  if (Array.isArray(value)) return value.map((item) => scrubPassthrough(name, item));
+  if (isRecord(value)) {
+    const out: Rec = {};
+    for (const [key, entry] of Object.entries(value)) {
+      if (!isSecretConfigKey(key)) out[key] = scrubPassthrough(name, entry);
+    }
+    return out;
+  }
+  return value;
+}
+
+/** `themes.custom`: palette entries reduced to the known palette fields. */
+function projectThemes(value: Rec, fields: string[]): Rec {
+  const out = pick(value, fields.filter((field) => field !== "custom"));
+  if (Array.isArray(value.custom)) {
+    out.custom = value.custom.filter(isRecord).map((entry) => pick(entry, PUBLIC_THEME_FIELDS));
   }
   return out;
 }
@@ -71,10 +121,16 @@ export function publicConfig(config: unknown): Rec | null {
   const out: Rec = {};
 
   for (const key of spec.scalar) {
-    if (key in config) out[key] = config[key];
+    const value = config[key];
+    if (key in config && (value === null || ["string", "number", "boolean"].includes(typeof value))) {
+      out[key] = value;
+    }
   }
   for (const key of spec.passthrough) {
-    if (key in config) out[key] = config[key];
+    if (key in config) {
+      const scrubbed = scrubPassthrough(key, config[key]);
+      if (scrubbed !== undefined) out[key] = scrubbed;
+    }
   }
 
   for (const [name, section] of Object.entries(spec.sections)) {
@@ -116,7 +172,7 @@ export function publicConfig(config: unknown): Rec | null {
       continue;
     }
 
-    out[name] = pick(value, section.fields);
+    out[name] = name === "themes" ? projectThemes(value, section.fields) : pick(value, section.fields);
   }
 
   return out;

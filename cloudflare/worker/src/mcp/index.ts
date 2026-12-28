@@ -49,6 +49,7 @@ export interface McpHost {
   regenerateManifestScope?(env: any, category: string, scopeFolder: string, preloaded?: Map<string, string>, ledger?: OpLedger): Promise<{ manifest: any; partial: boolean; staleFolders: string[]; listingTruncated?: boolean }>;
   getConfig?(env: any): Promise<any>;
   putConfig?(env: any, config: any): Promise<void>;
+  mutateConfig?(env: any, mutate: (cfg: Record<string, any>) => void): Promise<void>;
   /** Read-only observability hooks for the MCP context tools. */
   readContentVersion?(env: any): Promise<string | null>;
   getAuditTrail?(env: any, opts: { page?: number; limit?: number; action?: string }): Promise<{ items: any[]; total: number }>;
@@ -210,6 +211,7 @@ export function createMcpCtx(args: {
     regenerateManifestScope: host.regenerateManifestScope ? (category, folder, preloaded) => host.regenerateManifestScope!(env, category, folder, preloaded, mcpLedger) : undefined,
     getConfig: host.getConfig ? () => host.getConfig!(env) : undefined,
     putConfig: host.putConfig ? (cfg) => host.putConfig!(env, cfg) : undefined,
+    mutateConfig: host.mutateConfig ? (mutate) => host.mutateConfig!(env, mutate) : undefined,
     readContentVersion: host.readContentVersion ? () => host.readContentVersion!(env) : undefined,
     getAuditTrail: host.getAuditTrail ? (opts) => host.getAuditTrail!(env, opts) : undefined,
     getAnalyticsOverview: host.getAnalyticsOverview ? (days) => host.getAnalyticsOverview!(env, days) : undefined,

@@ -154,11 +154,15 @@ function AdminSettingsView() {
   const { t, rtl } = useI18n();
   const isMobile = useIsMobile();
   const identity = useAdminIdentity();
-  // The plan switch writes the Worker's config, which is a super-admin write.
-  // A content admin would only get a 403 from it, so the section is not offered
-  // to them rather than offered and refused.
+  // The plan switch, the engine toggles, the AI providers and the instance
+  // backup all write (or read) instance-wide state, which is a super-admin
+  // surface: the config document names every cohort, so a content admin or
+  // a cohort-bound batch admin would only get a 403 from them. The sections
+  // are not offered rather than offered and refused.
   const sections = React.useMemo(
-    () => SECTIONS.filter((s) => (s.id !== "plan" && s.id !== "aiProviders") || isAdminRole(identity.user.role)),
+    () => SECTIONS.filter(
+      (s) => !["plan", "aiProviders", "engines", "instance"].includes(s.id) || isAdminRole(identity.user.role),
+    ),
     [identity.user.role],
   );
 

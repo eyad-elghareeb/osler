@@ -4,10 +4,11 @@
 //
 // Until now the only way to switch an engine off was the Tauri desktop app's
 // Config Editor, which meant editing a file on the operator's own machine and
-// redeploying. This card does it from the web admin, live: it writes
-// `engines.<id>` into the instance config in R2 (`PUT /v1/admin/config`), and
-// the Worker's cached read picks the change up within a minute. No rebuild, no
-// deploy.
+// redeploying. This card does it from the web admin, live: it patches
+// `engines.<id>` in the instance config in R2 (`PATCH /v1/admin/config` —
+// a section patch on the current document, never a whole-document echo),
+// and the Worker's cached read picks the change up within a minute. No
+// rebuild, no deploy.
 //
 // What "off" means, and why it is safe to press:
 //   - the student nav, the Learn hub, the dashboard and the mobile tab bar stop
@@ -117,21 +118,24 @@ export function EnginesSettingsSection() {
     setSavingId(id);
     setError(null);
 
-    // The endpoint replaces the document, so every other section — and every
-    // other engine — is carried over as it was read.
+    // A patch naming only this engine: every other section — and every
+    // other engine — stays exactly as the stored document has it now,
+    // not as this screen read it earlier. An empty label deletes the
+    // override (`null`), back to the default name.
+    const label = next.label.trim();
     const engines = enginesSection(config);
     const previous = engines[id] && typeof engines[id] === "object" && !Array.isArray(engines[id])
       ? (engines[id] as Record<string, unknown>)
       : {};
-    const label = next.label.trim();
-    engines[id] = { ...previous, enabled: next.enabled, ...(label ? { label } : { label: undefined }) };
+    engines[id] = { ...previous, enabled: next.enabled, ...(label ? { label } : {}) };
+    if (!label) delete (engines[id] as Record<string, unknown>).label;
     const updated: InstanceConfig = { ...config, engines };
 
     const optimistic = { ...current, [id]: next };
     setState(optimistic);
     try {
-      await adminApi.putSiteConfig(JSON.parse(JSON.stringify(updated)) as InstanceConfig);
-      configRef.current = JSON.parse(JSON.stringify(updated)) as InstanceConfig;
+      await adminApi.patchSiteConfig({ engines: { [id]: { enabled: next.enabled, label: label || null } } });
+      configRef.current = updated;
       haptic("success");
       toast({ title: t("admin.engines.saved.title"), description: t("admin.engines.saved.body") });
     } catch (err) {

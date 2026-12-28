@@ -10,8 +10,9 @@
 // `worker.paidPlan` into the instance config, which the Worker reads within a
 // minute (its config cache is 60 seconds per isolate). No redeploy.
 //
-// The config is read first and written back whole, because the endpoint
-// replaces the document — sending only `worker` would drop the site config.
+// The save is a section patch (`worker.paidPlan` only), merged onto the
+// current document by the Worker — it cannot restore a stale copy of any
+// other section the way the old read-whole/write-whole flow could.
 
 import * as React from "react";
 import { Gauge, Loader2, TriangleAlert } from "lucide-react";
@@ -71,7 +72,7 @@ export function PlanSettingsSection() {
       worker: { ...workerSection(config), paidPlan: next },
     };
     try {
-      await adminApi.putSiteConfig(updated);
+      await adminApi.patchSiteConfig({ worker: { paidPlan: next } });
       configRef.current = updated;
       setPaid(next);
       haptic("success");
