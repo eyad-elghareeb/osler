@@ -361,6 +361,11 @@ export function parseGuestClaimNames(body: unknown):
  * was minted, which is what a signed claim is for, and a weekly renewal must not
  * grow a D1 read; the same rule is why a closed batch keeps its existing guests
  * until their credential lapses, exactly as the instance-wide guest switch does.
+ *
+ * Naming none is not carrying one. A fresh guest who picks no batch is making
+ * a first claim on the instance's own batch, so that batch is checked like a
+ * named one — otherwise closing the default batch to guests could be undone
+ * by omitting the field the picker would have sent.
  */
 export async function resolveGuestClaim(
   env: Env,
@@ -376,7 +381,10 @@ export async function resolveGuestClaim(
 ): Promise<{ ok: true; cohort: string; semester: string | null } | { ok: false; code: "cohort_unknown" | "cohort_guest_closed" | "semester_unknown" }> {
   const cohort = input.namedCohort ?? input.carriedCohort ?? input.instanceCohort;
   const semester = input.namedSemester ?? input.carriedSemester;
-  const cohortIsNew = !!input.namedCohort && input.namedCohort !== input.carriedCohort;
+  // New means "not the claim already carried", not "named": the unnamed
+  // fall-through to the instance batch is a first mint, and only a carried
+  // claim equal to the resolved batch renews without the registry read.
+  const cohortIsNew = cohort !== input.carriedCohort;
   const semesterIsNew = !!input.namedSemester && input.namedSemester !== input.carriedSemester;
   if (!cohortIsNew && !semesterIsNew) return { ok: true, cohort, semester };
 
