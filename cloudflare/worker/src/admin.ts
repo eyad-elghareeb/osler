@@ -781,8 +781,15 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       if (row.user_id === session.user.id && row.role === "instance_admin") return json({ error: "You cannot revoke your own instance admin grant" }, 400, origin, log);
       const role = row.role as "instance_admin" | "batch_admin" | "content_admin";
       if (!actor.isInstance && !actor.mayGrant(role, row.cohort_id)) return forbidden();
-      await env.DB.prepare("UPDATE staff_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL")
+      // The revoke is the claim (round 136): the guarded UPDATE already
+      // stopped a second revoke moving revoked_at, but its row count
+      // was ignored, so a racing revoke answered ok with a second
+      // audit attributing the removal to an admin who removed
+      // nothing. Only a landed claim audits; one landing nowhere
+      // answers the same not-found a grant read already-revoked gets.
+      const claimed = await env.DB.prepare("UPDATE staff_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL")
         .bind(now(), session.user.id, grantId).run();
+      if (Number(claimed?.meta?.changes ?? 0) === 0) return json({ error: "No such grant", code: "grant_unknown" }, 404, origin, log);
       await auditLog(env, session.user.id, "revoke_staff", row.user_id, { role: row.role, cohortId: row.cohort_id }, log);
       return json({ ok: true }, 200, origin, log);
     }
