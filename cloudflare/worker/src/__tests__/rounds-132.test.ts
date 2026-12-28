@@ -22,6 +22,11 @@
  * student follow-up that reopened the thread in the window is not
  * hidden by the ticket's delete.
  *
+ * Adjacent, same door family: MCP update_ticket preserved the stored
+ * reply on a status-only update by reading existing.reply — from a
+ * SELECT that never fetched the column, so it cleared the reply. The
+ * column now rides along.
+ *
  * No new user-facing strings (the refusals already exist), so no
  * Arabic translation is owed. Webhook dispatcher remains deferred;
  * main/osler-mu61 untouched.

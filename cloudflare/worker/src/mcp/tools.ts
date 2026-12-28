@@ -4337,7 +4337,10 @@ export const TOOLS: ToolDef[] = [
       if (!status && reply === undefined) throw new ToolError("Nothing to update — pass status and/or reply");
       const expected = Number(args.expectedVersion);
 
-      const existing = await ctx.env.DB.prepare("SELECT id, thread_id, status, version, user_id FROM support_tickets WHERE id = ? AND deleted_at IS NULL").bind(id).first<any>();
+      // reply rides along: a status-only update preserves the stored
+      // reply below, and without the column that read undefined and
+      // cleared it.
+      const existing = await ctx.env.DB.prepare("SELECT id, thread_id, status, version, user_id, reply FROM support_tickets WHERE id = ? AND deleted_at IS NULL").bind(id).first<any>();
       if (!existing) throw new ToolError("Ticket not found");
       if (expected !== Number(existing.version ?? 1)) {
         throw new ToolError(
