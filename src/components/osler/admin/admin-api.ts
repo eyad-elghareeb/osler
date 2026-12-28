@@ -491,11 +491,22 @@ export interface QuestionBankSummary {
   bindingAvailable?: boolean;
 }
 
-/** A backfill source: a pack already on the instance, or the questions a PDF
- *  import review accepted. */
+/** A backfill source: a pack already on the instance, or questions handed
+ *  in the body - an uploaded bundle file the browser parsed, or the
+ *  questions a PDF import review accepted. `fileName`/`format` ride along
+ *  for the audit trail. */
 export type BackfillRequest =
   | { source: { kind: "pack"; key: string; platform?: string } }
-  | { source: { kind: "questions"; label?: string; platform?: string; questions: unknown[] } };
+  | {
+      source: {
+        kind: "questions";
+        label?: string;
+        platform?: string;
+        fileName?: string;
+        format?: string;
+        questions: unknown[];
+      };
+    };
 
 export interface BackfillPreview {
   insert: number;
@@ -505,7 +516,14 @@ export interface BackfillPreview {
   failedByReason: Record<string, number>;
   signature: string;
   sourceBank: string;
-  target: { id: string; name: string; tableName: string; currentCount: number };
+  target: {
+    id: string;
+    name: string;
+    tableName: string;
+    currentCount: number;
+    cohortId?: string;
+    semesterId?: string | null;
+  };
   sample: { id: string | null; stem: string }[];
   skippedSample: { id: string | null; reason: string }[];
   failedSample: { id: string | null; reason: string }[];
