@@ -1,6 +1,6 @@
 # Third-party notices
 
-This file records what in the repository is not covered by the Osler Educational Source License 1.0 in
+This file records what in the repository is not covered by the GNU Affero General Public License v3.0 only (AGPL-3.0-only) in
 [`LICENSE`](LICENSE), and where the terms for each item live.
 
 ## Bundled fonts
@@ -66,14 +66,15 @@ and check anything copyleft before you redistribute a build.
 
 ## Project licence change
 
-Future Osler code is offered under the Osler Educational Source License 1.0
-in [`LICENSE`](LICENSE): AGPL-3.0 terms plus an additional restriction that
-permits non-profit educational use only and prohibits profit, except documented
-recovery of actual AI and hosting costs with no markup. The additional
-restriction means this is not pure AGPL and is not OSI-approved open source.
+Future Osler code is offered under the standard GNU Affero General Public
+License version 3 only (AGPL-3.0-only) in [`LICENSE`](LICENSE). Commercial use
+and profit are allowed. Preserve copyright, licence, and attribution notices;
+modified versions must remain under AGPL-3.0-only, and users of a modified
+network service must be offered its Corresponding Source under AGPL-3.0
+section 13.
 
 Copies and snapshots already obtained under the previous MIT licence retain
-their MIT rights; this change does not revoke them. Third-party components,
-fonts, content, names, and trademarks remain under their own terms. This notice
-is a project summary, not legal advice. Qualified legal review is required
-before relying on the licence.
+their MIT rights; this change does not revoke them. Copies obtained under any
+earlier project terms likewise retain the rights granted when they were
+obtained. Third-party components, fonts, content, names, and trademarks remain
+under their own terms. This notice is a project summary, not legal advice.
