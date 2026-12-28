@@ -278,9 +278,11 @@ CREATE TABLE staff_grants (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   cohort_id TEXT REFERENCES cohorts(id) ON DELETE CASCADE,  -- NULL = every batch
+  semester_id TEXT,  -- NULL = whole batch; else the one semester (migration 0072)
   role TEXT NOT NULL CHECK (role IN ('instance_admin','batch_admin','content_admin')),
   granted_by TEXT, granted_at INTEGER, revoked_at INTEGER, revoked_by TEXT, note TEXT,
-  CHECK (role <> 'instance_admin' OR cohort_id IS NULL)
+  CHECK (role <> 'instance_admin' OR cohort_id IS NULL),
+  CHECK (semester_id IS NULL OR cohort_id IS NOT NULL)
 );
 ```
 
@@ -295,10 +297,10 @@ four questions:
 
 | Call | Answers |
 |---|---|
-| `scope.covers(cohortId)` | may this reader touch this batch at all? |
-| `scope.holds(role, cohortId)` | may they do this, here? |
+| `scope.covers(cohortId, semesterId?)` | may this reader touch this slice at all? |
+| `scope.holds(role, cohortId, semesterId?)` | may they do this, here? |
 | `scope.filterClause("cohort_id")` | the SQL fragment a list query must use |
-| `scope.mayGrant(role, cohortId)` | may they hand this out? |
+| `scope.mayGrant(role, cohortId, semesterId?)` | may they hand this out? |
 
 Nothing reads `staff_grants` directly. Lists are not exempt: a scoped admin who
 can see a list containing another batch has already leaked, even if they cannot

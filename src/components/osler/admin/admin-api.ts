@@ -156,7 +156,9 @@ export interface AdminScope {
   global: boolean;
   instance: boolean;
   batches: string[];
-  grants: Array<{ role: string; cohortId: string | null }>;
+  grants: Array<{ role: string; cohortId: string | null; semesterId?: string | null }>;
+  /** (batch, semester) slices; semesterId null = whole batch. */
+  pairs?: Array<{ cohortId: string; semesterId: string | null }>;
   cohort: string | null;
   semester: string | null;
 }
@@ -754,7 +756,7 @@ export const adminApi = {
   createSemester:  (cohortId: string, input: AdminSemesterInput) => req<{ ok: boolean; semester: AdminSemester | null }>(`/v1/admin/cohorts/${encodeURIComponent(cohortId)}/semesters`, "POST", input),
   updateSemester:  (id: string, patch: AdminCohortPatch) => req<{ ok: boolean; semester: AdminSemester | null }>(`/v1/admin/semesters/${encodeURIComponent(id)}`, "PATCH", patch),
   staffGrants:     ()                            => req<{ grants: AdminStaffGrant[]; scope: AdminScope }>("/v1/admin/staff-grants"),
-  grantStaff:      (input: { username: string; role: AdminStaffGrant["role"]; cohortId?: string | null }) =>
+  grantStaff:      (input: { username: string; role: AdminStaffGrant["role"]; cohortId?: string | null; semesterId?: string | null }) =>
                                                     req<{ ok: boolean; grant: AdminStaffGrant }>("/v1/admin/staff-grants", "POST", input),
   revokeStaffGrant:(id: string)                  => req<{ ok: boolean }>(`/v1/admin/staff-grants/${encodeURIComponent(id)}`, "DELETE"),
 
@@ -2069,6 +2071,8 @@ export interface AdminStaffGrant {
   displayName: string | null;
   role: "instance_admin" | "batch_admin" | "content_admin";
   cohortId: string | null;
+  /** The one semester the grant is bound to; null = whole batch. */
+  semesterId?: string | null;
   note: string | null;
   createdAt: number;
 }
