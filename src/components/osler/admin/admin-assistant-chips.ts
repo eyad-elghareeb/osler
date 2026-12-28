@@ -34,14 +34,14 @@ export interface AssistantChipSet {
 /** Chip slugs per admin section. The strings live in the admin dictionaries
  *  as admin.assistant.chip.<section>.<slug> (label) and ...<slug>Prompt. */
 const PAGE_CHIPS: Record<string, readonly string[]> = {
-  dashboard: ["week", "attention", "activity"],
+  // Health is a Dashboard section now, so its status chip lives here.
+  dashboard: ["week", "attention", "status"],
   content: ["drafts", "health", "unpublished"],
   review: ["queue", "oldest", "readiness"],
   tickets: ["open", "urgent", "themes"],
   users: ["numbers", "signups", "engagement"],
   analytics: ["trends", "top", "errors"],
   audit: ["recent", "content", "unusual"],
-  health: ["status", "errors", "config"],
   settings: ["config", "features", "review"],
   pipeline: ["waiting", "risks", "recent"],
   access: ["joined", "changes", "roles"],

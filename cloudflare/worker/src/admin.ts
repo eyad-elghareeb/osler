@@ -2620,9 +2620,16 @@ function parseAuditDetail(raw: unknown): unknown {
       const maxKeys = Math.max(1, Math.min(DRY_RUN_ITEM_LIMIT, Math.floor((ledger.cap - opReserve(ledger.cap) - 6) / 3)));
       let keys: string[] = Array.isArray(body.keys) ? body.keys.slice(0, maxKeys) : [];
       let discovered = false;
+      // Partial means the budget left files unchecked. An exact fit is not
+      // partial: `keys.length >= maxKeys` said it was, and sent the admin
+      // re-running a dry run that had already checked everything. One
+      // extra listed key is the proof there is more.
+      let partial = Array.isArray(body.keys) && body.keys.length > maxKeys;
       if (!keys.length) {
-        const listed = await env.CONTENT.list({ prefix: "content-staging/", limit: Math.min(maxKeys, 1000) });
-        keys = (listed.objects ?? []).map((o) => o.key).slice(0, maxKeys);
+        const listed = await env.CONTENT.list({ prefix: "content-staging/", limit: Math.min(maxKeys + 1, 1000) });
+        const found = (listed.objects ?? []).map((o) => o.key);
+        partial = found.length > maxKeys;
+        keys = found.slice(0, maxKeys);
         discovered = true;
       }
       const facts: StagedFacts[] = [];
@@ -2672,7 +2679,7 @@ function parseAuditDetail(raw: unknown): unknown {
         discovered,
         // True when the ledger stopped the run short: the screen says so rather
         // than implying the tree was checked whole.
-        partial: keys.length >= maxKeys,
+        partial,
         verdict: dryRunVerdict(report),
         ...report,
       }, 200, origin, log);
@@ -2746,8 +2753,12 @@ function parseAuditDetail(raw: unknown): unknown {
         statusStatements.push(env.DB.prepare("UPDATE content_publish_batch_items SET status = 'skipped' WHERE batch_id = ? AND staged_key = ?").bind(batchId, key));
       }
       if (statusStatements.length) await env.DB.batch(statusStatements);
+      // Reported, not swallowed: publish-staged and undo both answer
+      // manifestStale, and this route silently dropping it left the panel
+      // claiming a clean publish over a tree students cannot see whole.
+      let manifestStale = false;
       for (const cat of outcome.categories) {
-        try { await regenerateManifestForCategory(env, cat, batchLedger); } catch (e) { console.error("manifest regen failed:", e); }
+        try { await regenerateManifestForCategory(env, cat, batchLedger); } catch (e) { console.error("manifest regen failed:", { category: cat, error: String(e) }); manifestStale = true; }
       }
       await env.DB.prepare("UPDATE content_publish_batches SET published = ?, failed = ? WHERE id = ?")
         .bind(outcome.published.length, outcome.failed, batchId)
@@ -2763,6 +2774,7 @@ function parseAuditDetail(raw: unknown): unknown {
         remaining: Math.max(0, keys.length - head.length) + outcome.remaining,
         complete: outcome.complete && keys.length <= head.length,
         categories: outcome.categories,
+        manifestStale,
       }, 200, origin, log);
     }
 

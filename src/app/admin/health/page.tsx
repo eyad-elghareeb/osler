@@ -1,28 +1,31 @@
 "use client";
 
-import { Activity } from "lucide-react";
-import { useI18n } from "@/components/osler/i18n-provider";
-import { AdminPageFrame } from "@/components/osler/admin/admin-page-frame";
+import * as React from "react";
+import { useRouter } from "next/navigation";
 import { AdminRouteGuard } from "@/components/osler/admin/admin-route-guard";
-import { HealthPanel } from "@/components/osler/admin/health-panel";
+import { LoadingState } from "@/components/osler/ui-primitives";
 import { RouteReady } from "@/components/osler/route-ready";
 
 /**
- * Health — what the instance says about itself.
+ * Health used to be a tab of its own; it is a section of the admin
+ * Dashboard now. This route stays as the back-compatible door: bookmarks,
+ * docs and muscle memory that name /admin/health land on the Dashboard's
+ * health section, primed and scrolled into view by its #health hash.
  *
- * Admin-only: the worker answers /v1/admin/health for an admin session and
- * refuses everyone else, so the guard here keeps a content_admin from opening a
- * page that would only 403.
+ * The guard stays, so a content_admin who follows an old link gets the same
+ * refusal the old page gave rather than a Dashboard they cannot open.
  */
 export default function AdminHealthPage() {
-  const { t } = useI18n();
+  const router = useRouter();
+
+  React.useEffect(() => {
+    router.replace("/admin/dashboard#health");
+  }, [router]);
 
   return (
     <AdminRouteGuard requireSuperAdmin>
       <RouteReady />
-      <AdminPageFrame title={t("admin.nav.health")} subtitle={t("admin.health.subtitle")} inlineIcon={Activity}>
-        <HealthPanel />
-      </AdminPageFrame>
+      <LoadingState />
     </AdminRouteGuard>
   );
 }

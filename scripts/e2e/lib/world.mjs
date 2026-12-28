@@ -614,14 +614,16 @@ export function answer(route, url, world, role, overrides = {}) {
     }));
   }
   // The declared shape is AdminInstanceHealth in admin-api.ts: version,
-  // database{ok,users,invites}, storage{ok,bound}, now. The page reads
-  // health.storage.ok and health.database.users directly, so a payload without
-  // them throws "reading 'ok'" - which is a fixture gap, not an app bug.
+  // database{ok,users,invites}, storage{ok,bound}, examsSchema{...}, now.
+  // The Dashboard health section reads health.storage.ok and
+  // health.database.users directly, so a payload without them throws
+  // "reading 'ok'" - which is a fixture gap, not an app bug.
   if (path.endsWith("/admin/health")) {
     return jsonBody(route, 200, JSON.stringify({
       version: "0.3.0",
       database: { ok: true, users: 3, invites: 0 },
       storage: { ok: true, bound: true },
+      examsSchema: { ok: true, checked: true, divergences: [] },
       now: NOW,
     }));
   }

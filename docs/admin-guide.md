@@ -339,7 +339,7 @@ table below is the full list, taken from
 
 | Page | Route | Who sees it | What it does |
 | --- | --- | --- | --- |
-| Dashboard | `/admin/dashboard` | `admin` | Counts, recent activity and quick actions; the landing page for a full admin |
+| Dashboard | `/admin/dashboard` | `admin` | Counts, instance health, recent activity and quick actions; the landing page for a full admin |
 | Users | `/admin/users` | `admin` | Accounts, roles, sessions, password resets, email verification, deletion |
 | Content | `/admin/content` | every admin role | The Content Studio: drafts, review, publish, R2 browsing, imports and the converters |
 | Export | `/admin/export` | every admin role | A printable question booklet (PDF) or CSV from any selection of packs, filtered by topic |
@@ -350,7 +350,6 @@ table below is the full list, taken from
 | Pipeline | `/admin/pipeline` | `admin` | The safe publish loop: dry run, publish the batch, undo it |
 | Access | `/admin/access` | `admin` | Invites, the join-request queue, the mode preview and the guest kill switch |
 | Notifications | `/admin/notifications` | `admin` | Broadcast an announcement to every user; it lands in the notification center |
-| Health | `/admin/health` | `admin` | What the instance says about itself right now |
 | Curriculum | `/admin/curriculum` | `admin` | Courses, lectures and the content each lecture links to — the structure students import into the Study Tracker |
 | Analytics | `/admin/analytics` | `admin` | Nine panels of usage, performance, content and AI metrics |
 | Audit Log | `/admin/audit` | `admin` | The admin action trail, with the chain verification on `/v1/admin/audit/verify` |
@@ -359,7 +358,8 @@ table below is the full list, taken from
 
 Two more pages exist outside the sidebar: `/admin/content/raw` (the raw file editor
 the Content Studio opens for a single object) and `/admin/mcp-authorize` (the MCP
-consent screen staff see when an agent asks for a token).
+consent screen staff see when an agent asks for a token). `/admin/health` also
+still answers, but only as a redirect to the Dashboard's health section.
 
 Sections 6–10 walk through the Dashboard, Users, Content, Review Queue and Audit
 Log. The other twelve have their own walkthroughs in §17.
@@ -1754,20 +1754,24 @@ The one to check before sharing a booklet is the **answer key** option: a bookle
 with it in is a different document from one without, and the two look alike until
 someone turns the page.
 
-### Health — `/admin/health`
+### Health — on the Dashboard
 
 **What it is for.** A diagnosis, not a status page: what a running instance can say
 about itself in one call, with each row naming the dependency rather than saying
-"unhealthy".
+"unhealthy". It is a section of the Dashboard rather than a tab of its own; the
+old `/admin/health` address redirects to it.
 
 **What you do.** Read the build id, the database row (users and invites, or
 *unavailable* when the count could not be read), the content storage row (answering,
-bound but refusing, or not bound), and the server clock against your device's.
-**Check again** re-runs it.
+bound but refusing, or not bound), the exams database row (in step with its
+migrations, or each missing table and column named with the migration that
+supplies it), and the server clock against your device's. **Check again** re-runs
+it. Like the other Dashboard sections it loads on request on a free instance, so
+an idle visit costs the database nothing.
 
-**The dangerous one.** None. The page is read-only on purpose: nothing on it changes
-the instance, and it is never cached, because the point of asking is to see the
-instance as it is now.
+**The dangerous one.** None. The section is read-only on purpose: nothing on it
+changes the instance, and it is never cached, because the point of asking is to
+see the instance as it is now.
 
 ### Notifications — `/admin/notifications`
 
@@ -1798,8 +1802,11 @@ able to take it back.
    the packs, and reports what a publish would change, what it would refuse and why,
    and how many files it would move. If the subrequest budget stopped the run short,
    the screen says so; run it again for the rest.
-2. **Publish N** — sends the publishable files. The result says how many landed and
-   how many are left to send, because a free instance moves a batch at a time.
+2. **Publish N** — sends the publishable files. The result says how many landed,
+   how many failed or were skipped (each named), and how many are still staged,
+   because a free instance moves a batch at a time. If the content index could
+   not be rebuilt after the files moved, the result says so (`manifestStale`)
+   instead of reading as a clean publish.
 3. **Recent batches** — every publish records what it changed, so each row can be
    **Undone**.
 

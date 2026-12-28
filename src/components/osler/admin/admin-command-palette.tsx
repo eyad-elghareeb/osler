@@ -27,6 +27,8 @@ import {
   Search as SearchIcon,
   FileDown,
   Share2,
+  Activity,
+  GitBranch,
   type LucideIcon,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -52,6 +54,9 @@ const ADMIN_PAGES: AdminPage[] = [
   { href: "/admin/review", icon: ClipboardList, labelKey: "admin.nav.review", adminOnly: true },
   { href: "/admin/exams", icon: GraduationCap, labelKey: "admin.nav.exams", adminOnly: true },
   { href: "/admin/tickets", icon: LifeBuoy, labelKey: "admin.nav.tickets", adminOnly: true },
+  { href: "/admin/pipeline", icon: GitBranch, labelKey: "admin.nav.pipeline", adminOnly: true },
+  // Health is a Dashboard section; the hash primes and scrolls to it.
+  { href: "/admin/dashboard#health", icon: Activity, labelKey: "admin.nav.health", adminOnly: true },
   { href: "/admin/notifications", icon: Megaphone, labelKey: "admin.nav.notifications", adminOnly: true },
   { href: "/admin/users", icon: Users, labelKey: "admin.nav.users", adminOnly: true },
   { href: "/admin/analytics", icon: BarChart3, labelKey: "admin.nav.analytics", adminOnly: true },

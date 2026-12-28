@@ -14,6 +14,7 @@ import {
   type AdminDryRun,
   type AdminDryRunItem,
   type AdminPublishBatch,
+  type AdminPublishBatchResult,
   type AdminUndoResult,
 } from "@/components/osler/admin/admin-api";
 
@@ -64,7 +65,10 @@ export function PipelinePanel() {
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [undoResult, setUndoResult] = React.useState<AdminUndoResult | null>(null);
-  const [publishResult, setPublishResult] = React.useState<{ published: number; remaining: number } | null>(null);
+  // The whole result, not two counts: a publish that failed or skipped
+  // files used to read as a clean success with some files "left to send",
+  // and clearing the report threw away the only list of which ones.
+  const [publishResult, setPublishResult] = React.useState<AdminPublishBatchResult | null>(null);
 
   const loadBatches = React.useCallback(async () => {
     try {
@@ -105,8 +109,14 @@ export function PipelinePanel() {
     setBusy("publish");
     try {
       const result = await adminApi.publishBatch(keys);
-      setPublishResult({ published: result.published.length, remaining: result.remaining });
-      toast({ title: t("admin.pipeline.published", { n: result.published.length }) });
+      setPublishResult(result);
+      const troubled = result.failed > 0 || result.remaining > 0 || result.manifestStale === true;
+      toast({
+        title: troubled
+          ? t("admin.pipeline.publishPartial", { n: result.published.length })
+          : t("admin.pipeline.published", { n: result.published.length }),
+        variant: troubled ? "destructive" : undefined,
+      });
       setReport(null);
       await loadBatches();
     } catch (e) {
@@ -168,9 +178,49 @@ export function PipelinePanel() {
         </div>
 
         {publishResult ? (
-          <p className="text-sm text-muted-foreground">
-            {t("admin.pipeline.publishResult", { published: publishResult.published, remaining: publishResult.remaining })}
-          </p>
+          <div className="rounded-lg border border-border p-3 text-sm">
+            <p className="font-medium">
+              {t("admin.pipeline.publishResult", {
+                published: publishResult.published.length,
+                failed: publishResult.failed,
+                skipped: publishResult.skippedKeys.length,
+                remaining: publishResult.remaining,
+              })}
+            </p>
+            {publishResult.failedKeys.length ? (
+              <div className="mt-2">
+                <p className="text-xs font-medium text-destructive">{t("admin.pipeline.publishFailedKeys")}</p>
+                <ul className="mt-1 space-y-0.5">
+                  {publishResult.failedKeys.map((key) => (
+                    <li key={key} className="text-xs text-destructive">
+                      <KeyText value={key.replace(/^content-staging\//, "")} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {publishResult.skippedKeys.length ? (
+              <div className="mt-2">
+                <p className="text-xs font-medium text-muted-foreground">{t("admin.pipeline.publishSkippedKeys")}</p>
+                <ul className="mt-1 space-y-0.5">
+                  {publishResult.skippedKeys.map((key) => (
+                    <li key={key} className="text-xs text-muted-foreground">
+                      <KeyText value={key.replace(/^content-staging\//, "")} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {publishResult.manifestStale ? (
+              <p className="mt-2 flex items-start gap-2 text-xs text-warning">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span>{t("admin.pipeline.manifestStale")}</span>
+              </p>
+            ) : null}
+            {publishResult.remaining > 0 ? (
+              <p className="mt-2 text-xs text-muted-foreground">{t("admin.pipeline.publishRemainingHint")}</p>
+            ) : null}
+          </div>
         ) : null}
 
         {report ? (
@@ -252,16 +302,45 @@ export function PipelinePanel() {
         <section className="rounded-lg border border-border p-3 text-sm">
           <p className="font-medium">{t(`admin.pipeline.undoVerdict.${undoResult.verdict}` as "admin.pipeline.undoVerdict.clean")}</p>
           <p className="mt-1 text-muted-foreground">
-            {t("admin.pipeline.undoCounts", { restored: undoResult.restored.length, deleted: undoResult.deleted.length, conflicts: undoResult.conflicts.length })}
+            {t("admin.pipeline.undoCounts", {
+              restored: undoResult.restored.length,
+              deleted: undoResult.deleted.length,
+              conflicts: undoResult.conflicts.length,
+              skipped: undoResult.skipped.length,
+            })}
           </p>
           {undoResult.conflicts.length ? (
             <ul className="mt-2 space-y-1">
               {undoResult.conflicts.map((c) => (
                 <li key={c.dstKey} className="text-xs text-warning">
-                  <KeyText value={c.dstKey} /> — {t("admin.pipeline.undoConflict")}
+                  <KeyText value={c.dstKey} /> —{" "}
+                  {c.reason === "missing_now" ? t("admin.pipeline.undoConflictMissing") : t("admin.pipeline.undoConflict")}
                 </li>
               ))}
             </ul>
+          ) : null}
+          {undoResult.skipped.length ? (
+            <ul className="mt-2 space-y-1">
+              {undoResult.skipped.map((entry) => (
+                <li key={entry.dstKey} className="text-xs text-muted-foreground">
+                  <KeyText value={entry.dstKey} /> —{" "}
+                  {entry.reason === "already_undone"
+                    ? t("admin.pipeline.undoSkipped.already_undone")
+                    : t("admin.pipeline.undoSkipped.nothing_published")}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {undoResult.manifestStale ? (
+            <p className="mt-2 flex items-start gap-2 text-xs text-warning">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+              <span>{t("admin.pipeline.manifestStale")}</span>
+            </p>
+          ) : null}
+          {undoResult.remaining > 0 ? (
+            <p className="mt-2 text-xs text-muted-foreground">
+              {t("admin.pipeline.undoRemaining", { n: undoResult.remaining })}
+            </p>
           ) : null}
         </section>
       ) : null}
