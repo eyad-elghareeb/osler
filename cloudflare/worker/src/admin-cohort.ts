@@ -180,8 +180,11 @@ export function adminCohortScope(host: string, requested: string | null | undefi
  * What this read answered for. The longest matching classification wins, so
  * `/v1/admin/content/r2-keys` is not swallowed by `/v1/admin/content`.
  */
-export function cohortEchoFor(path: string, url: URL, env: { COHORT?: string }): string {
+export function cohortEchoFor(path: string, url: URL, env: { COHORT?: string }, method = "GET"): string {
   const host = cohortOf(env as never);
+  // A write answers for the workspace the seam bound it to — the batch
+  // its rows/bytes landed in — never the read classification below.
+  if (method !== "GET" && method !== "HEAD") return host;
   const requested = (url.searchParams.get("cohort") ?? "").trim().toLowerCase();
   switch (cohortReadKind(path)) {
     case "scoped":

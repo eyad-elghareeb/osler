@@ -4111,7 +4111,7 @@ export default {
           };
           const adminResponse = await handleAdmin(request, env, tokenSession as any, url, origin, log, ctx);
           if (adminResponse) {
-            adminResponse.headers.set(COHORT_ECHO_HEADER, cohortEchoFor(url.pathname, url, env));
+            adminResponse.headers.set(COHORT_ECHO_HEADER, cohortEchoFor(url.pathname, url, env, request.method));
             return adminResponse;
           }
           return json({ error: "Not found" }, 404, origin, log);
@@ -4241,7 +4241,7 @@ export default {
           // What this read answered for, not what it was asked for (see
           // admin-cohort.ts). The panel renders this, so a worker that ignores
           // `?cohort=` cannot leave a control claiming a scope it never applied.
-          adminResponse.headers.set(COHORT_ECHO_HEADER, cohortEchoFor(url.pathname, url, env));
+          adminResponse.headers.set(COHORT_ECHO_HEADER, cohortEchoFor(url.pathname, url, env, request.method));
           return adminResponse;
         }
         return json({ error: "Not found" }, 404, origin, log);

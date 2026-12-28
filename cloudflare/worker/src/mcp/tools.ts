@@ -51,6 +51,16 @@ function cohortOf(env: { COHORT?: string } | undefined): string {
  */
 function authoringCohort(ctx: McpCtx, actionName: string): string {
   const request = cohortOf(ctx.env as { COHORT?: string });
+  // No God-token fallback: a global/legacy token that named no batch
+  // workspace (pathless, no grant batch to select) must not write into
+  // whichever home/shared cohort resolution fell back to. Naming the
+  // workspace — /c/<batch>/v1/mcp — is the selection, and the seam
+  // validates it against the owner's grants before this runs.
+  if ((ctx.env as { WORKSPACE_EXPLICIT?: boolean }).WORKSPACE_EXPLICIT === false) {
+    throw new ToolError(
+      `${actionName} needs a named batch workspace: call /c/<batch>/v1/mcp (list_cohorts shows your batches). This request named none, so no workspace was selected.`,
+    );
+  }
   if (ctx.scope === "admin") return request;
   if (ctx.actorBatches) {
     if (!ctx.actorBatches.includes(request)) {
@@ -87,6 +97,62 @@ function canPublishRow(ctx: McpCtx, rowCohort: string, rowSemester: string | nul
     return ctx.publishPairs.some((pair) => pair.cohortId === rowCohort && (pair.semesterId === null || pair.semesterId === rowSemester));
   }
   return !!ctx.publishBatches?.includes(rowCohort);
+}
+
+/** Author-tier over one content row's own slice. A semester pair covers
+ *  only that semester — never the sibling, never a batch-wide row. */
+function canAuthorRow(ctx: McpCtx, rowCohort: string, rowSemester: string | null): boolean {
+  if (ctx.authorPairs !== undefined && ctx.authorPairs !== null) {
+    return ctx.authorPairs.some((pair) => pair.cohortId === rowCohort && (pair.semesterId === null || pair.semesterId === rowSemester));
+  }
+  if (ctx.actorBatches) return ctx.actorBatches.includes(rowCohort);
+  return rowCohort === cohortOf(ctx.env as { COHORT?: string });
+}
+
+/**
+ * The content shelf a list/search/queue answers for, as one predicate:
+ * the caller's own packs inside their author slice, plus every pack in
+ * their publish slice (the review shelf a batch_admin works in the
+ * panel). An instance admin's shelf is everything. This is the list
+ * form of loadOwnedObject's by-id rule, so a row a list cannot show is
+ * a row a by-id tool cannot reach either.
+ */
+function contentShelfClause(
+  ctx: McpCtx,
+  cohortColumn: string,
+  semesterColumn: string,
+  createdByColumn: string,
+): { clause: string; params: unknown[] } {
+  if (ctx.scope === "admin") return { clause: "", params: [] };
+  const ownConfine = ctx.authorPairs !== undefined && ctx.authorPairs !== null
+    ? pairClause(ctx.authorPairs, cohortColumn, semesterColumn)
+    : ctx.actorBatches
+      ? { clause: ` AND ${cohortColumn} IN (${ctx.actorBatches.map(() => "?").join(", ") || "NULL"})`, params: [...ctx.actorBatches] }
+      : { clause: "", params: [] as string[] };
+  const own = { sql: `(${createdByColumn} = ?${ownConfine.clause})`, params: [ctx.userId, ...ownConfine.params] };
+  const publish = ctx.publishPairs !== undefined && ctx.publishPairs !== null
+    ? (ctx.publishPairs.length ? pairClause(ctx.publishPairs, cohortColumn, semesterColumn) : null)
+    : ctx.publishBatches?.length
+      ? { clause: ` AND ${cohortColumn} IN (${ctx.publishBatches.map(() => "?").join(", ")})`, params: [...ctx.publishBatches] }
+      : null;
+  if (!publish) return { clause: ` AND ${own.sql}`, params: own.params };
+  const shelf = publish.clause.replace(/^ AND /, "");
+  return { clause: ` AND (${own.sql} OR ${shelf})`, params: [...own.params, ...publish.params] };
+}
+
+/** The slice get_instance_overview counts: everything for an instance
+ *  admin, the publish slice for a batch_admin, the caller's own packs
+ *  for a plain author — never another batch's totals. */
+function overviewScopeClause(ctx: McpCtx): { clause: string; params: unknown[] } {
+  if (ctx.scope === "admin") return { clause: "", params: [] };
+  if (ctx.publishPairs !== undefined && ctx.publishPairs !== null && ctx.publishPairs.length) {
+    return pairClause(ctx.publishPairs, "cohort_id", "semester_id");
+  }
+  if (ctx.publishBatches?.length) {
+    return { clause: ` AND cohort_id IN (${ctx.publishBatches.map(() => "?").join(", ")})`, params: [...ctx.publishBatches] };
+  }
+  const shelf = contentShelfClause(ctx, "cohort_id", "semester_id", "created_by");
+  return shelf;
 }
 /** The semester a new object lands in: the one named, else the active one
  *  the seam bound. A named semester must belong to the cohort — a pack
@@ -325,44 +391,48 @@ function requireAdmin(ctx: McpCtx, actionName: string = "This action") {
 }
 
 async function loadOwnedObject(ctx: McpCtx, id: unknown, allowPublished = false, mode: "read" | "write" = "write") {
-  // allowPublished is for two callers only: the read path that makes remix work
-  // (loadAccessibleObject) and writes gated by requireAdmin. A non-admin write
-  // helper that passes it lets any content_admin act on another author's
-  // published pack, which is what bulk_set_titles did.
+  // The by-id form of the workspace rule: agent permission = admin
+  // permission ∩ token scope ∩ allowed (batch, semester) slice ∩ item
+  // ownership. allowPublished opens a row to a non-owner only where the
+  // caller's slice already reaches it — a published pack inside the
+  // author slice (remix read), or any pack inside the publish slice
+  // (the batch_admin review/publish shelf). A plain author write helper
+  // that passes it still cannot act on another author's pack, which is
+  // what bulk_set_titles once did.
+  //
+  // Every refusal past the id's shape answers "Content object not
+  // found", exactly like a missing row: an out-of-slice id must not be
+  // an existence oracle naming the batch or semester it lives in.
   if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) throw new ToolError("Valid object id required");
   const obj = await ctx.env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(id).first<any>();
   if (!obj) throw new ToolError("Content object not found");
+  if (ctx.scope === "admin") return obj;
   const isOwner = obj.created_by === ctx.userId;
-  const isAdmin = ctx.scope === "admin";
-  if (!isOwner && !isAdmin && !(allowPublished && obj.status === "published")) {
-    throw new ToolError("Not authorized to access this content object");
-  }
-  // The cohort the row carries is part of the access rule, not decoration: a
-  // token acting for one batch does not reach another batch's rows. The request
-  // cohort is the authority (see authoringCohort) and an admin is exempt.
-  //
-  // One exception, and only on the read side: an AUTHOR keeps reading what they
-  // authored after their account moves cohort. The rows do not move with them,
-  // and a rule that hides a person's own work from them because their cohort
-  // changed is a regression, not a boundary. It is read-only on purpose - the
-  // bytes live under the old cohort's prefix, which a request acting for the
-  // new one cannot write, so every state change stays confined to the request
-  // cohort.
+  // One exception, and only on the read side: an AUTHOR keeps reading
+  // what they authored after their account moves cohort/semester. The
+  // rows do not move with them, and hiding a person's own work from
+  // them is a regression, not a boundary. Read-only on purpose — the
+  // bytes live under the old cohort's prefix, which a request acting
+  // for the new one cannot write.
   if (mode === "read" && isOwner) return obj;
-  const requestCohort = authoringCohort(ctx, "This content object");
-  // authoringCohort proves the TOKEN belongs to the request cohort; it says
-  // nothing about the ROW. Without this comparison a content_admin acting
-  // for their own batch could read another batch's published pack by id —
-  // and write their own draft after it landed in (or they moved out of)
-  // another batch, which is exactly the confinement the comment above
-  // promises. A row predating the cohort column reads as the default
-  // cohort, the column's own default.
+  // A row predating the cohort column reads as the default cohort, the
+  // column's own default; a NULL semester is batch-wide, which only a
+  // whole-batch pair covers.
   const rowCohort = typeof obj.cohort_id === "string" && obj.cohort_id.trim() ? obj.cohort_id.trim() : DEFAULT_COHORT;
-  if (ctx.scope !== "admin" && rowCohort !== requestCohort) {
-    throw new ToolError(
-      `This content object belongs to cohort "${rowCohort}"; this request resolved to cohort "${requestCohort}". Name that cohort in the path (/c/<cohort>/v1/mcp) if you hold a grant for it, or use an admin token for cross-cohort work.`,
-    );
-  }
+  const rowSemester = typeof obj.semester_id === "string" && obj.semester_id.trim() ? obj.semester_id.trim() : null;
+  // The request cohort is where the bytes live: a token holding grants
+  // in two batches still acts in one workspace per request, so a row
+  // from the other batch is not reachable until the path names it.
+  // authoringCohort also refuses a request cohort the token holds no
+  // grant in at all (its message names only the caller's own scope).
+  const requestCohort = authoringCohort(ctx, "This content object");
+  const inRequestCohort = rowCohort === requestCohort;
+  const publishTier = canPublishRow(ctx, rowCohort, rowSemester);
+  const authorTier = canAuthorRow(ctx, rowCohort, rowSemester);
+  const allowed = inRequestCohort && (isOwner
+    ? authorTier || publishTier
+    : publishTier || (mode === "read" && allowPublished && obj.status === "published" && authorTier));
+  if (!allowed) throw new ToolError("Content object not found");
   return obj;
 }
 
@@ -1846,36 +1916,28 @@ export const TOOLS: ToolDef[] = [
       const where: string[] = [];
       const params: unknown[] = [];
 
-      if (mineOnly) {
+      // The shelf rule (contentShelfClause): own packs inside the
+      // author slice, plus the publish slice a batch_admin reviews.
+      // Another author's metadata outside that shelf — an exam pack's
+      // title, path and published key are already a map of the answer
+      // key — is not enumerable. mineOnly narrows the shelf to own
+      // packs, still confined to the author slice.
+      if (ctx.scope !== "admin") {
+        if (mineOnly) {
+          const own = contentShelfClause(
+            { ...ctx, publishPairs: [], publishBatches: [] },
+            "co.cohort_id", "co.semester_id", "co.created_by",
+          );
+          where.push(own.clause.replace(/^ AND /, ""));
+          params.push(...own.params);
+        } else {
+          const shelf = contentShelfClause(ctx, "co.cohort_id", "co.semester_id", "co.created_by");
+          where.push(shelf.clause.replace(/^ AND /, ""));
+          params.push(...shelf.params);
+        }
+      } else if (mineOnly) {
         where.push("co.created_by = ?");
         params.push(ctx.userId);
-      }
-      // A content_admin token is staff, not an owner: it manages its own packs
-      // and the review queue, and must not be able to enumerate another
-      // author's metadata — an exam pack's title, path and published key are
-      // already a map of the answer key the publish path refuses to hand out.
-      // Same created_by rule the HTTP list applies. Full admin scope still sees
-      // everything.
-      if (ctx.scope !== "admin" && !mineOnly) {
-        if (ctx.publishPairs !== undefined && ctx.publishPairs !== null) {
-          if (ctx.publishPairs.length === 0) { where.push("co.created_by = ?"); params.push(ctx.userId); }
-          else {
-            const shelf = pairClause(ctx.publishPairs, "co.cohort_id", "co.semester_id");
-            where.push(`(co.created_by = ?${shelf.clause.replace(/^ AND /, " OR (")}))`);
-            params.push(ctx.userId, ...shelf.params);
-          }
-        } else {
-          const publishBatches = ctx.publishBatches ?? [];
-          if (publishBatches.length === 0) { where.push("co.created_by = ?"); params.push(ctx.userId); }
-          else {
-            where.push(`(co.created_by = ? OR co.cohort_id IN (${publishBatches.map(() => "?").join(", ")}))`);
-            params.push(ctx.userId, ...publishBatches);
-          }
-        }
-      }
-      if (ctx.actorBatches) {
-        where.push(`co.cohort_id IN (${ctx.actorBatches.map(() => "?").join(", ") || "NULL"})`);
-        params.push(...ctx.actorBatches);
       }
       if (typeof args?.cohortId === "string" && args.cohortId) {
         if (ctx.actorBatches && !ctx.actorBatches.includes(args.cohortId)) throw new ToolError("That cohort is outside your batches.");
@@ -3945,7 +4007,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "search_content",
-    description: "Search managed content objects by title, keywords, or status. You search the objects you created; a full admin token searches every user's.",
+    description: "Search managed content objects by title, keywords, or status. You search your own objects plus your publish slice (a batch_admin searches their batch/semester); a full admin token searches every user's.",
     inputSchema: {
       type: "object",
       properties: {
@@ -3969,12 +4031,12 @@ export const TOOLS: ToolDef[] = [
       const like = `%${escapeLike(q)}%`;
       const params: any[] = [like];
       let sql = "SELECT id, content_type, title, language, status, target_path, published_r2_key, created_at, updated_at FROM content_objects WHERE title LIKE ? ESCAPE '\\'";
-      // Same created_by rule as list_content_objects: metadata about another
-      // author's pack is not a content_admin's to read.
-      if (ctx.scope !== "admin") {
-        sql += " AND created_by = ?";
-        params.push(ctx.userId);
-      }
+      // Same shelf rule as list_content_objects: own packs in the
+      // author slice plus the publish slice; another author's metadata
+      // outside it is not a content_admin's to read.
+      const shelf = contentShelfClause(ctx, "cohort_id", "semester_id", "created_by");
+      sql += shelf.clause;
+      params.push(...shelf.params);
       if (contentTypeFilter) {
         sql += " AND content_type = ?";
         params.push(contentTypeFilter);
@@ -4162,8 +4224,11 @@ export const TOOLS: ToolDef[] = [
     async run(ctx) {
       // By-status, by-type and (admin only) user counts in one
       // statement (was two or three parallel reads).
+      const scope = overviewScopeClause(ctx);
       const { counts, types, users } = await readInstanceOverviewCounts(ctx.env.DB, {
         includeUsers: ctx.scope === "admin",
+        where: scope.clause,
+        params: scope.params,
       });
       return {
         you: { username: ctx.username, scope: ctx.scope },
@@ -4191,8 +4256,12 @@ export const TOOLS: ToolDef[] = [
       const statusFilter = parseOptionalEnum(args?.status, ["pending", "rejected"] as const);
       if (statusFilter === null) throw new ToolError("status must be pending or rejected");
       const status = statusFilter ?? "pending";
-      const scopeFilter = ctx.scope === "admin" ? "" : "AND created_by = ?";
-      const params: unknown[] = ctx.scope === "admin" ? [status] : [status, ctx.userId];
+      // The queue a batch_admin triages in the panel is their publish
+      // slice, not only their own submissions; a plain author sees
+      // their own. Same shelf predicate as the content list.
+      const shelf = contentShelfClause(ctx, "cohort_id", "semester_id", "created_by");
+      const scopeFilter = shelf.clause;
+      const params: unknown[] = [status, ...shelf.params];
       const rows = await ctx.env.DB.prepare(
         `SELECT id, content_type, title, language, status, target_path, rejection_reason, submitted_at, updated_at FROM content_objects WHERE status = ? ${scopeFilter} ORDER BY updated_at DESC LIMIT 100`,
       )

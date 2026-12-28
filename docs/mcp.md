@@ -90,6 +90,70 @@ support thread at filing — and published-content deletion follows publish
 rights in the row's batch. Config, audit and analytics remain
 instance-only.
 
+### Batch workspace: parity and isolation matrix (Phase 1)
+
+The workspace rule is one equation on every surface: **agent permission
+= admin permission ∩ token scope ∩ allowed (batch, semester) slice ∩
+item ownership**. The seam binds the workspace before any route runs:
+on staff surfaces (`/v1/admin/*`, `/v1/mcp`) the batch is selected
+among the caller's grants — named by `/c/<batch>/…` or `?cohort=<batch>`
+(validated against grants, never a widening), else the session's active
+batch, else a grant's own batch — so a grant-only batch_admin works
+pathless and a wrong-batch student membership never scopes staff work.
+`?cohort=all` stays a cross-batch read view; a write under it refuses
+(`workspace_required`) instead of guessing a home batch, as does a
+global-admin write with no workspace named and no home batch. A
+global/legacy token that named no workspace gets no authoring tools
+until it calls `/c/<batch>/v1/mcp`. Admin write responses echo the
+bound workspace in `x-osler-cohort`. By-id content tools answer
+out-of-slice ids exactly like missing ones ("Content object not
+found") — no existence oracle naming the owning batch/semester.
+
+| Admin capability | Panel | MCP | Slice rule |
+|---|---|---|---|
+| Content author/review/publish/delete | yes | yes | own-in-author-slice ∪ publish slice; semester pair excludes sibling + batch-wide |
+| Review queue / search / overview counts | yes | yes | same shelf predicate as the content list |
+| Exams + grading | yes | yes | publish pairs via the exam admin routes |
+| People / invites / access requests | yes | yes (batch_admin+) | manage pairs; appoint only from inside the slice |
+| Staff grants / semesters | yes | yes, downward only | never wider than the grantor |
+| Tickets | yes | yes (batch_admin+) | reporter's batch/semester |
+| Curriculum | yes | yes | publish tier in the request batch |
+| Config / audit / analytics | instance only | admin scope only | never a batch token |
+| Announcements, paid entitlements, push, question flags, D1 question banks, social cards, cohort creation | yes | **not yet** | next parity phase; must reuse the panel service layer + pair predicates |
+| Create/promote instance admin, secrets, deploy/migrations, raw SQL/R2 | panel-deliberate / never | never | by design |
+
+Known gaps, in the order they should close:
+
+1. **Token grant dimensions.** A token carries one tier
+   (`student`/`content_admin`/`admin`), no batch/semester binding, no
+   capability scopes (`content:publish`, `entitlements:write`, …), no
+   client binding, and may be permanent; it inherits all of the
+   owner's current grants (re-read per call, so revocation/demotion
+   lands immediately). Next step: nullable `cohort_id`/`semester_id`/
+   capability columns on `api_tokens`, intersected in
+   `verifyApiToken` with the owner's live grants, a default expiry at
+   mint, and the binding shown in Settings → AI agents. Until then a
+   batch_admin token is confined by the owner's grants, and an
+   instance-admin token is a God token for its owner — mint it only
+   for agents trusted with production writes.
+2. **Human approval for destructive/external actions.** Delete and
+   bulk delete have a two-step confirm the agent itself completes;
+   publish/push/bulk grants have no out-of-agent human approval.
+   Next step: a pending-approval record the panel approves, with the
+   tool returning a preview/diff and an approval id.
+3. **Audit dimensions.** Audit rows carry actor/action/target/detail
+   but no cohort/semester/token/result columns, denied MCP attempts
+   are not logged, and audit write failures are swallowed. Next step:
+   add the columns (or a structured detail contract), log refusals in
+   the dispatcher, and surface audit failure on destructive tools.
+4. **Legacy global tiers.** A legacy `user_scopes` content_admin or a
+   null-cohort grant is still global by construction. It no longer
+   authors pathless over MCP (it must name a workspace), but naming
+   any batch still works. Closing this is a data migration to
+   cohort-bound grants, not a code gate.
+5. **Enumeration elsewhere.** Content by-id is indistinguishable;
+   some panel by-id routes still answer 403 vs 404 distinctly.
+
 ### `admin` — unrestricted (trusted agents only)
 
 A site admin can also mint an **admin**-scoped token from the admin panel.

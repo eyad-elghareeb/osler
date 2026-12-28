@@ -132,6 +132,7 @@ const REFUSAL_STATUS: Record<ScopeRefusal["code"], number> = {
   email_unverified: 403,
   policy_unavailable: 503,
   scope_unavailable: 503,
+  workspace_required: 400,
 };
 
 /** What a refused request is told. The code is the machine-readable half: a
@@ -146,6 +147,7 @@ export function refusalResponse(code: ScopeRefusal["code"], extraHeaders: Record
     : code === "cohort_unknown" ? "No such batch"
     : code === "policy_unavailable" ? "This instance cannot read its access policy right now"
     : code === "scope_unavailable" ? "This instance cannot resolve your batch right now"
+    : code === "workspace_required" ? "Name the batch workspace for this write (/c/<batch>/… or ?cohort=<batch>)"
     : code === "rate_limited" ? "Too many requests"
     : "Verify your email address to continue";
   return new Response(JSON.stringify({ error: message, code }), {
@@ -533,11 +535,30 @@ async function resolveScope(args: {
   const policy = await loadAccessPolicy(env);
   // A policy that cannot be read is a refusal, not a 500 and not a default.
   if (!policy) return { ok: false, code: "policy_unavailable" };
+  // Staff surfaces bind a workspace at the seam, on every request —
+  // reads and writes alike. The batch may be named by the path
+  // (/c/<batch>/…) or, where the path names none, by ?cohort=<batch>;
+  // either way it is only ever a selection among the caller's grants
+  // (resolveCohortContext validates it), never a widening. ?cohort=all
+  // is a cross-batch READ view: a write under it has no single
+  // workspace to land in, so it refuses instead of guessing home.
+  const barePath = pathWithoutCohort(url.pathname);
+  const staffWorkspace = barePath === "/v1/mcp" || barePath.startsWith("/v1/mcp/")
+    || barePath === "/v1/admin" || barePath.startsWith("/v1/admin/");
+  const mutating = request.method !== "GET" && request.method !== "HEAD";
+  const queryCohort = staffWorkspace && !requested.cohortId
+    ? (url.searchParams.get("cohort") ?? "").trim().toLowerCase()
+    : "";
+  if (staffWorkspace && mutating && queryCohort === "all") {
+    return { ok: false, code: "workspace_required" };
+  }
   const resolution = resolveCohortContext({
     identity,
     policy,
-    requested: requested.cohortId,
+    requested: requested.cohortId ?? (queryCohort && queryCohort !== "all" ? queryCohort : null),
     requestedSemester: requested.semesterId,
+    staffWorkspace,
+    requireWorkspace: staffWorkspace && mutating && barePath !== "/v1/mcp",
   });
   if (!resolution.ok) return { ok: false, code: resolution.code };
 
@@ -560,8 +581,8 @@ async function resolveScope(args: {
  */
 export function withScope<T extends { CONTENT?: R2Bucket }>(
   env: T,
-  scope: { cohortId: string; semesterId: string | null },
-): TenantEnv<T> & { SEMESTER: string | null } {
+  scope: { cohortId: string; semesterId: string | null; resolution?: { workspaceExplicit?: boolean } },
+): TenantEnv<T> & { SEMESTER: string | null; WORKSPACE_EXPLICIT?: boolean } {
   const bound = withCohort(env, scope.cohortId, { defaultCohort: "", hosts: {}, ids: [scope.cohortId] });
   // `tenantPrefix` returns "" for an id it will not normalise. The scope's id is
   // already normalised by resolveCohortContext, so that cannot happen here — but
@@ -582,7 +603,13 @@ export function withScope<T extends { CONTENT?: R2Bucket }>(
   // batch-wide objects. Undefined when there is no semester — then CONTENT
   // already IS the batch-wide view.
   const shared = env.CONTENT && scope.semesterId ? scopedBucket(env.CONTENT, batchPrefix) : undefined;
-  return { ...bound, CONTENT: content, CONTENT_SHARED: shared, SEMESTER: scope.semesterId };
+  return {
+    ...bound, CONTENT: content, CONTENT_SHARED: shared, SEMESTER: scope.semesterId,
+    // MCP authoring reads this: a workspace nobody selected (global
+    // staff fallen back to home/shared) must not silently receive
+    // writes. Absent where no seam bound the scope (tests, cron).
+    WORKSPACE_EXPLICIT: scope.resolution?.workspaceExplicit,
+  };
 }
 
 /**

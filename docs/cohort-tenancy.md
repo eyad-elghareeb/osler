@@ -161,6 +161,26 @@ downgrades to `content_admin` — and carries publish rights, ticket triage
 and published-content deletion inside their batches only; pointing it at
 another batch's `/c/<batch>/v1/mcp` path grants nothing there.
 
+## Batch workspace binding at the seam
+
+On staff surfaces (`/v1/admin/*`, `/v1/mcp`) the seam selects the
+workspace among the caller's grants before any route runs: the batch
+named by `/c/<batch>/…` or `?cohort=<batch>` (validated against
+grants — a selection, never a widening), else the session's active
+batch when a grant covers it, else a grant's own batch. A grant-only
+batch_admin therefore works pathless, and a dual-role holder's student
+membership in another batch does not scope their staff work; student
+surfaces still resolve by membership. `?cohort=all` is a cross-batch
+read view only — a write under it, or a global-admin write with no
+workspace named and no home batch, refuses with `workspace_required`
+rather than landing in home/`shared`. A global/legacy MCP token that
+named no workspace gets no authoring tools until it calls
+`/c/<batch>/v1/mcp`. Admin write responses echo the bound workspace
+in `x-osler-cohort`. MCP by-id content tools answer out-of-slice ids
+exactly like missing ones. The parity matrix and the remaining gaps
+(token batch/capability binding, human approval, audit dimensions,
+legacy global tiers) are recorded in `docs/mcp.md`.
+
 ## What is not scoped yet
 
 **Semester-bound grants exist; a few surfaces stay whole-batch.** Bulk

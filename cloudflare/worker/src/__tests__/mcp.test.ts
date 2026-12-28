@@ -212,7 +212,7 @@ describe("MCP bulk tools", () => {
       arguments: { updates: [{ id: ID_A, body: VALID_QUIZ }] },
     });
     expect(r.result.structuredContent.succeeded).toBe(0);
-    expect(r.result.structuredContent.results[0].error).toMatch(/Not authorized/);
+    expect(r.result.structuredContent.results[0].error).toMatch(/Content object not found/);
   });
 
   it("bulk_submit_for_review refuses published objects inline", async () => {
@@ -447,7 +447,7 @@ describe("MCP review triage tools", () => {
     } as unknown as McpCtx["env"]["DB"];
     const ctx = makeCtx({ env: { ...makeCtx().env, DB: db } as any });
     const r = await call(ctx, "tools/call", { name: "get_object_diff", arguments: { id: ID_A } });
-    expect(JSON.stringify(r.result.content[0].text)).toMatch(/Not authorized/);
+    expect(JSON.stringify(r.result.content[0].text)).toMatch(/Content object not found/);
   });
 });
 
@@ -489,7 +489,7 @@ describe("MCP organize tools", () => {
       arguments: { items: [{ id: ID_A, title: "Hijack" }] },
     });
     expect(r.result.structuredContent.succeeded).toBe(0);
-    expect(r.result.structuredContent.results[0].error).toMatch(/Not authorized/);
+    expect(r.result.structuredContent.results[0].error).toMatch(/Content object not found/);
   });
 
   it("bulk_set_target_paths moves drafts but refuses published", async () => {

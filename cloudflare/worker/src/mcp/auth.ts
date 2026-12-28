@@ -35,6 +35,10 @@ export interface McpEnv {
    *  an env by hand), which reads as the default cohort. */
   COHORT?: string;
   SEMESTER?: string | null;
+  /** False when the seam could only fall back to a home/shared
+   *  workspace for global/legacy staff (nobody selected a batch).
+   *  Authoring tools refuse on it; absent in hand-built test envs. */
+  WORKSPACE_EXPLICIT?: boolean;
   COHORT_DEFAULT?: string;
   /** Dedicated exams database — optional: every exams MCP tool answers
    *  exams_not_configured when the binding is absent (mirrors the HTTP
