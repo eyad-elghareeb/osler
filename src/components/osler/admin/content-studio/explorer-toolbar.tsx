@@ -182,6 +182,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
           haptic("selection");
           onOpenSearchModal();
         }}
+        aria-label={t("admin.studio.searchModal.title")}
         className="h-8 gap-2 px-2 sm:px-2.5 text-xs text-muted-foreground hover:text-foreground border-border bg-background/50 shadow-2xs"
       >
         <Search className="size-3.5 text-muted-foreground" />

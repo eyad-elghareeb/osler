@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Activity, AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { dateLocale } from "@/lib/osler/i18n";
+import { dateLocale, type UiLang } from "@/lib/osler/i18n";
 import { haptic } from "@/lib/osler/native";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -34,6 +34,24 @@ import { adminApi, type AdminInstanceHealth } from "./admin-api";
  */
 
 type Tone = "ok" | "warn" | "bad";
+
+/** A clock skew in its largest whole unit: "+723860s" told an operator
+ * nothing at a glance, "+8 days" is the fact they act on. */
+function formatSkew(skewSec: number, lang: UiLang): string {
+  const abs = Math.abs(skewSec);
+  const [value, unit] =
+    abs >= 86_400 ? [Math.round(skewSec / 86_400), "day"] as const
+    : abs >= 3_600 ? [Math.round(skewSec / 3_600), "hour"] as const
+    : abs >= 60 ? [Math.round(skewSec / 60), "minute"] as const
+    : [skewSec, "second"] as const;
+  const formatted = new Intl.NumberFormat(dateLocale(lang), {
+    style: "unit",
+    unit,
+    unitDisplay: "short",
+    signDisplay: "exceptZero",
+  }).format(value);
+  return formatted;
+}
 
 export function HealthPanel() {
   const { t, lang } = useI18n();
@@ -212,7 +230,7 @@ export function HealthPanel() {
               {row(
                 t("admin.health.database"),
                 databaseTone,
-                <span dir="ltr" className="tabular-nums">
+                <span className="tabular-nums">
                   {health.database.users === null ? t("admin.health.unavailable") : health.database.users}
                   {" / "}
                   {health.database.invites === null ? t("admin.health.unavailable") : health.database.invites}
@@ -233,8 +251,8 @@ export function HealthPanel() {
               {row(
                 t("admin.health.clock"),
                 skewSec !== null && Math.abs(skewSec) < 60 ? "ok" : "bad",
-                <span dir="ltr" className="tabular-nums">
-                  {skewSec === null ? t("admin.health.unavailable") : `${skewSec > 0 ? "+" : ""}${skewSec}s`}
+                <span className="tabular-nums">
+                  {skewSec === null ? t("admin.health.unavailable") : formatSkew(skewSec, lang)}
                 </span>,
               )}
             </div>

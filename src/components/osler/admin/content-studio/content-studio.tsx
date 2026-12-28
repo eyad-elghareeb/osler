@@ -1299,7 +1299,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
         onCopyFolder={canBulkStorage ? () => setCopyOpen(true) : undefined}
         railOpen={railOpen}
         onToggleRail={() => {
-          if (window.innerWidth < 768) {
+          if (window.innerWidth < 1280) {
             setMobileRailOpen(true);
           } else {
             setRailOpen((v) => !v);
@@ -1307,7 +1307,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
         }}
         detailOpen={detailOpen}
         onToggleDetail={() => {
-          if (window.innerWidth < 768) {
+          if (window.innerWidth < 1280) {
             setMobileDetailOpen(true);
           } else {
             setDetailOpen((v) => !v);
@@ -1356,7 +1356,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
               defaultSize={16}
               minSize={10}
               maxSize={25}
-              className="hidden md:flex min-h-0 bg-card/30"
+              className="hidden xl:flex min-h-0 bg-card/30"
             >
               <aside className="h-full w-full border-e border-border bg-card/30">
                 <CategoryRail
@@ -1375,9 +1375,13 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                 />
               </aside>
             </ResizablePanel>
-            {/* The rail panel is CSS-hidden below md — its drag handle must be
-                too, or a dead handle sits in the flex row on phones. */}
-            <ResizableHandle className="hidden md:flex" />
+            {/* The rail panel is CSS-hidden below xl — its drag handle must be
+                too, or a dead handle sits in the flex row on tablets. The
+                panes are percentages of the width left after the admin
+                sidebar, so below xl the rail measured ~90px at 820px and
+                truncated every category to a letter; the sheets below
+                serve both panes there instead. */}
+            <ResizableHandle className="hidden xl:flex" />
           </>
         )}
 
@@ -1511,6 +1515,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                   onClick={() => void loadUnified()}
                   disabled={unifiedLoading}
                   title={t("admin.studio.shortcutRefresh")}
+                  aria-label={t("admin.studio.refresh")}
                   className="flex items-center gap-1 rounded-xs px-1 py-0.5 transition-colors hover:bg-muted/60 active:bg-muted/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-60"
                 >
                   {unifiedLoading ? (
@@ -1527,15 +1532,15 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
 
         {detailOpen && (
           <>
-            {/* Same dead-handle rule as the rail above on phones. */}
-            <ResizableHandle className="hidden md:flex" />
+            {/* Same dead-handle rule as the rail above below xl. */}
+            <ResizableHandle className="hidden xl:flex" />
             <ResizablePanel
               id="detail"
               order={3}
               defaultSize={24}
               minSize={15}
               maxSize={40}
-              className="hidden md:flex min-h-0 bg-card/30"
+              className="hidden xl:flex min-h-0 bg-card/30"
             >
               <aside className="h-full w-full border-s border-border bg-card/30">
                 <DetailPanel {...detailPanelProps} />
