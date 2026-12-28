@@ -156,12 +156,11 @@ async function packUidForPath(ctx: McpCtx, category: string, packPath: string): 
     while (stack.length) {
       const node = stack.shift();
       if (!node || typeof node !== "object") continue;
-      if (Array.isArray(node.items)) {
-        stack.push(...node.items);
-        continue;
-      }
+      // Every real node carries items ([] on a leaf), so judge the node
+      // itself before descending — an items array never meant "folder".
       const path = String(node.path ?? "").replace(/^\/+|\/+$/g, "");
       if (node.uid && path === clean) return String(node.uid);
+      if (Array.isArray(node.items)) stack.push(...node.items);
     }
   } catch {
     return null;
@@ -1271,17 +1270,16 @@ export const STUDENT_TOOLS: ToolDef[] = [
         // A pack this account cannot open is not a search result: its title,
         // path and counts are the pack's contents in miniature.
         const { manifest: visibleManifest } = filterManifestTree(manifest, cat, blocked);
-        // Walk the manifest tree breadth-first: leaf nodes (no nested items)
-        // are publishable packs; branch nodes are grouping folders.
+        // Walk the manifest tree breadth-first. A publishable pack is a
+        // node that owns files — the manifestPacks rule — because every
+        // real node carries items ([] on a leaf, sub-packs on a pack
+        // root); grouping folders own no files and are never results.
         const stack = Array.isArray((visibleManifest as any)?.items) ? [...(visibleManifest as any).items] : [];
         while (stack.length && results.length < limit) {
           const node = stack.shift();
           if (!node || typeof node !== "object") continue;
-          // Branch nodes — grouping folders — are never results; leaves are.
-          if (Array.isArray(node.items)) {
-            stack.push(...node.items);
-            continue;
-          }
+          if (Array.isArray(node.items) && node.items.length) stack.push(...node.items);
+          if (!Array.isArray(node.files) || !node.files.length) continue;
           const title = String(node.title ?? "");
           if (q && !title.toLowerCase().includes(q) && !String(node.uid ?? "").toLowerCase().includes(q)) continue;
           results.push({

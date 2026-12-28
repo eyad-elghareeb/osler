@@ -1450,9 +1450,9 @@ async function bankFilterEntry(
  * The paid-bank gate. A bank with `paid_pack_id` set is paid content in
  * another shape: the same entitlement that opens the pack (a direct pack
  * grant, or a live plan bundling it) opens the bank, and nobody else does.
- * Staff read across, as they do for packs. A guest holds no grants and is
- * told to sign in; a signed-in student without the grant is told the bank
- * is part of a paid plan — the same two codes the content route speaks.
+ * Staff read across, as they do for packs. A guest holds no grants, and
+ * neither guest nor unentitled student is told why: the refusal is the
+ * missing-bank 404 (see bankPaidRefusal).
  *
  * Returns the pack ids this caller may open, or null when every bank is
  * open to them (staff, or no paid bank in the set), so a list resolves
@@ -1469,9 +1469,11 @@ async function allowedPaidPacks(ctx: QuestionBankCtx, db: D1Database, banks: Que
 
 function bankPaidRefusal(ctx: QuestionBankCtx, bank: QuestionBankRow, allowed: Set<string> | null): Response | null {
   if (!bank.paid_pack_id || allowed === null || allowed.has(bank.paid_pack_id)) return null;
-  return ctx.entitlementUserId
-    ? ctx.json({ error: "This bank is part of a paid plan", code: "pack_requires_purchase" }, 403, ctx.origin, ctx.log)
-    : ctx.json({ error: "This bank needs an account. Sign in to buy it.", code: "pack_needs_account" }, 403, ctx.origin, ctx.log);
+  // The same 404 a missing, closed or out-of-scope bank answers. The
+  // student list omits a bank this caller cannot open and this door
+  // shows no purchase prompt, so a distinct 403 would only confirm to
+  // anyone probing ids that the paid bank exists.
+  return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
 }
 
 async function openBanksForStudent(ctx: QuestionBankCtx): Promise<Response> {

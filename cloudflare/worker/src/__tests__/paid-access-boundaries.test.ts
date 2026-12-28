@@ -76,11 +76,25 @@ const CONFIG = JSON.stringify({
   },
 });
 
+// The shape buildFolderNode actually writes: every node — leaf included —
+// carries items: [], a trailing-slash path, files, images, fileMeta and
+// counts. The fixture used to omit `items`, which is exactly the shape the
+// manifest filter handled; real manifests leaked the paid node whole.
 const QBANK_MANIFEST = JSON.stringify({
   category: "qbank",
   items: [
-    { title: "Paid pack", uid: PAID_UID, type: "quiz", path: "paid-pack", questionCount: 1, files: ["pack.json"] },
-    { title: "Free pack", uid: FREE_UID, type: "quiz", path: "free-pack", questionCount: 1, files: ["pack.json"] },
+    {
+      title: "Paid pack", uid: PAID_UID, type: "quiz", path: "paid-pack/",
+      files: ["pack.json"], images: ["paid-cover.png"], items: [], packCount: 1,
+      fileMeta: { "pack.json": { meta: { questionCount: 40 }, size: 1234 } },
+      questionCount: 40, itemCount: 40,
+    },
+    {
+      title: "Free pack", uid: FREE_UID, type: "quiz", path: "free-pack/",
+      files: ["pack.json"], images: [], items: [], packCount: 1,
+      fileMeta: { "pack.json": { meta: { questionCount: 1 }, size: 100 } },
+      questionCount: 1, itemCount: 1,
+    },
   ],
 });
 
@@ -373,12 +387,59 @@ describe("the list-shaped answers", () => {
     const manifestText = await manifest.text();
     expect(manifest.status).toBe(200);
     expect(manifestText).toContain("Free pack");
-    expect(manifestText).not.toContain("Paid pack");
+    // No paid metadata in any field: title, uid, path, image, counts.
+    for (const leaked of ["Paid pack", PAID_UID, "paid-pack", "paid-cover.png", '"questionCount":40']) {
+      expect(manifestText).not.toContain(leaked);
+    }
+
+    // A same-scope student with no grant gets the same omission.
+    const free = await sessionToken(db, "u-free");
+    const studentManifest = await call(env, `/v1/content-manifests/qbank/manifest.json`, {
+      headers: { authorization: `Bearer ${free}` },
+    });
+    const studentText = await studentManifest.text();
+    expect(studentManifest.status).toBe(200);
+    expect(studentText).toContain("Free pack");
+    for (const leaked of ["Paid pack", PAID_UID, "paid-pack", "paid-cover.png", '"questionCount":40']) {
+      expect(studentText).not.toContain(leaked);
+    }
 
     const events = await call(env, `/v1/content/edit-events?since=0&${g}`);
     const eventsText = await events.text();
     expect(events.status).toBe(200);
     expect(eventsText).not.toContain("Paid pack");
+  });
+
+  it("shows the paid node to entitled and cohort-entitled students, never to a guest", async () => {
+    const { db, env } = await instance();
+    const manifestFor = async (init: RequestInit = {}) => {
+      const res = await call(env, `/v1/content-manifests/qbank/manifest.json`, init);
+      expect(res.status).toBe(200);
+      return res.text();
+    };
+
+    // Personally entitled.
+    await db
+      .prepare("INSERT INTO entitlements (id, subject_type, subject_id, kind, item_key, source, granted_at) VALUES (?,?,?,?,?,?,?)")
+      .bind("e-manifest-rich", "user", "u-rich", "pack", PAID_PACK, "manual", Date.now())
+      .run();
+    const rich = await sessionToken(db, "u-rich");
+    expect(await manifestFor({ headers: { authorization: `Bearer ${rich}` } })).toContain("Paid pack");
+
+    // Cohort-entitled: every student of the batch is covered…
+    await db
+      .prepare("INSERT INTO entitlements (id, subject_type, subject_id, kind, item_key, source, granted_at) VALUES (?,?,?,?,?,?,?)")
+      .bind("e-manifest-cohort", "cohort", "default", "pack", PAID_PACK, "manual", Date.now())
+      .run();
+    const free = await sessionToken(db, "u-free");
+    expect(await manifestFor({ headers: { authorization: `Bearer ${free}` } })).toContain("Paid pack");
+
+    // …but a guest credential carries no grants, cohort grant or not.
+    const guest = await mintGuestToken(env, undefined, "guest-aid", "default");
+    const guestText = await manifestFor({ headers: { "x-osler-guest": guest!.token } });
+    expect(guestText).toContain("Free pack");
+    expect(guestText).not.toContain("Paid pack");
+    expect(guestText).not.toContain(PAID_UID);
   });
 
   it("shows staff everything", async () => {
@@ -427,19 +488,26 @@ describe("the qbank stats door onto the same pack", () => {
     const { db, env } = await instance();
     await seedChoiceStats(db);
 
+    // Indistinguishable from a uid no manifest publishes: this door has no
+    // purchase prompt to show, so a distinct 403 would be an oracle that
+    // confirms the paid pack exists (the manifest no longer names it).
     const guest = await mintGuestToken(env, undefined, "guest-aid", "default");
+    const unknown = await call(env, `/v1/qbank/stats?uid=pk-withdrawn&g=${encodeURIComponent(guest!.token)}`);
+    const unknownBody = await unknown.text();
+    expect(unknown.status).toBe(404);
+
     const asGuest = await call(env, `/v1/qbank/stats?uid=${PAID_UID}&g=${encodeURIComponent(guest!.token)}`);
-    expect(asGuest.status).toBe(403);
+    expect(asGuest.status).toBe(404);
     const guestBody = await asGuest.text();
-    expect(JSON.parse(guestBody)).toMatchObject({ code: "pack_needs_account" });
+    expect(guestBody).toBe(unknownBody);
     expect(guestBody).not.toContain("percentages");
     expect(guestBody).not.toContain("90");
 
     const free = await sessionToken(db, "u-free");
     const asFree = await call(env, `/v1/qbank/stats?uid=${PAID_UID}`, { headers: { authorization: `Bearer ${free}` } });
-    expect(asFree.status).toBe(403);
+    expect(asFree.status).toBe(404);
     const freeBody = await asFree.text();
-    expect(JSON.parse(freeBody)).toMatchObject({ code: "pack_requires_purchase" });
+    expect(freeBody).toBe(unknownBody);
     expect(freeBody).not.toContain("percentages");
     expect(freeBody).not.toContain("90");
   });
@@ -501,14 +569,19 @@ describe("the qbank stats door onto the same pack", () => {
     await seedChoiceStats(db);
 
     const guest = await mintGuestToken(env, undefined, "guest-aid", "default");
+    // Same answer as an unpublished uid (below): no existence oracle.
+    const unknown = await reportStats(env, "pk-withdrawn", { headers: { "x-osler-guest": guest!.token } });
+    const unknownBody = await unknown.text();
+    expect(unknown.status).toBe(404);
+
     const asGuest = await reportStats(env, PAID_UID, { headers: { "x-osler-guest": guest!.token } });
-    expect(asGuest.status).toBe(403);
-    expect(await asGuest.json()).toMatchObject({ code: "pack_needs_account" });
+    expect(asGuest.status).toBe(404);
+    expect(await asGuest.text()).toBe(unknownBody);
 
     const free = await sessionToken(db, "u-free");
     const asFree = await reportStats(env, PAID_UID, { headers: { authorization: `Bearer ${free}` } });
-    expect(asFree.status).toBe(403);
-    expect(await asFree.json()).toMatchObject({ code: "pack_requires_purchase" });
+    expect(asFree.status).toBe(404);
+    expect(await asFree.text()).toBe(unknownBody);
 
     // Neither refusal moved the paid pack's counters.
     expect(await choiceCount(db, PAID_UID, 1)).toBe(1);

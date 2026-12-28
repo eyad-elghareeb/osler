@@ -107,14 +107,20 @@ describe("a paid D1 bank", () => {
     expect(banks.map((b: any) => b.id)).toContain(openBank.id);
     expect(banks.map((b: any) => b.id)).not.toContain(paidBank.id);
 
+    // Indistinguishable from a bank that does not exist: the list omits
+    // this bank, so a distinct 403 would confirm it exists to anyone
+    // probing ids. This door shows no purchase prompt.
+    const missing = await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/no-such-bank/questions`, undefined, { userId: freeId });
+    const missingBody = await missing!.text();
+    expect(missing?.status).toBe(404);
     const questions = await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${paidBank.id}/questions`, undefined, { userId: freeId });
-    expect(questions?.status).toBe(403);
-    expect((await questions!.json<any>()).code).toBe("pack_requires_purchase");
+    expect(questions?.status).toBe(404);
+    expect(await questions!.text()).toBe(missingBody);
 
     // Tutor mode carries answers, so it must clear the same paid gate —
     // naming a mode is never a way around the entitlement.
     const tutor = await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${paidBank.id}/questions?mode=tutor`, undefined, { userId: freeId });
-    expect(tutor?.status).toBe(403);
+    expect(tutor?.status).toBe(404);
     expect(JSON.stringify(await tutor!.json<any>())).not.toContain("correctAnswers");
 
     const answer = await call(
@@ -124,17 +130,18 @@ describe("a paid D1 bank", () => {
       { questionId: `${paidBank.id}-q1`, chosen: [1] },
       { userId: freeId },
     );
-    expect(answer?.status).toBe(403);
+    expect(answer?.status).toBe(404);
     const attempts = await env.DB.prepare("SELECT COUNT(*) AS n FROM question_bank_attempts WHERE user_id = ? AND bank_id = ?")
       .bind(freeId, paidBank.id)
       .first<{ n: number }>();
     expect(attempts?.n).toBe(0);
   });
 
-  it("tells a guest to sign in instead of naming a price", async () => {
+  it("answers a guest exactly as for a missing bank", async () => {
+    const missing = await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/no-such-bank/questions`, undefined, { userId: null });
     const res = await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${paidBank.id}/questions`, undefined, { userId: null });
-    expect(res?.status).toBe(403);
-    expect((await res!.json<any>()).code).toBe("pack_needs_account");
+    expect(res?.status).toBe(404);
+    expect(await res!.text()).toBe(await missing!.text());
   });
 
   it("opens for a plan holder bundling the pack, and for staff", async () => {
@@ -168,7 +175,7 @@ describe("a paid D1 bank", () => {
 
   it("a cohort grant for a different pack does not open it", async () => {
     const res = await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${paidBank.id}/questions`, undefined, { userId: cohortBuyerId });
-    expect(res?.status).toBe(403);
+    expect(res?.status).toBe(404);
   });
 
   it("admin can flag, reflag and clear the paid pack; a malformed id is refused", async () => {
@@ -178,7 +185,7 @@ describe("a paid D1 bank", () => {
     const flagged = await call(handleQuestionBankRoutes, "PATCH", `/v1/admin/question-banks/${openBank.id}`, { paidPackId: "qbank/cardio" }, { isAdmin: true });
     expect((await flagged!.json<any>()).bank.paidPackId).toBe("qbank/cardio");
     const refused = await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${openBank.id}/questions`, undefined, { userId: freeId });
-    expect(refused?.status).toBe(403);
+    expect(refused?.status).toBe(404);
 
     const cleared = await call(handleQuestionBankRoutes, "PATCH", `/v1/admin/question-banks/${openBank.id}`, { paidPackId: null }, { isAdmin: true });
     expect((await cleared!.json<any>()).bank.paidPackId).toBeNull();

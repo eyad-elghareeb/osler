@@ -279,7 +279,7 @@ import { ATTEMPT_BATCH_MAX, MIN_PEER_SET, applyAttemptBatch, parseAttemptItem, p
 import { clearAnnouncementsRouteMemo, exportAccess, findExportTwin, parseAnnouncementInput, parseExportRequest, planAnnouncementPlacement, readAnnouncementsMemoised } from "./announcements";
 import { blockedSourcePacks, buildApkgExport, type ApkgExportRow } from "./apkg/builder";
 import { loadAccessPolicy, loadAccessSettings, loadAccountScope, parseGuestClaimNames, refusalResponse, resolveGuestClaim, resolveRequestScope, withScope } from "./request-scope";
-import { PACK_NEEDS_ACCOUNT, PACK_REQUIRES_PURCHASE, blockedPacksFor, filterBlockedEditEvents, filterManifestTree, isStaffRole, packAccessFor, packAccessForUid, paidGuardBucket, readerCoversCohort, requestReader, scopeOfEnv, type ContentReader } from "./pack-access";
+import { blockedPacksFor, filterBlockedEditEvents, filterManifestTree, isStaffRole, packAccessFor, packAccessForUid, paidGuardBucket, readerCoversCohort, requestReader, scopeOfEnv, type ContentReader } from "./pack-access";
 import { effectiveRole, isAdminRole, isMissingScopeTable, isRole, parseScopes, roleWritePlan } from "./roles";
 import { publicConfig } from "./public-config";
 import {
@@ -3363,12 +3363,17 @@ export default {
       // numbers are content-derived (per-question choice distributions, option
       // counts, how many students answered), so a paid pack's percentages are
       // its contents in miniature — a guest or an unentitled student who knows
-      // the uid may neither read them nor move them, and gets the same refusal
-      // the content route gives, with the same codes. The uid is resolved
+      // the uid may neither read them nor move them. The refusal is the same
+      // 404 an unpublished uid gets: this door shows no purchase prompt, so
+      // the content route's distinct 403 codes would only confirm to a
+      // prober that the paid pack exists (the manifest no longer names it).
+      // The uid is resolved
       // through the manifests (uid → path → pack id), the way the edit-event
       // feed resolves it. Nothing here runs on an instance that sells nothing,
       // and a reader blocked from nothing (staff, entitled) pays no manifest
-      // read. One helper for both methods, so the doors cannot drift apart.
+      // read. One helper for both methods — and for the attempts and
+      // percentile uid doors below, which share it — so the doors cannot
+      // drift apart.
       const packUidRefusal = async (packUidArg: string | null): Promise<Response | null> => {
         const packBilling = billingSettings();
         if (!packBilling.paidPacks.length || !packUidArg) return null;
@@ -3381,9 +3386,12 @@ export default {
           ),
         );
         const verdict = packAccessForUid(packUidArg, packBlocked, pathsByCategory);
-        if (verdict.verdict === "blocked") {
-          const refusal = packReader.userId ? PACK_REQUIRES_PURCHASE : PACK_NEEDS_ACCOUNT;
-          return json({ error: refusal.error, code: refusal.code }, refusal.status, origin, log);
+        if (verdict.verdict === "blocked" || verdict.verdict === "unknown") {
+          // Blocked and unpublished answer identically (see above): a
+          // withdrawn pack's counters must not keep answering, a report
+          // must not mint new ones, and neither may a paid pack's uid be
+          // confirmed by the shape of its refusal.
+          return json({ error: "Not found" }, 404, origin, log);
         }
         // A manifest that could not be read means the paid mapping is
         // unknown: fail closed with a retryable 503 rather than serving or
@@ -3391,12 +3399,6 @@ export default {
         // paywall.
         if (verdict.verdict === "unavailable") {
           return json({ error: "Pack access is unavailable right now", code: "qstats_unavailable" }, 503, origin, log);
-        }
-        // No manifest publishes this uid: withdrawn or never a pack. Its
-        // counters, if any survive, are not a published pack's to serve on an
-        // instance that sells packs, and a report must not mint new ones.
-        if (verdict.verdict === "unknown") {
-          return json({ error: "Not found" }, 404, origin, log);
         }
         return null;
       };

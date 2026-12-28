@@ -106,7 +106,7 @@ in one module (`pack-access.ts`) so they cannot drift apart:
 | `GET /v1/content-manifests/*` | The tree is filtered per reader: a paid pack's node is **omitted**, not redacted, and the route stops using the shared edge cache while anything is for sale. The **raw** manifest is memoised per isolate (30s, coalesced, keyed by cohort/semester scope and the caller's `?v=` stamp, cleared by a publish in that isolate) and the filter runs per request on top of it, so a selling instance no longer pays one R2 read per student per hub load. The answer is always `private, no-store` while anything is for sale — even for a reader blocked from nothing, whose unfiltered tree names every paid pack — with an ETag salted by the reader's blocked set, so a revoked grant can never revalidate against the copy it held. |
 | `GET /v1/search`, `GET /v1/content/edit-events` | A hit or an event inside a pack the caller cannot open is left out of the answer entirely — a title, a path and a stem are the pack's contents in miniature |
 | `POST /v1/mcp` (`question_read`, `content_search`, `search_published_questions`) | The study suite asks the same verdict; `question_read` refuses a pack the token holds no grant for instead of redacting it |
-| `GET /v1/qbank/stats?uid=…`, `POST /v1/qbank/stats` | Peer choice percentages are the pack in miniature, and neither request names a path — only a uid (the query on the read, the body on the report). Both ask the one uid verdict: the uid is resolved through the manifests (uid → path → pack id) and judged against the caller's blocked set. A blocked pack refuses with `pack_requires_purchase` / `pack_needs_account` — on the report before anything is written, so a writer who may not open the pack cannot move its percentages either — a uid no manifest publishes 404s (a withdrawn paid pack's counters must not keep answering, and a report must not mint new ones), and a manifest that cannot be read 503s rather than guessing. A caller blocked from nothing pays no manifest read |
+| `GET /v1/qbank/stats?uid=…`, `POST /v1/qbank/stats` | Peer choice percentages are the pack in miniature, and neither request names a path — only a uid (the query on the read, the body on the report). Both ask the one uid verdict: the uid is resolved through the manifests (uid → path → pack id) and judged against the caller's blocked set. A blocked pack and a uid no manifest publishes answer the same 404 — on the report before anything is written, so a writer who may not open the pack cannot move its percentages either. This door shows no purchase prompt, so a distinct refusal would only confirm that the paid pack exists (a withdrawn pack's counters must not keep answering, and a report must not mint new ones); a manifest that cannot be read 503s rather than guessing. The same indistinguishable-404 rule covers a paid D1 bank (`/v1/question-banks/:id/*`): the student list omits it, and probing its id answers exactly like a missing bank. The content route keeps its 403 codes, because there the refusal is the purchase/sign-in prompt itself. A caller blocked from nothing pays no manifest read |
 
 Underneath the first four, `paidGuardBucket` wraps the content binding for the
 duration of a request: a key under a paid pack this reader holds no grant for
@@ -463,9 +463,9 @@ id listed in `paidPacks`, granted directly, or bundled in a plan's
 (every pre-existing bank) stays open to its whole cohort.
 
 The student routes enforce it server-side: the list omits a paid bank the
-caller cannot open (name and count included), and questions/answers refuse
-with the content route's codes — `pack_needs_account` for a guest,
-`pack_requires_purchase` for a signed-in student without the grant. Staff
+caller cannot open (name and count included), and questions/answers answer
+the same 404 as a missing bank — guest and unentitled student alike, so
+probing an id cannot confirm the paid bank exists. Staff
 read across, as with packs. The flag itself is the authority: removing the
 pack from `paidPacks` does not reopen a flagged bank, and a direct pack
 grant still unlocks it. Admins set or clear the flag on create or from the

@@ -221,9 +221,13 @@ describe("the attempts and percentile doors ask the paid verdict", () => {
     const { db, env } = await instance();
     await seedScores(db);
     const free = await sessionToken(db, "u-free");
+    // Same 404 as an unpublished uid: no existence oracle on a uid door.
+    const unknown = await call(env, `/v1/stats/percentile?pack=pk-withdrawn-r14`, authed(free));
+    const unknownBody = await unknown.text();
+    expect(unknown.status).toBe(404);
     const asFree = await call(env, `/v1/stats/percentile?pack=${PAID_UID}`, authed(free));
-    expect(asFree.status).toBe(403);
-    expect(await asFree.json()).toMatchObject({ code: "pack_requires_purchase" });
+    expect(asFree.status).toBe(404);
+    expect(await asFree.text()).toBe(unknownBody);
 
     const rich = await sessionToken(db, "u-rich");
     const asRich = await call(env, `/v1/stats/percentile?pack=${PAID_UID}`, authed(rich));
@@ -245,13 +249,14 @@ describe("the attempts and percentile doors ask the paid verdict", () => {
 
     const free = await sessionToken(db, "u-free");
     const asFree = await report(free, PAID_UID, "sess-free-r14");
-    expect(asFree.status).toBe(403);
-    expect(await asFree.json()).toMatchObject({ code: "pack_requires_purchase" });
+    expect(asFree.status).toBe(404);
+    const asFreeBody = await asFree.text();
     const rows = await db.prepare("SELECT COUNT(*) AS n FROM attempt_items WHERE pack_uid = ?").bind(PAID_UID).first<{ n: number }>();
     expect(Number(rows?.n)).toBe(0);
 
     const withdrawn = await report(free, "pk-withdrawn-r14", "sess-withdrawn-r14");
     expect(withdrawn.status).toBe(404);
+    expect(await withdrawn.text()).toBe(asFreeBody);
 
     const rich = await sessionToken(db, "u-rich");
     const asRich = await report(rich, PAID_UID, "sess-rich-r14");

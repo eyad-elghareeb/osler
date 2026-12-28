@@ -369,14 +369,30 @@ interface ManifestNode {
 /**
  * A manifest with every blocked pack's node removed.
  *
- * Branch nodes stay even when they end up empty: a category folder with no
- * visible pack is an empty folder, not a missing one, and dropping it would
- * make the tree change shape between readers (which the app's path-addressed
- * navigation does not expect). The pack's node — title, uid, path, counts — is
- * what must not travel.
+ * Every node is judged by its OWN path first, branch or leaf: the manifest
+ * writers emit `items: []` on leaves and grouping folders alike (and a
+ * paid pack root carries its sub-packs in `items`), so "has an items
+ * array" never meant "is only a folder". Treating it that way is what
+ * leaked a paid pack's uid, title, path, files and counts to every
+ * non-entitled reader while fixture-shaped tests passed. A blocked node
+ * drops its whole subtree.
  *
- * Returns the SAME object when nothing was blocked, so an instance with no paid
- * packs pays neither a copy nor a walk.
+ * A kept ancestor whose subtree lost a node gets its rollup fields
+ * recomputed from the kept children — the generator's summarize pass
+ * wrote counts (and the OSCE station rollup) over every child, paid
+ * included, so leaving them would keep the paid pack's size and station
+ * names travelling on its parent. Branch nodes otherwise stay even when
+ * they end up empty: a category folder with no visible pack is an empty
+ * folder, not a missing one, and dropping it would make the tree change
+ * shape between readers (which the app's path-addressed navigation does
+ * not expect).
+ *
+ * The input is never mutated — the manifest route filters a memoised raw
+ * document per reader, and the next reader (entitled, say) is filtered
+ * from the same object. Returns the SAME object when nothing was
+ * removed, so an instance with no paid packs pays neither a copy nor a
+ * walk, and a reader blocked from nothing in this category ships the
+ * raw bytes.
  */
 export function filterManifestTree<T>(manifest: T, category: string, blocked: Set<string>): { manifest: T; filtered: boolean } {
   if (!blocked.size || !manifest || typeof manifest !== "object") return { manifest, filtered: false };
@@ -391,26 +407,84 @@ export function filterManifestTree<T>(manifest: T, category: string, blocked: Se
         continue;
       }
       const node = raw as ManifestNode;
-      const children = Array.isArray(node.items) ? node.items : null;
-      if (children) {
-        const kept = walk(children);
-        if (kept.length !== children.length) filtered = true;
-        out.push({ ...node, items: kept });
-        continue;
-      }
       const path = typeof node.path === "string" ? node.path : "";
       const packId = packIdFromContentPath(path ? `${category}/${path}` : category);
       if (packId && blocked.has(packId)) {
         filtered = true;
         continue;
       }
-      out.push(raw);
+      const children = Array.isArray(node.items) ? node.items : null;
+      if (!children || !children.length) {
+        out.push(raw);
+        continue;
+      }
+      const kept = walk(children);
+      if (kept.length === children.length && kept.every((child, i) => child === children[i])) {
+        out.push(raw);
+        continue;
+      }
+      out.push(withRollupsFrom(node, kept));
     }
     return out;
   };
   const items = walk(root.items);
   if (!filtered) return { manifest, filtered: false };
   return { manifest: { ...(manifest as object), items } as T, filtered: true };
+}
+
+/** A kept node whose subtree lost a blocked pack, with the generator's
+ *  rollup fields recomputed over the kept children only. Counts sum the
+ *  children's (a leaf's are its own, a branch's already recomputed);
+ *  the station rollup is rebuilt from the kept children's summaries and
+ *  dropped entirely when none survive, rather than naming a blocked
+ *  pack's stations on its parent. */
+function withRollupsFrom(node: ManifestNode, kept: unknown[]): ManifestNode {
+  const sum = (field: string) =>
+    kept.reduce<number>((total, child) => {
+      const value = (child as ManifestNode | null)?.[field];
+      return total + (typeof value === "number" && Number.isFinite(value) ? value : 0);
+    }, 0);
+  const next: ManifestNode = {
+    ...node,
+    items: kept,
+    questionCount: sum("questionCount"),
+    itemCount: sum("itemCount"),
+    packCount: sum("packCount"),
+  };
+  const stationSummary = kept.flatMap((child) => {
+    const summary = (child as ManifestNode | null)?.stationSummary;
+    return Array.isArray(summary) ? summary : [];
+  });
+  if (stationSummary.length) {
+    const collect = (field: string) => [
+      ...new Set(
+        kept.flatMap((child) => {
+          const values = (child as ManifestNode | null)?.[field];
+          return Array.isArray(values) ? values.filter((v): v is string => typeof v === "string") : [];
+        }),
+      ),
+    ].sort();
+    next.stationSummary = stationSummary;
+    next.stationSpecialties = collect("stationSpecialties");
+    next.stationDifficulties = collect("stationDifficulties");
+    next.stationTypes = collect("stationTypes");
+    const stationTimeMax = Math.max(
+      0,
+      ...kept.map((child) => {
+        const value = (child as ManifestNode | null)?.stationTimeMax;
+        return typeof value === "number" && Number.isFinite(value) ? value : 0;
+      }),
+    );
+    if (stationTimeMax > 0) next.stationTimeMax = stationTimeMax;
+    else delete next.stationTimeMax;
+  } else {
+    delete next.stationSummary;
+    delete next.stationSpecialties;
+    delete next.stationDifficulties;
+    delete next.stationTypes;
+    delete next.stationTimeMax;
+  }
+  return next;
 }
 
 /**

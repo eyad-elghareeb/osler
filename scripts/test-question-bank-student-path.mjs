@@ -51,7 +51,14 @@ check(!/if \(!ctx\.isAdmin\) return ctx\.json\(\{ error: "Forbidden" \}/.test(st
 // ── what a student may see of a bank ───────────────────────────────────────
 check(/return \{ id: row\.id, slug: row\.slug, name: row\.name, questions: count, available, paid: !!row\.paid_pack_id, semesterId: row\.semester_id \?\? null \};/.test(src), "the bank list exposes no binding or table name");
 check(/allowedPaidPacks\(ctx, db/.test(src) && /const visible =/.test(src), "a paid bank the caller cannot open is omitted from the list");
-check(/bankPaidRefusal/.test(src) && /pack_requires_purchase/.test(src) && /pack_needs_account/.test(src), "paid questions and answers refuse with the pack codes");
+// The paid refusal is the missing-bank 404, with no purchase/account code:
+// this door shows no purchase prompt, so a distinct 403 would only confirm
+// to anyone probing ids that the paid bank exists.
+const paidRefusal = src.slice(src.indexOf("function bankPaidRefusal"), src.indexOf("async function openBanksForStudent"));
+check(paidRefusal.length > 0, "the paid-bank refusal must exist");
+check(/return ctx\.json\(\{ error: "Bank not found" \}, 404, ctx\.origin, ctx\.log\);/.test(paidRefusal), "a paid bank the caller cannot open refuses as 404 Bank not found");
+check(!/pack_requires_purchase|pack_needs_account/.test(paidRefusal), "the paid-bank refusal carries no pack codes");
+check((src.match(/bankPaidRefusal\(ctx, bank,/g) ?? []).length === 2, "paid questions and answers both refuse through bankPaidRefusal");
 
 // ── a read that failed is not a bank that is empty ─────────────────────────
 // The class of bug this catches: a failed count rendered as "0 questions", and
