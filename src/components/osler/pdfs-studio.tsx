@@ -325,11 +325,13 @@ export function PdfsStudio({ initialArticle, initialPackUid, initialPage, initia
   }, [activeFile, closeFile, popFolder]);
 
   // Escape closes the open PDF — the same "leave the reader" key the article
-  // reader binds, so the two readers behave alike.
+  // reader binds, so the two readers behave alike. A surface over the
+  // reader (the marks panel, the bar's menu) consumes Escape first and
+  // preventDefaults it; that press peels the surface, not the reader.
   React.useEffect(() => {
     if (!activeFile) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeFile();
+      if (event.key === "Escape" && !event.defaultPrevented) closeFile();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

@@ -163,7 +163,8 @@ ok(/onToggleMarks/.test(bar) && /onToggleMarks=/.test(reader),
 ok(!/aria-label=\{c\.id\}/.test(bar) && /labels\.colours\[c\.id\]/.test(bar),
   "colour dots are named from the dictionary, never by raw id");
 ok(/type="color"/.test(bar), "the colour row ends in a custom colour picker");
-ok(/--osler-float-bottom/.test(bar),
+ok(/BAR_BOTTOM_OFFSET/.test(bar) &&
+   /--osler-float-bottom/.test(read("src/lib/osler/pdf-toolbar-dock.ts")),
   "docked at the bottom, the bar floats above the phone tab capsule");
 ok(/snapToolbarDock/.test(bar) && /data-osler-dock/.test(bar) && /isVerticalDock/.test(bar),
   "the bar drags and snaps to an edge, standing vertical on the sides");

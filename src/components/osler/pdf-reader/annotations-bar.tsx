@@ -24,7 +24,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import type { DrawInputMode } from "@/lib/osler/ink-input";
-import { isVerticalDock, snapToolbarDock, type ToolbarDock } from "@/lib/osler/pdf-toolbar-dock";
+import { BAR_BOTTOM_OFFSET, BAR_EDGE_OFFSET, BAR_TOP_OFFSET, isVerticalDock, snapToolbarDock, type ToolbarDock } from "@/lib/osler/pdf-toolbar-dock";
 
 export type BarTool = "none" | ToolName;
 
@@ -212,6 +212,9 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        // Consumed here: the studio's Escape leaves the reader, and one
+        // press must peel this panel, not the document under it.
+        event.preventDefault();
         if (confirmClear) returnFocusRef.current = "more";
         closeMenu();
         setPopover(false);
@@ -612,9 +615,9 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
   // stays on the right when the interface flips), align runs along the
   // edge, and the offsets keep the bar clear of the reader's top
   // chrome and the phone's tab capsule at the bottom.
-  const edgeOffset = "0.625rem";
-  const topOffset = "calc(var(--osler-top-inset, 0px) + 3.75rem)";
-  const bottomOffset = "calc(var(--osler-float-bottom, 0px) + max(0.625rem, env(safe-area-inset-bottom, 0px)))";
+  const edgeOffset = BAR_EDGE_OFFSET;
+  const topOffset = BAR_TOP_OFFSET;
+  const bottomOffset = BAR_BOTTOM_OFFSET;
   const dockStyle: React.CSSProperties = (() => {
     const along = dock.align === "start" ? "start" : dock.align === "end" ? "end" : "center";
     if (dock.edge === "bottom" || dock.edge === "top") {
@@ -788,6 +791,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
               <button
                 ref={moreRef}
                 type="button"
+                data-osler-bar-more=""
                 onClick={() => {
                   setPopover(false);
                   setPalette(false);

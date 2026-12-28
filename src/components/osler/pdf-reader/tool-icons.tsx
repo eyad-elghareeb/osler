@@ -49,6 +49,7 @@ export type ReaderIconName =
   | "search"
   | "fit"
   | "close"
+  | "trash"
   | "back"
   | "download"
   | "external"
@@ -179,6 +180,14 @@ const ART: Record<ReaderIconName, ReactNode> = {
   ),
   fit: <path d="M9 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H15" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
+  // A bin: lid, body, one rib. Removing a mark is not closing a panel,
+  // and the two must not wear the same cross.
+  trash: (
+    <>
+      <path d="M4.5 6.5h15M9.5 6.5v-2h5v2M6.5 6.5l1 13h9l1-13" />
+      <path d="M12 10v6" />
+    </>
+  ),
   back: <path d="M14.5 4.5L7 12l7.5 7.5" />,
   download: <path d="M12 4v11M7 10.5l5 5 5-5M4.5 20h15" />,
   external: <path d="M10 5H6a1.5 1.5 0 0 0-1.5 1.5v11A1.5 1.5 0 0 0 6 19h11a1.5 1.5 0 0 0 1.5-1.5V14M13.5 4H20v6.5M20 4l-7 7" />,

@@ -30,6 +30,7 @@ const PANELS = [
   "src/components/osler/qbank/uworld/uworld-window.tsx",
   "src/components/ui/image-lightbox.tsx",
   "src/components/osler/content-context-menu.tsx",
+  "src/components/osler/pdf-reader/marks-panel.tsx",
 ];
 
 const failures = [];

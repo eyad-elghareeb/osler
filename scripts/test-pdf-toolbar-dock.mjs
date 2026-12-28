@@ -3,10 +3,13 @@
  *  The bar snaps to the nearest of twelve anchors and the choice is
  *  remembered on the account. A snap that lands on the wrong edge, or
  *  a stored record that reads back as something else, is a bar that
- *  moves on its own between devices.
- *  CLAIM: runs: snapToolbarDock/readToolbarDock from
+ *  moves on its own between devices. The marks panel anchors toward
+ *  the page from the same dock, clear of the bar on every edge: it
+ *  used to sit at the bottom corner whatever the dock, so a
+ *  right-docked bar stood over its rows.
+ *  CLAIM: runs: snapToolbarDock/readToolbarDock/marksPanelStyle from
  *  src/lib/osler/pdf-toolbar-dock.ts, executed on the points below. */
-const CLAIM = "runs: snapToolbarDock/readToolbarDock from src/lib/osler/pdf-toolbar-dock.ts, executed on the points below";
+const CLAIM = "runs: snapToolbarDock/readToolbarDock/marksPanelStyle from src/lib/osler/pdf-toolbar-dock.ts, executed on the points below";
 void CLAIM;
 import { createRequire } from "node:module";
 import { runNpx } from "./lib/npx.mjs";
@@ -52,6 +55,27 @@ eq(D.readToolbarDock(null), { edge: "bottom", align: "center" }, "no saved dock 
 eq(D.readToolbarDock("garbage"), { edge: "bottom", align: "center" }, "a corrupt record falls back");
 eq(D.readToolbarDock('{"edge":"middle","align":"center"}'),
   { edge: "bottom", align: "center" }, "an unknown edge falls back");
+
+// The marks panel opens toward the page from the bar, on every anchor:
+// 54px of bar plus a 10px gap beyond the bar's own offset, so no dock
+// leaves the bar standing over the panel's rows.
+for (const dock of D.TOOLBAR_DOCKS) {
+  const style = D.marksPanelStyle(dock);
+  const at = `marks panel at ${dock.edge}-${dock.align}`;
+  if (dock.edge === "bottom") {
+    eq(style, { bottom: `calc(${D.BAR_BOTTOM_OFFSET} + 4rem)`, insetInlineEnd: "0.5rem" }, at);
+  } else if (dock.edge === "top") {
+    eq(style, { top: `calc(${D.BAR_TOP_OFFSET} + 4rem)`, insetInlineEnd: "0.5rem" }, at);
+  } else {
+    const along =
+      dock.align === "start"
+        ? { top: D.BAR_TOP_OFFSET }
+        : dock.align === "end"
+          ? { bottom: D.BAR_BOTTOM_OFFSET }
+          : { top: "50%", transform: "translateY(-50%)" };
+    eq(style, { [dock.edge]: "4.625rem", ...along }, at);
+  }
+}
 
 if (failures.length) {
   console.error(`test-pdf-toolbar-dock: ${failures.length} failure(s)`);
