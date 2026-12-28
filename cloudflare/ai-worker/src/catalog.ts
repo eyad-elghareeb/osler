@@ -9,6 +9,7 @@
 // unknown price.
 
 import type { Usage } from "./contract.ts";
+import { validGatewayBaseUrl } from "../../worker/src/webhook-url.ts";
 
 export type ProviderId = "deepseek" | "openai" | "google" | "workers-ai";
 
@@ -21,7 +22,12 @@ export type ModelKind = "chat" | "decision";
 export interface ModelEntry {
   /** `provider/model`, the id the config and the client both use. */
   id: string;
-  provider: ProviderId;
+  /** A built-in id, or a custom provider's slug. */
+  provider: string;
+  /** Custom OpenAI-compatible base; the call goes there directly and
+   *  never through the gateway compat endpoint, which does not know
+   *  this provider. Absent for built-ins. */
+  customBaseUrl?: string;
   /** Absent means chat: every row that predates decision models is one. */
   kind?: ModelKind;
   /** The provider's own model name. */
@@ -141,6 +147,57 @@ export const MODEL_CATALOG: readonly ModelEntry[] = [
     supportsVision: false,
   },
 ];
+
+/** A custom provider's model as a catalog entry, or null when the shape
+ *  cannot be trusted: the main worker sends these rows with the call, and
+ *  this seam - the one that sends a payer's key to the base URL - vets
+ *  them itself rather than trusting the caller. Prices are the admin's
+ *  discovered numbers, clamped to the same range config validation uses. */
+export function customModelEntry(input: {
+  id: string;
+  baseUrl: string;
+  model: {
+    model: string;
+    label?: string;
+    priceIn: number;
+    priceOut: number;
+    priceCachedIn?: number;
+    contextTokens?: number;
+    maxOutputTokens?: number;
+  };
+}): ModelEntry | null {
+  const provider = typeof input?.id === "string" ? input.id.trim() : "";
+  const baseUrl = typeof input?.baseUrl === "string" ? input.baseUrl.trim().replace(/\/+$/, "") : "";
+  const model = typeof input?.model?.model === "string" ? input.model.model.trim() : "";
+  if (!/^[a-z][a-z0-9-]{1,31}$/.test(provider) || isSupportedProvider(provider)) return null;
+  if (!baseUrl || !validGatewayBaseUrl(baseUrl).ok) return null;
+  if (!model || model.length > 200 || /\s/.test(model)) return null;
+  const price = (value: unknown): number | null =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 10_000 ? value : null;
+  const priceIn = price(input.model.priceIn);
+  const priceOut = price(input.model.priceOut);
+  if (priceIn === null || priceOut === null) return null;
+  const priceCachedIn = price(input.model.priceCachedIn);
+  return {
+    id: `${provider}/${model}`,
+    provider,
+    customBaseUrl: baseUrl,
+    model,
+    label: typeof input.model.label === "string" && input.model.label.trim() ? input.model.label.trim().slice(0, 120) : model,
+    priceIn,
+    priceOut,
+    ...(priceCachedIn !== null ? { priceCachedIn } : {}),
+    contextTokens:
+      typeof input.model.contextTokens === "number" && input.model.contextTokens > 0
+        ? Math.floor(input.model.contextTokens)
+        : 128_000,
+    maxOutputTokens:
+      typeof input.model.maxOutputTokens === "number" && input.model.maxOutputTokens > 0
+        ? Math.floor(input.model.maxOutputTokens)
+        : 8_192,
+    supportsVision: false,
+  };
+}
 
 export function findModel(id: string): ModelEntry | null {
   return MODEL_CATALOG.find((entry) => entry.id === id) ?? null;
