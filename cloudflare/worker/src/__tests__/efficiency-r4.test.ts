@@ -52,7 +52,7 @@ beforeAll(async () => {
   )`).run();
   await db.prepare("CREATE TABLE IF NOT EXISTS semesters (id TEXT PRIMARY KEY, cohort_id TEXT)").run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS staff_grants (
-    user_id TEXT NOT NULL, cohort_id TEXT, role TEXT, revoked_at INTEGER
+    user_id TEXT NOT NULL, cohort_id TEXT, semester_id TEXT, role TEXT, revoked_at INTEGER
   )`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS user_semesters (
     user_id TEXT NOT NULL, semester_id TEXT NOT NULL, joined_at INTEGER, left_at INTEGER
@@ -90,7 +90,7 @@ describe("scope resolution is one statement", () => {
       { cohortId: "61", role: "teacher", isPrimary: true, semesterId: "61-s9" },
       { cohortId: "mrcp", role: "student", isPrimary: false, semesterId: null },
     ]);
-    expect(rows.grants).toEqual([{ cohortId: "61", role: "batch_admin" }]);
+    expect(rows.grants).toEqual([{ cohortId: "61", semesterId: null, role: "batch_admin" }]);
     expect(rows.semesterHistory).toEqual(["61-s9"]);
     expect(rows.semesterCohorts).toEqual({ "61-s9": "61" });
     expect(rows.activeCohortId).toBe("mrcp");
