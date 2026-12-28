@@ -17,8 +17,10 @@ import {
   MULTIPART_THRESHOLD_BYTES,
   getApiBase,
   loopBoundedRun,
+  assertAdminScopeEcho,
   putBinaryWithProgress,
   req,
+  scopedAdminPath,
   reqBinary,
   sleep,
 } from "./transport";
@@ -257,7 +259,7 @@ export const contentApi = {
       const start = index * partSize;
       const end = Math.min(start + partSize, file.size);
       const chunk = file.slice(start, end);
-      const url = `${base}/v1/admin/content/upload-multipart/part?key=${encodeURIComponent(key)}&uploadId=${encodeURIComponent(uploadId)}&partNumber=${partNumber}`;
+      const url = `${base}${scopedAdminPath(`/v1/admin/content/upload-multipart/part?key=${encodeURIComponent(key)}&uploadId=${encodeURIComponent(uploadId)}&partNumber=${partNumber}`)}`;
       let lastError: unknown;
       for (let attempt = 1; attempt <= MULTIPART_PART_ATTEMPTS; attempt++) {
         try {
@@ -518,13 +520,14 @@ export const contentApi = {
     if (session?.token) headers["authorization"] = `Bearer ${session.token}`;
     if (contentType) headers["content-type"] = contentType;
     else if (typeof body !== "string" && (body as any).type) headers["content-type"] = (body as any).type;
-    const res = await fetch(`${base}/v1/admin/content/${id}/asset?path=${encodeURIComponent(path)}`, {
+    const res = await fetch(`${base}${scopedAdminPath(`/v1/admin/content/${id}/asset?path=${encodeURIComponent(path)}`)}`, {
       method: "PUT",
       headers,
       body,
     });
     const data = (await res.json().catch(() => ({}))) as { ok: boolean; key: string; relPath: string; error?: string };
     if (!res.ok) throw new AdminApiError(res.status, data.error ?? "Asset upload failed");
+    assertAdminScopeEcho(res.headers.get("x-osler-cohort"));
     return data;
   },
 
@@ -541,7 +544,7 @@ export const contentApi = {
       if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
       const base = await getApiBase();
       const session = readCloudSession();
-      const url = `${base}/v1/admin/content/${id}/asset?path=${encodeURIComponent(path)}`;
+      const url = `${base}${scopedAdminPath(`/v1/admin/content/${id}/asset?path=${encodeURIComponent(path)}`)}`;
       return new Promise<{ ok: boolean; key: string; relPath: string }>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         xhr.open("PUT", url);
@@ -555,11 +558,12 @@ export const contentApi = {
         }
         xhr.onload = () => {
           try {
+            assertAdminScopeEcho(xhr.getResponseHeader("x-osler-cohort"));
             const data = JSON.parse(xhr.responseText ?? "{}") as { ok: boolean; key: string; relPath: string; error?: string };
             if (xhr.status >= 200 && xhr.status < 300) resolve(data);
             else reject(new AdminApiError(xhr.status, data.error ?? "Asset upload failed"));
-          } catch {
-            reject(new AdminApiError(xhr.status || 500, "Asset upload failed"));
+          } catch (err) {
+            reject(err instanceof AdminApiError ? err : new AdminApiError(xhr.status || 500, "Asset upload failed"));
           }
         };
         xhr.onerror = () => reject(new AdminApiError(500, "Asset upload failed"));

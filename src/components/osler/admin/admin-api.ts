@@ -14,11 +14,15 @@ import {
   getApiBase,
   loopBoundedRun,
   sleep,
+  assertAdminScopeEcho,
   putBinaryWithProgress,
   req,
+  currentWorkspaceSelection,
+  scopedAdminPath,
   reqBinary,
 } from "@/components/osler/admin/admin-api/transport";
 import {
+  workspaceWriteRefusal,
   cohortSelectionFromSearch,
   lastCohortAnswer,
   onCohortEcho,
@@ -1617,6 +1621,9 @@ export interface GeminiKeyInfo {
 }
 
 async function authedFetch<T>(path: string, method: string = "GET", body?: unknown): Promise<T> {
+  if (workspaceWriteRefusal(path, method, currentWorkspaceSelection())) {
+    throw new AdminApiError(409, "workspace_required: choose a batch workspace before making changes");
+  }
   const enabled = await cloudEnabled();
   if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
   const base = await getApiBase();
@@ -1625,9 +1632,10 @@ async function authedFetch<T>(path: string, method: string = "GET", body?: unkno
   if (session?.token) headers["authorization"] = `Bearer ${session.token}`;
   const init: RequestInit = { method, headers };
   if (body !== undefined) init.body = typeof body === "string" ? body : JSON.stringify(body);
-  const res = await fetch(`${base}${path}`, init);
+  const res = await fetch(`${base}${scopedAdminPath(path)}`, init);
   const data = await res.json().catch(() => ({})) as T & { error?: string };
   if (!res.ok) throw new AdminApiError(res.status, data.error ?? "Request failed");
+  if (path.startsWith("/v1/admin/")) assertAdminScopeEcho(res.headers.get("x-osler-cohort"));
   return data;
 }
 
@@ -1692,7 +1700,7 @@ async function assistantTurn(
   const session = readCloudSession();
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (session?.token) headers["authorization"] = `Bearer ${session.token}`;
-  const res = await fetch(`${base}/v1/admin/ai/assistant`, {
+  const res = await fetch(`${base}${scopedAdminPath("/v1/admin/ai/assistant")}`, {
     method: "POST",
     headers,
     body: JSON.stringify({ messages, stream: true }),
@@ -1701,6 +1709,7 @@ async function assistantTurn(
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     throw new AdminApiError(res.status, data.error ?? "Request failed");
   }
+  assertAdminScopeEcho(res.headers.get("x-osler-cohort"));
   const contentType = res.headers.get("content-type") ?? "";
   if (!contentType.includes("application/x-ndjson") || !res.body) {
     return (await res.json()) as AiAssistantReply;

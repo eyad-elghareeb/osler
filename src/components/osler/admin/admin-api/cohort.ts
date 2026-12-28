@@ -56,12 +56,15 @@ export function recordCohortEcho(path: string, value: string | null, page: strin
 /** Reads that honour `?cohort=`. Nothing else is given the selection, so the
  *  control can never look like it filtered a screen that ignores the parameter.
  *
- *  Six route groups carry it: question-banks, qbank-analysis, content (which
- *  includes pending review), users, invites, exams. Each returns every cohort's
+ *  The route groups that carry it: question-banks, qbank-analysis, content
+ *  (which includes pending review), users, invites, exams, badges (the
+ *  pending half; the ticket half stays instance-wide server-side, so the
+ *  shell does not badge it inside a workspace) and question-flags. Each
+ *  returns every cohort's
  *  rows when the parameter is absent, so sending the selection cannot change a
  *  default - it only narrows. The count is six, and the guard reads it from the
  *  regex below rather than restating it. */
-const COHORT_SCOPED_READS = /^\/v1\/admin\/(question-banks|qbank-analysis|content|users|invites|exams)(\/|$|\?)/;
+const COHORT_SCOPED_READS = /^\/v1\/admin\/(question-banks|qbank-analysis|content|users|invites|exams|badges|question-flags)(\/|$|\?)/;
 
 /**
  * The cohort an echo answers for, but only when the echo came from `pathname`.
@@ -94,11 +97,140 @@ export function cohortSelectionFromSearch(search: string): string | null {
  * another and hand back the wrong rows with no error.
  */
 export function withCohortSelection(path: string, selected: string | null): string {
-  if (!COHORT_SCOPED_READS.test(path)) return path;
-  if (!selected) return path;
+  const workspace = workspaceCohortId(selected);
   const [base, query] = path.split("?");
   const params = new URLSearchParams(query ?? "");
+  const explicit = params.get("cohort");
+  // Never send a workspace-less scope: an explicit ?cohort=all/global/shared
+  // (a stale link, a call site copying the old all-cohorts view) is rewritten
+  // to the active workspace, or stripped when there is none — the backend
+  // seam refuses it as workspace_required, and silently authoring across
+  // every batch is exactly what the workspace exists to prevent. This runs
+  // for mutations too: the scoped route groups include the content/users/
+  // exams writes, not only their reads.
+  if (explicit !== null && !workspaceCohortId(explicit)) {
+    if (workspace) params.set("cohort", workspace);
+    else params.delete("cohort");
+    const qs = params.toString();
+    return qs ? `${base}?${qs}` : base;
+  }
+  if (!COHORT_SCOPED_READS.test(path)) return path;
+  if (!workspace) return path;
   if (params.has("cohort")) return path;
-  params.set("cohort", selected);
+  params.set("cohort", workspace);
   return `${base}?${params.toString()}`;
+}
+
+/** Must this admin mutation be refused client-side for having no workspace?
+ *  There is no all-batches authoring view: a write with no batch bound
+ *  would either land in the caller's home batch under no label or be
+ *  refused by the seam as workspace_required — refuse it here first, with
+ *  the shell's choose-a-batch explanation on screen. Creating the first
+ *  batch is the one exempt write (it is how a workspace comes to exist). */
+export function workspaceWriteRefusal(path: string, method: string, selected: string | null): boolean {
+  if (method === "GET" || method === "HEAD") return false;
+  if (!path.startsWith("/v1/admin/")) return false;
+  if (method === "POST" && path.split("?")[0] === "/v1/admin/cohorts") return false;
+  return !workspaceCohortId(selected);
+}
+/* ── Workspace scope binding (مساحة الدفعة, phase 1) ─────────────────────
+ *
+ * `?cohort=` alone is only a read filter on a few route groups; a write
+ * that carries nothing else lands in whatever scope the request resolved
+ * to pathless (the admin's home/membership batch, or shared). So every
+ * admin request also carries the workspace in the path seam the Worker
+ * already validates on every request — `/c/<batch>/v1/admin/…` — where
+ * resolveCohortContext refuses a batch the caller's grants do not cover.
+ * The query parameter stays for the reads that narrow by it and for the
+ * echo; the seam is what binds writes.
+ */
+const WORKSPACE_SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+/** A workspace batch id, or null for anything that is not one — including
+ *  "all"/"global" (there is no all-batches workspace) and "shared" (the reserved
+ *  instance cohort is never a workspace a person switches into). */
+export function workspaceCohortId(value: string | null | undefined): string | null {
+  const id = (value ?? "").trim().toLowerCase();
+  return WORKSPACE_SLUG.test(id) && id !== "all" && id !== "global" && id !== "shared" ? id : null;
+}
+
+/** The active workspace for this tab, set by the shell once it resolves.
+ *  Transport reads it before the URL: an in-app navigation to a bare
+ *  `/admin/users` must not fire one pathless request while the URL is
+ *  being normalised back to `?cohort=<batch>`. */
+let activeWorkspaceCohort: string | null = null;
+export function setActiveWorkspaceCohort(cohort: string | null): void {
+  activeWorkspaceCohort = workspaceCohortId(cohort);
+}
+export function activeWorkspaceSelection(search: string): string | null {
+  return activeWorkspaceCohort ?? workspaceCohortId(cohortSelectionFromSearch(search));
+}
+
+/** Prefix an admin API path with the workspace seam. Idempotent, and a
+ *  no-op without a workspace (the identity/cohorts bootstrap reads). */
+export function withWorkspaceScope(path: string, selected: string | null): string {
+  const cohort = workspaceCohortId(selected);
+  if (!cohort || path.startsWith("/c/")) return path;
+  return `/c/${encodeURIComponent(cohort)}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
+/** Does an echo contradict the workspace the request was bound to?
+ *  A concrete other batch, or "all" over a one-batch workspace, is a
+ *  hard failure: the screen must not keep acting under this label.
+ *  "instance" is the classification for reads with no cohort dimension
+ *  (settings, audit…); the seam still bound and validated the request,
+ *  so it is not a contradiction. No header = an older Worker, also not
+ *  proof of a mismatch — the seam request itself would have failed. */
+export function cohortEchoMismatch(echo: string | null, selected: string | null): boolean {
+  const cohort = workspaceCohortId(selected);
+  if (!cohort || !echo || echo === "instance") return false;
+  return echo !== cohort;
+}
+
+export interface WorkspaceResolutionInput {
+  requested: string | null;
+  /** Batch ids the server says exist / this admin may see. */
+  cohorts: string[];
+  /** The cohort the bootstrap request resolved to (home/membership). */
+  current: string;
+  /** True for the instance (super) admin. */
+  global: boolean;
+  /** Batches a cohort-bound grant covers; empty when unknown. */
+  grantBatches: string[];
+}
+
+/**
+ * Which workspace this admin lands in. The rules that matter:
+ *  - a grant-bound admin lands in a GRANT batch — never the membership /
+ *    home / shared fallback the pathless request resolved to, and a
+ *    `?cohort=` naming a batch outside the grant is ignored, not honoured;
+ *  - the super admin honours a valid `?cohort=`, else the server's
+ *    current batch when it is a real one, else the first batch;
+ *  - never "all", never "shared"; null only when no batch exists.
+ */
+export function resolveWorkspaceCohort(input: WorkspaceResolutionInput): string | null {
+  const known = input.cohorts.map((c) => workspaceCohortId(c)).filter((c): c is string => !!c);
+  const requested = workspaceCohortId(input.requested);
+  if (!input.global && input.grantBatches.length > 0) {
+    const grants = input.grantBatches
+      .map((c) => workspaceCohortId(c))
+      .filter((c): c is string => !!c && (known.length === 0 || known.includes(c)));
+    if (requested && grants.includes(requested)) return requested;
+    return grants[0] ?? null;
+  }
+  if (requested && known.includes(requested)) return requested;
+  const current = workspaceCohortId(input.current);
+  if (current && known.includes(current)) return current;
+  return known[0] ?? null;
+}
+
+/** An admin href with the workspace spelled out, preserving any hash. */
+export function withCohortParam(href: string, cohort: string | null): string {
+  const id = workspaceCohortId(cohort);
+  if (!id) return href;
+  const [beforeHash, hash] = href.split("#", 2);
+  const [pathname, query] = beforeHash.split("?", 2);
+  const params = new URLSearchParams(query ?? "");
+  params.set("cohort", id);
+  return `${pathname}?${params.toString()}${hash ? `#${hash}` : ""}`;
 }
