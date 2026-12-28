@@ -687,7 +687,7 @@ export function AppShell({ children }: AppShellProps) {
                   <span className="flex-1 text-start truncate min-w-0">
                     {searchPlaceholder}
                   </span>
-                  <kbd className="hidden xl:inline-flex items-center gap-0.5 text-2xs px-1.5 py-0.5 rounded border border-border bg-background/60 font-mono shrink-0">
+                  <kbd className="hidden xl:inline-flex items-center gap-0.5 text-2xs px-1.5 py-0.5 rounded-xs border border-border bg-background/60 font-mono shrink-0">
                     Ctrl+K
                   </kbd>
                 </button>

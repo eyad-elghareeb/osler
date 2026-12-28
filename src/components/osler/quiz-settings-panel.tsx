@@ -471,7 +471,7 @@ export function QuizSettingsPanel({
                       settings.proximitySidebar ? "border-primary/40 bg-primary" : "border-border bg-muted"
                     )}
                   >
-                    <span className={cn("size-4 rounded-full bg-background shadow-xs transition-transform", settings.proximitySidebar && "translate-x-4")} />
+                    <span className={cn("size-4 rounded-full bg-background shadow-e1 transition-transform", settings.proximitySidebar && "translate-x-4")} />
                   </span>
                 </button>
               )}

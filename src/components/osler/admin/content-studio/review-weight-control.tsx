@@ -151,7 +151,7 @@ export function ReviewWeightControl({
               <span className="flex shrink-0 items-center gap-1.5">
                 <span className="font-mono tabular-nums">{effective > 0 ? effective : "—"}</span>
                 {own === 0 && current > 0 && (
-                  <span className="rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
+                  <span className="rounded-xs bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
                     {t("admin.content.weights.inherits").replace("{weight}", String(current))}
                   </span>
                 )}
@@ -160,7 +160,7 @@ export function ReviewWeightControl({
                     type="button"
                     disabled={!canEdit || busy !== null}
                     onClick={() => run(`clear:${pack.uid}`, () => onSaveExam(pack.uid, 0))}
-                    className="rounded px-1 text-2xs text-muted-foreground underline hover:text-foreground"
+                    className="rounded-xs px-1 text-2xs text-muted-foreground underline hover:text-foreground"
                   >
                     {t("admin.content.weights.clear")}
                   </button>

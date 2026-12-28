@@ -538,7 +538,7 @@ function ActivityHeatmapGrid() {
       <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
         <span>{t("profile.activity.less")}</span>
         {HEATMAP_LEVELS.map((cls) => (
-          <div key={cls} className={cn("size-3 rounded-[3px]", cls)} />
+          <div key={cls} className={cn("size-3 rounded-xs", cls)} />
         ))}
         <span>{t("profile.activity.more")}</span>
       </div>

@@ -346,7 +346,7 @@ export function ToggleSwitch({
     >
       <span
         className={cn(
-          "inline-block size-4 transform rounded-full bg-background shadow transition-transform",
+          "inline-block size-4 transform rounded-full bg-background shadow-e1 transition-transform",
           checked ? "translate-x-4" : "translate-x-0.5",
         )}
       />

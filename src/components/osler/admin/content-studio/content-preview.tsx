@@ -124,7 +124,7 @@ function PreviewImages({
           <AdminAssetImage
             url={resolveImageForPreview(img.src!, { rawR2Key: r2Key })}
             alt={img.alt ?? ""}
-            className="max-h-24 rounded border border-border object-contain"
+            className="max-h-24 rounded-xs border border-border object-contain"
           />
           {img.caption && (
             <figcaption className="mt-0.5 text-2xs text-muted-foreground">{img.caption}</figcaption>
@@ -211,7 +211,7 @@ function QuizPreview({ data, r2Key, lang }: { data: any; r2Key?: string; lang?: 
                 <li
                   key={oi}
                   className={cn(
-                    "flex gap-1 rounded px-1 py-px text-2xs",
+                    "flex gap-1 rounded-xs px-1 py-px text-2xs",
                     correct && "bg-success/10 text-success",
                   )}
                 >
@@ -276,7 +276,7 @@ function BankPassage({ passage, index, r2Key, lang }: { passage: any; index: num
             {t("admin.studio.preview.questions", { n: pQs.length })}
           </p>
           {pQs.slice(0, pReveal.shown).map((q: any, qi: number) => (
-            <div key={q?.id ?? qi} className="rounded border border-border bg-muted/30 p-1.5">
+            <div key={q?.id ?? qi} className="rounded-xs border border-border bg-muted/30 p-1.5">
               <p className="mb-1 text-xs font-semibold">
                 <span className="me-1 text-muted-foreground">{qi + 1}.</span>
                 <MarkdownBody compact md={q?.question ?? ""} r2Key={r2Key} />
@@ -289,7 +289,7 @@ function BankPassage({ passage, index, r2Key, lang }: { passage: any; index: num
                     <li
                       key={oi}
                       className={cn(
-                        "flex gap-1 rounded px-1 py-px text-2xs",
+                        "flex gap-1 rounded-xs px-1 py-px text-2xs",
                         correct && "bg-success/10 text-success",
                       )}
                     >

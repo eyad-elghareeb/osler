@@ -353,7 +353,7 @@ export function QuestionBankBackfillDialog({
                 )}
               </div>
               {fileError && (
-                <p role="alert" className="rounded border border-destructive/40 bg-destructive/10 p-2 text-2xs text-destructive">
+                <p role="alert" className="rounded-xs border border-destructive/40 bg-destructive/10 p-2 text-2xs text-destructive">
                   {fileError}
                 </p>
               )}
@@ -443,7 +443,7 @@ export function QuestionBankBackfillDialog({
           </div>
 
           {error && (
-            <p role="alert" className="rounded border border-destructive/40 bg-destructive/10 p-2 text-2xs text-destructive">
+            <p role="alert" className="rounded-xs border border-destructive/40 bg-destructive/10 p-2 text-2xs text-destructive">
               {error}
             </p>
           )}
@@ -548,7 +548,7 @@ export function QuestionBankBackfillDialog({
               {preview.insert === 0 ? (
                 // Nothing to insert is an outcome, not a disabled button: say
                 // what happened instead of leaving a dead control.
-                <p className="rounded border border-border bg-muted/40 p-2 text-2xs text-muted-foreground">
+                <p className="rounded-xs border border-border bg-muted/40 p-2 text-2xs text-muted-foreground">
                   {t("admin.banks.backfill.nothingToInsert")}
                 </p>
               ) : (

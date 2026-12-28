@@ -708,7 +708,7 @@ function CurriculumRow({
             <button
               type="button"
               onClick={() => onToggle(node.id)}
-              className="rounded p-0.5 text-muted-foreground transition-transform hover:text-foreground"
+              className="rounded-xs p-0.5 text-muted-foreground transition-transform hover:text-foreground"
               aria-expanded={isOpen}
               aria-label={openedLabel(isOpen, t)}
             >

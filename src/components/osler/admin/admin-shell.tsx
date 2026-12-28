@@ -441,7 +441,7 @@ function AdminShellInner({ children }: AdminShellProps) {
           >
             <Search className="size-[1.125rem] shrink-0" />
             <span className="hidden min-w-0 flex-1 truncate text-start text-sm lg:block">{t("common.search")}</span>
-            <kbd className="hidden shrink-0 rounded border border-border bg-background px-1.5 py-0.5 text-2xs font-medium text-muted-foreground xl:block">
+            <kbd className="hidden shrink-0 rounded-xs border border-border bg-background px-1.5 py-0.5 text-2xs font-medium text-muted-foreground xl:block">
               {paletteKeyLabel}
             </kbd>
           </button>

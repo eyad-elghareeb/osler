@@ -493,7 +493,7 @@ function TodoRow({
           void toggleTodo(item.id, todo.id);
         }}
         className={cn(
-          "flex size-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors",
+          "flex size-4 shrink-0 items-center justify-center rounded-xs border transition-colors",
           todo.done ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/60 text-transparent hover:border-primary",
         )}
       >
@@ -518,7 +518,7 @@ function TodoRow({
               void editTodo(item.id, todo.id, { link: undefined });
             }}
             aria-label={t("studyTracker.editor.removeLink")}
-            className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-destructive"
+            className="shrink-0 rounded-xs p-0.5 text-muted-foreground transition-colors hover:text-destructive"
           >
             <X className="size-3" />
           </button>

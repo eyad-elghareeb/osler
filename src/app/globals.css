@@ -90,11 +90,17 @@
    * The VALUE lives in the `:root, .dark` / `.light` blocks below (and is
    * derived per custom palette by the theme provider); declaring it here too
    * only created a second place for it to drift out of sync. */
+  /* Radius scale (DESIGN.md): xs 4px is the small-element step bare
+   * `rounded` used to supply from Tailwind's defaults, outside the scale;
+   * naming it keeps chips, checkboxes and swatches on the same ladder as
+   * cards. pill is the fully-round step for chips/capsules. */
+  --radius-xs: calc(var(--radius) - 8px);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   --radius-2xl: calc(var(--radius) + 8px);
+  --radius-pill: 999px;
 }
 
 /* Activity heatmap (SVG) — hover ring on cells; the grid scales via viewBox
@@ -139,6 +145,30 @@
    * (radius-md) at 10px. Fixed radii (chat bubbles, chips, indicators)
    * are unaffected. */
   --radius: 0.75rem;
+  /* Spacing, border and control tokens (DESIGN.md "Spacing, borders,
+   * radius, elevation"). The 4px Tailwind scale stays the vocabulary for
+   * component-internal gaps; these name the page-level rhythm so dashboard,
+   * library, QBank, settings and admin share one margin/padding system
+   * instead of each hub re-deriving it. Values are the measured incumbent
+   * rhythm (browser audit 2026-12-28), not a new layout. */
+  --osler-pad-page-inline: 1rem;
+  --osler-pad-page-block: 1.5rem;
+  --osler-gap-section: 1.5rem;
+  --osler-pad-card-compact: 0.75rem;
+  --osler-pad-card: 1rem;
+  --osler-pad-card-roomy: 1.25rem;
+  --osler-border-width: 1px;
+  --osler-control-h-sm: 2rem;
+  --osler-control-h: 2.25rem;
+  --osler-control-h-lg: 2.5rem;
+  --osler-touch-min: 2.75rem;
+  /* Alignment indents that are not on the 4px scale because they line text
+   * up under an icon chip / tree checkbox centre. Named once here instead
+   * of ps-[42px] / ms-[18px] literals at each call site. */
+  --osler-indent-icon: 2.625rem;
+  --osler-indent-tree: 1.125rem;
+  --osler-indent-tree-tight: 0.875rem;
+  --osler-segment-inset: 3px;
   --background: oklch(0.14 0.018 260);
   --foreground: oklch(0.96 0.005 240);
   --card: oklch(0.19 0.022 260);
@@ -174,11 +204,13 @@
   --destructive: oklch(0.68 0.21 22);
   --destructive-foreground: oklch(0.14 0.018 260);
   --border: oklch(1 0 0 / 14%);
-  /* 8% -> 16% white. The step has to be big enough to actually read: at 14%
-   * a raised border was only 1.22x --border, where every custom dark palette
-   * lands at 1.30x. 16% is also exactly what the theme provider derives for a
-   * custom dark palette, so built-in and custom themes agree.
-   * (npm run audit:colors asserts the >= 1.25x relationship.) */
+  /* Raised/input border: deliberately far stronger than --border (14%).
+   * This is the edge that tells a student "you can type / tap here"
+   * (affordance), so it must read at a glance on the navy card; the theme
+   * provider derives the same step for custom palettes (0.42 alpha), and
+   * npm run audit:colors asserts the >= 1.25x relationship. An earlier
+   * comment here claimed 16% - the value has been 48% since the input-edge
+   * pass; the comment, not the value, was wrong. */
   --border-strong: oklch(1 0 0 / 48%);
   /* Also the outline button's fill in dark (the variant paints dark:bg-input/30).
    * A cool grey instead of a white veil: darker, and it carries the same cast
@@ -426,7 +458,7 @@
   }
   *::-webkit-scrollbar-thumb {
     background-color: color-mix(in oklch, var(--ring) 20%, transparent);
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     border: 1px solid transparent;
     background-clip: content-box;
     transition: background-color 150ms ease;
@@ -465,7 +497,7 @@
 .osler-scroll::-webkit-scrollbar-thumb,
 .osler-has-scroll::-webkit-scrollbar-thumb {
   background-color: color-mix(in oklch, var(--ring) 20%, transparent);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid transparent;
   background-clip: content-box;
   transition: background-color 150ms ease;
@@ -570,7 +602,7 @@
 .osler-page::-webkit-scrollbar-track { background: transparent; }
 .osler-page::-webkit-scrollbar-thumb {
   background-color: color-mix(in oklch, var(--ring) 20%, transparent);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid transparent;
   background-clip: content-box;
   transition: background-color 150ms ease;
@@ -615,8 +647,21 @@
 .osler-page .osler-tabbar-pad::after {
   display: none !important;
 }
+@media (min-width: 768px) {
+  :root {
+    --osler-pad-page-inline: 1.5rem;
+    --osler-pad-page-block: 2rem;
+    --osler-gap-section: 2rem;
+    --osler-pad-card-roomy: 1.5rem;
+  }
+}
+@media (min-width: 1024px) {
+  :root { --osler-pad-page-inline: 2rem; }
+}
 .osler-page__inner {
-  @apply max-w-5xl mx-auto px-4 md:px-6 lg:px-8 py-6 md:py-8;
+  @apply max-w-5xl mx-auto;
+  padding-inline: var(--osler-pad-page-inline);
+  padding-block: var(--osler-pad-page-block);
 }
 /* A hub whose header should sit under the app bar at the same 16px Q-Bank's
  * header container uses (pt-3 md:pt-4), instead of the 32 a page container
@@ -627,15 +672,21 @@
   @apply pt-3 md:pt-4;
 }
 .osler-page__inner--wide {
-  @apply max-w-6xl mx-auto px-4 md:px-6 lg:px-8 py-6 md:py-8;
+  @apply max-w-6xl mx-auto;
+  padding-inline: var(--osler-pad-page-inline);
+  padding-block: var(--osler-pad-page-block);
 }
 .osler-page__inner--narrow {
-  @apply max-w-4xl mx-auto px-4 md:px-6 lg:px-8 py-6 md:py-8;
+  @apply max-w-4xl mx-auto;
+  padding-inline: var(--osler-pad-page-inline);
+  padding-block: var(--osler-pad-page-block);
 }
 /* Full-bleed canvas for spatial workspaces (kanban boards, editors that
    own their own column layout) — no max-width, edges stay padded. */
 .osler-page__inner--fluid {
-  @apply max-w-none mx-auto px-4 md:px-6 lg:px-8 py-6 md:py-8;
+  @apply max-w-none mx-auto;
+  padding-inline: var(--osler-pad-page-inline);
+  padding-block: var(--osler-pad-page-block);
 }
 
 /* English typography. Google Sans is the quiet UI face; Oswald is reserved
@@ -664,7 +715,7 @@
 /* Page header block — eyebrow + title + subtitle stack.
  * Use inside `.osler-page__inner` at the top of a hub view. */
 .osler-page-header {
-  @apply mb-6 md:mb-8;
+  margin-bottom: var(--osler-gap-section);
 }
 .osler-page-header__eyebrow {
   @apply text-xs uppercase tracking-wider text-muted-foreground mb-1 flex items-center gap-1.5;
@@ -682,7 +733,8 @@
 }
 /* Inline variant: icon chip + title + subtitle in a row (compact views). */
 .osler-page-header--inline {
-  @apply flex items-center gap-3 mb-6 md:mb-8;
+  @apply flex items-center gap-3;
+  margin-bottom: var(--osler-gap-section);
 }
 /* Inline header actions row — action cluster trailing the title block. */
 .osler-page-header__actions {
@@ -746,22 +798,26 @@
   box-shadow: var(--shadow-e1);
 }
 .osler-card--compact {
-  @apply bg-card border border-border rounded-xl p-3 transition-[border-color,box-shadow,background-color,transform];
+  @apply bg-card border border-border rounded-xl transition-[border-color,box-shadow,background-color,transform];
+  padding: var(--osler-pad-card-compact);
   box-shadow: var(--shadow-e1);
 }
 .osler-card--default {
-  @apply bg-card border border-border rounded-xl p-4 transition-[border-color,box-shadow,background-color,transform];
+  @apply bg-card border border-border rounded-xl transition-[border-color,box-shadow,background-color,transform];
   box-shadow: var(--shadow-e1);
+  padding: var(--osler-pad-card);
 }
 .osler-card--roomy {
-  @apply bg-card border border-border rounded-xl p-5 md:p-6 transition-[border-color,box-shadow,background-color,transform];
+  @apply bg-card border border-border rounded-xl transition-[border-color,box-shadow,background-color,transform];
+  padding: var(--osler-pad-card-roomy);
   box-shadow: var(--shadow-e1);
 }
 /* Interactive card — clickable pack / module / quick action.
  * Premium hover: border leans into primary, shadow lifts to e2, and a
  * subtle 1px translate-y communicates affordance without parallax. */
 .osler-card--interactive {
-  @apply bg-card border border-border rounded-xl p-5 md:p-6 transition-[border-color,box-shadow,background-color,transform] hover:border-primary/40 hover:shadow-e2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40;
+  @apply bg-card border border-border rounded-xl transition-[border-color,box-shadow,background-color,transform] hover:border-primary/40 hover:shadow-e2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40;
+  padding: var(--osler-pad-card-roomy);
   box-shadow: var(--shadow-e1);
 }
 @media (hover: hover) and (pointer: fine) {
@@ -992,7 +1048,7 @@
 /* ── Highlight spans (QBank + Library) ──────────────────────────────── */
 [data-osler-hl-id] {
   cursor: pointer;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   padding-block: 0;
   padding-inline: 1px;
   box-decoration-break: clone;
@@ -1082,7 +1138,7 @@
   background: var(--muted);
   padding-block: 0.1rem;
   padding-inline: 0.35rem;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   font-size: 0.85em;
 }
 .osler-prose blockquote {
@@ -1123,7 +1179,7 @@
 .osler-prose img {
   max-width: 100%;
   height: auto;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   margin-block: 0.5rem;
   margin-inline: 0;
   cursor: zoom-in;
@@ -1144,7 +1200,7 @@
   min-width: 2.5rem;
   padding-block: 0;
   padding-inline: 0.35rem;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   color: var(--primary);
   font-weight: 700;
   background: color-mix(in oklch, var(--primary) 12%, transparent);
@@ -1153,7 +1209,7 @@
 .cloze-answer {
   padding-block: 0.05rem;
   padding-inline: 0.3rem;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   color: var(--primary);
   font-weight: 700;
   background: color-mix(in oklch, var(--primary) 14%, transparent);
@@ -1290,14 +1346,14 @@
   background: color-mix(in oklch, var(--muted) 60%, transparent);
   padding-block: 0.08rem;
   padding-inline: 0.3rem;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   font-size: 0.8em;
 }
 .ai-chat-msg pre {
   background: color-mix(in oklch, var(--muted) 50%, transparent);
   padding-block: 0.5rem;
   padding-inline: 0.7rem;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   overflow-inline: auto;
   margin-block: 0.3rem;
   margin-inline: 0;
@@ -1807,7 +1863,7 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
      radius is half the height, expressed as 999px so it stays a stadium if
      the height ever changes — and the collapsed state inherits it through the
      scale transform rather than needing a second number. */
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--osler-chrome-bg);
   -webkit-backdrop-filter: var(--osler-chrome-blur);
   backdrop-filter: var(--osler-chrome-blur);
@@ -1907,7 +1963,7 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   background: var(--card);
   color: var(--foreground);
   border: 1px solid var(--border-strong);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 0.2);
+  box-shadow: var(--shadow-e2);
   font-size: 13px;
   font-weight: 600;
   transform: translateY(-200%);
@@ -2062,7 +2118,7 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
  * the concentric relationship holds at any width. */
 .osler-tab-capsule {
   padding: 4px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--osler-chrome-bg);
   -webkit-backdrop-filter: var(--osler-chrome-blur);
   backdrop-filter: var(--osler-chrome-blur);
@@ -2142,7 +2198,7 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   width: 56px;
   height: 38px;
   translate: -50% -50%;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: color-mix(in oklch, var(--primary) 16%, transparent);
   z-index: 0;
 }
@@ -2889,7 +2945,7 @@ html[data-vt="off"] .osler-view-enter {
 }
 .osler-option-letter {
   width: 28px; height: 28px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--muted);
   color: var(--muted-foreground);
   display: inline-flex; align-items: center; justify-content: center;
@@ -2973,7 +3029,7 @@ html[data-vt="off"] .osler-view-enter {
 .osler-camera-modal {
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   padding: 1.25rem;
   max-width: 520px;
   width: 100%;
@@ -2985,7 +3041,7 @@ html[data-vt="off"] .osler-view-enter {
 .osler-camera-video {
   display: block;
   width: 100%;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: #000;
   max-height: 60vh;
 }
@@ -2993,7 +3049,7 @@ html[data-vt="off"] .osler-view-enter {
   position: relative;
   display: inline-block;
   overflow: hidden;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: #000;
   max-width: 100%;
   max-height: 60vh;
@@ -3027,7 +3083,7 @@ html[data-vt="off"] .osler-view-enter {
   height: 28px;
   background: rgba(255, 255, 255, 0.9);
   border: 2.5px solid var(--primary);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   z-index: 2;
   pointer-events: auto;
   touch-action: none;
@@ -3046,7 +3102,7 @@ html[data-vt="off"] .osler-view-enter {
 .osler-crop-handle--se { bottom: -14px; inset-inline-end: -14px; cursor: se-resize; }
 .osler-photo-preview {
   max-height: 220px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   max-width: 100%;
   display: block;
   margin-block: 0;
@@ -3057,7 +3113,7 @@ html[data-vt="off"] .osler-view-enter {
 .osler-photo-feedback {
   max-width: 100%;
   max-height: 300px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   display: block;
   margin-block: 0;
   margin-inline: auto;
@@ -3156,7 +3212,7 @@ html[data-vt="off"] .osler-view-enter {
 .qbank-card-number {
   width: 20px;
   height: 20px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: color-mix(in oklch, var(--primary) 12%, transparent);
   color: var(--primary);
   display: inline-flex;
@@ -3228,7 +3284,7 @@ html[data-vt="off"] .osler-view-enter {
 .library-article img {
   max-width: 100%;
   height: auto;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   margin-block: 0.75rem;
   margin-inline: 0;
   cursor: zoom-in;
@@ -3286,7 +3342,7 @@ html[data-vt="off"] .osler-view-enter {
   background: var(--muted);
   padding-block: 0.1rem;
   padding-inline: 0.35rem;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   font-size: 0.85em;
 }
 .library-article blockquote {
@@ -3319,7 +3375,7 @@ html[data-vt="off"] .osler-view-enter {
   border-inline-start: 4px solid var(--primary);
   padding-block: 0.75rem;
   padding-inline: 1rem;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   margin-block: 1rem;
   margin-inline: 0;
 }
@@ -3331,7 +3387,7 @@ html[data-vt="off"] .osler-view-enter {
   border-inline-start: 4px solid var(--warning);
   padding-block: 0.75rem;
   padding-inline: 1rem;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   margin-block: 1rem;
   margin-inline: 0;
 }
@@ -3495,7 +3551,7 @@ html.osler-ar body,
   position: relative;
   margin-block: 1.5rem;
   margin-inline: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   border: 1px solid oklch(from var(--border) l c h / 0.6);
   background: oklch(from var(--card) l c h / 0.6);
   overflow: hidden;
@@ -3628,7 +3684,7 @@ html.osler-ar body,
 .osler-html-artifact {
   display: flex;
   flex-direction: column;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   border: 1px solid oklch(from var(--border) l c h / 0.6);
   overflow: hidden;
   background: var(--card);
@@ -3931,7 +3987,7 @@ html.osler-ar body,
   border: 1px solid color-mix(in oklch, var(--border) 60%, transparent);
   padding-block: 0.1rem;
   padding-inline: 0.35rem;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 
 /* --- Refined strong — subtle weight bump instead of harsh 700 --- */
@@ -4300,7 +4356,7 @@ html.osler-ar body,
 }
 .osler-milkdown-editor .milkdown .ProseMirror blockquote {
   border-inline-start: 3px solid var(--crepe-color-primary);
-  border-radius: 0 0.25rem 0.25rem 0;
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
   padding-block: 0.25rem !important;
   padding-inline: 0.75rem !important;
   margin-block: 0.5rem;
@@ -4317,7 +4373,7 @@ html.osler-ar body,
   color: var(--crepe-color-inline-code);
   padding-block: 0.1rem !important;
   padding-inline: 0.35rem !important;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-xs);
   font-size: 0.875em;
   line-height: 1.4;
   display: inline-block;
@@ -4325,7 +4381,7 @@ html.osler-ar body,
 .osler-milkdown-editor .milkdown .ProseMirror pre {
   background: var(--crepe-color-surface) !important;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-sm);
   padding-block: 0.75rem !important;
   padding-inline: 1rem !important;
   margin-block: 0.5rem;
@@ -4346,7 +4402,7 @@ html.osler-ar body,
 .osler-milkdown-editor .milkdown .ProseMirror img {
   max-width: 100%;
   height: auto;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-sm);
   margin-block: 0.5rem;
   margin-inline: 0;
 }
@@ -4401,7 +4457,7 @@ html.osler-ar body,
   height: 28px;
   margin: 2px;
   padding: 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -4470,7 +4526,7 @@ html.osler-ar body,
   font-size: 0.8rem !important;
   font-weight: 600;
   line-height: 1.2;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   color: var(--muted-foreground);
   cursor: pointer;
 }
@@ -4505,7 +4561,7 @@ html.osler-ar body,
   align-items: center;
   gap: 10px !important;
   padding: 8px !important;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   color: var(--foreground);
 }
@@ -4551,7 +4607,7 @@ html.osler-ar body,
   z-index: 5;
 }
 .osler-milkdown-editor .milkdown .milkdown-block-handle .operation-item {
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   width: 18px;
   height: 18px;
   padding: 2px;
@@ -4669,7 +4725,7 @@ html.osler-ar body,
      by the wrapper's 1px border). The wrapper is deliberately
      overflow-visible so its popovers can escape, so the bar must carry
      the radius itself or it paints square corners over the wrapper. */
-  border-radius: 0.6875rem 0.6875rem 0 0;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
 }
 .osler-milkdown-editor .milkdown .milkdown-top-bar .top-bar-item {
   /* 32px in a 36px pitch (was 28px): the coarse-pointer 44px halo still
@@ -4679,7 +4735,7 @@ html.osler-ar body,
   height: 32px;
   margin: 2px;
   padding: 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -4705,7 +4761,7 @@ html.osler-ar body,
 .osler-milkdown-editor .milkdown .milkdown-top-bar .top-bar-heading-button {
   padding-block: 4px !important;
   padding-inline: 8px !important;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   cursor: pointer;
 }
 .osler-milkdown-editor .milkdown .milkdown-top-bar .top-bar-heading-button:hover {
@@ -4733,7 +4789,7 @@ html.osler-ar body,
 .osler-milkdown-editor .milkdown .milkdown-top-bar .top-bar-heading-option {
   padding-block: 6px !important;
   padding-inline: 10px !important;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   font-size: 0.8rem !important;
   color: var(--foreground) !important;
 }
@@ -5003,7 +5059,7 @@ html.osler-ar body,
   padding-inline: 1rem !important;
   border: 1px solid color-mix(in oklch, var(--callout-accent) 22%, transparent);
   border-inline-start: 3px solid var(--callout-accent);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-sm);
   background: color-mix(in oklch, var(--callout-accent) 7%, transparent);
   color: var(--foreground);
   font-style: normal;
@@ -5359,7 +5415,7 @@ html.osler-ar body,
   color: var(--foreground);
   padding-block: 0.1rem !important;
   padding-inline: 0.35rem !important;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   font-size: 0.85em;
   display: inline;
   line-height: 1.4;
@@ -5367,7 +5423,7 @@ html.osler-ar body,
 .osler-milkdown-article .milkdown .ProseMirror pre {
   background: var(--muted) !important;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-sm);
   padding-block: 0.75rem !important;
   padding-inline: 1rem !important;
   margin-block: 0.75rem;
@@ -5390,7 +5446,7 @@ html.osler-ar body,
   vertical-align: middle;
   max-width: 100%;
   height: auto;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   margin-block: 0.75rem;
   margin-inline: 0;
   cursor: zoom-in;

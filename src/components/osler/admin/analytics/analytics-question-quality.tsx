@@ -200,7 +200,7 @@ export function AnalyticsQuestionQualityPanel() {
                           is the one thing the row exists to name. */}
                       <code className="min-w-0 basis-full truncate font-mono text-xs sm:basis-0 sm:flex-1">{item.itemId}</code>
                       {item.severity && (
-                        <span className={cn("shrink-0 rounded border px-1.5 py-0.5 text-2xs", SEVERITY_TONE[item.severity])}>
+                        <span className={cn("shrink-0 rounded-xs border px-1.5 py-0.5 text-2xs", SEVERITY_TONE[item.severity])}>
                           {t(`admin.analytics.qq.severity.${item.severity}` as const)}
                         </span>
                       )}
@@ -274,7 +274,7 @@ export function AnalyticsQuestionQualityPanel() {
                           ) : (
                             <ul className="flex flex-wrap gap-1.5">
                               {item.flags.map((flag) => (
-                                <li key={flag.code} className={cn("rounded border px-1.5 py-0.5 text-2xs", SEVERITY_TONE[flag.severity])}>
+                                <li key={flag.code} className={cn("rounded-xs border px-1.5 py-0.5 text-2xs", SEVERITY_TONE[flag.severity])}>
                                   {t(`admin.analytics.qq.flag.${flag.code}` as const)}
                                 </li>
                               ))}

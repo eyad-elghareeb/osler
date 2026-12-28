@@ -85,7 +85,7 @@ export function KanbanCard({ item, subjectById, ghosted, dragging, onOpen, onPoi
             void setItemStatus(item.id, done ? "in_progress" : "done");
           }}
           className={cn(
-            "mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-[5px] border transition-colors",
+            "mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-xs border transition-colors",
             done ? "border-success bg-success text-success-foreground" : "border-muted-foreground/50 bg-transparent text-transparent hover:border-primary",
           )}
         >
@@ -135,7 +135,7 @@ export function KanbanCard({ item, subjectById, ghosted, dragging, onOpen, onPoi
                   void toggleTodo(item.id, todo.id);
                 }}
                 className={cn(
-                  "mt-px flex size-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-colors",
+                  "mt-px flex size-3.5 shrink-0 items-center justify-center rounded-xs border transition-colors",
                   todo.done ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/60 text-transparent hover:border-primary",
                 )}
               >

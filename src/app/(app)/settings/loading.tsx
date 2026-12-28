@@ -14,13 +14,13 @@ export default function SettingsLoading() {
     <div className="flex flex-1 min-h-0 gap-6 p-4 md:p-6" aria-busy="true">
       <div className="hidden w-56 shrink-0 space-y-3 md:block">
         {Array.from({ length: 8 }).map((_, i) => (
-          <div key={i} className="h-8 rounded bg-muted animate-pulse" aria-hidden="true" />
+          <div key={i} className="h-8 rounded-xs bg-muted animate-pulse" aria-hidden="true" />
         ))}
       </div>
       <div className="flex-1 space-y-6">
         {rows.map((_, i) => (
           <div key={i} className="rounded-xl border border-border p-4">
-            <div className="mb-3 h-5 w-48 rounded bg-muted animate-pulse" aria-hidden="true" />
+            <div className="mb-3 h-5 w-48 rounded-xs bg-muted animate-pulse" aria-hidden="true" />
             <SkeletonText lines={2} />
           </div>
         ))}

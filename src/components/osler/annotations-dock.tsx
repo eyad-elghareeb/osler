@@ -309,7 +309,7 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="fixed bottom-24 end-4 z-40 flex h-11 items-center gap-2 rounded-full border border-border bg-card px-4 text-xs font-medium shadow-lg hover:bg-muted/60"
+        className="fixed bottom-24 end-4 z-40 flex h-11 items-center gap-2 rounded-full border border-border bg-card px-4 text-xs font-medium shadow-e3 hover:bg-muted/60"
       >
         <NotebookPen className="size-4" />
         {t("annotations.dock.button", { count: items.length })}

@@ -600,7 +600,7 @@ function QuotaCard({
           {source ? (
             <span
               className={cn(
-                "inline-block mt-1 rounded border px-1 py-px text-2xs font-medium",
+                "inline-block mt-1 rounded-xs border px-1 py-px text-2xs font-medium",
                 source === "live"
                   ? "border-success/30 bg-success-soft text-success"
                   : "border-border bg-muted/60 text-muted-foreground",

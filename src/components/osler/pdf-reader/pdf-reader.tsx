@@ -2008,7 +2008,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
           </div>
         )}
         {status === "ready" && panel !== "none" && (
-          <div className={cn(BAR_MATERIAL, "absolute start-2 top-14 z-20 flex max-h-[calc(100%-8rem)] w-72 max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-[20px]")}>
+          <div className={cn(BAR_MATERIAL, "absolute start-2 top-14 z-20 flex max-h-[calc(100%-8rem)] w-72 max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-2xl")}>
             {panel === "search" && (
               <div className="border-b border-border/70 p-2.5">
                 <input
@@ -2031,7 +2031,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
                     key={`${item.page}-${index}`}
                     type="button"
                     onClick={() => { goToPage(item.page); setPanel("none"); }}
-                    className="flex w-full items-center gap-2 rounded-[10px] px-2.5 py-2 text-start text-[13px] outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-start text-[13px] outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
                     style={{ paddingInlineStart: 10 + item.depth * 14 }}
                   >
                     <span className="min-w-0 flex-1 truncate">{item.title}</span>
@@ -2049,7 +2049,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
                       aria-label={t("pdf.reader.marks.page", { page: index + 1 })}
                       className={cn("flex flex-col items-center gap-1 rounded-xl p-1 outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring", page === index + 1 && "bg-primary/12")}
                     >
-                      <canvas ref={(node) => { void renderThumb(index + 1, node); }} className="w-full rounded border border-border/60 bg-white" aria-hidden />
+                      <canvas ref={(node) => { void renderThumb(index + 1, node); }} className="w-full rounded-xs border border-border/60 bg-white" aria-hidden />
                       <span className="text-[11px] tabular-nums text-foreground/55">{index + 1}</span>
                     </button>
                   ))}
@@ -2064,7 +2064,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
                         key={`${hit.page}-${index}`}
                         type="button"
                         onClick={() => { goToPage(hit.page); setPanel("none"); }}
-                        className="flex w-full flex-col gap-0.5 rounded-[10px] px-2.5 py-2 text-start outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
+                        className="flex w-full flex-col gap-0.5 rounded-md px-2.5 py-2 text-start outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <span className="text-[11px] font-medium tabular-nums text-foreground/45">{t("pdf.reader.marks.page", { page: hit.page })}</span>
                         <span className="line-clamp-2 text-[13px] leading-snug">{hit.snippet}</span>

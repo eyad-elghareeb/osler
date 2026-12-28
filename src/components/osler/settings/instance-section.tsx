@@ -81,7 +81,7 @@ function CodeBlock({ text }: { text: string }) {
     // physically right: with `end-1` it landed on the left in Arabic, over the
     // "npx" of the command it exists to help copy.
     <div className={CODE_WRAPPER} dir="ltr" style={{ unicodeBidi: "isolate" }}>
-      <div className="overflow-x-auto rounded bg-background/60">
+      <div className="overflow-x-auto rounded-xs bg-background/60">
         <pre dir="ltr" className="p-2 text-[11px]">
           {text}
         </pre>

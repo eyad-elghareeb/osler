@@ -449,7 +449,7 @@ export function AdvancedExport() {
                   {logoDataUrl && (
                     <>
                       {/* img-eager-ok: paints with the first frame, so it cannot wait for a scroll */}
-                      <img src={logoDataUrl} alt="" className="size-8 rounded object-contain" decoding="async" />
+                      <img src={logoDataUrl} alt="" className="size-8 rounded-xs object-contain" decoding="async" />
                       <Button
                         type="button"
                         variant="ghost"

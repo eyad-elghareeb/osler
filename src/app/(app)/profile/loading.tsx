@@ -14,7 +14,7 @@ export default function ProfileLoading() {
       <div className="flex items-center gap-4">
         <div className="size-16 rounded-full bg-muted animate-pulse" aria-hidden="true" />
         <div className="flex-1 space-y-2">
-          <div className="h-5 w-40 rounded bg-muted animate-pulse" aria-hidden="true" />
+          <div className="h-5 w-40 rounded-xs bg-muted animate-pulse" aria-hidden="true" />
           <SkeletonText lines={1} className="max-w-xs" />
         </div>
       </div>

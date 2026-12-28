@@ -735,7 +735,7 @@ export function NoteCard({
             {note.tags.slice(0, 4).map((tag) => (
               <span
                 key={tag}
-                className="px-1.5 py-0.5 rounded text-2xs bg-muted text-muted-foreground"
+                className="px-1.5 py-0.5 rounded-xs text-2xs bg-muted text-muted-foreground"
               >
                 {tag}
               </span>
@@ -774,7 +774,7 @@ export function NoteCard({
         {onOpenInQBank && (
           <button
             onClick={onOpenInQBank}
-            className="px-2 py-0.5 rounded text-2xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors flex items-center gap-1"
+            className="px-2 py-0.5 rounded-xs text-2xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors flex items-center gap-1"
             title={t("qbank.notes.card.openInQBank")}
           >
             <ExternalLink className="size-3" />
@@ -787,7 +787,7 @@ export function NoteCard({
             haptic("light");
             downloadNoteMarkdown(note);
           }}
-          className="px-2 py-0.5 rounded text-2xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors flex items-center gap-1"
+          className="px-2 py-0.5 rounded-xs text-2xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors flex items-center gap-1"
           title={t("qbank.notes.export")}
         >
           <Download className="size-3" />
@@ -799,7 +799,7 @@ export function NoteCard({
             onRequestDelete();
           }}
           className={cn(
-            "px-2 py-0.5 rounded text-2xs transition-colors flex items-center gap-1",
+            "px-2 py-0.5 rounded-xs text-2xs transition-colors flex items-center gap-1",
             confirming
               ? "bg-destructive/10 text-destructive font-medium"
               : "text-muted-foreground hover:text-destructive hover:bg-destructive/10",

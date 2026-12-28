@@ -172,7 +172,7 @@ export function QuestionBankQuestionsDialog({
                       )}
                     </p>
                   </div>
-                  <span className="rounded border border-border px-1.5 py-px text-2xs uppercase tracking-wide text-muted-foreground">
+                  <span className="rounded-xs border border-border px-1.5 py-px text-2xs uppercase tracking-wide text-muted-foreground">
                     {t(q.status === "published" ? "admin.banks.questions.published" : "admin.banks.questions.draft")}
                   </span>
                   <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setEditing(q)}>
@@ -297,7 +297,7 @@ function QuestionEditor({
               onClick={() => toggleCorrect(i)}
               aria-pressed={correct.includes(i)}
               aria-label={t("admin.banks.questions.markCorrect", { n: String(i + 1) })}
-              className={`grid size-6 shrink-0 place-items-center rounded border text-2xs ${
+              className={`grid size-6 shrink-0 place-items-center rounded-xs border text-2xs ${
                 correct.includes(i) ? "border-emerald-500 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" : "border-border text-muted-foreground"
               }`}
             >
@@ -361,13 +361,13 @@ function QuestionEditor({
       </label>
 
       {question?.sourceBank && (
-        <p className="rounded border border-border bg-muted/40 p-2 text-2xs text-muted-foreground">
+        <p className="rounded-xs border border-border bg-muted/40 p-2 text-2xs text-muted-foreground">
           {t("admin.banks.questions.sourceReadOnly", { bank: question.sourceBank })}
         </p>
       )}
 
       {error && (
-        <p role="alert" className="rounded border border-destructive/40 bg-destructive/10 p-2 text-2xs text-destructive">
+        <p role="alert" className="rounded-xs border border-destructive/40 bg-destructive/10 p-2 text-2xs text-destructive">
           {error}
         </p>
       )}

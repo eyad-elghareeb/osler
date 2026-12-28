@@ -218,7 +218,7 @@ function ThreadRow({ thread, onOpen }: { thread: TicketThread; onOpen: () => voi
   return (
     <button
       onClick={onOpen}
-      className="group w-full flex items-center gap-3 rounded-xl border border-border bg-card p-4 text-start transition-colors hover:border-primary/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className="group w-full flex items-center gap-3 rounded-xl border border-border bg-card p-4 text-start transition-colors hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
       <span className="size-9 rounded-lg bg-muted flex items-center justify-center shrink-0 group-hover:bg-primary-soft transition-colors">
         <MessageCircleReply className="size-4 text-muted-foreground" />

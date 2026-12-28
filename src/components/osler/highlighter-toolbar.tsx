@@ -136,7 +136,7 @@ export function HighlighterToolbar({
             {/* Active color dot indicator */}
             {active && !isEraser && (
               <span
-                className="absolute bottom-0.5 end-0.5 size-2 rounded-full ring-1 ring-background shadow-xs pointer-events-none"
+                className="absolute bottom-0.5 end-0.5 size-2 rounded-full ring-1 ring-background shadow-e1 pointer-events-none"
                 style={{ backgroundColor: resolveHighlightColor(activeColorKey) }}
               />
             )}
@@ -221,7 +221,7 @@ export function HighlighterToolbar({
             <>
               <div className="w-px h-5 bg-border shrink-0" />
               <span
-                className="inline-flex h-5 min-w-5 items-center justify-center rounded px-1 text-2xs font-semibold tabular-nums bg-muted text-muted-foreground"
+                className="inline-flex h-5 min-w-5 items-center justify-center rounded-xs px-1 text-2xs font-semibold tabular-nums bg-muted text-muted-foreground"
                 title={t("highlighter.clearAllLabel")}
               >
                 {count > 99 ? "99+" : count}

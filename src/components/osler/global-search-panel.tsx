@@ -453,7 +453,7 @@ export function GlobalSearchPanel({
               <X className="size-3.5" />
             </button>
           ) : (
-            <kbd className="text-2xs px-1.5 py-0.5 rounded border border-border text-muted-foreground shrink-0 hidden sm:inline-block">
+            <kbd className="text-2xs px-1.5 py-0.5 rounded-xs border border-border text-muted-foreground shrink-0 hidden sm:inline-block">
               ESC
             </kbd>
           )}
@@ -732,12 +732,12 @@ export function GlobalSearchPanel({
       {flat.length > 0 && !isSheet && (
         <div className="border-t border-border px-3 py-1.5 text-2xs text-muted-foreground flex items-center gap-3">
           <span className="flex items-center gap-1">
-            <kbd className="px-1 py-0.5 rounded border border-border">↑</kbd>
-            <kbd className="px-1 py-0.5 rounded border border-border">↓</kbd>
+            <kbd className="px-1 py-0.5 rounded-xs border border-border">↑</kbd>
+            <kbd className="px-1 py-0.5 rounded-xs border border-border">↓</kbd>
             {t("common.previous")} / {t("common.next")}
           </span>
           <span className="flex items-center gap-1">
-            <kbd className="px-1 py-0.5 rounded border border-border">↵</kbd>
+            <kbd className="px-1 py-0.5 rounded-xs border border-border">↵</kbd>
             {t("common.confirm")}
           </span>
           <span className="ms-auto" role="status">

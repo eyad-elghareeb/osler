@@ -141,7 +141,7 @@ export function CurriculumPicker({ boardId, open, onOpenChange }: CurriculumPick
                   }}
                   className={cn(
                     "flex items-center gap-3 rounded-xl border border-border bg-card px-3 py-2.5 text-start transition-colors",
-                    "hover:border-primary/40 hover:shadow-sm",
+                    "hover:border-primary/40 hover:shadow-e1",
                   )}
                 >
                   <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary-soft text-primary">

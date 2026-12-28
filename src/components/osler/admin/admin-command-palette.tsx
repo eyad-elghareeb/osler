@@ -228,7 +228,7 @@ export function AdminCommandPalette({
             spellCheck={false}
             className="flex-1 bg-transparent outline-none placeholder:text-muted-foreground text-sm h-11 min-w-0"
           />
-          <kbd className="text-2xs px-1.5 py-0.5 rounded border border-border text-muted-foreground shrink-0 hidden sm:inline-block">
+          <kbd className="text-2xs px-1.5 py-0.5 rounded-xs border border-border text-muted-foreground shrink-0 hidden sm:inline-block">
             ESC
           </kbd>
         </div>

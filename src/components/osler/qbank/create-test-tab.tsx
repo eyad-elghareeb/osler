@@ -1080,7 +1080,7 @@ export function CreateTestTab({
               <div className="space-y-2 max-h-64 overflow-y-auto osler-scroll">
                 {d1Summary.bankNames.map((name) => (
                   <div key={`d1:${name}`} className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-muted/30">
-                    <div className="size-6 rounded flex items-center justify-center bg-primary/15 text-primary shrink-0">
+                    <div className="size-6 rounded-xs flex items-center justify-center bg-primary/15 text-primary shrink-0">
                       <ListChecks className="size-3" />
                     </div>
                     <div className="flex-1 min-w-0">
@@ -1094,7 +1094,7 @@ export function CreateTestTab({
                     key={node.uid}
                     className="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-muted/30"
                   >
-                    <div className="size-6 rounded flex items-center justify-center bg-primary/15 text-primary shrink-0">
+                    <div className="size-6 rounded-xs flex items-center justify-center bg-primary/15 text-primary shrink-0">
                       <ListChecks className="size-3" />
                     </div>
                     <div className="flex-1 min-w-0">

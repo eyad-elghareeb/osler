@@ -211,7 +211,7 @@ function KeyCaptureInput({
           aria-label={t("settings.shortcuts.pressKeys")}
           onKeyDown={handleKeyDown}
           onBlur={() => setCapturing(false)}
-          className="w-full h-8 px-2 rounded border-2 border-primary bg-card text-xs font-mono outline-none"
+          className="w-full h-8 px-2 rounded-xs border-2 border-primary bg-card text-xs font-mono outline-none"
           placeholder={t("settings.shortcuts.pressKeys")}
           value=""
           readOnly
@@ -230,14 +230,14 @@ function KeyCaptureInput({
     <div className="flex items-center gap-2">
       <button
         onClick={() => setCapturing(true)}
-        className="w-full h-8 px-2 rounded border border-border bg-card text-xs font-mono text-start hover:border-primary/60 transition-colors"
+        className="w-full h-8 px-2 rounded-xs border border-border bg-card text-xs font-mono text-start hover:border-primary/60 transition-colors"
       >
         {value ? describeBinding(value, { then: t("settings.shortcuts.then") }) : <span className="text-muted-foreground italic">{t("settings.shortcuts.clickToSet")}</span>}
       </button>
       {value && (
         <button
           onClick={onReset}
-          className="size-6 rounded flex items-center justify-center hover:bg-muted shrink-0"
+          className="size-6 rounded-xs flex items-center justify-center hover:bg-muted shrink-0"
           title={t("settings.shortcuts.resetOne")}
           aria-label={t("settings.shortcuts.resetOne")}
         >

@@ -173,7 +173,7 @@ export function ArticlePickerDialog({
                   <button
                     type="button"
                     onClick={() => { haptic("selection"); setStack([]); }}
-                    className="rounded px-1 py-0.5 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                    className="rounded-xs px-1 py-0.5 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                   >
                     {t("qbank.session.browseLibrary")}
                   </button>
@@ -183,7 +183,7 @@ export function ArticlePickerDialog({
                       <button
                         type="button"
                         onClick={() => { haptic("selection"); setStack(stack.slice(0, i + 1)); }}
-                        className="max-w-40 truncate rounded px-1 py-0.5 normal-case tracking-normal hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                        className="max-w-40 truncate rounded-xs px-1 py-0.5 normal-case tracking-normal hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                       >
                         {node.title}
                       </button>

@@ -241,7 +241,7 @@ const ReviewRowItem = React.memo(function ReviewRowItem({
             </span>
             <p className="min-w-0 text-sm leading-relaxed [text-align:start] [unicode-bidi:isolate]" dir="auto">
               <span
-                className="me-2 inline-flex h-5 min-w-5 items-center justify-center rounded bg-card px-1 align-middle text-xs font-bold text-success"
+                className="me-2 inline-flex h-5 min-w-5 items-center justify-center rounded-xs bg-card px-1 align-middle text-xs font-bold text-success"
                 dir="ltr"
                 style={{ unicodeBidi: "isolate" }}
               >

@@ -221,7 +221,7 @@ function ShortcutGroup({
                 onOpenItem?.(item);
               }}
               title={item.title}
-              className="flex min-w-0 flex-1 items-center gap-1.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               <FileText className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1">
@@ -257,7 +257,7 @@ function ShortcutIconButton({
         haptic("selection");
         onClick();
       }}
-      className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted active:bg-muted/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className="rounded-xs p-1 text-muted-foreground transition-colors hover:bg-muted active:bg-muted/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
       {children}
     </button>
@@ -306,7 +306,7 @@ function PinnedFoldersGroup({
                 }}
                 title={folder}
                 aria-current={active ? "page" : undefined}
-                className="flex min-w-0 flex-1 items-center gap-1.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="flex min-w-0 flex-1 items-center gap-1.5 rounded-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 <Folder className={cn("size-3.5 shrink-0", active ? "text-primary" : "text-muted-foreground")} />
                 <span className="min-w-0 flex-1">
@@ -399,7 +399,7 @@ function CategoryTile({
             {/* Drop target overlay */}
             {dropActive && (
               <span className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-md bg-primary/10">
-                <span className="max-w-[90%] truncate rounded bg-primary px-2 py-0.5 text-2xs font-semibold text-primary-foreground">
+                <span className="max-w-[90%] truncate rounded-xs bg-primary px-2 py-0.5 text-2xs font-semibold text-primary-foreground">
                   {dropLabel}
                 </span>
               </span>
