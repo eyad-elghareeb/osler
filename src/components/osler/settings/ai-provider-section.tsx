@@ -12,9 +12,11 @@
 //     what they have used today. Attaching a key is always allowed; whether
 //     the instance also offers its own is the admin's business.
 //
-// The settings live in the `ai` section of the instance config document, which
-// the admin API replaces wholesale — so the whole document is read first and
-// written back with one section changed. The instance key never goes in there:
+// The settings live in the `ai` section of the instance config document.
+// Saving sends the minimal patch for that section (what changed, with
+// removed keys as deletions), merged onto the current document by the
+// Worker — never a whole-document echo that could restore stale sections.
+// The instance key never goes in there:
 // it is stored encrypted by the AI worker and reaches it through the Worker.
 
 import * as React from "react";
@@ -33,7 +35,7 @@ import {
 } from "@/components/ui/select";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { FormField } from "@/components/osler/ui-primitives";
-import { aiApi, type AiCapsState } from "@/components/osler/admin/admin-api";
+import { aiApi, configSectionPatch, type AiCapsState } from "@/components/osler/admin/admin-api";
 import { formatUsd, voiceBudgetSentence, voiceBudgetView, type VoiceModelRow } from "@/lib/osler/voice-budget";
 import { AiUsageChart, type UsageDay } from "@/components/osler/admin/ai-usage-chart";
 import { resetInstanceAiAvailability } from "@/lib/osler/ai-instance";
@@ -292,7 +294,8 @@ export function AiProviderSettingsSection() {
     setError(null);
     const updated: InstanceConfig = { ...config, ai };
     try {
-      await aiApi.putConfig(updated);
+      const patch = configSectionPatch(aiSection(config), ai);
+      if (patch !== undefined) await aiApi.patchConfig({ ai: patch });
       haptic("success");
       setConfig(updated);
       setBaseline(stableJson(ai));

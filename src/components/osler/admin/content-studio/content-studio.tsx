@@ -45,6 +45,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import {
   adminApi,
+  configSectionPatch,
   errText,
   type ContentObject,
   type ContentType,
@@ -144,15 +145,6 @@ function isValidStudioFolder(path: string): boolean {
   return /^(qbank|flashcard|osce|library|videos)(\/[^?]*)?$/.test(path);
 }
 
-/** Top-level config sections the worker's config PUT accepts. `curriculum` is
- *  deliberately excluded: the Worker forwards it to the dedicated curriculum
- *  document, and echoing the config snapshot here would overwrite live edits
- *  with a stale seed tree. */
-const CONFIG_SAVE_KEYS = new Set([
-  "site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync",
-  "contentOrder", "folderIcons", "worker", "schemaVersion", "$schema", "$comment",
-]);
-
 /** Locate a node's sibling array and its index inside it — needed to swap a
  *  folder/pack with the neighbour above or below it. */
 function findSiblings(nodes: ContentTreeNode[], id: string): { siblings: ContentTreeNode[]; index: number } | null {
@@ -212,27 +204,25 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   const [iconDialogOpen, setIconDialogOpen] = React.useState(false);
   const [iconSaving, setIconSaving] = React.useState(false);
   // Assign (or clear) the open folder's icon and push it to students.
-  // The config is read-modify-written because the worker's PUT replaces the
-  // whole document, and the manifest rebuild is what actually carries the
-  // icon to the app — writing the config alone would leave every student
-  // looking at the old glyph until some unrelated content write rebuilt it.
+  // The save is a one-key config patch (`null` clears), merged onto the
+  // current document by the Worker — the old read-whole/PUT-whole echo
+  // could restore stale sections (and dropped `ai` outright, which its
+  // echo allowlist did not name). The manifest rebuild is what actually
+  // carries the icon to the app — writing the config alone would leave
+  // every student looking at the old glyph until some unrelated content
+  // write rebuilt it.
   const setFolderIcon = React.useCallback((folder: string, icon: string | null) => {
     const normalized = folder.replace(/^\/+|\/+$/g, "");
     if (!normalized || iconSaving) return;
     setIconSaving(true);
     void (async () => {
-      const cfg = await adminApi.getSiteConfig();
-      const base = cfg.folderIcons && typeof cfg.folderIcons === "object" && !Array.isArray(cfg.folderIcons)
-        ? cfg.folderIcons as Record<string, string>
-        : {};
-      const updated = { ...base };
-      if (icon) updated[normalized] = icon;
-      else delete updated[normalized];
-      // The worker's PUT accepts a fixed allowlist; echoing an instance-owned
-      // section it does not know would make the save 400.
-      const safeCfg = Object.fromEntries(Object.entries(cfg).filter(([key]) => CONFIG_SAVE_KEYS.has(key)));
-      await adminApi.putSiteConfig({ ...safeCfg, folderIcons: updated });
-      setFolderIcons(updated);
+      await adminApi.patchSiteConfig({ folderIcons: { [normalized]: icon } });
+      setFolderIcons((prev) => {
+        const updated = { ...prev };
+        if (icon) updated[normalized] = icon;
+        else delete updated[normalized];
+        return updated;
+      });
       const category = normalized.split("/")[0];
       let rebuildPending = false;
       if (category) {
@@ -1001,10 +991,11 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
           if (key.startsWith(`${category}/`) && !liveKeys.has(key)) delete updated[key];
         }
       }
-      // The worker's PUT accepts a fixed allowlist; echoing an instance-owned
-      // section it does not know would make every reorder 400.
-      const safeCfg = Object.fromEntries(Object.entries(cfg).filter(([key]) => CONFIG_SAVE_KEYS.has(key)));
-      await adminApi.putSiteConfig({ ...safeCfg, contentOrder: updated });
+      // Only the ranks that actually changed (pruned keys as deletions):
+      // patching the whole map back would restore another tab's stale
+      // ranks for every folder this reorder did not touch.
+      const patch = configSectionPatch(base, updated);
+      if (patch !== undefined) await adminApi.patchSiteConfig({ contentOrder: patch });
       // The rank is already persisted here. Apply it locally before the
       // rebuild so a rebuild failure leaves the admin view consistent with
       // what a reload would show.

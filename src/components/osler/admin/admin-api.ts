@@ -418,6 +418,34 @@ export function errText(err: unknown): string {
   return raw.replace(/^AdminApiError:\s*/, "").trim() || "unknown error";
 }
 
+/**
+ * The minimal section patch that turns `before` into `after`, in the
+ * Worker's PATCH vocabulary (`PATCH /v1/admin/config`): records diff
+ * key by key, a removed key is `null` (delete), arrays and scalars
+ * replace outright. `undefined` when nothing changed.
+ *
+ * Panel writers that edit a whole section on screen (the AI providers,
+ * the studio's folder order) send this instead of the whole document,
+ * so the save names only what the admin actually changed and cannot
+ * restore a stale copy of anything else.
+ */
+export function configSectionPatch(before: unknown, after: unknown): unknown {
+  const isRecord = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === "object" && !Array.isArray(value);
+  if (JSON.stringify(before ?? null) === JSON.stringify(after ?? null)) return undefined;
+  if (!isRecord(before) || !isRecord(after)) return after === undefined ? null : after;
+  const patch: Record<string, unknown> = {};
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (!(key in after) || after[key] === undefined) {
+      if (key in before) patch[key] = null;
+      continue;
+    }
+    const delta = configSectionPatch(before[key], after[key]);
+    if (delta !== undefined) patch[key] = delta;
+  }
+  return Object.keys(patch).length ? patch : undefined;
+}
+
 // ── Large-file upload ─────────────────────────────────────────────────────────
 
 
@@ -851,13 +879,21 @@ export const adminApi = {
   rejectSemesterRequest: (id: string) => req<{ ok: boolean }>(`/v1/admin/semester-requests/${encodeURIComponent(id)}/reject`, "POST", {})
     .then((r) => { invalidateAdminBadges(); return r; }),
 
-  // Site config (admin only) — full-envelope reads and writes of
-  // `_osler.config.json` in R2. The Worker validates top-level keys and
-  // nesting depth. The curriculum has its own doc (`_osler.curriculum.json`)
-  // — use getCurriculum/putCurriculum for it; a `curriculum` section sent
-  // through putSiteConfig is forwarded to the doc by the Worker.
+  // Site config (instance admin only) — `_osler.config.json` in R2.
+  // Reads are the full document. Writes from this panel are section
+  // PATCHes: the Worker deep-merges the patch onto the current document
+  // through a conditional put, so a toggle save cannot restore a stale
+  // copy of a section it does not name (the old read-whole/PUT-whole
+  // flow silently overwrote a billing, guest or MCP write that landed
+  // in between — and the studio's filtered echo dropped the `ai`
+  // section outright). `null` in a patch deletes a key. The curriculum
+  // has its own doc (`_osler.curriculum.json`) — use
+  // getCurriculum/putCurriculum for it. (Whole-document PUT stays a
+  // Worker endpoint for the native manager and external tooling; this
+  // panel deliberately has no whole-document writer.)
   getSiteConfig:   () => req<Record<string, unknown>>("/v1/admin/config"),
-  putSiteConfig:   (config: Record<string, unknown>) => req<{ ok: boolean }>("/v1/admin/config", "PUT", config),
+  patchSiteConfig: (patch: Record<string, unknown>) =>
+    req<{ ok: boolean; changedKeys: string[] }>("/v1/admin/config", "PATCH", { patch }),
 
   // Curriculum (admin + content_admin) — the dedicated R2 document.
   getCurriculum:   () => req<{ tracks: unknown[]; tree: unknown[]; courses: unknown[]; updatedAt: number | null; updatedBy: string | null }>("/v1/admin/curriculum"),
@@ -1721,7 +1757,7 @@ export const aiApi = {
       undo?: AssistantUndoProposal | null;
     }>("/v1/admin/ai/assistant/confirm", "POST", { token }),
   getConfig: () => adminApi.getSiteConfig(),
-  putConfig: (config: Record<string, unknown>) => adminApi.putSiteConfig(config),
+  patchConfig: (patch: Record<string, unknown>) => adminApi.patchSiteConfig(patch),
 };
 
 export interface InstanceVersionState {

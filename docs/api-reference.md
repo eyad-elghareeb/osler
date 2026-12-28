@@ -3219,7 +3219,9 @@ the rest.
 | --- | --- | --- | --- |
 | `GET` | `/v1/admin/me` | admin roles | The caller's identity, role, and capability set. Drives every client-side guard. |
 | `GET` | `/v1/admin/access` | any authenticated | Echoes the `CF-Access-Authenticated-User-Email` header when Cloudflare Access is in front. Informational only — never an authorization signal. |
-| `GET` | `/v1/admin/config` | admin roles | The live instance configuration: site identity, enabled engines, themes, defaults. |
+| `GET` | `/v1/admin/config` | instance admin | The full live admin document from R2 (`_osler.config.json`), `no-store`, with its `ETag`. A student, `content_admin` or cohort-bound `batch_admin` gets `403` — the document is instance-wide. |
+| `PATCH` | `/v1/admin/config` | instance admin | Section patch: `{ "patch": { "<section>": { … } } }` deep-merged onto the current document through a conditional put (`null` deletes a key). What the web panel writes. Validates the merged document whole; invalid refuses `400` and writes nothing. Answers `{ ok, changedKeys }`, audits `update_config`. |
+| `PUT` | `/v1/admin/config` | instance admin | Whole-document replace (native manager / external tooling), same validator as PATCH and MCP `update_config` — unknown sections, wrong-typed toggles and secret-named keys refuse `400`. Optional `If-Match: <ETag from GET>` guard refuses `409` instead of overwriting a newer document. |
 | `GET` | `/v1/admin/tokens` | admin roles | Issued API tokens (metadata only, never the secret). |
 | `GET` | `/v1/admin/webhooks` | admin roles | Registered webhook endpoints and recent delivery status. |
 

@@ -790,6 +790,19 @@ export function answer(route, url, world, role, overrides = {}) {
     }));
   }
   if (path.endsWith("/admin/config")) {
+    if (method === "PATCH") {
+      // The panel patches only the section it edited ({patch:{ai:{...}}});
+      // the voice block inside the patch is what a reload reads back.
+      try {
+        const body = JSON.parse(route.request().postData() || "{}");
+        const voice = body?.patch?.ai?.voice;
+        if (voice && typeof voice === "object") {
+          world.voiceSettings = { ...world.voiceSettings, ...voice };
+          world.configSaves.push(voice);
+        }
+      } catch { /* a malformed body is the app's bug, not the stub's */ }
+      return jsonBody(route, 200, JSON.stringify({ ok: true, changedKeys: ["ai"] }));
+    }
     if (method === "PUT") {
       // The panel saves the whole instance config; the voice block inside it is
       // what a reload has to read back. Without this the save path is untested

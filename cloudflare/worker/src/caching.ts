@@ -57,6 +57,7 @@ export interface CacheEnv {
    *  keyed by cohort/semester, because the scoped bucket is a fresh Proxy per
    *  request and its identity cannot key anything. */
   COHORT?: string;
+  COHORT_DEFAULT?: string;
   SEMESTER?: string | null;
 }
 
@@ -309,15 +310,34 @@ export async function mutateWorkerConfig<T>(
 
 /** Drop the KV config snapshot after an admin write. R2 stays authoritative.
  *  The in-isolate memo goes too, or the write would be invisible here for
- *  up to CONFIG_MEMO_TTL_MS despite the explicit invalidation. */
+ *  up to CONFIG_MEMO_TTL_MS despite the explicit invalidation.
+ *
+ *  The edge copies of the public projection go too: `/v1/config` (and
+ *  `/v1/curriculum`, which a config PUT can forward into) are edge-cached
+ *  under canonical keys, and without this eviction a toggle the admin just
+ *  flipped kept serving its old value until the 60s max-age ran out. The
+ *  keys evicted are the bare/default namespace and this request's
+ *  cohort/semester namespace; another cohort host's entry is bounded by
+ *  that same 60s TTL, as is any colo this isolate is not in — the Cache
+ *  API is per-colo, so eviction is best-effort and the TTL is the bound. */
 export async function invalidateWorkerConfigCache(env: CacheEnv): Promise<void> {
   clearWorkerConfigMemo();
   const kv = env.CONFIG_CACHE;
-  if (!kv) return;
+  if (kv) {
+    try {
+      await kv.delete(KV_CONFIG_CACHE_KEY);
+    } catch {
+      // The 60s TTL bounds any staleness if the delete fails.
+    }
+  }
   try {
-    await kv.delete(KV_CONFIG_CACHE_KEY);
+    const keys = ["/v1/config", "/v1/curriculum"].flatMap((path) => [
+      canonicalCacheKey(path),
+      canonicalCacheKey(path, env.COHORT, env.COHORT_DEFAULT, env.SEMESTER),
+    ]);
+    await Promise.all(keys.map((key) => caches.default.delete(key).catch(() => {})));
   } catch {
-    // The 60s TTL bounds any staleness if the delete fails.
+    // No Cache API (tests, non-Worker runtimes): the TTL still bounds it.
   }
 }
 

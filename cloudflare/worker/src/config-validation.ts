@@ -1,0 +1,393 @@
+/**
+ * The one write-side validator for the instance config document
+ * (`_osler.config.json` in R2), shared by every door that can store it:
+ * `PUT /v1/admin/config` (whole document, native manager + external
+ * tooling), `PATCH /v1/admin/config` (the web panel's section patches,
+ * validated on the merged document), and MCP `update_config`.
+ *
+ * Why one module: the doors had drifted. The admin PUT checked the
+ * envelope (top-level allowlist, depth, contentOrder/folderIcons, the
+ * ai/access/worker sections); MCP checked a subset and accepted an
+ * ARRAY as the whole config; neither typed the public sections, so
+ * `cloud.syncQbank: "yes"` saved cleanly and was reinterpreted by the
+ * lenient readers, and a secret stored under `site` saved cleanly and
+ * was one projection bug away from students. The read side stays
+ * lenient (a stored document from before a check must keep booting the
+ * instance — see `public-config.ts` for the projection that protects
+ * students meanwhile); the write side refuses, where the admin who
+ * typed it can fix it.
+ *
+ * What is refused:
+ *   - a non-object document, an unknown top-level section, nesting
+ *     deeper than the admin PUT always allowed;
+ *   - a secret-named key anywhere (`apiKey`, `turnstileSecret`,
+ *     `relay_token`, …). Secrets belong in the Worker environment
+ *     (`wrangler secret put`), never in this document — it is read by
+ *     admin tooling, backed up with the content, and projected to
+ *     students. The two public names that merely sound secret
+ *     (`turnstileSiteKey`, `studentKeyProviders`) are exempt;
+ *   - `__proto__` / `constructor` / `prototype` keys, which a deep
+ *     merge must never be asked to apply;
+ *   - wrong-typed known fields in the public sections (a toggle that
+ *     is not a boolean, a language that is not `en`/`ar`, a palette
+ *     field that is not a string, …). Unknown fields inside a known
+ *     section are left alone: the projection drops them, and refusing
+ *     them would break forward-compatible tooling for no safety gain;
+ *   - everything the section validators already refused (ai models,
+ *     access mode, billing/cohorts/origins/engines, the AI gateway
+ *     URL, the mail provider, contentOrder/folderIcons bounds).
+ */
+
+import { validateAccessConfig } from "./access";
+import { validateAiConfig } from "./ai-policy";
+import { isFolderIconName } from "./folder-icons";
+import { isSecretConfigKey, PUBLIC_THEME_FIELDS } from "./public-config-fields";
+import { validGatewayBaseUrl } from "./webhook-url";
+import { validateInstanceConfig } from "./worker-plan";
+
+export type ConfigRecord = Record<string, unknown>;
+
+export function isConfigRecord(value: unknown): value is ConfigRecord {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Top-level sections a stored document may carry. */
+export const CONFIG_SECTION_KEYS = new Set([
+  "site", "engines", "themes", "defaults", "cloud", "email", "wizard",
+  "sync", "curriculum", "contentOrder", "folderIcons", "worker", "ai",
+  "schemaVersion", "$schema", "$comment",
+]);
+
+/**
+ * Sections a PATCH may name. `curriculum` has its own document and its
+ * own endpoint (`/v1/admin/curriculum`); patching it here would either
+ * resurrect the copy inside the config or silently do nothing, so it
+ * refuses and says where it lives. `$schema`/`$comment` are file
+ * annotations for the repo copy, not runtime state.
+ */
+export const CONFIG_PATCH_KEYS = new Set([
+  "site", "engines", "themes", "defaults", "cloud", "email", "wizard",
+  "sync", "contentOrder", "folderIcons", "worker", "ai", "schemaVersion",
+]);
+
+/** Public names that sound like secrets and are not. */
+const PUBLIC_SECRET_NAMED_KEYS = new Set(["turnstileSiteKey", "studentKeyProviders"]);
+
+const PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+const MAX_DEPTH = 16;
+const MAX_ERRORS = 20;
+
+export type ConfigVerdict =
+  | { ok: true }
+  | { ok: false; errors: string[]; code: string };
+
+function depthOf(value: unknown, depth = 0): number {
+  if (depth > MAX_DEPTH) return depth;
+  const children = Array.isArray(value) ? value : isConfigRecord(value) ? Object.values(value) : null;
+  if (!children) return depth;
+  let max = depth;
+  for (const child of children) max = Math.max(max, depthOf(child, depth + 1));
+  return max;
+}
+
+/** Secret-named and prototype keys, at any depth, with their paths. */
+function scanKeys(value: unknown, path: string, errors: string[]): void {
+  if (errors.length >= MAX_ERRORS) return;
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => scanKeys(item, `${path}[${index}]`, errors));
+    return;
+  }
+  if (!isConfigRecord(value)) return;
+  for (const [key, entry] of Object.entries(value)) {
+    const here = path ? `${path}.${key}` : key;
+    if (PROTO_KEYS.has(key)) {
+      errors.push(`${here}: this key name is not allowed in the config document`);
+    } else if (isSecretConfigKey(key) && !PUBLIC_SECRET_NAMED_KEYS.has(key)) {
+      errors.push(
+        `${here}: secret-named keys are not stored in the config document; ` +
+          "secrets belong in the Worker environment (wrangler secret put)",
+      );
+    }
+    scanKeys(entry, here, errors);
+    if (errors.length >= MAX_ERRORS) return;
+  }
+}
+
+type Errors = string[];
+
+function section(raw: ConfigRecord, name: string, errors: Errors): ConfigRecord | null {
+  const value = raw[name];
+  if (value === undefined || value === null) return null;
+  if (!isConfigRecord(value)) {
+    errors.push(`${name} must be an object`);
+    return null;
+  }
+  return value;
+}
+
+function stringFields(where: string, record: ConfigRecord, fields: readonly string[], errors: Errors): void {
+  for (const field of fields) {
+    const value = record[field];
+    if (value !== undefined && value !== null && typeof value !== "string") {
+      errors.push(`${where}.${field} must be a string`);
+    }
+  }
+}
+
+function booleanFields(where: string, record: ConfigRecord, fields: readonly string[], errors: Errors): void {
+  for (const field of fields) {
+    const value = record[field];
+    if (value !== undefined && value !== null && typeof value !== "boolean") {
+      errors.push(`${where}.${field} must be true or false`);
+    }
+  }
+}
+
+function enumField(
+  where: string,
+  record: ConfigRecord,
+  field: string,
+  allowed: readonly string[],
+  errors: Errors,
+): void {
+  const value = record[field];
+  if (value !== undefined && value !== null && !(typeof value === "string" && allowed.includes(value))) {
+    errors.push(`${where}.${field} must be one of ${allowed.join(", ")}`);
+  }
+}
+
+/**
+ * The public sections, typed. Only known fields are checked (see the
+ * module header); `engines` is already covered whole by
+ * `validateInstanceConfig`, including unknown engine ids.
+ */
+function validatePublicSections(raw: ConfigRecord, errors: Errors): void {
+  if (raw.schemaVersion !== undefined && raw.schemaVersion !== null && typeof raw.schemaVersion !== "number") {
+    errors.push("schemaVersion must be a number");
+  }
+  stringFields("", raw, ["$schema", "$comment"], errors);
+
+  const site = section(raw, "site", errors);
+  if (site) {
+    stringFields("site", site, ["name", "shortName", "tagline", "githubRepo", "organisation", "supportEmail", "url"], errors);
+  }
+
+  // `engines` shape/ids/enabled/label/singular are validateInstanceConfig's;
+  // the two white-label fields it does not name are held here.
+  const engines = section(raw, "engines", errors);
+  if (engines) {
+    for (const [id, entry] of Object.entries(engines)) {
+      if (isConfigRecord(entry)) stringFields(`engines.${id}`, entry, ["color", "icon"], errors);
+    }
+  }
+
+  const themes = section(raw, "themes", errors);
+  if (themes) {
+    stringFields("themes", themes, ["default"], errors);
+    if (themes.custom !== undefined && themes.custom !== null) {
+      if (!Array.isArray(themes.custom)) {
+        errors.push("themes.custom must be an array of palettes");
+      } else {
+        themes.custom.forEach((palette, index) => {
+          if (!isConfigRecord(palette)) {
+            errors.push(`themes.custom[${index}] must be an object`);
+            return;
+          }
+          stringFields(`themes.custom[${index}]`, palette, PUBLIC_THEME_FIELDS, errors);
+          enumField(`themes.custom[${index}]`, palette, "variant", ["light", "dark"], errors);
+        });
+      }
+    }
+  }
+
+  const defaults = section(raw, "defaults", errors);
+  if (defaults) {
+    const language = section(defaults, "language", errors);
+    if (language) {
+      enumField("defaults.language", language, "ui", ["en", "ar"], errors);
+      enumField("defaults.language", language, "content", ["all", "en", "ar"], errors);
+    }
+    const ai = section(defaults, "ai", errors);
+    if (ai) {
+      stringFields("defaults.ai", ai, ["model", "gatewayUrl"], errors);
+      enumField("defaults.ai", ai, "writtenGradeMode", ["decisions", "fast", "full"], errors);
+      // Legacy keys with no reader (docs/feature-flags.md §1.3): a stored
+      // document may still carry them; only their types are held.
+      booleanFields("defaults.ai", ai, ["enabled"], errors);
+      if (ai.temperature !== undefined && ai.temperature !== null && typeof ai.temperature !== "number") {
+        errors.push("defaults.ai.temperature must be a number");
+      }
+    }
+  }
+
+  const cloud = section(raw, "cloud", errors);
+  if (cloud) {
+    booleanFields("cloud", cloud, ["enabled", "syncQbank", "syncFlashcards", "syncContent"], errors);
+    stringFields("cloud", cloud, ["apiUrl", "turnstileSiteKey"], errors);
+    if (cloud.imageHosts !== undefined && cloud.imageHosts !== null) {
+      if (!Array.isArray(cloud.imageHosts) || cloud.imageHosts.some((host) => typeof host !== "string")) {
+        errors.push("cloud.imageHosts must be an array of host strings");
+      }
+    }
+  }
+
+  const email = section(raw, "email", errors);
+  if (email) booleanFields("email", email, ["enabled"], errors);
+
+  const wizard = section(raw, "wizard", errors);
+  if (wizard) {
+    booleanFields("wizard", wizard, ["completed"], errors);
+    stringFields("wizard", wizard, ["completedAt"], errors);
+    if (wizard.version !== undefined && wizard.version !== null && typeof wizard.version !== "number") {
+      errors.push("wizard.version must be a number");
+    }
+  }
+
+  // contentOrder / folderIcons: bounded maps, as the admin PUT always held.
+  if (raw.contentOrder !== undefined && raw.contentOrder !== null) {
+    if (!isConfigRecord(raw.contentOrder)) {
+      errors.push("contentOrder must be an object mapping paths to ranks");
+    } else {
+      const entries = Object.entries(raw.contentOrder);
+      if (entries.length > 2000) errors.push("contentOrder has too many entries");
+      if (entries.some(([key, rank]) => key.length > 200 || typeof rank !== "number" || !Number.isFinite(rank))) {
+        errors.push("contentOrder entries must map a path (max 200 characters) to a finite rank");
+      }
+    }
+  }
+  if (raw.folderIcons !== undefined && raw.folderIcons !== null) {
+    if (!isConfigRecord(raw.folderIcons)) {
+      errors.push("folderIcons must be an object mapping paths to icon names");
+    } else {
+      const entries = Object.entries(raw.folderIcons);
+      if (entries.length > 2000) errors.push("folderIcons has too many entries");
+      if (entries.some(([key, name]) => key.length > 200 || !isFolderIconName(name))) {
+        errors.push("folderIcons entries must map a path (max 200 characters) to a known icon name");
+      }
+    }
+  }
+}
+
+/**
+ * Validate a whole config document before it is stored. `code` names
+ * the first failing family, preserving the codes the admin PUT already
+ * answered (`invalid_ai_config`, `invalid_access_config`,
+ * `invalid_worker_config`, `invalid_gateway_url`); everything else is
+ * `invalid_config`.
+ */
+export function validateConfigDocument(raw: unknown): ConfigVerdict {
+  if (!isConfigRecord(raw)) {
+    return { ok: false, errors: ["Config must be a JSON object"], code: "invalid_config" };
+  }
+  const errors: Errors = [];
+  for (const key of Object.keys(raw)) {
+    if (!CONFIG_SECTION_KEYS.has(key)) errors.push(`Unknown config section: ${key}`);
+  }
+  if (depthOf(raw) > MAX_DEPTH) errors.push("Config is too deeply nested");
+  scanKeys(raw, "", errors);
+  validatePublicSections(raw, errors);
+  if (errors.length) return { ok: false, errors: errors.slice(0, MAX_ERRORS), code: "invalid_config" };
+
+  if (raw.ai !== undefined) {
+    const verdict = validateAiConfig(raw.ai);
+    if (!verdict.ok) return { ok: false, errors: verdict.errors, code: "invalid_ai_config" };
+  }
+  const accessVerdict = validateAccessConfig((raw.worker as ConfigRecord | undefined)?.access);
+  if (!accessVerdict.ok) return { ok: false, errors: accessVerdict.errors, code: "invalid_access_config" };
+
+  const instanceVerdict = validateInstanceConfig(raw);
+  if (!instanceVerdict.ok) return { ok: false, errors: instanceVerdict.errors, code: "invalid_worker_config" };
+
+  // worker.ai.gatewayUrl is where student/instance keys are sent on every
+  // proxied AI call. Refuse a private or credential-carrying base here,
+  // at the write, not in front of a student at call time.
+  const workerAi = isConfigRecord(raw.worker) ? raw.worker.ai : undefined;
+  const gatewayUrl = isConfigRecord(workerAi) ? workerAi.gatewayUrl : undefined;
+  if (gatewayUrl !== undefined && gatewayUrl !== null && gatewayUrl !== "") {
+    if (typeof gatewayUrl !== "string" || !validGatewayBaseUrl(gatewayUrl.trim()).ok) {
+      return {
+        ok: false,
+        errors: ["Invalid worker.ai.gatewayUrl: use a public https URL without credentials"],
+        code: "invalid_gateway_url",
+      };
+    }
+  }
+
+  // worker.email.provider selects the delivery provider. A typo used to be
+  // silently read as "unset", so mail went out through a different provider
+  // (and From address) than the operator picked, with no error anywhere.
+  const workerEmail = isConfigRecord(raw.worker) ? raw.worker.email : undefined;
+  if (workerEmail !== undefined) {
+    const provider = isConfigRecord(workerEmail) ? workerEmail.provider : workerEmail;
+    if (
+      provider !== undefined && provider !== null && provider !== "" &&
+      !(typeof provider === "string" && ["cloudflare", "binding", "relay", "resend"].includes(provider.trim().toLowerCase()))
+    ) {
+      return {
+        ok: false,
+        errors: ["Invalid worker.email.provider: use cloudflare, binding, relay or resend"],
+        code: "invalid_config",
+      };
+    }
+  }
+
+  return { ok: true };
+}
+
+/** Validate the envelope of a PATCH body before it is merged. */
+export function validateConfigPatch(patch: unknown): ConfigVerdict {
+  if (!isConfigRecord(patch) || Object.keys(patch).length === 0) {
+    return {
+      ok: false,
+      errors: ["Body must be { patch: { <section>: { … } } } with at least one section"],
+      code: "invalid_config",
+    };
+  }
+  const errors: Errors = [];
+  for (const key of Object.keys(patch)) {
+    if (key === "curriculum") {
+      errors.push("curriculum has its own document; edit it through PUT /v1/admin/curriculum");
+    } else if (!CONFIG_PATCH_KEYS.has(key)) {
+      errors.push(`Unknown config section: ${key}`);
+    }
+  }
+  if (depthOf(patch) > MAX_DEPTH) errors.push("Config patch is too deeply nested");
+  scanKeys(patch, "", errors);
+  return errors.length
+    ? { ok: false, errors: errors.slice(0, MAX_ERRORS), code: "invalid_config" }
+    : { ok: true };
+}
+
+/**
+ * Deep-merge a section patch onto the current document: records merge
+ * key by key, `null` deletes a key (clearing a label back to its
+ * default), and arrays/scalars replace outright (a provider list or a
+ * palette set is one value, not a mergeable map). Neither input is
+ * mutated. Callers validate the patch envelope first
+ * (`validateConfigPatch`) and the merged document after
+ * (`validateConfigDocument`), so a patch that would store a wrong
+ * type refuses whole and nothing is written.
+ */
+export function applyConfigPatch(current: ConfigRecord, patch: ConfigRecord): ConfigRecord {
+  const merge = (base: unknown, delta: unknown): unknown => {
+    if (isConfigRecord(base) && isConfigRecord(delta)) {
+      const out: ConfigRecord = { ...base };
+      for (const [key, value] of Object.entries(delta)) {
+        if (value === null) delete out[key];
+        else out[key] = merge(out[key], value);
+      }
+      return out;
+    }
+    return delta;
+  };
+  return merge(current, patch) as ConfigRecord;
+}
+
+/** Top-level sections whose stored value differs between two documents. */
+export function changedConfigKeys(before: ConfigRecord, after: ConfigRecord): string[] {
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return [...keys].filter(
+    (key) => JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null),
+  );
+}
