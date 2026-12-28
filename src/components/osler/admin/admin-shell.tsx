@@ -329,15 +329,18 @@ function AdminShellInner({ children }: AdminShellProps) {
       "/admin/review": { count: pendingCount, tone: "warning" },
     },
   });
-  const { doors: doorItems, more: moreItems } = splitWorkspaceNav(nav);
+  const instanceAdmin = workspace.isSuper && !workspace.locked;
+  const { doors: doorItems, more: moreItems, system: systemDoorItems } =
+    splitWorkspaceNav(nav, { instanceAdmin });
   const workItems: NavItemDef[] = doorItems;
-  const systemItems: NavItemDef[] = moreItems;
+  const moreToolItems: NavItemDef[] = moreItems;
+  const systemItems: NavItemDef[] = systemDoorItems;
 
   const sidebarCollapsed = settings.sidebarCollapsed;
   // Wayfinding in the top bar: the section you are in, derived from the same
   // nav definitions that drive the sidebar — no duplicate label table, no new
   // i18n keys. Longest href wins so nested routes keep the right parent.
-  const currentSection = [...workItems, ...systemItems]
+  const currentSection = [...workItems, ...moreToolItems, ...systemItems]
     .filter((item) => pathname === item.href || pathname.startsWith(`${item.href}/`))
     .sort((a, b) => b.href.length - a.href.length)[0];
 
@@ -593,11 +596,13 @@ function AdminShellInner({ children }: AdminShellProps) {
         >
           <SidebarNav
             workItems={workItems}
+            moreItems={moreToolItems}
             systemItems={systemItems}
             pathname={pathname}
             collapsed={sidebarCollapsed}
             sectionWorkLabel={workspace.label ?? t("admin.workspace.label")}
-            sectionSystemLabel={t("admin.workspace.more")}
+            sectionMoreLabel={t("admin.workspace.more")}
+            sectionSystemLabel={t("admin.workspace.system")}
             cohort={workspace.selected}
           />
         </aside>
@@ -630,11 +635,13 @@ function AdminShellInner({ children }: AdminShellProps) {
               <div className="flex-1 overflow-y-auto p-3 safe-pb">
                 <SidebarNav
                   workItems={workItems}
+                  moreItems={moreToolItems}
                   systemItems={systemItems}
                   pathname={pathname}
                   collapsed={false}
                   sectionWorkLabel={workspace.label ?? t("admin.workspace.label")}
-                  sectionSystemLabel={t("admin.workspace.more")}
+                  sectionMoreLabel={t("admin.workspace.more")}
+            sectionSystemLabel={t("admin.workspace.system")}
                   cohort={workspace.selected}
                   onNavigate={() => setMobileNavOpen(false)}
                   // Must differ from the desktop aside: that one stays mounted
@@ -736,14 +743,14 @@ function AdminShellInner({ children }: AdminShellProps) {
 
       {!pathname.startsWith("/admin/content") && (
         <AdminMobileBar
-          items={[...workItems, ...systemItems]}
+          items={[...workItems, ...moreToolItems, ...systemItems]}
           cohort={workspace.selected}
           pathname={pathname}
           moreOpen={mobileNavOpen}
           onMore={() => setMobileNavOpen(true)}
         />
       )}
-      <AdminCommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} isAdmin={isAdmin} />
+      <AdminCommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} isAdmin={isAdmin} isSuper={instanceAdmin} />
     </div>
     </CohortWorkspaceProvider>
   );
@@ -753,10 +760,13 @@ function AdminShellInner({ children }: AdminShellProps) {
 
 interface SidebarNavProps {
   workItems: NavItemDef[];
+  moreItems: NavItemDef[];
+  /** Instance-wide System doors, super admin only; empty = no section. */
   systemItems: NavItemDef[];
   pathname: string;
   collapsed: boolean;
   sectionWorkLabel: string;
+  sectionMoreLabel: string;
   sectionSystemLabel: string;
   cohort?: string | null;
   onNavigate?: () => void;
@@ -771,10 +781,12 @@ interface SidebarNavProps {
 
 function SidebarNav({
   workItems,
+  moreItems,
   systemItems,
   pathname,
   collapsed,
   sectionWorkLabel,
+  sectionMoreLabel,
   sectionSystemLabel,
   cohort,
   onNavigate,
@@ -797,22 +809,46 @@ function SidebarNav({
         />
       ))}
 
-      <div className="my-2 border-t border-border" />
+      {moreItems.length > 0 && (
+        <>
+          <div className="my-2 border-t border-border" />
+          <SidebarSectionLabel collapsed={collapsed}>{sectionMoreLabel}</SidebarSectionLabel>
+          {moreItems.map((item) => (
+            <SidebarLink
+              key={item.href}
+              item={item}
+              active={pathname === item.href || pathname.startsWith(item.href + "/")}
+              collapsed={collapsed}
+              cohort={cohort}
+              tintScope={tintScope}
+              onNavigate={onNavigate}
+            />
+          ))}
+        </>
+      )}
 
-      <SidebarSectionLabel collapsed={collapsed}>{sectionSystemLabel}</SidebarSectionLabel>
-      {systemItems.map((item) => (
-        <SidebarLink
-          key={item.href}
-          item={item}
-          active={
-            pathname === item.href || pathname.startsWith(item.href + "/")
-          }
-          collapsed={collapsed}
-          cohort={cohort}
-          tintScope={tintScope}
-          onNavigate={onNavigate}
-        />
-      ))}
+      {systemItems.length > 0 && (
+        <>
+          <div className="my-2 border-t border-border" />
+          {/* System lives outside the batch workspace: its links carry
+              no ?cohort= and its label says instance-wide, so nothing
+              here can be read as this batch's. */}
+          <div data-system-nav>
+            <SidebarSectionLabel collapsed={collapsed}>{sectionSystemLabel}</SidebarSectionLabel>
+            {systemItems.map((item) => (
+              <SidebarLink
+                key={item.href}
+                item={item}
+                active={pathname === item.href || pathname.startsWith(item.href + "/")}
+                collapsed={collapsed}
+                cohort={null}
+                tintScope={tintScope}
+                onNavigate={onNavigate}
+              />
+            ))}
+          </div>
+        </>
+      )}
     </div>
   );
 }

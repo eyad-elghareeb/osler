@@ -233,6 +233,23 @@ check(workspace.includes("window.location.hash"),
 check(read("scripts/e2e/lib/world.mjs").includes("replace(/^\\/c\\/[^/]+(?=\\/v1\\/)/"),
   "e2e stubs normalise the seam prefix generally");
 
+/* ── 6d. System/AI outside the workspace, super only ───────────────────── */
+const dashboard = read("src/app/admin/dashboard/page.tsx");
+check(!dashboard.includes("StatsOverview") && !dashboard.includes("HealthPanel") && !dashboard.includes("instanceAdmin"),
+  "batch dashboard carries no instance stats/health section");
+const analytics = read("src/app/admin/analytics/page.tsx");
+check(analytics.includes("HealthPanel") && analytics.includes('scope="instance"'),
+  "instance stats/health live on the System analytics page, labelled instance");
+const settings = read("src/app/admin/settings/page.tsx");
+check(settings.includes('["ai", "plan", "engines", "instance"]') && settings.includes("identity.scope?.global"),
+  "AI/System settings sections are super-only and not deep-linkable for a cohort admin");
+check(read("src/components/osler/admin/admin-assistant-window.tsx").includes("identity.scope?.global"),
+  "the general AI assistant is super-only (cohort scope never opens it)");
+check(shell.includes("data-system-nav") && shell.includes('t("admin.workspace.system")'),
+  "super admin gets a separate, labelled System nav section");
+check(read("src/components/osler/admin/admin-command-palette.tsx").includes("systemOnly"),
+  "palette System entries are super-only");
+
 /* ── 5. The Worker echoes it, once, and the browser can read it ───────────── */
 check(read(WORKER).includes("adminResponse.headers.set(COHORT_ECHO_HEADER"),
   "the admin dispatch must stamp the echo header");

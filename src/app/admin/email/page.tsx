@@ -14,6 +14,7 @@ export default function AdminEmailPage() {
     <AdminRouteGuard>
       <RouteReady />
       <AdminPageFrame
+        scope="instance"
         title={t("admin.nav.email")}
         subtitle={t("admin.email.subtitle")}
         inlineIcon={Mail}

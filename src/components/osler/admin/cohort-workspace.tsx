@@ -157,7 +157,7 @@ export function useCohortWorkspaceState(
       const params = keepParams ? new URLSearchParams(searchParams.toString()) : new URLSearchParams();
       params.set("cohort", cohort);
       handledUrlCohort.current = cohort;
-      // Preserve the hash: /admin/health lands on dashboard#health and
+      // Preserve the hash: /admin/health lands on analytics#health and
       // the workspace normalisation must not strip the section anchor
       // (it also churned the paint settle with a second navigation).
       const hash = typeof window === "undefined" ? "" : window.location.hash;

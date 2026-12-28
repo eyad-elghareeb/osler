@@ -18,7 +18,7 @@ import { adminApi, type AdminInstanceHealth } from "./admin-api";
  * A section of the admin Dashboard, not a tab of its own — four rows never
  * justified a sidebar entry, and the Dashboard is where an admin already
  * looks for "is anything wrong". `/admin/health` redirects to
- * `/admin/dashboard#health`, and arriving with that hash primes the section
+ * `/admin/analytics#health`, and arriving with that hash primes the section
  * at once: the admin asked for health by name, so the click-to-load gate
  * would only ask them to ask again. Without the hash the section follows
  * the Dashboard's deferred-data rule (OptInBlock): the probe costs D1

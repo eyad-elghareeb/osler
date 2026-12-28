@@ -46,6 +46,9 @@ interface AdminPage {
   icon: LucideIcon;
   labelKey: string;
   adminOnly: boolean;
+  /** System (instance-wide) surface: super admin only, outside the
+   *  batch workspace — a cohort admin never sees it in the palette. */
+  systemOnly?: boolean;
 }
 
 const ADMIN_PAGES: AdminPage[] = [
@@ -57,13 +60,13 @@ const ADMIN_PAGES: AdminPage[] = [
   { href: "/admin/exams", icon: GraduationCap, labelKey: "admin.nav.exams", adminOnly: true },
   { href: "/admin/tickets", icon: LifeBuoy, labelKey: "admin.nav.tickets", adminOnly: true },
   { href: "/admin/pipeline", icon: GitBranch, labelKey: "admin.nav.pipeline", adminOnly: true },
-  // Health is a Dashboard section; the hash primes and scrolls to it.
-  { href: "/admin/dashboard#health", icon: Activity, labelKey: "admin.nav.health", adminOnly: true },
+  // Health is a System analytics section; the hash primes and scrolls to it.
+  { href: "/admin/analytics#health", icon: Activity, labelKey: "admin.nav.health", adminOnly: true, systemOnly: true },
   { href: "/admin/notifications", icon: Megaphone, labelKey: "admin.nav.notifications", adminOnly: true },
   { href: "/admin/users", icon: Users, labelKey: "admin.nav.users", adminOnly: true },
-  { href: "/admin/analytics", icon: BarChart3, labelKey: "admin.nav.analytics", adminOnly: true },
-  { href: "/admin/audit", icon: ScrollText, labelKey: "admin.nav.audit", adminOnly: true },
-  { href: "/admin/email", icon: Mail, labelKey: "admin.nav.email", adminOnly: true },
+  { href: "/admin/analytics", icon: BarChart3, labelKey: "admin.nav.analytics", adminOnly: true, systemOnly: true },
+  { href: "/admin/audit", icon: ScrollText, labelKey: "admin.nav.audit", adminOnly: true, systemOnly: true },
+  { href: "/admin/email", icon: Mail, labelKey: "admin.nav.email", adminOnly: true, systemOnly: true },
   { href: "/admin/settings", icon: SettingsIcon, labelKey: "admin.settings.title", adminOnly: false },
 ];
 
@@ -71,10 +74,12 @@ export function AdminCommandPalette({
   open,
   onOpenChange,
   isAdmin,
+  isSuper = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   isAdmin: boolean;
+  isSuper?: boolean;
 }) {
   const { t, rtl } = useI18n();
   const router = useRouter();
@@ -107,11 +112,11 @@ export function AdminCommandPalette({
       ADMIN_PAGES
         // Exam console hidden when the exam plugin is off (engines.exam).
         .filter((p) => p.href !== "/admin/exams" || isEngineEnabled("exam"))
-        .filter((p) => isAdmin || !p.adminOnly)
+        .filter((p) => (isAdmin || !p.adminOnly) && (isSuper || !p.systemOnly))
         .filter(
           (p) => q.length === 0 || t(p.labelKey as never).toLowerCase().includes(q) || p.href.includes(q),
         ),
-    [isAdmin, q, t],
+    [isAdmin, isSuper, q, t],
   );
 
   // Live user search (admin-only endpoint) — debounced, 5 rows max.

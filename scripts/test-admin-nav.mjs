@@ -35,7 +35,7 @@ try {
 }
 if (!mod) process.exit(1);
 
-const { ADMIN_NAV, buildAdminNav } = mod;
+const { ADMIN_NAV, buildAdminNav, splitWorkspaceNav } = mod;
 let failures = 0;
 const check = (name, ok, detail) => {
   if (!ok) { failures++; console.log(`  FAIL ${name}${detail ? `: ${detail}` : ""}`); }
@@ -119,5 +119,28 @@ const hrefs = (nav) => [...nav.work, ...nav.system].map((i) => i.href);
   check("no entry is unreachable for every role", unreachable.length === 0, unreachable.join(", "));
 }
 
-if (failures) { console.log(`test:admin-nav - ${failures} failure(s)`); process.exit(1); }
-console.log("test:admin-nav - ok");
+
+// ── System outside the workspace: super only, never mixed into batch nav ──
+{
+  const batch = buildAdminNav({ manageContent: true, manageInstance: false, manageUsers: true }, { engineEnabled: engineOn });
+  const splitBatch = splitWorkspaceNav(batch, { instanceAdmin: false });
+  check("cohort admin gets no System section", splitBatch.system.length === 0, JSON.stringify(splitBatch.system));
+  check("cohort admin keeps personal Settings in More tools",
+    splitBatch.more.some((i) => i.href === "/admin/settings"));
+  check("cohort admin doors are the six workspace doors",
+    splitBatch.doors.length === 6, splitBatch.doors.map((i) => i.href).join(","));
+  const sup = buildAdminNav({ manageContent: true, manageInstance: true, manageUsers: true }, { engineEnabled: engineOn });
+  const splitSuper = splitWorkspaceNav(sup, { instanceAdmin: true });
+  const systemHrefs = splitSuper.system.map((i) => i.href);
+  for (const href of ["/admin/analytics", "/admin/audit", "/admin/email", "/admin/settings"]) {
+    check(`super System door holds ${href}`, systemHrefs.includes(href), systemHrefs.join(","));
+  }
+  check("System doors are not in More tools or workspace doors",
+    ![...splitSuper.more, ...splitSuper.doors].some((i) => systemHrefs.includes(i.href)));
+  // Even if instance entries somehow reached a cohort nav, the split
+  // withholds the whole System section from a non-instance admin.
+  const leaked = splitWorkspaceNav(sup, { instanceAdmin: false });
+  check("non-instance split withholds System even from a full nav", leaked.system.length === 0);
+}
+if (failures) { console.log(`test:admin-nav — ${failures} failure(s)`); process.exit(1); }
+console.log("test:admin-nav — gates hold per role; System section is super-only and outside the workspace doors");

@@ -31,6 +31,9 @@ interface AdminPageFrameProps {
    *  false only for a single small badge that belongs beside the title. */
   stackActions?: boolean;
   eyebrow?: React.ReactNode;
+  /** "instance" = a System surface outside the batch workspace: the
+   *  breadcrumb root and eyebrow name the instance, never the batch. */
+  scope?: "workspace" | "instance";
   children: React.ReactNode;
 }
 
@@ -42,6 +45,7 @@ export function AdminPageFrame({
   actions,
   stackActions = true,
   eyebrow,
+  scope = "workspace",
   children,
 }: AdminPageFrameProps) {
   const { t } = useI18n();
@@ -49,10 +53,14 @@ export function AdminPageFrame({
   // The batch is the breadcrumb root and the eyebrow on every workspace
   // page, so scope is visible in the page itself — not only in the top
   // bar switcher. Pages that pass their own trail keep it after the root.
-  const batchLabel = workspace?.status === "ready" ? workspace.label : null;
-  const trail: AdminBreadcrumb[] = batchLabel
+  const batchLabel = scope === "workspace" && workspace?.status === "ready" ? workspace.label : null;
+  const systemLabel = scope === "instance" ? t("admin.workspace.system") : null;
+  const rootLabel = batchLabel ?? systemLabel;
+  const trail: AdminBreadcrumb[] = rootLabel
     ? [
-        { label: batchLabel, href: withCohortParam("/admin/dashboard", workspace?.selected ?? null) },
+        batchLabel
+          ? { label: batchLabel, href: withCohortParam("/admin/dashboard", workspace?.selected ?? null) }
+          : { label: systemLabel as string },
         ...(breadcrumbs ?? [{ label: title }]),
       ]
     : breadcrumbs ?? [];
@@ -87,7 +95,7 @@ export function AdminPageFrame({
           </nav>
         )}
         <PageHeader
-          eyebrow={batchLabel ? <span dir="auto">{batchLabel}</span> : eyebrow}
+          eyebrow={rootLabel ? <span dir="auto">{rootLabel}</span> : eyebrow}
           inline={!!inlineIcon}
           inlineIcon={inlineIcon}
           title={title}
