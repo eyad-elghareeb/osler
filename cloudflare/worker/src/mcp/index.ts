@@ -14,7 +14,7 @@ import { ledgerFrom, type OpLedger } from "../backfill-scope";
 import { safeParseJSON } from "../http";
 import { SERVER_NAME, SERVER_VERSION } from "./instructions";
 import { ERR_PARSE, handleRpc, MAX_BODY_BYTES } from "./rpc";
-import type { McpCtx } from "./tools";
+import type { ContentDeleteClaim, McpCtx } from "./tools";
 
 export { AccountDeletionRefused, deletionGuardSql, insertUnlessDeleting, TOKEN_PREFIX, verifyApiToken, touchToken, revokeApiTokens, revokePendingCredentials } from "./auth";
 export { SERVER_NAME, SERVER_VERSION };
@@ -44,7 +44,7 @@ export interface McpHost {
   validateContent(contentType: string, parsed: unknown): string[];
   publishObject?(env: any, objectId: string, reviewerId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean; requireStatus?: string }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assetsCopied?: number; assetsFailed?: number; assetsTruncated?: boolean; assetsSkipped?: number; assetsFailedKeys?: string[] }>;
   unpublishObject?(env: any, objectId: string, actorId: string): Promise<{ ok: boolean }>;
-  deleteObject?(env: any, objectId: string, actorId: string): Promise<{ ok: boolean }>;
+  deleteObject?(env: any, objectId: string, actorId: string, claim?: ContentDeleteClaim): Promise<{ ok: boolean; gone?: boolean }>;
   updateManifestIncremental?(env: any, category: string, touchedPaths?: string[], ledger?: OpLedger): Promise<any>;
   regenerateManifestScope?(env: any, category: string, scopeFolder: string, preloaded?: Map<string, string>, ledger?: OpLedger): Promise<{ manifest: any; partial: boolean; staleFolders: string[]; listingTruncated?: boolean }>;
   getConfig?(env: any): Promise<any>;
@@ -203,7 +203,7 @@ export function createMcpCtx(args: {
     validateContent: host.validateContent,
     publishObject: host.publishObject ? (objectId, targetPath, opts) => host.publishObject!(env, objectId, auth.userId, targetPath, opts) : undefined,
     unpublishObject: host.unpublishObject ? (objectId) => host.unpublishObject!(env, objectId, auth.userId) : undefined,
-    deleteObject: host.deleteObject ? (objectId) => host.deleteObject!(env, objectId, auth.userId) : undefined,
+    deleteObject: host.deleteObject ? (objectId, claim) => host.deleteObject!(env, objectId, auth.userId, claim) : undefined,
     updateManifestIncremental: host.updateManifestIncremental ? (category, paths) => host.updateManifestIncremental!(env, category, paths, mcpLedger) : undefined,
     regenerateManifestScope: host.regenerateManifestScope ? (category, folder, preloaded) => host.regenerateManifestScope!(env, category, folder, preloaded, mcpLedger) : undefined,
     getConfig: host.getConfig ? () => host.getConfig!(env) : undefined,

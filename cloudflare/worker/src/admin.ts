@@ -25,7 +25,7 @@ import { ADOPT_IMAGE_LIMIT, adoptOneBackfillFile } from "./backfill-adopt";
 import { BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, copyPageSize, escapeLike, ledgerFrom, listingPageCap, opReserve, parseBackfillScope, parseCopyPrefix, type OpLedger } from "./backfill-scope";
 import { WORKER_CONFIG_KEY, invalidateWorkerConfigCache, mutateWorkerConfig, readConfigForRequest, resetCacheFlags } from "./caching";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
-import { CATEGORY_TYPE_TO_TYPE, COPY_MARKER_FILE, PACK_ASSET_FOLDERS, adoptInsertStmt, claimPublish, countInserted, deleteManagedBase, finishPublishClaim, lastAssetCopyReports, hybridPublish, propagateContentWrite, publishContentObject, r2Draft, r2Pending, r2Published, r2Put, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, revertPublishClaim, staleManifestFolders, updateManifestIncremental, writeImportAssetsHttp } from "./content";
+import { CATEGORY_TYPE_TO_TYPE, COPY_MARKER_FILE, PACK_ASSET_FOLDERS, adoptInsertStmt, claimPublish, countInserted, deleteContentObject, deleteManagedBase, finishPublishClaim, lastAssetCopyReports, hybridPublish, propagateContentWrite, publishContentObject, r2Draft, r2Pending, r2Published, r2Put, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, revertPublishClaim, staleManifestFolders, updateManifestIncremental, writeImportAssetsHttp } from "./content";
 import { abandonContentRestore, backupChunk, contentBackupWarnings, listContentBackups, restoreContentBackup, startContentBackup, verifyContentBackup } from "./content-backup";
 import { batchBackupKey, planUndo, type BatchItemFacts, undoCategories } from "./content-batch-undo";
 import { DRY_RUN_ITEM_LIMIT, dryRunContent, dryRunVerdict, stagedRelative, type StagedFacts } from "./content-pipeline";
@@ -4633,21 +4633,25 @@ function parseAuditDetail(raw: unknown): unknown {
       }
       if (request.method === "DELETE" && !action) {
         if (!canPublishObject && (obj.created_by !== session.user.id || obj.status === "published")) return forbidden();
-        // Snapshot before deletion — needed for the manifest rebuild below.
-        const pubKey = obj.published_r2_key;
-        if (obj.r2_key_base) await deleteManagedBase(env, obj.r2_key_base);
-        // Remove the student-facing hybrid copy so a deleted object stops
-        // being served from content-files/.
-        if (pubKey && env.CONTENT) {
-          try { await env.CONTENT.delete(pubKey); } catch (e) { console.error("delete r2 cleanup failed:", e); }
-        }
-        await env.DB.prepare("DELETE FROM content_objects WHERE id = ?").bind(objectId).run();
-        if (pubKey && pubKey.startsWith("content-files/")) {
-          const rel = pubKey.slice("content-files/".length);
-          const cat = rel.split("/")[0];
-          if (cat && Object.hasOwn(CATEGORY_TYPE_MAP, cat)) {
-            try { await updateManifestIncremental(env, cat, [rel]); } catch (e) { try { await regenerateManifestForCategory(env, cat); } catch {} }
-          }
+        // Claim the row this authorization read before any byte goes
+        // (deleteContentObject): deleting the managed base and the
+        // student file first, then the row unguarded, let an author
+        // racing a publish delete the published pack and a publisher
+        // racing a republish orphan the new student file. A non-
+        // publisher's limits ride in the claim; a publisher's cohort
+        // is the row's own (a legacy NULL cohort keeps the snapshot
+        // guard alone).
+        const deleted = await deleteContentObject(env, objectId, session.user.id, {
+          snapshot: obj,
+          ...(typeof obj.cohort_id === "string" && obj.cohort_id ? { cohortId: obj.cohort_id } : {}),
+          ...(canPublishObject ? {} : { ownerId: session.user.id, unpublishedOnly: true }),
+        });
+        if (!deleted.ok && deleted.gone) return json({ error: "Content not found" }, 404, origin, log);
+        if (!deleted.ok) {
+          return json(
+            { error: "This pack changed since you read it. Reload it and re-apply your delete.", code: "content_changed" },
+            409, origin, log,
+          );
         }
         await auditLog(env, session.user.id, "delete_content", objectId, { title: obj.title }, log);
         return json({ ok: true }, 200, origin, log);

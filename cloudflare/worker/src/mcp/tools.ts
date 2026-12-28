@@ -166,7 +166,7 @@ export interface McpCtx {
   validateContent(contentType: string, parsed: unknown): string[];
   publishObject?(objectId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean; requireStatus?: string }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assetsCopied?: number; assetsFailed?: number; assetsTruncated?: boolean; assetsSkipped?: number; assetsFailedKeys?: string[] }>;
   unpublishObject?(objectId: string): Promise<{ ok: boolean }>;
-  deleteObject?(objectId: string): Promise<{ ok: boolean }>;
+  deleteObject?(objectId: string, claim?: ContentDeleteClaim): Promise<{ ok: boolean; gone?: boolean }>;
   updateManifestIncremental?(category: string, touchedPaths?: string[]): Promise<any>;
   regenerateManifestScope?(category: string, scopeFolder: string, preloaded?: Map<string, string>): Promise<{ manifest: any; partial: boolean; staleFolders: string[]; listingTruncated?: boolean }>;
   getConfig?(): Promise<any>;
@@ -314,6 +314,53 @@ async function loadOwnedObject(ctx: McpCtx, id: unknown, allowPublished = false,
   }
   return obj;
 }
+
+/** The row a delete authorized against, plus a non-admin's limits —
+ *  the host's deleteContentObject claim, spelled here so the tool
+ *  registry needs no import from content.ts. */
+export interface ContentDeleteClaim {
+  snapshot?: any;
+  ownerId?: string;
+  unpublishedOnly?: boolean;
+  cohortId?: string;
+}
+
+function deleteClaimFor(ctx: McpCtx, obj: any): ContentDeleteClaim {
+  if (ctx.scope === "admin") return { snapshot: obj };
+  const rowCohort = typeof obj.cohort_id === "string" && obj.cohort_id.trim() ? obj.cohort_id.trim() : DEFAULT_COHORT;
+  return { snapshot: obj, ownerId: ctx.userId, unpublishedOnly: true, cohortId: rowCohort };
+}
+
+/** Claim the row before deleting bytes, on the host path and the
+ *  fallback alike: the delete used to remove the student file first
+ *  and the row unguarded, so a publish landing since loadOwnedObject
+ *  was deleted by the very author it had just locked out. */
+async function claimDelete(ctx: McpCtx, obj: any): Promise<{ ok: boolean; gone?: boolean }> {
+  const claim = deleteClaimFor(ctx, obj);
+  if (ctx.deleteObject) return ctx.deleteObject(obj.id, claim);
+  const claimed = await ctx.env.DB.prepare(
+    `DELETE FROM content_objects
+      WHERE id = ? AND status IS ? AND created_by IS ? AND cohort_id IS ?
+        AND r2_key_base IS ? AND published_r2_key IS ?`,
+  ).bind(
+    obj.id,
+    obj.status ?? null,
+    obj.created_by ?? null,
+    obj.cohort_id ?? null,
+    obj.r2_key_base ?? null,
+    obj.published_r2_key ?? null,
+  ).run();
+  if (Number((claimed as any)?.meta?.changes ?? 0) === 0) {
+    const current = await ctx.env.DB.prepare("SELECT id FROM content_objects WHERE id = ?")
+      .bind(obj.id).first().catch(() => null);
+    return current ? { ok: false } : { ok: false, gone: true };
+  }
+  if (obj.published_r2_key) await ctx.r2Delete(obj.published_r2_key).catch(() => {});
+  return { ok: true };
+}
+
+const deleteRefusal = (gone?: boolean) =>
+  gone ? "Content object not found" : "This pack changed since you read it — re-read it before deleting";
 
 /** Whether this caller may see a pack's unpublished slots (draft/pending).
  *  Published status makes the PUBLISHED body readable by any authoring
@@ -3019,13 +3066,8 @@ export const TOOLS: ToolDef[] = [
         args,
         `Permanently delete content object "${obj.title ?? obj.id}" (${obj.content_type}, status: ${obj.status}) and every stored file${obj.published_r2_key ? `, including the student-facing ${obj.published_r2_key}` : ""}. Student manifests will be pruned.`,
       );
-      if (ctx.deleteObject) {
-        await ctx.deleteObject(obj.id);
-      } else {
-        const pubKey = obj.published_r2_key;
-        if (pubKey) await ctx.r2Delete(pubKey).catch(() => {});
-        await ctx.env.DB.prepare("DELETE FROM content_objects WHERE id = ?").bind(obj.id).run();
-      }
+      const deleted = await claimDelete(ctx, obj);
+      if (!deleted.ok) throw new ToolError(deleteRefusal(deleted.gone));
       await ctx.audit("mcp_delete_object", obj.id, { title: obj.title, via: "mcp" });
       return { ok: true, deletedId: obj.id };
     },
@@ -3074,16 +3116,18 @@ export const TOOLS: ToolDef[] = [
       );
       const deleted: string[] = [];
       for (const obj of deletable) {
-        if (ctx.deleteObject) {
-          await ctx.deleteObject(obj.id);
-        } else {
-          if (obj.published_r2_key) await ctx.r2Delete(obj.published_r2_key).catch(() => {});
-          await ctx.env.DB.prepare("DELETE FROM content_objects WHERE id = ?").bind(obj.id).run();
+        // A row that moved since the damage report is skipped inline,
+        // like a published item for a non-admin — never deleted under
+        // the stale authorization, never aborting the rest.
+        const claimed = await claimDelete(ctx, obj);
+        if (!claimed.ok) {
+          skipped.push({ id: obj.id, error: deleteRefusal(claimed.gone) });
+          continue;
         }
         await ctx.audit("mcp_delete_object", obj.id, { title: obj.title, via: "mcp" });
         deleted.push(obj.id);
       }
-      return { ok: true, deleted, skipped };
+      return { ok: deleted.length > 0, deleted, skipped };
     },
   },
   {
