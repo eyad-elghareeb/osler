@@ -78,9 +78,9 @@ describe("GET /v1/admin/ai/usage/daily", () => {
     const body = (await (await handleAiRoutes(ctx))!.json()) as any;
     expect(body.days[13].usd).toBeCloseTo(2.5, 5);
     // The cap enforces this prefix; the chart reads the same one.
-    expect(reads.every((read) => read.prefix === "ai_cost_micros_inst:" || read.prefix === "ai_tokens_inst:")).toBe(true);
+    expect(reads.every((read) => ["ai_cost_micros_inst:", "ai_tokens_inst:", "ai_tokens_own:"].includes(read.prefix))).toBe(true);
     // One grouped scan per prefix for the whole window, not one per day.
-    expect(reads).toHaveLength(2);
+    expect(reads).toHaveLength(3);
   });
 
   it("carries the daily cap so the bar has a line to reach", async () => {
