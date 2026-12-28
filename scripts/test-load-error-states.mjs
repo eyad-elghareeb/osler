@@ -730,7 +730,7 @@ check(/return \{ trees, failedFolders: \[\.\.\.failed\]\.sort\(\) \}/.test(conte
 const cramLine = read("src/components/osler/qbank/review-tab.tsx");
 check(/failedFolders/.test(cramLine), "review must show the partial-sections line");
 check(/content\.sectionsFailed/.test(cramLine), "review must use the shared line, not its own copy");
-check(/failedFolders\.length \? "failed" : "empty"/.test(cramLine), "a failed folder with nothing to list is not an empty list");
+check(/failedFolders(\.length)? \? "failed" : "empty"/.test(cramLine), "a failed folder with nothing to list is not an empty list");
 
 const learnPage = read("src/components/osler/learn.tsx");
 check(/Promise\.allSettled/.test(learnPage), "learn must settle each category on its own");

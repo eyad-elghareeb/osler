@@ -882,6 +882,8 @@ export const en = {
     "review.expandWhy": "Full explanation",
     "review.collapseWhy": "Show less",
     "review.toggleGroup": "Show or hide {group}",
+    "review.showMore": "Show more questions",
+    "review.showing": "Showing {shown} of {total} — scroll or use the button for more",
     "qbank.home.tabExams": "Exams",
     "qbank.home.empty": "No content packs available yet.",
     "qbank.home.start": "Start",
