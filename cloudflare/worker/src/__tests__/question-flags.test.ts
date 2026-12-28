@@ -156,6 +156,23 @@ describe("flag lifecycle", () => {
     expect(rows[0].answered).toBe(140);
   });
 
+  it("notification dedupes per creation and pending counts accumulate", async () => {
+    // No VAPID in the test env: the alert cannot send, so it must
+    // accumulate as pending rather than vanish.
+    const first = await recordSuspiciousQuestions({ DB: db() }, [candidate()], { now: NOW });
+    expect(first.created).toBe(1);
+    expect(first.pendingNotification).toBe(1);
+    const again = await recordSuspiciousQuestions(
+      { DB: db() }, [candidate({ answered: 200, attempts: 200, correct: 6 })], { now: NOW + 1000 },
+    );
+    expect(again.created).toBe(0);
+    expect(again.pendingNotification).toBe(0);
+    const state = await db().prepare(
+      "SELECT pending_count FROM question_flag_notify_state WHERE cohort_id = 'batch-a'",
+    ).first();
+    expect(state.pending_count).toBe(1);
+  });
+
   it("a false positive stays hidden forever, whatever the stats do", async () => {
     await recordSuspiciousQuestions({ DB: db() }, [candidate()], { now: NOW, notify: false });
     const [row] = await listQuestionFlags(db(), { pairs: null, statuses: ["open"] });

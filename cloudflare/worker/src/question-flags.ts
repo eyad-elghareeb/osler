@@ -667,21 +667,34 @@ async function notifyQuestionFlagGroup(
     ).bind(group.count, group.cohortId, group.semesterId).run();
     return { notified: 0, pending: group.count };
   }
-  const claim = await db.prepare(
-    `UPDATE question_flag_notify_state
-        SET last_notified_at = ?, pending_count = 0
-      WHERE cohort_id = ? AND semester_id = ? AND last_notified_at <= ?
-      RETURNING pending_count`,
-  ).bind(stamp, group.cohortId, group.semesterId, stamp - QUESTION_FLAG_NOTIFY_WINDOW_MS)
-    .first<{ pending_count: number }>();
-  if (!claim) {
+  // Claim the window with a compare-and-swap on the row as read, so
+  // the pending count that rides this push is the one actually
+  // cleared (RETURNING would hand back the post-update 0).
+  const state = await db.prepare(
+    `SELECT last_notified_at, pending_count FROM question_flag_notify_state
+      WHERE cohort_id = ? AND semester_id = ?`,
+  ).bind(group.cohortId, group.semesterId)
+    .first<{ last_notified_at: number; pending_count: number }>();
+  const lastNotified = Number(state?.last_notified_at) || 0;
+  const pendingBefore = Number(state?.pending_count) || 0;
+  let claimed = false;
+  if (lastNotified <= stamp - QUESTION_FLAG_NOTIFY_WINDOW_MS) {
+    const claim = await db.prepare(
+      `UPDATE question_flag_notify_state
+          SET last_notified_at = ?, pending_count = 0
+        WHERE cohort_id = ? AND semester_id = ?
+          AND last_notified_at = ? AND pending_count = ?`,
+    ).bind(stamp, group.cohortId, group.semesterId, lastNotified, pendingBefore).run();
+    claimed = (claim.meta?.changes ?? 0) > 0;
+  }
+  if (!claimed) {
     await db.prepare(
       `UPDATE question_flag_notify_state SET pending_count = pending_count + ?
         WHERE cohort_id = ? AND semester_id = ?`,
     ).bind(group.count, group.cohortId, group.semesterId).run();
     return { notified: 0, pending: group.count };
   }
-  const total = group.count + (Number(claim.pending_count) || 0);
+  const total = group.count + pendingBefore;
   const sent = await notifyAdmins(env, "questionFlagged", {
     cohortId: group.cohortId || null,
     semesterId: group.semesterId || null,
@@ -689,7 +702,17 @@ async function notifyQuestionFlagGroup(
     navigate: "/admin/question-flags/",
     fetchFn,
   });
-  return { notified: sent.sent > 0 ? total : 0, pending: sent.sent > 0 ? 0 : total };
+  if (sent.sent === 0) {
+    // Nobody could be reached (no subscription, toggles off): the
+    // count goes back to pending instead of being silently dropped,
+    // and rides the next window's push.
+    await db.prepare(
+      `UPDATE question_flag_notify_state SET pending_count = pending_count + ?
+        WHERE cohort_id = ? AND semester_id = ?`,
+    ).bind(total, group.cohortId, group.semesterId).run();
+    return { notified: 0, pending: total };
+  }
+  return { notified: total, pending: 0 };
 }
 
 /* ── Incremental checks (touched items only) ─────────────────────────── */
