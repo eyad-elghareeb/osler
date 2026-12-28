@@ -729,6 +729,13 @@ export function rebindScope<T extends { CONTENT?: R2Bucket; CONTENT_SHARED?: R2B
   cohortId: string,
   semesterId: string | null,
 ): TenantEnv<T> & { SEMESTER: string | null; WORKSPACE_EXPLICIT?: boolean; WORKSPACE_NAMED?: boolean } {
+  // A hand-built host (direct handler tests, cron) hands over the raw
+  // bucket with no bound cohort: its keys already are the row's keys,
+  // and prefixing them would aim at a tenant nobody wrote. The seam
+  // always binds a scoped view, so this never fires on a real request.
+  if (env.CONTENT && rawBucket(env.CONTENT) === env.CONTENT && (env as { COHORT?: string }).COHORT === undefined) {
+    return { ...env, SEMESTER: semesterId } as ReturnType<typeof rebindScope<T>>;
+  }
   const raw = env.CONTENT ? { ...env, CONTENT: rawBucket(env.CONTENT), CONTENT_SHARED: undefined } : env;
   return withScope(raw, {
     cohortId,
