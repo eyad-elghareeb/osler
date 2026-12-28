@@ -72,6 +72,20 @@ for (const id of catalogIds) {
   check(renderedIds.has(id), `renderSection has no case for "${id}"`);
 }
 
+// --- the admin AI section is one section with tabs, like the student's ---
+const adminPage = read("src/app/admin/settings/page.tsx");
+for (const [alias, tab] of [["aiProviders", "instance"], ["apiTokens", "agents"]]) {
+  check(
+    new RegExp(`${alias}: "${tab}"`).test(adminPage),
+    `admin ?section=${alias} must resolve to the AI section's ${tab} tab`,
+  );
+  check(
+    !new RegExp(`\{ id: "${alias}"`).test(adminPage),
+    `admin "${alias}" is a tab now, not a rail section`,
+  );
+}
+check(/AdminAiHubSection/.test(adminPage), "admin settings must render the consolidated AI hub");
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} settings-section problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);

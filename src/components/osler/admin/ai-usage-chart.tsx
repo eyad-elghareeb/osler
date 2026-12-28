@@ -25,6 +25,7 @@ export interface UsageDay {
   day: string;
   usd: number;
   tokens: number;
+  ownTokens?: number;
 }
 
 interface Props {
@@ -121,7 +122,8 @@ export function AiUsageChart({ days, capUsdPerDay }: Props) {
         <h3 className="text-sm font-semibold">{t("admin.ai.usage.title")}</h3>
         <p className="text-[11px] tabular-nums text-muted-foreground">
           {t("admin.ai.usage.total", { value: iso(money(total)) })}
-          {today ? ` · ${t("admin.ai.usage.tokens", { value: iso(String(today.tokens)) })}` : ""}
+          {today ? ` · ${t("admin.ai.usage.tokens", { value: iso(today.tokens.toLocaleString()) })}` : ""}
+          {today?.ownTokens ? ` · ${t("admin.ai.usage.ownTokens", { value: iso(today.ownTokens.toLocaleString()) })}` : ""}
         </p>
       </div>
       <p className="text-xs text-muted-foreground">{t("admin.ai.usage.desc")}</p>
