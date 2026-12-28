@@ -35,6 +35,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { formatNumber } from "@/lib/number-format";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { FormField } from "@/components/osler/ui-primitives";
 import { aiApi, configSectionPatch, type AiCapsState } from "@/components/osler/admin/admin-api";
@@ -454,7 +455,7 @@ export function AiProviderSettingsSection() {
       (entry) =>
         entry.id === current ||
         !query ||
-        entry.label.toLowerCase().includes(query) ||
+        (entry.label ?? "").toLowerCase().includes(query) ||
         entry.id.toLowerCase().includes(query),
     );
     const groups = new Map<string, AiCatalogModel[]>();
@@ -567,7 +568,7 @@ export function AiProviderSettingsSection() {
           const visible = found.filter(
             (entry) =>
               !query ||
-              entry.label.toLowerCase().includes(query) ||
+              (entry.label ?? "").toLowerCase().includes(query) ||
               entry.model.toLowerCase().includes(query),
           );
           const updateProvider = (patch: Partial<CustomProvider>) =>
@@ -1547,7 +1548,7 @@ export function AiKeySettingsSection() {
         <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
           <div>
             <div className="text-xs text-muted-foreground">{t("settings.aiKeys.tokensToday")}</div>
-            <div className="font-semibold tabular-nums">{(usage?.today.tokens ?? 0).toLocaleString()}</div>
+            <div className="font-semibold tabular-nums">{formatNumber(usage?.today.tokens ?? 0)}</div>
           </div>
           <div>
             <div className="text-xs text-muted-foreground">{t("settings.aiKeys.callsToday")}</div>
@@ -1557,22 +1558,22 @@ export function AiKeySettingsSection() {
           </div>
           <div>
             <div className="text-xs text-muted-foreground">{t("settings.aiKeys.inputTokens")}</div>
-            <div className="font-semibold tabular-nums">{(usage?.today.inputTokens ?? 0).toLocaleString()}</div>
+            <div className="font-semibold tabular-nums">{formatNumber(usage?.today.inputTokens ?? 0)}</div>
           </div>
           <div>
             <div className="text-xs text-muted-foreground">{t("settings.aiKeys.outputTokens")}</div>
-            <div className="font-semibold tabular-nums">{(usage?.today.outputTokens ?? 0).toLocaleString()}</div>
+            <div className="font-semibold tabular-nums">{formatNumber(usage?.today.outputTokens ?? 0)}</div>
           </div>
           <div>
             <div className="text-xs text-muted-foreground">{t("settings.aiKeys.cachedTokens")}</div>
-            <div className="font-semibold tabular-nums">{(usage?.today.cachedInputTokens ?? 0).toLocaleString()}</div>
+            <div className="font-semibold tabular-nums">{formatNumber(usage?.today.cachedInputTokens ?? 0)}</div>
           </div>
           <div>
             <div className="text-xs text-muted-foreground">{t("settings.aiKeys.fundingSplit")}</div>
             <div className="font-semibold tabular-nums">
               {t("settings.aiKeys.fundingSplitValue", {
-                instance: (usage?.today.instanceTokens ?? 0).toLocaleString(),
-                own: (usage?.today.ownTokens ?? 0).toLocaleString(),
+                instance: formatNumber(usage?.today.instanceTokens ?? 0),
+                own: formatNumber(usage?.today.ownTokens ?? 0),
               })}
             </div>
           </div>
@@ -1590,12 +1591,12 @@ export function AiKeySettingsSection() {
                   <span className="font-medium">{t(`settings.aiKeys.feature.${entry.feature}` as never)}</span>
                   <span className="tabular-nums text-muted-foreground">
                     {t("settings.aiKeys.featureTokens", {
-                      tokens: (entry.instanceTokens + entry.ownTokens).toLocaleString(),
+                      tokens: formatNumber(entry.instanceTokens + entry.ownTokens),
                     })}
                     {entry.allowance
                       ? ` · ${t("settings.aiKeys.featureAllowance", {
-                          used: entry.instanceTokens.toLocaleString(),
-                          tokens: entry.allowance.tokensPerDay.toLocaleString(),
+                          used: formatNumber(entry.instanceTokens),
+                          tokens: formatNumber(entry.allowance.tokensPerDay),
                         })}`
                       : ""}
                   </span>
