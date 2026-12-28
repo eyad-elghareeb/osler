@@ -518,6 +518,7 @@ Admin → Batches & semesters (`/admin/cohorts`), backed by the registry:
 | `POST /v1/admin/cohorts/<id>/semesters` | `{ slug, label?, … }`; the global semester id defaults to `<cohort>-<slug>` |
 | `PATCH /v1/admin/semesters/<id>` | same editable fields as a cohort |
 | `GET /v1/cohorts` | public guest-picker list: only active, listed, guest-open cohorts/semesters |
+| `GET /v1/auth/signup-cohorts` | public signup-picker list: active, listed **batches** (never groups) with their active, listed semesters; guest-open does not gate enrolment |
 
 An invite carries both halves of enrolment: `POST /v1/admin/invites`
 accepts `{ cohortId, semesterId? }`, validated against the registry (the
@@ -535,6 +536,42 @@ an existing account never spends one. Migration
 `0051_invite_semester_and_cohort_repair.sql` adds `invites.semester_id`
 and repairs `content_objects` rows whose `cohort_id` was written as the
 published key by the adopt path's off-by-one bind.
+
+## Choosing a batch at signup
+
+Without an invite, the student picks their own batch on the register
+form (`cohortId` / `semesterId` on `POST /v1/auth/register`, planned by
+`planSignupChoice` in `cohort-admin.ts`). The semester is optional —
+whole-batch, like the guest picker — and must be on offer inside the
+chosen batch. The cases are deliberate: no listed batch hides the
+picker and lands in `default` as before; exactly one listed batch
+arrives pre-picked and an older client naming none takes it; several
+listed batches refuse a registration that names none
+(`cohort_required`) rather than guessing a student's year. A pick that
+is not on offer — a group cohort, an archived or unlisted batch, a
+semester of another batch — refuses, and a pick beside an invite code
+that names a different batch or semester refuses without spending the
+code. Unlisting `default` is how an instance with real batches takes it
+off the picker without touching anyone already in it. The membership
+lands as the primary (`source = 'self'`), the semester pointers
+(`users.semester_id`, `user_cohorts.semester_id`, `user_semesters`) are
+written together, and the first session stands in the chosen batch.
+
+Google sign-up carries the same pick: the register form's choice rides
+the OAuth state (`oauth_states.signup_cohort_id` /
+`signup_semester_id`, migration `0072_oauth_state_signup_cohort.sql`)
+and the callback re-checks it against the registry before creating the
+account, refusing with `cloudAuthError=cohort` when the pick is missing
+between several batches or no longer on offer. An existing account
+signing in is untouched by the pick, exactly as it is by an invite.
+
+Changing a student's batch later stays the admin checklist's job (below):
+replacing the batch moves live sessions standing in it onto the new
+primary and clears a switched-to semester that no longer belongs;
+moving only the primary flag repoints `users.semester_id` at the new
+primary membership's semester while leaving the live session where the
+student is studying. Progress and results stay keyed to the cohort they
+were earned in — a move never carries scores across.
 
 ## Semester isolation, proven on the TEST shape
 

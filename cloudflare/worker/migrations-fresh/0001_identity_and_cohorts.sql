@@ -489,12 +489,15 @@ CREATE INDEX auth_identities_user ON auth_identities(user_id);
 
 -- OAuth state carries the invite it arrived with, so a Google sign-up through
 -- an invite link lands in the invite's cohort exactly as a password sign-up
--- does.
+-- does. It also carries the batch/semester a new student picked on the
+-- register form (0071 on the upgraded chain), re-checked at the callback.
 CREATE TABLE oauth_states (
   state       TEXT PRIMARY KEY,
   nonce       TEXT NOT NULL,
   return_to   TEXT NOT NULL,
   invite_id   TEXT REFERENCES invites(id) ON DELETE SET NULL,
+  signup_cohort_id   TEXT,
+  signup_semester_id TEXT,
   expires_at  INTEGER NOT NULL,
   created_at  INTEGER NOT NULL
 );

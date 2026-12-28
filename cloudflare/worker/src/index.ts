@@ -95,7 +95,7 @@ import { SESSION_BEAT_INTERVAL_MS, requireUser, writeSessionHeartbeat } from "./
 import { resolveSessionCohort, SessionScopeRefused } from "./session-scope";
 import { mintRefreshToken } from "./refresh-tokens";
 import { setStudentSemester, syncMembership, syncSemester } from "./scope-sync";
-import { readGuestCohorts, readUserMemberships } from "./cohort-admin";
+import { planSignupChoice, readGuestCohorts, readSignupCohorts, readUserMemberships } from "./cohort-admin";
 import { UNAUTH_WRITE_SESSION_RESERVE, unauthWriteDailyCapFor, guestWriteCounter, contentAccessGranted } from "./shared/access";
 import { r2Get } from "./shared/r2";
 import {
@@ -1123,7 +1123,7 @@ function adminPush(ctx: ExecutionContext, env: Env, kind: AdminPushEvent, input:
   ctx.waitUntil(notifyAdmins(env, kind, input).catch(() => {}));
 }
 
-async function googleUser(env: Env, claims: any, cohortId: string = "default", semesterId: string | null = null, onRegistered?: (user: UserRow) => void): Promise<UserRow | null> {
+async function googleUser(env: Env, claims: any, cohortId: string = "default", semesterId: string | null = null, source: "invite" | "self" = "self", onRegistered?: (user: UserRow) => void): Promise<UserRow | null> {
   const existingIdentity = await env.DB.prepare("SELECT u.* FROM auth_identities i JOIN users u ON u.id = i.user_id WHERE i.provider = 'google' AND i.provider_subject = ?").bind(claims.sub).first<UserRow>();
   if (existingIdentity) return existingIdentity;
   let user = await env.DB.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE").bind(claims.email.toLowerCase()).first<UserRow>();
@@ -1160,7 +1160,7 @@ async function googleUser(env: Env, claims: any, cohortId: string = "default", s
       user = (await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<UserRow>())!;
       // The seam resolves from memberships, not the legacy column this
       // insert stamped — without the row, the first login is refused.
-      await syncMembership(env.DB, { userId, cohortId: cohortId || "default", source: semesterId ? "invite" : "self", nowMs: now() });
+      await syncMembership(env.DB, { userId, cohortId: cohortId || "default", source, nowMs: now() });
       if (semesterId) await syncSemester(env.DB, { userId, cohortId: cohortId || "default", semesterId, nowMs: now() });
       onRegistered?.(user);
     }
@@ -1511,12 +1511,16 @@ export default {
       }
 
       // ── The guest picker: which batches/semesters a guest may enter ──
+      // ── The signup picker: which batches a new account may choose ──
       // Same edge treatment: the registry read is three D1 queries and the
       // answer is public and identical for every guest, yet it ran per
       // login-screen load. 60s matches the max-age the route already
       // promised browsers; a cohort an admin just opened surfaces within
-      // that window. Only the miss is metered.
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/v1/cohorts") {
+      // that window. Only the miss is metered. The two lists differ on
+      // purpose (cohort-admin.ts): guest-open gates the guest door, not
+      // enrolment, and only batches — never groups — are a signup pick.
+      if ((request.method === "GET" || request.method === "HEAD") &&
+          (url.pathname === "/v1/cohorts" || url.pathname === "/v1/auth/signup-cohorts")) {
         const result = await servePublicMetadata({
           key: canonicalCacheKey(url.pathname, env.COHORT, env.COHORT_DEFAULT, env.SEMESTER),
           cache: (await getCacheFlags(env)).enabled ? caches.default : undefined,
@@ -1524,7 +1528,11 @@ export default {
           waitUntil: (work) => ctx.waitUntil(work),
           ifNoneMatch: request.headers.get("if-none-match"),
           load: async () => {
-            const body = JSON.stringify({ cohorts: await readGuestCohorts(env.DB) });
+            const body = JSON.stringify({
+              cohorts: url.pathname === "/v1/cohorts"
+                ? await readGuestCohorts(env.DB)
+                : await readSignupCohorts(env.DB),
+            });
             return new Response(body, {
               status: 200,
               headers: {
@@ -2377,10 +2385,10 @@ export default {
         // Stranding JSON on the Worker origin leaves the user mid-sign-in
         // with no way back — when returnTo is valid, send them home with an
         // error flag instead. Only an unusable returnTo keeps the JSON.
-        const startFail = (status: number, error: string): Response => {
+        const startFail = (status: number, error: string, code: "google" | "cohort" = "google"): Response => {
           if (validatedReturnTo && originAllowed(validatedReturnTo.origin, requestOrigins(env))) {
             const rt = returnTo.replace(/\/$/, "");
-            return Response.redirect(`${rt}${rt.includes("?") ? "&" : "/?"}cloudAuthError=google`, 302);
+            return Response.redirect(`${rt}${rt.includes("?") ? "&" : "/?"}cloudAuthError=${code}`, 302);
           }
           return json({ error }, status, origin, log);
         };
@@ -2400,6 +2408,7 @@ export default {
         // id so the callback that creates the account can spend the use. The
         // gate is on creation only — an existing account signs in as before.
         let inviteId: string | null = null;
+        let inviteRow: InviteRow | null = null;
         const submittedInvite = url.searchParams.get("invite") || "";
         if ((await loadAccessSettings(env)).mode === "invite" || submittedInvite.trim()) {
           // A supplied code is validated and parked in open mode too: it
@@ -2408,6 +2417,25 @@ export default {
           const verdict = inviteVerdict(await findInviteByCode(env.DB, submittedInvite), now());
           if (!verdict.usable) return startFail(403, "This instance is invite-only");
           inviteId = verdict.invite.id;
+          inviteRow = verdict.invite;
+        }
+        // The batch picked on the register form rides the state too.
+        // A supplied pick is validated here so a bad one never costs a
+        // round trip to Google; naming none is not refused here — an
+        // existing account signing in owes no pick, and the callback
+        // is where creation is decided.
+        const pickedCohort = url.searchParams.get("cohort") || "";
+        const pickedSemester = url.searchParams.get("semester") || "";
+        let signupChoice: { cohortId: string; semesterId: string | null } | null = null;
+        if (pickedCohort || pickedSemester) {
+          const choice = planSignupChoice({
+            available: await readSignupCohorts(env.DB),
+            cohortId: pickedCohort || undefined,
+            semesterId: pickedSemester || undefined,
+            invite: inviteRow ? { cohortId: inviteRow.cohort_id, semesterId: inviteRow.semester_id ?? null } : null,
+          });
+          if (!choice.ok) return startFail(400, choice.error, "cohort");
+          signupChoice = choice;
         }
         const state = `${id()}${id()}`;
         const nonce = `${id()}${id()}`;
@@ -2418,6 +2446,17 @@ export default {
           // then refuses to create an account (see its invite check) instead of
           // creating one without a key.
           await env.DB.prepare("UPDATE oauth_states SET invite_id = ? WHERE state = ?").bind(inviteId, state).run().catch(() => {});
+        }
+        if (signupChoice && !inviteRow) {
+          // Parked the same way, but a pick that cannot be parked must
+          // refuse here: the callback would read no pick and enrol the
+          // new account in a batch the student never chose.
+          try {
+            await env.DB.prepare("UPDATE oauth_states SET signup_cohort_id = ?, signup_semester_id = ? WHERE state = ?")
+              .bind(signupChoice.cohortId, signupChoice.semesterId, state).run();
+          } catch {
+            return startFail(400, "Choose your batch", "cohort");
+          }
         }
         const authorize = new URL("https://accounts.google.com/o/oauth2/v2/auth");
         authorize.search = new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID || "", redirect_uri: workerCallback(env), response_type: "code", scope: "openid email profile", state, nonce, prompt: "select_account" }).toString();
@@ -2434,7 +2473,7 @@ export default {
         // which would strand the user mid-sign-in with no way back. Prefer the
         // stored return_to (already origin-pinned at /start time); fall back
         // to /login when the state itself is missing or expired.
-        const googleFail = (code: "google" | "email_claimed" | "invite"): Response => {
+        const googleFail = (code: "google" | "email_claimed" | "invite" | "cohort"): Response => {
           const rt = typeof authState?.return_to === "string" ? authState.return_to : "";
           if (rt) {
             const rtHasQuery = rt.includes("?");
@@ -2470,12 +2509,13 @@ export default {
           // and given back if the insert does not happen.
           let claimedInvite: InviteRow | null = null;
           const signInSettings = await loadAccessSettings(env);
+          const accountExists = await googleAccountExists(env.DB, claims);
           {
             const parked = typeof authState.invite_id === "string" && authState.invite_id ? authState.invite_id : "";
             const parkedInvite = parked ? await env.DB.prepare("SELECT * FROM invites WHERE id = ?").bind(parked).first<InviteRow>() : null;
             const gate = googleSignInGate({
               settings: signInSettings,
-              accountExists: await googleAccountExists(env.DB, claims),
+              accountExists,
               parkedInvite,
               nowMs: now(),
             });
@@ -2488,9 +2528,30 @@ export default {
               claimedInvite = gate.invite;
             }
           }
-          const user = await googleUser(env, claims, claimedInvite?.cohort_id, claimedInvite?.semester_id ?? null, (created) =>
+          // Creation without an invite enrols where the register form's
+          // pick said, re-checked against the registry as it stands now
+          // (a batch archived mid-round-trip refuses rather than
+          // enrolling). Naming none between several batches refuses
+          // too — Google is not a way around choosing. An existing
+          // account is untouched by any of this.
+          let enrolCohort = claimedInvite?.cohort_id;
+          let enrolSemester = claimedInvite?.semester_id ?? null;
+          if (!claimedInvite && !accountExists) {
+            const choice = planSignupChoice({
+              available: await readSignupCohorts(env.DB),
+              cohortId: typeof authState.signup_cohort_id === "string" && authState.signup_cohort_id ? authState.signup_cohort_id : undefined,
+              semesterId: typeof authState.signup_semester_id === "string" && authState.signup_semester_id ? authState.signup_semester_id : undefined,
+            });
+            if (!choice.ok) {
+              log.info("google sign-up refused: batch choice", { code: choice.code });
+              return googleFail("cohort");
+            }
+            enrolCohort = choice.cohortId;
+            enrolSemester = choice.semesterId;
+          }
+          const user = await googleUser(env, claims, enrolCohort, enrolSemester, claimedInvite ? "invite" : "self", (created) =>
             adminPush(ctx, env, "userRegistered", {
-              cohortId: claimedInvite?.cohort_id || "default", subjectUserId: created.id, excludeUserId: created.id,
+              cohortId: enrolCohort || "default", subjectUserId: created.id, excludeUserId: created.id,
               detail: String(created.display_name || created.username || ""), navigate: "/admin/users/",
             }));
           if (!user && claimedInvite) {
@@ -2588,6 +2649,24 @@ export default {
           const verdict = inviteVerdict(await findInviteByCode(env.DB, submittedCode), now());
           if (!verdict.usable) return json({ error: INVITE_REFUSED_MESSAGE, code: "invite_required" }, 403, origin, log);
           invite = verdict.invite;
+        }
+        // The batch the student picked on the form — or the invite's,
+        // which decides when a code was supplied. Validated against the
+        // registry here, before the invite use is claimed: a refusal
+        // must not spend a single-use code, and a pick the registry
+        // does not offer (a group, an archived or unlisted batch, a
+        // semester of another batch) must not quietly land in default.
+        // An invite with no pick beside it needs no registry read.
+        const picked = body.cohortId !== undefined && body.cohortId !== null && body.cohortId !== ""
+          || body.semesterId !== undefined && body.semesterId !== null && body.semesterId !== "";
+        const choice = planSignupChoice({
+          available: invite && !picked ? [] : await readSignupCohorts(env.DB),
+          cohortId: body.cohortId,
+          semesterId: body.semesterId,
+          invite: invite ? { cohortId: invite.cohort_id, semesterId: invite.semester_id ?? null } : null,
+        });
+        if (!choice.ok) return json({ error: choice.error, code: choice.code }, 400, origin, log);
+        if (invite) {
           // Take the use BEFORE creating the account: two people racing for the
           // last use of one code cannot both win, and a use that is taken and
           // then fails is given back below.
@@ -2597,15 +2676,15 @@ export default {
         }
         const userId = id(); const password = await passwordHash(body.password);
         try {
-          await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)").bind(userId, username, email, displayName, password.hash, password.salt, syncShardForUserId(userId), now(), now(), invite?.cohort_id || "default").run();
+          await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)").bind(userId, username, email, displayName, password.hash, password.salt, syncShardForUserId(userId), now(), now(), choice.cohortId).run();
         } catch {
           // The account was not created, so the use it claimed goes back: a
           // spent use on a single-use invite is a person who cannot join.
           if (invite) await releaseInviteUse(env.DB, invite.id).catch(() => {});
           return json({ error: "That username or email is already in use" }, 409, origin, log);
         }
-        await syncMembership(env.DB, { userId, cohortId: invite?.cohort_id || "default", source: invite ? "invite" : "self", nowMs: now() });
-        if (invite?.semester_id) await syncSemester(env.DB, { userId, cohortId: invite.cohort_id, semesterId: invite.semester_id, nowMs: now() });
+        await syncMembership(env.DB, { userId, cohortId: choice.cohortId, source: invite ? "invite" : "self", nowMs: now() });
+        if (choice.semesterId) await syncSemester(env.DB, { userId, cohortId: choice.cohortId, semesterId: choice.semesterId, nowMs: now() });
         if (invite) {
           // The audit row outlives the account: the invite spent a use whether
           // or not that person stays.
