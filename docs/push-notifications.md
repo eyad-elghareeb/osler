@@ -12,11 +12,21 @@ Web Push for iPhone/iPad, Android, and desktop. Two student events:
    including mid-fan-out, see below, and including an exam the
    hourly window sweep closes because its `available_until` passed,
    so an exam that opened and closed while the cron gate was off is
-   never announced after the fact). Events land in `push_events` and the
-   hourly cron fans them out to students
-   who left content alerts on and belong to the event's cohort
-   (home cohort or any live `user_cohorts` membership; no cohort =
-   everyone).
+   never announced after the fact). Events land in `push_events` with
+   their (cohort, semester) slice (migration
+   `0076_push_event_semester.sql`) and the hourly cron fans them out
+   to students who left content alerts on and belong to the event's
+   cohort (home cohort or any live `user_cohorts` membership; no
+   cohort = everyone). A semester-stamped pack or exam narrows that
+   to the students whose current pointer in the batch sits in that
+   semester — the membership pointer first, the legacy
+   `users.semester_id` mirror only where the pointer is unset or no
+   membership row exists; having merely opened a semester
+   (`user_semesters`) does not count, and a left membership is not a
+   recipient. A batch-wide event (semester NULL) still reaches the
+   whole batch. The slice is judged at fan-out time, so a student
+   who moved semesters since the publish is judged by where they sit
+   now; subscriptions themselves carry no semester dimension.
 2. **Due-review reminder** — one a day at a time the student chooses
    in Settings → Notifications. There is no default time; the toggle
    stays off until they pick one. The client reports its due count
@@ -123,10 +133,20 @@ on a device first (same subscription as the student events).
    `wrangler secret put VAPID_PRIVATE_KEY` (base64url raw private
    scalar), and `VAPID_SUBJECT` (`mailto:` or `https:` contact).
 3. Apply migrations `0062_push_notifications.sql`,
-   `0065_push_fanout_cursor.sql`, and
-   `0071_admin_push_preferences.sql` (the fan-out reads the
+   `0065_push_fanout_cursor.sql`,
+   `0071_admin_push_preferences.sql`, and
+   `0076_push_event_semester.sql` (the fan-out reads the
    cursor/lease columns 0065 adds, so apply it before deploying the
-   Worker; 0071 self-heals if missed, but apply it anyway).
+   Worker; 0071 self-heals if missed, but apply it anyway). Apply
+   0076 together with the Worker deploy, not long before it: it
+   tombstones pending exam announcements queued without a semester
+   slice (they cannot be narrowed from the core database, and a
+   semester exam among them would otherwise fan out cohort-wide),
+   and an old Worker left running after it would queue new
+   cohort-only exam rows. On a database that has not applied 0076
+   yet, semester events fail closed — they queue nothing rather
+   than fall back to a cohort-wide row — while batch-wide events
+   keep queueing in the old shape.
 4. Deploy, enable notifications on a real device, and send the test
    from Settings → Notifications.
 5. Only after a test push lands on a real device, set
