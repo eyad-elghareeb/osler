@@ -65,8 +65,8 @@ import { MAX_UPLOAD_BYTES, MULTIPART_DEFAULT_PART_BYTES, MULTIPART_MAX_PARTS, MU
 import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
 import { billingSettings, cohortSettings, invalidateWorkerPlan, isPaidPlan, validateInstanceConfig } from "./worker-plan";
 import { loadAccessSettings } from "./request-scope";
-import { grantView, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, parseGrantInput, targetIsCohortMember, ticketCohortPredicate, usersCohortPredicate, type ActorScope } from "./staff-scope";
-import { decideSemesterRequest, isMissingSemesterRequestsTable, listSemesterRequests, pendingSemesterRequestsScope, semesterRequestBatches } from "./semester-requests";
+import { grantView, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, pairClause, parseGrantInput, semesterInCohort, targetInSemester, targetIsCohortMember, ticketScopePredicate, usersPairPredicate, type ActorScope, type ScopePair } from "./staff-scope";
+import { decideSemesterRequest, isMissingSemesterRequestsTable, listSemesterRequests, pendingSemesterRequestsScope, semesterRequestBatches, semesterRequestPairs } from "./semester-requests";
 import { parseWebhookEvents, validGatewayBaseUrl, validWebhookUrl, WEBHOOK_EVENT_NAMES } from "./webhook-url";
 // ─── Admin helpers ───────────────────────────────────────────────────────────
 
@@ -136,8 +136,8 @@ export const AUDIT_VERIFY_PAGE_ROWS = 500;
  *  publish/approve act the capabilities in /v1/admin/me reserve to admins.
  *  Without this, a content_admin could replace a published pack, a manifest
  *  or the announcements object directly and skip review entirely. */
-function uploadKeyspaceRefusal(session: SessionRow, key: string, actor?: ActorScope, cohort?: string): boolean {
-  const mayPublish = actor && cohort ? actor.canPublish(cohort) : isAdmin(session);
+function uploadKeyspaceRefusal(session: SessionRow, key: string, actor?: ActorScope, cohort?: string, semester?: string | null): boolean {
+  const mayPublish = actor && cohort ? actor.canPublish(cohort, semester ?? null) : isAdmin(session);
   return !mayPublish && !key.startsWith("content-staging/");
 }
 
@@ -323,30 +323,30 @@ export async function readAdminStatsCore(db: D1Database, nowMs: number): Promise
 }
 
 /**
- * The same dashboard counts, confined to a batch_admin's batches:
+ * The same dashboard counts, confined to a scoped admin's pairs:
  * people by live membership, content and tickets by their cohort
  * predicates. Guest presence carries no cohort, so a scoped admin
  * reads zero guests rather than the instance's anonymous tier.
  */
-export async function readScopedStatsCore(db: D1Database, nowMs: number, batches: string[]): Promise<AdminStatsCore> {
-  const people = usersCohortPredicate(batches);
-  const tickets = ticketCohortPredicate(batches);
-  const marks = batches.map(() => "?").join(", ") || "NULL";
+export async function readScopedStatsCore(db: D1Database, nowMs: number, pairs: ScopePair[]): Promise<AdminStatsCore> {
+  const people = usersPairPredicate(pairs);
+  const tickets = ticketScopePredicate(pairs);
+  const content = pairClause(pairs, "cohort_id", "semester_id");
   const row = await db.prepare(
     `SELECT
        (SELECT COUNT(*) FROM users WHERE 1 = 1${people.clause}) AS user_count,
        (SELECT COUNT(*) FROM sessions s JOIN users ON users.id = s.user_id
          WHERE s.revoked_at IS NULL AND s.expires_at > ?${people.clause}) AS session_count,
-       (SELECT COUNT(*) FROM content_objects WHERE cohort_id IN (${marks})) AS content_total,
-       (SELECT COUNT(*) FROM content_objects WHERE cohort_id IN (${marks}) AND status = 'pending') AS pending,
-       (SELECT COUNT(*) FROM content_objects WHERE cohort_id IN (${marks}) AND status = 'published') AS published,
-       (SELECT COUNT(*) FROM content_objects WHERE cohort_id IN (${marks}) AND status = 'draft') AS draft,
+       (SELECT COUNT(*) FROM content_objects WHERE 1 = 1${content.clause}) AS content_total,
+       (SELECT COUNT(*) FROM content_objects WHERE status = 'pending'${content.clause}) AS pending,
+       (SELECT COUNT(*) FROM content_objects WHERE status = 'published'${content.clause}) AS published,
+       (SELECT COUNT(*) FROM content_objects WHERE status = 'draft'${content.clause}) AS draft,
        (SELECT COUNT(*) FROM support_tickets t WHERE t.deleted_at IS NULL AND t.status IN ('open', 'in_progress')${tickets.clause}) AS ticket_active,
        (SELECT COUNT(*) FROM support_tickets t WHERE t.deleted_at IS NULL${tickets.clause}) AS ticket_total,
        (SELECT MIN(t.updated_at) FROM support_tickets t WHERE t.deleted_at IS NULL AND t.status IN ('open', 'in_progress')${tickets.clause}) AS stalest_at`,
   ).bind(
     ...people.params, nowMs, ...people.params,
-    ...batches, ...batches, ...batches, ...batches,
+    ...content.params, ...content.params, ...content.params, ...content.params,
     ...tickets.params, ...tickets.params, ...tickets.params,
   ).first<Record<string, number | null>>();
   return {
@@ -423,8 +423,9 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
   if (pathUnder(path, "/v1/admin/question-banks")) {
     const bankCtx: QuestionBankCtx = {
       request, env, url, origin, log,
-      isAdmin: actor.canPublish(cohortOf(env)),
+      isAdmin: actor.isInstance || actor.publishPairs.length > 0,
       actorBatches: actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c)),
+      actorPairs: actor.isInstance ? null : actor.publishPairs,
       userId: session?.user?.id ?? null,
       json, readJson, readJsonLarge, auditLog, now, r2Get,
       newId: () => id(),
@@ -519,8 +520,9 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     }
     const analysisCtx: AnalysisCtx = {
       request, env, url, origin, log,
-      isAdmin: actor.canPublish(cohortOf(env)),
+      isAdmin: actor.canPublish(cohortOf(env), env.SEMESTER ?? null),
       actorBatches: actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c)),
+      actorPairs: actor.isInstance ? null : actor.publishPairs,
       userId: session?.user?.id ?? null,
       json, readJson, auditLog, now,
       newId: () => id(),
@@ -541,8 +543,10 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     const examCtx: ExamRouteCtx = {
       request, env, session, url, origin, log,
       cohort: cohortOf(env),
-      isAdmin: actor.canPublish(cohortOf(env)),
+      semester: env.SEMESTER ?? null,
+      isAdmin: actor.isInstance || actor.publishPairs.length > 0,
       actorBatches: actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c)),
+      actorPairs: actor.isInstance ? null : actor.publishPairs,
       json, readJson, r2Get, r2Put, auditLog, id, now,
       rateLimitUser,
       // Release emails outlive the HTTP response (bounded, best-effort).
@@ -585,7 +589,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       const ids = actor.scope.global
         ? [...new Set([...settings.ids, ...registry.filter((c) => c.kind !== "instance").map((c) => c.id)])]
         : registry.map((c) => c.id);
-      return json({ current: cohortOf(env), default: settings.defaultCohort, cohorts: ids, registry, scope: { global: actor.scope.global, batches: actor.batches, instance: actor.isInstance } }, 200, origin, log);
+      return json({ current: cohortOf(env), default: settings.defaultCohort, cohorts: ids, registry, scope: { global: actor.scope.global, batches: actor.batches, pairs: actor.pairs, grants: actor.grants, instance: actor.isInstance } }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/cohorts") {
       if (!actor.isInstance) return forbidden();
@@ -701,7 +705,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       if (!semesterId) return json({ error: "No such semester", code: "semester_unknown" }, 404, origin, log);
       const existing = await env.DB.prepare("SELECT id, cohort_id, starts_on, ends_on FROM semesters WHERE id = ?").bind(semesterId).first<{ id: string; cohort_id: string; starts_on: string | null; ends_on: string | null }>().catch(() => null);
       if (!existing) return json({ error: "No such semester", code: "semester_unknown" }, 404, origin, log);
-      if (!actor.canManageBatch(existing.cohort_id)) return forbidden();
+      if (!actor.canManageBatch(existing.cohort_id, existing.id)) return forbidden();
       const parsed = parseCohortPatch(await readJson(request).catch(bodyFallback(null)), { startsOn: existing.starts_on, endsOn: existing.ends_on });
       if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
       const landed = await applyPatch("semesters", semesterId, parsed.value, existing);
@@ -732,7 +736,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       // Absent is every grant in scope; userId= used to drop the filter
       // and list the whole staff roster answering ok.
       if (userId !== null && !userId.trim()) return json({ error: "userId must name a user or be omitted" }, 400, origin, log);
-      const cohort = actor.filterFor("g.cohort_id", url.searchParams.get("cohort"), cohortOf(env), "manage");
+      const cohort = actor.pairFilterFor("g.cohort_id", "g.semester_id", url.searchParams.get("cohort"), "manage");
       if (!cohort.ok) return forbidden();
       // A global grant has no cohort: only an instance admin lists those.
       const globalClause = actor.isInstance ? " OR g.cohort_id IS NULL" : "";
@@ -741,13 +745,13 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
           WHERE g.revoked_at IS NULL AND (1 = 1${cohort.clause}${globalClause})${userId ? " AND g.user_id = ?" : ""}
           ORDER BY g.cohort_id, g.role, u.username LIMIT 500`,
       ).bind(...cohort.params, ...(userId ? [userId] : [])).all<Record<string, unknown>>().catch(() => ({ results: [] as Record<string, unknown>[] }));
-      return json({ grants: (rows.results ?? []).map(grantView), scope: { global: actor.scope.global, batches: actor.batches, instance: actor.isInstance } }, 200, origin, log);
+      return json({ grants: (rows.results ?? []).map(grantView), scope: { global: actor.scope.global, batches: actor.batches, pairs: actor.pairs, grants: actor.grants, instance: actor.isInstance } }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/staff-grants") {
       const parsed = parseGrantInput(await readJson(request).catch(bodyFallback(null)));
       if (!parsed.ok) return json({ error: parsed.error, code: parsed.code }, 400, origin, log);
       const grant = parsed.value;
-      if (!actor.mayGrant(grant.role, grant.cohortId)) return forbidden();
+      if (!actor.mayGrant(grant.role, grant.cohortId, grant.semesterId)) return forbidden();
       // The panel names a username; API callers may name the id. Either
       // resolves to the same row, and the grant always stores the id.
       let target = await adminUserRow(env, grant.userId);
@@ -768,28 +772,69 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
         if (!actor.isInstance && !(await targetIsCohortMember(env.DB, grant.userId, grant.cohortId))) {
           return json({ error: GRANT_TARGET_NOT_MEMBER, code: "grant_target_not_member" }, 403, origin, log);
         }
+        if (grant.semesterId) {
+          if (!(await semesterInCohort(env.DB, grant.cohortId, grant.semesterId))) {
+            return json({ error: "No such semester in that cohort", code: "grant_semester_unknown" }, 400, origin, log);
+          }
+          // A grantor whose reach is only this semester appoints from
+          // inside it: naming a sibling-semester student would pull
+          // them into this semester's staff past its people boundary.
+          if (!actor.isInstance && !actor.canManageBatch(grant.cohortId)
+            && !(await targetInSemester(env.DB, grant.userId, grant.cohortId, grant.semesterId))) {
+            return json({ error: GRANT_TARGET_NOT_MEMBER, code: "grant_target_not_member" }, 403, origin, log);
+          }
+        }
       }
-      const existing = await env.DB.prepare(
-        "SELECT id FROM staff_grants WHERE user_id = ? AND role = ? AND revoked_at IS NULL AND ((cohort_id IS NULL AND ? IS NULL) OR cohort_id = ?)",
-      ).bind(grant.userId, grant.role, grant.cohortId, grant.cohortId).first<{ id: string }>().catch(() => null);
-      if (existing) return json({ ok: true, id: existing.id, alreadyGranted: true, grant: grantView({ id: existing.id, user_id: grant.userId, username: target.username, display_name: target.display_name, role: grant.role, cohort_id: grant.cohortId, note: grant.note, granted_at: now() }) }, 200, origin, log);
+      const findExisting = async (): Promise<{ id: string } | null> => {
+        try {
+          return await env.DB.prepare(
+            "SELECT id FROM staff_grants WHERE user_id = ? AND role = ? AND revoked_at IS NULL AND ((cohort_id IS NULL AND ? IS NULL) OR cohort_id = ?) AND ((semester_id IS NULL AND ? IS NULL) OR semester_id = ?)",
+          ).bind(grant.userId, grant.role, grant.cohortId, grant.cohortId, grant.semesterId, grant.semesterId).first<{ id: string }>();
+        } catch (error) {
+          // Pre-0072 the column is absent and every grant is whole-batch;
+          // a semester grant cannot be minted there at all.
+          if (grant.semesterId || !/no such column:[^\n]*semester_id/i.test(error instanceof Error ? error.message : String(error))) throw error;
+          return env.DB.prepare(
+            "SELECT id FROM staff_grants WHERE user_id = ? AND role = ? AND revoked_at IS NULL AND ((cohort_id IS NULL AND ? IS NULL) OR cohort_id = ?)",
+          ).bind(grant.userId, grant.role, grant.cohortId, grant.cohortId).first<{ id: string }>().catch(() => null);
+        }
+      };
+      const grantViewOf = (grantIdValue: string) => grantView({ id: grantIdValue, user_id: grant.userId, username: target.username, display_name: target.display_name, role: grant.role, cohort_id: grant.cohortId, semester_id: grant.semesterId, note: grant.note, granted_at: now() });
+      const existing = await findExisting().catch(() => null);
+      if (existing) return json({ ok: true, id: existing.id, alreadyGranted: true, grant: grantViewOf(existing.id) }, 200, origin, log);
       const grantId = id();
       // Guarded insert: a concurrent duplicate grant lands between the
       // read above and this write, and the live-grant unique index turned
       // the loser into a 500 (or a duplicate row where the index is not
       // yet adopted). The loser inserts nothing and reports the winner.
-      const inserted = await env.DB.prepare(
-        `INSERT INTO staff_grants (id, user_id, cohort_id, role, granted_by, granted_at, note)
-         SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS
-           (SELECT 1 FROM staff_grants WHERE user_id = ? AND role = ? AND revoked_at IS NULL
-              AND ((cohort_id IS NULL AND ? IS NULL) OR cohort_id = ?))`,
-      ).bind(grantId, grant.userId, grant.cohortId, grant.role, session.user.id, now(), grant.note,
-        grant.userId, grant.role, grant.cohortId, grant.cohortId).run();
+      const inserted = grant.semesterId
+        ? await env.DB.prepare(
+          `INSERT INTO staff_grants (id, user_id, cohort_id, semester_id, role, granted_by, granted_at, note)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS
+             (SELECT 1 FROM staff_grants WHERE user_id = ? AND role = ? AND revoked_at IS NULL
+                AND cohort_id = ? AND semester_id = ?)`,
+        ).bind(grantId, grant.userId, grant.cohortId, grant.semesterId, grant.role, session.user.id, now(), grant.note,
+          grant.userId, grant.role, grant.cohortId, grant.semesterId).run()
+        : await env.DB.prepare(
+          `INSERT INTO staff_grants (id, user_id, cohort_id, role, granted_by, granted_at, note)
+           SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS
+             (SELECT 1 FROM staff_grants WHERE user_id = ? AND role = ? AND revoked_at IS NULL
+                AND ((cohort_id IS NULL AND ? IS NULL) OR cohort_id = ?) AND semester_id IS NULL)`,
+        ).bind(grantId, grant.userId, grant.cohortId, grant.role, session.user.id, now(), grant.note,
+          grant.userId, grant.role, grant.cohortId, grant.cohortId).run().catch(async (error) => {
+          // Pre-0072: no semester column, and every grant is whole-batch.
+          if (!/no such column:[^\n]*semester_id/i.test(error instanceof Error ? error.message : String(error))) throw error;
+          return env.DB.prepare(
+            `INSERT INTO staff_grants (id, user_id, cohort_id, role, granted_by, granted_at, note)
+             SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS
+               (SELECT 1 FROM staff_grants WHERE user_id = ? AND role = ? AND revoked_at IS NULL
+                  AND ((cohort_id IS NULL AND ? IS NULL) OR cohort_id = ?))`,
+          ).bind(grantId, grant.userId, grant.cohortId, grant.role, session.user.id, now(), grant.note,
+            grant.userId, grant.role, grant.cohortId, grant.cohortId).run();
+        });
       if ((inserted.meta?.changes ?? 0) === 0) {
-        const winner = await env.DB.prepare(
-          "SELECT id FROM staff_grants WHERE user_id = ? AND role = ? AND revoked_at IS NULL AND ((cohort_id IS NULL AND ? IS NULL) OR cohort_id = ?)",
-        ).bind(grant.userId, grant.role, grant.cohortId, grant.cohortId).first<{ id: string }>().catch(() => null);
-        if (winner) return json({ ok: true, id: winner.id, alreadyGranted: true, grant: grantView({ id: winner.id, user_id: grant.userId, username: target.username, display_name: target.display_name, role: grant.role, cohort_id: grant.cohortId, note: grant.note, granted_at: now() }) }, 200, origin, log);
+        const winner = await findExisting().catch(() => null);
+        if (winner) return json({ ok: true, id: winner.id, alreadyGranted: true, grant: grantViewOf(winner.id) }, 200, origin, log);
         return json({ error: "That grant raced a revoke; retry", code: "grant_raced_revoke" }, 409, origin, log);
       }
       // A cohort-bound grant replaces the legacy GLOBAL content tier: leaving
@@ -808,20 +853,20 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
             .bind(now(), session.user.id, grant.userId).run().catch(() => undefined);
         }
       }
-      await auditLog(env, session.user.id, "grant_staff", grant.userId, { role: grant.role, cohortId: grant.cohortId, clearedLegacyGlobal: clearedLegacy }, log);
-      return json({ ok: true, id: grantId, clearedLegacyGlobal: clearedLegacy, grant: grantView({ id: grantId, user_id: grant.userId, username: target.username, display_name: target.display_name, role: grant.role, cohort_id: grant.cohortId, note: grant.note, granted_at: now() }) }, 201, origin, log);
+      await auditLog(env, session.user.id, "grant_staff", grant.userId, { role: grant.role, cohortId: grant.cohortId, semesterId: grant.semesterId, clearedLegacyGlobal: clearedLegacy }, log);
+      return json({ ok: true, id: grantId, clearedLegacyGlobal: clearedLegacy, grant: grantViewOf(grantId) }, 201, origin, log);
     }
     const revokeMatch = path.match(/^\/v1\/admin\/staff-grants\/([^/]+)$/);
     if (request.method === "DELETE" && revokeMatch) {
       const grantId = safeDecodePathSegment(revokeMatch[1]);
       const row = await env.DB.prepare("SELECT * FROM staff_grants WHERE id = ? AND revoked_at IS NULL").bind(grantId)
-        .first<{ id: string; user_id: string; cohort_id: string | null; role: string }>().catch(() => null);
+        .first<{ id: string; user_id: string; cohort_id: string | null; semester_id?: string | null; role: string }>().catch(() => null);
       if (!row) return json({ error: "No such grant", code: "grant_unknown" }, 404, origin, log);
       // Revoking needs the same reach granting did, and never your own
       // instance grant (an instance must not lock itself out by accident).
       if (row.user_id === session.user.id && row.role === "instance_admin") return json({ error: "You cannot revoke your own instance admin grant" }, 400, origin, log);
       const role = row.role as "instance_admin" | "batch_admin" | "content_admin";
-      if (!actor.isInstance && !actor.mayGrant(role, row.cohort_id)) return forbidden();
+      if (!actor.isInstance && !actor.mayGrant(role, row.cohort_id, row.semester_id ?? null)) return forbidden();
       // The revoke is the claim (round 136): the guarded UPDATE already
       // stopped a second revoke moving revoked_at, but its row count
       // was ignored, so a racing revoke answered ok with a second
@@ -831,17 +876,18 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       const claimed = await env.DB.prepare("UPDATE staff_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL")
         .bind(now(), session.user.id, grantId).run();
       if (Number(claimed?.meta?.changes ?? 0) === 0) return json({ error: "No such grant", code: "grant_unknown" }, 404, origin, log);
-      await auditLog(env, session.user.id, "revoke_staff", row.user_id, { role: row.role, cohortId: row.cohort_id }, log);
+      await auditLog(env, session.user.id, "revoke_staff", row.user_id, { role: row.role, cohortId: row.cohort_id, semesterId: row.semester_id ?? null }, log);
       return json({ ok: true }, 200, origin, log);
     }
     return json({ error: "Not found" }, 404, origin, log);
   }
 
   if (request.method === "GET" && path === "/v1/admin/me") {
-    const anyBatch = actor.isInstance || actor.batches.some((c) => actor.canManageBatch(c));
+    const anyBatch = actor.isInstance || actor.managePairs.length > 0;
+    const wholeBatch = actor.isInstance || actor.batches.some((c) => actor.canManageBatch(c));
     return json({ user: adminPublicUser(session.user), scope: {
       global: actor.scope.global, instance: actor.isInstance, batches: actor.batches,
-      grants: actor.grants, cohort: cohortOf(env), semester: env.SEMESTER ?? null,
+      pairs: actor.pairs, grants: actor.grants, cohort: cohortOf(env), semester: env.SEMESTER ?? null,
     }, capabilities: {
       manageUsers: anyBatch, manageContent: actor.isStaff,
       approveContent: anyBatch, publishDirect: anyBatch,
@@ -857,7 +903,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       // name for it — gating these on `manageUsers` was a proxy that
       // read as a coincidence and would break silently if the
       // capability set were ever split.
-      bulkStorage: anyBatch,
+      bulkStorage: wholeBatch,
       // The instance-owner surfaces: audit, analytics, health, email,
       // config, billing plans, AI settings. Every one is gated behind
       // isAdmin on its route, and the admin nav used to say `isAdmin`
@@ -1225,7 +1271,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
    * are instance-wide, like the list's openCount. */
   if (request.method === "GET" && path === "/v1/admin/badges") {
     if (!actor.isStaff) return forbidden();
-    const cohort = actor.filterFor("co.cohort_id", url.searchParams.get("cohort"), cohortOf(env), "publish");
+    const cohort = actor.pairFilterFor("co.cohort_id", "co.semester_id", url.searchParams.get("cohort"), "publish");
     if (!cohort.ok) return forbidden();
     // Semester requests are a people queue: the count is scoped to the
     // batches this actor holds people in (semester-requests.ts), so a
@@ -1233,11 +1279,11 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     // content_admin — who cannot decide them — sees zero. It rides the
     // badges statement as a third scalar subquery instead of a second
     // sequential read; an actor holding no batch spends no clause.
-    const semesterScope = pendingSemesterRequestsScope(semesterRequestBatches(actor));
+    const semesterScope = pendingSemesterRequestsScope(semesterRequestBatches(actor), semesterRequestPairs(actor));
     // The ticket badge counts the queue this actor can actually work:
     // every ticket for the instance admin, their batches' tickets for a
     // batch_admin, none for a content_admin (no people tier).
-    const ticketScope = ticketCohortPredicate(actor.isInstance ? null : actor.manageBatches);
+    const ticketScope = ticketScopePredicate(actor.isInstance ? null : actor.managePairs);
     type BadgeRow = { pending_count: number; open_ticket_count: number; semester_request_count?: number };
     let row: BadgeRow | null;
     try {
@@ -1278,10 +1324,10 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
    * behind a 60s per-binding cache (admin-reads.ts). The payload is
    * unchanged; a count can lag a write by at most the TTL. */
   if (request.method === "GET" && path === "/v1/admin/stats") {
-    if (!actor.isInstance && !actor.manageBatches.length) return forbidden();
+    if (!actor.isInstance && !actor.managePairs.length) return forbidden();
     // The cache key names the scope: a scoped payload must never answer
-    // the instance admin (or another batch's admin) from the same slot.
-    const cacheKey = actor.isInstance ? "stats" : `stats:${[...actor.manageBatches].sort().join(",")}`;
+    // the instance admin (or another slice's admin) from the same slot.
+    const cacheKey = actor.isInstance ? "stats" : `stats:${actor.managePairs.map((pair) => `${pair.cohortId}/${pair.semesterId ?? ""}`).sort().join(",")}`;
     const cached = adminStatsCache.get(env.DB, cacheKey, now());
     if (cached) return json(cached, 200, origin, log);
     // The core counts are one statement (readAdminStatsCore, or its
@@ -1289,8 +1335,8 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     // own database and degrade to zero when the tables are absent — an
     // older Worker keeps working.
     const [core, exams] = await Promise.all([
-      actor.isInstance ? readAdminStatsCore(env.DB, now()) : readScopedStatsCore(env.DB, now(), actor.manageBatches),
-      examAdminStats(env, actor.isInstance ? null : actor.manageBatches),
+      actor.isInstance ? readAdminStatsCore(env.DB, now()) : readScopedStatsCore(env.DB, now(), actor.managePairs),
+      examAdminStats(env, actor.isInstance ? null : actor.managePairs),
     ]);
     const payload = {
       userCount: core.userCount,
@@ -1418,8 +1464,8 @@ function parseAuditDetail(raw: unknown): unknown {
     // predicate (thread stamp, else reporter membership) confines the
     // list and every by-id read/write. A content_admin has no people
     // tier and stays out.
-    if (!actor.isInstance && !actor.manageBatches.length) return forbidden();
-    const ticketScope = ticketCohortPredicate(actor.isInstance ? null : actor.manageBatches);
+    if (!actor.isInstance && !actor.managePairs.length) return forbidden();
+    const ticketScope = ticketScopePredicate(actor.isInstance ? null : actor.managePairs);
     const ticketInScope = async (ticketId: string): Promise<boolean> => {
       if (actor.isInstance) return true;
       const row = await env.DB.prepare(`SELECT 1 AS ok FROM support_tickets t WHERE t.id = ?${ticketScope.clause}`)
@@ -1561,7 +1607,7 @@ function parseAuditDetail(raw: unknown): unknown {
 
   /* ── Users ── */
   if (pathUnder(path, "/v1/admin/users")) {
-    if (!actor.isInstance && !actor.batches.some((c) => actor.canManageBatch(c))) return forbidden();
+    if (!actor.isInstance && !actor.managePairs.length) return forbidden();
     // A scoped batch_admin may only touch people in their batches, and never
     // another staff member's account powers (role/password/sessions of an
     // admin are instance acts). Membership is the authority; the legacy
@@ -1569,7 +1615,12 @@ function parseAuditDetail(raw: unknown): unknown {
     const targetInScope = async (targetId: string): Promise<boolean> => {
       if (actor.isInstance) return true;
       const memberships = await readUserMemberships(env.DB, targetId).catch(() => []);
-      if (memberships.some((m) => actor.canManageBatch(m.cohortId))) return true;
+      if (memberships.some((m) => actor.canManageBatch(m.cohortId, m.semesterId))) return true;
+      // The membership pointer may be unset while the legacy mirror
+      // names the pair's semester (usersPairPredicate's rule).
+      for (const pair of actor.managePairs) {
+        if (pair.semesterId && await targetInSemester(env.DB, targetId, pair.cohortId, pair.semesterId).catch(() => false)) return true;
+      }
       // Legacy mirror only where no membership row exists for that
       // batch: a left row is a removal the mirror must not resurrect
       // (targetIsCohortMember states the rule once).
@@ -1797,10 +1848,11 @@ function parseAuditDetail(raw: unknown): unknown {
           targetId,
           nowMs: now(),
           cohorts: actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c)),
+          pairs: actor.isInstance ? null : actor.publishPairs,
         });
         // Latest exam attempts (exams DB; empty list on older Workers or
         // missing tables — never a 500 on the user detail view).
-        const examAttempts = await examAttemptsForUser(env, targetId, 10);
+        const examAttempts = await examAttemptsForUser(env, targetId, 10, actor.isInstance ? null : actor.publishPairs);
         // Every live membership, primary first: the checklist the panel
         // edits. `cohortId` above stays the primary (legacy mirror).
         const memberships = await readUserMemberships(env.DB, targetId);
@@ -2030,7 +2082,7 @@ function parseAuditDetail(raw: unknown): unknown {
       // batch reached this route scoped to a batch they only study in and
       // staged files into its bucket. The cohort being written is the
       // authority, exactly as create/import already ask canAuthor.
-      if (!actor.isStaff || !actor.canAuthor(cohortOf(env))) return forbidden();
+      if (!actor.isStaff || !actor.canAuthor(cohortOf(env), env.SEMESTER ?? null)) return forbidden();
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       // readJsonLarge (not readJson): base64 data-URI bodies for binary files
@@ -2042,7 +2094,7 @@ function parseAuditDetail(raw: unknown): unknown {
       if (!raw) return json({ error: "body required" }, 400, origin, log);
       const keyError = contentWriteKeyError(key);
       if (keyError) return json({ error: keyError }, 400, origin, log);
-      if (uploadKeyspaceRefusal(session, key, actor, cohortOf(env))) return json({ error: "Content admins upload to content-staging/ only; publishing is an admin action" }, 403, origin, log);
+      if (uploadKeyspaceRefusal(session, key, actor, cohortOf(env), env.SEMESTER ?? null)) return json({ error: "Content admins upload to content-staging/ only; publishing is an admin action" }, 403, origin, log);
       let content: any; let ct: string;
       if (raw.startsWith("data:")) {
         // Strip any line-wrapping whitespace — atob throws on newlines, and
@@ -2091,7 +2143,7 @@ function parseAuditDetail(raw: unknown): unknown {
     if (pathUnder(path, "/v1/admin/content/upload-multipart")) {
       // Same cohort authority as upload-file above: staging into a batch
       // needs a grant in that batch, not a grant in some other one.
-      if (!actor.isStaff || !actor.canAuthor(cohortOf(env))) return forbidden();
+      if (!actor.isStaff || !actor.canAuthor(cohortOf(env), env.SEMESTER ?? null)) return forbidden();
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const action = path.slice("/v1/admin/content/upload-multipart".length);
@@ -2102,7 +2154,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const key = typeof body.key === "string" ? body.key.trim() : "";
         const keyError = contentWriteKeyError(key);
         if (keyError) return json({ error: keyError }, 400, origin, log);
-        if (uploadKeyspaceRefusal(session, key, actor, cohortOf(env))) return json({ error: "Content admins upload to content-staging/ only; publishing is an admin action" }, 403, origin, log);
+        if (uploadKeyspaceRefusal(session, key, actor, cohortOf(env), env.SEMESTER ?? null)) return json({ error: "Content admins upload to content-staging/ only; publishing is an admin action" }, 403, origin, log);
         // Refuse an upload that cannot be completed before any part is staged,
         // rather than letting R2 reject it at `complete` after the whole file
         // has already been uploaded.
@@ -2158,7 +2210,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const partNumber = partNumberParam ?? 0;
         const keyError = contentWriteKeyError(key);
         if (keyError) return json({ error: keyError }, 400, origin, log);
-        if (uploadKeyspaceRefusal(session, key, actor, cohortOf(env))) return json({ error: "Content admins upload to content-staging/ only; publishing is an admin action" }, 403, origin, log);
+        if (uploadKeyspaceRefusal(session, key, actor, cohortOf(env), env.SEMESTER ?? null)) return json({ error: "Content admins upload to content-staging/ only; publishing is an admin action" }, 403, origin, log);
         if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
         if (partNumberParam === null || partNumberParam === undefined) {
           return json({ error: "partNumber must be an integer between 1 and " + MULTIPART_MAX_PARTS }, 400, origin, log);
@@ -2222,7 +2274,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const uploadId = (url.searchParams.get("uploadId") || "").trim();
         const keyError = contentWriteKeyError(key);
         if (keyError) return json({ error: keyError }, 400, origin, log);
-        if (uploadKeyspaceRefusal(session, key, actor, cohortOf(env))) return json({ error: "Content admins upload to content-staging/ only; publishing is an admin action" }, 403, origin, log);
+        if (uploadKeyspaceRefusal(session, key, actor, cohortOf(env), env.SEMESTER ?? null)) return json({ error: "Content admins upload to content-staging/ only; publishing is an admin action" }, 403, origin, log);
         if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
         const tracked = await findUploadForAdmin(env.DB, uploadId, session.user.id).catch(() => null);
         if (!tracked) return json({ error: "unknown upload" }, 404, origin, log);
@@ -2249,7 +2301,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const uploadId = typeof body.uploadId === "string" ? body.uploadId : "";
         const keyError = contentWriteKeyError(key);
         if (keyError) return json({ error: keyError }, 400, origin, log);
-        if (uploadKeyspaceRefusal(session, key, actor, cohortOf(env))) return json({ error: "Content admins upload to content-staging/ only; publishing is an admin action" }, 403, origin, log);
+        if (uploadKeyspaceRefusal(session, key, actor, cohortOf(env), env.SEMESTER ?? null)) return json({ error: "Content admins upload to content-staging/ only; publishing is an admin action" }, 403, origin, log);
         if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
         const parts = Array.isArray(body.parts) ? body.parts : [];
         if (parts.length === 0) return json({ error: "at least one part is required" }, 400, origin, log);
@@ -2342,7 +2394,7 @@ function parseAuditDetail(raw: unknown): unknown {
       // answer names only paths the caller supplied, so unlike r2-keys it
       // never enumerates another batch's filenames, and a content_admin's
       // draft upload is no longer blocked by an instance-only listing.
-      if (!actor.isStaff || !actor.canAuthor(cohortOf(env))) return forbidden();
+      if (!actor.isStaff || !actor.canAuthor(cohortOf(env), env.SEMESTER ?? null)) return forbidden();
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request);
@@ -3738,8 +3790,8 @@ function parseAuditDetail(raw: unknown): unknown {
       return json({ errors: validateContent(ct, parsed) }, 200, origin, log);
     }
     if (request.method === "GET" && path === "/v1/admin/content/pending") {
-      if (!actor.isInstance && !actor.batches.some((c) => actor.canPublish(c))) return forbidden();
-      const cohort = actor.filterFor("co.cohort_id", url.searchParams.get("cohort"), cohortOf(env), "publish");
+      if (!actor.isInstance && !actor.publishPairs.length) return forbidden();
+      const cohort = actor.pairFilterFor("co.cohort_id", "co.semester_id", url.searchParams.get("cohort"), "publish");
       if (!cohort.ok) return forbidden();
       const rows = await env.DB.prepare("SELECT co.*, u.username as creator_username, u.display_name as creator_display_name FROM content_objects co JOIN users u ON u.id = co.created_by WHERE co.status = 'pending'" + cohort.clause + " ORDER BY co.submitted_at ASC").bind(...cohort.params).all();
       return json({ items: rows.results || [] }, 200, origin, log);
@@ -3768,18 +3820,18 @@ function parseAuditDetail(raw: unknown): unknown {
       // body read below was the only thing left to fix. Admin keeps the whole
       // index; content admins get their own shelf.
       if (!actor.isInstance) {
-        const publishBatches = actor.batches.filter((c) => actor.canPublish(c));
-        if (publishBatches.length === 0) { where.push("co.created_by = ?"); params.push(session.user.id); }
+        if (actor.publishPairs.length === 0) { where.push("co.created_by = ?"); params.push(session.user.id); }
         else {
-          where.push(`(co.created_by = ? OR co.cohort_id IN (${publishBatches.map(() => "?").join(", ")}))`);
-          params.push(session.user.id, ...publishBatches);
+          const shelf = pairClause(actor.publishPairs, "co.cohort_id", "co.semester_id");
+          where.push(`(co.created_by = ?${shelf.clause.replace(/^ AND /, " OR (")}))`);
+          params.push(session.user.id, ...shelf.params);
         }
       }
       if (safeStatus !== "all") { where.push("co.status = ?"); params.push(safeStatus); }
       if (like) { where.push("co.title LIKE ? ESCAPE '\\'"); params.push(like); }
       // Cohort: absent means every cohort's rows - the staff cross-cohort view
       // this list has always been - and `?cohort=` only ever narrows it.
-      const cohort = actor.filterFor("co.cohort_id", url.searchParams.get("cohort"), cohortOf(env));
+      const cohort = actor.pairFilterFor("co.cohort_id", "co.semester_id", url.searchParams.get("cohort"), "author");
       if (!cohort.ok) return forbidden();
       if (cohort.clause) { where.push(cohort.clause.replace(/^ AND /, "")); params.push(...cohort.params); }
       // Absent is every semester; semester= must not widen to it.
@@ -3832,7 +3884,7 @@ function parseAuditDetail(raw: unknown): unknown {
       if (body.semesterId !== undefined && body.semesterId !== null && body.semesterId !== "" && typeof body.semesterId !== "string") return json({ error: "semesterId must be a string" }, 400, origin, log);
       if (typeof body.cohortId === "string" && body.cohortId && normalizeCohortId(body.cohortId) !== cohortOf(env)) return forbidden();
       if (typeof body.semesterId === "string" && body.semesterId && normalizeSemesterId(body.semesterId) !== (env.SEMESTER ?? null)) return forbidden();
-      if (!actor.canAuthor(cohortOf(env))) return forbidden();
+      if (!actor.canAuthor(cohortOf(env), env.SEMESTER ?? null)) return forbidden();
       const language = parseContentLanguage(body.language);
       if (language === null) return json({ error: 'language must be "en" or "ar"' }, 400, origin, log);
       if (body.content !== undefined && body.content !== null && typeof body.content !== "string") {
@@ -3890,7 +3942,7 @@ function parseAuditDetail(raw: unknown): unknown {
      * One bad item fails inline without aborting the rest.
      */
     if (request.method === "POST" && path === "/v1/admin/content/import") {
-      if (!actor.isStaff || !actor.canAuthor(cohortOf(env))) return forbidden();
+      if (!actor.isStaff || !actor.canAuthor(cohortOf(env), env.SEMESTER ?? null)) return forbidden();
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       let payload: any;
       try {
@@ -3929,8 +3981,8 @@ function parseAuditDetail(raw: unknown): unknown {
             obj = await env.DB.prepare("SELECT * FROM content_objects WHERE published_r2_key = ? AND cohort_id = ?").bind(key, cohortOf(env)).first<any>();
             if (!obj) throw new Error(`No pack publishes to "${key}" — pass its object id, or omit the key to create a new pack`);
           }
-          if (obj && !actor.covers(obj.cohort_id ?? cohortOf(env))) throw new Error("Forbidden");
-          if (obj && !actor.canPublish(obj.cohort_id ?? cohortOf(env)) && obj.created_by !== session.user.id) throw new Error("Forbidden");
+          if (obj && !actor.covers(obj.cohort_id ?? cohortOf(env), obj.semester_id ?? null)) throw new Error("Forbidden");
+          if (obj && !actor.canPublish(obj.cohort_id ?? cohortOf(env), obj.semester_id ?? null) && obj.created_by !== session.user.id) throw new Error("Forbidden");
           const contentType = obj ? obj.content_type : String(spec.contentType ?? "");
           if (!["quiz", "bank", "flashcard", "written", "mixed", "osce", "library", "video", "exam"].includes(contentType)) throw new Error("Invalid content type");
           const language = parseContentLanguage(spec.language);
@@ -4026,7 +4078,7 @@ function parseAuditDetail(raw: unknown): unknown {
             await r2Put(env, r2Draft(r2Base), text);
             const createdAssets = await writeImportAssetsHttp(env, r2Base, spec.assets);
             try {
-              await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title, language, rawTarget || null, session.user.id, stamp, stamp, cohortOf(env)).run();
+              await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id, semester_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title, language, rawTarget || null, session.user.id, stamp, stamp, cohortOf(env), env.SEMESTER ?? null).run();
             } catch {
               await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title, language, session.user.id, stamp, stamp, cohortOf(env)).run();
             }
@@ -4058,7 +4110,7 @@ function parseAuditDetail(raw: unknown): unknown {
       // The row returned is this cohort's (drafts included): staff of
       // another batch, scoped here only by a student membership, must not
       // enumerate it. canAuthor is the same question create/import ask.
-      if (!actor.isStaff || !actor.canAuthor(cohortOf(env))) return forbidden();
+      if (!actor.isStaff || !actor.canAuthor(cohortOf(env), env.SEMESTER ?? null)) return forbidden();
       const key = (url.searchParams.get("key") || "").trim();
       if (!key || !key.startsWith("content-files/")) return json({ error: "key must start with content-files/" }, 400, origin, log);
       if (key.includes("..") || key.includes("\\")) return json({ error: "Invalid key" }, 400, origin, log);
@@ -4122,7 +4174,7 @@ function parseAuditDetail(raw: unknown): unknown {
       // the caller: that is authoring in this cohort, so it needs a grant
       // here — a grant in another batch plus a student membership here
       // (the unscoped scope) is not one.
-      if (!actor.isStaff || !actor.canAuthor(cohortOf(env))) return forbidden();
+      if (!actor.isStaff || !actor.canAuthor(cohortOf(env), env.SEMESTER ?? null)) return forbidden();
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request);
       const key = typeof body.key === "string" ? body.key.trim() : "";
@@ -4263,9 +4315,9 @@ function parseAuditDetail(raw: unknown): unknown {
       // SQLite decides; the loser cleans up the draft/assets it staged
       // under its own base and answers with the winner's row.
       const inserted = await env.DB.prepare(
-        "INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, origin_r2_key, cohort_id) " +
-        "SELECT ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM content_objects WHERE cohort_id = ? AND (origin_r2_key = ? OR published_r2_key = ?))",
-      ).bind(objectId, r2Base, contentType, title.slice(0, 200), language, session.user.id, now(), now(), key, cohortOf(env), cohortOf(env), key, key).run();
+        "INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, origin_r2_key, cohort_id, semester_id) " +
+        "SELECT ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM content_objects WHERE cohort_id = ? AND (origin_r2_key = ? OR published_r2_key = ?))",
+      ).bind(objectId, r2Base, contentType, title.slice(0, 200), language, session.user.id, now(), now(), key, cohortOf(env), env.SEMESTER ?? null, cohortOf(env), key, key).run();
       if (!inserted.meta.changes) {
         await deleteManagedBase(env, r2Base).catch(() => 0);
         const winner = await env.DB.prepare(
@@ -4295,8 +4347,8 @@ function parseAuditDetail(raw: unknown): unknown {
       // The batch is part of the access rule: a scoped admin does not reach
       // another batch's object by id, owner or not (its bytes live under
       // that batch's prefix). A global actor is exempt by definition.
-      if (!actor.covers(objCohort)) return forbidden();
-      const canPublishObject = actor.canPublish(objCohort);
+      if (!actor.covers(objCohort, obj.semester_id ?? null)) return forbidden();
+      const canPublishObject = actor.canPublish(objCohort, obj.semester_id ?? null);
       const canReadObject = canPublishObject || obj.created_by === session.user.id;
       const denyUnreadable = () => json({ error: "Forbidden" }, 403, origin, log);
 
@@ -4953,19 +5005,19 @@ function parseAuditDetail(raw: unknown): unknown {
   };
 
   if (path === "/v1/admin/invites" && request.method === "GET") {
-    if (!actor.isInstance && !actor.batches.some((c) => actor.canManageBatch(c))) return forbidden();
-    const cohort = actor.filterFor("cohort_id", url.searchParams.get("cohort"), cohortOf(env), "manage");
+    if (!actor.isInstance && !actor.managePairs.length) return forbidden();
+    const cohort = actor.pairFilterFor("cohort_id", "semester_id", url.searchParams.get("cohort"), "manage");
     if (!cohort.ok) return forbidden();
     const rows = await env.DB.prepare("SELECT id, code_hint, cohort_id, semester_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at FROM invites WHERE 1 = 1" + cohort.clause + " ORDER BY created_at DESC LIMIT 200").bind(...cohort.params).all<Record<string, unknown>>();
     return json({ invites: rows.results ?? [] }, 200, origin, log);
   }
 
   if (path === "/v1/admin/invites" && request.method === "POST") {
-    if (!actor.isInstance && !actor.batches.some((c) => actor.canManageBatch(c))) return forbidden();
+    if (!actor.isInstance && !actor.managePairs.length) return forbidden();
     const body = await readJson(request).catch(bodyFallback(null));
     const parsed = parseMintInvite(body, now());
     if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
-    if (!actor.canManageBatch(parsed.value.cohortId)) return forbidden();
+    if (!actor.canManageBatch(parsed.value.cohortId, parsed.value.semesterId)) return forbidden();
     const targetError = await inviteTargetError(parsed.value.cohortId, parsed.value.semesterId);
     if (targetError) return json({ error: targetError, code: "invite_target_unknown" }, 400, origin, log);
     const code = generateInviteCode();
@@ -4984,12 +5036,12 @@ function parseAuditDetail(raw: unknown): unknown {
   }
 
   if (path === "/v1/admin/invites/revoke" && request.method === "POST") {
-    if (!actor.isInstance && !actor.batches.some((c) => actor.canManageBatch(c))) return forbidden();
+    if (!actor.isInstance && !actor.managePairs.length) return forbidden();
     const body = await readJson(request).catch(bodyFallback(null));
     const inviteId = typeof body?.id === "string" ? body.id : "";
     if (!inviteId) return json({ error: "id is required" }, 400, origin, log);
-    const inviteRow = await env.DB.prepare("SELECT cohort_id FROM invites WHERE id = ?").bind(inviteId).first<{ cohort_id: string }>().catch(() => null);
-    if (inviteRow && !actor.canManageBatch(inviteRow.cohort_id)) return forbidden();
+    const inviteRow = await env.DB.prepare("SELECT cohort_id, semester_id FROM invites WHERE id = ?").bind(inviteId).first<{ cohort_id: string; semester_id: string | null }>().catch(() => null);
+    if (inviteRow && !actor.canManageBatch(inviteRow.cohort_id, inviteRow.semester_id ?? null)) return forbidden();
     const result = await env.DB.prepare("UPDATE invites SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now(), inviteId).run();
     if ((result.meta?.changes ?? 0) === 0) return json({ error: "No such invite, or it is already revoked" }, 404, origin, log);
     await auditLog(env, session.user.id, "revoke_invite", inviteId, null, log);
@@ -5083,13 +5135,14 @@ function parseAuditDetail(raw: unknown): unknown {
    * one handler so the scope rule cannot drift between spellings. */
   if ((path === "/v1/admin/access/semester-requests" || path === "/v1/admin/semester-requests") && request.method === "GET") {
     const batches = semesterRequestBatches(actor);
-    if (batches !== null && batches.length === 0) return forbidden();
+    const pairs = semesterRequestPairs(actor);
+    if (pairs !== null && pairs.length === 0) return forbidden();
     const cohortParam = url.searchParams.get("cohort");
     // Absent (or "all") is every batch in scope; cohort= used to widen
     // to that same list instead of naming the batch asked for.
     if (cohortParam !== null && !cohortParam.trim()) return json({ error: "cohort must name a cohort or be omitted" }, 400, origin, log);
     const cohortId = cohortParam && cohortParam !== "all" ? normalizeCohortId(cohortParam) : null;
-    if (cohortParam && cohortParam !== "all" && (!cohortId || (batches !== null && !batches.includes(cohortId)))) {
+    if (cohortParam && cohortParam !== "all" && (!cohortId || (pairs !== null && !pairs.some((pair) => pair.cohortId === cohortId)))) {
       return forbidden();
     }
     // A present-but-unknown status used to list the pending queue, so an
@@ -5098,20 +5151,21 @@ function parseAuditDetail(raw: unknown): unknown {
     if (statusFilter === null) return json({ error: 'status must be "pending" or "all"' }, 400, origin, log);
     const { requests, pendingCount } = await listSemesterRequests(env.DB, {
       batches,
+      pairs,
       status: statusFilter ?? "pending",
       cohortId,
     });
     return json({
       requests,
       pendingCount,
-      scope: { global: batches === null, batches: batches ?? actor.batches, instance: actor.isInstance },
+      scope: { global: pairs === null, batches: batches ?? actor.batches, pairs: pairs ?? actor.managePairs, instance: actor.isInstance },
     }, 200, origin, log);
   }
 
   const semesterDecideAlias = path.match(/^\/v1\/admin\/semester-requests\/([^/]+)\/(approve|reject)$/);
   if ((path === "/v1/admin/access/semester-requests/decide" || semesterDecideAlias) && request.method === "POST") {
-    const batches = semesterRequestBatches(actor);
-    if (batches !== null && batches.length === 0) return forbidden();
+    const pairs = semesterRequestPairs(actor);
+    if (pairs !== null && pairs.length === 0) return forbidden();
     const body = await readJson(request).catch(bodyFallback(null));
     // Two spellings, one decision: the Access queue's
     // `{ id, decision }` body, and the panel's per-request
@@ -5127,7 +5181,7 @@ function parseAuditDetail(raw: unknown): unknown {
       decision,
       actorId: session.user.id,
       nowMs: now(),
-      canManage: (cohortId) => actor.canManageBatch(cohortId),
+      canManage: (cohortId, semesterId) => actor.canManageBatch(cohortId, semesterId),
     });
     switch (result.kind) {
       case "not_found":
@@ -5196,7 +5250,7 @@ function parseAuditDetail(raw: unknown): unknown {
     // Plans are instance terms: a batch_admin reads them (their grant
     // form names a plan id) but only the instance admin reprices.
     if (request.method === "GET") {
-      if (!actor.isInstance && !actor.manageBatches.length) return forbidden();
+      if (!actor.isInstance && !actor.managePairs.length) return forbidden();
       return json({ billing: billingSettings() }, 200, origin, log);
     }
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
@@ -5237,7 +5291,7 @@ function parseAuditDetail(raw: unknown): unknown {
   }
 
   if (path === "/v1/admin/billing/access") {
-    if (!actor.isInstance && !actor.manageBatches.length) return forbidden();
+    if (!actor.isInstance && !actor.managePairs.length) return forbidden();
     // An admin knows a username, not a row id, so both are accepted: the id the
     // panel got from a previous lookup, or the username typed into the box.
     // A present-but-blank identity/scope used to fall through: userId=
@@ -5257,12 +5311,17 @@ function parseAuditDetail(raw: unknown): unknown {
     if (!user) return json({ error: "Not found" }, 404, origin, log);
     const billing = billingSettings();
     const viewCohort = (url.searchParams.get("cohortId") ?? "").trim().toLowerCase()
-      || (actor.isInstance ? user.cohort_id || null : actor.canManageBatch(cohortOf(env)) ? cohortOf(env) : actor.manageBatches[0]);
-    // A scoped admin views a student's access only inside a batch they
+      || (actor.isInstance ? user.cohort_id || null : actor.canManageBatch(cohortOf(env)) ? cohortOf(env) : actor.managePairs[0]?.cohortId);
+    const viewSemester = (url.searchParams.get("semesterId") ?? "").trim()
+      || (actor.isInstance || !viewCohort || actor.canManageBatch(viewCohort)
+        ? null
+        : actor.managePairs.find((pair) => pair.cohortId === viewCohort)?.semesterId ?? null);
+    // A scoped admin views a student's access only inside a slice they
     // manage and the student belongs to — never the global grant list.
-    if (!actor.isInstance && (!viewCohort || !actor.canManageBatch(viewCohort)
+    // A semester admin must name (or default to) their semester: the
+    // batch-wide view would list a sibling semester's paid grants.
+    if (!actor.isInstance && (!viewCohort || !actor.canManageBatch(viewCohort, viewSemester)
       || !(await targetIsCohortMember(env.DB, user.id, viewCohort).catch(() => false)))) return forbidden();
-    const viewSemester = (url.searchParams.get("semesterId") ?? "").trim() || null;
     const rows = await readEntitlementsForUser(env.DB, user.id, viewCohort, viewSemester);
     const access = resolveAccess(rows, billing, Date.now());
     return json(
@@ -5282,7 +5341,7 @@ function parseAuditDetail(raw: unknown): unknown {
   }
 
   if (path === "/v1/admin/entitlements") {
-    if (!actor.isInstance && !actor.manageBatches.length) return forbidden();
+    if (!actor.isInstance && !actor.managePairs.length) return forbidden();
     if (request.method === "GET") {
       // An unknown subjectType used to look the id up as a user, so a
       // cohort grant check answered "no entitlements" for the wrong subject.
@@ -5293,14 +5352,17 @@ function parseAuditDetail(raw: unknown): unknown {
       const rows = await listEntitlements(env.DB, subjectType ?? "user", subjectId);
       if (actor.isInstance) return json({ entitlements: rows }, 200, origin, log);
       if ((subjectType ?? "user") === "cohort") {
-        if (!actor.canManageBatch(subjectId)) return forbidden();
-        return json({ entitlements: rows }, 200, origin, log);
+        if (!actor.canManageBatch(subjectId) && !actor.managePairs.some((pair) => pair.cohortId === subjectId)) return forbidden();
+        return json({ entitlements: rows.filter((r: any) => actor.canManageBatch(subjectId, r.semester_id ?? null)) }, 200, origin, log);
       }
-      const memberOf = await Promise.all(actor.manageBatches.map((c) => targetIsCohortMember(env.DB, subjectId, c).catch(() => false)));
+      const memberOf = await Promise.all(actor.managePairs.map(async (pair) =>
+        pair.semesterId
+          ? targetInSemester(env.DB, subjectId, pair.cohortId, pair.semesterId).catch(() => false)
+          : targetIsCohortMember(env.DB, subjectId, pair.cohortId).catch(() => false)));
       if (!memberOf.some(Boolean)) return forbidden();
-      // Only this batch's grants: a global (NULL-cohort) grant is the
-      // instance admin's record, not a batch admin's to inspect.
-      return json({ entitlements: rows.filter((r: any) => r.cohort_id && actor.canManageBatch(r.cohort_id)) }, 200, origin, log);
+      // Only this slice's grants: a global (NULL-cohort) grant is the
+      // instance admin's record, not a scoped admin's to inspect.
+      return json({ entitlements: rows.filter((r: any) => r.cohort_id && actor.canManageBatch(r.cohort_id, r.semester_id ?? null)) }, 200, origin, log);
     }
     if (request.method === "POST") {
       const parsed = parseGrant(await readJson(request), billingSettings(), Date.now());
@@ -5332,9 +5394,13 @@ function parseAuditDetail(raw: unknown): unknown {
         // or as the cohort subject) and a user subject must belong to
         // it. An unscoped grant would open paid content everywhere.
         const effectiveCohort = parsed.value.subjectType === "cohort" ? parsed.value.subjectId : parsed.value.cohortId;
-        if (!effectiveCohort || !actor.canManageBatch(effectiveCohort)) return forbidden();
+        // The grant's own semester is the slice: a semester admin grants
+        // only semester-scoped access, never a batch-wide plan.
+        if (!effectiveCohort || !actor.canManageBatch(effectiveCohort, parsed.value.semesterId ?? null)) return forbidden();
         if (parsed.value.subjectType === "user"
           && !(await targetIsCohortMember(env.DB, parsed.value.subjectId, effectiveCohort).catch(() => false))) return forbidden();
+        if (parsed.value.subjectType === "user" && parsed.value.semesterId && !actor.canManageBatch(effectiveCohort)
+          && !(await targetInSemester(env.DB, parsed.value.subjectId, effectiveCohort, parsed.value.semesterId).catch(() => false))) return forbidden();
         if (parsed.value.subjectType === "cohort" && !parsed.value.cohortId) parsed.value.cohortId = effectiveCohort;
       }
       const grantId = id();
@@ -5357,14 +5423,14 @@ function parseAuditDetail(raw: unknown): unknown {
   }
 
   if (path.startsWith("/v1/admin/entitlements/") && request.method === "DELETE") {
-    if (!actor.isInstance && !actor.manageBatches.length) return forbidden();
+    if (!actor.isInstance && !actor.managePairs.length) return forbidden();
     const entitlementId = path.slice("/v1/admin/entitlements/".length).trim();
     if (!entitlementId) return json({ error: "id is required" }, 400, origin, log);
     if (!actor.isInstance) {
-      const row = await env.DB.prepare("SELECT subject_type, subject_id, cohort_id FROM entitlements WHERE id = ?")
+      const row = await env.DB.prepare("SELECT subject_type, subject_id, cohort_id, semester_id FROM entitlements WHERE id = ?")
         .bind(entitlementId).first<any>().catch(() => null);
       const rowCohort = row?.cohort_id ?? (row?.subject_type === "cohort" ? row.subject_id : null);
-      if (!row || !rowCohort || !actor.canManageBatch(rowCohort)) return forbidden();
+      if (!row || !rowCohort || !actor.canManageBatch(rowCohort, row.semester_id ?? null)) return forbidden();
     }
     const revoked = await revokeEntitlement(env.DB, entitlementId, session.user.id, now());
     if (!revoked) return json({ error: "Not found" }, 404, origin, log);

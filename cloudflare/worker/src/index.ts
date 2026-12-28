@@ -4911,7 +4911,7 @@ export default {
         const placement = planAnnouncementPlacement({
           scopeCohort: resolution.cohortId,
           scopeSemester: resolution.semesterId,
-          mayPost: actorScope.covers(resolution.cohortId),
+          mayPost: actorScope.covers(resolution.cohortId, resolution.semesterId),
         });
         if (!placement.ok) return json({ error: "You cannot post in this batch", code: placement.code }, 403, origin, log);
         const item = parsed.item;
@@ -5291,7 +5291,7 @@ export default {
         switch (result.kind) {
           case "created":
             adminPush(ctx, env, "semesterRequest", {
-              cohortId, subjectUserId: session.user.id, excludeUserId: session.user.id,
+              cohortId, semesterId, subjectUserId: session.user.id, excludeUserId: session.user.id,
               detail: `${String(session.user.display_name || session.user.username || "")} · ${cohortId}`,
               navigate: "/admin/access/",
             });

@@ -31,6 +31,7 @@ import { escapeLike } from "./backfill-scope";
 import { bodyFallback } from "./http";
 import { parseIntParam, parseOptionalEnum } from "./core";
 import { EMPTY_BILLING, normalizePackId, readEntitlementsForUser, resolveAccess, type BillingSettings } from "./entitlements";
+import { pairClause, type ScopePair } from "./staff-scope";
 
 export interface QuestionBankRow {
   id: string;
@@ -64,6 +65,10 @@ export interface QuestionBankCtx {
   isAdmin: boolean;
   /** Batches the actor may administer; null = global. */
   actorBatches?: string[] | null;
+  /** (batch, semester) slices the actor may publish in; null = global.
+   *  A semester pair administers only that semester's banks; a
+   *  batch-wide bank (semester_id NULL) stays whole-batch tier. */
+  actorPairs?: ScopePair[] | null;
   userId: string | null;
   json: (payload: unknown, status?: number, origin?: string, log?: any) => Response;
   readJson: (req: Request) => Promise<any>;
@@ -140,7 +145,7 @@ export const QUESTION_STATUSES = ["draft", "published"] as const;
  * caller that reaches it anyway, rather than answering for the home
  * cohort under a name nobody asked for.
  */
-export interface CohortScope { all: boolean; cohort: string; clause: string; params: string[]; batches?: string[] | null; mine?: boolean }
+export interface CohortScope { all: boolean; cohort: string; clause: string; params: string[]; batches?: string[] | null; mine?: boolean; pairs?: ScopePair[] | null }
 
 /**
  * Which cohort a question-bank request may see.
@@ -155,10 +160,26 @@ export interface CohortScope { all: boolean; cohort: string; clause: string; par
  * this safe is the role, not the scope: only isAdmin reaches these routes at all
  * (see handleQuestionBankRoutes), and content_admin does not.
  */
-export function bankCohortScope(ctx: { cohort: string; cohortDefault: string; url: URL; actorBatches?: string[] | null }, requested?: string | null): CohortScope {
+export function bankCohortScope(ctx: { cohort: string; cohortDefault: string; url: URL; actorBatches?: string[] | null; actorPairs?: ScopePair[] | null }, requested?: string | null): CohortScope {
   const raw = typeof requested === "string" ? requested.trim().toLowerCase() : "";
   const fallback = normalizeCohort(ctx.cohort) ?? normalizeCohort(ctx.cohortDefault) ?? "default";
   const batches = ctx.actorBatches ?? null;
+  if (ctx.actorPairs !== undefined && ctx.actorPairs !== null) {
+    const pairs = ctx.actorPairs;
+    const pairBatches = [...new Set(pairs.map((pair) => pair.cohortId))];
+    if (typeof requested === "string" && raw !== "all" && !normalizeCohort(raw)) {
+      return { all: false, cohort: fallback, clause: " AND 1 = 0", params: [], batches: pairBatches, pairs: [] };
+    }
+    if (!raw || raw === "all") {
+      const scope = pairClause(pairs, "cohort_id", "semester_id");
+      return { all: false, cohort: fallback, clause: scope.clause, params: scope.params, batches: pairBatches, mine: true, pairs };
+    }
+    const cohort = normalizeCohort(raw) ?? fallback;
+    const mine = pairs.filter((pair) => pair.cohortId === cohort);
+    if (!mine.length) return { all: false, cohort, clause: " AND 1 = 0", params: [], batches: pairBatches, pairs: [] };
+    const scope = pairClause(mine, "cohort_id", "semester_id");
+    return { all: false, cohort, clause: scope.clause, params: scope.params, batches: pairBatches, pairs: mine };
+  }
   if (typeof requested === "string" && raw !== "all" && !normalizeCohort(raw)) {
     return { all: false, cohort: fallback, clause: " AND 1 = 0", params: [], ...(batches ? { batches } : {}) };
   }
@@ -178,8 +199,12 @@ export function bankCohortScope(ctx: { cohort: string; cohortDefault: string; ur
 }
 
 /** True when a loaded row may be read or changed under this scope. */
-export function rowInScope(row: { cohort_id?: string | null }, scope: { all: boolean; cohort: string; batches?: string[] | null; mine?: boolean }): boolean {
+export function rowInScope(row: { cohort_id?: string | null; semester_id?: string | null }, scope: { all: boolean; cohort: string; batches?: string[] | null; mine?: boolean; pairs?: ScopePair[] | null }): boolean {
   const rowCohort = normalizeCohort(row.cohort_id) ?? "default";
+  if (scope.pairs) {
+    const semester = row.semester_id ?? null;
+    return scope.pairs.some((pair) => pair.cohortId === rowCohort && (pair.semesterId === null || pair.semesterId === semester));
+  }
   if (scope.batches) return scope.batches.includes(rowCohort) && (!!scope.mine || rowCohort === scope.cohort);
   if (scope.all) return true;
   return rowCohort === scope.cohort;
@@ -550,6 +575,9 @@ async function createBank(ctx: QuestionBankCtx): Promise<Response> {
   // A new bank belongs to the cohort it was created on. `?cohort=` is accepted
   // so staff can create a bank for another cohort without visiting its host.
   const scope = bankCohortScope(ctx, ctx.url.searchParams.get("cohort"));
+  if (ctx.actorPairs && !ctx.actorPairs.some((pair) => pair.cohortId === scope.cohort && (pair.semesterId === null || pair.semesterId === semester.value))) {
+    return ctx.json({ error: "Forbidden", code: "cohort_forbidden" }, 403, ctx.origin, ctx.log);
+  }
   if (semester.value && !(await semesterBelongsToCohort(db, scope.cohort, semester.value))) {
     return ctx.json({ error: `No active semester "${semester.value}" in cohort "${scope.cohort}"`, code: "invalid_semester" }, 400, ctx.origin, ctx.log);
   }
@@ -685,6 +713,9 @@ async function updateBank(ctx: QuestionBankCtx, id: string): Promise<Response> {
   // the whole batch. A named semester must belong to the bank's cohort.
   const semester = "semesterId" in body ? parseBankSemesterId(body.semesterId) : { ok: true as const, value: row.semester_id ?? null };
   if (!semester.ok) return ctx.json({ error: "Semester must be a semester id, or empty for the whole batch", code: "invalid_semester" }, 400, ctx.origin, ctx.log);
+  if (ctx.actorPairs && !ctx.actorPairs.some((pair) => pair.cohortId === row.cohort_id && (pair.semesterId === null || pair.semesterId === semester.value))) {
+    return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
+  }
   if (semester.value && semester.value !== (row.semester_id ?? null) && !(await semesterBelongsToCohort(db, row.cohort_id, semester.value))) {
     return ctx.json({ error: `No active semester "${semester.value}" in cohort "${row.cohort_id}"`, code: "invalid_semester" }, 400, ctx.origin, ctx.log);
   }

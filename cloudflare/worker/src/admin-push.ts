@@ -216,6 +216,9 @@ export interface AdminPushNotifyInput {
    *  admin matches only their own cohort (or, for a subject event, a
    *  cohort the subject belongs to). */
   cohortId?: string | null;
+  /** The semester the event belongs to, when it names one (a semester
+   *  request). A semester-bound admin matches only their semester. */
+  semesterId?: string | null;
   /** The account the event is about (registration/login), so a batch
    *  admin of any cohort that account belongs to is in scope. */
   subjectUserId?: string | null;
@@ -263,12 +266,17 @@ export async function notifyAdmins(
             WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.role = 'batch_admin'
               AND (g.cohort_id = ?
                 OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM user_cohorts uc
-                      WHERE uc.user_id = ? AND uc.cohort_id = g.cohort_id AND uc.left_at IS NULL)))))`;
+                      WHERE uc.user_id = ? AND uc.cohort_id = g.cohort_id AND uc.left_at IS NULL)))
+              AND (g.semester_id IS NULL
+                OR g.semester_id = ?
+                OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM user_cohorts uc
+                      WHERE uc.user_id = ? AND uc.cohort_id = g.cohort_id AND uc.left_at IS NULL
+                        AND uc.semester_id = g.semester_id)))))`;
     const binds: unknown[] = [input.excludeUserId ?? ""];
     if (!ticketEvent) {
-      binds.push(input.cohortId ?? null, input.subjectUserId ?? null, input.subjectUserId ?? null);
+      binds.push(input.cohortId ?? null, input.subjectUserId ?? null, input.subjectUserId ?? null, input.semesterId ?? null, input.subjectUserId ?? null, input.subjectUserId ?? null);
     }
-    const rows = await env.DB.prepare(
+    const readRecipients = (audienceSql: string, audienceBinds: unknown[]) => env.DB.prepare(
       `SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, pp.language
          FROM push_subscriptions s
          JOIN users u ON u.id = s.user_id
@@ -276,9 +284,24 @@ export async function notifyAdmins(
          LEFT JOIN push_preferences pp ON pp.user_id = s.user_id
         WHERE u.id <> ?
           AND COALESCE(ap.${column}, ${fallback}) = 1
-          AND ${audience}
+          AND ${audienceSql}
         ORDER BY s.id LIMIT ${MAX_ADMIN_SUBSCRIPTIONS}`,
-    ).bind(...binds).all<PushSubscriptionRow & { language: string | null }>();
+    ).bind(...audienceBinds).all<PushSubscriptionRow & { language: string | null }>();
+    // Pre-0072 database: no semester column, so every grant reads as
+    // whole-batch — the audience this code had before the tier existed.
+    const rows = await readRecipients(audience, binds).catch((error) => {
+      if (ticketEvent || !/no such column/i.test(String(error))) throw error;
+      const legacyAudience = `(u.role = 'admin'
+          OR EXISTS (SELECT 1 FROM staff_grants g
+            WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.cohort_id IS NULL
+              AND g.role IN ('instance_admin', 'batch_admin'))
+          OR EXISTS (SELECT 1 FROM staff_grants g
+            WHERE g.user_id = u.id AND g.revoked_at IS NULL AND g.role = 'batch_admin'
+              AND (g.cohort_id = ?
+                OR (? IS NOT NULL AND EXISTS (SELECT 1 FROM user_cohorts uc
+                      WHERE uc.user_id = ? AND uc.cohort_id = g.cohort_id AND uc.left_at IS NULL)))))`;
+      return readRecipients(legacyAudience, binds.slice(0, 4));
+    });
     const recipients = rows.results ?? [];
     if (!recipients.length) return counts;
 
