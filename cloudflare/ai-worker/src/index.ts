@@ -466,6 +466,15 @@ async function handleDiscover(request: Request, env: AiEnv): Promise<Response> {
   if (!baseUrl || !validGatewayBaseUrl(baseUrl).ok) {
     return json({ error: "bad_request", message: "baseUrl must be a public https URL without credentials" }, 400);
   }
+  // Discovery is for a CUSTOM provider being configured, and the key
+  // attached below is that provider's. A built-in id must refuse here
+  // exactly as customModelEntry refuses it: naming `google` with an
+  // arbitrary public base otherwise sent the write-only instance key
+  // for Google to that host in one request, no config change involved.
+  // An empty id is the public-list probe and attaches nothing.
+  if (providerId && (!/^[a-z][a-z0-9-]{1,31}$/.test(providerId) || isSupportedProvider(providerId))) {
+    return json({ error: "bad_request", message: "providerId must name a custom provider" }, 400);
+  }
   const key = providerId ? (await resolveKey(env, "", providerId, "instance")).key : null;
   let response: Response;
   try {

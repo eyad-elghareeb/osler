@@ -829,5 +829,55 @@ describe("GET /v1/admin/ai/models", () => {
       contextTokens: 1_000_000,
       maxOutputTokens: 384_000,
     });
+    expect(body.binding).toBe(true);
+  });
+
+  // No AI_SERVICE binding is a configured state, not a load failure: the
+  // panel must be able to tell "this instance has no AI service" apart
+  // from "the AI worker did not answer", or it reports funding unknown
+  // and a missing catalog for an instance that simply never bound one.
+  it("names the no-binding state on models and instance keys", async () => {
+    const h = harness();
+    const env = { ...(h.ctx.env as any) };
+    delete env.AI_SERVICE;
+    const modelsCtx = {
+      ...h.ctx,
+      env,
+      request: new Request("https://school.example/v1/admin/ai/models"),
+      url: new URL("https://school.example/v1/admin/ai/models"),
+    };
+    const models = await handleAiRoutes(modelsCtx);
+    expect(models!.status).toBe(200);
+    expect(await models!.json()).toMatchObject({
+      binding: false,
+      code: "ai_not_configured",
+      models: [],
+    });
+
+    const keysCtx = {
+      ...h.ctx,
+      env,
+      request: new Request("https://school.example/v1/admin/ai/instance-key"),
+      url: new URL("https://school.example/v1/admin/ai/instance-key"),
+    };
+    const keys = await handleAiRoutes(keysCtx);
+    expect(keys!.status).toBe(200);
+    expect(await keys!.json()).toMatchObject({
+      binding: false,
+      code: "ai_not_configured",
+      providers: [],
+    });
+
+    // Writing a key still refuses: there is nowhere for it to go.
+    const putCtx = {
+      ...keysCtx,
+      request: new Request("https://school.example/v1/admin/ai/instance-key", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "google", apiKey: "k" }),
+      }),
+    };
+    const put = await handleAiRoutes(putCtx);
+    expect(put!.status).toBe(503);
   });
 });

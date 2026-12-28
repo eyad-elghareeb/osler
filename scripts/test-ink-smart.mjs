@@ -632,6 +632,43 @@ for (const teeth of [4, 6]) {
   ok(firedAt !== null && firedAt <= 3000 + 800, `rest after slow drawing fires (firedAt=${firedAt})`);
 }
 
+// A wide oval started at the top and stopped short: the ends are a
+// long way apart along the long axis, and a closure limit set by
+// the short side refused it before the ellipse fit saw it. The
+// same oval drawn fast and rough — per-sample jitter inflating the
+// raw path length past the perimeter bar — used to become a
+// rectangle by invalidity. Both are plainly ovals to the eye.
+{
+  const oval = ({ rx, ry, n = 90, sweep = 1, start = 0, jitter = 0.02, wobbleAmp = 0 }) =>
+    Array.from({ length: n }, (_, i) => {
+      const t = start + (i / (n - 1)) * Math.PI * 2 * sweep;
+      const r = 1
+        + jitter * Math.sin(i * 2.1) + jitter * 0.5 * Math.sin(i * 5.7 + 2)
+        + wobbleAmp * Math.sin(2 * (t - start) + 1)
+        + wobbleAmp * 0.7 * Math.sin(3 * (t - start) + 2);
+      return [0.5 + Math.cos(t) * rx * r, 0.55 + Math.sin(t) * ry * r];
+    });
+  eq(kindOf(oval({ rx: 0.23, ry: 0.085, sweep: 0.88, start: -Math.PI / 2, wobbleAmp: 0.05 })),
+    "ellipse", "wide oval stopped 12% short from the top still snaps");
+  eq(kindOf(oval({ rx: 0.23, ry: 0.085, sweep: 0.85, start: -Math.PI / 2 })),
+    "ellipse", "wide oval stopped 15% short from the top still snaps");
+  eq(kindOf(oval({ rx: 0.23, ry: 0.085, sweep: 0.88, start: Math.PI / 2, wobbleAmp: 0.05 })),
+    "ellipse", "wide oval stopped short from the bottom still snaps");
+  eq(kindOf(oval({ rx: 0.13, ry: 0.13, jitter: 0.08 })),
+    "ellipse", "fast jittery circle is an ellipse, not a rectangle");
+  eq(kindOf(oval({ rx: 0.23, ry: 0.085, jitter: 0.06 })),
+    "ellipse", "fast jittery wide oval is an ellipse, not a rectangle");
+  eq(kindOf(oval({ rx: 0.23, ry: 0.085, n: 16, jitter: 0.04 })),
+    "ellipse", "wide oval in 16 fast samples snaps");
+  eq(kindOf(oval({ rx: 0.07, ry: 0.21, sweep: 0.9, start: 0, wobbleAmp: 0.04 })),
+    "ellipse", "tall oval stopped short from the side still snaps");
+  // …and an arc that never meant to close stays itself.
+  eq(kindOf(oval({ rx: 0.14, ry: 0.14, sweep: 0.72, jitter: 0.01 })), null,
+    "a C-arc does not snap to an ellipse");
+  eq(kindOf(oval({ rx: 0.23, ry: 0.085, sweep: 0.75, start: -Math.PI / 2, jitter: 0.01 })), null,
+    "a wide arc stopped a quarter short does not snap");
+}
+
 if (failures.length) {
   console.error(`test-ink-smart: ${failures.length} failure(s)`);
   for (const failure of failures) console.error(`  - ${failure}`);

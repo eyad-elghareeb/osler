@@ -307,7 +307,10 @@ The config shape, written by the panel:
 
 Rules: the id is a lowercase slug that cannot shadow a built-in; the base
 URL must be public https without credentials (a payer's key rides there, and
-the AI worker re-vets it at call time); prices are USD per 1M tokens and are
+the AI worker re-vets it at call time); discovery refuses a built-in or
+malformed provider id at both doors, so a built-in provider's write-only
+instance key can never be aimed at a named host, and each discovery is
+audited (`ai_discover_models`, provider and base origin); prices are USD per 1M tokens and are
 what the caps count with, so a discovered price the provider later changes
 is the admin's to update. Funding is unchanged: a student's own key for the
 provider first (when the provider is open to student keys), then the
