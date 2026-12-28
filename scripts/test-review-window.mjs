@@ -12,6 +12,8 @@
  * window, and group slicing keeps flat indexes contiguous so the cursor,
  * the position readout and the row numbers cannot drift apart.
  */
+const CLAIM = "runs: the review-window chunk arithmetic and group slicing over synthetic groups, and reads review-tab.tsx and the en/ar dictionaries as written";
+
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -142,4 +144,4 @@ if (failures) {
   console.log(`\n${failures} review-window check(s) failed`);
   process.exit(1);
 }
-console.log("\nreview window ok");
+console.log(`\nreview window ok — ${CLAIM}`);
