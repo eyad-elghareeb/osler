@@ -495,6 +495,30 @@ export function answer(route, url, world, role, overrides = {}) {
     return jsonBody(route, 200, JSON.stringify(world.sessionFor(role)));
   }
   if (path.endsWith("/auth/logout")) return jsonBody(route, 200, JSON.stringify({ ok: true }));
+  // GET /v1/auth/signup-cohorts -> `{cohorts: GuestCohortOption[]}`
+  // (cloud.ts fetchSignupCohorts). Two listed batches, so the register
+  // form's picker appears and blocks submit until one is chosen - the
+  // state a real multi-batch instance is in. Unstubbed, the read 404'd,
+  // the picker hid itself, and no flow could ever see it.
+  if (path.endsWith("/v1/auth/signup-cohorts")) {
+    return jsonBody(route, 200, JSON.stringify({ cohorts: [
+      { id: "batch-61", label: "Batch 61", semesters: [
+        { id: "sem-9", slug: "semester-9", label: "Semester 9" },
+        { id: "sem-10", slug: "semester-10", label: "Semester 10" },
+      ] },
+      { id: "batch-62", label: "Batch 62", semesters: [
+        { id: "sem-7", slug: "semester-7", label: "Semester 7" },
+      ] },
+    ] }));
+  }
+  // GET /v1/auth/username-available?username= -> `{available}` (cloud.ts
+  // cloudUsernameAvailable). The register form asks as the student
+  // types; the seeded usernames are the taken ones.
+  if (path.endsWith("/v1/auth/username-available")) {
+    const name = (url.searchParams.get("username") || "").toLowerCase();
+    const taken = Object.values(USERS).some((u) => u.username === name);
+    return jsonBody(route, 200, JSON.stringify({ available: !taken }));
+  }
   // NOT endsWith("/health"): that also matches /admin/health, which needs the
   // AdminInstanceHealth shape below. The generic handler answered first and the
   // page threw "reading 'ok'" - a stub-ordering bug that reads as an app bug.
@@ -1156,6 +1180,24 @@ export function answer(route, url, world, role, overrides = {}) {
 
   // GET /v1/account/mcp-tokens -> `{items: AdminApiToken[]}` (admin-api.ts:2124).
   if (path.endsWith("/v1/account/mcp-tokens")) return jsonBody(route, 200, JSON.stringify({ items: [] }));
+  // /v1/admin/tokens -> `{items: AdminApiToken[]}` (admin-api.ts
+  // apiTokens), the admin Agents tab's list. Unstubbed, opening that
+  // tab logged a 404 and toasted a load error over an empty list.
+  if (path.endsWith("/v1/admin/tokens")) {
+    if (method === "POST") {
+      let name = "e2e token";
+      try { name = JSON.parse(route.request().postData() || "{}").name || name; } catch { /* the app's bug, not the stub's */ }
+      return jsonBody(route, 200, JSON.stringify({
+        id: "tok-e2e", name, prefix: "osler_e2e", scope: "content_admin",
+        createdAt: Date.now(), lastUsedAt: null, expiresAt: null, revokedAt: null,
+        token: "osler_e2e_secret",
+      }));
+    }
+    return jsonBody(route, 200, JSON.stringify({ items: [] }));
+  }
+  if (/\/v1\/admin\/tokens\/[^/]+$/.test(path) && method === "DELETE") {
+    return jsonBody(route, 200, JSON.stringify({ ok: true }));
+  }
   // Web Push: config reports the feature off in the stub world; the
   // due-count report from the flashcard hub is accepted and ignored.
   if (path.endsWith("/v1/push/config")) return jsonBody(route, 200, JSON.stringify({ enabled: false, publicKey: null, subscriptions: 0, preferences: null }));
