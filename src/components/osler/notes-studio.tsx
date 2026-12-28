@@ -890,12 +890,14 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
           {(tagFilter && !tags.includes(tagFilter) ? [tagFilter, ...tags] : tags).map((tag) => (
             <button
               key={tag}
+              type="button"
+              aria-pressed={tagFilter === tag}
               onClick={() => {
                 haptic("selection");
                 setTagFilter((cur) => (cur === tag ? null : tag)); setSelectedIds([]); setConfirmBulkDelete(false);
               }}
               className={cn(
-                "px-2 py-0.5 rounded-full text-2xs border transition-colors",
+                "min-h-8 rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                 tagFilter === tag
                   ? "bg-primary/10 border-primary/40 text-primary-bright"
                   : "bg-muted/60 border-transparent text-muted-foreground hover:text-foreground",
