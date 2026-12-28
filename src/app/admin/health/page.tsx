@@ -12,20 +12,25 @@ import { RouteReady } from "@/components/osler/route-ready";
  * docs and muscle memory that name /admin/health land on the System analytics page's
  * health section, primed and scrolled into view by its #health hash.
  *
- * The guard stays, so a content_admin who follows an old link gets the same
- * refusal the old page gave rather than a Dashboard they cannot open.
+ * The redirect lives inside the guard: a cohort/content admin following
+ * an old link is refused here (toast + a page they can use) instead of
+ * being bounced through the System analytics route first.
  */
 export default function AdminHealthPage() {
+  return (
+    <AdminRouteGuard requireSuperAdmin>
+      <RouteReady />
+      <HealthRedirect />
+    </AdminRouteGuard>
+  );
+}
+
+function HealthRedirect() {
   const router = useRouter();
 
   React.useEffect(() => {
     router.replace("/admin/analytics#health");
   }, [router]);
 
-  return (
-    <AdminRouteGuard requireSuperAdmin>
-      <RouteReady />
-      <LoadingState />
-    </AdminRouteGuard>
-  );
+  return <LoadingState />;
 }

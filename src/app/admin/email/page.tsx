@@ -11,7 +11,7 @@ export default function AdminEmailPage() {
   const { t } = useI18n();
 
   return (
-    <AdminRouteGuard>
+    <AdminRouteGuard requireSuperAdmin>
       <RouteReady />
       <AdminPageFrame
         scope="instance"
