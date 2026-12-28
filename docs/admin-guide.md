@@ -1661,6 +1661,54 @@ The range filter at the top applies to the panels that take one.
 every panel is a read against D1 or Analytics Engine, which is why *Load sections
 automatically* in Settings is off by default on tight plans.
 
+### Question flags — `/admin/question-flags`
+
+**What it is for.** Questions almost nobody answers correctly — the classic
+sign of a wrong answer key or an ambiguous stem. The Worker flags them
+automatically from the aggregates it already keeps: tutor/study results and
+exam results are judged **separately** and never pooled, and each flag belongs
+to the pack's (or exam's) cohort and semester, so scoped staff only ever see
+their own batches.
+
+**The rule.** A question is flagged when at least the minimum number of
+students **answered** it (default 30; skips do not count), fewer than the
+threshold answered correctly (default 10%), and the Wilson 95% interval for
+the correct rate stays below 25% — under four-option guessing chance, so it
+is not small-sample noise. A naturally hard question is **not** flagged when
+it still discriminates (point-biserial ≥ 0.2), at least 25% of the top band
+answers it correctly, and no wrong choice beats the key among top students.
+Negative discrimination, a distractor beating the key, or top students
+failing too raise the severity. Exam aggregates carry no option matrix, so
+exam flags rest on the rate, the minimum and the interval alone (written
+partial credit counts fractionally).
+
+**What you do.** Work the *Needs review* tab: read the stats and the answer
+distribution, jump into the editor with **Edit question** (the same
+resolution the ticket dialog uses), then **Confirm real problem**, **Mark
+fixed**, or **False positive — hide**, with a note saying what you checked.
+A false positive is permanent: it never returns on its own, even if the
+statistics change, and can only be reopened manually from the *Hidden* tab.
+A fixed flag reopens only after a fresh minimum-sized sample still crosses
+the line. **Recompute now** re-checks history (bounded, admin-clicked);
+day-to-day flagging is incremental — tutor ingest and exam grading
+re-evaluate only the questions they just touched, with no cron and no table
+scans.
+
+**Settings and alerts.** Threshold, minimum attempts and the instance
+on/off switch are instance-admin settings on the same page. Turning the
+switch off stops computation and notifications immediately, with no
+redeploy — the free-tier escape hatch; existing flags stay listed. A newly
+created (or reopened) flag sends one aggregated admin push per scope inside
+a 15-minute rate window, deduplicated per question and status transition,
+through the *Suspicious questions* toggle in Settings → Notifications
+(default on; content staff in scope receive it too).
+
+**The dangerous one.** Hiding a real problem as a false positive buries it
+until someone reopens it by hand — that permanence is deliberate (it means
+"checked against the source"), so use the note. Raising the threshold or
+lowering the minimum flags more questions, including merely hard ones the
+discrimination guard cannot clear without option data.
+
 ### Social Cards — `/admin/cards`
 
 **What it is for.** Designing a post for a platform and exporting it as a PNG,

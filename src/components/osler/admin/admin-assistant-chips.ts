@@ -39,6 +39,7 @@ const PAGE_CHIPS: Record<string, readonly string[]> = {
   content: ["drafts", "health", "unpublished"],
   review: ["queue", "oldest", "readiness"],
   tickets: ["open", "urgent", "themes"],
+  "question-flags": ["open", "wrongkey", "settings"],
   users: ["numbers", "signups", "engagement"],
   analytics: ["trends", "top", "errors"],
   audit: ["recent", "content", "unusual"],

@@ -41,6 +41,7 @@ import { base64ToBytes, gunzipBytes } from "./sync-docs";
 import { baseKindOfRow, kindRowPredicate, kindRowsPredicate, splitSegmentKind } from "./sync-orchestrator";
 import { AeEvent, telemetryAnalyticsEnabled, writeAeEvents } from "./telemetry-ae";
 import { VitalRow, aggregateClsRoutes, aggregateMetrics, aggregateShiftSources } from "./web-vitals";
+import { checkTutorQuestionFlags } from "./question-flags";
 import { readAdminAiKeyStats, readAdminAiTelemetry, readAnalyticsLiveRow, readAnalyticsOverviewTelemetry, readAnalyticsTimeseries, readAnalyticsWebVitals, readCloudflareLimitsCore, readCloudflareLimitsTelemetry, readQuestionChoiceStatsTotals, type AnalyticsLiveRow } from "./admin-reads";
 
 export const ANALYTICS_MAX_BATCH = 50;
@@ -1145,6 +1146,13 @@ function questionStatsDeps(env: Env): ItemStatsDeps {
   };
 }
 
+/** Answer-key loader for the question-flag recompute (admin.ts): the
+ *  same cached pack-key read the ingest and quality panel use. */
+export function questionPackKeyLoader(env: Env): (packUid: string) => Promise<import("./question-quality").PackAnswerKey | null> {
+  const deps = questionStatsDeps(env);
+  return (packUid) => loadPackAnswerKey(deps, packUid);
+}
+
 /** Aggregate the sessions a sync push just committed, inside its daily row
  *  budget. Best-effort by contract: the caller wraps it in `waitUntil` and a
  *  failure only means those sessions are not counted (the backfill retries
@@ -1160,6 +1168,18 @@ export async function recordQuestionQuality(env: Env, userId: string, records: R
   if (emitLearningPoints) deps.emitLearningPoints = emitLearningPoints;
   const result = await ingestSessionItemStats(deps, userId, records);
   if (result.items <= 0) return;
+  // Incremental suspicious-question check over exactly the items this
+  // ingest touched (question-flags.ts). Inside the same fire-and-forget
+  // waitUntil as the aggregation, best-effort, and a no-op read of the
+  // settings row when the instance toggle is off. The cron backfill
+  // deliberately does not come through here: historical sessions must
+  // not buzz admins about questions that crossed the line months ago —
+  // the admin Recompute button is how history gets flagged.
+  if (result.touched.length) {
+    await checkTutorQuestionFlags(
+      env, result.touched, (packUid) => loadPackAnswerKey(deps, packUid), { now: now() },
+    ).catch(() => null);
+  }
   bumpCachedDailyCounter(QUESTION_QUALITY_COUNTER, result.items);
   await bumpDailyCounter(env, QUESTION_QUALITY_COUNTER, result.items);
 }

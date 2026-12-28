@@ -44,6 +44,9 @@ export const CROSS_COHORT_ADMIN_READS = [
   "/v1/admin/invites",
   "/v1/admin/exams",
   "/v1/admin/staff-grants",
+  // Suspicious-question flags: every cohort the actor may see by
+  // default, narrowed by ?cohort= within that scope.
+  "/v1/admin/question-flags",
 ] as const;
 
 /** Reads scoped to the cohort the request's host resolved to, parameter or not. */

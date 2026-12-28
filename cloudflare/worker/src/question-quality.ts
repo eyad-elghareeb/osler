@@ -190,6 +190,14 @@ export interface ItemMetrics {
   p90Ms: number | null;
   /** Per-option uptake: {index, chosen, share, upperShare}. */
   options: Array<{ index: number; chosen: number; share: number; upperShare: number }>;
+  /** Answered attempts in the upper band (top three score deciles),
+   *  from the option matrix; 0 when the matrix is empty. */
+  upperAnswered: number;
+  /** Share of upper-band attempts that picked a correct option, or
+   *  null when the key is unknown or the band is empty. The
+   *  naturally-hard guard in question-flags.ts reads this: strong
+   *  students solving an item is what separates hard from broken. */
+  upperCorrectRate: number | null;
   /** Sum of every cell in the option matrix. */
   optionTotal: number;
   /** True when the matrix records fewer choices than attempts that answered:
@@ -581,6 +589,20 @@ export function itemMetrics(row: ItemStatsRow, key: { correct: number[]; options
   // the matrix can never hold FEWER choices than answered attempts. Fewer
   // means a cell was lost, and a multi-select item can only push it higher.
   const answered = Math.max(0, attempts - skipped);
+  // Upper-band success straight from the matrix: cells in the top three
+  // deciles, correct-option cells over all cells there. Multi-select
+  // items record one cell per chosen option, so this is a choice share
+  // rather than an exact attempt share there — close enough for a
+  // guard, and exact for the single-answer items that dominate.
+  let upperAnswered = 0;
+  let upperCorrect = 0;
+  for (let o = 0; o < matrix.length; o++) {
+    for (let b = QQ_UPPER_FROM; b < QQ_DECILES; b++) {
+      const n = matrix[o][b] || 0;
+      upperAnswered += n;
+      if (correctIndexes.includes(o)) upperCorrect += n;
+    }
+  }
   return {
     packUid: row.pack_uid,
     itemId: row.item_id,
@@ -598,6 +620,8 @@ export function itemMetrics(row: ItemStatsRow, key: { correct: number[]; options
     p50Ms: histogramQuantile(hist, 0.5),
     p90Ms: histogramQuantile(hist, 0.9),
     options,
+    upperAnswered,
+    upperCorrectRate: correctIndexes.length && upperAnswered > 0 ? upperCorrect / upperAnswered : null,
     optionTotal,
     matrixMismatch: attempts > 0 && optionTotal < answered,
     flags,

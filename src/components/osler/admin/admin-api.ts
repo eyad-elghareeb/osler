@@ -1523,6 +1523,86 @@ export const questionQualityApi = {
     ),
 };
 
+/* ── Suspicious-question flags (auto-flagged low correct rate) ──
+ * The rule lives in the worker (question-flags.ts): answered attempts
+ * >= the instance minimum, correct rate under the instance threshold,
+ * Wilson upper bound below chance, naturally-hard questions suppressed.
+ * This client only renders and moves the workflow. */
+
+export type QuestionFlagSource = "tutor" | "exam";
+export type QuestionFlagStatus = "open" | "false_positive" | "confirmed" | "fixed";
+export type QuestionFlagReason =
+  | "low_correct_rate" | "wilson_below_chance" | "negative_discrimination"
+  | "weak_discrimination" | "distractor_beats_key" | "top_performers_fail";
+
+export interface QuestionFlagSettings {
+  enabled: boolean;
+  /** Fraction, 0.10 = 10%. */
+  threshold: number;
+  minAttempts: number;
+}
+
+export interface QuestionFlagRow {
+  source: QuestionFlagSource;
+  cohortId: string;
+  semesterId: string;
+  packUid: string;
+  packTitle: string | null;
+  itemId: string;
+  status: QuestionFlagStatus;
+  note: string | null;
+  attempts: number;
+  answered: number;
+  correct: number;
+  correctRate: number;
+  wilsonLow: number;
+  wilsonHigh: number;
+  discrimination: number | null;
+  upperAnswered: number | null;
+  upperCorrectRate: number | null;
+  reasons: QuestionFlagReason[];
+  severity: "high" | "medium";
+  options: Array<{ index: number; chosen: number; share: number; upperShare: number }>;
+  stillSuspicious: boolean;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  statusChangedAt: number | null;
+  statusChangedBy: string | null;
+  updatedAt: number;
+}
+
+export interface QuestionFlagList {
+  settings: QuestionFlagSettings;
+  canConfigure: boolean;
+  counts: Record<QuestionFlagStatus, number>;
+  flags: QuestionFlagRow[];
+}
+
+export interface QuestionFlagRecompute {
+  ok: boolean;
+  disabled: boolean;
+  scanned: number;
+  created: number;
+  reopened: number;
+  updated: number;
+  suppressedFalsePositive: number;
+}
+
+export const questionFlagsApi = {
+  list: (status: string) =>
+    req<QuestionFlagList>(`/v1/admin/question-flags?status=${encodeURIComponent(status)}`),
+  setStatus: (flag: Pick<QuestionFlagRow, "source" | "cohortId" | "semesterId" | "packUid" | "itemId">,
+    status: QuestionFlagStatus, note?: string | null) =>
+    req<{ ok: boolean; flag: QuestionFlagRow }>("/v1/admin/question-flags/status", "PATCH", {
+      source: flag.source, cohortId: flag.cohortId, semesterId: flag.semesterId,
+      packUid: flag.packUid, itemId: flag.itemId, status,
+      ...(note !== undefined ? { note } : {}),
+    }),
+  updateSettings: (patch: Partial<QuestionFlagSettings>) =>
+    req<{ ok: boolean; settings: QuestionFlagSettings }>("/v1/admin/question-flags/settings", "PUT", patch),
+  recompute: () => req<QuestionFlagRecompute>("/v1/admin/question-flags/recompute", "POST", {}),
+};
+
 // ── Gemini key management (per-user, stored in D1) ──────────────────────────
 //
 // These endpoints live on /v1/account/* (not /v1/admin/*) so any signed-in

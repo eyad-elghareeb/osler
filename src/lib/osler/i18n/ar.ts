@@ -3227,6 +3227,8 @@ export const ar = {
     "settings.notifications.admin.userLogin.desc": "تنبيه واحد على الأكثر لكل طالب في اليوم. مقفول افتراضيًا.",
     "settings.notifications.admin.semesterRequest": "طلبات فتح الترم",
     "settings.notifications.admin.semesterRequest.desc": "لما طالب يطلب منك تفتحله ترم.",
+    "settings.notifications.admin.questionFlagged": "أسئلة مشبوهة",
+    "settings.notifications.admin.questionFlagged.desc": "لما سؤال يتميّز تلقائيًا لأن تقريبًا محدش بيجاوبه صح.",
     "settings.section.privacy": "الخصوصية والتحليلات",
     "settings.section.privacy.desc": "بيانات الاستخدام المجهولة وخيار إيقافها",
     "settings.privacy.title": "تحليلات الاستخدام المجهولة",
