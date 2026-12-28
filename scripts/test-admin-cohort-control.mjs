@@ -84,7 +84,7 @@ check(transport.includes("withWorkspaceScope(withCohortSelection(path, selection
   "every admin request, writes included, must carry the /c/<batch>/ seam");
 check(/const requested = withCohortSelection\(path, selection, method\);/.test(transport) === false,
   "selection is applied inside scopedAdminPath, once, with the method");
-check(transport.includes("ADMIN_SCOPE_MISMATCH_EVENT") && transport.includes("cohortEchoMismatch(echo, selection)"),
+check(transport.includes("ADMIN_SCOPE_MISMATCH_EVENT") && transport.includes("cohortEchoMismatch(echo, selection, path, method)"),
   "an echo contradicting the workspace must hard-fail, not render");
 check(transport.includes("probeWorkspaceCohort"),
   "the switch probe must exist in transport");
@@ -111,7 +111,7 @@ await build({
   outfile,
   logLevel: "silent",
 });
-const { cohortAnswerFor, resolveWorkspaceCohort, withWorkspaceScope, cohortEchoMismatch, withCohortParam, workspaceCohortId, withCohortSelection, workspaceWriteRefusal } = await import(pathToFileURL(outfile).href);
+const { cohortAnswerFor, resolveWorkspaceCohort, withWorkspaceScope, cohortEchoMismatch, withCohortParam, workspaceCohortId, withCohortSelection, workspaceWriteRefusal, isInstanceDoorAdminPath } = await import(pathToFileURL(outfile).href);
 const echo = (page, cohort = "cohort-a") => ({ path: "/v1/admin/users", page, cohort, at: 1 });
 const labelCases = [
   ["its own read on the same screen answers with that cohort", echo("/admin/users"), "/admin/users", "cohort-a"],
@@ -160,8 +160,8 @@ check(withCohortSelection("/v1/admin/content/abc/publish?cohort=global", null) =
   "a mutation carrying ?cohort=global with no workspace strips it, never sends it");
 check(withCohortSelection("/v1/admin/users", "all") === "/v1/admin/users",
   "selection all is never appended");
-check(withCohortSelection("/v1/admin/billing/plans?cohort=all", "batch-62") === "/v1/admin/billing/plans?cohort=batch-62",
-  "even non-scoped-read admin paths have cohort=all rewritten");
+check(withCohortSelection("/v1/admin/billing/plans?cohort=all", "batch-62") === "/v1/admin/billing/plans",
+  "plan definitions are instance terms: cohort is stripped, never rewritten to the workspace");
 check(workspaceWriteRefusal("/v1/admin/content/abc/publish", "POST", null) === true,
   "workspace-less mutation is refused client-side");
 check(workspaceWriteRefusal("/v1/admin/content/abc/publish", "POST", "all") === true,
@@ -172,6 +172,42 @@ check(workspaceWriteRefusal("/v1/admin/cohorts", "POST", null) === false,
   "creating the first batch is exempt");
 check(workspaceWriteRefusal("/v1/admin/users", "GET", null) === false,
   "reads are not refused");
+/* ── 6e. System/AI instance door, executed ──────────────────────────────
+ * General AI/System lives outside the batch workspace: the panel sends
+ * those paths pathless (no seam, no ?cohort=) and the Worker refuses
+ * them inside a named workspace. The assistant stays workspace-bound. */
+for (const [path, method] of [
+  ["/v1/admin/stats", "GET"], ["/v1/admin/health", "GET"],
+  ["/v1/admin/analytics/overview", "GET"], ["/v1/admin/audit", "GET"],
+  ["/v1/admin/email/test", "POST"], ["/v1/admin/config", "PATCH"],
+  ["/v1/admin/ai/status", "GET"], ["/v1/admin/ai/caps", "PUT"],
+  ["/v1/admin/instance/content-backup", "POST"],
+  ["/v1/admin/billing/plans", "PUT"], ["/v1/admin/tokens", "POST"],
+  ["/v1/admin/question-flags/settings", "PUT"],
+  ["/v1/admin/cohorts", "POST"],
+]) {
+  check(isInstanceDoorAdminPath(path, method) === true, `${method} ${path} is instance-door`);
+  check(withCohortSelection(`${path}?cohort=batch-62`, "batch-62", method) === path,
+    `${method} ${path} carries no cohort selection`);
+  check(workspaceWriteRefusal(path, method, null) === false,
+    `${method} ${path} needs no workspace`);
+}
+for (const [path, method] of [
+  ["/v1/admin/ai/assistant", "POST"], ["/v1/admin/ai/assistant/confirm", "POST"],
+  ["/v1/admin/content", "POST"], ["/v1/admin/users", "GET"],
+  ["/v1/admin/access/requests", "GET"], ["/v1/admin/cohorts", "GET"],
+  ["/v1/admin/curriculum", "PUT"], ["/v1/admin/tickets", "GET"],
+]) {
+  check(isInstanceDoorAdminPath(path, method) === false, `${method} ${path} stays workspace-bound`);
+}
+check(cohortEchoMismatch("all", "batch-62", "/v1/admin/stats") === false,
+  "pathless stats echoing all is honest under an open workspace");
+check(cohortEchoMismatch("instance", "batch-62", "/v1/admin/config", "PATCH") === false,
+  "instance echo on a System write matches");
+check(cohortEchoMismatch("batch-62", "batch-62", "/v1/admin/stats") === true,
+  "a batch echo on a System read means it was confined — hard fail");
+check(transport.includes("isInstanceDoorAdminPath(path, method)"),
+  "transport routes System paths through the pathless instance door");
 /* ── 6c. #912 mutation selection, executed ───────────────────────────────
  * Authoring writes carry the explicit cohort; all/global/shared is
  * rewritten to the workspace or stripped, never sent. */

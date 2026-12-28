@@ -101,7 +101,51 @@ export function cohortSelectionFromSearch(search: string): string | null {
  * selection would let a request for one cohort join an in-flight request for
  * another and hand back the wrong rows with no error.
  */
+/**
+ * Instance-door admin paths: general AI/System surfaces that live
+ * OUTSIDE every batch workspace, super admin only (Eyad, 2026-12-28).
+ * The Worker refuses these under a named workspace
+ * (`instance_door_required`, admin.ts/ai.ts), so the panel must send
+ * them pathless — no seam prefix, no `?cohort=` — however the shell's
+ * active workspace is set. Stats ride here too: the System analytics
+ * page shows instance numbers, and a seam-bound stats read would
+ * silently confine them to the open batch under an instance label.
+ * The assistant (`/v1/admin/ai/assistant*`) is the exception: it is
+ * workspace-bound by design (its proposals bind the batch), so it
+ * keeps the seam. Keep this list in step with the Worker's
+ * `instanceDoorOnly` refusal.
+ */
+export function isInstanceDoorAdminPath(path: string, method: string = "GET"): boolean {
+  const base = path.split("?")[0];
+  if (base === "/v1/admin/ai/assistant" || base.startsWith("/v1/admin/ai/assistant/")) return false;
+  return (
+    base === "/v1/admin/stats" ||
+    base === "/v1/admin/health" ||
+    base.startsWith("/v1/admin/analytics/") ||
+    base === "/v1/admin/audit" || base === "/v1/admin/audit/verify" ||
+    base.startsWith("/v1/admin/instance/") ||
+    base === "/v1/admin/access" ||
+    base === "/v1/admin/email" || base === "/v1/admin/email/test" ||
+    base === "/v1/admin/webhooks" || base.startsWith("/v1/admin/webhooks/") ||
+    base === "/v1/admin/config" ||
+    base === "/v1/admin/guest/revoke" ||
+    base === "/v1/admin/question-flags/settings" ||
+    base === "/v1/admin/billing/plans" ||
+    base === "/v1/admin/tokens" || base.startsWith("/v1/admin/tokens/") ||
+    base.startsWith("/v1/admin/ai/") ||
+    (method === "POST" && base === "/v1/admin/cohorts")
+  );
+}
+
 export function withCohortSelection(path: string, selected: string | null, method: string = "GET"): string {
+  if (isInstanceDoorAdminPath(path, method)) {
+    const [base, query] = path.split("?");
+    const params = new URLSearchParams(query ?? "");
+    if (!params.has("cohort")) return path;
+    params.delete("cohort");
+    const qs = params.toString();
+    return qs ? `${base}?${qs}` : base;
+  }
   const workspace = workspaceCohortId(selected);
   const mutating = method !== "GET" && method !== "HEAD";
   const [base, query] = path.split("?");
@@ -142,7 +186,10 @@ export function withCohortSelection(path: string, selected: string | null, metho
 export function workspaceWriteRefusal(path: string, method: string, selected: string | null): boolean {
   if (method === "GET" || method === "HEAD") return false;
   if (!path.startsWith("/v1/admin/")) return false;
-  if (method === "POST" && path.split("?")[0] === "/v1/admin/cohorts") return false;
+  // Instance-door writes (config, AI settings, plan definitions,
+  // creating a batch…) need no workspace: they act on the instance,
+  // and the Worker refuses them inside a named workspace.
+  if (isInstanceDoorAdminPath(path, method)) return false;
   return !workspaceCohortId(selected);
 }
 /* ── Workspace scope binding (مساحة الدفعة, phase 1) ─────────────────────
@@ -193,7 +240,19 @@ export function withWorkspaceScope(path: string, selected: string | null): strin
  *  (settings, audit…); the seam still bound and validated the request,
  *  so it is not a contradiction. No header = an older Worker, also not
  *  proof of a mismatch — the seam request itself would have failed. */
-export function cohortEchoMismatch(echo: string | null, selected: string | null): boolean {
+export function cohortEchoMismatch(
+  echo: string | null,
+  selected: string | null,
+  path?: string,
+  method: string = "GET",
+): boolean {
+  // An instance-door request was sent pathless on purpose: `instance`
+  // and `all` (pathless stats) are its honest answers, whatever
+  // workspace the shell has open. A concrete batch echo would mean
+  // the server confined a System surface to a batch — hard fail.
+  if (path && isInstanceDoorAdminPath(path, method)) {
+    return !!echo && echo !== "instance" && echo !== "all";
+  }
   const cohort = workspaceCohortId(selected);
   if (!cohort || !echo || echo === "instance") return false;
   return echo !== cohort;

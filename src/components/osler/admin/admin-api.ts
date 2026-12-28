@@ -1635,7 +1635,7 @@ async function authedFetch<T>(path: string, method: string = "GET", body?: unkno
   if (body !== undefined) init.body = typeof body === "string" ? body : JSON.stringify(body);
   const res = await fetch(`${base}${scopedAdminPath(path, selection, method)}`, init);
   const data = await res.json().catch(() => ({})) as T & { error?: string };
-  if (path.startsWith("/v1/admin/")) assertAdminScopeEcho(res.headers.get("x-osler-cohort"), selection);
+  if (path.startsWith("/v1/admin/")) assertAdminScopeEcho(res.headers.get("x-osler-cohort"), selection, path, method);
   if (!res.ok) throw new AdminApiError(res.status, data.error ?? "Request failed");
   return data;
 }

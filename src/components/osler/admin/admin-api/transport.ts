@@ -15,7 +15,7 @@
 import { readCloudSession, cloudEnabled } from "@/lib/osler/cloud";
 import { MULTIPART_DEFAULT_PART_BYTES } from "@/lib/osler/upload-limits.generated";
 import { getConfig } from "@/lib/osler/config";
-import { activeWorkspaceSelection, cohortEchoMismatch, recordCohortEcho, withCohortSelection, withWorkspaceScope, workspaceCohortId, workspaceWriteRefusal } from "./cohort";
+import { activeWorkspaceSelection, cohortEchoMismatch, isInstanceDoorAdminPath, recordCohortEcho, withCohortSelection, withWorkspaceScope, workspaceCohortId, workspaceWriteRefusal } from "./cohort";
 
 /** Fired when a response echoes a scope other than the workspace the
  *  request was bound to. The shell hard-fails on it: acting under a label
@@ -34,6 +34,10 @@ export function currentWorkspaceSelection(): string | null {
  *  workspace label. */
 export function scopedAdminPath(path: string, selection: string | null = currentWorkspaceSelection(), method: string = "GET"): string {
   if (!path.startsWith("/v1/admin/") && path !== "/v1/admin") return path;
+  // General AI/System lives outside the batch workspace (super admin
+  // only): those paths go through the pathless instance door, never
+  // seam-bound — the Worker refuses them inside a named workspace.
+  if (isInstanceDoorAdminPath(path, method)) return withCohortSelection(path, null, method);
   return withWorkspaceScope(withCohortSelection(path, selection, method), selection);
 }
 
@@ -50,8 +54,8 @@ export function assertWorkspaceWrite(path: string, method: string, selection: st
 }
 
 /** Hard-fail when a response echoes a scope other than the bound workspace. */
-export function assertAdminScopeEcho(echo: string | null, selection: string | null = currentWorkspaceSelection()): void {
-  if (!cohortEchoMismatch(echo, selection)) return;
+export function assertAdminScopeEcho(echo: string | null, selection: string | null = currentWorkspaceSelection(), path?: string, method: string = "GET"): void {
+  if (!cohortEchoMismatch(echo, selection, path, method)) return;
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(ADMIN_SCOPE_MISMATCH_EVENT, { detail: { echo, selection } }));
   }
@@ -157,7 +161,7 @@ async function reqInner<T>(path: string, method: string = "GET", body?: unknown,
   // Echo hard-fail on error responses too: a refusal that answered for
   // another batch is still proof the label and the server disagree, and
   // surfacing only the refusal would let the screen keep acting under it.
-  if (!bootstrap) assertAdminScopeEcho(echo, selection);
+  if (!bootstrap) assertAdminScopeEcho(echo, selection, path, method);
   if (!res.ok) throw new AdminApiError(res.status, data.error ?? "Request failed");
   return data;
 }
@@ -172,7 +176,7 @@ export async function reqBinary(path: string): Promise<Blob> {
   const headers: Record<string, string> = {};
   if (session?.token) headers["authorization"] = `Bearer ${session.token}`;
   const res = await fetch(`${base}${scopedAdminPath(path, selection)}`, { method: "GET", headers });
-  assertAdminScopeEcho(res.headers.get("x-osler-cohort"), selection);
+  assertAdminScopeEcho(res.headers.get("x-osler-cohort"), selection, path);
   if (!res.ok) {
     const data = await res.json().catch(() => ({})) as { error?: string };
     throw new AdminApiError(res.status, data.error ?? "Request failed");
