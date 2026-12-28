@@ -27,7 +27,7 @@ import { collectListedObjects, deleteUpload, listUploads, readUpload, stageUploa
 import { imageDimensions, imageTooLargeMessage, imageDisplayAdvisory } from "../image-probe";
 import { DEFAULT_COHORT } from "../tenant";
 import { readInstanceOverviewCounts, readMcpContentPage, readMcpTicketPage } from "../admin-reads";
-import { pairClause, ticketScopePredicate, type ScopePair } from "../staff-scope";
+import { contentCohortColumn, pairClause, ticketScopePredicate, type ScopePair } from "../staff-scope";
 
 /** The cohort the calling request belongs to, bound by the scope seam from
  *  the token owner's memberships/grants. The MCP server runs inside the
@@ -91,7 +91,7 @@ export function workspaceIsExplicit(ctx: McpCtx): boolean {
 
 /** The workspace was named in the URL: confine to that batch. */
 export function workspaceIsNamed(ctx: McpCtx): boolean {
-  return (ctx.env as { WORKSPACE_NAMED?: boolean }).WORKSPACE_NAMED === true;
+  return (ctx.env as { WORKSPACE_NAMED?: boolean } | undefined)?.WORKSPACE_NAMED === true;
 }
 
 function authoringCohort(ctx: McpCtx, actionName: string, opts: { read?: boolean } = {}): string {
@@ -169,6 +169,10 @@ function contentShelfClause(
   semesterColumn: string,
   createdByColumn: string,
 ): { clause: string; params: unknown[] } {
+  // A NULL cohort_id is the default cohort (contentCohortColumn),
+  // never the named workspace: a legacy row lists on the default
+  // shelf and nowhere else, exactly as the by-id rule reads it.
+  cohortColumn = contentCohortColumn(cohortColumn);
   if (ctx.scope === "admin") {
     // A named workspace confines even a super admin's shelf to that
     // batch; pathless is the instance/global read door.
@@ -200,14 +204,14 @@ function contentShelfClause(
 function overviewScopeClause(ctx: McpCtx): { clause: string; params: unknown[] } {
   if (ctx.scope === "admin") {
     return workspaceIsNamed(ctx)
-      ? { clause: " AND cohort_id = ?", params: [cohortOf(ctx.env as { COHORT?: string })] }
+      ? { clause: ` AND ${contentCohortColumn("cohort_id")} = ?`, params: [cohortOf(ctx.env as { COHORT?: string })] }
       : { clause: "", params: [] };
   }
   if (ctx.publishPairs !== undefined && ctx.publishPairs !== null && ctx.publishPairs.length) {
-    return pairClause(ctx.publishPairs, "cohort_id", "semester_id");
+    return pairClause(ctx.publishPairs, contentCohortColumn("cohort_id"), "semester_id");
   }
   if (ctx.publishBatches?.length) {
-    return { clause: ` AND cohort_id IN (${ctx.publishBatches.map(() => "?").join(", ")})`, params: [...ctx.publishBatches] };
+    return { clause: ` AND ${contentCohortColumn("cohort_id")} IN (${ctx.publishBatches.map(() => "?").join(", ")})`, params: [...ctx.publishBatches] };
   }
   const shelf = contentShelfClause(ctx, "cohort_id", "semester_id", "created_by");
   return shelf;
@@ -486,6 +490,15 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "list_publish_batches", "list_cohorts", "list_staff_grants",
 ]);
 
+/** Instance-door system tools (requireInstanceDoor): pathless super
+ *  admin only, so the named-workspace write gate must not also demand
+ *  a workspace — that pair would make them unreachable everywhere. */
+export const INSTANCE_DOOR_TOOLS: ReadonlySet<string> = new Set([
+  "read_config", "update_config", "get_audit_trail",
+  "get_analytics_overview", "get_js_errors",
+  "list_publish_batches", "undo_publish_batch",
+]);
+
 /** Writes to the token owner's OWN data (student suite): no batch
  *  workspace is involved, so no workspace selection is required. */
 export const OWN_DATA_WRITE_TOOLS: ReadonlySet<string> = new Set([
@@ -500,7 +513,7 @@ export const OWN_DATA_WRITE_TOOLS: ReadonlySet<string> = new Set([
  *  upload, config, stage, folder icon, people and exam writes alike,
  *  not only the ones that happened to call authoringCohort. */
 export function workspaceWriteRefusal(ctx: McpCtx, toolName: string): string | null {
-  if (READ_ONLY_TOOLS.has(toolName) || OWN_DATA_WRITE_TOOLS.has(toolName)) return null;
+  if (READ_ONLY_TOOLS.has(toolName) || OWN_DATA_WRITE_TOOLS.has(toolName) || INSTANCE_DOOR_TOOLS.has(toolName)) return null;
   if (workspaceIsExplicit(ctx)) return null;
   return `${toolName} needs a named batch workspace: call /c/<batch>/v1/mcp (list_cohorts shows your batches). This request named none, so no workspace was selected.`;
 }
@@ -516,6 +529,20 @@ function requireEnv(ctx: McpCtx) {
 function requireAdmin(ctx: McpCtx, actionName: string = "This action") {
   if (ctx.scope !== "admin") {
     throw new ToolError(`${actionName} requires an API token with 'admin' privilege (current scope: '${ctx.scope}'). Mint an admin token from Settings → AI Agents.`);
+  }
+}
+
+/** General AI/System tools live outside every batch workspace, super
+ *  admin only (Eyad, 2026-12-28): config (AI settings ride it), audit,
+ *  analytics and publish-batch undo refuse a cohort admin token and
+ *  refuse even a super admin inside a named batch workspace — the
+ *  explicit pathless instance door (/v1/mcp) is the only way in. */
+export function requireInstanceDoor(ctx: McpCtx, actionName: string): void {
+  requireAdmin(ctx, actionName);
+  if (workspaceIsNamed(ctx)) {
+    throw new ToolError(
+      `${actionName} is an instance-wide system tool and lives outside a batch workspace. Call it on the pathless instance door (/v1/mcp), not /c/<batch>/v1/mcp.`,
+    );
   }
 }
 
@@ -4237,7 +4264,7 @@ export const TOOLS: ToolDef[] = [
     description: "Read the current platform site configuration (_osler.config.json). (Admin only).",
     inputSchema: { type: "object", properties: {} },
     async run(ctx) {
-      requireAdmin(ctx, "read_config");
+      requireInstanceDoor(ctx, "read_config");
       if (ctx.getConfig) return ctx.getConfig();
       const raw = await ctx.r2Get("_osler.config.json");
       if (!raw) throw new ToolError("Config file not found in storage");
@@ -4255,7 +4282,7 @@ export const TOOLS: ToolDef[] = [
       required: ["config"],
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "update_config");
+      requireInstanceDoor(ctx, "update_config");
       // The same envelope as the admin door (config-validation.ts): this
       // tool used to check a subset and accept an ARRAY as the whole
       // config, an unknown section, and a secret stored under a public
@@ -4402,7 +4429,7 @@ export const TOOLS: ToolDef[] = [
       // statement (was two or three parallel reads).
       const scope = overviewScopeClause(ctx);
       const { counts, types, users } = await readInstanceOverviewCounts(ctx.env.DB, {
-        includeUsers: ctx.scope === "admin",
+        includeUsers: ctx.scope === "admin" && !workspaceIsNamed(ctx),
         where: scope.clause,
         params: scope.params,
       });
@@ -4458,7 +4485,7 @@ export const TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "get_audit_trail");
+      requireInstanceDoor(ctx, "get_audit_trail");
       if (!ctx.getAuditTrail) throw new ToolError("Audit trail not wired on this host");
       const page = parseWindowArg("page", args?.page, 1, 100000, 1);
       // A non-string/blank action used to drop the filter and list every
@@ -4479,7 +4506,7 @@ export const TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "get_analytics_overview");
+      requireInstanceDoor(ctx, "get_analytics_overview");
       if (!ctx.getAnalyticsOverview) throw new ToolError("Analytics store not wired on this host");
       // days:14/"7"/null used to read a 7-day window answering ok.
       if (args?.days !== undefined && args.days !== 1 && args.days !== 7 && args.days !== 30) throw new ToolError("days must be 1, 7 or 30 — omit it for the default (7)");
@@ -4498,7 +4525,7 @@ export const TOOLS: ToolDef[] = [
       },
     },
     async run(ctx, args) {
-      requireAdmin(ctx, "get_js_errors");
+      requireInstanceDoor(ctx, "get_js_errors");
       if (!ctx.getJsErrors) throw new ToolError("Analytics store not wired on this host");
       const days = parseWindowArg("days", args?.days, 1, 30, 7);
       const limit = parseWindowArg("limit", args?.limit, 1, 100, 20);

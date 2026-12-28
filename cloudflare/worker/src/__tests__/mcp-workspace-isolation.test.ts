@@ -239,7 +239,7 @@ describe("workspace resolution at the seam (admin/MCP surfaces)", () => {
   });
 });
 
-import { ALL_TOOLS, OWN_DATA_WRITE_TOOLS, READ_ONLY_TOOLS } from "../mcp/tools";
+import { ALL_TOOLS, INSTANCE_DOOR_TOOLS, OWN_DATA_WRITE_TOOLS, READ_ONLY_TOOLS } from "../mcp/tools";
 
 describe("legacy global content_admin (null-cohort author tier)", () => {
   // The exact ctx verifyApiToken produced for this tier before the
@@ -314,7 +314,6 @@ describe("pathless global token: central explicit-workspace gate", () => {
       ["sync_draft_from_published", { id: id(5) }],
       ["upload_asset", { id: id(1), path: "images/x.png", text: "x" }],
       ["delete_asset", { id: id(1), path: "images/x.png" }],
-      ["update_config", { config: {} }],
       ["stage_upload", { filename: "x.pdf", text: "x" }],
       ["delete_upload", { uploadId: "u1" }],
       ["set_folder_icon", { category: "qbank", path: "cardio", icon: "heart" }],
@@ -333,6 +332,12 @@ describe("pathless global token: central explicit-workspace gate", () => {
     }
     expect(publishObject).not.toHaveBeenCalled();
     expect(deleteObject).not.toHaveBeenCalled();
+    // Instance-door system tools are the pathless exception: config
+    // (AI settings ride it) runs here for a super admin, and refuses
+    // inside a named workspace instead.
+    const configWrite = await call(ctx, "update_config", { config: { site: { name: "X" } } });
+    expect(errText(configWrite)).not.toContain("named batch workspace");
+    expect(errText(configWrite)).not.toContain("instance-wide system tool");
     // The instance/global read door stays open pathless.
     expect((await call(ctx, "list_content_objects", {})).isError).toBeFalsy();
     expect((await call(ctx, "get_content_object", { id: id(6) })).isError).toBeFalsy();
@@ -340,7 +345,7 @@ describe("pathless global token: central explicit-workspace gate", () => {
 
   it("classification partition: read/own sets are real tools and disjoint from known writes", () => {
     const names = new Set(ALL_TOOLS.map((t) => t.name));
-    for (const name of [...READ_ONLY_TOOLS, ...OWN_DATA_WRITE_TOOLS]) {
+    for (const name of [...READ_ONLY_TOOLS, ...OWN_DATA_WRITE_TOOLS, ...INSTANCE_DOOR_TOOLS]) {
       expect(names.has(name), name).toBe(true);
     }
     for (const name of OWN_DATA_WRITE_TOOLS) expect(READ_ONLY_TOOLS.has(name)).toBe(false);
@@ -350,6 +355,8 @@ describe("pathless global token: central explicit-workspace gate", () => {
       expect(READ_ONLY_TOOLS.has(name), name).toBe(false);
       expect(OWN_DATA_WRITE_TOOLS.has(name), name).toBe(false);
     }
+    expect(INSTANCE_DOOR_TOOLS.has("update_config")).toBe(true);
+    expect(INSTANCE_DOOR_TOOLS.has("undo_publish_batch")).toBe(true);
   });
 });
 
@@ -502,7 +509,7 @@ describe("central workspace gate: batch, fail-closed, heal scoping", () => {
     const made = makeCtx({ scope: "admin", actorBatches: null, authorPairs: null, publishPairs: null });
     (made.ctx.env as any).COHORT_DEFAULT = "";
     delete (made.ctx.env as any).WORKSPACE_EXPLICIT;
-    const write = await call(made.ctx, "update_config", { config: { site: { name: "X" } } });
+    const write = await call(made.ctx, "delete_content_object", { id: id(1), confirm: true });
     expect(write.isError).toBe(true);
     expect(errText(write)).toContain("named batch workspace");
     const read = await call(made.ctx, "list_content_objects", {});

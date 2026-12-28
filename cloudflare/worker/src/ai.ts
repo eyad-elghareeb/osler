@@ -1607,8 +1607,14 @@ async function callAssistantModel(
 /* ── Admin ─────────────────────────────────────────────────────────────── */
 
 /** The staff actor behind an admin-AI request: legacy role plus live grants.
- *  AI settings, keys, caps and usage are instance surfaces; the assistant is
- *  the one route every staff tier may use, confined to their batches. */
+ *  General AI config is an instance surface (Eyad, 2026-12-28):
+ *  settings, keys, caps and usage live outside every batch workspace,
+ *  super admin only, through the explicit pathless instance door. A
+ *  cohort admin gets none of it, and a named batch workspace refuses
+ *  even a super admin — the batch URL must not silently act
+ *  instance-wide. The assistant is the workspace tool, not config: it
+ *  stays with every staff tier, confined to their batches, and its
+ *  instance tools refuse inside it (requireInstanceDoor). */
 async function aiActor(ctx: AiRouteCtx): Promise<ActorScope> {
   const legacy = ctx.isAdmin ? "admin" : ctx.isAdminOrContent ? "content_admin" : String(ctx.session?.user?.role ?? "student");
   return loadActorScope(ctx.env.DB, String(ctx.session.user.id), legacy);
@@ -1647,6 +1653,12 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
   const assistantRoute = pathUnder(url.pathname, "/v1/admin/ai/assistant");
   const allowed = actor.isInstance || (assistantRoute && actor.isStaff);
   if (!allowed) return json({ error: "Forbidden" }, 403, origin, log);
+  if (!assistantRoute && (env as { WORKSPACE_NAMED?: boolean }).WORKSPACE_NAMED) {
+    return json(
+      { error: "AI settings are instance-wide and live outside a batch workspace. Use the pathless instance door.", code: "instance_door_required" },
+      403, origin, log,
+    );
+  }
 
   if (request.method === "GET" && url.pathname === "/v1/admin/ai/status") {
     const binding = !!aiBinding(env);

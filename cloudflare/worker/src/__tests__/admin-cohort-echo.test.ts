@@ -59,7 +59,8 @@ describe("what an admin read says it answered for", () => {
   });
 
   it("says instance for a read with no cohort dimension", () => {
-    expect(echo("/v1/admin/stats")).toBe(INSTANCE_WIDE);
+    expect(echo("/v1/admin/ai/status", "?cohort=2027")).toBe(INSTANCE_WIDE);
+    expect(echo("/v1/admin/ai/caps")).toBe(INSTANCE_WIDE);
     expect(echo("/v1/admin/analytics/overview", "?cohort=2027")).toBe(INSTANCE_WIDE);
     expect(echo("/v1/admin/curriculum")).toBe(INSTANCE_WIDE);
   });
@@ -118,6 +119,42 @@ describe("admin write kind and echo honesty", () => {
     expect(adminWriteKind("/v1/admin/users/user-1")).toBe("instance");
     expect(adminWriteKind("/v1/admin/invites")).toBe("instance");
     expect(adminWriteKind("/v1/admin/staff-grants")).toBe("instance");
+  });
+
+  it("confined people/access reads echo the named batch, all pathless", () => {
+    for (const path of [
+      "/v1/admin/tickets", "/v1/admin/access/requests", "/v1/admin/access/semester-requests",
+      "/v1/admin/semester-requests", "/v1/admin/entitlements", "/v1/admin/billing/access",
+      "/v1/admin/badges", "/v1/admin/question-flags", "/v1/admin/stats",
+    ]) {
+      expect(echo(path, "?cohort=2027", "2026")).toBe("2027");
+      expect(echo(path)).toBe(ALL_COHORTS);
+      // Named workspace with no surviving ?cohort= still echoes the batch.
+      expect(cohortEchoFor(path, new URL(`https://school.example${path}`), { COHORT: "2027", WORKSPACE_NAMED: true })).toBe("2027");
+    }
+  });
+
+  it("named-workspace people/access writes echo the batch; instance acts stay instance", () => {
+    const named = (path: string, method = "POST") =>
+      cohortEchoFor(path, new URL(`https://school.example${path}`), { COHORT: "2027", WORKSPACE_NAMED: true }, method);
+    for (const [path, method] of [
+      ["/v1/admin/tickets/t1", "PATCH"], ["/v1/admin/users/u1", "PATCH"],
+      ["/v1/admin/invites", "POST"], ["/v1/admin/staff-grants", "POST"],
+      ["/v1/admin/access/requests/decide", "POST"], ["/v1/admin/semester-requests/r1/approve", "POST"],
+      ["/v1/admin/entitlements", "POST"], ["/v1/admin/question-flags/status", "PATCH"],
+      ["/v1/admin/question-flags/recompute", "POST"], ["/v1/admin/cohorts/2027/semesters", "POST"],
+      ["/v1/admin/cohorts/2027", "PATCH"], ["/v1/admin/semesters/2027-s1", "PATCH"],
+      ["/v1/admin/announcements", "POST"],
+    ] as const) {
+      expect(named(path, method)).toBe("2027");
+    }
+    expect(named("/v1/admin/question-flags/settings", "PUT")).toBe(INSTANCE_WIDE);
+    expect(named("/v1/admin/ai/instance-key", "PUT")).toBe(INSTANCE_WIDE);
+    expect(named("/v1/admin/ai/assistant", "POST")).toBe("2027");
+    expect(named("/v1/admin/config", "PUT")).toBe(INSTANCE_WIDE);
+    expect(named("/v1/admin/cohorts", "POST")).toBe(INSTANCE_WIDE);
+    expect(named("/v1/admin/config", "PUT")).toBe(INSTANCE_WIDE);
+    expect(named("/v1/admin/billing/plans", "PUT")).toBe(INSTANCE_WIDE);
   });
 
   it("only workspace-bound writes claim a batch", () => {

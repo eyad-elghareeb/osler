@@ -143,9 +143,17 @@ validated `semesterId` inside the active cohort, and `list_cohorts` reports
 the caller's batches, semesters and active scope. Only a global instance
 admin holds MCP `admin` scope or approves it over OAuth; a batch_admin token
 is `content_admin` scope confined to their batches with publish rights there.
-The AI assistant runs with the same actor: publish-tier tools for a
-batch_admin in their batch, instance tools never, and its system prompt names
-the active cohort/semester and the administrator's batches.
+General AI/System live outside every batch workspace, super admin only
+(Eyad, 2026-12-28): AI settings/keys/caps/usage, config, audit, analytics, health/version, email, webhooks, content
+backup, billing-plan writes, cohort creation and question-flag
+settings refuse a cohort admin and refuse even a super admin inside a
+named batch workspace (`instance_door_required`, echo `instance`) —
+the explicit pathless instance door is the only way in. Billing-plan
+reads stay reachable in a workspace (the entitlement form needs the
+terms), and dashboard stats confine to the named batch instead of
+aggregating the instance under a batch URL. The assistant is the
+workspace tool, not config: every staff tier keeps it in their batch,
+its instance tools refuse inside it, and it echoes the batch.
 
 A batch_admin runs their batch without the instance admin in the loop. The
 surfaces above were opened to the publish/manage tier and confined by the
@@ -188,15 +196,62 @@ cross-batch read view: authoring writes under it refuse, by-id target
 writes keep staff-view semantics (the row names its batch), and
 instance/people writes (cohort creation, config, billing, tokens, AI)
 need no workspace at all. The panel transport strips `cohort=all` on
-mutations to match. Admin write responses echo honestly in
-`x-osler-cohort`: workspace-bound writes claim their batch,
-instance/people writes echo `instance`, target writes under `all` echo
-`all`. The legacy global content_admin tier authors in any explicitly
+mutations to match.
+
+Named confinement covers the people/access surfaces, not only content:
+in a named workspace the panel ticket list/thread/PATCH/DELETE, nav
+badges (pending, ticket and semester-request counts), access and
+semester request queues and decisions, entitlements and the paid-access
+view, the users list (guest rows hide — guest presence carries no
+cohort stamp the writer fills, so a batch page shows none rather than
+every batch's anonymous tier) and users by-id, and the staff-grants
+list (the global-grant row belongs to the pathless/all door only) all
+answer for that batch alone. A body cohort id naming another batch —
+invite mint/revoke, staff grant/revoke (including the null/global
+spelling), semester creation, access approval, entitlement grant,
+user cohort move — refuses instead of escaping the workspace the URL
+named, on the panel and on MCP alike; MCP `list_users` likewise
+refuses a body `cohortId` that would override the named workspace,
+and get/update/revoke-user confine to accounts in the named batch.
+Access approval with no body/request cohort lands in the selected
+workspace, never the config default. The cohort/semester registry and
+own-token management stay reachable (the switcher and the agent door);
+the AI/System surfaces above refuse inside a named workspace, and
+stats answer for the named batch alone.
+
+A named semester is registry-checked like a named batch:
+`/c/<batch>/s/<semester>/…` refuses (`semester_forbidden`) unless the
+semester exists under that batch or the caller's own grant, membership
+or semester history already proves that exact slice. `shared` and
+`default` get no exemption here — `shared` is the batch-wide library
+(a semester under it exists only if the registry says so) and a typo'd
+semester under `default` would bind the same phantom prefix as under
+any other batch. A present-but-unusable path segment (`/c/!!!/`,
+`/s/!!!/`) is a selector that named nothing usable and refuses, never
+a silent pathless/batch-wide fallback.
+
+A content row with a NULL/blank `cohort_id` is the **default** cohort
+on every surface — panel and MCP by-id, lists, pending queue, badges,
+shelf/overview counts and scoped stats all spell it the same way, so a
+legacy row is reachable from the default workspace and from no other
+batch URL. By-id content actions rebind the bucket to the row's own
+(batch, semester) prefix before touching bytes: a pathless or
+`?cohort=all` target write by a global admin whose home batch differs
+from the row's batch writes, unpublishes and deletes under the row's
+prefix, never the caller's home prefix.
+
+Admin responses echo honestly in `x-osler-cohort`: workspace-bound and
+named-confined people/access writes claim their batch (announcements
+POST and question-flag status/recompute included; question-flag
+settings stay `instance`), truly instance writes echo `instance`,
+target writes under `all` echo `all`, and confined reads (tickets,
+access/semester requests, entitlements, billing access, badges,
+question flags) echo the named batch or `all` pathless. The legacy global content_admin tier authors in any explicitly
 named workspace and publishes nowhere. MCP by-id content tools answer
 out-of-slice ids exactly like missing ones. The parity matrix and the
 remaining gaps (token batch/capability binding, human approval, audit
 dimensions, legacy global tiers, publish batches without a cohort
-column, people body-target instance door) are recorded in
+column) are recorded in
 `docs/mcp.md`.
 
 ## What is not scoped yet
@@ -211,12 +266,12 @@ Batch-wide rows and legacy exams with no semester stamp stay whole-batch
 tier, as do guest tickets and tickets whose reporter left the semester.
 
 Also still instance-wide, by design or by missing dimension: site config
-and branding, AI settings/keys/caps (a batch_admin's students draw on the
-instance key), billing plan definitions (read-only for a batch_admin),
-analytics and the audit log (events carry no cohort column), email,
-webhooks, health/version, content backup, guest-session revocation, and
-folder icons. A batch_admin sees none of those; the instance admin keeps
-them.
+and branding, AI settings/keys/caps (a batch_admin's students
+draw on the instance key), billing plan definitions (read-only for a
+batch_admin), analytics and the audit log (events carry no cohort
+column), email, webhooks, health/version, content backup, guest-session
+revocation, and folder icons. A batch_admin sees none of those; the
+instance admin keeps them through the pathless instance door only.
 
 Nothing else in the tenant data itself. Every admin list that carries a cohort now
 takes `?cohort=` — the bank list and the qbank analysis runs, and the content

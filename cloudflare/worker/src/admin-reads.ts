@@ -25,7 +25,7 @@
  */
 
 import { isMissingScopeTable } from "./roles";
-import { pairClause, type ScopePair } from "./staff-scope";
+import { contentCohortColumn, pairClause, type ScopePair } from "./staff-scope";
 
 /** How long a stats payload / audit total may be served from memory. */
 export const ADMIN_READ_CACHE_TTL_MS = 60_000;
@@ -451,12 +451,12 @@ export async function readAdminUserSessionsAndContent(
   db: D1Database,
   opts: { targetId: string; nowMs: number; cohorts: string[] | null; pairs?: ScopePair[] | null },
 ): Promise<{ activeSessionCount: number; content: Array<Record<string, unknown>> }> {
-  const pairPredicate = opts.pairs !== undefined ? pairClause(opts.pairs, "cohort_id", "semester_id") : null;
+  const pairPredicate = opts.pairs !== undefined ? pairClause(opts.pairs, contentCohortColumn("cohort_id"), "semester_id") : null;
   const cohortClause = pairPredicate
     ? pairPredicate.clause
     : opts.cohorts === null
       ? ""
-      : ` AND cohort_id IN (${opts.cohorts.map(() => "?").join(", ") || "NULL"})`;
+      : ` AND ${contentCohortColumn("cohort_id")} IN (${opts.cohorts.map(() => "?").join(", ") || "NULL"})`;
   const { results } = await db
     .prepare(
       `WITH live_sessions AS (SELECT COUNT(*) AS n FROM sessions

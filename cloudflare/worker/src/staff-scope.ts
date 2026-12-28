@@ -177,6 +177,20 @@ export function ticketCohortPredicate(
 }
 
 /**
+ * A content row's cohort as SQL: a NULL/blank `cohort_id` is the
+ * `default` cohort — the column's own legacy default — on every
+ * surface. The panel by-id door used to spell NULL as "whatever
+ * workspace this request named", so any named workspace claimed a
+ * legacy row (and wrote its bytes under that batch's prefix), while
+ * MCP spelled it `default`; lists spelled it nowhere, so the row
+ * vanished from the default shelf it belonged to. One expression,
+ * used by every content predicate, keeps the three answers one.
+ */
+export function contentCohortColumn(column: string): string {
+  return `COALESCE(NULLIF(trim(${column}), ''), 'default')`;
+}
+
+/**
  * The pair clause for a table carrying both columns: whole-batch pairs
  * match every row of their batch, semester pairs only their semester's
  * rows (batch-wide `NULL` rows belong to the whole-batch tier alone).

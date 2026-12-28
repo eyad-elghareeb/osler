@@ -35,7 +35,16 @@ export const INSTANCE_WIDE = "instance";
 /** Reads that honour `?cohort=` (id or `all`); absent keeps the host cohort. */
 export const SCOPED_ADMIN_READS = ["/v1/admin/question-banks", "/v1/admin/qbank-analysis"] as const;
 
-/** Reads that return every cohort's rows whatever the request asks for. */
+/**
+ * Reads that answer cross-cohort by default and narrow to one batch
+ * when the workspace is named (`/c/<batch>/…` injects `?cohort=<batch>`
+ * at the seam, or the caller passes it): absent/`all` is the
+ * instance/global door, a named batch confines the rows AND the echo
+ * to that batch. Tickets, access/semester requests, entitlements and
+ * the paid-access lookup live here, not in the instance list: their
+ * rows carry a cohort, and a named workspace page must not silently
+ * aggregate every batch under a batch URL.
+ */
 export const CROSS_COHORT_ADMIN_READS = [
   "/v1/admin/content",
   "/v1/admin/content/pending",
@@ -44,9 +53,17 @@ export const CROSS_COHORT_ADMIN_READS = [
   "/v1/admin/invites",
   "/v1/admin/exams",
   "/v1/admin/staff-grants",
+  "/v1/admin/tickets",
+  "/v1/admin/access/requests",
+  "/v1/admin/access/semester-requests",
+  "/v1/admin/semester-requests",
+  "/v1/admin/entitlements",
+  "/v1/admin/billing/access",
   // Suspicious-question flags: every cohort the actor may see by
   // default, narrowed by ?cohort= within that scope.
   "/v1/admin/question-flags",
+  // Stats confine to the named batch (scoped core), all pathless.
+  "/v1/admin/stats",
 ] as const;
 
 /** Reads scoped to the cohort the request's host resolved to, parameter or not. */
@@ -58,8 +75,10 @@ export const HOST_COHORT_ADMIN_READS = [
 ] as const;
 
 /**
- * Reads with no cohort dimension: instance settings, analytics, audit, access,
- * email, health, tickets, the version record, and the panel's own identity.
+ * Reads with no cohort dimension: instance settings, analytics, audit,
+ * email, health, the version record, and the panel's own identity.
+ * These stay instance-wide even inside a named workspace, and echo
+ * `instance` there — the honest counterpart to the confined lists.
  */
 export const INSTANCE_ADMIN_READS = [
   "/v1/admin/me",
@@ -68,21 +87,15 @@ export const INSTANCE_ADMIN_READS = [
   "/v1/admin/config",
   "/v1/admin/curriculum",
   "/v1/admin/health",
-  "/v1/admin/stats",
+  "/v1/admin/ai",
   "/v1/admin/access",
   "/v1/admin/access/preview",
-  "/v1/admin/access/requests",
-  "/v1/admin/access/semester-requests",
-  "/v1/admin/semester-requests",
   "/v1/admin/audit",
   "/v1/admin/audit/verify",
   "/v1/admin/email",
-  "/v1/admin/tickets",
   "/v1/admin/tokens",
   "/v1/admin/webhooks",
   "/v1/admin/billing/plans",
-  "/v1/admin/billing/access",
-  "/v1/admin/entitlements",
   "/v1/admin/instance/version",
   "/v1/admin/instance/content-backup",
   "/v1/admin/content/batches",
@@ -196,7 +209,10 @@ export function adminCohortScope(host: string, requested: string | null | undefi
  *              entitlements, webhooks, email, flags): no batch tree
  *              receives the write, so no workspace selection is
  *              required — creating the first cohort cannot require
- *              naming it. These echo `instance`, never a batch.
+ *              naming it. Pathless these echo `instance`; inside a
+ *              NAMED workspace the people/access surfaces below are
+ *              confined to that batch by their handlers, so they echo
+ *              the batch they actually acted in.
  */
 export type AdminWriteKind = "authoring" | "target" | "instance";
 
@@ -239,21 +255,64 @@ export function adminWriteKind(path: string): AdminWriteKind {
   return "authoring";
 }
 
-export function cohortEchoFor(path: string, url: URL, env: { COHORT?: string }, method = "GET"): string {
+/** People/access writes a named workspace confines to its batch
+ *  (handlers refuse body/row cohort ids outside it). Inside a named
+ *  workspace these echo the batch; pathless they are the instance
+ *  door and echo `instance`. Question-flag SETTINGS are instance
+ *  terms even named, and creating a cohort is an instance act even
+ *  named — both stay `instance`. */
+const NAMED_CONFINED_WRITE_PREFIXES = [
+  "/v1/admin/tickets",
+  "/v1/admin/users",
+  "/v1/admin/invites",
+  "/v1/admin/staff-grants",
+  "/v1/admin/access/requests",
+  "/v1/admin/access/semester-requests",
+  "/v1/admin/semester-requests",
+  "/v1/admin/entitlements",
+  "/v1/admin/question-flags",
+  "/v1/admin/semesters",
+  "/v1/admin/ai/assistant",
+] as const;
+
+function namedConfinedWrite(path: string): boolean {
+  if (path === "/v1/admin/question-flags/settings") return false;
+  // Semester creation / cohort patch under a named workspace act on
+  // that batch (the handler refuses another); cohort creation itself
+  // (`POST /v1/admin/cohorts`) is the instance act above.
+  if (/^\/v1\/admin\/cohorts\/[^/]+(\/semesters)?$/.test(path)) return true;
+  return NAMED_CONFINED_WRITE_PREFIXES.some((prefix) => matches(path, prefix));
+}
+
+export function cohortEchoFor(
+  path: string,
+  url: URL,
+  env: { COHORT?: string; WORKSPACE_NAMED?: boolean },
+  method = "GET",
+): string {
   const host = cohortOf(env as never);
   if (method !== "GET" && method !== "HEAD") {
     // Echo honesty: only a workspace-bound write claims a batch. An
-    // instance/people write echoes `instance` (it landed in no batch
-    // tree, whatever the seam bound), and a target write under the
-    // all-view echoes `all` — the row's batch, not the fallback the
-    // seam bound, is what it acted on.
+    // instance/people write echoes `instance` pathless (it landed in
+    // no batch tree, whatever the seam bound) — but a named workspace
+    // confines the people/access writes above to its batch, and
+    // echoing `instance` there claimed a scope the handler refused
+    // to act in (question-flag status/recompute in a named batch).
+    // A target write under the all-view echoes `all` — the row's
+    // batch, not the fallback the seam bound, is what it acted on.
     const kind = adminWriteKind(path);
-    if (kind === "instance") return INSTANCE_WIDE;
+    if (kind === "instance") {
+      return env.WORKSPACE_NAMED && namedConfinedWrite(path) ? host : INSTANCE_WIDE;
+    }
     if (kind === "target" && (url.searchParams.get("cohort") ?? "").trim().toLowerCase() === ALL_COHORTS) {
       return ALL_COHORTS;
     }
     return host;
   }
+  // The assistant is the workspace tool, not AI config: in a named
+  // workspace it answers for that batch; AI config/system reads echo
+  // instance everywhere.
+  if (env.WORKSPACE_NAMED && (path === "/v1/admin/ai/assistant" || path.startsWith("/v1/admin/ai/assistant/"))) return host;
   const requested = (url.searchParams.get("cohort") ?? "").trim().toLowerCase();
   switch (cohortReadKind(path)) {
     case "scoped":
@@ -265,7 +324,10 @@ export function cohortEchoFor(path: string, url: URL, env: { COHORT?: string }, 
       // These read every cohort by default and narrow to one when asked, so
       // the echo follows the same four cases as the scope itself - an echo
       // saying `all` over a filtered response would be worse than none.
-      if (!requested) return ALL_COHORTS;
+      // A named workspace confines them even where no ?cohort= survived
+      // to the echo (the seam injects one for path-named admin reads;
+      // this keeps the header honest if that ever changes).
+      if (!requested) return env.WORKSPACE_NAMED ? host : ALL_COHORTS;
       if (requested === ALL_COHORTS) return ALL_COHORTS;
       return COHORT_ID.test(requested) ? requested : host;
     case "host":

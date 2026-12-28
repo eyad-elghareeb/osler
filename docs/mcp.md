@@ -117,16 +117,51 @@ Two selections are tracked separately:
 Selectors refuse rather than guess: `/c/<batch>` combined with a
 different `?cohort=` (including `all`) is `cohort_conflict`; a blank,
 malformed, or phantom (not in the cohorts registry, not grant-covered)
-selector is `cohort_unknown`. `?cohort=all` stays a cross-batch read
+selector is `cohort_unknown`. A named semester is registry-checked the
+same way (`semester_forbidden` unless it exists under the named batch
+or the caller's grant/membership/history proves that slice; `shared`
+and `default` get no exemption), and a present-but-unusable path
+segment refuses instead of reading as pathless/batch-wide. `?cohort=all` stays a cross-batch read
 view: authoring writes under it refuse (`workspace_required`), by-id
 target writes whose row names its batch keep the established staff-view
 semantics, and instance/people writes (cohort creation, config, billing,
 tokens, AI caps, users, grants, invites, tickets) need no workspace —
 the first-cohort/config chicken-and-egg stays solvable. The panel
 transport strips `cohort=all` on mutations so the seam rule and the UI
-agree. Admin write responses echo honestly in `x-osler-cohort`:
-workspace-bound writes claim their batch, instance/people writes echo
-`instance`, and target writes under `all` echo `all`.
+agree. Admin responses echo honestly in `x-osler-cohort`:
+workspace-bound and named-confined people/access writes claim their
+batch (announcements POST and question-flag status/recompute included;
+question-flag settings stay `instance`), truly instance writes echo
+`instance`, target writes under `all` echo `all`, and confined reads
+(tickets, access/semester requests, entitlements, billing access,
+badges, question flags) echo the named batch or `all` pathless.
+
+Named confinement is enforced, not just defaulted: a body cohort id
+outside the named batch refuses on both surfaces — MCP `list_users`
+(body `cohortId` may narrow the pathless door, never override a named
+workspace), get/update/revoke-user (accounts in the named batch only),
+invite mint/revoke, `grant_staff`/`revoke_staff_grant` (the
+null/global spelling included), `create_semester`, access-request
+decide, and the panel twins plus entitlement grant/revoke and the
+paid-access view. Panel tickets, badges, access/semester queues,
+entitlements, users (guest rows hide in a named workspace — guest
+presence has no cohort stamp) and the staff-grants list (global rows
+only on the pathless/all door) all answer for the named batch alone;
+the registry stays the switcher door and stats/overview confine to
+the named batch (the overview drops its instance user total there).
+General AI/System tools — `read_config`/`update_config` (AI settings
+ride the config), `get_audit_trail`, `get_analytics_overview`,
+`get_js_errors`, `list_publish_batches`/`undo_publish_batch` — are
+super-admin instance-door only: they refuse a cohort-admin token and
+refuse even a super admin in a named batch workspace, as do the panel
+AI/System routes (`instance_door_required`, echo `instance`). Access approval
+with no body/request cohort lands in the selected workspace, never
+the config default. A NULL/blank content `cohort_id` is the default
+cohort on every surface (by-id, lists, shelf/overview, badges), and
+panel by-id content byte actions rebind to the row's own
+(batch, semester) prefix, so pathless/`?cohort=all` draft, unpublish
+and delete act on the row batch's bytes, not the caller's home
+prefix.
 
 The legacy global `content_admin` tier (null-cohort grant / `user_scopes`
 row) is represented distinctly (`isGlobalAuthor`): author tier in every
@@ -190,10 +225,6 @@ Known gaps, in the order they should close:
    undo cannot be confined by row to a named workspace; undo bytes are
    confined by the workspace bucket prefix, but the batch list itself
    remains an instance-door surface for admin scope.
-7. **People body-target acts are instance-door.** Named workspaces
-   narrow people lists by default, but a super admin's by-id people
-   acts (update user, grants) remain instance acts subject to the
-   actor-scope checks, not workspace-confined.
 
 ### `admin` — unrestricted (trusted agents only)
 

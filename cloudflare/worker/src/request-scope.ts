@@ -32,7 +32,7 @@
 import type { Env } from "./env";
 import { requestReader, type ContentReader } from "./pack-access";
 import { classifySeamIdentity } from "./seam-identities";
-import { scopedBucket, semesterScopedBucket, tenantPrefix, withCohort, type TenantEnv } from "./tenant";
+import { rawBucket, scopedBucket, semesterScopedBucket, tenantPrefix, withCohort, type TenantEnv } from "./tenant";
 import { accessSettings } from "./worker-plan";
 import { adminWriteKind } from "./admin-cohort";
 import type { AccessSettings } from "./access";
@@ -577,6 +577,13 @@ async function resolveScope(args: {
       queryCohort = queryNamed;
     }
   }
+  // A present-but-unusable path segment is a selector that named
+  // nothing usable, not an absent one: scopeFromPath normalises
+  // `/c/!!!/` and `/c/<batch>/s/!!!/` to null, which used to read as
+  // pathless / batch-wide and answer for a workspace nobody named.
+  const rawSegments = /^\/c\/([^/]+)(?:\/s\/([^/]+))?(?:\/|$)/.exec(url.pathname);
+  if (rawSegments && !normalizeCohortId(rawSegments[1])) return { ok: false, code: "cohort_unknown" };
+  if (rawSegments?.[2] && !normalizeSemesterId(rawSegments[2])) return { ok: false, code: "semester_forbidden" };
   const namedCohort = requested.cohortId ?? (queryCohort || null);
   // Phantom workspace: a global identity covers any cohort NAME, so
   // a typo'd selector used to bind a tenant prefix no batch owns and
@@ -593,6 +600,36 @@ async function resolveScope(args: {
       if (!row) return { ok: false, code: "cohort_unknown" };
     } catch (error) {
       if (!/no such table:\s*cohorts\b/i.test(error instanceof Error ? error.message : String(error))) {
+        return { ok: false, code: "scope_unavailable" };
+      }
+    }
+  }
+  // Phantom semester: the cohort half above, one level down. A global
+  // or whole-batch identity covers any semester NAME, so
+  // `/c/<batch>/s/<typo>/…` used to bind `tenants/<batch>/s/<typo>/`
+  // and authoring writes landed in a slice no student can open. A
+  // named semester must exist in the registry under the named batch,
+  // unless the caller's own grant/membership/history already proves
+  // that exact slice. `shared` and `default` get NO exemption here,
+  // deliberately unlike the cohort check: the cohort exemption is
+  // about a legacy batch row that may not exist, while a semester
+  // selector is always a deliberate slice choice — `shared` is the
+  // batch-wide library (a semester under it exists only if the
+  // registry says so) and a typo'd semester under `default` is the
+  // same phantom prefix as under any other batch. A database without
+  // the registry table keeps the historical behaviour.
+  if (staffWorkspace && namedCohort && requested.semesterId && identity.kind === "account"
+    && !(identity.grants ?? []).some((g) => g.cohortId === namedCohort && g.semesterId === requested.semesterId)
+    && !(identity.memberships ?? []).some((m) => m.cohortId === namedCohort && m.semesterId === requested.semesterId)
+    && !((identity.semesterHistory ?? []).includes(requested.semesterId)
+      && (!identity.semesterCohorts?.[requested.semesterId]
+        || identity.semesterCohorts[requested.semesterId] === namedCohort))) {
+    try {
+      const row = await env.DB.prepare("SELECT id FROM semesters WHERE id = ? AND cohort_id = ?")
+        .bind(requested.semesterId, namedCohort).first();
+      if (!row) return { ok: false, code: "semester_forbidden" };
+    } catch (error) {
+      if (!/no such table:\s*semesters\b/i.test(error instanceof Error ? error.message : String(error))) {
         return { ok: false, code: "scope_unavailable" };
       }
     }
@@ -670,6 +707,34 @@ export function withScope<T extends { CONTENT?: R2Bucket }>(
     WORKSPACE_EXPLICIT: scope.resolution?.workspaceExplicit,
     WORKSPACE_NAMED: scope.resolution?.workspaceNamed,
   };
+}
+
+/**
+ * Rebind an already-scoped env to a stored row's own (batch, semester).
+ *
+ * A by-id target write under the pathless/`?cohort=all` staff view
+ * acts on a row whose bytes live under the ROW's prefix, while the
+ * request bound the caller's home/active prefix: draft/asset writes
+ * landed in the wrong tenant, unpublish deleted a same-named key in
+ * the wrong tenant and left the pack live, delete orphaned the real
+ * bytes. The row is the authority for its bytes, so byte actions
+ * rebind — from the RAW bucket (`rawBucket` unwraps the scoped and
+ * paid-guard views), never by wrapping the scoped view a second time.
+ * Semester mismatch is the same bug one level down, so the row's
+ * semester binds too (null = the batch-wide prefix). Callers must
+ * already have authorised the row; this only aims the bytes.
+ */
+export function rebindScope<T extends { CONTENT?: R2Bucket; CONTENT_SHARED?: R2Bucket; WORKSPACE_NAMED?: boolean }>(
+  env: T,
+  cohortId: string,
+  semesterId: string | null,
+): TenantEnv<T> & { SEMESTER: string | null; WORKSPACE_EXPLICIT?: boolean; WORKSPACE_NAMED?: boolean } {
+  const raw = env.CONTENT ? { ...env, CONTENT: rawBucket(env.CONTENT), CONTENT_SHARED: undefined } : env;
+  return withScope(raw, {
+    cohortId,
+    semesterId,
+    resolution: { workspaceExplicit: true, workspaceNamed: env.WORKSPACE_NAMED },
+  });
 }
 
 /**
