@@ -72,6 +72,12 @@ Worker-side). `npm run test:pdf-viewer-default` pins the absence.
     coalesced samples kept, and the wet stroke previewed one predicted
     sample ahead so ink stays attached to the nib. Wet and committed
     strokes share the same outline, so nothing changes shape at lift.
+    A fast hand lands samples 12–25px apart, and the streamline alone
+    chorded the outline across every curve until the stroke broke up
+    at speed, so long segments are densified along a Catmull-Rom
+    through the samples before the outline is built (the flat nib's
+    swept quads always subdivided this way; the round nib now does
+    too, render-only — stored points are the hand's own).
     Strokes recorded before constant width keep their recorded profile.
 - `pdf-reader/annotations-bar.tsx` — the mark-up bar: one floating pill
   in Osler's material, carrying pan, pen, highlighter,
@@ -129,9 +135,14 @@ Worker-side). `npm run test:pdf-viewer-default` pins the absence.
   hold. The recogniser is plain geometry ($1-style resampling,
   fit-error scoring against a PCA line, a bounding ellipse and an
   RDP polygon, reversal counting for the scribble), not a model,
-  and it forgives how hands actually draw: closure gaps, overshoot
-  past the start corner, and the jitter cluster the hold itself
-  leaves. Every ink pen takes part — pen, pencil, technical pen,
+  and it forgives how hands actually draw: closure gaps (a wide
+  oval stopped short from the top ends far from its start along the
+  long axis, so the gap is judged against the long side too, with
+  angular coverage and fit error keeping a C-arc out), overshoot
+  past the start corner, fast jitter (travel is measured on a
+  smoothed path, so zigzag samples cannot inflate it past the
+  perimeter bar and hand a rough circle to the quadrilateral), and
+  the jitter cluster the hold itself leaves. Every ink pen takes part — pen, pencil, technical pen,
   chisel and marker (the shape is stored in the tool's own nib).
   Hold detection is a dwell tracker whose anchor follows settling
   drift, so a resting hand's jitter cannot postpone the snap; the

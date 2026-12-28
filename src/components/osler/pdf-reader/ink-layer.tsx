@@ -22,6 +22,7 @@
 import * as React from "react";
 import {
   constrainToLine,
+  densifyStrokeSamples,
   distanceToStroke,
   pointInPolygon,
   speedWidthFactor,
@@ -440,7 +441,19 @@ function pathsFor(
   const taper = mark.tool === "pen" || mark.tool === "marker" || !mark.tool
     ? { start: TAPER_START_NIBS, end: TAPER_END_NIBS }
     : OTHER_TAPER_NIBS;
-  const outline = getStroke(samples, {
+  // A fast hand lands samples 12–25px apart and the streamline
+  // below only moves each rendered point part-way toward its
+  // sample, so the outline chorded across curves and the stroke
+  // broke up at speed. Densifying long segments along the curve
+  // through the samples (the flat nib's swept quads already do
+  // this) keeps the ink on the line the hand travelled; slow,
+  // dense writing passes through untouched. Wet and committed
+  // share this, so nothing changes shape at lift.
+  const dense = densifyStrokeSamples(
+    samples.map(([x, y, width]) => ({ x, y, width })),
+    Math.min(6, Math.max(2.5, size * 0.8)),
+  ).map((sample): [number, number, number] => [sample.x, sample.y, sample.width]);
+  const outline = getStroke(dense, {
     size,
     // Constant width is the settled behaviour: no pressure thinning, so
     // the line is the weight the student picked from start to finish.
