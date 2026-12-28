@@ -982,7 +982,7 @@ export function answer(route, url, world, role, overrides = {}) {
   // a rate the flow can compute against: 200000 micros/min is $0.20/min, and a
   // 600-second ceiling is 10 minutes, so one station costs $2.00.
   if (path.endsWith("/v1/admin/ai/voice")) {
-    return jsonBody(route, 200, JSON.stringify({ models: world.voiceModels, settings: world.voiceSettings }));
+    return jsonBody(route, 200, JSON.stringify({ binding: true, models: world.voiceModels, settings: world.voiceSettings }));
   }
 
   // The AI providers panel's other three reads (ai-provider-section.tsx loads
@@ -1015,7 +1015,7 @@ export function answer(route, url, world, role, overrides = {}) {
       world.instanceProviders = world.instanceProviders.filter((entry) => entry !== provider);
       return jsonBody(route, 200, JSON.stringify({ ok: true, provider, providers: [...world.instanceProviders] }));
     }
-    return jsonBody(route, 200, JSON.stringify({ providers: [...world.instanceProviders] }));
+    return jsonBody(route, 200, JSON.stringify({ binding: true, providers: [...world.instanceProviders] }));
   }
 
   // GET /v1/admin/ai/models -> `{models}`: the AI worker catalog the panel
@@ -1024,6 +1024,7 @@ export function answer(route, url, world, role, overrides = {}) {
   // is the no-binding state, not the state these flows exercise.
   if (path.endsWith("/v1/admin/ai/models")) {
     return jsonBody(route, 200, JSON.stringify({
+      binding: true,
       models: [
         { id: "google/gemini-3.5-flash-lite", provider: "google", kind: "chat", model: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", priceIn: 0.3, priceOut: 2.5 },
         { id: "google/gemini-decision-2", provider: "google", kind: "decision", model: "gemini-decision-2", label: "Gemini Decision 2 (written grading)", priceIn: 0.1, priceOut: 0 },

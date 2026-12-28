@@ -1707,20 +1707,33 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
         custom: true,
       })),
     );
+    // `binding`/`code` name the state machine-readably: no binding is a
+    // configured instance, not a failed load, and the panel words the two
+    // differently (built-in list + student keys only, versus retry).
     if (!aiBinding(env)) {
-      return json({ error: "AI is not configured on this instance", models: customModels }, 200, origin, log);
+      return json(
+        { binding: false, code: "ai_not_configured", error: "AI is not configured on this instance", models: customModels },
+        200, origin, log,
+      );
     }
     const response = await callAiWorker(env, "/models");
-    if (!response?.ok) return json({ error: "The AI worker did not answer", models: customModels }, 502, origin, log);
+    if (!response?.ok) {
+      return json(
+        { binding: true, code: "ai_worker_unreachable", error: "The AI worker did not answer", models: customModels },
+        502, origin, log,
+      );
+    }
     const body = (await response.json().catch(() => null)) as { models?: unknown[] } | null;
-    return json({ models: [...(body?.models ?? []), ...customModels] }, 200, origin, log);
+    return json({ binding: true, models: [...(body?.models ?? []), ...customModels] }, 200, origin, log);
   }
 
   // Model discovery for a custom provider being configured. The fetch
   // itself runs in the AI worker, which holds the instance key some
   // providers gate their list behind; this route is the admin gate.
   if (request.method === "POST" && url.pathname === "/v1/admin/ai/discover") {
-    if (!aiBinding(env)) return json({ error: "AI is not configured on this instance", models: [] }, 503, origin, log);
+    if (!aiBinding(env)) {
+      return json({ binding: false, code: "ai_not_configured", error: "AI is not configured on this instance", models: [] }, 503, origin, log);
+    }
     const body = await ctx.readJson(request);
     const baseUrl = strictTrimmed(body?.baseUrl);
     const providerId = strictTrimmed(body?.providerId);
@@ -1762,6 +1775,7 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
     const voice = settings.voice ?? DEFAULT_VOICE;
     return json(
       {
+        binding: !!aiBinding(env),
         models,
         settings: voice,
         effective: effectiveFeature({
@@ -2136,9 +2150,17 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
   }
 
   if (url.pathname === "/v1/admin/ai/instance-key") {
-    if (!aiBinding(env)) return json({ error: "No AI service binding on this Worker" }, 503, origin, log);
+    if (!aiBinding(env)) {
+      // A read names the state (no instance keys can exist or be reached),
+      // so funding resolves honestly instead of "unknown". A write still
+      // refuses: there is nowhere for the key to go.
+      if (request.method === "GET") {
+        return json({ binding: false, code: "ai_not_configured", providers: [] }, 200, origin, log);
+      }
+      return json({ binding: false, code: "ai_not_configured", error: "No AI service binding on this Worker" }, 503, origin, log);
+    }
     if (request.method === "GET") {
-      return json({ providers: await instanceProviders(env) }, 200, origin, log);
+      return json({ binding: true, providers: await instanceProviders(env) }, 200, origin, log);
     }
     if (request.method === "PUT") {
       const body = await ctx.readJson(request);
