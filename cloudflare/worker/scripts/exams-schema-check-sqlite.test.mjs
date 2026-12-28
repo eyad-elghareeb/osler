@@ -55,11 +55,12 @@ test("a database stopped at 0001 names what is missing and which migration suppl
   assert.equal(report.checked, true);
   assert.ok(report.divergences.some((d) => d.kind === "table" && d.table === "exam_folders" && d.migration === "0002_exam_folders.sql"));
   assert.ok(report.divergences.some((d) => d.kind === "column" && d.table === "exams" && d.column === "cohort_id" && d.migration === "0003_exam_cohort_id.sql"));
-  // All four findings, not the two that were easy to name: a column check that
+  // All five findings, not the two that were easy to name: a column check that
   // silently stopped reporting one of them would still pass on the pair above.
   assert.ok(report.divergences.some((d) => d.kind === "column" && d.table === "exams" && d.column === "folder_id" && d.migration === "0002_exam_folders.sql"));
   assert.ok(report.divergences.some((d) => d.kind === "column" && d.table === "exam_attempts" && d.column === "answer_key" && d.migration === "0005_exam_attempt_answer_key.sql"));
-  assert.equal(report.divergences.length, 4, JSON.stringify(report.divergences));
+  assert.ok(report.divergences.some((d) => d.kind === "column" && d.table === "exams" && d.column === "semester_id" && d.migration === "0007_exam_semester_id.sql"));
+  assert.equal(report.divergences.length, 5, JSON.stringify(report.divergences));
   const line = describeExamsSchema(report);
   assert.match(line, /exam_folders/);
   assert.match(line, /npm run db:migrate:exams/);

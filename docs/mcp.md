@@ -73,10 +73,11 @@ with the token bound to the exact id set.
 
 ### Cohort/semester scoping (all staff tiers)
 
-Staff tokens are bound to batches by `staff_grants`. Only a global instance
+Staff tokens are bound to batches by `staff_grants`, and a grant may bind to
+one semester of the batch (`grant_staff` `semesterId`). Only a global instance
 admin holds `admin` scope; a batch_admin's token is `content_admin` scope
-confined to their batches, with publish rights inside them, and a
-content_admin authors only in theirs. Call `list_cohorts` first: it returns
+confined to their batches (or their one semester), with publish rights inside
+them, and a content_admin authors only in theirs. Call `list_cohorts` first: it returns
 your batches, their semesters, your grants and the active cohort/semester
 (`/c/<batch>/s/<semester>/v1/mcp` names them). Lists never widen past your
 batches and by-id reads in another batch are refused. New drafts/packs stamp

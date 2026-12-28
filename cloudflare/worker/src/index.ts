@@ -250,6 +250,7 @@ import {
   weakEtagFor,
   getCacheFlags,
   invalidateWorkerConfigCache,
+  mutateWorkerConfig,
   purgePublishedCache,
   readConfigForRequest,
   readR2JsonMemo,
@@ -3718,6 +3719,16 @@ export default {
             resetCacheFlags();
             invalidateWorkerPlan();
           },
+          mutateConfig: async (e, mutate) => {
+            if (!e.CONTENT) throw new Error("Content storage not configured");
+            const mutated = await mutateWorkerConfig(e, mutate);
+            if (!mutated.ok) {
+              throw new Error(mutated.reason === "corrupt" ? "Corrupt config" : "The config changed while saving; retry");
+            }
+            await invalidateWorkerConfigCache(e);
+            resetCacheFlags();
+            invalidateWorkerPlan();
+          },
           readContentVersion: async (e) => readContentVersion(e),
           getAuditTrail: async (e, opts) => {
             const limit = clampInt(opts.limit, 50, 100);
@@ -3835,6 +3846,16 @@ export default {
           putConfig: async (e, cfg) => {
             if (!e.CONTENT) throw new Error("Content storage not configured");
             await e.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(cfg, null, 2), { httpMetadata: { contentType: "application/json" } });
+            await invalidateWorkerConfigCache(e);
+            resetCacheFlags();
+            invalidateWorkerPlan();
+          },
+          mutateConfig: async (e, mutate) => {
+            if (!e.CONTENT) throw new Error("Content storage not configured");
+            const mutated = await mutateWorkerConfig(e, mutate);
+            if (!mutated.ok) {
+              throw new Error(mutated.reason === "corrupt" ? "Corrupt config" : "The config changed while saving; retry");
+            }
             await invalidateWorkerConfigCache(e);
             resetCacheFlags();
             invalidateWorkerPlan();
@@ -4990,7 +5011,7 @@ export default {
         const placement = planAnnouncementPlacement({
           scopeCohort: resolution.cohortId,
           scopeSemester: resolution.semesterId,
-          mayPost: actorScope.covers(resolution.cohortId),
+          mayPost: actorScope.covers(resolution.cohortId, resolution.semesterId),
         });
         if (!placement.ok) return json({ error: "You cannot post in this batch", code: placement.code }, 403, origin, log);
         const item = parsed.item;
@@ -5370,7 +5391,7 @@ export default {
         switch (result.kind) {
           case "created":
             adminPush(ctx, env, "semesterRequest", {
-              cohortId, subjectUserId: session.user.id, excludeUserId: session.user.id,
+              cohortId, semesterId, subjectUserId: session.user.id, excludeUserId: session.user.id,
               detail: `${String(session.user.display_name || session.user.username || "")} · ${cohortId}`,
               navigate: "/admin/access/",
             });

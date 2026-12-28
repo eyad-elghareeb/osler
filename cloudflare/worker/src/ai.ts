@@ -1465,7 +1465,7 @@ function assistantIdentity(ctx: AiRouteCtx, actor: ActorScope) {
   const env = ctx.env;
   const activeCohort = typeof env.COHORT === "string" ? env.COHORT : null;
   const scope: "admin" | "content_admin" = actor.isInstance ? "admin" : "content_admin";
-  const publishTier = actor.canPublish(activeCohort ?? "");
+  const publishTier = actor.canPublish(activeCohort ?? "", typeof env.SEMESTER === "string" ? env.SEMESTER : null);
   return {
     scope,
     publishTier,
@@ -1479,6 +1479,9 @@ function assistantIdentity(ctx: AiRouteCtx, actor: ActorScope) {
       cohortId: activeCohort,
       actorBatches: actor.scope.global ? null : actor.batches,
       publishBatches: actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c)),
+      publishPairs: actor.isInstance ? null : actor.publishPairs,
+      authorPairs: actor.isInstance ? null : actor.authorPairs,
+      semesterId: typeof env.SEMESTER === "string" ? env.SEMESTER : null,
       isInstance: actor.isInstance,
     },
   };

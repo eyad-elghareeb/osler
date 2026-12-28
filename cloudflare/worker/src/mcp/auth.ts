@@ -83,6 +83,9 @@ export interface TokenAuthResult {
   actorBatches: string[] | null;
   /** Batches where the holder is publish-tier (batch_admin/instance). */
   publishBatches: string[] | null;
+  /** (batch, semester) publish/author slices; null = global. */
+  publishPairs: import("../staff-scope").ScopePair[] | null;
+  authorPairs: import("../staff-scope").ScopePair[] | null;
   isInstance: boolean;
 }
 
@@ -184,8 +187,10 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
   const actor = await loadActorScope(env.DB, row.id, role).catch(() => null);
   const actorBatches = actor && !actor.scope.global ? actor.batches : null;
   const publishBatches = actor ? (actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c))) : null;
+  const publishPairs = actor ? (actor.isInstance ? null : actor.publishPairs) : null;
+  const authorPairs = actor ? (actor.isInstance ? null : actor.authorPairs) : null;
   if (row.scopes === "student") {
-    return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.membership_cohort_id ?? row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope: "student", actorBatches, publishBatches, isInstance: !!actor?.isInstance };
+    return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.membership_cohort_id ?? row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope: "student", actorBatches, publishBatches, publishPairs, authorPairs, isInstance: !!actor?.isInstance };
   }
   // Authoring needs staff power NOW: legacy tier or a live cohort grant.
   // A batch_admin's token is content_admin scope confined to their batch;
@@ -193,7 +198,7 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
   if (!actor?.isStaff) return null;
   const scope: "admin" | "content_admin" =
     actor.isInstance && (row.scopes === "admin" || row.scopes === "full_admin") ? "admin" : "content_admin";
-  return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.membership_cohort_id ?? row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope, actorBatches, publishBatches, isInstance: actor.isInstance };
+  return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.membership_cohort_id ?? row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope, actorBatches, publishBatches, publishPairs, authorPairs, isInstance: actor.isInstance };
 }
 
 const nowMs = () => Date.now();

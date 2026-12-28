@@ -49,6 +49,7 @@ export interface McpHost {
   regenerateManifestScope?(env: any, category: string, scopeFolder: string, preloaded?: Map<string, string>, ledger?: OpLedger): Promise<{ manifest: any; partial: boolean; staleFolders: string[]; listingTruncated?: boolean }>;
   getConfig?(env: any): Promise<any>;
   putConfig?(env: any, config: any): Promise<void>;
+  mutateConfig?(env: any, mutate: (cfg: Record<string, any>) => void): Promise<void>;
   /** Read-only observability hooks for the MCP context tools. */
   readContentVersion?(env: any): Promise<string | null>;
   getAuditTrail?(env: any, opts: { page?: number; limit?: number; action?: string }): Promise<{ items: any[]; total: number }>;
@@ -140,7 +141,7 @@ export function createMcpCtx(args: {
   env: any & McpEnv;
   log: any;
   host: McpHost;
-  identity: { userId: string; username: string; tokenId: string; scope: TokenScope; role?: string | null; cohortId?: string | null; semesterId?: string | null; syncShard?: number | null; actorBatches?: string[] | null; publishBatches?: string[] | null; isInstance?: boolean };
+  identity: { userId: string; username: string; tokenId: string; scope: TokenScope; role?: string | null; cohortId?: string | null; semesterId?: string | null; syncShard?: number | null; actorBatches?: string[] | null; publishBatches?: string[] | null; publishPairs?: import("../staff-scope").ScopePair[] | null; authorPairs?: import("../staff-scope").ScopePair[] | null; isInstance?: boolean };
   /** Response shape for this request (from the client's header). Omitted means
    *  the historical shape: text plus structuredContent. */
   responseMode?: McpCtx["responseMode"];
@@ -171,6 +172,8 @@ export function createMcpCtx(args: {
     cohortId: auth.cohortId,
     actorBatches: identity.actorBatches ?? null,
     publishBatches: identity.publishBatches ?? null,
+    publishPairs: identity.publishPairs ?? null,
+    authorPairs: identity.authorPairs ?? null,
     isInstance: !!identity.isInstance,
     semesterId: auth.semesterId ?? (env as any).SEMESTER ?? null,
     log,
@@ -208,6 +211,7 @@ export function createMcpCtx(args: {
     regenerateManifestScope: host.regenerateManifestScope ? (category, folder, preloaded) => host.regenerateManifestScope!(env, category, folder, preloaded, mcpLedger) : undefined,
     getConfig: host.getConfig ? () => host.getConfig!(env) : undefined,
     putConfig: host.putConfig ? (cfg) => host.putConfig!(env, cfg) : undefined,
+    mutateConfig: host.mutateConfig ? (mutate) => host.mutateConfig!(env, mutate) : undefined,
     readContentVersion: host.readContentVersion ? () => host.readContentVersion!(env) : undefined,
     getAuditTrail: host.getAuditTrail ? (opts) => host.getAuditTrail!(env, opts) : undefined,
     getAnalyticsOverview: host.getAnalyticsOverview ? (days) => host.getAnalyticsOverview!(env, days) : undefined,
@@ -325,7 +329,7 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     env: guardedEnv,
     log,
     host,
-    identity: { userId: auth.userId, username: auth.username, tokenId: auth.tokenId, scope: auth.scope, role: auth.role, cohortId: env.COHORT ?? auth.cohortId, semesterId: env.SEMESTER ?? null, syncShard: auth.syncShard, actorBatches: auth.actorBatches, publishBatches: auth.publishBatches, isInstance: auth.isInstance },
+    identity: { userId: auth.userId, username: auth.username, tokenId: auth.tokenId, scope: auth.scope, role: auth.role, cohortId: env.COHORT ?? auth.cohortId, semesterId: env.SEMESTER ?? null, syncShard: auth.syncShard, actorBatches: auth.actorBatches, publishBatches: auth.publishBatches, publishPairs: auth.publishPairs, authorPairs: auth.authorPairs, isInstance: auth.isInstance },
     // Opt-in only: a client that sends nothing gets exactly what it got before
     // this existed. An unrecognised value is ignored rather than refused.
     responseMode: headerResponseMode(request),

@@ -205,11 +205,22 @@ export interface CohortMembership {
   semesterId?: string | null;
 }
 
-/** A privilege, bound to one batch or (with a null cohort) to all of them. */
+/** A privilege, bound to one batch or (with a null cohort) to all of them.
+ *  A cohort-bound grant may narrow further to ONE semester of that batch;
+ *  `semesterId: null` (or absent, on rows that predate migration 0073) is
+ *  the whole batch — the historical reach every existing grant keeps. */
 export interface StaffGrant {
   /** null = every batch. */
   cohortId: string | null;
+  /** null/absent = the whole batch; otherwise one semester of it. */
+  semesterId?: string | null;
   role: "instance_admin" | "batch_admin" | "content_admin";
+}
+
+/** One (batch, semester) reach: `semesterId: null` is the whole batch. */
+export interface ScopePair {
+  cohortId: string;
+  semesterId: string | null;
 }
 
 export interface ReaderIdentity {
@@ -324,56 +335,104 @@ export function readableCohortsFor(cohortId: string): string[] {
 export interface StaffScope {
   /** True when a live grant has a null cohort: every batch. */
   global: boolean;
-  /** The batches this reader may administer. Empty for a student or guest. */
+  /** The batches this reader may administer (any semester). Empty for a
+   *  student or guest. Naming a batch here is NOT whole-batch power: a
+   *  semester grant names its batch too. */
   batches: string[];
-  /** The roles held in one batch, or globally. */
-  rolesIn(cohortId: string): StaffGrant["role"][];
-  /** May this reader act in this batch at all? */
-  covers(cohortId: string): boolean;
-  /** Does the reader hold `role` in `cohortId` (or globally)? */
-  holds(role: StaffGrant["role"], cohortId: string): boolean;
-  /** A SQL fragment scoping a query to this reader's batches. */
+  /** Every (batch, semester) pair a cohort-bound grant reaches, deduped.
+   *  `semesterId: null` is the whole batch. */
+  pairs: ScopePair[];
+  /** The roles held in one batch. With `semesterId` named (a semester, or
+   *  null for batch-wide rows) only grants reaching that slice count;
+   *  omitted, only global/whole-batch grants count — a semester grant
+   *  must never answer the whole-batch question. */
+  rolesIn(cohortId: string, semesterId?: string | null): StaffGrant["role"][];
+  /** May this reader act in this batch at all? `semesterId` omitted means
+   *  any slice of it (registry/nav); a named semester (or null, the
+   *  batch-wide slice) means that slice exactly. */
+  covers(cohortId: string, semesterId?: string | null): boolean;
+  /** Does the reader hold `role` in this slice? Omitted semester is the
+   *  whole-batch question, as in `rolesIn`. */
+  holds(role: StaffGrant["role"], cohortId: string, semesterId?: string | null): boolean;
+  /** A SQL fragment scoping a query to this reader's WHOLE batches (a
+   *  semester grant contributes nothing here — pair filtering needs the
+   *  semester column too; see staff-scope.ts). */
   filterClause(column: string): { sql: string; params: string[] };
-  /** May this reader grant `role` on `cohortId`? Never wider than their own. */
-  mayGrant(role: StaffGrant["role"], cohortId: string | null): boolean;
+  /** May this reader grant `role` on this slice? Never wider than their
+   *  own: a semester batch_admin grants content_admin in that semester
+   *  only, never batch-wide and never in a sibling. */
+  mayGrant(role: StaffGrant["role"], cohortId: string | null, semesterId?: string | null): boolean;
 }
 
 export function staffScope(identity: ReaderIdentity): StaffScope {
-  const grants = (identity.grants ?? []).filter((g) => g.cohortId === null || isCohortSlug(g.cohortId));
+  const grants = (identity.grants ?? [])
+    .filter((g) => g.cohortId === null || isCohortSlug(g.cohortId))
+    // A semester binding is only meaningful inside its batch; a global
+    // grant naming one is corrupt and reads as the global tier it is.
+    .map((g) => ({
+      cohortId: g.cohortId,
+      semesterId: g.cohortId !== null && typeof g.semesterId === "string" && normalizeSemesterId(g.semesterId) === g.semesterId
+        ? g.semesterId
+        : null,
+      role: g.role,
+    }));
   const global = grants.some((g) => g.cohortId === null);
   const batches = [...new Set(grants.map((g) => g.cohortId).filter((c): c is string => typeof c === "string"))];
-  const rolesIn = (cohortId: string) =>
-    [...new Set(grants.filter((g) => g.cohortId === null || g.cohortId === cohortId).map((g) => g.role))];
-  const covers = (cohortId: string) => global || batches.includes(cohortId);
+  const pairs: ScopePair[] = [];
+  for (const g of grants) {
+    if (g.cohortId === null) continue;
+    if (!pairs.some((pair) => pair.cohortId === g.cohortId && pair.semesterId === g.semesterId)) {
+      pairs.push({ cohortId: g.cohortId, semesterId: g.semesterId });
+    }
+  }
+  // Does grant `g` reach the slice (cohortId, semesterId)? `undefined`
+  // semester is the whole-batch slice for role questions; `covers`
+  // spells its own any-slice reading below.
+  const reaches = (g: (typeof grants)[number], cohortId: string, semesterId: string | null | undefined) => {
+    if (g.cohortId === null) return true;
+    if (g.cohortId !== cohortId) return false;
+    if (g.semesterId === null) return true;
+    return semesterId !== undefined && semesterId !== null && g.semesterId === semesterId;
+  };
+  const rolesIn = (cohortId: string, semesterId?: string | null) =>
+    [...new Set(grants.filter((g) => reaches(g, cohortId, semesterId)).map((g) => g.role))];
+  const covers = (cohortId: string, semesterId?: string | null) => {
+    if (global) return true;
+    if (semesterId === undefined) return batches.includes(cohortId);
+    return grants.some((g) => reaches(g, cohortId, semesterId));
+  };
+  const wholeBatches = batches.filter((c) => grants.some((g) => g.cohortId === c && g.semesterId === null));
   return {
     global,
     batches,
+    pairs,
     rolesIn,
     covers,
-    holds: (role, cohortId) => rolesIn(cohortId).includes(role),
+    holds: (role, cohortId, semesterId) => rolesIn(cohortId, semesterId).includes(role),
     filterClause: (column) => {
       if (global) return { sql: "1 = 1", params: [] };
-      if (!batches.length) return { sql: "1 = 0", params: [] };
-      return { sql: `${column} IN (${batches.map(() => "?").join(", ")})`, params: [...batches] };
+      if (!wholeBatches.length) return { sql: "1 = 0", params: [] };
+      return { sql: `${column} IN (${wholeBatches.map(() => "?").join(", ")})`, params: [...wholeBatches] };
     },
     /**
      * A grant can only come from someone STRICTLY ABOVE the role being granted.
      *
      *   instance_admin  grants anything, anywhere (it is global by definition);
-     *   batch_admin     grants content_admin, and only inside its own batch;
+     *   batch_admin     grants content_admin, and only inside its own slice
+     *                   (its batch, or its one semester of it);
      *   content_admin   grants nothing.
      *
      * So a scoped staff member can never create a peer at their own level, and
      * can never create a grant they would not be able to revoke. The ranking is
      * what makes that a rule rather than three special cases.
      */
-    mayGrant: (role, cohortId) => {
+    mayGrant: (role, cohortId, semesterId) => {
       const rank: Record<StaffGrant["role"], number> = { content_admin: 1, batch_admin: 2, instance_admin: 3 };
       if (rolesIn(cohortId ?? "").includes("instance_admin") && global) return true;
       if (cohortId === null) return false; // only a global instance_admin may grant globally
       if (role === "instance_admin") return false; // it is global by definition
-      if (!covers(cohortId)) return false;
-      const mine = Math.max(0, ...rolesIn(cohortId).map((r) => rank[r] ?? 0));
+      if (!covers(cohortId, semesterId ?? null)) return false;
+      const mine = Math.max(0, ...rolesIn(cohortId, semesterId ?? null).map((r) => rank[r] ?? 0));
       return mine > (rank[role] ?? 0);
     },
   };
@@ -392,8 +451,9 @@ export function staffScope(identity: ReaderIdentity): StaffScope {
  *   3. A guest → the credential's claims. A `requested` batch or semester must
  *      equal them: a guest who picks another gets a NEW credential, which keeps
  *      the picker honest and the cache key correct.
- *   4. Staff → a global grant may read any batch and any semester; a grant on
- *      one batch may read all of that batch's semesters.
+ *   4. Staff → a global grant may read any batch and any semester; a whole-
+ *      batch grant may read all of that batch's semesters; a semester-bound
+ *      grant reads only its semester of its batch.
  *   5. A student → the membership the URL/session names (else the primary),
  *      and the semester the URL asks for if
  *      it is in their history, otherwise their current one.
@@ -477,16 +537,35 @@ export function resolveCohortContext(input: {
       if (owner) return owner === chosen ? id : null;
       return memberships.find((m) => m.cohortId === chosen && normalizeSemesterId(m.semesterId) === id) ? id : null;
     };
-    const semesterId = requestedSemester ?? semesterInChosen(identity.activeSemesterId) ?? semesterInChosen(identity.semesterId);
+    // A semester-bound grant confines the staff read to its semester:
+    // naming a sibling is refused (the URL asks, the grant answers), and
+    // the default slice is the grant's own semester, never the holder's
+    // enrolled one — a semester admin who is a student of S2 still acts
+    // in S1 when they act as staff. A whole-batch/global grant keeps the
+    // historical any-semester staff read.
+    const grantSemesters = scope.pairs
+      .filter((pair) => pair.cohortId === chosen && pair.semesterId !== null)
+      .map((pair) => pair.semesterId as string);
+    const wholeBatch = scope.global || scope.pairs.some((pair) => pair.cohortId === chosen && pair.semesterId === null);
+    if (requestedSemester && !wholeBatch && !grantSemesters.includes(requestedSemester)) {
+      // Their own student history does not widen the STAFF slice: this
+      // branch was entered by naming the batch as staff. (Pathless, the
+      // membership branch below still serves them as a student.)
+      return { ok: false, code: "semester_forbidden" };
+    }
+    const semesterId = requestedSemester
+      ?? (wholeBatch
+        ? semesterInChosen(identity.activeSemesterId) ?? semesterInChosen(identity.semesterId)
+        : grantSemesters[0] ?? null);
     return {
       ok: true,
       cohortId: chosen,
       semesterId,
       source: "staff",
       readableCohorts: chosen === SHARED_COHORT ? [SHARED_COHORT] : readableCohortsFor(chosen),
-      readableSemesters: semesterId ? [semesterId] : [],
+      readableSemesters: wholeBatch ? (semesterId ? [semesterId] : []) : grantSemesters,
       role: memberships.find((m) => m.cohortId === chosen)?.role ?? null,
-      staffRoles: scope.rolesIn(chosen),
+      staffRoles: scope.rolesIn(chosen, semesterId),
     };
   }
 
@@ -538,7 +617,7 @@ export function resolveCohortContext(input: {
     readableCohorts: readableCohortsFor(membership.cohortId),
     readableSemesters: history,
     role: membership.role,
-    staffRoles: scope.rolesIn(membership.cohortId),
+    staffRoles: scope.rolesIn(membership.cohortId, semesterId),
   };
 }
 
@@ -622,5 +701,6 @@ export function mayWriteInCohort(input: { identity: ReaderIdentity; resolution: 
   if (input.identity.kind !== "account") return false;
   const scope = staffScope(input.identity);
   if (scope.global) return true;
-  return scope.covers(input.resolution.cohortId) && scope.rolesIn(input.resolution.cohortId).length > 0;
+  return scope.covers(input.resolution.cohortId, input.resolution.semesterId)
+    && scope.rolesIn(input.resolution.cohortId, input.resolution.semesterId).length > 0;
 }

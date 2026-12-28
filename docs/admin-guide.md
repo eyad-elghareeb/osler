@@ -108,10 +108,11 @@ Osler has three roles. The role is stored on the `users` table and granted only 
 | `content_admin` | Trusted editors and contributors | `/admin/content` only: create content, inspect all managed content (read-only), edit/submit/delete their own non-published objects. Cannot publish directly, cannot edit or delete others' work, cannot review, cannot see users, tickets, or audit log. |
 | `admin` | Operators / school IT | Everything: dashboard, users, content (all of it, including direct publish and unpublish), review queue, audit log. |
 | batch admin (grant) | One batch's coordinator | Their batch only, autonomously: dashboard stats, users, invites, access, review/publishing (incl. pipeline/bulk storage), exams, question banks, curriculum, semesters, announcements, their batch's support tickets, paid grants for their students (plans read-only), their own MCP token, and granting content admins in that batch. No other batch; instance settings/audit/analytics/AI keys/email stay with the instance admin. |
+| semester admin (grant) | One semester's coordinator | A batch_admin (or content_admin) grant bound to one semester: everything above confined to that semester — its content, exams, banks, students, tickets, paid grants and stats. Batch-wide rows, bulk storage/pipeline, curriculum writes, the access-request queue and exam folders stay with the whole-batch tier. |
 | content admin (grant) | One batch's editors | Authoring in their batch only: own content shelf, submit for review. Cannot publish or see people. |
 
 Batch/content grants are managed in **Batches & semesters → Batch staff**
-(username + role + batch). A grant holder may keep the plain `student` role —
+(username + role + batch + semester; "Whole batch" is the default). A grant holder may keep the plain `student` role —
 the grant is the power, and `GET /v1/admin/me` reports it as `scope`
 (`global`, `instance`, `batches`, `grants`, active `cohort`/`semester`) next
 to the capabilities the shell gates on. Granting is strictly downward, and a

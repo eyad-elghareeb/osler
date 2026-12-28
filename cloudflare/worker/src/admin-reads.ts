@@ -25,6 +25,7 @@
  */
 
 import { isMissingScopeTable } from "./roles";
+import { pairClause, type ScopePair } from "./staff-scope";
 
 /** How long a stats payload / audit total may be served from memory. */
 export const ADMIN_READ_CACHE_TTL_MS = 60_000;
@@ -448,10 +449,12 @@ export async function readAdminContentPage(
  */
 export async function readAdminUserSessionsAndContent(
   db: D1Database,
-  opts: { targetId: string; nowMs: number; cohorts: string[] | null },
+  opts: { targetId: string; nowMs: number; cohorts: string[] | null; pairs?: ScopePair[] | null },
 ): Promise<{ activeSessionCount: number; content: Array<Record<string, unknown>> }> {
-  const cohortClause =
-    opts.cohorts === null
+  const pairPredicate = opts.pairs !== undefined ? pairClause(opts.pairs, "cohort_id", "semester_id") : null;
+  const cohortClause = pairPredicate
+    ? pairPredicate.clause
+    : opts.cohorts === null
       ? ""
       : ` AND cohort_id IN (${opts.cohorts.map(() => "?").join(", ") || "NULL"})`;
   const { results } = await db
@@ -465,7 +468,7 @@ export async function readAdminUserSessionsAndContent(
          FROM live_sessions LEFT JOIN page ON 1 = 1
         ORDER BY page.updated_at DESC`,
     )
-    .bind(opts.targetId, opts.nowMs, opts.targetId, ...(opts.cohorts ?? []))
+    .bind(opts.targetId, opts.nowMs, opts.targetId, ...(pairPredicate ? pairPredicate.params : opts.cohorts ?? []))
     .all<Record<string, unknown>>();
   const { rows, counts } = splitCountedPage(results, ["__sessions"]);
   return { activeSessionCount: Number(counts.__sessions ?? 0), content: rows };

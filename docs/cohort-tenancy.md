@@ -95,30 +95,45 @@ assistant alike:
 | Tier | Grant | Reach |
 |---|---|---|
 | `instance_admin` | global (`cohort_id IS NULL`), or legacy `users.role='admin'` | every batch + instance surfaces (config, audit, analytics, AI settings/keys/caps, billing plan terms, email, health) |
-| `batch_admin` | one cohort | that batch only, autonomously: people, invites, access requests, review queue, publishing (incl. bulk storage/pipeline and search reindex inside the batch prefix), exams, question banks, curriculum, semesters, announcements, support tickets filed from that batch, paid grants for its students (plans read-only), scoped dashboard stats, granting `content_admin` in that batch, and their own MCP token (see below) |
-| `content_admin` | one cohort (legacy `user_scopes` row = global) | authoring in that batch: own shelf, submit for review; no publishing, no people |
+| `batch_admin` | one cohort, optionally one semester of it | that slice only, autonomously: people, invites, review queue, publishing, exams, question banks, announcements, support tickets, paid grants for its students (plans read-only), scoped dashboard stats, granting `content_admin` inside the slice, and their own MCP token (see below). Whole-batch only: bulk storage/pipeline, search reindex, curriculum writes, access-request queue, exam folders, creating semesters |
+| `content_admin` | one cohort, optionally one semester of it (legacy `user_scopes` row = global) | authoring in that slice: own shelf, submit for review; no publishing, no people |
+
+A grant may bind to ONE semester of the batch (`staff_grants.semester_id`,
+migration 0073; `NULL` keeps the historical whole-batch reach, so existing
+grants are unchanged). The actor scope then carries `(cohort, semester)`
+pairs and every surface confines to them: content, exams (stamped from their
+pack, exams migration 0007), question banks, people (students whose current
+semester pointer is that semester), entitlements, invites, semester-access
+requests into that semester, dashboard stats, MCP and the AI assistant.
+Batch-wide rows (`semester_id IS NULL` content/banks/exams/entitlements/
+invites) belong to the whole-batch tier alone — a semester admin neither
+lists nor publishes nor revokes them. Tickets carry no semester stamp, so a
+semester admin works tickets whose reporter is currently in that semester;
+guest tickets and reporters who moved on stay with the whole-batch tier. The
+request seam refuses a sibling semester for a semester-bound holder and
+defaults their slice to the grant's semester, not their enrolled one.
 
 Granting is strictly downward (instance grants anything, a batch_admin grants
-only `content_admin` in their own batch, a content_admin grants nothing), via
+only `content_admin` inside their slice — a semester admin only in their
+semester — a content_admin grants nothing), via
 **Batches & semesters → Batch staff** in the panel, `GET/POST/DELETE
 /v1/admin/staff-grants`, or the MCP `list_staff_grants` / `grant_staff` /
 `revoke_staff_grant` tools. Granting a cohort-bound role clears the holder's
 legacy global content tier, so the separation is a boundary, not a label.
 
-A scoped grantor may only appoint from inside the batch: the grant alone
-opens that batch — every semester of it — to its holder, member or not, so a
-batch_admin naming an account from another batch (or one with no membership
-anywhere) would pull them in past the membership checklist. The panel route
-and the MCP `grant_staff` / `update_user` paths refuse that with
-`grant_target_not_member`; membership is a live `user_cohorts` row, with the
-legacy `users.cohort_id` mirror answering on an instance that predates the
-membership tables (a left membership is a removal the mirror cannot
-resurrect). An instance admin controls membership itself and may still
-appoint staff who hold none — an external teacher acting outside a
-membership is a modelled state — and grants already minted, global legacy
-tiers included, keep working untouched. A cohort-bound grant is batch-wide
-by design: there is no semester-bound staff tier, so appointing a member is
-appointing them for every semester in the batch.
+A scoped grantor may only appoint from inside the slice: the grant alone
+opens that slice to its holder, member or not, so a batch_admin naming an
+account from another batch (or one with no membership anywhere) would pull
+them in past the membership checklist. A semester admin must appoint someone
+currently in that semester; a whole-batch admin may appoint any member of
+the batch into a semester grant. The panel route and the MCP `grant_staff` /
+`update_user` paths refuse that with `grant_target_not_member`; membership is
+a live `user_cohorts` row, with the legacy `users.cohort_id` mirror answering
+on an instance that predates the membership tables (a left membership is a
+removal the mirror cannot resurrect). An instance admin controls membership
+itself and may still appoint staff who hold none — an external teacher acting
+outside a membership is a modelled state — and grants already minted, global
+legacy tiers included, keep working untouched.
 
 For a scoped actor `?cohort=all` means "all of my batches" (an `IN` clause,
 never unfiltered), naming another batch is `403 cohort_forbidden`, and by-id
@@ -148,14 +163,14 @@ another batch's `/c/<batch>/v1/mcp` path grants nothing there.
 
 ## What is not scoped yet
 
-**There is no semester-bound staff tier.** A grant binds to a whole batch:
-appointing a batch_admin appoints them for every semester in it, and there
-is no way to hand one semester of a batch to its own admin while withholding
-the rest. That needs `staff_grants.semester_id`, `(cohort, semester)` pairs
-in `ActorScope`, and semester filtering across content, exams, banks,
-people, entitlements and tickets — a deliberate multi-step change, not a
-flag. Until then, semester separation is a student/content boundary, not a
-staff one.
+**Semester-bound grants exist; a few surfaces stay whole-batch.** Bulk
+storage/pipeline and search reindex operate on the batch's bucket prefix, so
+they remain whole-batch (a semester admin has no `bulkStorage` capability).
+The same holds for curriculum writes, the access-request queue, exam-folder
+trees (folders are cohort-wide; a semester admin schedules unfiled exams),
+creating semesters or batches, and moving a student between batches.
+Batch-wide rows and legacy exams with no semester stamp stay whole-batch
+tier, as do guest tickets and tickets whose reporter left the semester.
 
 Also still instance-wide, by design or by missing dimension: site config
 and branding, AI settings/keys/caps (a batch_admin's students draw on the
@@ -544,7 +559,7 @@ written together, and the first session stands in the chosen batch.
 
 Google sign-up carries the same pick: the register form's choice rides
 the OAuth state (`oauth_states.signup_cohort_id` /
-`signup_semester_id`, migration `0072_oauth_state_signup_cohort.sql`)
+`signup_semester_id`, migration `0073_oauth_state_signup_cohort.sql`)
 and the callback re-checks it against the registry before creating the
 account, refusing with `cloudAuthError=cohort` when the pick is missing
 between several batches or no longer on offer. An existing account
