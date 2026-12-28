@@ -41,7 +41,7 @@ import {
   type ToolSettings,
 } from "@/lib/osler/annotation-tools";
 import { notes as notesStore, settings } from "@/lib/osler/storage";
-import { DRAW_INPUT_MODE_KEY, pointerMayPaint, readDrawInputMode, toolDrawsInk, type DrawInputMode } from "@/lib/osler/ink-input";
+import { DRAW_INPUT_MODE_KEY, pointerMayPaint, readDrawInputMode, readerOwnsContextMenu, toolDrawsInk, toolHoldsHostGestures, type DrawInputMode } from "@/lib/osler/ink-input";
 import { SMART_INK_KEY, readSmartInk } from "@/lib/osler/ink-smart";
 import { CHROME_SCROLL_END_MS, chromeReducer, initialChromeState } from "@/lib/osler/pdf-chrome";
 import { DEFAULT_TOOLBAR_DOCK, TOOLBAR_DOCK_KEY, readToolbarDock, serialiseToolbarDock, type ToolbarDock } from "@/lib/osler/pdf-toolbar-dock";
@@ -99,8 +99,10 @@ export interface PdfReaderProps {
    *  student sees instead; the reader's own error is the last resort for a
    *  caller that offers nothing. */
   onFailed?: () => void;
-  /** Told when a tool that puts ink on the page is in the hand, so the host
-   *  can hold its own horizontal gestures off while the pencil works. */
+  /** Told when any tool is in the hand — pen, highlighter, eraser, lasso,
+   *  ruler, text, pan — so the host can hold its own swipe-back/dismiss
+   *  gesture off while the tool works. False again when the tool is put
+   *  down and when the reader unmounts. */
   onDrawingChange?: (drawing: boolean) => void;
   /** Back to wherever the document was opened from. When present the
    *  reader's floating chrome carries it, and the host needs no header
@@ -186,9 +188,11 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
     setToolbarDock(dock);
     if (dockLoaded.current) void settings.set(TOOLBAR_DOCK_KEY, serialiseToolbarDock(dock)).catch(() => {});
   }, []);
-  // A tool that puts ink on the page holds the page's own horizontal gestures
-  // off while it is in the hand: a pencil stroke must never be read as a swipe
-  // back. The host owns that gesture, so it is told rather than guessed.
+  // Any tool in the hand holds the host's horizontal gestures off: a stroke,
+  // a lasso loop, a ruled line or an edge pan must never be read as a swipe
+  // back. The host owns that gesture, so it is told rather than guessed —
+  // about every tool, not only the ones that put ink down (the lasso, ruler
+  // and pan used to slip through and dismiss the page mid-gesture).
   // Reading a PDF hides the app's main bar, the way reading an article
   // in the Library does — on every form factor, because the iPad is
   // where the bar costs the most page. The reader's own floating chrome
@@ -197,10 +201,16 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
     setImmersiveMode(true);
     return () => setImmersiveMode(false);
   }, []);
-  const drawingTool = toolDrawsInk(tool) || tool === "eraser" || tool === "text" || tool === "marker";
+  const toolArmed = toolHoldsHostGestures(tool);
   React.useEffect(() => {
-    onDrawingChange?.(drawingTool);
-  }, [drawingTool, onDrawingChange]);
+    onDrawingChange?.(toolArmed);
+  }, [toolArmed, onDrawingChange]);
+  // Unmount hands the gesture back even if a tool was still in hand, so a
+  // host never stays swipe-disabled behind a reader that is gone. A ref,
+  // because the callback's identity is the host's to change.
+  const onDrawingChangeRef = React.useRef(onDrawingChange);
+  onDrawingChangeRef.current = onDrawingChange;
+  React.useEffect(() => () => onDrawingChangeRef.current?.(false), []);
   // Each pen keeps its own size, colour, opacity and switches. The bar shows
   // the armed pen's set; with no pen in hand it shows the last one used, so
   // the colour dots never go blank between strokes.
@@ -286,16 +296,18 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
     dispatchChrome({ type: "hold", held: chromeHeld });
   }, [chromeHeld]);
   // Belt and braces with the page CSS: a selection must not start on the
-  // page at all (a drag that began on paper used to highlight glyphs under
-  // the ink). Editors are exempt — a typed box, a search field, anything
-  // editable selects exactly as before, here and outside the page. React
-  // has no onSelectStart prop, so this is a plain listener on the scroller.
+  // page surface at all — the page, the margins around it, the ink (a drag
+  // that began on paper used to highlight glyphs under the ink, and one
+  // that began in a margin still raised the callout). Editors are exempt —
+  // a typed box, a search field, anything editable selects exactly as
+  // before, here and outside the page. React has no onSelectStart prop, so
+  // this is a plain listener on the scroller.
   React.useEffect(() => {
     if (!container) return;
     const onSelectStart = (event: Event) => {
       const target = event.target as HTMLElement;
       if (target.closest("input, textarea, select, [contenteditable]")) return;
-      if (target.closest(".pdfViewer .page")) event.preventDefault();
+      event.preventDefault();
     };
     container.addEventListener("selectstart", onSelectStart);
     return () => container.removeEventListener("selectstart", onSelectStart);
@@ -1491,7 +1503,44 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
     texts.some((mark) => mark.page === page);
 
   return (
-    <div className="osler-pdf-reader relative flex flex-1 min-h-0 flex-col bg-muted/40 dark:bg-black/30">
+    <div
+      className="osler-pdf-reader relative flex flex-1 min-h-0 flex-col bg-muted/40 dark:bg-black/30"
+      // The armed state the gesture CSS below keys off: while a tool is in
+      // hand the whole surface is the tool's, chrome included.
+      data-osler-tool-armed={toolArmed || undefined}
+      // The app-wide long-press menu (ContentContextMenu synthesizes one
+      // from a 500ms touch hold, since iOS Safari fires no contextmenu)
+      // stands down while a tool is armed: a smart-ink draw-and-hold, a
+      // resting palm or a careful eraser press is annotation, not a menu
+      // request. Reading keeps the menu, editors keep theirs either way.
+      data-suppress-ctx-longpress={toolArmed || undefined}
+      onContextMenu={(event) => {
+        // A long press (or a right click) mid-annotation must not pop the
+        // browser's menu/callout over the work — on the page, in the
+        // margins, or on the chrome while a tool is armed. Editors keep
+        // their own menu; the chrome keeps its native one while reading.
+        // Only the menu is refused: the event still bubbles, so hosts and
+        // panels that listen for it are untouched.
+        const target = event.target as HTMLElement;
+        if (readerOwnsContextMenu({
+          tool,
+          editable: Boolean(target.closest("input, textarea, select, [contenteditable]")),
+          onPageSurface: Boolean(target.closest(".osler-pdf-scroll")),
+        })) event.preventDefault();
+      }}
+      onDragStart={(event) => {
+        // The same ownership for HTML5 drag: a page, a thumbnail or a
+        // chrome link must not lift as a drag ghost under the pencil.
+        // The bar's own dock drag is pointer events, not this, and
+        // editors keep their text drag.
+        const target = event.target as HTMLElement;
+        if (readerOwnsContextMenu({
+          tool,
+          editable: Boolean(target.closest("input, textarea, select, [contenteditable]")),
+          onPageSurface: Boolean(target.closest(".osler-pdf-scroll")),
+        })) event.preventDefault();
+      }}
+    >
       <style>{`
         /* Our pages, our chrome. The page is paper: white in both themes,
            because the document's own ink was composed on white. */
@@ -1576,6 +1625,40 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
         .osler-ink-selected {
           filter: drop-shadow(0 0 1px rgba(79, 140, 255, 0.9));
           stroke-dasharray: none;
+        }
+        /* The margins are paper too. The no-selection/no-callout rules
+           above covered the page; a long press in the gap around it, or
+           between pages, still raised the callout (Eyad, 2026-12-28:
+           the context menu sometimes triggers — where the finger landed
+           decided). The whole scroller now refuses both, and chains no
+           overscroll to the host or the browser's swipe navigation.
+           Editors inside it keep their own selection (the typed-box rule
+           above, and its inline style, outrank this). */
+        .osler-pdf-reader .osler-pdf-scroll {
+          -webkit-user-select: none;
+          user-select: none;
+          -webkit-touch-callout: none;
+          overscroll-behavior: contain;
+        }
+        /* While a tool is in hand the chrome is the tool's surface too:
+           no selection or callout anywhere in the reader, and a
+           horizontal swipe that starts on a bar or panel is not handed
+           to the browser as a navigation gesture. pan-y, not none: a
+           panel still scrolls vertically under the finger, the bar's
+           own tool row still scrolls horizontally (its scroller is
+           nearer the finger than this root, so this value never enters
+           that intersection), and the page's pan/pinch are untouched —
+           the scroller's own touch-action decides those, as before.
+           Editors are exempt, here as everywhere in the reader. */
+        .osler-pdf-reader[data-osler-tool-armed] {
+          touch-action: pan-y;
+          -webkit-touch-callout: none;
+        }
+        .osler-pdf-reader[data-osler-tool-armed] :not(input, textarea, select, [contenteditable]) {
+          -webkit-user-select: none;
+          user-select: none;
+          -webkit-touch-callout: none;
+          -webkit-user-drag: none;
         }
       `}</style>
 

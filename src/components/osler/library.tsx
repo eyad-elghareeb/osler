@@ -272,14 +272,24 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     setEpubChaptersOpen(false);
   }, [activeFile]);
 
+  // A PDF tool in the hand holds every swipe this host owns off, the same
+  // way the article highlighter does: the reader reports it, and a stroke,
+  // a lasso loop or an edge pan must never dismiss the page. This host
+  // never listened before, so on the iPad layout any tool could swipe the
+  // whole library away mid-annotation.
+  const [pdfToolArmed, setPdfToolArmed] = React.useState(false);
+  React.useEffect(() => {
+    if (!activeFile) setPdfToolArmed(false);
+  }, [activeFile]);
+
   // Swipe-back gesture to navigate to Learn hub (disabled when an article is
-  // open on mobile, or whenever a highlighter tool is active — the drag-to-
-  // select gesture of text selection must never dismiss the page).
+  // open on mobile, or whenever a highlighter or PDF tool is active — the
+  // drag-to-select gesture of text selection must never dismiss the page).
   const swipeDismissProps = useSwipeBackDismiss({
     onDismiss: () => onNavigateBack?.(),
     direction: "horizontal",
     rtl,
-    disabled: (isMobile ? !!activeFile : false) || hlCtrl.tool !== null,
+    disabled: (isMobile ? !!activeFile : false) || hlCtrl.tool !== null || pdfToolArmed,
   });
 
   React.useEffect(() => {
@@ -956,11 +966,12 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
             onExportPdf={() => setPdfDialogOpen(true)}
             onReport={onReportProblem}
             onShare={handleShareArticle}
+            onPdfToolArmed={setPdfToolArmed}
           />
         ) : null
       }
       onBack={closeArticle}
-      swipeDisabled={hlCtrl.tool !== null}
+      swipeDisabled={hlCtrl.tool !== null || pdfToolArmed}
     />
   ) : null;
 
@@ -1115,7 +1126,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
                   <Loader2 className="size-6 animate-spin text-muted-foreground" />
                 </div>
               ) : activeArticle.contentType === "pdf" ? (
-                <PdfViewer url={activeArticle.fileUrl!} title={activeArticle.title} sourcePath={activeFile ?? undefined} onBack={closeArticle} showFileActions />
+                <PdfViewer url={activeArticle.fileUrl!} title={activeArticle.title} sourcePath={activeFile ?? undefined} onBack={closeArticle} showFileActions onDrawingChange={setPdfToolArmed} />
               ) : activeArticle.contentType === "epub" ? (
                 <>
                   <EpubReader
@@ -1619,6 +1630,7 @@ function MobileReader({
   onExportPdf,
   onReport,
   onShare,
+  onPdfToolArmed,
 }: {
   article: Article;
   articlePath: string;
@@ -1646,6 +1658,8 @@ function MobileReader({
   onExportPdf: () => void;
   onReport: () => void;
   onShare: () => void;
+  /** A PDF tool is armed: the parent stack holds its swipe-back off. */
+  onPdfToolArmed: (armed: boolean) => void;
 }) {
   const { t, rtl } = useI18n();
   // NOTE: The swipe-to-go-back gesture is now handled by the parent
@@ -1757,7 +1771,7 @@ function MobileReader({
             <Loader2 className="size-6 animate-spin text-muted-foreground" />
           </div>
         ) : article.contentType === "pdf" ? (
-          <PdfViewer url={article.fileUrl!} title={article.title} sourcePath={articlePath} onBack={onBack} showFileActions />
+          <PdfViewer url={article.fileUrl!} title={article.title} sourcePath={articlePath} onBack={onBack} showFileActions onDrawingChange={onPdfToolArmed} />
         ) : article.contentType === "epub" ? (
           <EpubReader
             fileUrl={article.fileUrl!}

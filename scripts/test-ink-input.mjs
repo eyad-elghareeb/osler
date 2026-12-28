@@ -113,6 +113,40 @@ eq(I.readDrawInputMode("touch"), "touch", "the saved touch mode reads back");
 eq(I.readDrawInputMode(null), "touch", "no saved mode is touch drawing, as before");
 eq(I.readDrawInputMode("garbage"), "touch", "a corrupt saved mode falls back to touch drawing");
 
+// ── every armed tool holds the host's swipe-back off ────────────────────────
+// Eyad, 2026-12-28: some tools still triggered swipe-to-go-back. The reader
+// only told its host about ink/eraser/text/marker, so a lasso or ruler
+// stroke — and a pan that starts at the edge — was read by the host as a
+// dismiss. Every tool in the hand owns the horizontal gesture; only
+// putting the tool down hands swipe-back to the host again.
+for (const tool of ["pan", "pen", "chisel", "mono", "pencil", "marker", "eraser", "lasso", "ruler", "text"]) {
+  eq(I.toolHoldsHostGestures(tool), true, `the armed ${tool} holds the host's swipe-back off`);
+}
+eq(I.toolHoldsHostGestures("none"), false, "no tool armed: swipe-back belongs to the host again");
+
+// ── the context menu belongs to the reader while a tool is in hand ─────────
+// A long press mid-annotation popped the browser menu/callout — sometimes:
+// on the page the callout CSS held, in the margins and on the chrome it did
+// not. While a tool is armed the whole reader surface refuses the menu,
+// except an editor (a typed box being written in, the search field, a note),
+// whose paste menu is the student's own. With no tool armed the page
+// surface still refuses it — paper is not a link — but the chrome keeps
+// the native menu a desktop reader expects.
+for (const tool of ["pan", "pen", "marker", "eraser", "lasso", "ruler", "text"]) {
+  eq(I.readerOwnsContextMenu({ tool, editable: false, onPageSurface: true }), true,
+    `long-press on the page with the ${tool} armed opens no menu`);
+  eq(I.readerOwnsContextMenu({ tool, editable: false, onPageSurface: false }), true,
+    `long-press on the reader chrome with the ${tool} armed opens no menu`);
+  eq(I.readerOwnsContextMenu({ tool, editable: true, onPageSurface: true }), false,
+    `an editor keeps its own menu with the ${tool} armed`);
+}
+eq(I.readerOwnsContextMenu({ tool: "none", editable: false, onPageSurface: true }), true,
+  "long-press on the page while reading opens no menu");
+eq(I.readerOwnsContextMenu({ tool: "none", editable: false, onPageSurface: false }), false,
+  "the chrome keeps its native menu while reading");
+eq(I.readerOwnsContextMenu({ tool: "none", editable: true, onPageSurface: false }), false,
+  "an editor keeps its own menu while reading");
+
 if (failures.length) {
   console.error(`test-ink-input: ${failures.length} failure(s)`);
   for (const failure of failures) console.error(`  - ${failure}`);
