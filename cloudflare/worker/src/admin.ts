@@ -2844,12 +2844,23 @@ function parseAuditDetail(raw: unknown): unknown {
         // The prefix is operator-typed: without escapeLike a folder named
         // `100%` matches `100-anything` too, and the cascade deletes rows for
         // packs outside the folder (same class as the registry guard).
-        const rows = await env.DB.prepare("SELECT id, r2_key_base, published_r2_key FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\' AND cohort_id = ?").bind(escapeLike(fullPrefix) + "/%", cohortOf(env)).all<any>();
+        const rows = await env.DB.prepare("SELECT id, r2_key_base, published_r2_key, cohort_id FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\' AND cohort_id = ?").bind(escapeLike(fullPrefix) + "/%", cohortOf(env)).all<any>();
         const doomed = (rows.results || []).slice(0, Math.max(0, MAX_DELETE_PER_RUN - deleted));
         remaining += Math.max(0, (rows.results || []).length - doomed.length);
         for (const row of doomed) {
+          // Claim the row before deleting any bytes, guarded on the
+          // snapshot above (IS-compared, so NULLs match NULLs): a pack
+          // moved, republished, unpublished or re-cohorted since the
+          // snapshot is no longer this folder's to delete, and deleting
+          // its base first would orphan the file it was kept at. A row
+          // that moved is skipped — not doomed, not audited, and not
+          // counted as remaining, since a re-run's snapshot no longer
+          // lists it under this folder.
+          const claimed = await env.DB.prepare(
+            "DELETE FROM content_objects WHERE id = ? AND published_r2_key IS ? AND cohort_id IS ? AND r2_key_base IS ?",
+          ).bind(row.id, row.published_r2_key ?? null, row.cohort_id ?? null, row.r2_key_base ?? null).run();
+          if (Number((claimed as any)?.meta?.changes ?? 0) !== 1) continue;
           if (row.r2_key_base) await deleteManagedBase(env, row.r2_key_base, runLedger);
-          await env.DB.prepare("DELETE FROM content_objects WHERE id = ?").bind(row.id).run();
           await auditLog(env, session.user.id, "delete_content", row.id, { cascadeOf: fullPrefix }, log);
         }
       } catch (e) {
