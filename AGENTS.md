@@ -36,7 +36,7 @@
     - **Never fold `env(safe-area-inset-top)` directly.** Fold `--osler-top-inset` instead (it equals the env everywhere EXCEPT under the Window Controls Overlay, where Chromium aliases the caption strip into that env — a raw env read double-counts it into a dead band or crushes a fixed-height bar). Write `h-[calc(3rem+var(--osler-top-inset,0px))]` + `.osler-titlebar-pt`, or use the `.safe-pt` utility (already var-backed). A bar that owns the window's top edge also carries `.osler-wco-bar` (drag region) and `.osler-titlebar-safe-x` (reserves the native controls column) — see the WCO pattern in `src/app/globals.css`.
 
 15. **Prefer already-made and tested solutions over handrolling.** Before writing new code, check:
-    - **shadcn/ui** (`@/components/ui/*`) — 49 primitives already vendored. Use them for dialogs, dropdowns, popovers, tabs, etc. Never re-implement a shadcn component.
+    - **shadcn/ui** (`@/components/ui/*`) — 28 primitives already vendored. Use them for dialogs, dropdowns, popovers, tabs, etc. Never re-implement a shadcn component.
     - **framer-motion** — for any animation. Never raw `requestAnimationFrame` transitions.
     - **lucide-react** — for icons. Never inline SVGs.
     - **`@/lib/osler/native`** — for Vibration, View Transitions, Network Information, Wake Lock. Never call `navigator.vibrate()` / `navigator.wakeLock.*` directly — go through the wrappers.
@@ -357,7 +357,7 @@ The following typographic patterns are applied globally to `.osler-prose` and `.
 
 Anything fixed to the viewport bottom — the toast viewport, the shortcut hint, a floating pill — takes `--osler-float-bottom` (`.osler-float-bottom`, or `bottom-[var(--osler-float-bottom)]` where a breakpoint variant is needed) and adds its own air with a margin. The value is `max(--osler-pinned-bottom, --osler-bottom-inset)`: a bar publishes its own height through `usePinnedBottomBar(ref)`, and a view with no bar falls back to the home-indicator inset. **Max, not a sum, and that is the detail that makes it work on a notched phone**: a bar's height already contains its own safe-area padding, so adding the inset on top double-counts it by the height of the home indicator (~34px) and leaves the floating surface hovering in dead space instead of resting on the bar. Fixed bars (the phone tab bar) and in-flow bars that own the bottom of a full-height column (the quiz action bar, the exam runner's `.rt-bot`) both register — the bar's position mode is irrelevant, owning the edge is what counts.
 
-A guard for this rule exists as `scripts/e2e/specs/floating.spec.mjs` on the `test/floating-spec` branch. It has **never been exercised**: three CI dispatches of it died before reaching an assertion (an IndexedDB scope error, then a launch-screen timeout), so it is a port, not a proof. Until a run shows it green on the fix and red with an overlap on the reverted offsets, treat it as a draft.
+A guard for this rule exists as `scripts/e2e/specs/floating.spec.mjs`, wired into the e2e spec list (`scripts/e2e/specs/index.mjs`) so it runs with the UI flows in CI. It measures resting geometry at the widths where the overlap shipped (820 and 1280, not only 390), so a green UI run is the proof this rule still holds.
 
 Never hardcode `bottom-4` / `bottom-24` for a floating surface. The number is only right at the width it was written for: the achievement toast at `bottom-0` covered the quiz's primary button at 820 and 1280, and the shortcut hint at `sm:bottom-8` sat on that same button, while both were clear at 390.
 
