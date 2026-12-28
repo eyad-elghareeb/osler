@@ -1395,16 +1395,32 @@ function parseAuditDetail(raw: unknown): unknown {
     if (request.method === "DELETE" && ticketPatch) {
       // Only resolved tickets may be deleted — an open report is actionable.
       const tid = safeDecodePathSegment(ticketPatch[1]);
-      const existing = await env.DB.prepare("SELECT status, thread_id, deleted_at FROM support_tickets WHERE id = ?").bind(tid).first<{ status: string; thread_id: string | null; deleted_at: number | null }>();
+      const existing = await env.DB.prepare("SELECT status, thread_id, deleted_at, version FROM support_tickets WHERE id = ?").bind(tid).first<{ status: string; thread_id: string | null; deleted_at: number | null; version: number | null }>();
       if (!existing || existing.deleted_at) return json({ error: "Ticket not found" }, 404, origin, log);
       const existingThreadId = existing.thread_id ?? tid;
       if (existing.status !== "resolved") return json({ error: "Only resolved tickets can be deleted" }, 409, origin, log);
       const t = now();
-      await env.DB.prepare(
-        "UPDATE support_tickets SET deleted_at = ?, updated_at = ?, version = COALESCE(version, 0) + 1 WHERE id = ?"
-      ).bind(t, t, tid).run();
+      // The soft-delete is the claim, guarded on the snapshot the
+      // refusal above read — still resolved, undeleted, same version
+      // the PATCH door bumps. Unguarded, a ticket reopened in the
+      // window deleted past the only-resolved refusal, a reply edited
+      // while resolved deleted unseen, and a racing delete answered
+      // ok with a second audit. A claim landing nowhere re-reads and
+      // answers the refusal now true; nothing is written or audited.
+      const claimed = await env.DB.prepare(
+        "UPDATE support_tickets SET deleted_at = ?, updated_at = ?, version = COALESCE(version, 0) + 1 WHERE id = ? AND status = 'resolved' AND deleted_at IS NULL AND COALESCE(version, 1) = ?"
+      ).bind(t, t, tid, Number(existing.version ?? 1)).run();
+      if ((claimed.meta?.changes ?? 0) === 0) {
+        const current = await env.DB.prepare("SELECT status, deleted_at FROM support_tickets WHERE id = ?").bind(tid).first<{ status: string; deleted_at: number | null }>();
+        if (!current || current.deleted_at) return json({ error: "Ticket not found" }, 404, origin, log);
+        if (current.status !== "resolved") return json({ error: "Only resolved tickets can be deleted" }, 409, origin, log);
+        return json({ error: "Ticket changed; reload before saving" }, 409, origin, log);
+      }
       try {
-        await env.DB.prepare("UPDATE support_threads SET deleted_at = ?, updated_at = ? WHERE id = ?").bind(t, t, existingThreadId).run();
+        // Guarded the same way: a student follow-up reopens only the
+        // thread, so a thread no longer resolved holds a live message
+        // this delete must not hide.
+        await env.DB.prepare("UPDATE support_threads SET deleted_at = ?, updated_at = ? WHERE id = ? AND status = 'resolved' AND deleted_at IS NULL").bind(t, t, existingThreadId).run();
       } catch (normalizedError) {
         log.warn("support thread compatibility delete skipped", { error: String(normalizedError) });
       }
