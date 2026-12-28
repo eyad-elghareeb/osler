@@ -340,6 +340,75 @@ const atRate = (msPerSample) => {
 near(atRate(8), atRate(4), "the same hand at 125 Hz and 250 Hz draws the same width", 0.01);
 near(atRate(16), atRate(4), "the same hand at 60 Hz draws the same width too", 0.02);
 
+// ── fast-stroke densification ───────────────────────────────────────────────
+// A fast hand lands samples 12–25px apart; rendered raw through
+// perfect-freehand's streamline the outline chords across curves and
+// the ink covers only 30–82% of the line the hand travelled — the
+// stroke breaking up at speed. Densified, it must stay on the line.
+{
+  const { getStroke } = await import("perfect-freehand");
+  const inside = (pt, poly) => {
+    let w = 0;
+    for (let i = 0; i < poly.length; i += 1) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      if (a[1] <= pt[1]) {
+        if (b[1] > pt[1] && (b[0] - a[0]) * (pt[1] - a[1]) - (pt[0] - a[0]) * (b[1] - a[1]) > 0) w += 1;
+      } else if (b[1] <= pt[1] && (b[0] - a[0]) * (pt[1] - a[1]) - (pt[0] - a[0]) * (b[1] - a[1]) < 0) w -= 1;
+    }
+    return w !== 0;
+  };
+  // Cursive ground truth, sampled the way a fast hand leaves it.
+  const truth = Array.from({ length: 2001 }, (_, i) => {
+    const t = i / 2000;
+    const a = t * Math.PI * 2 * 5;
+    return [90 + t * 680 + 34 * Math.cos(a), 320 + 70 * Math.sin(a)];
+  });
+  const sampleEvery = (stepPx) => {
+    const out = [truth[0]];
+    let acc = 0;
+    for (let i = 1; i < truth.length; i += 1) {
+      acc += Math.hypot(truth[i][0] - truth[i - 1][0], truth[i][1] - truth[i - 1][1]);
+      if (acc >= stepPx) { out.push(truth[i]); acc = 0; }
+    }
+    out.push(truth[truth.length - 1]);
+    return out;
+  };
+  const coverage = (samples) => {
+    const outline = getStroke(samples, {
+      size: 4, thinning: 0.5, smoothing: 0.72, streamline: 0.42,
+      simulatePressure: false, last: true,
+      start: { taper: 0, cap: true }, end: { taper: 0, cap: true },
+    });
+    let inn = 0;
+    let tot = 0;
+    for (let i = Math.floor(truth.length * 0.02); i < truth.length * 0.98; i += 1) {
+      tot += 1;
+      if (inside(truth[i], outline)) inn += 1;
+    }
+    return inn / tot;
+  };
+  for (const [stepPx, floor] of [[12, 0.95], [25, 0.84], [40, 0.78]]) {
+    const sparse = sampleEvery(stepPx).map(([x, y]) => ({ x, y, width: 0.75 }));
+    const dense = G.densifyStrokeSamples(sparse, 3.2)
+      .map((s) => [s.x, s.y, s.width]);
+    ok(coverage(dense) >= floor,
+      `fast stroke at ${stepPx}px spacing stays on the hand's line (coverage ${coverage(dense).toFixed(3)} >= ${floor})`);
+    ok(coverage(sparse.map((s) => [s.x, s.y, s.width])) < floor,
+      `the same stroke undensified really does lose the line at ${stepPx}px`);
+  }
+  // Slow, dense writing passes through untouched, widths included.
+  const slow = sampleEvery(2).map(([x, y], i) => ({ x, y, width: 0.4 + (i % 5) * 0.1 }));
+  eq(G.densifyStrokeSamples(slow, 3.2).length, slow.length, "dense samples are not subdivided");
+  // Width interpolates between the samples it came from.
+  const ramp = G.densifyStrokeSamples(
+    [{ x: 0, y: 0, width: 0.2 }, { x: 30, y: 0, width: 1 }, { x: 60, y: 0, width: 0.2 }],
+    3,
+  );
+  ok(ramp.some((s) => s.width > 0.55 && s.width < 0.65), "width carries across interpolated samples");
+  eq(G.densifyStrokeSamples([{ x: 0, y: 0, width: 1 }], 3).length, 1, "a tap stays a tap");
+}
+
 // ── bounds ──────────────────────────────────────────────────────────────────
 eq(G.strokeBounds({ points: [10, 20, 30, 60, 5, 40] }), { x: 5, y: 20, width: 25, height: 40 }, "the bounding box of a stroke");
 eq(G.strokeBounds({ points: [] }), { x: 0, y: 0, width: 0, height: 0 }, "an empty stroke has an empty box");
