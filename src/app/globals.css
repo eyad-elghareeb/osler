@@ -882,6 +882,13 @@
 .osler-segmented__item {
   @apply inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-normal rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:h-7 sm:min-h-0 sm:whitespace-nowrap sm:px-3 cursor-pointer select-none;
 }
+/* The sm: shrink to 28px is a mouse density; a finger at iPad width gets
+ * the same 44px target as everywhere else (min-height outranks h-7). */
+@media (pointer: coarse) {
+  .osler-segmented__item {
+    min-height: 2.75rem;
+  }
+}
 .osler-segmented__item[aria-checked="true"] {
   @apply text-foreground;
 }
