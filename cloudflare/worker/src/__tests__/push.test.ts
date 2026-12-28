@@ -120,7 +120,8 @@ describe("exam publish hook", () => {
     const opens = Date.now() + 7 * 24 * 3600 * 1000;
     await queueExamPublished({ DB: db, ...configured } as never,
       { examId: "e2", title: "Later", cohortId: null, availableFrom: opens });
-    expect(calls[0].binds[5]).toBe(opens);
+    expect(calls[0].binds[5]).toBeNull();
+    expect(calls[0].binds[6]).toBe(opens);
   });
 
   it("queues nothing when VAPID is unconfigured", async () => {

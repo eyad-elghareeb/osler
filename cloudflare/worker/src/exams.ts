@@ -3269,7 +3269,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     // exam packs never go through content publish). Queue the push
     // announcement for the cohort; a future availableFrom defers the
     // fan-out until the exam opens. Best-effort, never fails creation.
-    await queueExamPublished(env, { examId, title, cohortId: cohort.value, availableFrom: config.values.availableFrom as number | null });
+    await queueExamPublished(env, { examId, title, cohortId: cohort.value, semesterId: obj.semester_id ?? null, availableFrom: config.values.availableFrom as number | null });
     const exam = await getExam(ctx, examId);
     return json({ exam: adminExamPublic(exam, { attempts: 0, users: 0, submitted: 0, in_progress: 0, pending_grading: 0, avg_score: null }) }, 201, origin, log);
   }
@@ -3903,7 +3903,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       if (exam.status === "closed" || exam.status === "converted") {
         await dropExamPublished(env, examId);
       } else {
-        await syncExamPublished(env, { examId, title, cohortId: cohort.value, availableFrom: config.values.availableFrom as number | null });
+        await syncExamPublished(env, { examId, title, cohortId: cohort.value, semesterId: exam.semester_id ?? null, availableFrom: config.values.availableFrom as number | null });
       }
     }
     const updated = await getExam(ctx, examId);
