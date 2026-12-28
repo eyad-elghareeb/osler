@@ -516,6 +516,47 @@ export async function updateQuestionFlagStatus(
   return readQuestionFlag(db, identity);
 }
 
+const flagIdentityKey = (
+  identity: Pick<QuestionFlagRow, "source" | "cohortId" | "semesterId" | "packUid" | "itemId">,
+): string => [identity.source, identity.cohortId, identity.semesterId, identity.packUid, identity.itemId].join("\u0000");
+
+/** Existing flags for a candidate batch, grouped by the primary-key
+ *  prefix (source, cohort, semester, pack) with the item ids in one IN
+ *  list. The incremental check re-evaluates every item a finished
+ *  session touched — a 60-question session paid 60 point reads to learn
+ *  that healthy questions have no flag, on every student's sync. One
+ *  grouped read per pack/scope answers the same question; semantics
+ *  (snapshot refresh, still_suspicious flips, reopen) are unchanged. */
+async function readExistingQuestionFlags(
+  db: D1Database,
+  candidates: readonly QuestionFlagCandidate[],
+): Promise<Map<string, QuestionFlagRow>> {
+  const groups = new Map<string, { head: QuestionFlagCandidate; itemIds: string[] }>();
+  for (const candidate of candidates) {
+    const key = [candidate.source, candidate.cohortId, candidate.semesterId, candidate.packUid].join("\u0000");
+    const group = groups.get(key) ?? { head: candidate, itemIds: [] };
+    group.itemIds.push(candidate.itemId);
+    groups.set(key, group);
+  }
+  const existing = new Map<string, QuestionFlagRow>();
+  for (const { head, itemIds } of groups.values()) {
+    for (let i = 0; i < itemIds.length; i += 80) {
+      const chunk = itemIds.slice(i, i + 80);
+      const rows = await db.prepare(
+        `SELECT ${FLAG_COLUMNS} FROM question_flags
+          WHERE source = ? AND cohort_id = ? AND semester_id = ? AND pack_uid = ?
+            AND item_id IN (${chunk.map(() => "?").join(", ")})`,
+      ).bind(head.source, head.cohortId, head.semesterId, head.packUid, ...chunk)
+        .all<Record<string, any>>();
+      for (const row of rows.results ?? []) {
+        const flag = rowToFlag(row);
+        existing.set(flagIdentityKey(flag), flag);
+      }
+    }
+  }
+  return existing;
+}
+
 export interface RecordQuestionFlagsResult {
   created: number;
   reopened: number;
@@ -554,11 +595,9 @@ export async function recordSuspiciousQuestions(
   // One flag per identity per batch, latest evidence wins.
   const byIdentity = new Map<string, QuestionFlagCandidate>();
   for (const candidate of candidates) {
-    byIdentity.set(
-      [candidate.source, candidate.cohortId, candidate.semesterId, candidate.packUid, candidate.itemId].join("\u0000"),
-      candidate,
-    );
+    byIdentity.set(flagIdentityKey(candidate), candidate);
   }
+  const existingFlags = await readExistingQuestionFlags(db, [...byIdentity.values()]);
 
   const notifyGroups = new Map<string, { cohortId: string; semesterId: string; count: number }>();
   const queueNotify = (candidate: QuestionFlagCandidate) => {
@@ -572,7 +611,7 @@ export async function recordSuspiciousQuestions(
 
   for (const candidate of byIdentity.values()) {
     const verdict = evaluateQuestionFlag(candidate, settings);
-    const existing = await readQuestionFlag(db, candidate);
+    const existing = existingFlags.get(flagIdentityKey(candidate));
     if (!existing) {
       if (!verdict.suspicious) continue;
       const inserted = await db.prepare(
@@ -608,7 +647,11 @@ export async function recordSuspiciousQuestions(
     const reopen = existing.status === "fixed"
       && verdict.suspicious
       && candidate.answered >= existing.answeredAtStatus + settings.minAttempts;
-    await db.prepare(
+    // The status predicate is a compare-and-swap on the grouped read:
+    // an admin verdict (false_positive above all) landing between that
+    // read and this update must not be reopened or overwritten by it.
+    // The next touch refreshes the snapshot instead.
+    const updated = await db.prepare(
       `UPDATE question_flags SET
          attempts = ?, answered = ?, correct = ?, correct_rate = ?,
          wilson_low = ?, wilson_high = ?, discrimination = ?,
@@ -617,7 +660,8 @@ export async function recordSuspiciousQuestions(
          status = CASE WHEN ? THEN 'open' ELSE status END,
          status_changed_at = CASE WHEN ? THEN ? ELSE status_changed_at END,
          answered_at_status = CASE WHEN ? THEN ? ELSE answered_at_status END
-       WHERE source = ? AND cohort_id = ? AND semester_id = ? AND pack_uid = ? AND item_id = ?`,
+       WHERE source = ? AND cohort_id = ? AND semester_id = ? AND pack_uid = ? AND item_id = ?
+         AND status = ?`,
     ).bind(
       candidate.attempts, candidate.answered, candidate.correct, verdict.correctRate,
       verdict.wilson?.low ?? null, verdict.wilson?.high ?? null,
@@ -627,7 +671,9 @@ export async function recordSuspiciousQuestions(
       verdict.severity, verdict.suspicious ? 1 : 0, opts.now,
       reopen ? 1 : 0, reopen ? 1 : 0, opts.now, reopen ? 1 : 0, candidate.answered,
       candidate.source, candidate.cohortId, candidate.semesterId, candidate.packUid, candidate.itemId,
+      existing.status,
     ).run();
+    if (Number((updated as any).meta?.changes ?? 0) === 0) continue;
     result.updated += 1;
     if (reopen) {
       result.reopened += 1;

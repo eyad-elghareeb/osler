@@ -197,15 +197,20 @@ function FundingBadge({ source }: { source: AiFundingSource | "unknown" }) {
 }
 
 /** One catalog row in a model select: the label an admin recognises, the
- *  id the config stores, and what a million tokens cost when priced. */
+ *  id the config stores, and what a million tokens cost when priced.
+ *  The same node renders inside the closed trigger (Radix shows the
+ *  selected item's content there), so it must be able to shrink below
+ *  its text: `min-w-0` on every level plus `overflow-hidden`, or the
+ *  id-and-price line forces the row wider than the trigger and pushes
+ *  the chevron off the card — measured at 390, 820 and 1280px. */
 function ModelOption({ model }: { model: AiCatalogModel }) {
   const { t } = useI18n();
   return (
-    <span className="flex min-w-0 flex-col">
-      <span className="truncate">
+    <span className="flex min-w-0 flex-1 flex-col overflow-hidden text-start">
+      <span className="min-w-0 truncate">
         <bdi dir="ltr">{model.label}</bdi>
       </span>
-      <span className="truncate text-[11px] text-muted-foreground">
+      <span className="min-w-0 truncate text-[11px] text-muted-foreground">
         <bdi dir="ltr">{model.id}</bdi>
         {model.priceIn !== undefined && model.priceOut !== undefined
           ? ` · ${t("admin.ai.model.price", { input: money(model.priceIn), output: money(model.priceOut) })}`
@@ -790,7 +795,7 @@ export function AiProviderSettingsSection() {
               });
           return (
             <div key={feature} className="space-y-2 rounded-lg border border-border/60 p-3">
-              <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+              <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
                 <div className="space-y-1">
                   <div className="text-sm font-medium">{t(`admin.ai.feature.${feature}`)}</div>
                   <FundingBadge source={funding} />
@@ -811,7 +816,7 @@ export function AiProviderSettingsSection() {
                       });
                     }}
                   >
-                    <SelectTrigger className="w-full min-w-0"><SelectValue /></SelectTrigger>
+                    <SelectTrigger className="w-full min-w-0 data-[size=default]:h-auto min-h-11"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       {groupedModelOptions(models, model)}
                     </SelectContent>
@@ -961,7 +966,7 @@ export function AiProviderSettingsSection() {
                       value={draft}
                       onValueChange={(value) => setFallbackDraft((prev) => ({ ...prev, [feature]: value }))}
                     >
-                      <SelectTrigger className="min-w-0 flex-1 sm:max-w-xs"><SelectValue /></SelectTrigger>
+                      <SelectTrigger className="min-w-0 flex-1 data-[size=default]:h-auto min-h-11 sm:max-w-xs"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         {groupedModelOptions(candidates, draft)}
                       </SelectContent>

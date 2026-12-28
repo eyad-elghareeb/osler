@@ -145,6 +145,30 @@ describe("the suspicious-question rule", () => {
 });
 
 describe("flag lifecycle", () => {
+  it("looks existing flags up in one grouped read, not one read per touched item", async () => {
+    // A finished 60-question session re-evaluates every item it touched,
+    // almost all healthy and unflagged. The existing-flag lookup must be
+    // grouped by (source, cohort, semester, pack), not a point read per
+    // item on every student's sync.
+    let flagReads = 0;
+    const real = db();
+    const counting = {
+      prepare: (sql: string) => {
+        if (/FROM question_flags/i.test(sql)) flagReads += 1;
+        return real.prepare(sql);
+      },
+    };
+    const healthy = Array.from({ length: 60 }, (_, i) => candidate({
+      itemId: `q${i}`, attempts: 100, answered: 100, correct: 80,
+      discrimination: 0.3, upperCorrectRate: 0.9, distractorBeatsKey: false,
+    }));
+    const result = await recordSuspiciousQuestions(
+      { DB: counting as any }, healthy, { now: NOW, notify: false },
+    );
+    expect(result.created).toBe(0);
+    expect(flagReads).toBeLessThanOrEqual(2);
+  });
+
   it("creates one open flag and dedupes repeat evaluations", async () => {
     const first = await recordSuspiciousQuestions({ DB: db() }, [candidate()], { now: NOW, notify: false });
     expect(first.created).toBe(1);
