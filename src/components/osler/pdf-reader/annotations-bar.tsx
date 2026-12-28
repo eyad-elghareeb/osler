@@ -302,7 +302,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
       >
         <ToolArt name={id} size={23} active={isArmed} />
         {isArmed && ink ? (
-          <span aria-hidden className="absolute bottom-1 size-1.5 rounded-full" style={{ background: ink }} />
+          <span aria-hidden className="absolute bottom-1 size-1.5 rounded-full ring-1 ring-foreground/30" style={{ background: ink }} />
         ) : null}
       </button>
     );
@@ -694,10 +694,13 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
             title={labels.expand}
             className={cn(
               BAR_MATERIAL,
-              "pointer-events-auto flex size-11 items-center justify-center rounded-full text-foreground/70 outline-none transition-transform duration-150 focus-visible:ring-2 focus-visible:ring-ring active:scale-95 motion-reduce:transition-none",
+              "pointer-events-auto relative flex size-11 items-center justify-center rounded-full text-foreground/70 outline-none transition-transform duration-150 focus-visible:ring-2 focus-visible:ring-ring active:scale-95 motion-reduce:transition-none",
             )}
           >
             <ToolArt name={armed ? (tool as ToolName) : "pen"} size={22} active={armed} />
+            {armed && ["pen", "chisel", "mono", "pencil", "marker"].includes(tool) ? (
+              <span aria-hidden className="absolute bottom-1 size-1.5 rounded-full ring-1 ring-foreground/30" style={{ background: colour }} />
+            ) : null}
           </button>
         ) : (
           <div className="relative flex">
@@ -761,7 +764,7 @@ export const AnnotationsBar = React.memo(function AnnotationsBar(props: Annotati
                   className={cn(barButton, activePresetId === preset.id ? "bg-primary/12 text-foreground shadow-[inset_0_0_0_1px_var(--border-strong,rgba(0,0,0,.12))]" : "[&_svg]:opacity-90 [&_svg]:saturate-[.92]")}
                 >
                   <ToolArt name={preset.tool} size={23} active={activePresetId === preset.id} />
-                  <span aria-hidden className="absolute bottom-1 size-1.5 rounded-full" style={{ background: preset.colour }} />
+                  <span aria-hidden className="absolute bottom-1 size-1.5 rounded-full ring-1 ring-foreground/30" style={{ background: preset.colour }} />
                 </button>
               ))}
               {divider}

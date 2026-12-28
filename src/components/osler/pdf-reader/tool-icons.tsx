@@ -107,9 +107,12 @@ export type ReaderIconName =
   | "input-touch"
   | "grip";
 
-const INK = "var(--osler-ink, currentColor)";
+/** Ink mixed toward the text colour: identity without invisibility.
+ *  Near-black ink lightens on the dark bar, amber darkens on the
+ *  light bar, and the main glyph never depends on it. */
+const INK_TINT = "color-mix(in srgb, var(--osler-ink, currentColor) 65%, currentColor)";
 
-/** The pen family wears its ink when armed; at rest it is text-coloured. */
+/** The pen family carries its ink in the duotone layer when armed. */
 const INK_TOOLS: ReadonlySet<ReaderIconName> = new Set([
   "pen",
   "chisel",
@@ -400,16 +403,27 @@ export function ReaderIcon({
         viewBox="0 0 256 256"
         width={size}
         height={size}
-        fill={active && INK_TOOLS.has(name) ? INK : "currentColor"}
+        fill="currentColor"
         className={cls}
         data-osler-icon={name}
         data-osler-icon-weight={active ? "duotone" : "regular"}
         aria-hidden
         focusable="false"
       >
-        {(active ? glyph.duotone : glyph.regular).map((path, i) => (
-          <path key={i} d={path.d} opacity={path.opacity} />
-        ))}
+        {(active ? glyph.duotone : glyph.regular).map((path, i) => {
+          // The duotone second layer (the one carrying an opacity)
+          // is where an armed pen shows its ink; the main layer
+          // above it stays text-coloured on either bar.
+          const inkLayer = active && INK_TOOLS.has(name) && path.opacity !== undefined;
+          return (
+            <path
+              key={i}
+              d={path.d}
+              fill={inkLayer ? INK_TINT : undefined}
+              opacity={inkLayer ? 0.6 : path.opacity}
+            />
+          );
+        })}
       </svg>
     );
   }
