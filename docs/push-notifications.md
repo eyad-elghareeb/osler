@@ -1,6 +1,6 @@
 # Push notifications
 
-Web Push for iPhone/iPad, Android, and desktop. Two events only:
+Web Push for iPhone/iPad, Android, and desktop. Two student events:
 
 1. **New content / exam published** — content is queued by
    `publishContentObject` (deduplicated per object per day; a manual
@@ -22,6 +22,42 @@ Web Push for iPhone/iPad, Android, and desktop. Two events only:
    stays off until they pick one. The client reports its due count
    with the preferences, and the cron only reminds while that report
    is fresh (<36h) and above zero, in the student's timezone.
+
+## Admin alerts
+
+Staff who hold a people queue additionally choose, per event, which
+instance events reach their own devices — Settings → Notifications →
+Admin alerts (`cloudflare/worker/src/admin-push.ts`, migration
+`0071_admin_push_preferences.sql`; the Worker also self-heals the
+table). This is the internal alternative to the webhook dispatcher,
+which stays deferred and unwired: nothing is sent to an outside URL.
+
+| Event | Default | Who can receive it |
+|---|---|---|
+| New support ticket | on | instance admins (the ticket queue is instance-only) |
+| Ticket reply (student follow-up) | on | instance admins |
+| New registration (password or Google) | on | instance admins + the batch_admin of the new account's cohort |
+| Student sign-in (password, email code, or Google; never a refresh-token rotation) | **off** | instance admins + the batch_admin of a cohort the account belongs to |
+| Semester access request | on | instance admins + the batch_admin of the request's cohort |
+
+The audience mirrors the admin surface each event belongs to, so a
+scoped admin only hears about their own cohort, a global admin hears
+everything, and content-only staff — who hold no people queue — hear
+none of it. Nobody is notified about their own act. Sign-in alerts
+are deduplicated to one per account per UTC day (a registration
+claims that day's slot, so joining does not double-buzz), and the
+copy follows each admin's stored language (Arabic/English), like the
+student events. There is deliberately no publish-failure event:
+publishing has no single failure seam, and a half-wired one would
+report some failures and silently miss the rest.
+
+Delivery is immediate and best-effort through the same `sendPush`
+path as the test send — declarative payload, never silent, dead
+subscriptions deleted — handed to `waitUntil` so the filing,
+registration, or sign-in that caused it never waits on or fails for
+it. `PUSH_CRON_ENABLED` does not gate admin alerts; that gate is for
+the hourly student queue. An admin still has to enable notifications
+on a device first (same subscription as the student events).
 
 ## Shape
 
@@ -86,14 +122,16 @@ Web Push for iPhone/iPad, Android, and desktop. Two events only:
    `wrangler secret put VAPID_PUBLIC_KEY`,
    `wrangler secret put VAPID_PRIVATE_KEY` (base64url raw private
    scalar), and `VAPID_SUBJECT` (`mailto:` or `https:` contact).
-3. Apply migrations `0062_push_notifications.sql` and
-   `0065_push_fanout_cursor.sql` (the fan-out reads the cursor/lease
-   columns 0065 adds, so apply it before deploying the Worker).
+3. Apply migrations `0062_push_notifications.sql`,
+   `0065_push_fanout_cursor.sql`, and
+   `0071_admin_push_preferences.sql` (the fan-out reads the
+   cursor/lease columns 0065 adds, so apply it before deploying the
+   Worker; 0071 self-heals if missed, but apply it anyway).
 4. Deploy, enable notifications on a real device, and send the test
    from Settings → Notifications.
 5. Only after a test push lands on a real device, set
    `PUSH_CRON_ENABLED=true` (Worker var) so the hourly cron starts
-   the content/reminder fan-out. Without it, only manual test sends
+   the content/reminder fan-out. Without it, only manual test sends and admin alerts
    go out — but the stale-event cleanup still runs every hour, so
    events queued during the manual-test phase older than 48h are
    dropped instead of flooding out when the gate opens.

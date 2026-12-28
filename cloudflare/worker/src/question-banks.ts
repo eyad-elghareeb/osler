@@ -67,6 +67,11 @@ export interface QuestionBankCtx {
   userId: string | null;
   json: (payload: unknown, status?: number, origin?: string, log?: any) => Response;
   readJson: (req: Request) => Promise<any>;
+  /** The large-body reader, for a backfill source: a whole bundle's
+   *  questions in one body legitimately exceed the 1MB default (the real
+   *  1,281-question bundle maps to ~800KB; a bigger one would 413). The
+   *  backfill route caps it explicitly instead. */
+  readJsonLarge?: (req: Request, maxBytes: number) => Promise<any>;
   /** Reads a content object from R2, for a pack backfill. */
   r2Get: (env: any, key: string) => Promise<string | null>;
   auditLog: (
@@ -736,9 +741,9 @@ async function existingQuestions(db: D1Database, tableName: string): Promise<Exi
     let lastRowid = 0;
     for (;;) {
       const rows = await db
-        .prepare(`SELECT rowid AS rid, source_id, stem, options FROM ${tableName} WHERE rowid > ? ORDER BY rowid LIMIT ?`)
+        .prepare(`SELECT rowid AS rid, source_id, source_bank, stem, options FROM ${tableName} WHERE rowid > ? ORDER BY rowid LIMIT ?`)
         .bind(lastRowid, page)
-        .all<{ rid: number; source_id: string | null; stem: string; options: string }>();
+        .all<{ rid: number; source_id: string | null; source_bank: string | null; stem: string; options: string }>();
       const batch = rows.results ?? [];
       if (batch.length) lastRowid = Number(batch[batch.length - 1].rid);
       for (const r of batch) {
@@ -749,7 +754,7 @@ async function existingQuestions(db: D1Database, tableName: string): Promise<Exi
         } catch {
           options = [];
         }
-        out.push({ sourceId: r.source_id ?? null, fingerprint: fingerprintQuestion({ stem: r.stem, options }) });
+        out.push({ sourceId: r.source_id ?? null, sourceBank: r.source_bank ?? null, fingerprint: fingerprintQuestion({ stem: r.stem, options }) });
       }
       if (batch.length < page) break;
     }
@@ -760,16 +765,97 @@ async function existingQuestions(db: D1Database, tableName: string): Promise<Exi
   return out;
 }
 
+/** One backfill source, bounded. The body reader caps bytes; this caps
+ *  rows, so a preview plan (and its signature) stays a size a request can
+ *  honestly re-check on apply. */
+export const MAX_BACKFILL_QUESTIONS = 20_000;
+/** A whole bundle's questions in one body. */
+export const MAX_BACKFILL_BODY_BYTES = 16_000_000;
+
+const cappedText = (v: unknown, max = 200): string | null =>
+  typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null;
+const finiteOrNull = (v: unknown): number | null =>
+  typeof v === "number" && Number.isFinite(v) ? v : null;
+
+/**
+ * One source row, coerced into the shape the planner speaks. A malformed
+ * row (a null, a stem that is a number, options that are not an array)
+ * becomes a row the planner refuses by name in the preview - never a 500
+ * that tells the admin nothing about which row broke.
+ */
+export function normalizeSourceQuestion(raw: unknown): SourceQuestion {
+  const q = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const stemRaw = q.stem ?? q.question;
+  const choiceStats =
+    q.choiceStats && typeof q.choiceStats === "object" && !Array.isArray(q.choiceStats)
+      ? Object.fromEntries(
+          Object.entries(q.choiceStats as Record<string, unknown>)
+            .filter(([, v]) => typeof v === "number" && Number.isFinite(v))
+            .slice(0, 20),
+        )
+      : null;
+  return {
+    id: typeof q.id === "string" || typeof q.id === "number" ? String(q.id) : null,
+    stem: typeof stemRaw === "string" ? stemRaw : typeof stemRaw === "number" ? String(stemRaw) : "",
+    options: Array.isArray(q.options) ? q.options.slice(0, 20).map((o) => String(o ?? "")) : [],
+    correct: Array.isArray(q.correct)
+      ? q.correct.map(Number)
+      : q.correct != null
+        ? [Number(q.correct)]
+        : [],
+    explanation: typeof q.explanation === "string" ? q.explanation : null,
+    tags: Array.isArray(q.tags) ? q.tags.slice(0, 32).map(String) : null,
+    difficulty: cappedText(q.difficulty, 64) ?? (typeof q.difficulty === "number" ? String(q.difficulty) : null),
+    chapter: cappedText(q.chapter),
+    parentQId: typeof q.parentQId === "string" || typeof q.parentQId === "number" ? String(q.parentQId) : null,
+    questionType: finiteOrNull(q.questionType) ?? 0,
+    itemIndex: finiteOrNull(q.itemIndex) ?? 0,
+    originalId: cappedText(q.originalId),
+    contentHash: cappedText(q.contentHash),
+    pplTaken: finiteOrNull(q.pplTaken),
+    corrTaken: finiteOrNull(q.corrTaken),
+    sourcePassRate: finiteOrNull(q.sourcePassRate),
+    sourceDifficulty: finiteOrNull(q.sourceDifficulty),
+    choiceStats: choiceStats && Object.keys(choiceStats).length ? (choiceStats as Record<string, number>) : null,
+    status: q.status === "published" ? "published" : "draft",
+  };
+}
+
+interface LoadedSource {
+  questions: SourceQuestion[];
+  sourceBank: string;
+  platform: string | null;
+  fileName: string | null;
+  format: string | null;
+}
+
 /** The source questions a request asks to backfill from.
  *  - `pack`: a content pack already on the instance, read from R2.
- *  - `questions`: questions handed in the body (the PDF import review's
- *    accepted set), which is how a review reaches a bank without the worker
- *    needing to know where the review was stored. */
-async function loadSourceQuestions(ctx: QuestionBankCtx, body: any): Promise<{ questions: SourceQuestion[]; sourceBank: string } | { error: string; code: string }> {
+ *  - `questions`: questions handed in the body - an uploaded bundle file
+ *    the admin's browser parsed, or the PDF import review's accepted set -
+ *    which is how a file reaches a bank without the worker needing to
+ *    open a SQLite database it cannot open. */
+async function loadSourceQuestions(
+  ctx: QuestionBankCtx,
+  body: any,
+): Promise<LoadedSource | { error: string; code: string; status?: number }> {
   const source = body?.source ?? {};
   if (source.kind === "questions") {
     if (!Array.isArray(source.questions)) return { error: "source.questions must be an array", code: "invalid_source" };
-    return { questions: source.questions as SourceQuestion[], sourceBank: String(source.label ?? "pdf-import") };
+    if (source.questions.length > MAX_BACKFILL_QUESTIONS) {
+      return {
+        error: `A backfill source holds at most ${MAX_BACKFILL_QUESTIONS} questions; this one has ${source.questions.length}`,
+        code: "too_many_questions",
+        status: 413,
+      };
+    }
+    return {
+      questions: source.questions.map(normalizeSourceQuestion),
+      sourceBank: cappedText(source.label) ?? "pdf-import",
+      platform: cappedText(source.platform, 64),
+      fileName: cappedText(source.fileName),
+      format: cappedText(source.format, 32),
+    };
   }
   if (source.kind === "pack") {
     const key = typeof source.key === "string" ? source.key : "";
@@ -783,18 +869,23 @@ async function loadSourceQuestions(ctx: QuestionBankCtx, body: any): Promise<{ q
       return { error: `The pack at ${key} is not valid JSON`, code: "source_invalid" };
     }
     const list = Array.isArray(pack?.questions) ? pack.questions : [];
-    const questions: SourceQuestion[] = list.map((q: any) => ({
-      id: q?.id != null ? String(q.id) : null,
-      stem: String(q?.question ?? q?.stem ?? ""),
-      options: Array.isArray(q?.options) ? q.options.map(String) : [],
-      correct: Array.isArray(q?.correct) ? q.correct.map(Number) : q?.correct != null ? [Number(q.correct)] : [],
-      explanation: q?.explanation ?? null,
-      tags: Array.isArray(q?.tags) ? q.tags.map(String) : null,
-      difficulty: q?.difficulty ?? null,
-      chapter: q?.chapter ?? null,
-      status: "draft",
-    }));
-    return { questions, sourceBank: String(pack?.title ?? key) };
+    if (list.length > MAX_BACKFILL_QUESTIONS) {
+      return {
+        error: `A backfill source holds at most ${MAX_BACKFILL_QUESTIONS} questions; this pack has ${list.length}`,
+        code: "too_many_questions",
+        status: 413,
+      };
+    }
+    // A pack's questions land as drafts, as before: publishing is a
+    // separate, deliberate step.
+    const questions = list.map((q: unknown) => ({ ...normalizeSourceQuestion(q), status: "draft" }));
+    return {
+      questions,
+      sourceBank: cappedText(pack?.title) ?? key.slice(0, 200),
+      platform: cappedText(source.platform, 64),
+      fileName: null,
+      format: "pack",
+    };
   }
   return { error: "source.kind must be pack or questions", code: "invalid_source" };
 }
@@ -810,12 +901,17 @@ async function backfill(ctx: QuestionBankCtx, id: string, apply: boolean): Promi
   if (!bankDb) {
     return ctx.json({ error: `This instance has no usable binding named "${row.db_binding}"`, code: "unknown_binding" }, 400, ctx.origin, ctx.log);
   }
-  const body = ((await ctx.readJson(ctx.request).catch(bodyFallback({}))) ?? {}) as any;
+  // A bundle file's questions arrive in one body and legitimately exceed
+  // the 1MB default reader; the cap here is explicit, not inherited.
+  const readBody = ctx.readJsonLarge
+    ? (req: Request) => ctx.readJsonLarge!(req, MAX_BACKFILL_BODY_BYTES)
+    : ctx.readJson;
+  const body = ((await readBody(ctx.request).catch(bodyFallback({}))) ?? {}) as any;
   const loaded = await loadSourceQuestions(ctx, body);
-  if ("error" in loaded) return ctx.json({ error: loaded.error, code: loaded.code }, 400, ctx.origin, ctx.log);
+  if ("error" in loaded) return ctx.json({ error: loaded.error, code: loaded.code }, loaded.status ?? 400, ctx.origin, ctx.log);
 
   const existing = await existingQuestions(bankDb, row.table_name);
-  const plan = planBackfill(loaded.questions, existing);
+  const plan = planBackfill(loaded.questions, existing, loaded.sourceBank);
   const summary = planSummary(plan);
 
   if (!apply) {
@@ -825,7 +921,14 @@ async function backfill(ctx: QuestionBankCtx, id: string, apply: boolean): Promi
           ...summary,
           signature: plan.signature,
           sourceBank: loaded.sourceBank,
-          target: { id: row.id, name: row.name, tableName: row.table_name, currentCount: existing.length },
+          target: {
+            id: row.id,
+            name: row.name,
+            tableName: row.table_name,
+            currentCount: existing.length,
+            cohortId: row.cohort_id,
+            semesterId: row.semester_id ?? null,
+          },
           // A sample of the questions themselves, so the admin sees what would
           // land rather than only a count.
           sample: plan.toInsert.slice(0, 100).map((q) => ({ id: q.id ?? null, stem: q.stem.slice(0, 200) })),
@@ -894,7 +997,7 @@ async function backfill(ctx: QuestionBankCtx, id: string, apply: boolean): Promi
           `q-${crypto.randomUUID()}`,
           q.id ?? null,
           loaded.sourceBank,
-          body?.source?.platform ?? null,
+          loaded.platform,
           nowMs,
           q.originalId ?? null,
           q.contentHash ?? null,
@@ -935,6 +1038,11 @@ async function backfill(ctx: QuestionBankCtx, id: string, apply: boolean): Promi
   if (inserted > 0) invalidateBankCount(row.db_binding, row.table_name);
   await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_backfill", row.id, {
     source: loaded.sourceBank,
+    platform: loaded.platform,
+    fileName: loaded.fileName,
+    format: loaded.format,
+    cohortId: row.cohort_id,
+    semesterId: row.semester_id ?? null,
     inserted,
     remaining,
     rowsWritten,

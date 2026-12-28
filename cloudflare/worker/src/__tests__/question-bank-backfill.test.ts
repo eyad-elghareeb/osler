@@ -20,7 +20,9 @@ const q = (over: Partial<SourceQuestion> = {}): SourceQuestion => ({
   ...over,
 });
 
-async function route(method: string, path: string, body?: unknown) {
+const auditCalls: { action: string; targetId: string | null; detail: any }[] = [];
+
+async function route(method: string, path: string, body?: unknown, opts: { actorBatches?: string[] | null } = {}) {
   const request = new Request(`https://worker.test${path}`, {
     method,
     headers: body ? { "content-type": "application/json" } : undefined,
@@ -33,11 +35,15 @@ async function route(method: string, path: string, body?: unknown) {
     origin: "https://worker.test",
     log: { requestId: suffix },
     isAdmin: true,
+    actorBatches: opts.actorBatches,
     userId: adminId,
     json: (payload, status = 200) => Response.json(payload, { status }),
     readJson: (req) => req.json(),
+    readJsonLarge: (req) => req.json(),
     r2Get: async () => null,
-    auditLog: async () => {},
+    auditLog: async (_env: any, _userId: string, action: string, targetId: string | null, detail: any) => {
+      auditCalls.push({ action, targetId, detail });
+    },
     now: () => clock,
     newId: () => `qb-${crypto.randomUUID()}`,
     // The registry is cohort-scoped; these cases run as the default cohort,
@@ -202,6 +208,95 @@ describe("backfill routes", () => {
     const res = await route("POST", `/v1/admin/question-banks/${bank.id}/backfill/apply`, { source: { kind: "questions", questions: [q()] } });
     expect(res?.status).toBe(400);
     expect((await res!.json<any>()).code).toBe("signature_required");
+    await env.DB.prepare(`DROP TABLE ${bank.tableName}`).run();
+  });
+});
+
+describe("backfill from an uploaded bundle file", () => {
+  async function makeBank(tag: string) {
+    const slug = `${tag}-${crypto.randomUUID().slice(0, 8)}`;
+    const created = await route("POST", "/v1/admin/question-banks", { slug, name: tag, tableName: `bank_${slug.replace(/-/g, "_")}` });
+    return (await created!.json<any>()).bank;
+  }
+
+  it("keys source identity by bundle: the same row id from another bundle is a different question", async () => {
+    // Every bundle numbers its questions from 1. Two bundles into one bank
+    // must not eat each other by id - only a re-upload of the SAME bundle
+    // is a duplicate.
+    const known = [{ sourceId: "1", sourceBank: "bundle_a", fingerprint: fingerprintQuestion({ stem: "Other", options: ["x"] }) }];
+    const other = planBackfill([q({ id: "1", stem: "From bundle B" })], known, "bundle_b");
+    expect(other.toInsert).toHaveLength(1);
+    const same = planBackfill([q({ id: "1", stem: "From bundle B" })], known, "bundle_a");
+    expect(same.skipped.map((s) => s.reason)).toEqual(["source_id"]);
+
+    const bank = await makeBank("twobundles");
+    const a = { kind: "questions", label: "bundle_a", platform: "DrillMed", fileName: "a.zip", format: "bundle-zip", questions: [q({ id: "1", stem: "Bundle A question" })] };
+    const b = { kind: "questions", label: "bundle_b", platform: "DrillMed", fileName: "b.zip", format: "bundle-zip", questions: [q({ id: "1", stem: "Bundle B question" })] };
+    for (const source of [a, b]) {
+      const preview = (await (await route("POST", `/v1/admin/question-banks/${bank.id}/backfill/preview`, { source }))!.json<any>()).preview;
+      expect(preview.insert).toBe(1);
+      const applied = (await (await route("POST", `/v1/admin/question-banks/${bank.id}/backfill/apply`, { source, signature: preview.signature }))!.json<any>()).applied;
+      expect(applied.inserted).toBe(1);
+    }
+    // Re-uploading bundle B is idempotent: nothing new, reported as already there.
+    const again = (await (await route("POST", `/v1/admin/question-banks/${bank.id}/backfill/preview`, { source: b }))!.json<any>()).preview;
+    expect(again.insert).toBe(0);
+    expect(again.skipped).toBe(1);
+    expect(again.target.cohortId).toBe("default");
+    await env.DB.prepare(`DROP TABLE ${bank.tableName}`).run();
+  });
+
+  it("names malformed rows in the preview instead of failing the request", async () => {
+    const bank = await makeBank("malformed");
+    const source = {
+      kind: "questions",
+      label: "broken file",
+      questions: [null, { id: 2, stem: 123, options: "nope", correct: "x" }, { id: 3, stem: "Fine", options: ["a", "b"], correct: [0] }, "junk"],
+    };
+    const res = await route("POST", `/v1/admin/question-banks/${bank.id}/backfill/preview`, { source });
+    expect(res?.status).toBe(200);
+    const { preview } = await res!.json<any>();
+    expect(preview.insert).toBe(1);
+    expect(preview.failed).toBe(3);
+    expect(preview.failedSample).toHaveLength(3);
+    await env.DB.prepare(`DROP TABLE ${bank.tableName}`).run();
+  });
+
+  it("refuses a source over the question cap", async () => {
+    const bank = await makeBank("toomany");
+    const questions = Array.from({ length: 20_001 }, (_, i) => q({ id: String(i), stem: `Q${i}` }));
+    const res = await route("POST", `/v1/admin/question-banks/${bank.id}/backfill/preview`, { source: { kind: "questions", label: "huge", questions } });
+    expect(res?.status).toBe(413);
+    expect((await res!.json<any>()).code).toBe("too_many_questions");
+    await env.DB.prepare(`DROP TABLE ${bank.tableName}`).run();
+  });
+
+  it("a scoped admin cannot backfill another cohort's bank", async () => {
+    const bank = await makeBank("scoped");
+    const source = { kind: "questions", label: "x", questions: [q()] };
+    const preview = await route("POST", `/v1/admin/question-banks/${bank.id}/backfill/preview`, { source }, { actorBatches: ["some-other-batch"] });
+    expect(preview?.status).toBe(404);
+    const apply = await route("POST", `/v1/admin/question-banks/${bank.id}/backfill/apply`, { source, signature: "x" }, { actorBatches: ["some-other-batch"] });
+    expect(apply?.status).toBe(404);
+    await env.DB.prepare(`DROP TABLE ${bank.tableName}`).run();
+  });
+
+  it("audits the file, platform and scope an apply came from", async () => {
+    const bank = await makeBank("audited");
+    const source = { kind: "questions", label: "drillmed_General", platform: "DrillMed", fileName: "drillmed_General.zip", format: "bundle-zip", questions: [q({ id: "1" })] };
+    const preview = (await (await route("POST", `/v1/admin/question-banks/${bank.id}/backfill/preview`, { source }))!.json<any>()).preview;
+    auditCalls.length = 0;
+    await route("POST", `/v1/admin/question-banks/${bank.id}/backfill/apply`, { source, signature: preview.signature });
+    const entry = auditCalls.find((c) => c.action === "question_bank_backfill");
+    expect(entry?.targetId).toBe(bank.id);
+    expect(entry?.detail).toMatchObject({
+      source: "drillmed_General",
+      platform: "DrillMed",
+      fileName: "drillmed_General.zip",
+      format: "bundle-zip",
+      cohortId: "default",
+      inserted: 1,
+    });
     await env.DB.prepare(`DROP TABLE ${bank.tableName}`).run();
   });
 });
