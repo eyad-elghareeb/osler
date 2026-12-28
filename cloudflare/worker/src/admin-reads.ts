@@ -24,6 +24,8 @@
  * only refreshed on navigation).
  */
 
+import { isMissingScopeTable } from "./roles";
+
 /** How long a stats payload / audit total may be served from memory. */
 export const ADMIN_READ_CACHE_TTL_MS = 60_000;
 
@@ -609,6 +611,62 @@ export async function readMcpUserPage(
     .all<Record<string, unknown>>();
   const { rows, counts } = splitCountedPage(results, ["__total"]);
   return { rows, total: Number(counts.__total ?? 0) };
+}
+
+/* ── Efficiency round 128 fold ──
+ *
+ * The panel's user page was the leftover two-statement shape: the
+ * page and its COUNT in parallel, where the MCP page above folded
+ * in round 122. One statement now carries both.
+ */
+
+/**
+ * The admin panel's user page with its filtered total in one
+ * statement (was the page plus a COUNT in parallel). `where` and
+ * `orderBy` are `buildAdminUsersListQuery`'s own output — the WHERE
+ * over `users` (the cohort and role predicates name `users.id`, so
+ * the table keeps its name, unaliased, in both halves) and its
+ * allowlisted sort, re-applied to the joined page so the outer
+ * order is the page's order. The page carries `users.*` plus the
+ * `_scopes` subquery: a content admin is a scope row, and the panel
+ * must not list them as a student. An empty page past the end still
+ * answers the honest total.
+ *
+ * Fallbacks, as the two reads answered them: a pre-migration
+ * database with no `user_scopes` retries the folded read without
+ * `_scopes`, page and total together — unless the WHERE itself
+ * names `user_scopes` (a role filter), which then propagates, as
+ * the count's failure did before. A database with no `user_cohorts`
+ * still fails naming it, so the caller's legacy-column retry is
+ * unchanged.
+ */
+export async function readAdminUserPage(
+  db: D1Database,
+  page: { where: string; binds: unknown[]; orderBy: string; limit: number; offset: number },
+): Promise<{ rows: Array<Record<string, unknown>>; total: number }> {
+  const run = async (withScopes: boolean) => {
+    const scopes = withScopes
+      ? ", (SELECT group_concat(scope) FROM user_scopes us2 WHERE us2.user_id = users.id) AS _scopes"
+      : "";
+    const { results } = await db
+      .prepare(
+        `WITH total AS (SELECT COUNT(*) AS n FROM users ${page.where}),
+              page AS (SELECT users.*${scopes}, 1 AS __present
+                         FROM users ${page.where}
+                        ORDER BY ${page.orderBy} LIMIT ? OFFSET ?)
+         SELECT page.*, total.n AS __total
+           FROM total LEFT JOIN page ON 1 = 1
+          ORDER BY page.${page.orderBy}`,
+      )
+      .bind(...page.binds, ...page.binds, page.limit, page.offset)
+      .all<Record<string, unknown>>();
+    const { rows, counts } = splitCountedPage(results, ["__total"]);
+    return { rows, total: Number(counts.__total ?? 0) };
+  };
+  return run(true).catch((error) => {
+    if (!isMissingScopeTable(error)) throw error;
+    return run(false);
+  });
 }
 
 /**
