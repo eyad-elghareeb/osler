@@ -489,23 +489,28 @@ export async function queueContentPublished(
  *  Deduplicated by exam id: one announcement per exam, ever. */
 export async function queueExamPublished(
   env: PushEnv,
-  event: { examId: string; title: string; cohortId?: string | null; availableFrom?: number | null },
+  event: { examId: string; title: string; cohortId?: string | null; semesterId?: string | null; availableFrom?: number | null },
 ): Promise<void> {
   if (!pushConfigured(env)) return;
   const at = Math.max(now(), Number(event.availableFrom) || 0);
-  await env.DB.prepare(
-    "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, cohort_id, created_at) VALUES (?, 'exam', ?, ?, ?, ?, ?)",
-  )
-    .bind(
-      `exam:${event.examId}`,
-      "New exam published",
-      event.title.slice(0, 160),
-      `/qbank/?tab=exams&exam=${encodeURIComponent(event.examId)}`,
-      event.cohortId ?? null,
-      at,
-    )
-    .run()
-    .catch(() => {});
+  const semesterId = event.semesterId?.trim() || null;
+  const binds = [
+    `exam:${event.examId}`,
+    "New exam published",
+    event.title.slice(0, 160),
+    `/qbank/?tab=exams&exam=${encodeURIComponent(event.examId)}`,
+    event.cohortId ?? null,
+  ];
+  const queued = await env.DB.prepare(
+    "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, cohort_id, semester_id, created_at) VALUES (?, 'exam', ?, ?, ?, ?, ?, ?)",
+  ).bind(...binds, semesterId, at).run().catch(() => null);
+  // Pre-0076 database: a batch-wide announcement still queues in the
+  // old shape; a semester one must not fall back to a cohort-wide row.
+  if (!queued && semesterId === null) {
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, cohort_id, created_at) VALUES (?, 'exam', ?, ?, ?, ?, ?)",
+    ).bind(...binds, at).run().catch(() => {});
+  }
 }
 
 /** Keep a not-yet-sent exam announcement in step with admin edits
@@ -515,7 +520,7 @@ export async function queueExamPublished(
  *  announces it. */
 export async function syncExamPublished(
   env: PushEnv,
-  event: { examId: string; title: string; cohortId?: string | null; availableFrom?: number | null },
+  event: { examId: string; title: string; cohortId?: string | null; semesterId?: string | null; availableFrom?: number | null },
 ): Promise<void> {
   if (!pushConfigured(env)) return;
   const opensAt = Number(event.availableFrom) || 0;
@@ -528,9 +533,16 @@ export async function syncExamPublished(
   // Preserving the original stamp otherwise keeps the fan-out's
   // 48h stale-drop honest: editing an old exam while the cron gate
   // is off must not revive its announcement as fresh.
+  const semesterId = event.semesterId?.trim() || null;
   const updated = await env.DB.prepare(
-    "UPDATE push_events SET body = ?, cohort_id = ?, created_at = CASE WHEN ? > ? THEN ? WHEN created_at > ? THEN ? ELSE created_at END WHERE event_key = ? AND sent_at IS NULL AND claimed_at IS NULL",
-  ).bind(event.title.slice(0, 160), event.cohortId ?? null, opensAt, stamp, opensAt, stamp, stamp, `exam:${event.examId}`).run().catch(() => null);
+    "UPDATE push_events SET body = ?, cohort_id = ?, semester_id = ?, created_at = CASE WHEN ? > ? THEN ? WHEN created_at > ? THEN ? ELSE created_at END WHERE event_key = ? AND sent_at IS NULL AND claimed_at IS NULL",
+  ).bind(event.title.slice(0, 160), event.cohortId ?? null, semesterId, opensAt, stamp, opensAt, stamp, stamp, `exam:${event.examId}`).run().catch(async () => {
+    // Pre-0076: only a batch-wide sync may use the old shape.
+    if (semesterId !== null) return null;
+    return env.DB.prepare(
+      "UPDATE push_events SET body = ?, cohort_id = ?, created_at = CASE WHEN ? > ? THEN ? WHEN created_at > ? THEN ? ELSE created_at END WHERE event_key = ? AND sent_at IS NULL AND claimed_at IS NULL",
+    ).bind(event.title.slice(0, 160), event.cohortId ?? null, opensAt, stamp, opensAt, stamp, stamp, `exam:${event.examId}`).run().catch(() => null);
+  });
   if (!updated || Number((updated as any).meta?.changes ?? 0) === 0) {
     // No pending row: either already sent (queueExamPublished's
     // INSERT OR IGNORE then no-ops on the surviving key) or never
@@ -622,6 +634,7 @@ interface PendingEvent {
   body: string;
   navigate: string;
   cohort_id: string | null;
+  semester_id?: string | null;
   user_id: string | null;
   fanout_cursor: string | null;
   fanout_attempts: number;
@@ -756,47 +769,47 @@ async function recipientPage(
   limit: number,
   ledger: PushLedger,
 ): Promise<(PushSubscriptionRow & { language: string | null })[] | null> {
-  if (event.user_id) {
-    // Targeted events still honour a cohort restriction when one is set, and
-    // the users join drops orphaned subscription/preference rows whose
-    // account is gone — the branch exists only to drive from the user index
-    // instead of scanning every subscription per reminder.
-    const query = (membership: boolean) => env.DB.prepare(
-      `SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, p.language FROM push_subscriptions s
-       JOIN push_preferences p ON p.user_id = s.user_id
-         AND (CASE WHEN ? = 'review' THEN p.review_enabled ELSE p.content_enabled END) = 1
-       JOIN users u ON u.id = s.user_id
-       WHERE s.user_id = ? AND s.id > ?
-         AND (? IS NULL OR (u.cohort_id = ?${membership ? `
-          AND NOT EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ?)) OR EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ? AND uc.left_at IS NULL)` : ")"})
-       ORDER BY s.id LIMIT ?`,
-    );
-    const binds = (membership: boolean) => membership
-      ? [event.kind, event.user_id, cursor, event.cohort_id, event.cohort_id, event.cohort_id, event.cohort_id, limit]
-      : [event.kind, event.user_id, cursor, event.cohort_id, event.cohort_id, limit];
-    const page = await query(true).bind(...binds(true))
-      .all<PushSubscriptionRow & { language: string | null }>()
-      .catch(() => { ledger.used += 1; return query(false).bind(...binds(false))
-        .all<PushSubscriptionRow & { language: string | null }>().catch(() => null); });
-    return page ? page.results ?? [] : null;
-  }
-  const query = (membership: boolean) => env.DB.prepare(
+  // A semester event reaches only students whose pointer in that
+  // batch sits in the event's semester (membership row first, the
+  // legacy home pointer only when no membership row exists) — the
+  // same slice the exam list/start now gate on. NULL is batch-wide.
+  const semesterId = event.semester_id?.trim() || null;
+  const targeted = event.user_id ? "s.user_id = ? AND " : "";
+  const query = (membership: boolean, semester: boolean) => env.DB.prepare(
     `SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, p.language FROM push_subscriptions s
      JOIN push_preferences p ON p.user_id = s.user_id
        AND (CASE WHEN ? = 'review' THEN p.review_enabled ELSE p.content_enabled END) = 1
      JOIN users u ON u.id = s.user_id
-     WHERE s.id > ?
+     WHERE ${targeted}s.id > ?
        AND (? IS NULL OR (u.cohort_id = ?${membership ? `
-        AND NOT EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ?)) OR EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ? AND uc.left_at IS NULL)` : ")"})
+        AND NOT EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ?)) OR EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ? AND uc.left_at IS NULL)` : ")"})${semester ? `
+       AND (? IS NULL OR ${membership
+         ? `EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ? AND uc.left_at IS NULL AND uc.semester_id = ?)
+            OR (u.cohort_id = ? AND u.semester_id = ? AND NOT EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ?))`
+         : `(u.cohort_id = ? AND u.semester_id = ?)`})` : ""}
      ORDER BY s.id LIMIT ?`,
   );
-  const binds = (membership: boolean) => membership
-    ? [event.kind, cursor, event.cohort_id, event.cohort_id, event.cohort_id, event.cohort_id, limit]
-    : [event.kind, cursor, event.cohort_id, event.cohort_id, limit];
-  const page = await query(true).bind(...binds(true))
-    .all<PushSubscriptionRow & { language: string | null }>()
-    .catch(() => { ledger.used += 1; return query(false).bind(...binds(false))
-      .all<PushSubscriptionRow & { language: string | null }>().catch(() => null); });
+  const binds = (membership: boolean, semester: boolean) => [
+    event.kind,
+    ...(event.user_id ? [event.user_id] : []),
+    cursor,
+    event.cohort_id, event.cohort_id,
+    ...(membership ? [event.cohort_id, event.cohort_id] : []),
+    ...(semester ? (membership
+      ? [semesterId, event.cohort_id, semesterId, event.cohort_id, semesterId, event.cohort_id]
+      : [semesterId, event.cohort_id, semesterId]) : []),
+    limit,
+  ];
+  const attempt = (membership: boolean, semester: boolean) =>
+    query(membership, semester).bind(...binds(membership, semester))
+      .all<PushSubscriptionRow & { language: string | null }>();
+  // Fallbacks cover pre-membership / pre-semester-column instances.
+  // A semester event never falls back to the unscoped query: if the
+  // slice cannot be expressed, it sends to nobody this run.
+  let page = await attempt(true, true).catch(() => null);
+  if (!page && semesterId === null) { ledger.used += 1; page = await attempt(true, false).catch(() => null); }
+  if (!page) { ledger.used += 1; page = await attempt(false, true).catch(() => null); }
+  if (!page && semesterId === null) { ledger.used += 1; page = await attempt(false, false).catch(() => null); }
   return page ? page.results ?? [] : null;
 }
 
@@ -868,8 +881,8 @@ export async function runPushCron(
   // event that never started (no cursor) past its window must still
   // never send. A started event (cursor saved) resumes however old it
   // is; a large cohort legitimately takes several runs to reach.
-  const pending: { results?: Array<PendingEvent & { created_at: number }> } | null = await env.DB.prepare(
-    `SELECT event_key, kind, title, body, navigate, cohort_id, user_id, fanout_cursor, fanout_attempts, created_at
+  const pendingQuery = (semester: boolean) => env.DB.prepare(
+    `SELECT event_key, kind, title, body, navigate, cohort_id, ${semester ? "semester_id, " : ""}user_id, fanout_cursor, fanout_attempts, created_at
      FROM push_events
      WHERE sent_at IS NULL AND created_at <= ?
        AND (claimed_at IS NULL OR claimed_at <= ?)
@@ -877,7 +890,10 @@ export async function runPushCron(
          OR (created_at > ? AND (kind <> 'review' OR created_at > ?)))
        ${keyset ? "AND ((kind = 'review') > ? OR ((kind = 'review') = ? AND (created_at > ? OR (created_at = ? AND event_key > ?))))" : ""}
      ORDER BY (kind = 'review') ASC, created_at ASC, event_key ASC LIMIT ?`,
-  ).bind(now(), now() - FANOUT_LEASE_MS, now() - 48 * 3600 * 1000, now() - 6 * 3600 * 1000, ...(keyset ? [keyset.review, keyset.review, keyset.createdAt, keyset.createdAt, keyset.eventKey] : []), pendingLimit).all<PendingEvent & { created_at: number }>().catch(() => null);
+  ).bind(now(), now() - FANOUT_LEASE_MS, now() - 48 * 3600 * 1000, now() - 6 * 3600 * 1000, ...(keyset ? [keyset.review, keyset.review, keyset.createdAt, keyset.createdAt, keyset.eventKey] : []), pendingLimit).all<PendingEvent & { created_at: number }>();
+  // Pre-0076 rows carry no semester slice to honour.
+  const pending: { results?: Array<PendingEvent & { created_at: number }> } | null =
+    await pendingQuery(true).catch(() => { ledger.used += 1; return pendingQuery(false).catch(() => null); });
   const pendingRows: Array<PendingEvent & { created_at: number }> = pending?.results ?? [];
   if (!pendingRows.length) break;
 

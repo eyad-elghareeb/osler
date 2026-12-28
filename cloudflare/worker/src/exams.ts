@@ -1060,15 +1060,23 @@ function examPublic(row: any, my: { attempts: number; active: any | null; best: 
 }
 
 export function hasExamCohortAccess(
-  exam: { cohort_id?: string | null },
+  exam: { cohort_id?: string | null; semester_id?: string | null },
   user: { cohort_id?: string | null },
   /** The resolved scope cohort; the seam already authorized membership
    *  in it, so it wins over the account's home batch. */
   scopeCohort?: string | null,
+  /** The resolved scope semester. A semester-stamped exam belongs to
+   *  that slice only, exactly as semester content and banks do; a
+   *  batch-wide exam (NULL/empty semester) is open to every slice of
+   *  its batch. No resolved semester means batch level, which sees
+   *  batch-wide exams only. */
+  scopeSemester?: string | null,
 ): boolean {
   const userCohort = scopeCohort?.trim() || user.cohort_id?.trim() || "default";
   const examCohort = exam.cohort_id?.trim() || "default";
-  return examCohort === userCohort;
+  if (examCohort !== userCohort) return false;
+  const examSemester = exam.semester_id?.trim() || null;
+  return examSemester === null || examSemester === (scopeSemester?.trim() || null);
 }
 
 function parseCohortId(value: unknown): { ok: true; value: string } | { ok: false; error: string } {
@@ -1786,9 +1794,11 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
               e.shuffle_questions, e.shuffle_choices, e.question_count, e.released_at, e.release_at,
               e.folder_id, e.cohort_id, e.created_at, f.name AS folder_name
          FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id
-        WHERE e.status IN ('active','closed') AND (COALESCE(NULLIF(trim(e.cohort_id), ''), 'default') = ? OR e.id IN (SELECT exam_id FROM exam_attempts WHERE user_id = ?))
+        WHERE e.status IN ('active','closed') AND ((COALESCE(NULLIF(trim(e.cohort_id), ''), 'default') = ?
+          AND (e.semester_id IS NULL OR trim(e.semester_id) = '' OR e.semester_id = ?))
+          OR e.id IN (SELECT exam_id FROM exam_attempts WHERE user_id = ?))
         ORDER BY e.created_at DESC LIMIT 200`
-    ).bind(env.COHORT?.trim() || session.user.cohort_id?.trim() || "default", session.user.id).all<any>();
+    ).bind(env.COHORT?.trim() || session.user.cohort_id?.trim() || "default", env.SEMESTER?.trim() || "", session.user.id).all<any>();
     const exams = rows.results ?? [];
     let mine: any[] = [];
     if (exams.length > 0) {
@@ -1897,7 +1907,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
   const startMatch = path.match(/^\/v1\/exams\/([^/]+)\/start$/);
   if (request.method === "POST" && startMatch) {
     const exam = await getExam(ctx, startMatch[1]);
-    if (!exam || !hasExamCohortAccess(exam, session.user, env.COHORT)) return json({ error: "Exam not found" }, 404, origin, log);
+    if (!exam || !hasExamCohortAccess(exam, session.user, env.COHORT, env.SEMESTER)) return json({ error: "Exam not found" }, 404, origin, log);
     const t = ctx.now();
     const loaded = await loadExamPack(ctx, exam);
     if (!loaded) return json({ error: "The exam pack is unavailable or invalid" }, 503, origin, log);
@@ -3269,7 +3279,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     // exam packs never go through content publish). Queue the push
     // announcement for the cohort; a future availableFrom defers the
     // fan-out until the exam opens. Best-effort, never fails creation.
-    await queueExamPublished(env, { examId, title, cohortId: cohort.value, availableFrom: config.values.availableFrom as number | null });
+    await queueExamPublished(env, { examId, title, cohortId: cohort.value, semesterId: obj.semester_id ?? null, availableFrom: config.values.availableFrom as number | null });
     const exam = await getExam(ctx, examId);
     return json({ exam: adminExamPublic(exam, { attempts: 0, users: 0, submitted: 0, in_progress: 0, pending_grading: 0, avg_score: null }) }, 201, origin, log);
   }
@@ -3903,7 +3913,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       if (exam.status === "closed" || exam.status === "converted") {
         await dropExamPublished(env, examId);
       } else {
-        await syncExamPublished(env, { examId, title, cohortId: cohort.value, availableFrom: config.values.availableFrom as number | null });
+        await syncExamPublished(env, { examId, title, cohortId: cohort.value, semesterId: exam.semester_id ?? null, availableFrom: config.values.availableFrom as number | null });
       }
     }
     const updated = await getExam(ctx, examId);
