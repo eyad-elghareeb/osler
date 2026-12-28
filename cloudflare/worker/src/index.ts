@@ -4113,7 +4113,7 @@ export default {
           };
           const adminResponse = await handleAdmin(request, env, tokenSession as any, url, origin, log, ctx);
           if (adminResponse) {
-            adminResponse.headers.set(COHORT_ECHO_HEADER, cohortEchoFor(url.pathname, url, env));
+            adminResponse.headers.set(COHORT_ECHO_HEADER, cohortEchoFor(url.pathname, url, env, request.method));
             return adminResponse;
           }
           return json({ error: "Not found" }, 404, origin, log);
@@ -4222,7 +4222,15 @@ export default {
         const voiceResponse = await handleVoiceRoutes(aiCtx);
         if (voiceResponse) return voiceResponse;
         const aiResponse = await handleAiRoutes(aiCtx);
-        if (aiResponse) return aiResponse;
+        if (aiResponse) {
+          // Admin AI is an instance surface outside every batch
+          // workspace; its echo says so, refusals included, exactly as
+          // the admin namespace routes echo (admin-cohort.ts).
+          if (pathUnder(url.pathname, "/v1/admin/ai")) {
+            aiResponse.headers.set(COHORT_ECHO_HEADER, cohortEchoFor(url.pathname, url, env, request.method));
+          }
+          return aiResponse;
+        }
         return json({ error: "Not found" }, 404, origin, log);
       }
 
@@ -4243,7 +4251,7 @@ export default {
           // What this read answered for, not what it was asked for (see
           // admin-cohort.ts). The panel renders this, so a worker that ignores
           // `?cohort=` cannot leave a control claiming a scope it never applied.
-          adminResponse.headers.set(COHORT_ECHO_HEADER, cohortEchoFor(url.pathname, url, env));
+          adminResponse.headers.set(COHORT_ECHO_HEADER, cohortEchoFor(url.pathname, url, env, request.method));
           return adminResponse;
         }
         return json({ error: "Not found" }, 404, origin, log);
@@ -5005,14 +5013,21 @@ export default {
       }
 
       // POST /v1/admin/announcements — the author's scope decides where it lands.
+      // Registered outside the admin namespace, so it sets the cohort
+      // echo itself: an authoring write that landed in a batch must
+      // say so, exactly as the namespace routes do.
       if (request.method === "POST" && url.pathname === "/v1/admin/announcements") {
+        const announce = (response: Response): Response => {
+          response.headers.set(COHORT_ECHO_HEADER, cohortEchoFor(url.pathname, url, env, request.method));
+          return response;
+        };
         const session = await requireUser(request, env, ctx);
-        if (!session) return json({ error: "Authentication required" }, 401, origin, log);
-        if (!rateLimitUser(session.user.id, "announcements_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        if (!session) return announce(json({ error: "Authentication required" }, 401, origin, log));
+        if (!rateLimitUser(session.user.id, "announcements_user")) return announce(json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 }));
         const resolution = scope.ok && scope.kind === "scoped" ? scope.resolution : null;
-        if (!resolution) return json({ error: "Authentication required" }, 401, origin, log);
+        if (!resolution) return announce(json({ error: "Authentication required" }, 401, origin, log));
         const parsed = parseAnnouncementInput(await readJson(request).catch(bodyFallback(null)));
-        if (!parsed.ok) return json({ error: parsed.code, code: parsed.code }, 400, origin, log);
+        if (!parsed.ok) return announce(json({ error: parsed.code, code: parsed.code }, 400, origin, log));
         const actorRows = await loadAccountScope(env, session.user.id, session.sessionId, { request, known: { semesterId: session.user.semester_id ? session.user.semester_id : null, emailVerified: session.user.email_verified_at != null, activeCohortId: session.activeCohortId ?? null, activeSemesterId: session.activeSemesterId ?? null } });
         const actorScope = staffScope({ kind: "account", userId: session.user.id, memberships: actorRows.memberships, grants: actorRows.grants, emailVerified: actorRows.emailVerified });
         const placement = planAnnouncementPlacement({
@@ -5020,7 +5035,7 @@ export default {
           scopeSemester: resolution.semesterId,
           mayPost: actorScope.covers(resolution.cohortId, resolution.semesterId),
         });
-        if (!placement.ok) return json({ error: "You cannot post in this batch", code: placement.code }, 403, origin, log);
+        if (!placement.ok) return announce(json({ error: "You cannot post in this batch", code: placement.code }, 403, origin, log));
         const item = parsed.item;
         const id = crypto.randomUUID();
         const at = now();
@@ -5033,7 +5048,7 @@ export default {
           session.user.id, at, at,
         ).run();
         clearAnnouncementsRouteMemo(placement.cohortId);
-        return json({ ok: true, id, cohort: placement.cohortId, semester: placement.semesterId, status: item.publish ? "published" : "draft" }, 201, origin, log);
+        return announce(json({ ok: true, id, cohort: placement.cohortId, semester: placement.semesterId, status: item.publish ? "published" : "draft" }, 201, origin, log));
       }
 
       // ── apkg exports ──

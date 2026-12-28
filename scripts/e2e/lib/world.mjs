@@ -431,10 +431,15 @@ function mimeFor(path) {
  * `overrides` lets a single spec take a path over without copying this file.
  */
 export function answer(route, url, world, role, overrides = {}) {
-  const path = url.pathname;
+  // The admin panel binds every request to the batch workspace seam
+  // (/c/<batch>/v1/admin/…); the stub routes on the path behind the
+  // seam, generally — an exact-path handler must not 404 just because
+  // the workspace prefix is present. The recorded call keeps the real
+  // pathname, so a spec can still assert the seam was carried.
+  const path = url.pathname.replace(/^\/c\/[^/]+(?=\/v1\/)/, "");
   const method = route.request().method();
   const at = Date.now();
-  world.calls.push({ method, path, search: url.search, at });
+  world.calls.push({ method, path: url.pathname, search: url.search, at });
   recordCall(method, path, at);
   for (const [suffix, handler] of Object.entries(overrides)) {
     if (path.endsWith(suffix)) return handler(route, url, world);

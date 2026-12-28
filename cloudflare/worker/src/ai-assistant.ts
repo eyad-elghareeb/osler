@@ -477,6 +477,11 @@ export interface ProposalPayload {
    *  carry the tool's own concurrency guard, expectedCurrentBody /
    *  expectedVersion.) */
   undoGuard?: { contentObjectId: string; status: string; updatedAt: number };
+  /** The batch workspace the proposal was minted in, inside the
+   *  signature: confirming after switching batches must not run the
+   *  write in the new workspace. Absent only on tokens minted before
+   *  this binding existed — those refuse at confirm. */
+  workspace?: { cohortId: string | null; semesterId: string | null };
 }
 
 export const PROPOSAL_TTL_MS = 10 * 60 * 1000;
@@ -554,6 +559,14 @@ export async function verifyProposal(
   // interpreted leniently.
   if (payload.undoOf !== undefined && typeof payload.undoOf !== "string") {
     return { ok: false, reason: "malformed" };
+  }
+  if (payload.workspace !== undefined) {
+    const workspace = payload.workspace as Record<string, unknown> | null;
+    if (!workspace || typeof workspace !== "object"
+      || (workspace.cohortId !== null && typeof workspace.cohortId !== "string")
+      || (workspace.semesterId !== null && typeof workspace.semesterId !== "string")) {
+      return { ok: false, reason: "malformed" };
+    }
   }
   if (payload.undoGuard !== undefined) {
     const guard = payload.undoGuard as Record<string, unknown> | null;

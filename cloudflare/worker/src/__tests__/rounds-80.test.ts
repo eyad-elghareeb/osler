@@ -51,7 +51,12 @@ describe("cohort param validity", () => {
     expect(cohortParamHonoured("/v1/admin/content/r2-keys")).toBe(false);
     expect(cohortParamHonoured("/v1/admin/content/batches")).toBe(false);
     expect(cohortParamHonoured("/v1/admin/analytics/overview")).toBe(false);
-    expect(cohortParamHonoured("/v1/admin/semester-requests")).toBe(false);
+    // Confined people/access reads honour it now: the handler filters
+    // to the named batch instead of aggregating under a batch URL.
+    expect(cohortParamHonoured("/v1/admin/semester-requests")).toBe(true);
+    expect(cohortParamHonoured("/v1/admin/tickets")).toBe(true);
+    expect(cohortParamHonoured("/v1/admin/stats")).toBe(true);
+    expect(cohortParamHonoured("/v1/admin/ai/status")).toBe(false);
   });
 
   it("handleAdmin refuses before dispatch", () => {

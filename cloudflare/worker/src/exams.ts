@@ -1970,9 +1970,13 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     // while another attempt started AND submitted landed a second attempt
     // against a spent single-attempt policy (and, the same shape, past a
     // close/convert/window-end that landed in the gap). The exam's live
-    // status, window and the cap are therefore re-decided inside the one
-    // statement that writes, and attempt_number is counted there too.
+    // status, window, cohort/semester scope and the cap are therefore
+    // re-decided inside the one statement that writes, and
+    // attempt_number is counted there too — an admin moving the exam
+    // to a sibling semester in the gap must not let this start land.
     const attemptCap = exam.attempts_policy === "single" ? 1 : maxAttempts;
+    const scopeCohort = env.COHORT?.trim() || session.user.cohort_id?.trim() || "default";
+    const scopeSemester = env.SEMESTER?.trim() || "";
     let attemptNumber = priorCount + 1;
     try {
       const inserted = await examDb(env).prepare(
@@ -1982,6 +1986,8 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
            'in_progress', ?, ?, ?, ?, ?
          FROM exams e
          WHERE e.id = ? AND e.status = 'active'
+           AND COALESCE(NULLIF(trim(e.cohort_id), ''), 'default') = ?
+           AND (e.semester_id IS NULL OR trim(e.semester_id) = '' OR e.semester_id = ?)
            AND (e.available_from IS NULL OR e.available_from <= ?)
            AND (e.available_until IS NULL OR e.available_until >= ?)
            AND (? IS NULL OR (SELECT COUNT(*) FROM exam_attempts WHERE exam_id = e.id AND user_id = ? AND status != 'abandoned') < ?)
@@ -1989,7 +1995,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
       ).bind(
         attemptId, session.user.id, session.user.id,
         t, deadline, JSON.stringify(order), optionOrder ? JSON.stringify(optionOrder) : null, pinnedAnswerKey(pack),
-        exam.id, t, t, attemptCap, session.user.id, attemptCap,
+        exam.id, scopeCohort, scopeSemester, t, t, attemptCap, session.user.id, attemptCap,
       ).first<any>();
       if (!inserted) {
         // The guard refused: the world changed between the checks above and
@@ -1998,6 +2004,12 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
         const racedState = await readExamStartState(examDb(env), exam.id, session.user.id);
         if (racedState.active) return json(await attemptStartPayload(ctx, exam, obj, pack, racedState.active), 200, origin, log);
         const fresh = await getExam(ctx, exam.id);
+        // Moved out of this student's cohort/semester in the gap: the
+        // same 404 a fresh start would now get, never a 403 that
+        // confirms where it went.
+        if (!fresh || !hasExamCohortAccess(fresh, session.user, env.COHORT, env.SEMESTER)) {
+          return json({ error: "Exam not found" }, 404, origin, log);
+        }
         const nowCount = racedState.priorCount;
         if (fresh?.attempts_policy === "single" && nowCount > 0) {
           return json({ error: "This exam allows only one attempt", code: "single_attempt_used" }, 403, origin, log);
@@ -2061,8 +2073,10 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
   const attemptMatch = path.match(/^\/v1\/exams\/([^/]+)\/attempts\/([^/]+)$/);
   if (request.method === "GET" && attemptMatch && !path.endsWith("/result")) {
     const { exam, attempt } = await readExamAttempt(examDb(env), attemptMatch[1], attemptMatch[2], session.user.id);
-    if (!exam) return json({ error: "Exam not found" }, 404, origin, log);
-    if (!attempt) return json({ error: "Attempt not found" }, 404, origin, log);
+    // One refusal for a missing exam and a foreign/missing attempt:
+    // distinguishing them confirms a sibling semester's exam exists to
+    // a student who holds no attempt on it.
+    if (!exam || !attempt) return json({ error: "Attempt not found" }, 404, origin, log);
     if (attempt.status !== "in_progress") {
       return json({ error: "This attempt is already submitted", code: "not_in_progress" }, 409, origin, log);
     }
@@ -2199,8 +2213,9 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
   const resultMatch = path.match(/^\/v1\/exams\/([^/]+)\/attempts\/([^/]+)\/result$/);
   if (request.method === "GET" && resultMatch) {
     const { exam, attempt } = await readExamAttempt(examDb(env), resultMatch[1], resultMatch[2], session.user.id);
-    if (!exam) return json({ error: "Exam not found" }, 404, origin, log);
-    if (!attempt) return json({ error: "Attempt not found" }, 404, origin, log);
+    // Same uniform refusal as resume: no exam-existence oracle for a
+    // student holding no attempt on it.
+    if (!exam || !attempt) return json({ error: "Attempt not found" }, 404, origin, log);
     if (attempt.status === "in_progress") return json({ error: "Attempt is still in progress", code: "in_progress" }, 409, origin, log);
     const gradingStatus = attempt.grading_status ?? "auto";
     const released = exam.released_at != null;
@@ -3250,7 +3265,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     const title = (typeof body.title === "string" && body.title.trim()) ? body.title.trim() : (obj.title ?? "Untitled exam").slice(0, 200);
     const t = ctx.now();
     const examId = ctx.id();
-    const cohort = parseCohortId(body.cohortId);
+    const cohort = parseCohortId(body.cohortId === undefined ? (ctx.cohort ?? undefined) : body.cohortId);
     if (!cohort.ok) return json({ error: cohort.error }, 400, origin, log);
     if (!examInScope(ctx, { cohort_id: cohort.value, semester_id: obj.semester_id ?? null })) return json({ error: "Forbidden", code: "cohort_forbidden" }, 403, origin, log);
     if (obj.cohort_id && !examInScope(ctx, { cohort_id: String(obj.cohort_id), semester_id: obj.semester_id ?? null })) return json({ error: "Forbidden", code: "cohort_forbidden" }, 403, origin, log);

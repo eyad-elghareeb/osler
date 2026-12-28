@@ -141,7 +141,7 @@ export function createMcpCtx(args: {
   env: any & McpEnv;
   log: any;
   host: McpHost;
-  identity: { userId: string; username: string; tokenId: string; scope: TokenScope; role?: string | null; cohortId?: string | null; semesterId?: string | null; syncShard?: number | null; actorBatches?: string[] | null; publishBatches?: string[] | null; publishPairs?: import("../staff-scope").ScopePair[] | null; authorPairs?: import("../staff-scope").ScopePair[] | null; isInstance?: boolean };
+  identity: { userId: string; username: string; tokenId: string; scope: TokenScope; role?: string | null; cohortId?: string | null; semesterId?: string | null; syncShard?: number | null; actorBatches?: string[] | null; publishBatches?: string[] | null; publishPairs?: import("../staff-scope").ScopePair[] | null; authorPairs?: import("../staff-scope").ScopePair[] | null; isInstance?: boolean; isGlobalAuthor?: boolean };
   /** Response shape for this request (from the client's header). Omitted means
    *  the historical shape: text plus structuredContent. */
   responseMode?: McpCtx["responseMode"];
@@ -175,6 +175,7 @@ export function createMcpCtx(args: {
     publishPairs: identity.publishPairs ?? null,
     authorPairs: identity.authorPairs ?? null,
     isInstance: !!identity.isInstance,
+    isGlobalAuthor: !!identity.isGlobalAuthor,
     semesterId: auth.semesterId ?? (env as any).SEMESTER ?? null,
     log,
     ledger: mcpLedger,
@@ -329,7 +330,7 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     env: guardedEnv,
     log,
     host,
-    identity: { userId: auth.userId, username: auth.username, tokenId: auth.tokenId, scope: auth.scope, role: auth.role, cohortId: env.COHORT ?? auth.cohortId, semesterId: env.SEMESTER ?? null, syncShard: auth.syncShard, actorBatches: auth.actorBatches, publishBatches: auth.publishBatches, publishPairs: auth.publishPairs, authorPairs: auth.authorPairs, isInstance: auth.isInstance },
+    identity: { userId: auth.userId, username: auth.username, tokenId: auth.tokenId, scope: auth.scope, role: auth.role, cohortId: env.COHORT ?? auth.cohortId, semesterId: env.SEMESTER ?? null, syncShard: auth.syncShard, actorBatches: auth.actorBatches, publishBatches: auth.publishBatches, publishPairs: auth.publishPairs, authorPairs: auth.authorPairs, isInstance: auth.isInstance, isGlobalAuthor: auth.isGlobalAuthor },
     // Opt-in only: a client that sends nothing gets exactly what it got before
     // this existed. An unrecognised value is ignored rather than refused.
     responseMode: headerResponseMode(request),

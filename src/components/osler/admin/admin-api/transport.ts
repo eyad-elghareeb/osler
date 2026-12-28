@@ -15,7 +15,52 @@
 import { readCloudSession, cloudEnabled } from "@/lib/osler/cloud";
 import { MULTIPART_DEFAULT_PART_BYTES } from "@/lib/osler/upload-limits.generated";
 import { getConfig } from "@/lib/osler/config";
-import { cohortSelectionFromSearch, recordCohortEcho, withCohortSelection } from "./cohort";
+import { activeWorkspaceSelection, cohortEchoMismatch, isInstanceDoorAdminPath, recordCohortEcho, withCohortSelection, withWorkspaceScope, workspaceCohortId, workspaceWriteRefusal } from "./cohort";
+
+/** Fired when a response echoes a scope other than the workspace the
+ *  request was bound to. The shell hard-fails on it: acting under a label
+ *  the server did not apply is the one failure this panel must not have. */
+export const ADMIN_SCOPE_MISMATCH_EVENT = "osler:admin-scope-mismatch";
+
+/** The workspace this tab is bound to right now (shell state first, URL second). */
+export function currentWorkspaceSelection(): string | null {
+  return typeof window === "undefined" ? null : activeWorkspaceSelection(window.location.search);
+}
+
+/** Seam-bind an admin API path to the active workspace. Non-admin paths
+ *  (account/AI-key endpoints) are not batch-scoped and pass through. Every
+ *  direct fetch/XHR in the admin panel must route its URL through here —
+ *  a bare `${base}/v1/admin/…` write would land pathless under the
+ *  workspace label. */
+export function scopedAdminPath(path: string, selection: string | null = currentWorkspaceSelection(), method: string = "GET"): string {
+  if (!path.startsWith("/v1/admin/") && path !== "/v1/admin") return path;
+  // General AI/System lives outside the batch workspace (super admin
+  // only): those paths go through the pathless instance door, never
+  // seam-bound — the Worker refuses them inside a named workspace.
+  if (isInstanceDoorAdminPath(path, method)) return withCohortSelection(path, null, method);
+  return withWorkspaceScope(withCohortSelection(path, selection, method), selection);
+}
+
+/** Refuse a workspace-less admin mutation before it leaves the tab.
+ *  Every direct fetch/XHR path (assistant, asset PUT, multipart parts)
+ *  must call this with the selection captured at send time — routing
+ *  through `req` is not the only way a write leaves, and a bypass that
+ *  only seam-binds would send the write pathless when no workspace is
+ *  resolved yet. */
+export function assertWorkspaceWrite(path: string, method: string, selection: string | null): void {
+  if (workspaceWriteRefusal(path, method, selection)) {
+    throw new AdminApiError(409, "workspace_required: choose a batch workspace before making changes");
+  }
+}
+
+/** Hard-fail when a response echoes a scope other than the bound workspace. */
+export function assertAdminScopeEcho(echo: string | null, selection: string | null = currentWorkspaceSelection(), path?: string, method: string = "GET"): void {
+  if (!cohortEchoMismatch(echo, selection, path, method)) return;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(ADMIN_SCOPE_MISMATCH_EVENT, { detail: { echo, selection } }));
+  }
+  throw new AdminApiError(409, "Scope mismatch: the server answered for a different batch than the workspace");
+}
 
 /** In-flight GET dedupe: concurrent identical reads share one fetch so a
  *  re-mount storm (analytics sections, studio trees) never hits D1 twice for
@@ -42,7 +87,15 @@ export async function getApiBase(): Promise<string> {
   throw new AdminApiError(503, "Cloud backend is not configured");
 }
 
-export async function req<T>(path: string, method: string = "GET", body?: unknown, contentType?: string): Promise<T> {
+export async function req<T>(path: string, method: string = "GET", body?: unknown, contentType?: string, boundSelection?: string | null): Promise<T> {
+  // Captured at send time, before any await: the selection the request
+  // is bound to is the one on screen when the caller acted, never
+  // whatever a switch landed on while the response was in flight.
+  // `boundSelection` pins a multi-request operation (multipart upload)
+  // to the workspace it started in.
+  const selection = boundSelection !== undefined
+    ? boundSelection
+    : typeof window === "undefined" ? null : activeWorkspaceSelection(window.location.search);
   const enabled = await cloudEnabled();
   if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
 
@@ -57,7 +110,6 @@ export async function req<T>(path: string, method: string = "GET", body?: unknow
   // answers a different question than the one asked is worse than a miss.
   //
   // Do not simplify this back to `path`.
-  const selection = typeof window === "undefined" ? null : cohortSelectionFromSearch(window.location.search);
   if (method === "GET" && body === undefined) {
     const key = `${path}|${selection ?? ""}`;
     const pending = inflightGets.get(key);
@@ -82,28 +134,49 @@ async function reqInner<T>(path: string, method: string = "GET", body?: unknown,
     init.body = typeof body === "string" ? body : JSON.stringify(body);
   }
 
-  const requested = withCohortSelection(path, selection);
+  // The workspace rides the path seam on EVERY admin request, writes
+  // included: `?cohort=` only narrows a few reads, while /c/<batch>/ is
+  // validated against the caller's grants and binds the scope the write
+  // lands in. Without it a switched super admin's upload/publish/invite
+  // would land in their home batch under the new batch's label.
+  // Bootstrap exemption: identity + the cohort registry are how the
+  // workspace is discovered, so they cannot be bound to it yet — binding
+  // them would make a tampered ?cohort= lock a grant admin out of the
+  // very read that lands them in their own batch. They carry no batch
+  // data and no writes; every other admin request is seam-bound. (A
+  // grant-only admin with no membership still needs the Worker to
+  // resolve these two pathless from the grant — backend phase.)
+  assertWorkspaceWrite(path, method, selection);
+  const bootstrap = method === "GET" && (path === "/v1/admin/me" || path === "/v1/admin/cohorts");
+  const requested = bootstrap ? path : scopedAdminPath(path, selection, method);
   const res = await fetch(`${base}${requested}`, init);
   // Every admin response carries this; record it before the status check so a
   // refused read also stops the panel showing the previous answer.
   // The page is recorded with the read: the label has to say whether THIS screen
   // asked, and the API path cannot answer that (/v1/admin/users is not
   // /admin/users). Read here because this is where the request is sent.
-  recordCohortEcho(path, res.headers.get("x-osler-cohort"), typeof window === "undefined" ? null : window.location.pathname);
+  const echo = res.headers.get("x-osler-cohort");
+  recordCohortEcho(path, echo, typeof window === "undefined" ? null : window.location.pathname);
   const data = await res.json().catch(() => ({})) as T & { error?: string };
+  // Echo hard-fail on error responses too: a refusal that answered for
+  // another batch is still proof the label and the server disagree, and
+  // surfacing only the refusal would let the screen keep acting under it.
+  if (!bootstrap) assertAdminScopeEcho(echo, selection, path, method);
   if (!res.ok) throw new AdminApiError(res.status, data.error ?? "Request failed");
   return data;
 }
 
 /** Like `req`, but returns the raw response as a Blob (binary bodies). */
 export async function reqBinary(path: string): Promise<Blob> {
+  const selection = currentWorkspaceSelection();
   const enabled = await cloudEnabled();
   if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
   const base = await getApiBase();
   const session = readCloudSession();
   const headers: Record<string, string> = {};
   if (session?.token) headers["authorization"] = `Bearer ${session.token}`;
-  const res = await fetch(`${base}${path}`, { method: "GET", headers });
+  const res = await fetch(`${base}${scopedAdminPath(path, selection)}`, { method: "GET", headers });
+  assertAdminScopeEcho(res.headers.get("x-osler-cohort"), selection, path);
   if (!res.ok) {
     const data = await res.json().catch(() => ({})) as { error?: string };
     throw new AdminApiError(res.status, data.error ?? "Request failed");
@@ -146,7 +219,18 @@ export function putBinaryWithProgress<T>(
   blob: Blob,
   headers: Record<string, string>,
   onProgress?: (fraction: number) => void,
+  selection: string | null = currentWorkspaceSelection(),
 ): Promise<T> {
+  // The selection is captured at send time (the caller passes the one it
+  // built the seam URL from); the echo is judged against that, never
+  // against whatever workspace is current when the part lands. A part
+  // with no workspace at all is refused here too — the multipart path
+  // does not go through `req`, so this is its workspace_required gate.
+  const seam = url.match(/\/c\/([^/]+)\/v1\/admin\//)?.[1] ?? null;
+  const bound = selection ?? (seam ? decodeURIComponent(seam) : null);
+  if (url.includes("/v1/admin/") && workspaceWriteRefusal("/v1/admin/content/upload-multipart/part", "PUT", bound)) {
+    return Promise.reject(new AdminApiError(409, "workspace_required: choose a batch workspace before making changes"));
+  }
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", url);
@@ -157,6 +241,8 @@ export function putBinaryWithProgress<T>(
       };
     }
     xhr.onload = () => {
+      try { assertAdminScopeEcho(xhr.getResponseHeader("x-osler-cohort"), bound); }
+      catch (err) { reject(err); return; }
       let data: T & { error?: string };
       try { data = JSON.parse(xhr.responseText || "{}") as T & { error?: string }; }
       catch { data = {} as T & { error?: string }; }
@@ -220,4 +306,30 @@ export async function loopBoundedRun<T>(
     }
   }
   return { total, runs, remaining, complete, manifestStale, skippedLongKeys };
+}
+
+/**
+ * Validate a workspace switch BEFORE the label changes: one read bound to
+ * the target batch through the seam, so the Worker itself refuses a batch
+ * the caller's grants do not cover (403 cohort_forbidden). The switcher
+ * only moves the URL/label after this resolves; a failure leaves the
+ * admin exactly where they were.
+ */
+export async function probeWorkspaceCohort<T>(cohort: string): Promise<T> {
+  const target = workspaceCohortId(cohort);
+  if (!target) throw new AdminApiError(400, "Not a batch workspace");
+  const enabled = await cloudEnabled();
+  if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
+  const base = await getApiBase();
+  const session = readCloudSession();
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (session?.token) headers["authorization"] = `Bearer ${session.token}`;
+  const res = await fetch(`${base}/c/${encodeURIComponent(target)}/v1/admin/cohorts?cohort=${encodeURIComponent(target)}`, { headers });
+  const data = await res.json().catch(() => ({})) as T & { error?: string };
+  if (!res.ok) throw new AdminApiError(res.status, data.error ?? "Request failed");
+  // The probe only proves the switch if the server echoed the TARGET batch.
+  if (cohortEchoMismatch(res.headers.get("x-osler-cohort"), target)) {
+    throw new AdminApiError(409, "Scope mismatch: the server answered for a different batch than the workspace");
+  }
+  return data;
 }

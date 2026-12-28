@@ -27,6 +27,7 @@ export interface AdminNavItem {
   href: string;
   icon: ElementType;
   labelKey: string;
+  gate: NavGate;
   badge?: number;
   badgeTone?: "warning" | "info";
 }
@@ -86,9 +87,66 @@ export function buildAdminNav(
     gate === "instance" ? instanceAdmin : gate === "batch" ? batchAdmin : caps.manageContent === true;
   const navFrom = (group: NavGroup): AdminNavItem[] =>
     ADMIN_NAV.filter((item) => item.group === group && gateOpen(item.gate) && (!item.engine || opts.engineEnabled(item.engine)))
-      .map(({ href, icon, labelKey }) => {
+      .map(({ href, icon, labelKey, gate }) => {
         const badge = opts.badges?.[href];
-        return badge ? { href, icon, labelKey, badge: badge.count, badgeTone: badge.tone } : { href, icon, labelKey };
+        return badge ? { href, icon, labelKey, gate, badge: badge.count, badgeTone: badge.tone } : { href, icon, labelKey, gate };
       });
   return { work: navFrom("work"), system: navFrom("system") };
+}
+
+/**
+ * مساحة الدفعة doors: the six workspace sections, each mapped to the
+ * existing scoped surface that already serves it (deep links unchanged).
+ * Every other ADMIN_NAV entry stays reachable under "more tools" in the
+ * shell — nothing is orphaned, and instance-only doors keep their gate,
+ * so a cohort admin never sees them.
+ */
+export interface WorkspaceDoor {
+  href: string;
+  labelKey: string;
+}
+
+export const WORKSPACE_DOORS: WorkspaceDoor[] = [
+  { href: "/admin/dashboard", labelKey: "admin.workspace.overview" },
+  { href: "/admin/content", labelKey: "admin.workspace.content" },
+  { href: "/admin/users", labelKey: "admin.workspace.students" },
+  { href: "/admin/billing", labelKey: "admin.workspace.paid" },
+  { href: "/admin/exams", labelKey: "admin.workspace.exams" },
+  { href: "/admin/cohorts", labelKey: "admin.workspace.settings" },
+];
+
+/** Split the gated nav into workspace doors (in door order, workspace
+ *  labels), the remaining batch-scoped tools, and the System section.
+ *
+ *  System is OUTSIDE the batch workspace (Eyad's decision): general
+ *  AI/settings, analytics, audit and email are instance-wide, super
+ *  admin only for now, and never mixed into a batch's nav or numbers.
+ *  A cohort admin gets no System section at all — the instance-gated
+ *  entries are already absent from their nav, and Settings (their
+ *  personal appearance/language panels) stays under More tools for
+ *  them, while for the super admin it joins System, where its AI and
+ *  instance sections live. */
+export function splitWorkspaceNav(
+  nav: { work: AdminNavItem[]; system: AdminNavItem[] },
+  opts: { instanceAdmin: boolean },
+): {
+  doors: AdminNavItem[];
+  more: AdminNavItem[];
+  system: AdminNavItem[];
+} {
+  const all = [...nav.work, ...nav.system];
+  const byHref = new Map(all.map((item) => [item.href, item]));
+  const doors = WORKSPACE_DOORS.flatMap((door) => {
+    const item = byHref.get(door.href);
+    return item ? [{ ...item, labelKey: door.labelKey }] : [];
+  });
+  const doorHrefs = new Set(doors.map((d) => d.href));
+  const rest = all.filter((item) => !doorHrefs.has(item.href));
+  const isSystem = (item: AdminNavItem) =>
+    item.gate === "instance" || (opts.instanceAdmin && item.href === "/admin/settings");
+  return {
+    doors,
+    more: rest.filter((item) => !isSystem(item)),
+    system: opts.instanceAdmin ? rest.filter(isSystem) : [],
+  };
 }

@@ -90,6 +90,142 @@ support thread at filing — and published-content deletion follows publish
 rights in the row's batch. Config, audit and analytics remain
 instance-only.
 
+### Batch workspace: parity and isolation matrix (Phase 1)
+
+The workspace rule is one equation on every surface: **agent permission
+= admin permission ∩ token scope ∩ allowed (batch, semester) slice ∩
+item ownership**. The seam binds the workspace before any route runs.
+Two selections are tracked separately:
+
+- **Explicit** — the workspace was selected, not guessed: named by
+  `/c/<batch>/…` or `?cohort=<batch>`, the session's active batch when a
+  grant covers it, or a single grant batch pathless (unambiguous). A
+  multi-grant holder pathless and a global/legacy identity's home/active
+  batch are **not** explicit. Every mutating MCP tool except own-data
+  student writes (`sync_write`, `tracker_organize`) requires an explicit
+  workspace — one central gate in the dispatcher (a JSON-RPC batch
+  containing a pathless write refuses whole, before any entry runs), the
+  same gate on the admin-assistant confirm path, and proposal tokens
+  bound to the (batch, semester) they were minted in. A seam-bound
+  request missing the explicit flag fails closed.
+- **Named** — the batch was named in the URL. A named workspace confines
+  even a super admin: content/exam/ticket/people lists, by-id reads and
+  writes, and body cohort ids stay inside that batch. Pathless is the
+  explicitly separate instance/global **read** door; pathless global
+  writes refuse instead of landing in a home/shared fallback.
+
+Selectors refuse rather than guess: `/c/<batch>` combined with a
+different `?cohort=` (including `all`) is `cohort_conflict`; a blank,
+malformed, or phantom (not in the cohorts registry, not grant-covered)
+selector is `cohort_unknown`. A named semester is registry-checked the
+same way (`semester_forbidden` unless it exists under the named batch
+or the caller's grant/membership/history proves that slice; `shared`
+and `default` get no exemption), and a present-but-unusable path
+segment refuses instead of reading as pathless/batch-wide. `?cohort=all` stays a cross-batch read
+view: authoring writes under it refuse (`workspace_required`), by-id
+target writes whose row names its batch keep the established staff-view
+semantics, and instance/people writes (cohort creation, config, billing,
+tokens, AI caps, users, grants, invites, tickets) need no workspace —
+the first-cohort/config chicken-and-egg stays solvable. The panel
+transport strips `cohort=all` on mutations so the seam rule and the UI
+agree. Admin responses echo honestly in `x-osler-cohort`:
+workspace-bound and named-confined people/access writes claim their
+batch (announcements POST and question-flag status/recompute included;
+question-flag settings stay `instance`), truly instance writes echo
+`instance`, target writes under `all` echo `all`, and confined reads
+(tickets, access/semester requests, entitlements, billing access,
+badges, question flags) echo the named batch or `all` pathless.
+
+Named confinement is enforced, not just defaulted: a body cohort id
+outside the named batch refuses on both surfaces — MCP `list_users`
+(body `cohortId` may narrow the pathless door, never override a named
+workspace), get/update/revoke-user (accounts in the named batch only),
+invite mint/revoke, `grant_staff`/`revoke_staff_grant` (the
+null/global spelling included), `create_semester`, access-request
+decide, and the panel twins plus entitlement grant/revoke and the
+paid-access view. Panel tickets, badges, access/semester queues,
+entitlements, users (guest rows hide in a named workspace — guest
+presence has no cohort stamp) and the staff-grants list (global rows
+only on the pathless/all door) all answer for the named batch alone;
+the registry stays the switcher door and stats/overview confine to
+the named batch (the overview drops its instance user total there).
+General AI/System tools — `read_config`/`update_config` (AI settings
+ride the config), `get_audit_trail`, `get_analytics_overview`,
+`get_js_errors`, `list_publish_batches`/`undo_publish_batch` — are
+super-admin instance-door only: they refuse a cohort-admin token and
+refuse even a super admin in a named batch workspace, as do the panel
+AI/System routes (`instance_door_required`, echo `instance`). Access approval
+with no body/request cohort lands in the selected workspace, never
+the config default. A NULL/blank content `cohort_id` is the default
+cohort on every surface (by-id, lists, shelf/overview, badges), and
+panel by-id content byte actions rebind to the row's own
+(batch, semester) prefix, so pathless/`?cohort=all` draft, unpublish
+and delete act on the row batch's bytes, not the caller's home
+prefix.
+
+The legacy global `content_admin` tier (null-cohort grant / `user_scopes`
+row) is represented distinctly (`isGlobalAuthor`): author tier in every
+explicitly named workspace, publish tier nowhere, pathless writes
+refused. Raw/R2 whole-tree surfaces — curriculum write, live hotfix,
+copy/backfill/adopt, manifest rebuilds, article metadata, review
+weight — require whole-batch publish rights; a semester-bound
+batch_admin refuses there even inside their semester. Duplicating a pack
+preserves its semester slice, and hotfix owner healing only syncs an
+owner inside the caller's slice. `create_exam`/`create_invite` with no
+cohort named default to the selected workspace, never the literal
+`default` batch. By-id content tools answer out-of-slice ids exactly
+like missing ones ("Content object not found") — no existence oracle
+naming the owning batch/semester.
+
+| Admin capability | Panel | MCP | Slice rule |
+|---|---|---|---|
+| Content author/review/publish/delete | yes | yes | own-in-author-slice ∪ publish slice; semester pair excludes sibling + batch-wide |
+| Review queue / search / overview counts | yes | yes | same shelf predicate as the content list |
+| Exams + grading | yes | yes | publish pairs via the exam admin routes |
+| People / invites / access requests | yes | yes (batch_admin+) | manage pairs; appoint only from inside the slice |
+| Staff grants / semesters | yes | yes, downward only | never wider than the grantor |
+| Tickets | yes | yes (batch_admin+) | reporter's batch/semester |
+| Curriculum | yes | yes | whole-batch publish tier (semester grant refuses) |
+| Config / audit / analytics | instance only | admin scope only | never a batch token |
+| Announcements, paid entitlements, push, question flags, D1 question banks, social cards, cohort creation | yes | **not yet** | next parity phase; must reuse the panel service layer + pair predicates |
+| Create/promote instance admin, secrets, deploy/migrations, raw SQL/R2 | panel-deliberate / never | never | by design |
+
+Known gaps, in the order they should close:
+
+1. **Token grant dimensions.** A token carries one tier
+   (`student`/`content_admin`/`admin`), no batch/semester binding, no
+   capability scopes (`content:publish`, `entitlements:write`, …), no
+   client binding, and may be permanent; it inherits all of the
+   owner's current grants (re-read per call, so revocation/demotion
+   lands immediately). Next step: nullable `cohort_id`/`semester_id`/
+   capability columns on `api_tokens`, intersected in
+   `verifyApiToken` with the owner's live grants, a default expiry at
+   mint, and the binding shown in Settings → AI agents. Until then a
+   batch_admin token is confined by the owner's grants, and an
+   instance-admin token is a God token for its owner — mint it only
+   for agents trusted with production writes.
+2. **Human approval for destructive/external actions.** Delete and
+   bulk delete have a two-step confirm the agent itself completes;
+   publish/push/bulk grants have no out-of-agent human approval.
+   Next step: a pending-approval record the panel approves, with the
+   tool returning a preview/diff and an approval id.
+3. **Audit dimensions.** Audit rows carry actor/action/target/detail
+   but no cohort/semester/token/result columns, denied MCP attempts
+   are not logged, and audit write failures are swallowed. Next step:
+   add the columns (or a structured detail contract), log refusals in
+   the dispatcher, and surface audit failure on destructive tools.
+4. **Legacy global tiers.** A legacy `user_scopes` content_admin or a
+   null-cohort grant is still global by construction. It no longer
+   authors pathless over MCP (it must name a workspace), but naming
+   any batch still works. Closing this is a data migration to
+   cohort-bound grants, not a code gate.
+5. **Enumeration elsewhere.** Content by-id is indistinguishable;
+   some panel by-id routes still answer 403 vs 404 distinctly.
+6. **Publish batches carry no cohort column.** `list_publish_batches` /
+   undo cannot be confined by row to a named workspace; undo bytes are
+   confined by the workspace bucket prefix, but the batch list itself
+   remains an instance-door surface for admin scope.
+
 ### `admin` — unrestricted (trusted agents only)
 
 A site admin can also mint an **admin**-scoped token from the admin panel.

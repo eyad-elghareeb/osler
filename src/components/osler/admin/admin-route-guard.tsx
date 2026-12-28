@@ -29,7 +29,11 @@ export function AdminRouteGuard({
   const { toast } = useToast();
   const identity = useAdminIdentity();
   const caps = identity.capabilities;
-  const instanceAdmin = caps.manageInstance ?? (caps.manageUsers && isAdminRole(identity.user.role));
+  // A cohort-bound scope is never instance admin, whatever else the
+  // capability map says: System surfaces are super admin only.
+  const instanceAdmin = identity.scope?.global
+    ?? caps.manageInstance
+    ?? (caps.manageUsers && isAdminRole(identity.user.role));
   const allowed =
     (!requireSuperAdmin || instanceAdmin) &&
     (!requireBatchAdmin || instanceAdmin || caps.manageUsers === true);
