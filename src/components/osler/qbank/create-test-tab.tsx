@@ -35,6 +35,8 @@ export function CreateTestTab({
   onSetQuestionLimit,
   initialSourceUid,
   onConsumeInitialSource,
+  initialBankId,
+  onConsumeInitialBank,
   onStartCustomSession,
 }: {
   data: { items: PackEntry[]; trees: Record<string, ContentTreeNode[]> } | null;
@@ -47,6 +49,9 @@ export function CreateTestTab({
   initialSourceUid?: string | null;
   /** Called once the pre-selection has been consumed (so a remount doesn't re-apply it). */
   onConsumeInitialSource?: () => void;
+  /** Id of a question bank tapped in the Content tab — pre-tick it here. */
+  initialBankId?: string | null;
+  onConsumeInitialBank?: () => void;
   /** P2-4: start a custom multi-pack session from a built question pool. */
   onStartCustomSession?: (
     pool: PoolQuestion[],
@@ -602,7 +607,12 @@ export function CreateTestTab({
           {/* D1 banks are sources in this same card: topic selector instead
               of a pack tree, server-graded in the normal quiz view, and
               counted by the shared summary / Start on the right. */}
-          <D1CustomBuilder difficulty={difficulty} onSelectionChange={handleD1Selection} />
+          <D1CustomBuilder
+            difficulty={difficulty}
+            onSelectionChange={handleD1Selection}
+            initialBankId={initialBankId}
+            onConsumeInitialBank={onConsumeInitialBank}
+          />
         </OslerCard>
 
         {/* Test Mode */}
@@ -1075,7 +1085,7 @@ export function CreateTestTab({
                     </div>
                     <div className="flex-1 min-w-0">
                       <span className="text-xs font-medium truncate block">{name}</span>
-                      <span className="text-2xs text-muted-foreground">{t("qbank.banks.title")} · D1</span>
+                      <span className="text-2xs text-muted-foreground">{t("qbank.banks.cardLabel")}</span>
                     </div>
                   </div>
                 ))}
