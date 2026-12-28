@@ -40,5 +40,5 @@ There is no `default` cohort. The chain seeds exactly one row, `shared`
 (`kind = 'instance'`), which owns instance-wide content; the first real batch is
 created by the setup wizard together with the first admin's membership.
 
-Design and open decisions: [`../../docs/cohort-native-schema.md`](../../docs/cohort-native-schema.md)
-and [`../../docs/cohort-native-schema/decisions.md`](../../docs/cohort-native-schema/decisions.md).
+Design and open decisions: [`../../../docs/cohort-native-schema.md`](../../../docs/cohort-native-schema.md)
+and [`../../../docs/cohort-native-schema/decisions.md`](../../../docs/cohort-native-schema/decisions.md).

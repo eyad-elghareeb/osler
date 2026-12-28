@@ -7,8 +7,9 @@ cannot paint until React has booted, restored the session and mounted the onboar
 note says exactly what would have to change for that screen to be in the HTML at first paint, what
 the existing pre-hydration machinery already does, and where the splash is load-bearing.
 
-Source of the numbers: `docs/frontend-performance-alternatives.md` (Lighthouse 12, mobile emulation,
-local static server, cold cache).
+Source of the numbers: Lighthouse 12, mobile emulation, local static server, cold cache
+(the framework-alternatives research note that held the trace was removed in the wave-6
+cleanup; the table below is the record).
 
 ---
 
