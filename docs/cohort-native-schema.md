@@ -278,7 +278,7 @@ CREATE TABLE staff_grants (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   cohort_id TEXT REFERENCES cohorts(id) ON DELETE CASCADE,  -- NULL = every batch
-  semester_id TEXT,  -- NULL = whole batch; else the one semester (migration 0072)
+  semester_id TEXT,  -- NULL = whole batch; else the one semester (migration 0073)
   role TEXT NOT NULL CHECK (role IN ('instance_admin','batch_admin','content_admin')),
   granted_by TEXT, granted_at INTEGER, revoked_at INTEGER, revoked_by TEXT, note TEXT,
   CHECK (role <> 'instance_admin' OR cohort_id IS NULL),

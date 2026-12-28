@@ -236,13 +236,13 @@ async function readAccountScope(
   // membership order the batch guaranteed (primary, then joined, then id).
   // Nothing is cached across requests: a revoked grant or a left batch
   // still takes effect on the very next request.
-  const build = (level: "full" | "pre-0072" | "pre-0070" | "pre-0059" | "legacy") => {
+  const build = (level: "full" | "pre-0073" | "pre-0070" | "pre-0059" | "legacy") => {
     const branches = [
       level === "legacy"
         ? `SELECT 'm' AS tag, cohort_id, role, 0 AS flag, NULL AS semester_id, 0 AS joined_at
              FROM user_cohorts WHERE user_id = ? AND left_at IS NULL`
         : `SELECT 'm' AS tag, cohort_id, role, is_primary AS flag,
-                  ${level === "full" || level === "pre-0072" || level === "pre-0070" ? "semester_id" : "NULL AS semester_id"}, joined_at
+                  ${level === "full" || level === "pre-0073" || level === "pre-0070" ? "semester_id" : "NULL AS semester_id"}, joined_at
              FROM user_cohorts WHERE user_id = ? AND left_at IS NULL`,
       `SELECT 'g', cohort_id, role, 0, ${level === "full" ? "semester_id" : "NULL"}, 0
          FROM staff_grants WHERE user_id = ? AND revoked_at IS NULL`,
@@ -280,9 +280,9 @@ async function readAccountScope(
     // than refusing every scoped request until migrations land.
     if (!/no such (column|table)/i.test(error instanceof Error ? error.message : String(error))) throw error;
     try {
-      // Pre-0072: no staff_grants.semester_id yet; every grant reads
+      // Pre-0073: no staff_grants.semester_id yet; every grant reads
       // whole-batch, which is what its absence already meant.
-      rows = (await build("pre-0072").all<Record<string, unknown>>()).results ?? [];
+      rows = (await build("pre-0073").all<Record<string, unknown>>()).results ?? [];
     } catch (preSemesterGrantError) {
       if (!/no such (column|table)/i.test(preSemesterGrantError instanceof Error ? preSemesterGrantError.message : String(preSemesterGrantError))) throw preSemesterGrantError;
       try {

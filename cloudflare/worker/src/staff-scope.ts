@@ -8,10 +8,10 @@
  *   content_admin   one batch (or global, the legacy tier): authoring there
  *
  * Either cohort-bound tier may narrow to ONE semester of the batch
- * (`semester_id`, migration 0072): a semester admin runs that semester's
+ * (`semester_id`, migration 0073): a semester admin runs that semester's
  * content, people, tickets, entitlements, banks and exams, and nothing
  * of a sibling semester or of the batch-wide slice. `semester_id NULL`
- * is the whole batch, exactly as every pre-0072 grant already meant.
+ * is the whole batch, exactly as every pre-0073 grant already meant.
  * The pair is the unit: `publishPairs`/`managePairs` carry it, and a
  * batch-level question with no semester named is the WHOLE-batch
  * question, which a semester grant never answers — so a gate that has
@@ -447,7 +447,7 @@ export async function loadActorScope(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (/no such column:[^\n]*semester_id\b/i.test(message)) {
-      // Pre-0072: every grant is whole-batch, which is what the column's
+      // Pre-0073: every grant is whole-batch, which is what the column's
       // absence already meant.
       grants = (await read(false).catch(() => null)) ?? [];
     } else if (!/no such table:\s*staff_grants\b/i.test(message)) throw error;

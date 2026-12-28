@@ -791,7 +791,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
             "SELECT id FROM staff_grants WHERE user_id = ? AND role = ? AND revoked_at IS NULL AND ((cohort_id IS NULL AND ? IS NULL) OR cohort_id = ?) AND ((semester_id IS NULL AND ? IS NULL) OR semester_id = ?)",
           ).bind(grant.userId, grant.role, grant.cohortId, grant.cohortId, grant.semesterId, grant.semesterId).first<{ id: string }>();
         } catch (error) {
-          // Pre-0072 the column is absent and every grant is whole-batch;
+          // Pre-0073 the column is absent and every grant is whole-batch;
           // a semester grant cannot be minted there at all.
           if (grant.semesterId || !/no such column:[^\n]*semester_id/i.test(error instanceof Error ? error.message : String(error))) throw error;
           return env.DB.prepare(
@@ -822,7 +822,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
                 AND ((cohort_id IS NULL AND ? IS NULL) OR cohort_id = ?) AND semester_id IS NULL)`,
         ).bind(grantId, grant.userId, grant.cohortId, grant.role, session.user.id, now(), grant.note,
           grant.userId, grant.role, grant.cohortId, grant.cohortId).run().catch(async (error) => {
-          // Pre-0072: no semester column, and every grant is whole-batch.
+          // Pre-0073: no semester column, and every grant is whole-batch.
           if (!/no such column:[^\n]*semester_id/i.test(error instanceof Error ? error.message : String(error))) throw error;
           return env.DB.prepare(
             `INSERT INTO staff_grants (id, user_id, cohort_id, role, granted_by, granted_at, note)

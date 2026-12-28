@@ -287,7 +287,7 @@ export async function notifyAdmins(
           AND ${audienceSql}
         ORDER BY s.id LIMIT ${MAX_ADMIN_SUBSCRIPTIONS}`,
     ).bind(...audienceBinds).all<PushSubscriptionRow & { language: string | null }>();
-    // Pre-0072 database: no semester column, so every grant reads as
+    // Pre-0073 database: no semester column, so every grant reads as
     // whole-batch — the audience this code had before the tier existed.
     const rows = await readRecipients(audience, binds).catch((error) => {
       if (ticketEvent || !/no such column/i.test(String(error))) throw error;

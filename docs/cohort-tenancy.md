@@ -99,7 +99,7 @@ assistant alike:
 | `content_admin` | one cohort, optionally one semester of it (legacy `user_scopes` row = global) | authoring in that slice: own shelf, submit for review; no publishing, no people |
 
 A grant may bind to ONE semester of the batch (`staff_grants.semester_id`,
-migration 0072; `NULL` keeps the historical whole-batch reach, so existing
+migration 0073; `NULL` keeps the historical whole-batch reach, so existing
 grants are unchanged). The actor scope then carries `(cohort, semester)`
 pairs and every surface confines to them: content, exams (stamped from their
 pack, exams migration 0007), question banks, people (students whose current
@@ -559,7 +559,7 @@ written together, and the first session stands in the chosen batch.
 
 Google sign-up carries the same pick: the register form's choice rides
 the OAuth state (`oauth_states.signup_cohort_id` /
-`signup_semester_id`, migration `0072_oauth_state_signup_cohort.sql`)
+`signup_semester_id`, migration `0073_oauth_state_signup_cohort.sql`)
 and the callback re-checks it against the registry before creating the
 account, refusing with `cloudAuthError=cohort` when the pick is missing
 between several batches or no longer on offer. An existing account

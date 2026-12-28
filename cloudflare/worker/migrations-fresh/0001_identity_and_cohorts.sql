@@ -260,7 +260,7 @@ CREATE TABLE staff_grants (
   id         TEXT PRIMARY KEY,
   user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   cohort_id  TEXT REFERENCES cohorts(id) ON DELETE CASCADE,
-  -- NULL = the whole batch; otherwise ONE semester of it (0072). A
+  -- NULL = the whole batch; otherwise ONE semester of it (0073). A
   -- semester-bound grant runs that semester only.
   semester_id TEXT,
   -- 'teacher' is NOT here: teaching is a membership role (what you are in the

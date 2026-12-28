@@ -207,7 +207,7 @@ export interface CohortMembership {
 
 /** A privilege, bound to one batch or (with a null cohort) to all of them.
  *  A cohort-bound grant may narrow further to ONE semester of that batch;
- *  `semesterId: null` (or absent, on rows that predate migration 0072) is
+ *  `semesterId: null` (or absent, on rows that predate migration 0073) is
  *  the whole batch — the historical reach every existing grant keeps. */
 export interface StaffGrant {
   /** null = every batch. */
