@@ -68,6 +68,15 @@ export function buildUpstream(
   body.stream = req.stream;
   if (req.stream) body.stream_options = { include_usage: true };
 
+  if (entry.customBaseUrl) {
+    // The custom base is the destination itself (OpenRouter and kin):
+    // stacking the gateway compat endpoint in front of it would name a
+    // provider the gateway does not know. The base was vetted when the
+    // entry was built (customModelEntry).
+    body.model = entry.model;
+    return { url: `${entry.customBaseUrl}/chat/completions`, model: entry.model, body };
+  }
+
   if (req.gateway) {
     body.model = entry.id;
     return { url: `${gatewayBase(req.gateway)}/compat/chat/completions`, model: entry.id, body };
