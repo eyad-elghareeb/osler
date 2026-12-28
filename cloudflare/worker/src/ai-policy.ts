@@ -5,6 +5,8 @@
 // Keeping them pure is what lets the acceptance tests below prove the rules
 // without a database, a network or a provider.
 
+import { validGatewayBaseUrl } from "./webhook-url";
+
 export type Funding = "student" | "instance";
 /** `off` is a real outcome, not an error: no key anywhere means the feature
  *  does not exist for that student. */
@@ -139,8 +141,44 @@ export interface AiFeatureConfig {
   allowance?: Partial<AiAllowance>;
 }
 
+/** One model on a custom OpenAI-compatible provider (OpenRouter and kin).
+ *  `model` is the provider's own id, which may itself contain slashes
+ *  (`deepseek/deepseek-chat-v3.1`); the config id prefixes the provider:
+ *  `openrouter/deepseek/deepseek-chat-v3.1`. Prices are USD per 1M tokens,
+ *  read from the provider's /models list at discovery time and editable
+ *  afterwards - the caps price with them, so they are the admin's number. */
+export interface AiCustomModel {
+  /** Full config id: `<providerId>/<model>`. */
+  id: string;
+  model: string;
+  label: string;
+  priceIn: number;
+  priceOut: number;
+  priceCachedIn?: number;
+  contextTokens?: number;
+  maxOutputTokens?: number;
+}
+
+export interface AiCustomProvider {
+  /** Slug, never a built-in provider id: it prefixes every model id and
+   *  names the key rows, so it must not shadow a built-in. */
+  id: string;
+  label: string;
+  /** OpenAI-compatible base, e.g. https://openrouter.ai/api/v1 - the
+   *  chat call goes to `<baseUrl>/chat/completions`, discovery to
+   *  `<baseUrl>/models`. Public https only: a payer's key rides there. */
+  baseUrl: string;
+  models: AiCustomModel[];
+}
+
+export const CUSTOM_PROVIDER_ID = /^[a-z][a-z0-9-]{1,31}$/;
+export const MAX_CUSTOM_PROVIDERS = 8;
+export const MAX_CUSTOM_MODELS_PER_PROVIDER = 200;
+
 export interface AiSettings {
   gateway?: { accountId?: string; id?: string } | null;
+  /** Admin-defined OpenAI-compatible providers, beside the built-ins. */
+  customProviders?: AiCustomProvider[];
   /** Provider ids in fallback order. */
   providers?: string[];
   /** Providers a student key may point at. */
@@ -212,8 +250,15 @@ export const AI_MODEL_CATALOG: readonly AiCatalogModel[] = [
  *  decisions fallback) systematically undercounted instance spend. Prices
  *  are per 1M tokens in the mirror above; unknown models price at the
  *  catalog maximum so an unpriced call never records as free. */
-export function estimateCostMicros(modelIds: string[], inputTokens: number, outputTokens: number): number {
-  const known = modelIds.map((id) => catalogModel(id)).filter(Boolean) as AiCatalogModel[];
+export function estimateCostMicros(
+  modelIds: string[],
+  inputTokens: number,
+  outputTokens: number,
+  customProviders?: readonly AiCustomProvider[],
+): number {
+  const known = modelIds
+    .map((id) => catalogModel(id) ?? customCatalogModel(customProviders, id))
+    .filter(Boolean) as AiCatalogModel[];
   // An unknown fallback could be the one that runs: price it at catalog max.
   const pool = known.length && known.length === modelIds.length ? known : [...known, ...AI_MODEL_CATALOG];
   const priceIn = Math.max(...pool.map((m) => m.priceIn));
@@ -240,6 +285,32 @@ export const AI_VOICE_MODELS: readonly { id: string; provider: string }[] = [
 
 export function catalogModel(id: string): AiCatalogModel | null {
   return AI_MODEL_CATALOG.find((entry) => entry.id === id) ?? null;
+}
+
+/** A custom provider's model in catalog shape. Custom models are chat
+ *  only: Decisions grading is Google's endpoint, and a custom base has no
+ *  decisions shape to answer with. */
+export function customCatalogModel(
+  customProviders: readonly AiCustomProvider[] | undefined,
+  id: string,
+): AiCatalogModel | null {
+  for (const provider of customProviders ?? []) {
+    const model = provider.models.find((entry) => entry.id === id);
+    if (model) {
+      return { id: model.id, provider: provider.id, kind: "chat", priceIn: model.priceIn, priceOut: model.priceOut };
+    }
+  }
+  return null;
+}
+
+/** The catalog row a configured model id names, built-in or custom. */
+export function catalogModelFor(settings: AiSettings, id: string): AiCatalogModel | null {
+  return catalogModel(id) ?? customCatalogModel(settings.customProviders, id);
+}
+
+/** Every provider id this instance can name: built-ins plus customs. */
+export function knownProviderIds(settings: AiSettings): string[] {
+  return [...AI_PROVIDERS, ...(settings.customProviders ?? []).map((provider) => provider.id)];
 }
 
 /** Sized against Gemini Flash-Lite's published prices: an explanation is
@@ -372,6 +443,59 @@ export function readCaps(raw: unknown): AiCaps {
   };
 }
 
+/** Tolerant read of the custom-provider list: a malformed row is dropped,
+ *  never half-read - a provider with a bad base must not receive a key, and
+ *  validateAiConfig is where the admin is told. Prices clamp to finite
+ *  non-negative numbers; a model with no usable id is not a model. */
+export function readCustomProviders(raw: unknown): AiCustomProvider[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AiCustomProvider[] = [];
+  const price = (value: unknown): number =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.min(value, 10_000) : 0;
+  for (const entry of raw.slice(0, MAX_CUSTOM_PROVIDERS)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const row = entry as Record<string, unknown>;
+    const id = typeof row.id === "string" ? row.id.trim() : "";
+    const baseUrl = typeof row.baseUrl === "string" ? row.baseUrl.trim().replace(/\/+$/, "") : "";
+    if (!CUSTOM_PROVIDER_ID.test(id) || AI_PROVIDERS.includes(id)) continue;
+    if (out.some((provider) => provider.id === id)) continue;
+    if (!baseUrl || !validGatewayBaseUrl(baseUrl).ok) continue;
+    const models: AiCustomModel[] = [];
+    const rawModels = Array.isArray(row.models) ? row.models : [];
+    for (const rawModel of rawModels.slice(0, MAX_CUSTOM_MODELS_PER_PROVIDER)) {
+      if (!rawModel || typeof rawModel !== "object" || Array.isArray(rawModel)) continue;
+      const modelRow = rawModel as Record<string, unknown>;
+      const model = typeof modelRow.model === "string" ? modelRow.model.trim() : "";
+      if (!model || model.length > 200 || /\s/.test(model)) continue;
+      const fullId = `${id}/${model}`;
+      if (models.some((m) => m.id === fullId)) continue;
+      models.push({
+        id: fullId,
+        model,
+        label: typeof modelRow.label === "string" && modelRow.label.trim() ? modelRow.label.trim().slice(0, 120) : model,
+        priceIn: price(modelRow.priceIn),
+        priceOut: price(modelRow.priceOut),
+        ...(typeof modelRow.priceCachedIn === "number" && Number.isFinite(modelRow.priceCachedIn) && modelRow.priceCachedIn >= 0
+          ? { priceCachedIn: Math.min(modelRow.priceCachedIn, 10_000) }
+          : {}),
+        ...(typeof modelRow.contextTokens === "number" && modelRow.contextTokens > 0
+          ? { contextTokens: Math.floor(modelRow.contextTokens) }
+          : {}),
+        ...(typeof modelRow.maxOutputTokens === "number" && modelRow.maxOutputTokens > 0
+          ? { maxOutputTokens: Math.floor(modelRow.maxOutputTokens) }
+          : {}),
+      });
+    }
+    out.push({
+      id,
+      label: typeof row.label === "string" && row.label.trim() ? row.label.trim().slice(0, 80) : id,
+      baseUrl,
+      models,
+    });
+  }
+  return out;
+}
+
 /** Tolerant read of the `ai` section of the admin config document. Anything
  *  malformed falls back to a default rather than throwing: a bad config must
  *  never take the whole admin panel down. */
@@ -387,6 +511,15 @@ export function readAiSettings(raw: unknown): AiSettings {
   const gateway = source.gateway && typeof source.gateway === "object"
     ? (source.gateway as Record<string, unknown>)
     : null;
+  const defaultAllowanceRaw = source.defaultAllowance && typeof source.defaultAllowance === "object"
+    ? (source.defaultAllowance as Record<string, unknown>)
+    : null;
+  const defaultAllowance: AiAllowance = defaultAllowanceRaw
+    ? {
+        tokensPerDay: num(defaultAllowanceRaw.tokensPerDay, DEFAULT_ALLOWANCE.tokensPerDay),
+        usdPerDay: num(defaultAllowanceRaw.usdPerDay, DEFAULT_ALLOWANCE.usdPerDay),
+      }
+    : DEFAULT_ALLOWANCE;
   const features: Record<string, AiFeatureConfig> = {};
   const rawFeatures = source.features && typeof source.features === "object"
     ? (source.features as Record<string, unknown>)
@@ -412,31 +545,31 @@ export function readAiSettings(raw: unknown): AiSettings {
       cacheTtlSec: typeof override.cacheTtlSec === "number" && override.cacheTtlSec > 0
         ? Math.floor(override.cacheTtlSec)
         : base.cacheTtlSec,
+      // A partial override inherits the missing side from THIS instance's
+      // default allowance, not the factory one: setting only a feature's
+      // token ceiling used to silently reset its dollar ceiling to $0.25.
       allowance: allowanceRaw
         ? {
-            tokensPerDay: num(allowanceRaw.tokensPerDay, DEFAULT_ALLOWANCE.tokensPerDay),
-            usdPerDay: num(allowanceRaw.usdPerDay, DEFAULT_ALLOWANCE.usdPerDay),
+            tokensPerDay: num(allowanceRaw.tokensPerDay, defaultAllowance.tokensPerDay),
+            usdPerDay: num(allowanceRaw.usdPerDay, defaultAllowance.usdPerDay),
           }
         : base.allowance,
     };
   }
-  const defaultAllowanceRaw = source.defaultAllowance && typeof source.defaultAllowance === "object"
-    ? (source.defaultAllowance as Record<string, unknown>)
-    : null;
+  const rateLimit = Math.floor(num(source.studentKeyRateLimitPerMin, DEFAULT_STUDENT_KEY_RATE_LIMIT));
   return {
     gateway: gateway && typeof gateway.accountId === "string" && typeof gateway.id === "string"
       ? { accountId: gateway.accountId.trim(), id: gateway.id.trim() }
       : null,
+    customProviders: readCustomProviders(source.customProviders),
     providers: stringList(source.providers) ?? ["google"],
     studentKeyProviders: stringList(source.studentKeyProviders) ?? ["deepseek", "openai", "google", "workers-ai"],
-    studentKeyRateLimitPerMin: Math.floor(num(source.studentKeyRateLimitPerMin, DEFAULT_STUDENT_KEY_RATE_LIMIT)),
+    // Zero refused every own-key call (count 1 <= cap 0). It is not a
+    // spelling of "no own keys" - studentKeyProviders is - so it reads as
+    // the default, like every other typo'd ceiling here.
+    studentKeyRateLimitPerMin: rateLimit > 0 ? rateLimit : DEFAULT_STUDENT_KEY_RATE_LIMIT,
     logPayloads: source.logPayloads === true,
-    defaultAllowance: defaultAllowanceRaw
-      ? {
-          tokensPerDay: num(defaultAllowanceRaw.tokensPerDay, DEFAULT_ALLOWANCE.tokensPerDay),
-          usdPerDay: num(defaultAllowanceRaw.usdPerDay, DEFAULT_ALLOWANCE.usdPerDay),
-        }
-      : DEFAULT_ALLOWANCE,
+    defaultAllowance,
     caps: readCaps(source.caps),
     features,
     voice: readVoiceSettings(source.voice),
@@ -478,6 +611,36 @@ export function allowanceFor(
   return {
     tokensPerDay: override.tokensPerDay ?? base.tokensPerDay ?? DEFAULT_ALLOWANCE.tokensPerDay,
     usdPerDay: override.usdPerDay ?? base.usdPerDay ?? DEFAULT_ALLOWANCE.usdPerDay,
+  };
+}
+
+/** The two ceilings an instance-funded call is checked against: the
+ *  per-student daily allowance across every feature, and - when the
+ *  feature carries its own - that feature's ceiling against that
+ *  feature's own spend. They used to be one number: the feature's
+ *  allowance compared with the global total, so tutor spend ate grade's
+ *  ceiling and a generous feature allowance quietly raised the global
+ *  one. A paid plan raises the global ceiling only (allowanceForPlan is
+ *  applied by the caller); the feature ceiling is the admin's ration
+ *  for that feature and a plan does not buy past it. */
+export function allowanceChecks(
+  settings: AiSettings,
+  feature: AiFeatureConfig | null,
+): { global: AiAllowance; feature: AiAllowance | null } {
+  const base = settings.defaultAllowance ?? DEFAULT_ALLOWANCE;
+  const global: AiAllowance = {
+    tokensPerDay: base.tokensPerDay ?? DEFAULT_ALLOWANCE.tokensPerDay,
+    usdPerDay: base.usdPerDay ?? DEFAULT_ALLOWANCE.usdPerDay,
+  };
+  const override = feature?.allowance;
+  return {
+    global,
+    feature: override
+      ? {
+          tokensPerDay: override.tokensPerDay ?? global.tokensPerDay,
+          usdPerDay: override.usdPerDay ?? global.usdPerDay,
+        }
+      : null,
   };
 }
 
@@ -680,14 +843,83 @@ export function validateAiConfig(raw: unknown): { ok: true } | { ok: false; erro
     }
     const seen = new Set<string>();
     for (const entry of value) {
-      if (typeof entry !== "string" || !AI_PROVIDERS.includes(entry)) {
-        errors.push(`ai.${field}: unknown provider ${JSON.stringify(entry)} (known: ${AI_PROVIDERS.join(", ")})`);
+      if (typeof entry !== "string" || !knownProviders.includes(entry)) {
+        errors.push(`ai.${field}: unknown provider ${JSON.stringify(entry)} (known: ${knownProviders.join(", ")})`);
       } else if (seen.has(entry)) {
         errors.push(`ai.${field}: provider ${entry} is listed twice`);
       }
       if (typeof entry === "string") seen.add(entry);
     }
   };
+  // Custom providers are validated first: the provider lists and the
+  // feature models below may name them, so the known set has to include
+  // every custom id and model that is itself valid.
+  const customProviders = readCustomProviders(ai.customProviders);
+  if (ai.customProviders !== undefined) {
+    if (!Array.isArray(ai.customProviders)) {
+      errors.push("ai.customProviders must be a list of providers");
+    } else {
+      if (ai.customProviders.length > MAX_CUSTOM_PROVIDERS) {
+        errors.push(`ai.customProviders: at most ${MAX_CUSTOM_PROVIDERS} custom providers`);
+      }
+      const seenIds = new Set<string>();
+      for (const entry of ai.customProviders) {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+          errors.push("ai.customProviders: each provider must be an object");
+          continue;
+        }
+        const row = entry as Record<string, unknown>;
+        const id = typeof row.id === "string" ? row.id.trim() : "";
+        if (!CUSTOM_PROVIDER_ID.test(id)) {
+          errors.push(`ai.customProviders: provider id ${JSON.stringify(row.id)} must be a lowercase slug`);
+          continue;
+        }
+        if (AI_PROVIDERS.includes(id)) {
+          errors.push(`ai.customProviders: "${id}" is a built-in provider and cannot be redefined`);
+        }
+        if (seenIds.has(id)) errors.push(`ai.customProviders: provider "${id}" is listed twice`);
+        seenIds.add(id);
+        const baseUrl = typeof row.baseUrl === "string" ? row.baseUrl.trim() : "";
+        if (!baseUrl || !validGatewayBaseUrl(baseUrl).ok) {
+          errors.push(`ai.customProviders.${id}.baseUrl must be a public https URL without credentials`);
+        }
+        if (row.models !== undefined && !Array.isArray(row.models)) {
+          errors.push(`ai.customProviders.${id}.models must be a list`);
+          continue;
+        }
+        const models = Array.isArray(row.models) ? row.models : [];
+        if (models.length > MAX_CUSTOM_MODELS_PER_PROVIDER) {
+          errors.push(`ai.customProviders.${id}.models: at most ${MAX_CUSTOM_MODELS_PER_PROVIDER} models`);
+        }
+        const seenModels = new Set<string>();
+        for (const rawModel of models) {
+          if (!rawModel || typeof rawModel !== "object" || Array.isArray(rawModel)) {
+            errors.push(`ai.customProviders.${id}.models: each model must be an object`);
+            continue;
+          }
+          const modelRow = rawModel as Record<string, unknown>;
+          const model = typeof modelRow.model === "string" ? modelRow.model.trim() : "";
+          if (!model || model.length > 200 || /\s/.test(model)) {
+            errors.push(`ai.customProviders.${id}.models: a model id is required, without spaces`);
+            continue;
+          }
+          if (seenModels.has(model)) {
+            errors.push(`ai.customProviders.${id}.models: "${model}" is listed twice`);
+          }
+          seenModels.add(model);
+          for (const field of ["priceIn", "priceOut", "priceCachedIn"] as const) {
+            const value = modelRow[field];
+            if (value === undefined && field === "priceCachedIn") continue;
+            if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 10_000) {
+              errors.push(`ai.customProviders.${id}.models.${model}.${field} must be a price per 1M tokens between 0 and 10000`);
+            }
+          }
+        }
+      }
+    }
+  }
+  const knownProviders = [...AI_PROVIDERS, ...customProviders.map((provider) => provider.id)];
+
   providerList("providers", ai.providers);
   providerList("studentKeyProviders", ai.studentKeyProviders);
 
@@ -697,9 +929,12 @@ export function validateAiConfig(raw: unknown): { ok: true } | { ok: false; erro
       return null;
     }
     const id = value.trim();
-    const entry = catalogModel(id);
+    const entry = catalogModel(id) ?? customCatalogModel(customProviders, id);
     if (!entry) {
-      const known = AI_MODEL_CATALOG.filter((m) => m.kind === kind).map((m) => m.id).join(", ");
+      const known = [
+        ...AI_MODEL_CATALOG.filter((m) => m.kind === kind).map((m) => m.id),
+        ...(kind === "chat" ? customProviders.flatMap((provider) => provider.models.map((m) => m.id)) : []),
+      ].join(", ");
       errors.push(`${where}: unknown model "${id}" (known ${kind} models: ${known})`);
       return null;
     }
@@ -845,7 +1080,10 @@ export function validateAiConfig(raw: unknown): { ok: true } | { ok: false; erro
     }
   }
 
-  intField("ai.studentKeyRateLimitPerMin", ai.studentKeyRateLimitPerMin, 0);
+  // At least 1: zero refused every own-key call rather than meaning
+  // "no own keys" (that is studentKeyProviders), so it is refused here
+  // instead of saved and silently enforced as a total block.
+  intField("ai.studentKeyRateLimitPerMin", ai.studentKeyRateLimitPerMin, 1);
   if (ai.logPayloads !== undefined && typeof ai.logPayloads !== "boolean") {
     errors.push("ai.logPayloads must be true or false");
   }

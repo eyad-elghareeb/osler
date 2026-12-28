@@ -39,6 +39,22 @@ export interface ChatRequest {
   /** Prompt and answer bodies in the gateway log. Off unless an admin opted in. */
   logPayloads: boolean;
   plan?: "free" | "paid";
+  /** Custom OpenAI-compatible providers the targets may name, as the
+   *  admin configured them. This worker holds no config, so the rows
+   *  ride with the call and are vetted here before a key is sent. */
+  customProviders?: Array<{
+    id: string;
+    baseUrl: string;
+    models: Array<{
+      model: string;
+      label?: string;
+      priceIn: number;
+      priceOut: number;
+      priceCachedIn?: number;
+      contextTokens?: number;
+      maxOutputTokens?: number;
+    }>;
+  }>;
 }
 
 export interface Usage {
