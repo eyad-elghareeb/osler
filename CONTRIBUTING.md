@@ -162,11 +162,11 @@ comment explaining any non-obvious decision.
 
 ## Licence of contributions
 
-Osler is source-available for non-profit educational use under the Osler
-Educational Source License 1.0 in [`LICENSE`](LICENSE): AGPL-3.0 terms plus an
-additional no-profit restriction. Because of that restriction, it is not pure
-AGPL and is not OSI-approved open source. By submitting a contribution, you
-agree that it may be distributed under those project terms. Do not submit code
-or content you do not have the right to contribute on those terms. Copies
-already obtained under the previous MIT licence retain their MIT rights. See
+Osler is licensed under the standard GNU Affero General Public License version
+3 only (AGPL-3.0-only) in [`LICENSE`](LICENSE). Commercial use and profit are
+allowed under that licence. By submitting a contribution, you agree that it may
+be distributed under AGPL-3.0-only. Do not submit code or content you do not
+have the right to contribute on those terms. Preserve copyright, licence, and
+attribution notices in files you modify. Copies already obtained under the
+previous MIT licence retain their MIT rights. See
 [`docs/licensing.md`](docs/licensing.md). This section is not legal advice.

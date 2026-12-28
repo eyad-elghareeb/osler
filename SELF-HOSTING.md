@@ -1,8 +1,8 @@
 # Self-Hosting Osler
 
-Osler is source-available for non-profit educational self-hosting by a medical school, a residency program, a study group, or an individual educator. Commercial or for-profit operation requires prior written permission. This guide walks you through starting a **complete instance from zero** (frontend + cloud backend + database), then white-labelling it, scaling it out, and keeping it up to date.
+Osler is open source under AGPL-3.0-only and can be self-hosted by a medical school, a residency program, a study group, an individual educator, or a commercial operator. Commercial use and profit are allowed, subject to the AGPL notice, copyleft, and source-offer duties. This guide walks you through starting a **complete instance from zero** (frontend + cloud backend + database), then white-labelling it, scaling it out, and keeping it up to date.
 
-> **Source repository:** <https://github.com/eyad-elghareeb/osler> · **License:** Osler Educational Source License 1.0 (AGPL-3.0 terms plus a no-profit restriction; not pure AGPL or OSI-approved open source) — see [LICENSE](./LICENSE) and [docs/licensing.md](./docs/licensing.md)
+> **Source repository:** <https://github.com/eyad-elghareeb/osler> · **License:** GNU Affero General Public License v3.0 only (AGPL-3.0-only) — see [LICENSE](./LICENSE) and [docs/licensing.md](./docs/licensing.md)
 >
 > [العربية](SELF-HOSTING.ar.md) · English
 >

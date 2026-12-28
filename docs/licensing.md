@@ -1,76 +1,73 @@
 # Osler licensing
 
 Osler code offered from the adoption of this change is licensed under the
-**Osler Educational Source License 1.0** in [`../LICENSE`](../LICENSE).
+**GNU Affero General Public License version 3 only (AGPL-3.0-only)**, in
+[`../LICENSE`](../LICENSE). This is the standard AGPL-3.0 text, with no
+additional non-commercial, educational-use, or no-profit restriction.
 
-That licence combines:
+## Commercial use and profit are allowed
 
-1. the GNU Affero General Public License version 3 (AGPL-3.0) terms; and
-2. additional restrictions limiting use to **non-profit educational purposes**
-   and prohibiting profit.
+AGPL-3.0 permits use for any purpose, including commercial operation and
+profit. You may charge for access, subscriptions, hosting, support, training,
+customisation, or a service built around Osler, subject to the AGPL duties
+below and to any separate terms covering content, dependencies, names, and
+trademarks.
 
-## This is not pure AGPL or approved open source
+## Proper credit and attribution
 
-The additional no-profit restriction is the decisive point. AGPL-3.0 by itself
-permits commercial use and profit. Adding a restriction against profit means
-the combined terms are **not pure AGPL** and are **not OSI-approved open
-source**. Osler should therefore be described as **source-available for
-non-profit educational use**, not simply as AGPL or open source.
+Keep the credit that AGPL-3.0 requires intact:
 
-## What is allowed
+- Preserve copyright notices, licence notices, warranty disclaimers, and the
+  copy of AGPL-3.0 that accompanies Osler.
+- Preserve author-attribution and other reasonable legal notices in the
+  material and in any Appropriate Legal Notices displayed by the program.
+- Mark modified versions prominently as changed, with the relevant date, and
+  do not present a modified or independently operated instance as the official
+  Osler service or as endorsed by the Osler contributors.
+- Keep third-party attribution notices required by [`../NOTICE.md`](../NOTICE.md).
 
-- Personal study and teaching.
-- Non-profit educational self-hosting for students.
-- Modifications, provided they remain under the same terms.
-- Operating a private or invitation-only instance for other people, provided
-  the complete corresponding source for the running version is published and
-  linked prominently from the interface.
-- Collecting from students only documented recovery of actual direct AI/API,
-  hosting, storage, bandwidth, domain, payment-processing, and directly
-  applicable tax costs, with no markup.
+AGPL-3.0 does not let the project add an extra promotional-credit condition
+beyond its notice and attribution requirements. A visible **About** or
+**Source** page that retains the Osler copyright and licence notices and links
+to the corresponding source is the practical way to give proper credit and to
+make the source offer easy to find.
 
-Salaries, development, content production, marketing, management time, and
-general overhead are not recoverable under the cost exception. Any surplus must
-be refunded, credited, or used to reduce the next contribution.
+## Modifications and source offer
 
-## What needs prior written permission
+- If you convey a modified version, license the whole modified work under
+  AGPL-3.0-only, preserve the notices above, and provide the complete
+  Corresponding Source as AGPL-3.0 requires.
+- If you modify Osler and let users interact with the modified version
+  remotely through a computer network, AGPL-3.0 section 13 requires you to
+  prominently offer all those users access to the Corresponding Source of the
+  modified version, at no charge, through some standard or customary means of
+  facilitating copying of software.
+- Do not impose further restrictions on recipients' AGPL rights, and do not
+  use technical measures to prevent them from exercising those rights.
+- Corresponding Source means the program source and the scripts and interface
+  definition files needed to generate, install, and run it. It does not require
+  publishing passwords, API keys, student data, or private educational content.
 
-- Selling Osler, access, subscriptions, hosting, support, training, or
-  customisation.
-- Running Osler for a commercial course, tutoring centre, or other for-profit
-  activity.
-- Bundling Osler with a paid product or using it to attract paying customers.
-- Advertising, sponsorship, affiliate marketing, or sale of data through Osler.
-- Collecting more from students than the documented recoverable costs above.
-
-## Source publication
-
-Distributing a modification or letting anyone else use a private instance
-triggers the source-publication duty in `LICENSE`. Publish the complete
-corresponding source for the version actually running and license modifications
-on the same terms. Passwords, API keys, student data, and private educational
-content do not have to be published.
-
-## Previous MIT copies
+## Previous licence copies
 
 Copies and snapshots already obtained under the previous MIT licence retain
-their MIT rights. This change does not revoke those rights. It governs Osler
-code offered under the new licence from adoption onward, subject to prior
-contributor rights and third-party terms.
+their MIT rights. Copies obtained under any earlier project terms likewise
+retain the rights granted when they were obtained. This change does not revoke
+those rights. It governs Osler code offered under AGPL-3.0-only from adoption
+onward, subject to prior contributor rights and third-party terms.
 
 ## Content, dependencies, and trademarks
 
 Third-party software and fonts remain under their own licences; see
 [`../NOTICE.md`](../NOTICE.md). Educational content may have separate terms and
-is not automatically covered by the code licence. The Osler name and logo are
-not licensed for use as another service's brand, and an independent instance
-must not imply official status or endorsement.
+is not automatically covered by the code licence. AGPL-3.0 does not grant rights
+to use the Osler name or logo as another service's brand, and an independent
+instance must not imply official status or endorsement.
 
 ## Legal status
 
 This page is a plain-language project summary, not legal advice and not a
-substitute for `LICENSE`. The combined licence needs qualified legal review
-before the project relies on it, grants exceptions, or enforces it. In
-particular, review should cover contributor rights, the definition of
-non-profit educational use, cost recovery, and interaction between the
-additional restrictions and AGPL-3.0.
+substitute for [`../LICENSE`](../LICENSE). Qualified legal review is still
+recommended before relying on the licence, granting exceptions, or enforcing
+it, particularly for contributor rights and the boundary between code, content,
+dependencies, and trademarks.
