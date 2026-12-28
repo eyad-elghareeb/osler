@@ -5,6 +5,14 @@ to set it up: the admin app's Deploy page, or GitHub's own settings. The app
 writes the same values to the same places, so either route leaves the repo in
 the same state.
 
+> This page is the **manual** deploy (`deploy.yml`: Pages + Worker, dispatched
+> by hand). A **fork** that wants every push to its `main` to deploy its own
+> Cloudflare instance follows [`fork-deploy.md`](fork-deploy.md)
+> ([Arabic](fork-deploy.ar.md)) instead — same `production` environment,
+> secret and variable names, plus `SITE_URL` doing the addressing. The fork
+> workflow skips itself in this repository, so upstream deploys stay manual
+> exactly as described below.
+
 ## What a deploy needs
 
 | Setting | Scope | Where it lives |

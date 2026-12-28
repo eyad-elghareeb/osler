@@ -9,6 +9,8 @@
  *   node scripts/check-post-deploy.mjs --url https://<frontend> \
  *        --api-url https://<worker>                    # Pages split
  *   npm run check:post-deploy -- --json
+ *   node scripts/check-post-deploy.mjs --url https://<fork-origin> \
+ *        --allow-empty-content --expect-commit <git-sha>   # fork push-deploy
  *
  * Why this exists: a manual TEST deploy once shipped three silent
  * breakages at once — the page downloaded instead of rendering
@@ -28,13 +30,23 @@
  *      by /v1/config, what the app and admin panel show) has courses,
  *      tree nodes and content links. With OSLER_ADMIN_TOKEN in the
  *      environment (never argv), GET /v1/admin/stats must also return
- *      200 with contentCount > 0.
+ *      200 with contentCount > 0. A brand-new fork legitimately has no
+ *      published content yet, so --allow-empty-content (only that flag;
+ *      the default stays strict) turns zero content into a pass. It never
+ *      relaxes the render, health or cloud checks.
+ *   5. With --expect-commit <sha>, /v1/health must report that buildCommit:
+ *      the commit that was pushed is the commit that is serving, not the
+ *      previous deploy still answering.
  *
  * The manual deploy scripts (scripts/deploy-pages.mjs and
  * cloudflare/worker/scripts/deploy.mjs) run this automatically after a
  * successful deploy when OSLER_POST_DEPLOY_URL is set, or when the built
  * config's site.url is the TEST origin; a red check fails the deploy
  * command. Any other manual deploy: run it by hand as the last step.
+ * OSLER_POST_DEPLOY_CHECK=off is the one opt-out, for a caller that runs
+ * this check itself as its own step (the fork push-deploy workflow, which
+ * needs --allow-empty-content and --expect-commit); it is never a way to
+ * skip verification altogether.
  *
  * Exit 0 = deploy verified, 1 = a check failed (printed), 2 = usage.
  * Read-only: only GET requests, no credentials unless the admin token
@@ -112,7 +124,15 @@ export function findBakedCloud(text) {
   return null;
 }
 
-async function checkOnce({ origin, apiOrigin, adminToken, fetchImpl }) {
+/** A reported commit matches the expected one exactly, or as its short form. */
+export function commitMatches(reported, expected) {
+  const a = String(reported ?? "").trim().toLowerCase();
+  const b = String(expected ?? "").trim().toLowerCase();
+  if (!a || !b) return false;
+  return a === b || (a.length >= 7 && b.startsWith(a)) || (b.length >= 7 && a.startsWith(b));
+}
+
+async function checkOnce({ origin, apiOrigin, adminToken, fetchImpl, allowEmptyContent = false, expectCommit = "" }) {
   const passes = [];
   const failures = [];
   const details = {};
@@ -148,13 +168,23 @@ async function checkOnce({ origin, apiOrigin, adminToken, fetchImpl }) {
     const health = await get(fetchImpl, `${apiOrigin}/v1/health`);
     let body = null;
     try { body = JSON.parse(health.text); } catch { /* reported below */ }
-    details.health = { status: health.status, ok: body?.ok === true };
+    const buildCommit = typeof body?.buildCommit === "string" ? body.buildCommit : "";
+    details.health = { status: health.status, ok: body?.ok === true, buildCommit: buildCommit || null };
     if (health.status !== 200) {
       failures.push(`GET /v1/health returned ${health.status}, expected 200`);
     } else if (body?.ok !== true) {
       failures.push(`GET /v1/health did not say ok:true (body: ${health.text.slice(0, 120)})`);
+    } else if (expectCommit && !commitMatches(buildCommit, expectCommit)) {
+      failures.push(
+        `GET /v1/health reports buildCommit ${JSON.stringify(buildCommit || null)}, expected ${expectCommit} — ` +
+          `the previous deploy is still serving (health is edge-cached for 60s, so a fresh deploy may need the retries)`,
+      );
     } else {
-      passes.push(`GET /v1/health is 200 with ok:true`);
+      passes.push(
+        expectCommit
+          ? `GET /v1/health is 200 with ok:true and buildCommit ${buildCommit}`
+          : `GET /v1/health is 200 with ok:true`,
+      );
     }
   } catch (error) {
     failures.push(`GET /v1/health failed: ${error.message}`);
@@ -212,10 +242,14 @@ async function checkOnce({ origin, apiOrigin, adminToken, fetchImpl }) {
     const counts = countCurriculum(config.curriculum);
     details.content = counts;
     if (counts.courses === 0 || counts.treeRoots === 0 || counts.nodes === 0 || counts.links === 0) {
-      failures.push(
+      const zero =
         `published content is zero (courses=${counts.courses}, tree roots=${counts.treeRoots}, ` +
-          `nodes=${counts.nodes}, content links=${counts.links}) — the admin sees an empty instance`,
-      );
+        `nodes=${counts.nodes}, content links=${counts.links})`;
+      if (allowEmptyContent) {
+        passes.push(`${zero} — allowed by --allow-empty-content (a fresh instance before its first publish)`);
+      } else {
+        failures.push(`${zero} — the admin sees an empty instance`);
+      }
     } else {
       passes.push(
         `published content is present (courses=${counts.courses}, nodes=${counts.nodes}, content links=${counts.links})`,
@@ -233,7 +267,7 @@ async function checkOnce({ origin, apiOrigin, adminToken, fetchImpl }) {
       details.adminStats = { status: stats.status, contentCount: body?.contentCount, publishedCount: body?.publishedCount };
       if (stats.status !== 200) {
         failures.push(`GET /v1/admin/stats returned ${stats.status}, expected 200 (admin token rejected?)`);
-      } else if (!(body?.contentCount > 0)) {
+      } else if (!(body?.contentCount > 0) && !allowEmptyContent) {
         failures.push(`admin stats contentCount is ${JSON.stringify(body?.contentCount)} — the admin sees zero content`);
       } else {
         passes.push(`admin stats: contentCount=${body.contentCount}, publishedCount=${body.publishedCount}`);
@@ -268,12 +302,14 @@ export async function runPostDeployCheck({
   retryDelayMs = 4_000,
   fetchImpl = fetch,
   log = () => {},
+  allowEmptyContent = false,
+  expectCommit = "",
 } = {}) {
   const origin = normalizeOrigin(url, "--url");
   const apiOrigin = apiUrl ? normalizeOrigin(apiUrl, "--api-url") : origin;
   let result = null;
   for (let attempt = 1; attempt <= retries + 1; attempt += 1) {
-    result = await checkOnce({ origin, apiOrigin, adminToken, fetchImpl });
+    result = await checkOnce({ origin, apiOrigin, adminToken, fetchImpl, allowEmptyContent, expectCommit });
     if (result.ok || attempt > retries) {
       return { ...result, origin, apiOrigin, attempts: attempt };
     }
@@ -310,6 +346,13 @@ export function postDeployTargetFromEnv({ root = ROOT, env = process.env } = {})
  * the deploy, so nobody reports a broken deploy as done.
  */
 export async function verifyDeployOrFail({ root = ROOT, env = process.env } = {}) {
+  if (env.OSLER_POST_DEPLOY_CHECK === "off") {
+    console.log(
+      "\nPost-deploy check deferred to the caller (OSLER_POST_DEPLOY_CHECK=off): " +
+        "it runs as its own step with --allow-empty-content --expect-commit.",
+    );
+    return 0;
+  }
   const target = postDeployTargetFromEnv({ root, env });
   if (!target) {
     console.log(
@@ -322,6 +365,8 @@ export async function verifyDeployOrFail({ root = ROOT, env = process.env } = {}
   console.log(`\nRunning post-deploy check against ${target.url} …`);
   const result = await runPostDeployCheck({
     ...target,
+    allowEmptyContent: env.OSLER_POST_DEPLOY_ALLOW_EMPTY_CONTENT === "1",
+    expectCommit: env.OSLER_EXPECT_BUILD_COMMIT?.trim() ?? "",
     log: (line) => console.log(`  ${line}`),
   });
   for (const line of result.passes) console.log(`  ok   ${line}`);
@@ -345,11 +390,15 @@ if (invokedDirectly) {
     console.log(`check-post-deploy — verify a manual deploy actually works (read-only).
 Usage: node scripts/check-post-deploy.mjs [--url <frontend-origin>]
        [--api-url <worker-origin>] [--retries <n>] [--json]
+       [--allow-empty-content] [--expect-commit <git-sha>]
 Defaults to the TEST instance (${TEST_ORIGIN}).
 Asserts: / renders as text/html, /v1/health + /v1/config are 200,
 cloud is enabled in the shipped bundle (not local mode), and the
-published content is not zero. OSLER_ADMIN_TOKEN (env only) adds an
-admin-stats probe. Exit 0 = verified, 1 = deploy failed the check.`);
+published content is not zero. --allow-empty-content relaxes only the
+content assertion, for a fresh fork before its first publish; the
+default stays strict. --expect-commit requires /v1/health to report
+that buildCommit. OSLER_ADMIN_TOKEN (env only) adds an admin-stats
+probe. Exit 0 = verified, 1 = deploy failed the check.`);
     process.exit(0);
   }
   const argOf = (name) => {
@@ -365,6 +414,10 @@ admin-stats probe. Exit 0 = verified, 1 = deploy failed the check.`);
     const result = await runPostDeployCheck({
       url: argOf("--url") ?? process.env.OSLER_POST_DEPLOY_URL ?? TEST_ORIGIN,
       apiUrl: argOf("--api-url") ?? process.env.OSLER_POST_DEPLOY_API_URL ?? "",
+      allowEmptyContent:
+        args.includes("--allow-empty-content") ||
+        process.env.OSLER_POST_DEPLOY_ALLOW_EMPTY_CONTENT === "1",
+      expectCommit: argOf("--expect-commit") ?? process.env.OSLER_EXPECT_BUILD_COMMIT ?? "",
       retries,
       log: args.includes("--json") ? () => {} : (line) => console.log(`  ${line}`),
     });

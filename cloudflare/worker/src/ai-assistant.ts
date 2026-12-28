@@ -98,9 +98,14 @@ export const PUBLISH_TOOLS: ReadonlySet<string> = new Set([
   "regenerate_manifest_folder",
   "update_article_metadata",
   "curriculum_write",
+  // Ticket triage follows the batches the actor manages (the ticket
+  // cohort predicate confines every read/write), so it is publish-tier.
+  "list_tickets",
+  "get_ticket",
+  "update_ticket",
 ]);
 
-/** Instance-only tools: config, audit, analytics, tickets. No batch grant
+/** Instance-only tools: config, audit, analytics. No batch grant
  *  reaches these, in the assistant or over MCP. */
 export const INSTANCE_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "read_config",
@@ -108,9 +113,6 @@ export const INSTANCE_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "get_audit_trail",
   "get_analytics_overview",
   "get_js_errors",
-  "list_tickets",
-  "get_ticket",
-  "update_ticket",
   "set_folder_icon",
 ]);
 

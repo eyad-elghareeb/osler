@@ -25,6 +25,11 @@ export function assertRequiredSecret(json, workerName) {
 }
 
 async function workerNameFromConfig() {
+  // A fork deploy may rename the worker for that deploy only
+  // (OSLER_WORKER_NAME, docs/fork-deploy.md); the secret gate must inspect
+  // the worker that will actually receive the deploy, not the committed name.
+  const override = (process.env.OSLER_WORKER_NAME || "").trim();
+  if (override) return override;
   const config = await readFile(path.join(workerRoot, "wrangler.toml"), "utf8");
   const match = config.match(/^\s*name\s*=\s*["']([^"']+)["']/m);
   if (!match) throw new Error("Could not read the Worker name from cloudflare/worker/wrangler.toml.");
@@ -46,6 +51,12 @@ async function selfTest() {
 
 async function main() {
   if (process.argv.includes("--self-test")) return selfTest();
+  if (process.env.OSLER_DEPLOY_DRY_RUN === "1") {
+    // A dry run uploads nothing (deploy.mjs forces wrangler --dry-run), so
+    // there is no deploy for the secret gate to refuse.
+    console.log("Dry run: skipping the GEMINI_ENCRYPTION_KEY gate; nothing will be uploaded.");
+    return;
+  }
   const workerName = await workerNameFromConfig();
   console.log(`Checking ${requiredSecret} in the Wrangler secret list for Worker ${workerName}.`);
   const result = spawnSync(process.execPath, [
