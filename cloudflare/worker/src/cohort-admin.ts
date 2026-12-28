@@ -480,3 +480,100 @@ export async function readGuestCohorts(db: D1Database) {
         .map((s) => ({ id: s.id, slug: s.slug, label: s.label })),
     }));
 }
+
+/* ─────────────────── choosing a batch at signup ─────────────────── */
+
+/**
+ * The register form's view: the batches a new student may enrol
+ * themselves in, with the semesters inside each.
+ *
+ * A batch, not a group: a group cohort (MRCP) is shared content an
+ * admin checks students into, never a home a signup picks. Active and
+ * listed, like the guest picker — but NOT guest-open: creating an
+ * account is not walking in as a guest, and a batch closed to guests
+ * is exactly the one its own students still have to join. Unlisting a
+ * batch (the usual fate of `default` once real batches exist) takes it
+ * off this list without touching anyone already in it.
+ */
+export async function readSignupCohorts(db: D1Database) {
+  const registry = await readCohortRegistry(db);
+  return registry
+    .filter((c) => c.kind === "batch" && c.status === "active" && c.listed)
+    .map((c) => ({
+      id: c.id,
+      label: c.label,
+      semesters: c.semesters
+        .filter((s) => s.status === "active" && s.listed)
+        .map((s) => ({ id: s.id, slug: s.slug, label: s.label })),
+    }));
+}
+
+export type SignupChoicePlan =
+  | { ok: true; cohortId: string; semesterId: string | null }
+  | { ok: false; error: string; code: string };
+
+/**
+ * Where a new account lands, from what the form picked and what is on
+ * offer. Pure, like the checklist plan: the routes read the registry
+ * (and the invite, when one was supplied), this decides.
+ *
+ * - An invite decides. It is the enrolment instruction, so a pick that
+ *   names a different batch or semester refuses rather than quietly
+ *   overriding — or being overridden by — the code.
+ * - No batch on offer (a registry with nothing listed): the pick must
+ *   be absent too, and the account lands in `default`, as every
+ *   registration did before the picker existed.
+ * - Exactly one batch on offer: naming none takes it, so an older
+ *   client on a single-batch instance enrols where the content is.
+ * - Several on offer: naming none refuses. Guessing a student's batch
+ *   is how they end up studying another year's material until an
+ *   admin moves them.
+ * - The semester is the student's to name or leave whole-batch, the
+ *   same shape as the guest picker; a named one must be on offer
+ *   inside the chosen batch.
+ * - A present-but-malformed name refuses instead of reading as absent,
+ *   the rule every scope selector in the Worker follows.
+ */
+export function planSignupChoice(input: {
+  available: Array<{ id: string; semesters: Array<{ id: string }> }>;
+  cohortId: unknown;
+  semesterId: unknown;
+  invite?: { cohortId: string; semesterId: string | null } | null;
+}): SignupChoicePlan {
+  const named = (value: unknown, normalize: (v: unknown) => string | null) => {
+    if (value === undefined || value === null || value === "") return { ok: true as const, value: null };
+    const slug = typeof value === "string" ? normalize(value.trim()) : null;
+    return slug ? { ok: true as const, value: slug } : { ok: false as const, value: null };
+  };
+  const cohort = named(input.cohortId, normalizeCohortId);
+  if (!cohort.ok) return { ok: false, error: "Choose your batch", code: "cohort_invalid" };
+  const semester = named(input.semesterId, normalizeSemesterId);
+  if (!semester.ok) return { ok: false, error: "Choose a semester in your batch", code: "semester_invalid" };
+
+  if (input.invite) {
+    if (cohort.value && cohort.value !== input.invite.cohortId) {
+      return { ok: false, error: "That invite code enrols you in a different batch", code: "cohort_conflict" };
+    }
+    if (semester.value && semester.value !== input.invite.semesterId) {
+      return { ok: false, error: "That invite code enrols you in a different semester", code: "semester_conflict" };
+    }
+    return { ok: true, cohortId: input.invite.cohortId, semesterId: input.invite.semesterId };
+  }
+
+  if (!cohort.value) {
+    if (input.available.length === 0) {
+      if (semester.value) return { ok: false, error: "Choose a semester in your batch", code: "semester_invalid" };
+      return { ok: true, cohortId: "default", semesterId: null };
+    }
+    if (input.available.length > 1) {
+      return { ok: false, error: "Choose your batch", code: "cohort_required" };
+    }
+    cohort.value = input.available[0].id;
+  }
+  const chosen = input.available.find((c) => c.id === cohort.value);
+  if (!chosen) return { ok: false, error: "Choose your batch", code: "cohort_invalid" };
+  if (semester.value && !chosen.semesters.some((s) => s.id === semester.value)) {
+    return { ok: false, error: "Choose a semester in your batch", code: "semester_invalid" };
+  }
+  return { ok: true, cohortId: chosen.id, semesterId: semester.value };
+}

@@ -50,6 +50,7 @@ import {
   startGoogleLogin,
   verifyGuestTurnstile,
   fetchGuestCohorts,
+  fetchSignupCohorts,
   mintGuestCredential,
   type GuestCohortOption,
 } from "@/lib/osler/cloud";
@@ -80,7 +81,7 @@ declare global {
 interface LoginScreenProps {
   onLogin: (username: string) => void;
   /** When set, show the corresponding error banner (e.g. Google OAuth failure). */
-  cloudAuthError?: "google" | "email_claimed" | "invite";
+  cloudAuthError?: "google" | "email_claimed" | "invite" | "cohort";
   /** Hide the guest entry (used by the admin panel — guests have no role). */
   hideGuest?: boolean;
   /** Same-origin absolute URL Google returns to (lets /admin round-trip). */
@@ -144,6 +145,15 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
   // a box nobody has to fill.
   const [inviteNeeded, setInviteNeeded] = React.useState(false);
   const [inviteCode, setInviteCode] = React.useState("");
+  // The batch a new account enrols in, picked on the register form.
+  // Loaded when the form first opens; empty (no listed batches, or an
+  // older Worker) hides the picker and registration lands in the
+  // default batch as it always did. One batch arrives pre-picked;
+  // several start unpicked so the student actually chooses.
+  const [signupCohorts, setSignupCohorts] = React.useState<GuestCohortOption[]>([]);
+  const [signupCohortsLoaded, setSignupCohortsLoaded] = React.useState(false);
+  const [signupCohort, setSignupCohort] = React.useState("");
+  const [signupSemester, setSignupSemester] = React.useState("");
   const [accessOpen, setAccessOpen] = React.useState(false);
   const [accessEmail, setAccessEmail] = React.useState("");
   const [accessNote, setAccessNote] = React.useState("");
@@ -224,6 +234,25 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
     });
     return () => { cancelled = true; };
   }, [guestDialogOpen, cloudActive]);
+
+  const loadSignupCohorts = React.useCallback(async () => {
+    const rows = await fetchSignupCohorts();
+    setSignupCohorts(rows);
+    setSignupCohortsLoaded(true);
+    // A pick the fresh list no longer offers is dropped, and a single
+    // batch on offer arrives pre-picked — there is no choice to make.
+    setSignupCohort((prev) =>
+      rows.some((row) => row.id === prev) ? prev : rows.length === 1 ? rows[0].id : "",
+    );
+    setSignupSemester((prev) =>
+      rows.some((row) => row.semesters.some((semester) => semester.id === prev)) ? prev : "",
+    );
+  }, []);
+
+  React.useEffect(() => {
+    if (!cloudActive || cloudMode !== "register" || signupCohortsLoaded) return;
+    void loadSignupCohorts();
+  }, [cloudActive, cloudMode, signupCohortsLoaded, loadSignupCohorts]);
 
   const handleGuestContinue = async () => {
     const name = guestName.trim();
@@ -341,6 +370,12 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
     if (cloudAuthError === "email_claimed" || params.get("cloudAuthError") === "email_claimed") {
       setCloudError(t("login.googleEmailClaimed"));
     }
+    if (cloudAuthError === "cohort" || params.get("cloudAuthError") === "cohort") {
+      // Google creation refused for want of a batch: land on the
+      // register form, where the picker is, not the sign-in form.
+      setCloudMode("register");
+      setCloudError(t("login.googleBatchNeeded"));
+    }
     // If a stored cloud session died (revoked / expired beyond the refresh
     // grace), tell the user why they're back on the login screen instead of
     // silently dropping them to a local-only account.
@@ -456,10 +491,16 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
     if (cloudMode === "register") {
       if (!passwordConfirm) errors.passwordConfirm = t("login.fieldRequired");
       else if (passwordConfirm !== password) errors.passwordConfirm = t("login.passwordMismatch");
+      // Several batches on offer and no invite code deciding: the
+      // student chooses, here, instead of the server guessing.
+      if (signupCohorts.length > 1 && !inviteCode.trim() && !signupCohort) {
+        errors.cohort = t("login.signupBatchRequired");
+      }
     }
     if (cloudMode === "code" && codeSent && !/^\d{6}$/.test(code)) errors.code = t("login.codeInvalid");
     // Field key -> the control's id, in the order the fields appear.
     const order: Array<[string, string]> = [
+      ["cohort", "signup-cohort"],
       ["email", "email"],
       ["username", "username"],
       ["password", "password"],
@@ -500,6 +541,10 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             password,
             turnstileToken: turnstileToken || undefined,
             inviteCode: inviteCode.trim() || undefined,
+            // The code decides when one is supplied; the pick travels
+            // only on the open path it was made for.
+            cohortId: !inviteCode.trim() && signupCohort ? signupCohort : undefined,
+            semesterId: !inviteCode.trim() && signupSemester ? signupSemester : undefined,
           });
           if (!("token" in res) || !res.token) {
             // Email signup verifies before its first session: land on the
@@ -573,6 +618,22 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
           // had no usable code. Ask for one instead of repeating the error.
           setInviteNeeded(true);
           setCloudError(inviteCode.trim() ? t("login.inviteInvalid") : t("login.inviteNeeded"));
+          haptic("warning");
+        } else if (
+          error instanceof CloudApiError &&
+          (error.code === "cohort_required" || error.code === "cohort_invalid" ||
+            error.code === "cohort_conflict" || error.code === "semester_invalid" ||
+            error.code === "semester_conflict")
+        ) {
+          // The registry moved under the form (a batch archived, the
+          // list never loaded): refresh the picker and say which fix
+          // applies instead of a generic invalid-details line.
+          setCloudError(
+            error.code === "cohort_required" ? t("login.signupBatchRequired")
+            : error.code === "cohort_conflict" || error.code === "semester_conflict" ? t("login.signupBatchConflict")
+            : t("login.signupBatchInvalid"),
+          );
+          void loadSignupCohorts();
           haptic("warning");
         } else if (error instanceof CloudApiError && error.code === "email_unverified") {
           // Correct password, unverified address: the server already sent a
@@ -715,6 +776,59 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                 className="w-full h-10 px-3 bg-background border border-border-strong rounded-md font-mono text-sm tracking-wider outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
               />
               {!inviteNeeded && <p className="mt-1 text-xs text-muted-foreground">{t("login.inviteCodeHint")}</p>}
+            </div>
+          )}
+
+          {/* The batch this account enrols in. Hidden when a code is in
+              hand — the code already names its batch and semester —
+              and when the instance lists no batches at all. */}
+          {cloudMode === "register" && cloudActive && signupCohorts.length > 0 && !inviteCode.trim() && (
+            <div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className={signupCohorts.find((row) => row.id === signupCohort)?.semesters.length ? undefined : "col-span-2"}>
+                  <label htmlFor="signup-cohort" className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                    {t("login.signupBatch")}
+                  </label>
+                  <select
+                    id="signup-cohort"
+                    value={signupCohort}
+                    onChange={(e) => { haptic("selection"); setSignupCohort(e.target.value); setSignupSemester(""); }}
+                    aria-invalid={fieldErrors.cohort ? true : undefined}
+                    aria-describedby={fieldErrors.cohort ? "signup-cohort-error" : "signup-cohort-hint"}
+                    className={cn("mt-1.5 w-full h-11 px-3 bg-background border border-border-strong rounded-md text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20", fieldErrors.cohort && "border-destructive")}
+                  >
+                    {signupCohorts.length > 1 && (
+                      <option value="">{t("login.signupBatchPlaceholder")}</option>
+                    )}
+                    {signupCohorts.map((row) => (
+                      <option key={row.id} value={row.id}>{row.label}</option>
+                    ))}
+                  </select>
+                </div>
+                {signupCohorts.find((row) => row.id === signupCohort)?.semesters.length ? (
+                  <div>
+                    <label htmlFor="signup-semester" className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                      {t("login.guestSemester")}
+                    </label>
+                    <select
+                      id="signup-semester"
+                      value={signupSemester}
+                      onChange={(e) => { haptic("selection"); setSignupSemester(e.target.value); }}
+                      className="mt-1.5 w-full h-11 px-3 bg-background border border-border-strong rounded-md text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                    >
+                      <option value="">{t("login.guestSemesterNone")}</option>
+                      {(signupCohorts.find((row) => row.id === signupCohort)?.semesters ?? []).map((semester) => (
+                        <option key={semester.id} value={semester.id}>{semester.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
+              </div>
+              {fieldErrors.cohort ? (
+                <p id="signup-cohort-error" role="alert" className="text-xs text-destructive mt-1">{fieldErrors.cohort}</p>
+              ) : (
+                <p id="signup-cohort-hint" className="mt-1 text-xs text-muted-foreground">{t("login.signupBatchHint")}</p>
+              )}
             </div>
           )}
 
@@ -1018,7 +1132,21 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
               size="lg"
               onClick={() => {
                 haptic("selection");
-                startGoogleLogin(googleReturnTo, inviteCode.trim() || undefined);
+                // Creating an account through Google owes the same batch
+                // pick as the form; signing in to an existing one does not.
+                if (cloudMode === "register" && signupCohorts.length > 1 && !inviteCode.trim() && !signupCohort) {
+                  setFieldErrors({ cohort: t("login.signupBatchRequired") });
+                  setCloudError(t("login.googleBatchNeeded"));
+                  document.getElementById("signup-cohort")?.focus();
+                  return;
+                }
+                startGoogleLogin(
+                  googleReturnTo,
+                  inviteCode.trim() || undefined,
+                  cloudMode === "register" && !inviteCode.trim()
+                    ? { cohortId: signupCohort || undefined, semesterId: signupSemester || undefined }
+                    : undefined,
+                );
               }}
               className="w-full gap-2 text-[13px] font-medium"
             >
