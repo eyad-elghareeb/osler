@@ -75,6 +75,8 @@ output/playwright
 .playwright-cli
 .cortexkit/.gitignore
 screenshots
+!docs/assets/screenshots/
+!docs/assets/screenshots/**
 .eslintcache
 
 # Q-Bank Lite prototype artifacts
