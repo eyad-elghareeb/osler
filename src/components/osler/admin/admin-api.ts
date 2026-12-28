@@ -2204,6 +2204,15 @@ export interface AdminInstanceHealth {
   version: string | null;
   database: { ok: boolean; users: number | null; invites: number | null };
   storage: { ok: boolean; bound: boolean };
+  /** The exams database against its migrations. Optional: a Worker that
+   *  predates the probe omits it, and the panel reads that as unknown.
+   *  `checked: false` means no exams database is bound at all. */
+  examsSchema?: {
+    ok: boolean;
+    checked: boolean;
+    divergences: Array<{ kind: "table" | "column"; table: string; column?: string; migration: string }>;
+    error?: string;
+  };
   now: number;
 }
 
@@ -2348,6 +2357,9 @@ export interface AdminPublishBatchResult {
   remaining: number;
   complete: boolean;
   categories: string[];
+  /** The files moved but a category manifest could not be rebuilt.
+   *  Optional: a Worker that predates the field omits it. */
+  manifestStale?: boolean;
 }
 
 export interface AdminPublishBatch {
@@ -2368,7 +2380,12 @@ export interface AdminUndoResult {
   restored: string[];
   deleted: string[];
   conflicts: Array<{ dstKey: string; reason?: "changed_since_batch" | "missing_now" }>;
-  skipped: Array<{ dstKey: string; reason?: string }>;
+  skipped: Array<{ dstKey: string; reason?: "already_undone" | "nothing_published" }>;
+  /** Categories whose manifest was rebuilt, and whether a rebuild failed:
+   *  the files are back but the tree needs a retry. Optional for an older
+   *  Worker. */
+  categories?: string[];
+  manifestStale?: boolean;
   remaining: number;
   complete: boolean;
 }

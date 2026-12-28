@@ -1,5 +1,11 @@
 # What changed since main
 
+> **Archive.** This directory is a fixed historical record of one
+> `main`→`dev` range (see the range named below), kept for upgrade
+> archaeology. It is not current documentation: for how Osler works now,
+> start at [`../README.md`](../README.md). Files named here may since have
+> been renamed or removed.
+
 This directory records every change between `main` (`acfdc616`, "fix(written):
 restore list markers in the markdown preview") and one commit on `dev`.
 
