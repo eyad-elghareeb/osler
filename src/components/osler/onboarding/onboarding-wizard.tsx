@@ -49,6 +49,22 @@ export function OnboardingWizard({ onComplete }: { onComplete: () => void }) {
   const total = STEPS.length;
   const isLast = index === total - 1;
   const Step = STEPS[index];
+  const stepRef = React.useRef<HTMLDivElement>(null);
+  const mountedRef = React.useRef(false);
+
+  // Move focus to the new step on every step change (never on first mount):
+  // the Continue/Back/Skip button otherwise keeps focus while the card
+  // swaps underneath it, so a screen reader announces nothing new and the
+  // next Tab leaves the wizard instead of reaching the step's own controls.
+  // The group label carries "Step X of 10"; Tab then walks the step in
+  // reading order and lands on Back/Continue last.
+  React.useEffect(() => {
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      return;
+    }
+    stepRef.current?.focus();
+  }, [index]);
 
   // Precache full site in background while the user steps through onboarding
   React.useEffect(() => {
@@ -152,7 +168,15 @@ export function OnboardingWizard({ onComplete }: { onComplete: () => void }) {
             </div>
 
             <div className="bg-card border border-border rounded-xl p-6 shadow-e1">
-              <Motion.div key={index} {...slide}>
+              <Motion.div
+                key={index}
+                ref={stepRef}
+                tabIndex={-1}
+                role="group"
+                aria-label={t("onboarding.progress", { current: index + 1, total })}
+                className="outline-none"
+                {...slide}
+              >
                 <Step />
               </Motion.div>
             </div>
