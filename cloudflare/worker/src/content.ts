@@ -581,7 +581,11 @@ export async function publishContentObject(env: Env, objectId: string, reviewerI
   await r2Put(env, r2Published(obj.r2_key_base), draft);
   // Queue the "new content" push event (deduplicated per object per
   // day, fanned out by the hourly cron once enabled). Best-effort.
-  if (obj.status !== "published" && !opts?.silent && !(obj.semester_id ?? env.SEMESTER)) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), cohortId: obj.cohort_id ?? null });
+  // The event carries the pack's own (cohort, semester) slice: a
+  // semester pack announces to that semester only, a batch-wide pack
+  // (semester NULL) to the whole batch. The row is the authority —
+  // env.SEMESTER is only the workspace the publisher was standing in.
+  if (obj.status !== "published" && !opts?.silent) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), cohortId: typeof obj.cohort_id === "string" && obj.cohort_id ? obj.cohort_id : cohortOf(env), semesterId: obj.semester_id ?? null });
   return { ok: true, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsCopied: pub.assets.written.length, assetsFailed: pub.assets.failed.length, assetsTruncated: pub.assets.truncated, assetsSkipped: pub.assets.skipped.length, assetsFailedKeys: pub.assets.failed.map((f) => f.key) };
 }
 

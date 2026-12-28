@@ -465,19 +465,33 @@ export async function fanOut(
 /** Queue a content/exam-published event for the hourly fan-out.
  *  Deduplicated by key; a re-publish of the same object within the
  *  same day does not notify twice. Best-effort: publishing must never
- *  fail because notifications did. */
+ *  fail because notifications did.
+ *
+ *  The event carries its (cohort, semester) slice (migration 0076):
+ *  a semester-stamped pack announces to that semester only, a
+ *  batch-wide pack (semester NULL) to the whole batch. On a
+ *  pre-0076 database a batch-wide event still queues in the old
+ *  shape, but a semester event queues nothing — falling back to a
+ *  cohort-only row would fan it out to sibling semesters. */
 export async function queueContentPublished(
   env: PushEnv,
-  event: { objectId: string; title: string; cohortId?: string | null },
+  event: { objectId: string; title: string; cohortId?: string | null; semesterId?: string | null },
 ): Promise<void> {
   if (!pushConfigured(env)) return;
   const day = new Date(now()).toISOString().slice(0, 10);
-  await env.DB.prepare(
-    "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, cohort_id, created_at) VALUES (?, 'content', ?, ?, '/', ?, ?)",
-  )
-    .bind(`content:${event.objectId}:${day}`, "New content published", event.title.slice(0, 160), event.cohortId ?? null, now())
-    .run()
-    .catch(() => {});
+  const semesterId = event.semesterId?.trim() || null;
+  const binds = [
+    `content:${event.objectId}:${day}`, "New content published",
+    event.title.slice(0, 160), event.cohortId ?? null,
+  ];
+  const queued = await env.DB.prepare(
+    "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, cohort_id, semester_id, created_at) VALUES (?, 'content', ?, ?, '/', ?, ?, ?)",
+  ).bind(...binds, semesterId, now()).run().catch(() => null);
+  if (!queued && semesterId === null) {
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, cohort_id, created_at) VALUES (?, 'content', ?, ?, '/', ?, ?)",
+    ).bind(...binds, now()).run().catch(() => {});
+  }
 }
 
 /** Queue a new-exam event. Exams are created already "active" (there is
@@ -514,10 +528,10 @@ export async function queueExamPublished(
 }
 
 /** Keep a not-yet-sent exam announcement in step with admin edits
- *  (title, cohort, open instant). A sent event is history and is never
- *  rewritten; a missing event (push was unconfigured at creation) is
- *  queued fresh so configuring VAPID before the exam opens still
- *  announces it. */
+ *  (title, cohort, semester, open instant). A sent event is history
+ *  and is never rewritten; a missing event (push was unconfigured at
+ *  creation) is queued fresh so configuring VAPID before the exam
+ *  opens still announces it. */
 export async function syncExamPublished(
   env: PushEnv,
   event: { examId: string; title: string; cohortId?: string | null; semesterId?: string | null; availableFrom?: number | null },
@@ -536,9 +550,16 @@ export async function syncExamPublished(
   const semesterId = event.semesterId?.trim() || null;
   const updated = await env.DB.prepare(
     "UPDATE push_events SET body = ?, cohort_id = ?, semester_id = ?, created_at = CASE WHEN ? > ? THEN ? WHEN created_at > ? THEN ? ELSE created_at END WHERE event_key = ? AND sent_at IS NULL AND claimed_at IS NULL",
-  ).bind(event.title.slice(0, 160), event.cohortId ?? null, semesterId, opensAt, stamp, opensAt, stamp, stamp, `exam:${event.examId}`).run().catch(async () => {
-    // Pre-0076: only a batch-wide sync may use the old shape.
-    if (semesterId !== null) return null;
+  ).bind(event.title.slice(0, 160), event.cohortId ?? null, semesterId, opensAt, stamp, opensAt, stamp, stamp, `exam:${event.examId}`).run().catch(async (error) => {
+    if (!/no such column:[^\n]*semester_id/i.test(error instanceof Error ? error.message : String(error))) return null;
+    // Pre-0076: only a batch-wide sync may use the old shape. A
+    // semester sync cannot narrow a pending cohort-wide row, so it
+    // tombstones it instead of leaving the sibling leak queued;
+    // the fresh queue below then fail-closes the same way.
+    if (semesterId !== null) {
+      await dropExamPublished(env, event.examId);
+      return null;
+    }
     return env.DB.prepare(
       "UPDATE push_events SET body = ?, cohort_id = ?, created_at = CASE WHEN ? > ? THEN ? WHEN created_at > ? THEN ? ELSE created_at END WHERE event_key = ? AND sent_at IS NULL AND claimed_at IS NULL",
     ).bind(event.title.slice(0, 160), event.cohortId ?? null, opensAt, stamp, opensAt, stamp, stamp, `exam:${event.examId}`).run().catch(() => null);
@@ -760,8 +781,21 @@ async function queueDueReminders(env: PushEnv, ledger: PushLedger, sends: number
  *  eligible even when their account's home cohort is another batch
  *  — same rule as the realtime content poke. The home-cohort clause
  *  stays only for accounts with no membership row in that cohort (a
- *  left row is a removal, not a recipient); the fallback query
- *  covers instances where user_cohorts does not exist yet. */
+ *  left row is a removal, not a recipient); the fallback queries
+ *  cover instances where user_cohorts does not exist yet.
+ *
+ *  A semester event (migration 0076) narrows that audience to the
+ *  students whose CURRENT pointer in the batch sits in the event's
+ *  semester: the membership pointer first, the legacy
+ *  users.semester_id mirror only where the pointer is unset or no
+ *  membership row exists (staff-scope's targetInSemester rule).
+ *  History does not count — having opened a semester
+ *  (user_semesters) is not being in it — so a sibling-semester
+ *  student never hears about the other semester's content or exam.
+ *  Semester NULL is batch-wide and keeps the whole-batch audience.
+ *  The slice is judged at fan-out time, not queue time, so a
+ *  student who moved semesters since the publish is judged by
+ *  where they sit now; subscriptions carry no semester dimension. */
 async function recipientPage(
   env: PushEnv,
   event: PendingEvent,
@@ -769,11 +803,10 @@ async function recipientPage(
   limit: number,
   ledger: PushLedger,
 ): Promise<(PushSubscriptionRow & { language: string | null })[] | null> {
-  // A semester event reaches only students whose pointer in that
-  // batch sits in the event's semester (membership row first, the
-  // legacy home pointer only when no membership row exists) — the
-  // same slice the exam list/start now gate on. NULL is batch-wide.
   const semesterId = event.semester_id?.trim() || null;
+  // Targeted events (reminders) still honour a cohort/semester
+  // restriction when one is set, and the users join drops orphaned
+  // subscription/preference rows whose account is gone.
   const targeted = event.user_id ? "s.user_id = ? AND " : "";
   const query = (membership: boolean, semester: boolean) => env.DB.prepare(
     `SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth, p.language FROM push_subscriptions s
@@ -784,8 +817,10 @@ async function recipientPage(
        AND (? IS NULL OR (u.cohort_id = ?${membership ? `
         AND NOT EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ?)) OR EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ? AND uc.left_at IS NULL)` : ")"})${semester ? `
        AND (? IS NULL OR ${membership
-         ? `EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ? AND uc.left_at IS NULL AND uc.semester_id = ?)
-            OR (u.cohort_id = ? AND u.semester_id = ? AND NOT EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ?))`
+         ? `EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ? AND uc.left_at IS NULL
+              AND (uc.semester_id = ? OR (uc.semester_id IS NULL AND u.semester_id = ?)))
+            OR (u.cohort_id = ? AND u.semester_id = ?
+              AND NOT EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = u.id AND uc.cohort_id = ?))`
          : `(u.cohort_id = ? AND u.semester_id = ?)`})` : ""}
      ORDER BY s.id LIMIT ?`,
   );
@@ -796,7 +831,7 @@ async function recipientPage(
     event.cohort_id, event.cohort_id,
     ...(membership ? [event.cohort_id, event.cohort_id] : []),
     ...(semester ? (membership
-      ? [semesterId, event.cohort_id, semesterId, event.cohort_id, semesterId, event.cohort_id]
+      ? [semesterId, event.cohort_id, semesterId, semesterId, event.cohort_id, semesterId, event.cohort_id]
       : [semesterId, event.cohort_id, semesterId]) : []),
     limit,
   ];
@@ -805,7 +840,8 @@ async function recipientPage(
       .all<PushSubscriptionRow & { language: string | null }>();
   // Fallbacks cover pre-membership / pre-semester-column instances.
   // A semester event never falls back to the unscoped query: if the
-  // slice cannot be expressed, it sends to nobody this run.
+  // slice cannot be expressed, it sends to nobody this run rather
+  // than to the whole batch.
   let page = await attempt(true, true).catch(() => null);
   if (!page && semesterId === null) { ledger.used += 1; page = await attempt(true, false).catch(() => null); }
   if (!page) { ledger.used += 1; page = await attempt(false, true).catch(() => null); }
@@ -891,7 +927,9 @@ export async function runPushCron(
        ${keyset ? "AND ((kind = 'review') > ? OR ((kind = 'review') = ? AND (created_at > ? OR (created_at = ? AND event_key > ?))))" : ""}
      ORDER BY (kind = 'review') ASC, created_at ASC, event_key ASC LIMIT ?`,
   ).bind(now(), now() - FANOUT_LEASE_MS, now() - 48 * 3600 * 1000, now() - 6 * 3600 * 1000, ...(keyset ? [keyset.review, keyset.review, keyset.createdAt, keyset.createdAt, keyset.eventKey] : []), pendingLimit).all<PendingEvent & { created_at: number }>();
-  // Pre-0076 rows carry no semester slice to honour.
+  // Pre-0076 rows carry no semester slice to honour (and semester
+  // events fail closed at queue time there, so nothing pending can
+  // leak across semesters through this fallback).
   const pending: { results?: Array<PendingEvent & { created_at: number }> } | null =
     await pendingQuery(true).catch(() => { ledger.used += 1; return pendingQuery(false).catch(() => null); });
   const pendingRows: Array<PendingEvent & { created_at: number }> = pending?.results ?? [];
