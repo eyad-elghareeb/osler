@@ -18,6 +18,25 @@ const TABS = [
   { name: /^dashboard$/i, path: "/" },
 ];
 
+
+// The admin entrance lives inside the profile menu and nowhere else in the
+// chrome, so a screenshot of the app shows no admin affordance. These flows
+// pin who sees it: staff roles at once, a scoped staff-grant holder through
+// the lazy capability probe, a student never.
+async function openProfileMenu(page, name = /^profile\s*\(/i) {
+  const avatar = page.getByRole("button", { name }).first();
+  await avatar.waitFor({ timeout: 60_000 });
+  await avatar.click({ timeout: 15_000 });
+  const menu = page.getByRole("menu").first();
+  await menu.waitFor({ timeout: 15_000 });
+  return { avatar, menu };
+}
+
+async function assertNoAdminChrome(page) {
+  const links = await page.locator('a[href="/admin"], a[href="/admin/"]').count();
+  if (links) throw new Error(`${links} /admin link(s) in the chrome before the profile menu opens`);
+}
+
 export const shellSpec = {
   name: "shell",
   role: "student",
@@ -400,6 +419,107 @@ export const shellSpec = {
         });
         if (after === before) throw new Error(`bookmark label never changed ("${before}")`);
         return `"${before}" -> "${after}", still on the library list`;
+      },
+    },
+    {
+      name: "admin reaches the panel from the profile menu, with no shield in the chrome",
+      covers: ["/"],
+      route: "/",
+      role: "admin",
+      async run({ page, visit }) {
+        await visit(page, "/", { timeout: 180_000 });
+        await assertNoAdminChrome(page);
+        const { avatar, menu } = await openProfileMenu(page);
+        const entry = menu.getByRole("menuitem", { name: "Admin panel" });
+        await entry.waitFor({ timeout: 15_000 });
+        // Keyboard reaches it like every other entry: reopen, typeahead, Enter.
+        await page.keyboard.press("Escape");
+        await avatar.focus();
+        await page.keyboard.press("Enter");
+        await page.getByRole("menu").first().waitFor({ timeout: 15_000 });
+        await page.keyboard.press("a");
+        await page.waitForFunction(
+          () => /Admin panel/.test(document.activeElement?.textContent ?? ""),
+          null,
+          { timeout: 15_000 },
+        );
+        await page.keyboard.press("Enter");
+        await page.waitForURL((u) => /^\/admin\/?$/.test(u.pathname), { timeout: 60_000 });
+        return "no chrome shield; menu entry focused by typeahead and Enter landed on /admin";
+      },
+    },
+    {
+      name: "a student never sees the admin entry (mobile)",
+      covers: ["/"],
+      route: "/",
+      role: "student",
+      viewport: { width: 390, height: 844 },
+      overrides: {
+        // The real Worker refuses a student at the admin namespace gate.
+        "/admin/me": (route) => route.fulfill({
+          status: 403,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Forbidden" }),
+        }),
+      },
+      async run({ page, visit }) {
+        await visit(page, "/", { timeout: 180_000 });
+        await assertNoAdminChrome(page);
+        const { menu } = await openProfileMenu(page);
+        if (!(await menu.getByRole("menuitem").count())) {
+          throw new Error("the profile menu opened with no items");
+        }
+        // Give the lazy capability probe its chance to answer before
+        // asserting the entry is absent.
+        await page.waitForTimeout(1_500);
+        if (await menu.getByRole("menuitem", { name: "Admin panel" }).count()) {
+          throw new Error("a student was offered the admin panel entry");
+        }
+        return "student menu carries no admin entry after the probe answers 403";
+      },
+    },
+    {
+      name: "a scoped staff-grant holder sees the admin entry in the profile menu",
+      covers: ["/"],
+      route: "/",
+      role: "student",
+      overrides: {
+        // A batch_admin / cohort content_admin may carry the student role;
+        // the capability the Worker computes from live grants is the truth.
+        "/admin/me": (route, url, world) => route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            user: world.sessionFor("student").user,
+            capabilities: { manageContent: true },
+          }),
+        }),
+      },
+      async run({ page, visit }) {
+        await visit(page, "/", { timeout: 180_000 });
+        await assertNoAdminChrome(page);
+        const { menu } = await openProfileMenu(page);
+        await menu.getByRole("menuitem", { name: "Admin panel" }).waitFor({ timeout: 15_000 });
+        return "scoped grant holder offered the entry once the probe answers";
+      },
+    },
+    {
+      name: "a content admin sees the admin entry in Arabic",
+      covers: ["/"],
+      route: "/",
+      role: "content_admin",
+      viewport: { width: 820, height: 1180 },
+      async run({ page, visit }) {
+        await page.context().addInitScript(() => {
+          try {
+            localStorage.setItem("osler-ui-lang", "ar");
+          } catch {}
+        });
+        await visit(page, "/", { timeout: 180_000 });
+        await assertNoAdminChrome(page);
+        const { menu } = await openProfileMenu(page, /الملف الشخصي/);
+        await menu.getByRole("menuitem", { name: "لوحة الإدارة" }).waitFor({ timeout: 15_000 });
+        return "content admin offered لوحة الإدارة in the profile menu at iPad width";
       },
     },
   ],
