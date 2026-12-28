@@ -11,12 +11,12 @@
 </p>
 
 <p align="center">
-  <img alt="License" src="https://img.shields.io/badge/License-MIT-0ea5e9?style=flat-square">
+  <img alt="License" src="https://img.shields.io/badge/License-Source--available%20educational-0ea5e9?style=flat-square">
   <img alt="PWA" src="https://img.shields.io/badge/PWA-Ready-5A0FC8?style=flat-square">
   <img alt="i18n" src="https://img.shields.io/badge/i18n-EN%20%7C%20AR-10b981?style=flat-square">
 </p>
 
-Osler is an open-source medical study platform: question banks, flashcards, OSCE stations, articles and video lessons in one installable PWA, with full Arabic RTL support, optional cloud accounts and cross-device sync. It is local-first by default and can be self-hosted on the Cloudflare free tier.
+Osler is a source-available medical study platform for non-profit educational use: question banks, flashcards, OSCE stations, articles and video lessons in one installable PWA, with full Arabic RTL support, optional cloud accounts and cross-device sync. It is local-first by default and can be self-hosted on the Cloudflare free tier.
 
 ## Features
 
@@ -57,4 +57,4 @@ Pull requests are welcome — branch from `dev` and target `dev`; `main` is the 
 
 ## License
 
-MIT — see [`LICENSE`](LICENSE).
+Osler is source-available for non-profit educational use under the Osler Educational Source License 1.0: AGPL-3.0 terms plus an additional no-profit restriction. Because of that additional restriction, this is not pure AGPL and is not OSI-approved open source. Modifications and private instances offered to others must publish their corresponding source under the same terms. The only money that may be collected from students is documented recovery of actual AI and hosting costs, with no markup. Copies already obtained under the previous MIT licence keep their MIT rights. See [`LICENSE`](LICENSE) and [`docs/licensing.md`](docs/licensing.md). This summary is not legal advice; obtain qualified legal review before relying on the licence.

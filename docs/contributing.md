@@ -2,10 +2,10 @@
 
 Thanks for your interest in contributing to Osler — a unified medical study platform (Quiz Banks, Flashcards, OSCE, Videos, Article Library) with full Arabic RTL support. This guide walks you through everything you need to make a successful contribution: setting up a dev environment, understanding the conventions, opening a PR, and getting it merged.
 
-Osler is fully open-source (MIT) and built for self-hosting by medical schools, residency programs, study groups, and individual educators. Every contribution — bug reports, feature requests, docs, code, content packs, translations — is welcome.
+Osler is source-available for non-profit educational self-hosting by medical schools, residency programs, study groups, and individual educators. Every contribution — bug reports, feature requests, docs, code, content packs, translations — is welcome.
 
 > **Source repository:** <https://github.com/eyad-elghareeb/osler>
-> **License:** MIT — see [LICENSE](../LICENSE).
+> **License:** Osler Educational Source License 1.0 (AGPL-3.0 terms plus a no-profit restriction; not pure AGPL or OSI-approved open source) — see [LICENSE](../LICENSE) and [licensing.md](licensing.md).
 > **Related guides:** [`forking.md`](./forking.md) · [`hosting.md`](./hosting.md) · [`deployment.md`](./deployment.md) · [`desktop-app.md`](./desktop-app.md) · [`security.md`](./security.md)
 
 ---
@@ -820,7 +820,7 @@ Or use the desktop app's **Content** screen → "Regenerate" (see [`desktop-app.
 
 ### Licensing your content
 
-Content packs contributed to the upstream Osler repo must be MIT-licensed (matching the codebase) OR explicitly marked with a permissive license (CC-BY, CC-BY-SA, CC0). If your content is proprietary or you don't have redistribution rights, **do not** contribute it to upstream — keep it in your fork.
+Content packs contributed to the upstream Osler repo must be offered under the project licence terms in `LICENSE` OR explicitly marked with a licence that permits the project to distribute them on those terms (for example CC-BY, CC-BY-SA, or CC0). If your content is proprietary or you don't have redistribution rights, **do not** contribute it to upstream — keep it in your fork.
 
 If your content is adapted from a textbook, question bank, or course, you must have written permission to redistribute. The maintainers may ask for attribution details before merging.
 
@@ -1637,7 +1637,7 @@ See [`security.md`](./security.md) for the full security model.
 
 ## 14. Recognition
 
-Contributors are the lifeblood of any open-source project. We recognize contributions in several ways:
+Contributors are the lifeblood of the project. We recognize contributions in several ways:
 
 ### All-contributors
 

@@ -1,6 +1,6 @@
 # Third-party notices
 
-This file records what in the repository is not covered by the MIT licence in
+This file records what in the repository is not covered by the Osler Educational Source License 1.0 in
 [`LICENSE`](LICENSE), and where the terms for each item live.
 
 ## Bundled fonts
@@ -29,7 +29,7 @@ family's copyright line below this table.
 ## Content packs
 
 `public/osler-content/**` holds question, flashcard, OSCE, article and video
-data. It is **not** covered by the MIT licence and carries no licence header of
+data. It is **not** covered by the project licence and carries no licence header of
 its own yet.
 
 Before publishing an instance:
@@ -51,7 +51,7 @@ verbatim". The setting is exposed to users as "UWorld" (`qbank.settings.interfac
 
 "UWorld" is a trademark of UWorld, LLC. This project is not affiliated with,
 endorsed by, or connected to UWorld, LLC. Trademark and trade-dress rights are
-not granted by the MIT licence, so a public release should either rename and
+not granted by the project licence, so a public release should either rename and
 restyle that mode or exclude the directory.
 
 ## Dependencies
@@ -62,3 +62,18 @@ JavaScript dependencies are listed in `package.json` and
 Apache-2.0, but this has not been audited package by package. Run
 `npx license-checker --summary` before a release if you need a real inventory,
 and check anything copyleft before you redistribute a build.
+
+
+## Project licence change
+
+Future Osler code is offered under the Osler Educational Source License 1.0
+in [`LICENSE`](LICENSE): AGPL-3.0 terms plus an additional restriction that
+permits non-profit educational use only and prohibits profit, except documented
+recovery of actual AI and hosting costs with no markup. The additional
+restriction means this is not pure AGPL and is not OSI-approved open source.
+
+Copies and snapshots already obtained under the previous MIT licence retain
+their MIT rights; this change does not revoke them. Third-party components,
+fonts, content, names, and trademarks remain under their own terms. This notice
+is a project summary, not legal advice. Qualified legal review is required
+before relying on the licence.
