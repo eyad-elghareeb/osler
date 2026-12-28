@@ -88,11 +88,13 @@ function makeEnv() {
   const setIntoMap = (base: string, items: Array<Record<string, unknown>>, category: string) => {
     stored.set(`content-manifests/${category}/manifest.json`, JSON.stringify({ category, items }));
   };
+  // Real manifest shape: every node carries items ([] on a leaf), a
+  // trailing-slash path, and files (empty on a grouping folder).
   setIntoMap("m1", [
-    { title: "Cardiology", path: "cardiology", items: [{ title: "AFib essentials", uid: "pk-afib", type: "quiz", path: "cardiology/afib", questionCount: 24 }] },
-    { title: "Endocrinology", path: "endocrinology", items: [] },
+    { title: "Cardiology", path: "cardiology/", files: [], items: [{ title: "AFib essentials", uid: "pk-afib", type: "quiz", path: "cardiology/afib/", files: ["pack.json"], items: [], questionCount: 24 }] },
+    { title: "Endocrinology", path: "endocrinology/", files: [], items: [] },
   ], "qbank");
-  setIntoMap("m2", [{ title: "Pharm deck", uid: "dc-pharm", type: "flashcard", path: "pharm", itemCount: 40 }], "flashcard");
+  setIntoMap("m2", [{ title: "Pharm deck", uid: "dc-pharm", type: "flashcard", path: "pharm/", files: ["deck.json"], items: [], itemCount: 40 }], "flashcard");
   stored.set("content-files/qbank/cardiology/afib/pack.json", PACK_JSON);
   stored.set(
     "content-files/qbank/cardiology/blocks/a.json",
@@ -426,7 +428,7 @@ describe("capped content reads", () => {
     const out = (await tool(ctx, "content_search", {})).structuredContent;
     const titles = out.results.map((r: any) => r.title);
     expect(new Set(titles)).toEqual(new Set(["AFib essentials", "Pharm deck"]));
-    expect(out.results[0]).toMatchObject({ category: "qbank", uid: "pk-afib", path: "cardiology/afib", counts: { questions: 24 } });
+    expect(out.results[0]).toMatchObject({ category: "qbank", uid: "pk-afib", path: "cardiology/afib/", counts: { questions: 24 } });
   });
 
   it("content_search filters by title and category", async () => {
