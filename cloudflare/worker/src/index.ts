@@ -209,6 +209,7 @@ import { validGatewayBaseUrl, validWebhookUrl, webhookSubscribes } from "./webho
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
 import { fanOut, isPushEndpoint, parsePushPreferenceFlags, pushConfigured, pushCopy, readPushConfigState, readPushTestState, upsertPushPreferences } from "./push";
+import { isAdminPushAudience, notifyAdmins, parseAdminPushToggles, readAdminPushPreferences, upsertAdminPushPreferences, type AdminPushEvent, type AdminPushNotifyInput } from "./admin-push";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
 import { measureR2Bytes } from "./r2-size";
 import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove, folderNodeTitle, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "./r2-keys";
@@ -1115,7 +1116,14 @@ async function verifyGoogleIdToken(token: string, env: Env, nonce: string): Prom
   return claims;
 }
 
-async function googleUser(env: Env, claims: any, cohortId: string = "default", semesterId: string | null = null): Promise<UserRow | null> {
+/** Fire an admin push event without holding the response: the act that
+ *  caused it (a filing, a registration, a sign-in) has already landed,
+ *  and notifyAdmins is best-effort by design. */
+function adminPush(ctx: ExecutionContext, env: Env, kind: AdminPushEvent, input: AdminPushNotifyInput): void {
+  ctx.waitUntil(notifyAdmins(env, kind, input).catch(() => {}));
+}
+
+async function googleUser(env: Env, claims: any, cohortId: string = "default", semesterId: string | null = null, onRegistered?: (user: UserRow) => void): Promise<UserRow | null> {
   const existingIdentity = await env.DB.prepare("SELECT u.* FROM auth_identities i JOIN users u ON u.id = i.user_id WHERE i.provider = 'google' AND i.provider_subject = ?").bind(claims.sub).first<UserRow>();
   if (existingIdentity) return existingIdentity;
   let user = await env.DB.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE").bind(claims.email.toLowerCase()).first<UserRow>();
@@ -1154,6 +1162,7 @@ async function googleUser(env: Env, claims: any, cohortId: string = "default", s
       // insert stamped — without the row, the first login is refused.
       await syncMembership(env.DB, { userId, cohortId: cohortId || "default", source: semesterId ? "invite" : "self", nowMs: now() });
       if (semesterId) await syncSemester(env.DB, { userId, cohortId: cohortId || "default", semesterId, nowMs: now() });
+      onRegistered?.(user);
     }
   }
   try {
@@ -2479,7 +2488,11 @@ export default {
               claimedInvite = gate.invite;
             }
           }
-          const user = await googleUser(env, claims, claimedInvite?.cohort_id, claimedInvite?.semester_id ?? null);
+          const user = await googleUser(env, claims, claimedInvite?.cohort_id, claimedInvite?.semester_id ?? null, (created) =>
+            adminPush(ctx, env, "userRegistered", {
+              cohortId: claimedInvite?.cohort_id || "default", subjectUserId: created.id, excludeUserId: created.id,
+              detail: String(created.display_name || created.username || ""), navigate: "/admin/users/",
+            }));
           if (!user && claimedInvite) {
             // The account was not created (or the linking guard refused), so
             // the use goes back: a spent use on a single-use invite is a person
@@ -2520,6 +2533,10 @@ export default {
         const session = await issueSessionWithRefresh(user, env, request.headers.get("user-agent"));
         const spent = await env.DB.prepare("UPDATE auth_handoffs SET used_at = ? WHERE id = ? AND used_at IS NULL").bind(now(), handoff.handoffId).run();
         if ((spent.meta?.changes ?? 0) === 0) return json({ error: "This sign-in link is invalid or expired" }, 400, origin, log);
+        adminPush(ctx, env, "userLogin", {
+          cohortId: user.cohort_id ?? null, subjectUserId: user.id, excludeUserId: user.id,
+          detail: String(user.display_name || user.username || ""), navigate: "/admin/users/",
+        });
         return json(session, 200, origin, log);
       }
 
@@ -2596,6 +2613,10 @@ export default {
           await auditLog(env, userId, "redeem_invite", invite.id, { cohortId: invite.cohort_id, semesterId: invite.semester_id ?? null, via: "register" }, log);
         }
         const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<any>();
+        adminPush(ctx, env, "userRegistered", {
+          cohortId: invite?.cohort_id || "default", subjectUserId: userId, excludeUserId: userId,
+          detail: displayName, navigate: "/admin/users/",
+        });
         // Email signups verify before their first session: the account is
         // created and the link goes out, but no session is issued — a wallet
         // of unverified bot accounts stays inert. (Signup is username-only;
@@ -2662,7 +2683,12 @@ export default {
           await issueVerifyEmail(env, user.id, user.email);
           return json({ error: "Verify your email address to sign in — use the link we sent, or request a new one.", code: "email_unverified" }, 403, origin, log);
         }
-        return json(await issueSessionWithRefresh(user, env, request.headers.get("user-agent")), 200, origin, log);
+        const session = await issueSessionWithRefresh(user, env, request.headers.get("user-agent"));
+        adminPush(ctx, env, "userLogin", {
+          cohortId: user.cohort_id ?? null, subjectUserId: user.id, excludeUserId: user.id,
+          detail: String(user.display_name || user.username || ""), navigate: "/admin/users/",
+        });
+        return json(session, 200, origin, log);
       }
 
       // ── Sign in with a one-time code ──
@@ -2725,7 +2751,12 @@ export default {
         // verified now. That is what lets a student whose first verification
         // mail went to spam get in without an operator resetting anything.
         const fresh = await markEmailVerified(env.DB, user, now());
-        return json(await issueSessionWithRefresh(fresh, env, request.headers.get("user-agent")), 200, origin, log);
+        const session = await issueSessionWithRefresh(fresh, env, request.headers.get("user-agent"));
+        adminPush(ctx, env, "userLogin", {
+          cohortId: fresh.cohort_id ?? null, subjectUserId: fresh.id, excludeUserId: fresh.id,
+          detail: String(fresh.display_name || fresh.username || ""), navigate: "/admin/users/",
+        });
+        return json(session, 200, origin, log);
       }
 
       // ── Logout ──
@@ -3486,7 +3517,7 @@ export default {
         if (!(await dailyWriteCountOk(env, "unauth", unauthWriteDailyCapFor(!!ticketSession)))) {
           return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         }
-        const filed = await handleSupportTicketCreate(request, env, ticketSession, origin, log);
+        const filed = await handleSupportTicketCreate(request, env, ticketSession, origin, log, (work) => ctx.waitUntil(work));
         if (filed.status === 200) await bumpDailyCounter(env, "unauth", 1);
         return filed;
       }
@@ -4488,7 +4519,13 @@ export default {
       if (request.method === "GET" && url.pathname === "/v1/push/config") {
         if (!rateLimitUser(session.user.id, "student_read_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const state = await readPushConfigState(env.DB, session.user.id);
-        return json({ enabled: pushConfigured(env), publicKey: pushConfigured(env) ? env.VAPID_PUBLIC_KEY : null, subscriptions: state.subscriptions, preferences: state.preferences }, 200, origin, log);
+        // Staff who hold a people queue also choose which instance
+        // events reach them (admin-push.ts); everyone else gets null
+        // and Settings draws no admin card.
+        const adminEvents = await isAdminPushAudience(env.DB, session.user.id, session.user.role)
+          ? await readAdminPushPreferences(env.DB, session.user.id)
+          : null;
+        return json({ enabled: pushConfigured(env), publicKey: pushConfigured(env) ? env.VAPID_PUBLIC_KEY : null, subscriptions: state.subscriptions, preferences: state.preferences, adminEvents }, 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/push/subscriptions") {
         if (!pushConfigured(env)) return json({ error: "Push notifications are not configured on this instance" }, 503, origin, log);
@@ -4598,6 +4635,19 @@ export default {
           requireSubscription: dueCount !== null && !hasPrefs && !timezone && !language,
         });
         return json({ ok: true }, 200, origin, log);
+      }
+      if (request.method === "PUT" && url.pathname === "/v1/push/admin-preferences") {
+        if (!pushConfigured(env)) return json({ error: "Push notifications are not configured on this instance" }, 503, origin, log);
+        if (!rateLimitUser(session.user.id, "push:write")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        if (!(await isAdminPushAudience(env.DB, session.user.id, session.user.role))) {
+          return json({ error: "Forbidden" }, 403, origin, log);
+        }
+        const body = await readBodyOrNull(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
+        const toggles = parseAdminPushToggles(body);
+        if (!toggles.ok) return json({ error: `${toggles.field} must be a boolean` }, 400, origin, log);
+        const adminEvents = await upsertAdminPushPreferences(env.DB, session.user.id, toggles.value, now());
+        return json({ ok: true, adminEvents }, 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/push/test") {
         if (!pushConfigured(env)) return json({ error: "Push notifications are not configured on this instance" }, 503, origin, log);
@@ -5237,6 +5287,11 @@ export default {
         });
         switch (result.kind) {
           case "created":
+            adminPush(ctx, env, "semesterRequest", {
+              cohortId, subjectUserId: session.user.id, excludeUserId: session.user.id,
+              detail: `${String(session.user.display_name || session.user.username || "")} · ${cohortId}`,
+              navigate: "/admin/access/",
+            });
             return json({ ok: true, status: "pending", requestId: result.requestId, cohortId, semesterId, createdAt: result.createdAt }, 201, origin, log);
           case "already_pending":
             return json({ ok: true, status: "pending", requestId: result.requestId, cohortId, semesterId, createdAt: result.createdAt, alreadyPending: true }, 200, origin, log);
