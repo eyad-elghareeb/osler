@@ -101,16 +101,16 @@ function TreeNodeItem({
 
   return (
     <div>
-      <button
-        onClick={toggle}
-        onKeyDown={handleKeyDown}
-        aria-expanded={isBranch ? expanded : undefined}
-        // Leaf nodes carry their canonical deep link so the global context
-        // menu can copy/share a URL that opens this exact content.
-        {...ctxLinkAttrs(isBranch ? null : routeForContentNode(node), node.title)}
+      {/* The chevron and the row are sibling buttons, never nested: a
+          button-role span inside the row button is invalid interactive
+          nesting, screen readers announce a button inside a button, and its
+          18px box was the whole target. The chevron button keeps the same
+          18px visual box (negative margins hold the row layout) while its
+          ::after stretches the hit area to 44px, the app's finger target. */}
+      <div
         className={cn(
-          "w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm transition-colors text-start",
-          "hover:bg-muted/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
+          "w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm transition-colors",
+          "hover:bg-muted/60 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary/30",
           node.uid === selected
             ? "bg-primary/10 text-foreground font-medium"
             : "text-foreground",
@@ -118,16 +118,12 @@ function TreeNodeItem({
         style={{ paddingInlineStart: `${12 + depth * 16}px` }}
       >
         {isBranch ? (
-          <span
-            role="button"
-            tabIndex={-1}
+          <button
+            type="button"
             aria-label={expanded ? t("common.collapse") : t("common.expand")}
             aria-expanded={expanded}
-            onClick={(e) => {
-              e.stopPropagation();
-              setExpanded((e2) => !e2);
-            }}
-            className="shrink-0 rounded p-0.5 -m-0.5 hover:bg-muted"
+            onClick={() => setExpanded((e) => !e)}
+            className="relative shrink-0 rounded p-0.5 -m-0.5 hover:bg-muted focus:outline-none after:absolute after:-inset-[13px] after:content-['']"
           >
             <ChevronRight
               className={cn(
@@ -136,21 +132,32 @@ function TreeNodeItem({
                 expanded && "rotate-90", rtl && "rtl-flip-x",
               )}
             />
-          </span>
+          </button>
         ) : (
           <FileText className={cn("size-3.5 shrink-0", node.uid === selected ? "text-primary" : "text-muted-foreground")} />
         )}
-        {isBranch && (
-          <FolderGlyph name={node.icon} className={cn("size-3.5 shrink-0", node.uid === selected ? "text-primary" : "text-muted-foreground/70")} />
-        )}
-        <span className="truncate" title={node.title}>{node.title}</span>
-        {renderExtra?.(node)}
-        {isBranch && !expanded && node.items.length > 0 && (
-          <span className="ms-auto text-2xs text-muted-foreground/50 tabular-nums">
-            {node.items.length}
-          </span>
-        )}
-      </button>
+        <button
+          type="button"
+          onClick={toggle}
+          onKeyDown={handleKeyDown}
+          aria-expanded={isBranch ? expanded : undefined}
+          // Leaf nodes carry their canonical deep link so the global context
+          // menu can copy/share a URL that opens this exact content.
+          {...ctxLinkAttrs(isBranch ? null : routeForContentNode(node), node.title)}
+          className="flex min-w-0 flex-1 items-center gap-2 text-start focus:outline-none"
+        >
+          {isBranch && (
+            <FolderGlyph name={node.icon} className={cn("size-3.5 shrink-0", node.uid === selected ? "text-primary" : "text-muted-foreground/70")} />
+          )}
+          <span className="truncate" title={node.title}>{node.title}</span>
+          {renderExtra?.(node)}
+          {isBranch && !expanded && node.items.length > 0 && (
+            <span className="ms-auto text-2xs text-muted-foreground/50 tabular-nums">
+              {node.items.length}
+            </span>
+          )}
+        </button>
+      </div>
 
       <AnimatePresence>
         {isBranch && expanded && (
