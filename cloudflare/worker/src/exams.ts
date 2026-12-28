@@ -4192,10 +4192,37 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
   /* DELETE /v1/admin/exams/:id — remove the exam (and its attempts). */
   if (request.method === "DELETE" && !action) {
     const db = examDb(env);
+    // Claim the exam this authorization read before anything is
+    // purged: the attempts and stats used to go first and the row
+    // last, every statement unguarded, so an exam edited, converted
+    // or moved to another cohort in the window was deleted unseen on
+    // the stale snapshot (a batch admin deleting outside their scope
+    // on the snapshot's say-so), and a racing delete answered ok
+    // with a second audit. The row's own DELETE is the claim,
+    // guarded on the snapshot fields the decision and the audit
+    // read — title, cohort, folder, status, updated_at, IS-compared
+    // so NULLs match. Only a landed claim purges and audits; a claim
+    // landing nowhere re-reads to answer gone 404 or moved 409,
+    // writing nothing.
+    const claimed = await db.prepare(
+      `DELETE FROM exams
+        WHERE id = ? AND title IS ? AND cohort_id IS ? AND folder_id IS ?
+          AND status IS ? AND updated_at IS ?`,
+    ).bind(
+      examId, exam.title ?? null, exam.cohort_id ?? null, exam.folder_id ?? null,
+      exam.status ?? null, exam.updated_at ?? null,
+    ).run<any>();
+    if (Number((claimed as any)?.meta?.changes ?? 0) === 0) {
+      const current = await db.prepare("SELECT id FROM exams WHERE id = ?").bind(examId).first<any>();
+      if (!current) return json({ error: "Exam not found" }, 404, origin, log);
+      return json(
+        { error: "This exam changed since you read it. Reload it and re-apply your delete.", code: "exam_changed" },
+        409, origin, log,
+      );
+    }
     await db.prepare("DELETE FROM exam_attempts WHERE exam_id = ?").bind(examId).run();
     clearExamAssetAccessCache();
     await db.prepare("DELETE FROM exam_question_stats WHERE exam_id = ?").bind(examId).run();
-    await db.prepare("DELETE FROM exams WHERE id = ?").bind(examId).run();
     // Like close/convert: a deleted exam must not still be announced
     // as newly published by a pending (or in-flight) fan-out.
     await dropExamPublished(env, examId);
