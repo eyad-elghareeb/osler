@@ -4,7 +4,7 @@ Osler is open source under AGPL-3.0-only, so it may be forked and redeployed by 
 
 > **Source repository:** <https://github.com/eyad-elghareeb/osler>
 > **License:** GNU Affero General Public License v3.0 only (AGPL-3.0-only) — see [LICENSE](../LICENSE) and [licensing.md](licensing.md).
-> **Related guides:** [`hosting.md`](./hosting.md) · [`deployment.md`](./deployment.md) · [`admin-guide.md`](./admin-guide.md)
+> **Related guides:** [`fork-deploy.md`](./fork-deploy.md) (deploy your fork to Cloudflare by pushing `main`) · [`hosting.md`](./hosting.md) · [`deployment.md`](./deployment.md) · [`admin-guide.md`](./admin-guide.md)
 
 ---
 
@@ -206,7 +206,8 @@ Going from a fresh fork to a fully white-labelled instance:
 
 ### Deploy
 
-- [ ] Choose a hosting option from [`hosting.md`](./hosting.md)
+- [ ] Simplest: connect your own Cloudflare account once and deploy by pushing `main` — [`fork-deploy.md`](./fork-deploy.md) ([Arabic](fork-deploy.ar.md))
+- [ ] Or choose a hosting option from [`hosting.md`](./hosting.md)
 - [ ] Run through the [post-deploy verification checklist](./hosting.md#10-post-deploy-verification-checklist)
 
 ---

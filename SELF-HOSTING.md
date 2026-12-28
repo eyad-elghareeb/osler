@@ -7,6 +7,8 @@ Osler is open source under AGPL-3.0-only and can be self-hosted by a medical sch
 > [العربية](SELF-HOSTING.ar.md) · English
 >
 > The deployment walkthrough in **§4** is the canonical step sequence — the desktop app's Setup Wizard automates exactly these steps, and future automation builds on the same contract.
+>
+> **Forking instead?** [`docs/fork-deploy.md`](docs/fork-deploy.md) ([Arabic](docs/fork-deploy.ar.md)) is the shorter path: connect your own Cloudflare account once, and every push to your fork's `main` builds, migrates and deploys your instance as one Worker. This guide remains the manual A→Z (Pages + Worker) and the reference for everything the push-deploy automates.
 
 ---
 
