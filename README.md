@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img alt="License" src="https://img.shields.io/badge/License-Source--available%20educational-0ea5e9?style=flat-square">
+  <img alt="License" src="https://img.shields.io/badge/License-AGPL--3.0--only-0ea5e9?style=flat-square">
   <img alt="PWA" src="https://img.shields.io/badge/PWA-Ready-5A0FC8?style=flat-square">
   <img alt="i18n" src="https://img.shields.io/badge/i18n-EN%20%7C%20AR-10b981?style=flat-square">
 </p>
