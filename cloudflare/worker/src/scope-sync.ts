@@ -102,6 +102,39 @@ export async function syncMembership(
       );
     }
     await db.batch(statements);
+    if (previous?.cohort_id && previous.cohort_id !== cohortId) {
+      // The home semester pointer belongs to the primary cohort: a move
+      // that left it naming the old batch's semester made every reader
+      // that trusts it (the switcher's home, the seam's fallback) point
+      // across the wall. Repoint it at the new primary membership's own
+      // semester (or NULL), and clear a switched-to session semester
+      // that no longer belongs to the session's cohort. Both columns
+      // are younger than some databases; missing means nothing to fix.
+      await db
+        .prepare(
+          `UPDATE users SET semester_id = (
+             SELECT uc.semester_id FROM user_cohorts uc
+              WHERE uc.user_id = users.id AND uc.cohort_id = ? AND uc.left_at IS NULL
+           ), updated_at = ?
+            WHERE id = ?`,
+        )
+        .bind(cohortId, input.nowMs, input.userId)
+        .run()
+        .catch((error) => {
+          if (!/no such column/i.test(error instanceof Error ? error.message : String(error))) throw error;
+        });
+      await db
+        .prepare(
+          `UPDATE sessions SET active_semester_id = NULL
+            WHERE user_id = ? AND revoked_at IS NULL AND active_semester_id IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM semesters s WHERE s.id = sessions.active_semester_id AND s.cohort_id = sessions.active_cohort_id)`,
+        )
+        .bind(input.userId)
+        .run()
+        .catch((error) => {
+          if (!/no such column/i.test(error instanceof Error ? error.message : String(error))) throw error;
+        });
+    }
   });
 }
 
@@ -130,6 +163,14 @@ export async function setMemberships(
 ): Promise<void> {
   const { userId, cohortIds, primaryId, nowMs } = input;
   const placeholders = cohortIds.map(() => "?").join(", ");
+  // Which cohort is home right now, read before the flag moves: a
+  // primary change repoints the home semester below, while a checklist
+  // edit that keeps the primary leaves the pointer exactly as it was.
+  const previousPrimary = await db
+    .prepare("SELECT cohort_id FROM user_cohorts WHERE user_id = ? AND left_at IS NULL AND is_primary = 1 LIMIT 1")
+    .bind(userId)
+    .first<{ cohort_id: string }>()
+    .catch(() => null);
   // Order is load-bearing (fresh-chain triggers + one_primary):
   // demote, upsert the checked set, repoint sessions out of removed
   // cohorts onto the now-live primary, then close the unchecked rows.
@@ -183,10 +224,15 @@ export async function setMemberships(
     .catch((error) => {
       if (!/no such column/i.test(error instanceof Error ? error.message : String(error))) throw error;
     });
-  // The semester pointer, after the memberships land. Best-effort on the
+  // The semester pointer, after the memberships land. `users.semester_id`
+  // is the PRIMARY cohort's semester, so when the primary moved it is
+  // repointed at the new primary membership's own semester (or NULL) —
+  // keeping the old batch checked must not leave the home pointer naming
+  // that batch's semester. When the primary stayed, the pointer is only
+  // repaired if it names a cohort that was unchecked. Best-effort on the
   // per-membership column: a pre-0059 legacy database has nowhere to read
-  // the primary's semester from, so the pointer is simply cleared when it
-  // names a cohort that was unchecked.
+  // the primary's semester from.
+  const primaryMoved = !!previousPrimary?.cohort_id && previousPrimary.cohort_id !== primaryId;
   try {
     await db
       .prepare(
@@ -194,11 +240,11 @@ export async function setMemberships(
            SELECT uc.semester_id FROM user_cohorts uc
             WHERE uc.user_id = users.id AND uc.cohort_id = ? AND uc.left_at IS NULL
          ), updated_at = ?
-          WHERE id = ? AND semester_id IS NOT NULL
+          WHERE id = ?${primaryMoved ? "" : ` AND semester_id IS NOT NULL
             AND NOT EXISTS (
               SELECT 1 FROM semesters s JOIN user_cohorts uc ON uc.cohort_id = s.cohort_id
                WHERE s.id = users.semester_id AND uc.user_id = users.id AND uc.left_at IS NULL
-            )`,
+            )`}`,
       )
       .bind(primaryId, nowMs, userId)
       .run();

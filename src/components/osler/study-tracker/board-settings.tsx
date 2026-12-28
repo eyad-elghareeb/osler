@@ -41,10 +41,10 @@ function pickNextColor(options: Array<{ color: TrackerColor }>): TrackerColor {
   return TRACKER_COLORS.find((c) => !used.has(c)) ?? "primary";
 }
 
-function ColorPicker({ value, onChange, className }: { value: TrackerColor; onChange: (c: TrackerColor) => void; className?: string }) {
+function ColorPicker({ value, onChange, className, label }: { value: TrackerColor; onChange: (c: TrackerColor) => void; className?: string; label: string }) {
   const { t } = useI18n();
   return (
-    <div className={cn("flex flex-wrap items-center gap-1", className)} role="radiogroup" aria-label={t("studyTracker.settings.color")} onKeyDown={rovingKeyDown('[role="radio"]')}>
+    <div className={cn("flex flex-wrap items-center gap-1", className)} role="radiogroup" aria-label={t("studyTracker.settings.color", { name: label })} onKeyDown={rovingKeyDown('[role="radio"]')}>
       {TRACKER_COLORS.map((c) => (
         <button
           key={c}
@@ -55,7 +55,7 @@ function ColorPicker({ value, onChange, className }: { value: TrackerColor; onCh
           aria-label={t(`studyTracker.color.${c}` as "studyTracker.color.primary")}
           onClick={() => onChange(c)}
           className={cn(
-            "size-5 shrink-0 rounded-full transition-transform",
+            "size-6 shrink-0 rounded-full transition-transform",
             c === value ? "scale-110 ring-2 ring-ring ring-offset-2 ring-offset-card" : "hover:scale-105",
           )}
           style={{ backgroundColor: colorVar(c) }}
@@ -160,28 +160,31 @@ export function BoardSettings({ board, open, onOpenChange }: { board: TrackerBoa
 function SubjectRow({ boardId, id, label, color }: { boardId: string; id: string; label: string; color: TrackerColor }) {
   const { t } = useI18n();
   return (
-    <li className="flex items-center gap-2 rounded-lg border border-border bg-card p-2">
+    <li className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-2">
       <span className="size-3 shrink-0 rounded-full" style={{ backgroundColor: colorVar(color) }} aria-hidden />
       <Input
         defaultValue={label}
-        className="h-7 flex-1 border-0 bg-transparent p-0 text-xs focus-visible:ring-1"
+        className="h-7 min-w-0 flex-1 border-0 bg-transparent p-0 text-xs focus-visible:ring-1"
         onBlur={(e) => {
           const v = e.target.value.trim();
           if (v && v !== label) void updateSubjectInStore(boardId, id, { label: v });
         }}
-        aria-label={t("studyTracker.settings.renameSubject")}
+        aria-label={t("studyTracker.settings.renameSubject", { name: label })}
       />
-      <ColorPicker value={color} onChange={(c) => void updateSubjectInStore(boardId, id, { color: c })} className="hidden sm:flex" />
+      {/* On a phone the ten swatches take their own row instead of
+          disappearing: hiding them left the subject colour unchangeable
+          below the sm breakpoint. */}
+      <ColorPicker value={color} onChange={(c) => void updateSubjectInStore(boardId, id, { color: c })} label={label} className="order-last w-full sm:order-none sm:w-auto" />
       <button
         type="button"
         onClick={() => {
           haptic("warning");
           void deleteSubject(boardId, id);
         }}
-        className="text-muted-foreground transition-colors hover:text-destructive"
-        aria-label={t("studyTracker.settings.deleteSubject")}
+        className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+        aria-label={t("studyTracker.settings.deleteSubject", { name: label })}
       >
-        <Trash2 className="size-4" />
+        <Trash2 className="size-4" aria-hidden />
       </button>
     </li>
   );
@@ -201,7 +204,7 @@ function FieldRow({ boardId, fieldId, label, options }: { boardId: string; field
             const v = e.target.value.trim();
             if (v && v !== label) void updateFieldLabel(boardId, fieldId, v);
           }}
-          aria-label={t("studyTracker.settings.renameField")}
+          aria-label={t("studyTracker.settings.renameField", { name: label })}
         />
         <button
           type="button"
@@ -209,10 +212,10 @@ function FieldRow({ boardId, fieldId, label, options }: { boardId: string; field
             haptic("warning");
             void deleteField(boardId, fieldId);
           }}
-          className="text-muted-foreground transition-colors hover:text-destructive"
-          aria-label={t("studyTracker.settings.deleteField")}
+          className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+          aria-label={t("studyTracker.settings.deleteField", { name: label })}
         >
-          <Trash2 className="size-4" />
+          <Trash2 className="size-4" aria-hidden />
         </button>
       </div>
       <ul className="mt-2 grid gap-1.5">
@@ -226,7 +229,7 @@ function FieldRow({ boardId, fieldId, label, options }: { boardId: string; field
                 const v = e.target.value.trim();
                 if (v && v !== o.label) void updateFieldOption(boardId, fieldId, o.id, { label: v });
               }}
-              aria-label={t("studyTracker.settings.renameOption")}
+              aria-label={t("studyTracker.settings.renameOption", { name: `${label} — ${o.label}` })}
             />
             <button
               type="button"
@@ -234,10 +237,10 @@ function FieldRow({ boardId, fieldId, label, options }: { boardId: string; field
                 haptic("warning");
                 void deleteFieldOption(boardId, fieldId, o.id);
               }}
-              className="text-muted-foreground transition-colors hover:text-destructive"
-              aria-label={t("studyTracker.settings.deleteOption")}
+              className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+              aria-label={t("studyTracker.settings.deleteOption", { name: `${label} — ${o.label}` })}
             >
-              <Trash2 className="size-3.5" />
+              <Trash2 className="size-4" aria-hidden />
             </button>
           </li>
         ))}
