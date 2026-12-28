@@ -20,7 +20,7 @@
 // it is stored encrypted by the AI worker and reaches it through the Worker.
 
 import * as React from "react";
-import { ArrowDown, ArrowUp, Bot, Check, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Bot, Check, Loader2, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -29,7 +29,9 @@ import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -80,13 +82,33 @@ type InstanceConfig = Record<string, unknown>;
 type FeatureSettings = {
   enabled?: boolean;
   model?: string;
+  /** This feature's own daily ceiling on instance-funded calls, counted
+   *  against this feature's spend. Absent inherits the global allowance
+   *  as its only ceiling. */
+  allowance?: { tokensPerDay?: number; usdPerDay?: number };
   /** Ordered fallback model ids, tried in order under the same funding
    *  source as the primary. Absent means no fallback. */
   fallback?: string[];
   cache?: boolean;
   prompt?: string;
 };
+type CustomModel = {
+  model: string;
+  label?: string;
+  priceIn: number;
+  priceOut: number;
+  priceCachedIn?: number;
+  contextTokens?: number;
+  maxOutputTokens?: number;
+};
+type CustomProvider = {
+  id: string;
+  label?: string;
+  baseUrl: string;
+  models: CustomModel[];
+};
 type AiConfig = {
+  customProviders?: CustomProvider[];
   providers?: string[];
   features?: Record<string, FeatureSettings>;
   defaultAllowance?: { tokensPerDay?: number; usdPerDay?: number };
@@ -220,6 +242,15 @@ export function AiProviderSettingsSection() {
   const [catalogFallback, setCatalogFallback] = React.useState(false);
   /** The fallback model each feature's add-row currently points at. */
   const [fallbackDraft, setFallbackDraft] = React.useState<Record<string, string>>({});
+  /** One search across every feature's model list: with a custom
+   *  provider's discovered models added, the list is long enough that
+   *  scrolling it per feature is the slow path. */
+  const [modelSearch, setModelSearch] = React.useState("");
+  const [discovered, setDiscovered] = React.useState<Record<string, CustomModel[]>>({});
+  const [discoverBusy, setDiscoverBusy] = React.useState<string | null>(null);
+  const [discoverError, setDiscoverError] = React.useState<Record<string, string>>({});
+  const [discoverSearch, setDiscoverSearch] = React.useState<Record<string, string>>({});
+  const [newProvider, setNewProvider] = React.useState({ id: "", label: "", baseUrl: "" });
   /** The ai section as the server last confirmed it, for the dirty check. */
   const [baseline, setBaseline] = React.useState<string>("");
 
@@ -275,7 +306,33 @@ export function AiProviderSettingsSection() {
   const order = ai.providers?.length ? ai.providers : ["google"];
   /** Every provider the panel can name: the known four, plus any the live
    *  catalog or the saved config carries that this build predates. */
-  const providerRows = [...new Set<string>([...AI_PROVIDERS, ...catalog.map((model) => model.provider), ...order])];
+  const customProviders = ai.customProviders ?? [];
+  const providerRows = [...new Set<string>([
+    ...AI_PROVIDERS,
+    ...customProviders.map((provider) => provider.id),
+    ...catalog.map((model) => model.provider),
+    ...order,
+  ])];
+  const labelFor = (provider: string) =>
+    customProviders.find((entry) => entry.id === provider)?.label?.trim() || providerLabel(provider);
+  // The catalog the selects render: the server's list plus this screen's
+  // custom models, so a model added a second ago is selectable before
+  // the save that persists it.
+  const effectiveCatalog: AiCatalogModel[] = [
+    ...catalog,
+    ...customProviders.flatMap((provider) =>
+      provider.models
+        .map((model) => ({
+          id: `${provider.id}/${model.model}`,
+          provider: provider.id,
+          label: model.label?.trim() || model.model,
+          kind: "chat" as const,
+          priceIn: model.priceIn,
+          priceOut: model.priceOut,
+        }))
+        .filter((entry) => !catalog.some((existing) => existing.id === entry.id)),
+    ),
+  ];
   const studentKeyProviders = ai.studentKeyProviders?.length ? ai.studentKeyProviders : DEFAULT_STUDENT_KEY_PROVIDERS;
   /** True when the screen holds something the server has not confirmed. */
   const dirty = baseline !== "" && stableJson(ai) !== baseline;
@@ -339,6 +396,81 @@ export function AiProviderSettingsSection() {
     }
   };
 
+
+  const setCustomProviders = (next: CustomProvider[]) =>
+    setAi((prev) => ({ ...prev, customProviders: next.length ? next : undefined }));
+
+  const discoverModels = async (provider: CustomProvider) => {
+    haptic("light");
+    setDiscoverBusy(provider.id);
+    setDiscoverError((prev) => ({ ...prev, [provider.id]: "" }));
+    try {
+      const result = await aiApi.discover(provider.id, provider.baseUrl);
+      setDiscovered((prev) => ({ ...prev, [provider.id]: result.models ?? [] }));
+      if (!result.models?.length) {
+        setDiscoverError((prev) => ({ ...prev, [provider.id]: t("admin.ai.custom.discoverEmpty") }));
+      }
+    } catch (err) {
+      // A failed discovery keeps the models already configured: the list
+      // below is the fallback, and manual adding still works.
+      setDiscoverError((prev) => ({
+        ...prev,
+        [provider.id]: err instanceof Error ? err.message : t("admin.ai.custom.discoverFailed"),
+      }));
+    } finally {
+      setDiscoverBusy(null);
+    }
+  };
+
+  const addCustomProvider = () => {
+    const id = newProvider.id.trim().toLowerCase();
+    const baseUrl = newProvider.baseUrl.trim().replace(/\/+$/, "");
+    if (!/^[a-z][a-z0-9-]{1,31}$/.test(id) || !baseUrl) return;
+    if ((AI_PROVIDERS as readonly string[]).includes(id)) return;
+    if (customProviders.some((provider) => provider.id === id)) return;
+    haptic("light");
+    setCustomProviders([
+      ...customProviders,
+      { id, label: newProvider.label.trim() || id, baseUrl, models: [] },
+    ]);
+    // A new provider starts enabled for instance calls and open to
+    // student keys; both are one checkbox away in the card above.
+    setAi((prev) => ({
+      ...prev,
+      providers: [...new Set([...(prev.providers?.length ? prev.providers : ["google"]), id])],
+      studentKeyProviders: [
+        ...new Set([...(prev.studentKeyProviders?.length ? prev.studentKeyProviders : DEFAULT_STUDENT_KEY_PROVIDERS), id]),
+      ],
+    }));
+    setNewProvider({ id: "", label: "", baseUrl: "" });
+  };
+
+  /** Model options grouped by provider, filtered by the search box.
+   *  The current value always survives the filter, or the select would
+   *  show blank for a configured model the search happens to exclude. */
+  const groupedModelOptions = (models: AiCatalogModel[], current: string) => {
+    const query = modelSearch.trim().toLowerCase();
+    const visible = models.filter(
+      (entry) =>
+        entry.id === current ||
+        !query ||
+        entry.label.toLowerCase().includes(query) ||
+        entry.id.toLowerCase().includes(query),
+    );
+    const groups = new Map<string, AiCatalogModel[]>();
+    for (const entry of visible) {
+      groups.set(entry.provider, [...(groups.get(entry.provider) ?? []), entry]);
+    }
+    return [...groups.entries()].map(([provider, entries]) => (
+      <SelectGroup key={provider}>
+        <SelectLabel>{labelFor(provider)}</SelectLabel>
+        {entries.map((entry) => (
+          <SelectItem key={entry.id} value={entry.id}><ModelOption model={entry} /></SelectItem>
+        ))}
+      </SelectGroup>
+    ));
+  };
+
   if (loading) {
     return <Card className="p-6"><div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("admin.ai.loading")}</div></Card>;
   }
@@ -357,7 +489,7 @@ export function AiProviderSettingsSection() {
             const enabled = order.includes(provider);
             return (
               <label key={provider} className="flex items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2">
-                <span className="text-sm">{providerLabel(provider)}</span>
+                <span className="text-sm">{labelFor(provider)}</span>
                 <input
                   type="checkbox"
                   className="h-4 w-4 accent-current"
@@ -373,11 +505,252 @@ export function AiProviderSettingsSection() {
             );
           })}
         </div>
+        <div className="space-y-2">
+          <Label>{t("admin.ai.studentKeys.title")}</Label>
+          <p className="text-xs text-muted-foreground">{t("admin.ai.studentKeys.desc")}</p>
+          {providerRows.map((provider) => {
+            const allowed = studentKeyProviders.includes(provider);
+            return (
+              <label key={provider} className="flex items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2">
+                <span className="text-sm">{labelFor(provider)}</span>
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-current"
+                  checked={allowed}
+                  onChange={(event) => {
+                    const next = event.target.checked
+                      ? [...studentKeyProviders, provider]
+                      : studentKeyProviders.filter((entry) => entry !== provider);
+                    // An empty list reads back as "every provider", so the
+                    // last one cannot be unchecked here.
+                    if (!next.length) return;
+                    setAi((prev) => ({ ...prev, studentKeyProviders: next }));
+                  }}
+                />
+              </label>
+            );
+          })}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField label={t("admin.ai.studentKeys.rateLimit")} hint={t("admin.ai.studentKeys.rateLimitHint")} htmlFor="ai-student-key-rate">
+              <Input
+                id="ai-student-key-rate"
+                type="number"
+                min={1}
+                value={String(ai.studentKeyRateLimitPerMin ?? 20)}
+                onChange={(event) =>
+                  setAi((prev) => ({ ...prev, studentKeyRateLimitPerMin: Math.max(1, Number(event.target.value) || 1) }))
+                }
+              />
+            </FormField>
+            <FormField label={t("admin.ai.logPayloads")} hint={t("admin.ai.logPayloadsHint")} htmlFor="ai-log-payloads">
+              <Select
+                value={ai.logPayloads ? "on" : "off"}
+                onValueChange={(value) => setAi((prev) => ({ ...prev, logPayloads: value === "on" }))}
+              >
+                <SelectTrigger id="ai-log-payloads" className="w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="off">{t("admin.ai.voice.off")}</SelectItem>
+                  <SelectItem value="on">{t("admin.ai.voice.on")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </FormField>
+          </div>
+        </div>
+      </Card>
+
+      <Card className="p-6 space-y-4">
+        <h3 className="text-sm font-semibold">{t("admin.ai.custom.title")}</h3>
+        <p className="text-xs text-muted-foreground">{t("admin.ai.custom.desc")}</p>
+        {customProviders.map((provider) => {
+          const found = discovered[provider.id] ?? [];
+          const query = (discoverSearch[provider.id] ?? "").trim().toLowerCase();
+          const visible = found.filter(
+            (entry) =>
+              !query ||
+              entry.label.toLowerCase().includes(query) ||
+              entry.model.toLowerCase().includes(query),
+          );
+          const updateProvider = (patch: Partial<CustomProvider>) =>
+            setCustomProviders(customProviders.map((entry) => (entry.id === provider.id ? { ...entry, ...patch } : entry)));
+          return (
+            <div key={provider.id} className="space-y-3 rounded-lg border border-border/60 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium">{labelFor(provider.id)}</div>
+                  <div className="truncate text-[11px] text-muted-foreground">
+                    <bdi dir="ltr">{provider.id}</bdi> · <bdi dir="ltr">{provider.baseUrl}</bdi>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={discoverBusy === provider.id}
+                    onClick={() => void discoverModels(provider)}
+                    className="gap-1.5 text-xs"
+                  >
+                    {discoverBusy === provider.id ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+                    {t("admin.ai.custom.discover")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-8 text-muted-foreground hover:text-destructive"
+                    aria-label={t("admin.ai.custom.removeProvider")}
+                    onClick={() => {
+                      haptic("light");
+                      setCustomProviders(customProviders.filter((entry) => entry.id !== provider.id));
+                    }}
+                  >
+                    <Trash2 className="size-4" />
+                  </Button>
+                </div>
+              </div>
+              {discoverError[provider.id] ? (
+                <p className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning">
+                  {discoverError[provider.id]} {t("admin.ai.custom.discoverFallback")}
+                </p>
+              ) : null}
+              <div className="space-y-1.5">
+                <div className="text-xs font-medium">{t("admin.ai.custom.models")}</div>
+                {provider.models.length === 0 ? (
+                  <p className="text-[11px] text-muted-foreground">{t("admin.ai.custom.noModels")}</p>
+                ) : (
+                  provider.models.map((model) => (
+                    <div key={model.model} className="flex flex-wrap items-center gap-2 rounded-md border border-border/60 px-2 py-1.5">
+                      <span className="min-w-0 flex-1 truncate text-xs">
+                        <bdi dir="ltr">{model.label || model.model}</bdi>
+                        <span className="text-muted-foreground"> · <bdi dir="ltr">{provider.id}/{model.model}</bdi></span>
+                      </span>
+                      <span className="text-[11px] tabular-nums text-muted-foreground">
+                        {t("admin.ai.model.price", { input: money(model.priceIn), output: money(model.priceOut) })}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+                        aria-label={t("admin.ai.custom.removeModel")}
+                        onClick={() =>
+                          updateProvider({ models: provider.models.filter((entry) => entry.model !== model.model) })
+                        }
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    </div>
+                  ))
+                )}
+              </div>
+              {found.length ? (
+                <div className="space-y-2">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={discoverSearch[provider.id] ?? ""}
+                      onChange={(event) =>
+                        setDiscoverSearch((prev) => ({ ...prev, [provider.id]: event.target.value }))
+                      }
+                      placeholder={t("admin.ai.custom.searchDiscovered", { count: found.length })}
+                      aria-label={t("admin.ai.custom.searchDiscovered", { count: found.length })}
+                      className="ps-9"
+                    />
+                  </div>
+                  <div className="max-h-64 space-y-1 overflow-y-auto pe-1">
+                    {visible.slice(0, 60).map((entry) => {
+                      const added = provider.models.some((model) => model.model === entry.model);
+                      return (
+                        <div key={entry.model} className="flex flex-wrap items-center gap-2 rounded-md border border-border/60 px-2 py-1.5">
+                          <span className="min-w-0 flex-1 truncate text-xs">
+                            <bdi dir="ltr">{entry.label}</bdi>
+                            <span className="text-muted-foreground"> · <bdi dir="ltr">{entry.model}</bdi></span>
+                          </span>
+                          <span className="text-[11px] tabular-nums text-muted-foreground">
+                            {t("admin.ai.model.price", { input: money(entry.priceIn), output: money(entry.priceOut) })}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={added}
+                            onClick={() => {
+                              haptic("light");
+                              updateProvider({ models: [...provider.models, entry] });
+                            }}
+                            className="gap-1 text-xs"
+                          >
+                            {added ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}
+                            {added ? t("admin.ai.custom.added") : t("admin.ai.custom.addModel")}
+                          </Button>
+                        </div>
+                      );
+                    })}
+                    {visible.length > 60 ? (
+                      <p className="text-[11px] text-muted-foreground">
+                        {t("admin.ai.custom.moreModels", { count: visible.length - 60 })}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,140px)_minmax(0,160px)_1fr_auto] sm:items-end">
+          <FormField label={t("admin.ai.custom.id")} hint={t("admin.ai.custom.idHint")} htmlFor="ai-custom-id">
+            <Input
+              id="ai-custom-id"
+              value={newProvider.id}
+              onChange={(event) => setNewProvider((prev) => ({ ...prev, id: event.target.value }))}
+              placeholder="openrouter"
+              dir="ltr"
+            />
+          </FormField>
+          <FormField label={t("admin.ai.custom.label")} htmlFor="ai-custom-label">
+            <Input
+              id="ai-custom-label"
+              value={newProvider.label}
+              onChange={(event) => setNewProvider((prev) => ({ ...prev, label: event.target.value }))}
+              placeholder="OpenRouter"
+            />
+          </FormField>
+          <FormField label={t("admin.ai.custom.baseUrl")} hint={t("admin.ai.custom.baseUrlHint")} htmlFor="ai-custom-base">
+            <Input
+              id="ai-custom-base"
+              value={newProvider.baseUrl}
+              onChange={(event) => setNewProvider((prev) => ({ ...prev, baseUrl: event.target.value }))}
+              placeholder="https://openrouter.ai/api/v1"
+              dir="ltr"
+            />
+          </FormField>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!newProvider.id.trim() || !newProvider.baseUrl.trim()}
+            onClick={addCustomProvider}
+            className="gap-1.5 text-xs"
+          >
+            <Plus className="size-3.5" />
+            {t("admin.ai.custom.addProvider")}
+          </Button>
+        </div>
+        <p className="text-[11px] text-muted-foreground">{t("admin.ai.custom.example")}</p>
       </Card>
 
       <Card className="p-6 space-y-4">
         <h3 className="text-sm font-semibold">{t("admin.ai.features.title")}</h3>
         <p className="text-xs text-muted-foreground">{t("admin.ai.features.desc")}</p>
+        <div className="relative">
+          <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={modelSearch}
+            onChange={(event) => setModelSearch(event.target.value)}
+            placeholder={t("admin.ai.features.search")}
+            aria-label={t("admin.ai.features.search")}
+            className="ps-9"
+          />
+        </div>
         {catalogFallback ? (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning">
             <span>{t("admin.ai.catalog.unavailable")}</span>
@@ -390,7 +763,7 @@ export function AiProviderSettingsSection() {
         {FEATURES.map(({ name: feature, kind, defaultModel }) => {
           const current = ai.features?.[feature] ?? {};
           const model = current.model ?? defaultModel;
-          const { models, inCatalog } = modelsForKind(catalog, kind, model);
+          const { models, inCatalog } = modelsForKind(effectiveCatalog, kind, model);
           const fallback = (current.fallback ?? []).filter((id) => id !== model);
           const candidates = models.filter((entry) => entry.id !== model && !fallback.includes(entry.id));
           const draft = candidates.some((entry) => entry.id === fallbackDraft[feature])
@@ -439,9 +812,7 @@ export function AiProviderSettingsSection() {
                   >
                     <SelectTrigger className="w-full min-w-0"><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      {models.map((entry) => (
-                        <SelectItem key={entry.id} value={entry.id}><ModelOption model={entry} /></SelectItem>
-                      ))}
+                      {groupedModelOptions(models, model)}
                     </SelectContent>
                   </Select>
                   {!inCatalog ? (
@@ -461,6 +832,67 @@ export function AiProviderSettingsSection() {
               {feature === "decisions" ? (
                 <p className="text-[11px] text-muted-foreground">{t("admin.ai.feature.decisionsNote")}</p>
               ) : null}
+              <div className="grid gap-3 sm:grid-cols-3">
+                <FormField
+                  label={t("admin.ai.feature.allowanceTokens")}
+                  hint={t("admin.ai.feature.allowanceHint")}
+                  htmlFor={`ai-feature-allowance-tokens-${feature}`}
+                >
+                  <Input
+                    id={`ai-feature-allowance-tokens-${feature}`}
+                    type="number"
+                    min={0}
+                    placeholder={t("admin.ai.feature.allowanceInherit")}
+                    value={current.allowance?.tokensPerDay === undefined ? "" : String(current.allowance.tokensPerDay)}
+                    onChange={(event) => {
+                      const raw = event.target.value.trim();
+                      const allowance = { ...(current.allowance ?? {}) };
+                      if (raw === "") delete allowance.tokensPerDay;
+                      else allowance.tokensPerDay = Math.max(0, Math.floor(Number(raw) || 0));
+                      setFeature(feature, {
+                        allowance: Object.keys(allowance).length ? allowance : undefined,
+                      });
+                    }}
+                  />
+                </FormField>
+                <FormField
+                  label={t("admin.ai.feature.allowanceUsd")}
+                  hint={t("admin.ai.feature.allowanceHint")}
+                  htmlFor={`ai-feature-allowance-usd-${feature}`}
+                >
+                  <Input
+                    id={`ai-feature-allowance-usd-${feature}`}
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    placeholder={t("admin.ai.feature.allowanceInherit")}
+                    value={current.allowance?.usdPerDay === undefined ? "" : String(current.allowance.usdPerDay)}
+                    onChange={(event) => {
+                      const raw = event.target.value.trim();
+                      const allowance = { ...(current.allowance ?? {}) };
+                      if (raw === "") delete allowance.usdPerDay;
+                      else allowance.usdPerDay = Math.max(0, Number(raw) || 0);
+                      setFeature(feature, {
+                        allowance: Object.keys(allowance).length ? allowance : undefined,
+                      });
+                    }}
+                  />
+                </FormField>
+                {kind === "chat" ? (
+                  <label className="flex items-end gap-2 pb-2 text-xs text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4"
+                      checked={current.cache === true}
+                      onChange={(event) => setFeature(feature, { cache: event.target.checked })}
+                    />
+                    <span>
+                      {t("admin.ai.feature.cache")}
+                      <span className="block text-[11px]">{t("admin.ai.feature.cacheHint")}</span>
+                    </span>
+                  </label>
+                ) : null}
+              </div>
               <div className="space-y-1.5">
                 <div className="text-xs font-medium">{t("admin.ai.feature.fallback.title")}</div>
                 <p className="text-[11px] text-muted-foreground">{t("admin.ai.feature.fallback.desc")}</p>
@@ -469,7 +901,7 @@ export function AiProviderSettingsSection() {
                 ) : (
                   <ol className="space-y-1.5">
                     {fallback.map((id, index) => {
-                      const entry = catalog.find((candidate) => candidate.id === id);
+                      const entry = effectiveCatalog.find((candidate) => candidate.id === id);
                       return (
                         <li key={id} className="flex items-center gap-2 rounded-md border border-border/60 px-2 py-1.5">
                           <span className="text-[11px] font-medium tabular-nums text-muted-foreground">{index + 1}</span>
@@ -530,9 +962,7 @@ export function AiProviderSettingsSection() {
                     >
                       <SelectTrigger className="min-w-0 flex-1 sm:max-w-xs"><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        {candidates.map((entry) => (
-                          <SelectItem key={entry.id} value={entry.id}><ModelOption model={entry} /></SelectItem>
-                        ))}
+                        {groupedModelOptions(candidates, draft)}
                       </SelectContent>
                     </Select>
                     <Button
@@ -898,7 +1328,7 @@ export function AiProviderSettingsSection() {
             ? <span className="text-xs text-muted-foreground">{t("admin.ai.key.none")}</span>
             : instanceProviders.map((provider) => (
               <span key={provider} className="inline-flex items-center gap-2 rounded-full border border-border/60 px-3 py-1 text-xs">
-                {providerLabel(provider)}
+                {labelFor(provider)}
                 <button
                   type="button"
                   aria-label={t("admin.ai.key.clear")}
@@ -915,8 +1345,8 @@ export function AiProviderSettingsSection() {
             <Select value={keyProvider} onValueChange={setKeyProvider}>
               <SelectTrigger id="ai-key-provider"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {AI_PROVIDERS.map((provider) => (
-                  <SelectItem key={provider} value={provider}>{providerLabel(provider)}</SelectItem>
+                {providerRows.map((provider) => (
+                  <SelectItem key={provider} value={provider}>{labelFor(provider)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -977,9 +1407,32 @@ export function AiProviderSettingsSection() {
 export function AiKeySettingsSection() {
   const { t } = useI18n();
   const [loading, setLoading] = React.useState(true);
-  const [keys, setKeys] = React.useState<{ providers: string[]; instanceProviders: string[] }>({ providers: [], instanceProviders: [] });
+  const [keys, setKeys] = React.useState<{
+    providers: string[];
+    instanceProviders: string[];
+    studentKeyProviders: string[];
+    providerLabels: Record<string, string>;
+  }>({ providers: [], instanceProviders: [], studentKeyProviders: [], providerLabels: {} });
   const [usage, setUsage] = React.useState<{
-    today: { tokens: number; instanceTokens: number; ownTokens: number; instanceCostUsd: number; ownCalls: number };
+    today: {
+      tokens: number;
+      instanceTokens: number;
+      ownTokens: number;
+      inputTokens?: number;
+      outputTokens?: number;
+      cachedInputTokens?: number;
+      instanceCostUsd: number;
+      ownCalls: number;
+      instanceCalls?: number;
+      calls?: number;
+    };
+    features?: Array<{
+      feature: string;
+      instanceTokens: number;
+      instanceCostUsd: number;
+      ownTokens: number;
+      allowance: { tokensPerDay: number; usdPerDay: number } | null;
+    }>;
     allowance: { tokensPerDay: number; usdPerDay: number } | null;
     caps: { instanceUsdPerDay: number | null; instanceUsdPerMonth: number | null; studentUsdPerDay: number | null };
     spend: { studentUsdToday: number; instanceUsdToday: number; instanceUsdThisMonth: number };
@@ -1003,12 +1456,18 @@ export function AiKeySettingsSection() {
     setKeysFailed(!keyState.ok);
     setUsageFailed(!usageState.ok);
     if (keyState.ok) {
-      setKeys({ providers: keyState.value.providers ?? [], instanceProviders: keyState.value.instanceProviders ?? [] });
+      setKeys({
+        providers: keyState.value.providers ?? [],
+        instanceProviders: keyState.value.instanceProviders ?? [],
+        studentKeyProviders: keyState.value.studentKeyProviders ?? [],
+        providerLabels: keyState.value.providerLabels ?? {},
+      });
     }
     if (usageState.ok) {
       const value = usageState.value;
       setUsage({
         today: value.today,
+        features: value.features,
         allowance: value.allowance,
         caps: value.caps,
         spend: value.spend,
@@ -1056,7 +1515,7 @@ export function AiKeySettingsSection() {
       await aiApi.clearKey(name);
       resetInstanceAiAvailability();
       await refresh();
-      toast({ title: t("settings.aiKeys.removed"), description: providerLabel(name) });
+      toast({ title: t("settings.aiKeys.removed"), description: labelFor(name) });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -1069,6 +1528,8 @@ export function AiKeySettingsSection() {
   }
 
   const allowance = usage?.allowance ?? null;
+  const labelFor = (name: string) => keys.providerLabels[name] || labelFor(name);
+  const attachable = keys.studentKeyProviders.length ? keys.studentKeyProviders : [...AI_PROVIDERS];
   return (
     <div className="space-y-4">
       <Card className="p-6 space-y-3">
@@ -1083,16 +1544,65 @@ export function AiKeySettingsSection() {
           </div>
         ) : (
         <>
-        <div className="grid grid-cols-2 gap-3 text-sm">
+        <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
           <div>
             <div className="text-xs text-muted-foreground">{t("settings.aiKeys.tokensToday")}</div>
-            <div className="font-semibold tabular-nums">{usage?.today.tokens ?? 0}</div>
+            <div className="font-semibold tabular-nums">{(usage?.today.tokens ?? 0).toLocaleString()}</div>
           </div>
           <div>
             <div className="text-xs text-muted-foreground">{t("settings.aiKeys.callsToday")}</div>
-            <div className="font-semibold tabular-nums">{(usage?.today.ownCalls ?? 0)}</div>
+            <div className="font-semibold tabular-nums">
+              {usage?.today.calls ?? (usage?.today.ownCalls ?? 0) + (usage?.today.instanceCalls ?? 0)}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">{t("settings.aiKeys.inputTokens")}</div>
+            <div className="font-semibold tabular-nums">{(usage?.today.inputTokens ?? 0).toLocaleString()}</div>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">{t("settings.aiKeys.outputTokens")}</div>
+            <div className="font-semibold tabular-nums">{(usage?.today.outputTokens ?? 0).toLocaleString()}</div>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">{t("settings.aiKeys.cachedTokens")}</div>
+            <div className="font-semibold tabular-nums">{(usage?.today.cachedInputTokens ?? 0).toLocaleString()}</div>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">{t("settings.aiKeys.fundingSplit")}</div>
+            <div className="font-semibold tabular-nums">
+              {t("settings.aiKeys.fundingSplitValue", {
+                instance: (usage?.today.instanceTokens ?? 0).toLocaleString(),
+                own: (usage?.today.ownTokens ?? 0).toLocaleString(),
+              })}
+            </div>
           </div>
         </div>
+        {(usage?.features ?? []).some((entry) => entry.instanceTokens + entry.ownTokens > 0 || entry.allowance) ? (
+          <div className="space-y-1.5">
+            <div className="text-xs font-medium">{t("settings.aiKeys.byFeature")}</div>
+            {(usage?.features ?? [])
+              .filter((entry) => entry.instanceTokens + entry.ownTokens > 0 || entry.allowance)
+              .map((entry) => (
+                <div
+                  key={entry.feature}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 px-3 py-2 text-xs"
+                >
+                  <span className="font-medium">{t(`settings.aiKeys.feature.${entry.feature}` as never)}</span>
+                  <span className="tabular-nums text-muted-foreground">
+                    {t("settings.aiKeys.featureTokens", {
+                      tokens: (entry.instanceTokens + entry.ownTokens).toLocaleString(),
+                    })}
+                    {entry.allowance
+                      ? ` · ${t("settings.aiKeys.featureAllowance", {
+                          used: entry.instanceTokens.toLocaleString(),
+                          tokens: entry.allowance.tokensPerDay.toLocaleString(),
+                        })}`
+                      : ""}
+                  </span>
+                </div>
+              ))}
+          </div>
+        ) : null}
         <p className="text-xs text-muted-foreground">
           {allowance
             ? t("settings.aiKeys.allowance", { tokens: String(allowance.tokensPerDay), usd: String(allowance.usdPerDay) })
@@ -1129,7 +1639,7 @@ export function AiKeySettingsSection() {
             ? <span className="text-xs text-muted-foreground">{t("settings.aiKeys.none")}</span>
             : keys.providers.map((name) => (
               <span key={name} className="inline-flex items-center gap-2 rounded-full border border-border/60 px-3 py-1 text-xs">
-                {providerLabel(name)}
+                {labelFor(name)}
                 <button type="button" aria-label={t("settings.aiKeys.remove")} onClick={() => remove(name)} className="text-muted-foreground hover:text-foreground">
                   <Trash2 className="h-3 w-3" />
                 </button>
@@ -1147,7 +1657,7 @@ export function AiKeySettingsSection() {
           ) : (
             [...new Set([...keys.providers, ...keys.instanceProviders])].map((name) => (
               <div key={name} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 px-3 py-2">
-                <span className="text-sm">{providerLabel(name)}</span>
+                <span className="text-sm">{labelFor(name)}</span>
                 <Badge variant="outline" className="whitespace-normal border-success/40 bg-success-soft text-start text-success">
                   {keys.providers.includes(name)
                     ? keys.instanceProviders.includes(name)
@@ -1164,8 +1674,8 @@ export function AiKeySettingsSection() {
             <Select value={provider} onValueChange={setProvider}>
               <SelectTrigger id="ai-keys-provider"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {AI_PROVIDERS.map((name) => (
-                  <SelectItem key={name} value={name}>{providerLabel(name)}</SelectItem>
+                {attachable.map((name) => (
+                  <SelectItem key={name} value={name}>{labelFor(name)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
