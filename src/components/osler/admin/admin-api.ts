@@ -824,12 +824,15 @@ export const adminApi = {
   // audits every one of these calls.
   billingPlans:    ()                            => req<{ billing: AdminBilling }>("/v1/admin/billing/plans"),
   saveBillingPlans: (billing: AdminBilling)      => req<{ ok: boolean; billing: AdminBilling }>("/v1/admin/billing/plans", "PUT", billing),
-  userAccess:      (query: { userId?: string; username?: string; cohortId?: string; semesterId?: string }) => {
+  userAccess:      (query: { userId?: string; username?: string; cohortId?: string; semesterId?: string; allScopes?: boolean }) => {
     const params = new URLSearchParams();
     if (query.userId) params.set("userId", query.userId);
     if (query.username) params.set("username", query.username);
     if (query.cohortId) params.set("cohortId", query.cohortId);
     if (query.semesterId) params.set("semesterId", query.semesterId);
+    // Every live grant with its scope, for the user-detail toggles; the
+    // resolved plan/packs still answer for the viewed cohort/semester.
+    if (query.allScopes) params.set("allScopes", "1");
     return req<AdminAccessView>(`/v1/admin/billing/access?${params.toString()}`);
   },
   grantEntitlement: (input: { subjectType: "user" | "cohort"; subjectId: string; kind: "plan" | "pack"; planId?: string; packId?: string; cohortId?: string | null; semesterId?: string | null; expiresInDays?: number; note?: string | null }) =>
@@ -2242,9 +2245,17 @@ export interface AdminAccessView {
   userId: string;
   username: string;
   cohortId: string | null;
+  semesterId?: string | null;
   plan: { id: string; name: string; priceLabel: string; expiresAt: number | null } | null;
   packs: string[];
   entitlements: AdminEntitlement[];
+  /** The student's memberships as this actor may see them (a batch_admin
+   *  sees only their batches). Absent on older Workers. */
+  memberships?: AdminMembership[];
+  /** What the actor may flip: global grants are instance-only, a
+   *  batch_admin grants only inside `managedCohorts`. Absent on older
+   *  Workers — treat as instance (the old gate). */
+  actor?: { instanceAdmin: boolean; managedCohorts: string[] };
 }
 
 export interface AdminAccessPreview {
