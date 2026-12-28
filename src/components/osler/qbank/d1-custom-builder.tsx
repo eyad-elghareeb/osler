@@ -15,7 +15,7 @@
  */
 
 import * as React from "react";
-import { ChevronDown, Database, Loader2, RefreshCw } from "lucide-react";
+import { ChevronDown, ListChecks, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -60,9 +60,14 @@ export type D1PoolFetcher = (count: number, order: "sequential" | "random", mode
 export function D1CustomBuilder({
   difficulty,
   onSelectionChange,
+  initialBankId,
+  onConsumeInitialBank,
 }: {
   /** Shared with the rest of the Custom page — one difficulty filter. */
   difficulty: "all" | "easy" | "medium" | "hard";
+  /** A bank tapped in the Content tab: tick it (topics all on) on arrival. */
+  initialBankId?: string | null;
+  onConsumeInitialBank?: () => void;
   /** Reports the bank selection up so the page summary, count, order,
    *  mode and the single Start button all treat banks as sources. */
   onSelectionChange: (summary: D1CustomSummary, fetchPool: D1PoolFetcher | null) => void;
@@ -108,6 +113,18 @@ export function D1CustomBuilder({
     },
     [selected],
   );
+
+  // Arriving from a Content-tab bank card: tick that bank once the list
+  // lands, exactly as if the student had ticked it here.
+  const consumedInitialRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!initialBankId || state.kind !== "ready") return;
+    if (consumedInitialRef.current === initialBankId) return;
+    consumedInitialRef.current = initialBankId;
+    onConsumeInitialBank?.();
+    const bank = state.banks.find((b) => b.id === initialBankId);
+    if (bank?.available && !selected.has(bank.id)) void toggleBank(bank);
+  }, [initialBankId, state, selected, toggleBank, onConsumeInitialBank]);
 
   const loadTopics = async (bank: D1Bank) => {
       setSelected((prev) => {
@@ -278,7 +295,7 @@ export function D1CustomBuilder({
 
   return (
     <div data-slot="d1-custom-builder" className="mt-5 border-t border-border pt-4">
-      <SectionHeading icon={Database} description={t("qbank.banks.customHint")}>
+      <SectionHeading icon={ListChecks} description={t("qbank.banks.customHint")}>
         {t("qbank.banks.title")}
       </SectionHeading>
 
@@ -310,7 +327,6 @@ export function D1CustomBuilder({
                     : t("qbank.banks.unavailable")}
                 </span>
               </span>
-              <span className="shrink-0 rounded border border-primary/40 bg-primary/10 px-1 text-[11px] font-bold uppercase leading-4 text-primary">D1</span>
             </label>
           );
         })}

@@ -18,12 +18,15 @@ import dynamic from "next/dynamic";
 import {
   Eye, Pencil, Send, CloudUpload, Copy, Download, Trash2,
   PackagePlus, Archive, Sparkles, Repeat2, Layers, FolderOpen, FolderInput, FileText,
-  Clock, Undo2, ArrowUp, ArrowDown, ExternalLink, Link2,
+  Clock, Undo2, ArrowUp, ArrowDown, ExternalLink, Link2, MoreHorizontal,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 import {
   adminApi,
@@ -183,61 +186,63 @@ function BatchSummary({
         )}
       </div>
 
-      {/* Batch actions */}
-      <div className="mt-1 flex flex-col gap-1">
+      {/* Batch actions: the two everyday actions stay visible; convert,
+          export, discard and delete live in More. The explorer's bulk bar
+          carries the same set, so nothing here is the only door. */}
+      <div className="mt-1 flex flex-col gap-1.5">
         <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           {t("admin.studio.batchActions")}
         </p>
-        {hasStaged && canManage && (
-          <>
-            <Button size="sm" variant="outline" className="justify-start" onClick={() => onPublishStaged(nodes)} disabled={busy}>
+        <div className="flex gap-1.5">
+          {hasStaged && canManage && (
+            <Button size="sm" className="flex-1 justify-center" onClick={() => onPublishStaged(nodes)} disabled={busy}>
               <Sparkles className="me-1.5 size-3" /> {t("admin.studio.publishStaged")}
             </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className="justify-start text-destructive hover:text-destructive hover:bg-destructive/10 active:bg-destructive/20 hover:border-destructive/40"
-              onClick={() => onDiscardStaged(nodes)}
-              disabled={busy}
-            >
-              <Trash2 className="me-1.5 size-3" /> {t("admin.studio.discardStaged")}
+          )}
+          {canManage && onMove && (
+            <Button size="sm" variant="outline" className="flex-1 justify-center" onClick={() => onMove(nodes)}>
+              <FolderInput className="me-1.5 size-3" /> {t("admin.studio.context.move")}
             </Button>
-          </>
-        )}
-        {/* Convert forks a single object into a new draft, so it cannot take
-            a selection. Name the target instead of leaving the admin to guess
-            which of the selected items it will act on. */}
-        {managedCount > 0 && (
-          <Button
-            size="sm"
-            variant="outline"
-            className="justify-start"
-            onClick={() => onConvert(nodes[0])}
-            title={nodes.length > 1 ? t("admin.studio.convertFirstOnly", { name: nodes[0].name }) : undefined}
-          >
-            <Repeat2 className="me-1.5 size-3" /> {t("admin.studio.convert")}
-          </Button>
-        )}
-        {managedCount > 0 && (
-          <Button
-            size="sm"
-            variant="outline"
-            className="justify-start"
-            onClick={() => onExport?.(nodes)}
-          >
-            <Archive className="me-1.5 size-3" /> {t("admin.studio.exportBundle")}
-          </Button>
-        )}
-        {canManage && onMove && (
-          <Button size="sm" variant="outline" className="justify-start text-primary hover:text-primary" onClick={() => onMove(nodes)}>
-            <FolderInput className="me-1.5 size-3" /> {t("admin.studio.context.move")}
-          </Button>
-        )}
-        {canManage && (
-          <Button size="sm" variant="outline" className="justify-start text-destructive hover:text-destructive hover:bg-destructive/10 active:bg-destructive/20 hover:border-destructive/40" onClick={() => onDelete(nodes)} disabled={busy}>
-            <Trash2 className="me-1.5 size-3" /> {t("admin.studio.batchDelete")}
-          </Button>
-        )}
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" variant="outline" aria-label={t("admin.studio.moreActions")}>
+                <MoreHorizontal className="size-3.5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {/* Convert forks a single object into a new draft, so it cannot
+                  take a selection. Name the target instead of leaving the
+                  admin to guess which selected item it will act on. */}
+              {managedCount > 0 && (
+                <DropdownMenuItem
+                  onClick={() => onConvert(nodes[0])}
+                  title={nodes.length > 1 ? t("admin.studio.convertFirstOnly", { name: nodes[0].name }) : undefined}
+                >
+                  <Repeat2 className="me-2 size-3.5" /> {t("admin.studio.convert")}
+                </DropdownMenuItem>
+              )}
+              {managedCount > 0 && (
+                <DropdownMenuItem onClick={() => onExport?.(nodes)}>
+                  <Archive className="me-2 size-3.5" /> {t("admin.studio.exportBundle")}
+                </DropdownMenuItem>
+              )}
+              {hasStaged && canManage && (
+                <DropdownMenuItem onClick={() => onDiscardStaged(nodes)} disabled={busy} className="text-destructive focus:text-destructive">
+                  <Trash2 className="me-2 size-3.5" /> {t("admin.studio.discardStaged")}
+                </DropdownMenuItem>
+              )}
+              {canManage && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => onDelete(nodes)} disabled={busy} className="text-destructive focus:text-destructive">
+                    <Trash2 className="me-2 size-3.5" /> {t("admin.studio.batchDelete")}
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
     </div>
   );
@@ -325,111 +330,115 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
         </div>
       )}
 
-      {/* Quick actions. The panel is resizable, and at its default 24% the
-          two-column grid gave each button ~135px: "Promote to managed" was
-          clipped inside its own button rather than overflowing the panel. One
-          full-width column now: the panel is resizable, so any two-column
-          arrangement only fits until someone drags the divider, and a label
-          that still does not fit wraps instead of being cut. */}
+      {/* Quick actions: Open, plus the publish-state action when there is
+          one, stay visible. Everything else — move, convert, duplicate,
+          download, export, promote, rename, discard, delete — is one
+          labelled tap away in More, instead of a column of ten buttons
+          pushing the preview off the panel. */}
       <div className="shrink-0 space-y-1.5 p-3.5">
         <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           {t("admin.studio.quickActions")}
         </p>
-        <div className="grid grid-cols-1 gap-1.5 [&_button]:min-w-0 [&_button]:justify-start [&_button]:whitespace-normal [&_button]:text-start [&_button]:leading-tight [&_button]:h-auto [&_button]:py-1.5 [&_svg]:shrink-0">
-          <Button size="sm" className="" onClick={() => onOpen(node)}>
+        <div className="flex gap-1.5">
+          <Button size="sm" className="flex-1 justify-center" onClick={() => onOpen(node)}>
             <Eye className="me-1 size-3" /> {t("admin.studio.openEditor")}
           </Button>
-
-          {/* Staged files: publish/discard were only reachable from the
-              right-click menu, so a single staged file selected in the panel
-              had no way to reach them at all. */}
-          {node.staged && canManage && (
-            <>
-              <Button size="sm" variant="outline" className="" onClick={() => props.onPublishStaged(node)} disabled={busy}>
-                <Sparkles className="me-1 size-3 text-success" /> {t("admin.studio.publishStagedStudents")}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" variant="outline" aria-label={t("admin.studio.moreActions")}>
+                <MoreHorizontal className="size-3.5" />
               </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                className="text-destructive hover:text-destructive hover:bg-destructive/10 active:bg-destructive/20 hover:border-destructive/40"
-                onClick={() => props.onDiscardStaged(node)}
-                disabled={busy}
-              >
-                <Trash2 className="me-1 size-3" /> {t("admin.studio.discardStaged")}
-              </Button>
-            </>
-          )}
-
-          {canManage && props.onMove && !node.staged && (
-            <Button size="sm" variant="outline" onClick={() => props.onMove?.(node)}>
-              <FolderInput className="me-1 size-3 text-primary" /> {t("admin.studio.context.move")}
-            </Button>
-          )}
-          {canManage && node.managed && (
-            <Button size="sm" variant="outline" onClick={() => onConvert(node)}>
-              <Repeat2 className="me-1 size-3" /> {t("admin.studio.convert")}
-            </Button>
-          )}
-          {/* Publish skips review for anything not already published, which
-              meant a pending or rejected object could be pushed live from
-              here while the editor deliberately hid the same button. */}
-          {node.managed && canManage && props.onPublish && node.cloudObject?.status === "draft" && (
-            <Button size="sm" variant="outline" onClick={() => props.onPublish?.(node)}>
-              <Send className="me-1 size-3" /> {t("admin.studio.publish")}
-            </Button>
-          )}
-          {node.managed && node.cloudObject?.status === "pending" && (
-            <span role="status" className="flex items-center gap-1.5 self-center text-2xs text-warning">
-              <Clock className="size-3 shrink-0" aria-hidden />
-              {t("admin.studio.pendingNeedsReview")}
-            </span>
-          )}
-          {node.managed && node.cloudObject?.status === "rejected" && (
-            <span role="status" className="flex items-center gap-1.5 self-center text-2xs text-destructive">
-              <Undo2 className="size-3 shrink-0" aria-hidden />
-              {t("admin.studio.rejectedNeedsResubmit")}
-            </span>
-          )}
-          {node.managed && canManage && props.onUnpublish && node.cloudObject?.status === "published" && (
-            <Button size="sm" variant="outline" onClick={() => props.onUnpublish?.(node)}>
-              <CloudUpload className="me-1 size-3" /> {t("admin.studio.unpublish")}
-            </Button>
-          )}
-          {canManage && (
-            <Button size="sm" variant="outline" onClick={() => props.onDuplicate(node)}>
-              <Copy className="me-1 size-3" /> {t("admin.studio.duplicate")}
-            </Button>
-          )}
-          <Button size="sm" variant="outline" onClick={() => props.onDownload(node)}>
-            <Download className="me-1 size-3" /> {t("admin.studio.download")}
-          </Button>
-          {node.managed && node.cloudObject && props.onExport && (
-            <Button size="sm" variant="outline" onClick={() => props.onExport?.(node)}>
-              <Archive className="me-1 size-3" /> {t("admin.studio.exportBundle")}
-            </Button>
-          )}
-          {/* Adopt only works on a published key. It was offered on staged
-              files too, where the Worker answers `key must start with
-              content-files/`. */}
-          {canManage && !node.managed && !node.staged && (
-            <Button size="sm" variant="outline" onClick={() => props.onPromote(node)}>
-              <PackagePlus className="me-1 size-3" /> {t("admin.studio.promoteToManaged")}
-            </Button>
-          )}
-          {/* Rename needs an R2 key. A managed draft has none, so the button
-              opened a dialog whose only outcome was the refusal toast - the
-              context menu already hides it for managed leaves. */}
-          {canManage && node.r2Key && (
-            <Button size="sm" variant="outline" onClick={() => props.onRename?.(node)}>
-              <Pencil className="me-1 size-3" /> {t("admin.studio.rename")}
-            </Button>
-          )}
-          {canManage && (
-            <Button size="sm" variant="outline" className="text-destructive hover:text-destructive hover:bg-destructive/10 active:bg-destructive/20 hover:border-destructive/40" onClick={() => props.onDelete(node)}>
-              <Trash2 className="me-1 size-3" /> {t("admin.studio.delete")}
-            </Button>
-          )}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {canManage && props.onMove && !node.staged && (
+                <DropdownMenuItem onClick={() => props.onMove?.(node)}>
+                  <FolderInput className="me-2 size-3.5" /> {t("admin.studio.context.move")}
+                </DropdownMenuItem>
+              )}
+              {canManage && node.managed && (
+                <DropdownMenuItem onClick={() => onConvert(node)}>
+                  <Repeat2 className="me-2 size-3.5" /> {t("admin.studio.convert")}
+                </DropdownMenuItem>
+              )}
+              {canManage && (
+                <DropdownMenuItem onClick={() => props.onDuplicate(node)}>
+                  <Copy className="me-2 size-3.5" /> {t("admin.studio.duplicate")}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onClick={() => props.onDownload(node)}>
+                <Download className="me-2 size-3.5" /> {t("admin.studio.download")}
+              </DropdownMenuItem>
+              {node.managed && node.cloudObject && props.onExport && (
+                <DropdownMenuItem onClick={() => props.onExport?.(node)}>
+                  <Archive className="me-2 size-3.5" /> {t("admin.studio.exportBundle")}
+                </DropdownMenuItem>
+              )}
+              {/* Adopt only works on a published key. It was offered on staged
+                  files too, where the Worker answers `key must start with
+                  content-files/`. */}
+              {canManage && !node.managed && !node.staged && (
+                <DropdownMenuItem onClick={() => props.onPromote(node)}>
+                  <PackagePlus className="me-2 size-3.5" /> {t("admin.studio.promoteToManaged")}
+                </DropdownMenuItem>
+              )}
+              {/* Rename needs an R2 key. A managed draft has none, so the
+                  button opened a dialog whose only outcome was the refusal
+                  toast — the context menu already hides it for managed leaves. */}
+              {canManage && node.r2Key && (
+                <DropdownMenuItem onClick={() => props.onRename?.(node)}>
+                  <Pencil className="me-2 size-3.5" /> {t("admin.studio.rename")}
+                </DropdownMenuItem>
+              )}
+              {node.staged && canManage && (
+                <DropdownMenuItem onClick={() => props.onDiscardStaged(node)} disabled={busy} className="text-destructive focus:text-destructive">
+                  <Trash2 className="me-2 size-3.5" /> {t("admin.studio.discardStaged")}
+                </DropdownMenuItem>
+              )}
+              {canManage && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => props.onDelete(node)} className="text-destructive focus:text-destructive">
+                    <Trash2 className="me-2 size-3.5" /> {t("admin.studio.delete")}
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
+
+        {/* Staged files: publish was only reachable from the right-click
+            menu, so a single staged file selected in the panel had no way
+            to reach it at all. */}
+        {node.staged && canManage && (
+          <Button size="sm" variant="outline" className="w-full justify-center" onClick={() => props.onPublishStaged(node)} disabled={busy}>
+            <Sparkles className="me-1 size-3 text-success" /> {t("admin.studio.publishStagedStudents")}
+          </Button>
+        )}
+        {/* Publish skips review for anything not already published, which
+            meant a pending or rejected object could be pushed live from
+            here while the editor deliberately hid the same button. */}
+        {node.managed && canManage && props.onPublish && node.cloudObject?.status === "draft" && (
+          <Button size="sm" variant="outline" className="w-full justify-center" onClick={() => props.onPublish?.(node)}>
+            <Send className="me-1 size-3" /> {t("admin.studio.publish")}
+          </Button>
+        )}
+        {node.managed && node.cloudObject?.status === "pending" && (
+          <span role="status" className="flex items-center gap-1.5 text-2xs text-warning">
+            <Clock className="size-3 shrink-0" aria-hidden />
+            {t("admin.studio.pendingNeedsReview")}
+          </span>
+        )}
+        {node.managed && node.cloudObject?.status === "rejected" && (
+          <span role="status" className="flex items-center gap-1.5 text-2xs text-destructive">
+            <Undo2 className="size-3 shrink-0" aria-hidden />
+            {t("admin.studio.rejectedNeedsResubmit")}
+          </span>
+        )}
+        {node.managed && canManage && props.onUnpublish && node.cloudObject?.status === "published" && (
+          <Button size="sm" variant="outline" className="w-full justify-center" onClick={() => props.onUnpublish?.(node)}>
+            <CloudUpload className="me-1 size-3" /> {t("admin.studio.unpublish")}
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -485,41 +494,45 @@ function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onMov
           delete / staged-publish were simply unreachable - the explorer and
           the mobile sheets both route selection into this panel. */}
       {canManage && !isDrafts && node.r2Key && stripKeyspace(node.r2Key).includes("/") && (
-        <div className="grid grid-cols-2 gap-1.5">
-          <Button size="sm" variant="outline" onClick={() => onRename?.(node)}>
-            <Pencil className="me-1 size-3" /> {t("admin.content.context.renameFolder")}
-          </Button>
-          {onMove && (
-            <Button size="sm" variant="outline" onClick={() => onMove?.(node)}>
-              <FolderInput className="me-1 size-3 text-primary" /> {t("admin.studio.context.move")}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex gap-1.5">
+            <Button size="sm" variant="outline" className="flex-1 justify-center" onClick={() => onRename?.(node)}>
+              <Pencil className="me-1 size-3" /> {t("admin.content.context.renameFolder")}
             </Button>
-          )}
-          {onMoveUp && (
-            <Button size="sm" variant="outline" onClick={() => onMoveUp(node)}
-              disabled={reordering || canMoveUp?.(node) === false}>
-              <ArrowUp className="me-1 size-3" /> {t("admin.studio.reorderUp")}
-            </Button>
-          )}
-          {onMoveDown && (
-            <Button size="sm" variant="outline" onClick={() => onMoveDown(node)}
-              disabled={reordering || canMoveDown?.(node) === false}>
-              <ArrowDown className="me-1 size-3" /> {t("admin.studio.reorderDown")}
-            </Button>
-          )}
+            {onMove && (
+              <Button size="sm" variant="outline" className="flex-1 justify-center" onClick={() => onMove?.(node)}>
+                <FolderInput className="me-1 size-3 text-primary" /> {t("admin.studio.context.move")}
+              </Button>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="sm" variant="outline" aria-label={t("admin.studio.moreActions")}>
+                  <MoreHorizontal className="size-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {onMoveUp && (
+                  <DropdownMenuItem onClick={() => onMoveUp(node)} disabled={reordering || canMoveUp?.(node) === false}>
+                    <ArrowUp className="me-2 size-3.5" /> {t("admin.studio.reorderUp")}
+                  </DropdownMenuItem>
+                )}
+                {onMoveDown && (
+                  <DropdownMenuItem onClick={() => onMoveDown(node)} disabled={reordering || canMoveDown?.(node) === false}>
+                    <ArrowDown className="me-2 size-3.5" /> {t("admin.studio.reorderDown")}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => onDelete?.(node)} disabled={busy} className="text-destructive focus:text-destructive">
+                  <Trash2 className="me-2 size-3.5" /> {t("admin.content.context.deleteFolder")}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
           {stagedCount > 0 && onPublishStaged && (
-            <Button size="sm" variant="outline" onClick={() => onPublishStaged?.(node)} disabled={busy}>
-              <Sparkles className="me-1 size-3 text-success" /> {t("admin.studio.publishStaged")}
+            <Button size="sm" className="w-full justify-center" onClick={() => onPublishStaged?.(node)} disabled={busy}>
+              <Sparkles className="me-1 size-3" /> {t("admin.studio.publishStaged")}
             </Button>
           )}
-          <Button
-            size="sm"
-            variant="outline"
-            className="text-destructive hover:text-destructive hover:bg-destructive/10 active:bg-destructive/20 hover:border-destructive/40"
-            onClick={() => onDelete?.(node)}
-            disabled={busy}
-          >
-            <Trash2 className="me-1 size-3" /> {t("admin.content.context.deleteFolder")}
-          </Button>
         </div>
       )}
 
