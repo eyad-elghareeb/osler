@@ -4063,22 +4063,75 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       parsed = draft ? JSON.parse(draft) : null;
     } catch {}
     if (!parsed || typeof parsed !== "object") return json({ error: "The exam pack draft is empty or invalid" }, 400, origin, log);
-    const inProgress = await examDb(env).prepare(
-      "SELECT COUNT(*) AS n FROM exam_attempts WHERE exam_id = ? AND status = 'in_progress'"
-    ).bind(examId).first<any>();
-    if (Number(inProgress?.n ?? 0) > 0) {
-      return json({ error: "Students still have this exam in progress — close it and wait for attempts to finish (or let the deadline pass) first", code: "attempts_in_progress" }, 409, origin, log);
+    // Claim the exam before writing anything. The flip used to come
+    // last — after the draft rewrite and the content_type flip — so
+    // its refusal arrived after the writes it was refusing: a losing
+    // convert to a different engine had already overwritten the
+    // winner's pack, a student who started in the window (the start
+    // INSERT is guarded on status='active', still true until the
+    // flip) sat an exam converting under them, and a deleted exam
+    // still had its pack retyped. The claim is guarded on the
+    // snapshot status and content_id and on no in-progress attempt
+    // existing, so the start door and this door decide against each
+    // other inside their writing statements.
+    const claimStamp = ctx.now();
+    const claimed = await examDb(env).prepare(
+      `UPDATE exams SET status = 'converted', converted_at = ?, updated_at = ?
+        WHERE id = ? AND status IS ? AND content_id IS ?
+          AND NOT EXISTS (SELECT 1 FROM exam_attempts WHERE exam_id = ? AND status = 'in_progress')`,
+    ).bind(claimStamp, claimStamp, examId, exam.status ?? null, exam.content_id ?? null, examId).run<any>();
+    if (Number((claimed as any)?.meta?.changes ?? 0) === 0) {
+      // Nothing was written; re-read to answer the refusal that is
+      // now true rather than the one the snapshot suggested.
+      const current = await examDb(env).prepare(
+        `SELECT status,
+                (SELECT COUNT(*) FROM exam_attempts WHERE exam_id = ? AND status = 'in_progress') AS in_progress
+           FROM exams WHERE id = ?`,
+      ).bind(examId, examId).first<any>();
+      if (!current) return json({ error: "Exam not found" }, 404, origin, log);
+      if (current.status === "converted") return json({ error: "This exam was already converted" }, 409, origin, log);
+      if (Number(current.in_progress ?? 0) > 0) {
+        return json({ error: "Students still have this exam in progress — close it and wait for attempts to finish (or let the deadline pass) first", code: "attempts_in_progress" }, 409, origin, log);
+      }
+      return json(
+        { error: "This exam changed since you read it. Reload it and re-apply your edit.", code: "exam_changed" },
+        409, origin, log,
+      );
     }
-    // Rewrite the body as the target type and persist it back to the draft
-    // slot; the pack keeps its questions, prompts, EMQ sets, passages,
-    // images, chapters and meta as-is.
-    const converted = { ...parsed, type: targetType };
-    delete (converted as any).examConfig;
-    await ctx.r2Put(env, draftKey, JSON.stringify(converted, null, 2));
-    invalidateExamPackCache(draftKey);
-    await env.DB.prepare("UPDATE content_objects SET content_type = ?, updated_at = ? WHERE id = ?").bind(targetType, ctx.now(), obj.id).run();
-    const flipped = await examDb(env).prepare("UPDATE exams SET status = 'converted', converted_at = ?, updated_at = ? WHERE id = ? AND status != 'converted'").bind(ctx.now(), ctx.now(), examId).run<any>();
-    if (Number((flipped as any)?.meta?.changes ?? 0) === 0) return json({ error: "This exam was already converted" }, 409, origin, log);
+    // A write failing after the claim must not strand the exam
+    // behind "already converted" with an unconverted pack: roll the
+    // claim back to the snapshot status, guarded on this claim's
+    // stamp so a later convert is never undone.
+    const rollbackClaim = () => examDb(env).prepare(
+      "UPDATE exams SET status = ?, converted_at = NULL, updated_at = ? WHERE id = ? AND status = 'converted' AND converted_at = ?",
+    ).bind(exam.status, ctx.now(), examId, claimStamp).run().catch(() => {});
+    let packGone = false;
+    try {
+      // Rewrite the body as the target type and persist it back to the draft
+      // slot; the pack keeps its questions, prompts, EMQ sets, passages,
+      // images, chapters and meta as-is.
+      const converted = { ...parsed, type: targetType };
+      delete (converted as any).examConfig;
+      await ctx.r2Put(env, draftKey, JSON.stringify(converted, null, 2));
+      invalidateExamPackCache(draftKey);
+      const retyped = await env.DB.prepare(
+        "UPDATE content_objects SET content_type = ?, updated_at = ? WHERE id = ? AND r2_key_base IS ?",
+      ).bind(targetType, ctx.now(), obj.id, obj.r2_key_base ?? null).run<any>();
+      if (Number((retyped as any)?.meta?.changes ?? 0) === 0) {
+        // The pack row moved or went in the window: put the draft
+        // back, so the exam is left exactly as the snapshot found it.
+        await ctx.r2Put(env, draftKey, draft as string).catch(() => {});
+        invalidateExamPackCache(draftKey);
+        packGone = true;
+      }
+    } catch (error) {
+      await rollbackClaim();
+      throw error;
+    }
+    if (packGone) {
+      await rollbackClaim();
+      return json({ error: "The exam pack no longer exists" }, 404, origin, log);
+    }
     await dropExamPublished(env, examId);
     await pokeExamUsers(ctx, examId);
     await ctx.auditLog(env, session.user.id, "exam_convert", examId, { title: exam.title, contentType: targetType, contentId: obj.id }, log);
