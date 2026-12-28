@@ -73,7 +73,7 @@ function authoringCohort(ctx: McpCtx, actionName: string): string {
 }
 
 /** Publish-tier in the request cohort: instance admin, or batch_admin of
- *  this batch. Config/audit/analytics/tickets stay instance-only. */
+ *  this batch. Config/audit/analytics stay instance-only. */
 export function canPublishHere(ctx: McpCtx): boolean {
   if (ctx.scope === "admin") return true;
   const request = cohortOf(ctx.env as { COHORT?: string });

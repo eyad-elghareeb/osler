@@ -1245,12 +1245,28 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
         .bind(...cohort.params, ...ticketScope.params, ...(semesterScope?.params ?? []))
         .first<BadgeRow>();
     } catch (error) {
-      // Pre-0061 database: no semester queue yet, so its count is zero
-      // and the other two badges still answer, exactly as the separate
-      // count read behaved.
-      if (!semesterScope || !isMissingSemesterRequestsTable(error)) throw error;
-      row = await env.DB.prepare(adminBadgesSql(cohort.clause, undefined, ticketScope.clause))
-        .bind(...cohort.params, ...ticketScope.params).first<BadgeRow>();
+      // A schema predating the ticket cohort stamp (no support_threads,
+      // or no thread_id/user_id on tickets) cannot answer the scoped
+      // ticket count; it reads zero and the other badges still answer.
+      const ticketSchemaMissing = !!ticketScope.clause
+        && /no such (table|column):\s*(support_threads|user_cohorts|t\.(thread_id|user_id))\b/i.test(error instanceof Error ? error.message : String(error));
+      if (ticketSchemaMissing) {
+        try {
+          row = await env.DB.prepare(adminBadgesSql(cohort.clause, semesterScope?.sql, " AND 1 = 0"))
+            .bind(...cohort.params, ...(semesterScope?.params ?? [])).first<BadgeRow>();
+        } catch (retryError) {
+          if (!semesterScope || !isMissingSemesterRequestsTable(retryError)) throw retryError;
+          row = await env.DB.prepare(adminBadgesSql(cohort.clause, undefined, " AND 1 = 0"))
+            .bind(...cohort.params).first<BadgeRow>();
+        }
+      } else {
+        // Pre-0061 database: no semester queue yet, so its count is zero
+        // and the other two badges still answer, exactly as the separate
+        // count read behaved.
+        if (!semesterScope || !isMissingSemesterRequestsTable(error)) throw error;
+        row = await env.DB.prepare(adminBadgesSql(cohort.clause, undefined, ticketScope.clause))
+          .bind(...cohort.params, ...ticketScope.params).first<BadgeRow>();
+      }
     }
     const semesterRequestCount = Number(row?.semester_request_count ?? 0);
     return json({ pendingCount: Number(row?.pending_count ?? 0), openTicketCount: Number(row?.open_ticket_count ?? 0), semesterRequestCount, semesterRequests: semesterRequestCount }, 200, origin, log);
