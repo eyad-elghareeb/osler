@@ -4238,8 +4238,11 @@ export default {
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         // Present-but-invalid refuses instead of keeping the stored
         // value answering ok (a clipped name, an email edit that never
-        // landed). Absent keeps stored; email null/"" still clears, as
-        // the settings form sends it. The form caps the name at 80.
+        // landed). Absent keeps stored; email null/blank still clears, as
+        // the settings form sends it — blank after trimming, not just "",
+        // or a whitespace clear stores "" and collides on the UNIQUE
+        // email column where NULL never would (rounds 138). The form
+        // caps the name at 80.
         if (body.displayName !== undefined &&
             (typeof body.displayName !== "string" || body.displayName.trim().length > 80)) {
           return json({ error: "Invalid account details" }, 400, origin, log);
@@ -4248,7 +4251,7 @@ export default {
           return json({ error: "Invalid account details" }, 400, origin, log);
         }
         const displayName = typeof body.displayName === "string" ? body.displayName.trim() : session.user.display_name;
-        const email = body.email === null || body.email === "" ? null : typeof body.email === "string" ? body.email.trim().toLowerCase() : session.user.email;
+        const email = body.email === null ? null : typeof body.email === "string" ? (body.email.trim() ? body.email.trim().toLowerCase() : null) : session.user.email;
         if (!displayName || !validEmail(email)) return json({ error: "Invalid account details" }, 400, origin, log);
         // Changing the email must clear verification — a verification that was
         // issued for the old address must not validate the new one (the new
