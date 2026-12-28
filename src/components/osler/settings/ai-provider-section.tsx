@@ -1526,7 +1526,7 @@ export function AiKeySettingsSection() {
   }
 
   const allowance = usage?.allowance ?? null;
-  const labelFor = (name: string) => keys.providerLabels[name] || labelFor(name);
+  const labelFor = (name: string) => keys.providerLabels[name] || providerLabel(name);
   const attachable = keys.studentKeyProviders.length ? keys.studentKeyProviders : [...AI_PROVIDERS];
   return (
     <div className="space-y-4">
