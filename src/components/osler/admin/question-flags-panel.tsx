@@ -32,6 +32,7 @@ import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { loadNodeByUid } from "@/lib/osler/content";
+import { rovingKeyDown } from "@/lib/osler/roving-focus";
 import {
   adminApi, errText, questionFlagsApi,
   type QuestionFlagList, type QuestionFlagRow, type QuestionFlagStatus,
@@ -354,7 +355,7 @@ export function QuestionFlagsPanel() {
         )}
       </Card>
 
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("admin.nav.questionFlags")}>
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("admin.nav.questionFlags")} onKeyDown={rovingKeyDown('[role="tab"]')}>
         {TABS.map(({ id, labelKey }) => {
           const count = tabCount(id);
           return (
@@ -362,7 +363,10 @@ export function QuestionFlagsPanel() {
               key={id}
               type="button"
               role="tab"
+              id={`question-flags-tab-${id}`}
+              aria-controls="question-flags-panel"
               aria-selected={tab === id}
+              tabIndex={tab === id ? 0 : -1}
               variant={tab === id ? "default" : "outline"}
               className="min-h-11"
               onClick={() => { haptic("selection"); setTab(id); }}
@@ -374,6 +378,7 @@ export function QuestionFlagsPanel() {
         })}
       </div>
 
+      <div id="question-flags-panel" role="tabpanel" aria-labelledby={`question-flags-tab-${tab}`} className="space-y-3">
       {tab === "false_positive" ? (
         <p className="text-sm text-muted-foreground">{t("admin.questionFlags.hiddenNote")}</p>
       ) : null}
@@ -596,6 +601,7 @@ export function QuestionFlagsPanel() {
           })}
         </div>
       )}
+      </div>
     </div>
   );
 }
