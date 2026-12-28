@@ -379,8 +379,17 @@ interface EllipseFit {
  * f = (u/rx)² + (v/ry)² − 1, exact on the curve and close near it,
  * which is the only place the score is read.
  */
-function fitEllipse(sampled: Pt[], box: { x1: number; x2: number; y1: number; y2: number }): EllipseFit {
+function fitEllipse(sampledAll: Pt[], box: { x1: number; x2: number; y1: number; y2: number }): EllipseFit {
   const diag = Math.hypot(box.x2 - box.x1, box.y2 - box.y1);
+  // Every second resampled point is plenty to place five parameters,
+  // and the fit runs on the hold, on the main thread, where the
+  // student is waiting for the snap: at 128 points and a strict
+  // convergence bar it cost ~40ms a call, a visible hitch of its
+  // own. Flat typed arrays, no per-evaluation allocation.
+  const sampled = sampledAll.filter((_, i) => i % 2 === 0);
+  const xs = Float64Array.from(sampled, (p) => p.x);
+  const ys = Float64Array.from(sampled, (p) => p.y);
+  const devs = new Float64Array(sampled.length);
   const objective = (par: number[]): number => {
     const [cx, cy, logRx, logRy, theta] = par;
     const rx = Math.exp(logRx);
@@ -388,17 +397,20 @@ function fitEllipse(sampled: Pt[], box: { x1: number; x2: number; y1: number; y2
     if (rx < 0.08 * diag || ry < 0.08 * diag || rx > 0.75 * diag || ry > 0.75 * diag) return 1e6;
     const cos = Math.cos(theta);
     const sin = Math.sin(theta);
-    const devs: number[] = [];
-    for (const p of sampled) {
-      const dx = p.x - cx;
-      const dy = p.y - cy;
+    const invRx2 = 1 / (rx * rx);
+    const invRy2 = 1 / (ry * ry);
+    for (let i = 0; i < xs.length; i += 1) {
+      const dx = xs[i] - cx;
+      const dy = ys[i] - cy;
       const u = dx * cos + dy * sin;
       const v = -dx * sin + dy * cos;
-      const f = (u / rx) ** 2 + (v / ry) ** 2 - 1;
-      const grad = Math.hypot((2 * u) / (rx * rx), (2 * v) / (ry * ry));
-      devs.push(grad > 1e-9 ? Math.abs(f) / grad : Math.hypot(dx, dy));
+      const f = u * u * invRx2 + v * v * invRy2 - 1;
+      const gu = 2 * u * invRx2;
+      const gv = 2 * v * invRy2;
+      const grad = Math.sqrt(gu * gu + gv * gv);
+      devs[i] = grad > 1e-9 ? Math.abs(f) / grad : Math.hypot(dx, dy);
     }
-    devs.sort((a, b) => a - b);
+    devs.sort();
     const kept = Math.max(1, Math.floor(devs.length * 0.85));
     let total = 0;
     for (let i = 0; i < kept; i += 1) total += devs[i];
@@ -409,7 +421,7 @@ function fitEllipse(sampled: Pt[], box: { x1: number; x2: number; y1: number; y2
       Math.max(0, Math.abs(cy - (box.y1 + box.y2) / 2) - (box.y2 - box.y1) * 0.35);
     return total / kept + wander * 2;
   };
-  const nelderMead = (start: number[]): { par: number[]; value: number } => {
+  const nelderMead = (start: number[], iterations: number): { par: number[]; value: number } => {
     const n = start.length;
     const steps = [0.01, 0.01, 0.08, 0.08, 0.15];
     let simplex = [start];
@@ -419,11 +431,11 @@ function fitEllipse(sampled: Pt[], box: { x1: number; x2: number; y1: number; y2
       simplex.push(point);
     }
     let values = simplex.map(objective);
-    for (let iter = 0; iter < 260; iter += 1) {
+    for (let iter = 0; iter < iterations; iter += 1) {
       const order = values.map((_, i) => i).sort((a, b) => values[a] - values[b]);
       simplex = order.map((i) => simplex[i]);
       values = order.map((i) => values[i]);
-      if (Math.abs(values[n] - values[0]) < 1e-7) break;
+      if (Math.abs(values[n] - values[0]) < 2e-6) break;
       const centroid = Array.from({ length: n }, (_, j) =>
         simplex.slice(0, n).reduce((sum, point) => sum + point[j], 0) / n);
       const worst = simplex[n];
@@ -493,7 +505,10 @@ function fitEllipse(sampled: Pt[], box: { x1: number; x2: number; y1: number; y2
       pcaTheta,
     ],
   ];
-  const best = starts.map(nelderMead).sort((a, b) => a.value - b.value)[0];
+  // Coarse-to-fine: both starts briefly, then only the winner is
+  // refined — the losing start's full run was half the fit's cost.
+  const coarse = starts.map((start) => nelderMead(start, 60)).sort((a, b) => a.value - b.value)[0];
+  const best = nelderMead(coarse.par, 90);
   const [cx, cy, logRx, logRy, theta] = best.par;
   return {
     centre: { x: cx, y: cy },
