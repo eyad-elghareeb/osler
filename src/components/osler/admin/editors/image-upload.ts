@@ -37,8 +37,16 @@
 
 import { adminApi, } from "@/components/osler/admin/admin-api";
 import { MULTIPART_THRESHOLD_BYTES } from "@/components/osler/admin/admin-api/transport";
+import { activeWorkspaceSelection, withWorkspaceScope } from "@/components/osler/admin/admin-api/cohort";
 import { resolvedCloudApiUrlSync } from "@/lib/osler/cloud";
 import { withMediaToken } from "@/lib/osler/media-token";
+
+/** Asset bytes belong to the workspace batch: carry the seam so a preview
+ *  in batch B never reads batch A's object under B's label. */
+function scopedAssetUrl(apiUrl: string, path: string): string {
+  const selection = typeof window === "undefined" ? null : activeWorkspaceSelection(window.location.search);
+  return `${apiUrl}${withWorkspaceScope(path, selection)}`;
+}
 
 /** Sanitise a filename for safe R2 storage.
  *  - lower-case
@@ -325,12 +333,12 @@ export function r2KeyToWorkerUrl(r2Key: string): string | null {
   if (r2Key.startsWith("content-files/")) {
     const rel = r2Key.slice("content-files/".length);
     const encoded = rel.split("/").map(encodeURIComponent).join("/");
-    return withMediaToken(`${apiUrl}/v1/content/${encoded}`);
+    return withMediaToken(scopedAssetUrl(apiUrl, `/v1/content/${encoded}`));
   }
   if (r2Key.startsWith("content-manifests/")) {
     const rel = r2Key.slice("content-manifests/".length);
     const encoded = rel.split("/").map(encodeURIComponent).join("/");
-    return withMediaToken(`${apiUrl}/v1/content-manifests/${encoded}`);
+    return withMediaToken(scopedAssetUrl(apiUrl, `/v1/content-manifests/${encoded}`));
   }
   return null;
 }
@@ -353,7 +361,7 @@ export function resolveImageForPreview(
   const targetId = opts.contentId || (opts.r2KeyBase ? opts.r2KeyBase.split("/").pop() : null);
 
   if (targetId && apiUrl) {
-    return `${apiUrl}/v1/admin/content/${targetId}/asset?path=${encodeURIComponent(base)}`;
+    return scopedAssetUrl(apiUrl, `/v1/admin/content/${targetId}/asset?path=${encodeURIComponent(base)}`);
   }
 
   let r2Key: string | null = null;
@@ -368,7 +376,7 @@ export function resolveImageForPreview(
   // their bytes through the authenticated admin endpoint so AdminAssetImage
   // can object-URL them instead of 404ing on a relative `images/foo.png`.
   if (r2Key.startsWith("content-staging/") && apiUrl) {
-    return `${apiUrl}/v1/admin/content/r2-content?key=${encodeURIComponent(r2Key)}&raw=1`;
+    return scopedAssetUrl(apiUrl, `/v1/admin/content/r2-content?key=${encodeURIComponent(r2Key)}&raw=1`);
   }
   const workerUrl = r2KeyToWorkerUrl(r2Key);
   return workerUrl ?? src;

@@ -35,7 +35,7 @@ try {
 }
 if (!mod) process.exit(1);
 
-const { ADMIN_NAV, buildAdminNav } = mod;
+const { ADMIN_NAV, buildAdminNav, splitWorkspaceNav } = mod;
 let failures = 0;
 const check = (name, ok, detail) => {
   if (!ok) { failures++; console.log(`  FAIL ${name}${detail ? `: ${detail}` : ""}`); }
@@ -119,5 +119,75 @@ const hrefs = (nav) => [...nav.work, ...nav.system].map((i) => i.href);
   check("no entry is unreachable for every role", unreachable.length === 0, unreachable.join(", "));
 }
 
-if (failures) { console.log(`test:admin-nav - ${failures} failure(s)`); process.exit(1); }
-console.log("test:admin-nav - ok");
+
+// ── System outside the workspace: super only, never mixed into batch nav ──
+{
+  const batch = buildAdminNav({ manageContent: true, manageInstance: false, manageUsers: true }, { engineEnabled: engineOn });
+  const splitBatch = splitWorkspaceNav(batch, { instanceAdmin: false });
+  check("cohort admin gets no System section", splitBatch.system.length === 0, JSON.stringify(splitBatch.system));
+  check("cohort admin keeps personal Settings in More tools",
+    splitBatch.more.some((i) => i.href === "/admin/settings"));
+  check("cohort admin doors are the six workspace doors",
+    splitBatch.doors.length === 6, splitBatch.doors.map((i) => i.href).join(","));
+  const sup = buildAdminNav({ manageContent: true, manageInstance: true, manageUsers: true }, { engineEnabled: engineOn });
+  const splitSuper = splitWorkspaceNav(sup, { instanceAdmin: true });
+  const systemHrefs = splitSuper.system.map((i) => i.href);
+  for (const href of ["/admin/analytics", "/admin/audit", "/admin/email", "/admin/settings"]) {
+    check(`super System door holds ${href}`, systemHrefs.includes(href), systemHrefs.join(","));
+  }
+  check("System doors are not in More tools or workspace doors",
+    ![...splitSuper.more, ...splitSuper.doors].some((i) => systemHrefs.includes(i.href)));
+  // Even if instance entries somehow reached a cohort nav, the split
+  // withholds the whole System section from a non-instance admin.
+  const leaked = splitWorkspaceNav(sup, { instanceAdmin: false });
+  check("non-instance split withholds System even from a full nav", leaked.system.length === 0);
+}
+
+// ── System deep links: hiding the nav entry is not the guard ──────────────
+// A cohort admin who types (or is sent) a System URL must be refused by the
+// route itself. Every instance-gated nav href — plus /admin/health, the
+// back-compatible System door with no nav entry — pins requireSuperAdmin on
+// its page, so a new System surface cannot ship deep-linkable by forgetting
+// the prop (the /admin/email hole this pin was added for).
+{
+  const read = (rel) => fs.readFileSync(path.resolve(rel), "utf8");
+  const systemHrefs = ADMIN_NAV.filter((e) => e.gate === "instance").map((e) => e.href);
+  check("System set is analytics/audit/email",
+    JSON.stringify([...systemHrefs].sort()) ===
+      JSON.stringify(["/admin/analytics", "/admin/audit", "/admin/email"]),
+    systemHrefs.join(","));
+  for (const href of [...systemHrefs, "/admin/health"]) {
+    const page = read(`src/app${href}/page.tsx`);
+    check(`${href} deep link requires super admin`,
+      page.includes("<AdminRouteGuard requireSuperAdmin>"));
+    check(`${href} has no unguarded AdminRouteGuard`,
+      !page.includes("<AdminRouteGuard>"));
+  }
+  // /admin/health must refuse before redirecting, not bounce a cohort admin
+  // through System analytics: the redirect component renders inside the guard.
+  const health = read("src/app/admin/health/page.tsx");
+  check("health redirect renders inside the super-admin guard",
+    health.indexOf("<AdminRouteGuard requireSuperAdmin>") < health.indexOf("<HealthRedirect />") &&
+      health.indexOf("function HealthRedirect") < health.indexOf('router.replace("/admin/analytics#health")'));
+  // Settings is personal for a cohort admin, System for the super admin: its
+  // instance sections (and the AI aliases that deep-link them) stay super-only.
+  const settings = read("src/app/admin/settings/page.tsx");
+  check("settings System sections are super-only",
+    settings.includes('!["ai", "plan", "engines", "instance"].includes(s.id) || isSuper'));
+  check("settings AI section aliases are super-only",
+    settings.includes("const aliasLinked = Boolean(aliasTab && isSuper)"));
+  // The palette mirrors the same set: systemOnly entries are withheld from a
+  // non-super admin, and each one names a route pinned above.
+  const palette = read("src/components/osler/admin/admin-command-palette.tsx");
+  check("palette withholds systemOnly entries from non-super admins",
+    palette.includes("(isSuper || !p.systemOnly)"));
+  const paletteSystem = [...palette.matchAll(/href: "([^"]+)"[^}]*systemOnly: true/g)]
+    .map((m) => m[1].split("#")[0]);
+  check("palette systemOnly entries all name guarded System routes",
+    paletteSystem.length > 0 &&
+      paletteSystem.every((href) => systemHrefs.includes(href)),
+    paletteSystem.join(","));
+}
+
+if (failures) { console.log(`test:admin-nav — ${failures} failure(s)`); process.exit(1); }
+console.log("test:admin-nav — gates hold per role; System section is super-only and outside the workspace doors");

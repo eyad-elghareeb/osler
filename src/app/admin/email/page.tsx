@@ -11,9 +11,10 @@ export default function AdminEmailPage() {
   const { t } = useI18n();
 
   return (
-    <AdminRouteGuard>
+    <AdminRouteGuard requireSuperAdmin>
       <RouteReady />
       <AdminPageFrame
+        scope="instance"
         title={t("admin.nav.email")}
         subtitle={t("admin.email.subtitle")}
         inlineIcon={Mail}

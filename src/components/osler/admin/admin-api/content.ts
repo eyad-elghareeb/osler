@@ -17,8 +17,12 @@ import {
   MULTIPART_THRESHOLD_BYTES,
   getApiBase,
   loopBoundedRun,
+  assertAdminScopeEcho,
+  assertWorkspaceWrite,
+  currentWorkspaceSelection,
   putBinaryWithProgress,
   req,
+  scopedAdminPath,
   reqBinary,
   sleep,
 } from "./transport";
@@ -125,6 +129,11 @@ export const contentApi = {
     file: Blob,
     opts: { onProgress?: (fraction: number) => void; smallBody?: string } = {},
   ) => {
+    // The whole upload — init, parts, complete — is bound to the
+    // workspace on screen when it started. Parts bypass `req`, so the
+    // workspace-less refusal is asserted here and again per part.
+    const selection = currentWorkspaceSelection();
+    assertWorkspaceWrite("/v1/admin/content/upload-file", "POST", selection);
     const enabled = await cloudEnabled();
     if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
 
@@ -140,7 +149,7 @@ export const contentApi = {
         reader.onerror = () => reject(reader.error ?? new Error("Could not read file"));
         reader.readAsDataURL(file);
       });
-      return req<{ ok: boolean; key: string }>("/v1/admin/content/upload-file", "POST", { key, body });
+      return req<{ ok: boolean; key: string }>("/v1/admin/content/upload-file", "POST", { key, body }, undefined, selection);
     }
 
     const base = await getApiBase();
@@ -210,6 +219,7 @@ export const contentApi = {
       try {
         const status = await req<{ ok: boolean; declaredSize: number; partBytes: number; parts: Array<{ partNumber: number; size: number }> }>(
           `/v1/admin/content/upload-multipart/status?key=${encodeURIComponent(key)}&uploadId=${encodeURIComponent(resumed.uploadId)}`,
+          "GET", undefined, undefined, selection,
         );
         if (status.declaredSize === file.size && status.partBytes === resumed.partSize) {
           uploadId = resumed.uploadId;
@@ -230,18 +240,18 @@ export const contentApi = {
         // server-side upload (if any) so it does not linger to the 24h
         // cron sweep, then fall through to fresh.
         if (resumed) {
-          await req("/v1/admin/content/upload-multipart/abort", "POST", { key, uploadId: resumed.uploadId }).catch(() => {});
+          await req("/v1/admin/content/upload-multipart/abort", "POST", { key, uploadId: resumed.uploadId }, undefined, selection).catch(() => {});
         }
         resumeStore.clear();
         const init = await req<{ uploadId: string; partBytes?: number; minPartBytes?: number }>(
-          "/v1/admin/content/upload-multipart", "POST", { key, size: file.size },
+          "/v1/admin/content/upload-multipart", "POST", { key, size: file.size }, undefined, selection,
         );
         uploadId = init.uploadId;
         partSize = plan.partSize;
       }
     } else {
       const init = await req<{ uploadId: string; partBytes?: number; minPartBytes?: number }>(
-        "/v1/admin/content/upload-multipart", "POST", { key, size: file.size },
+        "/v1/admin/content/upload-multipart", "POST", { key, size: file.size }, undefined, selection,
       );
       uploadId = init.uploadId;
       partSize = plan.partSize;
@@ -257,7 +267,8 @@ export const contentApi = {
       const start = index * partSize;
       const end = Math.min(start + partSize, file.size);
       const chunk = file.slice(start, end);
-      const url = `${base}/v1/admin/content/upload-multipart/part?key=${encodeURIComponent(key)}&uploadId=${encodeURIComponent(uploadId)}&partNumber=${partNumber}`;
+      assertWorkspaceWrite("/v1/admin/content/upload-multipart/part", "PUT", selection);
+      const url = `${base}${scopedAdminPath(`/v1/admin/content/upload-multipart/part?key=${encodeURIComponent(key)}&uploadId=${encodeURIComponent(uploadId)}&partNumber=${partNumber}`, selection, "PUT")}`;
       let lastError: unknown;
       for (let attempt = 1; attempt <= MULTIPART_PART_ATTEMPTS; attempt++) {
         try {
@@ -266,7 +277,7 @@ export const contentApi = {
           // complete time: an etag-less 200 would otherwise upload every
           // remaining part before R2 rejected the completion.
           const res = await putBinaryWithProgress<{ partNumber: number; etag: string }>(
-            url, chunk, { ...auth, "content-type": "application/octet-stream" },
+            url, chunk, { ...auth, "content-type": "application/octet-stream" }, undefined, selection,
           );
           if (typeof res?.etag !== "string" || !res.etag) {
             throw new AdminApiError(500, `Part ${partNumber} uploaded but returned no etag`);
@@ -315,13 +326,13 @@ export const contentApi = {
       const status = err instanceof AdminApiError ? err.status : 0;
       const verdict = status !== 0 && status !== 429 && status < 500;
       if (verdict) {
-        await req("/v1/admin/content/upload-multipart/abort", "POST", { key, uploadId }).catch(() => {});
+        await req("/v1/admin/content/upload-multipart/abort", "POST", { key, uploadId }, undefined, selection).catch(() => {});
         resumeStore.clear();
       }
       throw err;
     }
 
-    await req("/v1/admin/content/upload-multipart/complete", "POST", { key, uploadId, parts });
+    await req("/v1/admin/content/upload-multipart/complete", "POST", { key, uploadId, parts }, undefined, selection);
     resumeStore.clear();
     opts.onProgress?.(1);
     return { ok: true, key };
@@ -510,6 +521,8 @@ export const contentApi = {
 
   /** Upload a binary or text asset scoped directly to a content object. */
   uploadAsset: async (id: string, path: string, body: Blob | File | string, contentType?: string) => {
+    const selection = currentWorkspaceSelection();
+    assertWorkspaceWrite(`/v1/admin/content/${id}/asset`, "PUT", selection);
     const enabled = await cloudEnabled();
     if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
     const base = await getApiBase();
@@ -518,12 +531,13 @@ export const contentApi = {
     if (session?.token) headers["authorization"] = `Bearer ${session.token}`;
     if (contentType) headers["content-type"] = contentType;
     else if (typeof body !== "string" && (body as any).type) headers["content-type"] = (body as any).type;
-    const res = await fetch(`${base}/v1/admin/content/${id}/asset?path=${encodeURIComponent(path)}`, {
+    const res = await fetch(`${base}${scopedAdminPath(`/v1/admin/content/${id}/asset?path=${encodeURIComponent(path)}`, selection, "PUT")}`, {
       method: "PUT",
       headers,
       body,
     });
     const data = (await res.json().catch(() => ({}))) as { ok: boolean; key: string; relPath: string; error?: string };
+    assertAdminScopeEcho(res.headers.get("x-osler-cohort"), selection);
     if (!res.ok) throw new AdminApiError(res.status, data.error ?? "Asset upload failed");
     return data;
   },
@@ -536,12 +550,14 @@ export const contentApi = {
    *  where a stuck-at-0% button would otherwise look broken. Same endpoint
    *  and auth as `uploadAsset`; `onProgress` receives 0–1 fractions. */
   uploadAssetProgress: (id: string, path: string, file: Blob, contentType?: string, onProgress?: (fraction: number) => void) => {
+    const selection = currentWorkspaceSelection();
+    assertWorkspaceWrite(`/v1/admin/content/${id}/asset`, "PUT", selection);
     return (async () => {
       const enabled = await cloudEnabled();
       if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
       const base = await getApiBase();
       const session = readCloudSession();
-      const url = `${base}/v1/admin/content/${id}/asset?path=${encodeURIComponent(path)}`;
+      const url = `${base}${scopedAdminPath(`/v1/admin/content/${id}/asset?path=${encodeURIComponent(path)}`, selection, "PUT")}`;
       return new Promise<{ ok: boolean; key: string; relPath: string }>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         xhr.open("PUT", url);
@@ -555,11 +571,12 @@ export const contentApi = {
         }
         xhr.onload = () => {
           try {
+            assertAdminScopeEcho(xhr.getResponseHeader("x-osler-cohort"), selection);
             const data = JSON.parse(xhr.responseText ?? "{}") as { ok: boolean; key: string; relPath: string; error?: string };
             if (xhr.status >= 200 && xhr.status < 300) resolve(data);
             else reject(new AdminApiError(xhr.status, data.error ?? "Asset upload failed"));
-          } catch {
-            reject(new AdminApiError(xhr.status || 500, "Asset upload failed"));
+          } catch (err) {
+            reject(err instanceof AdminApiError ? err : new AdminApiError(xhr.status || 500, "Asset upload failed"));
           }
         };
         xhr.onerror = () => reject(new AdminApiError(500, "Asset upload failed"));

@@ -196,7 +196,10 @@ export function AdminAssistantWindow() {
   const matchRefs = React.useRef(new Map<number, HTMLElement>());
   const searchOpenRef = React.useRef(false);
   searchOpenRef.current = searchOpen;
-  const isAdmin = identity.capabilities.manageInstance ?? isAdminRole(identity.user.role);
+  // General AI is System, outside the batch workspace, super only.
+  const isAdmin = identity.scope?.global
+    ?? identity.capabilities.manageInstance
+    ?? isAdminRole(identity.user.role);
 
   // Proactive alerts: fetched once, the first time the window opens in
   // this browser session - never polled, never pushed outside the window.

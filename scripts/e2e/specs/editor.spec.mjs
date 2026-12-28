@@ -233,7 +233,9 @@ export const editorSpec = {
         await typeIntoBody(page, marker);
         // Navigate immediately: a debounce that never fires because the
         // component unmounted is exactly the lost-work bug.
-        const dashboard = page.getByRole("link", { name: /dashboard/i }).first();
+        // The workspace door is labelled Overview now; either name is the
+        // SPA navigation that must flush the pending edit on unmount.
+        const dashboard = page.getByRole("link", { name: /overview|dashboard/i }).first();
         if (await dashboard.count()) await dashboard.click();
         else await page.goto(`${BASE}/admin/dashboard/`, { waitUntil: "domcontentloaded" });
         const deadline = Date.now() + 20_000;

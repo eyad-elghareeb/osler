@@ -14,6 +14,7 @@ export default function AdminAuditPage() {
     <AdminRouteGuard requireSuperAdmin>
       <RouteReady />
       <AdminPageFrame
+        scope="instance"
         title={t("admin.nav.audit")}
         subtitle={t("admin.audit.subtitle")}
         inlineIcon={ScrollText}

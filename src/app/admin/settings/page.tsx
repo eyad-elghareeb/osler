@@ -151,16 +151,19 @@ function AdminSettingsView() {
   const { t, rtl } = useI18n();
   const isMobile = useIsMobile();
   const identity = useAdminIdentity();
-  // The plan switch, the engine toggles, the AI providers and the instance
-  // backup all write (or read) instance-wide state, which is a super-admin
-  // surface: the config document names every cohort, so a content admin or
-  // a cohort-bound batch admin would only get a 403 from them. The sections
-  // are not offered rather than offered and refused.
+  // General AI/System lives outside the batch workspace, super admin
+  // only for now (Eyad's decision): the AI hub, plan switch, engine
+  // toggles and instance backup all write (or read) instance-wide
+  // state, so a cohort admin neither sees nor can deep-link them. What
+  // stays for them is personal: appearance, language, behaviour, about.
+  const isSuper = identity.scope?.global
+    ?? identity.capabilities.manageInstance
+    ?? isAdminRole(identity.user.role);
   const sections = React.useMemo(
     () => SECTIONS.filter(
-      (s) => !["plan", "engines", "instance"].includes(s.id) || isAdminRole(identity.user.role),
+      (s) => !["ai", "plan", "engines", "instance"].includes(s.id) || isSuper,
     ),
-    [identity.user.role],
+    [isSuper],
   );
 
   const router = useRouter();
@@ -177,9 +180,7 @@ function AdminSettingsView() {
   // the parameter drops and they land on the default panel, as with any
   // section their role cannot open.
   const aliasTab = requested ? SECTION_ALIASES[requested] : undefined;
-  const aliasLinked = Boolean(
-    aliasTab && (aliasTab !== "instance" || isAdminRole(identity.user.role)),
-  );
+  const aliasLinked = Boolean(aliasTab && isSuper);
   const linked = Boolean(requested && (linkable.has(requested) || aliasLinked));
   const section = aliasLinked ? "ai" : linked ? (requested as string) : "appearance";
   const tabParam = searchParams.get("tab");
@@ -299,6 +300,7 @@ function AdminSettingsView() {
     <AdminRouteGuard>
       <RouteReady />
       <AdminPageFrame
+        scope={isSuper ? "instance" : "workspace"}
         inlineIcon={SettingsIcon}
         title={t("admin.settings.title")}
         subtitle={t("admin.settings.subtitle")}

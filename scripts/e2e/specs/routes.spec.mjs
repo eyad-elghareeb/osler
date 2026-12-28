@@ -40,7 +40,7 @@ const ALLOWED_LANDINGS = {
   "/admin": ["/admin/dashboard"],
   // Health is a Dashboard section now; the route survives as a redirect to
   // its anchor so old bookmarks still resolve.
-  "/admin/health": ["/admin/dashboard"],
+  "/admin/health": ["/admin/analytics"],
   // Cram is the Review tab inside Q-Bank now; the route survives as a redirect
   // so old bookmarks and an installed app's history still resolve.
   "/cram": ["/qbank"],
