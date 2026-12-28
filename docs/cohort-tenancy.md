@@ -94,8 +94,8 @@ assistant alike:
 
 | Tier | Grant | Reach |
 |---|---|---|
-| `instance_admin` | global (`cohort_id IS NULL`), or legacy `users.role='admin'` | every batch + instance surfaces (config, audit, analytics, tickets, billing, AI settings/keys/caps, bulk storage) |
-| `batch_admin` | one cohort | that batch only: people, invites, access requests, review queue, publishing, exams, question banks, curriculum, semesters, granting `content_admin` in that batch |
+| `instance_admin` | global (`cohort_id IS NULL`), or legacy `users.role='admin'` | every batch + instance surfaces (config, audit, analytics, AI settings/keys/caps, billing plan terms, email, health) |
+| `batch_admin` | one cohort | that batch only, autonomously: people, invites, access requests, review queue, publishing (incl. bulk storage/pipeline and search reindex inside the batch prefix), exams, question banks, curriculum, semesters, announcements, support tickets filed from that batch, paid grants for its students (plans read-only), scoped dashboard stats, granting `content_admin` in that batch, and their own MCP token (see below) |
 | `content_admin` | one cohort (legacy `user_scopes` row = global) | authoring in that batch: own shelf, submit for review; no publishing, no people |
 
 Granting is strictly downward (instance grants anything, a batch_admin grants
@@ -132,9 +132,40 @@ The AI assistant runs with the same actor: publish-tier tools for a
 batch_admin in their batch, instance tools never, and its system prompt names
 the active cohort/semester and the administrator's batches.
 
+A batch_admin runs their batch without the instance admin in the loop. The
+surfaces above were opened to the publish/manage tier and confined by the
+same predicates as the people surfaces: bulk content routes operate on the
+resolved cohort's bucket prefix (`tenants/<batch>/…`), so a batch_admin's
+storage, pipeline and search-reindex calls cannot name another batch's
+bytes; tickets answer for the batch stamped on the support thread at
+filing (falling back to the reporter's live membership for legacy rows);
+entitlement grants must name one of their batches and a member of it, and
+the access lookup answers inside one batch. Their MCP token is minted from
+**Settings → API tokens** like any staff token — asking for `admin` scope
+downgrades to `content_admin` — and carries publish rights, ticket triage
+and published-content deletion inside their batches only; pointing it at
+another batch's `/c/<batch>/v1/mcp` path grants nothing there.
+
 ## What is not scoped yet
 
-Nothing in the tenant data itself. Every admin list that carries a cohort now
+**There is no semester-bound staff tier.** A grant binds to a whole batch:
+appointing a batch_admin appoints them for every semester in it, and there
+is no way to hand one semester of a batch to its own admin while withholding
+the rest. That needs `staff_grants.semester_id`, `(cohort, semester)` pairs
+in `ActorScope`, and semester filtering across content, exams, banks,
+people, entitlements and tickets — a deliberate multi-step change, not a
+flag. Until then, semester separation is a student/content boundary, not a
+staff one.
+
+Also still instance-wide, by design or by missing dimension: site config
+and branding, AI settings/keys/caps (a batch_admin's students draw on the
+instance key), billing plan definitions (read-only for a batch_admin),
+analytics and the audit log (events carry no cohort column), email,
+webhooks, health/version, content backup, guest-session revocation, and
+folder icons. A batch_admin sees none of those; the instance admin keeps
+them.
+
+Nothing else in the tenant data itself. Every admin list that carries a cohort now
 takes `?cohort=` — the bank list and the qbank analysis runs, and the content
 list, pending review, users, invites and the exam list — and the parameter only
 ever narrows (for a global actor; a scoped actor is confined as above):

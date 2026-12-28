@@ -202,7 +202,7 @@ describe("cohort confinement", () => {
     expect(named.json.total).toBe(namedIds.length);
   });
   it("instance surfaces refuse scoped staff", async () => {
-    for (const path of ["/v1/admin/stats", "/v1/admin/audit", "/v1/admin/ai/status", "/v1/admin/ai/caps"]) {
+    for (const path of ["/v1/admin/audit", "/v1/admin/ai/status", "/v1/admin/ai/caps"]) {
       const res = await call("batchAdmin", "GET", path);
       expect({ path, status: res.status }).toEqual({ path, status: 403 });
     }
