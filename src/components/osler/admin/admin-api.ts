@@ -1766,7 +1766,10 @@ export interface AiUsage {
  *  admin routes answer with the provider list, not the key. */
 export const aiApi = {
   status: () => authedFetch<AiProviderStatus>("/v1/admin/ai/status"),
-  instanceKeys: () => authedFetch<{ providers: string[] }>("/v1/admin/ai/instance-key"),
+  /** `binding: false` is the named no-AI-worker state (200, no providers),
+   *  not a failed load — the panel words funding and keys from it. */
+  instanceKeys: () =>
+    authedFetch<{ providers: string[]; binding?: boolean; code?: string }>("/v1/admin/ai/instance-key"),
   saveInstanceKey: (provider: string, apiKey: string) =>
     authedFetch<{ ok: boolean; provider: string; providers: string[] }>("/v1/admin/ai/instance-key", "PUT", { provider, apiKey }),
   clearInstanceKey: (provider: string) =>
@@ -1796,11 +1799,13 @@ export const aiApi = {
    *  binding answers 200 with `models: []` — the panel falls back to its
    *  built-in list rather than offering nothing. Rows are untrusted wire
    *  data; `normalizeAiCatalog` in ai-instance-protocol shapes them. */
-  models: () => authedFetch<{ models: unknown[]; error?: string }>("/v1/admin/ai/models"),
+  models: () =>
+    authedFetch<{ models: unknown[]; error?: string; binding?: boolean; code?: string }>("/v1/admin/ai/models"),
   /** Ask a custom provider for its model list (the AI worker fetches
    *  `<baseUrl>/models`, with the instance key when one is stored). */
   discover: (providerId: string, baseUrl: string) =>
     authedFetch<{
+      binding?: boolean;
       models: Array<{
         model: string;
         label: string;

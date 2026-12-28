@@ -20,7 +20,7 @@
 // it is stored encrypted by the AI worker and reaches it through the Worker.
 
 import * as React from "react";
-import { ArrowDown, ArrowUp, Bot, Check, Loader2, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Bot, Check, ChevronDown, Loader2, Plus, RefreshCw, Search, Trash2, Unplug } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -205,7 +205,7 @@ function ModelOption({ model }: { model: AiCatalogModel }) {
       <span className="truncate">
         <bdi dir="ltr">{model.label}</bdi>
       </span>
-      <span className="truncate text-[11px] text-muted-foreground">
+      <span className="model-option-meta truncate text-2xs text-muted-foreground">
         <bdi dir="ltr">{model.id}</bdi>
         {model.priceIn !== undefined && model.priceOut !== undefined
           ? ` · ${t("admin.ai.model.price", { input: money(model.priceIn), output: money(model.priceOut) })}`
@@ -241,6 +241,16 @@ export function AiProviderSettingsSection() {
    *  and again if it cannot (no binding answers `models: []`). */
   const [catalog, setCatalog] = React.useState<readonly AiCatalogModel[]>(FALLBACK_AI_CATALOG);
   const [catalogFallback, setCatalogFallback] = React.useState(false);
+  /** Whether an AI worker is bound at all. `not-configured` is a setup
+   *  state the server names (`binding: false`), not a load failure: no
+   *  catalog and no instance keys exist to load, so the screen says that
+   *  once, up top, instead of repeating "unknown / did not load" per row.
+   *  `unreachable` is the genuine failure, and keeps its retry. */
+  const [aiService, setAiService] = React.useState<"connected" | "not-configured" | "unreachable">("connected");
+  /** Features whose advanced block (allowance, fallback, prompt) is open.
+   *  Closed by default: six features each showing every knob at once was
+   *  the crowding admins reported; the model and who pays stay visible. */
+  const [openFeatures, setOpenFeatures] = React.useState<ReadonlySet<string>>(new Set());
   /** The fallback model each feature's add-row currently points at. */
   const [fallbackDraft, setFallbackDraft] = React.useState<Record<string, string>>({});
   /** One search across every feature's model list: with a custom
@@ -287,7 +297,13 @@ export function AiProviderSettingsSection() {
         const liveCatalog = modelCatalog.ok ? normalizeAiCatalog(modelCatalog.value.models) : [];
         setCatalog(liveCatalog.length ? liveCatalog : FALLBACK_AI_CATALOG);
         setCatalogFallback(liveCatalog.length === 0);
-        setInstanceKeysFailed(!keys.ok);
+        const notConfigured =
+          (modelCatalog.ok && modelCatalog.value.binding === false) ||
+          (keys.ok && keys.value.binding === false);
+        setAiService(notConfigured ? "not-configured" : modelCatalog.ok ? "connected" : "unreachable");
+        // No binding is not a failed keys read: funding resolves from the
+        // empty provider list (student key or off), never "unknown".
+        setInstanceKeysFailed(!keys.ok && !notConfigured);
         if (keys.ok) setInstanceProviders(keys.value.providers ?? []);
         setCapState(capsState);
         setUsageFailed(!daily.ok);
@@ -478,7 +494,25 @@ export function AiProviderSettingsSection() {
 
   return (
     <div className="space-y-4">
-      <Card className="p-6 space-y-4">
+      {aiService === "not-configured" ? (
+        <div className="flex flex-wrap items-start gap-3 rounded-xl border border-warning/40 bg-warning-soft p-4 text-warning">
+          <Unplug className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="text-sm font-semibold">{t("admin.ai.service.notConfigured.title")}</p>
+            <p className="text-xs leading-relaxed">{t("admin.ai.service.notConfigured.desc")}</p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => { haptic("light"); setReloadKey((k) => k + 1); }}
+            className="min-h-11 gap-1.5 text-xs"
+          >
+            <RefreshCw className="size-3.5" />
+            {t("common.retry")}
+          </Button>
+        </div>
+      ) : null}
+      <Card className="@container space-y-4 p-4 sm:p-6">
         <div className="flex items-center gap-2">
           <Bot className="h-4 w-4" />
           <h3 className="text-sm font-semibold">{t("admin.ai.providers.title")}</h3>
@@ -489,11 +523,11 @@ export function AiProviderSettingsSection() {
           {providerRows.map((provider) => {
             const enabled = order.includes(provider);
             return (
-              <label key={provider} className="flex items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2">
+              <label key={provider} className="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2">
                 <span className="text-sm">{labelFor(provider)}</span>
                 <input
                   type="checkbox"
-                  className="h-4 w-4 accent-current"
+                  className="size-5 shrink-0 accent-current"
                   checked={enabled}
                   onChange={(event) => {
                     const next = event.target.checked
@@ -512,11 +546,11 @@ export function AiProviderSettingsSection() {
           {providerRows.map((provider) => {
             const allowed = studentKeyProviders.includes(provider);
             return (
-              <label key={provider} className="flex items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2">
+              <label key={provider} className="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2">
                 <span className="text-sm">{labelFor(provider)}</span>
                 <input
                   type="checkbox"
-                  className="h-4 w-4 accent-current"
+                  className="size-5 shrink-0 accent-current"
                   checked={allowed}
                   onChange={(event) => {
                     const next = event.target.checked
@@ -531,7 +565,7 @@ export function AiProviderSettingsSection() {
               </label>
             );
           })}
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 @min-[28rem]:grid-cols-2">
             <FormField label={t("admin.ai.studentKeys.rateLimit")} hint={t("admin.ai.studentKeys.rateLimitHint")} htmlFor="ai-student-key-rate">
               <Input
                 id="ai-student-key-rate"
@@ -559,9 +593,16 @@ export function AiProviderSettingsSection() {
         </div>
       </Card>
 
-      <Card className="p-6 space-y-4">
-        <h3 className="text-sm font-semibold">{t("admin.ai.custom.title")}</h3>
-        <p className="text-xs text-muted-foreground">{t("admin.ai.custom.desc")}</p>
+      <Card className="@container space-y-4 p-4 sm:p-6">
+        <div className="space-y-1">
+          <h3 className="text-sm font-semibold">{t("admin.ai.custom.title")}</h3>
+          <p className="text-xs leading-relaxed text-muted-foreground">{t("admin.ai.custom.desc")}</p>
+        </div>
+        {customProviders.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
+            {t("admin.ai.custom.empty")}
+          </p>
+        ) : null}
         {customProviders.map((provider) => {
           const found = discovered[provider.id] ?? [];
           const query = (discoverSearch[provider.id] ?? "").trim().toLowerCase();
@@ -578,7 +619,7 @@ export function AiProviderSettingsSection() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-sm font-medium">{labelFor(provider.id)}</div>
-                  <div className="truncate text-[11px] text-muted-foreground">
+                  <div className="truncate text-2xs text-muted-foreground">
                     <bdi dir="ltr">{provider.id}</bdi> · <bdi dir="ltr">{provider.baseUrl}</bdi>
                   </div>
                 </div>
@@ -587,9 +628,9 @@ export function AiProviderSettingsSection() {
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={discoverBusy === provider.id}
+                    disabled={discoverBusy === provider.id || aiService === "not-configured"}
                     onClick={() => void discoverModels(provider)}
-                    className="gap-1.5 text-xs"
+                    className="min-h-11 gap-1.5 text-xs"
                   >
                     {discoverBusy === provider.id ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
                     {t("admin.ai.custom.discover")}
@@ -598,7 +639,7 @@ export function AiProviderSettingsSection() {
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="size-8 text-muted-foreground hover:text-destructive"
+                    className="size-11 text-muted-foreground hover:text-destructive"
                     aria-label={t("admin.ai.custom.removeProvider")}
                     onClick={() => {
                       haptic("light");
@@ -609,6 +650,11 @@ export function AiProviderSettingsSection() {
                   </Button>
                 </div>
               </div>
+              {aiService === "not-configured" ? (
+                <p className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning">
+                  {t("admin.ai.custom.discoverNotConfigured")}
+                </p>
+              ) : null}
               {discoverError[provider.id] ? (
                 <p className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning">
                   {discoverError[provider.id]} {t("admin.ai.custom.discoverFallback")}
@@ -617,22 +663,22 @@ export function AiProviderSettingsSection() {
               <div className="space-y-1.5">
                 <div className="text-xs font-medium">{t("admin.ai.custom.models")}</div>
                 {provider.models.length === 0 ? (
-                  <p className="text-[11px] text-muted-foreground">{t("admin.ai.custom.noModels")}</p>
+                  <p className="text-2xs text-muted-foreground">{t("admin.ai.custom.noModels")}</p>
                 ) : (
                   provider.models.map((model) => (
-                    <div key={model.model} className="flex flex-wrap items-center gap-2 rounded-md border border-border/60 px-2 py-1.5">
+                    <div key={model.model} className="flex min-h-11 flex-wrap items-center gap-2 rounded-md border border-border/60 px-2 py-1.5">
                       <span className="min-w-0 flex-1 truncate text-xs">
                         <bdi dir="ltr">{model.label || model.model}</bdi>
                         <span className="text-muted-foreground"> · <bdi dir="ltr">{provider.id}/{model.model}</bdi></span>
                       </span>
-                      <span className="text-[11px] tabular-nums text-muted-foreground">
+                      <span className="text-2xs tabular-nums text-muted-foreground">
                         {t("admin.ai.model.price", { input: money(model.priceIn), output: money(model.priceOut) })}
                       </span>
                       <Button
                         type="button"
                         variant="ghost"
                         size="icon"
-                        className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+                        className="size-11 shrink-0 text-muted-foreground hover:text-destructive"
                         aria-label={t("admin.ai.custom.removeModel")}
                         onClick={() =>
                           updateProvider({ models: provider.models.filter((entry) => entry.model !== model.model) })
@@ -662,12 +708,12 @@ export function AiProviderSettingsSection() {
                     {visible.slice(0, 60).map((entry) => {
                       const added = provider.models.some((model) => model.model === entry.model);
                       return (
-                        <div key={entry.model} className="flex flex-wrap items-center gap-2 rounded-md border border-border/60 px-2 py-1.5">
+                        <div key={entry.model} className="flex min-h-11 flex-wrap items-center gap-2 rounded-md border border-border/60 px-2 py-1.5">
                           <span className="min-w-0 flex-1 truncate text-xs">
                             <bdi dir="ltr">{entry.label}</bdi>
                             <span className="text-muted-foreground"> · <bdi dir="ltr">{entry.model}</bdi></span>
                           </span>
-                          <span className="text-[11px] tabular-nums text-muted-foreground">
+                          <span className="text-2xs tabular-nums text-muted-foreground">
                             {t("admin.ai.model.price", { input: money(entry.priceIn), output: money(entry.priceOut) })}
                           </span>
                           <Button
@@ -679,7 +725,7 @@ export function AiProviderSettingsSection() {
                               haptic("light");
                               updateProvider({ models: [...provider.models, entry] });
                             }}
-                            className="gap-1 text-xs"
+                            className="min-h-11 gap-1 text-xs"
                           >
                             {added ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}
                             {added ? t("admin.ai.custom.added") : t("admin.ai.custom.addModel")}
@@ -688,7 +734,7 @@ export function AiProviderSettingsSection() {
                       );
                     })}
                     {visible.length > 60 ? (
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-2xs text-muted-foreground">
                         {t("admin.ai.custom.moreModels", { count: visible.length - 60 })}
                       </p>
                     ) : null}
@@ -698,7 +744,7 @@ export function AiProviderSettingsSection() {
             </div>
           );
         })}
-        <div className="grid gap-3 sm:grid-cols-[minmax(0,140px)_minmax(0,160px)_1fr_auto] sm:items-end">
+        <div className="grid gap-3 rounded-xl border border-border/60 bg-muted/30 p-3 @min-[40rem]:grid-cols-[minmax(0,140px)_minmax(0,160px)_minmax(0,1fr)_auto] @min-[40rem]:items-end">
           <FormField label={t("admin.ai.custom.id")} hint={t("admin.ai.custom.idHint")} htmlFor="ai-custom-id">
             <Input
               id="ai-custom-id"
@@ -730,18 +776,20 @@ export function AiProviderSettingsSection() {
             variant="outline"
             disabled={!newProvider.id.trim() || !newProvider.baseUrl.trim()}
             onClick={addCustomProvider}
-            className="gap-1.5 text-xs"
+            className="min-h-11 gap-1.5 text-xs"
           >
             <Plus className="size-3.5" />
             {t("admin.ai.custom.addProvider")}
           </Button>
         </div>
-        <p className="text-[11px] text-muted-foreground">{t("admin.ai.custom.example")}</p>
+        <p className="text-2xs text-muted-foreground">{t("admin.ai.custom.example")}</p>
       </Card>
 
-      <Card className="p-6 space-y-4">
-        <h3 className="text-sm font-semibold">{t("admin.ai.features.title")}</h3>
-        <p className="text-xs text-muted-foreground">{t("admin.ai.features.desc")}</p>
+      <Card className="@container space-y-4 p-4 sm:p-6">
+        <div className="space-y-1">
+          <h3 className="text-sm font-semibold">{t("admin.ai.features.title")}</h3>
+          <p className="text-xs leading-relaxed text-muted-foreground">{t("admin.ai.features.desc")}</p>
+        </div>
         <div className="relative">
           <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -752,10 +800,10 @@ export function AiProviderSettingsSection() {
             className="ps-9"
           />
         </div>
-        {catalogFallback ? (
+        {catalogFallback && aiService === "unreachable" ? (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning">
-            <span>{t("admin.ai.catalog.unavailable")}</span>
-            <Button variant="outline" size="sm" onClick={() => setReloadKey((k) => k + 1)} className="gap-1.5 text-xs">
+            <span className="min-w-0 flex-1">{t("admin.ai.catalog.unavailable")}</span>
+            <Button variant="outline" size="sm" onClick={() => setReloadKey((k) => k + 1)} className="min-h-11 gap-1.5 text-xs">
               <RefreshCw className="size-3.5" />
               {t("common.retry")}
             </Button>
@@ -788,13 +836,24 @@ export function AiProviderSettingsSection() {
                 studentKeyProviders,
                 instanceProviders,
               });
+          const advancedOpen = openFeatures.has(feature);
           return (
-            <div key={feature} className="space-y-2 rounded-lg border border-border/60 p-3">
-              <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-                <div className="space-y-1">
-                  <div className="text-sm font-medium">{t(`admin.ai.feature.${feature}`)}</div>
-                  <FundingBadge source={funding} />
-                </div>
+            <div key={feature} className="space-y-3 rounded-xl border border-border/60 p-3 sm:p-4">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <div className="min-w-0 flex-1 text-sm font-medium">{t(`admin.ai.feature.${feature}`)}</div>
+                <FundingBadge source={funding} />
+                <label className="flex min-h-11 cursor-pointer items-center gap-2 px-1 text-xs text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    className="size-5 shrink-0 accent-current"
+                    checked={current.enabled !== false}
+                    onChange={(event) => setFeature(feature, { enabled: event.target.checked })}
+                  />
+                  {t("admin.ai.feature.enabled")}
+                </label>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor={`ai-feature-model-${feature}`}>{t("admin.ai.feature.model")}</Label>
                 <div className="min-w-0">
                   <Select
                     aria-label={t(`admin.ai.feature.${feature}`)}
@@ -811,29 +870,40 @@ export function AiProviderSettingsSection() {
                       });
                     }}
                   >
-                    <SelectTrigger className="w-full min-w-0"><SelectValue /></SelectTrigger>
+                    <SelectTrigger id={`ai-feature-model-${feature}`} className="min-h-11 w-full min-w-0 [&_.model-option-meta]:hidden"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       {groupedModelOptions(models, model)}
                     </SelectContent>
                   </Select>
                   {!inCatalog ? (
-                    <p className="mt-1 text-[11px] text-warning">{t("admin.ai.feature.modelNotInCatalog")}</p>
+                    <p className="mt-1 text-2xs text-warning">{t("admin.ai.feature.modelNotInCatalog")}</p>
                   ) : null}
                 </div>
-                <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <input
-                    type="checkbox"
-                    className="h-4 w-4"
-                    checked={current.enabled !== false}
-                    onChange={(event) => setFeature(feature, { enabled: event.target.checked })}
-                  />
-                  {t("admin.ai.feature.enabled")}
-                </label>
               </div>
               {feature === "decisions" ? (
-                <p className="text-[11px] text-muted-foreground">{t("admin.ai.feature.decisionsNote")}</p>
+                <p className="text-2xs leading-relaxed text-muted-foreground">{t("admin.ai.feature.decisionsNote")}</p>
               ) : null}
-              <div className="grid gap-3 sm:grid-cols-3">
+              <Button
+                type="button"
+                variant="ghost"
+                aria-expanded={advancedOpen}
+                onClick={() => {
+                  haptic("selection");
+                  setOpenFeatures((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(feature)) next.delete(feature);
+                    else next.add(feature);
+                    return next;
+                  });
+                }}
+                className="min-h-11 w-full justify-between gap-2 px-2 text-xs text-muted-foreground"
+              >
+                <span>{t("admin.ai.feature.advanced")}</span>
+                <ChevronDown className={cn("size-4 shrink-0 transition-transform", advancedOpen && "rotate-180")} />
+              </Button>
+              {advancedOpen ? (
+              <div className="space-y-4 border-t border-border/60 pt-3">
+              <div className="grid gap-3 @min-[36rem]:grid-cols-3">
                 <FormField
                   label={t("admin.ai.feature.allowanceTokens")}
                   hint={t("admin.ai.feature.allowanceHint")}
@@ -880,32 +950,32 @@ export function AiProviderSettingsSection() {
                   />
                 </FormField>
                 {kind === "chat" ? (
-                  <label className="flex items-end gap-2 pb-2 text-xs text-muted-foreground">
+                  <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs text-muted-foreground">
                     <input
                       type="checkbox"
-                      className="h-4 w-4"
+                      className="size-5 shrink-0 accent-current"
                       checked={current.cache === true}
                       onChange={(event) => setFeature(feature, { cache: event.target.checked })}
                     />
                     <span>
                       {t("admin.ai.feature.cache")}
-                      <span className="block text-[11px]">{t("admin.ai.feature.cacheHint")}</span>
+                      <span className="block text-2xs">{t("admin.ai.feature.cacheHint")}</span>
                     </span>
                   </label>
                 ) : null}
               </div>
               <div className="space-y-1.5">
                 <div className="text-xs font-medium">{t("admin.ai.feature.fallback.title")}</div>
-                <p className="text-[11px] text-muted-foreground">{t("admin.ai.feature.fallback.desc")}</p>
+                <p className="text-2xs text-muted-foreground">{t("admin.ai.feature.fallback.desc")}</p>
                 {fallback.length === 0 ? (
-                  <p className="text-[11px] text-muted-foreground">{t("admin.ai.feature.fallback.none")}</p>
+                  <p className="text-2xs text-muted-foreground">{t("admin.ai.feature.fallback.none")}</p>
                 ) : (
                   <ol className="space-y-1.5">
                     {fallback.map((id, index) => {
                       const entry = effectiveCatalog.find((candidate) => candidate.id === id);
                       return (
                         <li key={id} className="flex items-center gap-2 rounded-md border border-border/60 px-2 py-1.5">
-                          <span className="text-[11px] font-medium tabular-nums text-muted-foreground">{index + 1}</span>
+                          <span className="text-2xs font-medium tabular-nums text-muted-foreground">{index + 1}</span>
                           <span className="min-w-0 flex-1 truncate text-xs">
                             <bdi dir="ltr">{entry?.label ?? id}</bdi>
                             {entry && entry.label !== id ? (
@@ -916,7 +986,7 @@ export function AiProviderSettingsSection() {
                             type="button"
                             variant="ghost"
                             size="icon"
-                            className="size-7 shrink-0"
+                            className="size-11 shrink-0"
                             disabled={index === 0}
                             aria-label={t("admin.ai.feature.fallback.moveUp")}
                             onClick={() => moveFallback(index, -1)}
@@ -927,7 +997,7 @@ export function AiProviderSettingsSection() {
                             type="button"
                             variant="ghost"
                             size="icon"
-                            className="size-7 shrink-0"
+                            className="size-11 shrink-0"
                             disabled={index === fallback.length - 1}
                             aria-label={t("admin.ai.feature.fallback.moveDown")}
                             onClick={() => moveFallback(index, 1)}
@@ -938,7 +1008,7 @@ export function AiProviderSettingsSection() {
                             type="button"
                             variant="ghost"
                             size="icon"
-                            className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+                            className="size-11 shrink-0 text-muted-foreground hover:text-destructive"
                             aria-label={t("admin.ai.feature.fallback.remove")}
                             onClick={() => {
                               haptic("light");
@@ -953,7 +1023,7 @@ export function AiProviderSettingsSection() {
                   </ol>
                 )}
                 {candidates.length === 0 ? (
-                  <p className="text-[11px] text-muted-foreground">{t("admin.ai.feature.fallback.noCandidates")}</p>
+                  <p className="text-2xs text-muted-foreground">{t("admin.ai.feature.fallback.noCandidates")}</p>
                 ) : (
                   <div className="flex flex-wrap items-center gap-2">
                     <Select
@@ -961,7 +1031,7 @@ export function AiProviderSettingsSection() {
                       value={draft}
                       onValueChange={(value) => setFallbackDraft((prev) => ({ ...prev, [feature]: value }))}
                     >
-                      <SelectTrigger className="min-w-0 flex-1 sm:max-w-xs"><SelectValue /></SelectTrigger>
+                      <SelectTrigger className="min-h-11 min-w-0 flex-1 @min-[28rem]:max-w-xs [&_.model-option-meta]:hidden"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         {groupedModelOptions(candidates, draft)}
                       </SelectContent>
@@ -975,7 +1045,7 @@ export function AiProviderSettingsSection() {
                         haptic("light");
                         setFallback([...fallback, draft]);
                       }}
-                      className="gap-1.5 text-xs"
+                      className="min-h-11 gap-1.5 text-xs"
                     >
                       <Plus className="size-3.5" />
                       {t("admin.ai.feature.fallback.add")}
@@ -996,18 +1066,20 @@ export function AiProviderSettingsSection() {
                       onChange={(event) => setFeature(feature, { prompt: event.target.value })}
                     />
                   </FormField>
-                  <p className="mt-1 text-[11px] text-muted-foreground">{t("admin.ai.feature.promptNote")}</p>
+                  <p className="mt-1 text-2xs text-muted-foreground">{t("admin.ai.feature.promptNote")}</p>
                 </div>
+              ) : null}
+              </div>
               ) : null}
             </div>
           );
         })}
       </Card>
 
-      <Card className="p-6 space-y-4">
+      <Card className="@container space-y-4 p-4 sm:p-6">
         <h3 className="text-sm font-semibold">{t("admin.ai.allowance.title")}</h3>
         <p className="text-xs text-muted-foreground">{t("admin.ai.allowance.desc")}</p>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 @min-[28rem]:grid-cols-2">
           <FormField label={t("admin.ai.allowance.tokens")} htmlFor="ai-allowance-tokens">
             <Input
               id="ai-allowance-tokens"
@@ -1036,11 +1108,11 @@ export function AiProviderSettingsSection() {
         </div>
       </Card>
 
-      <Card className="p-6 space-y-4">
+      <Card className="@container space-y-4 p-4 sm:p-6">
         {usageFailed ? (
           <div className="flex flex-wrap items-center gap-2 text-xs text-destructive">
             <span>{t("admin.ai.usage.loadFailed")}</span>
-            <Button variant="outline" size="sm" onClick={() => setReloadKey((k) => k + 1)} className="gap-1.5 text-xs">
+            <Button variant="outline" size="sm" onClick={() => setReloadKey((k) => k + 1)} className="min-h-11 gap-1.5 text-xs">
               <RefreshCw className="size-3.5" />
               {t("common.retry")}
             </Button>
@@ -1050,7 +1122,7 @@ export function AiProviderSettingsSection() {
         )}
       </Card>
 
-      <Card className="@container p-6 space-y-4">
+      <Card className="@container space-y-4 p-4 sm:p-6">
         <h3 className="text-sm font-semibold">{t("admin.ai.caps.title")}</h3>
         <p className="text-xs text-muted-foreground">{t("admin.ai.caps.desc")}</p>
         {/* Columns key off the card's own width (the @container above),
@@ -1090,9 +1162,9 @@ export function AiProviderSettingsSection() {
                     }}
                   />
                 </FormField>
-                <p className="text-[11px] leading-snug text-muted-foreground">{t(noteKey)}</p>
+                <p className="text-2xs leading-snug text-muted-foreground">{t(noteKey)}</p>
                 {typeof spent === "number" && value ? (
-                  <p className="text-[11px] font-medium tabular-nums">
+                  <p className="text-2xs font-medium tabular-nums">
                     {t("admin.ai.caps.spend", { used: money(spent), cap: money(value) })}
                   </p>
                 ) : null}
@@ -1104,10 +1176,14 @@ export function AiProviderSettingsSection() {
         <p className="text-xs text-muted-foreground">{t("admin.ai.caps.resetNote")}</p>
       </Card>
 
-      <Card className="@container p-6 space-y-4">
+      <Card className="@container space-y-4 p-4 sm:p-6">
         <h3 className="text-sm font-semibold">{t("admin.ai.voice.title")}</h3>
         <p className="text-xs text-muted-foreground">{t("admin.ai.voice.desc")}</p>
-        {voiceModelsFailed ? (
+        {aiService === "not-configured" ? (
+          <p className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning">
+            {t("admin.ai.voice.notConfigured")}
+          </p>
+        ) : voiceModelsFailed ? (
           <p className="text-xs text-destructive">{t("admin.ai.voice.loadFailed")}</p>
         ) : (
           (() => {
@@ -1284,7 +1360,7 @@ export function AiProviderSettingsSection() {
                   {/* Each fragment is its own <bdi>: joined into one string,
                       the neutral separator let neighbouring fragments
                       reorder around each other in RTL. */}
-                  <p className="text-[11px] tabular-nums text-muted-foreground">
+                  <p className="text-2xs tabular-nums text-muted-foreground">
                     {[
                       view.stationsByMinutes === null ? null : t("admin.ai.voice.byMinutes", { count: view.stationsByMinutes }),
                       view.stationsByStudentMoney === null ? null : t("admin.ai.voice.byStudent", { count: view.stationsByStudentMoney }),
@@ -1304,20 +1380,24 @@ export function AiProviderSettingsSection() {
                     </p>
                   ) : null}
                 </div>
-                <p className="text-[11px] text-muted-foreground">{t("admin.ai.voice.offNote")}</p>
+                <p className="text-2xs text-muted-foreground">{t("admin.ai.voice.offNote")}</p>
               </>
             );
           })()
         )}
       </Card>
 
-      <Card className="p-6 space-y-4">
+      <Card className="@container space-y-4 p-4 sm:p-6">
         <h3 className="text-sm font-semibold">{t("admin.ai.key.title")}</h3>
         <p className="text-xs text-muted-foreground">{t("admin.ai.key.desc")}</p>
-        {instanceKeysFailed ? (
+        {aiService === "not-configured" ? (
+          <p className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning">
+            {t("admin.ai.key.notConfigured")}
+          </p>
+        ) : instanceKeysFailed ? (
           <div className="flex flex-wrap items-center gap-2 text-xs text-destructive">
             <span>{t("admin.ai.key.loadFailed")}</span>
-            <Button variant="outline" size="sm" onClick={() => setReloadKey((k) => k + 1)} className="gap-1.5 text-xs">
+            <Button variant="outline" size="sm" onClick={() => setReloadKey((k) => k + 1)} className="min-h-11 gap-1.5 text-xs">
               <RefreshCw className="size-3.5" />
               {t("common.retry")}
             </Button>
@@ -1333,7 +1413,7 @@ export function AiProviderSettingsSection() {
                 <button
                   type="button"
                   aria-label={t("admin.ai.key.clear")}
-                  className="text-muted-foreground hover:text-foreground"
+                  className="flex size-11 items-center justify-center text-muted-foreground hover:text-foreground"
                   onClick={() => clearInstanceKey(provider)}
                 >
                   <Trash2 className="h-3 w-3" />
@@ -1341,10 +1421,10 @@ export function AiProviderSettingsSection() {
               </span>
             ))}
         </div>
-        <div className="grid gap-3 sm:grid-cols-[minmax(0,160px)_1fr_auto] sm:items-end">
+        <div className="grid gap-3 @min-[36rem]:grid-cols-[minmax(0,160px)_minmax(0,1fr)_auto] @min-[36rem]:items-end">
           <FormField label={t("admin.ai.key.provider")} htmlFor="ai-key-provider">
             <Select value={keyProvider} onValueChange={setKeyProvider}>
-              <SelectTrigger id="ai-key-provider"><SelectValue /></SelectTrigger>
+              <SelectTrigger id="ai-key-provider" className="min-h-11 w-full"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {providerRows.map((provider) => (
                   <SelectItem key={provider} value={provider}>{labelFor(provider)}</SelectItem>
@@ -1362,7 +1442,7 @@ export function AiProviderSettingsSection() {
               placeholder="sk-…"
             />
           </FormField>
-          <Button onClick={saveInstanceKey} disabled={keyBusy || !keyDraft.trim()}>
+          <Button onClick={saveInstanceKey} disabled={keyBusy || !keyDraft.trim()} className="min-h-11">
             {keyBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
             <span className={cn(keyBusy && "ms-2")}>{t("admin.ai.key.save")}</span>
           </Button>
@@ -1393,7 +1473,7 @@ export function AiProviderSettingsSection() {
             who cannot save at all, which is worse than a button that is always
             pressable. The comparison changes what the screen SAYS, never
             whether the change can be committed. */}
-        <Button onClick={save} disabled={saving} className="w-full sm:w-auto">
+        <Button onClick={save} disabled={saving} className="min-h-11 w-full sm:w-auto">
           {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
           <span className="ms-2">{dirty ? t("admin.ai.saveChanges") : t("admin.ai.save")}</span>
         </Button>
