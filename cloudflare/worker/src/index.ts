@@ -1493,7 +1493,7 @@ export default {
             // me a code" entry on: the option must not appear on an
             // instance that has no way to deliver the mail, or it is a dead
             // end dressed as a feature.
-            const body = JSON.stringify({ ok: true, googleEnabled: googleReady(env), turnstileEnabled: env.TURNSTILE_ENABLED === "true", emailCodeEnabled: emailProviderReady(emailEnv(env)) && await emailEnabled(env) });
+            const body = JSON.stringify({ ok: true, googleEnabled: googleReady(env), turnstileEnabled: env.TURNSTILE_ENABLED === "true", emailCodeEnabled: emailProviderReady(emailEnv(env)) && await emailEnabled(env), buildCommit: typeof env.BUILD_COMMIT === "string" && env.BUILD_COMMIT ? env.BUILD_COMMIT : null });
             return new Response(body, {
               status: 200,
               headers: {

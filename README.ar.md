@@ -44,6 +44,8 @@ npm run dev          # http://localhost:3000
 
 الدليل الكامل خطوة بخطوة هو **[`SELF-HOSTING.md`](SELF-HOSTING.md)** ([بالعربية](SELF-HOSTING.ar.md)). للبداية المختصرة انظر [`docs/hosting.md`](docs/hosting.md)، وللتكلفة والسعة **[`docs/hosting-costs.md`](docs/hosting-costs.md)**.
 
+هتعمل Fork؟ وصّل حساب Cloudflare بتاعك مرة واحدة وكل push على `main` في الـ fork هينشر نسختك — **[`docs/fork-deploy.ar.md`](docs/fork-deploy.ar.md)** ([English](docs/fork-deploy.md)).
+
 إذا كنت تطلب من وكيل ذكي إعداد نسخة لك، أعطه **[`docs/agent-setup.md`](docs/agent-setup.md)**.
 
 ## التوثيق
