@@ -13,7 +13,7 @@
 import { handleExamAdminRoutes, type ExamRouteCtx } from "../exams";
 import { parseOptionalEnum } from "../core";
 import { readJson } from "../http";
-import { ToolError, type McpCtx, type ToolDef } from "./tools";
+import { ToolError, workspaceIsNamed, type McpCtx, type ToolDef } from "./tools";
 
 const str = (description: string) => ({ type: "string", description });
 
@@ -93,8 +93,14 @@ function examRouteCtx(ctx: McpCtx, request: Request): ExamRouteCtx {
     // exams, a semester admin their semester's; actorPairs confines
     // every list/by-id read to those slices.
     isAdmin: ctx.scope === "admin" || (ctx.publishPairs?.length ?? 0) > 0 || (ctx.publishBatches?.includes((ctx.env as any).COHORT ?? "") ?? false),
-    actorBatches: ctx.publishBatches ?? null,
-    actorPairs: ctx.scope === "admin" ? null : ctx.publishPairs ?? undefined,
+    // A named workspace confines even a super admin's exam lists and
+    // by-id reads to that batch; pathless is the global door.
+    actorBatches: workspaceIsNamed(ctx)
+      ? [String((ctx.env as any).COHORT ?? "default")]
+      : ctx.publishBatches ?? null,
+    actorPairs: workspaceIsNamed(ctx)
+      ? [{ cohortId: String((ctx.env as any).COHORT ?? "default"), semesterId: ctx.semesterId ?? null }]
+      : ctx.scope === "admin" ? null : ctx.publishPairs ?? undefined,
     semester: ctx.semesterId ?? null,
     cohort: (ctx.env as any).COHORT ?? undefined,
     json: (body, status = 200) => Response.json(body, { status }),
@@ -212,7 +218,12 @@ export const EXAM_TOOLS: ToolDef[] = [
     },
     run: async (ctx, args) => {
       checkArgs(args, ["contentId", "title", ...EXAM_CONFIG_KEYS]);
-      const body: Record<string, unknown> = { contentId: requireIdArg(args, "contentId") };
+      // Absent cohort defaults to the selected workspace, never the
+      // literal 'default' batch a batch_admin does not manage.
+      const body: Record<string, unknown> = {
+        contentId: requireIdArg(args, "contentId"),
+        cohortId: String((ctx.env as any).COHORT ?? "default"),
+      };
       for (const key of ["title", ...EXAM_CONFIG_KEYS]) {
         if (args?.[key] !== undefined) body[key] = args[key];
       }

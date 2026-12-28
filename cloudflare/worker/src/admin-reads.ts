@@ -25,7 +25,7 @@
  */
 
 import { isMissingScopeTable } from "./roles";
-import { pairClause, type ScopePair } from "./staff-scope";
+import { contentCohortColumn, pairClause, type ScopePair } from "./staff-scope";
 
 /** How long a stats payload / audit total may be served from memory. */
 export const ADMIN_READ_CACHE_TTL_MS = 60_000;
@@ -451,12 +451,12 @@ export async function readAdminUserSessionsAndContent(
   db: D1Database,
   opts: { targetId: string; nowMs: number; cohorts: string[] | null; pairs?: ScopePair[] | null },
 ): Promise<{ activeSessionCount: number; content: Array<Record<string, unknown>> }> {
-  const pairPredicate = opts.pairs !== undefined ? pairClause(opts.pairs, "cohort_id", "semester_id") : null;
+  const pairPredicate = opts.pairs !== undefined ? pairClause(opts.pairs, contentCohortColumn("cohort_id"), "semester_id") : null;
   const cohortClause = pairPredicate
     ? pairPredicate.clause
     : opts.cohorts === null
       ? ""
-      : ` AND cohort_id IN (${opts.cohorts.map(() => "?").join(", ") || "NULL"})`;
+      : ` AND ${contentCohortColumn("cohort_id")} IN (${opts.cohorts.map(() => "?").join(", ") || "NULL"})`;
   const { results } = await db
     .prepare(
       `WITH live_sessions AS (SELECT COUNT(*) AS n FROM sessions
@@ -512,7 +512,7 @@ export async function readMcpContentPage(
  */
 export async function readInstanceOverviewCounts(
   db: D1Database,
-  opts: { includeUsers: boolean },
+  opts: { includeUsers: boolean; where?: string; params?: unknown[] },
 ): Promise<{
   counts: Record<string, number>;
   types: Record<string, number>;
@@ -521,11 +521,19 @@ export async function readInstanceOverviewCounts(
   const usersPart = opts.includeUsers
     ? `\n       UNION ALL SELECT 'users' AS kind, NULL AS k, COUNT(*) AS n FROM users`
     : "";
+  // `where` is the caller's content-slice predicate (an " AND (...)"
+  // clause over cohort_id/semester_id/created_by, built by the MCP
+  // shelf rule); absent means instance-wide, as an admin token reads.
+  // The clause rides both content groupings, so its params bind twice;
+  // the user count stays unscoped and admin-only.
+  const where = opts.where ?? "";
+  const params = opts.params ?? [];
   const { results } = await db
     .prepare(
-      `SELECT 'status' AS kind, status AS k, COUNT(*) AS n FROM content_objects GROUP BY status
-       UNION ALL SELECT 'type' AS kind, content_type AS k, COUNT(*) AS n FROM content_objects GROUP BY content_type${usersPart}`,
+      `SELECT 'status' AS kind, status AS k, COUNT(*) AS n FROM content_objects WHERE 1 = 1${where} GROUP BY status
+       UNION ALL SELECT 'type' AS kind, content_type AS k, COUNT(*) AS n FROM content_objects WHERE 1 = 1${where} GROUP BY content_type${usersPart}`,
     )
+    .bind(...params, ...params)
     .all<{ kind: string; k: string | null; n: number }>();
   const counts: Record<string, number> = {};
   const types: Record<string, number> = {};

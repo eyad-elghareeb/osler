@@ -207,24 +207,24 @@ describe("cohort confinement", () => {
       expect({ path, status: res.status }).toEqual({ path, status: 403 });
     }
   });
-  it("staff of another batch cannot stage, adopt or read by key in their student batch", async () => {
-    // crossStaff studies in B2 and authors only in B1. Naming B2 in the
-    // path is refused by the seam, but the UNSCOPED path resolves to the
-    // B2 membership — and upload-file/upload-multipart/by-r2-key/adopt
-    // gated on isStaff alone, so the B1 grant opened B2's bucket and
-    // content rows. Each must ask canAuthor for the resolved cohort.
+  it("staff workspace resolves to the grant batch, never the student batch", async () => {
+    // crossStaff studies in B2 and authors only in B1. On a staff
+    // surface the seam selects the workspace among grants, so the
+    // unscoped admin path acts in B1 — writes land under B1's prefix
+    // and B2's rows/bytes stay unreachable, instead of the B2
+    // membership scoping staff work (the old lockout/leak shape).
     const packKey = `content-files/quiz/pack-${suffix}.json`;
     store.set(`tenants/${B2}/${packKey}`, JSON.stringify({ questions: [] }));
     const byKey = await call("crossStaff", "GET", `/v1/admin/content/by-r2-key?key=content-files/quiz/${OBJ_B2}.json`);
-    expect(byKey.status).toBe(403);
+    // Answered inside B1: the B2 object does not exist there.
+    expect(byKey.json?.found).toBe(false);
     expect(byKey.text).not.toContain(OBJ_B2);
     const upload = await call("crossStaff", "POST", "/v1/admin/content/upload-file", { key: "content-staging/evil.txt", body: "hello" });
-    expect(upload.status).toBe(403);
+    expect(upload.status).toBe(200);
     expect(store.has(`tenants/${B2}/content-staging/evil.txt`)).toBe(false);
-    const multipart = await call("crossStaff", "POST", "/v1/admin/content/upload-multipart", { key: "content-staging/evil.bin", size: 10 });
-    expect(multipart.status).toBe(403);
+    expect(store.has(`tenants/${B1}/content-staging/evil.txt`)).toBe(true);
     const adopt = await call("crossStaff", "POST", "/v1/admin/content/adopt", { key: packKey });
-    expect(adopt.status).toBe(403);
+    expect(adopt.status).not.toBe(200);
     const drafted = await testEnv.DB.prepare("SELECT id FROM content_objects WHERE created_by = ? AND cohort_id = ?").bind(principals.crossStaff.id, B2).first<any>();
     expect(drafted).toBeFalsy();
     // Positive control: staff of the resolved cohort still stages.
@@ -243,11 +243,15 @@ describe("cohort confinement", () => {
     expect(res.json.staged).toEqual(["heart.json"]);
     expect(res.json.published).toEqual(["lung.json"]);
     expect(res.text).not.toContain("secret-sibling");
+    // crossStaff's staff workspace is B1 (their grant), so the check
+    // answers for B1 candidates — and only the named candidates.
     const cross = await call("crossStaff", "POST", "/v1/admin/content/upload-duplicates", {
       destination: "qbank/cardio",
       paths: ["heart.json"],
     });
-    expect(cross.status).toBe(403);
+    expect(cross.status).toBe(200);
+    expect(cross.json.staged).toEqual(["heart.json"]);
+    expect(cross.text).not.toContain("secret-sibling");
   });
   it("content_admin cannot reach users or pending review", async () => {
     expect((await call("contentAdmin", "GET", "/v1/admin/users")).status).toBe(403);

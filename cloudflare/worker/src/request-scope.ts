@@ -32,8 +32,9 @@
 import type { Env } from "./env";
 import { requestReader, type ContentReader } from "./pack-access";
 import { classifySeamIdentity } from "./seam-identities";
-import { scopedBucket, semesterScopedBucket, tenantPrefix, withCohort, type TenantEnv } from "./tenant";
+import { rawBucket, scopedBucket, semesterScopedBucket, tenantPrefix, withCohort, type TenantEnv } from "./tenant";
 import { accessSettings } from "./worker-plan";
+import { adminWriteKind } from "./admin-cohort";
 import type { AccessSettings } from "./access";
 import { normalizeAccessPolicy, type AccessPolicy } from "./cohort-context";
 import {
@@ -132,6 +133,8 @@ const REFUSAL_STATUS: Record<ScopeRefusal["code"], number> = {
   email_unverified: 403,
   policy_unavailable: 503,
   scope_unavailable: 503,
+  workspace_required: 400,
+  cohort_conflict: 400,
 };
 
 /** What a refused request is told. The code is the machine-readable half: a
@@ -146,6 +149,8 @@ export function refusalResponse(code: ScopeRefusal["code"], extraHeaders: Record
     : code === "cohort_unknown" ? "No such batch"
     : code === "policy_unavailable" ? "This instance cannot read its access policy right now"
     : code === "scope_unavailable" ? "This instance cannot resolve your batch right now"
+    : code === "workspace_required" ? "Name the batch workspace for this write (/c/<batch>/… or ?cohort=<batch>)"
+    : code === "cohort_conflict" ? "The path and ?cohort= name different batches — name one workspace"
     : code === "rate_limited" ? "Too many requests"
     : "Verify your email address to continue";
   return new Response(JSON.stringify({ error: message, code }), {
@@ -533,13 +538,125 @@ async function resolveScope(args: {
   const policy = await loadAccessPolicy(env);
   // A policy that cannot be read is a refusal, not a 500 and not a default.
   if (!policy) return { ok: false, code: "policy_unavailable" };
+  // Staff surfaces bind a workspace at the seam, on every request —
+  // reads and writes alike. The batch may be named by the path
+  // (/c/<batch>/…) or, where the path names none, by ?cohort=<batch>;
+  // either way it is only ever a selection among the caller's grants
+  // (resolveCohortContext validates it), never a widening.
+  //
+  // One authority per request: a path batch beside a different
+  // ?cohort= (including `all`) is a conflict, refused here rather
+  // than letting the seam bind one batch while a handler reads the
+  // other. An invalid selector (blank/malformed) refuses too — it
+  // used to fall back to home and answer for a batch nobody named.
+  //
+  // ?cohort=all is a cross-batch READ view. An authoring write under
+  // it has no single workspace to land in and refuses; a by-id
+  // target write (its row names the batch) and an instance/people
+  // write (no batch tree receives it) proceed — see adminWriteKind.
+  const barePath = pathWithoutCohort(url.pathname);
+  const isMcp = barePath === "/v1/mcp" || barePath.startsWith("/v1/mcp/");
+  const isAdmin = barePath === "/v1/admin" || barePath.startsWith("/v1/admin/");
+  const staffWorkspace = isMcp || isAdmin;
+  const mutating = request.method !== "GET" && request.method !== "HEAD";
+  const writeKind = isAdmin ? adminWriteKind(barePath) : null;
+  const queryRaw = staffWorkspace ? url.searchParams.get("cohort") : null;
+  const queryNamed = queryRaw === null ? null : queryRaw.trim().toLowerCase();
+  if (staffWorkspace && requested.cohortId && queryNamed !== null && queryNamed !== requested.cohortId) {
+    return { ok: false, code: "cohort_conflict" };
+  }
+  let queryCohort = "";
+  if (staffWorkspace && !requested.cohortId && queryNamed !== null) {
+    if (queryNamed === "all") {
+      if (mutating && (isMcp || writeKind === "authoring")) {
+        return { ok: false, code: "workspace_required" };
+      }
+    } else if (!normalizeCohortId(queryNamed)) {
+      return { ok: false, code: "cohort_unknown" };
+    } else {
+      queryCohort = queryNamed;
+    }
+  }
+  // A present-but-unusable path segment is a selector that named
+  // nothing usable, not an absent one: scopeFromPath normalises
+  // `/c/!!!/` and `/c/<batch>/s/!!!/` to null, which used to read as
+  // pathless / batch-wide and answer for a workspace nobody named.
+  const rawSegments = /^\/c\/([^/]+)(?:\/s\/([^/]+))?(?:\/|$)/.exec(url.pathname);
+  if (rawSegments && !normalizeCohortId(rawSegments[1])) return { ok: false, code: "cohort_unknown" };
+  if (rawSegments?.[2] && !normalizeSemesterId(rawSegments[2])) return { ok: false, code: "semester_forbidden" };
+  const namedCohort = requested.cohortId ?? (queryCohort || null);
+  // Phantom workspace: a global identity covers any cohort NAME, so
+  // a typo'd selector used to bind a tenant prefix no batch owns and
+  // writes landed there. A named batch the caller holds no grant or
+  // membership in must exist in the registry. `shared` (the instance
+  // library) and the legacy `default` are exempt; a database without
+  // the registry table keeps the historical behaviour.
+  if (staffWorkspace && namedCohort && namedCohort !== "shared" && namedCohort !== "default"
+    && identity.kind === "account"
+    && !(identity.grants ?? []).some((g) => g.cohortId === namedCohort)
+    && !(identity.memberships ?? []).some((m) => m.cohortId === namedCohort)) {
+    try {
+      const row = await env.DB.prepare("SELECT id FROM cohorts WHERE id = ?").bind(namedCohort).first();
+      if (!row) return { ok: false, code: "cohort_unknown" };
+    } catch (error) {
+      if (!/no such table:\s*cohorts\b/i.test(error instanceof Error ? error.message : String(error))) {
+        return { ok: false, code: "scope_unavailable" };
+      }
+    }
+  }
+  // Phantom semester: the cohort half above, one level down. A global
+  // or whole-batch identity covers any semester NAME, so
+  // `/c/<batch>/s/<typo>/…` used to bind `tenants/<batch>/s/<typo>/`
+  // and authoring writes landed in a slice no student can open. A
+  // named semester must exist in the registry under the named batch,
+  // unless the caller's own grant/membership/history already proves
+  // that exact slice. `shared` and `default` get NO exemption here,
+  // deliberately unlike the cohort check: the cohort exemption is
+  // about a legacy batch row that may not exist, while a semester
+  // selector is always a deliberate slice choice — `shared` is the
+  // batch-wide library (a semester under it exists only if the
+  // registry says so) and a typo'd semester under `default` is the
+  // same phantom prefix as under any other batch. A database without
+  // the registry table keeps the historical behaviour.
+  if (staffWorkspace && namedCohort && requested.semesterId && identity.kind === "account"
+    && !(identity.grants ?? []).some((g) => g.cohortId === namedCohort && g.semesterId === requested.semesterId)
+    && !(identity.memberships ?? []).some((m) => m.cohortId === namedCohort && m.semesterId === requested.semesterId)
+    && !((identity.semesterHistory ?? []).includes(requested.semesterId)
+      && (!identity.semesterCohorts?.[requested.semesterId]
+        || identity.semesterCohorts[requested.semesterId] === namedCohort))) {
+    try {
+      const row = await env.DB.prepare("SELECT id FROM semesters WHERE id = ? AND cohort_id = ?")
+        .bind(requested.semesterId, namedCohort).first();
+      if (!row) return { ok: false, code: "semester_forbidden" };
+    } catch (error) {
+      if (!/no such table:\s*semesters\b/i.test(error instanceof Error ? error.message : String(error))) {
+        return { ok: false, code: "scope_unavailable" };
+      }
+    }
+  }
   const resolution = resolveCohortContext({
     identity,
     policy,
-    requested: requested.cohortId,
+    requested: namedCohort,
     requestedSemester: requested.semesterId,
+    staffWorkspace,
+    // Authoring writes require a selected workspace, home fallback
+    // included. Target writes refuse only the shared fallback (their
+    // row is the authority, but its bytes do not live in `shared`).
+    // Instance writes and MCP (whose dispatcher gates per tool, so
+    // pathless reads keep working) are exempt at the seam.
+    requireExplicitWorkspace: mutating && writeKind === "authoring",
+    requireWorkspace: mutating && isAdmin && writeKind !== "instance",
   });
   if (!resolution.ok) return { ok: false, code: resolution.code };
+
+  // A path-named admin workspace confines the handlers that read
+  // ?cohort= (lists narrow to the named batch instead of answering
+  // cross-batch under a /c/<batch>/ URL). The conflict check above
+  // proved no different selector is present to overwrite.
+  if (isAdmin && requested.cohortId && queryRaw === null) {
+    url.searchParams.set("cohort", requested.cohortId);
+  }
 
   return {
     ok: true,
@@ -560,8 +677,8 @@ async function resolveScope(args: {
  */
 export function withScope<T extends { CONTENT?: R2Bucket }>(
   env: T,
-  scope: { cohortId: string; semesterId: string | null },
-): TenantEnv<T> & { SEMESTER: string | null } {
+  scope: { cohortId: string; semesterId: string | null; resolution?: { workspaceExplicit?: boolean; workspaceNamed?: boolean } },
+): TenantEnv<T> & { SEMESTER: string | null; WORKSPACE_EXPLICIT?: boolean; WORKSPACE_NAMED?: boolean } {
   const bound = withCohort(env, scope.cohortId, { defaultCohort: "", hosts: {}, ids: [scope.cohortId] });
   // `tenantPrefix` returns "" for an id it will not normalise. The scope's id is
   // already normalised by resolveCohortContext, so that cannot happen here — but
@@ -582,7 +699,49 @@ export function withScope<T extends { CONTENT?: R2Bucket }>(
   // batch-wide objects. Undefined when there is no semester — then CONTENT
   // already IS the batch-wide view.
   const shared = env.CONTENT && scope.semesterId ? scopedBucket(env.CONTENT, batchPrefix) : undefined;
-  return { ...bound, CONTENT: content, CONTENT_SHARED: shared, SEMESTER: scope.semesterId };
+  return {
+    ...bound, CONTENT: content, CONTENT_SHARED: shared, SEMESTER: scope.semesterId,
+    // MCP authoring reads this: a workspace nobody selected (global
+    // staff fallen back to home/shared) must not silently receive
+    // writes. Absent where no seam bound the scope (tests, cron).
+    WORKSPACE_EXPLICIT: scope.resolution?.workspaceExplicit,
+    WORKSPACE_NAMED: scope.resolution?.workspaceNamed,
+  };
+}
+
+/**
+ * Rebind an already-scoped env to a stored row's own (batch, semester).
+ *
+ * A by-id target write under the pathless/`?cohort=all` staff view
+ * acts on a row whose bytes live under the ROW's prefix, while the
+ * request bound the caller's home/active prefix: draft/asset writes
+ * landed in the wrong tenant, unpublish deleted a same-named key in
+ * the wrong tenant and left the pack live, delete orphaned the real
+ * bytes. The row is the authority for its bytes, so byte actions
+ * rebind — from the RAW bucket (`rawBucket` unwraps the scoped and
+ * paid-guard views), never by wrapping the scoped view a second time.
+ * Semester mismatch is the same bug one level down, so the row's
+ * semester binds too (null = the batch-wide prefix). Callers must
+ * already have authorised the row; this only aims the bytes.
+ */
+export function rebindScope<T extends { CONTENT?: R2Bucket; CONTENT_SHARED?: R2Bucket; WORKSPACE_NAMED?: boolean }>(
+  env: T,
+  cohortId: string,
+  semesterId: string | null,
+): TenantEnv<T> & { SEMESTER: string | null; WORKSPACE_EXPLICIT?: boolean; WORKSPACE_NAMED?: boolean } {
+  // A hand-built host (direct handler tests, cron) hands over the raw
+  // bucket with no bound cohort: its keys already are the row's keys,
+  // and prefixing them would aim at a tenant nobody wrote. The seam
+  // always binds a scoped view, so this never fires on a real request.
+  if (env.CONTENT && rawBucket(env.CONTENT) === env.CONTENT && (env as { COHORT?: string }).COHORT === undefined) {
+    return { ...env, SEMESTER: semesterId } as ReturnType<typeof rebindScope<T>>;
+  }
+  const raw = env.CONTENT ? { ...env, CONTENT: rawBucket(env.CONTENT), CONTENT_SHARED: undefined } : env;
+  return withScope(raw, {
+    cohortId,
+    semesterId,
+    resolution: { workspaceExplicit: true, workspaceNamed: env.WORKSPACE_NAMED },
+  });
 }
 
 /**
