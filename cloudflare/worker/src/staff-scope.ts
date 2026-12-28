@@ -33,6 +33,10 @@ export interface ActorScope {
   isStaff: boolean;
   /** Batches this actor may act in; empty when global (see isInstance). */
   batches: string[];
+  /** Batches where this actor is publish-tier (batch_admin). */
+  publishBatches: string[];
+  /** Batches where this actor manages people (same tier today). */
+  manageBatches: string[];
   /** May act in this batch at all (any tier). */
   covers(cohortId: string | null | undefined): boolean;
   /** May author content in this batch. */
@@ -97,6 +101,38 @@ export function usersCohortPredicate(
   };
 }
 
+/**
+ * "This ticket belongs to one of these batches", for a query over
+ * `support_tickets` (alias `t`, or unqualified when alias is "").
+ *
+ * A ticket's batch is the one its thread was filed in
+ * (`support_threads.cohort_id`, stamped by the seam at filing time). A
+ * legacy thread with no cohort stamp falls back to the reporter's live
+ * memberships — the checklist is the only batch fact those rows have.
+ * A thread stamped with another batch never falls back: the stamp is
+ * where the student was when they asked, and a second membership must
+ * not pull that conversation into the other batch's queue. Guest
+ * tickets (no account) are visible only through a stamped thread.
+ * `null` cohorts is every batch; an empty list is none (`1 = 0`).
+ */
+export function ticketCohortPredicate(
+  cohorts: readonly string[] | null,
+  alias = "t",
+): { clause: string; params: string[] } {
+  if (cohorts === null) return { clause: "", params: [] };
+  if (!cohorts.length) return { clause: " AND 1 = 0", params: [] };
+  const p = alias ? `${alias}.` : "";
+  const marks = cohorts.map(() => "?").join(", ");
+  return {
+    clause:
+      ` AND (EXISTS (SELECT 1 FROM support_threads st WHERE st.id = ${p}thread_id AND st.cohort_id IN (${marks}))` +
+      ` OR (NOT EXISTS (SELECT 1 FROM support_threads st WHERE st.id = ${p}thread_id AND st.cohort_id IS NOT NULL)` +
+      ` AND ${p}user_id IS NOT NULL` +
+      ` AND EXISTS (SELECT 1 FROM user_cohorts uc WHERE uc.user_id = ${p}user_id AND uc.left_at IS NULL AND uc.cohort_id IN (${marks}))))`,
+    params: [...cohorts, ...cohorts],
+  };
+}
+
 /** A database that predates the cohort chain has no membership table. */
 export function isMissingUserCohortsTable(error: unknown): boolean {
   return /no such table:\s*user_cohorts\b/i.test(error instanceof Error ? error.message : String(error));
@@ -158,6 +194,8 @@ export function actorScopeFrom(input: {
     isInstance,
     isStaff: grants.length > 0,
     batches: scope.batches,
+    publishBatches: scope.batches.filter((c) => scope.holds("instance_admin", c) || scope.holds("batch_admin", c)),
+    manageBatches: scope.batches.filter((c) => scope.holds("instance_admin", c) || scope.holds("batch_admin", c)),
     covers,
     canAuthor: covers,
     canPublish: (cohortId) =>
