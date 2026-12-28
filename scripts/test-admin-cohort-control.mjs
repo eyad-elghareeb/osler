@@ -80,8 +80,10 @@ check(workspace.includes("replaceUrl(target, false)"),
   "switching must drop other params that could reference the old batch");
 
 /* ── 3. Seam binding + echo hard-fail ───────────────────────────────────── */
-check(transport.includes("withWorkspaceScope(withCohortSelection(path, selection), selection)"),
+check(transport.includes("withWorkspaceScope(withCohortSelection(path, selection, method), selection)"),
   "every admin request, writes included, must carry the /c/<batch>/ seam");
+check(/const requested = withCohortSelection\(path, selection, method\);/.test(transport) === false,
+  "selection is applied inside scopedAdminPath, once, with the method");
 check(transport.includes("ADMIN_SCOPE_MISMATCH_EVENT") && transport.includes("cohortEchoMismatch(echo, selection)"),
   "an echo contradicting the workspace must hard-fail, not render");
 check(transport.includes("probeWorkspaceCohort"),
@@ -170,8 +172,66 @@ check(workspaceWriteRefusal("/v1/admin/cohorts", "POST", null) === false,
   "creating the first batch is exempt");
 check(workspaceWriteRefusal("/v1/admin/users", "GET", null) === false,
   "reads are not refused");
-check(read("src/components/osler/admin/admin-api/transport.ts").includes("workspaceWriteRefusal(path, method, selection)"),
+/* ── 6c. #912 mutation selection, executed ───────────────────────────────
+ * Authoring writes carry the explicit cohort; all/global/shared is
+ * rewritten to the workspace or stripped, never sent. */
+const selectionCases = [
+  ["read carries the workspace", withCohortSelection("/v1/admin/content", "batch-62", "GET"), "/v1/admin/content?cohort=batch-62"],
+  ["mutation strips selected all", withCohortSelection("/v1/admin/content", "all", "POST"), "/v1/admin/content"],
+  ["mutation rewrites an all already in the path", withCohortSelection("/v1/admin/content?cohort=all&x=1", "batch-62", "POST"), "/v1/admin/content?cohort=batch-62&x=1"],
+  ["mutation strips path all with no workspace", withCohortSelection("/v1/admin/content?cohort=all&x=1", null, "POST"), "/v1/admin/content?x=1"],
+  ["mutation carries a specific workspace", withCohortSelection("/v1/admin/content", "batch-62", "POST"), "/v1/admin/content?cohort=batch-62"],
+  ["authoring mutation carries a specific workspace", withCohortSelection("/v1/admin/curriculum", "batch-62", "PUT"), "/v1/admin/curriculum?cohort=batch-62"],
+  ["announcements authoring write carries it", withCohortSelection("/v1/admin/announcements", "batch-62", "POST"), "/v1/admin/announcements?cohort=batch-62"],
+  ["search authoring write carries it", withCohortSelection("/v1/admin/search/reindex", "batch-62", "POST"), "/v1/admin/search/reindex?cohort=batch-62"],
+  ["authoring read does not carry it", withCohortSelection("/v1/admin/curriculum", "batch-62", "GET"), "/v1/admin/curriculum"],
+  ["instance mutation carries no selection", withCohortSelection("/v1/admin/config", "batch-62", "PUT"), "/v1/admin/config"],
+  ["read on an unscoped route carries nothing", withCohortSelection("/v1/admin/config", "batch-62", "GET"), "/v1/admin/config"],
+  ["shared in path rewritten on authoring write", withCohortSelection("/v1/admin/curriculum?cohort=shared", "batch-62", "PUT"), "/v1/admin/curriculum?cohort=batch-62"],
+  ["global in path stripped with no workspace", withCohortSelection("/v1/admin/curriculum?cohort=global", null, "PUT"), "/v1/admin/curriculum"],
+];
+for (const [label, actual, expected] of selectionCases) {
+  check(actual === expected, `${label}: expected ${expected}, got ${actual}`);
+}
+check(transport.includes("assertWorkspaceWrite(path, method, selection)"),
   "transport enforces the workspace-required write refusal");
+/* Every bypass of `req` refuses workspace-less writes and captures the
+ * selection at send time, judging the echo against that capture — on
+ * error responses too, not only on success. */
+const contentApi = read("src/components/osler/admin/admin-api/content.ts");
+for (const [label, src, needle] of [
+  ["assistantTurn refuses + captures", api, 'assertWorkspaceWrite("/v1/admin/ai/assistant", "POST", selection)'],
+  ["authedFetch captures at send", api, "scopedAdminPath(path, selection, method)"],
+  ["asset PUT fetch refuses + captures", contentApi, 'assertWorkspaceWrite(`/v1/admin/content/${id}/asset`, "PUT", selection)'],
+  ["multipart parts refuse + capture", contentApi, 'assertWorkspaceWrite("/v1/admin/content/upload-multipart/part", "PUT", selection)'],
+  ["multipart XHR gets the captured selection", contentApi, "undefined, selection,"],
+  ["reqBinary captures before awaits", transport, "const selection = currentWorkspaceSelection();"],
+]) {
+  check(src.includes(needle), label);
+}
+check((contentApi.match(/assertWorkspaceWrite\(`\/v1\/admin\/content\/\$\{id\}\/asset`/g) ?? []).length === 2,
+  "both asset PUT paths (fetch and XHR) refuse workspace-less writes");
+for (const [label, src] of [["transport", transport], ["admin-api", api], ["content", contentApi]]) {
+  check(!/if \(res\.ok\) assertAdminScopeEcho/.test(src) && !/if \(!res\.ok\) throw[^\n]*\n\s*assertAdminScopeEcho/.test(src),
+    `${label}: echo hard-fail is not success-only`);
+}
+check(!transport.includes("assertAdminScopeEcho(xhr.getResponseHeader(\"x-osler-cohort\"))"),
+  "XHR echo is judged against the captured selection, not the current one");
+check(!api.includes('assertAdminScopeEcho(res.headers.get("x-osler-cohort"))'),
+  "authedFetch/assistant echo is judged against the captured selection");
+/* Old page really inert (keyboard too) and the switcher keeps the old
+ * batch's name + spinner until the probe succeeds. */
+const shell = read("src/components/osler/admin/admin-shell.tsx");
+check(shell.includes("inert={workspace.switchingTo ? true : undefined}"),
+  "the old page is inert during the switch probe, not only pointer-events-none");
+check(!control.includes("switchingLabel") && control.includes("{chipText}"),
+  "switcher label stays on the old batch while probing");
+check(workspace.includes("retryable: false") && shell.includes("workspace.switchError.retryable"),
+  "an invalid/tampered switch target offers no dead Retry");
+check(workspace.includes("window.location.hash"),
+  "workspace URL normalisation preserves the hash (/admin/health -> #health)");
+check(read("scripts/e2e/lib/world.mjs").includes("replace(/^\\/c\\/[^/]+(?=\\/v1\\/)/"),
+  "e2e stubs normalise the seam prefix generally");
 
 /* ── 5. The Worker echoes it, once, and the browser can read it ───────────── */
 check(read(WORKER).includes("adminResponse.headers.set(COHORT_ECHO_HEADER"),

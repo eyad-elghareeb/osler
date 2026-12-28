@@ -53,7 +53,10 @@ export interface CohortWorkspace {
   isSuper: boolean;
   locked: boolean;
   switchingTo: string | null;
-  switchError: { target: string } | null;
+  /** `retryable` is false for a tampered/invalid target: retrying a
+   *  batch that does not exist (or is outside the grant) can never
+   *  succeed, so no dead Retry button is offered for it. */
+  switchError: { target: string; retryable: boolean } | null;
   /** i18n key + params for the shell's aria-live region. */
   announcement: { key: string; cohort: string; target?: string } | null;
   scopeMismatch: boolean;
@@ -120,7 +123,7 @@ export function useCohortWorkspaceState(
   const [allCohorts, setAllCohorts] = React.useState<WorkspaceCohort[]>([]);
   const [selected, setSelected] = React.useState<string | null>(null);
   const [switchingTo, setSwitchingTo] = React.useState<string | null>(null);
-  const [switchError, setSwitchError] = React.useState<{ target: string } | null>(null);
+  const [switchError, setSwitchError] = React.useState<{ target: string; retryable: boolean } | null>(null);
   const [announcement, setAnnouncement] = React.useState<CohortWorkspace["announcement"]>(null);
   const [scopeMismatch, setScopeMismatch] = React.useState(false);
   const [loadNonce, setLoadNonce] = React.useState(0);
@@ -154,7 +157,11 @@ export function useCohortWorkspaceState(
       const params = keepParams ? new URLSearchParams(searchParams.toString()) : new URLSearchParams();
       params.set("cohort", cohort);
       handledUrlCohort.current = cohort;
-      router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+      // Preserve the hash: /admin/health lands on dashboard#health and
+      // the workspace normalisation must not strip the section anchor
+      // (it also churned the paint settle with a second navigation).
+      const hash = typeof window === "undefined" ? "" : window.location.hash;
+      router.replace(`${pathname}?${params.toString()}${hash}`, { scroll: false });
     },
     [pathname, router, searchParams],
   );
@@ -258,7 +265,7 @@ export function useCohortWorkspaceState(
           if (switchToken.current !== token) return;
           setSwitchingTo(null);
           haptic("error");
-          setSwitchError({ target });
+          setSwitchError({ target, retryable: true });
           setAnnouncement({
             key: "admin.workspace.switchFailed",
             cohort: labelOf(selectedRef.current) ?? selectedRef.current ?? "",
@@ -297,7 +304,7 @@ export function useCohortWorkspaceState(
       // Tampered or invalid: never honour it, never list other batches.
       handledUrlCohort.current = urlCohort;
       haptic("error");
-      setSwitchError({ target: urlCohort });
+      setSwitchError({ target: urlCohort, retryable: false });
       setAnnouncement({
         key: "admin.workspace.switchFailed",
         cohort: labelOf(selected) ?? selected,
@@ -334,7 +341,7 @@ export function useCohortWorkspaceState(
     scopeMismatch,
     switchTo,
     retrySwitch: () => {
-      if (switchError) switchTo(switchError.target);
+      if (switchError?.retryable) switchTo(switchError.target);
     },
     dismissSwitchError: () => setSwitchError(null),
     reload: () => setLoadNonce((n) => n + 1),

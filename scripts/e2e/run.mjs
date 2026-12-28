@@ -47,11 +47,12 @@ async function stub(context, extra = {}) {
   await context.route("**/osler.config.json*", (r) => r.fulfill({ json: config }));
   await context.route("**/v1/**", async (route) => {
     const url = new URL(route.request().url());
-    const p = url.pathname;
+    const p = url.pathname.replace(/^\/c\/[^/]+(?=\/v1\/)/, "");
     if (extra[p]) return extra[p](route, url);
     if (p === "/v1/health") return route.fulfill({ json: { ok: true, googleEnabled: false, turnstileEnabled: false } });
     if (p === "/v1/auth/login") return route.fulfill({ json: session });
-    if (p === "/v1/admin/me") return route.fulfill({ json: { user, adminEmail: null } });
+    if (p === "/v1/admin/me") return route.fulfill({ json: { user, adminEmail: null, capabilities: { manageUsers: true, manageContent: true, manageInstance: true } } });
+    if (p === "/v1/admin/cohorts") return route.fulfill({ json: { current: "default", default: "default", cohorts: ["default"] } });
     return route.fulfill({ json: {} });
   });
 }

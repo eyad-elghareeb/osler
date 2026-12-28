@@ -148,9 +148,9 @@ export function CohortControl({ variant = "bar" }: { variant?: "bar" | "sheet" }
     }
   };
 
-  const switchingLabel = workspace.switchingTo
-    ? cohorts.find((c) => c.id === workspace.switchingTo)?.label ?? workspace.switchingTo
-    : null;
+  // While a switch probes, the trigger keeps naming the batch whose
+  // data is still on screen (spinner beside it) — the target's name
+  // only appears once the probe succeeds and the label actually moves.
 
   return (
     <div ref={rootRef} className={cn("relative min-w-0", sheet && "w-full")} data-cohort-control>
@@ -159,6 +159,7 @@ export function CohortControl({ variant = "bar" }: { variant?: "bar" | "sheet" }
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-busy={workspace.switchingTo ? true : undefined}
         aria-label={label ? t("admin.workspace.switch", { cohort: label }) : t("admin.workspace.label")}
         title={label ? t("admin.workspace.switch", { cohort: label }) : undefined}
         onClick={() => (open ? close(false) : openList())}
@@ -179,7 +180,7 @@ export function CohortControl({ variant = "bar" }: { variant?: "bar" | "sheet" }
           <GraduationCap className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         )}
         <span dir="auto" className="min-w-0 flex-1 truncate text-start">
-          {switchingLabel ?? chipText}
+          {chipText}
         </span>
         <ChevronDown
           className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none", open && "rotate-180")}

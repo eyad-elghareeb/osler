@@ -66,6 +66,11 @@ export function recordCohortEcho(path: string, value: string | null, page: strin
  *  regex below rather than restating it. */
 const COHORT_SCOPED_READS = /^\/v1\/admin\/(question-banks|qbank-analysis|content|users|invites|exams|badges|question-flags)(\/|$|\?)/;
 
+/** Authoring writes that land in a batch tree but whose reads do not
+ *  honour ?cohort=: a specific selection still names their workspace
+ *  explicitly on the write (backend seam binding, PR #912). */
+const COHORT_AUTHORING_WRITES = /^\/v1\/admin\/(curriculum|announcements|search)(\/|$|\?)/;
+
 /**
  * The cohort an echo answers for, but only when the echo came from `pathname`.
  *
@@ -96,8 +101,9 @@ export function cohortSelectionFromSearch(search: string): string | null {
  * selection would let a request for one cohort join an in-flight request for
  * another and hand back the wrong rows with no error.
  */
-export function withCohortSelection(path: string, selected: string | null): string {
+export function withCohortSelection(path: string, selected: string | null, method: string = "GET"): string {
   const workspace = workspaceCohortId(selected);
+  const mutating = method !== "GET" && method !== "HEAD";
   const [base, query] = path.split("?");
   const params = new URLSearchParams(query ?? "");
   const explicit = params.get("cohort");
@@ -107,16 +113,22 @@ export function withCohortSelection(path: string, selected: string | null): stri
   // seam refuses it as workspace_required, and silently authoring across
   // every batch is exactly what the workspace exists to prevent. This runs
   // for mutations too: the scoped route groups include the content/users/
-  // exams writes, not only their reads.
+  // exams writes, not only their reads. (`all` is a cross-batch READ view
+  // in the backend's terms; a mutation never carries it either way.)
   if (explicit !== null && !workspaceCohortId(explicit)) {
     if (workspace) params.set("cohort", workspace);
     else params.delete("cohort");
     const qs = params.toString();
     return qs ? `${base}?${qs}` : base;
   }
-  if (!COHORT_SCOPED_READS.test(path)) return path;
   if (!workspace) return path;
   if (params.has("cohort")) return path;
+  // A specific selection names the workspace a write lands in, so scoped
+  // and authoring mutations carry it explicitly (#912) — not only the
+  // reads that narrow by it. Instance mutations (config, billing…) carry
+  // no selection: the seam still binds and validates the request.
+  const carries = COHORT_SCOPED_READS.test(path) || (mutating && COHORT_AUTHORING_WRITES.test(path));
+  if (!carries) return path;
   params.set("cohort", workspace);
   return `${base}?${params.toString()}`;
 }

@@ -15,6 +15,7 @@ import {
   loopBoundedRun,
   sleep,
   assertAdminScopeEcho,
+  assertWorkspaceWrite,
   putBinaryWithProgress,
   req,
   currentWorkspaceSelection,
@@ -22,7 +23,6 @@ import {
   reqBinary,
 } from "@/components/osler/admin/admin-api/transport";
 import {
-  workspaceWriteRefusal,
   cohortSelectionFromSearch,
   lastCohortAnswer,
   onCohortEcho,
@@ -1621,9 +1621,10 @@ export interface GeminiKeyInfo {
 }
 
 async function authedFetch<T>(path: string, method: string = "GET", body?: unknown): Promise<T> {
-  if (workspaceWriteRefusal(path, method, currentWorkspaceSelection())) {
-    throw new AdminApiError(409, "workspace_required: choose a batch workspace before making changes");
-  }
+  // Captured at send time: bound into the seam URL and judged against
+  // the echo, so a switch mid-flight cannot relabel this request.
+  const selection = currentWorkspaceSelection();
+  assertWorkspaceWrite(path, method, selection);
   const enabled = await cloudEnabled();
   if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
   const base = await getApiBase();
@@ -1632,10 +1633,10 @@ async function authedFetch<T>(path: string, method: string = "GET", body?: unkno
   if (session?.token) headers["authorization"] = `Bearer ${session.token}`;
   const init: RequestInit = { method, headers };
   if (body !== undefined) init.body = typeof body === "string" ? body : JSON.stringify(body);
-  const res = await fetch(`${base}${scopedAdminPath(path)}`, init);
+  const res = await fetch(`${base}${scopedAdminPath(path, selection, method)}`, init);
   const data = await res.json().catch(() => ({})) as T & { error?: string };
+  if (path.startsWith("/v1/admin/")) assertAdminScopeEcho(res.headers.get("x-osler-cohort"), selection);
   if (!res.ok) throw new AdminApiError(res.status, data.error ?? "Request failed");
-  if (path.startsWith("/v1/admin/")) assertAdminScopeEcho(res.headers.get("x-osler-cohort"));
   return data;
 }
 
@@ -1694,22 +1695,24 @@ async function assistantTurn(
   messages: Array<{ role: string; content: string }>,
   onActivity?: (activity: AssistantActivity) => void,
 ): Promise<AiAssistantReply> {
+  const selection = currentWorkspaceSelection();
+  assertWorkspaceWrite("/v1/admin/ai/assistant", "POST", selection);
   const enabled = await cloudEnabled();
   if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
   const base = await getApiBase();
   const session = readCloudSession();
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (session?.token) headers["authorization"] = `Bearer ${session.token}`;
-  const res = await fetch(`${base}${scopedAdminPath("/v1/admin/ai/assistant")}`, {
+  const res = await fetch(`${base}${scopedAdminPath("/v1/admin/ai/assistant", selection, "POST")}`, {
     method: "POST",
     headers,
     body: JSON.stringify({ messages, stream: true }),
   });
+  assertAdminScopeEcho(res.headers.get("x-osler-cohort"), selection);
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     throw new AdminApiError(res.status, data.error ?? "Request failed");
   }
-  assertAdminScopeEcho(res.headers.get("x-osler-cohort"));
   const contentType = res.headers.get("content-type") ?? "";
   if (!contentType.includes("application/x-ndjson") || !res.body) {
     return (await res.json()) as AiAssistantReply;

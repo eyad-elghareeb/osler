@@ -557,7 +557,7 @@ function AdminShellInner({ children }: AdminShellProps) {
               cohort: workspace.label ?? "",
             })}
           </span>
-          {!workspace.locked && (
+          {workspace.switchError.retryable && !workspace.locked && (
           <button
             type="button"
             onClick={() => { haptic("selection"); workspace.retrySwitch(); }}
@@ -719,6 +719,11 @@ function AdminShellInner({ children }: AdminShellProps) {
                 // a switch probes, the old page is dimmed and inert.
                 <div
                   key={workspace.selected ?? "none"}
+                  // Real inert while the probe runs: pointer-events-none
+                  // alone leaves every button keyboard-reachable, so Tab
+                  // + Enter could still act in the old batch under a
+                  // switching label.
+                  inert={workspace.switchingTo ? true : undefined}
                   className={cn("h-full", workspace.switchingTo && "pointer-events-none opacity-60 motion-reduce:opacity-100")}
                 >
                   {children}

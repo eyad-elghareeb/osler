@@ -32,9 +32,21 @@ export function currentWorkspaceSelection(): string | null {
  *  direct fetch/XHR in the admin panel must route its URL through here —
  *  a bare `${base}/v1/admin/…` write would land pathless under the
  *  workspace label. */
-export function scopedAdminPath(path: string, selection: string | null = currentWorkspaceSelection()): string {
+export function scopedAdminPath(path: string, selection: string | null = currentWorkspaceSelection(), method: string = "GET"): string {
   if (!path.startsWith("/v1/admin/") && path !== "/v1/admin") return path;
-  return withWorkspaceScope(withCohortSelection(path, selection), selection);
+  return withWorkspaceScope(withCohortSelection(path, selection, method), selection);
+}
+
+/** Refuse a workspace-less admin mutation before it leaves the tab.
+ *  Every direct fetch/XHR path (assistant, asset PUT, multipart parts)
+ *  must call this with the selection captured at send time — routing
+ *  through `req` is not the only way a write leaves, and a bypass that
+ *  only seam-binds would send the write pathless when no workspace is
+ *  resolved yet. */
+export function assertWorkspaceWrite(path: string, method: string, selection: string | null): void {
+  if (workspaceWriteRefusal(path, method, selection)) {
+    throw new AdminApiError(409, "workspace_required: choose a batch workspace before making changes");
+  }
 }
 
 /** Hard-fail when a response echoes a scope other than the bound workspace. */
@@ -71,7 +83,15 @@ export async function getApiBase(): Promise<string> {
   throw new AdminApiError(503, "Cloud backend is not configured");
 }
 
-export async function req<T>(path: string, method: string = "GET", body?: unknown, contentType?: string): Promise<T> {
+export async function req<T>(path: string, method: string = "GET", body?: unknown, contentType?: string, boundSelection?: string | null): Promise<T> {
+  // Captured at send time, before any await: the selection the request
+  // is bound to is the one on screen when the caller acted, never
+  // whatever a switch landed on while the response was in flight.
+  // `boundSelection` pins a multi-request operation (multipart upload)
+  // to the workspace it started in.
+  const selection = boundSelection !== undefined
+    ? boundSelection
+    : typeof window === "undefined" ? null : activeWorkspaceSelection(window.location.search);
   const enabled = await cloudEnabled();
   if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
 
@@ -86,7 +106,6 @@ export async function req<T>(path: string, method: string = "GET", body?: unknow
   // answers a different question than the one asked is worse than a miss.
   //
   // Do not simplify this back to `path`.
-  const selection = typeof window === "undefined" ? null : activeWorkspaceSelection(window.location.search);
   if (method === "GET" && body === undefined) {
     const key = `${path}|${selection ?? ""}`;
     const pending = inflightGets.get(key);
@@ -123,11 +142,9 @@ async function reqInner<T>(path: string, method: string = "GET", body?: unknown,
   // data and no writes; every other admin request is seam-bound. (A
   // grant-only admin with no membership still needs the Worker to
   // resolve these two pathless from the grant — backend phase.)
-  if (workspaceWriteRefusal(path, method, selection)) {
-    throw new AdminApiError(409, "workspace_required: choose a batch workspace before making changes");
-  }
+  assertWorkspaceWrite(path, method, selection);
   const bootstrap = method === "GET" && (path === "/v1/admin/me" || path === "/v1/admin/cohorts");
-  const requested = bootstrap ? path : scopedAdminPath(path, selection);
+  const requested = bootstrap ? path : scopedAdminPath(path, selection, method);
   const res = await fetch(`${base}${requested}`, init);
   // Every admin response carries this; record it before the status check so a
   // refused read also stops the panel showing the previous answer.
@@ -137,22 +154,25 @@ async function reqInner<T>(path: string, method: string = "GET", body?: unknown,
   const echo = res.headers.get("x-osler-cohort");
   recordCohortEcho(path, echo, typeof window === "undefined" ? null : window.location.pathname);
   const data = await res.json().catch(() => ({})) as T & { error?: string };
-  if (!res.ok) throw new AdminApiError(res.status, data.error ?? "Request failed");
+  // Echo hard-fail on error responses too: a refusal that answered for
+  // another batch is still proof the label and the server disagree, and
+  // surfacing only the refusal would let the screen keep acting under it.
   if (!bootstrap) assertAdminScopeEcho(echo, selection);
+  if (!res.ok) throw new AdminApiError(res.status, data.error ?? "Request failed");
   return data;
 }
 
 /** Like `req`, but returns the raw response as a Blob (binary bodies). */
 export async function reqBinary(path: string): Promise<Blob> {
+  const selection = currentWorkspaceSelection();
   const enabled = await cloudEnabled();
   if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
   const base = await getApiBase();
   const session = readCloudSession();
   const headers: Record<string, string> = {};
   if (session?.token) headers["authorization"] = `Bearer ${session.token}`;
-  const selection = typeof window === "undefined" ? null : activeWorkspaceSelection(window.location.search);
   const res = await fetch(`${base}${scopedAdminPath(path, selection)}`, { method: "GET", headers });
-  if (res.ok) assertAdminScopeEcho(res.headers.get("x-osler-cohort"), selection);
+  assertAdminScopeEcho(res.headers.get("x-osler-cohort"), selection);
   if (!res.ok) {
     const data = await res.json().catch(() => ({})) as { error?: string };
     throw new AdminApiError(res.status, data.error ?? "Request failed");
@@ -195,7 +215,18 @@ export function putBinaryWithProgress<T>(
   blob: Blob,
   headers: Record<string, string>,
   onProgress?: (fraction: number) => void,
+  selection: string | null = currentWorkspaceSelection(),
 ): Promise<T> {
+  // The selection is captured at send time (the caller passes the one it
+  // built the seam URL from); the echo is judged against that, never
+  // against whatever workspace is current when the part lands. A part
+  // with no workspace at all is refused here too — the multipart path
+  // does not go through `req`, so this is its workspace_required gate.
+  const seam = url.match(/\/c\/([^/]+)\/v1\/admin\//)?.[1] ?? null;
+  const bound = selection ?? (seam ? decodeURIComponent(seam) : null);
+  if (url.includes("/v1/admin/") && workspaceWriteRefusal("/v1/admin/content/upload-multipart/part", "PUT", bound)) {
+    return Promise.reject(new AdminApiError(409, "workspace_required: choose a batch workspace before making changes"));
+  }
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", url);
@@ -206,7 +237,7 @@ export function putBinaryWithProgress<T>(
       };
     }
     xhr.onload = () => {
-      try { assertAdminScopeEcho(xhr.getResponseHeader("x-osler-cohort")); }
+      try { assertAdminScopeEcho(xhr.getResponseHeader("x-osler-cohort"), bound); }
       catch (err) { reject(err); return; }
       let data: T & { error?: string };
       try { data = JSON.parse(xhr.responseText || "{}") as T & { error?: string }; }

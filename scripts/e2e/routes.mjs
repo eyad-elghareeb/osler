@@ -139,8 +139,9 @@ try {
     // The admin shell reads the signed-in admin from /v1/admin/me; an empty
     // body there is not a page defect, it is this stub being too thin.
     await context.route("**/v1/**", (r) => {
-      const path = new URL(r.request().url()).pathname;
-      if (path.endsWith("/admin/me")) return r.fulfill({ json: { user, adminEmail: null } });
+      const path = new URL(r.request().url()).pathname.replace(/^\/c\/[^/]+(?=\/v1\/)/, "");
+      if (path.endsWith("/admin/me")) return r.fulfill({ json: { user, adminEmail: null, capabilities: { manageUsers: true, manageContent: true, manageInstance: true } } });
+      if (path.endsWith("/admin/cohorts")) return r.fulfill({ json: { current: "default", default: "default", cohorts: ["default"] } });
       return r.fulfill({ json: {} });
     });
     const errors = [];
