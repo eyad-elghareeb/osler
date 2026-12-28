@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img alt="الترخيص" src="https://img.shields.io/badge/License-MIT-0ea5e9?style=flat-square">
+  <img alt="الترخيص" src="https://img.shields.io/badge/License-Source--available%20educational-0ea5e9?style=flat-square">
   <img alt="PWA" src="https://img.shields.io/badge/PWA-Ready-5A0FC8?style=flat-square">
   <img alt="تعدد اللغات" src="https://img.shields.io/badge/i18n-EN%20%7C%20AR-10b981?style=flat-square">
 </p>
@@ -56,4 +56,4 @@ npm run dev          # http://localhost:3000
 
 ## الترخيص
 
-MIT — انظر [`LICENSE`](LICENSE).
+Osler متاح المصدر للاستخدام التعليمي غير الربحي بموجب Osler Educational Source License 1.0: شروط AGPL-3.0 مع قيد إضافي يمنع الربح. وبسبب هذا القيد الإضافي، فهو ليس AGPL نقيًا ولا open source معتمدًا من OSI. التعديلات والنسخ الخاصة المتاحة للآخرين يجب أن تنشر الكود المقابل بنفس الشروط. المبلغ الوحيد المسموح تحصيله من الطلبة هو استرداد موثق لتكلفة AI والاستضافة الفعلية من غير هامش ربح. النسخ التي حصل عليها أصحابها سابقًا بموجب MIT تحتفظ بحقوق MIT. انظر [`LICENSE`](LICENSE) و[`docs/licensing.md`](docs/licensing.md). هذا الملخص ليس استشارة قانونية؛ يلزم مراجعة قانونية مؤهلة قبل الاعتماد على الترخيص.
