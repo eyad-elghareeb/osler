@@ -889,6 +889,8 @@ export const ar = {
     "review.expandWhy": "الشرح الكامل",
     "review.collapseWhy": "عرض أقل",
     "review.toggleGroup": "إظهار أو إخفاء {group}",
+    "review.showMore": "عرض المزيد من الأسئلة",
+    "review.showing": "يظهر الآن {shown} من {total} — مرّر أو استخدم الزر لعرض المزيد",
     "qbank.home.tabExams": "الاختبارات",
     "qbank.home.empty": "لا توجد حزم محتوى بعد.",
     "qbank.home.start": "ابدأ",
