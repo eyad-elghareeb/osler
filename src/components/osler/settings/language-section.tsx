@@ -52,12 +52,14 @@ export function LanguageSettingsSection() {
           <label className="text-xs font-semibold text-muted-foreground">
             {t("settings.language.uiLang")}
           </label>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="group" aria-label={t("settings.language.uiLang")}>
             {uiLangOptions.map((opt) => {
               const active = lang === opt.id;
               return (
                 <button
                   key={opt.id}
+                  type="button"
+                  aria-pressed={active}
                   onClick={() => setLang(opt.id)}
                   className={cn(
                     "text-start p-3 rounded-lg border-2 transition-[color,background-color,border-color,box-shadow,transform] flex items-center gap-3",
@@ -80,7 +82,11 @@ export function LanguageSettingsSection() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="text-sm font-semibold">{opt.label}</div>
-                    <div className="text-xs text-muted-foreground" dir={opt.dir} lang={opt.id}>
+                    <div
+                      className={cn("text-xs text-muted-foreground", rtl ? "text-right" : "text-left")} // rtl-physical-ok: native name aligns to the card start edge, its own dir would flip it to the far edge
+                      dir={opt.dir}
+                      lang={opt.id}
+                    >
                       {opt.native} · {opt.dir.toUpperCase()}
                     </div>
                   </div>
@@ -99,7 +105,7 @@ export function LanguageSettingsSection() {
           <p className="text-xs text-muted-foreground mb-2">
             {t("settings.language.contentLangDesc")}
           </p>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2" role="group" aria-label={t("settings.language.contentLang")}>
             {contentFilterOptions.map((opt) => {
               const active = contentFilter === opt.id;
               // Look up the language direction for RTL pills. `opt.id` is
@@ -109,6 +115,8 @@ export function LanguageSettingsSection() {
               return (
                 <button
                   key={opt.id}
+                  type="button"
+                  aria-pressed={active}
                   onClick={() => setContentFilter(opt.id)}
                   className={cn(
                     "px-3 py-1.5 rounded-full text-xs font-medium transition-colors border",

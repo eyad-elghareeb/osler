@@ -69,7 +69,7 @@ function PermissionRow({ kind, icon: Icon, titleKey, descKey }: {
           {t("onboarding.permissions.denied")}
         </span>
       ) : state === "prompt" || state === null ? (
-        <Button size="sm" onClick={handleAllow} disabled={busy} className="shrink-0 mt-1">
+        <Button size="sm" onClick={handleAllow} disabled={busy} className="shrink-0 mt-1" aria-label={`${t("onboarding.permissions.allow")}: ${t(titleKey)}`}>
           {t("onboarding.permissions.allow")}
         </Button>
       ) : null}

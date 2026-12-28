@@ -8,7 +8,7 @@ import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 
 export function LanguageStep() {
-  const { t, lang, setLang, contentFilter, setContentFilter } = useI18n();
+  const { t, lang, setLang, contentFilter, setContentFilter, rtl } = useI18n();
 
   // Content-filter options derived from LANGUAGES, mirroring
   // settings/language-section.tsx (per-language override key with a generic
@@ -31,13 +31,15 @@ export function LanguageStep() {
       <label className="text-xs font-semibold text-muted-foreground">
         {t("settings.language.uiLang")}
       </label>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2" role="group" aria-label={t("settings.language.uiLang")}>
         {UI_LANGS.map((code) => {
           const active = lang === code;
           const native = LANGUAGES[code].nativeName;
           return (
             <button
               key={code}
+              type="button"
+              aria-pressed={active}
               onClick={() => {
                 haptic("light");
                 setLang(code);
@@ -61,7 +63,11 @@ export function LanguageStep() {
               </div>
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-semibold">{LANGUAGES[code].name}</div>
-                <div className="text-xs text-muted-foreground" dir={LANGUAGES[code].dir} lang={code}>
+                <div
+                  className={cn("text-xs text-muted-foreground", rtl ? "text-right" : "text-left")} // rtl-physical-ok: native name aligns to the card start edge, its own dir would flip it to the far edge
+                  dir={LANGUAGES[code].dir}
+                  lang={code}
+                >
                   {native}
                 </div>
               </div>
@@ -77,7 +83,7 @@ export function LanguageStep() {
       <p className="text-xs text-muted-foreground mt-1 mb-2">
         {t("settings.language.contentLangDesc")}
       </p>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2" role="group" aria-label={t("settings.language.contentLang")}>
         {contentFilterOptions.map((opt) => {
           const active = contentFilter === opt.id;
           const langDir = opt.id === "all" ? undefined : LANGUAGES[opt.id as UiLang]?.dir;
@@ -85,6 +91,8 @@ export function LanguageStep() {
           return (
             <button
               key={opt.id}
+              type="button"
+              aria-pressed={active}
               onClick={() => {
                 haptic("light");
                 setContentFilter(opt.id);

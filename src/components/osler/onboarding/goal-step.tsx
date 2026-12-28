@@ -86,13 +86,14 @@ export function GoalStep() {
           </span>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="group" aria-label={t("onboarding.goal.selectTarget")}>
           {GOAL_PRESETS.map((preset) => {
             const active = !isCustom && selectedTarget === preset.value;
             return (
               <button
                 key={preset.value}
                 type="button"
+                aria-pressed={active}
                 onClick={() => handleSelectPreset(preset.value)}
                 className={cn(
                   "p-3 rounded-xl border text-start transition-[color,background-color,border-color,box-shadow,transform] flex flex-col justify-between h-20",
@@ -117,6 +118,9 @@ export function GoalStep() {
         <div className="pt-2">
           <button
             type="button"
+            aria-pressed={isCustom}
+            aria-expanded={isCustom}
+            aria-controls="onboarding-goal-custom"
             onClick={() => {
               setIsCustom(true);
               haptic("selection");
@@ -132,6 +136,7 @@ export function GoalStep() {
           {isCustom && (
             <div className="mt-2 flex items-center gap-2">
               <input
+                id="onboarding-goal-custom"
                 type="number"
                 min="5"
                 max="500"
