@@ -121,7 +121,7 @@ describe("editing a submission that is under review", () => {
     const { ctx, stored } = makeCtx({ obj: { ...OBJ, created_by: "someone-else" }, draft: PACK, pending: PACK });
     const r = await call(ctx, "update_draft_body", { id: OBJ.id, body: NEW_BODY, expectedUpdatedAt: OBJ.updated_at });
     expect(r.isError).toBe(true);
-    expect(String(r.content[0].text)).toContain("Not authorized");
+    expect(String(r.content[0].text)).toContain("Content object not found");
     expect(stored.get(`${OBJ.r2_key_base}/pending.json`)).toBe(PACK);
   });
 
