@@ -324,11 +324,24 @@ export async function notifyAdmins(
     // only. Global: the legacy admin role or a cohort-less grant of a
     // managing tier. Scoped: a grant on the event's cohort, or on a
     // cohort the subject account belongs to through a live membership.
+    // A semester request is the exception: it is a queue item for
+    // exactly the slice being requested INTO, so the subject's
+    // current memberships must not widen it — the semester admin of
+    // where the student sits today (or of another batch they belong
+    // to) cannot open that request, and the push names the student.
+    const exactSlice = kind === "semesterRequest";
     const audience = ticketEvent
       ? `SELECT id FROM users WHERE role = 'admin'
          UNION SELECT user_id FROM staff_grants
            WHERE revoked_at IS NULL AND cohort_id IS NULL AND role = 'instance_admin'`
-      : `SELECT id FROM users WHERE role = 'admin'
+      : exactSlice
+        ? `SELECT id FROM users WHERE role = 'admin'
+         UNION SELECT user_id FROM staff_grants
+           WHERE revoked_at IS NULL AND cohort_id IS NULL AND role IN ${globalRoles}
+         UNION SELECT g.user_id FROM staff_grants g
+           WHERE g.revoked_at IS NULL AND g.role IN ${scopedRoles} AND g.cohort_id = ?
+             AND (g.semester_id IS NULL OR g.semester_id = ?)`
+        : `SELECT id FROM users WHERE role = 'admin'
          UNION SELECT user_id FROM staff_grants
            WHERE revoked_at IS NULL AND cohort_id IS NULL AND role IN ${globalRoles}
          UNION SELECT g.user_id FROM staff_grants g
@@ -344,7 +357,9 @@ export async function notifyAdmins(
              AND ${semesterClause} OR uc.semester_id = g.semester_id)`;
     const binds: unknown[] = ticketEvent
       ? [input.excludeUserId ?? ""]
-      : [
+      : exactSlice
+        ? [input.cohortId ?? null, input.semesterId ?? null, input.excludeUserId ?? ""]
+        : [
           input.cohortId ?? null, ...semesterBinds,
           input.subjectUserId ?? null, input.subjectUserId ?? null,
           input.subjectUserId ?? null, ...semesterBinds,
@@ -366,7 +381,13 @@ export async function notifyAdmins(
     // whole-batch — the audience this code had before the tier existed.
     const rows = await readRecipients(audience, binds).catch((error) => {
       if (ticketEvent || !/no such column/i.test(String(error))) throw error;
-      const legacyAudience = `SELECT id FROM users WHERE role = 'admin'
+      const legacyAudience = exactSlice
+        ? `SELECT id FROM users WHERE role = 'admin'
+         UNION SELECT user_id FROM staff_grants
+           WHERE revoked_at IS NULL AND cohort_id IS NULL AND role IN ${globalRoles}
+         UNION SELECT user_id FROM staff_grants
+           WHERE revoked_at IS NULL AND role IN ${scopedRoles} AND cohort_id = ?`
+        : `SELECT id FROM users WHERE role = 'admin'
          UNION SELECT user_id FROM staff_grants
            WHERE revoked_at IS NULL AND cohort_id IS NULL AND role IN ${globalRoles}
          UNION SELECT user_id FROM staff_grants
@@ -375,9 +396,9 @@ export async function notifyAdmins(
            JOIN staff_grants g ON g.cohort_id = uc.cohort_id
            WHERE uc.user_id = ? AND uc.left_at IS NULL
              AND g.revoked_at IS NULL AND g.role IN ${scopedRoles}`;
-      return readRecipients(legacyAudience, [
-        input.cohortId ?? null, input.subjectUserId ?? null, input.excludeUserId ?? "",
-      ]);
+      return readRecipients(legacyAudience, exactSlice
+        ? [input.cohortId ?? null, input.excludeUserId ?? ""]
+        : [input.cohortId ?? null, input.subjectUserId ?? null, input.excludeUserId ?? ""]);
     });
     const recipients = rows.results ?? [];
     if (!recipients.length) return counts;

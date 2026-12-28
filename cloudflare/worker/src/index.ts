@@ -2552,7 +2552,7 @@ export default {
           }
           const user = await googleUser(env, claims, enrolCohort, enrolSemester, claimedInvite ? "invite" : "self", (created) =>
             adminPush(ctx, env, "userRegistered", {
-              cohortId: enrolCohort || "default", subjectUserId: created.id, excludeUserId: created.id,
+              cohortId: enrolCohort || "default", semesterId: enrolSemester, subjectUserId: created.id, excludeUserId: created.id,
               detail: String(created.display_name || created.username || ""), navigate: "/admin/users/",
             }));
           if (!user && claimedInvite) {
@@ -2694,7 +2694,11 @@ export default {
         }
         const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<any>();
         adminPush(ctx, env, "userRegistered", {
-          cohortId: invite?.cohort_id || "default", subjectUserId: userId, excludeUserId: userId,
+          // The batch/semester the account actually enrolled in (the
+          // form's pick or the invite's): naming "default" here told
+          // the default batch's admin about every self-picked signup
+          // in another batch.
+          cohortId: choice.cohortId, semesterId: choice.semesterId, subjectUserId: userId, excludeUserId: userId,
           detail: displayName, navigate: "/admin/users/",
         });
         // Email signups verify before their first session: the account is
