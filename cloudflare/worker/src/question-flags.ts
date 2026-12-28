@@ -825,7 +825,7 @@ export async function checkExamQuestionFlags(
   opts: { now: number; fetchFn?: typeof fetch },
 ): Promise<RecordQuestionFlagsResult | null> {
   try {
-    if (!env.EXAMS_DB || !itemIds.length) return null;
+    if (!env.DB || !env.EXAMS_DB || !itemIds.length) return null;
     const settings = await readQuestionFlagSettings(env.DB);
     if (!settings.enabled) return null;
     const exam = await env.EXAMS_DB.prepare(
