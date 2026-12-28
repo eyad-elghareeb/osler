@@ -68,6 +68,14 @@ test("a worker name alone renames and changes nothing else", () => {
   assert.match(out, /^ALLOWED_ORIGIN = "http:\/\/localhost:3000"$/m);
 });
 
+test("osler-mu61 is refused in the worker name and the SITE_URL", () => {
+  assert.throws(() => applyForkDeployConfig(committed, { workerName: "osler-mu61" }), /off limits/);
+  assert.throws(
+    () => applyForkDeployConfig(committed, { siteUrl: "https://osler-mu61.example.workers.dev" }),
+    /off limits/,
+  );
+});
+
 test("a bad SITE_URL is refused, not guessed", () => {
   assert.throws(() => applyForkDeployConfig(committed, { siteUrl: "https://x.example.edu/app" }), /origin only/);
   assert.throws(() => applyForkDeployConfig(committed, { siteUrl: "http://x.example.edu" }), /must be https/);
