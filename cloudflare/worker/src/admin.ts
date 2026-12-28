@@ -426,7 +426,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       isAdmin: actor.canPublish(cohortOf(env)),
       actorBatches: actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c)),
       userId: session?.user?.id ?? null,
-      json, readJson, auditLog, now, r2Get,
+      json, readJson, readJsonLarge, auditLog, now, r2Get,
       newId: () => id(),
       // A bank belongs to a cohort like the rest of the tenant data, so the
       // registry needs the request's cohort on every call. `?cohort=all` is how

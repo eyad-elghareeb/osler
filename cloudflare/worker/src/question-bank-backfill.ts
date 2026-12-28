@@ -41,6 +41,11 @@ export interface SourceQuestion {
 /** What the bank already holds, as far as duplicate detection cares. */
 export interface ExistingQuestion {
   sourceId: string | null;
+  /** The source the row came from. Row ids are only unique inside their
+   *  source - every bundle numbers its questions from 1 - so identity is
+   *  (sourceBank, sourceId), never the id alone. Null is a legacy row
+   *  whose source was not recorded; it matches any source, as before. */
+  sourceBank?: string | null;
   fingerprint: string;
 }
 
@@ -92,9 +97,19 @@ export function validateQuestion(q: SourceQuestion): FailReason | null {
 /**
  * @param source questions as the source presents them, in order.
  * @param existing what the bank already holds (source ids and fingerprints).
+ * @param sourceBank the source these questions claim to come from. When
+ *   named, a source id only counts as already-there for rows that came
+ *   from the same source (or a legacy row with no source recorded): two
+ *   bundles both numbering from 1 must not eat each other. Content
+ *   fingerprints still dedupe across sources.
  */
-export function planBackfill(source: SourceQuestion[], existing: ExistingQuestion[]): BackfillPlan {
-  const knownIds = new Set(existing.map((e) => e.sourceId).filter((v): v is string => !!v));
+export function planBackfill(source: SourceQuestion[], existing: ExistingQuestion[], sourceBank?: string | null): BackfillPlan {
+  const knownIds = new Set(
+    existing
+      .filter((e) => !sourceBank || !e.sourceBank || e.sourceBank === sourceBank)
+      .map((e) => e.sourceId)
+      .filter((v): v is string => !!v),
+  );
   const knownPrints = new Set(existing.map((e) => e.fingerprint));
   /** Prints of source rows that turned out to be already in the bank, so a
    *  second copy of the same question under another id is still recognised as
@@ -141,6 +156,7 @@ export function planBackfill(source: SourceQuestion[], existing: ExistingQuestio
   }
 
   const signature = [
+    `src:${sourceBank ?? ""}`,
     `insert:${toInsert.length}`,
     `skip:${skipped.length}`,
     `fail:${failed.length}`,

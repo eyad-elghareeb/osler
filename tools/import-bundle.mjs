@@ -69,6 +69,8 @@ const body = {
     kind: "questions",
     label: result.source.resourceId || manifest.resourceId,
     platform: result.source.publisher || "bundle",
+    fileName: dir,
+    format: "bundle-dir",
     questions: result.questions,
   },
 };
