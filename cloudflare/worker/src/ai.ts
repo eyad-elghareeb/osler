@@ -1880,7 +1880,7 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
 
     const { scope, publishTier, activeCohort, identity } = assistantIdentity(ctx, actor);
     const userId = String(ctx.session.user.id);
-    const mcpCtx = createMcpCtx({ env, log, host: ctx.mcpHost, identity });
+    const mcpCtx = createMcpCtx({ env, log, host: ctx.mcpHost, identity, origin });
     const scopeLine = actor.scope.global
       ? `Active cohort: ${activeCohort ?? "default"}${env.SEMESTER ? `, active semester: ${env.SEMESTER}` : ""}. You are a global instance admin.`
       : `Active cohort: ${activeCohort ?? "default"}${env.SEMESTER ? `, active semester: ${env.SEMESTER}` : ""}. This administrator's batches: ${actor.batches.join(", ") || "none"}. Never read or act on another cohort; new content lands in the active cohort and semester. Call list_cohorts when unsure.`;
@@ -2146,7 +2146,7 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
       return json({ error: message, reason: consumed.reason }, 409, origin, log);
     }
 
-    const mcpCtx = createMcpCtx({ env, log, host: ctx.mcpHost, identity });
+    const mcpCtx = createMcpCtx({ env, log, host: ctx.mcpHost, identity, origin });
     try {
       await ctx.auditLog(env, userId, "ai_assistant_tool", null, {
         assistant: true,
