@@ -4174,6 +4174,12 @@ export default {
         // misses keep the JSON 401/404 they already parse.
         const pageMiss = await serveNotFoundPage(request, env);
         if (pageMiss) return pageMiss;
+        // Every authenticated route below is under /v1/, so a non-API path
+        // that reached this gate does not exist — a JSON 404, never a 401
+        // that reads as a sign-in problem for a mistyped URL.
+        if (url.pathname !== "/v1" && !url.pathname.startsWith("/v1/")) {
+          return json({ error: "Not found" }, 404, origin, log);
+        }
         return json({ error: "Authentication required" }, 401, origin, log);
       }
 

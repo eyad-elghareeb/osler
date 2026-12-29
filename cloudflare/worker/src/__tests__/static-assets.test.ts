@@ -112,6 +112,22 @@ describe("serveNotFoundPage", () => {
     expect(assets.calls).toEqual([]);
   });
 
+  it("answers a page-like miss asked with no preference, not a 401", async () => {
+    // curl / link previews send Accept: */* (or none). The path does not
+    // exist either way; the auth gate must not turn it into a sign-in error.
+    for (const headers of [{ accept: "*/*" }, {}]) {
+      const response = await serveNotFoundPage(new Request("https://osler.example/no-such-page", { headers }), {});
+      expect(response).not.toBeNull();
+      expect(response!.status).toBe(404);
+      expect(response!.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    }
+    // A file-like miss with no preference stays a JSON 404.
+    expect(await serveNotFoundPage(new Request("https://osler.example/missing.json", { headers: { accept: "*/*" } }), {})).toBeNull();
+    // Cohort-scoped API misses stay API misses.
+    expect(await serveNotFoundPage(new Request("https://osler.example/c/2027/v1/nope", { headers: { accept: "*/*" } }), {})).toBeNull();
+    expect(await serveNotFoundPage(new Request("https://osler.example/c/2027/s/9/v1/nope", { headers: { accept: "text/html" } }), {})).toBeNull();
+  });
+
   it("leaves a non-navigation miss to the JSON 404", async () => {
     const assets = stubAssets({ "/404": "<h1>Not found</h1>" });
     const response = await serveNotFoundPage(new Request("https://osler.example/missing.json", { headers: { accept: "application/json" } }), { ASSETS: assets.binding });
