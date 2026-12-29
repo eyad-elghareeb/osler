@@ -634,7 +634,7 @@ function bankTools(): ToolDef[] {
       isAdmin: scope.isInstance, actorBatches: pairs === null ? null : [...new Set(pairs.map((p) => p.cohortId))],
       actorPairs: pairs, userId: ctx.userId,
       json: (payload: unknown, status = 200) => new Response(JSON.stringify(payload), { status, headers: { "content-type": "application/json" } }),
-      readJson: async (req: Request) => req.json().catch(() => null),
+      readJson: async () => (body === undefined ? null : body),
       r2Get: async (_env: any, key: string) => ctx.r2Get(key),
       auditLog: async (_env: any, userId: string, action: string, targetId: string | null, detail: any) =>
         ctx.audit(action, targetId, { ...(detail ?? {}), via: "mcp" }),

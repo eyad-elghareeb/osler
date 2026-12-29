@@ -379,7 +379,7 @@ export async function listApiTokens(env: McpEnv, userId: string): Promise<ApiTok
       "SELECT id, name, prefix, scopes, created_at, last_used_at, expires_at, revoked_at, cohort_id, semester_id, permissions FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC"
     ).bind(userId).all<any>();
   } catch (e) {
-    if (!/no such column/i.test(String(e))) throw e;
+    if (!/(no such column|has no column)/i.test(String(e))) throw e;
     rows = await env.DB.prepare(
       "SELECT id, name, prefix, scopes, created_at, last_used_at, expires_at, revoked_at FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC"
     ).bind(userId).all<any>();
@@ -458,7 +458,7 @@ export async function mintApiToken(
         .run());
   } catch (e) {
     // Pre-0077 database: a bound mint must refuse loudly, never mint unbound.
-    if (!/no such column/i.test(String(e))) throw e;
+    if (!/(no such column|has no column)/i.test(String(e))) throw e;
     if (bound.cohortId || bound.permissions) throw new Error("Token binding needs migration 0077 on this instance");
     minted = await insertUnlessDeleting((guard) =>
       env.DB.prepare(`INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scopes, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`)

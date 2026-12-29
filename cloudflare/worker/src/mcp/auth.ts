@@ -173,7 +173,7 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
   } catch (error) {
     // Pre-0077 database: no binding columns yet — every token there is
     // unbound by construction, so retry without them.
-    if (/no such column: t\.(cohort_id|semester_id|permissions)/i.test(String(error))) {
+    if (/(no such column: t\.|has no column named )(cohort_id|semester_id|permissions)/i.test(String(error))) {
       try { row = await lookup(true, true, false); }
       catch (error2) {
         if (!/no such (table|column)/i.test(String(error2))) throw error2;
@@ -188,17 +188,17 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
     // not cost the membership cohort (legacy column may be a stale batch).
     if (/no such table: account_deletion_intents/i.test(String(error))) {
       try {
-        row = await lookup(true, false);
+        row = await lookup(true, false, false);
       } catch (error2) {
         if (!/no such (table|column)/i.test(String(error2))) throw error2;
-        row = await lookup(false, false);
+        row = await lookup(false, false, false);
       }
     } else {
       try {
-        row = await lookup(false);
+        row = await lookup(false, true, false);
       } catch (error2) {
         if (!/no such table: account_deletion_intents/i.test(String(error2))) throw error2;
-        row = await lookup(false, false);
+        row = await lookup(false, false, false);
       }
     }
     }
