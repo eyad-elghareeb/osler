@@ -43,6 +43,8 @@ import { imageDimensions, imageTooLargeMessage } from "./image-probe";
 import { instanceHealth } from "./instance-health";
 import { isVersionString, readInstanceVersionSnapshot, recordVersion } from "./instance-version";
 import { listApiTokens, mintApiToken, parseTokenExpiresInDays, revokeApiToken, revokeApiTokens, revokePendingCredentials } from "./mcp";
+import { parseTokenPermissions } from "./mcp/token-binding";
+import { decideApproval, ensureApprovalSchema, listApprovals } from "./mcp/approvals";
 import { copyPackAssets } from "./pack-assets";
 import { syncDraftFromLive } from "./publish-guard";
 import { queueContentPublished } from "./push";
@@ -5249,12 +5251,89 @@ function parseAuditDetail(raw: unknown): unknown {
       }
       const requestedScope = body.scope === "admin" && actor.isInstance ? "admin" : body.scope === "student" ? "student" : "content_admin";
       if (requestedScope === "content_admin" && !actor.isStaff) return forbidden();
+      // Optional binding (2026-12-29): confine the token to one
+      // cohort, optionally one semester, and/or capability groups.
+      // Binding only subtracts — the target must already be inside
+      // the minter's own scope, and a student token cannot bind.
+      const bindCohort = body.cohortId === undefined || body.cohortId === null ? null : body.cohortId;
+      const bindSemester = body.semesterId === undefined || body.semesterId === null ? null : body.semesterId;
+      if (bindCohort !== null && (typeof bindCohort !== "string" || !bindCohort || bindCohort.trim() !== bindCohort)) {
+        return json({ error: "cohortId must be a non-empty string or null", code: "invalid_binding" }, 400, origin, log);
+      }
+      if (bindSemester !== null && (typeof bindSemester !== "string" || !bindSemester || bindSemester.trim() !== bindSemester)) {
+        return json({ error: "semesterId must be a non-empty string or null", code: "invalid_binding" }, 400, origin, log);
+      }
+      if (bindSemester && !bindCohort) return json({ error: "semesterId binding needs cohortId", code: "invalid_binding" }, 400, origin, log);
+      const permissions = parseTokenPermissions(body.permissions);
+      if (!permissions.ok) return json({ error: permissions.error, code: "invalid_binding" }, 400, origin, log);
+      if (requestedScope === "student" && (bindCohort || permissions.value)) {
+        return json({ error: "Student tokens are own-data only and cannot be cohort/permission bound", code: "invalid_binding" }, 400, origin, log);
+      }
+      if (bindCohort) {
+        if (outsideNamed(bindCohort) || outsideNamedSemester(bindSemester)) return namedRefusal("That token binding");
+        if (!actor.isInstance && !(bindSemester ? actor.covers(bindCohort, bindSemester) : actor.covers(bindCohort))) return forbidden();
+        const cohort = await env.DB.prepare("SELECT id, status FROM cohorts WHERE id = ?").bind(bindCohort).first<{ id: string; status: string }>().catch(() => null);
+        if (!cohort && bindCohort !== cohortSettings().defaultCohort) return json({ error: "No such cohort", code: "invalid_binding" }, 400, origin, log);
+        if (cohort && cohort.status !== "active") return json({ error: "That cohort is archived", code: "invalid_binding" }, 400, origin, log);
+        if (bindSemester) {
+          const semester = await env.DB.prepare("SELECT id, status FROM semesters WHERE id = ? AND cohort_id = ?").bind(bindSemester, bindCohort).first<{ id: string; status: string }>().catch(() => null);
+          if (!semester) return json({ error: "No such semester in that cohort", code: "invalid_binding" }, 400, origin, log);
+          if (semester.status !== "active") return json({ error: "That semester is archived", code: "invalid_binding" }, 400, origin, log);
+        }
+      }
       const mintRole = actor.isInstance ? "admin" : actor.isStaff ? "content_admin" : session.user.role;
-      const { token, view } = await mintApiToken(env, session.user.id, mintRole, name, expiresInDays, requestedScope);
-      await auditLog(env, session.user.id, "create_api_token", view.id, { name: view.name, scope: view.scope, expiresAt: view.expiresAt }, log);
+      let minted;
+      try {
+        minted = await mintApiToken(env, session.user.id, mintRole, name, expiresInDays, requestedScope,
+          { cohortId: bindCohort, semesterId: bindSemester, permissions: permissions.value });
+      } catch (e) {
+        if (/migration 0077/.test(String(e))) return json({ error: "Token binding needs migration 0077 on this instance", code: "binding_unavailable" }, 409, origin, log);
+        throw e;
+      }
+      const { token, view } = minted;
+      await auditLog(env, session.user.id, "create_api_token", view.id, { name: view.name, scope: view.scope, expiresAt: view.expiresAt, cohortId: view.cohortId, semesterId: view.semesterId, permissions: view.permissions }, log);
       return json({ token, ...view }, 201, origin, log);
     }
   }
+  /* ── MCP human approvals: destructive/publish agent actions park
+   * here until a human decides with a WEB SESSION. An MCP token can
+   * never reach this surface (no session), so it cannot approve
+   * itself. Instance admins see all (named workspace confines);
+   * batch staff see only their manage batches; cohort-less instance
+   * requests are instance-only. ── */
+  if (path === "/v1/admin/mcp-approvals" && request.method === "GET") {
+    if (!actor.isStaff) return forbidden();
+    const status = url.searchParams.get("status") ?? undefined;
+    if (status !== undefined && !["pending", "approved", "rejected", "consumed", "expired"].includes(status)) {
+      return json({ error: "status must be pending, approved, rejected, consumed or expired" }, 400, origin, log);
+    }
+    const cohortIds = namedWorkspace ? [namedWorkspace]
+      : actor.isInstance ? null
+      : [...new Set(actor.managePairs.map((pair) => pair.cohortId))];
+    const approvals = await listApprovals(env.DB, { status, cohortIds, limit: 100 });
+    return json({ approvals: namedSemester ? approvals.filter((a) => !a.semesterId || a.semesterId === namedSemester) : approvals }, 200, origin, log);
+  }
+  const apdm = path.match(/^\/v1\/admin\/mcp-approvals\/([^/]+)\/decide$/);
+  if (apdm && request.method === "POST") {
+    if (!actor.isStaff) return forbidden();
+    const body = await readJson(request).catch(bodyFallback(null));
+    if (typeof body?.approve !== "boolean") return json({ error: "approve must be a boolean" }, 400, origin, log);
+    await ensureApprovalSchema(env.DB);
+    const row = await env.DB.prepare("SELECT id, tool, summary, cohort_id, semester_id, status FROM mcp_approvals WHERE id = ?")
+      .bind(apdm[1]).first<any>().catch(() => null);
+    const inScope = row && (actor.isInstance
+      ? !outsideNamed(row.cohort_id) && !outsideNamedSemester(row.semester_id ?? null)
+      : !!row.cohort_id && actor.canManageBatch(row.cohort_id, row.semester_id ?? null) &&
+        !outsideNamed(row.cohort_id) && !outsideNamedSemester(row.semester_id ?? null));
+    // Out-of-scope answers like missing: no existence oracle.
+    if (!row || !inScope) return json({ error: "Approval not found" }, 404, origin, log);
+    const landed = await decideApproval(env.DB, { id: row.id, approve: body.approve, decidedBy: session.user.id });
+    if (!landed) return json({ error: "Approval already decided or expired", code: "approval_decided" }, 409, origin, log);
+    await auditLog(env, session.user.id, body.approve ? "mcp_approval_approved" : "mcp_approval_rejected", row.id,
+      { tool: row.tool, cohortId: row.cohort_id ?? null, semesterId: row.semester_id ?? null }, log);
+    return json({ ok: true, id: row.id, status: body.approve ? "approved" : "rejected" }, 200, origin, log);
+  }
+
   const atm = path.match(/^\/v1\/admin\/tokens\/([^/]+)$/);
   if (atm && request.method === "DELETE") {
     const ok = await revokeApiToken(env, session.user.id, atm[1]);

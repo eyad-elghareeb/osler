@@ -32,8 +32,10 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { apiTokens, getMcpEndpoint, type AdminApiToken } from "@/components/osler/admin/admin-api";
+import { adminApi, apiTokens, getMcpEndpoint, type AdminApiToken, type AdminCohort, type McpApproval } from "@/components/osler/admin/admin-api";
 import { dateLocale, type UiLang } from "@/lib/osler/i18n";
+
+const PERMISSION_GROUPS = ["read","content","exams","people","paid","announcements","push","flags","banks","social","cohorts","system"] as const;
 
 const EXPIRY_OPTIONS = [
   { value: "0", labelKey: "admin.tokens.expiry.never" },
@@ -70,6 +72,12 @@ export function ApiTokensSection() {
   // the one-time token is on their clipboard when it is not - and it is shown
   // once.
   const [copyFailed, setCopyFailed] = React.useState<string | null>(null);
+  const [registry, setRegistry] = React.useState<AdminCohort[]>([]);
+  const [bindCohort, setBindCohort] = React.useState("all");
+  const [bindSemester, setBindSemester] = React.useState("all");
+  const [permissions, setPermissions] = React.useState<string[]>([]);
+  const [approvals, setApprovals] = React.useState<McpApproval[]>([]);
+  const [decidingId, setDecidingId] = React.useState<string | null>(null);
 
   const { cloudSession } = useOslerSession();
   const isAdminUser = isAdminRole(cloudSession?.user?.role);
@@ -86,10 +94,29 @@ export function ApiTokensSection() {
     }
   }, [t]);
 
+  const refreshApprovals = React.useCallback(async () => {
+    try { setApprovals((await apiTokens.approvals("pending")).approvals); } catch { /* approvals card stays empty */ }
+  }, []);
+
   React.useEffect(() => {
     void refresh();
+    void refreshApprovals();
     void getMcpEndpoint().then(setEndpoint).catch(() => {});
-  }, [refresh]);
+    void adminApi.cohorts().then((r) => setRegistry(r.registry ?? [])).catch(() => {});
+  }, [refresh, refreshApprovals]);
+
+  const decide = async (id: string, approve: boolean) => {
+    if (decidingId) return;
+    haptic(approve ? "success" : "warning");
+    setDecidingId(id);
+    try {
+      await apiTokens.decideApproval(id, approve);
+      toast({ title: t("admin.tokens.approvals.decided") });
+      await refreshApprovals();
+    } catch (e: any) {
+      toast({ title: t("admin.tokens.approvals.error"), description: e?.message, variant: "destructive" });
+    } finally { setDecidingId(null); }
+  };
 
   const copy = async (value: string, tag: string) => {
     haptic("light");
@@ -112,7 +139,12 @@ export function ApiTokensSection() {
     setCreating(true);
     try {
       const selectedScope = isAdminUser ? scope : "content_admin";
-      const res = await apiTokens.create(name.trim(), Number(expiry) || null, selectedScope);
+      const res = await apiTokens.create(name.trim(), Number(expiry) || null, selectedScope,
+        selectedScope === "student" ? undefined : {
+          cohortId: bindCohort === "all" ? null : bindCohort,
+          semesterId: bindCohort === "all" || bindSemester === "all" ? null : bindSemester,
+          permissions: permissions.length ? permissions : null,
+        });
       setCreatedToken(res.token);
       setName("");
       haptic("success");
@@ -240,6 +272,54 @@ export function ApiTokensSection() {
               </div>
             )}
 
+            {/* Binding: confine the token to one batch/semester + areas */}
+            {(!isAdminUser || scope !== "student") && registry.length > 0 && (
+              <div className="mt-3 space-y-2">
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="flex-1">
+                    <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.tokens.binding.label")}</Label>
+                    <Select value={bindCohort} onValueChange={(v) => { haptic("selection"); setBindCohort(v); setBindSemester("all"); }}>
+                      <SelectTrigger aria-label={t("admin.tokens.binding.label")}><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">{t("admin.tokens.binding.all")}</SelectItem>
+                        {registry.filter((c) => c.status === "active").map((c) => (
+                          <SelectItem key={c.id} value={c.id}>{c.label}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {bindCohort !== "all" && (
+                    <div className="flex-1">
+                      <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.tokens.binding.semester")}</Label>
+                      <Select value={bindSemester} onValueChange={(v) => { haptic("selection"); setBindSemester(v); }}>
+                        <SelectTrigger aria-label={t("admin.tokens.binding.semester")}><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="all">{t("admin.tokens.binding.wholeBatch")}</SelectItem>
+                          {(registry.find((c) => c.id === bindCohort)?.semesters ?? []).filter((sem) => sem.status === "active").map((sem) => (
+                            <SelectItem key={sem.id} value={sem.id}>{sem.label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+                </div>
+                <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.tokens.binding.permissions")}</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {PERMISSION_GROUPS.map((g) => {
+                    const on = permissions.includes(g);
+                    return (
+                      <Button key={g} type="button" size="sm" variant={on ? "default" : "outline"}
+                        aria-pressed={on}
+                        onClick={() => { haptic("selection"); setPermissions(on ? permissions.filter((x) => x !== g) : [...permissions, g]); }}>
+                        {t(`admin.tokens.perm.${g}` as never)}
+                      </Button>
+                    );
+                  })}
+                </div>
+                <p className="text-xs text-muted-foreground">{t("admin.tokens.binding.note")}</p>
+              </div>
+            )}
+
             {/* Student Scope Note — hand-a-token tier */}
             {isAdminUser && scope === "student" && (
               <div className="mt-2.5 rounded-xl border border-info/30 bg-info-soft p-3 flex items-start gap-2.5">
@@ -269,6 +349,44 @@ export function ApiTokensSection() {
               <p className="mt-2 text-2xs font-medium text-destructive">{t("admin.tokens.copyFailed")}</p>
             )}
           </div>
+        )}
+      </OslerCard>
+
+      {/* Pending human approvals for destructive/publish agent actions */}
+      <OslerCard padding="default">
+        <div className="flex items-center gap-2 mb-1">
+          <ShieldCheck className="size-4 text-muted-foreground" />
+          <h3 className="text-sm font-semibold">{t("admin.tokens.approvals.title")}</h3>
+          {approvals.length > 0 && <Badge variant="outline" className="text-2xs border-warning/30 text-warning">{approvals.length}</Badge>}
+        </div>
+        <p className="text-xs text-muted-foreground mb-3">{t("admin.tokens.approvals.desc")}</p>
+        {approvals.length === 0 ? (
+          <p className="text-sm text-muted-foreground py-2">{t("admin.tokens.approvals.empty")}</p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {approvals.map((a) => (
+              <li key={a.id} className="flex items-center justify-between gap-3 py-3">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="text-sm font-medium">{a.summary}</div>
+                  <div className="text-xs text-muted-foreground">
+                    <code dir="ltr">{a.tool}</code>
+                    {a.cohortId ? ` · ${a.cohortId}${a.semesterId ? ` / ${a.semesterId}` : ""}` : ""}
+                    {a.requestedBy ? ` · ${t("admin.tokens.approvals.by", { name: a.requestedBy })}` : ""}
+                    {` · ${fmtDate(a.createdAt, lang)}`}
+                  </div>
+                </div>
+                <div className="flex gap-2 shrink-0">
+                  <Button type="button" size="sm" disabled={decidingId === a.id} onClick={() => decide(a.id, true)}>
+                    {decidingId === a.id ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+                    {t("admin.tokens.approvals.approve")}
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" disabled={decidingId === a.id} onClick={() => decide(a.id, false)}>
+                    {t("admin.tokens.approvals.reject")}
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
         )}
       </OslerCard>
 
@@ -305,6 +423,12 @@ export function ApiTokensSection() {
                         {scopeBadge === "admin" ? <ShieldCheck className="size-3 me-1" /> : <Shield className="size-3 me-1" />}
                         {t(scopeBadge === "admin" ? "admin.tokens.scope.badgeAdmin" : scopeBadge === "student" ? "admin.tokens.scope.badgeStudent" : "admin.tokens.scope.badgeContentAdmin")}
                       </Badge>
+                      {tok.cohortId && (
+                        <Badge variant="outline" className="text-2xs shrink-0 border-border bg-muted/40 text-muted-foreground">
+                          {t("admin.tokens.binding.badge", { cohort: tok.semesterId ? `${tok.cohortId} / ${tok.semesterId}` : tok.cohortId })}
+                          {tok.permissions?.length ? ` · ${tok.permissions.join(", ")}` : ""}
+                        </Badge>
+                      )}
                       <Badge
                         variant="outline"
                         className={cn(

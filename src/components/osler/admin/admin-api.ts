@@ -1971,14 +1971,32 @@ export interface AdminApiToken {
   lastUsedAt: number | null;
   expiresAt: number | null;
   revokedAt: number | null;
+  cohortId?: string | null;
+  semesterId?: string | null;
+  permissions?: string[] | null;
+}
+
+export interface McpApproval {
+  id: string; tool: string; summary: string;
+  cohortId: string | null; semesterId: string | null;
+  status: string; createdAt: number; expiresAt: number;
+  requestedBy: string | null;
 }
 
 export const apiTokens = {
   list: () => req<{ items: AdminApiToken[] }>("/v1/admin/tokens"),
   /** The `token` plaintext is returned exactly once, at creation. */
-  create: (name: string, expiresInDays?: number | null, scope?: "admin" | "content_admin" | "student") =>
-    req<AdminApiToken & { token: string }>("/v1/admin/tokens", "POST", { name, expiresInDays: expiresInDays ?? null, scope: scope ?? "content_admin" }),
+  create: (name: string, expiresInDays?: number | null, scope?: "admin" | "content_admin" | "student",
+           binding?: { cohortId?: string | null; semesterId?: string | null; permissions?: string[] | null }) =>
+    req<AdminApiToken & { token: string }>("/v1/admin/tokens", "POST", {
+      name, expiresInDays: expiresInDays ?? null, scope: scope ?? "content_admin",
+      cohortId: binding?.cohortId ?? null, semesterId: binding?.semesterId ?? null,
+      permissions: binding?.permissions ?? null,
+    }),
   revoke: (id: string) => req<{ ok: boolean }>(`/v1/admin/tokens/${id}`, "DELETE"),
+  approvals: (status = "pending") => req<{ approvals: McpApproval[] }>(`/v1/admin/mcp-approvals?status=${encodeURIComponent(status)}`),
+  decideApproval: (id: string, approve: boolean) =>
+    req<{ ok: boolean; status: string }>(`/v1/admin/mcp-approvals/${encodeURIComponent(id)}/decide`, "POST", { approve }),
 };
 
 /** Self-service MCP tokens for the student Settings surface (any signed-in
