@@ -124,6 +124,8 @@ import {
   nextSessionId,
 } from "./constants";
 import { AnkiExportDialog } from "./anki-export-dialog";
+import { AnkiExportDialog as PluginAnkiExportDialog } from "@/components/osler/plugins/anki-export-dialog";
+import { ankiExportVisible, type AnkiRef } from "@/lib/osler/plugins";
 import { RateButton } from "./rate-button";
 import { useDeckDueCounts, useReviewTick } from "./hooks";
 import type { ActiveFlashcardSession, FlashcardStudioProps, SessionCard, ViewMode, WalkthroughActionBridge } from "./types";
@@ -218,6 +220,8 @@ function FlashcardStudioInner({
   // closed; set by the folder page's Export button.
   const [ankiNode, setAnkiNode] = React.useState<ContentTreeNode | null>(null);
   const [ankiExporting, setAnkiExporting] = React.useState(false);
+  const [pluginAnkiRefs, setPluginAnkiRefs] = React.useState<AnkiRef[]>([]);
+  const [pluginAnkiOpen, setPluginAnkiOpen] = React.useState(false);
 
   /* Validate a deep-linked deck so the studio stays mounted on a bad uid */
   const [deepLinkError, setDeepLinkError] = React.useState(false);
@@ -1570,6 +1574,28 @@ function FlashcardStudioInner({
     setUndoEntry(null);
   }
 
+  /** Open the plugin Anki exporter for a folder/deck when the student has
+   *  enabled and verified the link; otherwise the legacy TSV dialog stays. */
+  async function openPluginAnkiExport(node: ContentTreeNode) {
+    const refs: AnkiRef[] = [];
+    const seen = new Set<string>();
+    for (const leafUid of collectLeafUids(node)) {
+      try {
+        const content = await loadContentByUid(leafUid, "flashcard");
+        if (content.type !== "flashcard") continue;
+        for (const card of (content as FlashcardContent).cards) {
+          const key = `${leafUid}:${card.id}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          refs.push({ kind: "flashcard", uid: leafUid, id: card.id });
+        }
+      } catch { /* missing leaf: server preview reports exclusions */ }
+    }
+    if (refs.length === 0) { toast({ title: t("flash.anki.empty") }); return; }
+    setPluginAnkiRefs(refs.slice(0, 500));
+    setPluginAnkiOpen(true);
+  }
+
   /** Export a folder (or leaf deck) to Anki TSV — branches aggregate. */
   async function exportToAnki(node: ContentTreeNode) {
     await ensureLoaded(node);
@@ -2120,6 +2146,7 @@ function FlashcardStudioInner({
           </div>
           {sessionDialog}
           {resetDialog}
+          <PluginAnkiExportDialog open={pluginAnkiOpen} onOpenChange={setPluginAnkiOpen} refs={pluginAnkiRefs} />
         </div>
       </div>
     );
@@ -2236,6 +2263,20 @@ function FlashcardStudioInner({
               <Undo2 className="size-3.5" />
             </button>
           )}
+          {ankiExportVisible() && currentCard ? (
+            <button
+              onClick={() => {
+                haptic("light");
+                setPluginAnkiRefs([{ kind: "flashcard", uid: currentDeckUid, id: sourceCardId(currentCard.reviewId) }]);
+                setPluginAnkiOpen(true);
+              }}
+              className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground active:text-foreground transition-colors ms-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target"
+              title={t("anki.export")}
+              aria-label={t("anki.export")}
+            >
+              <Download className="size-3.5" />
+            </button>
+          ) : null}
           {/* Card settings — typography, layout and the repeat algorithm. Icon-only
               below `sm` because the header row is tight on a phone; the label
               appears once there is room. */}
@@ -2468,7 +2509,8 @@ function FlashcardStudioInner({
           <button
             onClick={() => {
               haptic("selection");
-              setAnkiNode(folder);
+              if (ankiExportVisible()) void openPluginAnkiExport(folder);
+              else setAnkiNode(folder);
             }}
             className="h-10 px-4 rounded-xl border border-border text-foreground font-medium text-sm hover:bg-muted/60 transition-colors flex items-center gap-2"
           >
@@ -2559,6 +2601,7 @@ function FlashcardStudioInner({
         subpage={pathNodes.map((folder, depth) => renderFolderPage(folder, depth))}
         onBack={() => popFolder()}
       />
+      <PluginAnkiExportDialog open={pluginAnkiOpen} onOpenChange={setPluginAnkiOpen} refs={pluginAnkiRefs} />
       <AnkiExportDialog
         node={ankiNode}
         exporting={ankiExporting}

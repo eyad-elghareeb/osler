@@ -19,6 +19,7 @@ import {
   ChevronRight,
   Gauge,
   CreditCard,
+  Blocks,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { AdminRouteGuard } from "@/components/osler/admin/admin-route-guard";
@@ -64,6 +65,7 @@ import { EnginesSettingsSection } from "@/components/osler/settings/engines-sect
 import { PlanSettingsSection } from "@/components/osler/settings/plan-section";
 import { InstanceSettingsSection } from "@/components/osler/settings/instance-section";
 import { PaidPlansPanel } from "@/components/osler/admin/paid-plans-panel";
+import { PluginsAdminPanel } from "@/components/osler/admin/plugins-admin-panel";
 import { NavigationStack } from "@/components/osler/navigation-stack";
 import { useIsMobile } from "@/hooks/use-mobile";
 import type { LucideIcon } from "lucide-react";
@@ -82,6 +84,7 @@ const SECTIONS: AdminSectionDef[] = [
   { id: "engines", labelKey: "admin.settings.section.engines", descriptionKey: "admin.settings.section.engines.desc", icon: LayoutGrid },
   { id: "plan", labelKey: "admin.settings.section.plan", descriptionKey: "admin.settings.section.plan.desc", icon: Gauge },
   { id: "paidPlans", labelKey: "admin.settings.section.paidPlans", descriptionKey: "admin.settings.section.paidPlans.desc", icon: CreditCard },
+  { id: "plugins", labelKey: "admin.settings.section.plugins", descriptionKey: "admin.settings.section.plugins.desc", icon: Blocks },
   { id: "instance", labelKey: "admin.settings.section.instance", descriptionKey: "admin.settings.section.instance.desc", icon: ShieldCheck },
   { id: "behavior", labelKey: "admin.settings.section.behavior", descriptionKey: "admin.settings.section.behavior.desc", icon: RotateCcw },
   { id: "about", labelKey: "admin.settings.section.about", descriptionKey: "admin.settings.section.about.desc", icon: Info },
@@ -125,6 +128,10 @@ function renderSection(id: string, aiTab?: AdminAiTab) {
       // Plans are instance terms (repricing is the instance admin's);
       // pack locks live in Content and student unlocks in Users.
       return <PaidPlansPanel />;
+    case "plugins":
+      // Plugin governance is instance-wide and super-admin only; batch
+      // admins have no plugin role (the Worker config door enforces it).
+      return <PluginsAdminPanel />;
     case "instance":
       // Version and content backups. Reading them is admin-only, and the
       // backup runs on the Worker, so a content admin never sees this.
@@ -168,7 +175,7 @@ function AdminSettingsView() {
     ?? isAdminRole(identity.user.role);
   const sections = React.useMemo(
     () => SECTIONS.filter(
-      (s) => !["ai", "plan", "paidPlans", "engines", "instance"].includes(s.id) || isSuper,
+      (s) => !["ai", "plan", "paidPlans", "engines", "instance", "plugins"].includes(s.id) || isSuper,
     ),
     [isSuper],
   );

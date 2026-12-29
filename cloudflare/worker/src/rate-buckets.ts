@@ -250,6 +250,11 @@ export const RATE_LIMIT_MAX = {
   // Queueing an .apkg export (POST /v1/exports) starts a build job. A student
   // exports occasionally; 6/min stops a queue-flooding loop.
   "exports_user": 6,
+  // Plugin catalog/install/settings and Anki preview/reserve: human-paced,
+  // but source fetches and payload builds are real work, so loop-stop them.
+  "plugins_user": 60,
+  "plugins_write_user": 30,
+  "anki_export_user": 30,
   // Posting an announcement is a staff action with a D1 write behind it.
   "announcements_user": 12,
   // Voice session mint (POST /v1/ai/voice/session). This bucket was spent

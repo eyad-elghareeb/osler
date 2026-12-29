@@ -187,6 +187,8 @@ import { buildAdminUsersListQuery } from "./admin-users";
 import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepExpiredExamAttempts, examAdminStats, examAttemptsForUser, clearExamAssetAccessCache, type ExamRouteCtx } from "./exams";
 import { ensureExamSchema, examDb } from "./exams";
 import { handleQuestionBankRoutes, handleQuestionBankStudentRoutes, type QuestionBankCtx } from "./question-banks";
+import { handlePluginRoutes } from "./plugins";
+import { handleAnkiRoutes } from "./anki";
 import { syncPublishedState, resyncFromManifest, refreshCategory, refreshDirtyCategories, publishedPackPaths, searchContent, searchStatus, SEARCH_CATEGORIES } from "./search-index";
 import { lookupRef, parseRefQuery } from "./ref-lookup";
 import { handleQbankAnalysisRoutes, type AnalysisCtx } from "./qbank-analysis";
@@ -4183,6 +4185,23 @@ export default {
         if (!(await allowWithAppeal(env, ip, "realtime"))) return json({ error: "Too many requests" }, 429, origin, log);
         const { ticket, expiresAt } = await mintRealtimeTicket(env, session.sessionId, session.user.id);
         return json({ ticket, expiresAt, ttlMs: REALTIME_TICKET_TTL_MS }, 200, origin, log);
+      }
+
+      // ── Plugins + Anki (/v1/plugins*, /v1/anki*) ──
+      // Personal declarative plugin installs and immediate Osler -> Anki
+      // export. Session-only: API tokens never reach these doors.
+      if (pathUnder(url.pathname, "/v1/plugins") || pathUnder(url.pathname, "/v1/anki")) {
+        const write = request.method !== "GET";
+        const bucket = pathUnder(url.pathname, "/v1/anki") ? "anki_export_user" : write ? "plugins_write_user" : "plugins_user";
+        if (!rateLimitUser(session.user.id, bucket)) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        const pluginCtx = {
+          request, env, rawEnv, session, url, origin, log,
+          cohortId: env.COHORT ?? session.activeCohortId ?? session.user.cohort_id ?? null,
+          semesterId: env.SEMESTER ?? session.activeSemesterId ?? session.user.semester_id ?? null,
+          waitUntil: (work: Promise<unknown>) => ctx.waitUntil(work),
+        };
+        const pluginResponse = await handleAnkiRoutes(pluginCtx) ?? await handlePluginRoutes(pluginCtx);
+        return pluginResponse ?? json({ error: "Not found" }, 404, origin, log);
       }
 
       // ── Exam mode: student routes (/v1/exams*) ──

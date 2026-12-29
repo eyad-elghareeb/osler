@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { m as Motion } from "framer-motion";
-import { Settings as SettingsIcon, Sparkles, AlertTriangle, Keyboard, Languages, Download, Smartphone, FileArchive, Vibrate, ArrowLeft, ChevronRight, Info, Palette, User, Loader2, LifeBuoy, MonitorSmartphone, Layers, ShieldCheck, Bell, LayoutDashboard } from "lucide-react";
+import { Settings as SettingsIcon, Sparkles, AlertTriangle, Keyboard, Languages, Download, Smartphone, FileArchive, Vibrate, ArrowLeft, ChevronRight, Info, Palette, User, Loader2, LifeBuoy, MonitorSmartphone, Layers, ShieldCheck, Bell, LayoutDashboard, Blocks } from "lucide-react";
 
 import { useI18n } from "@/components/osler/i18n-provider";
 import { type StringKey } from "@/lib/osler/i18n";
@@ -20,7 +20,7 @@ import { type AiSettingsTab } from "@/components/osler/settings/ai-hub-section";
 
 /* ─── Section catalog ─────────────────────────────────────────────── */
 
-export type SettingsSection = "account" | "sessions" | "appearance" | "dashboard" | "language" | "ai" | "flashcards" | "shortcuts" | "downloads" | "sync" | "backup" | "native" | "notifications" | "privacy" | "support" | "about" | "danger";
+export type SettingsSection = "plugins" | "account" | "sessions" | "appearance" | "dashboard" | "language" | "ai" | "flashcards" | "shortcuts" | "downloads" | "sync" | "backup" | "native" | "notifications" | "privacy" | "support" | "about" | "danger";
 
 interface SectionMeta {
   id: SettingsSection;
@@ -39,6 +39,7 @@ const SECTIONS: SectionMeta[] = [
   { id: "dashboard", labelKey: "settings.section.dashboard", descriptionKey: "settings.section.dashboard.desc", icon: LayoutDashboard, keywords: "dashboard cards customize reorder hide show sections home widgets extra due weak exams notes weekly الداشبورد تخصيص كروت ترتيب إخفاء إظهار" },
   { id: "language",  labelKey: "settings.section.language",  descriptionKey: "settings.section.language.desc",   icon: Languages,    keywords: "language arabic english rtl ui direction locale" },
   { id: "ai",        labelKey: "settings.section.ai",        descriptionKey: "settings.section.ai.desc",         icon: Sparkles,     keywords: "ai assistant gemini api key model osce voice google direct tts live provider deepseek openai usage tokens allowance agents mcp connect claude cursor" },
+  { id: "plugins",    labelKey: "settings.section.plugins", descriptionKey: "settings.section.plugins.desc", icon: Blocks,       keywords: "plugins anki export addons sources webhooks deck apkg ankiconnect إضافات انكي تصدير" },
   { id: "flashcards", labelKey: "flash.settings.title",       descriptionKey: "flash.settings.subtitle",           icon: Layers,       keywords: "flashcard card typography font size spacing algorithm sm2 scheduler interval align width study" },
   { id: "shortcuts", labelKey: "settings.section.shortcuts", descriptionKey: "settings.section.shortcuts.desc",  icon: Keyboard,     keywords: "keyboard shortcuts hotkeys bindings" },
   { id: "downloads", labelKey: "settings.section.downloads", descriptionKey: "settings.section.downloads.desc",  icon: Download,     keywords: "downloads offline cache storage service worker" },
@@ -119,6 +120,7 @@ const DangerZoneSection = mkSection(() => import("@/components/osler/settings/da
 const AccountSettingsSection = mkSection(() => import("@/components/osler/settings/account-section").then((m) => ({ default: m.AccountSettingsSection })));
 const SyncSettingsSection = mkSection(() => import("@/components/osler/sync/sync-settings-section").then((m) => ({ default: m.SyncSettingsSection })));
 const SessionsSettingsSection = mkSection(() => import("@/components/osler/settings/sessions-section").then((m) => ({ default: m.SessionsSettingsSection })));
+const PluginsSettingsSection = mkSection(() => import("@/components/osler/settings/plugins-section").then((m) => ({ default: m.PluginsSettingsSection })));
 
 /** Warm a section's chunk (no-op for statically bundled sections). */
 const SECTION_PRELOAD: Record<SettingsSection, () => void> = {
@@ -128,6 +130,7 @@ const SECTION_PRELOAD: Record<SettingsSection, () => void> = {
   dashboard: () => DashboardSettingsSection.preloadSection(),
   language: () => LanguageSettingsSection.preloadSection(),
   ai: () => AiHubSettingsSection.preloadSection(),
+  plugins: () => PluginsSettingsSection.preloadSection(),
   flashcards: () => FlashcardsSettingsSection.preloadSection(),
   shortcuts: () => ShortcutsSettingsSection.preloadSection(),
   downloads: () => DownloadsSettingsSection.preloadSection(),
@@ -149,6 +152,7 @@ function renderSection(id: SettingsSection, aiTab: AiSettingsTab) {
     case "dashboard": return <DashboardSettingsSection />;
     case "language":  return <LanguageSettingsSection />;
     case "ai":        return <AiHubSettingsSection initialTab={aiTab} />;
+    case "plugins":   return <PluginsSettingsSection />;
     case "flashcards": return <FlashcardsSettingsSection />;
     case "shortcuts": return <ShortcutsSettingsSection />;
     case "downloads": return <DownloadsSettingsSection />;

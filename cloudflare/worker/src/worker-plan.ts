@@ -17,6 +17,7 @@ import { clearWorkerConfigMemo, coalesce, readConfigForRequest } from "./caching
 import { ACCESS_OPEN, parseAccessSettings, type AccessSettings } from "./access";
 import { EMPTY_COHORTS, allowedOriginSet, parseCohortSettings, validateCohortSettings, validateWorkerOrigins, type CohortSettings } from "./tenant";
 import { EMPTY_BILLING, parseBillingSettings, validateBillingSettings, type BillingSettings } from "./entitlements";
+import { DEFAULT_PLUGIN_SETTINGS, parsePluginSettings, validatePluginSettings, type PluginPlatformSettings } from "./plugin-platform";
 import {
   categoryEnabledIn,
   engineEnabledIn,
@@ -44,7 +45,7 @@ const PLAN_TTL_MS = 60_000;
 const PLAN_FAILURE_RETRY_MS = 5_000;
 let retryPlanAt = 0;
 
-let planMemory: { paid: boolean; guestEpoch: number; access: AccessSettings; cohorts: CohortSettings; origins: Set<string>; emailProvider: EmailProviderChoice | null; billing: BillingSettings; engines: EngineSettings; at: number } | null = null;
+let planMemory: { paid: boolean; guestEpoch: number; access: AccessSettings; cohorts: CohortSettings; origins: Set<string>; emailProvider: EmailProviderChoice | null; billing: BillingSettings; engines: EngineSettings; plugins: PluginPlatformSettings; at: number } | null = null;
 
 /** The engine toggles before the first config read — the defaults, so an
  *  instance is never briefly missing a surface it has always had. */
@@ -104,6 +105,7 @@ export function validateInstanceConfig(raw: unknown): { ok: true } | { ok: false
         errors.push("worker.guestEpoch must be a whole number of at least 0");
       }
       for (const verdict of [
+        validatePluginSettings(section.plugins),
         validateBillingSettings(section.billing),
         validateCohortSettings(section.cohorts),
         validateWorkerOrigins(section.origins),
@@ -132,7 +134,7 @@ export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
   const queuedAt = Date.now();
   if (planMemory && (queuedAt < retryPlanAt || queuedAt - planMemory.at < PLAN_TTL_MS)) return;
   try {
-    const cfg = await readConfigForRequest<{ engines?: unknown; worker?: { paidPlan?: unknown; guestEpoch?: unknown; access?: unknown; cohorts?: unknown; origins?: unknown; email?: unknown; billing?: unknown } }>(env);
+    const cfg = await readConfigForRequest<{ engines?: unknown; worker?: { paidPlan?: unknown; guestEpoch?: unknown; access?: unknown; cohorts?: unknown; origins?: unknown; email?: unknown; billing?: unknown; plugins?: unknown } }>(env);
     // readWorkerConfig returns null on ANY read failure. Keep the last known
     // plan in that case instead of silently dropping a paid instance to the
     // 40-op free ledger for a minute.
@@ -169,6 +171,10 @@ export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
       // category whose engines are all off, and that check sits on the hot
       // path — it must never cost a second R2 read per pack request.
       engines: parseEngineSettings(cfg?.engines),
+      // Plugin governance + Anki export limits ride the same cached read:
+      // the super admin's switch must reach every plugin/Anki route without
+      // a second config read per request.
+      plugins: parsePluginSettings(cfg?.worker?.plugins),
       at: Date.now(),
     };
     // An invalidation during the read (config write) wins: the pre-write
@@ -241,6 +247,12 @@ export function engineCategoryEnabled(category: string): boolean {
   return categoryEnabledIn(engineSettings(), category);
 }
 
+/** Plugin governance + Anki limits from the cached config read. Before the
+ *  first successful read the defaults apply (plugins on, proposed limits). */
+export function pluginSettings(): PluginPlatformSettings {
+  return planMemory?.plugins ?? DEFAULT_PLUGIN_SETTINGS;
+}
+
 export function isPaidPlan(): boolean {
   return planMemory?.paid === true;
 }
@@ -275,7 +287,7 @@ export function invalidateWorkerPlan(): void {
 }
 
 /** Test seam: set the cached plan and guest epoch without a config read. */
-export function __setWorkerPlanForTests(paid: boolean, guestEpoch: number, access: AccessSettings = ACCESS_OPEN, cohorts: CohortSettings = EMPTY_COHORTS, origins: Set<string> = new Set<string>(), emailProvider: EmailProviderChoice | null = null, billing: BillingSettings = EMPTY_BILLING, engines: EngineSettings = DEFAULT_ENGINES): void {
+export function __setWorkerPlanForTests(paid: boolean, guestEpoch: number, access: AccessSettings = ACCESS_OPEN, cohorts: CohortSettings = EMPTY_COHORTS, origins: Set<string> = new Set<string>(), emailProvider: EmailProviderChoice | null = null, billing: BillingSettings = EMPTY_BILLING, engines: EngineSettings = DEFAULT_ENGINES, plugins: PluginPlatformSettings = DEFAULT_PLUGIN_SETTINGS): void {
   planGeneration += 1;
-  planMemory = { paid, guestEpoch, access, cohorts, origins, emailProvider, billing, engines, at: Date.now() };
+  planMemory = { paid, guestEpoch, access, cohorts, origins, emailProvider, billing, engines, plugins, at: Date.now() };
 }

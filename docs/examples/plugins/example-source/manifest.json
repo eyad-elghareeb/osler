@@ -1,0 +1,48 @@
+{
+  "id": "com.example.study-timer",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "name": { "en": "Study timer", "ar": "مؤقّت مذاكرة" },
+  "description": {
+    "en": "A declarative example plugin: one custom page, one setting, no network.",
+    "ar": "مثال لإضافة تعريفية: صفحة مخصصة واحدة وإعداد واحد، من غير شبكة."
+  },
+  "author": "Example",
+  "license": "MIT",
+  "trust": "community",
+  "permissions": ["ui.page", "plugin.settings", "plugin.data"],
+  "networkDomains": [],
+  "offline": { "mode": "cache" },
+  "storageQuotaBytes": 65536,
+  "contributes": {
+    "actions": [],
+    "pages": [
+      {
+        "id": "com.example.study-timer.page",
+        "path": "timer",
+        "label": { "en": "Study timer", "ar": "مؤقّت مذاكرة" },
+        "description": { "en": "Pomodoro guidance", "ar": "إرشادات بومودورو" },
+        "blocks": [
+          {
+            "type": "list",
+            "title": { "en": "One cycle", "ar": "دورة واحدة" },
+            "items": [
+              { "en": "Study 25 minutes", "ar": "ذاكر ٢٥ دقيقة" },
+              { "en": "Rest 5 minutes", "ar": "ارتاح ٥ دقائق" }
+            ]
+          }
+        ]
+      }
+    ],
+    "exporters": [],
+    "settings": [
+      {
+        "key": "minutes",
+        "type": "number",
+        "label": { "en": "Minutes per cycle", "ar": "الدقائق في الدورة" },
+        "default": 25
+      }
+    ],
+    "webhookEvents": []
+  }
+}

@@ -3228,3 +3228,44 @@ export async function pushSaveAdminPreferences(toggles: Partial<AdminPushEvents>
 export async function pushTest(): Promise<{ ok: boolean; sent: number }> {
   return requestWithAuthRetry("/v1/push/test", { method: "POST" });
 }
+
+/** Authenticated JSON door for feature modules (plugins/Anki). Feature code
+ * must not fetch the Worker directly; it goes through here so scope, auth
+ * retry and error shape stay in one place. */
+export async function cloudApiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return requestWithAuthRetry<T>(path, init);
+}
+
+async function cloudBlobOnce(path: string, init: RequestInit, token?: string): Promise<Blob> {
+  const config = await cloudConfig();
+  if (!config) throw new CloudApiError(503, "Cloud accounts are unavailable");
+  // Same deadline discipline as request(): a stalled .apkg/media download
+  // must become an error, not a spinner forever. 60s: batches carry media.
+  const blobResponse = await fetch(`${config.apiUrl.replace(/\/$/, "")}${scopedPath(path)}`, {
+    ...init,
+    signal: init.signal ?? AbortSignal.timeout(60_000),
+    headers: {
+      "content-type": "application/json",
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...init.headers,
+    },
+  });
+  if (!blobResponse.ok) {
+    const body = await blobResponse.json().catch(() => null) as { error?: string; code?: string } | null;
+    throw new CloudApiError(blobResponse.status, body?.error || "Cloud request failed", body?.code);
+  }
+  return blobResponse.blob();
+}
+
+/** Authenticated binary door (.apkg downloads, reservation media). */
+export async function cloudApiBlob(path: string, init: RequestInit = {}): Promise<Blob> {
+  const session = readCloudSession();
+  try {
+    return await cloudBlobOnce(path, init, session?.token);
+  } catch (error) {
+    if (!(error instanceof CloudApiError) || error.status !== 401) throw error;
+    const restored = await restoreCloudSession(session);
+    if (!restored) throw error;
+    return cloudBlobOnce(path, init, restored.token);
+  }
+}

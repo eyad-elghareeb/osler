@@ -277,7 +277,7 @@ const analytics = read("src/app/admin/analytics/page.tsx");
 check(analytics.includes("HealthPanel") && analytics.includes('scope="instance"'),
   "instance stats/health live on the System analytics page, labelled instance");
 const settings = read("src/app/admin/settings/page.tsx");
-check(settings.includes('["ai", "plan", "paidPlans", "engines", "instance"]') && settings.includes("identity.scope?.global"),
+check(settings.includes('["ai", "plan", "paidPlans", "engines", "instance", "plugins"]') && settings.includes("identity.scope?.global"),
   "AI/System settings sections are super-only and not deep-linkable for a cohort admin");
 check(read("src/components/osler/admin/admin-assistant-window.tsx").includes("identity.scope?.global"),
   "the general AI assistant is super-only (cohort scope never opens it)");
