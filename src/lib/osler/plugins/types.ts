@@ -80,6 +80,7 @@ export interface PluginInstall {
     version: string;
     hash: string;
     addedPermissions: string[];
+    reasons: string[];
     manifest: PluginManifest;
   } | null;
   installedAt: number;
@@ -116,6 +117,10 @@ export interface PluginsState {
 }
 
 export interface CatalogEntry {
+  existingInstall?: {
+    sourceId: string; sourceUrl: string | null; version: string;
+    enabled: boolean; sameSource: boolean;
+  } | null;
   pluginId: string;
   version: string;
   sourceId: string;

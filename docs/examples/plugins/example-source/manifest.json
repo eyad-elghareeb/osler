@@ -1,21 +1,42 @@
 {
+  "$schema": "../../manifest.schema.json",
   "id": "com.example.study-timer",
   "version": "1.0.0",
   "apiVersion": 1,
   "name": { "en": "Study timer", "ar": "مؤقّت مذاكرة" },
   "description": {
-    "en": "A declarative example plugin: one custom page, one setting, no network.",
-    "ar": "مثال لإضافة تعريفية: صفحة مخصصة واحدة وإعداد واحد، من غير شبكة."
+    "en": "Declarative example: a custom page, one setting, and a webhook action your own service receives.",
+    "ar": "مثال تعريفي: صفحة مخصصة وإعداد واحد وأكشن webhook تستقبله خدمتك الخاصة."
   },
   "author": "Example",
   "license": "MIT",
+  "homepage": "https://example.com/study-timer",
   "trust": "community",
-  "permissions": ["ui.page", "plugin.settings", "plugin.data"],
-  "networkDomains": [],
-  "offline": { "mode": "cache" },
-  "storageQuotaBytes": 65536,
+  "permissions": ["ui.page", "ui.action", "plugin.settings", "webhooks.send", "network.declared"],
+  "networkDomains": ["example.com"],
+  "offline": { "mode": "online-only" },
+  "storageQuotaBytes": 0,
   "contributes": {
-    "actions": [],
+    "actions": [
+      {
+        "id": "com.example.study-timer.ping",
+        "slot": "settings.sections",
+        "label": { "en": "Send a study-session event", "ar": "ابعت حدث جلسة مذاكرة" },
+        "description": {
+          "en": "Sends a signed plugin.action webhook to the endpoint you configured for this plugin.",
+          "ar": "بيبعت webhook موقّع من نوع plugin.action للعنوان اللي ظبطته للإضافة دي."
+        },
+        "kind": "webhook",
+        "target": "plugin.action"
+      },
+      {
+        "id": "com.example.study-timer.open-page",
+        "slot": "settings.sections",
+        "label": { "en": "Open the timer page", "ar": "افتح صفحة المؤقّت" },
+        "kind": "page",
+        "target": "com.example.study-timer.page"
+      }
+    ],
     "pages": [
       {
         "id": "com.example.study-timer.page",
@@ -30,6 +51,11 @@
               { "en": "Study 25 minutes", "ar": "ذاكر ٢٥ دقيقة" },
               { "en": "Rest 5 minutes", "ar": "ارتاح ٥ دقائق" }
             ]
+          },
+          {
+            "type": "link",
+            "title": { "en": "About this example", "ar": "عن المثال ده" },
+            "href": "https://example.com/study-timer"
           }
         ]
       }
@@ -40,9 +66,13 @@
         "key": "minutes",
         "type": "number",
         "label": { "en": "Minutes per cycle", "ar": "الدقائق في الدورة" },
+        "description": {
+          "en": "Stored for your account. Nothing reads it yet — a declarative plugin has no code in Osler to consume settings; your webhook service cannot read it either (no token API).",
+          "ar": "بيتخزن لحسابك. مفيش حاجة بتقراه لسه — الإضافة التعريفية مفيهاش كود جوه Osler يستهلك الإعدادات، وخدمة الـwebhook بتاعتك مش هتقدر تقراه برضه (مفيش token API)."
+        },
         "default": 25
       }
     ],
-    "webhookEvents": []
+    "webhookEvents": ["plugin.action"]
   }
 }

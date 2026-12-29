@@ -29,6 +29,7 @@ import {
   installPlugin,
   listPluginWebhooks,
   previewPlugin,
+  rejectPluginUpdate,
   runPluginAction,
   readAnkiLink,
   removePluginSource,
@@ -49,6 +50,28 @@ import {
 function localized(value: { en: string; ar: string } | undefined, lang: string): string {
   if (!value) return "";
   return lang === "ar" ? value.ar : value.en;
+}
+
+/** Permissions with no host consumer yet — labelled, never sold as live. */
+const DECLARED_ONLY_PERMISSIONS = new Set([
+  "export.content", "import.content", "notifications.send", "ai.provider",
+]);
+
+function PermissionList({ permissions, t }: { permissions: string[]; t: (key: never) => string }) {
+  const tr = t as (key: string) => string;
+  return (
+    <ul className="mt-2 space-y-1">
+      {permissions.map((permission) => (
+        <li key={permission} className="flex flex-wrap items-center gap-2">
+          <Badge variant="outline">{permission}</Badge>
+          <span className="text-muted-foreground">{tr(`plugins.perm.${permission}`)}</span>
+          {DECLARED_ONLY_PERMISSIONS.has(permission) ? (
+            <Badge variant="secondary">{tr("plugins.declaredOnly")}</Badge>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 export function PluginsSettingsSection() {
@@ -73,6 +96,8 @@ export function PluginsSettingsSection() {
   const [webhookUrls, setWebhookUrls] = React.useState<Record<string, string>>({});
   const [webhookSecrets, setWebhookSecrets] = React.useState<Record<string, string>>({});
   const [settingValues, setSettingValues] = React.useState<Record<string, Record<string, unknown>>>({});
+  const [carryoverOk, setCarryoverOk] = React.useState(false);
+  const [confirmAction, setConfirmAction] = React.useState<string | null>(null);
 
   const refresh = React.useCallback(async (nextSource = sourceId) => {
     setLoading(true);
@@ -194,6 +219,7 @@ export function PluginsSettingsSection() {
       {/* Installed */}
       <section className="space-y-3">
         <SectionHeading icon={Blocks}>{t("plugins.installed")}</SectionHeading>
+        <p className="text-xs text-muted-foreground">{t("plugins.disableHint")}</p>
         {!state?.installs.length ? (
           <p className="text-sm text-muted-foreground">{t("plugins.noInstalled")}</p>
         ) : state.installs.map((install) => (
@@ -216,6 +242,10 @@ export function PluginsSettingsSection() {
             })}
             onApplyUpdate={() => void act(`apply-${install.pluginId}`, () =>
               applyPluginUpdate(install.pluginId, install.pendingUpdate?.addedPermissions ?? []), t("plugins.saved"))}
+            onRejectUpdate={() => void act(`reject-${install.pluginId}`, () =>
+              rejectPluginUpdate(install.pluginId), t("plugins.saved"))}
+            confirmActionId={confirmAction}
+            onConfirmAction={setConfirmAction}
             openPageId={openPage?.pluginId === install.pluginId ? openPage.pageId : null}
             onOpenPage={(pageId) => setOpenPage(pageId ? { pluginId: install.pluginId, pageId } : null)}
             settingValues={settingValues[install.pluginId] ?? {}}
@@ -258,12 +288,22 @@ export function PluginsSettingsSection() {
             })}
             onTestWebhook={(webhookId) => void act(`test-webhook-${webhookId}`, () => testPluginWebhook(install.pluginId, webhookId), t("plugins.saved"))}
             onReplay={(deliveryId) => void act(`replay-${deliveryId}`, () => replayPluginDelivery(install.pluginId, deliveryId), t("plugins.saved"))}
-            onRunAction={(actionId, kind) => {
-              if (kind === "anki-export") {
+            onRunAction={(action, confirm) => {
+              if (action.kind === "anki-export") {
                 document.getElementById("osler-anki-link")?.scrollIntoView({ behavior: "smooth" });
                 return;
               }
-              void act(`action-${actionId}`, () => runPluginAction(install.pluginId, actionId), t("plugins.saved"));
+              void act(`action-${action.id}`, async () => {
+                const result = await runPluginAction(install.pluginId, action.id, {}, confirm);
+                setConfirmAction(null);
+                if (result?.kind === "link" && typeof result.target === "string") {
+                  window.open(result.target, "_blank", "noopener,noreferrer");
+                } else if (result?.kind === "page" && typeof result.target === "string") {
+                  setOpenPage({ pluginId: install.pluginId, pageId: result.target });
+                } else if (result?.kind === "webhook") {
+                  toast({ title: t("plugins.actionQueued") });
+                }
+              });
             }}
           />
         ))}
@@ -334,22 +374,24 @@ export function PluginsSettingsSection() {
                   <div className="font-semibold">{localized(entry.manifest.name, lang)}</div>
                   <div className="text-sm text-muted-foreground">{localized(entry.manifest.description, lang)}</div>
                   <div className="mt-1 text-xs text-muted-foreground">
-                    {t("plugins.version", { version: entry.version })} · {t("plugins.by", { author: entry.manifest.author })} · {t("plugins.trust")}: {entry.manifest.trust}
+                    {t("plugins.version", { version: entry.version })} · {t("plugins.by", { author: entry.manifest.author })} · {t("plugins.trust")}: {t(`plugins.trust.${entry.manifest.trust}` as never)} · {t("plugins.license")}: {entry.manifest.license}
                   </div>
                 </div>
-                {installedIds.has(entry.pluginId) ? (
+                {installedIds.has(entry.pluginId)
+                  && (state?.installs.find((i) => i.pluginId === entry.pluginId)?.sourceId ?? entry.sourceId) === entry.sourceId ? (
                   <Badge variant="secondary"><CheckCircle2 className="size-3" /> {t("plugins.installedBadge")}</Badge>
                 ) : (
-                  <Button size="sm" onClick={() => { haptic("light"); setConsent(entry); }}>
-                    {t("plugins.install")}
+                  <Button size="sm" onClick={() => {
+                    haptic("light"); setCarryoverOk(false);
+                    void previewPlugin(entry.sourceId, entry.pluginId)
+                      .then((fresh) => setConsent(fresh))
+                      .catch(() => setConsent(entry));
+                  }}>
+                    {installedIds.has(entry.pluginId) ? t("plugins.reinstall") : t("plugins.install")}
                   </Button>
                 )}
               </div>
-              <div className="flex flex-wrap gap-1">
-                {entry.manifest.permissions.map((permission) => (
-                  <Badge key={permission} variant="outline">{permission}</Badge>
-                ))}
-              </div>
+              <PermissionList permissions={entry.manifest.permissions} t={t as never} />
             </Card>
           ))}
         </section>
@@ -367,11 +409,7 @@ export function PluginsSettingsSection() {
                 <p className="text-muted-foreground">{localized(consent.manifest.description, lang)}</p>
                 <div>
                   <div className="font-semibold">{t("plugins.permissions")}</div>
-                  <div className="mt-2 flex flex-wrap gap-1">
-                    {consent.manifest.permissions.map((permission) => (
-                      <Badge key={permission} variant="outline">{permission}</Badge>
-                    ))}
-                  </div>
+                  <PermissionList permissions={consent.manifest.permissions} t={t as never} />
                 </div>
                 <div>
                   <div className="font-semibold">{t("plugins.networkDomains")}</div>
@@ -379,13 +417,45 @@ export function PluginsSettingsSection() {
                     {consent.manifest.networkDomains.length ? consent.manifest.networkDomains.join(", ") : t("plugins.noNetwork")}
                   </p>
                 </div>
-                <p className="text-muted-foreground">
-                  {t("plugins.trust")}: {consent.manifest.trust} · {t("plugins.version", { version: consent.version })} · {t("plugins.by", { author: consent.manifest.author })}
-                </p>
+                <dl className="space-y-1 text-muted-foreground">
+                  <div>{t("plugins.trust")}: {t(`plugins.trust.${consent.manifest.trust}` as never)} · {t("plugins.version", { version: consent.version })} · {t("plugins.by", { author: consent.manifest.author })}</div>
+                  <div>{t("plugins.license")}: {consent.manifest.license}</div>
+                  <div>{t("plugins.source")}: <span dir="ltr">{consent.sourceId === "official" ? t("plugins.officialSource") : (state?.sources.find((src) => src.id === consent.sourceId)?.url ?? consent.sourceId)}</span></div>
+                  {consent.manifest.homepage ? (
+                    <div>{t("plugins.homepage")}: <a className="text-primary-bright underline" href={consent.manifest.homepage} target="_blank" rel="noreferrer" dir="ltr">{consent.manifest.homepage}</a></div>
+                  ) : null}
+                  <div>{t("plugins.offline")}: {consent.manifest.offline.mode} · {t("plugins.quota", { bytes: consent.manifest.storageQuotaBytes })}</div>
+                  {consent.manifest.contributes.webhookEvents.length ? (
+                    <div>{t("plugins.events")}: <span dir="ltr">{consent.manifest.contributes.webhookEvents.join(", ")}</span></div>
+                  ) : null}
+                  {consent.manifest.contributes.actions.length ? (
+                    <div>{t("plugins.actions")}: {consent.manifest.contributes.actions.map((a) => localized(a.label, lang)).join("، ")}</div>
+                  ) : null}
+                  {consent.manifest.contributes.pages.length ? (
+                    <div>{t("plugins.pages")}: {consent.manifest.contributes.pages.map((pg) => localized(pg.label, lang)).join("، ")}</div>
+                  ) : null}
+                  {consent.manifest.contributes.settings.length ? (
+                    <div>{t("plugins.settings")}: {consent.manifest.contributes.settings.map((f) => localized(f.label, lang)).join("، ")}</div>
+                  ) : null}
+                  {consent.manifest.contributes.settings.some((f) => f.type === "secret") ? (
+                    <div>{t("plugins.secretFields")}: {consent.manifest.contributes.settings.filter((f) => f.type === "secret").map((f) => localized(f.label, lang)).join("، ")}</div>
+                  ) : null}
+                  {consent.manifest.contributes.exporters.length ? (
+                    <div>{t("plugins.exporters")}: {consent.manifest.contributes.exporters.join(", ")}</div>
+                  ) : null}
+                </dl>
+                {consent.existingInstall && !consent.existingInstall.sameSource ? (
+                  <label className="flex items-start gap-2 rounded-lg bg-warning-soft p-3 text-warning">
+                    <input type="checkbox" className="mt-1" checked={carryoverOk}
+                      onChange={(event) => setCarryoverOk(event.target.checked)} />
+                    <span>{t("plugins.carryoverWarn")} {t("plugins.carryoverConfirm")}</span>
+                  </label>
+                ) : null}
               </div>
               <DialogFooter>
                 <Button variant="ghost" onClick={() => setConsent(null)}>{t("plugins.cancel")}</Button>
                 <Button
+                  disabled={!!consent.existingInstall && !consent.existingInstall.sameSource && !carryoverOk}
                   loading={busy === `install-${consent.pluginId}`}
                   onClick={() => void act(`install-${consent.pluginId}`, async () => {
                     // Re-preview only to detect a swap. Installing the
@@ -397,7 +467,7 @@ export function PluginsSettingsSection() {
                       setConsent(fresh);
                       throw new Error(t("plugins.manifestChanged"));
                     }
-                    await installPlugin(consent.sourceId, consent);
+                    await installPlugin(consent.sourceId, consent, { confirmCarryover: carryoverOk });
                     setConsent(null);
                   }, t("plugins.installedBadge"))}
                 >
@@ -423,6 +493,9 @@ function InstalledPlugin(props: {
   onUninstall: () => void;
   onCheckUpdate: () => void;
   onApplyUpdate: () => void;
+  onRejectUpdate: () => void;
+  confirmActionId: string | null;
+  onConfirmAction: (actionId: string | null) => void;
   openPageId: string | null;
   onOpenPage: (pageId: string | null) => void;
   settingValues: Record<string, unknown>;
@@ -437,7 +510,7 @@ function InstalledPlugin(props: {
   onDeleteWebhook: (webhookId: string) => void;
   onTestWebhook: (webhookId: string) => void;
   onReplay: (deliveryId: string) => void;
-  onRunAction: (actionId: string, kind: string) => void;
+  onRunAction: (action: { id: string; kind: string; destructive?: boolean }, confirm: boolean) => void;
 }) {
   const { t } = useI18n();
   const { install, lang } = props;
@@ -451,16 +524,14 @@ function InstalledPlugin(props: {
           <div className="font-semibold">{localized(manifest.name, lang)}</div>
           <div className="text-sm text-muted-foreground">{localized(manifest.description, lang)}</div>
           <div className="mt-1 text-xs text-muted-foreground">
-            {t("plugins.version", { version: install.version })} · {manifest.trust}
+            {t("plugins.version", { version: install.version })} · {t(`plugins.trust.${manifest.trust}` as never)} · {t("plugins.license")}: {manifest.license}
             {install.revoked ? ` · ${t("plugins.revoked")}` : ""}
             {!install.trustAllowed ? ` · ${t("plugins.trustNotAllowed")}` : ""}
           </div>
         </div>
         <Switch checked={install.enabled} onCheckedChange={props.onToggle} aria-label={t("plugins.enable")} />
       </div>
-      <div className="flex flex-wrap gap-1">
-        {install.permissions.map((permission) => <Badge key={permission} variant="outline">{permission}</Badge>)}
-      </div>
+      <PermissionList permissions={install.permissions} t={t as never} />
 
       {install.pendingUpdate ? (
         <div className="rounded-lg bg-warning-soft p-3 text-sm">
@@ -470,24 +541,51 @@ function InstalledPlugin(props: {
           <div className="mt-1 text-muted-foreground">
             {t("plugins.newPermissions")}: {install.pendingUpdate.addedPermissions.join(", ") || "—"}
           </div>
-          <Button size="sm" className="mt-2" onClick={props.onApplyUpdate}>
-            {t("plugins.applyUpdate")}
-          </Button>
+          {(install.pendingUpdate.reasons ?? []).length ? (
+            <div className="mt-1 text-muted-foreground">
+              <span className="font-medium">{t("plugins.updateChanges")}:</span>{" "}
+              {install.pendingUpdate.reasons.map((reason) => t(`plugins.reason.${reason}` as never)).join("، ")}
+            </div>
+          ) : null}
+          <dl className="mt-1 space-y-1 text-muted-foreground">
+            <div>{t("plugins.networkDomains")}: <span dir="ltr">{manifest.networkDomains.join(", ") || "—"} ← {install.pendingUpdate.manifest.networkDomains.join(", ") || "—"}</span></div>
+            <div>{t("plugins.events")}: <span dir="ltr">{manifest.contributes.webhookEvents.join(", ") || "—"} ← {install.pendingUpdate.manifest.contributes.webhookEvents.join(", ") || "—"}</span></div>
+            <div>{t("plugins.by", { author: manifest.author })} ← {install.pendingUpdate.manifest.author} · {t("plugins.license")}: {manifest.license} ← {install.pendingUpdate.manifest.license}</div>
+            <div>{t("plugins.quota", { bytes: manifest.storageQuotaBytes })} ← {install.pendingUpdate.manifest.storageQuotaBytes}</div>
+          </dl>
+          <span className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" onClick={props.onApplyUpdate}>{t("plugins.applyUpdate")}</Button>
+            <Button size="sm" variant="ghost" onClick={props.onRejectUpdate}>{t("plugins.rejectUpdate")}</Button>
+          </span>
         </div>
       ) : null}
 
       {manifest.contributes.actions.length ? (
         <div className="flex flex-wrap gap-2">
           {manifest.contributes.actions.map((action) => (
-            <Button
-              key={action.id}
-              size="sm"
-              variant="outline"
-              disabled={!install.effectiveEnabled}
-              onClick={() => props.onRunAction(action.id, action.kind)}
-            >
-              {localized(action.label, lang)}
-            </Button>
+            props.confirmActionId === `${install.pluginId}:${action.id}` ? (
+              <span key={action.id} className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="text-destructive">{localized(action.label, lang)}</span>
+                <Button size="sm" variant="destructive" onClick={() => props.onRunAction(action, true)}>
+                  {t("plugins.confirmAction")}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => props.onConfirmAction(null)}>
+                  {t("plugins.cancel")}
+                </Button>
+              </span>
+            ) : (
+              <Button
+                key={action.id}
+                size="sm"
+                variant="outline"
+                disabled={!install.effectiveEnabled}
+                onClick={() => action.destructive
+                  ? props.onConfirmAction(`${install.pluginId}:${action.id}`)
+                  : props.onRunAction(action, false)}
+              >
+                {localized(action.label, lang)}
+              </Button>
+            )
           ))}
         </div>
       ) : null}

@@ -22,7 +22,7 @@ const read = (path) => readFileSync(join(ROOT, path), "utf8");
 const settings = read("src/components/osler/settings/plugins-section.tsx");
 assert.match(settings, /fresh\.manifestHash !== consent\.manifestHash/);
 assert.match(settings, /setConsent\(fresh\)/);
-assert.match(settings, /installPlugin\(consent\.sourceId, consent\)/);
+assert.match(settings, /installPlugin\(consent\.sourceId, consent, \{ confirmCarryover: carryoverOk \}\)/);
 assert.doesNotMatch(settings, /manifestHash: fresh\.manifestHash, manifest: fresh\.manifest/);
 assert.match(settings, /webhookSecrets\[install\.pluginId\]/);
 assert.match(settings, /webhookUrls\[install\.pluginId\]/);
@@ -81,5 +81,24 @@ assert.match(dialog, /\}, \[refsKey, verifyTracker, resolution, t\]\);/);
 assert.doesNotMatch(settings, /anki\.enableLink|anki\.enableMobile/);
 const quizView = read("src/components/osler/qbank/quiz-view.tsx");
 assert.match(quizView, /title=\{t\("anki\.export"\)\}\s*disabled=\{!submitted\}/);
+
+// Consent completeness, plain permission labels, declared-only marking,
+// link/page/destructive action handling, pending diff + reject, carry-over.
+assert.match(settings, /plugins\.license/);
+assert.match(settings, /plugins\.secretFields/);
+assert.match(settings, /plugins\.carryoverWarn/);
+assert.match(settings, /DECLARED_ONLY_PERMISSIONS/);
+assert.match(settings, /result\?\.kind === "link"/);
+assert.match(settings, /result\?\.kind === "page"/);
+assert.match(settings, /action\.destructive/);
+assert.match(settings, /rejectPluginUpdate/);
+assert.match(settings, /pendingUpdate\.reasons/);
+for (const key of ["plugins.perm.content.read", "plugins.perm.ai.provider", "plugins.trust.community", "plugins.reason.downgrade", "plugins.rejectUpdate", "plugins.declaredOnly"]) {
+  assert.match(en, new RegExp(`"${key.replace(/\./g, "\\.")}":`));
+  assert.match(ar, new RegExp(`"${key.replace(/\./g, "\\.")}":`));
+}
+assert.match(pluginApi, /export function getPluginData/);
+assert.match(pluginApi, /export function readPluginContent/);
+assert.match(pluginApi, /confirmUpdate: true/);
 
 console.log("OK  - plugin consent, webhook scoping and AnkiConnect fail-closed guards");

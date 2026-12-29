@@ -18,3 +18,4 @@ instance you own.
 | [`osler-d1-efficiency`](osler-d1-efficiency/SKILL.md) | D1 rows read/written, caching, caps and ledgers |
 | [`osler-browser-qc`](osler-browser-qc/SKILL.md) | Browser QC, gesture checks and screenshots |
 | [`osler-fork-update`](osler-fork-update/SKILL.md) | Updating a fork / self-hosted instance safely |
+| [`osler-plugin-authoring`](osler-plugin-authoring/SKILL.md) | Creating/publishing/installing/debugging declarative plugins + webhooks |
