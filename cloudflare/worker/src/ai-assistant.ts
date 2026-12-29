@@ -71,6 +71,8 @@ export const READ_TOOLS: ReadonlySet<string> = new Set([
   "get_content_version",
   "list_cohorts",
   "list_staff_grants",
+  "list_paid_packs",
+  "list_paid_access",
   "list_users",
   "get_user",
   "list_invites",

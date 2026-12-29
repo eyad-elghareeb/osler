@@ -539,6 +539,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "attempt_summary",
   "list_users", "get_user", "list_invites", "list_access_requests",
   "list_publish_batches", "list_cohorts", "list_staff_grants",
+  "list_paid_packs", "list_paid_access",
 ]);
 
 /** Instance-door system tools (requireInstanceDoor): pathless super
