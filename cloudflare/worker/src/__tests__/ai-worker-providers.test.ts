@@ -9,7 +9,8 @@ import {
   targetCooledDown,
   targetsFor,
 } from "../../../ai-worker/src/providers.ts";
-import { findModel } from "../../../ai-worker/src/catalog.ts";
+import { customModelEntry, findModel } from "../../../ai-worker/src/catalog.ts";
+import { gatewayHeaders } from "../../../ai-worker/src/headers.ts";
 
 const deepseek = findModel("deepseek/deepseek-flash")!;
 const workersAi = findModel("workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1214")!;
@@ -57,6 +58,41 @@ describe("AI worker: gateway calls", () => {
       gateway: { accountId: "a", id: "g", baseUrl: "https://gw.example.com/" },
     });
     expect(built.url).toBe("https://gw.example.com/v1/a/g/compat/chat/completions");
+  });
+});
+
+describe("AI worker: custom-provider bases never receive the gateway token", () => {
+  it("builds a non-gateway upstream even when a gateway is configured, and headers omit cf-aig-authorization", () => {
+    const entry = customModelEntry({
+      id: "openrouter",
+      baseUrl: "https://openrouter.ai/api/v1",
+      model: { model: "deepseek/deepseek-chat", priceIn: 1, priceOut: 2 },
+    })!;
+    const built = buildUpstream(entry, {
+      body: { messages: [] },
+      stream: false,
+      gateway: { accountId: "acct-1", id: "osler" },
+    });
+    expect(built.url).toBe("https://openrouter.ai/api/v1/chat/completions");
+    expect(built.viaGateway).toBe(false);
+    const headers = gatewayHeaders(
+      {
+        contract: 1, userId: "u1", funding: "instance", feature: "tutor",
+        provider: "openrouter", model: entry.id, body: {}, stream: false,
+        gateway: { accountId: "acct-1", id: "osler" },
+        cache: { enabled: false }, logPayloads: false,
+      } as any,
+      "sk-instance-key",
+      "cf-gateway-token",
+      built.viaGateway,
+    );
+    expect(headers["cf-aig-authorization"]).toBeUndefined();
+    expect(headers.authorization).toContain("sk-instance-key");
+  });
+
+  it("marks only the gateway compat route as viaGateway", () => {
+    expect(buildUpstream(deepseek, { body: {}, stream: false, gateway: { accountId: "a", id: "g" } }).viaGateway).toBe(true);
+    expect(buildUpstream(deepseek, { body: {}, stream: false, gateway: null }).viaGateway).toBe(false);
   });
 });
 

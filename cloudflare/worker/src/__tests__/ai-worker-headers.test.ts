@@ -98,9 +98,19 @@ describe("AI worker: metadata", () => {
 
 describe("AI worker: the provider key travels as a request credential", () => {
   it("is sent as a bearer token, and the gateway token separately", () => {
-    const headers = gatewayHeaders(request(), "sk-live-123", "cf-gateway-token");
+    const headers = gatewayHeaders(request(), "sk-live-123", "cf-gateway-token", true);
     expect(headers.authorization).toBe("Bearer sk-live-123");
     expect(headers["cf-aig-authorization"]).toBe("Bearer cf-gateway-token");
+  });
+
+  it("never sends the gateway token to a non-gateway host (custom base / direct provider)", () => {
+    // attemptTarget passes upstream.viaGateway; a custom-provider base
+    // or direct endpoint is a third-party host and must not receive
+    // the instance's cf-aig-authorization credential.
+    for (const viaGateway of [false, undefined] as const) {
+      const headers = gatewayHeaders(request(), "sk-live-123", "cf-gateway-token", viaGateway);
+      expect(headers["cf-aig-authorization"]).toBeUndefined();
+    }
   });
 
   it("omits the gateway token when the gateway is unauthenticated", () => {

@@ -214,7 +214,12 @@ Known gaps, in the order they should close:
    Destructive/publish/send tools (`delete_*`, `publish_content`,
    `approve_content`, `unpublish_content`, hotfixes,
    `undo_publish_batch`, announcement publish, `send_push`, opening a
-   question bank, publishing a bank question) park a pending
+   question bank, publishing a bank question) and `update_config`
+   (the config names the hosts stored instance/student AI keys are
+   sent to — custom-provider `baseUrl`s and `gatewayUrl`s — so a
+   system token must not repoint them alone; its approval summary
+   names the changed sections and any key-routing origin/model
+   changes, and the audit row records the host changes) park a pending
    `mcp_approvals` row and refuse with its id; a human approves in
    Settings → AI Agents with a web session (the token can never
    approve itself), then the agent re-calls with the same arguments
@@ -244,10 +249,12 @@ A site admin can also mint an **admin**-scoped token from the admin panel.
 That's a materially different trust level: `publish_content`,
 `approve_content`, `reject_content`, `unpublish_content`,
 `delete_content_object`, `update_published_content`, and `update_config` are
-all real MCP tools, gated only on the token's scope, not on any
-human-in-the-loop step — an agent holding an admin-scoped token can approve
-and publish its own submissions, delete content, and rewrite the site config
-autonomously. Admin scope additionally unlocks observability tools
+all real MCP tools — but the destructive/publish/config ones park for
+human approval outside the agent (above), so an admin-scoped token
+alone cannot approve and publish its own submissions, delete content,
+or rewrite the site config (including the AI provider hosts stored
+keys are sent to) without a human approving that exact call in
+Settings → AI Agents. Admin scope additionally unlocks observability tools
 (`get_analytics_overview`, `get_js_errors`) mirroring the admin analytics
 dashboard, plus review-triage bulk tools (`bulk_approve_content`,
 `bulk_reject_content` with per-item reasons) and `get_object_diff`
@@ -470,7 +477,7 @@ panel, because a stolen admin token must not be able to mint successors or lock
 the real admins out. An invite cannot carry a role either, so minting one cannot
 create an admin by the side door.
 
-Admin-only tools (`admin` scope): `publish_content`, `approve_content` / `bulk_approve_content`, `reject_content` / `bulk_reject_content` (per-item reasons), `unpublish_content`, `delete_content_object` / `bulk_delete_content_objects` (human approval), `update_published_content` (whole-body hotfix; the `bodySha1` concurrency guard is REQUIRED — read the file with `read_content_file` first and pass its `bodySha1` back as `expectedCurrentBody`), `patch_published_content` (surgical hotfix: JSON-pointer set/remove or unique find/replace instead of re-uploading the body; same required sha, and pointer ops refuse serializations the patcher cannot regenerate byte-exactly — fall back to replace ops there), both hotfix tools accept `silent: true` to skip the student "questions changed" alert (default: notify when edited questions are detected), `update_article_metadata`, `smart_update_manifest`, `read_config` / `update_config` (≤1 MB), `get_audit_trail`, `get_analytics_overview`, `get_js_errors`, `list_tickets` / `get_ticket` / `update_ticket` (support-ticket triage: read → fix → reply/resolve with version-guarded updates; the reply is mirrored into the student's support thread and a retried identical reply dedupes by content, while a failed mirror is reported as `threadSynced:false` with a warning instead of passing silently).
+Admin-only tools (`admin` scope): `publish_content`, `approve_content` / `bulk_approve_content`, `reject_content` / `bulk_reject_content` (per-item reasons), `unpublish_content`, `delete_content_object` / `bulk_delete_content_objects` (human approval), `update_published_content` (whole-body hotfix; the `bodySha1` concurrency guard is REQUIRED — read the file with `read_content_file` first and pass its `bodySha1` back as `expectedCurrentBody`), `patch_published_content` (surgical hotfix: JSON-pointer set/remove or unique find/replace instead of re-uploading the body; same required sha, and pointer ops refuse serializations the patcher cannot regenerate byte-exactly — fall back to replace ops there), both hotfix tools accept `silent: true` to skip the student "questions changed" alert (default: notify when edited questions are detected), `update_article_metadata`, `smart_update_manifest`, `read_config` / `update_config` (≤1 MB, human approval), `get_audit_trail`, `get_analytics_overview`, `get_js_errors`, `list_tickets` / `get_ticket` / `update_ticket` (support-ticket triage: read → fix → reply/resolve with version-guarded updates; the reply is mirrored into the student's support thread and a retried identical reply dedupes by content, while a failed mirror is reported as `threadSynced:false` with a warning instead of passing silently).
 
 ### Bulk folders, offline bundles, and the rclone path
 
