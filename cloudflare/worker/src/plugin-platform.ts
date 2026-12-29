@@ -623,16 +623,43 @@ export function permissionDiff(before: readonly string[], after: readonly string
 }
 
 export function comparePluginVersions(a: string, b: string): number {
+  // Semver precedence: build metadata is ignored, a prerelease ranks below
+  // the release, and prerelease identifiers compare dot by dot — numeric
+  // identifiers numerically (beta.11 > beta.2, not lexically) and below
+  // alphanumeric ones; a shorter identifier list ranks lower when it is a
+  // prefix of the longer one. Lexical comparison here would misread a
+  // prerelease downgrade as an upgrade and let it auto-apply.
   const parse = (v: string) => {
-    const [core, pre = ""] = v.split("-", 2);
-    return { nums: core.split(".").map((n) => Number(n) || 0), pre: pre.split("+")[0] };
+    const withoutBuild = v.split("+")[0];
+    const dash = withoutBuild.indexOf("-");
+    const core = dash === -1 ? withoutBuild : withoutBuild.slice(0, dash);
+    const pre = dash === -1 ? "" : withoutBuild.slice(dash + 1);
+    return {
+      nums: core.split(".").map((n) => Number(n) || 0),
+      pre: pre ? pre.split(".") : [],
+    };
   };
   const pa = parse(a); const pb = parse(b);
   for (let i = 0; i < 3; i += 1) if (pa.nums[i] !== pb.nums[i]) return pa.nums[i] < pb.nums[i] ? -1 : 1;
-  if (pa.pre === pb.pre) return 0;
-  if (!pa.pre) return 1;
-  if (!pb.pre) return -1;
-  return pa.pre < pb.pre ? -1 : 1;
+  if (!pa.pre.length || !pb.pre.length) {
+    if (pa.pre.length === pb.pre.length) return 0;
+    return pa.pre.length ? -1 : 1;
+  }
+  for (let i = 0; i < Math.max(pa.pre.length, pb.pre.length); i += 1) {
+    const x = pa.pre[i]; const y = pb.pre[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    if (x === y) continue;
+    const xNumeric = /^\d+$/.test(x); const yNumeric = /^\d+$/.test(y);
+    if (xNumeric && yNumeric) {
+      const xn = x.replace(/^0+/, "") || "0"; const yn = y.replace(/^0+/, "") || "0";
+      if (xn.length !== yn.length) return xn.length < yn.length ? -1 : 1;
+      return xn < yn ? -1 : 1;
+    }
+    if (xNumeric !== yNumeric) return xNumeric ? -1 : 1;
+    return x < y ? -1 : 1;
+  }
+  return 0;
 }
 
 function stable(value: unknown): string {
