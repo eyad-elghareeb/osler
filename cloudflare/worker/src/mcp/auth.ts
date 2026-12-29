@@ -43,6 +43,8 @@ export interface McpEnv {
    *  confine to that batch even for a super admin. Pathless is the
    *  separate instance/global read door. */
   WORKSPACE_NAMED?: boolean;
+  WORKSPACE_SEMESTER_NAMED?: boolean;
+  WORKSPACE_SEMESTER?: string | null;
   COHORT_DEFAULT?: string;
   /** Dedicated exams database — optional: every exams MCP tool answers
    *  exams_not_configured when the binding is absent (mirrors the HTTP

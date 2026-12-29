@@ -97,7 +97,7 @@ export interface ActorScope {
    * matches only its semester's rows. `?cohort=` narrows within the
    * pairs and naming a batch outside them is FORBIDDEN.
    */
-  pairFilterFor(cohortColumn: string, semesterColumn: string, requested: string | null | undefined, tier?: "author" | "publish" | "manage"):
+  pairFilterFor(cohortColumn: string, semesterColumn: string, requested: string | null | undefined, tier?: "author" | "publish" | "manage", named?: ScopePair | null):
     | { ok: true; clause: string; params: string[]; cohort: string }
     | { ok: false };
   /**
@@ -109,7 +109,7 @@ export interface ActorScope {
    * `membership: false` is the pre-0044 spelling for a database with no
    * `user_cohorts` table yet.
    */
-  usersFilterFor(requested: string | null | undefined, requestCohort: string, membership?: boolean, tier?: "author" | "publish" | "manage"):
+  usersFilterFor(requested: string | null | undefined, requestCohort: string, membership?: boolean, tier?: "author" | "publish" | "manage", named?: ScopePair | null):
     | { ok: true; clause: string; params: string[]; cohort: string }
     | { ok: false };
 }
@@ -215,6 +215,64 @@ export function pairClause(
     }
   }
   return { clause: ` AND (${parts.join(" OR ")})`, params };
+}
+
+/**
+ * Intersect an actor's pairs with the workspace the URL named.
+ *
+ * The named pair is a confinement, never a grant: a whole-batch pair
+ * narrowed by a named semester becomes that semester's pair, a
+ * semester pair survives only when it IS the named semester (or the
+ * named workspace is the whole batch), and a sibling pair drops.
+ * `pairs: null` is the global actor, whose intersection is the named
+ * pair alone. This is the one spelling every named-workspace list,
+ * badge and by-id check shares, so a super admin naming
+ * `/c/<batch>/s/<semester>/…` and a semester admin naming only
+ * `/c/<batch>/…` both land in exactly one slice — the former was
+ * batch-wide on content/users/tickets while exams/banks sliced, and
+ * the latter widened to the whole batch wherever the named pair
+ * replaced the actor's pairs instead of intersecting them.
+ *
+ * Batch-wide rows (`semester_id NULL`) follow the pair rule: they
+ * belong to the batch workspace and do not appear in a named
+ * semester slice, exactly as exams/banks already behaved. The one
+ * documented exception is question flags, whose scope clause also
+ * shows batch-wide flags to a semester pair (shared content is
+ * theirs to fix).
+ */
+export function confinePairsToNamed(pairs: readonly ScopePair[] | null, named: ScopePair | null | undefined): ScopePair[] | null;
+export function confinePairsToNamed(pairs: readonly ScopePair[] | null | undefined, named: ScopePair | null | undefined): ScopePair[] | null | undefined;
+export function confinePairsToNamed(
+  pairs: readonly ScopePair[] | null | undefined,
+  named: ScopePair | null | undefined,
+): ScopePair[] | null | undefined {
+  if (!named) return pairs == null ? pairs : [...pairs];
+  if (pairs == null) return [{ ...named }];
+  const out: ScopePair[] = [];
+  for (const pair of pairs) {
+    if (pair.cohortId !== named.cohortId) continue;
+    if (named.semesterId === null) {
+      if (!out.some((p) => p.cohortId === pair.cohortId && p.semesterId === pair.semesterId)) out.push({ ...pair });
+    } else if (pair.semesterId === null || pair.semesterId === named.semesterId) {
+      const slice = { cohortId: named.cohortId, semesterId: named.semesterId };
+      if (!out.some((p) => p.cohortId === slice.cohortId && p.semesterId === slice.semesterId)) out.push(slice);
+    }
+  }
+  return out;
+}
+
+/** Does the named workspace cover this row's slice? A named semester
+ *  covers only its own rows; batch-wide (`semesterId: null`) rows are
+ *  the batch workspace's. No named workspace covers everything here —
+ *  the actor's own scope is the separate check. */
+export function namedPairCovers(
+  named: ScopePair | null | undefined,
+  cohortId: string | null | undefined,
+  semesterId: string | null | undefined,
+): boolean {
+  if (!named) return true;
+  if (cohortId !== named.cohortId) return false;
+  return named.semesterId === null || semesterId === named.semesterId;
 }
 
 /**
@@ -373,19 +431,30 @@ export function actorScopeFrom(input: {
   const pairSelection = (
     requested: string | null | undefined,
     tier: "author" | "publish" | "manage" = "author",
+    namedPair?: ScopePair | null,
   ): { ok: true; pairs: ScopePair[] | null; cohort: string } | { ok: false } => {
     if (requested !== null && requested !== undefined) {
-      const named = requested.trim().toLowerCase();
-      if (named !== "all" && !normalizeCohortId(named)) return { ok: false };
+      const asked = requested.trim().toLowerCase();
+      if (asked !== "all" && !normalizeCohortId(asked)) return { ok: false };
+      // A selector naming another batch beside a named workspace is
+      // two authorities for one request (the seam refuses the same
+      // shape as cohort_conflict); it never overrides the workspace.
+      if (namedPair && asked !== "all" && asked !== namedPair.cohortId) return { ok: false };
     }
     const raw = (requested ?? "").trim().toLowerCase();
     if (globalForTier(tier)) {
+      if (namedPair) return { ok: true, pairs: [{ ...namedPair }], cohort: namedPair.cohortId };
       if (!raw || raw === "all") return { ok: true, pairs: null, cohort: "all" };
       const cohort = normalizeCohortId(raw);
       if (!cohort) return { ok: false };
       return { ok: true, pairs: [{ cohortId: cohort, semesterId: null }], cohort };
     }
     const mine = pairsForTier(tier);
+    if (namedPair) {
+      const selected = confinePairsToNamed(mine, namedPair) ?? [];
+      if (!selected.length) return { ok: false };
+      return { ok: true, pairs: selected, cohort: namedPair.cohortId };
+    }
     if (raw && raw !== "all") {
       const cohort = normalizeCohortId(raw);
       const selected = cohort ? mine.filter((pair) => pair.cohortId === cohort) : [];
@@ -426,14 +495,14 @@ export function actorScopeFrom(input: {
       if (selection.cohorts.length === 0) return { ok: true, clause: " AND 1 = 0", params: [], cohort: "all" };
       return { ok: true, clause: ` AND ${column} IN (${selection.cohorts.map(() => "?").join(", ")})`, params: [...selection.cohorts], cohort: "all" };
     },
-    pairFilterFor: (cohortColumn, semesterColumn, requested, tier) => {
-      const selection = pairSelection(requested, tier);
+    pairFilterFor: (cohortColumn, semesterColumn, requested, tier, named) => {
+      const selection = pairSelection(requested, tier, named);
       if (!selection.ok) return selection;
       const predicate = pairClause(selection.pairs, cohortColumn, semesterColumn);
       return { ok: true, ...predicate, cohort: selection.cohort };
     },
-    usersFilterFor: (requested, requestCohort, membership = true, tier) => {
-      const selection = pairSelection(requested, tier ?? "author");
+    usersFilterFor: (requested, requestCohort, membership = true, tier, named) => {
+      const selection = pairSelection(requested, tier ?? "author", named);
       if (!selection.ok) return selection;
       const predicate = usersPairPredicate(selection.pairs, membership);
       return { ok: true, ...predicate, cohort: selection.cohort };

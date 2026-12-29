@@ -50,6 +50,9 @@ type Actor = {
   cohort?: string;
   semester?: string | null;
   named?: boolean;
+  /** The semester itself was named in the URL (/c/<batch>/s/<semester>/…),
+   *  distinct from `semester` carrying a grant/fallback slice. */
+  namedSemester?: boolean;
   explicit?: boolean;
   origin?: string;
 };
@@ -63,6 +66,8 @@ function ctxFor(actor: Actor) {
       SEMESTER: actor.semester ?? null,
       COHORT_DEFAULT: "",
       WORKSPACE_NAMED: actor.named ?? false,
+      WORKSPACE_SEMESTER_NAMED: actor.namedSemester ?? false,
+      WORKSPACE_SEMESTER: actor.namedSemester ? actor.semester ?? null : null,
       WORKSPACE_EXPLICIT: actor.explicit ?? true,
     } as any,
     log: { info() {}, warn() {}, error() {} },
@@ -96,6 +101,7 @@ const superNamedBatch: Actor = {
 };
 const superNamedSemester: Actor = {
   named: true,
+  namedSemester: true,
   semester: S1,
   identity: { scope: "admin", role: "admin", isInstance: true },
 };

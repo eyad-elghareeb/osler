@@ -113,6 +113,15 @@ Two selections are tracked separately:
   writes, and body cohort ids stay inside that batch. Pathless is the
   explicitly separate instance/global **read** door; pathless global
   writes refuse instead of landing in a home/shared fallback.
+- **Named semester** — `/c/<batch>/s/<semester>/v1/mcp` confines the
+  same tools one slice down (content shelf/overview, tickets, users,
+  invites, grants, access approval, exam pairs): batch-wide rows stay
+  in the batch workspace, a sibling or batch-wide body `semesterId`
+  refuses, and an absent one lands in the named semester where the
+  tool defaults to the workspace. Naming only the batch never slices
+  by the caller's own semester pointer, and never widens a
+  semester-bound token to the whole batch — the named pair intersects
+  the token's pairs.
 
 Selectors refuse rather than guess: `/c/<batch>` combined with a
 different `?cohort=` (including `all`) is `cohort_conflict`; a blank,

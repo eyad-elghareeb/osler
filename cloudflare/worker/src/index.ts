@@ -265,7 +265,7 @@ import { turnstileResponseValid } from "./turnstile-check";
 import { GUEST_RENEW_GRACE_MS, GUEST_TOKEN_TTL_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
 import { refreshWorkerPlan, invalidateWorkerPlan, billingSettings, allowedOrigins, emailProviderChoice, engineCategoryEnabled } from "./worker-plan";
-import { COHORT_ECHO_HEADER, adminCohortScope, cohortEchoFor } from "./admin-cohort";
+import { COHORT_ECHO_HEADER, SEMESTER_ECHO_HEADER, adminCohortScope, cohortEchoFor, semesterEchoFor } from "./admin-cohort";
 import { DEFAULT_ALLOWANCE, DEFAULT_VOICE, capWindows, geminiEndpointAllowed, readAiSettings } from "./ai-policy";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
 import { planViewFor } from "./me-plan";
@@ -4114,6 +4114,7 @@ export default {
           const adminResponse = await handleAdmin(request, env, tokenSession as any, url, origin, log, ctx);
           if (adminResponse) {
             adminResponse.headers.set(COHORT_ECHO_HEADER, cohortEchoFor(url.pathname, url, env, request.method));
+            const semesterEcho = semesterEchoFor(env); if (semesterEcho) adminResponse.headers.set(SEMESTER_ECHO_HEADER, semesterEcho);
             return adminResponse;
           }
           return json({ error: "Not found" }, 404, origin, log);
@@ -4228,6 +4229,7 @@ export default {
           // the admin namespace routes echo (admin-cohort.ts).
           if (pathUnder(url.pathname, "/v1/admin/ai")) {
             aiResponse.headers.set(COHORT_ECHO_HEADER, cohortEchoFor(url.pathname, url, env, request.method));
+            const semesterEcho = semesterEchoFor(env); if (semesterEcho) aiResponse.headers.set(SEMESTER_ECHO_HEADER, semesterEcho);
           }
           return aiResponse;
         }
@@ -4252,6 +4254,7 @@ export default {
           // admin-cohort.ts). The panel renders this, so a worker that ignores
           // `?cohort=` cannot leave a control claiming a scope it never applied.
           adminResponse.headers.set(COHORT_ECHO_HEADER, cohortEchoFor(url.pathname, url, env, request.method));
+          const semesterEcho = semesterEchoFor(env); if (semesterEcho) adminResponse.headers.set(SEMESTER_ECHO_HEADER, semesterEcho);
           return adminResponse;
         }
         return json({ error: "Not found" }, 404, origin, log);
@@ -5019,6 +5022,7 @@ export default {
       if (request.method === "POST" && url.pathname === "/v1/admin/announcements") {
         const announce = (response: Response): Response => {
           response.headers.set(COHORT_ECHO_HEADER, cohortEchoFor(url.pathname, url, env, request.method));
+          const semesterEcho = semesterEchoFor(env); if (semesterEcho) response.headers.set(SEMESTER_ECHO_HEADER, semesterEcho);
           return response;
         };
         const session = await requireUser(request, env, ctx);
@@ -5030,10 +5034,19 @@ export default {
         if (!parsed.ok) return announce(json({ error: parsed.code, code: parsed.code }, 400, origin, log));
         const actorRows = await loadAccountScope(env, session.user.id, session.sessionId, { request, known: { semesterId: session.user.semester_id ? session.user.semester_id : null, emailVerified: session.user.email_verified_at != null, activeCohortId: session.activeCohortId ?? null, activeSemesterId: session.activeSemesterId ?? null } });
         const actorScope = staffScope({ kind: "account", userId: session.user.id, memberships: actorRows.memberships, grants: actorRows.grants, emailVerified: actorRows.emailVerified });
+        // Placement follows the workspace, not the author's own
+        // semester pointer: a named semester posts into that slice,
+        // a semester-bound author into their grant's slice, and a
+        // whole-batch/global author naming only the batch posts
+        // batch-wide — never into whichever semester they happen to
+        // be enrolled/active in.
+        const placementSemester = resolution.workspaceSemesterNamed || !actorScope.covers(resolution.cohortId, null)
+          ? resolution.semesterId
+          : null;
         const placement = planAnnouncementPlacement({
           scopeCohort: resolution.cohortId,
-          scopeSemester: resolution.semesterId,
-          mayPost: actorScope.covers(resolution.cohortId, resolution.semesterId),
+          scopeSemester: placementSemester,
+          mayPost: actorScope.covers(resolution.cohortId, placementSemester),
         });
         if (!placement.ok) return announce(json({ error: "You cannot post in this batch", code: placement.code }, 403, origin, log));
         const item = parsed.item;

@@ -219,6 +219,33 @@ own-token management stay reachable (the switcher and the agent door);
 the AI/System surfaces above refuse inside a named workspace, and
 stats answer for the named batch alone.
 
+A named semester confines consistently, one slice down: the batch
+workspace Eyad chose (`/c/<batch>/…`, super admin switches batches at
+the top) answers whole-batch, and `/c/<batch>/s/<semester>/…` answers
+for that semester alone on every surface the named batch confines —
+content list/pending/by-id, users list/by-id, tickets, badges,
+invites, staff grants, semester requests, entitlements/billing,
+question flags, stats, announcements placement, and the MCP
+lists/by-id/body equivalents — as exams/banks already did. The
+confinement is an intersection with the actor's own pairs, never a
+replacement: a semester admin naming only the batch stays in their
+grant's slice, and a super admin naming only the batch is not sliced
+by their own active/enrolled semester pointer (only a semester the
+URL names confines). Batch-wide rows (`semester_id NULL`) belong to
+the batch workspace and do not appear in a semester slice — people
+whose current pointer is another semester or none, guest/batch-wide
+tickets, batch-wide content/invites/grants/entitlements — with one
+documented exception: question flags also show batch-wide flags in a
+semester slice, because shared content is that semester's to fix too.
+Access requests carry no semester stamp, so their queue stays
+batch-scoped, but an approval inside a named semester mints its
+invite into that semester unless the body names it, and a sibling
+body/query semester refuses everywhere instead of widening the slice;
+a batch-wide act (whole-batch grant/entitlement, creating a semester)
+refuses inside a named semester and belongs to the batch workspace.
+Reads in a named semester also carry `x-osler-semester`, so the echo
+never claims the whole batch over a semester answer.
+
 A named semester is registry-checked like a named batch:
 `/c/<batch>/s/<semester>/…` refuses (`semester_forbidden`) unless the
 semester exists under that batch or the caller's own grant, membership

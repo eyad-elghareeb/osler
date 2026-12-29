@@ -677,8 +677,8 @@ async function resolveScope(args: {
  */
 export function withScope<T extends { CONTENT?: R2Bucket }>(
   env: T,
-  scope: { cohortId: string; semesterId: string | null; resolution?: { workspaceExplicit?: boolean; workspaceNamed?: boolean } },
-): TenantEnv<T> & { SEMESTER: string | null; WORKSPACE_EXPLICIT?: boolean; WORKSPACE_NAMED?: boolean } {
+  scope: { cohortId: string; semesterId: string | null; resolution?: { workspaceExplicit?: boolean; workspaceNamed?: boolean; workspaceSemesterNamed?: boolean; workspaceSemester?: string | null } },
+): TenantEnv<T> & { SEMESTER: string | null; WORKSPACE_EXPLICIT?: boolean; WORKSPACE_NAMED?: boolean; WORKSPACE_SEMESTER_NAMED?: boolean; WORKSPACE_SEMESTER?: string | null } {
   const bound = withCohort(env, scope.cohortId, { defaultCohort: "", hosts: {}, ids: [scope.cohortId] });
   // `tenantPrefix` returns "" for an id it will not normalise. The scope's id is
   // already normalised by resolveCohortContext, so that cannot happen here — but
@@ -706,6 +706,14 @@ export function withScope<T extends { CONTENT?: R2Bucket }>(
     // writes. Absent where no seam bound the scope (tests, cron).
     WORKSPACE_EXPLICIT: scope.resolution?.workspaceExplicit,
     WORKSPACE_NAMED: scope.resolution?.workspaceNamed,
+    // A named semester confines the workspace to that slice; SEMESTER
+    // alone cannot say so, because it also carries the reader's own
+    // active/enrolled fallback in a batch-only workspace. The named
+    // id rides apart so a later rebind to a row's slice keeps it.
+    WORKSPACE_SEMESTER_NAMED: scope.resolution?.workspaceSemesterNamed,
+    WORKSPACE_SEMESTER: scope.resolution?.workspaceSemesterNamed
+      ? scope.resolution?.workspaceSemester ?? scope.semesterId
+      : null,
   };
 }
 
@@ -724,11 +732,11 @@ export function withScope<T extends { CONTENT?: R2Bucket }>(
  * semester binds too (null = the batch-wide prefix). Callers must
  * already have authorised the row; this only aims the bytes.
  */
-export function rebindScope<T extends { CONTENT?: R2Bucket; CONTENT_SHARED?: R2Bucket; WORKSPACE_NAMED?: boolean }>(
+export function rebindScope<T extends { CONTENT?: R2Bucket; CONTENT_SHARED?: R2Bucket; WORKSPACE_NAMED?: boolean; WORKSPACE_SEMESTER_NAMED?: boolean; WORKSPACE_SEMESTER?: string | null }>(
   env: T,
   cohortId: string,
   semesterId: string | null,
-): TenantEnv<T> & { SEMESTER: string | null; WORKSPACE_EXPLICIT?: boolean; WORKSPACE_NAMED?: boolean } {
+): TenantEnv<T> & { SEMESTER: string | null; WORKSPACE_EXPLICIT?: boolean; WORKSPACE_NAMED?: boolean; WORKSPACE_SEMESTER_NAMED?: boolean; WORKSPACE_SEMESTER?: string | null } {
   // A hand-built host (direct handler tests, cron) hands over the raw
   // bucket with no bound cohort: its keys already are the row's keys,
   // and prefixing them would aim at a tenant nobody wrote. The seam
@@ -740,7 +748,12 @@ export function rebindScope<T extends { CONTENT?: R2Bucket; CONTENT_SHARED?: R2B
   return withScope(raw, {
     cohortId,
     semesterId,
-    resolution: { workspaceExplicit: true, workspaceNamed: env.WORKSPACE_NAMED },
+    resolution: {
+      workspaceExplicit: true,
+      workspaceNamed: env.WORKSPACE_NAMED,
+      workspaceSemesterNamed: env.WORKSPACE_SEMESTER_NAMED,
+      workspaceSemester: env.WORKSPACE_SEMESTER ?? null,
+    },
   });
 }
 

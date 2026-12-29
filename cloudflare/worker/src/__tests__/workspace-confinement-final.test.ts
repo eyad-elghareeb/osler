@@ -79,7 +79,7 @@ async function call(method: string, path: string, body?: unknown, bearer?: strin
   const text = await res.text();
   let json: any = null;
   try { json = JSON.parse(text); } catch { /* keep text */ }
-  return { status: res.status, text, json, echo: res.headers.get("x-osler-cohort") };
+  return { status: res.status, text, json, echo: res.headers.get("x-osler-cohort"), semEcho: res.headers.get("x-osler-semester") };
 }
 const mcp = (path: string, name: string, args: unknown) =>
   call("POST", path, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, mcpToken);
@@ -663,5 +663,270 @@ describe("general AI/System: super admin, instance door only", () => {
     expect(mcpText(overview)).not.toContain('"users"');
     const pathlessOverview = await mcp("/v1/mcp", "get_instance_overview", {});
     expect(mcpText(pathlessOverview)).toContain('"users"');
+  });
+});
+
+
+/**
+ * Named-semester workspace consistency: `/c/<batch>/s/<semester>/…`
+ * confines content/users/tickets/badges and the MCP lists/by-id/body
+ * to that slice, as exams/banks already did — while the batch
+ * workspace (`/c/<batch>/…`, Eyad's chosen workspace; the super admin
+ * switches batches at the top) stays whole-batch, batch-wide rows
+ * included, even when the admin's own semester pointer sits in one
+ * semester. Batch-wide rows belong to the batch workspace alone
+ * (question flags keep their documented exception: shared content is
+ * the semester's to fix too). Seeded here, after the suites above, so
+ * their exact batch counts stand.
+ */
+describe("named semester confines consistently", () => {
+  const SIB = `${B1}-s2`;
+  const U1 = `u-sem1-${suffix}`;
+  const U2 = `u-sem2-${suffix}`;
+  const U0 = `u-sem0-${suffix}`;
+  const SEM = `/c/${B1}/s/${S1}`;
+  const BATCH = `/c/${B1}`;
+  const DRAFT_S1 = "22222222-2222-4222-8222-0000000000a1";
+  const DRAFT_SIB = "22222222-2222-4222-8222-0000000000a2";
+  const DRAFT_BATCH = "22222222-2222-4222-8222-0000000000a3";
+
+  beforeAll(async () => {
+    const d = db();
+    const t = Date.now();
+    for (const [id, semester] of [[U1, S1], [U2, SIB], [U0, null]] as const) {
+      await d.prepare("INSERT INTO users (id, username, display_name, role, cohort_id, semester_id, sync_shard, created_at, updated_at) VALUES (?,?,?,'student',?,?,1,?,?)")
+        .bind(id, id, id, B1, semester, t, t).run();
+      await d.prepare("INSERT INTO user_cohorts (user_id, cohort_id, semester_id, is_primary, joined_at) VALUES (?,?,?,1,?)")
+        .bind(id, B1, semester, t).run();
+    }
+    // The super admin's own pointer sits in S1: the batch workspace
+    // must still answer whole-batch (fallback is not naming).
+    await d.prepare("UPDATE users SET semester_id = ? WHERE id = ?").bind(S1, ADMIN).run();
+    await d.prepare("UPDATE user_cohorts SET semester_id = ? WHERE user_id = ? AND cohort_id = ?").bind(S1, ADMIN, B1).run();
+
+    for (const [id, status, semester] of [
+      [`obj-pend-sem1-${suffix}`, "pending", S1],
+      [`obj-pend-sem2-${suffix}`, "pending", SIB],
+      [DRAFT_S1, "draft", S1],
+      [DRAFT_SIB, "draft", SIB],
+      [DRAFT_BATCH, "draft", null],
+    ] as const) {
+      await d.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, status, created_by, created_at, updated_at, submitted_at, target_path, cohort_id, semester_id, language) VALUES (?,?, 'quiz', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'en')")
+        .bind(id, `content/quiz/${id}`, id, status, ADMIN, t, t, t, id, B1, semester).run();
+    }
+    store.set(`tenants/${B1}/s/${S1}/content/quiz/${DRAFT_S1}/draft.json`, JSON.stringify({ title: "s1 draft" }));
+    store.set(`tenants/${B1}/s/${SIB}/content/quiz/${DRAFT_SIB}/draft.json`, JSON.stringify({ title: "sib draft" }));
+    store.set(`tenants/${B1}/content/quiz/${DRAFT_BATCH}/draft.json`, JSON.stringify({ title: "batch draft" }));
+
+    for (const [ticket, user] of [
+      [`ticket-sem1-${suffix}`, U1],
+      [`ticket-sem2-${suffix}`, U2],
+      [`ticket-sem0-${suffix}`, U0],
+    ] as const) {
+      await d.prepare("INSERT INTO support_threads (id, user_id, username, cohort_id, status, version, created_at, updated_at) VALUES (?,?,?,?, 'open', 1, ?, ?)")
+        .bind(`thread-${ticket}`, user, user, B1, t, t).run();
+      await d.prepare("INSERT INTO support_tickets (id, user_id, username, source, category, subject, message, status, created_at, updated_at, thread_id, version) VALUES (?,?,?, 'app', 'bug', ?, ?, 'open', ?, ?, ?, 1)")
+        .bind(ticket, user, user, `subject-${ticket}`, `message-${ticket}`, t, t, `thread-${ticket}`).run();
+    }
+
+    for (const [id, semester] of [
+      [`invite-sem1-${suffix}`, S1], [`invite-sem2-${suffix}`, SIB], [`invite-semb-${suffix}`, null],
+    ] as const) {
+      await d.prepare("INSERT INTO invites (id, code_hash, code_hint, cohort_id, semester_id, max_uses, uses, created_by, created_at) VALUES (?,?,?,?,?,1,0,?,?)")
+        .bind(id, `hash-${id}`, "hint", B1, semester, ADMIN, t).run();
+    }
+    for (const [id, user, semester] of [
+      [`grant-sem1-${suffix}`, U1, S1], [`grant-sem2-${suffix}`, U2, SIB],
+    ] as const) {
+      await d.prepare("INSERT INTO staff_grants (id, user_id, role, cohort_id, semester_id, granted_by, granted_at) VALUES (?,?, 'content_admin', ?, ?, ?, ?)")
+        .bind(id, user, B1, semester, ADMIN, t).run();
+    }
+    for (const [id, user, semester] of [
+      [`ent-sem1-${suffix}`, U1, S1], [`ent-sem2-${suffix}`, U2, SIB], [`ent-semb-${suffix}`, U1, null],
+    ] as const) {
+      await d.prepare("INSERT INTO entitlements (id, subject_type, subject_id, kind, item_key, granted_by, granted_at, cohort_id, semester_id) VALUES (?, 'user', ?, 'plan', 'pro', ?, ?, ?, ?)")
+        .bind(id, user, ADMIN, t, B1, semester).run();
+    }
+    await d.prepare("INSERT INTO semester_requests (id, user_id, cohort_id, semester_id, status, created_at) VALUES (?,?,?,?, 'pending', ?)")
+      .bind(`semreq-sem1-${suffix}`, U0, B1, S1, t).run();
+    for (const [semester, pack] of [[S1, `pack-sem1-${suffix}`], [SIB, `pack-sem2-${suffix}`]] as const) {
+      await d.prepare("INSERT INTO question_flags (source, cohort_id, semester_id, pack_uid, item_id, status, attempts, correct, first_seen_at, last_seen_at, status_changed_at) VALUES ('tutor', ?, ?, ?, 'q1', 'open', 50, 2, ?, ?, ?)")
+        .bind(B1, semester, pack, t, t, t).run();
+    }
+    for (const id of [`req-sem-${suffix}`, `req-sem2-${suffix}`, `req-sem-mcp-${suffix}`, `req-sem-mcp2-${suffix}`]) {
+      await d.prepare("INSERT INTO access_requests (id, name, email, cohort_id, status, created_at) VALUES (?,?,?,?, 'pending', ?)")
+        .bind(id, id, `${id}@example.test`, B1, t).run();
+    }
+  });
+
+  it("panel content/users/tickets/badges slice to the named semester; batch workspace stays whole", async () => {
+    const badges = await call("GET", `${SEM}/v1/admin/badges`);
+    expect(badges.status).toBe(200);
+    expect(badges.json.pendingCount).toBe(1);
+    expect(badges.json.openTicketCount).toBe(1);
+    expect(badges.json.semesterRequestCount).toBe(1);
+    expect(badges.echo).toBe(B1);
+    expect(badges.semEcho).toBe(S1);
+
+    const content = await call("GET", `${SEM}/v1/admin/content?status=all&limit=100`);
+    expect(content.text).toContain(DRAFT_S1);
+    expect(content.text).not.toContain(DRAFT_SIB);
+    expect(content.text).not.toContain(DRAFT_BATCH);
+    const batchContent = await call("GET", `${BATCH}/v1/admin/content?status=all&limit=100`);
+    expect(batchContent.text).toContain(DRAFT_S1);
+    expect(batchContent.text).toContain(DRAFT_SIB);
+    expect(batchContent.text).toContain(DRAFT_BATCH);
+    expect(batchContent.semEcho).toBeNull();
+
+    const pending = await call("GET", `${SEM}/v1/admin/content/pending`);
+    expect(pending.text).toContain(`obj-pend-sem1-${suffix}`);
+    expect(pending.text).not.toContain(`obj-pend-sem2-${suffix}`);
+    expect(pending.text).not.toContain(`obj-pend-b1-${suffix}`);
+
+    expect((await call("GET", `${SEM}/v1/admin/content?status=all&semester=${SIB}`)).status).toBe(403);
+    expect((await call("GET", `${SEM}/v1/admin/content?status=all&semester=batch`)).status).toBe(403);
+    expect((await call("GET", `${SEM}/v1/admin/content?status=all&semester=${S1}`)).status).toBe(200);
+
+    expect((await call("GET", `${SEM}/v1/admin/content/${DRAFT_S1}`)).status).toBe(200);
+    expect((await call("GET", `${SEM}/v1/admin/content/${DRAFT_SIB}`)).status).toBe(404);
+    expect((await call("GET", `${SEM}/v1/admin/content/${DRAFT_BATCH}`)).status).toBe(404);
+    expect((await call("GET", `${BATCH}/v1/admin/content/${DRAFT_SIB}`)).status).toBe(200);
+
+    const users = await call("GET", `${SEM}/v1/admin/users?limit=100`);
+    expect(users.text).toContain(U1);
+    expect(users.text).not.toContain(U2);
+    expect(users.text).not.toContain(U0);
+    expect(users.text).not.toContain(ST1);
+    const batchUsers = await call("GET", `${BATCH}/v1/admin/users?limit=100`);
+    expect(batchUsers.text).toContain(U2);
+    expect(batchUsers.text).toContain(U0);
+    expect((await call("GET", `${SEM}/v1/admin/users/${U1}`)).status).toBe(200);
+    expect((await call("GET", `${SEM}/v1/admin/users/${U2}`)).status).toBe(403);
+    expect((await call("GET", `${SEM}/v1/admin/users/${U0}`)).status).toBe(403);
+
+    const tickets = await call("GET", `${SEM}/v1/admin/tickets`);
+    expect(tickets.text).toContain(`ticket-sem1-${suffix}`);
+    expect(tickets.text).not.toContain(`ticket-sem2-${suffix}`);
+    expect(tickets.text).not.toContain(`ticket-sem0-${suffix}`);
+    expect(tickets.text).not.toContain(`ticket-b1-${suffix}`);
+    expect((await call("GET", `${SEM}/v1/admin/tickets/ticket-sem2-${suffix}/thread`)).status).toBe(403);
+    expect((await call("PATCH", `${SEM}/v1/admin/tickets/ticket-sem2-${suffix}`, { expectedVersion: 1, reply: "hijack" })).status).toBe(403);
+    const batchTickets = await call("GET", `${BATCH}/v1/admin/tickets`);
+    expect(batchTickets.text).toContain(`ticket-sem2-${suffix}`);
+    expect(batchTickets.text).toContain(`ticket-sem0-${suffix}`);
+
+    // Flags: the semester slice plus batch-wide flags, never sibling.
+    const flags = await call("GET", `${SEM}/v1/admin/question-flags`);
+    expect(flags.text).toContain(`pack-sem1-${suffix}`);
+    expect(flags.text).toContain(`pack-${B1}`);
+    expect(flags.text).not.toContain(`pack-sem2-${suffix}`);
+  });
+
+  it("panel body/by-id writes cannot escape the named semester", async () => {
+    const invites = await call("GET", `${SEM}/v1/admin/invites`);
+    expect(invites.text).toContain(`invite-sem1-${suffix}`);
+    expect(invites.text).not.toContain(`invite-sem2-${suffix}`);
+    expect(invites.text).not.toContain(`invite-semb-${suffix}`);
+    expect((await call("POST", `${SEM}/v1/admin/invites`, { semesterId: SIB })).status).toBe(403);
+    expect((await call("POST", `${SEM}/v1/admin/invites`, { semesterId: null })).status).toBe(403);
+    const mint = await call("POST", `${SEM}/v1/admin/invites`, {});
+    expect(mint.status).toBe(201);
+    expect(mint.json.semesterId).toBe(S1);
+    expect((await call("POST", `${SEM}/v1/admin/invites/revoke`, { id: `invite-sem2-${suffix}` })).status).toBe(404);
+
+    const grants = await call("GET", `${SEM}/v1/admin/staff-grants`);
+    expect(grants.text).toContain(`grant-sem1-${suffix}`);
+    expect(grants.text).not.toContain(`grant-sem2-${suffix}`);
+    expect(grants.text).not.toContain(`grant-b1-${suffix}`);
+    expect((await call("POST", `${SEM}/v1/admin/staff-grants`, { userId: U0, role: "content_admin", cohortId: B1 })).status).toBe(403);
+    expect((await call("POST", `${SEM}/v1/admin/staff-grants`, { userId: U0, role: "content_admin", cohortId: B1, semesterId: SIB })).status).toBe(403);
+    expect((await call("DELETE", `${SEM}/v1/admin/staff-grants/grant-sem2-${suffix}`)).status).toBe(404);
+
+    const semReqs = await call("GET", `${SEM}/v1/admin/semester-requests`);
+    expect(semReqs.text).toContain(`semreq-sem1-${suffix}`);
+    expect(semReqs.text).not.toContain(`semreq-b1-${suffix}`);
+    expect((await call("POST", `${SEM}/v1/admin/access/semester-requests/decide`, { id: `semreq-b1-${suffix}`, decision: "approve" })).status).toBe(403);
+
+    const approveSibling = await call("POST", `${SEM}/v1/admin/access/requests/decide`, { id: `req-sem2-${suffix}`, decision: "approve", semesterId: SIB });
+    expect(approveSibling.status).toBe(403);
+    const approve = await call("POST", `${SEM}/v1/admin/access/requests/decide`, { id: `req-sem-${suffix}`, decision: "approve" });
+    expect(approve.status).toBe(200);
+    expect(approve.json.semesterId).toBe(S1);
+
+    const ents = await call("GET", `${SEM}/v1/admin/entitlements?subjectType=user&subjectId=${U1}`);
+    expect(ents.text).toContain(`ent-sem1-${suffix}`);
+    expect(ents.text).not.toContain(`ent-semb-${suffix}`);
+    expect((await call("POST", `${SEM}/v1/admin/entitlements`, { subjectType: "user", subjectId: U1, kind: "plan", planId: "pro", cohortId: B1 })).status).toBe(403);
+    expect((await call("DELETE", `${SEM}/v1/admin/entitlements/ent-semb-${suffix}`)).status).toBe(404);
+    const billing = await call("GET", `${SEM}/v1/admin/billing/access?userId=${U1}&allScopes=1`);
+    expect(billing.status).toBe(200);
+    expect(billing.json.semesterId).toBe(S1);
+    expect(billing.text).not.toContain(`ent-semb-${suffix}`);
+    expect((await call("GET", `${SEM}/v1/admin/billing/access?userId=${U2}`)).status).toBe(403);
+    expect((await call("GET", `${SEM}/v1/admin/billing/access?userId=${U1}&semesterId=${SIB}`)).status).toBe(403);
+
+    expect((await call("POST", `${SEM}/v1/admin/cohorts/${B1}/semesters`, { slug: "s10", label: "S10" })).status).toBe(403);
+
+    // Announcements land where the workspace names, not where the
+    // author's own pointer sits.
+    const semPost = await call("POST", `${SEM}/v1/admin/announcements`, { title: "Sem", bodyMd: "Body" });
+    expect(semPost.status).toBe(201);
+    expect(semPost.json.semester).toBe(S1);
+    expect(semPost.semEcho).toBe(S1);
+    const batchPost = await call("POST", `${BATCH}/v1/admin/announcements`, { title: "Batch", bodyMd: "Body" });
+    expect(batchPost.status).toBe(201);
+    expect(batchPost.json.semester).toBeNull();
+  });
+
+  it("MCP lists/by-id/body slice to the named semester", async () => {
+    const list = await mcp(`${SEM}/v1/mcp`, "list_content_objects", { status: "all", limit: 100 });
+    expect(mcpErr(list)).toBe(false);
+    expect(list.text).toContain(DRAFT_S1);
+    expect(list.text).not.toContain(DRAFT_SIB);
+    expect(list.text).not.toContain(DRAFT_BATCH);
+    expect(mcpErr(await mcp(`${SEM}/v1/mcp`, "list_content_objects", { semesterId: SIB }))).toBe(true);
+    expect(mcpErr(await mcp(`${SEM}/v1/mcp`, "list_content_objects", { semesterId: "batch" }))).toBe(true);
+    expect(mcpErr(await mcp(`${SEM}/v1/mcp`, "get_content_object", { id: DRAFT_S1 }))).toBe(false);
+    expect(mcpErr(await mcp(`${SEM}/v1/mcp`, "get_content_object", { id: DRAFT_SIB }))).toBe(true);
+    expect(mcpErr(await mcp(`${SEM}/v1/mcp`, "get_content_object", { id: DRAFT_BATCH }))).toBe(true);
+    const batchList = await mcp(`${BATCH}/v1/mcp`, "list_content_objects", { status: "all", limit: 100 });
+    expect(batchList.text).toContain(DRAFT_SIB);
+    expect(batchList.text).toContain(DRAFT_BATCH);
+
+    const users = await mcp(`${SEM}/v1/mcp`, "list_users", { limit: 100 });
+    expect(users.text).toContain(U1);
+    expect(users.text).not.toContain(U2);
+    expect(users.text).not.toContain(U0);
+    expect(mcpErr(await mcp(`${SEM}/v1/mcp`, "get_user", { id: U2 }))).toBe(true);
+    expect(mcpErr(await mcp(`${SEM}/v1/mcp`, "get_user", { id: U1 }))).toBe(false);
+    expect(mcpErr(await mcp(`${SEM}/v1/mcp`, "update_user", { id: U2, displayName: "Hijack" }))).toBe(true);
+    expect(mcpErr(await mcp(`${SEM}/v1/mcp`, "revoke_user_sessions", { id: U2 }))).toBe(true);
+
+    const tickets = await mcp(`${SEM}/v1/mcp`, "list_tickets", {});
+    expect(tickets.text).toContain(`ticket-sem1-${suffix}`);
+    expect(tickets.text).not.toContain(`ticket-sem2-${suffix}`);
+    expect(tickets.text).not.toContain(`ticket-sem0-${suffix}`);
+    expect(mcpErr(await mcp(`${SEM}/v1/mcp`, "get_ticket", { id: `ticket-sem2-${suffix}` }))).toBe(true);
+    expect(mcpErr(await mcp(`${SEM}/v1/mcp`, "update_ticket", { id: `ticket-sem2-${suffix}`, reply: "hijack" }))).toBe(true);
+
+    const invites = await mcp(`${SEM}/v1/mcp`, "list_invites", {});
+    expect(invites.text).toContain(`invite-sem1-${suffix}`);
+    expect(invites.text).not.toContain(`invite-sem2-${suffix}`);
+    expect(mcpErr(await mcp(`${SEM}/v1/mcp`, "create_invite", { semesterId: SIB }))).toBe(true);
+    expect(mcpErr(await mcp(`${SEM}/v1/mcp`, "revoke_invite", { id: `invite-sem2-${suffix}` }))).toBe(true);
+
+    const grants = await mcp(`${SEM}/v1/mcp`, "list_staff_grants", {});
+    expect(grants.text).toContain(`grant-sem1-${suffix}`);
+    expect(grants.text).not.toContain(`grant-sem2-${suffix}`);
+    expect(grants.text).not.toContain(`grant-b1-${suffix}`);
+    expect(mcpErr(await mcp(`${SEM}/v1/mcp`, "grant_staff", { userId: U0, role: "content_admin", cohortId: B1 }))).toBe(true);
+    expect(mcpErr(await mcp(`${SEM}/v1/mcp`, "grant_staff", { userId: U0, role: "content_admin", cohortId: B1, semesterId: SIB }))).toBe(true);
+    expect(mcpErr(await mcp(`${SEM}/v1/mcp`, "revoke_staff_grant", { id: `grant-sem2-${suffix}` }))).toBe(true);
+    expect(mcpErr(await mcp(`${SEM}/v1/mcp`, "create_semester", { cohortId: B1, slug: "s11" }))).toBe(true);
+
+    expect(mcpErr(await mcp(`${SEM}/v1/mcp`, "decide_access_request", { id: `req-sem-mcp2-${suffix}`, decision: "approve", semesterId: SIB }))).toBe(true);
+    const approve = await mcp(`${SEM}/v1/mcp`, "decide_access_request", { id: `req-sem-mcp-${suffix}`, decision: "approve" });
+    expect(mcpErr(approve)).toBe(false);
+    expect(approve.text).toContain(S1);
   });
 });

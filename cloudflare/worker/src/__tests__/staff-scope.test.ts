@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actorScopeFrom, isMissingUserCohortsTable, parseGrantInput, targetIsCohortMember, usersCohortPredicate } from "../staff-scope";
+import { actorScopeFrom, confinePairsToNamed, isMissingUserCohortsTable, namedPairCovers, parseGrantInput, targetIsCohortMember, usersCohortPredicate } from "../staff-scope";
 
 const batchAdmin = actorScopeFrom({ legacyRole: "student", grants: [{ cohortId: "2026", role: "batch_admin" }] });
 const contentAdmin = actorScopeFrom({ legacyRole: "student", grants: [{ cohortId: "2026", role: "content_admin" }] });
@@ -154,5 +154,55 @@ describe("grant target membership", () => {
   it("a pre-membership instance answers from the mirror alone", async () => {
     expect(await targetIsCohortMember(fakeDb(null, "2026"), "u1", "2026")).toBe(true);
     expect(await targetIsCohortMember(fakeDb(null, "2027"), "u1", "2026")).toBe(false);
+  });
+});
+
+
+describe("named workspace pair intersection", () => {
+  const namedSem = { cohortId: "2026", semesterId: "2026-s1" };
+  const namedBatch = { cohortId: "2026", semesterId: null };
+
+  it("confines a global actor to the named pair, batch or semester", () => {
+    expect(confinePairsToNamed(null, namedSem)).toEqual([namedSem]);
+    expect(confinePairsToNamed(null, namedBatch)).toEqual([namedBatch]);
+    expect(confinePairsToNamed(null, null)).toBeNull();
+  });
+
+  it("narrows whole-batch to the named semester, keeps the same semester, drops siblings", () => {
+    expect(confinePairsToNamed([{ cohortId: "2026", semesterId: null }], namedSem)).toEqual([namedSem]);
+    expect(confinePairsToNamed([{ cohortId: "2026", semesterId: "2026-s1" }], namedSem)).toEqual([namedSem]);
+    expect(confinePairsToNamed([{ cohortId: "2026", semesterId: "2026-s2" }], namedSem)).toEqual([]);
+    expect(confinePairsToNamed([{ cohortId: "2027", semesterId: null }], namedSem)).toEqual([]);
+  });
+
+  it("a named batch never widens a semester pair to the whole batch", () => {
+    expect(confinePairsToNamed([{ cohortId: "2026", semesterId: "2026-s1" }], namedBatch))
+      .toEqual([{ cohortId: "2026", semesterId: "2026-s1" }]);
+  });
+
+  it("batch-wide rows belong to the batch workspace, not a named semester", () => {
+    expect(namedPairCovers(namedSem, "2026", "2026-s1")).toBe(true);
+    expect(namedPairCovers(namedSem, "2026", "2026-s2")).toBe(false);
+    expect(namedPairCovers(namedSem, "2026", null)).toBe(false);
+    expect(namedPairCovers(namedBatch, "2026", null)).toBe(true);
+    expect(namedPairCovers(namedBatch, "2026", "2026-s2")).toBe(true);
+    expect(namedPairCovers(null, "2027", null)).toBe(true);
+  });
+
+  it("pair/users filters intersect the named pair instead of replacing the tier", () => {
+    const semAdmin = actorScopeFrom({
+      legacyRole: "student",
+      grants: [{ cohortId: "2026", semesterId: "2026-s1", role: "batch_admin" }],
+    });
+    // Naming only the batch keeps the grant's slice.
+    const batchNamed = semAdmin.pairFilterFor("co.cohort_id", "co.semester_id", "2026", "manage", namedBatch);
+    expect(batchNamed.ok && batchNamed.params).toEqual(["2026", "2026-s1"]);
+    // Naming the sibling semester is outside the tier: refused.
+    expect(semAdmin.pairFilterFor("co.cohort_id", "co.semester_id", "2026", "manage",
+      { cohortId: "2026", semesterId: "2026-s2" })).toEqual({ ok: false });
+    // A selector naming another batch beside the workspace refuses.
+    expect(instance.pairFilterFor("co.cohort_id", "co.semester_id", "2027", "manage", namedSem)).toEqual({ ok: false });
+    const users = instance.usersFilterFor("2026", "2026", true, "manage", namedSem);
+    expect(users.ok && users.params).toContain("2026-s1");
   });
 });

@@ -161,6 +161,17 @@ export interface Env {
    *  builds a cache key or a storage prefix, so a semester's entries can never
    *  be answered with another semester's bytes. */
   SEMESTER?: string | null;
+  /** The workspace was named in the URL (`/c/<batch>/…` or ?cohort=):
+   *  lists/by-id/body confine to that batch even for a super admin. */
+  WORKSPACE_NAMED?: boolean;
+  /** The semester was named in the URL (`/c/<batch>/s/<semester>/…`),
+   *  distinct from SEMESTER falling back to the reader's own pointer:
+   *  only this confines the named workspace to one semester slice. */
+  WORKSPACE_SEMESTER_NAMED?: boolean;
+  /** The named semester id when WORKSPACE_SEMESTER_NAMED, else null.
+   *  Kept apart from SEMESTER so rebinding the bucket to a row's own
+   *  slice (rebindScope) cannot rewrite which semester was named. */
+  WORKSPACE_SEMESTER?: string | null;
   /** The batch-wide view of `CONTENT`, bound only when the request is scoped to
    *  a semester. `CONTENT` is the semester's prefix; this is the batch's. The
    *  manifest builder needs both, because a reader in a semester sees the

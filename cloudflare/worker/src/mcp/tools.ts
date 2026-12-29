@@ -27,7 +27,7 @@ import { collectListedObjects, deleteUpload, listUploads, readUpload, stageUploa
 import { imageDimensions, imageTooLargeMessage, imageDisplayAdvisory } from "../image-probe";
 import { DEFAULT_COHORT } from "../tenant";
 import { readInstanceOverviewCounts, readMcpContentPage, readMcpTicketPage } from "../admin-reads";
-import { contentCohortColumn, pairClause, ticketScopePredicate, type ScopePair } from "../staff-scope";
+import { confinePairsToNamed, contentCohortColumn, namedPairCovers, pairClause, ticketScopePredicate, type ScopePair } from "../staff-scope";
 
 /** The cohort the calling request belongs to, bound by the scope seam from
  *  the token owner's memberships/grants. The MCP server runs inside the
@@ -92,6 +92,37 @@ export function workspaceIsExplicit(ctx: McpCtx): boolean {
 /** The workspace was named in the URL: confine to that batch. */
 export function workspaceIsNamed(ctx: McpCtx): boolean {
   return (ctx.env as { WORKSPACE_NAMED?: boolean } | undefined)?.WORKSPACE_NAMED === true;
+}
+
+/** The named semester (`/c/<batch>/s/<semester>/…`), or null in a
+ *  batch workspace / on the instance door. `ctx.semesterId` alone
+ *  cannot spell this: in a batch-only workspace it carries the
+ *  reader's own active/enrolled fallback, which must not slice the
+ *  batch workspace. */
+export function namedWorkspaceSemester(ctx: McpCtx): string | null {
+  const env = ctx.env as { WORKSPACE_SEMESTER_NAMED?: boolean; WORKSPACE_SEMESTER?: string | null } | undefined;
+  return workspaceIsNamed(ctx) && env?.WORKSPACE_SEMESTER_NAMED
+    ? env.WORKSPACE_SEMESTER ?? ctx.semesterId ?? null
+    : null;
+}
+
+/** The workspace pair the URL named: whole batch, or one semester
+ *  slice of it. Null on the pathless instance door. Every MCP list,
+ *  by-id and body check intersects with this pair — confinement,
+ *  never a grant (staff-scope.ts confinePairsToNamed). */
+export function namedWorkspacePair(ctx: McpCtx): ScopePair | null {
+  return workspaceIsNamed(ctx)
+    ? { cohortId: cohortOf(ctx.env as { COHORT?: string }), semesterId: namedWorkspaceSemester(ctx) }
+    : null;
+}
+
+/** Refuse a body/row semester outside the named slice: a sibling, or
+ *  the batch-wide null spelling inside a named semester. */
+export function refuseOutsideNamedSemester(ctx: McpCtx, semesterId: string | null | undefined, what: string): void {
+  const named = namedWorkspaceSemester(ctx);
+  if (named && semesterId !== named) {
+    throw new ToolError(`${what} is outside the named workspace (${cohortOf(ctx.env as { COHORT?: string })}/s/${named}). Name that semester's workspace, the batch workspace, or use the pathless instance door.`);
+  }
 }
 
 /** A usable http(s) origin, or undefined. The opaque-origin spelling
@@ -189,10 +220,10 @@ function contentShelfClause(
   cohortColumn = contentCohortColumn(cohortColumn);
   if (ctx.scope === "admin") {
     // A named workspace confines even a super admin's shelf to that
-    // batch; pathless is the instance/global read door.
-    return workspaceIsNamed(ctx)
-      ? { clause: ` AND ${cohortColumn} = ?`, params: [cohortOf(ctx.env as { COHORT?: string })] }
-      : { clause: "", params: [] };
+    // batch — and a named semester to that slice, batch-wide rows
+    // staying in the batch workspace; pathless is the instance door.
+    const named = namedWorkspacePair(ctx);
+    return named ? pairClause([named], cohortColumn, semesterColumn) : { clause: "", params: [] };
   }
   const ownConfine = isLegacyGlobalAuthor(ctx)
     ? { clause: "", params: [] as string[] }
@@ -207,9 +238,11 @@ function contentShelfClause(
     : ctx.publishBatches?.length
       ? { clause: ` AND ${cohortColumn} IN (${ctx.publishBatches.map(() => "?").join(", ")})`, params: [...ctx.publishBatches] }
       : null;
-  if (!publish) return { clause: ` AND ${own.sql}`, params: own.params };
+  const named = namedWorkspacePair(ctx);
+  const namedClause = named ? pairClause([named], cohortColumn, semesterColumn) : { clause: "", params: [] as string[] };
+  if (!publish) return { clause: ` AND ${own.sql}${namedClause.clause}`, params: [...own.params, ...namedClause.params] };
   const shelf = publish.clause.replace(/^ AND /, "");
-  return { clause: ` AND (${own.sql} OR ${shelf})`, params: [...own.params, ...publish.params] };
+  return { clause: ` AND (${own.sql} OR ${shelf})${namedClause.clause}`, params: [...own.params, ...publish.params, ...namedClause.params] };
 }
 
 /** The slice get_instance_overview counts: everything for an instance
@@ -217,12 +250,11 @@ function contentShelfClause(
  *  for a plain author — never another batch's totals. */
 function overviewScopeClause(ctx: McpCtx): { clause: string; params: unknown[] } {
   if (ctx.scope === "admin") {
-    return workspaceIsNamed(ctx)
-      ? { clause: ` AND ${contentCohortColumn("cohort_id")} = ?`, params: [cohortOf(ctx.env as { COHORT?: string })] }
-      : { clause: "", params: [] };
+    const named = namedWorkspacePair(ctx);
+    return named ? pairClause([named], contentCohortColumn("cohort_id"), "semester_id") : { clause: "", params: [] };
   }
   if (ctx.publishPairs !== undefined && ctx.publishPairs !== null && ctx.publishPairs.length) {
-    return pairClause(ctx.publishPairs, contentCohortColumn("cohort_id"), "semester_id");
+    return pairClause(confinePairsToNamed(ctx.publishPairs, namedWorkspacePair(ctx)), contentCohortColumn("cohort_id"), "semester_id");
   }
   if (ctx.publishBatches?.length) {
     return { clause: ` AND ${contentCohortColumn("cohort_id")} IN (${ctx.publishBatches.map(() => "?").join(", ")})`, params: [...ctx.publishBatches] };
@@ -241,6 +273,13 @@ export async function resolveSemester(ctx: McpCtx, cohort: string, requested: un
     throw new ToolError("semesterId must be a string");
   }
   const wanted = typeof requested === "string" && requested.trim() ? requested.trim().toLowerCase() : ctx.semesterId ?? null;
+  // Inside a named semester a body semester may only restate it: a
+  // sibling (or an explicit batch-wide null) would stamp the pack
+  // outside the slice the URL named. Absent defaults to the named
+  // semester via ctx.semesterId, so it lands inside.
+  if (requested !== undefined && requested !== "") {
+    refuseOutsideNamedSemester(ctx, typeof requested === "string" && requested.trim() ? requested.trim().toLowerCase() : null, "That semester");
+  }
   // A semester-bound author creates only inside their slice: naming a
   // sibling semester (or none, for a batch-wide pack) is refused here,
   // before any row is stamped with it.
@@ -285,15 +324,13 @@ export function requireWholeBatchPublish(ctx: McpCtx, actionName: string = "This
  *  tier). Returns the ticket cohort predicate for list/by-id queries. */
 function requireTicketScope(ctx: McpCtx, actionName: string): { clause: string; params: string[] } {
   if (ctx.scope === "admin") {
-    return workspaceIsNamed(ctx)
-      ? ticketScopePredicate([{ cohortId: cohortOf(ctx.env as { COHORT?: string }), semesterId: null }])
-      : ticketScopePredicate(null);
+    return ticketScopePredicate(confinePairsToNamed(null, namedWorkspacePair(ctx)));
   }
   if (ctx.publishPairs !== undefined && ctx.publishPairs !== null) {
     if (!ctx.publishPairs.length) {
       throw new ToolError(`${actionName} requires an instance admin or a batch_admin grant (current scope: '${ctx.scope}').`);
     }
-    return ticketScopePredicate(ctx.publishPairs);
+    return ticketScopePredicate(confinePairsToNamed(ctx.publishPairs, namedWorkspacePair(ctx)));
   }
   if (!ctx.publishBatches?.length) {
     throw new ToolError(`${actionName} requires an instance admin or a batch_admin grant (current scope: '${ctx.scope}').`);
@@ -585,12 +622,11 @@ async function loadOwnedObject(ctx: McpCtx, id: unknown, allowPublished = false,
   if (!obj) throw new ToolError("Content object not found");
   if (ctx.scope === "admin") {
     // A named workspace confines a super admin's by-id access to
-    // that batch, indistinguishably from missing; pathless is the
-    // instance/global door.
-    if (workspaceIsNamed(ctx)) {
-      const rowCohort = typeof obj.cohort_id === "string" && obj.cohort_id.trim() ? obj.cohort_id.trim() : DEFAULT_COHORT;
-      if (rowCohort !== cohortOf(ctx.env as { COHORT?: string })) throw new ToolError("Content object not found");
-    }
+    // that batch — a named semester to that slice — indistinguishably
+    // from missing; pathless is the instance/global door.
+    const rowCohort = typeof obj.cohort_id === "string" && obj.cohort_id.trim() ? obj.cohort_id.trim() : DEFAULT_COHORT;
+    const rowSemester = typeof obj.semester_id === "string" && obj.semester_id.trim() ? obj.semester_id.trim() : null;
+    if (!namedPairCovers(namedWorkspacePair(ctx), rowCohort, rowSemester)) throw new ToolError("Content object not found");
     return obj;
   }
   const isOwner = obj.created_by === ctx.userId;
@@ -600,7 +636,15 @@ async function loadOwnedObject(ctx: McpCtx, id: unknown, allowPublished = false,
   // them is a regression, not a boundary. Read-only on purpose — the
   // bytes live under the old cohort's prefix, which a request acting
   // for the new one cannot write.
-  if (mode === "read" && isOwner) return obj;
+  if (mode === "read" && isOwner) {
+    // The owner exception does not escape a named workspace: inside
+    // `/c/<batch>/s/<semester>/…` even one's own sibling/batch-wide
+    // pack is outside the slice the URL named.
+    const ownCohort = typeof obj.cohort_id === "string" && obj.cohort_id.trim() ? obj.cohort_id.trim() : DEFAULT_COHORT;
+    const ownSemester = typeof obj.semester_id === "string" && obj.semester_id.trim() ? obj.semester_id.trim() : null;
+    if (!namedPairCovers(namedWorkspacePair(ctx), ownCohort, ownSemester)) throw new ToolError("Content object not found");
+    return obj;
+  }
   // A row predating the cohort column reads as the default cohort, the
   // column's own default; a NULL semester is batch-wide, which only a
   // whole-batch pair covers.
@@ -2135,9 +2179,11 @@ export const TOOLS: ToolDef[] = [
       } else if (mineOnly) {
         where.push("co.created_by = ?");
         params.push(ctx.userId);
-        if (workspaceIsNamed(ctx)) {
-          where.push("co.cohort_id = ?");
-          params.push(cohortOf(ctx.env as { COHORT?: string }));
+        const named = namedWorkspacePair(ctx);
+        if (named) {
+          const clause = pairClause([named], contentCohortColumn("co.cohort_id"), "co.semester_id");
+          where.push(clause.clause.replace(/^ AND /, ""));
+          params.push(...clause.params);
         }
       } else if (workspaceIsNamed(ctx)) {
         const shelf = contentShelfClause(ctx, "co.cohort_id", "co.semester_id", "co.created_by");
@@ -2152,6 +2198,10 @@ export const TOOLS: ToolDef[] = [
         where.push("co.cohort_id = ?"); params.push(args.cohortId);
       }
       if (typeof args?.semesterId === "string" && args.semesterId) {
+        // Inside a named semester the selector may only restate it.
+        if (namedWorkspaceSemester(ctx) && args.semesterId !== namedWorkspaceSemester(ctx)) {
+          throw new ToolError("That semester is outside the named workspace.");
+        }
         if (args.semesterId === "batch") where.push("co.semester_id IS NULL");
         else { where.push("co.semester_id = ?"); params.push(args.semesterId); }
       }

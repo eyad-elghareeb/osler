@@ -26,6 +26,15 @@
 import { cohortOf } from "./tenant";
 
 export const COHORT_ECHO_HEADER = "x-osler-cohort";
+/** The named semester slice a read answered for, when the URL named
+ *  one (`/c/<batch>/s/<semester>/…`): the cohort echo alone would
+ *  claim the whole batch over a semester-confined answer. Absent in
+ *  a batch workspace and on the instance door. */
+export const SEMESTER_ECHO_HEADER = "x-osler-semester";
+
+export function semesterEchoFor(env: { WORKSPACE_SEMESTER_NAMED?: boolean; WORKSPACE_SEMESTER?: string | null }): string | null {
+  return env.WORKSPACE_SEMESTER_NAMED ? env.WORKSPACE_SEMESTER ?? null : null;
+}
 
 /** Every cohort's rows, on purpose: the staff cross-cohort view. */
 export const ALL_COHORTS = "all";

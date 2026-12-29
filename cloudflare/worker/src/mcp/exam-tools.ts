@@ -13,7 +13,8 @@
 import { handleExamAdminRoutes, type ExamRouteCtx } from "../exams";
 import { parseOptionalEnum } from "../core";
 import { readJson } from "../http";
-import { ToolError, validOrigin, workspaceIsNamed, type McpCtx, type ToolDef } from "./tools";
+import { ToolError, namedWorkspacePair, validOrigin, workspaceIsNamed, type McpCtx, type ToolDef } from "./tools";
+import { confinePairsToNamed } from "../staff-scope";
 
 const str = (description: string) => ({ type: "string", description });
 
@@ -100,9 +101,14 @@ function examRouteCtx(ctx: McpCtx, request: Request): ExamRouteCtx {
     actorBatches: workspaceIsNamed(ctx)
       ? [String((ctx.env as any).COHORT ?? "default")]
       : ctx.publishBatches ?? null,
-    actorPairs: workspaceIsNamed(ctx)
-      ? [{ cohortId: String((ctx.env as any).COHORT ?? "default"), semesterId: ctx.semesterId ?? null }]
-      : ctx.scope === "admin" ? null : ctx.publishPairs ?? undefined,
+    // Intersect, never replace: a named semester slices a super
+    // admin, a named batch alone does not slice by the reader's own
+    // fallback semester, and a semester admin naming only the batch
+    // stays in their grant's slice.
+    actorPairs: confinePairsToNamed(
+      ctx.scope === "admin" ? null : ctx.publishPairs ?? undefined,
+      namedWorkspacePair(ctx),
+    ) ?? undefined,
     semester: ctx.semesterId ?? null,
     cohort: (ctx.env as any).COHORT ?? undefined,
     json: (body, status = 200) => Response.json(body, { status }),
