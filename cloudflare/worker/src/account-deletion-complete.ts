@@ -141,6 +141,7 @@ async function completePersistedAccountDeletionSteps(env: Env, intent: AccountDe
         ["plugin_sources", "DELETE FROM plugin_sources WHERE user_id = ?", [userId]],
         ["anki_export_reservations", "DELETE FROM anki_export_reservations WHERE user_id = ?", [userId]],
         ["anki_export_counters", "DELETE FROM anki_export_counters WHERE user_id = ?", [userId]],
+        ["anki_exported_identities", "DELETE FROM anki_exported_identities WHERE user_id = ?", [userId]],
         ["access_requests", "DELETE FROM access_requests WHERE lower(email) = ?", [String(deletion.email ?? "").toLowerCase()]],
         // Authorship pointers on rows that outlive the account: null the
         // pointer, keep the row (an invite/bank/batch is instance history,

@@ -123,7 +123,8 @@ beforeEach(async () => {
   __setWorkerPlanForTests(false, 0, ACCESS_OPEN, EMPTY_COHORTS, new Set(), null, EMPTY_BILLING, undefined as any, structuredClone(DEFAULT_PLUGIN_SETTINGS));
   for (const table of [
     "plugin_deliveries", "plugin_webhooks", "plugin_data", "plugin_installs", "plugin_sources",
-    "anki_export_reservations", "anki_export_counters", "progress_documents", "question_banks", "bank_test",
+    "anki_export_reservations", "anki_export_counters", "anki_exported_identities",
+    "progress_documents", "question_banks", "bank_test",
   ]) {
     await db().prepare(`DROP TABLE IF EXISTS ${table}`).run();
   }
@@ -234,7 +235,7 @@ describe("plugin installs", () => {
 });
 
 describe("Anki export", () => {
-  it("previews, reserves, completes once, and counts only new cards", async () => {
+  it("previews, reserves, and counts new cards at delivery, not on attestation", async () => {
     await installAnki();
     const refs = [
       { kind: "question", uid: "cardio-ecg", id: "q1" },
@@ -270,14 +271,53 @@ describe("Anki export", () => {
     const complete = await jsonOf(await handleAnkiRoutes(ctx(`/v1/anki/reservations/${reserve.body.reservationId}/complete`, {
       method: "POST", body: JSON.stringify({ outcomes, final: true }),
     })));
-    expect(complete.body.countedFree).toBe(1);
+    // Reserve already delivered the fields, so all 3 fresh cards counted
+    // then; complete only records outcomes and counts nothing more.
+    expect(complete.body.countedFree).toBe(0);
     // Idempotent: completing again does not double-count.
     const again = await jsonOf(await handleAnkiRoutes(ctx(`/v1/anki/reservations/${reserve.body.reservationId}/complete`, {
       method: "POST", body: JSON.stringify({ outcomes, final: true }),
     })));
     expect(again.body.countedFree).toBe(0);
     const status = await jsonOf(await handleAnkiRoutes(ctx("/v1/anki/status")));
-    expect(status.body.usage.freeUsed).toBe(1);
+    expect(status.body.usage.freeUsed).toBe(3);
+    // Re-exporting the same cards is free: the server ledger knows them.
+    const againReserve = await jsonOf(await handleAnkiRoutes(ctx("/v1/anki/reserve", {
+      method: "POST", body: JSON.stringify({ refs }),
+    })));
+    expect(againReserve.status).toBe(200);
+    const after = await jsonOf(await handleAnkiRoutes(ctx("/v1/anki/status")));
+    expect(after.body.usage.freeUsed).toBe(3);
+  });
+
+  it("a forged existing list and an abandoned reservation cannot mint quota", async () => {
+    const settings = structuredClone(DEFAULT_PLUGIN_SETTINGS);
+    settings.anki.freeDaily = 2;
+    __setWorkerPlanForTests(false, 0, ACCESS_OPEN, EMPTY_COHORTS, new Set(), null, EMPTY_BILLING, undefined as any, settings);
+    await installAnki();
+    const refs = [
+      { kind: "question", uid: "cardio-ecg", id: "q1" },
+      { kind: "question", uid: "cardio-ecg", id: "q2" },
+    ];
+    const preview = await jsonOf(await handleAnkiRoutes(ctx("/v1/anki/preview", {
+      method: "POST", body: JSON.stringify({ refs }),
+    })));
+    // Claim every card is already in Anki: the server must ignore that.
+    const forged = preview.body.notesMeta.map((n: any) => n.identity);
+    const reserve = await jsonOf(await handleAnkiRoutes(ctx("/v1/anki/reserve", {
+      method: "POST", body: JSON.stringify({ refs, existingIdentities: forged }),
+    })));
+    expect(reserve.status).toBe(200);
+    expect(reserve.body.notes).toHaveLength(2);
+    // Never complete. The daily quota is still spent, so a new card refuses.
+    const status = await jsonOf(await handleAnkiRoutes(ctx("/v1/anki/status")));
+    expect(status.body.usage.freeUsed).toBe(2);
+    expect(status.body.usage.freeRemaining).toBe(0);
+    const more = await jsonOf(await handleAnkiRoutes(ctx("/v1/anki/reserve", {
+      method: "POST",
+      body: JSON.stringify({ refs: [{ kind: "flashcard", uid: "flash-ecg", id: "c1" }], existingIdentities: forged }),
+    })));
+    expect(more.status).toBe(409);
   });
 
   it("builds an immediate .apkg with MCQ/Written models and media", async () => {
@@ -445,6 +485,33 @@ describe("plugin governance negatives", () => {
     // Another student cannot see or test it.
     const other = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/osler.webhooks/webhooks", {}, "student-2")));
     expect(other.status).toBe(404);
+  });
+
+  it("disabling a plugin stops queued webhook deliveries", async () => {
+    const { install } = await installOfficial("osler.webhooks");
+    expect(install.status).toBe(201);
+    const created = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/osler.webhooks/webhooks", {
+      method: "POST",
+      body: JSON.stringify({ url: "https://hooks.example.com/osler", events: ["anki.exported"] }),
+    })));
+    expect(created.status).toBe(201);
+    // Queue a delivery directly, then disable the plugin before it sends.
+    await db().prepare(
+      `INSERT INTO plugin_deliveries (id, webhook_id, install_id, user_id, plugin_id, event, payload_json, status, attempts, next_at, created_at)
+       SELECT 'delivery-1', id, install_id, user_id, plugin_id, 'anki.exported', '{}', 'pending', 0, 0, 0
+         FROM plugin_webhooks WHERE id = ?`,
+    ).bind(created.body.webhook.id).run();
+    const disabled = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/osler.webhooks", {
+      method: "PATCH", body: JSON.stringify({ enabled: false }),
+    })));
+    expect(disabled.status).toBe(200);
+    const { processPluginDeliveries } = await import("../plugins");
+    const delivered = await processPluginDeliveries(ctx("/v1/plugins").env, 20);
+    expect(delivered).toBe(0);
+    const row = await db().prepare("SELECT status, last_error FROM plugin_deliveries WHERE id = 'delivery-1'")
+      .first<{ status: string; last_error: string }>();
+    expect(row?.status).toBe("dead");
+    expect(row?.last_error).toContain("disabled");
   });
 
   it("expired reservation cannot complete or download", async () => {
