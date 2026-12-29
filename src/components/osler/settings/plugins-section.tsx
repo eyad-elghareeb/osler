@@ -4,6 +4,7 @@ import * as React from "react";
 import { Blocks, CheckCircle2, Download, Loader2, PlugZap, RefreshCw, Trash2 } from "lucide-react";
 
 import { useI18n } from "@/components/osler/i18n-provider";
+import { dateLocale } from "@/lib/osler/i18n";
 import { SectionHeading } from "@/components/osler/ui-primitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -191,7 +192,7 @@ export function PluginsSettingsSection() {
               {t("anki.limits", {
                 free: ankiStatus.usage.freeRemaining,
                 paid: ankiStatus.usage.paidRemaining,
-                reset: new Date(ankiStatus.usage.resetAt).toLocaleString(),
+                reset: new Date(ankiStatus.usage.resetAt).toLocaleString(dateLocale(lang)),
               })}
             </p>
           ) : null}

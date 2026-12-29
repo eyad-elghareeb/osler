@@ -4,6 +4,7 @@ import * as React from "react";
 import { Download, Loader2, MonitorSmartphone, RefreshCw } from "lucide-react";
 
 import { useI18n } from "@/components/osler/i18n-provider";
+import { dateLocale } from "@/lib/osler/i18n";
 import { Button } from "@/components/ui/button";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -40,7 +41,7 @@ export function AnkiExportDialog({
   verifyTracker?: boolean;
   resolution?: "override" | "accumulate";
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { toast } = useToast();
   const [preview, setPreview] = React.useState<AnkiPreview | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -214,7 +215,7 @@ export function AnkiExportDialog({
                   {t("anki.limits", {
                     free: preview.usage.freeRemaining,
                     paid: preview.usage.paidRemaining,
-                    reset: new Date(preview.usage.resetAt).toLocaleString(),
+                    reset: new Date(preview.usage.resetAt).toLocaleString(dateLocale(lang)),
                   })}
                 </div>
                 {preview.excluded.length > 0 ? (
