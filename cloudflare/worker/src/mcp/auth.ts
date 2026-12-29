@@ -11,6 +11,7 @@
 
 import { effectiveRole, isStaffRole, parseScopes } from "../roles";
 import { loadActorScope } from "../staff-scope";
+import { bindingFromRow, UNBOUND, type TokenBinding } from "./token-binding";
 
 export const TOKEN_PREFIX = "osler_mcp_";
 
@@ -100,6 +101,9 @@ export interface TokenAuthResult {
   /** Legacy global content_admin: authorPairs is null (every batch),
    *  publishPairs stays [] (no publish tier anywhere). */
   isGlobalAuthor: boolean;
+  /** Cohort/semester/permissions binding minted onto this token
+   *  (migration 0077). UNBOUND for legacy tokens. */
+  binding: TokenBinding;
 }
 
 function b64url(bytes: ArrayBuffer | Uint8Array): string {
@@ -150,9 +154,10 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
   const raw = bearerToken(request);
   if (!raw || !raw.startsWith(TOKEN_PREFIX)) return null;
   const tokenHash = await sha256B64Url(raw);
-  const lookup = (withMembership: boolean, withDeletionGuard = true) =>
+  const lookup = (withMembership: boolean, withDeletionGuard = true, withBinding = true) =>
     env.DB.prepare(
       "SELECT t.id AS token_id, t.scopes, t.expires_at, t.revoked_at, u.id, u.username, u.display_name, u.role, u.cohort_id, u.sync_shard," +
+        (withBinding ? " t.cohort_id AS token_cohort_id, t.semester_id AS token_semester_id, t.permissions AS token_permissions," : "") +
         " (SELECT group_concat(scope) FROM user_scopes WHERE user_id = u.id) AS _scopes" +
         (withMembership
           ? ", (SELECT cohort_id FROM user_cohorts WHERE user_id = u.id AND left_at IS NULL ORDER BY is_primary DESC LIMIT 1) AS membership_cohort_id"
@@ -166,6 +171,15 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
   try {
     row = await lookup(true);
   } catch (error) {
+    // Pre-0077 database: no binding columns yet — every token there is
+    // unbound by construction, so retry without them.
+    if (/no such column: t\.(cohort_id|semester_id|permissions)/i.test(String(error))) {
+      try { row = await lookup(true, true, false); }
+      catch (error2) {
+        if (!/no such (table|column)/i.test(String(error2))) throw error2;
+        row = await lookup(false, false, false);
+      }
+    } else {
     // A database that has not applied the cohort chain has no user_cohorts;
     // the legacy column is then the only cohort there is. Any other failure
     // propagates — a broken read must not demote a token to invalid.
@@ -187,6 +201,7 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
         row = await lookup(false, false);
       }
     }
+    }
   }
   if (!row) return null;
   const t = nowMs();
@@ -207,16 +222,31 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
   // which global tier it is (publishPairs [] keeps publish closed).
   const authorPairs = actor ? (actor.isInstance || actor.isGlobalAuthor ? null : actor.authorPairs) : null;
   const isGlobalAuthor = !!actor?.isGlobalAuthor;
+  // Token binding (0077): intersect, never widen. A bound token loses
+  // instance/global reach and every pair outside its cohort/semester,
+  // even when its owner is a super admin — that is the point of
+  // handing an agent a batch-scoped credential.
+  const binding = bindingFromRow({ cohort_id: row.token_cohort_id, semester_id: row.token_semester_id, permissions: row.token_permissions });
+  const bound = binding.cohortId !== null;
+  const inBinding = (pair: { cohortId: string; semesterId: string | null }) =>
+    !bound || (pair.cohortId === binding.cohortId &&
+      (!binding.semesterId || pair.semesterId === binding.semesterId || pair.semesterId === null));
+  const effActorBatches = bound ? (actorBatches === null ? [binding.cohortId!] : actorBatches.filter((c) => c === binding.cohortId)) : actorBatches;
+  const effPublishBatches = bound && binding.semesterId ? [] : bound ? (publishBatches === null ? [binding.cohortId!] : publishBatches.filter((c) => c === binding.cohortId)) : publishBatches;
+  const effPublishPairs = bound ? (publishPairs === null ? [{ cohortId: binding.cohortId!, semesterId: binding.semesterId }] : publishPairs.filter(inBinding)) : publishPairs;
+  const effAuthorPairs = bound ? (authorPairs === null ? [{ cohortId: binding.cohortId!, semesterId: binding.semesterId }] : authorPairs.filter(inBinding)) : authorPairs;
+  const effIsInstance = bound ? false : !!actor?.isInstance;
+  const effGlobalAuthor = bound ? false : isGlobalAuthor;
   if (row.scopes === "student") {
-    return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.membership_cohort_id ?? row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope: "student", actorBatches, publishBatches, publishPairs, authorPairs, isInstance: !!actor?.isInstance, isGlobalAuthor };
+    return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: binding.cohortId ?? row.membership_cohort_id ?? row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope: "student", actorBatches: effActorBatches, publishBatches: effPublishBatches, publishPairs: effPublishPairs, authorPairs: effAuthorPairs, isInstance: effIsInstance, isGlobalAuthor: effGlobalAuthor, binding };
   }
   // Authoring needs staff power NOW: legacy tier or a live cohort grant.
   // A batch_admin's token is content_admin scope confined to their batch;
   // only a global instance admin holds the admin scope.
   if (!actor?.isStaff) return null;
   const scope: "admin" | "content_admin" =
-    actor.isInstance && (row.scopes === "admin" || row.scopes === "full_admin") ? "admin" : "content_admin";
-  return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: row.membership_cohort_id ?? row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope, actorBatches, publishBatches, publishPairs, authorPairs, isInstance: actor.isInstance, isGlobalAuthor };
+    effIsInstance && (row.scopes === "admin" || row.scopes === "full_admin") ? "admin" : "content_admin";
+  return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role, cohortId: binding.cohortId ?? row.membership_cohort_id ?? row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope, actorBatches: effActorBatches, publishBatches: effPublishBatches, publishPairs: effPublishPairs, authorPairs: effAuthorPairs, isInstance: effIsInstance, isGlobalAuthor: effGlobalAuthor, binding };
 }
 
 const nowMs = () => Date.now();

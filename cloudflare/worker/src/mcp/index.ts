@@ -15,6 +15,7 @@ import { safeParseJSON } from "../http";
 import { SERVER_NAME, SERVER_VERSION } from "./instructions";
 import { ERR_PARSE, handleRpc, MAX_BODY_BYTES } from "./rpc";
 import { validOrigin, type ContentDeleteClaim, type McpCtx } from "./tools";
+import { bindingFromRow, type TokenBinding } from "./token-binding";
 
 export { AccountDeletionRefused, deletionGuardSql, insertUnlessDeleting, TOKEN_PREFIX, verifyApiToken, touchToken, revokeApiTokens, revokePendingCredentials } from "./auth";
 export { SERVER_NAME, SERVER_VERSION };
@@ -141,7 +142,7 @@ export function createMcpCtx(args: {
   env: any & McpEnv;
   log: any;
   host: McpHost;
-  identity: { userId: string; username: string; tokenId: string; scope: TokenScope; role?: string | null; cohortId?: string | null; semesterId?: string | null; syncShard?: number | null; actorBatches?: string[] | null; publishBatches?: string[] | null; publishPairs?: import("../staff-scope").ScopePair[] | null; authorPairs?: import("../staff-scope").ScopePair[] | null; isInstance?: boolean; isGlobalAuthor?: boolean };
+  identity: { userId: string; username: string; tokenId: string; scope: TokenScope; role?: string | null; cohortId?: string | null; semesterId?: string | null; syncShard?: number | null; actorBatches?: string[] | null; publishBatches?: string[] | null; publishPairs?: import("../staff-scope").ScopePair[] | null; authorPairs?: import("../staff-scope").ScopePair[] | null; isInstance?: boolean; isGlobalAuthor?: boolean; binding?: import("./token-binding").TokenBinding; humanApprovalPregranted?: boolean };
   /** Response shape for this request (from the client's header). Omitted means
    *  the historical shape: text plus structuredContent. */
   responseMode?: McpCtx["responseMode"];
@@ -183,6 +184,8 @@ export function createMcpCtx(args: {
     authorPairs: identity.authorPairs ?? null,
     isInstance: !!identity.isInstance,
     isGlobalAuthor: !!identity.isGlobalAuthor,
+    binding: identity.binding,
+    humanApprovalPregranted: !!identity.humanApprovalPregranted,
     semesterId: auth.semesterId ?? (env as any).SEMESTER ?? null,
     log,
     ledger: mcpLedger,
@@ -337,7 +340,7 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     env: guardedEnv,
     log,
     host,
-    identity: { userId: auth.userId, username: auth.username, tokenId: auth.tokenId, scope: auth.scope, role: auth.role, cohortId: env.COHORT ?? auth.cohortId, semesterId: env.SEMESTER ?? null, syncShard: auth.syncShard, actorBatches: auth.actorBatches, publishBatches: auth.publishBatches, publishPairs: auth.publishPairs, authorPairs: auth.authorPairs, isInstance: auth.isInstance, isGlobalAuthor: auth.isGlobalAuthor },
+    identity: { userId: auth.userId, username: auth.username, tokenId: auth.tokenId, scope: auth.scope, role: auth.role, cohortId: env.COHORT ?? auth.cohortId, semesterId: env.SEMESTER ?? null, syncShard: auth.syncShard, actorBatches: auth.actorBatches, publishBatches: auth.publishBatches, publishPairs: auth.publishPairs, authorPairs: auth.authorPairs, isInstance: auth.isInstance, isGlobalAuthor: auth.isGlobalAuthor, binding: auth.binding },
     // Opt-in only: a client that sends nothing gets exactly what it got before
     // this existed. An unrecognised value is ignored rather than refused.
     responseMode: headerResponseMode(request),
@@ -363,15 +366,25 @@ export interface ApiTokenView {
   lastUsedAt: number | null;
   expiresAt: number | null;
   revokedAt: number | null;
+  /** Cohort/semester/permission binding; nulls = legacy unbound. */
+  cohortId: string | null;
+  semesterId: string | null;
+  permissions: string[] | null;
 }
 
 export async function listApiTokens(env: McpEnv, userId: string): Promise<ApiTokenView[]> {
-  const rows = await env.DB.prepare(
-    "SELECT id, name, prefix, scopes, created_at, last_used_at, expires_at, revoked_at FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC"
-  )
-    .bind(userId)
-    .all<any>();
-  return (rows.results ?? []).map((r) => ({
+  let rows: any;
+  try {
+    rows = await env.DB.prepare(
+      "SELECT id, name, prefix, scopes, created_at, last_used_at, expires_at, revoked_at, cohort_id, semester_id, permissions FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC"
+    ).bind(userId).all<any>();
+  } catch (e) {
+    if (!/no such column/i.test(String(e))) throw e;
+    rows = await env.DB.prepare(
+      "SELECT id, name, prefix, scopes, created_at, last_used_at, expires_at, revoked_at FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC"
+    ).bind(userId).all<any>();
+  }
+  return (rows.results ?? []).map((r: any) => ({
     id: r.id,
     name: r.name,
     prefix: r.prefix,
@@ -380,6 +393,7 @@ export async function listApiTokens(env: McpEnv, userId: string): Promise<ApiTok
     lastUsedAt: r.last_used_at ?? null,
     expiresAt: r.expires_at ?? null,
     revokedAt: r.revoked_at ?? null,
+    ...bindingFromRow(r),
   }));
 }
 
@@ -411,7 +425,8 @@ export async function mintApiToken(
   userRole: string,
   name: string,
   expiresInDays: number | null,
-  requestedScope: string = "content_admin"
+  requestedScope: string = "content_admin",
+  binding: TokenBinding = { cohortId: null, semesterId: null, permissions: null }
 ): Promise<{ view: ApiTokenView; token: string }> {
   const { token, prefix, tokenHash } = await generateApiToken();
   const tokenId = crypto.randomUUID();
@@ -432,16 +447,30 @@ export async function mintApiToken(
         ? requestedScope === "admin" && userRole === "admin" ? "admin" : "content_admin"
         : "student";
 
-  const minted = await insertUnlessDeleting((guard) =>
-    env.DB.prepare(`INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scopes, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`)
-      .bind(...(guard
-        ? [tokenId, userId, name.slice(0, 80), prefix, tokenHash, scope, t, expiresAt, userId]
-        : [tokenId, userId, name.slice(0, 80), prefix, tokenHash, scope, t, expiresAt]))
-      .run());
+  const bound = scope !== "student" ? binding : { cohortId: null, semesterId: null, permissions: null };
+  let minted: boolean;
+  try {
+    minted = await insertUnlessDeleting((guard) =>
+      env.DB.prepare(`INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scopes, created_at, expires_at, cohort_id, semester_id, permissions) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`)
+        .bind(...(guard
+          ? [tokenId, userId, name.slice(0, 80), prefix, tokenHash, scope, t, expiresAt, bound.cohortId, bound.semesterId, bound.permissions ? JSON.stringify(bound.permissions) : null, userId]
+          : [tokenId, userId, name.slice(0, 80), prefix, tokenHash, scope, t, expiresAt, bound.cohortId, bound.semesterId, bound.permissions ? JSON.stringify(bound.permissions) : null]))
+        .run());
+  } catch (e) {
+    // Pre-0077 database: a bound mint must refuse loudly, never mint unbound.
+    if (!/no such column/i.test(String(e))) throw e;
+    if (bound.cohortId || bound.permissions) throw new Error("Token binding needs migration 0077 on this instance");
+    minted = await insertUnlessDeleting((guard) =>
+      env.DB.prepare(`INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scopes, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`)
+        .bind(...(guard
+          ? [tokenId, userId, name.slice(0, 80), prefix, tokenHash, scope, t, expiresAt, userId]
+          : [tokenId, userId, name.slice(0, 80), prefix, tokenHash, scope, t, expiresAt]))
+        .run());
+  }
   if (!minted) throw new AccountDeletionRefused();
   return {
     token,
-    view: { id: tokenId, name: name.slice(0, 80), prefix, scope, createdAt: t, lastUsedAt: null, expiresAt, revokedAt: null },
+    view: { id: tokenId, name: name.slice(0, 80), prefix, scope, createdAt: t, lastUsedAt: null, expiresAt, revokedAt: null, cohortId: bound.cohortId, semesterId: bound.semesterId, permissions: bound.permissions },
   };
 }
 

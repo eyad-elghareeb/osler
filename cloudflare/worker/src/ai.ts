@@ -2146,7 +2146,7 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
       return json({ error: message, reason: consumed.reason }, 409, origin, log);
     }
 
-    const mcpCtx = createMcpCtx({ env, log, host: ctx.mcpHost, identity, origin });
+    const mcpCtx = createMcpCtx({ env, log, host: ctx.mcpHost, identity: { ...identity, humanApprovalPregranted: true }, origin });
     try {
       await ctx.auditLog(env, userId, "ai_assistant_tool", null, {
         assistant: true,
