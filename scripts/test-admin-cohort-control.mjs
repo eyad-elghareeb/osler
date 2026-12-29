@@ -72,6 +72,14 @@ check(control.includes("data-cohort-locked") && control.includes("admin.workspac
   "a cohort admin must see a locked batch identity, not no control");
 check(!control.includes("hidden md:flex"),
   "the switcher must be visible in the top bar on phones too");
+/* Phone geometry: search + account sit after the trigger (96px of chrome
+ * past its end edge), so a 288px end-anchored menu starts at vw-384 —
+ * off-screen at 375/360/320px, mirrored in RTL. The bar menu must anchor
+ * to the viewport under the top bar on phones and only hang from the
+ * trigger from sm up, where there is room. */
+check(control.includes("fixed inset-x-3 top-[calc(3rem+var(--osler-top-inset,0px)+0.375rem)]")
+  && control.includes("sm:absolute sm:inset-x-auto sm:end-0"),
+  "the phone switcher menu must anchor to the viewport, not the trigger's end edge");
 
 /* ── 2. The selection lives in the URL, explicitly ──────────────────────── */
 check(workspace.includes("useSearchParams") && workspace.includes('params.set("cohort", cohort)'),

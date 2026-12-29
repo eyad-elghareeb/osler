@@ -191,8 +191,17 @@ export function CohortControl({ variant = "bar" }: { variant?: "bar" | "sheet" }
       {open && (
         <div
           className={cn(
-            "absolute top-[calc(100%+0.375rem)] z-50 w-72 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-e3",
-            sheet ? "start-0 w-full" : "end-0",
+            "z-50 overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-e3",
+            sheet
+              ? "absolute start-0 top-[calc(100%+0.375rem)] w-full"
+              : // Phones: the trigger is not at the bar's inline-end edge —
+                // search and the account button sit after it (96px of
+                // chrome), so a 288px menu anchored to the trigger's end
+                // edge starts off-screen below a 390px viewport (24px
+                // clipped at 360px, mirrored in RTL). Anchor the menu to
+                // the viewport under the top bar instead; from sm up
+                // there is room to hang it from the trigger as before.
+                "fixed inset-x-3 top-[calc(3rem+var(--osler-top-inset,0px)+0.375rem)] sm:absolute sm:inset-x-auto sm:end-0 sm:top-[calc(100%+0.375rem)] sm:w-72 sm:max-w-[calc(100vw-1.5rem)]",
           )}
         >
           {showSearch && (
