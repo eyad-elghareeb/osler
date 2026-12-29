@@ -333,12 +333,18 @@ async function deliverOne(env: Env, deliveryId: string): Promise<boolean> {
 export async function processPluginDeliveries(env: Env, limit = 20): Promise<number> {
   await ensurePluginSchema(env);
   const at = now();
-  await env.DB.prepare(
-    "UPDATE anki_export_reservations SET status = 'expired', payload_json = '{}' WHERE status = 'reserved' AND expires_at <= ?",
-  ).bind(at).run().catch(() => undefined);
+  // One statement for the idle sweep: expire Anki reservations in a CTE,
+  // then read due deliveries (cron statement-count pin in
+  // efficiency-cron-folds.test.ts).
   const rows = await env.DB.prepare(
-    "SELECT id FROM plugin_deliveries WHERE status IN ('pending', 'failed') AND next_at <= ? ORDER BY next_at ASC LIMIT ?",
-  ).bind(at, limit).all<{ id: string }>();
+    `WITH expired AS (
+       UPDATE anki_export_reservations SET status = 'expired', payload_json = '{}'
+        WHERE status = 'reserved' AND expires_at <= ? RETURNING id
+     )
+     SELECT id FROM plugin_deliveries
+      WHERE status IN ('pending', 'failed') AND next_at <= ?
+      ORDER BY next_at ASC LIMIT ?`,
+  ).bind(at, at, limit).all<{ id: string }>();
   let delivered = 0;
   for (const row of rows.results ?? []) {
     if (await deliverOne(env, row.id).catch(() => false)) delivered += 1;
