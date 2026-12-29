@@ -23,6 +23,9 @@ import { EXAM_TOOLS } from "./exam-tools";
 import { FOLDER_ICON_TOOLS } from "./folder-icon-tools";
 import { STUDENT_TOOLS } from "./student-tools";
 import { ADMIN_TOOLS } from "./admin-tools";
+import { OPS_TOOLS } from "./ops-tools";
+import { consumeApproval, createApproval } from "./approvals";
+import { bindingAllowsTool, bindingWorkspaceRefusal, UNBOUND, type TokenBinding } from "./token-binding";
 import { collectListedObjects, deleteUpload, listUploads, readUpload, stageUpload, type UploadStore } from "./uploads";
 import { imageDimensions, imageTooLargeMessage, imageDisplayAdvisory } from "../image-probe";
 import { DEFAULT_COHORT } from "../tenant";
@@ -392,6 +395,13 @@ export interface McpCtx {
   /** Active semester bound by the seam, when the request named one. */
   /** The resolved scope's semester, for scoped paid grants. */
   semesterId?: string | null;
+  /** Token cohort/semester/permissions binding (0077); absent = unbound. */
+  binding?: TokenBinding;
+  /** Set ONLY by a session-authenticated human-confirm route (the
+   *  admin assistant's signed-proposal confirm): the human already
+   *  approved this exact call outside the agent, so the approval
+   *  gate is satisfied. Never set from token/MCP transport. */
+  humanApprovalPregranted?: boolean;
   log: McpLog;
   audit(action: string, targetId: string | null, detail: Record<string, unknown> | null): Promise<void>;
   getReviewQueue?(status?: string): Promise<any[]>;
@@ -509,8 +519,26 @@ export function unknownToolArgument(tool: ToolDef, args: unknown): string | null
 }
 
 /** Scope gate for tools/list and tools/call. */
-export function toolForScope(tool: ToolDef, scope: TokenScope): boolean {
-  return tool.scopes ? tool.scopes.includes(scope) : scope !== "student";
+export function toolForScope(tool: ToolDef, scope: TokenScope, binding: TokenBinding = UNBOUND): boolean {
+  if (!(tool.scopes ? tool.scopes.includes(scope) : scope !== "student")) return false;
+  return bindingAllowsTool(binding, tool.name);
+}
+
+/** Bound-token workspace gate, checked by every dispatcher before a
+ *  tool runs: a token bound to batch A (semester S) refuses in batch
+ *  B's named workspace and in a sibling semester, whatever the seam
+ *  resolved. Pathless reads stay confined by the pair predicates the
+ *  binding already intersected at verify time. */
+export function bindingRefusal(ctx: McpCtx, toolName: string): string | null {
+  const binding = ctx.binding ?? UNBOUND;
+  if (!bindingAllowsTool(binding, toolName)) {
+    return `Tool '${toolName}' is outside this token's permission groups (${(binding.permissions ?? []).join(", ")}). Mint a token with that group in Settings → AI Agents.`;
+  }
+  return bindingWorkspaceRefusal(binding, {
+    cohortId: workspaceIsNamed(ctx) ? cohortOf(ctx.env) : null,
+    semesterId: namedWorkspaceSemester(ctx),
+    named: workspaceIsNamed(ctx),
+  });
 }
 
 /** Tools that only read. A pathless global/legacy token may run these:
@@ -540,6 +568,10 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "list_users", "get_user", "list_invites", "list_access_requests",
   "list_publish_batches", "list_cohorts", "list_staff_grants",
   "list_paid_packs", "list_paid_access",
+  "list_announcements", "get_push_status", "list_question_flags",
+  "get_question_flag", "get_question_flag_settings",
+  "list_question_banks", "get_question_bank", "list_bank_questions",
+  "list_social_card_templates", "list_social_cards", "list_mcp_approvals",
 ]);
 
 /** Instance-door system tools (requireInstanceDoor): pathless super
@@ -548,7 +580,8 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
 export const INSTANCE_DOOR_TOOLS: ReadonlySet<string> = new Set([
   "read_config", "update_config", "get_audit_trail",
   "get_analytics_overview", "get_js_errors",
-  "list_publish_batches", "undo_publish_batch",
+  "list_publish_batches", "undo_publish_batch", "create_cohort",
+  "update_question_flag_settings", "list_mcp_approvals",
 ]);
 
 /** Writes to the token owner's OWN data (student suite): no batch
@@ -815,58 +848,57 @@ function sanitizeTargetPath(input: unknown): string | null {
 }
 
 /**
- * Two-step confirmation for irreversible actions. An agent's first call comes
- * without `confirm: true` and receives the exact damage report plus a
- * continueToken; re-invoking with both proceeds. The token is deterministic
- * (not random) so it also validates that the agent re-read the warning — a
- * different token means the target changed between calls, which restarts the
- * flow and prevents acting on stale information.
+ * Human approval outside the agent (Eyad, 2026-12-29) for destructive
+ * and publish actions. The first call parks a pending approval and
+ * refuses with its id; a human approves in Settings → AI Agents with
+ * a web session (the token can never approve itself); the agent
+ * re-calls with the same arguments plus `approvalId` and the parked
+ * row is consumed atomically. `confirm`/`continueToken` from the old
+ * agent-only flow are accepted in schemas for compatibility but
+ * authorize nothing on their own.
  */
-function confirmationToken(name: string, id: string): string {
-  let hash = 2166136261;
-  const input = `${name}:${id}:${id.length}`;
-  for (let i = 0; i < input.length; i++) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
+export async function requireHumanApproval(ctx: McpCtx, toolName: string, args: any, summary: string): Promise<void> {
+  if (ctx.humanApprovalPregranted) return;
+  const approvalId = typeof args?.approvalId === "string" && args.approvalId ? args.approvalId : null;
+  if (approvalId) {
+    const refusal = await consumeApproval(ctx.env.DB, {
+      approvalId, tokenId: ctx.tokenId, userId: ctx.userId, tool: toolName, args,
+    });
+    if (!refusal) {
+      await ctx.audit("mcp_approval_consumed", approvalId, { tool: toolName, via: "mcp" });
+      return;
+    }
+    throw new ToolError(
+      refusal === "approval_pending"
+        ? `Approval ${approvalId} is still pending — a human must approve it in Settings → AI Agents before re-calling ${toolName}. Nothing was changed.`
+        : `Approval ${approvalId} cannot authorize this call (${refusal}). Call ${toolName} without approvalId to request a fresh approval. Nothing was changed.`,
+    );
   }
-  return (hash >>> 0).toString(36);
+  const approval = await createApproval(ctx.env.DB, {
+    tokenId: ctx.tokenId, userId: ctx.userId, tool: toolName, args, summary,
+    cohortId: workspaceIsNamed(ctx) ? cohortOf(ctx.env) : (ctx.binding?.cohortId ?? null),
+    semesterId: namedWorkspaceSemester(ctx) ?? ctx.binding?.semesterId ?? null,
+  });
+  await ctx.audit("mcp_approval_requested", approval.id, { tool: toolName, summary, via: "mcp" });
+  throw new ToolError(
+    [
+      `⏸ HUMAN APPROVAL REQUIRED — ${summary}`,
+      "",
+      `Approval id: ${approval.id} (expires in 24h). Nothing was changed.`,
+      "A human must approve this in the admin panel (Settings → AI Agents → Pending approvals) — the agent cannot approve its own request.",
+      `After approval, re-call \`${toolName}\` with the same arguments plus "approvalId": "${approval.id}".`,
+    ].join("\n"),
+  );
 }
 
 export async function requireConfirmation(ctx: McpCtx, toolName: string, id: string, args: any, summary: string): Promise<void> {
-  if (args?.confirm === true && args?.continueToken === confirmationToken(toolName, id)) return;
-  throw new ToolError(
-    [
-      `⚠️ DESTRUCTIVE ACTION — ${summary}`,
-      "",
-      "This cannot be undone. To proceed:",
-      `1. Re-call \`${toolName}\` with "confirm": true`,
-      `2. Include "continueToken": "${confirmationToken(toolName, id)}"`,
-      "",
-      "The continueToken proves you re-read this warning for THIS target; if the id changes, the token changes.",
-    ].join("\n"),
-  );
-}
-
-/** Batch variant: the token binds the exact sorted id set, so adding,
- *  removing, or swapping one target between calls restarts the flow. */
-function batchConfirmationToken(toolName: string, ids: string[]): string {
-  return confirmationToken(toolName, [...ids].sort().join(","));
+  void id;
+  return requireHumanApproval(ctx, toolName, args, summary);
 }
 
 async function requireBatchConfirmation(ctx: McpCtx, toolName: string, ids: string[], args: any, lines: string[]): Promise<void> {
-  if (args?.confirm === true && args?.continueToken === batchConfirmationToken(toolName, ids)) return;
-  throw new ToolError(
-    [
-      `⚠️ DESTRUCTIVE ACTION — ${lines.length} content object(s) will be permanently deleted:`,
-      ...lines,
-      "",
-      "This cannot be undone. To proceed:",
-      `1. Re-call \`${toolName}\` with the same "ids" plus "confirm": true`,
-      `2. Include "continueToken": "${batchConfirmationToken(toolName, ids)}"`,
-      "",
-      "The continueToken proves you re-read this warning for THESE targets; if the id set changes, the token changes.",
-    ].join("\n"),
-  );
+  void ids;
+  return requireHumanApproval(ctx, toolName, args, `${lines.length} item(s):\n${lines.join("\n")}`);
 }
 
 const draftTitle = (body: string): string | null => {
@@ -2329,13 +2361,14 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "delete_upload",
-    description: "Delete one staged upload (and its file). IRREVERSIBLE — requires two-step confirm (call once without confirm to get the continueToken, then re-call with confirm:true). Staged files are scratch space — delete them once the pack they fed is written.",
+    description: "Delete one staged upload (and its file). IRREVERSIBLE — requires human approval (call once to park the request, a human approves in Settings → AI Agents, then re-call with approvalId). Staged files are scratch space — delete them once the pack they fed is written.",
     inputSchema: {
       type: "object",
       properties: {
         uploadId: str("Upload id returned by stage_upload or POST /v1/mcp/upload"),
-        confirm: { type: "boolean", description: "Set true on the second call, together with continueToken, to actually delete" },
-        continueToken: str("Token from the first call's warning message"),
+        confirm: { type: "boolean", description: "Legacy agent-only flag; authorizes nothing — human approval is required" },
+        continueToken: str("Legacy agent-only token; authorizes nothing — human approval is required"),
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents"),
       },
       required: ["uploadId"],
     },
@@ -2762,6 +2795,7 @@ export const TOOLS: ToolDef[] = [
       properties: {
         id: str("Content object id"),
         path: str('Relative asset path inside the pack (e.g. "images/fig-1.png")'),
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents"),
       },
       required: ["id", "path"],
     },
@@ -2769,6 +2803,7 @@ export const TOOLS: ToolDef[] = [
       const obj = await loadOwnedObject(ctx, args?.id);
       const rel = safeRelPath(args?.path, false);
       const key = `${obj.r2_key_base}/${rel}`;
+      await requireHumanApproval(ctx, "delete_asset", args, `Delete asset ${key} from content object "${obj.title ?? obj.id}".`);
       await ctx.r2Delete(key);
       await ctx.env.DB.prepare("UPDATE content_objects SET updated_at = ? WHERE id = ?").bind(now(), obj.id).run();
       await ctx.audit("mcp_delete_asset", obj.id, { key, via: "mcp" });
@@ -3261,6 +3296,7 @@ export const TOOLS: ToolDef[] = [
         allowMove: { type: "boolean", description: "Consent to relocate the student-facing file when the destination differs from the current key" },
         force: { type: "boolean", description: "Publish even though the live file changed since the last publish, discarding the live-only content. Prefer syncing the draft from the live file instead." },
         silent: { type: "boolean", description: "Skip edit detection: students are not told that questions in this pack changed. Use for minor fixes to save server work." },
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents"),
       },
       required: ["id"],
     },
@@ -3273,6 +3309,7 @@ export const TOOLS: ToolDef[] = [
       if (allowMove === null || force === null || silent === null) throw new ToolError("allowMove, force and silent must be booleans");
       const obj = await loadOwnedObject(ctx, args?.id, true);
       const targetPath = sanitizeTargetPath(args?.targetPath) ?? obj.target_path ?? null;
+      await requireHumanApproval(ctx, "publish_content", args, `Publish content object "${obj.title ?? obj.id}" (${obj.content_type}) to students${targetPath ? ` at ${targetPath}` : ""}.`);
       const res = await ctx.publishObject(obj.id, targetPath, { allowMove, force, silent });
       const assets = assetOutcome(res);
       await ctx.audit("mcp_publish_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, forced: force, silent, ...assets, via: "mcp" });
@@ -3284,11 +3321,12 @@ export const TOOLS: ToolDef[] = [
     description: "Approve a pending content object from review queue and publish to student files with smart manifest sync. Refuses to silently relocate the pack — see publish_content. Refuses on live-file divergence like publish_content — see its force flag. (Admin only).",
     inputSchema: {
       type: "object",
-      properties: { id: str("Content object id"), targetPath: str("Optional target path override"), allowMove: { type: "boolean", description: "Consent to relocate the student-facing file when the destination differs from the current key" }, force: { type: "boolean", description: "Publish even though the live file changed since the last publish. Prefer syncing first — see publish_content." } },
+      properties: { id: str("Content object id"), targetPath: str("Optional target path override"), allowMove: { type: "boolean", description: "Consent to relocate the student-facing file when the destination differs from the current key" }, force: { type: "boolean", description: "Publish even though the live file changed since the last publish. Prefer syncing first — see publish_content." }, approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents") },
       required: ["id"],
     },
     async run(ctx, args) {
       requirePublish(ctx, "approve_content");
+      await requireHumanApproval(ctx, "approve_content", args, `Approve and publish content object ${String(args?.id)} to students.`);
       return approvePack(ctx, args?.id, args?.targetPath, args?.allowMove, args?.force);
     },
   },
@@ -3307,6 +3345,7 @@ export const TOOLS: ToolDef[] = [
             required: ["id"],
           },
         },
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents"),
       },
       required: ["items"],
     },
@@ -3314,6 +3353,7 @@ export const TOOLS: ToolDef[] = [
       requirePublish(ctx, "bulk_approve_content");
       const items: unknown[] = Array.isArray(args?.items) ? args.items : [];
       if (!items.length || items.length > 20) throw new ToolError("items must be an array of 1-20 { id, targetPath? } entries");
+      await requireHumanApproval(ctx, "bulk_approve_content", args, `Approve and publish ${items.length} content object(s) to students: ${items.map((i: any) => String(i?.id)).join(", ")}.`);
       const results = [];
       for (const item of items) {
         results.push(await batchItem((item as any)?.id, () => approvePack(ctx, (item as any)?.id, (item as any)?.targetPath, (item as any)?.allowMove)));
@@ -3414,7 +3454,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "unpublish_content",
     description: "Retract a published object back to draft, remove student-facing files, and update manifests. (Admin only).",
-    inputSchema: { type: "object", properties: { id: str("Content object id") }, required: ["id"] },
+    inputSchema: { type: "object", properties: { id: str("Content object id"), approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents") }, required: ["id"] },
     async run(ctx, args) {
       requirePublish(ctx, "unpublish_content");
       const obj = await loadOwnedObject(ctx, args?.id, true);
@@ -3423,6 +3463,7 @@ export const TOOLS: ToolDef[] = [
       if (obj.status !== "published") {
         throw new ToolError(`Object status is '${obj.status}', expected 'published' — only a published pack can be unpublished`);
       }
+      await requireHumanApproval(ctx, "unpublish_content", args, `Unpublish content object "${obj.title ?? obj.id}" — students lose access to its files.`);
       if (ctx.unpublishObject) {
         const result = await ctx.unpublishObject(obj.id);
         if (!result.ok) throw new ToolError("This pack is no longer published — re-read it before retrying");
@@ -3443,13 +3484,14 @@ export const TOOLS: ToolDef[] = [
   {
     name: "delete_content_object",
     description:
-      "Permanently delete a content object, its R2 storage files, and prune student manifests. IRREVERSIBLE — requires two-step confirm (call once without confirm to get the damage report + continueToken, then re-call with confirm:true). (Admin or draft owner).",
+      "Permanently delete a content object, its R2 storage files, and prune student manifests. IRREVERSIBLE — requires human approval (call once for the damage report + approval id, a human approves in Settings → AI Agents, then re-call with approvalId). (Admin or draft owner).",
     inputSchema: {
       type: "object",
       properties: {
         id: str("Content object id"),
-        confirm: { type: "boolean", description: "Set true on the second call, together with continueToken, to actually delete" },
-        continueToken: str("Token from the first call's warning message"),
+        confirm: { type: "boolean", description: "Legacy agent-only flag; authorizes nothing — human approval is required" },
+        continueToken: str("Legacy agent-only token; authorizes nothing — human approval is required"),
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents"),
       },
       required: ["id"],
     },
@@ -3474,13 +3516,14 @@ export const TOOLS: ToolDef[] = [
   {
     name: "bulk_delete_content_objects",
     description:
-      "Permanently delete up to 20 content objects in one call. IRREVERSIBLE — requires two-step confirm over the exact id set (call once without confirm to get the per-target damage report + continueToken, then re-call with confirm:true). Owner may delete own non-published objects; deleting published content requires admin scope — published items are skipped inline, never aborting the rest.",
+      "Permanently delete up to 20 content objects in one call. IRREVERSIBLE — requires human approval over the exact id set (call once for the per-target damage report + approval id, a human approves in Settings → AI Agents, then re-call with approvalId). Owner may delete own non-published objects; deleting published content requires admin scope — published items are skipped inline, never aborting the rest.",
     inputSchema: {
       type: "object",
       properties: {
         ids: { type: "array", description: "Content object ids. Max 20 per call.", items: { type: "string" } },
-        confirm: { type: "boolean", description: "Set true on the second call, together with continueToken, to actually delete" },
-        continueToken: str("Token from the first call's warning message"),
+        confirm: { type: "boolean", description: "Legacy agent-only flag; authorizes nothing — human approval is required" },
+        continueToken: str("Legacy agent-only token; authorizes nothing — human approval is required"),
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents"),
       },
       required: ["ids"],
     },
@@ -3540,6 +3583,7 @@ export const TOOLS: ToolDef[] = [
         body: str("New text / JSON / markdown content"),
         expectedCurrentBody: str("Required safety guard: the SHA-1 of the file's current body. The write is refused if it changed since you read it — re-read and redo your edit. Send the literal string returned by read_content_file's bodySha1 field"),
         silent: { type: "boolean", description: "Skip the student 'questions changed' notification. Use for minor fixes, matching the admin publish dialog's silent option." },
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents"),
       },
       required: ["key", "body", "expectedCurrentBody"],
     },
@@ -3559,6 +3603,7 @@ export const TOOLS: ToolDef[] = [
       if (silent === null) throw new ToolError("silent must be a boolean");
       const before = await ctx.r2Get(key);
       await assertPublishFresh(ctx, key, args?.expectedCurrentBody, before);
+      await requireHumanApproval(ctx, "update_published_content", args, `Hotfix published student file ${key} (${args.body.length} chars, whole-body replace).`);
 
       await ctx.r2Put(key, args.body, extContentType(key, "application/json"));
       const healed = await healPublishedOwner(ctx, key, args.body);
@@ -3596,11 +3641,13 @@ export const TOOLS: ToolDef[] = [
         },
         expectedCurrentBody: str("Required safety guard: the SHA-1 of the file's current body (read_content_file's bodySha1). The write is refused if it changed since you read it"),
         silent: { type: "boolean", description: "Skip the student 'questions changed' notification. Use for minor fixes, matching the admin publish dialog's silent option." },
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents"),
       },
       required: ["key", "ops", "expectedCurrentBody"],
     },
     async run(ctx, args) {
       requireWholeBatchPublish(ctx, "patch_published_content");
+      await requireHumanApproval(ctx, "patch_published_content", args, `Hotfix published student file ${String(args?.key)} (${Array.isArray(args?.ops) ? args.ops.length : 0} edit op(s)).`);
       return applyPublishedBodyEdits(ctx, args, "mcp_patch_published_file");
     },
   },
@@ -4818,4 +4865,4 @@ export function findTool(name: string): ToolDef | undefined {
 
 /** The full catalog: content/sync/admin tools plus the exam-mode,
  *  student-scope and admin-only (people, access, batch undo) suites. */
-export const ALL_TOOLS: ToolDef[] = [...TOOLS, ...EXAM_TOOLS, ...FOLDER_ICON_TOOLS, ...STUDENT_TOOLS, ...ADMIN_TOOLS];
+export const ALL_TOOLS: ToolDef[] = [...TOOLS, ...EXAM_TOOLS, ...FOLDER_ICON_TOOLS, ...STUDENT_TOOLS, ...ADMIN_TOOLS, ...OPS_TOOLS];

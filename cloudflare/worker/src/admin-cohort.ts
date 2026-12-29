@@ -71,6 +71,8 @@ export const CROSS_COHORT_ADMIN_READS = [
   // Suspicious-question flags: every cohort the actor may see by
   // default, narrowed by ?cohort= within that scope.
   "/v1/admin/question-flags",
+  // Pending agent approvals: the actor's batches, named workspace confines.
+  "/v1/admin/mcp-approvals",
   // Stats confine to the named batch (scoped core), all pathless.
   "/v1/admin/stats",
 ] as const;
@@ -280,6 +282,8 @@ const NAMED_CONFINED_WRITE_PREFIXES = [
   "/v1/admin/semester-requests",
   "/v1/admin/entitlements",
   "/v1/admin/question-flags",
+  // Pending agent approvals: the actor's batches, named workspace confines.
+  "/v1/admin/mcp-approvals",
   "/v1/admin/semesters",
   "/v1/admin/ai/assistant",
 ] as const;

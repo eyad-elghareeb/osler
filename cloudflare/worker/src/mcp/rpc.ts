@@ -5,7 +5,7 @@
  */
 
 import { PROTOCOL_VERSION, PROMPTS, SERVER_INSTRUCTIONS, STUDENT_INSTRUCTIONS, SERVER_NAME, SERVER_VERSION } from "./instructions";
-import { findTool, toolForScope, unknownToolArgument, workspaceWriteRefusal, TOOLS, ALL_TOOLS, ToolError, type McpCtx, type McpResponseMode } from "./tools";
+import { bindingRefusal, findTool, toolForScope, unknownToolArgument, workspaceWriteRefusal, TOOLS, ALL_TOOLS, ToolError, type McpCtx, type McpResponseMode } from "./tools";
 
 const JSON_RPC_VERSION = "2.0";
 
@@ -177,7 +177,7 @@ function checkToolCall(ctx: McpCtx, params: any): { tool: NonNullable<ReturnType
     return { refusal: { message: "params.arguments must be an object", code: ERR_PARAMS } };
   }
   const tool = findTool(name);
-  if (!tool || !toolForScope(tool, ctx.scope)) {
+  if (!tool || !toolForScope(tool, ctx.scope, ctx.binding)) {
     // A different-scope tool reports the same shape as an unknown one to a
     // client that hard-codes a call, but the message makes the real reason
     // recoverable (mint a token with the right scope instead of debugging
@@ -197,6 +197,8 @@ function checkToolCall(ctx: McpCtx, params: any): { tool: NonNullable<ReturnType
   // instead of running its earlier entries into the fallback cohort.
   const workspace = workspaceWriteRefusal(ctx, tool.name);
   if (workspace) return { refusal: { message: workspace, code: ERR_PARAMS, toolError: true } };
+  const bound = bindingRefusal(ctx, tool.name);
+  if (bound) return { refusal: { message: bound, code: ERR_PARAMS, toolError: true } };
   return { tool };
 }
 
@@ -376,7 +378,7 @@ async function dispatch(ctx: McpCtx, req: JsonRpcRequest): Promise<unknown> {
       // Scope-filtered: a student token sees only the student suite, authoring
       // scopes see the full authoring/exam catalog (never the student suite).
       return {
-        tools: ALL_TOOLS.filter((tool) => toolForScope(tool, ctx.scope)).map(({ name, description, inputSchema }) => ({
+        tools: ALL_TOOLS.filter((tool) => toolForScope(tool, ctx.scope, ctx.binding)).map(({ name, description, inputSchema }) => ({
           name,
           description,
           // The dispatcher refuses an argument the schema does not

@@ -747,18 +747,19 @@ export const ADMIN_TOOLS: ToolDef[] = [
     name: "undo_publish_batch",
     scopes: ["admin"],
     description:
-      "Put a publish batch back the way it was: restore the previous bytes of every file the batch overwrote, delete the files it created, and leave alone anything that changed since (reported as a conflict, never silently reverted). Two-step: call without confirm to get the plan — restore/delete/conflict counts and the verdict — plus a continueToken, then re-call with confirm. A partial run leaves the batch open so you can call again; it closes only when every file is accounted for. Manifests and the search index are rebuilt for the categories it touched. Refuses in managed-only mode. (Admin only).",
+      "Put a publish batch back the way it was: restore the previous bytes of every file the batch overwrote, delete the files it created, and leave alone anything that changed since (reported as a conflict, never silently reverted). Human approval required: the first call parks the plan (restore/delete/conflict counts and verdict) for a human to approve in Settings → AI Agents, then re-call with approvalId. A partial run leaves the batch open so you can call again; it closes only when every file is accounted for. Manifests and the search index are rebuilt for the categories it touched. Refuses in managed-only mode. (Admin only).",
     inputSchema: {
       type: "object",
       properties: {
         batchId: str("Batch id from list_publish_batches"),
         confirm: { type: "boolean", description: "Set true on the second call, together with continueToken, to actually undo" },
-        continueToken: str("Token from the first call's plan"),
+        continueToken: str("Legacy agent-only token; authorizes nothing — human approval is required"),
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents"),
       },
       required: ["batchId"],
     },
     async run(ctx, args) {
-      refuseUnknown(args, ["batchId", "confirm", "continueToken"]);
+      refuseUnknown(args, ["batchId", "confirm", "continueToken", "approvalId"]);
       const batchId = exactId(args, "batchId");
       if (parseBooleanFlag(args?.confirm, false) === null) throw new ToolError("confirm must be a boolean");
       optionalExactId(args, "continueToken");

@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { handleRpc } from "../mcp/rpc";
 import { findTool, toolForScope, type McpCtx } from "../mcp/tools";
 import { ledgerFrom } from "../backfill-scope";
+import { approveIfParked, approvalIdFrom } from "./mcp-approval-helper";
 
 // The admin-only suite: people, invites, access decisions and publish-batch
 // undo. These tests exist for the guards, not the happy path — every one of
@@ -162,9 +163,16 @@ function makeCtx(opts: {
   return { ctx, audits, writes, files };
 }
 
-async function call(ctx: McpCtx, name: string, args: any = {}) {
+async function callRaw(ctx: McpCtx, name: string, args: any = {}) {
   const r: any = await handleRpc(ctx, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
   return r.result;
+}
+
+async function call(ctx: McpCtx, name: string, args: any = {}) {
+  const first = await callRaw(ctx, name, args);
+  const approvalId = await approveIfParked(ctx, first);
+  if (!approvalId) return first;
+  return callRaw(ctx, name, { ...args, approvalId });
 }
 
 async function callError(ctx: McpCtx, name: string, args: any = {}) {
@@ -359,24 +367,25 @@ describe("undo_publish_batch", () => {
 
   it("returns the plan first and writes nothing", async () => {
     const { ctx, files: store, writes } = makeCtx({ batch: BATCH, items, files });
-    const r = await call(ctx, "undo_publish_batch", { batchId: "b1" });
-    expect(r.isError).toBe(true); // the confirmation refusal is an isError result
+    const r = await callRaw(ctx, "undo_publish_batch", { batchId: "b1" });
+    expect(r.isError).toBe(true); // the approval refusal is an isError result
     const text = String(r.content[0].text);
     expect(text).toContain("restore 1 file(s)");
     expect(text).toContain("delete 1 file(s)");
     expect(text).toContain("1 conflict(s)");
-    expect(text).toContain("continueToken");
+    expect(text).toContain("HUMAN APPROVAL REQUIRED");
     // Nothing moved: the conflict file is intact, the created file still exists.
     expect(store.get("content-files/qbank/c/questions.json")?.bytes).toBeDefined();
     expect(store.has("content-files/qbank/b/questions.json")).toBe(true);
     expect(writes.filter((w) => /content_publish_batch_items/i.test(w.sql))).toHaveLength(0);
   });
 
-  it("applies the plan with the right token: restores, deletes, leaves the conflict, closes the batch", async () => {
+  it("applies the plan after human approval: restores, deletes, leaves the conflict, closes the batch", async () => {
     const { ctx, files: store, writes, audits } = makeCtx({ batch: BATCH, items, files });
-    const first = await call(ctx, "undo_publish_batch", { batchId: "b1" });
-    const token = /"continueToken": "([^"]+)"/.exec(String(first.content[0].text))![1];
-    const r = await call(ctx, "undo_publish_batch", { batchId: "b1", confirm: true, continueToken: token });
+    const first = await callRaw(ctx, "undo_publish_batch", { batchId: "b1" });
+    const approvalId = approvalIdFrom(String(first.content[0].text))!;
+    await approveIfParked(ctx, first);
+    const r = await callRaw(ctx, "undo_publish_batch", { batchId: "b1", approvalId });
     expect(r.isError).toBeUndefined();
     expect(r.structuredContent.restored).toEqual(["content-files/qbank/a/questions.json"]);
     expect(r.structuredContent.deleted).toEqual(["content-files/qbank/b/questions.json"]);
@@ -389,10 +398,13 @@ describe("undo_publish_batch", () => {
     expect(audits.find((a) => a.action === "mcp_undo_publish_batch")?.detail).toMatchObject({ restored: 1, deleted: 1, conflicts: 1 });
   });
 
-  it("refuses a wrong continueToken", async () => {
+  it("confirm/continueToken authorize nothing", async () => {
     const { ctx } = makeCtx({ batch: BATCH, items, files });
-    const msg = await callError(ctx, "undo_publish_batch", { batchId: "b1", confirm: true, continueToken: "wrong" });
-    expect(msg).toContain("DESTRUCTIVE ACTION");
+    const parked = await callRaw(ctx, "undo_publish_batch", { batchId: "b1", confirm: true, continueToken: "wrong" });
+    expect(String(parked.content[0].text)).toContain("HUMAN APPROVAL REQUIRED");
+    // Bogus/retargeted approvalId negatives run against real D1 in
+    // mcp-ops-approvals.test.ts; this stub answers changes=1 for any
+    // UPDATE, so it cannot tell a bogus id from a real one.
   });
 
   it("refuses an already-undone batch and a managed-only instance", async () => {

@@ -36,6 +36,7 @@ import { handleAdmin } from "../admin";
 import { unpublishContentObject } from "../content";
 import { findTool, type McpCtx } from "../mcp/tools";
 import { ledgerFrom } from "../backfill-scope";
+import { approvalIdFrom, approveInDb } from "./mcp-approval-helper";
 
 const origin = "https://worker.test";
 const log = { requestId: "r112", info() {}, warn() {}, error() {} } as any;
@@ -212,7 +213,12 @@ describe("MCP doors", () => {
   it("unpublish_content on a published pack still lands (fallback path)", async () => {
     await seed("published");
     const tool = findTool("unpublish_content")!;
-    const res: any = await tool.run(ctx(), { id: ID });
+    // Unpublish parks for human approval; approve as the panel would.
+    let approvalId = "";
+    try { await tool.run(ctx(), { id: ID }); } catch (e: any) { approvalId = approvalIdFrom(String(e?.message ?? e)) ?? ""; }
+    expect(approvalId).not.toBe("");
+    await approveInDb(env.DB, approvalId);
+    const res: any = await tool.run(ctx(), { id: ID, approvalId });
     expect(res.status).toBe("draft");
     expect((await row()).status).toBe("draft");
   });
