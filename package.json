@@ -364,7 +364,9 @@
     "test:plugin-validator": "node scripts/test-plugin-validator.mjs",
     "test:anki-addon": "python3 -m unittest discover -s anki-addon/tests",
     "test:plugins-round": "node scripts/test-plugins-round.mjs",
-    "validate:plugin": "node scripts/validate-plugin-manifest.mjs"
+    "validate:plugin": "node scripts/validate-plugin-manifest.mjs",
+    "plugin:pack": "node scripts/plugin-pack.mjs pack",
+    "plugin:init": "node scripts/plugin-pack.mjs init"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.22.1",
