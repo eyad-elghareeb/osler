@@ -18,6 +18,7 @@ const SECTIONS = [
   "dashboard",
   "language",
   "ai",
+  "plugins",
   "flashcards",
   "shortcuts",
   "downloads",
