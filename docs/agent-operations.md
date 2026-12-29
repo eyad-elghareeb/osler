@@ -87,6 +87,7 @@ Boundaries that still hold:
 | Content-bucket backup / restore | `osler backup content\|status\|verify`, `osler restore content` | restore writes need `--live --confirm` | [instance-backup-and-restore.md](instance-backup-and-restore.md) |
 | Backup rehearsal | `osler backup rehearsal` | local disposable; `--live` to run | [instance-backup-and-restore.md](instance-backup-and-restore.md) |
 | Catalog | `osler ops [--json]` | read-only | this page |
+| Validate a plugin manifest | `node scripts/validate-plugin-manifest.mjs <manifest.json> [--index <index.json>] [--json]` | read-only, offline | [plugins.md](plugins.md) |
 
 ## Setup
 
@@ -249,3 +250,18 @@ read-only default, and a test. `scripts/test-agent-cli.mjs` enforces the
 mechanical half: every command in the catalog appears in this index, every
 `--help` answers, dry-runs change nothing, and the HTTP commands behave
 against a local mock Worker.
+
+## Validate a plugin manifest
+
+```bash
+node scripts/validate-plugin-manifest.mjs manifest.json --index index.json --json
+# or: npm run validate:plugin -- manifest.json --index index.json
+```
+
+Read-only and offline: checks a plugin manifest (and optionally its
+GitHub-raw source index, including the manifest SHA-256) against the
+apiVersion 1 schema in [plugins.md](plugins.md) before a maker publishes.
+`--help` prints usage with examples. Exit 0 = valid, 1 = invalid (reasons
+printed), 2 = usage error. The Worker re-validates at preview/install;
+this only catches mistakes earlier. **Verify:** `ok: true` in the JSON,
+and `npm run test:plugin-validator` stays green.

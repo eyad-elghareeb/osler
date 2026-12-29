@@ -209,6 +209,7 @@ invalidated on write, so a flip lands within a minute without a redeploy. The on
 | `worker.async.emailQueue` | boolean | `false` | Send bulk email through the Queue (needs the `EMAIL_QUEUE` binding); inline otherwise, with inline fallback on enqueue failure. |
 | `worker.email.provider` | `cloudflare` \| `binding` \| `relay` \| `resend` | unset = configured precedence | Which provider sends transactional mail. An unrecognized value means unset. |
 | `worker.ai.gatewayUrl` | URL string | unset | AI Gateway for Worker-side (instance-key) Gemini traffic. Distinct from `defaults.ai.gatewayUrl` (browser BYOK). |
+| `worker.plugins` | object | enabled, all trust levels, no revocations | Plugin governance + Anki export limits (super-admin only, Settings → Plugins & Anki): `enabled`, `allowedTrust[]`, `revoked[]` kill switch, `anki.{enabled,timezone,freeDaily,freeBatch,paidDaily,paidBatch,batchBytes,imageBytes,imagesPerCard,cardTextBytes,overrides[]}`. See [plugins.md](./plugins.md) and [anki.md](./anki.md). |
 
 ## 3. Not config
 

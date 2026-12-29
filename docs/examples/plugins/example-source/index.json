@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "plugins": [
+    {
+      "id": "com.example.study-timer",
+      "version": "1.0.0",
+      "manifestUrl": "https://raw.githubusercontent.com/example/osler-plugins/main/study-timer/manifest.json",
+      "sha256": "8673c5dc3a1bae87859e44ced650bb7595337b9a3bd045293e694aafe8a834e0"
+    }
+  ]
+}

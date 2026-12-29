@@ -359,7 +359,9 @@
     "test:ux-qc-137": "node scripts/test-ux-qc-137.mjs",
     "test:ux-qc-138": "node scripts/test-ux-qc-138.mjs",
     "test:ux-qc-139": "node scripts/test-ux-qc-139.mjs",
-    "test:pdf-phosphor-icons": "node scripts/test-pdf-phosphor-icons.mjs"
+    "test:pdf-phosphor-icons": "node scripts/test-pdf-phosphor-icons.mjs",
+    "test:plugin-validator": "node scripts/test-plugin-validator.mjs",
+    "validate:plugin": "node scripts/validate-plugin-manifest.mjs"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.22.1",
