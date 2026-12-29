@@ -53,7 +53,7 @@ const toolbar = "src/components/osler/admin/content-studio/explorer-toolbar.tsx"
 has(toolbar, 'aria-label={t("admin.studio.searchModal.title")}', "search button is named below lg");
 
 const explorer = "src/components/osler/admin/content-studio/file-explorer.tsx";
-has(explorer, "grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6", "grid columns follow the pane");
+has(explorer, "grid-cols-[repeat(auto-fill,minmax(min(100%,224px),224px))]", "fixed medium cards fit as many as the pane allows");
 lacks(explorer, "md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6", "no viewport-crushed grid");
 
 const health = "src/components/osler/admin/health-panel.tsx";
