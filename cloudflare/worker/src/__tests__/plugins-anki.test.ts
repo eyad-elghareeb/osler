@@ -594,6 +594,19 @@ describe("plugin foundation hardening", () => {
     expect(pluginUpdateReasons(before, down, "a", "b")).toContain("downgrade");
     expect(pluginUpdateReasons(before, structuredClone(before), "a", "b")).toContain("same_version_changed");
     expect(comparePluginVersions("1.0.0", "1.0.0-beta")).toBeGreaterThan(0);
+    // Semver prerelease precedence: numeric identifiers compare
+    // numerically, rank below alphanumeric ones, and a shorter list
+    // ranks lower; build metadata never changes precedence. Lexical
+    // comparison would call beta.11 -> beta.2 an upgrade.
+    expect(comparePluginVersions("1.0.0-beta.11", "1.0.0-beta.2")).toBeGreaterThan(0);
+    expect(comparePluginVersions("1.0.0-beta.2", "1.0.0-beta.11")).toBeLessThan(0);
+    expect(comparePluginVersions("1.0.0-alpha.1", "1.0.0-alpha.beta")).toBeLessThan(0);
+    expect(comparePluginVersions("1.0.0-alpha", "1.0.0-alpha.1")).toBeLessThan(0);
+    expect(comparePluginVersions("1.0.0-alpha-2", "1.0.0-alpha-1")).toBeGreaterThan(0);
+    expect(comparePluginVersions("1.0.0+build.2", "1.0.0+build.1")).toBe(0);
+    const preDown = structuredClone(before); preDown.version = "1.0.0-beta.2";
+    const preBefore = structuredClone(before); preBefore.version = "1.0.0-beta.11";
+    expect(pluginUpdateReasons(preBefore, preDown, "a", "b")).toContain("downgrade");
   });
 
   it("settings/data/action/page routes honour consented permissions", async () => {
