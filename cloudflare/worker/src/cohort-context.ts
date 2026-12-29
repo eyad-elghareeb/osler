@@ -310,6 +310,14 @@ export interface CohortResolutionOk {
    *  and by-id reads to that batch even for a super admin; pathless
    *  is the explicitly separate instance/global door (reads only). */
   workspaceNamed?: boolean;
+  /** The SEMESTER was named in the URL (`/c/<batch>/s/<semester>/…`),
+   *  as opposed to `semesterId` falling back to the reader's active/
+   *  enrolled semester or a semester grant's slice. Only a named
+   *  semester confines a super admin's content/users/tickets/badges
+   *  and MCP lists/by-id/body to that slice (batch-wide rows stay in
+   *  the batch workspace); a named batch alone is the whole batch,
+   *  however the reader's own semester pointer happens to sit. */
+  workspaceSemesterNamed?: boolean;
   /** Every cohort this reader may READ, narrowest first. Content queries scope
    *  on this, not on `cohortId` alone, so instance-wide content is readable. */
   readableCohorts: string[];
@@ -618,6 +626,7 @@ export function resolveCohortContext(input: {
       source: "staff",
       workspaceExplicit,
       workspaceNamed: !!requested,
+      workspaceSemesterNamed: !!requestedSemester,
       readableCohorts: chosen === SHARED_COHORT ? [SHARED_COHORT] : readableCohortsFor(chosen),
       readableSemesters: wholeBatch ? (semesterId ? [semesterId] : []) : grantSemesters,
       role: memberships.find((m) => m.cohortId === chosen)?.role ?? null,

@@ -25,10 +25,10 @@ import { generateInviteCode, inviteCodeHash, parseMintInvite } from "../access";
 import { planUndo, undoCategories, type BatchItemFacts } from "../content-batch-undo";
 import { effectiveRole, parseScopes, ROLES, roleWritePlan, userSnapshotGuard, type Role } from "../roles";
 import { syncMembership, syncStaffGrant } from "../scope-sync";
-import { parseWindowArg, requireConfirmation, requireInstanceDoor, ToolError, workspaceIsNamed, type McpCtx, type ToolDef } from "./tools";
+import { namedWorkspacePair, namedWorkspaceSemester, parseWindowArg, refuseOutsideNamedSemester, requireConfirmation, requireInstanceDoor, ToolError, workspaceIsNamed, type McpCtx, type ToolDef } from "./tools";
 import { parseBooleanFlag, parseOptionalEnum } from "../core";
 import { deletionGuardSql, insertUnlessDeleting, revokeApiTokens } from "./auth";
-import { grantView, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, pairClause, parseGrantInput, semesterInCohort, targetInSemester, targetIsCohortMember, usersPairPredicate, type ActorScope } from "../staff-scope";
+import { confinePairsToNamed, grantView, GRANT_TARGET_NOT_MEMBER, namedPairCovers, isMissingUserCohortsTable, loadActorScope, pairClause, parseGrantInput, semesterInCohort, targetInSemester, targetIsCohortMember, usersPairPredicate, type ActorScope } from "../staff-scope";
 import { parseCreateSemester, readCohortRegistry } from "../cohort-admin";
 import { readAdminUserSessionsAndContent, readMcpUserPage } from "../admin-reads";
 
@@ -72,18 +72,18 @@ function batchesClause(ctx: McpCtx, actor: ActorScope, column: string, nullMeans
       ? { clause: ` AND ${column} = ?`, params: [String((ctx.env as any).COHORT ?? "default")] }
       : { clause: "", params: [] };
   }
-  const manage = actor.batches.filter((c) => actor.canManageBatch(c));
+  const named = namedWorkspaceCohort(ctx);
+  const manage = actor.batches.filter((c) => actor.canManageBatch(c) && (!named || c === named));
   const expr = nullMeansDefault ? `COALESCE(${column}, 'default')` : column;
   return { clause: ` AND ${expr} IN (${manage.map(() => "?").join(", ") || "NULL"})`, params: manage };
 }
 /** Pair clause for rows naming their semester (invites, grants). */
 function pairsClause(ctx: McpCtx, actor: ActorScope, cohortColumn: string, semesterColumn: string): { clause: string; params: string[] } {
-  if (actor.isInstance) {
-    return workspaceIsNamed(ctx)
-      ? pairClause([{ cohortId: String((ctx.env as any).COHORT ?? "default"), semesterId: null }], cohortColumn, semesterColumn)
-      : { clause: "", params: [] };
-  }
-  return pairClause(actor.managePairs, cohortColumn, semesterColumn);
+  // Intersect with the named pair: a named semester slices even an
+  // instance admin's invites/grants, and a semester admin naming
+  // only the batch stays in their grant's slice.
+  const pairs = confinePairsToNamed(actor.isInstance ? null : actor.managePairs, namedWorkspacePair(ctx));
+  return pairs === null ? { clause: "", params: [] } : pairClause(pairs, cohortColumn, semesterColumn);
 }
 /** The batch this request named, or null pathless (the instance door). */
 function namedWorkspaceCohort(ctx: McpCtx): string | null {
@@ -112,7 +112,12 @@ async function targetInBatches(ctx: McpCtx, actor: ActorScope, userId: string): 
   // get/update/revoke did not, so the list hid people the by-id
   // tools still reached.)
   const named = namedWorkspaceCohort(ctx);
-  if (named) return targetIsCohortMember(ctx.env.DB, userId, named).catch(() => false);
+  if (named) {
+    const semester = namedWorkspaceSemester(ctx);
+    return semester
+      ? targetInSemester(ctx.env.DB, userId, named, semester).catch(() => false)
+      : targetIsCohortMember(ctx.env.DB, userId, named).catch(() => false);
+  }
   if (actor.isInstance) return true;
   for (const pair of actor.managePairs) {
     const inside = pair.semesterId
@@ -243,9 +248,12 @@ export const ADMIN_TOOLS: ToolDef[] = [
       const named = typeof args?.cohortId === "string" && args.cohortId ? args.cohortId
         : namedWorkspaceCohort(ctx);
       if (named && !actor.isInstance && !actor.managePairs.some((pair) => pair.cohortId === named)) throw new ToolError("That cohort is outside your batches.");
-      const pairs = actor.isInstance
-        ? (named ? [{ cohortId: named, semesterId: null }] : null)
-        : named ? actor.managePairs.filter((pair) => pair.cohortId === named) : actor.managePairs;
+      const pairs = confinePairsToNamed(
+        actor.isInstance
+          ? (named ? [{ cohortId: named, semesterId: null }] : null)
+          : named ? actor.managePairs.filter((pair) => pair.cohortId === named) : actor.managePairs,
+        namedWorkspacePair(ctx),
+      );
       const orderBy =
         args?.sort === "oldest" ? "created_at ASC" : args?.sort === "name" ? "display_name ASC" : args?.sort === "updated" ? "updated_at DESC" : "created_at DESC";
       const runList = (membership: boolean) => {
@@ -297,8 +305,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
         nowMs: Date.now(),
         cohorts: namedWorkspaceCohort(ctx) ? [namedWorkspaceCohort(ctx)!]
           : actor.isInstance ? null : actor.batches.filter((c) => actor.canPublish(c)),
-        pairs: namedWorkspaceCohort(ctx) ? [{ cohortId: namedWorkspaceCohort(ctx)!, semesterId: null }]
-          : actor.isInstance ? null : actor.publishPairs,
+        pairs: confinePairsToNamed(actor.isInstance ? null : actor.publishPairs, namedWorkspacePair(ctx)),
       });
       return {
         ...publicUser(user),
@@ -389,11 +396,16 @@ export const ADMIN_TOOLS: ToolDef[] = [
         // the target has never belonged to (the grant alone would open it).
         let grantPair: { cohortId: string; semesterId: string | null } | undefined;
         for (const pair of actor.managePairs) {
-          if (namedWorkspaceCohort(ctx) && pair.cohortId !== namedWorkspaceCohort(ctx)) continue;
-          const inside = pair.semesterId
-            ? await targetInSemester(ctx.env.DB, id, pair.cohortId, pair.semesterId).catch(() => false)
-            : await targetIsCohortMember(ctx.env.DB, id, pair.cohortId).catch(() => false);
-          if (inside) { grantPair = pair; break; }
+          // The grant minted here is confined like every other body
+          // write: a whole-batch pair inside a named semester mints
+          // a semester grant, a sibling pair mints nothing here.
+          const confined = confinePairsToNamed([pair], namedWorkspacePair(ctx)) ?? [];
+          if (!confined.length) continue;
+          const candidate = confined[0];
+          const inside = candidate.semesterId
+            ? await targetInSemester(ctx.env.DB, id, candidate.cohortId, candidate.semesterId).catch(() => false)
+            : await targetIsCohortMember(ctx.env.DB, id, candidate.cohortId).catch(() => false);
+          if (inside) { grantPair = candidate; break; }
         }
         if (!grantPair) throw new ToolError(GRANT_TARGET_NOT_MEMBER);
         const inserted = await ctx.env.DB.prepare("INSERT INTO staff_grants (id, user_id, cohort_id, semester_id, role, granted_by, granted_at, note) SELECT ?, ?, ?, ?, 'content_admin', ?, ?, 'granted via MCP update_user' WHERE NOT EXISTS (SELECT 1 FROM staff_grants WHERE user_id = ? AND cohort_id = ? AND COALESCE(semester_id, '') = ? AND role = 'content_admin' AND revoked_at IS NULL)")
@@ -542,6 +554,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
       const parsed = parseMintInvite(mintArgs, Date.now());
       if (!parsed.ok) throw new ToolError(parsed.error);
       refuseOutsideNamedWorkspace(ctx, parsed.value.cohortId, "That invite cohort");
+      refuseOutsideNamedSemester(ctx, parsed.value.semesterId ?? null, "That invite semester");
       if (!actor.canManageBatch(parsed.value.cohortId, parsed.value.semesterId ?? null)) throw new ToolError("That cohort is outside your batches.");
       const code = generateInviteCode();
       const inviteId = ctx.uuid();
@@ -579,7 +592,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
       const id = exactId(args, "id");
       const actor = await requireBatchAdmin(ctx);
       const invite = await ctx.env.DB.prepare("SELECT cohort_id, semester_id FROM invites WHERE id = ?").bind(id).first<any>().catch(() => null);
-      if (invite && namedWorkspaceCohort(ctx) && invite.cohort_id !== namedWorkspaceCohort(ctx)) throw new ToolError("No such invite, or it is already revoked");
+      if (invite && !namedPairCovers(namedWorkspacePair(ctx), invite.cohort_id, invite.semester_id ?? null)) throw new ToolError("No such invite, or it is already revoked");
       if (invite && !actor.canManageBatch(invite.cohort_id, invite.semester_id ?? null)) throw new ToolError("No such invite, or it is already revoked");
       const result: any = await ctx.env.DB.prepare("UPDATE invites SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(Date.now(), id).run();
       if ((result?.meta?.changes ?? 0) === 0) throw new ToolError("No such invite, or it is already revoked");
@@ -647,7 +660,10 @@ export const ADMIN_TOOLS: ToolDef[] = [
         if (namedCohort) refuseOutsideNamedWorkspace(ctx, namedCohort, "That cohort");
       }
       const approveCohort = namedCohort || row.cohort_id || String((ctx.env as any).COHORT ?? "default");
-      const approveSemester = namedSemester ?? null;
+      // No body semester lands in the named semester; a sibling
+      // body semester refuses instead of escaping the slice.
+      const approveSemester = namedSemester ?? namedWorkspaceSemester(ctx);
+      refuseOutsideNamedSemester(ctx, approveSemester, "That semester");
       if (!actor.canManageBatch(approveCohort, approveSemester)) throw new ToolError("That cohort is outside your batches.");
       const stamp = Date.now();
       if (decision === "deny") {
@@ -895,6 +911,9 @@ export const ADMIN_TOOLS: ToolDef[] = [
       }
       const actor = await requireBatchAdmin(ctx);
       refuseOutsideNamedWorkspace(ctx, cohortId, "That cohort");
+      if (namedWorkspaceSemester(ctx)) {
+        throw new ToolError(`Creating a semester is outside the named workspace (${cohortId}/s/${namedWorkspaceSemester(ctx)}). Name the batch workspace, or use the pathless instance door.`);
+      }
       if (!actor.canManageBatch(cohortId)) throw new ToolError("That cohort is outside your batches.");
       const parsed = parseCreateSemester(args ?? {}, cohortId);
       if (!parsed.ok) throw new ToolError(parsed.error);
@@ -973,6 +992,9 @@ export const ADMIN_TOOLS: ToolDef[] = [
       // Includes the null/global spelling: a global grant minted
       // inside a named workspace escaped it entirely.
       refuseOutsideNamedWorkspace(ctx, parsed.value.cohortId, "That grant");
+      // A whole-batch (or sibling-semester) grant minted inside a
+      // named semester would escape the slice the URL named.
+      refuseOutsideNamedSemester(ctx, parsed.value.semesterId, "That grant");
       if (!actor.mayGrant(parsed.value.role, parsed.value.cohortId, parsed.value.semesterId)) {
         throw new ToolError("You cannot grant that role on that cohort — granting is strictly downward inside your batches.");
       }
@@ -1044,7 +1066,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
       const actor = await loadActorScope(ctx.env.DB, ctx.userId, ctx.role);
       const row = await ctx.env.DB.prepare("SELECT * FROM staff_grants WHERE id = ? AND revoked_at IS NULL").bind(id).first<any>().catch(() => null);
       if (!row) throw new ToolError("No such grant");
-      if (namedWorkspaceCohort(ctx) && row.cohort_id !== namedWorkspaceCohort(ctx)) throw new ToolError("No such grant");
+      if (!namedPairCovers(namedWorkspacePair(ctx), row.cohort_id, row.semester_id ?? null)) throw new ToolError("No such grant");
       if (row.user_id === ctx.userId && row.role === "instance_admin") throw new ToolError("You cannot revoke your own instance admin grant");
       if (!actor.isInstance && !actor.mayGrant(row.role, row.cohort_id, row.semester_id ?? null)) throw new ToolError("That grant is outside your reach.");
       // The revoke is the claim (round 136), as on the panel door: a
