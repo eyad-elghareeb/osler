@@ -60,6 +60,11 @@ export function AnkiExportDialog({
   const [progress, setProgress] = React.useState<{ done: number; total: number } | null>(null);
   const [failedCount, setFailedCount] = React.useState(0);
 
+  // Callers may build the refs array inline (the quiz does), so its identity
+  // changes on every parent render — a session timer alone would restart
+  // the preview forever and detach the install/download buttons mid-click.
+  // Key the load on the refs' contents, not the array object.
+  const refsKey = JSON.stringify(refs);
   const load = React.useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -68,7 +73,7 @@ export function AnkiExportDialog({
     setFailedCount(0);
     let next: AnkiPreview | null = null;
     try {
-      next = await previewAnkiExport({ refs, verifyTracker, resolution });
+      next = await previewAnkiExport({ refs: JSON.parse(refsKey) as AnkiRef[], verifyTracker, resolution });
       setPreview(next);
       const link = readAnkiLink();
       setDeckName(link.lastDeck || next.decks[0] || "Osler");
@@ -99,7 +104,7 @@ export function AnkiExportDialog({
       setDesktopDecks(null);
       setExistingIdentities([]);
     }
-  }, [refs, verifyTracker, resolution, t]);
+  }, [refsKey, verifyTracker, resolution, t]);
 
   const installAndEnable = async () => {
     if (installing) return;

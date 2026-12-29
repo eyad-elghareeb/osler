@@ -461,6 +461,68 @@ export const quizSpec = {
       },
     },
     {
+      name: "apkg export appears and downloads without AnkiConnect or prior setup",
+      covers: ["/qbank"],
+      route: "/qbank",
+      viewport: { width: 1280, height: 900 },
+      async run({ page, world }) {
+        // No device link state at all: the exact state in which the .apkg
+        // entry used to be hidden until AnkiConnect had been verified.
+        await page.context().addInitScript(() => {
+          try { localStorage.removeItem("osler-anki-link-v1"); } catch {}
+        });
+        const ankiConnectRequests = [];
+        page.on("request", (request) => {
+          if (request.url().includes(":8765")) ankiConnectRequests.push(request.url());
+        });
+        await startSession(page);
+        const picked = await page.evaluate(() => {
+          const group = [...document.querySelectorAll('[role="radiogroup"]')].find((g) => !g.closest('[aria-hidden="true"]'));
+          const radio = group?.querySelector('[role="radio"]');
+          if (!radio) return false;
+          radio.click();
+          return true;
+        });
+        if (!picked) throw new Error("no visible choice group to answer");
+        const submit = page
+          .locator('[data-walkthrough="qbank-submit"]:visible, [data-walkthrough="qbank-next"]:visible')
+          .filter({ hasText: /submit/i })
+          .first();
+        if ((await submit.count()) && !(await submit.isDisabled())) await submit.click({ timeout: 10_000 });
+
+        const exportButton = page.locator('button[title="Export to Anki"], button[title="تصدير إلى Anki"]').first();
+        const visible = await exportButton.waitFor({ state: "visible", timeout: 15_000 }).then(() => true).catch(() => false);
+        if (!visible) throw new Error("Export to Anki did not appear after reveal without AnkiConnect setup");
+        await exportButton.click();
+
+        const install = page.getByRole("button", { name: /install and enable anki export|ثبّت وفعّل تصدير Anki/i }).first();
+        const installVisible = await install.waitFor({ state: "visible", timeout: 15_000 }).then(() => true).catch(() => false);
+        if (!installVisible) {
+          const body = await pageText(page);
+          throw new Error(`the export dialog offered no inline install for the missing plugin: ${body.slice(0, 300)}`);
+        }
+        await install.click();
+
+        const downloadButton = page.getByRole("button", { name: /download \.apkg|نزّل \.apkg/i }).first();
+        await downloadButton.waitFor({ state: "visible", timeout: 15_000 });
+        const deadline = Date.now() + 15_000;
+        while ((await downloadButton.isDisabled()) && Date.now() < deadline) await page.waitForTimeout(200);
+        if (await downloadButton.isDisabled()) throw new Error("Download .apkg stayed disabled after inline install");
+        const shotPath = "/tmp/e2e-ui-shots/quiz-apkg-dialog.png";
+        await page.screenshot({ path: shotPath }).catch(() => {});
+        const [download] = await Promise.all([
+          page.waitForEvent("download", { timeout: 15_000 }),
+          downloadButton.click(),
+        ]);
+        const filename = download.suggestedFilename();
+        if (filename !== "osler-anki.apkg") throw new Error(`download filename was ${filename}, expected osler-anki.apkg`);
+        await download.saveAs("/tmp/osler-anki-e2e.apkg");
+        if (world.ankiDownloads !== 1) throw new Error(`the .apkg endpoint was hit ${world.ankiDownloads} time(s), expected once`);
+        if (ankiConnectRequests.length) throw new Error(`.apkg export contacted AnkiConnect: ${ankiConnectRequests.join(", ")}`);
+        return `export visible with no link state, inline install, downloaded ${filename}; screenshot ${shotPath}`;
+      },
+    },
+    {
       name: "a long choice keeps the group in one column at any width",
       covers: ["/qbank"],
       route: "/qbank",

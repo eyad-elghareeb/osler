@@ -4,11 +4,17 @@
  * consent must bind to the manifest the student actually reviewed, webhook
  * secrets/drafts stay on their own plugin card, and AnkiConnect export must
  * fail closed instead of duplicating notes or referencing missing media.
+ *
+ * CLAIM: source: plugins-section.tsx, anki-export-dialog.tsx,
+ * anki-connect.ts, plugins/api.ts and the i18n files contain the consent,
+ * webhook-scoping, fail-closed and .apkg-independence facts named below.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+const CLAIM = "source: plugins-section.tsx, anki-export-dialog.tsx, anki-connect.ts, plugins/api.ts and the i18n files contain the consent, webhook-scoping, fail-closed and .apkg-independence facts named below";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path) => readFileSync(join(ROOT, path), "utf8");
@@ -70,6 +76,8 @@ assert.match(dialog, /installPlugin\("official", entry\)/);
 assert.match(dialog, /setLoading\(false\);[\s\S]*?if \(next && readAnkiLink\(\)\.desktopVerifiedAt\)/);
 assert.match(dialog, /const tested = await testAnkiConnect\(\)[\s\S]*?for \(const batch of preview\.batches\)/);
 assert.match(dialog, /document\.body\.appendChild\(anchor\);\s*anchor\.click\(\);\s*anchor\.remove\(\);/);
+assert.match(dialog, /const refsKey = JSON\.stringify\(refs\);/);
+assert.match(dialog, /\}, \[refsKey, verifyTracker, resolution, t\]\);/);
 assert.doesNotMatch(settings, /anki\.enableLink|anki\.enableMobile/);
 
 console.log("OK  - plugin consent, webhook scoping and AnkiConnect fail-closed guards");

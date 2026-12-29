@@ -287,6 +287,10 @@ export function makeWorld() {
    *  flag and one hidden false positive, shaped as question-flags.ts
    *  answers. Stateful so a status change round-trips. */
   world.questionFlagSettings = { enabled: true, threshold: 0.1, minAttempts: 30 };
+  // Stateful only for the Anki export flow: preview starts uninstalled,
+  // inline install flips it, then preview/reserve/.apkg succeed.
+  world.ankiInstalled = false;
+  world.ankiDownloads = 0;
   world.questionFlags = [
     {
       source: "tutor", cohortId: "batch-a", semesterId: "sem-1",
@@ -1294,21 +1298,79 @@ export function answer(route, url, world, role, overrides = {}) {
   // Plugins + Anki (src/lib/osler/plugins/api.ts): the settings plugins
   // section loads state, the official catalog, and Anki status together.
   // Shapes are PluginsState / {plugins: CatalogEntry[]} / AnkiStatus.
+  // The export flow also drives preview -> inline install -> preview ->
+  // reserve -> .apkg, so those answers are stateful in the world.
   const ankiLimits = { enabled: true, timezone: "Africa/Cairo", freeDaily: 200, freeBatch: 100, paidDaily: 50, paidBatch: 25, batchBytes: 26214400, imageBytes: 2097152, imagesPerCard: 10, cardTextBytes: 102400 };
-  if (path.endsWith("/v1/plugins/catalog")) return jsonBody(route, 200, JSON.stringify({ plugins: [] }));
+  const ankiUsage = { day: "2026-12-29", resetAt: Date.now() + 3600000, freeUsed: 0, paidUsed: 0, freeHeld: 0, paidHeld: 0, freeRemaining: 200, paidRemaining: 50 };
+  const ankiManifest = {
+    id: "osler.anki", version: "1.0.0", apiVersion: 1,
+    name: { en: "Anki export", ar: "تصدير Anki" },
+    description: { en: "Download an .apkg or send to Anki Desktop.", ar: "نزّل .apkg أو ابعت لـ Anki Desktop." },
+    author: "Osler", license: "AGPL-3.0", trust: "first-party",
+    permissions: ["content.read", "content.readPaid", "export.anki", "ui.action", "ui.page", "plugin.settings"],
+    networkDomains: [], offline: { mode: "online-only" }, storageQuotaBytes: 0,
+    contributes: { actions: [], pages: [], exporters: ["anki"], settings: [], webhookEvents: [] },
+  };
+  const ankiEntry = { pluginId: "osler.anki", version: "1.0.0", sourceId: "official", trust: "first-party", manifest: ankiManifest, manifestHash: "e2e-anki-hash" };
+  const ankiInstall = {
+    id: "install-anki", pluginId: "osler.anki", sourceId: "official", sourceUrl: null,
+    version: "1.0.0", manifest: ankiManifest, manifestHash: "e2e-anki-hash",
+    permissions: ankiManifest.permissions, settings: {}, secretSet: [],
+    enabled: true, effectiveEnabled: true, revoked: false, trustAllowed: true,
+    pendingUpdate: null, installedAt: NOW, updatedAt: NOW,
+  };
+  if (path.endsWith("/v1/plugins/catalog")) return jsonBody(route, 200, JSON.stringify({ plugins: [ankiEntry] }));
+  if (path.endsWith("/v1/plugins/preview")) {
+    return jsonBody(route, 200, JSON.stringify({ ...ankiEntry, trustAllowed: true, revoked: false }));
+  }
+  if (path.endsWith("/v1/plugins/install")) {
+    world.ankiInstalled = true;
+    return jsonBody(route, 200, JSON.stringify({ install: ankiInstall }));
+  }
   if (path.endsWith("/v1/plugins")) {
     return jsonBody(route, 200, JSON.stringify({
       ok: true, enabled: true, allowedTrust: ["first-party", "reviewed", "community"], anki: ankiLimits,
       sources: [{ id: "official", url: "osler://official-plugins", name: "Osler", official: true }],
-      installs: [], actions: [], pages: [], extensionPoints: [], permissions: [], events: [],
+      installs: world.ankiInstalled ? [ankiInstall] : [], actions: [], pages: [], extensionPoints: [], permissions: [], events: [],
     }));
   }
   if (path.endsWith("/v1/anki/status")) {
     return jsonBody(route, 200, JSON.stringify({
-      ok: true, pluginsEnabled: true, enabled: true, installed: false, limits: ankiLimits,
-      usage: { day: "2026-12-29", resetAt: Date.now() + 3600000, freeUsed: 0, paidUsed: 0, freeHeld: 0, paidHeld: 0, freeRemaining: 200, paidRemaining: 50 },
+      ok: true, pluginsEnabled: true, enabled: true, installed: world.ankiInstalled === true, limits: ankiLimits,
+      usage: ankiUsage,
       models: { mcq: { id: 1720000000003, name: "Osler MCQ", fields: [], css: "", templates: [] }, written: { id: 1720000000004, name: "Osler Written", fields: [], css: "", templates: [] } },
     }));
+  }
+  if (path.endsWith("/v1/anki/preview") || path.endsWith("/v1/anki/reserve")) {
+    if (!world.ankiInstalled) {
+      return jsonBody(route, 403, JSON.stringify({ error: "Anki export is not enabled", code: "anki_not_enabled" }));
+    }
+    const body = JSON.parse(route.request().postData() || "{}");
+    const refs = Array.isArray(body.refs) ? body.refs : [];
+    const preview = {
+      ok: true, count: refs.length, freeCount: refs.length, paidCount: 0, bytes: 512,
+      excluded: [], batches: [{ refs, freeCount: refs.length, paidCount: 0, bytes: 512 }],
+      limits: ankiLimits, usage: ankiUsage, decks: ["Osler"], refusal: null,
+      notesMeta: refs.map((ref, i) => ({
+        identity: `e2e-anki-${i}`, title: "E2E question", model: "mcq", category: "free",
+        defaultDeck: "Osler", contentHash: "e2e",
+      })),
+    };
+    if (path.endsWith("/v1/anki/preview")) return jsonBody(route, 200, JSON.stringify(preview));
+    return jsonBody(route, 200, JSON.stringify({
+      ...preview, reservationId: "e2e-anki-reservation", expiresAt: Date.now() + 3600000,
+      notes: [], models: { mcq: { id: 1720000000003, name: "Osler MCQ", fields: [], css: "", templates: [] }, written: { id: 1720000000004, name: "Osler Written", fields: [], css: "", templates: [] } },
+    }));
+  }
+  if (path.endsWith("/v1/anki/reservations/e2e-anki-reservation/apkg")) {
+    world.ankiDownloads += 1;
+    return route.fulfill({
+      status: 200, contentType: "application/octet-stream",
+      headers: { "content-disposition": 'attachment; filename="osler-anki.apkg"' },
+      // ZIP local-file signature + payload: enough for the browser download
+      // path; the Worker's real .apkg contents are covered by vitest.
+      body: Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from("osler-e2e-apkg")]),
+    });
   }
 
   // Anything else under /v1 is unstubbed. Say so where it happens, remember it

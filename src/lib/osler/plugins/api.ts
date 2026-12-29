@@ -158,7 +158,3 @@ export function clearAnkiLink(): void {
 export function ankiExportVisible(): boolean {
   return true;
 }
-
-export function ankiDesktopVerified(): boolean {
-  return readAnkiLink().desktopVerifiedAt !== null;
-}
