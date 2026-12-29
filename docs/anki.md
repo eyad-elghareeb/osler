@@ -22,14 +22,17 @@ your phone.
 
 ## Enabling the link
 
-Settings → Plugins → Anki export:
+**Export to Anki** is visible wherever the content may be exported (in a
+quiz, after reveal and never in exam mode). It is not gated on AnkiConnect:
 
-1. Install the official **Anki export** plugin (`osler.anki`).
-2. Enable the link on this device.
-3. Desktop: run the connection test. **Export to Anki** appears only after
-   the link is enabled and the local connection test succeeds. Mobile:
-   enable the `.apkg` path instead of the AnkiConnect test.
-4. If Anki is closed or AnkiConnect does not respond, choose **download
+1. **Download .apkg** works without AnkiConnect, Anki Desktop, a connection
+   test, or a prior visit to Settings. If the official **Anki export**
+   plugin (`osler.anki`) is not installed yet, the export dialog offers to
+   install and enable it inline, then shows the download.
+2. **Send to Anki Desktop** is the optional AnkiConnect path. It tests the
+   local connection before reserving any cards; Settings → Plugins → Anki
+   export can also run that test and shows the last result.
+3. If Anki is closed or AnkiConnect does not respond, choose **download
    `.apkg`** or open Anki yourself and press **try again**. The site cannot
    open the Desktop app for you.
 
@@ -122,9 +125,10 @@ exported is visible in Anki itself.
   Anki restarted since? Exact Osler origin allowed in AnkiConnect
   (`webCorsOriginList`), not `*`? The Osler add-on's setup dialog checks
   all three.
-- **Export button missing:** enable the link and pass the connection test
-  (Desktop) or enable mobile `.apkg` in Settings → Plugins. In a quiz it
-  also only appears after reveal and never in exam mode.
+- **Export button missing:** in a quiz it only appears after reveal and
+  never in exam mode. It does not need AnkiConnect or a Settings visit;
+  the dialog's **Download .apkg** path installs/enables the official
+  plugin inline if needed.
 - **Limit reached:** the dialog shows remaining free/paid counts and the
   reset time. Re-exporting cards already delivered to you does not consume the daily count.
 - **Cards not on phone:** export once, then sync in Anki. Osler is not

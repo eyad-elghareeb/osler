@@ -56,4 +56,20 @@ const dialog = read("src/components/osler/plugins/anki-export-dialog.tsx");
 assert.match(dialog, /const batchFailed = outcomes\.filter/);
 assert.match(dialog, /completeAnkiExport\(reservation\.reservationId, outcomes, batchFailed === 0\)/);
 
+// .apkg is independent of AnkiConnect: export entries are not gated on a
+// connection test or a Settings switch, the dialog installs/enables the
+// official plugin inline when needed, the optional desktop probe does not
+// hold the loading state, desktop sends preflight before reserving quota,
+// and the download anchor is attached so mobile browsers honour it.
+const pluginApi = read("src/lib/osler/plugins/api.ts");
+assert.match(pluginApi, /export function ankiExportVisible\(\): boolean \{\s*return true;\s*\}/);
+assert.doesNotMatch(pluginApi, /link\.enabled && \(link\.desktopVerifiedAt/);
+assert.match(dialog, /errorCode === "anki_not_enabled"/);
+assert.match(dialog, /previewPlugin\("official", "osler\.anki"\)/);
+assert.match(dialog, /installPlugin\("official", entry\)/);
+assert.match(dialog, /setLoading\(false\);[\s\S]*?if \(next && readAnkiLink\(\)\.desktopVerifiedAt\)/);
+assert.match(dialog, /const tested = await testAnkiConnect\(\)[\s\S]*?for \(const batch of preview\.batches\)/);
+assert.match(dialog, /document\.body\.appendChild\(anchor\);\s*anchor\.click\(\);\s*anchor\.remove\(\);/);
+assert.doesNotMatch(settings, /anki\.enableLink|anki\.enableMobile/);
+
 console.log("OK  - plugin consent, webhook scoping and AnkiConnect fail-closed guards");

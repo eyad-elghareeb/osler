@@ -125,7 +125,7 @@ import {
 } from "./constants";
 import { AnkiExportDialog } from "./anki-export-dialog";
 import { AnkiExportDialog as PluginAnkiExportDialog } from "@/components/osler/plugins/anki-export-dialog";
-import { ankiExportVisible, type AnkiRef } from "@/lib/osler/plugins";
+import { ankiExportVisible, getAnkiStatus, type AnkiRef } from "@/lib/osler/plugins";
 import { RateButton } from "./rate-button";
 import { useDeckDueCounts, useReviewTick } from "./hooks";
 import type { ActiveFlashcardSession, FlashcardStudioProps, SessionCard, ViewMode, WalkthroughActionBridge } from "./types";
@@ -1574,8 +1574,9 @@ function FlashcardStudioInner({
     setUndoEntry(null);
   }
 
-  /** Open the plugin Anki exporter for a folder/deck when the student has
-   *  enabled and verified the link; otherwise the legacy TSV dialog stays. */
+  /** Open the plugin Anki exporter for a folder/deck. .apkg needs no
+   *  AnkiConnect connection or prior Settings visit; the legacy TSV dialog
+   *  stays only for instances where plugins/Anki export are disabled. */
   async function openPluginAnkiExport(node: ContentTreeNode) {
     const refs: AnkiRef[] = [];
     const seen = new Set<string>();
@@ -2509,8 +2510,12 @@ function FlashcardStudioInner({
           <button
             onClick={() => {
               haptic("selection");
-              if (ankiExportVisible()) void openPluginAnkiExport(folder);
-              else setAnkiNode(folder);
+              void getAnkiStatus()
+                .then((status) => {
+                  if (status.pluginsEnabled && status.enabled) void openPluginAnkiExport(folder);
+                  else setAnkiNode(folder);
+                })
+                .catch(() => setAnkiNode(folder));
             }}
             className="h-10 px-4 rounded-xl border border-border text-foreground font-medium text-sm hover:bg-muted/60 transition-colors flex items-center gap-2"
           >

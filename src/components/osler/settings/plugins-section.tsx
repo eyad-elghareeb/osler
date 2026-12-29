@@ -146,21 +146,17 @@ export function PluginsSettingsSection() {
           {!ankiInstall ? (
             <p className="text-sm text-warning">{t("anki.notEnabled")}</p>
           ) : null}
-          <label className="flex min-h-11 items-center justify-between gap-3 text-sm font-medium">
-            {t("anki.enableLink")}
-            <Switch
-              aria-label={t("anki.enableLink")}
-              checked={link.enabled}
-              onCheckedChange={(checked) => { haptic("selection"); updateLink({ ...link, enabled: checked }); }}
-            />
-          </label>
+          <div className="rounded-lg border border-border p-3">
+            <div className="text-sm font-semibold">{t("anki.mobile")}</div>
+            <p className="mt-1 text-sm text-muted-foreground">{t("anki.mobileHint")}</p>
+          </div>
           <div className="rounded-lg border border-border p-3">
             <div className="text-sm font-semibold">{t("anki.desktop")}</div>
             <p className="mt-1 text-sm text-muted-foreground">{t("anki.desktopHint")}</p>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
-                disabled={busy === "anki-test" || !link.enabled}
+                disabled={busy === "anki-test"}
                 loading={busy === "anki-test"}
                 onClick={() => void act("anki-test", async () => {
                   try {
@@ -178,18 +174,6 @@ export function PluginsSettingsSection() {
               </span>
             </div>
           </div>
-          <div className="rounded-lg border border-border p-3">
-            <div className="text-sm font-semibold">{t("anki.mobile")}</div>
-            <p className="mt-1 text-sm text-muted-foreground">{t("anki.mobileHint")}</p>
-            <label className="mt-3 flex min-h-11 items-center justify-between gap-3 text-sm font-medium">
-              {t("anki.enableMobile")}
-              <Switch
-                aria-label={t("anki.enableMobile")}
-                checked={link.mobileEnabled}
-                onCheckedChange={(checked) => { haptic("selection"); updateLink({ ...link, enabled: link.enabled || checked, mobileEnabled: checked }); }}
-              />
-            </label>
-          </div>
           {ankiStatus?.usage ? (
             <p className="text-sm text-muted-foreground">
               {t("anki.limits", {
@@ -199,7 +183,7 @@ export function PluginsSettingsSection() {
               })}
             </p>
           ) : null}
-          {link.enabled ? (
+          {link.desktopVerifiedAt || link.lastDeck ? (
             <Button variant="ghost" size="sm" onClick={() => { haptic("light"); clearAnkiLink(); setLink(readAnkiLink()); }}>
               {t("anki.disableLink")}
             </Button>

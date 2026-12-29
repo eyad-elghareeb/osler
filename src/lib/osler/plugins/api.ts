@@ -109,8 +109,9 @@ export function fetchAnkiMedia(reservationId: string, filename: string): Promise
 
 /* ── Device-local Anki link state ────────────────────────────────────────
  * Deck names and the connection test live on this device only; they are
- * never uploaded. The export buttons appear only after the student enables
- * the link here and (on desktop) a connection test succeeds. */
+ * never uploaded. This state only remembers the desktop connection and
+ * deck choice: .apkg export is independent of AnkiConnect, so it must
+ * never decide whether an export entry is visible. */
 export interface AnkiLinkState {
   enabled: boolean;
   desktopVerifiedAt: number | null;
@@ -145,7 +146,19 @@ export function clearAnkiLink(): void {
   removeLocal(ANKI_LINK_KEY);
 }
 
+/**
+ * Export entries are always visible where the content itself may be
+ * exported (never in an exam, only after reveal in a quiz). Gating them
+ * on a successful AnkiConnect test hid the .apkg path from exactly the
+ * students who do not use AnkiConnect. The dialog offers .apkg without
+ * any local connection and tests AnkiConnect only for the desktop send;
+ * if the official plugin is not installed yet, the dialog installs and
+ * enables it inline instead of sending the student to Settings first.
+ */
 export function ankiExportVisible(): boolean {
-  const link = readAnkiLink();
-  return link.enabled && (link.desktopVerifiedAt !== null || link.mobileEnabled);
+  return true;
+}
+
+export function ankiDesktopVerified(): boolean {
+  return readAnkiLink().desktopVerifiedAt !== null;
 }
