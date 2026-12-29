@@ -24,7 +24,7 @@ Keep the credit that AGPL-3.0 requires intact:
 - Mark modified versions prominently as changed, with the relevant date, and
   do not present a modified or independently operated instance as the official
   Osler service or as endorsed by the Osler contributors.
-- Keep third-party attribution notices required by [`../NOTICE.md`](../NOTICE.md).
+- Keep third-party attribution notices required by [`NOTICE.md`](NOTICE.md).
 
 AGPL-3.0 does not let the project add an extra promotional-credit condition
 beyond its notice and attribution requirements. A visible **About** or
@@ -59,7 +59,7 @@ onward, subject to prior contributor rights and third-party terms.
 ## Content, dependencies, and trademarks
 
 Third-party software and fonts remain under their own licences; see
-[`../NOTICE.md`](../NOTICE.md). Educational content may have separate terms and
+[`NOTICE.md`](NOTICE.md). Educational content may have separate terms and
 is not automatically covered by the code licence. AGPL-3.0 does not grant rights
 to use the Osler name or logo as another service's brand, and an independent
 instance must not imply official status or endorsement.

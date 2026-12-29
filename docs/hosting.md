@@ -363,7 +363,7 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./docs/examples/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
@@ -374,7 +374,7 @@ volumes:
   caddy_config:
 ```
 
-The root [`Caddyfile`](../Caddyfile) is used by this Compose example. Change `your-domain.com` to the domain pointed at this host before starting the stack.
+The sample [`Caddyfile`](examples/Caddyfile) is used by this Compose example. Change `your-domain.com` to the domain pointed at this host before starting the stack.
 
 ```bash
 docker compose up -d
@@ -522,4 +522,4 @@ cd cloudflare/worker && npm run db:migrate && npm run deploy && cd ../..
 # Re-deploy the frontend (Pages auto-deploys on push; for VPS, restart systemd unit)
 ```
 
-Always review the [`CHANGELOG.md`](../CHANGELOG.md) for breaking changes before upgrading.
+Always review the [`CHANGELOG.md`](CHANGELOG.md) for breaking changes before upgrading.

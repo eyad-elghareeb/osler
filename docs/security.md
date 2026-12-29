@@ -2,7 +2,7 @@
 
 This document describes Osler's security model end-to-end: the threat model, the controls in place, the responsibilities of operators vs. the upstream maintainers, and recommended hardening steps for production deployments.
 
-> **Reporting a vulnerability:** see [`../SECURITY.md`](../SECURITY.md) for the responsible disclosure process. **Do not open a public GitHub issue for security vulnerabilities.**
+> **Reporting a vulnerability:** see [`../.github/SECURITY.md`](../.github/SECURITY.md) for the responsible disclosure process. **Do not open a public GitHub issue for security vulnerabilities.**
 >
 > **Related guides:** [`hosting.md`](./hosting.md) · [`cloudflare-backend.md`](./cloudflare-backend.md) · [`environment.md`](./environment.md)
 
@@ -489,7 +489,7 @@ For production deployments, run through this checklist:
 - [ ] Documented runbook for "suspected JWT_SECRET leak" → rotate secret, all sessions invalidated
 - [ ] Documented runbook for "suspected admin compromise" → audit log review, demote suspect admin, reset passwords of recently-changed users
 - [ ] Documented runbook for "D1 leak" → mandatory password reset for all users, rotate `JWT_SECRET`
-- [ ] Contact email for security reports published in [`SECURITY.md`](../SECURITY.md)
+- [ ] Contact email for security reports published in [`SECURITY.md`](../.github/SECURITY.md)
 
 ---
 

@@ -80,7 +80,7 @@ We do not currently offer a monetary bug bounty. We will publicly credit reporte
 
 ## Hardening Recommendations for Operators
 
-If you're deploying Osler, see [`docs/security.md`](./docs/security.md) for:
+If you're deploying Osler, see [`docs/security.md`](../docs/security.md) for:
 
 - The full threat model
 - Recommended hardening checklist

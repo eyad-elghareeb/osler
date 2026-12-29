@@ -1,7 +1,7 @@
 # Third-party notices
 
 This file records what in the repository is not covered by the GNU Affero General Public License v3.0 only (AGPL-3.0-only) in
-[`LICENSE`](LICENSE), and where the terms for each item live.
+[`LICENSE`](../LICENSE), and where the terms for each item live.
 
 ## Bundled fonts
 
@@ -67,7 +67,7 @@ and check anything copyleft before you redistribute a build.
 ## Project licence change
 
 Future Osler code is offered under the standard GNU Affero General Public
-License version 3 only (AGPL-3.0-only) in [`LICENSE`](LICENSE). Commercial use
+License version 3 only (AGPL-3.0-only) in [`LICENSE`](../LICENSE). Commercial use
 and profit are allowed. Preserve copyright, licence, and attribution notices;
 modified versions must remain under AGPL-3.0-only, and users of a modified
 network service must be offered its Corresponding Source under AGPL-3.0

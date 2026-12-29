@@ -984,7 +984,7 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./docs/examples/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
@@ -995,7 +995,7 @@ volumes:
   caddy_config:
 ```
 
-The root [`Caddyfile`](../Caddyfile) is used by this Compose example. Change `your-domain.com` to the domain pointed at this host before starting the stack.
+The sample [`Caddyfile`](examples/Caddyfile) is used by this Compose example. Change `your-domain.com` to the domain pointed at this host before starting the stack.
 
 ```bash
 docker compose up -d

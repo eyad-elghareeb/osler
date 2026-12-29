@@ -27,7 +27,7 @@ If you're looking for a quick start, see [`hosting.md`](./hosting.md). For the s
 
 The frontend is a Next.js static export (`output: "export"`). Variables prefixed `NEXT_PUBLIC_` are inlined into the client bundle at build time, so they're readable by anyone with the deployed JavaScript — never put a secret in a `NEXT_PUBLIC_` variable.
 
-The canonical template lives at `.env.example` in the repo root. Copy it to `.env.local` for local overrides.
+The canonical template lives at `docs/examples/.env.example`. Copy it to `.env.local` in the repo root for local overrides.
 
 ### 1.1 `NEXT_PUBLIC_INVIDIOUS_HOST`
 

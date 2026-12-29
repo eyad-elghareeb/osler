@@ -16,7 +16,7 @@ It is written as agent instructions. Every step says:
 - **User only** — the parts the human must do themselves. The agent stops
   and hands over at those points; it never improvises around them.
 
-The canonical human guide is [SELF-HOSTING.md](../SELF-HOSTING.md) §4;
+The canonical human guide is [SELF-HOSTING.md](SELF-HOSTING.md) §4;
 this page expands it with the browser steps, the decision points, and the
 traps. Where the two disagree, the code wins — and this page says so
 where it found a disagreement (see [Known traps](#known-traps-read-before-you-start)
@@ -97,7 +97,7 @@ symptom instead of debugging blind.
 1. **`workers_dev = false` ships in `cloudflare/worker/wrangler.toml`.**
    A fresh deploy therefore has **no `*.workers.dev` URL** — the Worker
    answers only on a custom domain/route. Older text (including parts
-   of [SELF-HOSTING.md](../SELF-HOSTING.md) and
+   of [SELF-HOSTING.md](SELF-HOSTING.md) and
    [hosting.md](hosting.md)) still describes the backend URL as
    `https://osler-cloud.<account>.workers.dev`; with the shipped config
    that hostname does not exist. Decide in Step 3 how the Worker gets a
@@ -146,7 +146,7 @@ symptom instead of debugging blind.
    baseline for a new empty instance; its own README says it "is never
    applied to a database that ran that chain". This runbook follows the
    shipped config (`migrations/` + `migrations-exams/`), which is what
-   [SELF-HOSTING.md](../SELF-HOSTING.md) §4 documents. Do not switch
+   [SELF-HOSTING.md](SELF-HOSTING.md) §4 documents. Do not switch
    `migrations_dir` to `migrations-fresh` unless the user explicitly
    asks for the cohort-native baseline and understands it is a
    different schema — that path is untested by this runbook.
@@ -497,7 +497,7 @@ set the same way now or later; see [environment.md](environment.md).
 ### Step 10 — Bootstrap deploy, set secrets, gated deploy, attach hostname
 
 Secrets are set on a Worker that exists, so the first deploy is a
-bootstrap ([SELF-HOSTING.md](../SELF-HOSTING.md) §4 steps 4–6):
+bootstrap ([SELF-HOSTING.md](SELF-HOSTING.md) §4 steps 4–6):
 
 **Do:**
 
@@ -1322,7 +1322,7 @@ stress plan, and append the measured results here.
 
 ## See also
 
-[SELF-HOSTING.md](../SELF-HOSTING.md) (canonical human guide) ·
+[SELF-HOSTING.md](SELF-HOSTING.md) (canonical human guide) ·
 [agent-setup.md](agent-setup.md) (short agent checklist) ·
 [agent-operations.md](agent-operations.md) (every operational job +
 CLI) · [hosting.md](hosting.md) · [hosting-costs.md](hosting-costs.md) ·

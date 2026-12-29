@@ -1269,4 +1269,4 @@ With these in hand, maintainers can usually pinpoint the issue on the first repl
 
 ---
 
-> **Still stuck?** Open a discussion at <https://github.com/eyad-elghareeb/osler/discussions> for operator-to-operator help, or a bug report at <https://github.com/eyad-elghareeb/osler/issues> for confirmed defects. For security issues, see [`../SECURITY.md`](../SECURITY.md) — do not open a public issue for security.
+> **Still stuck?** Open a discussion at <https://github.com/eyad-elghareeb/osler/discussions> for operator-to-operator help, or a bug report at <https://github.com/eyad-elghareeb/osler/issues> for confirmed defects. For security issues, see [`../.github/SECURITY.md`](../.github/SECURITY.md) — do not open a public issue for security.

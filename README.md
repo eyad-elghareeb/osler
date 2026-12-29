@@ -7,7 +7,7 @@
 <p align="center"><strong>Medical Study Platform</strong></p>
 
 <p align="center">
-  English · <a href="README.ar.md">العربية</a>
+  English · <a href="docs/README-ar.md">العربية</a>
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@ Osler is an open-source medical study platform: question banks, flashcards, OSCE
 
 Real screens from the running app with the bundled demo content and a demo
 student account — no real student data. Arabic screenshots live in the
-[Arabic README](README.ar.md#معرض-الصور).
+[Arabic README](docs/README-ar.md#معرض-الصور).
 
 <img alt="Osler dashboard with continue-learning card, attempt stats, accuracy, day streak and daily goal" src="docs/assets/screenshots/desktop/dashboard-en-1280.webp" width="1024">
 
@@ -51,7 +51,7 @@ student account — no real student data. Arabic screenshots live in the
 | <img alt="Admin batches and semesters page for cohort and semester management" src="docs/assets/screenshots/admin/admin-batches-en-1280.webp" width="500"> | <img alt="Osler dashboard on a phone with bottom tab bar" src="docs/assets/screenshots/mobile/dashboard-en-390.webp" width="300"> |
 
 More detail: [full capability list](docs/overview.md) ·
-[documentation index](docs/README.md) · [self-hosting guide](SELF-HOSTING.md) ·
+[documentation index](docs/README.md) · [self-hosting guide](docs/SELF-HOSTING.md) ·
 [PDF reader](docs/pdf-reader.md) · [admin guide](docs/admin-guide.md) ·
 [how these images are made](docs/assets/README.md)
 
@@ -79,7 +79,7 @@ Add the Worker backend with `npm run dev:full` (http://localhost:8787). Nothing 
 
 ## Deploy your own instance
 
-The complete A→Z walkthrough is **[`SELF-HOSTING.md`](SELF-HOSTING.md)** ([Arabic](SELF-HOSTING.ar.md)). For a shorter intro see [`docs/hosting.md`](docs/hosting.md); for cost and capacity see **[`docs/hosting-costs.md`](docs/hosting-costs.md)**.
+The complete A→Z walkthrough is **[`SELF-HOSTING.md`](docs/SELF-HOSTING.md)** ([Arabic](docs/SELF-HOSTING.ar.md)). For a shorter intro see [`docs/hosting.md`](docs/hosting.md); for cost and capacity see **[`docs/hosting-costs.md`](docs/hosting-costs.md)**.
 
 Forking instead? Connect your own Cloudflare account once and every push to your fork's `main` deploys your instance — **[`docs/fork-deploy.md`](docs/fork-deploy.md)** ([Arabic](docs/fork-deploy.ar.md)).
 
@@ -92,7 +92,7 @@ The full, interlinked documentation index is **[`docs/README.md`](docs/README.md
 
 ## Contributing
 
-Pull requests are welcome — branch from `dev` and target `dev`; `main` is the released line. Start with [`CONTRIBUTING.md`](CONTRIBUTING.md), agree to the [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and read [`SECURITY.md`](SECURITY.md) before reporting anything security-related. Read [`AGENTS.md`](AGENTS.md) for conventions — notably, every new English UI string must ship with its Arabic translation in the same commit. See [`docs/contributing.md`](docs/contributing.md) for the development workflow and [`docs/forking.md`](docs/forking.md) for staying in sync with upstream.
+Pull requests are welcome — branch from `dev` and target `dev`; `main` is the released line. Start with [`CONTRIBUTING.md`](.github/CONTRIBUTING.md), agree to the [`CODE_OF_CONDUCT.md`](.github/CODE_OF_CONDUCT.md), and read [`SECURITY.md`](.github/SECURITY.md) before reporting anything security-related. Read [`AGENTS.md`](AGENTS.md) for conventions — notably, every new English UI string must ship with its Arabic translation in the same commit. See [`docs/contributing.md`](docs/contributing.md) for the development workflow and [`docs/forking.md`](docs/forking.md) for staying in sync with upstream.
 
 ## License
 

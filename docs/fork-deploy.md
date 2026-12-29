@@ -13,7 +13,7 @@ token never leaves GitHub.
 > This is the fork path. Upstream (`eyad-elghareeb/osler`) never deploys this
 > way: its deploys stay manual ([`deploy-setup.md`](deploy-setup.md)), and the
 > workflow in this guide skips itself there. For the full manual A→Z, see
-> [`../SELF-HOSTING.md`](../SELF-HOSTING.md); for white-labelling and staying in
+> [`SELF-HOSTING.md`](SELF-HOSTING.md); for white-labelling and staying in
 > sync, see [`forking.md`](forking.md).
 
 ## What one push does

@@ -2,13 +2,13 @@
 
 Osler is open source under AGPL-3.0-only and can be self-hosted by a medical school, a residency program, a study group, an individual educator, or a commercial operator. Commercial use and profit are allowed, subject to the AGPL notice, copyleft, and source-offer duties. This guide walks you through starting a **complete instance from zero** (frontend + cloud backend + database), then white-labelling it, scaling it out, and keeping it up to date.
 
-> **Source repository:** <https://github.com/eyad-elghareeb/osler> · **License:** GNU Affero General Public License v3.0 only (AGPL-3.0-only) — see [LICENSE](./LICENSE) and [docs/licensing.md](./docs/licensing.md)
+> **Source repository:** <https://github.com/eyad-elghareeb/osler> · **License:** GNU Affero General Public License v3.0 only (AGPL-3.0-only) — see [LICENSE](../LICENSE) and [docs/licensing.md](licensing.md)
 >
 > [العربية](SELF-HOSTING.ar.md) · English
 >
 > The deployment walkthrough in **§4** is the canonical step sequence — the desktop app's Setup Wizard automates exactly these steps, and future automation builds on the same contract.
 >
-> **Forking instead?** [`docs/fork-deploy.md`](docs/fork-deploy.md) ([Arabic](docs/fork-deploy.ar.md)) is the shorter path: connect your own Cloudflare account once, and every push to your fork's `main` builds, migrates and deploys your instance as one Worker. This guide remains the manual A→Z (Pages + Worker) and the reference for everything the push-deploy automates.
+> **Forking instead?** [`docs/fork-deploy.md`](fork-deploy.md) ([Arabic](fork-deploy.ar.md)) is the shorter path: connect your own Cloudflare account once, and every push to your fork's `main` builds, migrates and deploys your instance as one Worker. This guide remains the manual A→Z (Pages + Worker) and the reference for everything the push-deploy automates.
 
 ---
 
@@ -43,7 +43,7 @@ The `upstream` remote lets you pull updates from the canonical repo while keepin
 
 ## 3. Configure your instance
 
-Every white-label decision lives in **`public/osler.config.json`** (schema: [`src/lib/osler/config.ts`](src/lib/osler/config.ts); the loader merges your file over defaults, so a partial config always boots):
+Every white-label decision lives in **`public/osler.config.json`** (schema: [`src/lib/osler/config.ts`](../src/lib/osler/config.ts); the loader merges your file over defaults, so a partial config always boots):
 
 > **This file is not served.** It is the instance's admin document: the build projects it onto the public schema (`cloudflare/worker/src/public-config-fields.ts`) and bakes that into the bundle, and `scripts/strip-public-config.mjs` deletes the raw file from `out/`, so `GET /osler.config.json` is a 404 on a deployed instance. Keep it to branding and toggles anyway: everything the student app renders is public by nature. Real secrets (API tokens, `JWT_SECRET`, `GEMINI_ENCRYPTION_KEY`, `AUDIT_HMAC_KEY`, OAuth secrets, Turnstile's secret key) go in the Worker's environment via `wrangler secret put` - see Step 6.
 
@@ -167,13 +167,13 @@ Generate `GEMINI_ENCRYPTION_KEY` as 32 random bytes encoded as base64url (for ex
 `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`) and never
 commit its value. For every later release, run `npm run deploy`; it refuses to deploy if the
 required secret is missing. Apply database migrations separately using the confirmed sequence
-in [`docs/deployment.md`](docs/deployment.md) before enabling the instance for students.
+in [`docs/deployment.md`](deployment.md) before enabling the instance for students.
 
-Optional secrets (set later, each documented in [`docs/environment.md`](docs/environment.md)): `AUDIT_HMAC_KEY` (tamper-evident audit chain), `TURNSTILE_SECRET_KEY` (bot protection — then set `TURNSTILE_ENABLED = "true"` in `[vars]`), `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (Google Sign-In — the desktop app's wizard can configure these for you), `CF_ANALYTICS_TOKEN` (live quota panel; add **D1 → Read** to that token for measured storage numbers).
+Optional secrets (set later, each documented in [`docs/environment.md`](environment.md)): `AUDIT_HMAC_KEY` (tamper-evident audit chain), `TURNSTILE_SECRET_KEY` (bot protection — then set `TURNSTILE_ENABLED = "true"` in `[vars]`), `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (Google Sign-In — the desktop app's wizard can configure these for you), `CF_ANALYTICS_TOKEN` (live quota panel; add **D1 → Read** to that token for measured storage numbers).
 
 **Transaction email (password-reset / verification)** needs one of two providers:
 
-- **Gmail relay (no domain needed)** — deploy the standalone worker in `cloudflare/email-worker/` with a Gmail App Password, then set `EMAIL_WORKER_URL` + `EMAIL_WORKER_TOKEN` on this Worker. Full walkthrough: [`cloudflare/email-worker/README.md`](cloudflare/email-worker/README.md).
+- **Gmail relay (no domain needed)** — deploy the standalone worker in `cloudflare/email-worker/` with a Gmail App Password, then set `EMAIL_WORKER_URL` + `EMAIL_WORKER_TOKEN` on this Worker. Full walkthrough: [`cloudflare/email-worker/README.md`](../cloudflare/email-worker/README.md).
 - **Resend** (branded domain) — `RESEND_API_KEY` + `EMAIL_FROM` secrets.
 
 With neither configured, the app works but reset/verification emails are not sent.
@@ -225,15 +225,15 @@ npx wrangler d1 execute osler-cloud --remote \
 
 ### Step 11 — Optional scale-out and integrations
 
-- **D1 sharding (~2.5 GB sync pool)** — when sync data grows: `npm run db:shard` creates six sync shard databases + a telemetry database, migrates every user's rows into their shard, and activates the bindings; deploy again, then `npm run db:shard -- --prune`. Details: [`cloudflare/worker/README.md`](cloudflare/worker/README.md) → "D1 sharding". Uses 8 of the 10 free-tier database slots.
-- **Turnstile, Google Sign-In, email, live quota panel** — each is a secret + a config flip; exact steps in [`docs/environment.md`](docs/environment.md) and [`docs/cloudflare-backend.md`](docs/cloudflare-backend.md).
+- **D1 sharding (~2.5 GB sync pool)** — when sync data grows: `npm run db:shard` creates six sync shard databases + a telemetry database, migrates every user's rows into their shard, and activates the bindings; deploy again, then `npm run db:shard -- --prune`. Details: [`cloudflare/worker/README.md`](../cloudflare/worker/README.md) → "D1 sharding". Uses 8 of the 10 free-tier database slots.
+- **Turnstile, Google Sign-In, email, live quota panel** — each is a secret + a config flip; exact steps in [`docs/environment.md`](environment.md) and [`docs/cloudflare-backend.md`](cloudflare-backend.md).
 - **Custom domain** — attach it to the Pages project, update `ALLOWED_ORIGIN` (step 3) + `site.url`, and redeploy both sides.
 
 ---
 
 ## 5. The desktop app (automates §3–§4)
 
-The desktop app in [`native-instance-manager/`](native-instance-manager/) is an
+The desktop app in [`native-instance-manager/`](../native-instance-manager/) is an
 **instance generator and manager**: it wraps the manual steps above into guided
 flows and adds the post-deploy finishing touches (Google Sign-In secrets,
 first-admin promotion, backend health check). It is a Rust window with no
@@ -251,7 +251,7 @@ cargo run --release           # development
 ```
 
 The `osler` command line ships in the same folder as the window. It is not on
-PATH: run it from there, as [`docs/cli.md`](docs/cli.md) describes.
+PATH: run it from there, as [`docs/cli.md`](cli.md) describes.
 
 Content authoring is intentionally **not** part of the admin app — do it in the deployed web app or your editor of choice.
 
@@ -259,7 +259,7 @@ Content authoring is intentionally **not** part of the admin app — do it in th
 
 ## 6. Themes
 
-Osler ships 14 curated palettes in code (`src/lib/osler/themes.ts`) beside the built-in dark/light; pick one with `themes.default`. A non-empty `themes.custom[]` in the config **replaces** that set with your own brand palettes (absent/empty keeps the built-ins). Each entry has `id`, `name`, `variant` (`"dark"` | `"light"`), and optional oklch overrides for every design token — core (`primary`, `background`, `foreground`, `accent`, `border`, `ring`, …), surfaces (`card`, `popover`, `secondary`, …), and the 9 `sidebar*` tokens. The provider injects one CSS rule per theme scoped to `.theme-<id>`, so existing `.dark`/`.light` checks keep working. See [`docs/hosting.md`](docs/hosting.md) for a filled-in example.
+Osler ships 14 curated palettes in code (`src/lib/osler/themes.ts`) beside the built-in dark/light; pick one with `themes.default`. A non-empty `themes.custom[]` in the config **replaces** that set with your own brand palettes (absent/empty keeps the built-ins). Each entry has `id`, `name`, `variant` (`"dark"` | `"light"`), and optional oklch overrides for every design token — core (`primary`, `background`, `foreground`, `accent`, `border`, `ring`, …), surfaces (`card`, `popover`, `secondary`, …), and the 9 `sidebar*` tokens. The provider injects one CSS rule per theme scoped to `.theme-<id>`, so existing `.dark`/`.light` checks keep working. See [`docs/hosting.md`](hosting.md) for a filled-in example.
 
 ---
 
@@ -282,7 +282,7 @@ Branch folders group; leaf folders hold one or more merged JSON files. After add
 npm run generate-manifests
 ```
 
-Every pack can declare `lang: "en" | "ar"` so content renders RTL inside an English UI shell and vice versa. Full spec: [`AGENTS.md`](AGENTS.md) → "Content system".
+Every pack can declare `lang: "en" | "ar"` so content renders RTL inside an English UI shell and vice versa. Full spec: [`AGENTS.md`](../AGENTS.md) → "Content system".
 
 ---
 
@@ -319,8 +319,8 @@ After pulling backend changes, re-run `npm run db:migrate` (and `npm run db:migr
 ## 10. Getting help
 
 - **Source & issues:** <https://github.com/eyad-elghareeb/osler>
-- **Full documentation:** [`docs/`](docs/) — hosting, deployment runbooks, security, admin guide, API reference, environment variables, troubleshooting
-- **Worker internals & sharding:** [`cloudflare/worker/README.md`](cloudflare/worker/README.md)
-- **Conventions:** [`AGENTS.md`](AGENTS.md)
+- **Full documentation:** [`docs/`]() — hosting, deployment runbooks, security, admin guide, API reference, environment variables, troubleshooting
+- **Worker internals & sharding:** [`cloudflare/worker/README.md`](../cloudflare/worker/README.md)
+- **Conventions:** [`AGENTS.md`](../AGENTS.md)
 
 Pull requests are welcome — please follow the conventions in `AGENTS.md`, especially the rule that every new English string lands with its Arabic translation in the same commit.
