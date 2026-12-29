@@ -1290,6 +1290,27 @@ export function answer(route, url, world, role, overrides = {}) {
   if (path.includes("/notifications/")) return jsonBody(route, 200, JSON.stringify([]));
   if (path.endsWith("/content/edit-events")) return jsonBody(route, 200, JSON.stringify({ events: [] }));
 
+
+  // Plugins + Anki (src/lib/osler/plugins/api.ts): the settings plugins
+  // section loads state, the official catalog, and Anki status together.
+  // Shapes are PluginsState / {plugins: CatalogEntry[]} / AnkiStatus.
+  const ankiLimits = { enabled: true, timezone: "Africa/Cairo", freeDaily: 200, freeBatch: 100, paidDaily: 50, paidBatch: 25, batchBytes: 26214400, imageBytes: 2097152, imagesPerCard: 10, cardTextBytes: 102400 };
+  if (path.endsWith("/v1/plugins/catalog")) return jsonBody(route, 200, JSON.stringify({ plugins: [] }));
+  if (path.endsWith("/v1/plugins")) {
+    return jsonBody(route, 200, JSON.stringify({
+      ok: true, enabled: true, allowedTrust: ["first-party", "reviewed", "community"], anki: ankiLimits,
+      sources: [{ id: "official", url: "osler://official-plugins", name: "Osler", official: true }],
+      installs: [], actions: [], pages: [], extensionPoints: [], permissions: [], events: [],
+    }));
+  }
+  if (path.endsWith("/v1/anki/status")) {
+    return jsonBody(route, 200, JSON.stringify({
+      ok: true, pluginsEnabled: true, enabled: true, installed: false, limits: ankiLimits,
+      usage: { day: "2026-12-29", resetAt: Date.now() + 3600000, freeUsed: 0, paidUsed: 0, freeHeld: 0, paidHeld: 0, freeRemaining: 200, paidRemaining: 50 },
+      models: { mcq: { id: 1720000000003, name: "Osler MCQ", fields: [], css: "", templates: [] }, written: { id: 1720000000004, name: "Osler Written", fields: [], css: "", templates: [] } },
+    }));
+  }
+
   // Anything else under /v1 is unstubbed. Say so where it happens, remember it
   // for the run-level assertion, and answer 404 so the flow that needed it
   // fails against a missing API rather than an empty screen.
