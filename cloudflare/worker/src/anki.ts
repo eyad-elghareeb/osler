@@ -329,7 +329,9 @@ async function claimDelivery(
          VALUES (?, ?, ?, ?) ON CONFLICT(user_id, identity_hash) DO NOTHING`,
       ).bind(userId, await identityHash(note.identity), note.category, at));
     }
-    await env.DB.batch(statements);
+    for (let i = 0; i < statements.length; i += 100) {
+      await env.DB.batch(statements.slice(i, i + 100));
+    }
   }
   return { countedFree, countedPaid };
 }
@@ -1050,13 +1052,6 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
     if (batch.paidCount > 0 && !permissions.includes("content.readPaid")) {
       return json({ error: "Plugin lacks content.readPaid", code: "permission_denied" }, 403, origin, log);
     }
-    // Content fields leave the server here, so this door shares the Anki
-    // daily accounting: without it, 10-item reads at the plugins rate
-    // bucket would extract paid content far past the export limit.
-    const claimed = await claimDelivery(env, userId, limits, batch.notes);
-    if (!claimed) {
-      return json({ error: "Daily content limit reached for this plugin read", code: "anki_limit" }, 409, origin, log);
-    }
     const items = batch.notes.map((note) => ({
       identity: note.identity,
       model: note.model,
@@ -1068,6 +1063,13 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
     }));
     if (byteLength(JSON.stringify(items)) > 256 * 1024) {
       return json({ error: "Content response would exceed 256KB; request fewer items", code: "too_large" }, 413, origin, log);
+    }
+    // Content fields leave the server here, so this door shares the Anki
+    // daily accounting: without it, 10-item reads at the plugins rate
+    // bucket would extract paid content far past the export limit.
+    const claimed = await claimDelivery(env, userId, limits, batch.notes);
+    if (!claimed) {
+      return json({ error: "Daily content limit reached for this plugin read", code: "anki_limit" }, 409, origin, log);
     }
     await auditLog(env, userId, "plugin_content_read", pluginId, { count: items.length, paid: batch.paidCount, ...claimed }, log);
     return json({ ok: true, items, excluded: batch.excluded }, 200, origin, log);
