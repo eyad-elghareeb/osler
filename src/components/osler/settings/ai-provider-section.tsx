@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/select";
 import { formatNumber } from "@/lib/number-format";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { dateLocale } from "@/lib/osler/i18n";
 import { FormField } from "@/components/osler/ui-primitives";
 import { aiApi, configSectionPatch, type AiCapsState } from "@/components/osler/admin/admin-api";
 import { formatUsd, voiceBudgetSentence, voiceBudgetView, type VoiceModelRow } from "@/lib/osler/voice-budget";
@@ -223,7 +224,7 @@ function ModelOption({ model }: { model: AiCatalogModel }) {
 /* ── Admin ─────────────────────────────────────────────────────────────── */
 
 export function AiProviderSettingsSection() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
   const [config, setConfig] = React.useState<InstanceConfig | null>(null);
@@ -842,7 +843,7 @@ export function AiProviderSettingsSection() {
             <p className="text-2xs text-muted-foreground">
               {catalogFallback ? t("admin.ai.models.fallback") : t("admin.ai.models.live")}
               {catalogUpdatedAt
-                ? ` · ${t("admin.ai.models.updated", { time: catalogUpdatedAt.toLocaleTimeString() })}`
+                ? ` · ${t("admin.ai.models.updated", { time: catalogUpdatedAt.toLocaleTimeString(dateLocale(lang)) })}`
                 : ""}
             </p>
           </div>
