@@ -79,5 +79,7 @@ assert.match(dialog, /document\.body\.appendChild\(anchor\);\s*anchor\.click\(\)
 assert.match(dialog, /const refsKey = JSON\.stringify\(refs\);/);
 assert.match(dialog, /\}, \[refsKey, verifyTracker, resolution, t\]\);/);
 assert.doesNotMatch(settings, /anki\.enableLink|anki\.enableMobile/);
+const quizView = read("src/components/osler/qbank/quiz-view.tsx");
+assert.match(quizView, /title=\{t\("anki\.export"\)\}\s*disabled=\{!submitted\}/);
 
 console.log("OK  - plugin consent, webhook scoping and AnkiConnect fail-closed guards");
