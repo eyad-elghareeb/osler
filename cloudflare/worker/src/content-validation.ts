@@ -88,7 +88,7 @@ function safeExhibitSrc(src: string): boolean {
   return compact.length <= 4096;
 }
 
-/** UWorld-style exhibits attached to a question: id + type + one payload. */
+/** Exam-style exhibits attached to a question: id + type + one payload. */
 function validateExhibits(exhibits: any, path: string, errors: string[]): void {
   if (exhibits === undefined) return;
   if (!Array.isArray(exhibits)) {

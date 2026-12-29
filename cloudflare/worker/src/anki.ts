@@ -972,7 +972,7 @@ async function requireAnkiInstall(ctx: AnkiRouteCtx): Promise<Response | null> {
   const limits = effectiveAnkiLimits(settings, ctx.cohortId, ctx.semesterId);
   if (!limits.enabled) return json({ error: "Anki export is disabled on this instance", code: "anki_disabled" }, 403, ctx.origin, ctx.log);
   const install = await enabledInstall(ctx.env, ctx.session.user.id, "osler.anki");
-  if (!install || !install.manifest.permissions.includes("export.anki")) {
+  if (!install || !install.permissions.includes("export.anki")) {
     return json({ error: "Enable the Anki export plugin in Settings → Plugins first", code: "anki_not_enabled" }, 403, ctx.origin, ctx.log);
   }
   return null;
@@ -1041,14 +1041,19 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
   // whole-bank/course extraction. Paid needs its own permission.
   if (pluginContent && request.method === "POST") {
     const pluginId = decodeURIComponent(pluginContent[1]);
+    if (!limits.enabled) return json({ error: "Anki export is disabled on this instance", code: "anki_disabled" }, 403, origin, log);
     const install = await enabledInstall(env, userId, pluginId);
     if (!install) return json({ error: "Plugin not found" }, 404, origin, log);
-    const permissions = install.manifest.permissions as PluginPermission[];
+    // Consented (stored) permissions, not whatever the manifest now claims.
+    const permissions = install.permissions as PluginPermission[];
     if (!permissions.includes("content.read")) return json({ error: "Plugin lacks content.read", code: "permission_denied" }, 403, origin, log);
     const input = await body();
     const refs = parseRefs(input?.refs);
     if (!refs || refs.length > 10) return json({ error: "refs must name 1-10 items", code: "invalid_refs" }, 400, origin, log);
     const batch = await resolveRefs(ctx, refs, { ...limits, imagesPerCard: 0, imageBytes: 0 });
+    if (batch.freeCount > limits.freeBatch || batch.paidCount > limits.paidBatch) {
+      return json({ error: "Content read exceeds the per-batch limit", code: "anki_limit" }, 409, origin, log);
+    }
     if (batch.paidCount > 0 && !permissions.includes("content.readPaid")) {
       return json({ error: "Plugin lacks content.readPaid", code: "permission_denied" }, 403, origin, log);
     }

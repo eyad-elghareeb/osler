@@ -7,6 +7,9 @@
  * re-validates everything at preview/install time and verifies the
  * SHA-256 in the source index against the fetched manifest bytes; this
  * script exists so a maker catches schema mistakes before pushing.
+ * Rules mirror cloudflare/worker/src/plugin-platform.ts
+ * (validatePluginManifest / validateSourceIndex) — keep them in parity;
+ * scripts/test-plugin-validator.mjs guards the shared cases.
  *
  * Usage:
  *   node scripts/validate-plugin-manifest.mjs <manifest.json> [--index <index.json>] [--json]
@@ -17,24 +20,27 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-const PERMISSIONS = new Set([
+export const PERMISSIONS = [
   "content.read", "content.readPaid", "export.anki", "export.content",
   "import.content", "plugin.data", "plugin.settings", "ui.action",
   "ui.page", "network.declared", "webhooks.send", "notifications.send",
   "ai.provider",
-]);
-const SLOTS = new Set([
+];
+export const SLOTS = [
   "question.actions", "flashcard.actions", "dashboard.widgets",
   "navigation", "settings.sections", "command.palette",
   "lesson.toolbar", "admin.cohortTabs",
-]);
-const EVENTS = new Set([
+];
+export const EVENTS = [
   "plugin.installed", "plugin.updated", "plugin.enabled",
   "plugin.disabled", "plugin.action", "anki.exported",
   "content.published", "user.registered",
-]);
+];
 const TRUST = new Set(["first-party", "reviewed", "community"]);
 const OFFLINE = new Set(["online-only", "cache", "queue", "crdt"]);
+const ID_RE = /^[a-z0-9][a-z0-9._-]{2,127}$/;
+const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
+const DOMAIN_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 function help() {
   console.log(`Validate an Osler plugin manifest before publishing.
@@ -44,106 +50,233 @@ Usage:
   node scripts/validate-plugin-manifest.mjs --help
 
 Examples:
-  node scripts/validate-plugin-manifest.mjs docs/examples/plugins/example-source/manifest.json
-  node scripts/validate-plugin-manifest.mjs manifest.json --index index.json --json
+  node scripts/validate-plugin-manifest.mjs docs/examples/plugins/example-source/manifest.json --index docs/examples/plugins/example-source/index.json
+  npm run plugin:pack -- docs/examples/plugins/example-source/manifest.json --index docs/examples/plugins/example-source/index.json --manifest-url https://raw.githubusercontent.com/YOU/REPO/main/manifest.json
 
 Read-only, offline. Exit 0 = valid, 1 = invalid, 2 = usage error.
 See docs/plugins.md for the manifest and source-index schema.`);
 }
 
 function isRecord(v) { return !!v && typeof v === "object" && !Array.isArray(v); }
-function localized(v) {
-  return isRecord(v) && typeof v.en === "string" && v.en.trim()
-    && typeof v.ar === "string" && v.ar.trim();
+function localized(v, where, errors) {
+  if (!isRecord(v) || typeof v.en !== "string" || !v.en.trim() || typeof v.ar !== "string" || !v.ar.trim()) {
+    errors.push(`${where} must carry non-empty en and ar text`);
+    return false;
+  }
+  return true;
+}
+function optionalLocalized(v, where, errors) {
+  if (v !== undefined) localized(v, where, errors);
+}
+function httpsUrl(v, where, errors) {
+  if (v === undefined) return undefined;
+  if (typeof v !== "string" || v.length > 2048) { errors.push(`${where} must be an https URL`); return undefined; }
+  try {
+    const url = new URL(v);
+    if (url.protocol !== "https:" || url.username || url.password) throw new Error("not https");
+    return url.toString();
+  } catch { errors.push(`${where} must be an https URL`); return undefined; }
+}
+function hostDeclared(url, domains) {
+  const host = new URL(url).hostname.toLowerCase();
+  return domains.some((d) => host === d || host.endsWith(`.${d}`));
+}
+export function isGithubRawUrl(raw) {
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" && url.hostname === "raw.githubusercontent.com"
+      && !url.username && !url.password
+      && url.pathname.split("/").filter(Boolean).length >= 4;
+  } catch { return false; }
 }
 
 export function validateManifest(m) {
   const errors = [];
   if (!isRecord(m)) return ["manifest must be a JSON object"];
-  if (typeof m.id !== "string" || !/^[a-z0-9][a-z0-9._-]{1,126}[a-z0-9]$/.test(m.id)) {
-    errors.push("id must be lowercase dot/dash/underscore, 3-128 chars");
+  const id = typeof m.id === "string" ? m.id.trim().toLowerCase() : "";
+  if (!ID_RE.test(id)) errors.push("manifest.id must be 3-128 chars of lowercase letters, digits, dot, dash or underscore");
+  if (typeof m.version !== "string" || !VERSION_RE.test(m.version.trim())) errors.push("manifest.version must be semver (x.y.z)");
+  if (m.apiVersion !== 1) errors.push("manifest.apiVersion must be 1");
+  localized(m.name, "manifest.name", errors);
+  localized(m.description, "manifest.description", errors);
+  if (typeof m.author !== "string" || !m.author.trim()) errors.push("manifest.author is required");
+  if (typeof m.license !== "string" || !m.license.trim()) errors.push("manifest.license is required");
+  httpsUrl(m.homepage, "manifest.homepage", errors);
+  httpsUrl(m.repository, "manifest.repository", errors);
+  if (!TRUST.has(m.trust)) errors.push("manifest.trust must be one of first-party, reviewed, community");
+  const permissions = [];
+  if (!Array.isArray(m.permissions)) errors.push("manifest.permissions must be an array");
+  else for (const p of m.permissions) {
+    if (!PERMISSIONS.includes(p)) errors.push(`unknown permission: ${p}`);
+    else if (!permissions.includes(p)) permissions.push(p);
   }
-  if (typeof m.version !== "string" || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(m.version)) {
-    errors.push("version must be semver (x.y.z)");
-  }
-  if (m.apiVersion !== 1) errors.push("apiVersion must be 1");
-  if (!localized(m.name)) errors.push("name needs non-empty en and ar");
-  if (!localized(m.description)) errors.push("description needs non-empty en and ar");
-  if (typeof m.author !== "string" || !m.author.trim()) errors.push("author is required");
-  if (typeof m.license !== "string" || !m.license.trim()) errors.push("license is required");
-  if (!TRUST.has(m.trust)) errors.push("trust must be first-party, reviewed or community");
-  const permissions = Array.isArray(m.permissions) ? m.permissions : [];
-  if (!Array.isArray(m.permissions)) errors.push("permissions must be an array");
-  for (const p of permissions) if (!PERMISSIONS.has(p)) errors.push(`unknown permission: ${p}`);
-  const domains = Array.isArray(m.networkDomains) ? m.networkDomains : [];
-  if (!Array.isArray(m.networkDomains)) errors.push("networkDomains must be an array");
-  if (domains.length > 20) errors.push("networkDomains max 20");
-  for (const d of domains) {
-    if (typeof d !== "string" || !/^[a-z0-9.-]+$/.test(d) || d.includes("*")) {
-      errors.push(`invalid network domain: ${d}`);
+  const domains = [];
+  if (m.networkDomains !== undefined) {
+    if (!Array.isArray(m.networkDomains) || m.networkDomains.length > 20) {
+      errors.push("manifest.networkDomains must be an array of at most 20 domains");
+    } else for (const d of m.networkDomains) {
+      const clean = typeof d === "string" ? d.trim().toLowerCase() : "";
+      if (!DOMAIN_RE.test(clean)) errors.push(`invalid network domain: ${d}`);
+      else if (!domains.includes(clean)) domains.push(clean);
     }
   }
   if (domains.length && !permissions.includes("network.declared")) {
-    errors.push("networkDomains require the network.declared permission");
+    errors.push("manifest.networkDomains requires the network.declared permission");
   }
   if (!isRecord(m.offline) || !OFFLINE.has(m.offline.mode)) {
-    errors.push("offline.mode must be online-only, cache, queue or crdt");
+    errors.push("manifest.offline.mode must be online-only, cache, queue or crdt");
   }
   if (m.storageQuotaBytes !== undefined
     && (!Number.isSafeInteger(m.storageQuotaBytes) || m.storageQuotaBytes < 0 || m.storageQuotaBytes > 1024 * 1024)) {
-    errors.push("storageQuotaBytes must be 0..1048576");
+    errors.push("manifest.storageQuotaBytes must be a whole number between 0 and 1048576");
   }
   const c = isRecord(m.contributes) ? m.contributes : {};
-  for (const action of Array.isArray(c.actions) ? c.actions : []) {
-    if (!SLOTS.has(action.slot)) errors.push(`unknown action slot: ${action.slot}`);
-    if (!localized(action.label)) errors.push(`action ${action.id ?? "?"} label needs en and ar`);
+  const actions = [];
+  if (c.actions !== undefined) {
+    if (!Array.isArray(c.actions) || c.actions.length > 50) errors.push("contributes.actions must be an array of at most 50 actions");
+    else c.actions.forEach((entry, i) => {
+      if (!isRecord(entry)) { errors.push(`contributes.actions[${i}] must be an object`); return; }
+      const actionId = typeof entry.id === "string" ? entry.id.trim() : "";
+      if (!ID_RE.test(actionId)) errors.push(`contributes.actions[${i}].id is invalid`);
+      if (!SLOTS.includes(entry.slot)) errors.push(`contributes.actions[${i}].slot is unknown`);
+      const kind = ["page", "link", "webhook", "anki-export"].includes(entry.kind) ? entry.kind : null;
+      if (!kind) errors.push(`contributes.actions[${i}].kind is unknown`);
+      let target;
+      if (kind === "link") target = httpsUrl(entry.target, `contributes.actions[${i}].target`, errors);
+      else if (typeof entry.target === "string") target = entry.target.trim().slice(0, 2048);
+      if ((kind === "page" || kind === "webhook") && !target) errors.push(`contributes.actions[${i}].target is required for kind ${kind}`);
+      if (kind === "link" && target && !hostDeclared(target, domains)) {
+        errors.push(`contributes.actions[${i}].target host ${new URL(target).hostname} is not a declared network domain`);
+      }
+      localized(entry.label, `contributes.actions[${i}].label`, errors);
+      optionalLocalized(entry.description, `contributes.actions[${i}].description`, errors);
+      actions.push({ id: actionId, kind, target });
+    });
   }
-  if ((c.actions?.length ?? 0) && !permissions.includes("ui.action")) {
-    errors.push("actions require the ui.action permission");
+  const pages = [];
+  if (c.pages !== undefined) {
+    if (!Array.isArray(c.pages) || c.pages.length > 20) errors.push("contributes.pages must be an array of at most 20 pages");
+    else c.pages.forEach((entry, i) => {
+      if (!isRecord(entry)) { errors.push(`contributes.pages[${i}] must be an object`); return; }
+      const pageId = typeof entry.id === "string" ? entry.id.trim() : "";
+      if (!ID_RE.test(pageId)) errors.push(`contributes.pages[${i}].id is invalid`);
+      const path = typeof entry.path === "string" ? entry.path.trim() : "";
+      if (!/^[a-z0-9][a-z0-9/_-]{0,127}$/.test(path)) errors.push(`contributes.pages[${i}].path is invalid`);
+      if (!Array.isArray(entry.blocks) || entry.blocks.length > 50) {
+        errors.push(`contributes.pages[${i}].blocks must be an array of at most 50 blocks`);
+      } else entry.blocks.forEach((block, j) => {
+        if (!isRecord(block) || !["text", "link", "list"].includes(block.type)) {
+          errors.push(`contributes.pages[${i}].blocks[${j}].type is unknown`); return;
+        }
+        optionalLocalized(block.title, `contributes.pages[${i}].blocks[${j}].title`, errors);
+        optionalLocalized(block.body, `contributes.pages[${i}].blocks[${j}].body`, errors);
+        const href = httpsUrl(block.href, `contributes.pages[${i}].blocks[${j}].href`, errors);
+        if (href && !hostDeclared(href, domains)) {
+          errors.push(`contributes.pages[${i}].blocks[${j}].href host ${new URL(href).hostname} is not a declared network domain`);
+        }
+        if (Array.isArray(block.items)) block.items.slice(0, 50).forEach((item, k) =>
+          localized(item, `contributes.pages[${i}].blocks[${j}].items[${k}]`, errors));
+      });
+      localized(entry.label, `contributes.pages[${i}].label`, errors);
+      optionalLocalized(entry.description, `contributes.pages[${i}].description`, errors);
+      pages.push({ id: pageId });
+    });
   }
-  for (const page of Array.isArray(c.pages) ? c.pages : []) {
-    if (!localized(page.label)) errors.push(`page ${page.id ?? "?"} label needs en and ar`);
+  if (new Set(actions.map((a) => a.id)).size !== actions.length) errors.push("contributes.actions must not repeat an id");
+  if (new Set(pages.map((pg) => pg.id)).size !== pages.length) errors.push("contributes.pages must not repeat an id");
+  for (const action of actions) {
+    if (action.kind === "page" && action.target && !pages.some((pg) => pg.id === action.target)) {
+      errors.push(`action ${action.id} targets unknown page ${action.target}`);
+    }
   }
-  if ((c.pages?.length ?? 0) && !permissions.includes("ui.page")) {
-    errors.push("pages require the ui.page permission");
+  const settings = [];
+  if (c.settings !== undefined) {
+    if (!Array.isArray(c.settings) || c.settings.length > 50) errors.push("contributes.settings must be an array of at most 50 fields");
+    else c.settings.forEach((entry, i) => {
+      if (!isRecord(entry)) { errors.push(`contributes.settings[${i}] must be an object`); return; }
+      const key = typeof entry.key === "string" ? entry.key.trim() : "";
+      if (!/^[a-zA-Z][a-zA-Z0-9._-]{0,127}$/.test(key)) errors.push(`contributes.settings[${i}].key is invalid`);
+      const type = ["text", "number", "boolean", "select", "secret"].includes(entry.type) ? entry.type : null;
+      if (!type) errors.push(`contributes.settings[${i}].type is unknown`);
+      if (type === "secret" && entry.default !== undefined) {
+        errors.push(`contributes.settings[${i}] is a secret field and must not carry a default`);
+      }
+      if (type === "select") {
+        const opts = Array.isArray(entry.options) ? entry.options.filter(isRecord) : [];
+        const values = opts.map((o) => String(o.value ?? ""));
+        if (!opts.length || values.some((v) => !v) || new Set(values).size !== values.length) {
+          errors.push(`contributes.settings[${i}] select options must be non-empty with unique values`);
+        }
+        if (entry.default !== undefined && !values.includes(String(entry.default))) {
+          errors.push(`contributes.settings[${i}].default must be one of its options`);
+        }
+      }
+      localized(entry.label, `contributes.settings[${i}].label`, errors);
+      optionalLocalized(entry.description, `contributes.settings[${i}].description`, errors);
+      if (Array.isArray(entry.options)) entry.options.slice(0, 50).filter(isRecord).forEach((option, j) =>
+        localized(option.label, `contributes.settings[${i}].options[${j}].label`, errors));
+      settings.push({ key });
+    });
   }
-  for (const event of Array.isArray(c.webhookEvents) ? c.webhookEvents : []) {
-    if (!EVENTS.has(event)) errors.push(`unknown webhook event: ${event}`);
+  const exportersRaw = Array.isArray(c.exporters) ? c.exporters : [];
+  const exporters = [...new Set(exportersRaw.filter((e) => typeof e === "string" && ID_RE.test(e)))].slice(0, 20);
+  if (c.exporters !== undefined && (!Array.isArray(c.exporters) || exporters.length !== c.exporters.length)) {
+    errors.push("contributes.exporters must be an array of exporter ids");
   }
-  if ((c.webhookEvents?.length ?? 0) && !permissions.includes("webhooks.send")) {
-    errors.push("webhookEvents require the webhooks.send permission");
+  const webhookEvents = [];
+  if (c.webhookEvents !== undefined) {
+    if (!Array.isArray(c.webhookEvents)) errors.push("contributes.webhookEvents must be an array");
+    else for (const event of c.webhookEvents) {
+      if (!EVENTS.includes(event)) errors.push(`unknown webhook event: ${event}`);
+      else if (!webhookEvents.includes(event)) webhookEvents.push(event);
+    }
   }
-  return errors;
+  if (webhookEvents.length && !permissions.includes("webhooks.send")) errors.push("contributes.webhookEvents requires the webhooks.send permission");
+  if (actions.length && !permissions.includes("ui.action")) errors.push("contributes.actions requires the ui.action permission");
+  if (pages.length && !permissions.includes("ui.page")) errors.push("contributes.pages requires the ui.page permission");
+  if (settings.length && !permissions.includes("plugin.settings")) errors.push("contributes.settings requires the plugin.settings permission");
+  if (exporters.includes("anki") && !permissions.includes("export.anki")) errors.push("the anki exporter requires the export.anki permission");
+  for (const exporter of exporters) if (exporter !== "anki") errors.push(`unknown exporter: ${exporter} (only "anki" exists)`);
+  if (new Set(settings.map((f) => f.key)).size !== settings.length) errors.push("contributes.settings must not repeat a key");
+  for (const action of actions) {
+    if (action.kind === "webhook" && action.target && !webhookEvents.includes(action.target)) {
+      errors.push(`action ${action.id} targets webhook event ${action.target} that contributes.webhookEvents does not declare`);
+    }
+    if (action.kind === "anki-export" && !permissions.includes("export.anki")) {
+      errors.push(`action ${action.id} is an anki-export action and requires the export.anki permission`);
+    }
+  }
+  return [...new Set(errors)].slice(0, 50);
 }
 
 export function validateIndex(index, manifest, manifestBytes) {
   const errors = [];
   if (!isRecord(index) || index.version !== 1 || !Array.isArray(index.plugins)) {
-    return ["index must be {version:1, plugins:[...]}"];
+    return ["source index must be { version: 1, plugins: [...] }"];
   }
-  if (index.plugins.length > 200) errors.push("index max 200 plugins");
-  const seen = new Set();
-  for (const entry of index.plugins) {
-    if (seen.has(entry.id)) errors.push(`duplicate plugin id in index: ${entry.id}`);
-    seen.add(entry.id);
-    if (typeof entry.id === "string" && entry.id.startsWith("osler.")) {
-      errors.push(`external sources may not use reserved osler.* ids: ${entry.id}`);
-    }
-    if (typeof entry.manifestUrl !== "string"
-      || !entry.manifestUrl.startsWith("https://raw.githubusercontent.com/")) {
-      errors.push(`manifestUrl must be GitHub raw: ${entry.manifestUrl}`);
-    }
-    if (typeof entry.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(entry.sha256)) {
-      errors.push(`sha256 must be lowercase hex: ${entry.id}`);
-    }
-  }
+  if (index.plugins.length > 200) errors.push("source index lists too many plugins (max 200)");
+  const ids = [];
+  index.plugins.forEach((entry, i) => {
+    if (!isRecord(entry)) { errors.push(`plugins[${i}] must be an object`); return; }
+    const id = typeof entry.id === "string" ? entry.id.trim().toLowerCase() : "";
+    const version = typeof entry.version === "string" ? entry.version.trim() : "";
+    const manifestUrl = typeof entry.manifestUrl === "string" ? entry.manifestUrl.trim() : "";
+    const sha256 = typeof entry.sha256 === "string" ? entry.sha256.trim().toLowerCase() : "";
+    if (!ID_RE.test(id)) errors.push(`plugins[${i}].id is invalid`);
+    if (id.startsWith("osler.")) errors.push(`plugins[${i}].id uses the reserved osler. namespace`);
+    if (!VERSION_RE.test(version)) errors.push(`plugins[${i}].version must be semver`);
+    if (!isGithubRawUrl(manifestUrl)) errors.push(`plugins[${i}].manifestUrl must be a GitHub raw URL`);
+    if (!/^[0-9a-f]{64}$/.test(sha256)) errors.push(`plugins[${i}].sha256 must be a SHA-256 hex digest`);
+    ids.push(id);
+  });
+  if (new Set(ids).size !== ids.length) errors.push("source index lists a plugin id twice");
   if (manifest && manifestBytes) {
-    const entry = index.plugins.find((e) => e.id === manifest.id);
+    const entry = index.plugins.find((e) => isRecord(e) && String(e.id).trim().toLowerCase() === String(manifest.id).trim().toLowerCase());
     if (!entry) errors.push(`manifest ${manifest.id} is not listed in the index`);
     else {
       if (entry.version !== manifest.version) errors.push("index version does not match manifest version");
       const digest = createHash("sha256").update(manifestBytes).digest("hex");
-      if (entry.sha256 !== digest) errors.push(`index sha256 does not match manifest bytes (expected ${digest})`);
+      if (String(entry.sha256).toLowerCase() !== digest) errors.push(`index sha256 does not match manifest bytes (expected ${digest})`);
     }
   }
   return errors;

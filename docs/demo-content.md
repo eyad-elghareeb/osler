@@ -44,6 +44,9 @@ simpler per-engine examples.
   `prebuild` chain.
 - **Arabic and English ship together** for new demo themes where the
   engine supports both, mirroring the i18n rule for UI strings.
+- Video entries are placeholders (`EXAMPLE####` ids, "Osler demo
+  placeholder" instructor): no third-party video is bundled or embedded.
+  An operator replaces them with their own.
 - Sample patients are fictional. Keep clinical content guideline-
   accurate — the demo is also documentation of what good packs look
   like (see [`skills/osler-content-authoring.md`](./skills/osler-content-authoring.md)).

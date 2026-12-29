@@ -238,7 +238,7 @@ Every flag and config switch is catalogued in
 [`feature-flags.md`](./feature-flags.md). Themes were isolated out of
 config into `src/lib/osler/themes.ts`; `public/osler.config.json` shrank
 from 518 to 101 lines with full backward compatibility (`themes.custom`
-replaces the set, absence means built-ins). The nbme/UWorld skin is a
+replaces the set, absence means built-ins). The nbme/UrWorld skin is a
 theme and is untouched by the split.
 
 ## Agent operations CLI

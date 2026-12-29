@@ -3418,8 +3418,21 @@ export const notes = {
 
 export type QuestionAlign = "left" | "center" | "right";
 export type ExplanationMode = "split" | "continuous"; // split = 2-page, continuous = single scroll
-/** QBank session skin — the standard Osler view or the UWorld-style runner. */
-export type QuizInterfaceMode = "osler" | "uworld";
+/** QBank session skin — the standard Osler view or the UrWorld runner. */
+export type QuizInterfaceMode = "osler" | "urworld";
+
+/**
+ * Read a stored interface mode, migrating the pre-rename saved value.
+ * The legacy literal below is the ONE place the old third-party name may
+ * appear in the codebase (scripts/audit-trademark-names.mjs allows exactly
+ * this line): students who chose that skin before the rename to UrWorld
+ * keep their preference instead of silently falling back to Osler.
+ */
+export function normalizeQuizInterfaceMode(value: unknown): QuizInterfaceMode {
+  // trademark-audit: legacy-migration
+  if (value === "urworld" || value === "uworld") return "urworld";
+  return "osler";
+}
 
 /**
  * Fast or full written grading. Declared here rather than imported from
@@ -3464,7 +3477,7 @@ export interface QuizSettings {
    * override the old wrong/flagged state, or accumulate it?
    */
   progressResolution: ProgressResolution;
-  /** Session UI skin. Defaults to Osler; switching to UWorld is a user choice. */
+  /** Session UI skin. Defaults to Osler; switching to UrWorld is a user choice. */
   interfaceMode: QuizInterfaceMode;
   /**
    * How AI marks a written answer. "decisions" (the Decisions API) is the
@@ -3554,10 +3567,11 @@ async function hydrateQuizSettings(): Promise<void> {
     if (cachedQuizSettings.progressResolution !== "accumulate") {
       cachedQuizSettings.progressResolution = "override";
     }
-    // Older saves predate the interface skin — repair to the standard view.
-    if (cachedQuizSettings.interfaceMode !== "uworld") {
-      cachedQuizSettings.interfaceMode = "osler";
-    }
+    // Older saves predate the interface skin, or carry the pre-rename
+    // value — normalize (legacy choice migrates to UrWorld, junk to Osler).
+    cachedQuizSettings.interfaceMode = normalizeQuizInterfaceMode(
+      (raw as { interfaceMode?: unknown } | null)?.interfaceMode,
+    );
     // A save that predates the grading mode (or carries junk) has made no
     // choice, so it reads as the instance default
     // (`defaults.ai.writtenGradeMode`, itself defaulting to decisions). An
@@ -3602,6 +3616,8 @@ export const quizSettings = {
       ...(cachedQuizSettings ?? freshQuizSettings()),
       ...patch,
     };
+    // A restored backup / synced save can still carry the pre-rename value.
+    next.interfaceMode = normalizeQuizInterfaceMode(next.interfaceMode);
     await idbPut("settings", QUIZ_SETTINGS_KEY, next);
     cachedQuizSettings = next;
     setCached("settings", QUIZ_SETTINGS_KEY, next);

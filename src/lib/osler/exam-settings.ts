@@ -8,7 +8,7 @@
  * look, a layout or a next-session preference and stays available, because a
  * student mid-exam still needs text size, theme and the explanation layout.
  *
- * Every gate reads this list: the Osler settings panel, the UWorld settings
+ * Every gate reads this list: the Osler settings panel, the UrWorld settings
  * modal, and "Reset to defaults" (which skips these keys in exam mode).
  */
 export const EXAM_LOCKED_SETTINGS = [
@@ -29,7 +29,7 @@ export type ExamLockedSetting = (typeof EXAM_LOCKED_SETTINGS)[number];
  */
 export const EXAM_LOCKED_REASONS: Record<ExamLockedSetting, string> = {
   interfaceMode:
-    "swaps the mounted runner mid-attempt (uworld-router.tsx:17) and, with it, the End Test flow",
+    "swaps the mounted runner mid-attempt (urworld-router.tsx:17) and, with it, the End Test flow",
   autoSubmit:
     "read on every answer by the studio (qbank-studio.tsx:1724) and changes whether an answer commits the question",
   autoAdvance:
@@ -39,7 +39,7 @@ export const EXAM_LOCKED_REASONS: Record<ExamLockedSetting, string> = {
   confirmFinish:
     "read by requestFinish (qbank-studio.tsx:1315) and decides whether the hand-in asks first",
   showTimer:
-    "hides the countdown the student is pacing against (uworld-view.tsx:812)",
+    "hides the countdown the student is pacing against (urworld-view.tsx:812)",
   timerWarnSec:
     "sets when the running countdown turns to its danger state (qbank-timer.tsx:55), a timer option",
 };

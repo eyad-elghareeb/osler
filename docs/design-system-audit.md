@@ -68,8 +68,8 @@ discipline, Arabic RTL prevailing on conflict.
 
 Guard: `npm run audit:design-tokens` (wired into the prebuild chain) fails
 on bare `rounded`/`shadow`, stock shadow steps, arbitrary radius and
-arbitrary spacing literals. Exempt by design: the NBME/UWorld exam skins
-(they imitate the real exam chrome — Osler's ladder would make them less
+arbitrary spacing literals. Exempt by design: the NBME/UrWorld exam skins
+(they keep their own classic exam chrome — Osler's ladder would make them less
 faithful), and files owned by open PRs at audit time
 (`annotations-bar.tsx`, `ink-layer.tsx`, `tool-icons.tsx`, admin AI
 settings files) — each exemption is listed in the script and is removed by

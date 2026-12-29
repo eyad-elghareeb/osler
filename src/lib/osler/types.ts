@@ -192,7 +192,7 @@ export interface ContentImage {
   caption?: string;
 }
 
-/** UWorld-style supporting material attached to a question. Exhibits may be
+/** Exam-style supporting material attached to a question. Exhibits may be
  *  HTML/Markdown tables, documents, audio, video or an iframe, and a question
  *  can carry several behind a tab strip. */
 export type ExhibitType = "image" | "html" | "table" | "document" | "audio" | "video" | "iframe";

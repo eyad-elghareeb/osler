@@ -50,7 +50,7 @@ import { examPushIntervalMs } from "@/lib/osler/exam-autosave-cadence";
 import { examResultReviewSession } from "@/components/osler/exams/exam-result-review";
 import { HomeView } from "../qbank/home-view";
 import { ResultsView } from "@/components/osler/lazy-tools";
-import { UWorldQuizRouter } from "@/components/osler/qbank/uworld/uworld-router";
+import { UrWorldQuizRouter } from "@/components/osler/qbank/urworld/urworld-router";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs, rubricScoreRatio, multiSelectScore, multiSelectAnswer, writtenVerdict, questionIsMcq, questionIsAnswered } from "../qbank/shared";
 import { useSelfLoadedPack } from "./hooks";
@@ -963,7 +963,7 @@ export function QBankStudio({
   }, [reviewSessionId, retakeSessionId]);
 
   // The runner the user actually has mounted. The router picks between the
-  // Osler view and the UWorld view from this same reactive value, so reading
+  // Osler view and the UrWorld view from this same reactive value, so reading
   // it here keeps end-of-test handling in step with what is on screen; a store
   // read can be a beat ahead of the mounted tree.
   const { settings: interfaceSettings } = useQuizSettings();
@@ -1600,9 +1600,9 @@ export function QBankStudio({
   const requestFinish = React.useCallback(() => {
     haptic("selection");
     const isExamAttempt = !!sessionRef.current?.examAttempt;
-    // The UWorld runner owns its own two-step End Test confirmation. Showing
+    // The UrWorld runner owns its own two-step End Test confirmation. Showing
     // Osler's dialog on top would stack two modals, so finish directly there.
-    if (interfaceSettings.interfaceMode === "uworld") {
+    if (interfaceSettings.interfaceMode === "urworld") {
       endSession();
     } else if (isExamAttempt || (interfaceSettings.confirmFinish ?? true)) {
       setFinishConfirmOpen(true);
@@ -1998,7 +1998,7 @@ export function QBankStudio({
   if ((mode === "quiz" || mode === "review") && session) {
     return (
       <>
-        <UWorldQuizRouter
+        <UrWorldQuizRouter
           session={session}
           activeItem={activeItem ?? undefined}
           peerStats={peerStats}

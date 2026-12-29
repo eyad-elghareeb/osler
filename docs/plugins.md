@@ -1,151 +1,334 @@
-# Plugins
+# Plugins — the agent contract
 
-Osler plugins add **actions and new custom pages**. They do not inject into
-or modify core pages, and **no plugin code ever runs on the Osler server**:
-the MVP is declarative (Tier 1). A manifest describes pages, actions,
-settings, exporters and webhook events; the host renders them. Compute
-beyond that lives outside Osler — in the student's browser, or at the
-plugin maker's own service reached by signed webhooks (Tier 0). Sandboxed
-iframe UI (Tier 2) and hosted OAuth apps with review/signing (Tier 3) are
-later phases, not part of this MVP.
+Canonical contract for Osler plugins (apiVersion 1). If you are an agent
+asked to create, publish, install, review or debug a plugin, this page plus
+the machine-readable schemas is the whole surface:
 
-## Governance
+- Manifest schema: [`examples/plugins/manifest.schema.json`](examples/plugins/manifest.schema.json)
+- Source-index schema: [`examples/plugins/index.schema.json`](examples/plugins/index.schema.json)
+- Copyable example: [`examples/plugins/example-source/`](examples/plugins/example-source/README.md)
+  (study-timer page + settings + webhook action + `receiver.mjs`)
+- Offline validator: `node scripts/validate-plugin-manifest.mjs <manifest> --index <index>`
+- Scaffold/pack: `npm run plugin:init -- <dir>` · `npm run plugin:pack -- <manifest> --index <index> --manifest-url <raw-url>`
+- Skill: [`../skills/osler-plugin-authoring/SKILL.md`](../skills/osler-plugin-authoring/SKILL.md)
+- Worker source of truth: `cloudflare/worker/src/plugin-platform.ts`
+  (validation) and `cloudflare/worker/src/plugins.ts` + `anki.ts` (routes).
+  On any conflict, the Worker code wins and this page is the bug.
 
-- The **super admin** decides whether plugins are allowed on the instance,
-  which trust levels are allowed (`first-party`, `reviewed`, `community`),
-  the revoked-plugin kill switch, and the Anki export limits. Batch/cohort
-  admins have no plugin governance role.
-- Settings live under `worker.plugins` in the instance config document;
-  the config PATCH door is instance-admin only, so cohort admins cannot
-  change them through the API either. Admin UI: Settings → Plugins & Anki.
-- Defaults: plugins enabled, all three trust levels allowed, nothing
-  revoked, Anki export enabled with the limits in [anki.md](anki.md).
-- If the super admin closes plugins, students cannot add sources, install,
-  or run plugins. Uninstall (and its data deletion) stays available.
-- Revoking a plugin ID stops it immediately. Student data stays until the
-  student uninstalls.
+Arabic summary: [`plugins.ar.md`](plugins.ar.md). Anki specifics:
+[`anki.md`](anki.md). HTTP reference: [`api-reference.md`](api-reference.md)
+§6.1.
 
-## Sources and installing
+## What a plugin is — and is not
 
-- The **official source** is built into the Worker
-  (`osler://official-plugins`): `osler.anki` (Anki export) and
-  `osler.webhooks` (signed event webhooks). There is no external official
-  raw-JSON source yet; the built-in manifests are the source of truth.
-- Students may add external sources only while plugins are allowed. A
-  source is a raw JSON index URL. **External sources are GitHub raw only**
-  (`https://raw.githubusercontent.com/...`) for now; other domains are a
-  later decision.
-- Anyone can publish: put an index + manifests in a GitHub repo and share
-  the raw index URL. Example: `docs/examples/plugins/example-source/`.
-- Install flow: preview → consent screen (permissions, declared network
-  domains, trust, author, license) → install pinned to the previewed
-  manifest SHA-256 and the exact permission set shown. External plugins are
-  always forced to `community` trust, and external `osler.*` IDs are
-  reserved and refused.
-- Updates: same-permission updates apply automatically on check. An update
-  that adds permissions (or changes the offline mode) parks as pending
-  until the student explicitly approves the permission diff; refusing keeps
-  the old version (or the student disables the plugin).
-- Disable keeps data/settings/secrets. **Uninstall deletes the plugin's
-  data, settings, secrets and webhooks permanently**, after an explicit
-  warning and confirmation.
+**Is:** a declarative manifest (Tier 1) plus, optionally, an external
+service of the maker's that receives signed webhooks (Tier 0). The host
+renders the manifest's pages, action buttons and settings fields with
+Osler's own UI, per student. Official plugins: `osler.anki` (Anki export)
+and `osler.webhooks` (signed event webhooks), built into the Worker
+(`osler://official-plugins`); there is no external official source.
 
-## Manifest schema (apiVersion 1)
+**Is not:** no plugin code runs on the Osler server, in the Osler page, or
+anywhere else Osler controls. There is no iframe/sandbox UI (Tier 2), no
+OAuth hosted app (Tier 3), no JS bundle, no server function, no proxy, no
+plugin token/API key, and no MCP access to plugin routes. A plugin cannot
+inject into or modify core pages, read other students' data, or act while
+disabled/revoked. Compute lives in the maker's own service (reached by
+webhooks) or nowhere.
 
-Validate before publishing:
+Installs are **personal to one student**. The super admin governs the
+instance (below); cohort/batch admins have no plugin role. External
+plugins are always forced to `community` trust and external `osler.*` IDs
+are reserved and refused.
+
+## Capability matrix (live vs declared-only)
+
+Do not promise a declared-only row to a user. "Declared-only" means the
+manifest validates and consent shows it, but no host surface consumes it.
+
+### Permissions
+
+| Permission | Status | What actually happens |
+| --- | --- | --- |
+| `content.read` | live | Bounded content read (§Content read), session only |
+| `content.readPaid` | live | Same, for paid items the student is entitled to |
+| `export.anki` | live | Anki export door (official plugin in practice) |
+| `export.content` | **declared-only** | No exporter consumes it |
+| `import.content` | **declared-only** | No importer exists |
+| `plugin.data` | live (API only) | Per-student KV via session routes; no generic UI, no token access |
+| `plugin.settings` | live (storage) | Host renders fields, values stored; **no consumer reads them** — neither Osler code nor the maker's service (no token API). Secrets are write-only |
+| `ui.action` | live (Settings card) | Action buttons on the plugin's Settings card |
+| `ui.page` | live (Settings card) | Declarative pages opened from the Settings card |
+| `network.declared` | live (allowlist) | Gates link actions, page link blocks and webhook hosts. **No Osler proxy and no client fetch helper** |
+| `webhooks.send` | live | Student-chosen HTTPS endpoints receive signed events |
+| `notifications.send` | **declared-only** | Push notifications are a core feature, not plugin-driven |
+| `ai.provider` | **declared-only** | AI providers are instance/student config, not plugins |
+
+### Action slots
+
+| Slot | Status |
+| --- | --- |
+| `settings.sections` | live — buttons on the plugin's Settings card |
+| `question.actions`, `flashcard.actions` | **declared-only for community plugins** — the only in-context action is the hardcoded official Anki export; generic plugin actions are not rendered in quiz/flashcard context and receive no question/card context from those surfaces |
+| `dashboard.widgets`, `navigation`, `command.palette`, `lesson.toolbar`, `admin.cohortTabs` | **declared-only** — not rendered anywhere |
+
+Action kinds, when invoked from the Settings card: `page` opens the
+declared page, `link` opens the declared-domain URL in a new tab,
+`webhook` queues the declared event to that plugin's own webhooks,
+`anki-export` scrolls to the Anki link card. `destructive: true` requires
+an explicit in-UI confirmation; the server refuses `confirm` ≠ true.
+
+### Events
+
+| Event | Status | Payload `data` |
+| --- | --- | --- |
+| `plugin.installed` | live, scoped to the installed plugin | `{pluginId, version}` |
+| `plugin.updated` | live, scoped | `{pluginId, version}` |
+| `plugin.enabled` / `plugin.disabled` | live, scoped | `{pluginId}` |
+| `plugin.action` | live, scoped (webhook-kind actions emit their declared target event instead) | `{pluginId, actionId, …context}` — context is an allowlist (`questionRef`, `packUid`, `cardId`, `cohortId`, `semesterId`, charset/length-checked); from the Settings card it is empty |
+| `anki.exported` | live, broadcast to every enabled plugin declaring it | `{reservationId, created, copy, updated, skipped, failed, free, paid}` or `{reservationId, apkg, free, paid}` — counts only |
+| `content.published` | **never emitted to plugins** | — |
+| `user.registered` | **never emitted to plugins** | — |
+
+### Other declarations
+
+- Exporters: only `"anki"` exists; any other exporter id is refused.
+- `offline.mode` (`cache`/`queue`/`crdt`): **label only** — no offline
+  engine. Use `online-only` unless declaring intent.
+- Settings/secrets/data: stored per student (secrets encrypted, never
+  returned, `secretSet` only). No consumer/token API reads them back out.
+
+## Quickstart (create → publish → install → test)
 
 ```bash
-node scripts/validate-plugin-manifest.mjs manifest.json --index index.json
-# or: npm run validate:plugin -- manifest.json --index index.json
+npm run plugin:init -- my-plugin --id com.example.my-plugin --name "My plugin"
+# edit my-plugin/manifest.json: EN *and* AR labels, real networkDomains,
+# author/license/homepage. Remove permissions you do not use.
+npm run plugin:pack -- my-plugin/manifest.json --index my-plugin/index.json \
+  --manifest-url https://raw.githubusercontent.com/YOU/REPO/main/manifest.json
+node scripts/validate-plugin-manifest.mjs my-plugin/manifest.json --index my-plugin/index.json
+git -C my-plugin init && git -C my-plugin add -A && git -C my-plugin commit -m "plugin" # then push to GitHub
 ```
 
-Required shape (see the example manifest for a complete one):
+There is **no local/sideload install and no non-GitHub source**: every
+iteration that a student installs goes through a public GitHub-raw index.
+Validate locally first; the dev loop is edit → pack → push → check-update.
 
-- `id`: lowercase dot/dash/underscore, 3–128 chars. `version`: semver.
-  `apiVersion`: `1`.
-- `name`, `description`, and every action/page/setting label: non-empty
-  English **and** Arabic (`{en, ar}`).
-- `author`, `license`, `trust` (`first-party` | `reviewed` | `community`;
-  external installs are forced to `community` regardless).
-- `permissions`: subset of `content.read`, `content.readPaid`,
-  `export.anki`, `export.content`, `import.content`, `plugin.data`,
-  `plugin.settings`, `ui.action`, `ui.page`, `network.declared`,
-  `webhooks.send`, `notifications.send`, `ai.provider`. Unknown
-  permissions are refused.
-- `networkDomains`: max 20 exact domains, requires `network.declared`.
-  Declared domains are shown before install. There is **no Osler proxy**:
-  plugin network goes direct from the client (or the maker's service).
-- `offline.mode`: `online-only` | `cache` | `queue` | `crdt` (required).
-- `storageQuotaBytes`: 0–1 MiB (default 256 KiB) for `plugin.data`.
-- `contributes.actions[]`: `{id, slot, label, kind}`; slots are
-  `question.actions`, `flashcard.actions`, `dashboard.widgets`,
-  `navigation`, `settings.sections`, `command.palette`, `lesson.toolbar`,
-  `admin.cohortTabs`. Requires `ui.action`. In this MVP the host renders
-  question/flashcard actions (the Anki exporter is the reference action)
-  and custom pages; other slots are declared in the contract for later
-  host surfaces and are not claimed as rendered until they are.
-- `contributes.pages[]`: `{id, path, label, description, blocks[]}` with
-  declarative text/list/link blocks, host-rendered. Requires `ui.page`.
-- `contributes.settings[]`: host-rendered fields (`text`, `number`,
-  `boolean`, `select`, `secret`). Secrets are encrypted at rest and never
-  returned; the UI only learns whether one is set.
-- `contributes.exporters[]`, `contributes.webhookEvents[]` (subset of
-  `plugin.installed`, `plugin.updated`, `plugin.enabled`,
-  `plugin.disabled`, `plugin.action`, `anki.exported`,
-  `content.published`, `user.registered`; requires `webhooks.send`).
+Student side: Settings → Plugins & Anki → Sources → paste the raw
+`index.json` URL → Install → read the consent card (permissions in plain
+EN/AR, declared domains, trust, author, license, homepage, source,
+offline mode, quota, events/actions/pages/settings incl. secret fields,
+exporters) → install. Consent pins the exact manifest SHA-256 and
+permission set previewed; if the manifest changes between preview and
+install, install refuses (`manifest_changed`) and re-preview is required.
 
-## Source index schema
+Test a webhook: run `receiver.mjs` from the example (or your service)
+behind public HTTPS, add its URL under the plugin's Webhooks, copy the
+one-time secret into the receiver, press **Send test** (delivers the
+first subscribed event with `{test: true, …}`), then press the plugin's
+action button.
 
-```json
-{
-  "version": 1,
-  "plugins": [
-    {
-      "id": "com.example.study-timer",
-      "version": "1.0.0",
-      "manifestUrl": "https://raw.githubusercontent.com/you/repo/main/manifest.json",
-      "sha256": "<sha256 of the manifest file bytes>"
-    }
-  ]
-}
-```
+## Manifest reference
 
-Max 200 entries, no duplicate IDs, manifest URLs GitHub-raw only. The
-Worker fetches with size/time bounds, refuses redirects, and verifies the
-SHA-256, ID and version before preview.
+Required: `id`, `version`, `apiVersion: 1`, `name`, `description`,
+`author`, `license`, `trust`, `permissions`, `offline.mode`. `$schema` is
+allowed and ignored by the Worker. Full field rules are in
+`manifest.schema.json`; the non-obvious ones:
 
-## Data, settings, content reads
+- `id`: `^[a-z0-9][a-z0-9._-]{2,127}$`. `version`: semver.
+- Every label is `{en, ar}`, both non-empty (≤500 chars each).
+- `homepage`/`repository`: https, no credentials.
+- `networkDomains`: ≤20 exact domains, requires `network.declared`.
+  Link-action targets, page link-block `href`s and webhook URLs must be
+  on a declared domain (subdomains count). Exception: a plugin declaring
+  **no** domains (the official Webhooks plugin) lets the student point
+  webhooks at their own service — deliberate, student-chosen.
+- `storageQuotaBytes`: 0–1 MiB, default 256 KiB (`plugin.data` total).
+- `contributes.actions` ≤50, `pages` ≤20 (blocks ≤50), `settings` ≤50,
+  `exporters` ≤20. IDs/keys must be unique within each list.
+- Setting types `text|number|boolean|select|secret`; `select` needs
+  non-empty unique options and a default among them; **`secret` fields
+  must not carry a default**.
+- Permission requirements: actions→`ui.action`, pages→`ui.page`,
+  settings→`plugin.settings`, webhookEvents→`webhooks.send`,
+  domains→`network.declared`, `anki` exporter / `anki-export` action→
+  `export.anki`. A `webhook` action's `target` must be one of the
+  declared `webhookEvents`. A `page` action's `target` must be a declared
+  page id. Unknown permissions/slots/events/kinds refuse the manifest.
 
-- `plugin.data` is per-student, per-plugin key/value storage with the
-  manifest quota (single value max 64 KiB). Account deletion removes
-  plugin installs, data, webhooks, deliveries and sources.
-- Bounded content read (`POST /v1/plugins/:pluginId/content`): max 10
-  refs, 256 KiB response cap, requires an enabled install with
-  `content.read`; paid content additionally requires `content.readPaid`
-  and the student's own entitlement. This is deliberately not a bulk
-  extraction path: no whole-bank dumping, rate/size limits apply, and
-  out-of-scope items answer as missing.
+## Source index, publishing, updates
+
+Index: `{version: 1, plugins: [{id, version, manifestUrl, sha256}]}`,
+≤200 entries, no duplicate ids, `manifestUrl` GitHub-raw only
+(`https://raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>`),
+`sha256` = hex SHA-256 of the **exact manifest file bytes** — any edit,
+even whitespace, changes it. Re-run `plugin:pack` after every edit and
+bump `version`; never reuse a version for different content.
+
+Fetching: index ≤512 KiB, manifest ≤256 KiB, 10 s timeout, redirects
+refused, hash/id/version verified. Manifests are fetched with bounded
+parallelism (8) and **per-entry isolation**: one bad manifest lands in
+`catalogErrors` and does not poison the source. Catalogs are cached
+per-isolate for 60 s, so a just-pushed update can take up to a minute to
+appear. The index URL in the shipped example
+(`example/osler-plugins`) is fictional — replace it with your repo.
+
+**Update semantics.** Check-update compares the source manifest with the
+consented one. It auto-applies only a version bump with *no*
+security-relevant difference (in practice: description-only). Any of
+these parks as a pending update for explicit approval, with the diff
+shown and **Keep current version** (reject) beside apply: added/removed
+permissions, network domains, webhook events, actions, pages, settings
+(incl. secret fields), exporters, author, license, homepage, repository,
+name, trust, offline mode, storage quota, **downgrade**, or
+**same-version content change**. Applying requires accepting every added
+permission plus explicit confirmation. Refusing keeps the old version
+running. Removing a source **disables** its installs (data kept, pending
+update cleared); re-adding the source does not re-enable them —
+reinstall (with carry-over confirmation, below) or uninstall.
+
+**Reinstall / carry-over.** Installing an id already installed from a
+*different* source would carry settings, secrets, data and webhooks to
+the new source and re-enable it. The server refuses without
+`confirmCarryover: true` (`409 carryover_confirmation_required`); the
+consent card shows the warning and requires the checkbox. Same-source
+reinstall is a plain refresh. **Disable** keeps everything;
+**uninstall** (explicit `confirmDeleteData`) permanently deletes data,
+settings, secrets, webhooks and deliveries, and stays available while
+plugins are disabled/revoked.
+
+## Runtime API (session only)
+
+All routes require the student's session. **API/MCP tokens cannot reach
+plugin routes** — there is no token door for makers, by design. Errors are
+`{error, code?}` with the HTTP status; common codes below. Mutations are
+audit-logged (settings audit records keys only, never values/secrets).
+
+| Route | Body → response |
+| --- | --- |
+| `GET /v1/plugins` | → `{enabled, allowedTrust, anki, sources[], installs[], actions[], pages[], extensionPoints, permissions, events}`. Install view: manifest, consented `permissions`, public `settings`, `secretSet[]`, `enabled`, `effectiveEnabled`, `revoked`, `trustAllowed`, `pendingUpdate{version,hash,addedPermissions,reasons,manifest}` |
+| `POST /v1/plugins/sources` | `{url, name?}` → `201 {source, plugins[], catalogErrors[]}`; `400 invalid_source_url` (non-GitHub-raw), `400 source_unreadable`, `403 plugins_disabled` |
+| `DELETE /v1/plugins/sources/:id` | → `{ok, disabledInstalls}` (installs from it are disabled) |
+| `GET /v1/plugins/catalog?sourceId=` | → `{sourceId, plugins[], catalogErrors[]}`; `404 source_not_found` |
+| `POST /v1/plugins/preview` | `{sourceId, pluginId}` → catalog entry + `trustAllowed`, `revoked`, `existingInstall{sourceId,sourceUrl,version,enabled,sameSource}` |
+| `POST /v1/plugins/install` | `{sourceId, pluginId, manifestHash, acceptedPermissions[], confirmCarryover?}` → `201/200 {install}`; `409 manifest_changed`, `409 carryover_confirmation_required`, `400 permissions_not_accepted{missing}`, `403 plugin_revoked` / `trust_not_allowed` / `plugins_disabled` |
+| `PATCH /v1/plugins/:id` | `{enabled}` → `{install}` |
+| `DELETE /v1/plugins/:id` | `{confirmDeleteData: true}` → `{ok, deletedData}`; else `400 confirm_delete_data` |
+| `POST /v1/plugins/:id/check-update` | → `{updateAvailable, applied?, version?, addedPermissions?, reasons?}` |
+| `POST /v1/plugins/:id/apply-update` | `{acceptedPermissions[], confirmUpdate: true}` → `{install}`; `409 no_pending_update`, `400 permissions_not_accepted` / `confirm_update_required{reasons}` |
+| `POST /v1/plugins/:id/reject-update` | → `{install}` (keeps current version) |
+| `PUT /v1/plugins/:id/settings` | `{values}` → `{install}`. Type/select/length (≤4096) checked per field; `null` clears; secrets encrypted, never returned. Blocked when plugins disabled/revoked/trust disallowed; allowed while the install itself is disabled |
+| `GET/PUT/DELETE /v1/plugins/:id/data/:key` | PUT `{value}` → `{key, bytes}`. Key ≤256 chars, value ≤64 KiB, total ≤ manifest quota (`413 plugin_quota_exceeded` / `data_value_too_large`). PUT needs effective-enabled; GET/DELETE work while disabled. Client wrappers: `getPluginData/putPluginData/deletePluginData` in `src/lib/osler/plugins/api.ts` |
+| `GET /v1/plugins/:id/pages/:pageId` | → `{pluginId, page}` (effective-enabled only) |
+| `POST /v1/plugins/:id/actions/:actionId` | `{context?, confirm?}` → `{kind, target}` or `{kind:"webhook", queued}`; `400 confirm_required` for destructive without confirm |
+| `GET /v1/plugins/:id/webhooks` | → `{webhooks[], deliveries[]}` (latest 50 each; no secrets) |
+| `POST /v1/plugins/:id/webhooks` | `{url, events[]}` → `201 {webhook, secret}` — **secret shown once**. ≤10 per plugin (`429 webhook_limit`); `400 invalid_webhook_url` / `undeclared_domain` / `invalid_events` |
+| `DELETE /v1/plugins/:id/webhooks/:wid` | → `{ok}` (deliveries deleted too) |
+| `POST /v1/plugins/:id/webhooks/:wid/test` | → `{deliveryId, delivered, event}` — first still-declared subscribed event, `{test:true}` |
+| `POST /v1/plugins/:id/deliveries/:did/replay` | → `{deliveryId, delivered}` (attempts reset; delivery-time checks still apply) |
+| `POST /v1/plugins/:id/content` | §Content read |
+| `GET /v1/anki/status`, `POST /v1/anki/preview`, `POST /v1/anki/reserve`, `POST /v1/anki/reservations/:rid/complete|apkg`, `GET …/media/:file` | Anki door — see `anki.md` / api-reference §6.1 |
+
+Authorization always uses the **stored consented permissions**, never
+whatever a later manifest claims; a corrupt stored set binds to none.
+
+## Content read
+
+`POST /v1/plugins/:pluginId/content` with `{refs: [...]}` (1–10 refs;
+`{kind:"question"|"flashcard", uid, path?, id}` or
+`{kind:"bank-question", bankId, id}`) → `{items: [{identity, model,
+category, title, sourceUrl, fields, tags}], excluded: [{ref, reason}]}`.
+Requires an effective-enabled install with consented `content.read`;
+paid items additionally need `content.readPaid` **and** the student's own
+entitlement — out-of-scope items answer in `excluded`, never leak.
+Response cap 256 KiB (`413 too_large`). It **shares the Anki accounting**:
+instance Anki must be enabled (`403 anki_disabled`), per-batch free/paid
+limits apply (`409 anki_limit`), and delivered items consume the daily
+free/paid quota (already-exported identities are not re-counted). This is
+deliberately not a bulk-extraction path. Client wrapper:
+`readPluginContent` in `src/lib/osler/plugins/api.ts`.
+
+## Settings, secrets, data
+
+Settings fields render on the plugin's Settings card. Non-secret values
+round-trip; secret values are AES-GCM encrypted at rest, write-only, and
+only `secretSet` is exposed. Nothing consumes settings/secrets/data on
+the maker's behalf: no code runs in Osler and no token API exists, so a
+secret setting cannot authenticate the maker's service — webhook signing
+secrets are the separate, per-webhook mechanism below. Account deletion
+removes installs, data, webhooks, deliveries and sources.
 
 ## Webhooks (Tier 0)
 
-The official Webhooks plugin (and any plugin with `webhooks.send`) can
-register student-chosen HTTPS endpoints for its declared events. Payloads
-carry minimal IDs/counts only. Deliveries are signed:
-`x-osler-signature: sha256=<base64url HMAC(timestamp.body)>` with event,
-delivery and timestamp headers; the secret is shown once and stored
-encrypted. Retries: max 5 attempts, exponential backoff capped at 1h, then
-dead; a webhook auto-disables after 10 failures. Students can test and
-replay deliveries from Settings → Plugins.
+A student registers up to 10 HTTPS endpoints per plugin for events the
+manifest declares. URL rules: https only, no private/reserved/loopback
+addresses in any encoding, no internal suffixes, ≤2048 chars, and — when
+the manifest declares domains — host must be declared. Delivery:
 
-Declared-domain rule: when a manifest declares `networkDomains`, webhook
-URLs must be on those domains. The official Webhooks plugin declares no
-domains because the destination is explicitly chosen by the student for
-their own service; that exception is deliberate and documented here, not a
-silent bypass for community plugins that declare domains.
+```http
+POST <student-chosen-url>
+content-type: application/json
+x-osler-event: plugin.action
+x-osler-delivery: <delivery id>
+x-osler-timestamp: <unix seconds>
+x-osler-signature: sha256=<base64url HMAC-SHA256(secret, "<timestamp>.<rawBody>")>
 
-## Security notes
+{"id":"<delivery id>","event":"plugin.action","pluginId":"com.example.study-timer","createdAt":<ms>,"data":{…}}
+```
 
-- Plugin routes are session-only; API/MCP tokens do not reach them.
-- Every mutating plugin/Anki operation is audit-logged.
-- SSRF validation applies to source fetches and webhook URLs.
-- A corrupt stored permission set binds to no permissions, never to all.
+Verify over the **raw body bytes**, compare in constant time, and reject
+stale timestamps (the example receiver uses 300 s). Node: see
+`examples/plugins/example-source/receiver.mjs`. Python:
+
+```python
+import base64, hashlib, hmac, time
+def verify(secret: str, timestamp: str, raw_body: bytes, header: str) -> bool:
+    if abs(time.time() - int(timestamp)) > 300: return False
+    digest = hmac.new(secret.encode(), f"{timestamp}.".encode() + raw_body, hashlib.sha256).digest()
+    expected = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+    return hmac.compare_digest(expected, header.removeprefix("sha256="))
+```
+
+Retries: max 5 attempts, backoff 30 s doubling capped at 1 h, then
+`dead`; a webhook auto-disables after 10 consecutive failures. Answer
+2xx fast; non-2xx/timeout (10 s) counts as failure; redirects are not
+followed. Delivery **re-checks** governance, install/webhook enabled,
+subscription, declared event, consented `webhooks.send`, declared domain
+and URL safety at send time, and **fails closed** (dead, nothing sent) if
+the signing secret cannot be decrypted. Payloads carry ids/counts only —
+never content bodies.
+
+## Governance
+
+Super-admin instance config `worker.plugins` (Admin → Settings → Plugins
+& Anki; config PATCH door is instance-admin only): `enabled`,
+`allowedTrust` subset of `first-party|reviewed|community`, `revoked`
+plugin ids (kill switch, immediate, data kept until uninstall), and Anki
+limits (defaults in `anki.md`, per-cohort/semester overrides). Defaults:
+enabled, all trust levels, nothing revoked. Closing plugins blocks
+adding sources, installing and running; uninstall/data deletion stays
+available. There is no admin inventory of student installs and no
+per-student revoke picker — revocation is by plugin id for everyone.
+
+## Security notes & known limits
+
+- Session-only routes; rate buckets apply; SSRF validation on source
+  fetches and webhook URLs. **DNS-rebinding residual:** webhook/source
+  hostnames are validated textually; a public name that later resolves to
+  a private address is not re-resolved by the Worker — treat webhook
+  destinations as student-chosen and keep payloads minimal.
+- Consent binds hash + permissions; updates park on any
+  security-relevant diff (above); carry-over across sources needs
+  explicit confirmation; source removal disables its installs.
+- Community trust means unreviewed: a community plugin can still ask for
+  `content.readPaid` + webhooks and exfiltrate what the student consented
+  to, in bounded batches, to declared domains. The consent card and the
+  admin trust/revoke switches are the controls.
+- Known limits: GitHub-raw public sources only; no sideload/local dev
+  install; no plugin code/UI sandbox; no token/MCP door; settings/data
+  have no maker-side consumer; generic question/flashcard-context actions
+  and six of eight slots are declared-only; `content.published` /
+  `user.registered` never emit; four permissions are declared-only;
+  offline modes are labels; catalog cache up to 60 s; no admin install
+  inventory. Connectors/MCP are separate systems (admin/content tools for
+  agents) and neither extend nor are extended by plugins.

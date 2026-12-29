@@ -133,7 +133,7 @@ Palette fields (`id`, `name`, `variant`, and optional oklch tokens such as
 palette run `npm run audit:colors`, `npm run audit:themes` and
 `npm run audit:config-themes`.
 
-The **nbme / UWorld exam skins are not themes** and are not gated by any of
+The **nbme / UrWorld exam skins are not themes** and are not gated by any of
 this: they are interface modes (the student's `interfaceMode` quiz setting and
 the `/nbme` screen) with their own stylesheets.
 
@@ -216,7 +216,7 @@ invalidated on write, so a flip lands within a minute without a redeploy. The on
 - **Environment variables / secrets** (Worker vars, `wrangler secret put`,
   build-time `NEXT_PUBLIC_*`): see [environment.md](environment.md) §1–2.
 - **Student settings** (theme choice, language, quiz settings incl.
-  `interfaceMode` osler/uworld and `writtenGradeMode`, AI model/key, blur
+  `interfaceMode` osler/urworld and `writtenGradeMode`, AI model/key, blur
   effects, …) live in the student's own storage, seeded at most by §1.3.
 - **P2P/network sync** is compiled off (`src/lib/osler/sync/p2p-guard.ts`);
   there is no config switch for it, which is why `defaults.sync` was removed.

@@ -3,15 +3,15 @@
     {
       "id": "dialysis-principles",
       "title": "Principles of Hemodialysis",
-      "description": "A comprehensive overview of hemodialysis principles including vascular access creation (AV fistula vs graft vs catheter), dialysis membrane technology, anticoagulation during dialysis, and common complications including dialysis disequilibrium syndrome and access-related issues.",
+      "description": "Demo entry (placeholder — no third-party video is bundled or embedded). A comprehensive overview of hemodialysis principles including vascular access creation (AV fistula vs graft vs catheter), dialysis membrane technology, anticoagulation during dialysis, and common complications including dialysis disequilibrium syndrome and access-related issues.",
       "specialty": "Nephrology",
       "topic": "Dialysis",
       "duration": 2100,
       "source": {
         "type": "youtube",
-        "id": "NEXAMPLE001"
+        "id": "EXAMPLE0006"
       },
-      "instructor": "Ninja Nerd",
+      "instructor": "Osler demo placeholder",
       "tags": ["dialysis", "nephrology", "hemodialysis", "vascular-access"],
       "chapters": [
         { "time": 0, "title": "Introduction to dialysis" },
@@ -29,15 +29,15 @@
     {
       "id": "peritoneal-dialysis-overview",
       "title": "Peritoneal Dialysis — Mechanism and Management",
-      "description": "An overview of peritoneal dialysis including catheter placement, dwell times, exchange procedures, and comparing continuous ambulatory PD vs automated PD (cycler). Discusses peritonitis prevention and management.",
+      "description": "Demo entry (placeholder — no third-party video is bundled or embedded). An overview of peritoneal dialysis including catheter placement, dwell times, exchange procedures, and comparing continuous ambulatory PD vs automated PD (cycler). Discusses peritonitis prevention and management.",
       "specialty": "Nephrology",
       "topic": "Dialysis",
       "duration": 1560,
       "source": {
         "type": "youtube",
-        "id": "NEXAMPLE002"
+        "id": "EXAMPLE0007"
       },
-      "instructor": "Strong Medicine",
+      "instructor": "Osler demo placeholder",
       "tags": ["peritoneal-dialysis", "nephrology", "dialysis"],
       "chapters": [
         { "time": 0, "title": "Introduction" },

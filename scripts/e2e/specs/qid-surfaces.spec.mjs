@@ -1,7 +1,7 @@
 /**
  * The site-wide question number, where a student and a teacher read it.
  *
- * The number is bare digits by his choice, exactly like UWorld, which means the
+ * The number is bare digits by his choice, exactly like UrWorld, which means the
  * word beside it is the only thing carrying the meaning. Every flow here
  * asserts the word, in both states the app can be in:
  *
@@ -47,13 +47,13 @@ const FIXTURE_QIDS = ["1042", "1043"];
  * the store merges what it finds over its defaults, so writing the one field is
  * enough - and writing it here is the same thing the settings panel does.
  */
-async function seedUworldSkin(page) {
+async function seedUrWorldSkin(page) {
   await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
   // Wait for the app to create its database before writing into it. The old
   // version enumerated whatever databases existed at domcontentloaded and
   // wrote into any with a settings store - on a loaded box the app had not
   // created one yet, the loop wrote nothing, and the flow then waited 60s
-  // for a UWorld bar on a session running in the Osler skin. Polling
+  // for a UrWorld bar on a session running in the Osler skin. Polling
   // `databases()` (never opening by name, which would create an empty v1
   // database and break the app's own upgrade) is the same discipline
   // seedContent uses. The write is read back: a seed that did not land is
@@ -78,7 +78,7 @@ async function seedUworldSkin(page) {
     try {
       await new Promise((resolve, reject) => {
         const tx = db.transaction("settings", "readwrite");
-        tx.objectStore("settings").put({ key: "quiz-settings-v1", value: { interfaceMode: "uworld" } });
+        tx.objectStore("settings").put({ key: "quiz-settings-v1", value: { interfaceMode: "urworld" } });
         tx.oncomplete = resolve;
         tx.onerror = () => reject(tx.error);
         tx.onabort = () => reject(tx.error);
@@ -97,14 +97,14 @@ async function seedUworldSkin(page) {
         req.onsuccess = () => resolve(req.result?.value?.interfaceMode ?? null);
         req.onerror = () => resolve(null);
       });
-      return readBack === "uworld"
+      return readBack === "urworld"
         ? { ok: true }
         : { ok: false, reason: `the settings write read back as ${JSON.stringify(readBack)}` };
     } finally {
       db.close();
     }
   });
-  if (!seeded.ok) throw new Error(`could not seed the UWorld skin: ${seeded.reason}`);
+  if (!seeded.ok) throw new Error(`could not seed the UrWorld skin: ${seeded.reason}`);
 }
 
 async function startPack(page) {
@@ -125,7 +125,7 @@ async function barLine(page) {
     // "started in the Osler skin" - the two causes this wait has had. The
     // screen that did paint can.
     const text = (await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300);
-    throw new Error(`no UWorld session bar (.tb-info) after 60s; the screen reads: ${text}`);
+    throw new Error(`no UrWorld session bar (.tb-info) after 60s; the screen reads: ${text}`);
   }
   return (await bar.innerText()).replace(/\s+/g, " ").trim();
 }
@@ -236,17 +236,17 @@ export const qidSurfacesSpec = {
   role: "student",
   flows: [
     {
-      name: "the UWorld session bar says which question this is, with its word",
+      name: "the UrWorld session bar says which question this is, with its word",
       covers: ["/qbank"],
       role: "student",
       // The bar retreats its secondary line (the labelled number) below a
-      // 1180px container (uworld.css), and at the default 1280 viewport the
+      // 1180px container (urworld.css), and at the default 1280 viewport the
       // bar itself is narrower than that - so the number was display:none
       // and innerText read "Item 1 of 6" on a bar that carries it. Measure
       // at a width where the line is on screen.
       viewport: { width: 1600, height: 900 },
       async run({ page }) {
-        await seedUworldSkin(page);
+        await seedUrWorldSkin(page);
         await startPack(page);
         const line = await barLine(page);
         // The word AND the number: "Question 9" or "سؤال 9". A bar showing a
@@ -255,13 +255,13 @@ export const qidSurfacesSpec = {
         const labelled = new RegExp(`(Question|سؤال)\\s*${NUMBER}\\b`, "i").test(line);
         if (!labelled) {
           throw new Error(
-            `the UWorld session bar does not name question ${NUMBER} with its word. The bar reads: ${line.slice(0, 200)}`,
+            `the UrWorld session bar does not name question ${NUMBER} with its word. The bar reads: ${line.slice(0, 200)}`,
           );
         }
         if (new RegExp(`(^|[^\\d])${NUMBER}([^\\d]|$)`).test(line.replace(/(Question|سؤال)\s*\d+/gi, ""))) {
           throw new Error(`the bar shows ${NUMBER} a second time without its word: ${line.slice(0, 200)}`);
         }
-        return `the UWorld bar reads "${line.slice(0, 80)}" for a numbered pack`;
+        return `the UrWorld bar reads "${line.slice(0, 80)}" for a numbered pack`;
       },
     },
     {
@@ -271,7 +271,7 @@ export const qidSurfacesSpec = {
       viewport: { width: 1600, height: 900 },
       async run({ page }) {
         await servePack(page, PACK_PATH, withoutNumbers);
-        await seedUworldSkin(page);
+        await seedUrWorldSkin(page);
         await startPack(page);
         const line = await barLine(page);
         if (!line.toLowerCase().includes(LOCAL_ID)) {

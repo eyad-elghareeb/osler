@@ -485,11 +485,18 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
               errors.push(`contributes.pages[${i}].blocks[${j}].type is unknown`);
               return;
             }
+            const href = httpsUrl(block.href, `contributes.pages[${i}].blocks[${j}].href`, errors);
+            if (href) {
+              const host = new URL(href).hostname.toLowerCase();
+              if (!networkDomains.some((domain) => host === domain || host.endsWith(`.${domain}`))) {
+                errors.push(`contributes.pages[${i}].blocks[${j}].href host ${host} is not a declared network domain`);
+              }
+            }
             blocks.push({
               type: block.type as PluginPageBlock["type"],
               title: optionalLocalized(block.title, `contributes.pages[${i}].blocks[${j}].title`, errors),
               body: optionalLocalized(block.body, `contributes.pages[${i}].blocks[${j}].body`, errors),
-              href: httpsUrl(block.href, `contributes.pages[${i}].blocks[${j}].href`, errors),
+              href,
               items: Array.isArray(block.items)
                 ? block.items.slice(0, 50).map((item, k) => localized(item, `contributes.pages[${i}].blocks[${j}].items[${k}]`, errors))
                 : undefined,
@@ -506,6 +513,8 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
       });
     }
   }
+  if (new Set(actions.map((a) => a.id)).size !== actions.length) errors.push("contributes.actions must not repeat an id");
+  if (new Set(pages.map((pg) => pg.id)).size !== pages.length) errors.push("contributes.pages must not repeat an id");
   for (const action of actions) {
     if (action.kind === "page" && action.target && !pages.some((page) => page.id === action.target)) {
       errors.push(`action ${action.id} targets unknown page ${action.target}`);
@@ -525,6 +534,19 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
           ? (entry.type as PluginSettingField["type"])
           : null;
         if (!type) errors.push(`contributes.settings[${i}].type is unknown`);
+        if (type === "secret" && entry.default !== undefined) {
+          errors.push(`contributes.settings[${i}] is a secret field and must not carry a default`);
+        }
+        if (type === "select") {
+          const opts = Array.isArray(entry.options) ? entry.options.filter(isRecord) : [];
+          const values = opts.map((o) => String(o.value ?? ""));
+          if (!opts.length || values.some((v) => !v) || new Set(values).size !== values.length) {
+            errors.push(`contributes.settings[${i}] select options must be non-empty with unique values`);
+          }
+          if (entry.default !== undefined && !values.includes(String(entry.default))) {
+            errors.push(`contributes.settings[${i}].default must be one of its options`);
+          }
+        }
         settings.push({
           key,
           type: type ?? "text",
@@ -569,6 +591,18 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
   if (pages.length && !permissions.includes("ui.page")) errors.push("contributes.pages requires the ui.page permission");
   if (settings.length && !permissions.includes("plugin.settings")) errors.push("contributes.settings requires the plugin.settings permission");
   if (exporters.includes("anki") && !permissions.includes("export.anki")) errors.push("the anki exporter requires the export.anki permission");
+  for (const exporter of exporters) {
+    if (exporter !== "anki") errors.push(`unknown exporter: ${exporter} (only "anki" exists)`);
+  }
+  if (new Set(settings.map((f) => f.key)).size !== settings.length) errors.push("contributes.settings must not repeat a key");
+  for (const action of actions) {
+    if (action.kind === "webhook" && action.target && !webhookEvents.includes(action.target as PluginEvent)) {
+      errors.push(`action ${action.id} targets webhook event ${action.target} that contributes.webhookEvents does not declare`);
+    }
+    if (action.kind === "anki-export" && !permissions.includes("export.anki")) {
+      errors.push(`action ${action.id} is an anki-export action and requires the export.anki permission`);
+    }
+  }
 
   if (errors.length) return { ok: false, errors: [...new Set(errors)].slice(0, 50) };
   return {
@@ -586,6 +620,63 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
 export function permissionDiff(before: readonly string[], after: readonly string[]): string[] {
   const held = new Set(before);
   return after.filter((permission) => !held.has(permission));
+}
+
+export function comparePluginVersions(a: string, b: string): number {
+  const parse = (v: string) => {
+    const [core, pre = ""] = v.split("-", 2);
+    return { nums: core.split(".").map((n) => Number(n) || 0), pre: pre.split("+")[0] };
+  };
+  const pa = parse(a); const pb = parse(b);
+  for (let i = 0; i < 3; i += 1) if (pa.nums[i] !== pb.nums[i]) return pa.nums[i] < pb.nums[i] ? -1 : 1;
+  if (pa.pre === pb.pre) return 0;
+  if (!pa.pre) return 1;
+  if (!pb.pre) return -1;
+  return pa.pre < pb.pre ? -1 : 1;
+}
+
+function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value as Record<string, unknown>).sort()
+      .map((k) => `${JSON.stringify(k)}:${stable((value as Record<string, unknown>)[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/**
+ * Security-relevant differences between the consented manifest and a
+ * candidate update. Any non-empty result parks the update for explicit
+ * student approval; only a version bump with none of these may auto-apply.
+ * Description-only edits are the deliberate auto-apply case.
+ */
+export function pluginUpdateReasons(
+  before: PluginManifest,
+  after: PluginManifest,
+  beforeHash?: string,
+  afterHash?: string,
+): string[] {
+  const reasons: string[] = [];
+  const cmp = comparePluginVersions(after.version, before.version);
+  if (cmp < 0) reasons.push("downgrade");
+  if (cmp === 0 && beforeHash && afterHash && beforeHash !== afterHash) reasons.push("same_version_changed");
+  if (permissionDiff(before.permissions, after.permissions).length) reasons.push("added_permissions");
+  if (permissionDiff(after.permissions, before.permissions).length) reasons.push("removed_permissions");
+  if (stable([...before.networkDomains].sort()) !== stable([...after.networkDomains].sort())) reasons.push("network_domains");
+  if (stable(before.contributes.webhookEvents) !== stable(after.contributes.webhookEvents)) reasons.push("webhook_events");
+  if (stable(before.contributes.actions) !== stable(after.contributes.actions)) reasons.push("actions");
+  if (stable(before.contributes.pages) !== stable(after.contributes.pages)) reasons.push("pages");
+  if (stable(before.contributes.settings) !== stable(after.contributes.settings)) reasons.push("settings");
+  if (stable(before.contributes.exporters) !== stable(after.contributes.exporters)) reasons.push("exporters");
+  if (before.author !== after.author) reasons.push("author");
+  if (before.license !== after.license) reasons.push("license");
+  if ((before.homepage ?? "") !== (after.homepage ?? "")) reasons.push("homepage");
+  if ((before.repository ?? "") !== (after.repository ?? "")) reasons.push("repository");
+  if (stable(before.name) !== stable(after.name)) reasons.push("name");
+  if (before.trust !== after.trust) reasons.push("trust");
+  if (before.offline.mode !== after.offline.mode) reasons.push("offline_mode");
+  if (before.storageQuotaBytes !== after.storageQuotaBytes) reasons.push("storage_quota");
+  return reasons;
 }
 
 /** True for a GitHub raw URL — the only external source host in the MVP. */

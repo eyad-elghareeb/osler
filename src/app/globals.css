@@ -3299,7 +3299,7 @@ html[data-vt="off"] .osler-view-enter {
   color: var(--primary);
 }
 
-/* ── Library (AMBOSS-style article reader) ───────────────────────────────── */
+/* ── Library article reader ───────────────────────────────── */
 
 .library-article {
   flex: 1;

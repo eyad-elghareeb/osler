@@ -24,12 +24,14 @@ for in it.
 | See screenshots / showcase assets | [`assets/README.md`](assets/README.md) |
 | Use the admin panel | [`admin-guide.md`](admin-guide.md) |
 | Integrate against the Worker API | [`api-reference.md`](api-reference.md) |
+| Create/publish/install a plugin (declarative + webhooks) | [`plugins.md`](plugins.md) ([Arabic summary](plugins.ar.md)) |
 
 ## Agent skills
 
 Reusable agent playbooks live in [`../skills/`](../skills/) — one
 `SKILL.md` per topic (rounds, deploy, content import, cohorts, PDF ink, AI
-providers, D1 efficiency, browser QC, fork updates, content authoring).
+providers, D1 efficiency, browser QC, fork updates, content authoring,
+plugin authoring).
 Skills point at the canonical docs below; the docs win on conflict.
 
 ## Document index
@@ -84,6 +86,8 @@ Skills point at the canonical docs below; the docs win on conflict.
 | [`paid-access.md`](paid-access.md) | Paid access: the security design. |
 | [`plan-limits.md`](plan-limits.md) | The plan flag: what `worker.paidPlan` changes. |
 | [`push-notifications.md`](push-notifications.md) | Push notifications: events, preferences, delivery. |
+| [`plugins.md`](plugins.md) | Plugin contract: capability matrix (live vs declared-only), manifest/index schemas, publishing, consent/updates, runtime API, webhooks. Arabic: [plugins.ar.md](plugins.ar.md). Example: [examples/plugins/example-source/](examples/plugins/example-source/README.md). |
+| [`anki.md`](anki.md) | Anki export (official `osler.anki` plugin): paths, limits, .apkg/AnkiConnect. |
 | [`cram-mode.md`](cram-mode.md) | Cram mode. |
 | [`nbme-skin.md`](nbme-skin.md) | NBME skin. |
 | [`numerals.md`](numerals.md) | Numerals: Western digits everywhere. |

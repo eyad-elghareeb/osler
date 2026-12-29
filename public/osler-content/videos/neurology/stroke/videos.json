@@ -3,15 +3,15 @@
     {
       "id": "ischemic-stroke-acute-management",
       "title": "Acute Ischemic Stroke: Etiology, Pathophysiology, Clinical Features, Diagnostics, Treatment",
-      "description": "A comprehensive lecture on acute ischemic stroke covering embolic, thrombotic, and global hypo-perfusion causes, stroke syndromes and clinical features, diagnostic approach (CT, MRI, CTA, labs), and acute management including tPA eligibility and contraindications.",
+      "description": "Demo entry (placeholder — no third-party video is bundled or embedded). A comprehensive lecture on acute ischemic stroke covering embolic, thrombotic, and global hypo-perfusion causes, stroke syndromes and clinical features, diagnostic approach (CT, MRI, CTA, labs), and acute management including tPA eligibility and contraindications.",
       "specialty": "Neurology",
       "topic": "Stroke",
       "duration": 4440,
       "source": {
         "type": "youtube",
-        "id": "abxcrAvw-O0"
+        "id": "EXAMPLE0008"
       },
-      "instructor": "Prof. Zach Murphy | Ninja Nerd",
+      "instructor": "Osler demo placeholder",
       "tags": ["stroke", "neurology", "ischemic stroke", "thrombolysis", "tPA"],
       "chapters": [
         { "time": 0, "title": "Introduction" },
@@ -30,15 +30,15 @@
     {
       "id": "subarachnoid-hemorrhage-approach",
       "title": "Subarachnoid Hemorrhage | Etiology, Pathophysiology, Clinical Features, Treatment, Complications",
-      "description": "A detailed and systematic approach to subarachnoid hemorrhage covering etiology (saccular aneurysms, AVMs), pathophysiology of bleeding in the subarachnoid space, clinical presentation (thunderclap headache, meningismus), diagnostic approach (non-contrast CT, CTA, LP), acute management (blood pressure control, nimodipine, aneurysm securing), and complications (vasospasm, rebleeding, hydrocephalus).",
+      "description": "Demo entry (placeholder — no third-party video is bundled or embedded). A detailed and systematic approach to subarachnoid hemorrhage covering etiology (saccular aneurysms, AVMs), pathophysiology of bleeding in the subarachnoid space, clinical presentation (thunderclap headache, meningismus), diagnostic approach (non-contrast CT, CTA, LP), acute management (blood pressure control, nimodipine, aneurysm securing), and complications (vasospasm, rebleeding, hydrocephalus).",
       "specialty": "Neurology",
       "topic": "Subarachnoid Hemorrhage",
       "duration": 4860,
       "source": {
         "type": "youtube",
-        "id": "7giq9aD79Ew"
+        "id": "EXAMPLE0009"
       },
-      "instructor": "Prof. Zach Murphy | Ninja Nerd",
+      "instructor": "Osler demo placeholder",
       "tags": ["SAH", "subarachnoid hemorrhage", "neurology", "aneurysm", "emergency"],
       "chapters": [
         { "time": 0, "title": "Introduction" },

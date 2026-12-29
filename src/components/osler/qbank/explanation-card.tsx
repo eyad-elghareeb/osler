@@ -104,7 +104,7 @@ export function ExplanationCard({
    *  preview cards, so fast multi-page traverses don't replay a fade per
    *  landing. The committed (interactive) card keeps the entrance. */
   instant?: boolean;
-  /** UWorld mode supplies its exhibit window opener instead of the lightbox. */
+  /** UrWorld mode supplies its exhibit window opener instead of the lightbox. */
   onOpenExhibit?: (src: string, alt: string) => void;
 }) {
   const hl = questionHighlights ?? [];

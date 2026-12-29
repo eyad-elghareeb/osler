@@ -3,15 +3,15 @@
     {
       "id": "ecg-basic-interpretation",
       "title": "ECG Interpretation Made Easy (Learn How to Interpret an ECG in 13 Minutes)",
-      "description": "A systematic approach to reading an Electrocardiogram (ECG/EKG) in 5 clear steps that will increase confidence in ECG interpretation. Covers axis, rate, rhythm, and morphology — with a focus on the patterns every clinician should recognise.",
+      "description": "Demo entry (placeholder — no third-party video is bundled or embedded). A systematic approach to reading an Electrocardiogram (ECG/EKG) in 5 clear steps that will increase confidence in ECG interpretation. Covers axis, rate, rhythm, and morphology — with a focus on the patterns every clinician should recognise.",
       "specialty": "Cardiology",
       "topic": "ECG Interpretation",
       "duration": 780,
       "source": {
         "type": "youtube",
-        "id": "u1m3HKW1VqU"
+        "id": "EXAMPLE0001"
       },
-      "instructor": "Rhesus Medicine",
+      "instructor": "Osler demo placeholder",
       "tags": ["ECG", "cardiology", "clinical skills", "emergency"],
       "chapters": [
         { "time": 0, "title": "ECG basics" },
@@ -31,15 +31,15 @@
     {
       "id": "heart-failure-pathophysiology",
       "title": "Heart Failure Explained - HFrEF vs HFpEF (Systolic vs Diastolic Heart Failure)",
-      "description": "A concise breakdown of heart failure — acute vs chronic, HFrEF vs HFpEF, left vs right heart failure. Covers clinical features, diagnosis, and management with mnemonics to aid recall.",
+      "description": "Demo entry (placeholder — no third-party video is bundled or embedded). A concise breakdown of heart failure — acute vs chronic, HFrEF vs HFpEF, left vs right heart failure. Covers clinical features, diagnosis, and management with mnemonics to aid recall.",
       "specialty": "Cardiology",
       "topic": "Heart Failure",
       "duration": 540,
       "source": {
         "type": "youtube",
-        "id": "U8cfl9nSsF8"
+        "id": "EXAMPLE0002"
       },
-      "instructor": "Rhesus Medicine",
+      "instructor": "Osler demo placeholder",
       "tags": ["heart failure", "cardiology", "HFrEF", "HFpEF"],
       "chapters": [
         { "time": 0, "title": "Acute vs chronic heart failure" },
@@ -56,15 +56,15 @@
     {
       "id": "acute-coronary-syndrome-management",
       "title": "Acute Coronary Syndrome (Heart Attack) - Unstable Angina vs NSTEMI vs STEMI | With ECGs",
-      "description": "A clear walk-through of acute coronary syndrome covering unstable angina, NSTEMI, and STEMI. Includes ECG changes for each, diagnostic approach (troponin, imaging), and management strategies with mnemonics.",
+      "description": "Demo entry (placeholder — no third-party video is bundled or embedded). A clear walk-through of acute coronary syndrome covering unstable angina, NSTEMI, and STEMI. Includes ECG changes for each, diagnostic approach (troponin, imaging), and management strategies with mnemonics.",
       "specialty": "Cardiology",
       "topic": "Acute Coronary Syndrome",
       "duration": 600,
       "source": {
         "type": "youtube",
-        "id": "ond98UVBvyE"
+        "id": "EXAMPLE0003"
       },
-      "instructor": "Rhesus Medicine",
+      "instructor": "Osler demo placeholder",
       "tags": ["ACS", "STEMI", "NSTEMI", "unstable angina", "cardiology"],
       "chapters": [
         { "time": 0, "title": "ACS overview" },

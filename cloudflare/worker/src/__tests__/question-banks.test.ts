@@ -160,7 +160,7 @@ describe("question-bank registry", () => {
       `INSERT INTO ${bank.tableName}
         (id, source_id, source_bank, source_platform, source_imported_at, parent_q_id, question_type, item_index,
          stem, options, correct, ppl_taken, corr_taken, source_pass_rate, source_difficulty, choice_stats, created_at, updated_at)
-       VALUES ('ours-1', '4471', 'UWorld Step 1', 'uworld', 1700000000000, '4470', 2, 3,
+       VALUES ('ours-1', '4471', 'Demo Step 1', 'demo', 1700000000000, '4470', 2, 3,
          'Stem', '["A","B"]', '[1]', 1200, 780, 65, 2.4, NULL, 1, 1)`,
     ).run();
     const row = await env.DB.prepare(
@@ -169,8 +169,8 @@ describe("question-bank registry", () => {
        FROM ${bank.tableName} WHERE id = 'ours-1'`,
     ).first<any>();
     expect(row.source_id).toBe("4471");
-    expect(row.source_bank).toBe("UWorld Step 1");
-    expect(row.source_platform).toBe("uworld");
+    expect(row.source_bank).toBe("Demo Step 1");
+    expect(row.source_platform).toBe("demo");
     expect(row.source_imported_at).toBe(1700000000000);
     expect(row.parent_q_id).toBe("4470");
     expect(row.question_type).toBe(2);

@@ -535,3 +535,157 @@ describe("plugin governance negatives", () => {
     expect(apkg!.status).toBeGreaterThanOrEqual(400);
   });
 });
+
+describe("plugin foundation hardening", () => {
+  const baseManifest = (over: Record<string, unknown> = {}) => ({
+    id: "com.example.timer", version: "1.0.0", apiVersion: 1,
+    name: { en: "Timer", ar: "مؤقت" }, description: { en: "D", ar: "وصف" },
+    author: "Example", license: "MIT", trust: "community",
+    permissions: ["ui.page", "ui.action", "plugin.settings", "plugin.data", "webhooks.send", "network.declared"],
+    networkDomains: ["example.com"], offline: { mode: "online-only" }, storageQuotaBytes: 65536,
+    contributes: {
+      actions: [{ id: "com.example.timer.ping", slot: "settings.sections", label: { en: "Ping", ar: "بينج" }, kind: "webhook", target: "plugin.action" }],
+      pages: [{ id: "com.example.timer.page", path: "timer", label: { en: "Timer", ar: "مؤقت" }, blocks: [{ type: "text", body: { en: "Hi", ar: "أهلا" } }] }],
+      exporters: [],
+      settings: [{ key: "minutes", type: "number", label: { en: "Minutes", ar: "دقائق" }, default: 25 }],
+      webhookEvents: ["plugin.action"],
+    },
+    ...over,
+  });
+
+  async function insertInstall(manifest: any, opts: { sourceId?: string; permissions?: string[]; enabled?: number } = {}) {
+    await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    await db().prepare(
+      `INSERT INTO plugin_installs (id, user_id, plugin_id, source_id, source_url, version, manifest_json, manifest_hash, permissions_json, settings_json, enabled, pending_json, installed_at, updated_at)
+       VALUES ('install-1', 'student-1', ?, ?, 'https://raw.githubusercontent.com/a/b/main/index.json', ?, ?, 'hash-1', ?, '{}', ?, NULL, 0, 0)`,
+    ).bind(manifest.id, opts.sourceId ?? "source-1", manifest.version, JSON.stringify(manifest),
+      JSON.stringify(opts.permissions ?? manifest.permissions), opts.enabled ?? 1).run();
+  }
+
+  it("manifest validation refuses duplicates, secret defaults, undeclared hosts/events/exporters", () => {
+    const dup = baseManifest() as any;
+    dup.contributes.actions.push({ ...dup.contributes.actions[0] });
+    expect(validatePluginManifest(dup).ok).toBe(false);
+    const secret = baseManifest() as any;
+    secret.contributes.settings = [{ key: "k", type: "secret", label: { en: "K", ar: "ك" }, default: "x" }];
+    expect(validatePluginManifest(secret).ok).toBe(false);
+    const host = baseManifest() as any;
+    host.contributes.pages[0].blocks.push({ type: "link", href: "https://evil.example.net/x" });
+    expect(validatePluginManifest(host).ok).toBe(false);
+    const event = baseManifest() as any;
+    event.contributes.actions[0].target = "anki.exported";
+    expect(validatePluginManifest(event).ok).toBe(false);
+    const exporter = baseManifest() as any;
+    exporter.contributes.exporters = ["csv"];
+    expect(validatePluginManifest(exporter).ok).toBe(false);
+    expect(validatePluginManifest(baseManifest()).ok).toBe(true);
+  });
+
+  it("update reasons park security diffs and downgrades, not description edits", async () => {
+    const { pluginUpdateReasons, comparePluginVersions } = await import("../plugin-platform");
+    const before = (validatePluginManifest(baseManifest()) as any).manifest;
+    const descOnly = structuredClone(before);
+    descOnly.version = "1.0.1"; descOnly.description = { en: "New", ar: "جديد" };
+    expect(pluginUpdateReasons(before, descOnly, "a", "b")).toEqual([]);
+    const domain = structuredClone(before);
+    domain.version = "1.0.1"; domain.networkDomains = ["other.example.com"];
+    expect(pluginUpdateReasons(before, domain, "a", "b")).toContain("network_domains");
+    const down = structuredClone(before); down.version = "0.9.0";
+    expect(pluginUpdateReasons(before, down, "a", "b")).toContain("downgrade");
+    expect(pluginUpdateReasons(before, structuredClone(before), "a", "b")).toContain("same_version_changed");
+    expect(comparePluginVersions("1.0.0", "1.0.0-beta")).toBeGreaterThan(0);
+  });
+
+  it("settings/data/action/page routes honour consented permissions", async () => {
+    await insertInstall(baseManifest(), { permissions: ["ui.page", "ui.action"] });
+    const settings = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/settings", {
+      method: "PUT", body: JSON.stringify({ values: { minutes: 30 } }),
+    })));
+    expect(settings.status).toBe(404); // plugin.settings not consented
+    const data = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/data/k", {
+      method: "PUT", body: JSON.stringify({ value: 1 }),
+    })));
+    expect(data.status).toBe(404); // plugin.data not consented
+    const page = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/pages/com.example.timer.page")));
+    expect(page.status).toBe(200);
+  });
+
+  it("data KV quota, settings save and webhook action queue scoped delivery", async () => {
+    await insertInstall(baseManifest());
+    const put = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/data/note", {
+      method: "PUT", body: JSON.stringify({ value: { a: 1 } }),
+    })));
+    expect(put.status).toBe(200);
+    const got = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/data/note")));
+    expect(got.body.value).toEqual({ a: 1 });
+    const saved = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/settings", {
+      method: "PUT", body: JSON.stringify({ values: { minutes: 40 } }),
+    })));
+    expect(saved.status).toBe(200);
+    expect(saved.body.install.settings.minutes).toBe(40);
+    const hook = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/webhooks", {
+      method: "POST", body: JSON.stringify({ url: "https://hooks.example.com/x", events: ["plugin.action"] }),
+    })));
+    expect(hook.status).toBe(201);
+    const action = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/actions/com.example.timer.ping", {
+      method: "POST", body: JSON.stringify({ context: { questionRef: "q 1;drop" } }),
+    })));
+    expect(action.status).toBe(200);
+    expect(action.body.queued).toBe(1);
+    const delivery = await db().prepare("SELECT payload_json FROM plugin_deliveries LIMIT 1").first<any>();
+    expect(JSON.parse(delivery.payload_json)).not.toHaveProperty("questionRef"); // charset-rejected context
+  });
+
+  it("source removal disables its installs; different-source reinstall needs carry-over consent", async () => {
+    await insertInstall(baseManifest());
+    await db().prepare("INSERT INTO plugin_sources (id, user_id, url, name, created_at, updated_at) VALUES ('source-1', 'student-1', 'https://raw.githubusercontent.com/a/b/main/index.json', 'a/b', 0, 0)").run();
+    const removed = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/sources/source-1", { method: "DELETE" })));
+    expect(removed.status).toBe(200);
+    expect(removed.body.disabledInstalls).toBe(1);
+    const state = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    expect(state.body.installs[0].enabled).toBe(false);
+    expect(state.body.installs[0].effectiveEnabled).toBe(false);
+  });
+
+  it("delivery fails closed when the webhook secret cannot be decrypted", async () => {
+    await insertInstall(baseManifest());
+    await db().prepare(
+      `INSERT INTO plugin_webhooks (id, install_id, user_id, plugin_id, url, events_json, secret_enc, enabled, failures, created_at, updated_at)
+       VALUES ('hook-1', 'install-1', 'student-1', 'com.example.timer', 'https://hooks.example.com/x', '["plugin.action"]', 'not-a-valid-ciphertext-blob-value', 1, 0, 0, 0)`,
+    ).run();
+    await db().prepare(
+      `INSERT INTO plugin_deliveries (id, webhook_id, install_id, user_id, plugin_id, event, payload_json, status, attempts, next_at, created_at)
+       VALUES ('delivery-x', 'hook-1', 'install-1', 'student-1', 'com.example.timer', 'plugin.action', '{}', 'pending', 0, 0, 0)`,
+    ).run();
+    const { processPluginDeliveries } = await import("../plugins");
+    expect(await processPluginDeliveries(ctx("/v1/plugins").env, 20)).toBe(0);
+    const row = await db().prepare("SELECT status, last_error FROM plugin_deliveries WHERE id = 'delivery-x'").first<any>();
+    expect(row.status).toBe("dead");
+    expect(row.last_error).toContain("secret");
+  });
+
+  it("content read respects anki.enabled and per-batch limits", async () => {
+    const settings = structuredClone(DEFAULT_PLUGIN_SETTINGS);
+    settings.anki.enabled = false;
+    __setWorkerPlanForTests(false, 0, ACCESS_OPEN, EMPTY_COHORTS, new Set(), null, EMPTY_BILLING, undefined as any, settings);
+    await installAnki();
+    const blocked = await jsonOf(await handleAnkiRoutes(ctx("/v1/plugins/osler.anki/content", {
+      method: "POST", body: JSON.stringify({ refs: [{ kind: "question", uid: "cardio-ecg", id: "q1" }] }),
+    })));
+    expect(blocked.status).toBe(403);
+    expect(blocked.body.code).toBe("anki_disabled");
+
+    const batch = structuredClone(DEFAULT_PLUGIN_SETTINGS);
+    batch.anki.freeBatch = 1;
+    __setWorkerPlanForTests(false, 0, ACCESS_OPEN, EMPTY_COHORTS, new Set(), null, EMPTY_BILLING, undefined as any, batch);
+    const over = await jsonOf(await handleAnkiRoutes(ctx("/v1/plugins/osler.anki/content", {
+      method: "POST",
+      body: JSON.stringify({ refs: [
+        { kind: "question", uid: "cardio-ecg", id: "q1" },
+        { kind: "question", uid: "cardio-ecg", id: "q2" },
+      ] }),
+    })));
+    expect(over.status).toBe(409);
+    expect(over.body.code).toBe("anki_limit");
+  });
+});
