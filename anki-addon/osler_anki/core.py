@@ -1,6 +1,7 @@
 """Pure helpers for the Osler Anki add-on (no Anki imports, unit-testable)."""
 from __future__ import annotations
 
+import ipaddress
 import re
 from urllib.parse import urlparse
 
@@ -67,39 +68,116 @@ MODELS = [
     },
 ]
 
-_HOST_RE = re.compile(r"^[a-z0-9.-]+$")
+_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _canonical_host(host):
+    """Return (serialized host, is_loopback), or raise ValueError.
+
+    The serialized form is the one a browser puts in its Origin header:
+    IPv6 in brackets and compressed, DNS labels lower-case. A trailing
+    root dot is preserved because the browser preserves it too.
+    """
+    if not host:
+        raise ValueError("origin host is invalid")
+    if ":" in host:
+        try:
+            address = ipaddress.IPv6Address(host)
+        except ValueError:
+            raise ValueError("origin host is invalid") from None
+        return f"[{address.compressed}]", address.is_loopback
+
+    trailing_dot = host.endswith(".")
+    dns_host = host[:-1] if trailing_dot else host
+    if not dns_host or len(dns_host) > 253:
+        raise ValueError("origin host is invalid")
+
+    # Browsers also accept inet_aton spellings (0177.0.0.1, 2130706433)
+    # and then serialize a different host. Refuse those spellings instead
+    # of writing an origin that can never match, or silently rewriting
+    # what the student typed into a different-looking address.
+    if re.fullmatch(r"[0-9.]+", dns_host):
+        try:
+            address = ipaddress.IPv4Address(dns_host)
+        except ValueError:
+            raise ValueError("origin host is invalid") from None
+        if str(address) != dns_host:
+            raise ValueError("origin host is invalid")
+        return host, address.is_loopback
+
+    labels = dns_host.split(".")
+    for label in labels:
+        if not _DNS_LABEL_RE.fullmatch(label):
+            raise ValueError("origin host is invalid")
+        if label.startswith("xn--"):
+            try:
+                label.encode("idna")
+            except UnicodeError:
+                raise ValueError("origin host is invalid") from None
+    return host, dns_host == "localhost"
 
 
 def normalize_origin(value):
     """Return (origin, warning) or raise ValueError.
 
     Exact origins only: scheme://host[:port], no path/query/credentials,
-    never a wildcard. HTTPS is required except for localhost development.
+    never a wildcard. HTTPS is required except for loopback development.
+    The result is browser-canonical, including omitting a default port,
+    because AnkiConnect compares it with the Origin header exactly.
     """
     if not isinstance(value, str) or not value.strip():
         raise ValueError("origin is empty")
     raw = value.strip()
     if "*" in raw:
         raise ValueError("wildcard origins are never allowed")
-    parsed = urlparse(raw if "://" in raw else "https://" + raw)
-    if parsed.username or parsed.password:
-        raise ValueError("origin must not contain credentials")
-    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
-        raise ValueError("origin must not contain a path, query or fragment")
-    host = (parsed.hostname or "").lower()
-    if not host or not _HOST_RE.match(host):
+    # urlparse silently strips tabs/newlines, which would join two host
+    # fragments into a third host. Reject every control/space/backslash
+    # spelling instead of guessing what was meant.
+    if any(ord(char) <= 0x20 or ord(char) == 0x7F for char in raw) or "\\" in raw:
         raise ValueError("origin host is invalid")
+    if "?" in raw or "#" in raw:
+        raise ValueError("origin must not contain a path, query or fragment")
+
+    candidate = raw
+    if candidate.startswith("//"):
+        candidate = "https:" + candidate
+    elif "://" not in candidate:
+        candidate = "https://" + candidate
+    parsed = urlparse(candidate)
+    scheme = parsed.scheme.lower()
+    if scheme not in _DEFAULT_PORTS:
+        raise ValueError("Osler origin must use HTTPS")
+    if "@" in parsed.netloc:
+        raise ValueError("origin must not contain credentials")
+    if parsed.path not in ("", "/"):
+        raise ValueError("origin must not contain a path, query or fragment")
+    try:
+        host = (parsed.hostname or "").lower()
+        port = parsed.port
+    except ValueError:
+        raise ValueError("origin host or port is invalid") from None
+    serialized_host, is_loopback = _canonical_host(host)
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError("origin port is invalid")
+
     warning = None
-    if parsed.scheme == "http":
-        if host not in ("localhost", "127.0.0.1"):
+    if scheme == "http":
+        if not is_loopback:
             raise ValueError("Osler origin must use HTTPS (except localhost)")
         warning = "localhost-http"
-    elif parsed.scheme != "https":
-        raise ValueError("Osler origin must use HTTPS")
-    origin = f"{parsed.scheme}://{host}"
-    if parsed.port:
-        origin += f":{parsed.port}"
+    origin = f"{scheme}://{serialized_host}"
+    if port is not None and port != _DEFAULT_PORTS[scheme]:
+        origin += f":{port}"
     return origin, warning
+
+
+def _canonical_existing(origin):
+    """Canonicalize a stored http(s) origin; preserve anything else."""
+    try:
+        return normalize_origin(origin)[0]
+    except (TypeError, ValueError):
+        return origin
 
 
 def merge_ankiconnect_config(config, origins, remove_wildcard=False):
@@ -110,10 +188,18 @@ def merge_ankiconnect_config(config, origins, remove_wildcard=False):
     """
     merged = dict(config or {})
     existing = merged.get("webCorsOriginList")
-    current = [o for o in existing if isinstance(o, str)] if isinstance(existing, list) else []
-    had_wildcard = "*" in current
+    stored = [o for o in existing if isinstance(o, str)] if isinstance(existing, list) else []
+    had_wildcard = "*" in stored
     if remove_wildcard:
-        current = [o for o in current if o != "*"]
+        stored = [o for o in stored if o != "*"]
+    # A stored default-port spelling is the same origin but never matches
+    # the browser header; canonicalize and de-duplicate it in place while
+    # preserving unrelated entries such as file:// exactly as they are.
+    current = []
+    for origin in stored:
+        canonical = _canonical_existing(origin)
+        if canonical not in current:
+            current.append(canonical)
     added = []
     for origin in origins:
         normalized, _ = normalize_origin(origin)
@@ -134,7 +220,9 @@ def remove_origins(config, origins):
             drop.add(origin)
     existing = merged.get("webCorsOriginList")
     current = [o for o in existing if isinstance(o, str)] if isinstance(existing, list) else []
-    merged["webCorsOriginList"] = [o for o in current if o not in drop]
+    merged["webCorsOriginList"] = [
+        o for o in current if o not in drop and _canonical_existing(o) not in drop
+    ]
     return merged
 
 

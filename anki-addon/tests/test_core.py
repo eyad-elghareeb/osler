@@ -37,6 +37,43 @@ class OriginTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             normalize_origin("https://user:pass@osler.example.com")
 
+    def test_browser_canonical_origin(self):
+        # AnkiConnect compares the browser Origin header exactly, and the
+        # browser omits a scheme's default port.
+        self.assertEqual(normalize_origin("https://osler.example.com:443"),
+                         ("https://osler.example.com", None))
+        self.assertEqual(normalize_origin("https://osler.example.com:0443/"),
+                         ("https://osler.example.com", None))
+        self.assertEqual(normalize_origin("http://localhost:80"),
+                         ("http://localhost", "localhost-http"))
+        self.assertEqual(normalize_origin("//osler.example.com"),
+                         ("https://osler.example.com", None))
+        self.assertEqual(normalize_origin("http://[::1]:3000"),
+                         ("http://[::1]:3000", "localhost-http"))
+        self.assertEqual(normalize_origin("http://127.0.0.2:3000"),
+                         ("http://127.0.0.2:3000", "localhost-http"))
+
+    def test_ambiguous_or_invalid_origins_refused(self):
+        for value in (
+            "https://osler.example.com:0",
+            "https://osler.example.com:99999",
+            "https://osler.example.com:abc",
+            "https://osler..example.com",
+            "https://-osler.example.com",
+            "https://osler-.example.com",
+            "https://999.999.999.999",
+            "http://0177.0.0.1:3000",
+            "http://2130706433:3000",
+            "https://osler.example.com\n.evil.example",
+            "https://osler.example.com\t.evil.example",
+            "https://osler.example.com\\@evil.example",
+            "https://osler.example.com?",
+            "https://osler.example.com#",
+            "https://@osler.example.com",
+        ):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                normalize_origin(value)
+
 
 class ConfigMergeTests(unittest.TestCase):
     def test_merge_preserves_settings_and_origins(self):
@@ -59,6 +96,19 @@ class ConfigMergeTests(unittest.TestCase):
             {"webCorsOriginList": ["https://a.example.com", "https://b.example.com"]},
             ["https://a.example.com"])
         self.assertEqual(merged["webCorsOriginList"], ["https://b.example.com"])
+
+    def test_merge_and_remove_canonicalize_equivalent_origins(self):
+        merged, added, _wildcard = merge_ankiconnect_config(
+            {"webCorsOriginList": ["https://osler.example.com:443", "file://"]},
+            ["https://osler.example.com"])
+        self.assertEqual(merged["webCorsOriginList"],
+                         ["https://osler.example.com", "file://"])
+        self.assertEqual(added, [])
+
+        removed = remove_origins(
+            {"webCorsOriginList": ["https://osler.example.com:443", "https://b.example.com"]},
+            ["https://osler.example.com"])
+        self.assertEqual(removed["webCorsOriginList"], ["https://b.example.com"])
 
 
 class ModelTests(unittest.TestCase):
