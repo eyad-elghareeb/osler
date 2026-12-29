@@ -148,7 +148,7 @@ export function EnginesSettingsSection() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <OslerCard className="p-6">
         <div className="flex items-start gap-2">
           <LayoutGrid className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />

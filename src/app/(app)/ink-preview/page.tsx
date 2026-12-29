@@ -109,7 +109,7 @@ export default function InkPreviewPage() {
     // the title slides under the floating phone header and the panels
     // cannot scroll. The content column keeps its own width/padding.
     <div className="osler-page osler-page--fade-top osler-page--fade-bottom flex-1 min-h-0 w-full">
-      <div className="mx-auto max-w-5xl space-y-6 p-6">
+      <div className="mx-auto max-w-5xl space-y-5 p-6">
       <RouteReady />
       <header className="space-y-2">
         <h1 className="text-lg font-semibold">Ink preview</h1>

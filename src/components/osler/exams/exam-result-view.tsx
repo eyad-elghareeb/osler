@@ -149,7 +149,7 @@ export function ExamResultView({ examId, attemptId, onBack, onReview }: ExamResu
           }`}
         />
 
-        <Stagger slow className="space-y-6">
+        <Stagger slow className="space-y-5">
           <StaggerItem variant="fadeUp">
             {pending ? (
               <div className="flex flex-col items-center gap-3 rounded-xl border border-border bg-muted/20 px-6 py-10 text-center">

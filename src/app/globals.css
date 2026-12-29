@@ -155,11 +155,11 @@
    * radius, elevation"). The 4px Tailwind scale stays the vocabulary for
    * component-internal gaps; these name the page-level rhythm so dashboard,
    * library, QBank, settings and admin share one margin/padding system
-   * instead of each hub re-deriving it. Values are the measured incumbent
-   * rhythm (browser audit 2026-12-28), not a new layout. */
+   * instead of each hub re-deriving it. Compact steps 16/20/24px
+   * (owner screenshot audit 2026-12-29); card padding 12/16/20px flat. */
   --osler-pad-page-inline: 1rem;
-  --osler-pad-page-block: 1.5rem;
-  --osler-gap-section: 1.5rem;
+  --osler-pad-page-block: 1rem;
+  --osler-gap-section: 1rem;
   --osler-pad-card-compact: 0.75rem;
   --osler-pad-card: 1rem;
   --osler-pad-card-roomy: 1.25rem;
@@ -655,20 +655,21 @@
 }
 @media (min-width: 768px) {
   :root {
-    /* iPad keeps the comfortable 24px rhythm; the 32px desktop rhythm
-       starts at lg, so a tablet portrait is not spaced like a monitor. */
-    --osler-pad-page-inline: 1.5rem;
-    --osler-pad-page-block: 1.5rem;
-    --osler-gap-section: 1.5rem;
-    --osler-pad-card-roomy: 1.25rem;
+    /* Compact rhythm (owner screenshot audit 2026-12-29): the unified
+       24/32px steps read spacious everywhere, so page padding and section
+       gaps step 16 -> 20 (md, iPad) -> 24 (lg) and roomy cards stay a
+       flat 20px. Touch targets do not shrink with it: coarse pointers
+       keep the 44px hit halo below, which costs no layout. */
+    --osler-pad-page-inline: 1.25rem;
+    --osler-pad-page-block: 1.25rem;
+    --osler-gap-section: 1.25rem;
   }
 }
 @media (min-width: 1024px) {
   :root {
-    --osler-pad-page-inline: 2rem;
-    --osler-pad-page-block: 2rem;
-    --osler-gap-section: 2rem;
-    --osler-pad-card-roomy: 1.5rem;
+    --osler-pad-page-inline: 1.5rem;
+    --osler-pad-page-block: 1.5rem;
+    --osler-gap-section: 1.5rem;
   }
 }
 .osler-page__inner {
@@ -946,18 +947,21 @@
  * The active segment slides via Framer Motion `layout` in the primitive;
  * the CSS just provides the track + resting segment styles. */
 .osler-segmented {
-  @apply inline-flex items-center gap-1 p-1 rounded-lg bg-muted/60 border border-border;
+  /* Intrinsic width lives in the primitive (w-fit max-w-full flex-none):
+   * a 2-3 label switcher hugs its labels instead of stretching to its
+   * row, and fullWidth callers opt back into w-full — width utilities
+   * must stay in the component because this unlayered rule would outrank
+   * a caller's layered w-full. 3px inset + 2px gap + 28px items = a
+   * 36px-tall track. */
+  @apply inline-flex items-center gap-0.5 rounded-lg bg-muted/60 border border-border;
+  padding: var(--osler-segment-inset);
 }
 .osler-segmented__item {
-  @apply inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-normal rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:h-7 sm:min-h-0 sm:whitespace-nowrap sm:px-3 cursor-pointer select-none;
+  @apply inline-flex h-7 min-h-7 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 cursor-pointer select-none;
 }
-/* The sm: shrink to 28px is a mouse density; a finger at iPad width gets
- * the same 44px target as everywhere else (min-height outranks h-7). */
-@media (pointer: coarse) {
-  .osler-segmented__item {
-    min-height: 2.75rem;
-  }
-}
+/* No coarse-pointer min-height here: the global button halo already grows
+ * every segment's hit area to 44px with zero layout, so inflating the
+ * visual to 44px as well only made the track 54px tall on iPad. */
 .osler-segmented__item[aria-checked="true"] {
   @apply text-foreground;
 }
@@ -1027,7 +1031,7 @@
 /* Chart card — wrapper for Recharts/TanStack charts.
  * Pins the canonical card recipe + a header slot for title + actions. */
 .osler-chart-card {
-  @apply bg-card border border-border rounded-xl p-4 md:p-5;
+  @apply bg-card border border-border rounded-xl p-4;
   box-shadow: var(--shadow-e1);
 }
 .osler-chart-card__header {
@@ -2045,12 +2049,12 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
     -webkit-mask-image: linear-gradient(
       to bottom,
       transparent 0,
-      #000 calc(var(--osler-mobile-header-h, 117px) + 8px)
+      #000 calc(var(--osler-mobile-header-h, 105px) + 8px)
     );
     mask-image: linear-gradient(
       to bottom,
       transparent 0,
-      #000 calc(var(--osler-mobile-header-h, 117px) + 8px)
+      #000 calc(var(--osler-mobile-header-h, 105px) + 8px)
     );
   }
   /* Both edges at once: ONE mask, so the two never fight over mask-image. */
@@ -2058,14 +2062,14 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
     -webkit-mask-image: linear-gradient(
       to bottom,
       transparent 0,
-      #000 calc(var(--osler-mobile-header-h, 117px) + 8px),
+      #000 calc(var(--osler-mobile-header-h, 105px) + 8px),
       #000 calc(100% - 82px),
       transparent 100%
     );
     mask-image: linear-gradient(
       to bottom,
       transparent 0,
-      #000 calc(var(--osler-mobile-header-h, 117px) + 8px),
+      #000 calc(var(--osler-mobile-header-h, 105px) + 8px),
       #000 calc(100% - 82px),
       transparent 100%
     );
@@ -2075,7 +2079,7 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
    * bottom edge (--osler-mobile-header-h) plus 8px of air, so the first
    * row rests under it rather than touching it. */
   .osler-vt-content .osler-page {
-    padding-top: calc(var(--osler-mobile-header-h, 117px) + 0.5rem);
+    padding-top: calc(var(--osler-mobile-header-h, 105px) + 0.5rem);
   }
   /* The two-row header is flat on the page colour (the chosen mockup has
    * no card strip at the top), so its material is the page background
@@ -2126,15 +2130,15 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
  * surface needs a different value it is a different material, not a tweak of
  * this one. */
 :root {
-  /* Phone header extent: the two-row bar's 8px top padding + 44px logo
-   * row + 8px gap + 44px search pill + 12px bottom padding + the 1px
+  /* Phone header extent: the two-row bar's 8px top padding + 36px logo
+   * row + 8px gap + 40px search pill + 12px bottom padding + the 1px
    * scroll-edge hairline = 117px from
    * the scroller's top edge to the bar's bottom edge (the safe-area
    * inset is absorbed by the bar's own top offset and the scroller's
    * position, so it is not part of this sum). One value, used by the
    * scroller padding and scroll-edge fade beneath it and by views that
    * pad their own header (QBank home) — both add their own air on top. */
-  --osler-mobile-header-h: 117px;
+  --osler-mobile-header-h: 105px;
   --osler-chrome-bg: color-mix(in oklch, var(--card) 78%, transparent);
   --osler-chrome-blur: blur(20px) saturate(1.8);
   --osler-chrome-edge: 1px solid color-mix(in oklch, var(--border) 65%, transparent);

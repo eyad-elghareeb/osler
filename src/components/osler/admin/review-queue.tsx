@@ -608,7 +608,7 @@ export function ReviewQueue() {
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
-      <div className="min-w-0 space-y-6">
+      <div className="min-w-0 space-y-5">
         {/* Batch progress — sequential batches report real per-item
             completion, so the bar advances as each Worker write lands. */}
         {progress && (

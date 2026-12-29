@@ -137,7 +137,7 @@ export function PaidPlansPanel() {
   if (loading) return <LoadingState label={t("admin.billing.loading")} />;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* ── What this instance sells ── */}
       <fieldset disabled={!instanceAdmin} className="min-w-0">
       <section className="space-y-4">

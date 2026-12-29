@@ -10,7 +10,7 @@ import { SkeletonCard, SkeletonText } from "@/components/osler/ui-primitives";
  */
 export default function ProfileLoading() {
   return (
-    <div className="flex flex-col flex-1 min-h-0 gap-6 p-4 md:p-6" aria-busy="true">
+    <div className="flex flex-col flex-1 min-h-0 gap-5 p-4 md:p-5" aria-busy="true">
       <div className="flex items-center gap-4">
         <div className="size-16 rounded-full bg-muted animate-pulse" aria-hidden="true" />
         <div className="flex-1 space-y-2">

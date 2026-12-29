@@ -796,7 +796,7 @@ export function Dashboard({
             transition={{ ...MOTION_TRANSITION.slow, delay: 0.05 }}
             onClick={() => { haptic("selection"); setResumeDialogOpen(true); }}
             whileTap={{ scale: 0.99 }}
-            className="osler-surface-hero mb-6 p-5 md:p-6 text-start w-full hover:shadow-e2 transition-shadow"
+            className="osler-surface-hero mb-5 p-5 text-start w-full hover:shadow-e2 transition-shadow"
           >
             {/* Phone: text over buttons. The old row let `flex-1` shrink the
              * text column to ~90px while the shrink-0 button group stayed on
@@ -872,7 +872,7 @@ export function Dashboard({
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ ...MOTION_TRANSITION.slow, delay: 0.05 }}
-            className="osler-surface-hero mb-6 p-5 md:p-6"
+            className="osler-surface-hero mb-5 p-5"
           >
             {/* Phone: text over full-width buttons. `flex-1` used to let the
              * text column shrink to ~90px while the shrink-0 button group
@@ -1001,7 +1001,7 @@ function ContinueHeroCard({
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ ...MOTION_TRANSITION.slow, delay: 0.05 }}
-      className="osler-surface-hero mb-6 p-5 md:p-6"
+      className="osler-surface-hero mb-5 p-5"
     >
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div className="flex-1 min-w-0">

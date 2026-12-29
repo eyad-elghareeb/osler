@@ -612,7 +612,7 @@ export function ResultsView({
           } · ${formatTime(totalTimeSec)}`}
         />
 
-        <Stagger slow className="space-y-6">
+        <Stagger slow className="space-y-5">
           {/* Rendered whenever the sitting had written items, even when there is
               nothing to grade: a student who wrote nothing needs to see why
               there is no button, not a card that silently is not there. */}

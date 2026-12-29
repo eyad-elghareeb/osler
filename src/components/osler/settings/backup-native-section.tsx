@@ -99,7 +99,7 @@ export function NativeSettingsSection() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Section header */}
       <Card className="p-5">
         <div className="flex items-center gap-2 mb-1">

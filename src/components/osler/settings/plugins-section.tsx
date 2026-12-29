@@ -153,7 +153,7 @@ export function PluginsSettingsSection() {
   const ankiInstall = state?.installs.find((install) => install.pluginId === "osler.anki");
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div>
         <h2 className="text-xl font-bold tracking-tight">{t("plugins.title")}</h2>
         <p className="mt-1 text-sm text-muted-foreground">{t("plugins.desc")}</p>

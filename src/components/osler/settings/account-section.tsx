@@ -445,7 +445,7 @@ export function AccountSettingsSection() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* The plan, when this instance sells one. The component renders nothing
           at all when it does not, so most students never see it. */}
       <PlanCard />

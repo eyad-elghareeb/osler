@@ -404,7 +404,7 @@ export function UserPaidAccess({
     <div
       id="paid-access"
       data-user-paid-access
-      className="scroll-mt-20 rounded-xl border border-border bg-card p-5 md:p-6 space-y-4"
+      className="scroll-mt-20 rounded-xl border border-border bg-card p-5 space-y-4"
     >
       <SectionHeading icon={CreditCard}>{t("admin.userDetail.paid.title")}</SectionHeading>
       <p className="text-sm text-muted-foreground">{t("admin.userDetail.paid.explain")}</p>

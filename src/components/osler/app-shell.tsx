@@ -598,7 +598,7 @@ export function AppShell({ children }: AppShellProps) {
         // In-flow bar — nothing scrolls behind it; opaque background avoids
         // a pointless backdrop-filter pass every frame.
         // Height grows with the top inset (content row stays 48px — Eyad
-        // asked for less dead space; nav/search targets stay 40px) so the
+        // asked for less dead space; nav 36px, search 32px so it clears the separator) so the
         // bar is not crushed on inset tablets; identical to h-12 on desktop.
         // Under the Window Controls Overlay --osler-top-inset collapses to 0:
         // Chromium ALIASES the overlay strip into env(safe-area-inset-top),
@@ -629,7 +629,7 @@ export function AppShell({ children }: AppShellProps) {
               onTouchStart={() => prefetch("dashboard")}
               onFocus={() => prefetch("dashboard")}
               aria-label={t("app.name")}
-              className="flex min-h-11 min-w-11 items-center justify-center gap-2.5 shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring lg:justify-start"
+              className="flex h-9 min-w-9 items-center justify-center gap-2.5 shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring lg:justify-start"
             >
               <OslerMark variant="line" className="size-6 text-primary shrink-0" />
               <div className="hidden lg:block leading-tight text-start">
@@ -682,7 +682,7 @@ export function AppShell({ children }: AppShellProps) {
           <div className="flex-1 flex justify-center px-2 min-w-0">
             <Popover open={searchOpen && !isMobile} onOpenChange={(o) => setSearchOpen(o)}>
               <PopoverTrigger asChild>
-                <button className="flex items-center gap-2 h-10 px-3 w-full min-w-28 max-w-md rounded-md border border-border bg-muted/40 hover:bg-muted/60 transition-colors text-sm text-muted-foreground">
+                <button className="flex items-center gap-2 h-8 px-3 w-full min-w-28 max-w-88 rounded-md border border-border bg-muted/40 hover:bg-muted/60 transition-colors text-sm text-muted-foreground">
                   <Search className="size-4 shrink-0" />
                   <span className="flex-1 text-start truncate min-w-0">
                     {searchPlaceholder}
@@ -921,7 +921,7 @@ function NavButton({
       onTouchStart={onPrefetch}
       onFocus={onPrefetch}
       className={cn(
-        "relative h-10 px-2.5 lg:px-3 rounded-md text-sm font-medium transition-colors flex items-center gap-2 active:scale-[0.97]",
+        "osler-touch-halo relative h-9 px-2.5 lg:px-3 rounded-md text-sm font-medium transition-colors flex items-center gap-2 active:scale-[0.97]",
         active
           ? "text-primary-bright"
           : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
@@ -996,7 +996,7 @@ function UserMenu({
       <DropdownMenuTrigger asChild>
         <button
           aria-label={`${t("nav.profile")} (${initials})${unread > 0 ? ` — ${unread} ${t("nav.notifications")}` : ""}`}
-          className="relative flex items-center justify-center gap-1.5 h-10 min-w-11 px-2 rounded-md hover:bg-muted/60 transition-colors shrink-0"
+          className="relative flex items-center justify-center gap-1.5 h-9 min-w-9 px-2 rounded-md hover:bg-muted/60 transition-colors shrink-0"
         >
           <div aria-hidden="true" className={cn("rounded-full bg-gradient-to-br from-primary/80 to-primary/40 flex items-center justify-center font-semibold text-primary-foreground", largeAvatar ? "size-9 text-sm" : "size-7 text-xs")}>
             {initials}
@@ -1206,17 +1206,17 @@ function MobileScrollAwayBar({
     >
       {/* .osler-titlebar-safe-x reserves the WCO caption-controls column
           (physical padding-right, only under data-wco) so the user menu
-          never sits under the native buttons. Two rows, 117px in total
-          (8 + 44 + 8 + 44 + 12 + 1px hairline) — --osler-mobile-header-h
+          never sits under the native buttons. Two rows, 105px in total
+          (8 + 36 + 8 + 40 + 12 + 1px hairline) — --osler-mobile-header-h
           in globals.css
           carries the same sum for the scroller reserve beneath the bar. */}
       <div className="osler-titlebar-safe-x flex flex-col gap-2 px-4 pt-2 pb-3">
         {/* Row one: logo + name at the start, avatar at the end. */}
-        <div className="h-11 flex items-center gap-1">
+        <div className="h-9 flex items-center gap-1">
           <button
             onClick={() => navigate("dashboard")}
             aria-label={t("app.name")}
-            className="flex min-h-11 min-w-11 items-center gap-2 shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex h-9 min-w-9 items-center gap-2 shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <OslerMark variant="line" className="size-6 text-primary shrink-0" />
             <span className="text-base font-semibold leading-tight truncate">
@@ -1261,7 +1261,7 @@ function MobileScrollAwayBar({
         <button
           data-osler-mobile-search=""
           onClick={onSearchOpen}
-          className="flex items-center gap-2.5 h-11 w-full px-4 rounded-full border border-border bg-muted/40 hover:bg-muted/60 transition-colors text-sm text-muted-foreground"
+          className="flex items-center gap-2.5 h-10 w-full px-3.5 rounded-full border border-border bg-muted/40 hover:bg-muted/60 transition-colors text-sm text-muted-foreground"
         >
           <Search className="size-4 shrink-0" />
           <span className="flex-1 text-start truncate">

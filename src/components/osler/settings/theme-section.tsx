@@ -162,7 +162,7 @@ export function ThemeSettingsSection() {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <Card className="p-5">
         <h2 className="text-base font-semibold flex items-center gap-2 mb-1">
           <Palette className="size-4 text-primary" />

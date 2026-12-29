@@ -62,7 +62,7 @@ export function SegmentedControl<T extends string = string>({
       role="radiogroup"
       aria-label={label}
       onKeyDown={rovingKeyDown('[role="radio"]')}
-      className={cn("osler-segmented relative", fullWidth && "w-full", className)}
+      className={cn("osler-segmented relative w-fit max-w-full flex-none", fullWidth && "w-full flex-auto", className)}
     >
       {options.map((opt) => {
         const selected = opt.value === value;

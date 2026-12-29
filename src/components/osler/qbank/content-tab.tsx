@@ -554,7 +554,7 @@ export function ContentTab({
 
   // ── DECKS VIEW (root-level pack/folder grid) ──────────────────────────
   const decksView = (
-    <div className="max-w-5xl mx-auto px-4 md:px-6 lg:px-8 py-4 md:py-6">
+    <div className="max-w-5xl mx-auto px-4 md:px-5 lg:px-6 py-4 md:py-5 lg:py-6">
 
       {/* Pack / folder grid, question-bank cards first */}
       {(bankCards.length > 0 || filteredRootTree.length > 0) && (
@@ -622,7 +622,7 @@ export function ContentTab({
       depth > 0 ? selectedFolders[depth - 1]?.title ?? t("qbank.home.allPacks") : t("qbank.home.allPacks");
 
     return (
-      <div key={folder.uid} className="max-w-5xl mx-auto px-4 md:px-6 lg:px-8 py-4 md:py-6">
+      <div key={folder.uid} className="max-w-5xl mx-auto px-4 md:px-5 lg:px-6 py-4 md:py-5 lg:py-6">
         {/* Header with back button */}
         <div className="mb-4">
           <button

@@ -1934,7 +1934,7 @@ function OsceStudioInner({
             </button>
 
             {/* Header */}
-            <div className="relative overflow-hidden bg-card border border-border rounded-xl p-5 md:p-6 mb-5" data-walkthrough="osce-brief">
+            <div className="relative overflow-hidden bg-card border border-border rounded-xl p-5 mb-5" data-walkthrough="osce-brief">
               <div className="absolute top-0 start-0 end-0 h-0.5 bg-gradient-to-r from-primary/60 to-transparent" />
               <div className="flex items-start gap-4">
                 <div className="size-12 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">

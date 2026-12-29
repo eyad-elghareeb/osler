@@ -377,7 +377,7 @@ export function Settings({
     // 9.9.4, so `h-full` collapses to 0 on Safari <= 17.x. `flex-basis: 0%`
     // beats `height: 100%` for a flex item, so the two cannot disagree.
     <div className="flex-1 min-h-0 overflow-y-auto osler-scroll">
-      <div className="max-w-5xl mx-auto px-4 md:px-6 lg:px-8 py-6 md:py-8">
+      <div className="max-w-5xl mx-auto px-4 md:px-5 lg:px-6 py-4 md:py-5 lg:py-6">
         <Motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}

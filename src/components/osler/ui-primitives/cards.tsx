@@ -118,7 +118,7 @@ export function StatTile({
 /* ─── Card / InteractiveCard ────────────────────────────────────────── */
 
 interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
-  /** Card padding scale. `default` = p-4, `compact` = p-3, `roomy` = p-5 md:p-6. */
+  /** Card padding scale. `default` = p-4, `compact` = p-3, `roomy` = p-5. */
   padding?: "compact" | "default" | "roomy";
 }
 

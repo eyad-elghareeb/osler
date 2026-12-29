@@ -65,7 +65,7 @@ export function ShortcutsSettingsSection() {
   const scopes: ShortcutScope[] = ["global", "qbank", "flashcard", "reader", "videos", "admin"];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <Card className="p-5">
         <div className="flex items-start justify-between gap-3 mb-1">
           <h2 className="text-base font-semibold flex items-center gap-2">
@@ -77,7 +77,7 @@ export function ShortcutsSettingsSection() {
           {t("settings.shortcuts.subtitle")}
         </p>
 
-        <div className="space-y-6">
+        <div className="space-y-5">
           {scopes.map((scope) => {
             const actions = SHORTCUT_ACTIONS.filter((a) => a.scope === scope);
             const meta = scopeMeta[scope];
