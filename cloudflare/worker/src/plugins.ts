@@ -88,6 +88,7 @@ export function ensurePluginSchema(env: Env): Promise<void> {
         `CREATE TABLE IF NOT EXISTS plugin_deliveries (id TEXT PRIMARY KEY, webhook_id TEXT NOT NULL, install_id TEXT NOT NULL, user_id TEXT NOT NULL, plugin_id TEXT NOT NULL, event TEXT NOT NULL, payload_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL, last_status INTEGER, last_error TEXT, created_at INTEGER NOT NULL, delivered_at INTEGER)`,
         `CREATE TABLE IF NOT EXISTS anki_export_counters (user_id TEXT NOT NULL, day TEXT NOT NULL, category TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, day, category))`,
         `CREATE TABLE IF NOT EXISTS anki_export_reservations (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, cohort_id TEXT NOT NULL, semester_id TEXT, payload_json TEXT NOT NULL, free_count INTEGER NOT NULL DEFAULT 0, paid_count INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'reserved', created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, completed_at INTEGER)`,
+        `CREATE TABLE IF NOT EXISTS anki_exported_identities (user_id TEXT NOT NULL, identity_hash TEXT NOT NULL, category TEXT NOT NULL, first_exported_at INTEGER NOT NULL, PRIMARY KEY(user_id, identity_hash))`,
         `CREATE INDEX IF NOT EXISTS idx_plugin_installs_user ON plugin_installs(user_id, enabled, updated_at DESC)`,
         `CREATE INDEX IF NOT EXISTS idx_plugin_deliveries_due ON plugin_deliveries(status, next_at)`,
         `CREATE INDEX IF NOT EXISTS idx_anki_reservations_expiry ON anki_export_reservations(status, expires_at)`,
@@ -196,8 +197,26 @@ async function fetchBoundedJson(url: string, maxBytes: number): Promise<{ bytes:
   if (!response.ok) throw new Error(`source answered ${response.status}`);
   const declared = Number(response.headers.get("content-length") ?? 0);
   if (declared > maxBytes) throw new Error("source document is too large");
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength > maxBytes) throw new Error("source document is too large");
+  // Stream with a hard cap: a chunked or lying-length body must not be
+  // buffered whole before the size check runs.
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const reader = response.body?.getReader();
+  if (reader) {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error("source document is too large");
+      }
+      chunks.push(value);
+    }
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
   return { bytes, parsed: JSON.parse(new TextDecoder().decode(bytes)) };
 }
 
@@ -264,17 +283,38 @@ async function catalogForSource(env: Env, userId: string, sourceId: string): Pro
 
 async function deliverOne(env: Env, deliveryId: string): Promise<boolean> {
   const row = await env.DB.prepare(
-    `SELECT d.*, w.url AS webhook_url, w.secret_enc AS secret_enc, w.enabled AS webhook_enabled
-       FROM plugin_deliveries d JOIN plugin_webhooks w ON w.id = d.webhook_id
+    `SELECT d.*, w.url AS webhook_url, w.secret_enc AS secret_enc, w.enabled AS webhook_enabled,
+            i.enabled AS install_enabled, i.manifest_json AS install_manifest
+       FROM plugin_deliveries d
+       JOIN plugin_webhooks w ON w.id = d.webhook_id
+       JOIN plugin_installs i ON i.id = d.install_id
       WHERE d.id = ?`,
   ).bind(deliveryId).first<any>();
   if (!row || row.status === "delivered" || row.status === "dead") return false;
   const at = now();
-  if (row.webhook_enabled !== 1) {
-    await env.DB.prepare("UPDATE plugin_deliveries SET status = 'dead', last_error = 'webhook disabled' WHERE id = ?")
-      .bind(deliveryId).run();
+  // Governance is re-checked at delivery time, not only at queue time:
+  // disabling/revoking a plugin (or narrowing allowed trust) must stop
+  // deliveries already sitting in the outbox, cron included.
+  const settings = pluginSettings();
+  const installManifest = parseJson<PluginManifest | null>(row.install_manifest, null);
+  const governed = settings.enabled
+    && !settings.revoked.includes(row.plugin_id)
+    && row.install_enabled === 1
+    && !!installManifest
+    && settings.allowedTrust.includes(installManifest.trust);
+  if (row.webhook_enabled !== 1 || !governed) {
+    await env.DB.prepare("UPDATE plugin_deliveries SET status = 'dead', last_error = ? WHERE id = ? AND status IN ('pending', 'failed')")
+      .bind(row.webhook_enabled !== 1 ? "webhook disabled" : "plugin disabled or revoked", deliveryId).run();
     return false;
   }
+  // Claim the attempt atomically so the immediate send and a cron sweep
+  // cannot deliver the same row twice.
+  const claimedAttempts = Number(row.attempts ?? 0) + 1;
+  const claim = await env.DB.prepare(
+    `UPDATE plugin_deliveries SET attempts = ?, next_at = ?
+      WHERE id = ? AND status IN ('pending', 'failed') AND attempts = ?`,
+  ).bind(claimedAttempts, at + 5 * 60 * 1000, deliveryId, Number(row.attempts ?? 0)).run();
+  if ((claim.meta.changes ?? 0) !== 1) return false;
   const urlVerdict = validWebhookUrl(String(row.webhook_url));
   if (!urlVerdict.ok) {
     await env.DB.prepare("UPDATE plugin_deliveries SET status = 'dead', last_error = ? WHERE id = ?")
@@ -307,19 +347,19 @@ async function deliverOne(env: Env, deliveryId: string): Promise<boolean> {
   } catch (caught) {
     error = caught instanceof Error ? caught.message.slice(0, 300) : "delivery failed";
   }
-  const attempts = Number(row.attempts ?? 0) + 1;
+  const attempts = claimedAttempts;
   if (!error) {
     await env.DB.prepare(
-      "UPDATE plugin_deliveries SET status = 'delivered', attempts = ?, last_status = ?, last_error = NULL, delivered_at = ? WHERE id = ?",
-    ).bind(attempts, status, at, deliveryId).run();
+      "UPDATE plugin_deliveries SET status = 'delivered', attempts = ?, last_status = ?, last_error = NULL, delivered_at = ? WHERE id = ? AND attempts = ?",
+    ).bind(attempts, status, at, deliveryId, attempts).run();
     await env.DB.prepare("UPDATE plugin_webhooks SET failures = 0, updated_at = ? WHERE id = ?").bind(at, row.webhook_id).run();
     return true;
   }
   const dead = attempts >= WEBHOOK_MAX_ATTEMPTS;
   const backoffMs = Math.min(60 * 60 * 1000, 30_000 * 2 ** (attempts - 1));
   await env.DB.prepare(
-    "UPDATE plugin_deliveries SET status = ?, attempts = ?, next_at = ?, last_status = ?, last_error = ? WHERE id = ?",
-  ).bind(dead ? "dead" : "failed", attempts, at + backoffMs, status, error, deliveryId).run();
+    "UPDATE plugin_deliveries SET status = ?, attempts = ?, next_at = ?, last_status = ?, last_error = ? WHERE id = ? AND attempts = ?",
+  ).bind(dead ? "dead" : "failed", attempts, at + backoffMs, status, error, deliveryId, attempts).run();
   const failures = await env.DB.prepare(
     "UPDATE plugin_webhooks SET failures = failures + 1, updated_at = ? WHERE id = ? RETURNING failures",
   ).bind(at, row.webhook_id).first<{ failures: number }>();
@@ -333,18 +373,19 @@ async function deliverOne(env: Env, deliveryId: string): Promise<boolean> {
 export async function processPluginDeliveries(env: Env, limit = 20): Promise<number> {
   await ensurePluginSchema(env);
   const at = now();
-  // One statement for the idle sweep: expire Anki reservations in a CTE,
-  // then read due deliveries (cron statement-count pin in
-  // efficiency-cron-folds.test.ts).
-  const rows = await env.DB.prepare(
-    `WITH expired AS (
-       UPDATE anki_export_reservations SET status = 'expired', payload_json = '{}'
-        WHERE status = 'reserved' AND expires_at <= ? RETURNING id
-     )
-     SELECT id FROM plugin_deliveries
-      WHERE status IN ('pending', 'failed') AND next_at <= ?
-      ORDER BY next_at ASC LIMIT ?`,
-  ).bind(at, at, limit).all<{ id: string }>();
+  // One batch round trip for the idle sweep: expire Anki reservations,
+  // then read due deliveries. (An UPDATE inside a CTE is Postgres syntax;
+  // SQLite/D1 rejects it, which silently killed this sweep in cron.)
+  const [, rows] = await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE anki_export_reservations SET status = 'expired', payload_json = '{}' WHERE status = 'reserved' AND expires_at <= ?",
+    ).bind(at),
+    env.DB.prepare(
+      `SELECT id FROM plugin_deliveries
+        WHERE status IN ('pending', 'failed') AND next_at <= ?
+        ORDER BY next_at ASC LIMIT ?`,
+    ).bind(at, limit),
+  ]) as [unknown, { results?: { id: string }[] }];
   let delivered = 0;
   for (const row of rows.results ?? []) {
     if (await deliverOne(env, row.id).catch(() => false)) delivered += 1;
@@ -378,7 +419,8 @@ export async function emitPluginEvent(
     const subscribed = parseJson<string[]>(row.events_json, []);
     if (!subscribed.includes(event)) continue;
     const manifest = parseJson<PluginManifest | null>(row.manifest_json, null);
-    if (!manifest?.contributes.webhookEvents.includes(event)) continue;
+    if (!manifest || !settings.allowedTrust.includes(manifest.trust)) continue;
+    if (!manifest.contributes.webhookEvents.includes(event)) continue;
     if (!manifest.permissions.includes("webhooks.send")) continue;
     const deliveryId = id();
     const at = now();
@@ -600,6 +642,9 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
   // permissions park as a pending update until the student accepts the diff.
   if (request.method === "POST" && rest === "check-update") {
     if (!settings.enabled) return refuseDisabled();
+    if (settings.revoked.includes(pluginId)) {
+      return json({ error: "This plugin has been revoked by the instance admin", code: "plugin_revoked" }, 403, origin, log);
+    }
     let entry: CatalogEntry | undefined;
     try {
       entry = (await catalogForSource(env, userId, row.source_id)).find((candidate) => candidate.pluginId === pluginId);
@@ -607,6 +652,9 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
       return json({ error: error instanceof Error ? error.message : "Could not read that source", code: "source_unreadable" }, 400, origin, log);
     }
     if (!entry) return json({ ok: true, updateAvailable: false, reason: "not_in_source" }, 200, origin, log);
+    if (!settings.allowedTrust.includes(entry.manifest.trust)) {
+      return json({ error: "This plugin's trust level is not allowed on this instance", code: "trust_not_allowed" }, 403, origin, log);
+    }
     if (entry.manifestHash === row.manifest_hash) return json({ ok: true, updateAvailable: false }, 200, origin, log);
     const addedPermissions = permissionDiff(parseJson<string[]>(row.permissions_json, []), entry.manifest.permissions);
     const offlineChanged = entry.manifest.offline.mode !== manifest.offline.mode;
@@ -624,10 +672,16 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
   }
   if (request.method === "POST" && rest === "apply-update") {
     if (!settings.enabled) return refuseDisabled();
+    if (settings.revoked.includes(pluginId)) {
+      return json({ error: "This plugin has been revoked by the instance admin", code: "plugin_revoked" }, 403, origin, log);
+    }
     const pending = parseJson<{ manifest: PluginManifest; hash: string; addedPermissions: string[] } | null>(row.pending_json, null);
     if (!pending) return json({ error: "No pending update", code: "no_pending_update" }, 409, origin, log);
     const input = await body();
     const accepted = Array.isArray(input?.acceptedPermissions) ? input.acceptedPermissions.filter((p): p is string => typeof p === "string") : [];
+    if (!settings.allowedTrust.includes(pending.manifest.trust)) {
+      return json({ error: "This plugin's trust level is not allowed on this instance", code: "trust_not_allowed" }, 403, origin, log);
+    }
     const missing = pending.addedPermissions.filter((permission) => !accepted.includes(permission));
     if (missing.length) {
       return json({ error: "Accept the new permissions to update", code: "permissions_not_accepted", missing }, 400, origin, log);

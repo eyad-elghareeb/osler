@@ -10,7 +10,14 @@
  * A short-lived reservation holds the already-authorized payload so an
  * export begun while entitled can finish if the subscription ends before
  * local delivery / download. Daily counters count new cards and new
- * copies; updates and skips do not count.
+ * copies at the moment note fields leave this module (reserve / plugin
+ * content read), because the client already holds the content then:
+ * counting on a later client attestation would let a student reserve,
+ * read the payload, never complete, and repeat past the daily limit.
+ * Which identities are already exported is decided by the server-side
+ * hash ledger (`anki_exported_identities`), never by a client-supplied
+ * "already in my Anki" list, so re-exports/updates stay free while a
+ * forged attestation cannot mint quota.
  */
 import { auditLog } from "./audit";
 import { buildApkg, OSLER_ANKI_MODELS, type ApkgMedia, type ApkgNote } from "./apkg/collection";
@@ -238,6 +245,95 @@ async function bumpCounter(env: Env, userId: string, day: string, category: "fre
      VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(user_id, day, category) DO UPDATE SET count = count + excluded.count, updated_at = excluded.updated_at`,
   ).bind(userId, day, category, by, now()).run();
+}
+
+/* ── Exported-identity ledger + atomic quota claim ──────────────────────── */
+
+/** Ledger key: a hash, so no card identity/content history is stored. */
+async function identityHash(identity: string): Promise<string> {
+  return sha256(`anki-exported:${identity}`);
+}
+
+async function knownExported(env: Env, userId: string, notes: AnkiNotePayload[]): Promise<Set<string>> {
+  const known = new Set<string>();
+  if (!notes.length) return known;
+  const hashes = new Map<string, string>();
+  for (const note of notes) hashes.set(await identityHash(note.identity), note.identity);
+  const keys = [...hashes.keys()];
+  for (let i = 0; i < keys.length; i += 90) {
+    const chunk = keys.slice(i, i + 90);
+    const rows = await env.DB.prepare(
+      `SELECT identity_hash FROM anki_exported_identities WHERE user_id = ? AND identity_hash IN (${chunk.map(() => "?").join(",")})`,
+    ).bind(userId, ...chunk).all<{ identity_hash: string }>().catch(() => ({ results: [] as { identity_hash: string }[] }));
+    for (const row of rows.results ?? []) {
+      const identity = hashes.get(row.identity_hash);
+      if (identity) known.add(identity);
+    }
+  }
+  return known;
+}
+
+/**
+ * Atomically claim `by` from one daily counter. The conditional UPDATE is
+ * the gate: concurrent reserves cannot both pass a read-then-write check.
+ * Returns false (claiming nothing) when the claim would pass the limit.
+ */
+async function claimCounter(env: Env, userId: string, day: string, category: "free" | "paid", by: number, limit: number): Promise<boolean> {
+  if (by <= 0) return true;
+  if (by > limit) return false;
+  await env.DB.prepare(
+    `INSERT INTO anki_export_counters (user_id, day, category, count, updated_at)
+     VALUES (?, ?, ?, 0, ?) ON CONFLICT(user_id, day, category) DO NOTHING`,
+  ).bind(userId, day, category, now()).run();
+  const claimed = await env.DB.prepare(
+    `UPDATE anki_export_counters SET count = count + ?, updated_at = ?
+      WHERE user_id = ? AND day = ? AND category = ? AND count + ? <= ?`,
+  ).bind(by, now(), userId, day, category, by, limit).run();
+  return (claimed.meta.changes ?? 0) === 1;
+}
+
+async function releaseCounter(env: Env, userId: string, day: string, category: "free" | "paid", by: number): Promise<void> {
+  if (by <= 0) return;
+  await env.DB.prepare(
+    `UPDATE anki_export_counters SET count = MAX(0, count - ?), updated_at = ?
+      WHERE user_id = ? AND day = ? AND category = ?`,
+  ).bind(by, now(), userId, day, category).run().catch(() => undefined);
+}
+
+/**
+ * Count every note the server has not delivered to this student before,
+ * and record it in the ledger. Returns the newly counted split, or null
+ * when the daily limit refuses (nothing claimed, nothing recorded).
+ * Legacy reservations still subtract through `held` in usageFor; new
+ * reservations store free/paid_count 0 because they are counted here.
+ */
+async function claimDelivery(
+  env: Env, userId: string, limits: AnkiExportLimits, notes: AnkiNotePayload[],
+): Promise<{ countedFree: number; countedPaid: number } | null> {
+  const known = await knownExported(env, userId, notes);
+  const fresh = notes.filter((note) => !known.has(note.identity));
+  const countedFree = fresh.filter((n) => n.category === "free").length;
+  const countedPaid = fresh.filter((n) => n.category === "paid").length;
+  const day = ankiDay(now(), limits.timezone);
+  if (!(await claimCounter(env, userId, day, "free", countedFree, limits.freeDaily))) return null;
+  if (!(await claimCounter(env, userId, day, "paid", countedPaid, limits.paidDaily))) {
+    await releaseCounter(env, userId, day, "free", countedFree);
+    return null;
+  }
+  if (fresh.length) {
+    const at = now();
+    const statements = [];
+    for (const note of fresh) {
+      statements.push(env.DB.prepare(
+        `INSERT INTO anki_exported_identities (user_id, identity_hash, category, first_exported_at)
+         VALUES (?, ?, ?, ?) ON CONFLICT(user_id, identity_hash) DO NOTHING`,
+      ).bind(userId, await identityHash(note.identity), note.category, at));
+    }
+    for (let i = 0; i < statements.length; i += 100) {
+      await env.DB.batch(statements.slice(i, i + 100));
+    }
+  }
+  return { countedFree, countedPaid };
 }
 
 /* ── Content resolution ──────────────────────────────────────────────────── */
@@ -968,7 +1064,14 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
     if (byteLength(JSON.stringify(items)) > 256 * 1024) {
       return json({ error: "Content response would exceed 256KB; request fewer items", code: "too_large" }, 413, origin, log);
     }
-    await auditLog(env, userId, "plugin_content_read", pluginId, { count: items.length, paid: batch.paidCount }, log);
+    // Content fields leave the server here, so this door shares the Anki
+    // daily accounting: without it, 10-item reads at the plugins rate
+    // bucket would extract paid content far past the export limit.
+    const claimed = await claimDelivery(env, userId, limits, batch.notes);
+    if (!claimed) {
+      return json({ error: "Daily content limit reached for this plugin read", code: "anki_limit" }, 409, origin, log);
+    }
+    await auditLog(env, userId, "plugin_content_read", pluginId, { count: items.length, paid: batch.paidCount, ...claimed }, log);
     return json({ ok: true, items, excluded: batch.excluded }, 200, origin, log);
   }
 
@@ -984,10 +1087,12 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
       resolution: typeof input.resolution === "string" ? input.resolution : undefined,
     });
     const usage = await usageFor(env, userId, limits);
-    const attestedExisting = new Set(
-      (Array.isArray(input.existingIdentities) ? input.existingIdentities : [])
-        .filter((value): value is string => typeof value === "string").slice(0, MAX_REFS),
-    );
+    // Quota trusts only the server ledger. The client's existingIdentities
+    // still drives its update/skip/copy choice in the dialog, but a forged
+    // list must not turn new paid cards into free re-exports.
+    const attestedExisting = input.existingPolicy === "copy"
+      ? new Set<string>()
+      : await knownExported(env, userId, batch.notes);
     const summary = {
       ok: true,
       count: batch.notes.length,
@@ -1018,12 +1123,22 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
     const notes = batch.notes.map((note) => copy
       ? { ...note, identity: `${note.identity}:copy:${id()}`, guidSeed: `${note.guidSeed}:copy:${id()}` }
       : note);
-    // Attested-existing update/skip notes do not hold daily quota.
-    const holdFree = notes.filter((n) => n.category === "free" && !attestedExisting.has(n.identity)).length;
-    const holdPaid = notes.filter((n) => n.category === "paid" && !attestedExisting.has(n.identity)).length;
+    // The reserve response carries the full note fields, so quota is
+    // claimed now, not on the client's later complete attestation.
+    const claimed = await claimDelivery(env, userId, limits, notes);
+    if (!claimed) {
+      return json({ error: "Daily Anki export limit reached", code: "anki_limit", ...summary }, 409, origin, log);
+    }
+    const holdFree = 0;
+    const holdPaid = 0;
     const reservationId = id();
     const createdAt = now();
-    const payload: ReservationPayload = { version: 1, notes, excluded: batch.excluded, countedIdentities: [] };
+    const payload: ReservationPayload = {
+      version: 1, notes, excluded: batch.excluded,
+      // Already counted at reserve: complete/.apkg must not count again.
+      countedIdentities: notes.map((n) => n.identity),
+      apkgCounted: true,
+    };
     await env.DB.prepare(
       `INSERT INTO anki_export_reservations
          (id, user_id, cohort_id, semester_id, payload_json, free_count, paid_count, status, created_at, expires_at)
@@ -1033,7 +1148,7 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
       JSON.stringify(payload), holdFree, holdPaid, createdAt, createdAt + RESERVATION_TTL_MS,
     ).run();
     await auditLog(env, userId, "anki_export_reserved", reservationId, {
-      count: notes.length, free: batch.freeCount, paid: batch.paidCount, bytes: batch.bytes,
+      count: notes.length, free: batch.freeCount, paid: batch.paidCount, bytes: batch.bytes, ...claimed,
     }, log);
     return json({
       ...summary,
@@ -1094,6 +1209,19 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
       const day = ankiDay(row.created_at, limits.timezone);
       await bumpCounter(env, userId, day, "free", countedFree);
       await bumpCounter(env, userId, day, "paid", countedPaid);
+      if (countedFree + countedPaid > 0) {
+        const at = now();
+        const statements = [];
+        for (const identity of counted) {
+          const note = byIdentity.get(identity);
+          if (!note) continue;
+          statements.push(env.DB.prepare(
+            `INSERT INTO anki_exported_identities (user_id, identity_hash, category, first_exported_at)
+             VALUES (?, ?, ?, ?) ON CONFLICT(user_id, identity_hash) DO NOTHING`,
+          ).bind(userId, await identityHash(identity), note.category, at));
+        }
+        if (statements.length) await env.DB.batch(statements).catch(() => undefined);
+      }
       payload.countedIdentities = [...counted];
       payload.completion = { ...summary, countedFree, countedPaid, at: now() };
       const final = input?.final !== false;
@@ -1189,6 +1317,7 @@ export async function deleteUserPluginData(env: Env, userId: string): Promise<vo
     "DELETE FROM plugin_sources WHERE user_id = ?",
     "DELETE FROM anki_export_reservations WHERE user_id = ?",
     "DELETE FROM anki_export_counters WHERE user_id = ?",
+    "DELETE FROM anki_exported_identities WHERE user_id = ?",
   ];
   for (const sql of statements) {
     await env.DB.prepare(sql).bind(userId).run().catch(() => undefined);

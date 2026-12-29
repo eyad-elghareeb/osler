@@ -86,11 +86,14 @@ there is no whole-bank extraction.
 
 Daily counters are cumulative per student/category in the configured
 timezone (default `Africa/Cairo`); splitting batches or switching between
-Desktop and `.apkg` does not bypass them. New cards/copies count;
-updates/skips do not. A failure before delivery does not count; `.apkg`
-counts at generation/download (the server cannot know whether your local
-import will update an existing note, so `.apkg` counts every note in the
-file — use Desktop update if you need update-not-counted). Oversize cards
+Desktop and `.apkg` does not bypass them. A card counts the first time
+the server delivers its fields to you (reserve, `.apkg`, or a plugin
+content read) and copies always count; re-exporting a card the server
+already delivered to you — update or skip — does not count again. The
+server decides "already delivered" from its own hash ledger, not from a
+client claim, and counting happens at delivery rather than on a later
+completion report, so an abandoned export cannot be repeated past the
+limit. A failure before delivery does not count. Oversize cards
 are excluded with a reason, batches split automatically by count/size,
 and images are deduplicated by hash. Image resizing/compression is not
 done server-side yet: size/count limits are enforced and oversize media is
@@ -108,10 +111,10 @@ reason and no content leak. An export you **started while entitled**
 subscription ends before local delivery or `.apkg` download; any new
 export after expiry uses current entitlement.
 
-Accounting is light by design: daily counters plus short-lived
-reservations/idempotency only, expiring automatically. There is no
-detailed export history taking space; what you exported is visible in
-Anki itself.
+Accounting is light by design: daily counters, short-lived reservations,
+and a ledger of SHA-256 hashes of exported card identities (no card
+content or readable history; deleted with the account). What you
+exported is visible in Anki itself.
 
 ## Troubleshooting
 
@@ -123,7 +126,7 @@ Anki itself.
   (Desktop) or enable mobile `.apkg` in Settings → Plugins. In a quiz it
   also only appears after reveal and never in exam mode.
 - **Limit reached:** the dialog shows remaining free/paid counts and the
-  reset time. Updates/skips do not consume the daily count.
+  reset time. Re-exporting cards already delivered to you does not consume the daily count.
 - **Cards not on phone:** export once, then sync in Anki. Osler is not
   responsible for Anki sync after export.
 - **Real-client verification:** import/update behaviour in Anki Desktop,
