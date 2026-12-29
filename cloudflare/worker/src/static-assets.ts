@@ -169,16 +169,24 @@ const INLINE_NOT_FOUND_HTML = `<!doctype html>
 /**
  * The export's own 404 page, for a navigation to a path that does not exist.
  *
- * Only navigations get it: a browser sends `Accept: text/html`, an API client
- * or a fetch for a missing file does not, and `/v1/*` is never a page. Those
- * keep the JSON 404 the client parses.
+ * Navigations get it: a browser sends `Accept: text/html`. A page-like path
+ * asked for with no preference (wildcard Accept, or no header — curl, a health
+ * check, a link preview) is still a page miss, not a sign-in problem, so it
+ * gets the page too. An explicit non-HTML preference (`Accept:
+ * application/json`), a file-like path (`/missing.json`), and `/v1/*` keep
+ * the JSON 404 the client parses.
  */
 export async function serveNotFoundPage(request: Request, env: StaticAssetEnv): Promise<Response | null> {
   if (request.method !== "GET" && request.method !== "HEAD") return null;
   const url = new URL(request.url);
-  if (url.pathname === "/v1" || url.pathname.startsWith("/v1/")) return null;
+  // Cohort-scoped API paths (/c/<batch>/v1/… and the semester form) are API too.
+  const barePath = url.pathname.replace(/^\/c\/[^/]+(?:\/s\/[^/]+)?(?=\/v1(?:\/|$))/, "");
+  if (barePath === "/v1" || barePath.startsWith("/v1/")) return null;
   const accept = request.headers.get("accept") ?? "";
-  if (!accept.includes("text/html")) return null;
+  const lastSegment = url.pathname.split("/").pop() ?? "";
+  const pageLike = !lastSegment.includes(".") || lastSegment.endsWith(".html");
+  const wantsPage = accept.includes("text/html") || (pageLike && (accept === "" || accept.includes("*/*")));
+  if (!wantsPage) return null;
   const assets = env.ASSETS;
   for (const candidate of assets ? NOT_FOUND_PAGE_CANDIDATES : []) {
     if (!assets) break;
