@@ -18,7 +18,7 @@ Write-Host "[2/5] Copying project files to staging..."
 $topFiles = @(
     "package.json", "package-lock.json", "postcss.config.mjs",
     "tailwind.config.ts", "tsconfig.json", "next.config.ts",
-    "components.json", "eslint.config.mjs", "Caddyfile",
+    "components.json", "eslint.config.mjs", "docs/examples/Caddyfile",
     "OSLER_REBASE_README.md", "PATCH_NOTES_REBASE.md"
 )
 foreach ($f in $topFiles) {

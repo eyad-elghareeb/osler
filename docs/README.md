@@ -1,6 +1,6 @@
 # Osler documentation
 
-English · [العربية](README.ar.md) *(translation in progress)*
+English · [العربية](README-ar.md) *(translation in progress)*
 
 This folder is the canonical catalog of Osler detail pages. The root
 [README](../README.md) is deliberately short; start with the guide for your
@@ -15,7 +15,7 @@ for in it.
 
 | If you want to… | Read this first |
 | --- | --- |
-| Start a full instance from zero, step by step | [`../SELF-HOSTING.md`](../SELF-HOSTING.md) ([Arabic](../SELF-HOSTING.ar.md)) |
+| Start a full instance from zero, step by step | [`SELF-HOSTING.md`](SELF-HOSTING.md) ([Arabic](SELF-HOSTING.ar.md)) |
 | Fork and deploy to your own Cloudflare by pushing `main` | [`fork-deploy.md`](fork-deploy.md) ([Arabic](fork-deploy.ar.md)) |
 | Hand an agent the task of setting up an instance | [`agent-setup.md`](agent-setup.md) |
 | Run any operational job from a terminal or an agent | [`agent-operations.md`](agent-operations.md) |
@@ -159,15 +159,16 @@ Skills point at the canonical docs below; the docs win on conflict.
 | File | Purpose |
 | --- | --- |
 | [`../README.md`](../README.md) | Short project introduction and entry points. |
-| [`../README.ar.md`](../README.ar.md) | Arabic README. |
-| [`../SELF-HOSTING.md`](../SELF-HOSTING.md) | Canonical A-to-Z instance guide. |
-| [`../SELF-HOSTING.ar.md`](../SELF-HOSTING.ar.md) | Arabic setup guide. |
+| [`README-ar.md`](README-ar.md) | Arabic README. |
+| [`SELF-HOSTING.md`](SELF-HOSTING.md) | Canonical A-to-Z instance guide. |
+| [`SELF-HOSTING.ar.md`](SELF-HOSTING.ar.md) | Arabic setup guide. |
 | [`../AGENTS.md`](../AGENTS.md) | Architecture & conventions for AI agents and contributors. |
-| [`../CONTRIBUTING.md`](../CONTRIBUTING.md) | How to contribute. |
-| [`../SECURITY.md`](../SECURITY.md) | Vulnerability disclosure policy. |
-| [`../CHANGELOG.md`](../CHANGELOG.md) | Release notes. |
+| [`../.github/CONTRIBUTING.md`](../.github/CONTRIBUTING.md) | How to contribute. |
+| [`../.github/SECURITY.md`](../.github/SECURITY.md) | Vulnerability disclosure policy. |
+| [`CHANGELOG.md`](CHANGELOG.md) | Release notes. |
 | [`../LICENSE`](../LICENSE) | AGPL-3.0-only license. |
-| [`../NOTICE.md`](../NOTICE.md) | Attribution and licence notices. |
+| [`NOTICE.md`](NOTICE.md) | Attribution and licence notices. |
+| [`repository-layout.md`](repository-layout.md) | Why the root holds only README, LICENSE, and technical files. |
 | [`../skills/`](../skills/) | Agent skills (see above). |
 | [`../public/assets/`](../public/assets/) | App icons and social images shipped with the app. |
 | [`../public/press-kit/`](../public/press-kit/) | Press-kit assets. |
@@ -182,5 +183,5 @@ Skills point at the canonical docs below; the docs win on conflict.
 - **Back up and restore**: [`instance-backup-and-restore.md`](instance-backup-and-restore.md)
 - **Upgrade your instance / fork**: [`hosting.md`](hosting.md) · [`forking.md`](forking.md)
 - **Find an environment variable**: [`environment.md`](environment.md)
-- **Report a security vulnerability**: [`../SECURITY.md`](../SECURITY.md)
+- **Report a security vulnerability**: [`../.github/SECURITY.md`](../.github/SECURITY.md)
 

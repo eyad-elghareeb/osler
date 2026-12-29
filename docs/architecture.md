@@ -1,7 +1,7 @@
 # Osler architecture
 
 How Osler is put together, and why. This document describes the system as it
-exists on `dev`; for setup see [SELF-HOSTING.md](../SELF-HOSTING.md), for the
+exists on `dev`; for setup see [SELF-HOSTING.md](SELF-HOSTING.md), for the
 HTTP surface see [api-reference.md](api-reference.md), and for the threat model
 see [security.md](security.md).
 

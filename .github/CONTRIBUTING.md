@@ -8,8 +8,8 @@ By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md). For
 security issues, read [SECURITY.md](SECURITY.md) first and do not open a public
 issue.
 
-Longer guides: [`docs/contributing.md`](docs/contributing.md),
-[`docs/forking.md`](docs/forking.md), [`AGENTS.md`](AGENTS.md) (the
+Longer guides: [`docs/contributing.md`](../docs/contributing.md),
+[`docs/forking.md`](../docs/forking.md), [`AGENTS.md`](../AGENTS.md) (the
 machine-readable convention file used by coding agents).
 
 ## 1. Get it running
@@ -31,7 +31,7 @@ npm run db:migrate:local && npm run dev
 ```
 
 and run the frontend with `npm run dev:full` from the repo root. Setup details
-are in the [README](README.md#full-stack-locally-worker-d1-r2).
+are in the [README](../README.md#full-stack-locally-worker-d1-r2).
 
 ## 2. Conventions you can infer from the code
 
@@ -114,7 +114,7 @@ Content is data, not code. A pack is a directory of JSON files under
    explanation. Then check the Arabic UI if the pack contains Arabic text.
 
 The full authoring reference, including flashcards, OSCE stations, articles and
-bulk import, is [`docs/skills/osler-content-authoring.md`](docs/skills/osler-content-authoring.md).
+bulk import, is [`docs/skills/osler-content-authoring.md`](../docs/skills/osler-content-authoring.md).
 
 If you are donating content, add yourself as `author` once that field exists
 (see `NOTICE.md`). Until then, say so in the pull request description so credit
@@ -163,10 +163,10 @@ comment explaining any non-obvious decision.
 ## Licence of contributions
 
 Osler is licensed under the standard GNU Affero General Public License version
-3 only (AGPL-3.0-only) in [`LICENSE`](LICENSE). Commercial use and profit are
+3 only (AGPL-3.0-only) in [`LICENSE`](../LICENSE). Commercial use and profit are
 allowed under that licence. By submitting a contribution, you agree that it may
 be distributed under AGPL-3.0-only. Do not submit code or content you do not
 have the right to contribute on those terms. Preserve copyright, licence, and
 attribution notices in files you modify. Copies already obtained under the
 previous MIT licence retain their MIT rights. See
-[`docs/licensing.md`](docs/licensing.md). This section is not legal advice.
+[`docs/licensing.md`](../docs/licensing.md). This section is not legal advice.

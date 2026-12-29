@@ -73,12 +73,12 @@ Boundaries that still hold:
 | Operation | CLI | Safety default | Deep doc |
 | --- | --- | --- | --- |
 | Check the checkout / install deps | `osler setup check [--install]` | read-only unless `--install` | [agent-setup.md](agent-setup.md) |
-| Run locally | `osler local dev\|worker\|full\|build\|preview` | plan unless `--live` | [SELF-HOSTING.md](../SELF-HOSTING.md) |
+| Run locally | `osler local dev\|worker\|full\|build\|preview` | plan unless `--live` | [SELF-HOSTING.md](SELF-HOSTING.md) |
 | Quality gates | `osler verify [--full]` | read-only | [contributing.md](contributing.md) |
 | Instance health | `osler health [--admin]` | read-only | [instance-health.md](instance-health.md) |
 | Pre-deploy check | `osler deploy check` | read-only | [deployment.md](deployment.md) |
 | Publish frontend / Worker | `osler deploy pages\|worker` | plan unless `--live` | [deploy-setup.md](deploy-setup.md) |
-| First-time Cloudflare setup | `osler deploy init --live -- --origin <url>` | plan unless `--live` | [SELF-HOSTING.md](../SELF-HOSTING.md) |
+| First-time Cloudflare setup | `osler deploy init --live -- --origin <url>` | plan unless `--live` | [SELF-HOSTING.md](SELF-HOSTING.md) |
 | Migrations | `osler migrate list\|apply` | apply: plan unless `--live`; remote needs `--confirm` | [cloudflare-backend.md](cloudflare-backend.md) |
 | Content manifests | `osler content manifests` | plan unless `--live` | [content-pipeline.md](content-pipeline.md) |
 | Upload local packs | `osler content upload` | plan unless `--live` | [content-pipeline.md](content-pipeline.md) |
@@ -102,7 +102,7 @@ unless `--strict`; a missing required tool is exit 1 with the fix printed.
 **Verify:** `ok: true` in the JSON. Then decide identity/engines in
 `public/osler.config.json` — it is public, never put a secret in it
 ([environment.md](environment.md)). Setting up a whole instance for someone
-is [agent-setup.md](agent-setup.md) / [SELF-HOSTING.md](../SELF-HOSTING.md).
+is [agent-setup.md](agent-setup.md) / [SELF-HOSTING.md](SELF-HOSTING.md).
 
 ## Local
 

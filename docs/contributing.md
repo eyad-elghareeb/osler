@@ -248,12 +248,8 @@ osler/
 │   └── packaging/windows/        ← The NSIS setup and its rehearsal
 ├── docs/                         ← This file + sibling guides
 ├── AGENTS.md                     ← Coding conventions + design system (READ THIS)
-├── SELF-HOSTING.md               ← User-facing self-hosting guide
 ├── README.md                     ← Project overview
-├── CHANGELOG.md                  ← Release notes
-├── Caddyfile                     ← Docker Compose Caddy proxy sample (`osler:80` upstream)
 ├── .nvmrc                        ← Node version pin (22)
-├── .env.example                  ← Environment variable template
 └── package.json
 ```
 
@@ -1548,7 +1544,7 @@ Maintainers follow these steps. Contributors don't need to do this, but it's use
    This bumps `1.2.0` → `1.3.0` in `package.json` and `package-lock.json`.
 5. **Commit the release:**
    ```bash
-   git add CHANGELOG.md package.json package-lock.json
+   git add docs/CHANGELOG.md package.json package-lock.json
    git commit -m "chore(release): v1.3.0"
    ```
 6. **Tag the release:**
@@ -1596,7 +1592,7 @@ Mark the GitHub Release as a "Pre-release" so users get a warning before install
 
 If you discover a security vulnerability:
 
-1. **Email the maintainers** at the security contact listed in [`SECURITY.md`](../SECURITY.md) (or, if no contact is listed, open a private security advisory on GitHub: repo → Security → Advisories → New draft advisory).
+1. **Email the maintainers** at the security contact listed in [`SECURITY.md`](../.github/SECURITY.md) (or, if no contact is listed, open a private security advisory on GitHub: repo → Security → Advisories → New draft advisory).
 2. **Include** in your report:
    - A clear description of the vulnerability
    - Steps to reproduce (POC if possible)

@@ -1,6 +1,6 @@
 # Project overview
 
-A single place for the capability, technology and repository details that used to crowd the root [README](../README.md). For setup, start with [SELF-HOSTING.md](../SELF-HOSTING.md); for hosting choices and cost, see [hosting-costs.md](hosting-costs.md).
+A single place for the capability, technology and repository details that used to crowd the root [README](../README.md). For setup, start with [SELF-HOSTING.md](SELF-HOSTING.md); for hosting choices and cost, see [hosting-costs.md](hosting-costs.md).
 
 English · العربية *(translation in progress — [contribute](contributing.md#translating-documentation))*
 

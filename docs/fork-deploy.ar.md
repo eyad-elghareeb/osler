@@ -13,7 +13,7 @@ GitHub أبداً.
 > ده مسار الـ fork. المصدر الأصلي (`eyad-elghareeb/osler`) ما بيتنشرش كده
 > أبداً: النشر عنده يدوي ([`deploy-setup.md`](deploy-setup.md))، والـ workflow
 > اللي في الدليل ده بيعدّي نفسه هناك. الدليل اليدوي الكامل من الصفر في
-> [`../SELF-HOSTING.ar.md`](../SELF-HOSTING.ar.md)، والتخصيص والمزامنة مع
+> [`SELF-HOSTING.ar.md`](SELF-HOSTING.ar.md)، والتخصيص والمزامنة مع
 > المصدر في [`forking.md`](forking.md).
 
 ## الـ push الواحد بيعمل إيه

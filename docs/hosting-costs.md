@@ -23,7 +23,7 @@ Sources: [`hosting.md`](hosting.md) §2–3, [`deployment.md`](deployment.md) co
 ## What the app does to stay cheap
 
 - **Local-first** — most work happens in the browser's IndexedDB; the cloud is opt-in for accounts and sync.
-- **Sharded D1** — sync data is split across up to six shards (~2.5 GB usable) plus a telemetry database. See [SELF-HOSTING.md](../SELF-HOSTING.md) §4 step 10.
+- **Sharded D1** — sync data is split across up to six shards (~2.5 GB usable) plus a telemetry database. See [SELF-HOSTING.md](SELF-HOSTING.md) §4 step 10.
 - **Self-imposed caps** — analytics writes capped at 12,000 rows/day and question-stat writes at 10,000/day, and admin JSON responses cached for 60 seconds. The admin analytics panel is collapsed until "Load analytics" is clicked because **each analytics endpoint is a D1 read**.
 - **Bulk operations are budget-bounded** — each invocation spends from an op ledger (free-safe 40, paid typically 800). See [bulk-ops-runbook.md](bulk-ops-runbook.md) and [rclone-direct-upload.md](rclone-direct-upload.md).
 

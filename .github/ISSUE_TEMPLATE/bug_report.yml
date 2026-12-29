@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Thanks for the report. For anything that looks like a security problem,
-        stop here and follow [SECURITY.md](https://github.com/eyad-elghareeb/osler/blob/main/SECURITY.md)
+        stop here and follow [SECURITY.md](https://github.com/eyad-elghareeb/osler/blob/main/.github/SECURITY.md)
         instead.
   - type: textarea
     id: what-happened

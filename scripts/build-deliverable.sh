@@ -35,7 +35,7 @@ cd "${PROJECT_ROOT}"
 
 # Copy top-level config files
 cp package.json package-lock.json postcss.config.mjs tailwind.config.ts tsconfig.json \
-   next.config.ts components.json eslint.config.mjs Caddyfile \
+   next.config.ts components.json eslint.config.mjs docs/examples/Caddyfile \
    OSLER_REBASE_README.md PATCH_NOTES_REBASE.md \
    "${PKG_DIR}/" 2>/dev/null || true
 

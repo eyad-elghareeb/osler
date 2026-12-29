@@ -2,11 +2,11 @@
 
 Osler مفتوح المصدر بالكامل ومصمم عشان يتستضاف ذاتياً من أي جهة — كلية طب، برنامج إقامة، مجموعة دراسية، أو معلّم فردي. يأخذك هذا الدليل في إنشاء **نسخة كاملة من الصفر** (واجهة + خادم سحابي + قاعدة بيانات)، ثم تخصيص الهوية، التوسّع، والتحديث.
 
-> **المستودع:** <https://github.com/eyad-elghareeb/osler> · **الترخيص:** GNU Affero General Public License v3.0 only (AGPL-3.0-only) القياسية؛ الاستخدام التجاري والتربح مسموحان مع الحفاظ على إشعارات النسب والترخيص وفتح تعديلات الخدمة الشبكية وفق AGPL — انظر [LICENSE](./LICENSE) و[docs/licensing.md](./docs/licensing.md)
+> **المستودع:** <https://github.com/eyad-elghareeb/osler> · **الترخيص:** GNU Affero General Public License v3.0 only (AGPL-3.0-only) القياسية؛ الاستخدام التجاري والتربح مسموحان مع الحفاظ على إشعارات النسب والترخيص وفتح تعديلات الخدمة الشبكية وفق AGPL — انظر [LICENSE](../LICENSE) و[docs/licensing.md](licensing.md)
 >
 > الخطوات في **القسم 4** هي التسلسل المعتمد — معالج الإعداد في تطبيق سطح المكتب بيعمل أتمتة للخطوات دي بالضبط.
 >
-> **هتعمل Fork؟** [`docs/fork-deploy.ar.md`](docs/fork-deploy.ar.md) ([English](docs/fork-deploy.md)) هو الطريق الأقصر: وصّل حساب Cloudflare بتاعك مرة واحدة، وكل push على `main` في الـ fork بيبني ويرحّل وينشر نسختك كـ Worker واحد. الدليل ده يفضل هو الـ A→Z اليدوي (Pages + Worker) والمرجع لكل اللي النشر بالدفع بيعمله تلقائياً.
+> **هتعمل Fork؟** [`docs/fork-deploy.ar.md`](fork-deploy.ar.md) ([English](fork-deploy.md)) هو الطريق الأقصر: وصّل حساب Cloudflare بتاعك مرة واحدة، وكل push على `main` في الـ fork بيبني ويرحّل وينشر نسختك كـ Worker واحد. الدليل ده يفضل هو الـ A→Z اليدوي (Pages + Worker) والمرجع لكل اللي النشر بالدفع بيعمله تلقائياً.
 
 [English](SELF-HOSTING.md) · العربية
 
@@ -25,7 +25,7 @@ Osler مفتوح المصدر بالكامل ومصمم عشان يتستضاف 
 
 **المتطلبات:** Node.js 22 (`.nvmrc`) و npm و Git وحساب [Cloudflare](https://dash.cloudflare.com/) وتسجيل دخول مرة عبر `npx wrangler login`.
 
-**التكلفة والسعة:** راجع [`docs/hosting-costs.md`](docs/hosting-costs.md) — الخطة المجانية تكفي عادةً لـ 200–300 مستخدم يومياً.
+**التكلفة والسعة:** راجع [`docs/hosting-costs.md`](hosting-costs.md) — الخطة المجانية تكفي عادةً لـ 200–300 مستخدم يومياً.
 
 ---
 
@@ -45,9 +45,9 @@ npm install
 
 ## 3. إعداد نسختك
 
-كل قرارات التخصيص في ملف واحد: **`public/osler.config.json`** (المخطط في [`src/lib/osler/config.ts`](src/lib/osler/config.ts)؛ يدمج المحمّل ملفك مع الإعدادات الافتراضية، لذا يعمل أي ملف جزئي).
+كل قرارات التخصيص في ملف واحد: **`public/osler.config.json`** (المخطط في [`src/lib/osler/config.ts`](../src/lib/osler/config.ts)؛ يدمج المحمّل ملفك مع الإعدادات الافتراضية، لذا يعمل أي ملف جزئي).
 
-> **هذا الملف عام.** الملف ده بيقدّمه السيرفر من جذر الموقع والمتصفح بيقرأه، أي أن `GET /osler.config.json` يعيده للجميع. ضع فيه الهوية والإعدادات فقط. الأسرار الحقيقية (رموز API، `JWT_SECRET`، `GEMINI_ENCRYPTION_KEY`، `AUDIT_HMAC_KEY`، أسرار OAuth، مفتاح Turnstile السري) بيحطّوها في بيئة Worker عبر `wrangler secret put` — انظر الخطوة 4 (تعيين أسرار Worker). التفاصيل: [`docs/environment.md` §4.0](docs/environment.md#40-it-is-public-by-necessity--do-not-put-secrets-here).
+> **هذا الملف عام.** الملف ده بيقدّمه السيرفر من جذر الموقع والمتصفح بيقرأه، أي أن `GET /osler.config.json` يعيده للجميع. ضع فيه الهوية والإعدادات فقط. الأسرار الحقيقية (رموز API، `JWT_SECRET`، `GEMINI_ENCRYPTION_KEY`، `AUDIT_HMAC_KEY`، أسرار OAuth، مفتاح Turnstile السري) بيحطّوها في بيئة Worker عبر `wrangler secret put` — انظر الخطوة 4 (تعيين أسرار Worker). التفاصيل: [`docs/environment.md` §4.0](environment.md#40-it-is-public-by-necessity--do-not-put-secrets-here).
 
 | القسم | ما يتحكم به |
 |---|---|
@@ -117,7 +117,7 @@ WORKER_URL      = "https://osler-cloud.<account-subdomain>.workers.dev"
 npx wrangler secret put JWT_SECRET        # مطلوب — openssl rand -base64 32
 ```
 
-أسرار اختيارية: `AUDIT_HMAC_KEY` و `TURNSTILE_SECRET_KEY` و `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` و `GEMINI_ENCRYPTION_KEY` و `CF_ANALYTICS_TOKEN`. التفاصيل في [`docs/environment.md`](docs/environment.md).
+أسرار اختيارية: `AUDIT_HMAC_KEY` و `TURNSTILE_SECRET_KEY` و `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` و `GEMINI_ENCRYPTION_KEY` و `CF_ANALYTICS_TOKEN`. التفاصيل في [`docs/environment.md`](environment.md).
 
 **إيميل المعاملات** يحتاج أحد مزوّدين: عامل Gmail Relay في `cloudflare/email-worker/` أو Resend (`RESEND_API_KEY` + `EMAIL_FROM`). بدونهما التطبيق بيشتغل بس رسائل إعادة تعيين كلمة المرور ما بتتبعتش.
 
@@ -172,7 +172,7 @@ npx wrangler d1 execute osler-cloud --remote \
 
 ### الخطوة 10 — التوسّع الاختياري
 
-- **عمل shard لـ D1** (~2.5 جيجابايت) عبر `npm run db:shard` في وقت قليل الزحام — انظر [`cloudflare/worker/README.md`](cloudflare/worker/README.md).
+- **عمل shard لـ D1** (~2.5 جيجابايت) عبر `npm run db:shard` في وقت قليل الزحام — انظر [`cloudflare/worker/README.md`](../cloudflare/worker/README.md).
 - **Turnstile وتسجيل Google والبريد ولوحة الحصص** — كل منها سر + تبديل إعداد.
 - **نطاق مخصص** — أضفه لمشروع Pages وحدّث `ALLOWED_ORIGIN` و `site.url` ثم أعد النشر.
 
@@ -180,14 +180,14 @@ npx wrangler d1 execute osler-cloud --remote \
 
 ## 5. تطبيق سطح المكتب (بيعمل أتمتة للقسمين 3 و4)
 
-تطبيق سطح المكتب في [`native-instance-manager/`](native-instance-manager/) هو **مولّد ومدير نسخ**: بيحوّل الخطوات اليدوية اللي فوق لتدفقات موجّهة، وبيضيف اللمسات النهائية (أسرار تسجيل Google، ترقية أول مدير، فحص صحة الخادم). هو نافذة Rust من غير webview، وبيتثبّت للمستخدم الحالي من صفحة الإصدارات. انظر [`docs/desktop-app.md`](docs/desktop-app.md).
+تطبيق سطح المكتب في [`native-instance-manager/`](../native-instance-manager/) هو **مولّد ومدير نسخ**: بيحوّل الخطوات اليدوية اللي فوق لتدفقات موجّهة، وبيضيف اللمسات النهائية (أسرار تسجيل Google، ترقية أول مدير، فحص صحة الخادم). هو نافذة Rust من غير webview، وبيتثبّت للمستخدم الحالي من صفحة الإصدارات. انظر [`docs/desktop-app.md`](desktop-app.md).
 
 ```bash
 cd native-instance-manager
 cargo run --release           # development
 ```
 
-أمر `osler` بينزل في نفس مجلد النافذة، ومش على PATH: شغّله من هناك زي ما [`docs/cli.md`](docs/cli.md) بيشرح.
+أمر `osler` بينزل في نفس مجلد النافذة، ومش على PATH: شغّله من هناك زي ما [`docs/cli.md`](cli.md) بيشرح.
 
 تأليف المحتوى ليس جزءاً من تطبيق الإدارة — قم به في تطبيق الويب أو محررك المفضل.
 
@@ -195,7 +195,7 @@ cargo run --release           # development
 
 ## 6. الثيمات
 
-الثيمات الجاهزة (14 لوحة) في الكود (`src/lib/osler/themes.ts`) وتختار الافتراضي بـ `themes.default`. وإضافة `themes.custom[]` غير فاضية **بتستبدل** المجموعة كلها بلوحات ببراندك (غيابها أو فراغها يعني الجاهزة). كل إدخال له `id` و `name` و `variant` (`"dark"` | `"light"`) وتجاوزات oklch اختيارية لكل رموز التصميم. انظر [`docs/hosting.md`](docs/hosting.md) لمثال.
+الثيمات الجاهزة (14 لوحة) في الكود (`src/lib/osler/themes.ts`) وتختار الافتراضي بـ `themes.default`. وإضافة `themes.custom[]` غير فاضية **بتستبدل** المجموعة كلها بلوحات ببراندك (غيابها أو فراغها يعني الجاهزة). كل إدخال له `id` و `name` و `variant` (`"dark"` | `"light"`) وتجاوزات oklch اختيارية لكل رموز التصميم. انظر [`docs/hosting.md`](hosting.md) لمثال.
 
 ---
 
@@ -218,7 +218,7 @@ public/osler-content/
 npm run generate-manifests
 ```
 
-يمكن لكل حزمة إعلان `lang: "en" | "ar"` لعرض المحتوى باتجاه RTL داخل واجهة إنجليزية والعكس. المواصفات الكاملة: [`AGENTS.md`](AGENTS.md) → «نظام المحتوى».
+يمكن لكل حزمة إعلان `lang: "en" | "ar"` لعرض المحتوى باتجاه RTL داخل واجهة إنجليزية والعكس. المواصفات الكاملة: [`AGENTS.md`](../AGENTS.md) → «نظام المحتوى».
 
 ---
 
@@ -254,9 +254,9 @@ git push origin main
 ## 10. الحصول على المساعدة
 
 - **المصدر والمشاكل:** <https://github.com/eyad-elghareeb/osler>
-- **التوثيق الكامل:** [`docs/`](docs/) — الاستضافة، النشر، الأمان، الإدارة، واجهة API، المتغيرات، استكشاف الأخطاء
-- **التكلفة والسعة:** [`docs/hosting-costs.md`](docs/hosting-costs.md)
-- **دليل الوكيل الذكي:** [`docs/agent-setup.md`](docs/agent-setup.md)
-- **الاتفاقيات:** [`AGENTS.md`](AGENTS.md)
+- **التوثيق الكامل:** [`docs/`]() — الاستضافة، النشر، الأمان، الإدارة، واجهة API، المتغيرات، استكشاف الأخطاء
+- **التكلفة والسعة:** [`docs/hosting-costs.md`](hosting-costs.md)
+- **دليل الوكيل الذكي:** [`docs/agent-setup.md`](agent-setup.md)
+- **الاتفاقيات:** [`AGENTS.md`](../AGENTS.md)
 
 المساهمات مرحب بها — يفضل تتبع `AGENTS.md`، وخصوصاً قاعدة إرسال كل سلسلة إنجليزية مع ترجمتها العربية في نفس الالتزام.

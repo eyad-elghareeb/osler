@@ -254,7 +254,7 @@ git push origin customisations
 ### How often should I sync?
 
 - **Weekly to monthly** for active development forks — keeps conflict surface small.
-- **Immediately** when a security advisory is published (see [`SECURITY.md`](../SECURITY.md) and GitHub Advisories).
+- **Immediately** when a security advisory is published (see [`SECURITY.md`](../.github/SECURITY.md) and GitHub Advisories).
 
 ### Pinning to a release
 
@@ -267,7 +267,7 @@ git merge upstream/tags/v1.2.0
 git reset --hard upstream/tags/v1.2.0
 ```
 
-Check [`CHANGELOG.md`](../CHANGELOG.md) for release notes and breaking changes.
+Check [`CHANGELOG.md`](CHANGELOG.md) for release notes and breaking changes.
 
 ---
 

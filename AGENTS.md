@@ -761,7 +761,7 @@ Per-engine overrides (label, color, icon) are surfaced through
 `getEngineMeta(type)` (override-aware); import `ENGINE_META` directly only when
 you intentionally want the built-in defaults.
 
-> 📖 **Self-hosting guide:** [`SELF-HOSTING.md`](SELF-HOSTING.md) covers forking,
+> 📖 **Self-hosting guide:** [`SELF-HOSTING.md`](docs/SELF-HOSTING.md) covers forking,
 > white-labelling, plugin selection, deployment, and the branding checklist.
 
 ### Custom themes

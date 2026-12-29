@@ -18,10 +18,10 @@ steps in [agent-operations.md](agent-operations.md). Start with
 
 ## Checklist
 
-1. **Prerequisites** — Node.js 22 (`.nvmrc`), npm, Git, a Cloudflare account, and `npx wrangler login`. Fork the repo; see [SELF-HOSTING.md](../SELF-HOSTING.md) §1–2 and [forking.md](forking.md).
+1. **Prerequisites** — Node.js 22 (`.nvmrc`), npm, Git, a Cloudflare account, and `npx wrangler login`. Fork the repo; see [SELF-HOSTING.md](SELF-HOSTING.md) §1–2 and [forking.md](forking.md).
 2. **Decide identity and engines** — edit `public/osler.config.json`: `site.*`, `engines.*`, `themes.*`, `defaults.*`, `cloud.*`. The schema is [`src/lib/osler/config.ts`](../src/lib/osler/config.ts); full variable reference in [environment.md](environment.md). This file is **public** — never put secrets in it.
 3. **Capacity check** — read [hosting-costs.md](hosting-costs.md). Default to Cloudflare free; only enable the paid plan when a documented limit is actually hit.
-4. **Deploy the backend** — follow [SELF-HOSTING.md](../SELF-HOSTING.md) §4 steps 1–5 exactly: authenticate, create D1, set `ALLOWED_ORIGIN`/`WORKER_URL`, set `JWT_SECRET` via `wrangler secret put`, apply migrations, deploy the Worker. Create the optional R2 bucket if the web content admin will be used.
+4. **Deploy the backend** — follow [SELF-HOSTING.md](SELF-HOSTING.md) §4 steps 1–5 exactly: authenticate, create D1, set `ALLOWED_ORIGIN`/`WORKER_URL`, set `JWT_SECRET` via `wrangler secret put`, apply migrations, deploy the Worker. Create the optional R2 bucket if the web content admin will be used.
 5. **Deploy the frontend** — `npm run generate-manifests && npm run build && npx wrangler pages deploy out --project-name <name>`. Set `cloud.apiUrl` in the config and redeploy. Verify the app opens and Settings → Sync sees the backend.
 6. **Create the first admin** — registration does not grant admin. Follow §4 step 8 and verify the admin panel appears.
 7. **Verify the stack** — `/v1/health` returns ok; register/login; sync progress between two browsers; admin → Analytics renders. The Cloudflare Free Tier quota panel additionally needs `CF_ANALYTICS_TOKEN` (with D1 → Read); see SELF-HOSTING §4 step 4. See §4 step 9 for the full checklist.
@@ -41,4 +41,4 @@ The teaching plan is no longer only a `curriculum` section inside `osler.config.
 
 ## See also
 
-[cloudflare-full-setup-agent.md](cloudflare-full-setup-agent.md) (full computer-use runbook) · [SELF-HOSTING.md](../SELF-HOSTING.md) · [hosting.md](hosting.md) · [hosting-costs.md](hosting-costs.md) · [deployment.md](deployment.md) · [mcp.md](mcp.md) · [docs index](README.md)
+[cloudflare-full-setup-agent.md](cloudflare-full-setup-agent.md) (full computer-use runbook) · [SELF-HOSTING.md](SELF-HOSTING.md) · [hosting.md](hosting.md) · [hosting-costs.md](hosting-costs.md) · [deployment.md](deployment.md) · [mcp.md](mcp.md) · [docs index](README.md)

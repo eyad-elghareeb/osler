@@ -7,5 +7,5 @@ contact_links:
     url: https://github.com/eyad-elghareeb/osler/blob/main/docs/troubleshooting.md
     about: Self-hosting, Worker configuration, D1 and R2 problems.
   - name: Contributing guide
-    url: https://github.com/eyad-elghareeb/osler/blob/main/CONTRIBUTING.md
+    url: https://github.com/eyad-elghareeb/osler/blob/main/.github/CONTRIBUTING.md
     about: How to run the project, the conventions, and what a pull request needs.
