@@ -6,8 +6,8 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { menuNavTarget } from "@/lib/osler/menu-nav";
 import { useModalFocus } from "@/lib/osler/use-modal-focus";
 
-/** Verbatim port of the reference clone's toolbar icon set. */
-export function UwIco({ n, s = 26 }: { n: string; s?: number }) {
+/** UrWorld toolbar icon set (inline paths, drawn for Osler). */
+export function UrwIco({ n, s = 26 }: { n: string; s?: number }) {
   const p = {
     width: s,
     height: s,
@@ -38,7 +38,7 @@ export function UwIco({ n, s = 26 }: { n: string; s?: number }) {
   return <svg {...p} aria-hidden="true">{paths[n]}</svg>;
 }
 
-export function UwFlag({ on }: { on: boolean }) {
+export function UrwFlag({ on }: { on: boolean }) {
   return (
     <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
       <path d="M6 24V3" stroke="#555" strokeWidth="2" />
@@ -47,8 +47,8 @@ export function UwFlag({ on }: { on: boolean }) {
   );
 }
 
-/** Verbatim port of the reference clone's draggable calculator. */
-export function UwCalculator({ onClose }: { onClose: () => void }) {
+/** UrWorld draggable calculator. */
+export function UrwCalculator({ onClose }: { onClose: () => void }) {
   const { t } = useI18n();
   const [pos, setPos] = React.useState({ x: 0, y: 0 });
   const [disp, setDisp] = React.useState("0");
@@ -108,7 +108,7 @@ export function UwCalculator({ onClose }: { onClose: () => void }) {
         onPointerMove={(e) => drag.current && setPos({ x: e.clientX - drag.current.dx, y: e.clientY - drag.current.dy })}
         onPointerUp={() => { drag.current = null; }}
       >
-        {t("uworld.calculator")}
+        {t("urworld.calculator")}
         <button className="x" onClick={onClose} onPointerDown={(e) => e.stopPropagation()}>✕</button>
       </div>
       <div className="calc-b">
@@ -124,8 +124,8 @@ export function UwCalculator({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Lab value data mirrors the reference clone (Serum / CSF / Blood / Urine). */
-export const UW_LAB_TABS: Record<string, Array<[string, string]>> = {
+/** Standard lab reference intervals (Serum / CSF / Blood / Urine). */
+export const URW_LAB_TABS: Record<string, Array<[string, string]>> = {
   Serum: [
     ["Sodium", "135-145 mEq/L"], ["Potassium", "3.5-5.0 mEq/L"], ["Chloride", "98-107 mEq/L"],
     ["CO2", "22-29 mEq/L"], ["BUN", "7-20 mg/dL"], ["Creatinine", "0.6-1.3 mg/dL"],
@@ -149,30 +149,30 @@ export const UW_LAB_TABS: Record<string, Array<[string, string]>> = {
   ],
 };
 
-export function UwLabPanel({ onClose }: { onClose: () => void }) {
+export function UrwLabPanel({ onClose }: { onClose: () => void }) {
   const { t } = useI18n();
   const [tab, setTab] = React.useState("Serum");
   const [q, setQ] = React.useState("");
   const [si, setSi] = React.useState(false);
-  const rows = UW_LAB_TABS[tab].filter(([a]) => a.toLowerCase().includes(q.toLowerCase()));
+  const rows = URW_LAB_TABS[tab].filter(([a]) => a.toLowerCase().includes(q.toLowerCase()));
   return (
     <div className="lab">
       <div className="lab-top">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="" aria-label={t("uworld.labValues")} />
-        <label><input type="checkbox" checked={si} onChange={(e) => setSi(e.target.checked)} /> {t("uworld.siIntervals")}</label>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="" aria-label={t("urworld.labValues")} />
+        <label><input type="checkbox" checked={si} onChange={(e) => setSi(e.target.checked)} /> {t("urworld.siIntervals")}</label>
         <button className="x" onClick={onClose}>✕</button>
       </div>
       <div className="lab-tabs">
-        {Object.keys(UW_LAB_TABS).map((t) => (
+        {Object.keys(URW_LAB_TABS).map((t) => (
           <button key={t} className={t === tab ? "on" : ""} onClick={() => setTab(t)}>{t}</button>
         ))}
       </div>
       <div className="lab-body">
         <table>
-          <thead><tr><th>{tab}</th><th>{t("uworld.referenceRange")}</th></tr></thead>
+          <thead><tr><th>{tab}</th><th>{t("urworld.referenceRange")}</th></tr></thead>
           <tbody>
             {rows.map(([a, b]) => (
-              <tr key={a}><td>{a}</td><td>{si ? `${b} (${t("uworld.siIntervals")})` : b}</td></tr>
+              <tr key={a}><td>{a}</td><td>{si ? `${b} (${t("urworld.siIntervals")})` : b}</td></tr>
             ))}
           </tbody>
         </table>
@@ -181,7 +181,7 @@ export function UwLabPanel({ onClose }: { onClose: () => void }) {
   );
 }
 
-export function UwModal({
+export function UrwModal({
   title,
   color = "#f8a858",
   dark = false,
@@ -221,7 +221,7 @@ export function UwModal({
   // Portal to body so the runner's full-screen stacking context cannot trap
   // its own modals beneath studio dialogs mounted later at the same z-index.
   return createPortal(
-    <div className={dark ? "uworld-portal dark" : "uworld-portal"}>
+    <div className={dark ? "urworld-portal dark" : "urworld-portal"}>
       <div className="mo">
         <div ref={boxRef} className={wide ? "mo-box mo-wide" : "mo-box"} role="dialog" aria-modal="true" aria-label={title}>
         <div className="mo-h" style={{ background: color }}>{title}</div>
@@ -236,7 +236,7 @@ export function UwModal({
 
 /**
  * The bar's overflow menu, for bars too narrow to hold the two tools that open
- * their own window (see the `uwbar` container query in uworld.css).
+ * their own window (see the `uwbar` container query in urworld.css).
  *
  * Portalled to the body because the bar is a scroll container and would clip a
  * child panel, and placed by measurement rather than CSS so it can flip in RTL
@@ -244,7 +244,7 @@ export function UwModal({
  * outside the menu; Escape and any scroll close it too, since the trigger moves
  * with the bar.
  */
-export function UwMoreMenu({
+export function UrwMoreMenu({
   anchor,
   dark,
   items,
@@ -334,11 +334,11 @@ export function UwMoreMenu({
   React.useEffect(() => () => anchor?.focus({ preventScroll: true }), [anchor]);
 
   return createPortal(
-    <div className={dark ? "uw-more-portal dark" : "uw-more-portal"}>
-      <div className="uw-more-bd" aria-hidden="true" onPointerDown={onClose} />
+    <div className={dark ? "urw-more-portal dark" : "urw-more-portal"}>
+      <div className="urw-more-bd" aria-hidden="true" onPointerDown={onClose} />
       <div
         ref={boxRef}
-        className="uw-more"
+        className="urw-more"
         role="menu"
         onKeyDown={onMenuKeyDown}
         style={pos ? { top: pos.top, left: pos.left } : { visibility: "hidden" }}
@@ -349,10 +349,10 @@ export function UwMoreMenu({
             type="button"
             role="menuitemcheckbox"
             aria-checked={item.on}
-            className={item.on ? "uw-more-item on" : "uw-more-item"}
+            className={item.on ? "urw-more-item on" : "urw-more-item"}
             onClick={item.onSelect}
           >
-            <UwIco n={item.icon} s={20} />
+            <UrwIco n={item.icon} s={20} />
             <span>{item.label}</span>
           </button>
         ))}

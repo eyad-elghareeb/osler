@@ -1,6 +1,6 @@
 "use client";
 
-import { readLocal, writeLocal } from "@/lib/osler/local";
+import { readLocal, removeLocal, writeLocal } from "@/lib/osler/local";
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
  */
 export function useResizableSidebar({
   storageKey,
+  legacyStorageKey,
   defaultWidth = 384,
   minWidth = 280,
   maxWidth = 720,
@@ -27,6 +28,8 @@ export function useResizableSidebar({
   rtl = false,
 }: {
   storageKey: string;
+  /** Pre-rename key: read once as a fallback, then removed. */
+  legacyStorageKey?: string;
   defaultWidth?: number;
   minWidth?: number;
   maxWidth?: number;
@@ -43,7 +46,8 @@ export function useResizableSidebar({
   const [width, setWidth] = React.useState<number | null>(() => {
     if (typeof window === "undefined") return null;
     try {
-      const raw = readLocal(storageKey);
+      const raw = readLocal(storageKey) ?? (legacyStorageKey ? readLocal(legacyStorageKey) : null);
+      if (raw && legacyStorageKey) removeLocal(legacyStorageKey);
       if (!raw) return null;
       const n = parseInt(raw, 10);
       if (isNaN(n)) return null;

@@ -1566,7 +1566,7 @@ async function studentBankTopics(ctx: QuestionBankCtx, id: string): Promise<Resp
     const payload = await coalesce(`bank-topics|${cacheKey}`, async () => {
       const filled = bankTopicsCache.get(cacheKey);
       if (filled && ctx.now() - filled.at < BANK_TOPICS_CACHE_MS) return filled.payload;
-      // One grouped scan feeds the whole UWorld-style selector: chapter is
+      // One grouped scan feeds the whole bank selector: chapter is
       // the topic, tags are its subtopics, difficulty rides along for the
       // difficulty pills. Grouping by the tags JSON keeps the row count at
       // distinct combinations instead of one row per question.

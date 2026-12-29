@@ -5,7 +5,7 @@ import type { QuestionChoiceStats } from "@/lib/osler/question-stats";
 import { formatPercent } from "@/lib/number-format";
 
 /**
- * UWorld-style "% of test-takers chose this" label for one choice row.
+ * Exam-style "% of test-takers chose this" label for one choice row.
  * Renders nothing when there's no peer data (offline, cloud disabled, or
  * below the worker's minimum-sample threshold) or when the aggregate went
  * stale — i.e. the pack's choices were edited after the counter accrued

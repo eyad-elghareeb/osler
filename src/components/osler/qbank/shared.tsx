@@ -93,7 +93,7 @@ export function ContentImageFigure({
   category: string;
   path: string;
   className: string;
-  /** Optional UWorld-style exhibit opener; falls back to Osler's lightbox. */
+  /** Optional Exam-style exhibit opener; falls back to Osler's lightbox. */
   onOpenExhibit?: (src: string, alt: string) => void;
 }) {
   const { openLightbox } = useLightbox();
@@ -156,7 +156,7 @@ export function ContentImageFigure({
               e.stopPropagation();
               if (onOpenExhibit) {
                 // The global lightbox delegates on document click; without
-                // preventDefault it opens alongside the UWorld exhibit.
+                // preventDefault it opens alongside the UrWorld exhibit.
                 e.preventDefault();
                 onOpenExhibit(src, img.alt ?? "");
               } else {

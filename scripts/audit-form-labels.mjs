@@ -21,7 +21,7 @@
  * count outside them was measured (198 of 415 controls unnamed on
  * 2026-12-23, against 46 of 46 named inside the old scope). Two shapes
  * count as named beyond the list above:
- *   - inside a labelling wrapper (<Field label=...>, <UwSettingRow
+ *   - inside a labelling wrapper (<Field label=...>, <UrwSettingRow
  *     label=...>): the wrapper clones its label onto the control as
  *     aria-label. The wrapper list below is verified against the
  *     definitions, so a wrapper that stops cloning fails here instead of
@@ -47,7 +47,7 @@ const PRIMITIVES = new Set(["src/components/ui/input.tsx", "src/components/ui/te
 // stale in the silent direction.
 const LABELLING_WRAPPERS = [
   { name: "Field", definedIn: "src/components/osler/admin/editors/structured/shared.tsx", clone: '"aria-label": label' },
-  { name: "UwSettingRow", definedIn: "src/components/osler/qbank/uworld/uworld-view.tsx", clone: '"aria-label": label' },
+  { name: "UrwSettingRow", definedIn: "src/components/osler/qbank/urworld/urworld-view.tsx", clone: '"aria-label": label' },
   { name: "SettingsField", definedIn: "src/components/osler/settings-controls.tsx", clone: '"aria-labelledby": labelId' },
 ];
 

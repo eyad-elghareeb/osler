@@ -158,7 +158,7 @@ describe("assertImportAssetShape", () => {
 describe("folderNodeTitle", () => {
   it("falls back to the title-cased folder name", () => {
     expect(folderNodeTitle("qbank", "Family/per-lecture", "Family Per Lecture")).toBe("Family Per Lecture");
-    expect(folderNodeTitle("qbank", "Opthalmo/Amboss", "Amboss")).toBe("Amboss");
+    expect(folderNodeTitle("qbank", "Ophthalmo/Articles", "Articles")).toBe("Articles");
   });
 
   it("ignores surrounding slashes on the folder path", () => {

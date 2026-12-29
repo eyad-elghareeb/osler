@@ -1,7 +1,7 @@
 /**
  * One bar height for the two bars a student reads as the same bar.
  *
- * The UWorld-style session bar is 52px and the library reader's bar is 48px,
+ * The UrWorld session bar is 52px and the library reader's bar is 48px,
  * so the app's own chrome changes height as the student moves between the
  * question bank and an article. He approved shrinking the headers ("صغرهم
  * كلهم") and the bars are unified on 48.
@@ -11,8 +11,8 @@
  * the change this fails with both numbers in the message, which is also the
  * proof that it can fail.
  *
- * The UWorld bar is reached the way a student reaches it - the saved quiz
- * setting `interfaceMode: "uworld"` in the app's own settings store - rather
+ * The UrWorld bar is reached the way a student reaches it - the saved quiz
+ * setting `interfaceMode: "urworld"` in the app's own settings store - rather
  * than by a lookalike harness screen. A bar this flow cannot vouch for would
  * be a picture of the wrong bar.
  *
@@ -33,7 +33,7 @@ async function frame(page, name) {
 }
 
 /** The saved interface preference, set the way the app stores it. */
-async function useUworldInterface(page) {
+async function useUrWorldInterface(page) {
   await page.goto(`${BASE}/qbank/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
   // The app creates its database when it first touches storage, which is after
   // first paint - not before. Writing once, immediately, found no database at
@@ -62,7 +62,7 @@ async function useUworldInterface(page) {
       } else {
         const wrote = await new Promise((resolve) => {
           const tx = db.transaction("settings", "readwrite");
-          tx.objectStore("settings").put({ key: "quiz-settings-v1", value: { interfaceMode: "uworld" } });
+          tx.objectStore("settings").put({ key: "quiz-settings-v1", value: { interfaceMode: "urworld" } });
           tx.oncomplete = () => resolve(true);
           tx.onerror = () => resolve(false);
           tx.onabort = () => resolve(false);
@@ -73,7 +73,7 @@ async function useUworldInterface(page) {
           req.onerror = () => resolve(null);
         });
         db.close();
-        const ok = wrote && read?.value?.interfaceMode === "uworld";
+        const ok = wrote && read?.value?.interfaceMode === "urworld";
         if (ok) return { ok: true, wrote, read, attempt };
         last = { ok: false, why: "the write did not read back", wrote, read, attempt };
       }
@@ -83,8 +83,8 @@ async function useUworldInterface(page) {
   });
 }
 
-async function startUworldSession(page) {
-  const seeded = await useUworldInterface(page);
+async function startUrWorldSession(page) {
+  const seeded = await useUrWorldInterface(page);
   await page.goto(`${BASE}/qbank/?uid=${PACK}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
   const start = page.getByRole("button", { name: /^\s*(start quiz|start session|start|ابدأ)\s*$/i }).first();
   await start.waitFor({ timeout: 90_000 });
@@ -92,13 +92,13 @@ async function startUworldSession(page) {
   const confirm = page.getByRole("button", { name: /^\s*(start quiz|start session|start|ابدأ)\s*$/i }).first();
   if (await confirm.count()) await confirm.click().catch(() => {});
   // Reachability is asserted, not waited for: a session that mounted the
-  // standard runner instead of the UWorld one is a fact about this flow, and it
+  // standard runner instead of the UrWorld one is a fact about this flow, and it
   // has to read as that rather than as a timeout with no subject.
-  const bar = page.locator(".uworld-experience .rt-top").first();
+  const bar = page.locator(".urworld-experience .rt-top").first();
   const mounted = await bar.waitFor({ state: "visible", timeout: 45_000 }).then(() => true).catch(() => false);
   if (!mounted) {
     const seen = await page.evaluate(() => ({
-      uworld: document.querySelectorAll(".uworld-experience").length,
+      urworld: document.querySelectorAll(".urworld-experience").length,
       skin: (() => {
         try {
           return localStorage.getItem("quiz-settings-v1");
@@ -109,7 +109,7 @@ async function startUworldSession(page) {
       buttons: [...document.querySelectorAll("button")].map((b) => (b.textContent || "").trim()).filter(Boolean).slice(0, 12),
     }));
     throw new Error(
-      `the UWorld session bar never mounted: ${seen.uworld} .uworld-experience root(s) on screen. The interface preference seed returned ${JSON.stringify(
+      `the UrWorld session bar never mounted: ${seen.urworld} .urworld-experience root(s) on screen. The interface preference seed returned ${JSON.stringify(
         seeded,
       )}. Buttons on screen: ${seen.buttons.join(" | ")}`,
     );
@@ -122,7 +122,7 @@ export const headerHeightSpec = {
   role: "student",
   flows: [
     {
-      name: "the UWorld session bar and the library reader bar are the same height",
+      name: "the UrWorld session bar and the library reader bar are the same height",
       covers: ["/qbank", "/library"],
       role: "student",
       async run({ page }) {
@@ -169,22 +169,22 @@ export const headerHeightSpec = {
           reader[width] = { ...m, shot: await frame(page, `header-library-${width}`) };
         }
 
-        // Then the UWorld session bar, which needs a session to exist.
-        const bar = await startUworldSession(page);
-        const uworld = {};
+        // Then the UrWorld session bar, which needs a session to exist.
+        const bar = await startUrWorldSession(page);
+        const urworld = {};
         for (const width of [1280, 820]) {
           await page.setViewportSize({ width, height: width === 820 ? 1180 : 900 });
           await page.waitForTimeout(400);
           const h = await bar.evaluate((el) => Math.round(el.getBoundingClientRect().height));
-          uworld[width] = { h, shot: await frame(page, `header-uworld-${width}`) };
+          urworld[width] = { h, shot: await frame(page, `header-urworld-${width}`) };
         }
 
         const wrong = [];
         for (const width of [1280, 820]) {
-          if (Math.abs(uworld[width].h - BAR) > 1) wrong.push(`the UWorld session bar is ${uworld[width].h}px at ${width}px wide, not ${BAR}`);
+          if (Math.abs(urworld[width].h - BAR) > 1) wrong.push(`the UrWorld session bar is ${urworld[width].h}px at ${width}px wide, not ${BAR}`);
           if (Math.abs(reader[width].h - BAR) > 1) wrong.push(`the library reader bar is ${reader[width].h}px at ${width}px wide, not ${BAR}`);
-          if (Math.abs(uworld[width].h - reader[width].h) > 1) {
-            wrong.push(`the two bars differ at ${width}px wide: UWorld ${uworld[width].h}px, library ${reader[width].h}px - the same chrome cannot change height between a question and an article`);
+          if (Math.abs(urworld[width].h - reader[width].h) > 1) {
+            wrong.push(`the two bars differ at ${width}px wide: UrWorld ${urworld[width].h}px, library ${reader[width].h}px - the same chrome cannot change height between a question and an article`);
           }
           if (reader[width].icon !== null && reader[width].icon !== 16) {
             wrong.push(`the reader's back arrow is ${reader[width].icon}px at ${width}px wide, not 16 - the bar shrinks and the icon has to shrink with it`);
@@ -192,7 +192,7 @@ export const headerHeightSpec = {
         }
         if (wrong.length) throw new Error(wrong.join("; "));
 
-        return `UWorld ${uworld[1280].h}px at 1280 and ${uworld[820].h}px at 820; library ${reader[1280].h}px at 1280 (${reader[1280].kind}) and ${reader[820].h}px at 820 (${reader[820].kind}, back arrow ${reader[820].icon}px) (${uworld[1280].shot}, ${uworld[820].shot}, ${reader[1280].shot}, ${reader[820].shot})`;
+        return `UrWorld ${urworld[1280].h}px at 1280 and ${urworld[820].h}px at 820; library ${reader[1280].h}px at 1280 (${reader[1280].kind}) and ${reader[820].h}px at 820 (${reader[820].kind}, back arrow ${reader[820].icon}px) (${urworld[1280].shot}, ${urworld[820].shot}, ${reader[1280].shot}, ${reader[820].shot})`;
       },
     },
   ],

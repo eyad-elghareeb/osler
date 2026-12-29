@@ -265,7 +265,7 @@ export interface ExamItem {
   correct?: number;
   explanation?: string;
   explanationImages?: unknown;
-  /** UWorld-style exhibits (HTML tables, documents, media, iframes). */
+  /** Exam-style exhibits (HTML tables, documents, media, iframes). */
   exhibits?: unknown;
   /* Written-only — the manual grading answer key. */
   modelAnswer?: string;

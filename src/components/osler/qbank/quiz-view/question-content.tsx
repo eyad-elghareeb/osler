@@ -176,7 +176,7 @@ export function QuestionContent({
         </div>
       </div>
 
-      {/* UWorld-style supporting exhibits (tables, documents, media). */}
+      {/* Exam-style supporting exhibits (tables, documents, media). */}
       {question.exhibits && question.exhibits.length > 0 && (
         <ExhibitPanel
           exhibits={question.exhibits}

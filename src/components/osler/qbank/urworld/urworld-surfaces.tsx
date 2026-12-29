@@ -1,14 +1,14 @@
 "use client";
 
 /**
- * UWorld-style floating tool windows. The heavy Osler panels stay lazy so
+ * UrWorld floating tool windows. The heavy Osler panels stay lazy so
  * the runner's first-load set is unchanged, but notes, AI and exhibits now
  * live in draggable/resizable/focusable windows like the real exam client.
  */
 
 import * as React from "react";
 import { RotateCcw, User, BookOpen, Zap } from "lucide-react";
-import { UwWindow, type UwWindowState } from "./uworld-window";
+import { UrwWindow, type UrwWindowState } from "./urworld-window";
 import { useI18n } from "@/components/osler/i18n-provider";
 import type { ExhibitType } from "@/lib/osler/types";
 import { resolveContentAsset } from "@/lib/osler/richtext";
@@ -26,10 +26,10 @@ const AiAssistant = React.lazy(() =>
 
 function Pending() {
   const { t } = useI18n();
-  return <p className="uw-world-window-body p-4 text-sm text-muted-foreground">{t("common.loading")}</p>;
+  return <p className="urw-world-window-body p-4 text-sm text-muted-foreground">{t("common.loading")}</p>;
 }
 
-export function UwNotesSurface({
+export function UrwNotesSurface({
   open,
   onClose,
   win,
@@ -39,7 +39,7 @@ export function UwNotesSurface({
 }: {
   open: boolean;
   onClose: () => void;
-  win: UwWindowState;
+  win: UrwWindowState;
   packUid?: string;
   packTitle?: string;
   currentQuestionIdx: number;
@@ -47,11 +47,11 @@ export function UwNotesSurface({
   const { t } = useI18n();
   if (!open) return null;
   return (
-    <UwWindow
+    <UrwWindow
       win={win}
-      title={t("uworld.notes")}
+      title={t("urworld.notes")}
       onClose={onClose}
-      footer={<button type="button" onClick={onClose}>{t("uworld.close")}</button>}
+      footer={<button type="button" onClick={onClose}>{t("urworld.close")}</button>}
     >
       <React.Suspense fallback={<Pending />}>
         <NotesPanel
@@ -63,11 +63,11 @@ export function UwNotesSurface({
           currentQuestionIdx={currentQuestionIdx}
         />
       </React.Suspense>
-    </UwWindow>
+    </UrwWindow>
   );
 }
 
-export function UwAssistantSurface({
+export function UrwAssistantSurface({
   open,
   onClose,
   win,
@@ -75,26 +75,26 @@ export function UwAssistantSurface({
 }: {
   open: boolean;
   onClose: () => void;
-  win: UwWindowState;
+  win: UrwWindowState;
   questionContext?: unknown;
 }) {
   const { t } = useI18n();
   if (!open) return null;
   return (
-    <UwWindow
+    <UrwWindow
       win={win}
-      title={t("uworld.assistant")}
+      title={t("urworld.assistant")}
       onClose={onClose}
-      footer={<button type="button" onClick={onClose}>{t("uworld.close")}</button>}
+      footer={<button type="button" onClick={onClose}>{t("urworld.close")}</button>}
     >
       <React.Suspense fallback={<Pending />}>
         <AiAssistant questionContext={questionContext as never} />
       </React.Suspense>
-    </UwWindow>
+    </UrwWindow>
   );
 }
 
-export interface UwExhibitItem {
+export interface UrwExhibitItem {
   id: string | number;
   title: string;
   type: ExhibitType;
@@ -108,7 +108,7 @@ export interface UwExhibitItem {
 
 type ImageView = { scale: number; x: number; y: number };
 
-function UwImageViewer({
+function UrwImageViewer({
   src,
   alt,
   view,
@@ -147,7 +147,7 @@ function UwImageViewer({
   return (
     <div
       ref={holderRef}
-      className="uw-img-holder"
+      className="urw-img-holder"
       onDoubleClick={(e) => {
         const box = e.currentTarget.getBoundingClientRect();
         haptic("light");
@@ -177,7 +177,7 @@ function UwImageViewer({
   );
 }
 
-export function UwExhibitSurface({
+export function UrwExhibitSurface({
   open,
   win,
   items,
@@ -188,8 +188,8 @@ export function UwExhibitSurface({
   onNotebook,
 }: {
   open: boolean;
-  win: UwWindowState;
-  items: UwExhibitItem[];
+  win: UrwWindowState;
+  items: UrwExhibitItem[];
   currentId: string | number | null;
   onSelect: (id: string | number) => void;
   onClose: () => void;
@@ -214,41 +214,41 @@ export function UwExhibitSurface({
     });
 
   return (
-    <UwWindow
+    <UrwWindow
       win={win}
-      title={t("uworld.exhibitDisplay")}
+      title={t("urworld.exhibitDisplay")}
       onClose={onClose}
       footer={
         <>
-          <button type="button" onClick={() => { haptic("light"); zoomAt(1 / 1.25, 200, 150); }} aria-label={t("uworld.zoomOut")}>
-            {t("uworld.zoomOut")}
+          <button type="button" onClick={() => { haptic("light"); zoomAt(1 / 1.25, 200, 150); }} aria-label={t("urworld.zoomOut")}>
+            {t("urworld.zoomOut")}
           </button>
-          <button type="button" onClick={() => { haptic("light"); zoomAt(1.25, 200, 150); }} aria-label={t("uworld.zoomIn")}>
-            {t("uworld.zoomIn")}
+          <button type="button" onClick={() => { haptic("light"); zoomAt(1.25, 200, 150); }} aria-label={t("urworld.zoomIn")}>
+            {t("urworld.zoomIn")}
           </button>
-          <button type="button" onClick={() => { haptic("light"); setView({ scale: 1, x: 0, y: 0 }); }} aria-label={t("uworld.reset")}>
-            <RotateCcw className="size-4" /> {t("uworld.reset")}
+          <button type="button" onClick={() => { haptic("light"); setView({ scale: 1, x: 0, y: 0 }); }} aria-label={t("urworld.reset")}>
+            <RotateCcw className="size-4" /> {t("urworld.reset")}
           </button>
-          {onAddToFlashcard && <button type="button" onClick={onAddToFlashcard}><Zap className="size-4" /> {t("uworld.addToFlashcard")}</button>}
-          {onNotebook && <button type="button" onClick={onNotebook}><BookOpen className="size-4" /> {t("uworld.myNotebook")}</button>}
+          {onAddToFlashcard && <button type="button" onClick={onAddToFlashcard}><Zap className="size-4" /> {t("urworld.addToFlashcard")}</button>}
+          {onNotebook && <button type="button" onClick={onNotebook}><BookOpen className="size-4" /> {t("urworld.myNotebook")}</button>}
         </>
       }
     >
       {items.length > 1 && (
-        <div className="uw-win__tabs">
+        <div className="urw-win__tabs">
           {items.map((item, i) => (
             <button
               key={item.id}
               type="button"
-              className={`uw-win__tab ${item.id === current.id ? "is-active" : ""}`}
+              className={`urw-win__tab ${item.id === current.id ? "is-active" : ""}`}
               onClick={() => { haptic("selection"); onSelect(item.id); }}
             >
-              {item.title || t("uworld.exhibitTab", { n: i + 1 })}
+              {item.title || t("urworld.exhibitTab", { n: i + 1 })}
             </button>
           ))}
         </div>
       )}
-      <div className="uw-world-window-body uw-exhibit">
+      <div className="urw-world-window-body urw-exhibit">
         {current.type === "iframe" && current.src ? (
           <iframe
             src={current.src}
@@ -262,9 +262,9 @@ export function UwExhibitSurface({
         ) : current.type === "video" && current.src ? (
           <video controls src={current.src} />
         ) : current.type === "image" && current.src ? (
-          <UwImageViewer src={current.src} alt={current.title} view={view} setView={setView} />
+          <UrwImageViewer src={current.src} alt={current.title} view={view} setView={setView} />
         ) : current.type === "document" && current.src ? (
-          <a href={current.src} target="_blank" rel="noreferrer" className="uw-doc-link">
+          <a href={current.src} target="_blank" rel="noreferrer" className="urw-doc-link">
             {t("qbank.exhibit.openDocument")}
           </a>
         ) : (
@@ -290,6 +290,6 @@ export function UwExhibitSurface({
           </>
         )}
       </div>
-    </UwWindow>
+    </UrwWindow>
   );
 }

@@ -1,6 +1,6 @@
 /**
- * UWorld "More" menu, in a real browser: the real UwMoreMenu component and the
- * real uworld.css, bundled with esbuild into a small page.
+ * UrWorld "More" menu, in a real browser: the real UrwMoreMenu component and the
+ * real urworld.css, bundled with esbuild into a small page.
  *
  *   1. focus enters the menu once it is visible (it used to run while the
  *      panel was visibility:hidden and silently did nothing);
@@ -10,7 +10,7 @@
  *      at that point and the panel would be orphaned).
  *
  * Needs a Chrome/Chromium. With none installed it prints SKIPPED and exits 0.
- * Run: npm run test:uworld-menu
+ * Run: npm run test:urworld-menu
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -19,18 +19,18 @@ const { chromium } = await import("playwright-core");
 
 const candidates = [process.env.CHROME_PATH, "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", (() => { try { return chromium.executablePath(); } catch { return null; } })()]
   .filter(Boolean).filter((p) => fs.existsSync(p));
-if (!candidates.length) { console.log("SKIPPED: no Chrome/Chromium found; the uworld More menu browser test did not run"); process.exit(0); }
+if (!candidates.length) { console.log("SKIPPED: no Chrome/Chromium found; the urworld More menu browser test did not run"); process.exit(0); }
 
 const ROOT = process.cwd();
 const entry = `
 import * as React from "react";
 import { createRoot } from "react-dom/client";
-import { UwMoreMenu } from ${JSON.stringify(path.join(ROOT, "src/components/osler/qbank/uworld/uworld-ui.tsx").replace(/\\/g, "/"))};
+import { UrwMoreMenu } from ${JSON.stringify(path.join(ROOT, "src/components/osler/qbank/urworld/urworld-ui.tsx").replace(/\\/g, "/"))};
 const root = createRoot(document.getElementById("root"));
 window.__closed = 0;
 window.openMenu = () => {
   const close = () => { window.__closed++; root.render(null); };
-  root.render(React.createElement(UwMoreMenu, { anchor: document.getElementById("more"), dark: false, onClose: close,
+  root.render(React.createElement(UrwMoreMenu, { anchor: document.getElementById("more"), dark: false, onClose: close,
     items: [{ key: "a", label: "Lab values", icon: "flask", on: false, onSelect() {} }, { key: "b", label: "Calculator", icon: "calc", on: false, onSelect() {} }] }));
 };`;
 const stubPlugin = {
@@ -46,10 +46,10 @@ const out = await esbuild.build({
   jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' }, logLevel: "silent", plugins: [stubPlugin],
 });
 const js = out.outputFiles[0].text;
-const css = fs.readFileSync("src/components/osler/qbank/uworld/uworld.css", "utf8");
+const css = fs.readFileSync("src/components/osler/qbank/urworld/urworld.css", "utf8");
 const html = `<!doctype html><meta charset=utf-8><style>${css}
  body{margin:0} #bar{width:800px} .tb{padding:8px}</style>
-<div class="uworld-experience"><div class="rt-top" id="bar"><button class="tb tb-more" id="more" aria-haspopup="menu">More</button><button class="tb" id="next">Next</button></div></div>
+<div class="urworld-experience"><div class="rt-top" id="bar"><button class="tb tb-more" id="more" aria-haspopup="menu">More</button><button class="tb" id="next">Next</button></div></div>
 <div id="root"></div><script>${js.replace(/<\/script/g, "<\\/script")}</script>`;
 
 let failures = 0;
@@ -60,8 +60,8 @@ try {
   const errors = []; page.on("pageerror", (e) => errors.push(e.message));
   await page.setContent(html);
   const active = () => page.evaluate(() => { const a = document.activeElement; return a ? (a.getAttribute("role") || a.id || a.tagName) + ":" + (a.textContent || "").trim().slice(0, 12) : "none"; });
-  const menuOpen = () => page.evaluate(() => !!document.querySelector(".uw-more"));
-  const fresh = async () => { await page.evaluate(() => { window.__closed = 0; document.getElementById("bar").style.width = "800px"; }); await page.focus("#more"); await page.evaluate(() => window.openMenu()); await page.waitForSelector(".uw-more"); await page.waitForTimeout(250); };
+  const menuOpen = () => page.evaluate(() => !!document.querySelector(".urw-more"));
+  const fresh = async () => { await page.evaluate(() => { window.__closed = 0; document.getElementById("bar").style.width = "800px"; }); await page.focus("#more"); await page.evaluate(() => window.openMenu()); await page.waitForSelector(".urw-more"); await page.waitForTimeout(250); };
 
   check("the trigger is visible at 800px (narrow bar)", await page.isVisible("#more"));
 

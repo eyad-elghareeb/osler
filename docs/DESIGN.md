@@ -194,8 +194,8 @@ Base radius 12px lifts the scale into a soft register: cards 16px (radius-xl), m
 12px (radius-lg), buttons/inputs 10px (radius-md), small elements 8px (radius-sm),
 chips/checkboxes/swatches 4px (radius-xs), large sheets and the PDF toolbar 20px
 (radius-2xl). Chips and pills are fully rounded (`--radius-pill`). Bare `rounded`
-and arbitrary `rounded-[Npx]` are banned (guard above); the NBME/UWorld exam skins
-are exempt because they imitate the real exam chrome. Borders are 1px
+and arbitrary `rounded-[Npx]` are banned (guard above); the NBME/UrWorld exam skins
+are exempt because they keep their own classic exam chrome. Borders are 1px
 (`--osler-border-width`) semantic tokens, never hardcoded grays: `border-border`
 resting, `border-border-strong` for inputs and raised edges — the affordance edge
 that says "type/tap here" — and `hover:border-primary/40` on interactive cards.

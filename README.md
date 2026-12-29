@@ -20,9 +20,14 @@ Osler is an open-source medical study platform: question banks, flashcards, OSCE
 
 ## Showcase
 
-Real screens from the running app with the bundled demo content and a demo
-student account — no real student data. Arabic screenshots live in the
-[Arabic README](docs/README-ar.md#معرض-الصور).
+> **Demo content warning:** every screenshot and animation below shows
+> Osler itself running its own bundled demo content with a demo student
+> account. Nothing here is taken from another platform, and the demo
+> questions, articles, flashcards and patients are fictional sample data —
+> not clinical reference material and not medically reviewed. No real
+> student data appears anywhere in the showcase.
+>
+> Arabic screenshots live in the [Arabic README](docs/README-ar.md#معرض-الصور).
 
 <img alt="Osler dashboard with continue-learning card, attempt stats, accuracy, day streak and daily goal" src="docs/assets/screenshots/desktop/dashboard-en-1280.webp" width="1024">
 

@@ -134,7 +134,7 @@ import { AUTHORED_FRAME_SANDBOX } from "@/lib/osler/frame-sandbox";
 import { PdfViewer } from "./pdf-viewer";
 
 interface LibraryProps {
-  /** The article to open on arrival (its file path, e.g. "Amboss/…/x.md"). */
+  /** The article to open on arrival (its file path, e.g. "Cardiology/…/x.md"). */
   initialArticleId?: string;
   /** A library PACK to open on arrival (deep link `?uid=`) — the pack's
    *  first article. A pack is what the content tree, the tracker and the

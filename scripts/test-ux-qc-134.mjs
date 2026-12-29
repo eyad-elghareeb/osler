@@ -6,7 +6,8 @@
  * emulation, and the selection existed in colour alone — no radiogroup,
  * no aria-checked/aria-pressed, both options in the tab order. Every
  * other segmented toggle uses the shared SegmentedControl, whose items
- * keep a 44px minimum on coarse pointers and carry radio semantics with
+ * keep a 44px coarse-pointer target through the global button halo
+ * (compact 36px visual track) and carry radio semantics with
  * roving focus. The profile toggle now uses it too, reusing the
  * existing bilingual labels (no new strings).
  * CLAIM: source: the component text named below, read from the working
@@ -40,7 +41,9 @@ const controls = "src/components/osler/ui-primitives/controls.tsx";
 has(controls, 'role="radiogroup"', "primitive is a radiogroup");
 has(controls, "aria-checked={selected}", "primitive announces the selection");
 has(controls, "tabIndex={selected ? 0 : -1}", "primitive roves focus");
-has("src/app/globals.css", "@media (pointer: coarse) {\n  .osler-segmented__item {\n    min-height: 2.75rem;", "segmented items keep 44px on coarse pointers");
+has("src/app/globals.css", "h-7 min-h-7", "segmented items stay visually compact");
+has("src/app/globals.css", "height: max(100%, 44px);", "segmented items keep a 44px coarse-pointer halo target");
+lacks("src/app/globals.css", "@media (pointer: coarse) {\n  .osler-segmented__item {", "segmented visual height is not inflated on coarse pointers");
 
 if (failures.length) {
   console.error(failures.join("\n"));

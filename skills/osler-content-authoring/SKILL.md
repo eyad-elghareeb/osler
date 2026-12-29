@@ -554,7 +554,7 @@ It is worth the discipline because a question bank is a learning intervention, n
    | Negative stem ("Each of the following EXCEPT") | Rewrite positive |
 
 9. **Key position carries no information.** Order options alphabetically or numerically (or in one logical order the whole pack follows), spread the key across positions, and never place the key where a testwise learner expects it (middle of a numeric list, the longest option, the opposite pair). When the same item is served again, randomise option order. *(BMJ; Gottlieb et al.)*
-10. **The explanation teaches.** Structure it as: why the key is right, tied to the discriminating feature in the vignette; why the wrong options fail, grouped by the reason they share (§9 B 6); the rule or guideline that settles it; and a book-cropped figure wherever a figure carries the point better than words. Aim the explanation at the next question on the topic, not at this one. *(Gottlieb et al.; BMJ explanation structure; UWorld's per-option rationale is the commercial convention.)* An explanation is not decoration: practice without feedback can strengthen the wrong option, and multiple-choice practice without feedback has been shown to increase later intrusions of the false alternatives (Butler & Roediger 2008, summarised in Dunlosky et al. 2013).
+10. **The explanation teaches.** Structure it as: why the key is right, tied to the discriminating feature in the vignette; why the wrong options fail, grouped by the reason they share (§9 B 6); the rule or guideline that settles it; and a book-cropped figure wherever a figure carries the point better than words. Aim the explanation at the next question on the topic, not at this one. *(Gottlieb et al.; BMJ explanation structure; per-option rationale is the commercial question-bank convention.)* An explanation is not decoration: practice without feedback can strengthen the wrong option, and multiple-choice practice without feedback has been shown to increase later intrusions of the false alternatives (Butler & Roediger 2008, summarised in Dunlosky et al. 2013).
 
 ### B. Difficulty: easy, medium and hard
 
@@ -569,7 +569,7 @@ It is worth the discipline because a question bank is a learning intervention, n
 
 - **The bands are house bands over the literature's usable range**, not a natural law. Preferred facility is roughly 0.3-0.8 (Naidoo 2023), and items with p above .95 or below .30 carry little information about a cohort (NBME Ch. 4). An "easy" item that everyone gets right tells you nothing; keep it only where the objective needs a foothold.
 - **Irrelevant difficulty is a defect, not a level.** Obscure content, missing data, tricky wording, long options, inconsistent units and negatives make an item hard for reasons unrelated to the testing point. A hard item is hard because the reasoning is hard. *(NBME Ch. 3.)*
-- **The label is a prediction, and the data corrects it.** On an instance with real attempts, check the question-quality metrics (n ≥ 30 to judge, n ≥ 50 plus distractor evidence before calling a distractor dead) and relabel what the cohort disagrees with. AMBOSS derives its 1-5 hammers from student performance the same way; a label nobody validates is a guess.
+- **The label is a prediction, and the data corrects it.** On an instance with real attempts, check the question-quality metrics (n ≥ 30 to judge, n ≥ 50 plus distractor evidence before calling a distractor dead) and relabel what the cohort disagrees with. Commercial question banks derive their difficulty ratings from student performance the same way; a label nobody validates is a guess.
 - **Mix.** House default per pack: **25-35% easy, 45-55% medium, 15-25% hard**. Where the real paper's observed mix is known, that mix wins, because the pack is a rehearsal of that paper. Never ship an all-hard pack: it discriminates poorly and it teaches students that they are failing.
 - **Difficulty is per item, not per pack.** The session filter only earns its place if the labels are honest.
 
@@ -614,7 +614,7 @@ It is worth the discipline because a question bank is a learning intervention, n
 - Kang SHK, McDermott KB, Roediger HL. Test format and corrective feedback modify the effect of testing on long-term retention. *Eur J Cogn Psychol*. 2007;19(4-5):528-558. https://doi.org/10.1080/09541440601056620
 - Green ML, Moeller JJ, Spak JM. Test-enhanced learning in health professions education: a systematic review. BEME Guide No. 48. *Med Teach*. 2018;40(4):337-350. https://pubmed.ncbi.nlm.nih.gov/29390949/
 - Rodriguez MC. Three options are optimal for multiple-choice items: a meta-analysis of 80 years of research. *Educ Meas Issues Pract*. 2005;24(2):3-13. https://doi.org/10.1111/j.1745-3992.2005.00006.x
-- Commercial conventions checked: UWorld USMLE Step 1 QBank, physician-written items mapped to the NBME blueprint with every option explained and content kept current (https://medical.uworld.com/usmle/usmle-step-1/); AMBOSS Qbank, psychometric review of difficulty and discrimination on every item (https://blog.amboss.com/us/amboss-qbank-psychometric-analysis), a 1-5 hammer rating derived from student performance (https://webflow.amboss.com/us/usmle/step1), and an 8-eyes editorial policy (https://support.amboss.com/hc/en-us/articles/6365572887188-AMBOSS-Content-Policy).
+- Commercial question-bank conventions checked (generic summary, no third-party content copied): physician-written items mapped to the NBME blueprint with every option explained and content kept current; psychometric review of difficulty and discrimination on every item; a difficulty rating derived from student performance; and a multi-reviewer editorial policy.
 
 ---
 
@@ -717,7 +717,7 @@ A figure is worth its bytes only when it carries something the text cannot: a fi
 
 ### E. Referring to a figure in text
 
-- **Name the figure by its subject, not its position.** The explanation's figures sit *below* the text in the review card and *above* it in the UWorld-style view, and a stem's images sit above the stem. "The ECG below" is wrong half the time; "the ECG showing ST elevation in V2–V4" is right in both.
+- **Name the figure by its subject, not its position.** The explanation's figures sit *below* the text in the review card and *above* it in the UrWorld view, and a stem's images sit above the stem. "The ECG below" is wrong half the time; "the ECG showing ST elevation in V2–V4" is right in both.
 - **The stem must say what to look at** even when the finding is in the figure: "ECG obtained on arrival" or "the lesion shown". A figure with no sentence pointing at it is a figure the student will skip.
 - **One figure per point.** Two figures that show the same thing make the student hunt for the difference.
 
@@ -742,7 +742,7 @@ The explanation is the part of the item the student actually learns from: it is 
 ### A. Where it appears
 
 - **Review card**: the explanation text, then `explanationImages` below it, then the item's tags.
-- **UWorld-style view**: the same text in the Explanation tab, with `explanationImages` above it.
+- **UrWorld view**: the same text in the Explanation tab, with `explanationImages` above it.
 - There is no separate objective, rationale or "why the others are wrong" field: the explanation field carries all of it — the objective included (§9 B 7) — in markdown (§7), at 14px in a card.
 - No length limit exists in the code. Length is a reading-cost decision, not a technical one.
 
@@ -770,7 +770,7 @@ Bold the teaching point or the discriminating phrase, not whole sentences (§7 B
 
 ### D. Figures inside an explanation
 
-- **One figure, in `explanationImages`**, when it shows the discriminating feature: the book's figure, the ECG, the slide. It renders below the text in the review card and above it in the UWorld view, so refer to it by subject, never by position (§8 E).
+- **One figure, in `explanationImages`**, when it shows the discriminating feature: the book's figure, the ECG, the slide. It renders below the text in the review card and above it in the UrWorld view, so refer to it by subject, never by position (§8 E).
 - **Caption it with the source and the point to look at** ("Fig. 12-4, Harrison's 21e. Note the reciprocal depression in V1–V3.").
 - **A figure the text never mentions is noise**: say why it is there in the sentence that introduces it.
 - **An exhibit is supporting material, not the finding.** `exhibits[]` sits behind a tab the student can miss: a table when the answer is a set of values or a comparison, a figure when the finding is visual, a chart when the relationship is the point. An exhibit that repeats the stem in a box is decoration. Refer to it by what to look at, never by tab position (§8 E).

@@ -35,7 +35,7 @@ export function resetDialogOrigins() {
  * this asks for first: `[data-slot="alert-dialog-content"]` and
  * `[data-slot="dialog-content"]`. The role-plus-aria-modal fallback covers
  * bespoke surfaces that never took the primitive, which is a real class in this
- * app (the uworld modal is one).
+ * app (the urworld modal is one).
  *
  * The exclusion is the part that cost a run: `role="dialog"` is also the
  * walkthrough overlay (`spotlight-walkthrough.tsx`), which is `aria-modal="false"`

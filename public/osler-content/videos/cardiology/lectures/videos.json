@@ -3,15 +3,15 @@
     {
       "id": "cardiac-auscultation-masterclass",
       "title": "Heart Sounds",
-      "description": "A comprehensive tutorial on cardiac auscultation covering S1 and S2 heart sounds, physiological and pathological splitting, S3/S4 gallops, and heart murmurs. Includes murmur classification by location, radiation, shape, pitch, intensity, and quality.",
+      "description": "Demo entry (placeholder — no third-party video is bundled or embedded). A comprehensive tutorial on cardiac auscultation covering S1 and S2 heart sounds, physiological and pathological splitting, S3/S4 gallops, and heart murmurs. Includes murmur classification by location, radiation, shape, pitch, intensity, and quality.",
       "specialty": "Cardiology",
       "topic": "Clinical Examination",
       "duration": 1740,
       "source": {
         "type": "youtube",
-        "id": "cE8X1nwZWC4"
+        "id": "EXAMPLE0004"
       },
-      "instructor": "Strong Medicine",
+      "instructor": "Osler demo placeholder",
       "tags": ["heart sounds", "auscultation", "murmurs", "clinical skills", "cardiology"],
       "chapters": [
         { "time": 0, "title": "Introduction" },
@@ -31,15 +31,15 @@
     {
       "id": "hypertension-guidelines-explained",
       "title": "Hypertension - An Introduction to High Blood Pressure",
-      "description": "A thorough introduction to hypertension covering definition, classification, risk factors, pathogenesis (RAAS & sympathetic nervous system), and etiologies of secondary hypertension with a screening approach.",
+      "description": "Demo entry (placeholder — no third-party video is bundled or embedded). A thorough introduction to hypertension covering definition, classification, risk factors, pathogenesis (RAAS & sympathetic nervous system), and etiologies of secondary hypertension with a screening approach.",
       "specialty": "Cardiology",
       "topic": "Hypertension",
       "duration": 1320,
       "source": {
         "type": "youtube",
-        "id": "IwpZRljLyZ0"
+        "id": "EXAMPLE0005"
       },
-      "instructor": "Strong Medicine",
+      "instructor": "Osler demo placeholder",
       "tags": ["hypertension", "blood pressure", "cardiology", "RAAS"],
       "chapters": [
         { "time": 0, "title": "What is blood pressure" },
