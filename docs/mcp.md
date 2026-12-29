@@ -68,7 +68,7 @@ anything — **for a content_admin-scoped token**. Prefer the bulk siblings
 `duplicate_content_object`, `bulk_set_titles`, `bulk_set_target_paths`,
 `bulk_delete_content_objects`) for multi-pack work:
 one round-trip, same per-item ownership rules, and a single bad item fails
-inline without aborting the batch. Bulk delete keeps the two-step confirm,
+inline without aborting the batch. Bulk delete parks for human approval,
 with the token bound to the exact id set.
 
 ### Cohort/semester scoping (all staff tiers)
@@ -201,23 +201,26 @@ naming the owning batch/semester.
 
 Known gaps, in the order they should close:
 
-1. **Token grant dimensions.** A token carries one tier
-   (`student`/`content_admin`/`admin`), no batch/semester binding, no
-   capability scopes (`content:publish`, `entitlements:write`, …), no
-   client binding, and may be permanent; it inherits all of the
-   owner's current grants (re-read per call, so revocation/demotion
-   lands immediately). Next step: nullable `cohort_id`/`semester_id`/
-   capability columns on `api_tokens`, intersected in
-   `verifyApiToken` with the owner's live grants, a default expiry at
-   mint, and the binding shown in Settings → AI agents. Until then a
-   batch_admin token is confined by the owner's grants, and an
-   instance-admin token is a God token for its owner — mint it only
-   for agents trusted with production writes.
-2. **Human approval for destructive/external actions.** Delete and
-   bulk delete have a two-step confirm the agent itself completes;
-   publish/push/bulk grants have no out-of-agent human approval.
-   Next step: a pending-approval record the panel approves, with the
-   tool returning a preview/diff and an approval id.
+1. **Token binding (closed 2026-12-29).** A token may be confined at
+   mint (Settings → AI Agents) to one cohort, optionally one semester,
+   and/or capability groups (`read`, `content`, `exams`, `people`,
+   `paid`, `announcements`, `push`, `flags`, `banks`, `social`,
+   `cohorts`, `system`; migration 0077). Binding only subtracts:
+   effective permission is admin ∩ token scope ∩ binding ∩ named
+   workspace, tools outside the groups are not listed, another
+   batch's workspace refuses, and a bound instance-admin token loses
+   instance reach. Unbound legacy tokens keep the owner's scope.
+2. **Human approval outside the agent (closed 2026-12-29).**
+   Destructive/publish/send tools (`delete_*`, `publish_content`,
+   `approve_content`, `unpublish_content`, hotfixes,
+   `undo_publish_batch`, announcement publish, `send_push`, opening a
+   question bank, publishing a bank question) park a pending
+   `mcp_approvals` row and refuse with its id; a human approves in
+   Settings → AI Agents with a web session (the token can never
+   approve itself), then the agent re-calls with the same arguments
+   plus `approvalId`. Args-hash mismatch, another token, replay,
+   rejection and 24h expiry all refuse. `confirm`/`continueToken`
+   authorize nothing.
 3. **Audit dimensions.** Audit rows carry actor/action/target/detail
    but no cohort/semester/token/result columns, denied MCP attempts
    are not logged, and audit write failures are swallowed. Next step:
@@ -456,7 +459,7 @@ Authoring surface (default `content_admin` scope):
 | `list_invites` / `create_invite` / `revoke_invite` | Invite metadata; mint a code returned exactly once (cohort, note, uses, expiry); stop one. An invite never carries a role |
 | `list_access_requests` / `decide_access_request` | Close a join request; approving mints a single-use invite and returns its code once |
 | `list_publish_batches` | The last 20 batches, or one batch's files with the etag it published and whether a backup exists |
-| `undo_publish_batch` | Restore what a batch overwrote, delete what it created, report what changed since as a conflict. Two-step confirm, partial runs stay open, manifests and the index rebuilt for the touched categories, refused in managed-only mode |
+| `undo_publish_batch` | Restore what a batch overwrote, delete what it created, report what changed since as a conflict. Human approval required, partial runs stay open, manifests and the index rebuilt for the touched categories, refused in managed-only mode |
 
 Three rules hold this suite together. It is `admin` scope only. Every mutating
 tool re-reads the caller's role from the database and refuses if it is no longer
@@ -467,7 +470,7 @@ panel, because a stolen admin token must not be able to mint successors or lock
 the real admins out. An invite cannot carry a role either, so minting one cannot
 create an admin by the side door.
 
-Admin-only tools (`admin` scope): `publish_content`, `approve_content` / `bulk_approve_content`, `reject_content` / `bulk_reject_content` (per-item reasons), `unpublish_content`, `delete_content_object` / `bulk_delete_content_objects` (two-step confirm), `update_published_content` (whole-body hotfix; the `bodySha1` concurrency guard is REQUIRED — read the file with `read_content_file` first and pass its `bodySha1` back as `expectedCurrentBody`), `patch_published_content` (surgical hotfix: JSON-pointer set/remove or unique find/replace instead of re-uploading the body; same required sha, and pointer ops refuse serializations the patcher cannot regenerate byte-exactly — fall back to replace ops there), both hotfix tools accept `silent: true` to skip the student "questions changed" alert (default: notify when edited questions are detected), `update_article_metadata`, `smart_update_manifest`, `read_config` / `update_config` (≤1 MB), `get_audit_trail`, `get_analytics_overview`, `get_js_errors`, `list_tickets` / `get_ticket` / `update_ticket` (support-ticket triage: read → fix → reply/resolve with version-guarded updates; the reply is mirrored into the student's support thread and a retried identical reply dedupes by content, while a failed mirror is reported as `threadSynced:false` with a warning instead of passing silently).
+Admin-only tools (`admin` scope): `publish_content`, `approve_content` / `bulk_approve_content`, `reject_content` / `bulk_reject_content` (per-item reasons), `unpublish_content`, `delete_content_object` / `bulk_delete_content_objects` (human approval), `update_published_content` (whole-body hotfix; the `bodySha1` concurrency guard is REQUIRED — read the file with `read_content_file` first and pass its `bodySha1` back as `expectedCurrentBody`), `patch_published_content` (surgical hotfix: JSON-pointer set/remove or unique find/replace instead of re-uploading the body; same required sha, and pointer ops refuse serializations the patcher cannot regenerate byte-exactly — fall back to replace ops there), both hotfix tools accept `silent: true` to skip the student "questions changed" alert (default: notify when edited questions are detected), `update_article_metadata`, `smart_update_manifest`, `read_config` / `update_config` (≤1 MB), `get_audit_trail`, `get_analytics_overview`, `get_js_errors`, `list_tickets` / `get_ticket` / `update_ticket` (support-ticket triage: read → fix → reply/resolve with version-guarded updates; the reply is mirrored into the student's support thread and a retried identical reply dedupes by content, while a failed mirror is reported as `threadSynced:false` with a warning instead of passing silently).
 
 ### Bulk folders, offline bundles, and the rclone path
 
@@ -735,6 +738,21 @@ the live library):
    `create_content_pack(..., submit: true)`.
 4. An admin approves the object in **Admin → Review**; only then does it go
    live and appear in manifests.
+
+## Ops tools (panel mirror)
+
+Announcements (`list/create/update/delete_announcement`, draft by
+default, publish approval-gated), push (`get_push_status`,
+`send_push`), question flags (`list/get/update_question_flag*` plus
+instance-door settings), D1 question banks
+(`list/get/create/update_question_bank`,
+`list/add/update/delete_bank_question` — delegated to the panel
+handler so validation/scope cannot drift), social cards
+(`list_social_card_templates`, `create/list/delete_social_card`,
+stored per batch in R2), `create_cohort` (pathless instance admin
+only, never a bound token), and `list_mcp_approvals` (read-only; the
+decision itself is panel-only). Every tool is confined to the
+caller's batches/semesters; out-of-scope rows answer not found.
 
 ## Security notes
 
