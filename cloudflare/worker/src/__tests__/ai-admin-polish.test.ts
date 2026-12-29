@@ -96,7 +96,9 @@ describe("validateAiConfig: a save refuses what cannot run", () => {
     ).rejects.toThrow(/Invalid ai config/);
     let saved: unknown = null;
     const result = await tool.run(
-      { scope: "admin", putConfig: async (cfg: unknown) => { saved = cfg; }, audit: async () => undefined } as any,
+      // humanApprovalPregranted: the in-panel assistant confirm path;
+      // a bare MCP token parks instead (mcp-update-config-gate.test.ts).
+      { scope: "admin", humanApprovalPregranted: true, putConfig: async (cfg: unknown) => { saved = cfg; }, audit: async () => undefined } as any,
       { config: { ai: { features: { decisions: { model: "google/gemini-decision-2" } } } } },
     );
     expect(result).toEqual({ ok: true });

@@ -26,6 +26,12 @@ export interface UpstreamRequest {
   /** Model id as the destination expects it. */
   model: string;
   body: Record<string, unknown>;
+  /** True only when the destination IS the configured AI Gateway.
+   *  The gateway token (cf-aig-authorization) may ride only there:
+   *  a custom-provider base or a direct provider endpoint is a third
+   *  party host, and presenting the instance's gateway credential to
+   *  it hands that host a reusable secret it has no use for. */
+  viaGateway: boolean;
 }
 
 export class ProviderUnsupported extends Error {
@@ -74,12 +80,12 @@ export function buildUpstream(
     // provider the gateway does not know. The base was vetted when the
     // entry was built (customModelEntry).
     body.model = entry.model;
-    return { url: `${entry.customBaseUrl}/chat/completions`, model: entry.model, body };
+    return { url: `${entry.customBaseUrl}/chat/completions`, model: entry.model, body, viaGateway: false };
   }
 
   if (req.gateway) {
     body.model = entry.id;
-    return { url: `${gatewayBase(req.gateway)}/compat/chat/completions`, model: entry.id, body };
+    return { url: `${gatewayBase(req.gateway)}/compat/chat/completions`, model: entry.id, body, viaGateway: true };
   }
 
   if (entry.provider === "workers-ai") {
@@ -91,7 +97,7 @@ export function buildUpstream(
   const base = DIRECT_BASES[entry.provider];
   if (!base) throw new ProviderUnsupported(entry.provider, "no direct endpoint configured");
   body.model = entry.model;
-  return { url: `${base}/chat/completions`, model: entry.model, body };
+  return { url: `${base}/chat/completions`, model: entry.model, body, viaGateway: false };
 }
 
 /** Timeout for one attempt. A model that has not started answering in this

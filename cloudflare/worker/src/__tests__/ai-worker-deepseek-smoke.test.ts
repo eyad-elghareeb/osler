@@ -75,9 +75,11 @@ describe("DeepSeek smoke: the request that goes out", () => {
   });
 
   it("carries the provider key as the credential and forbids wholesale fall-through", () => {
-    const headers = gatewayHeaders(studentCall, "sk-student-key", "gw-token");
+    // studentCall has no gateway: destination is the provider directly,
+    // so the gateway token must not ride along (viaGateway=false).
+    const headers = gatewayHeaders(studentCall, "sk-student-key", "gw-token", false);
     expect(headers.authorization).toBe("Bearer sk-student-key");
-    expect(headers["cf-aig-authorization"]).toBe("Bearer gw-token");
+    expect(headers["cf-aig-authorization"]).toBeUndefined();
     expect(headers["cf-aig-no-wholesale"]).toBe("true");
     expect(headers["cf-aig-collect-log-payload"]).toBe("false");
   });

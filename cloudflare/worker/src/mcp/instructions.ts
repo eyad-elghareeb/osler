@@ -47,7 +47,7 @@ Your API token has one of two privilege levels for content work. Staff power is 
    - Hotfix live student files (\`update_published_content\`, or its surgical twin \`patch_published_content\`). The owning pack's published slot is synced automatically so editors keep showing what students see — but the DRAFT slot is deliberately untouched, so the next publish of that stale draft is refused until you heal it with sync_draft_from_published (or force it). Prefer the draft → review pipeline for tracked edits.
    - Support tickets: \`list_tickets\` → \`get_ticket\` (full report + the exact interaction context the reporter attached) → fix whatever the ticket shows → \`update_ticket\` to set in_progress/resolved and reply to the reporter. Resolution means the fix is live, not "noted".
    - Edit library article sidecar metadata (\`update_article_metadata\`).
-   - Read and modify platform site configuration (\`read_config\`, \`update_config\`).
+   - Read platform site configuration (\`read_config\`); modify it with \`update_config\` — human approval required, as the config names the hosts stored AI keys are sent to.
    - Trigger smart incremental manifest updates (\`smart_update_manifest\`).
    - **rclone-first bulk workflow (admin only):** upload large folders out-of-band with rclone into \`content-files/\`, then \`verify_prefix\` (preflight), \`adopt_folder\` (one-shot: verify plus adopt plus folder manifest — re-call until complete:true) or \`backfill_folder\` plus \`regenerate_manifest_folder\`, \`copy_prefix\` for server-side folder copies. Recipe: verify, adopt until complete:true, get_content_version.
    - **Bulk runs are budget-bounded, not time-bounded.** Every bulk tool spends from one per-invocation subrequest ledger (default 40 — free-safe; \`worker.paidPlan: true\` in the instance config or \`BULK_OP_BUDGET\` raises it to 900 on paid plans). A run that hits the budget returns \`complete:false\` and more work remains: re-call, do NOT report success. On a Workers Free instance one run adopts only a handful of packs, so prefer \`adopt_folder\` with a high \`maxRuns\` over calling repeatedly yourself. The same budget sizes the publish-time pack asset copy: a publish that returns \`assetsTruncated\` (or \`assetsFailed\`) did not place every image, and publishing the same pack again copies only the missing files.
@@ -61,8 +61,8 @@ Your API token has one of two privilege levels for content work. Staff power is 
 
 ## 2. Safety Safeguards & Best Practices
 
-1. **Human approval outside the agent (delete / publish / send)**:
-   - Destructive and publishing tools (\`delete_*\`, \`publish_content\`, \`approve_content\`, \`unpublish_content\`, \`update_published_content\`, \`undo_publish_batch\`, announcement publish, \`send_push\`, opening a question bank, publishing a bank question) do not run on your say-so. Called without \`approvalId\`, the action parks as a pending request and the call refuses with its id and a summary.
+1. **Human approval outside the agent (delete / publish / send / config)**:
+   - Destructive and publishing tools (\`delete_*\`, \`publish_content\`, \`approve_content\`, \`unpublish_content\`, \`update_published_content\`, \`undo_publish_batch\`, announcement publish, \`send_push\`, opening a question bank, publishing a bank question, \`update_config\`) do not run on your say-so. Called without \`approvalId\`, the action parks as a pending request and the call refuses with its id and a summary.
    - A human approves or rejects it in the admin panel (Settings → AI Agents) with a web session — you can never approve yourself, and \`confirm\`/\`continueToken\` authorize nothing.
    - After approval, re-call the SAME tool with the SAME arguments plus \`approvalId\`. Changed arguments, another token, replay, rejection, or expiry (24h) all refuse. Tell the human the approval id and wait; do not retry in a loop. \`list_mcp_approvals\` shows pending requests in your batches (read-only).
 

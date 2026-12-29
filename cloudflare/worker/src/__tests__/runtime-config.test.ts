@@ -294,6 +294,9 @@ describe("MCP update_config: the same envelope as the admin door", () => {
     let saved: unknown = null;
     const ctx = {
       scope: "admin",
+      // In-panel confirm path; a bare MCP token parks for human
+      // approval instead (mcp-update-config-gate.test.ts).
+      humanApprovalPregranted: true,
       env,
       putConfig: async (cfg: unknown) => { saved = cfg; },
       audit: async () => undefined,
