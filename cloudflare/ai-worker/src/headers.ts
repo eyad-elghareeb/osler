@@ -34,11 +34,15 @@ export function metadataFor(req: Pick<ChatRequest, "userId" | "feature" | "fundi
 
 /** The gateway headers for one call. `providerKey` is the caller's or the
  *  instance's key and is sent as the provider credential; the gateway never
- *  substitutes one of its own. */
+ *  substitutes one of its own. `gatewayToken` is attached ONLY when
+ *  `viaGateway` says the destination is the configured gateway host:
+ *  custom-provider bases and direct provider endpoints must never
+ *  receive the instance's cf-aig-authorization credential. */
 export function gatewayHeaders(
   req: ChatRequest,
   providerKey: string,
   gatewayToken?: string,
+  viaGateway = false,
 ): Record<string, string> {
   const headers: Record<string, string> = {
     "content-type": "application/json",
@@ -47,7 +51,7 @@ export function gatewayHeaders(
     [COLLECT_LOG_PAYLOAD_HEADER]: req.logPayloads ? "true" : "false",
     [METADATA_HEADER]: metadataFor(req),
   };
-  if (gatewayToken) headers["cf-aig-authorization"] = `Bearer ${gatewayToken}`;
+  if (gatewayToken && viaGateway) headers["cf-aig-authorization"] = `Bearer ${gatewayToken}`;
   return { ...headers, ...cacheHeaders(req) };
 }
 

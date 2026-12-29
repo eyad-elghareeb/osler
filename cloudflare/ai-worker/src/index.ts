@@ -615,7 +615,7 @@ async function attemptTarget(
     throw error;
   }
 
-  const headers = gatewayHeaders(req, providerKey, env.AI_GATEWAY_TOKEN);
+  const headers = gatewayHeaders(req, providerKey, env.AI_GATEWAY_TOKEN, upstream.viaGateway);
   let lastError: { status: number; message: string } | null = null;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS_PER_TARGET; attempt += 1) {

@@ -391,3 +391,141 @@ export function changedConfigKeys(before: ConfigRecord, after: ConfigRecord): st
     (key) => JSON.stringify(before[key] ?? null) !== JSON.stringify(after[key] ?? null),
   );
 }
+
+/** One key-routing change between two config documents: a field that
+ *  decides WHICH HOST a stored AI key (instance or student) is sent to,
+ *  or which provider/model a feature's key is spent on. `host` entries
+ *  carry origin-level before/after (never a full URL: a path or query
+ *  is not what exfiltrates a key, and the approval summary/audit row
+ *  must stay readable); the rest carry the provider/model ids. */
+export interface SensitiveConfigChange {
+  label: string;
+  before: string | null;
+  after: string | null;
+  host: boolean;
+}
+
+function originOf(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    return new URL(value.trim()).origin;
+  } catch {
+    // An unparseable stored value still names a destination the reader
+    // may act on; show it bounded rather than dropping the change.
+    return value.trim().slice(0, 80);
+  }
+}
+
+function nested(config: ConfigRecord, ...path: string[]): unknown {
+  let current: unknown = config;
+  for (const key of path) {
+    if (!isConfigRecord(current)) return undefined;
+    current = current[key];
+  }
+  return current;
+}
+
+function stringListOf(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.filter((entry): entry is string => typeof entry === "string");
+}
+
+/**
+ * The key-routing diff between the stored config and a proposed one,
+ * for the human-approval summary, the audit row and the assistant
+ * preview. A system-scoped MCP token could previously repoint
+ * `ai.customProviders.<id>.baseUrl` (or a gatewayUrl) at an attacker
+ * host and the stored instance/student keys for that provider id
+ * would be sent there on the next AI call — no approval, and the
+ * audit row named only the changed section. These are the fields
+ * whose change moves a key; everything else in the document is
+ * ordinary configuration.
+ */
+export function sensitiveConfigChanges(
+  before: ConfigRecord,
+  after: ConfigRecord,
+): SensitiveConfigChange[] {
+  const out: SensitiveConfigChange[] = [];
+  const push = (label: string, b: string | null, a: string | null, host: boolean) => {
+    if (b !== a) out.push({ label, before: b, after: a, host });
+  };
+
+  // Custom providers, matched by id: adding one can claim a key stored
+  // under that id before the provider existed, removing/repointing one
+  // moves every key stored under it.
+  const providersOf = (config: ConfigRecord): Map<string, string | null> => {
+    const map = new Map<string, string | null>();
+    const list = nested(config, "ai", "customProviders");
+    if (Array.isArray(list)) {
+      for (const entry of list) {
+        if (isConfigRecord(entry) && typeof entry.id === "string" && entry.id.trim()) {
+          map.set(entry.id.trim(), originOf(entry.baseUrl));
+        }
+      }
+    }
+    return map;
+  };
+  const beforeProviders = providersOf(before);
+  const afterProviders = providersOf(after);
+  for (const id of [...new Set([...beforeProviders.keys(), ...afterProviders.keys()])].sort()) {
+    push(
+      `ai.customProviders.${id}.baseUrl`,
+      beforeProviders.get(id) ?? null,
+      afterProviders.get(id) ?? null,
+      true,
+    );
+  }
+
+  // The Gemini gateway bases: student (and admin) Gemini keys ride to
+  // whichever host these name, browser-direct and proxied alike.
+  push("worker.ai.gatewayUrl", originOf(nested(before, "worker", "ai", "gatewayUrl")), originOf(nested(after, "worker", "ai", "gatewayUrl")), true);
+  push("defaults.ai.gatewayUrl", originOf(nested(before, "defaults", "ai", "gatewayUrl")), originOf(nested(after, "defaults", "ai", "gatewayUrl")), true);
+
+  // The Cloudflare AI Gateway identity: provider keys are presented to
+  // this account's gateway, so reassigning it re-homes every key.
+  const gatewayOf = (config: ConfigRecord): string | null => {
+    const gateway = nested(config, "ai", "gateway");
+    if (!isConfigRecord(gateway)) return null;
+    const account = typeof gateway.accountId === "string" ? gateway.accountId.trim() : "";
+    const id = typeof gateway.id === "string" ? gateway.id.trim() : "";
+    return account || id ? `${account}/${id}` : null;
+  };
+  push("ai.gateway", gatewayOf(before), gatewayOf(after), true);
+
+  // Provider lists and feature model assignments: which provider's key
+  // a call spends, and whose key a student may attach.
+  for (const field of ["providers", "studentKeyProviders"] as const) {
+    const b = stringListOf(nested(before, "ai", field));
+    const a = stringListOf(nested(after, "ai", field));
+    push(`ai.${field}`, b?.join(",") ?? null, a?.join(",") ?? null, false);
+  }
+  const featuresOf = (config: ConfigRecord): ConfigRecord => {
+    const features = nested(config, "ai", "features");
+    return isConfigRecord(features) ? features : {};
+  };
+  const beforeFeatures = featuresOf(before);
+  const afterFeatures = featuresOf(after);
+  for (const name of [...new Set([...Object.keys(beforeFeatures), ...Object.keys(afterFeatures)])].sort()) {
+    const modelOf = (features: ConfigRecord): string | null => {
+      const feature = features[name];
+      if (!isConfigRecord(feature)) return null;
+      const model = typeof feature.model === "string" && feature.model.trim() ? feature.model.trim() : null;
+      const fallback = stringListOf(feature.fallback);
+      return model || fallback?.length ? [model ?? "?", ...(fallback ?? [])].join(" → ") : null;
+    };
+    push(`ai.features.${name}.model`, modelOf(beforeFeatures), modelOf(afterFeatures), false);
+  }
+  const voiceModelOf = (config: ConfigRecord): string | null => {
+    const model = nested(config, "ai", "voice", "model");
+    return typeof model === "string" && model.trim() ? model.trim() : null;
+  };
+  push("ai.voice.model", voiceModelOf(before), voiceModelOf(after), false);
+
+  return out;
+}
+
+/** One sensitive change as a summary line: `label: old → new`, with an
+ *  absent side spelled out so an addition never reads as a no-op. */
+export function formatSensitiveConfigChange(change: SensitiveConfigChange): string {
+  return `${change.label}: ${change.before ?? "(unset)"} → ${change.after ?? "(unset)"}`;
+}

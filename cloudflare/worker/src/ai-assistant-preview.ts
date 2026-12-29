@@ -27,6 +27,8 @@
 // with the current side marked unavailable, and a worker test re-derives the
 // write catalogue so a new tool fails there until it is mapped.
 
+import { sensitiveConfigChanges } from "./config-validation";
+
 export type ProposalPreviewKind = "create" | "update" | "delete" | "action";
 
 export interface ProposalPreviewChange {
@@ -313,11 +315,19 @@ function canonical(value: unknown): string {
 
 /** Field-by-field diff of two JSON values: only what changed, at the deepest
  *  label that still reads as one field. */
-function diffValues(out: Collector, label: string, before: unknown, after: unknown, depth = 0): void {
+function diffValues(
+  out: Collector,
+  label: string,
+  before: unknown,
+  after: unknown,
+  depth = 0,
+  skip?: (label: string) => boolean,
+): void {
   // A 2 MB body can differ in thousands of fields; the card holds forty
   // rows and a count of the rest, so stop walking once the count is
   // plainly "many" instead of spending the invocation on the tail.
   if (out.omitted > 200) return;
+  if (skip?.(label)) return;
   if (canonical(before) === canonical(after)) return;
   // A credential-shaped subtree is one hidden row, never leaf rows under it
   // whose own names look innocent (config.apiKey.nested).
@@ -327,11 +337,11 @@ function diffValues(out: Collector, label: string, before: unknown, after: unkno
   }
   if (isRecord(before) && isRecord(after) && depth < 4) {
     const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort();
-    for (const key of keys) diffValues(out, `${label}.${key}`, before[key], after[key], depth + 1);
+    for (const key of keys) diffValues(out, `${label}.${key}`, before[key], after[key], depth + 1, skip);
     return;
   }
   if (Array.isArray(before) && Array.isArray(after) && depth < 4 && before.length === after.length) {
-    before.forEach((entry, index) => diffValues(out, `${label}[${index}]`, entry, after[index], depth + 1));
+    before.forEach((entry, index) => diffValues(out, `${label}[${index}]`, entry, after[index], depth + 1, skip));
     return;
   }
   row(out, label, before, after);
@@ -1068,7 +1078,19 @@ export async function buildProposalPreview(
     case "update_config": {
       const current = await read("read_config", {});
       if (isRecord(current) && isRecord(args.config)) {
-        diffValues(out, "config", current, args.config);
+        // Key-routing host changes first, by provider id and origin:
+        // the generic diff buries a baseUrl under an Array(n) row when
+        // a provider is added/removed and under the row cap when the
+        // document moves a lot, and this is the change that decides
+        // which host stored AI keys are sent to. The generic walk then
+        // skips those exact leaves so they are not shown twice.
+        for (const change of sensitiveConfigChanges(current, args.config)) {
+          if (change.host) row(out, change.label, change.before ?? undefined, change.after ?? undefined);
+        }
+        diffValues(out, "config", current, args.config, 0, (label) =>
+          label === "config.worker.ai.gatewayUrl" ||
+          label === "config.defaults.ai.gatewayUrl" ||
+          /^config\.ai\.customProviders\[\d+\]\.baseUrl$/.test(label));
         if (!out.changes.length && !out.omitted) notes.push({ code: "noDifference" });
       } else {
         currentAvailable = false;

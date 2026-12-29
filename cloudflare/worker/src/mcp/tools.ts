@@ -16,7 +16,7 @@ import { diffPublishedBodies, recordContentEditEvent } from "../content-edit-eve
 import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
 import { sha1Hex, syncDraftFromLive } from "../publish-guard";
 import { readCurriculumDoc, writeCurriculumDoc, countTreeNodes, type MinimalEnv } from "../curriculum";
-import { changedConfigKeys, isConfigRecord, validateConfigDocument } from "../config-validation";
+import { changedConfigKeys, formatSensitiveConfigChange, isConfigRecord, sensitiveConfigChanges, validateConfigDocument } from "../config-validation";
 import { parseBooleanFlag, parseContentLanguage, parseExpectedUpdatedAt, parseOptionalEnum } from "../core";
 import { ToolError } from "./errors";
 import { EXAM_TOOLS } from "./exam-tools";
@@ -4385,11 +4385,12 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "update_config",
-    description: "Update platform site configuration (_osler.config.json). (Admin only).",
+    description: "Update platform site configuration (_osler.config.json). Human approval required: the first call parks the change (changed sections plus any AI key-routing host/model changes) for a human to approve in Settings → AI Agents, then re-call with the same config plus approvalId. The config decides which hosts stored AI keys are sent to, so no token rewrites it on its own say-so. (Admin only, instance door).",
     inputSchema: {
       type: "object",
       properties: {
         config: { type: "object", description: "Complete updated config object" },
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents"),
       },
       required: ["config"],
     },
@@ -4409,24 +4410,73 @@ export const TOOLS: ToolDef[] = [
         const label = verdict.code === "invalid_ai_config" ? "Invalid ai config" : "Invalid config";
         throw new ToolError(`${label}: ${verdict.errors.join("; ")}`);
       }
-      // Name what actually changed in the audit row, like the admin door.
-      // Best-effort: an unreadable previous document must not block a
-      // valid write that replaces it whole.
+      // Name what actually changed — in the approval summary a human
+      // reads before this may land, and in the audit row after it does.
+      // An unreadable previous document no longer just loses the audit
+      // detail: the summary says so, and the human decides knowing the
+      // diff could not be computed. It never skips the gate below.
       let changedKeys: string[] | undefined;
+      let sensitive: ReturnType<typeof sensitiveConfigChanges> = [];
+      let previousUnreadable = false;
       try {
         const previous = ctx.getConfig
           ? await ctx.getConfig()
           : JSON.parse((await ctx.r2Get("_osler.config.json")) ?? "null");
         if (isConfigRecord(previous)) {
           changedKeys = changedConfigKeys(previous, args.config as Record<string, unknown>);
+          sensitive = sensitiveConfigChanges(previous, args.config as Record<string, unknown>);
+        } else if (previous !== null && previous !== undefined) {
+          previousUnreadable = true;
+        } else {
+          // No stored document yet: every key-routing field in the
+          // proposal is an addition a human should see named.
+          sensitive = sensitiveConfigChanges({}, args.config as Record<string, unknown>);
         }
-      } catch { /* audit detail only */ }
+      } catch { previousUnreadable = true; }
+      // Human approval outside the agent, like delete/publish: this
+      // document names the hosts stored instance/student AI keys are
+      // sent to (custom-provider baseUrls, gatewayUrls), so a stolen
+      // or prompt-injected system token must not repoint them alone.
+      // The in-panel assistant is unaffected — its signed-proposal
+      // confirm sets humanApprovalPregranted, the human already there.
+      const sections = changedKeys?.length ? changedKeys.join(", ") : "no section changes detected";
+      const sensitiveLines = sensitive.map(formatSensitiveConfigChange);
+      let summary = `Update instance config (${sections})`;
+      if (previousUnreadable) summary += " — WARNING: current config unreadable, diff unavailable";
+      if (sensitiveLines.length) {
+        summary += `. Key-routing: ${sensitiveLines.join("; ")}`;
+      }
+      if (summary.length > 500) {
+        // Keep the key-routing lines whole where they fit and count the
+        // rest: a truncated origin is a summary a human cannot judge.
+        const kept: string[] = [];
+        let used = `Update instance config (${sections}). Key-routing: `.length;
+        for (const line of sensitiveLines) {
+          if (used + line.length + 2 > 470) break;
+          kept.push(line);
+          used += line.length + 2;
+        }
+        if (!kept.length && sensitiveLines.length) {
+          kept.push(`${sensitiveLines[0].slice(0, 400)}…`);
+        }
+        const rest = sensitiveLines.length - kept.length;
+        summary = `Update instance config (${sections})${previousUnreadable ? " — WARNING: current config unreadable, diff unavailable" : ""}. Key-routing: ${kept.join("; ")}${rest ? `; +${rest} more key-routing change(s)` : ""}`.slice(0, 500);
+      }
+      await requireHumanApproval(ctx, "update_config", args, summary);
       if (ctx.putConfig) {
         await ctx.putConfig(args.config);
       } else {
         await ctx.r2Put("_osler.config.json", serialized, "application/json");
       }
-      await ctx.audit("mcp_update_config", null, { via: "mcp", ...(changedKeys ? { changedKeys } : {}) });
+      const hostChanges = sensitive
+        .filter((change) => change.host)
+        .slice(0, 20)
+        .map(({ label, before, after }) => ({ label, before, after }));
+      await ctx.audit("mcp_update_config", null, {
+        via: "mcp",
+        ...(changedKeys ? { changedKeys } : {}),
+        ...(hostChanges.length ? { hostChanges } : {}),
+      });
       return { ok: true };
     },
   },
