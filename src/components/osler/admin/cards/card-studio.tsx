@@ -345,7 +345,7 @@ export function CardStudio({ initialSpec, compact = false }: CardStudioProps = {
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
       {/* ── Controls ─────────────────────────────────────────────────── */}
-      <div className="order-2 space-y-6 lg:order-1">
+      <div className="order-2 space-y-5 lg:order-1">
         <section className="space-y-3">
           <SectionHeading icon={LayoutTemplate}>{t("admin.cards.template.title")}</SectionHeading>
           <div className="-mx-1 overflow-x-auto px-1 pb-1 osler-scroll">

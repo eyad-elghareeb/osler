@@ -88,7 +88,7 @@ export function OsceDebrief({
             </button>
 
             {/* Score banner */}
-            <div className="relative overflow-hidden bg-card border border-border rounded-xl p-5 md:p-6">
+            <div className="relative overflow-hidden bg-card border border-border rounded-xl p-5">
               <div
                 className="absolute top-0 start-0 end-0 h-0.5"
                 style={{

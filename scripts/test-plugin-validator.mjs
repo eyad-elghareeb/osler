@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,5 +39,64 @@ assert.match(r.stdout, /FAIL/);
 
 r = run([]);
 assert.equal(r.status, 2);
+
+// ── Parity with the Worker validator (plugin-platform.ts) ──────────────────
+const { validateManifest, validateIndex, PERMISSIONS, SLOTS, EVENTS } =
+  await import("./validate-plugin-manifest.mjs");
+const example = JSON.parse(readFileSync(join(ROOT, "docs/examples/plugins/example-source/manifest.json"), "utf8"));
+assert.deepEqual(validateManifest(example), []);
+const clone = () => structuredClone(example);
+const refuses = (mutate, pattern) => {
+  const m = clone(); mutate(m);
+  assert.match(validateManifest(m).join("; "), pattern);
+};
+{ const m = clone(); m.version = "1.0.0+build"; m.networkDomains = ["EXAMPLE.com"];
+  assert.deepEqual(validateManifest(m), []); } // worker parity: +build semver, domain case-normalized
+refuses((m) => { m.contributes.actions.push(structuredClone(m.contributes.actions[0])); }, /must not repeat an id/);
+refuses((m) => { m.contributes.pages.push(structuredClone(m.contributes.pages[0])); }, /must not repeat an id/);
+refuses((m) => { m.contributes.settings.push(structuredClone(m.contributes.settings[0])); }, /must not repeat a key/);
+refuses((m) => { m.contributes.settings = [{ key: "k", type: "secret", label: { en: "K", ar: "ك" }, default: "x" }]; }, /secret field/);
+refuses((m) => { m.contributes.exporters = ["csv"]; }, /unknown exporter/);
+refuses((m) => { m.contributes.actions[0].target = "anki.exported"; }, /does not declare/);
+refuses((m) => { m.contributes.pages[0].blocks.push({ type: "link", href: "https://evil.example.net/x" }); }, /not a declared network domain/);
+refuses((m) => { m.homepage = "http://example.com"; }, /https URL/);
+refuses((m) => { m.storageQuotaBytes = 2 * 1024 * 1024; }, /storageQuotaBytes/);
+refuses((m) => { m.contributes.settings = [{ key: "k", type: "select", label: { en: "K", ar: "ك" }, options: [] }]; }, /select options/);
+assert.deepEqual(validateIndex({ version: 1, plugins: [{ id: "com.example.x", version: "1.0.0", manifestUrl: "https://raw.githubusercontent.com/a/b/main/m.json", sha256: "A".repeat(64) }] }), []); // worker lowercases sha256
+assert.match(validateIndex({ version: 1, plugins: [{ id: "com.example.x", version: "1.0.0", manifestUrl: "https://example.com/m.json", sha256: "a".repeat(64) }] }).join(";"), /GitHub raw/);
+
+// ── Schema / docs / example drift guards ───────────────────────────────────
+const schema = JSON.parse(readFileSync(join(ROOT, "docs/examples/plugins/manifest.schema.json"), "utf8"));
+assert.deepEqual(schema.properties.permissions.items.enum, PERMISSIONS);
+assert.deepEqual(schema.properties.contributes.properties.actions.items.properties.slot.enum, SLOTS);
+assert.deepEqual(schema.properties.contributes.properties.webhookEvents.items.enum, EVENTS);
+const indexSchema = JSON.parse(readFileSync(join(ROOT, "docs/examples/plugins/index.schema.json"), "utf8"));
+assert.equal(indexSchema.properties.version.const, 1);
+const workerPlatform = readFileSync(join(ROOT, "cloudflare/worker/src/plugin-platform.ts"), "utf8");
+for (const value of [...PERMISSIONS, ...SLOTS, ...EVENTS]) assert.ok(workerPlatform.includes(`"${value}"`), value);
+const docs = readFileSync(join(ROOT, "docs/plugins.md"), "utf8");
+for (const needle of ["declared-only", "carryover_confirmation_required", "reject-update", "x-osler-signature", "plugin:pack", "manifest.schema.json", "content.published", "Session-only"]) {
+  assert.ok(docs.includes(needle), `docs/plugins.md missing ${needle}`);
+}
+for (const value of PERMISSIONS) assert.ok(docs.includes(value), `docs missing permission ${value}`);
+assert.ok(readFileSync(join(ROOT, "docs/README.md"), "utf8").includes("plugins.md"));
+assert.ok(readFileSync(join(ROOT, "docs/api-reference.md"), "utf8").includes("/v1/plugins/:id/content"));
+assert.ok(readFileSync(join(ROOT, "skills/osler-plugin-authoring/SKILL.md"), "utf8").includes("docs/plugins.md"));
+
+// ── plugin-pack init/pack round trip ───────────────────────────────────────
+const PACK = join(ROOT, "scripts/plugin-pack.mjs");
+const runPack = (args) => spawnSync(process.execPath, [PACK, ...args], { cwd: ROOT, encoding: "utf8" });
+const scaffold = join(dir, "scaffold");
+r = runPack(["init", scaffold, "--id", "com.example.scaffold", "--name", "Scaffold"]);
+assert.equal(r.status, 0, r.stdout + r.stderr);
+r = run([join(scaffold, "manifest.json"), "--index", join(scaffold, "index.json")]);
+assert.equal(r.status, 0, r.stdout + r.stderr);
+r = runPack(["init", scaffold]);
+assert.equal(r.status, 1); // refuses overwrite
+r = runPack(["pack", join(scaffold, "manifest.json"), "--index", join(scaffold, "index.json"),
+  "--manifest-url", "https://raw.githubusercontent.com/you/repo/main/manifest.json"]);
+assert.equal(r.status, 0, r.stdout + r.stderr);
+r = runPack(["pack", join(scaffold, "manifest.json"), "--print-sha"]);
+assert.match(r.stdout.trim(), /^[0-9a-f]{64}$/);
 
 console.log("OK  - plugin manifest validator: example valid, bad manifest refused, usage exit 2");

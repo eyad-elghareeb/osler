@@ -295,7 +295,7 @@ export function AccessPanel() {
   const inviteMode = preview?.mode === "invite";
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Mode + dry run */}
       <section className="osler-card--default">
         <div className="flex flex-wrap items-center gap-2">

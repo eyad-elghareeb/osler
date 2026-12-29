@@ -106,7 +106,7 @@ export function SupportSettingsSection() {
   ) ?? null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-start gap-3 min-w-0">
           {activeThread ? (

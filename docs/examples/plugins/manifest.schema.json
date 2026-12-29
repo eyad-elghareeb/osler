@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/eyad-elghareeb/osler/blob/dev/docs/examples/plugins/manifest.schema.json",
+  "title": "Osler plugin manifest (apiVersion 1)",
+  "description": "Machine-readable mirror of validatePluginManifest in cloudflare/worker/src/plugin-platform.ts. The Worker is authoritative; this schema is for editors/agents. Cross-field rules JSON Schema cannot express (declared-domain hosts, permission requirements, duplicate ids, secret defaults, webhook-action events) are enforced by scripts/validate-plugin-manifest.mjs and the Worker. See docs/plugins.md.",
+  "type": "object",
+  "required": ["id", "version", "apiVersion", "name", "description", "author", "license", "trust", "permissions", "offline"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$", "description": "Lowercase dot/dash/underscore. External sources may not use the reserved osler. prefix." },
+    "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.-]+)?$", "description": "Semver. Downgrades and same-version content changes park for student approval." },
+    "apiVersion": { "const": 1 },
+    "name": { "$ref": "#/$defs/localized" },
+    "description": { "$ref": "#/$defs/localized" },
+    "author": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "license": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "homepage": { "$ref": "#/$defs/httpsUrl" },
+    "repository": { "$ref": "#/$defs/httpsUrl" },
+    "trust": { "enum": ["first-party", "reviewed", "community"], "description": "External installs are forced to community regardless of this value." },
+    "permissions": {
+      "type": "array", "uniqueItems": true,
+      "items": { "enum": ["content.read", "content.readPaid", "export.anki", "export.content", "import.content", "plugin.data", "plugin.settings", "ui.action", "ui.page", "network.declared", "webhooks.send", "notifications.send", "ai.provider"] },
+      "description": "export.content, import.content, notifications.send and ai.provider are declared-only today (no host consumer). See the capability matrix in docs/plugins.md."
+    },
+    "networkDomains": {
+      "type": "array", "maxItems": 20, "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$" },
+      "description": "Exact domains (subdomains allowed). Requires network.declared. Link actions, page link blocks and webhook URLs must be on these hosts."
+    },
+    "offline": {
+      "type": "object", "required": ["mode"],
+      "properties": { "mode": { "enum": ["online-only", "cache", "queue", "crdt"], "description": "Label only today: no offline cache/queue/CRDT engine exists for plugins. Use online-only unless you mean to declare intent." } }
+    },
+    "storageQuotaBytes": { "type": "integer", "minimum": 0, "maximum": 1048576, "default": 262144 },
+    "contributes": {
+      "type": "object",
+      "properties": {
+        "actions": {
+          "type": "array", "maxItems": 50,
+          "items": {
+            "type": "object", "required": ["id", "slot", "label", "kind"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$" },
+              "slot": { "enum": ["question.actions", "flashcard.actions", "dashboard.widgets", "navigation", "settings.sections", "command.palette", "lesson.toolbar", "admin.cohortTabs"], "description": "Only settings.sections actions are rendered generically today; question/flashcard slots exist only as the hardcoded Anki action. Others are declared-only." },
+              "label": { "$ref": "#/$defs/localized" },
+              "description": { "$ref": "#/$defs/localized" },
+              "kind": { "enum": ["page", "link", "webhook", "anki-export"] },
+              "target": { "type": "string", "maxLength": 2048, "description": "Page id (kind=page), https URL on a declared domain (kind=link), declared webhook event (kind=webhook)." },
+              "destructive": { "type": "boolean", "default": false }
+            }
+          }
+        },
+        "pages": {
+          "type": "array", "maxItems": 20,
+          "items": {
+            "type": "object", "required": ["id", "path", "label", "blocks"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$" },
+              "path": { "type": "string", "pattern": "^[a-z0-9][a-z0-9/_-]{0,127}$" },
+              "label": { "$ref": "#/$defs/localized" },
+              "description": { "$ref": "#/$defs/localized" },
+              "blocks": {
+                "type": "array", "maxItems": 50,
+                "items": {
+                  "type": "object", "required": ["type"],
+                  "properties": {
+                    "type": { "enum": ["text", "link", "list"] },
+                    "title": { "$ref": "#/$defs/localized" },
+                    "body": { "$ref": "#/$defs/localized" },
+                    "href": { "$ref": "#/$defs/httpsUrl", "description": "Host must be a declared network domain." },
+                    "items": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/localized" } }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "exporters": { "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "enum": ["anki"] }, "description": "Only the built-in anki exporter exists." },
+        "settings": {
+          "type": "array", "maxItems": 50,
+          "items": {
+            "type": "object", "required": ["key", "type", "label"],
+            "properties": {
+              "key": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9._-]{0,127}$" },
+              "type": { "enum": ["text", "number", "boolean", "select", "secret"] },
+              "label": { "$ref": "#/$defs/localized" },
+              "description": { "$ref": "#/$defs/localized" },
+              "default": { "type": ["string", "number", "boolean"], "description": "Forbidden on secret fields." },
+              "options": {
+                "type": "array", "maxItems": 50,
+                "items": { "type": "object", "required": ["value", "label"], "properties": { "value": { "type": "string" }, "label": { "$ref": "#/$defs/localized" } } }
+              }
+            }
+          }
+        },
+        "webhookEvents": {
+          "type": "array", "uniqueItems": true,
+          "items": { "enum": ["plugin.installed", "plugin.updated", "plugin.enabled", "plugin.disabled", "plugin.action", "anki.exported", "content.published", "user.registered"] },
+          "description": "content.published and user.registered are never emitted to plugins today. Requires webhooks.send."
+        }
+      }
+    }
+  },
+  "$defs": {
+    "localized": {
+      "type": "object", "required": ["en", "ar"],
+      "properties": { "en": { "type": "string", "minLength": 1, "maxLength": 500 }, "ar": { "type": "string", "minLength": 1, "maxLength": 500 } },
+      "description": "English AND Arabic are both required for every label."
+    },
+    "httpsUrl": { "type": "string", "pattern": "^https://", "maxLength": 2048 }
+  }
+}

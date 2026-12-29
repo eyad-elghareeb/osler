@@ -250,7 +250,7 @@ export function NotificationsAdmin() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="rounded-xl border border-border bg-card p-4 flex items-center gap-3">
         <span className="size-9 rounded-lg bg-primary-soft border border-primary/20 flex items-center justify-center shrink-0">
           <BellRing className="size-4 text-primary" />

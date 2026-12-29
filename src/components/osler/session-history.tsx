@@ -537,7 +537,7 @@ export function SessionHistoryView() {
     // `overflow: visible` `.osler-vt-content`, so a percentage height is
     // INDEFINITE for CSS Flexbox 9.9.4 and collapses to 0 on Safari <= 17.x.
     <div className="osler-page flex-1 min-h-0">
-      <div className="osler-page__inner space-y-6">
+      <div className="osler-page__inner space-y-5">
         {/* Header — back button + PageHeader with the history icon chip */}
         <div>
           <Button

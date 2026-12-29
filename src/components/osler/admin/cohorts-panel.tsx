@@ -195,7 +195,7 @@ export function CohortsPanel() {
     );
 
   return (
-    <div className="space-y-6" data-cohorts-panel>
+    <div className="space-y-5" data-cohorts-panel>
       {scope ? (
         <p className="text-sm text-muted-foreground" data-staff-scope>
           {t("admin.staff.yourScope", {

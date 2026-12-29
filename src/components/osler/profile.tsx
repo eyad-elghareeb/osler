@@ -915,8 +915,8 @@ const ProfileStreakSection = React.memo(function ProfileStreakSection() {
    * hand-rolled version measured 28px tall even on coarse pointers and
    * carried the selection in colour alone (no radiogroup, no
    * aria-checked, both options in the tab order). The primitive brings
-   * the radio semantics, roving focus and the 44px coarse-pointer target
-   * every other segmented toggle in the app already has. */
+   * the radio semantics, roving focus and the 44px coarse-pointer hit
+   * halo at a compact 36px visual height. */
   const toggleControls = (
     <SegmentedControl<"chart" | "heatmap">
       label={t("profile.streak.title")}

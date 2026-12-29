@@ -182,7 +182,7 @@ export function UserCohortsChecklist({
     );
 
   return (
-    <div className="rounded-xl border border-border bg-card p-5 md:p-6 space-y-4" data-user-cohorts-checklist>
+    <div className="rounded-xl border border-border bg-card p-5 space-y-4" data-user-cohorts-checklist>
       <SectionHeading icon={GraduationCap}>{t("admin.userDetail.cohorts.title")}</SectionHeading>
       <p className="text-sm text-muted-foreground">{t("admin.userDetail.cohorts.explain")}</p>
       <p className="text-xs text-muted-foreground">{t("admin.userDetail.cohorts.primaryHint")}</p>

@@ -404,7 +404,7 @@ export function HomeView({
               .osler-page gets does not reach it - at 390 the title sat at
               y=12 under the bar and the subtitle's first line was cut by
               its edge. */}
-          <div className="px-4 md:px-6 lg:px-8 w-full max-w-5xl mx-auto pt-[calc(var(--osler-mobile-header-h,117px)+0.75rem)] md:pt-4 pb-2">
+          <div className="px-4 md:px-5 lg:px-6 w-full max-w-5xl mx-auto pt-[calc(var(--osler-mobile-header-h,105px)+0.75rem)] md:pt-4 pb-2">
             <PageHeader
               inline
               inlineIcon={activeTab === "exams" ? FileBadge : ClipboardCheck}
@@ -436,7 +436,7 @@ export function HomeView({
             as part of the page instead of a floating card hovering over
             it. Only the tabs themselves sit in the content column. */}
         <div className="[container-type:inline-size] shrink-0 border-b border-border w-full bg-background z-20">
-          <div className="w-full max-w-5xl mx-auto px-4 md:px-6 lg:px-8">
+          <div className="w-full max-w-5xl mx-auto px-4 md:px-5 lg:px-6">
           {/* 3-col grid: [spacer | centered tabs | filter]
               The 1fr cols balance each other so the auto center is always
               geometrically centred. items-end aligns the border-b-2 underline
@@ -514,7 +514,7 @@ export function HomeView({
             are this device's local copy. Non-blocking by design — studying
             continues offline-first — but never silent. */}
         {staleTree && data ? (
-          <div className="shrink-0 w-full max-w-5xl mx-auto px-4 md:px-6 lg:px-8 pt-3">
+          <div className="shrink-0 w-full max-w-5xl mx-auto px-4 md:px-5 lg:px-6 pt-3">
             <StaleTreeBanner
               testId="qbank-stale-banner"
               retrying={retryingTree}

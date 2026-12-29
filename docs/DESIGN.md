@@ -55,18 +55,18 @@ spacing:
   md: "16px"
   lg: "24px"
   xl: "32px"
-  page-inline: "16px -> 24px (md) -> 32px (lg)"
-  page-block: "24px -> 32px (md)"
-  section-gap: "24px -> 32px (md)"
+  page-inline: "16px -> 20px (md) -> 24px (lg)"
+  page-block: "16px -> 20px (md) -> 24px (lg)"
+  section-gap: "16px -> 20px (md) -> 24px (lg)"
   card-compact: "12px"
   card: "16px"
-  card-roomy: "20px -> 24px (md)"
+  card-roomy: "20px flat"
 components:
   button-primary:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.foreground-dark}"
     rounded: "{rounded.md}"
-    padding: "8px 16px"
+    padding: "8px 14px"
     height: "36px"
   button-primary-hover:
     backgroundColor: "oklch(0.49 0.16 245)"
@@ -159,10 +159,16 @@ status meaning, nowhere else.
 
 Pages sit in `.osler-page__inner` containers: max-w-5xl default, max-w-6xl wide,
 max-w-4xl narrow, fluid for spatial workspaces. The rhythm is tokenised
-(audit 2026-12-28, `docs/design-system-audit.md`): `--osler-pad-page-inline`
-16px → 24px (md) → 32px (lg), `--osler-pad-page-block` and `--osler-gap-section`
-24px → 32px (md), card padding `--osler-pad-card-compact` 12px /
-`--osler-pad-card` 16px / `--osler-pad-card-roomy` 20px → 24px (md). Hub headers
+(compact audit 2026-12-29): `--osler-pad-page-inline`,
+`--osler-pad-page-block` and `--osler-gap-section` all step
+16px → 20px (md) → 24px (lg), card padding `--osler-pad-card-compact` 12px /
+`--osler-pad-card` 16px / `--osler-pad-card-roomy` 20px flat. Segmented
+switchers are intrinsic-width (`w-fit`, 36px tall: 3px inset, 2px gap, 28px
+items) unless a caller opts into `fullWidth`; header search is 32px tall in
+the 48px bar (8px clearance to the separator), capped at 22rem student /
+224-256px admin. Visual density never shrinks the finger target: coarse
+pointers keep the 44px hit halo on buttons/links at zero layout cost, and
+menu/switch/select rows keep a real 44px. Hub headers
 sit 16px under the app bar (`pt-3 md:pt-4` via `--bar-tight`). Component-internal
 gaps use the 4px Tailwind scale (half steps 6/10/14px allowed); arbitrary
 spacing literals are banned by `npm run audit:design-tokens` — alignment indents

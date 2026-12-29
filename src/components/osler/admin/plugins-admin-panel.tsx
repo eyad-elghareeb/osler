@@ -182,7 +182,7 @@ export function PluginsAdminPanel() {
     setSettings((prev) => ({ ...prev, anki: { ...prev.anki, ...patch } }));
 
   return (
-    <OslerCard padding="roomy" className="space-y-6">
+    <OslerCard padding="roomy" className="space-y-5">
       <div className="flex items-start gap-3">
         <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary-bright">
           <Blocks className="size-4" />

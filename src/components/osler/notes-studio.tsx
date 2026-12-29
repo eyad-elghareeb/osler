@@ -217,7 +217,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   const { activeNote, setActiveNote, saving, saveFailed, retrySave, updateActive, flushSave, cancelPendingSave, externalChange, loadExternalChange, keepMineAsCopy } = useNoteDraft();
   const [view, setView] = React.useState<"grid" | "editor">("grid");
   // The editor is a fullscreen scene with its own Done header, but it is
-  // not an .osler-page scroller, so the floating phone header (117px) and
+  // not an .osler-page scroller, so the floating phone header (105px) and
   // tab bar painted straight over its header and title input — Done and
   // the title were visible in the DOM and unreachable under the search
   // pill (hit-tested 2026-12-28). Immersive mode, as flashcard study and

@@ -69,7 +69,7 @@ export default function AdminAnalyticsPage() {
         subtitle={t("admin.analytics.subtitle")}
         inlineIcon={BarChart3}
       >
-        <div className="space-y-6">
+        <div className="space-y-5">
           <StatsOverview />
           <HealthPanel />
           <ContentInventory />

@@ -321,7 +321,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Identity row. The back link lives in the page frame's breadcrumb
           trail now, so a second arrow here was two controls for one action. */}
       <div className="flex items-center gap-3">
@@ -335,7 +335,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
       </div>
 
       {/* Profile card */}
-      <div className="rounded-xl border border-border bg-card p-5 md:p-6 space-y-5">
+      <div className="rounded-xl border border-border bg-card p-5 space-y-5">
         <SectionHeading icon={User}>{t("admin.userDetail.tabs.profile")}</SectionHeading>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
           <div className="space-y-4">
@@ -438,7 +438,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
       {/* Gemini key — stored-key status plus the non-sensitive preferences
           (model + max wait) so admins can see how the user's AI calls run
           without ever seeing the key value itself. */}
-      <div className="rounded-xl border border-border bg-card p-5 md:p-6 space-y-4">
+      <div className="rounded-xl border border-border bg-card p-5 space-y-4">
         <SectionHeading icon={KeyRound}>{t("admin.userDetail.gemini.title")}</SectionHeading>
         {user.hasGeminiKey ? (
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -731,7 +731,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
       )}
 
       {/* Actions */}
-      <div className="rounded-xl border border-border bg-card p-5 md:p-6 space-y-4">
+      <div className="rounded-xl border border-border bg-card p-5 space-y-4">
         <SectionHeading icon={ScrollText}>{t("admin.userDetail.actions")}</SectionHeading>
         <div className="flex flex-wrap gap-3">
           <DropdownMenu>

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/eyad-elghareeb/osler/blob/dev/docs/examples/plugins/index.schema.json",
+  "title": "Osler plugin source index (version 1)",
+  "description": "Mirror of validateSourceIndex in cloudflare/worker/src/plugin-platform.ts. Regenerate sha256 after every manifest edit with: npm run plugin:pack -- manifest.json --index index.json --manifest-url <raw-url>. See docs/plugins.md.",
+  "type": "object",
+  "required": ["version", "plugins"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "plugins": {
+      "type": "array", "maxItems": 200,
+      "items": {
+        "type": "object", "required": ["id", "version", "manifestUrl", "sha256"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$", "description": "Must match the manifest id. osler.* is reserved." },
+          "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.-]+)?$", "description": "Must match the manifest version." },
+          "manifestUrl": { "type": "string", "pattern": "^https://raw\\.githubusercontent\\.com/[^/]+/[^/]+/[^/]+/.+", "description": "GitHub raw only; redirects are not followed." },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 hex of the exact manifest file bytes." }
+        }
+      }
+    }
+  }
+}

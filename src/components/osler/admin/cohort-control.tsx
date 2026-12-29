@@ -92,7 +92,7 @@ export function CohortControl({ variant = "bar" }: { variant?: "bar" | "sheet" }
         data-cohort-locked={workspace.locked || undefined}
         title={label ? t("admin.workspace.locked", { cohort: label }) : undefined}
         className={cn(
-          "flex h-11 min-w-11 items-center gap-1.5 rounded-full border border-border bg-muted/40 px-3 text-xs font-medium text-foreground md:h-10",
+          "flex h-9 min-w-9 items-center gap-1.5 rounded-full border border-border bg-muted/40 px-3 text-xs font-medium text-foreground",
           sheet && "w-full rounded-xl text-sm",
         )}
       >
@@ -170,7 +170,7 @@ export function CohortControl({ variant = "bar" }: { variant?: "bar" | "sheet" }
           }
         }}
         className={cn(
-          "flex h-11 min-w-11 max-w-[11rem] items-center gap-1.5 rounded-full border border-border bg-muted/40 px-3 text-xs font-medium text-foreground outline-none transition-colors hover:bg-muted/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:max-w-[14rem] md:h-10",
+          "flex h-9 min-w-9 max-w-[11rem] items-center gap-1.5 rounded-full border border-border bg-muted/40 px-3 text-xs font-medium text-foreground outline-none transition-colors hover:bg-muted/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:max-w-[14rem]",
           sheet && "w-full max-w-none rounded-xl text-sm",
         )}
       >

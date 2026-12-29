@@ -130,7 +130,7 @@ export function EmailAdmin() {
             : t("admin.email.modeResend");
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Provider status */}
       <div className="rounded-xl border border-border bg-card p-4">
         <div className="flex items-center justify-between gap-2">

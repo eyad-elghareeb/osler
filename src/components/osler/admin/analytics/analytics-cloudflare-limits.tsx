@@ -156,7 +156,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
   const msToReset = Math.max(0, resetAt - Date.now());
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Top Banner: Status + UTC Countdown */}
       <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-muted/40 border border-border">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
