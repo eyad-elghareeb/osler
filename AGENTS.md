@@ -727,6 +727,14 @@ in `src/lib/osler/themes.ts`); the loader merges the projection over
 
 ### Engine plugin system
 
+> **Terminology:** "engine plugins" (this section) are the built-in
+> content engines toggled by the instance admin in `osler.config.json`.
+> They are unrelated to **student plugins** — declarative third-party
+> manifests students install per-account from GitHub-raw sources, with
+> signed webhooks and no code execution. Student-plugin contract:
+> [`docs/plugins.md`](docs/plugins.md); skill:
+> `skills/osler-plugin-authoring/SKILL.md`. Do not conflate the two.
+
 The 7 engine types (`quiz | bank | written | flashcard | osce | library | video`)
 are each treated as a toggleable plugin. Disabling an engine:
 
@@ -735,8 +743,9 @@ are each treated as a toggleable plugin. Disabling an engine:
   never fetched from disk.
 - Does NOT delete content on disk — re-enabling the engine brings it back.
 
-**Plugins are admin-controlled, not user-controlled.** The decision of which
-engines to include is made by the instance admin via `osler.config.json` and
+**Engine plugins are admin-controlled, not user-controlled** (student
+plugins, above, are the opposite: per-student installs under super-admin
+governance). The decision of which engines to include is made by the instance admin via `osler.config.json` and
 applies to every user of the instance. There is no end-user UI to toggle
 plugins — the in-app Settings → About section shows the enabled plugins as
 read-only badges with an explicit "Admin-controlled" tag. Two admin surfaces

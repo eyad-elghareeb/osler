@@ -74,6 +74,7 @@ This is the complete HTTP API reference for the Osler Cloud Worker backend (`clo
    - [Instance endpoints](#instance-endpoints)
    - [Additional admin endpoints](#additional-admin-endpoints)
    - [Curriculum endpoints](#curriculum-endpoints)
+6.1. [Plugin & Anki endpoints](#61-plugin--anki-endpoints)
 7. [Common error patterns & how to handle them](#7-common-error-patterns--how-to-handle-them)
 8. [Revision history](#8-revision-history)
 
@@ -4053,6 +4054,51 @@ are untouched** — this revokes the anonymous tier only. Audited as
 | --- | --- | --- |
 | `500` | `{"error":"Corrupt config"}` | The stored config is not a JSON object; nothing is bumped |
 | `503` | `{"error":"Content storage not configured"}` | No `CONTENT` binding — the config lives in R2 |
+
+---
+
+## 6.1 Plugin & Anki endpoints
+
+Student plugins are declarative manifests + signed webhooks; no plugin
+code runs in Osler. The full contract (capability matrix live vs
+declared-only, manifest/index schemas, publishing, consent/update
+semantics, webhook verification) is [`plugins.md`](plugins.md); Anki
+details are in [`anki.md`](anki.md). All routes below are
+**session-only** — API/MCP tokens cannot reach them. Authorization uses
+the stored consented permissions. Errors are `{error, code?}`.
+
+| Route | Notes |
+| --- | --- |
+| `GET /v1/plugins` | Governance, sources, installs (incl. `pendingUpdate{version,hash,addedPermissions,reasons,manifest}`), actions/pages registry |
+| `POST /v1/plugins/sources` | `{url, name?}` GitHub-raw index only → `201 {source, plugins, catalogErrors}`; `400 invalid_source_url`/`source_unreadable`, `403 plugins_disabled` |
+| `DELETE /v1/plugins/sources/:id` | Removes source and **disables** its installs → `{ok, disabledInstalls}` |
+| `GET /v1/plugins/catalog?sourceId=` | `{plugins, catalogErrors}` (per-entry isolation, 60 s isolate cache); `404 source_not_found` |
+| `POST /v1/plugins/preview` | `{sourceId, pluginId}` → entry + `trustAllowed`, `revoked`, `existingInstall` |
+| `POST /v1/plugins/install` | `{sourceId, pluginId, manifestHash, acceptedPermissions, confirmCarryover?}`; `409 manifest_changed`/`carryover_confirmation_required`, `400 permissions_not_accepted`, `403 plugin_revoked`/`trust_not_allowed` |
+| `PATCH /v1/plugins/:id` | `{enabled}` enable/disable (disable keeps data) |
+| `DELETE /v1/plugins/:id` | `{confirmDeleteData:true}` uninstall, deletes data/settings/secrets/webhooks |
+| `POST /v1/plugins/:id/check-update` | Auto-applies only non-security diffs; else parks → `{updateAvailable, applied, addedPermissions, reasons}` |
+| `POST /v1/plugins/:id/apply-update` | `{acceptedPermissions, confirmUpdate:true}`; `409 no_pending_update` |
+| `POST /v1/plugins/:id/reject-update` | Keeps current version, clears pending |
+| `PUT /v1/plugins/:id/settings` | `{values}` type-checked; secrets encrypted/write-only, audit records keys only |
+| `GET/PUT/DELETE /v1/plugins/:id/data/:key` | KV: value ≤64 KiB, total ≤ manifest quota (`413 plugin_quota_exceeded`) |
+| `GET /v1/plugins/:id/pages/:pageId` | Declarative page (effective-enabled only) |
+| `POST /v1/plugins/:id/actions/:actionId` | `{context?, confirm?}` → `{kind, target}` / `{kind:"webhook", queued}`; `400 confirm_required` |
+| `GET/POST /v1/plugins/:id/webhooks` | List / create `{url, events}` → `201 {webhook, secret}` (secret once, ≤10/plugin) |
+| `DELETE /v1/plugins/:id/webhooks/:wid` | Deletes webhook + deliveries |
+| `POST /v1/plugins/:id/webhooks/:wid/test` | Sends first subscribed event with `{test:true}` |
+| `POST /v1/plugins/:id/deliveries/:did/replay` | Resets attempts; delivery-time checks still apply |
+| `POST /v1/plugins/:id/content` | Bounded content read: 1–10 refs, 256 KiB cap, `content.read` (+`content.readPaid` for paid), shares Anki daily/batch limits; `403 anki_disabled`, `409 anki_limit`, `413 too_large` |
+| `GET /v1/anki/status` | `{pluginsEnabled, enabled, installed, limits, usage, models, reservationTtlMs}` |
+| `POST /v1/anki/preview` · `POST /v1/anki/reserve` | `{refs, …}` → counts/batches/usage; reserve claims quota and returns notes + `reservationId` |
+| `POST /v1/anki/reservations/:rid/complete` | `{outcomes, final}` → summary; emits `anki.exported` |
+| `POST /v1/anki/reservations/:rid/apkg` | `{deckMode, deckName?}` → `.apkg` download |
+| `GET /v1/anki/reservations/:rid/media/:file` | Reservation media bytes |
+
+Webhook deliveries carry `x-osler-event`, `x-osler-delivery`,
+`x-osler-timestamp` and `x-osler-signature: sha256=<base64url
+HMAC-SHA256(secret, "<timestamp>.<rawBody>")>`; max 5 attempts, then
+dead; auto-disable after 10 failures. See `plugins.md` §Webhooks.
 
 ---
 

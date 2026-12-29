@@ -24,12 +24,15 @@ export function removePluginSource(sourceId: string): Promise<{ ok: boolean }> {
 export function previewPlugin(sourceId: string, pluginId: string): Promise<CatalogEntry & { trustAllowed: boolean; revoked: boolean }> {
   return cloudApiRequest("/v1/plugins/preview", jsonInit("POST", { sourceId, pluginId }));
 }
-export function installPlugin(sourceId: string, entry: CatalogEntry): Promise<{ install: unknown }> {
+export function installPlugin(
+  sourceId: string, entry: CatalogEntry, options: { confirmCarryover?: boolean } = {},
+): Promise<{ install: unknown }> {
   return cloudApiRequest("/v1/plugins/install", jsonInit("POST", {
     sourceId,
     pluginId: entry.pluginId,
     manifestHash: entry.manifestHash,
     acceptedPermissions: entry.manifest.permissions,
+    confirmCarryover: options.confirmCarryover === true,
   }));
 }
 export function setPluginEnabled(pluginId: string, enabled: boolean): Promise<{ install: unknown }> {
@@ -42,7 +45,32 @@ export function checkPluginUpdate(pluginId: string): Promise<any> {
   return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/check-update`, jsonInit("POST", {}));
 }
 export function applyPluginUpdate(pluginId: string, acceptedPermissions: string[]): Promise<any> {
-  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/apply-update`, jsonInit("POST", { acceptedPermissions }));
+  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/apply-update`,
+    jsonInit("POST", { acceptedPermissions, confirmUpdate: true }));
+}
+
+export function rejectPluginUpdate(pluginId: string): Promise<any> {
+  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/reject-update`, jsonInit("POST", {}));
+}
+
+/** Per-student plugin key/value storage (plugin.data permission). Session
+ *  only — there is no token/API-key path to plugin data. */
+export function getPluginData(pluginId: string, key: string): Promise<{ key: string; value: unknown }> {
+  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/data/${encodeURIComponent(key)}`);
+}
+export function putPluginData(pluginId: string, key: string, value: unknown): Promise<{ key: string; bytes: number }> {
+  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/data/${encodeURIComponent(key)}`,
+    jsonInit("PUT", { value }));
+}
+export function deletePluginData(pluginId: string, key: string): Promise<{ ok: boolean }> {
+  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/data/${encodeURIComponent(key)}`,
+    jsonInit("DELETE"));
+}
+
+/** Bounded content read (content.read; paid also needs content.readPaid).
+ *  1-10 refs, 256 KiB cap, shares the Anki daily/batch accounting. */
+export function readPluginContent(pluginId: string, refs: AnkiRef[]): Promise<any> {
+  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/content`, jsonInit("POST", { refs }));
 }
 export function savePluginSettings(pluginId: string, values: Record<string, unknown>): Promise<any> {
   return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/settings`, jsonInit("PUT", { values }));
