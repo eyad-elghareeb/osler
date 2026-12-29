@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * D1 question banks inside the Custom tab, UWorld-style: pick bank(s),
+ * D1 question banks inside the Custom tab, exam-style: pick bank(s),
  * tick topics and subtopics with their question counts, choose how many
  * questions and in which order, then launch into the normal quiz view.
  *
@@ -143,7 +143,7 @@ export function D1CustomBuilder({
           next.set(bank.id, {
             ...current,
             topics,
-            // UWorld default: everything ticked, untick to narrow.
+            // UrWorld default: everything ticked, untick to narrow.
             chapters: new Set(topics.topics.map((topic) => topic.name)),
           });
           return next;

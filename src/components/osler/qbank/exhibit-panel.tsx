@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * UWorld-style supporting exhibits rendered in the standard Osler quiz view.
+ * Exam-style supporting exhibits rendered in the standard Osler quiz view.
  * Exhibits can be HTML/Markdown tables, documents, audio, video, images or an
  * iframe; several exhibits on one question appear behind a tab strip.
  */

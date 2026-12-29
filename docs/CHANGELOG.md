@@ -329,7 +329,7 @@ findings. Each batch is one coherent area and landed with its own verification
   `primaryBright` so the label token clears 4.5:1 on its own tint in all 16
   themes, `audit:colors` now *asserts* that pair (672 checks, 0 failures)
   instead of only reporting it, the active bottom-tab label uses the same
-  token, and the UWorld time-up header paints `var(--destructive)` instead of
+  token, and the UrWorld time-up header paints `var(--destructive)` instead of
   the literal `#ee5766`.
 - **Batch 2 — answer choices (A11Y-01, A11Y-18).** The core interaction of the
   question bank was a row of anonymous buttons: no radio semantics, and

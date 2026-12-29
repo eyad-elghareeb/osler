@@ -32,7 +32,7 @@ marker), `audit-admin-cohort` (a commented-out route would be counted as a
 route — harmless direction, still wrong).
 
 **Under-report (fixed 2026-12-20):** `test-qbank-tab-strip` (a commented-out
-condition satisfied `src.includes`), `test-uworld-topbar-inset` (a commented-out
+condition satisfied `src.includes`), `test-urworld-topbar-inset` (a commented-out
 `className` or CSS rule satisfied the match), `test-docked-panel-escape` (a
 commented-out handler satisfied the shape regex).
 

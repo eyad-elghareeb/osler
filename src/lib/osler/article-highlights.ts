@@ -2,7 +2,11 @@ import { resolveHighlightColor } from "@/lib/osler/highlight-palette";
 
 export const HL_CLASS = "osler-hl";
 
-export type ArticleSource = "amboss" | "uptodate" | "library";
+/** Where an article highlight was made. Only the Osler library renders
+ *  articles today; the union stays so a second surface can join without
+ *  changing call sites. It is never persisted (the highlighter ignores it),
+ *  so no legacy value needs migrating. */
+export type ArticleSource = "library";
 
 export interface ArticleHighlightRange {
   start: number;

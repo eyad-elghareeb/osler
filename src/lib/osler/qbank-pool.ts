@@ -104,7 +104,7 @@ export interface PoolQuestion {
   skipped?: boolean;
   /** Optional image(s) shown below the explanation. */
   explanationImages?: ContentImage | ContentImage[];
-  /** UWorld-style supporting exhibits (HTML tables, documents, media, iframes). */
+  /** Exam-style supporting exhibits (HTML tables, documents, media, iframes). */
   exhibits?: Exhibit[];
   modelAnswer?: string;
   tags?: string[];

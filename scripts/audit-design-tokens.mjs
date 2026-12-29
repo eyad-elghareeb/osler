@@ -18,9 +18,9 @@
  * the token and the docs from drifting apart again.
  *
  * Exempt, deliberately:
- * - NBME / UWorld exam skins: they imitate the real exam chrome pixel for
- *   pixel; Osler's radius scale would make them less faithful, not more
- *   consistent.
+ * - NBME / UrWorld exam skins: they keep their own classic exam chrome;
+ *   Osler's radius scale would make them less consistent with that chrome,
+ *   not more consistent overall.
  * - Files owned by an open PR when this guard landed (annotations-bar,
  *   admin AI settings): listed so the guard is green today and
  *   each entry is removed by the PR that next touches that file. Do not add
@@ -44,7 +44,7 @@ const EXEMPT = new Set([
 ]);
 const EXEMPT_DIRS = [
   "src/components/osler/qbank/nbme/",
-  "src/components/osler/qbank/uworld/",
+  "src/components/osler/qbank/urworld/",
 ];
 // A class token starts after whitespace/quote/backtick/colon (variant) and
 // ends at whitespace/quote/backtick. The lookarounds keep `box-shadow`

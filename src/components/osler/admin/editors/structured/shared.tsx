@@ -1842,7 +1842,7 @@ const PackChapterRow = React.memo(function PackChapterRow({
   );
 });
 
-/** Compact editor for UWorld-style exhibits attached to a question. */
+/** Compact editor for Exam-style exhibits attached to a question. */
 export function ExhibitsEditor({
   value,
   onChange,

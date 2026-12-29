@@ -40,7 +40,7 @@ check("sessionIsExamMode: review, completed, tutor, null are not exam mode",
 
 // Wiring: the three places read the one list.
 const panel = read("src/components/osler/quiz-settings-panel.tsx");
-const uw = read("src/components/osler/qbank/uworld/uworld-view.tsx");
+const uw = read("src/components/osler/qbank/urworld/urworld-view.tsx");
 const studio = read("src/components/osler/qbank-studio/index.tsx");
 check("panel imports the shared list", /from "@\/lib\/osler\/exam-settings"/.test(panel));
 check("panel has no bare `!examMode &&` gates left", !/\{!examMode &&/.test(panel));
@@ -48,10 +48,10 @@ for (const k of ["interfaceMode", "autoSubmit", "autoAdvance", "allowRetry", "co
   check(`panel gates ${k} through the list`, new RegExp(`locked\\("${k}"\\)`).test(panel));
 }
 check("panel reset keeps locked keys in exam mode", /reset\(examMode\)/.test(panel));
-check("uworld modal imports the shared list", /from "@\/lib\/osler\/exam-settings"/.test(uw));
-check("uworld modal has no hardcoded settingsLocked expression", !/const settingsLocked = isTimed/.test(uw));
+check("urworld modal imports the shared list", /from "@\/lib\/osler\/exam-settings"/.test(uw));
+check("urworld modal has no hardcoded settingsLocked expression", !/const settingsLocked = isTimed/.test(uw));
 for (const k of ["interfaceMode", "showTimer", "autoSubmit", "autoAdvance"]) {
-  check(`uworld gates ${k} through the list`, new RegExp(`settingLocked\\("${k}"\\)`).test(uw));
+  check(`urworld gates ${k} through the list`, new RegExp(`settingLocked\\("${k}"\\)`).test(uw));
 }
 check("studio derives examMode from sessionIsExamMode", /examMode=\{sessionIsExamMode\(session\)\}/.test(studio));
 console.log(failures ? `\n${failures} failed` : "\nall passed");

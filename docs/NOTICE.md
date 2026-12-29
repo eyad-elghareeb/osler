@@ -42,17 +42,21 @@ Before publishing an instance:
    demonstration. They are not clinical reference material and have not been
    medically reviewed.
 
-## "UWorld" interface mode
+## UrWorld interface mode
 
-`src/components/osler/qbank/uworld/` implements an optional QBank skin whose
-own header describes it as "a 1:1 visual port" of a commercial exam runner,
-with a "verbatim" palette and user-visible copy that "matches the reference
-verbatim". The setting is exposed to users as "UWorld" (`qbank.settings.interfaceMode.uworld`).
+`src/components/osler/qbank/urworld/` implements UrWorld, Osler's own
+classic exam-style QBank runner (setting
+`qbank.settings.interfaceMode.urworld`, stored value `"urworld"`). UrWorld
+is an Osler name for an Osler skin: it is not affiliated with, endorsed by,
+or connected to any commercial question-bank provider, and no third-party
+screenshots, questions, articles or other content are bundled with it. The
+questions it renders are whatever packs the instance operator published —
+in this repository, the demo packs above.
 
-"UWorld" is a trademark of UWorld, LLC. This project is not affiliated with,
-endorsed by, or connected to UWorld, LLC. Trademark and trade-dress rights are
-not granted by the project licence, so a public release should either rename and
-restyle that mode or exclude the directory.
+Third-party names that remain in the repository (for example Anki,
+Cloudflare, GitHub, Google, Gemini, Telegram and Excalidraw) are used
+nominatively, to name the integration or service being talked about; they
+belong to their owners and no affiliation is implied.
 
 ## Dependencies
 

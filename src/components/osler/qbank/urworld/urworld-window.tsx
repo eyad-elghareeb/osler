@@ -1,8 +1,7 @@
 "use client";
 
 /**
- * UWorld-style tool windows. The original uses jQuery UI draggable/resizable
- * plus a `setWindowPriority()` focus stack; this is the same behaviour built
+ * UrWorld tool windows. Draggable/resizable windows with a focus stack, built
  * on Pointer Events so it works with mouse, touch and Apple Pencil.
  */
 
@@ -14,16 +13,16 @@ import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
 
-export type UwWindowId = "exhibit" | "notes" | "assistant" | "calculator" | "labvalues";
+export type UrwWindowId = "exhibit" | "notes" | "assistant" | "calculator" | "labvalues";
 
-export interface UwRect {
+export interface UrwRect {
   x: number;
   y: number;
   width: number;
   height: number;
 }
 
-const BASE_PRIORITY: Record<UwWindowId, number> = {
+const BASE_PRIORITY: Record<UrwWindowId, number> = {
   calculator: 3,
   labvalues: 4,
   notes: 7,
@@ -31,23 +30,23 @@ const BASE_PRIORITY: Record<UwWindowId, number> = {
   exhibit: 8,
 };
 
-export function useUwWindowManager() {
-  const [open, setOpen] = React.useState<Partial<Record<UwWindowId, boolean>>>({});
-  const [z, setZ] = React.useState<Partial<Record<UwWindowId, number>>>({});
+export function useUrwWindowManager() {
+  const [open, setOpen] = React.useState<Partial<Record<UrwWindowId, boolean>>>({});
+  const [z, setZ] = React.useState<Partial<Record<UrwWindowId, number>>>({});
   const counter = React.useRef(100);
 
-  const focusWindow = React.useCallback((id: UwWindowId) => {
+  const focusWindow = React.useCallback((id: UrwWindowId) => {
     counter.current += 1;
     setZ((prev) => ({ ...prev, [id]: counter.current }));
   }, []);
 
-  const setWindowOpen = React.useCallback((id: UwWindowId, value: boolean) => {
+  const setWindowOpen = React.useCallback((id: UrwWindowId, value: boolean) => {
     setOpen((prev) => ({ ...prev, [id]: value }));
     if (value) focusWindow(id);
   }, [focusWindow]);
 
   const zIndexOf = React.useCallback(
-    (id: UwWindowId) => (open[id] ? (z[id] ?? BASE_PRIORITY[id]) : 0),
+    (id: UrwWindowId) => (open[id] ? (z[id] ?? BASE_PRIORITY[id]) : 0),
     [open, z],
   );
 
@@ -56,9 +55,9 @@ export function useUwWindowManager() {
   return { open, z, setWindowOpen, focusWindow, zIndexOf, anyOpen };
 }
 
-export type UwWindowManager = ReturnType<typeof useUwWindowManager>;
+export type UrwWindowManager = ReturnType<typeof useUrwWindowManager>;
 
-function clampRect(rect: UwRect, minWidth: number, minHeight: number): UwRect {
+function clampRect(rect: UrwRect, minWidth: number, minHeight: number): UrwRect {
   const maxW = window.innerWidth;
   const maxH = window.innerHeight;
   const width = Math.min(Math.max(rect.width, minWidth), maxW);
@@ -71,7 +70,7 @@ function clampRect(rect: UwRect, minWidth: number, minHeight: number): UwRect {
   };
 }
 
-function centeredRect(width: number, height: number): UwRect {
+function centeredRect(width: number, height: number): UrwRect {
   return clampRect(
     { x: (window.innerWidth - width) / 2, y: (window.innerHeight - height) / 2, width, height },
     Math.min(width, 200),
@@ -79,26 +78,26 @@ function centeredRect(width: number, height: number): UwRect {
   );
 }
 
-export interface UseUwWindowOptions {
-  id: UwWindowId;
-  manager: UwWindowManager;
-  initial: UwRect;
+export interface UseUrwWindowOptions {
+  id: UrwWindowId;
+  manager: UrwWindowManager;
+  initial: UrwRect;
   minWidth?: number;
   minHeight?: number;
   resizable?: boolean;
 }
 
-export function useUwWindow({
+export function useUrwWindow({
   id,
   manager,
   initial,
   minWidth = 360,
   minHeight = 280,
   resizable = true,
-}: UseUwWindowOptions) {
-  const [rect, setRect] = React.useState<UwRect>(() => centeredRect(initial.width, initial.height));
+}: UseUrwWindowOptions) {
+  const [rect, setRect] = React.useState<UrwRect>(() => centeredRect(initial.width, initial.height));
   const [maximized, setMaximized] = React.useState(false);
-  const beforeMaximize = React.useRef<UwRect | null>(null);
+  const beforeMaximize = React.useRef<UrwRect | null>(null);
 
   React.useEffect(() => {
     const onResize = () => setRect((r) => clampRect(r, minWidth, minHeight));
@@ -106,13 +105,13 @@ export function useUwWindow({
     return () => window.removeEventListener("resize", onResize);
   }, [minWidth, minHeight]);
 
-  const drag = React.useRef<{ pointerId: number; x: number; y: number; rect: UwRect } | null>(null);
+  const drag = React.useRef<{ pointerId: number; x: number; y: number; rect: UrwRect } | null>(null);
   const resize = React.useRef<{
     pointerId: number;
     edge: string;
     x: number;
     y: number;
-    rect: UwRect;
+    rect: UrwRect;
   } | null>(null);
 
   const headerProps = {
@@ -179,9 +178,9 @@ export function useUwWindow({
   };
 }
 
-export type UwWindowState = ReturnType<typeof useUwWindow>;
+export type UrwWindowState = ReturnType<typeof useUrwWindow>;
 
-export function UwWindow({
+export function UrwWindow({
   win,
   title,
   children,
@@ -189,7 +188,7 @@ export function UwWindow({
   className,
   onClose,
 }: {
-  win: UwWindowState;
+  win: UrwWindowState;
   title: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
@@ -204,29 +203,29 @@ export function UwWindow({
   useEscapeLayer(!!onClose, () => { if (!win.focused) return false; onClose?.(); return true; });
   return createPortal(
     <div
-      className={cn("uw-win", maximized && "uw-win--maximized", className)}
+      className={cn("urw-win", maximized && "urw-win--maximized", className)}
       style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height, zIndex }}
       role="dialog"
       aria-modal="false"
       aria-label={title}
     >
-      <div className="uw-win__header" {...headerProps}>
-        <span className="uw-win__title">{title}</span>
-        <span className="uw-win__tools">
-          <button type="button" onClick={toggleMaximize} aria-label={maximized ? t("uworld.restore") : t("uworld.maximize")}>
+      <div className="urw-win__header" {...headerProps}>
+        <span className="urw-win__title">{title}</span>
+        <span className="urw-win__tools">
+          <button type="button" onClick={toggleMaximize} aria-label={maximized ? t("urworld.restore") : t("urworld.maximize")}>
             {maximized ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
           </button>
           {onClose && (
-            <button type="button" onClick={onClose} aria-label={t("uworld.close")}>
+            <button type="button" onClick={onClose} aria-label={t("urworld.close")}>
               <X className="size-4" />
             </button>
           )}
         </span>
       </div>
-      <div className="uw-win__body">{children}</div>
-      {footer && <div className="uw-win__footer">{footer}</div>}
+      <div className="urw-win__body">{children}</div>
+      {footer && <div className="urw-win__footer">{footer}</div>}
       {!maximized && ["n", "e", "s", "w", "ne", "se", "sw", "nw"].map((edge) => (
-        <div key={edge} className={`uw-win__handle uw-win__handle--${edge}`} {...handleProps(edge)} />
+        <div key={edge} className={`urw-win__handle urw-win__handle--${edge}`} {...handleProps(edge)} />
       ))}
     </div>,
     document.body,

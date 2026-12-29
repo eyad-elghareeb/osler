@@ -207,7 +207,7 @@ export function QuizSettingsPanel({
           </Section>
         </div>
 
-        {/* Test interface: standard Osler view or the UWorld-style runner.
+        {/* Test interface: standard Osler view or the UrWorld runner.
             Locked during a timed attempt: it swaps the mounted runner. */}
         {!locked("interfaceMode") && (
         <div data-walkthrough="quiz-settings-interface">
@@ -225,11 +225,11 @@ export function QuizSettingsPanel({
                 description={t("qbank.settings.interfaceMode.osler.desc")}
               />
               <LayoutOption
-                active={settings.interfaceMode === "uworld"}
-                onClick={() => { haptic("selection"); update({ interfaceMode: "uworld" }); }}
+                active={settings.interfaceMode === "urworld"}
+                onClick={() => { haptic("selection"); update({ interfaceMode: "urworld" }); }}
                 icon={GraduationCap}
-                label={t("qbank.settings.interfaceMode.uworld")}
-                description={t("qbank.settings.interfaceMode.uworld.desc")}
+                label={t("qbank.settings.interfaceMode.urworld")}
+                description={t("qbank.settings.interfaceMode.urworld.desc")}
               />
             </div>
           </Section>

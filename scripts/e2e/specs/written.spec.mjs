@@ -11,7 +11,7 @@
  * ticking anything. The verdict is recorded in `writtenDrafts[id].evaluation`,
  * which the panel reads and the rail did not. `writtenVerdict()` in
  * `qbank/shared.tsx` now reads it, and every surface that re-exports from there -
- * the rail, the mobile navigator sheet, uworld, the results screen and the
+ * the rail, the mobile navigator sheet, urworld, the results screen and the
  * summary count - follows.
  *
  * These flows drive the path a student actually has without an AI key: the

@@ -1757,7 +1757,7 @@ export interface ExamQuestionSanitized {
   type: ExamItemType;
   question: string;
   images?: unknown;
-  /** UWorld-style exhibits (HTML tables, documents, media, iframes). */
+  /** Exam-style exhibits (HTML tables, documents, media, iframes). */
   exhibits?: unknown;
   /** Absent on written items. */
   options?: string[];
