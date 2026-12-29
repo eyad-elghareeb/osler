@@ -3,7 +3,7 @@
 import * as React from "react";
 import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion";
 import { useRouter } from "next/navigation";
-import { Flag, X, Clock, Play, RotateCcw, ListChecks, Loader2, Timer, FileText, Trash2, Eye, CheckCircle2, Activity, History, ArrowRight, BarChart3, Target, PlayCircle, FileBadge, Hourglass, CircleAlert, Bookmark, ChevronDown } from "lucide-react";
+import { Flag, X, Clock, Play, RotateCcw, ListChecks, Loader2, Timer, FileText, Trash2, Eye, CheckCircle2, Activity, History, ArrowRight, BarChart3, Target, PlayCircle, FileBadge, Hourglass, CircleAlert, Bookmark, ChevronDown, Download } from "lucide-react";
 import { loadContentByUid, loadNodeByUid, ENGINE_META } from "@/lib/osler/content";
 import { toast } from "@/hooks/use-toast";
 import {
@@ -46,6 +46,8 @@ import { useOslerSession } from "@/lib/osler/session-context";
 import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
 import { RECENT_SESSION_PREVIEW_COUNT, TestMode, SessionData, PackEntry, formatTime, formatMs, sessionDurationSec, remapSessionIndexMaps } from "./shared";
 import { formatPercent } from "@/lib/number-format";
+import { AnkiExportDialog } from "@/components/osler/plugins/anki-export-dialog";
+import { ankiExportVisible, type AnkiRef } from "@/lib/osler/plugins";
 
 
 
@@ -203,6 +205,7 @@ export function TrackerTab({
   const [previewReopenSignal, setPreviewReopenSignal] = React.useState(0);
   // Cross-pack sheet for the questions selected in the Wrong & Flagged toolbar.
   const [selectedPreviewOpen, setSelectedPreviewOpen] = React.useState(false);
+  const [ankiExportOpen, setAnkiExportOpen] = React.useState(false);
   const [userResolution, setUserResolution] = React.useState<ProgressResolution>(
     quizSettings.getSync().progressResolution ?? "override",
   );
@@ -1638,6 +1641,17 @@ export function TrackerTab({
                   <FileText className="me-1.5 size-3.5" />
                   {t("qbank.tracker.exportQuestionsPdf")}
                 </Button>
+                {ankiExportVisible() ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => { haptic("light"); setAnkiExportOpen(true); }}
+                    disabled={selectedKeys.size === 0}
+                  >
+                    <Download className="me-1.5 size-3.5" />
+                    {t("anki.export")}
+                  </Button>
+                ) : null}
                 <Button
                   onClick={() => { haptic("selection"); void handleStartReview(); }}
                   disabled={selectedKeys.size === 0 || !onStartCustomSession || reviewStarting}
@@ -1667,6 +1681,16 @@ export function TrackerTab({
               items={selectedPreviewItems}
               selectedKeys={selectedKeys}
               onToggleRecord={toggleSelected}
+            />
+            <AnkiExportDialog
+              open={ankiExportOpen}
+              onOpenChange={setAnkiExportOpen}
+              refs={[...selectedKeys].map((key): AnkiRef => {
+                const split = key.indexOf(":");
+                return { kind: "question", uid: key.slice(0, split), id: key.slice(split + 1) };
+              })}
+              verifyTracker
+              resolution={progressResolution}
             />
           </>
         )}

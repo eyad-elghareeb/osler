@@ -175,7 +175,7 @@ const hrefs = (nav) => [...nav.work, ...nav.system].map((i) => i.href);
   // instance sections (and the AI aliases that deep-link them) stay super-only.
   const settings = read("src/app/admin/settings/page.tsx");
   check("settings System sections are super-only",
-    settings.includes('!["ai", "plan", "paidPlans", "engines", "instance"].includes(s.id) || isSuper'));
+    settings.includes('!["ai", "plan", "paidPlans", "engines", "instance", "plugins"].includes(s.id) || isSuper'));
   check("settings AI section aliases are super-only",
     settings.includes("const aliasLinked = Boolean(aliasTab && isSuper)"));
   // The palette mirrors the same set: systemOnly entries are withheld from a

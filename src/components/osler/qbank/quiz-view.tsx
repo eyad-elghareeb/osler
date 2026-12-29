@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { m as Motion, AnimatePresence, useMotionValue, useTransform, useSpring, useReducedMotion, animate } from "framer-motion";
-import { ChevronLeft, ChevronRight, Flag, Check, X, Clock, Pause, Play, GraduationCap, RotateCcw, ListChecks, Timer, Sparkles, Calculator as CalcIcon, FlaskConical, BookOpen, NotebookPen, Sliders, Eye, Keyboard, Wrench, LogOut, MessageSquareWarning, PanelRightClose, PanelRightOpen, Loader2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Flag, Check, X, Clock, Pause, Play, GraduationCap, RotateCcw, ListChecks, Timer, Sparkles, Calculator as CalcIcon, FlaskConical, BookOpen, NotebookPen, Sliders, Eye, Keyboard, Wrench, LogOut, MessageSquareWarning, PanelRightClose, PanelRightOpen, Loader2, Download } from "lucide-react";
 import { ENGINE_META } from "@/lib/osler/content";
 import { randomId } from "@/lib/osler/random";
 import { toast } from "@/hooks/use-toast";
@@ -55,6 +55,8 @@ import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
 import { WalkthroughDialog, isWalkthroughCompleted, markWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { ArticlePickerDialog, RelatedArticlesStrip } from "./article-picker";
 import { relatedArticlesFor } from "@/lib/osler/related-articles";
+import { AnkiExportDialog } from "@/components/osler/plugins/anki-export-dialog";
+import { ankiExportVisible, type AnkiRef } from "@/lib/osler/plugins";
 
 
 
@@ -363,6 +365,7 @@ export function QuizView({
     [articleTree, isExamMode, q, activeItemProp],
   );
   const [toolsOpen, setToolsOpen] = React.useState(false);
+  const [ankiExportOpen, setAnkiExportOpen] = React.useState(false);
   const [reportOpen, setReportOpen] = React.useState(false);
   const [walkthroughOpen, setWalkthroughOpen] = React.useState(false);
   // Tracks settings panels the SESSION TOUR auto-opened, so the panel is
@@ -2262,6 +2265,9 @@ export function QuizView({
                       title={t("qbank.session.openArticle")}
                     />
                   )}
+                  {!isExamMode && submitted && ankiExportVisible() && (
+                    <ToolButton onClick={() => { haptic("light"); setAnkiExportOpen(true); }} icon={Download} title={t("anki.export")} />
+                  )}
                   <ToolButton onClick={() => setShowShortcuts((s) => !s)} icon={Keyboard} active={showShortcuts} title={t("qbank.session.keyboardShortcuts")} />
                 </div>
 
@@ -2474,6 +2480,13 @@ export function QuizView({
                         />
                       )}
 
+                      {!isExamMode && submitted && ankiExportVisible() && (
+                        <SessionToolRow
+                          icon={Download}
+                          label={t("anki.export")}
+                          onClick={() => { haptic("light"); setToolsOpen(false); setAnkiExportOpen(true); }}
+                        />
+                      )}
                       {!isExamMode && (
                         <div className="mt-1 border-t border-border pt-3 pb-1 px-1">
                           <div className="flex items-center gap-2 px-2 pb-1.5 text-2xs uppercase tracking-wider text-muted-foreground font-medium">
@@ -2681,6 +2694,13 @@ export function QuizView({
         )}
       </AnimatePresence>
 
+      <AnkiExportDialog
+        open={ankiExportOpen && !isExamMode && submitted}
+        onOpenChange={setAnkiExportOpen}
+        refs={q ? [q.d1BankId
+          ? ({ kind: "bank-question", bankId: q.d1BankId, id: q.id } as AnkiRef)
+          : ({ kind: "question", uid: q.sourceUid ?? activeItem.uid, path: q.sourcePath, id: q.id } as AnkiRef)] : []}
+      />
       <ReportTicketDialog open={reportOpen} onOpenChange={setReportOpen} source="qbank" context={reportContext} />
       <WalkthroughDialog
         tour="qbank-session"

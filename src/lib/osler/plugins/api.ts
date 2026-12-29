@@ -1,0 +1,151 @@
+import { cloudApiBlob, cloudApiRequest } from "@/lib/osler/cloud";
+import { readLocal, removeLocal, writeLocal } from "@/lib/osler/local";
+import type {
+  AnkiPreview, AnkiRef, AnkiReservation, AnkiStatus, CatalogEntry, PluginsState,
+} from "./types";
+
+const jsonInit = (method: string, body?: unknown): RequestInit => ({
+  method,
+  ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+});
+
+export function getPluginsState(): Promise<PluginsState> {
+  return cloudApiRequest<PluginsState>("/v1/plugins");
+}
+export function getPluginCatalog(sourceId = "official"): Promise<{ plugins: CatalogEntry[] }> {
+  return cloudApiRequest(`/v1/plugins/catalog?sourceId=${encodeURIComponent(sourceId)}`);
+}
+export function addPluginSource(url: string, name?: string): Promise<{ source: { id: string; url: string; name: string }; plugins: CatalogEntry[] }> {
+  return cloudApiRequest("/v1/plugins/sources", jsonInit("POST", { url, name }));
+}
+export function removePluginSource(sourceId: string): Promise<{ ok: boolean }> {
+  return cloudApiRequest(`/v1/plugins/sources/${encodeURIComponent(sourceId)}`, jsonInit("DELETE"));
+}
+export function previewPlugin(sourceId: string, pluginId: string): Promise<CatalogEntry & { trustAllowed: boolean; revoked: boolean }> {
+  return cloudApiRequest("/v1/plugins/preview", jsonInit("POST", { sourceId, pluginId }));
+}
+export function installPlugin(sourceId: string, entry: CatalogEntry): Promise<{ install: unknown }> {
+  return cloudApiRequest("/v1/plugins/install", jsonInit("POST", {
+    sourceId,
+    pluginId: entry.pluginId,
+    manifestHash: entry.manifestHash,
+    acceptedPermissions: entry.manifest.permissions,
+  }));
+}
+export function setPluginEnabled(pluginId: string, enabled: boolean): Promise<{ install: unknown }> {
+  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}`, jsonInit("PATCH", { enabled }));
+}
+export function uninstallPlugin(pluginId: string): Promise<{ ok: boolean }> {
+  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}`, jsonInit("DELETE", { confirmDeleteData: true }));
+}
+export function checkPluginUpdate(pluginId: string): Promise<any> {
+  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/check-update`, jsonInit("POST", {}));
+}
+export function applyPluginUpdate(pluginId: string, acceptedPermissions: string[]): Promise<any> {
+  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/apply-update`, jsonInit("POST", { acceptedPermissions }));
+}
+export function savePluginSettings(pluginId: string, values: Record<string, unknown>): Promise<any> {
+  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/settings`, jsonInit("PUT", { values }));
+}
+export function runPluginAction(pluginId: string, actionId: string, context: Record<string, unknown> = {}, confirm = false): Promise<any> {
+  return cloudApiRequest(
+    `/v1/plugins/${encodeURIComponent(pluginId)}/actions/${encodeURIComponent(actionId)}`,
+    jsonInit("POST", { context, confirm }),
+  );
+}
+export function listPluginWebhooks(pluginId: string): Promise<any> {
+  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/webhooks`);
+}
+export function createPluginWebhook(pluginId: string, url: string, events: string[]): Promise<any> {
+  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/webhooks`, jsonInit("POST", { url, events }));
+}
+export function deletePluginWebhook(pluginId: string, webhookId: string): Promise<any> {
+  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/webhooks/${encodeURIComponent(webhookId)}`, jsonInit("DELETE"));
+}
+export function testPluginWebhook(pluginId: string, webhookId: string): Promise<any> {
+  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/webhooks/${encodeURIComponent(webhookId)}/test`, jsonInit("POST", {}));
+}
+export function replayPluginDelivery(pluginId: string, deliveryId: string): Promise<any> {
+  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/deliveries/${encodeURIComponent(deliveryId)}/replay`, jsonInit("POST", {}));
+}
+
+/* ── Anki ──────────────────────────────────────────────────────────────── */
+
+export function getAnkiStatus(): Promise<AnkiStatus> {
+  return cloudApiRequest<AnkiStatus>("/v1/anki/status");
+}
+
+export interface AnkiExportRequest {
+  refs: AnkiRef[];
+  verifyTracker?: boolean;
+  resolution?: "override" | "accumulate";
+  existingIdentities?: string[];
+  existingPolicy?: "update" | "copy" | "skip";
+}
+
+export function previewAnkiExport(input: AnkiExportRequest): Promise<AnkiPreview> {
+  return cloudApiRequest<AnkiPreview>("/v1/anki/preview", jsonInit("POST", input));
+}
+export function reserveAnkiExport(input: AnkiExportRequest): Promise<AnkiReservation> {
+  return cloudApiRequest<AnkiReservation>("/v1/anki/reserve", jsonInit("POST", input));
+}
+export function completeAnkiExport(
+  reservationId: string,
+  outcomes: Array<{ identity: string; outcome: string }>,
+  final = true,
+): Promise<any> {
+  return cloudApiRequest(`/v1/anki/reservations/${encodeURIComponent(reservationId)}/complete`, jsonInit("POST", { outcomes, final }));
+}
+export function downloadAnkiApkg(
+  reservationId: string,
+  deckMode: "structure" | "single",
+  deckName?: string,
+): Promise<Blob> {
+  return cloudApiBlob(`/v1/anki/reservations/${encodeURIComponent(reservationId)}/apkg`, jsonInit("POST", { deckMode, deckName }));
+}
+export function fetchAnkiMedia(reservationId: string, filename: string): Promise<Blob> {
+  return cloudApiBlob(`/v1/anki/reservations/${encodeURIComponent(reservationId)}/media/${encodeURIComponent(filename)}`, { method: "GET" });
+}
+
+/* ── Device-local Anki link state ────────────────────────────────────────
+ * Deck names and the connection test live on this device only; they are
+ * never uploaded. The export buttons appear only after the student enables
+ * the link here and (on desktop) a connection test succeeds. */
+export interface AnkiLinkState {
+  enabled: boolean;
+  desktopVerifiedAt: number | null;
+  mobileEnabled: boolean;
+  lastDeck: string | null;
+}
+
+const ANKI_LINK_KEY = "osler-anki-link-v1";
+const DEFAULT_LINK: AnkiLinkState = { enabled: false, desktopVerifiedAt: null, mobileEnabled: false, lastDeck: null };
+
+export function readAnkiLink(): AnkiLinkState {
+  try {
+    const raw = readLocal(ANKI_LINK_KEY);
+    if (!raw) return { ...DEFAULT_LINK };
+    const parsed = JSON.parse(raw) as Partial<AnkiLinkState>;
+    return {
+      enabled: parsed.enabled === true,
+      desktopVerifiedAt: typeof parsed.desktopVerifiedAt === "number" ? parsed.desktopVerifiedAt : null,
+      mobileEnabled: parsed.mobileEnabled === true,
+      lastDeck: typeof parsed.lastDeck === "string" ? parsed.lastDeck : null,
+    };
+  } catch {
+    return { ...DEFAULT_LINK };
+  }
+}
+
+export function writeAnkiLink(state: AnkiLinkState): void {
+  writeLocal(ANKI_LINK_KEY, JSON.stringify(state));
+}
+
+export function clearAnkiLink(): void {
+  removeLocal(ANKI_LINK_KEY);
+}
+
+export function ankiExportVisible(): boolean {
+  const link = readAnkiLink();
+  return link.enabled && (link.desktopVerifiedAt !== null || link.mobileEnabled);
+}
