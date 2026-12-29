@@ -8,7 +8,7 @@
  * without a DOM, which is what scripts/test-admin-nav.mjs does.
  */
 import type { ElementType } from "react";
-import { BarChart3, ClipboardList, CreditCard, FileBadge, FileDown, FileText, Flag, GitBranch, GraduationCap, KeyRound, LayoutDashboard, LifeBuoy, Mail, Megaphone, ScrollText, Settings as SettingsIcon, Share2, Users } from "lucide-react";
+import { BarChart3, ClipboardList, FileBadge, FileDown, FileText, Flag, GitBranch, GraduationCap, KeyRound, LayoutDashboard, LifeBuoy, Mail, Megaphone, ScrollText, Settings as SettingsIcon, Share2, Users } from "lucide-react";
 
 export type NavGate = "content" | "batch" | "instance";
 export type NavGroup = "work" | "system";
@@ -59,9 +59,9 @@ export const ADMIN_NAV: AdminNavEntry[] = [
   { href: "/admin/pipeline", icon: GitBranch, labelKey: "admin.nav.pipeline", gate: "batch", group: "work" },
   { href: "/admin/access", icon: KeyRound, labelKey: "admin.nav.access", gate: "batch", group: "work" },
   { href: "/admin/cohorts", icon: GraduationCap, labelKey: "admin.nav.cohorts", gate: "batch", group: "work" },
-  // A grant is a money path; the Worker confines a batch_admin to their
-  // batches and refuses it to a content_admin. Plans stay read-only there.
-  { href: "/admin/billing", icon: CreditCard, labelKey: "admin.nav.billing", gate: "batch", group: "work" },
+  // No Paid tab (Eyad, 2026-12-29): a pack's lock/price/protection lives
+  // on the pack in Content, unlocking a student lives in Users, and plans
+  // live in Settings. /admin/billing redirects to Content.
   // No Health entry: instance health is a section of the Dashboard now
   // (/admin/health redirects to /admin/dashboard#health). Four read-only
   // rows never justified a tab of their own.
@@ -95,7 +95,7 @@ export function buildAdminNav(
 }
 
 /**
- * مساحة الدفعة doors: the six workspace sections, each mapped to the
+ * مساحة الدفعة doors: the workspace sections, each mapped to the
  * existing scoped surface that already serves it (deep links unchanged).
  * Every other ADMIN_NAV entry stays reachable under "more tools" in the
  * shell — nothing is orphaned, and instance-only doors keep their gate,
@@ -110,7 +110,6 @@ export const WORKSPACE_DOORS: WorkspaceDoor[] = [
   { href: "/admin/dashboard", labelKey: "admin.workspace.overview" },
   { href: "/admin/content", labelKey: "admin.workspace.content" },
   { href: "/admin/users", labelKey: "admin.workspace.students" },
-  { href: "/admin/billing", labelKey: "admin.workspace.paid" },
   { href: "/admin/exams", labelKey: "admin.workspace.exams" },
   { href: "/admin/cohorts", labelKey: "admin.workspace.settings" },
 ];

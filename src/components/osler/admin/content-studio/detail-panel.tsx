@@ -30,8 +30,10 @@ import {
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 import {
   adminApi,
+  type AdminBilling,
   type ContentType,
 } from "@/components/osler/admin/admin-api";
+import { PaidPackSection, packIdOfNode } from "./paid-pack";
 import { r2KeyToWorkerUrl, isImageR2Key, isEpubR2Key, formatBytes } from "@/components/osler/admin/editors/image-upload";
 import { ImageLightbox } from "@/components/osler/admin/image-lightbox";
 import { pdfShelfPath } from "@/lib/osler/pdf-file";
@@ -92,6 +94,12 @@ export interface DetailPanelProps {
   onPublish?: (node: ContentTreeNode) => void;
   onUnpublish?: (node: ContentTreeNode) => void;
   canManage: boolean;
+  /** Paid state for the selected pack, scoped to the active batch. */
+  billing?: AdminBilling | null;
+  cohortId?: string | null;
+  cohortLabel?: string | null;
+  canEditPaid?: boolean;
+  onBillingChange?: (billing: AdminBilling) => void;
   /** A staged publish/discard is in flight — disables the actions that
    *  trigger it so a second click can't fire a concurrent request. */
   busy?: boolean;
@@ -269,6 +277,11 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
         canMoveDown={props.canMoveDown}
         reordering={props.reordering}
         onPublishStaged={props.onPublishStaged}
+        billing={props.billing}
+        cohortId={props.cohortId}
+        cohortLabel={props.cohortLabel}
+        canEditPaid={props.canEditPaid}
+        onBillingChange={props.onBillingChange}
       />
     );
   }
@@ -329,6 +342,19 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
           <R2Preview node={node} />
         </div>
       )}
+
+      {packIdOfNode(node) ? (
+        <div className="max-h-[45%] shrink-0 overflow-y-auto osler-scroll-y">
+          <PaidPackSection
+            packId={packIdOfNode(node)!}
+            cohortId={props.cohortId ?? null}
+            cohortLabel={props.cohortLabel ?? null}
+            billing={props.billing ?? null}
+            canEdit={props.canEditPaid ?? false}
+            onBillingChange={props.onBillingChange ?? (() => {})}
+          />
+        </div>
+      ) : null}
 
       {/* Quick actions: Open, plus the publish-state action when there is
           one, stay visible. Everything else — move, convert, duplicate,
@@ -446,7 +472,7 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
 
 // ── Folder detail ───────────────────────────────────────────────────────────
 
-function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onMoveUp, onMoveDown, canMoveUp, canMoveDown, reordering, onPublishStaged }: {
+function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onMoveUp, onMoveDown, canMoveUp, canMoveDown, reordering, onPublishStaged, billing, cohortId, cohortLabel, canEditPaid, onBillingChange }: {
   node: ContentTreeNode;
   canManage: boolean;
   busy?: boolean;
@@ -459,6 +485,11 @@ function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onMov
   canMoveDown?: (node: ContentTreeNode) => boolean;
   reordering?: boolean;
   onPublishStaged?: (node: ContentTreeNode | ContentTreeNode[]) => void;
+  billing?: AdminBilling | null;
+  cohortId?: string | null;
+  cohortLabel?: string | null;
+  canEditPaid?: boolean;
+  onBillingChange?: (billing: AdminBilling) => void;
 }) {
   const { t } = useI18n();
   const childCount = node.items?.length ?? 0;
@@ -535,6 +566,19 @@ function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onMov
           )}
         </div>
       )}
+
+      {packIdOfNode(node) ? (
+        <div className="-mx-3.5 border-y border-border">
+          <PaidPackSection
+            packId={packIdOfNode(node)!}
+            cohortId={cohortId ?? null}
+            cohortLabel={cohortLabel ?? null}
+            billing={billing ?? null}
+            canEdit={canEditPaid ?? false}
+            onBillingChange={onBillingChange ?? (() => {})}
+          />
+        </div>
+      ) : null}
 
       {/* The weight the Review tab orders by: the folder's own number, and
           each exam's override, set here rather than by hand-editing JSON. */}

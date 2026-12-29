@@ -28,6 +28,8 @@ import { cn } from "@/lib/utils";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 import { NodeIcon, NodeBadges, folderRowCls } from "./ui";
 import { isDraftsFolder } from "./types";
+import { PaidBadge, packIdOfNode } from "./paid-pack";
+import type { AdminBilling } from "@/components/osler/admin/admin-api";
 
 export interface TreeViewProps {
   /** Full category trees to render (category roots at the top). */
@@ -39,10 +41,12 @@ export interface TreeViewProps {
   query: string;
   /** Called when files are dropped on a folder row — stages into that folder. */
   onDropOnFolder?: (e: React.DragEvent, node: ContentTreeNode) => void;
+  billing?: AdminBilling | null;
+  cohortId?: string | null;
   className?: string;
 }
 
-export function TreeView({ roots, selectedIds, onSelect, onOpen, query, onDropOnFolder, className }: TreeViewProps) {
+export function TreeView({ roots, selectedIds, onSelect, onOpen, query, onDropOnFolder, billing, cohortId, className }: TreeViewProps) {
   const { t } = useI18n();
   const [expanded, setExpanded] = React.useState<Set<string>>(new Set());
 
@@ -95,6 +99,8 @@ export function TreeView({ roots, selectedIds, onSelect, onOpen, query, onDropOn
           onSelect={onSelect}
           onOpen={onOpen}
           onDropOnFolder={onDropOnFolder}
+          billing={billing}
+          cohortId={cohortId}
         />
       ))}
     </div>
@@ -113,9 +119,11 @@ interface TreeRowProps {
   onSelect: (node: ContentTreeNode) => void;
   onOpen: (node: ContentTreeNode) => void;
   onDropOnFolder?: (e: React.DragEvent, node: ContentTreeNode) => void;
+  billing?: AdminBilling | null;
+  cohortId?: string | null;
 }
 
-function TreeRow({ node, depth, expanded, selectedIds, searching, onToggle, onSelect, onOpen, onDropOnFolder }: TreeRowProps) {
+function TreeRow({ node, depth, expanded, selectedIds, searching, onToggle, onSelect, onOpen, onDropOnFolder, billing, cohortId }: TreeRowProps) {
   const { t } = useI18n();
   const isFolder = node.kind === "folder";
   const isExpanded = isFolder && (searching || expanded.has(node.id));
@@ -209,6 +217,7 @@ function TreeRow({ node, depth, expanded, selectedIds, searching, onToggle, onSe
             {children.length}
           </span>
         )}
+        <PaidBadge billing={billing ?? null} cohortId={cohortId ?? null} packId={packIdOfNode(node)} />
         {!isFolder && <NodeBadges node={node} variant="compact" />}
       </div>
       {isFolder && isExpanded && children.length > 0 && (
@@ -225,6 +234,8 @@ function TreeRow({ node, depth, expanded, selectedIds, searching, onToggle, onSe
               onSelect={onSelect}
               onOpen={onOpen}
               onDropOnFolder={onDropOnFolder}
+              billing={billing}
+              cohortId={cohortId}
             />
           ))}
         </div>

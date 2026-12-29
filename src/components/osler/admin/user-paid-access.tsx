@@ -3,8 +3,8 @@
 /**
  * Paid items for one student, flipped from their page in Users.
  *
- * The billing screen grants by typing a student id into a form; this is
- * the same money path from the student the admin already opened. Every
+ * This is the one place a student is unlocked (Eyad, 2026-12-29: no Paid
+ * tab — pack locks live in Content, plans in Settings). Every
  * plan and paid pack is a switch, and the scope above the switches says
  * where a flip opens: one cohort, one semester inside it, or everywhere
  * (instance admins only — the Worker refuses a batch_admin anything
@@ -161,6 +161,7 @@ export function UserPaidAccess({
   const packLabels = React.useMemo(() => {
     const options = withConfiguredPacks(catalog, [
       ...(billing?.paidPacks ?? []),
+      ...Object.values(billing?.cohortPaidPacks ?? {}).flat(),
       ...(billing?.plans.flatMap((plan) => plan.packIds ?? []) ?? []),
       ...(access?.entitlements.filter((e) => e.kind === "pack").map((e) => e.item_key) ?? []),
     ]);
@@ -383,7 +384,21 @@ export function UserPaidAccess({
   };
 
   const plans = billing?.plans ?? [];
-  const paidPacks = billing?.paidPacks ?? [];
+  // Packs locked in the chosen batch (plus legacy instance-wide ones).
+  // A namesake locked only in another batch is not sold here, so it is
+  // not offered as an unlock here either.
+  const paidPacks = [
+    ...new Set([
+      ...(billing?.paidPacks ?? []),
+      ...(scopeCohort
+        ? billing?.cohortPaidPacks?.[scopeCohort] ?? []
+        : Object.values(billing?.cohortPaidPacks ?? {}).flat()),
+    ]),
+  ];
+  const packPrice = (packId: string) =>
+    (scopeCohort ? billing?.packPrices?.[`${scopeCohort}|${packId}`] : undefined) ??
+    billing?.packPrices?.[packId] ??
+    "";
 
   return (
     <div
@@ -466,7 +481,7 @@ export function UserPaidAccess({
               <p className="flex-1 text-sm text-muted-foreground">{t("admin.userDetail.paid.empty")}</p>
               {instanceAdmin ? (
                 <Button asChild variant="outline" size="sm" className="min-h-11">
-                  <Link href="/admin/billing">{t("admin.userDetail.paid.openBilling")}</Link>
+                  <Link href="/admin/content">{t("admin.userDetail.paid.openBilling")}</Link>
                 </Button>
               ) : null}
             </div>
@@ -502,7 +517,10 @@ export function UserPaidAccess({
                   </h3>
                   <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
                     {paidPacks.map((packId) =>
-                      itemRow("pack", packId, packLabels.get(packId) ?? packId, [packId]),
+                      itemRow("pack", packId, packLabels.get(packId) ?? packId, [
+                        packId,
+                        ...(packPrice(packId) ? [packPrice(packId)] : []),
+                      ]),
                     )}
                   </div>
                 </div>

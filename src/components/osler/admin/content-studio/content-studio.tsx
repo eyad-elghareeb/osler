@@ -49,8 +49,10 @@ import {
   errText,
   type ContentObject,
   type ContentType,
+  type AdminBilling,
   type AdminCapabilities,
 } from "@/components/osler/admin/admin-api";
+import { useCohortWorkspaceOptional } from "@/components/osler/admin/cohort-workspace";
 import { EmptyState } from "@/components/osler/ui-primitives";
 import { loadCategoryTree } from "@/lib/osler/content";
 
@@ -165,6 +167,17 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   // Drives the "My work" panel: only the caller's own content is theirs to
   // act on, so ownership is read from the identity, not from a prop.
   const identity = useAdminIdentity();
+  // Paid access lives on the pack inside the active batch workspace.
+  const workspace = useCohortWorkspaceOptional();
+  const [billing, setBilling] = React.useState<AdminBilling | null>(null);
+  React.useEffect(() => {
+    if (!capabilities.manageUsers) return;
+    let alive = true;
+    adminApi.billingPlans()
+      .then((res) => { if (alive) setBilling(res.billing); })
+      .catch(() => { /* badges simply stay off; the panel says read-only */ });
+    return () => { alive = false; };
+  }, [capabilities.manageUsers]);
   // Editor shortcuts (pinned + recent) for the category rail.
   const { settings: adminSettings, update: updateAdminSettings } = useAdminSettings();
 
@@ -1213,6 +1226,11 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     onUnpublish: requestBulkConfirm("unpublish"),
     canManage: capabilities.manageUsers,
     busy: actions.publishingStaged,
+    billing,
+    cohortId: workspace?.selected ?? null,
+    cohortLabel: workspace?.label ?? null,
+    canEditPaid: capabilities.manageUsers,
+    onBillingChange: setBilling,
   };
 
   return (
@@ -1404,6 +1422,8 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                   viewMode={viewMode}
                   loading={unifiedLoading}
                   canManage={capabilities.manageUsers}
+                  billing={billing}
+                  cohortId={workspace?.selected ?? null}
                   onDropFiles={handleDropFiles}
                   dropTargetPath={activeFolder}
                   contextActions={contextActions}

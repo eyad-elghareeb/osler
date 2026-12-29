@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The workspace overview: what this batch is, and its six doors.
+ * The workspace overview: what this batch is, and its doors.
  * Every number here is read inside the workspace scope (the seam-bound
  * transport), so a stat can never quietly be another batch's — or every
  * batch's. Instance-wide numbers live in their own labelled section on
@@ -9,7 +9,7 @@
  */
 import * as React from "react";
 import Link from "next/link";
-import { ClipboardList, CreditCard, FileBadge, FileText, GraduationCap, Settings as SettingsIcon, Users } from "lucide-react";
+import { ClipboardList, FileBadge, FileText, GraduationCap, Settings as SettingsIcon, Users } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
@@ -21,7 +21,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 const DOORS = [
   { href: "/admin/content", icon: FileText, labelKey: "admin.workspace.content", descKey: "admin.workspace.contentDesc" },
   { href: "/admin/users", icon: Users, labelKey: "admin.workspace.students", descKey: "admin.workspace.studentsDesc" },
-  { href: "/admin/billing", icon: CreditCard, labelKey: "admin.workspace.paid", descKey: "admin.workspace.paidDesc" },
   { href: "/admin/exams", icon: FileBadge, labelKey: "admin.workspace.exams", descKey: "admin.workspace.examsDesc" },
   { href: "/admin/cohorts", icon: SettingsIcon, labelKey: "admin.workspace.settings", descKey: "admin.workspace.settingsDesc" },
 ] as const;

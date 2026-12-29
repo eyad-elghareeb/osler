@@ -43,6 +43,8 @@ import { STATUS_BADGE, formatSize, formatRelativeTime, findNodeInTree, folderPat
 import { ExplorerContextMenu } from "./explorer-context-menu";
 import { TreeView } from "./tree-view";
 import { NodeIcon, NodeBadges, folderIconCls, folderTileCls, folderRowCls } from "./ui";
+import { PaidBadge, packIdOfNode } from "./paid-pack";
+import type { AdminBilling } from "@/components/osler/admin/admin-api";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -59,6 +61,9 @@ export interface FileExplorerProps {
   viewMode: ViewMode;
   loading?: boolean;
   canManage: boolean;
+  /** Paid state for pack badges, scoped to the active batch. */
+  billing?: AdminBilling | null;
+  cohortId?: string | null;
   /** Files dropped into the explorer's empty area. `targetPath` is the folder
    *  they resolved to (the currently open folder, or a category when dropped
    *  on a category tile). When undefined, the parent opens its upload dialog. */
@@ -113,7 +118,7 @@ export interface ContextMenuActions {
 
 export function FileExplorer({
   items, treeRoots, query, selectedIds, onSelectionChange, onOpen, onOpenFolder,
-  viewMode, loading, canManage, onDropFiles, dropTargetPath,
+  viewMode, loading, canManage, billing, cohortId, onDropFiles, dropTargetPath,
   contextActions, className,
 }: FileExplorerProps) {
   const { t } = useI18n();
@@ -276,6 +281,8 @@ export function FileExplorer({
           {viewMode === "tree" ? (
             <TreeView
               roots={treeRoots}
+              billing={billing}
+              cohortId={cohortId}
               selectedIds={selectedIds}
               onSelect={(node) => {
                 anchorRef.current = -1;
@@ -288,6 +295,8 @@ export function FileExplorer({
           ) : viewMode === "grid" ? (
             <GridView
               items={items}
+              billing={billing}
+              cohortId={cohortId}
               selectedIds={selectedIds}
               onSelectSingle={selectSingle}
               onToggle={toggleInSelection}
@@ -299,6 +308,8 @@ export function FileExplorer({
           ) : (
             <ListView
               items={items}
+              billing={billing}
+              cohortId={cohortId}
               selectedIds={selectedIds}
               onSelectSingle={selectSingle}
               onToggle={toggleInSelection}
@@ -327,6 +338,8 @@ export function FileExplorer({
 
 interface ItemViewProps {
   items: ContentTreeNode[];
+  billing?: AdminBilling | null;
+  cohortId?: string | null;
   selectedIds: Set<string>;
   onSelectSingle: (idx: number, node: ContentTreeNode) => void;
   onToggle: (idx: number, node: ContentTreeNode) => void;
@@ -337,18 +350,26 @@ interface ItemViewProps {
   onDropOnFolder?: (e: React.DragEvent, node: ContentTreeNode) => void;
 }
 
-function GridView({ items, selectedIds, onSelectSingle, onToggle, onSelectRange, onOpenFolder, onOpen, onDropOnFolder }: ItemViewProps) {
+function GridView({ items, billing, cohortId, selectedIds, onSelectSingle, onToggle, onSelectRange, onOpenFolder, onOpen, onDropOnFolder }: ItemViewProps) {
   return (
-    <div className="flex-1 overflow-y-auto osler-scroll-y p-2.5">
+    <div className="flex-1 overflow-y-auto osler-scroll-y p-3">
+      {/* Fixed medium cards (Eyad, 2026-12-29): every card is the same
+          224px track and the row fits as many as the pane allows, instead
+          of a fixed count stretching/shrinking with the view. On a phone
+          narrower than one track plus padding, min(100%,…) keeps a single
+          full-width card rather than overflowing. */}
       <div
         role="listbox"
         aria-multiselectable
-        className="grid [content-visibility:auto] [contain-intrinsic-size:auto_640px] grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6"
+        data-content-card-grid
+        className="grid [content-visibility:auto] [contain-intrinsic-size:auto_640px] grid-cols-[repeat(auto-fill,minmax(min(100%,224px),224px))] justify-start gap-2.5"
       >
         {items.map((node, idx) => (
           <GridTile
             key={node.id}
             node={node}
+            billing={billing}
+            cohortId={cohortId}
             selected={selectedIds.has(node.id)}
             onClick={(e) => {
               if (e.ctrlKey || e.metaKey) onToggle(idx, node);
@@ -366,9 +387,11 @@ function GridView({ items, selectedIds, onSelectSingle, onToggle, onSelectRange,
 }
 
 function GridTile({
-  node, selected, onClick, onDoubleClick, onDropOnFolder,
+  node, billing, cohortId, selected, onClick, onDoubleClick, onDropOnFolder,
 }: {
   node: ContentTreeNode;
+  billing?: AdminBilling | null;
+  cohortId?: string | null;
   selected: boolean;
   onClick: (e: React.MouseEvent) => void;
   onDoubleClick: () => void;
@@ -409,7 +432,7 @@ function GridTile({
       onClick={(e) => { haptic("selection"); onClick(e); }}
       onDoubleClick={() => { haptic("light"); onDoubleClick(); }}
       className={cn(
-        "group relative flex h-28 w-full flex-col justify-between overflow-hidden rounded-xl border p-3 text-start transition-[border-color,box-shadow,background-color,transform,width]",
+        "group relative flex h-28 w-full flex-col justify-between overflow-hidden rounded-xl border p-3 text-start shadow-none transition-[border-color,box-shadow,background-color,transform] hover:-translate-y-px",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         selected
           ? "border-primary/50 bg-primary/10 ring-1 ring-primary/30"
@@ -440,6 +463,7 @@ function GridTile({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          <PaidBadge billing={billing ?? null} cohortId={cohortId ?? null} packId={packIdOfNode(node)} />
           <NodeBadges node={node} variant="compact" />
         </div>
       </div>
@@ -482,7 +506,7 @@ function GridTile({
 
 // ── List view ───────────────────────────────────────────────────────────────
 
-function ListView({ items, selectedIds, onSelectSingle, onToggle, onSelectRange, onOpenFolder, onOpen, onDropOnFolder }: ItemViewProps) {
+function ListView({ items, billing, cohortId, selectedIds, onSelectSingle, onToggle, onSelectRange, onOpenFolder, onOpen, onDropOnFolder }: ItemViewProps) {
   const { t } = useI18n();
   return (
     // On a phone the list keeps name + status and drops size/type/updated
@@ -506,6 +530,8 @@ function ListView({ items, selectedIds, onSelectSingle, onToggle, onSelectRange,
           <ListRow
             key={node.id}
             node={node}
+            billing={billing}
+            cohortId={cohortId}
             selected={selectedIds.has(node.id)}
             onClick={(e) => {
               if (e.ctrlKey || e.metaKey) onToggle(idx, node);
@@ -524,9 +550,11 @@ function ListView({ items, selectedIds, onSelectSingle, onToggle, onSelectRange,
 }
 
 function ListRow({
-  node, selected, onClick, onDoubleClick, onDropOnFolder,
+  node, billing, cohortId, selected, onClick, onDoubleClick, onDropOnFolder,
 }: {
   node: ContentTreeNode;
+  billing?: AdminBilling | null;
+  cohortId?: string | null;
   selected: boolean;
   onClick: (e: React.MouseEvent) => void;
   onDoubleClick: () => void;
@@ -567,7 +595,7 @@ function ListRow({
       onClick={(e) => { haptic("selection"); onClick(e); }}
       onDoubleClick={() => { haptic("light"); onDoubleClick(); }}
       className={cn(
-        "grid h-auto min-h-11 w-full grid-cols-[minmax(0,1fr)_88px] items-center gap-2 rounded-none border-b border-border px-3 py-2 text-start text-xs transition-colors sm:grid-cols-[minmax(0,1fr)_100px_70px_100px_100px]",
+        "grid h-auto min-h-11 w-full grid-cols-[minmax(0,1fr)_88px] items-center gap-2 rounded-none border-b border-border px-3 py-1.5 text-start text-xs transition-colors md:min-h-9 sm:grid-cols-[minmax(0,1fr)_100px_70px_100px_100px]",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40",
         // A row is a SURFACE, not a call to action. Without `variant="ghost"`
         // the default variant's `bg-primary text-primary-foreground` stays in
@@ -600,6 +628,7 @@ function ListRow({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className="truncate text-xs font-semibold text-foreground" title={node.name}>{node.name}</span>
+            <PaidBadge billing={billing ?? null} cohortId={cohortId ?? null} packId={packIdOfNode(node)} />
             <NodeBadges node={node} variant="compact" />
           </div>
           {hasDistinctSlug && (

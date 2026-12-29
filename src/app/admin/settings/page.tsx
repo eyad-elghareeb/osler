@@ -18,6 +18,7 @@ import {
   ArrowLeft,
   ChevronRight,
   Gauge,
+  CreditCard,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { AdminRouteGuard } from "@/components/osler/admin/admin-route-guard";
@@ -62,6 +63,7 @@ import { AdminAiHubSection, type AdminAiTab } from "@/components/osler/admin/adm
 import { EnginesSettingsSection } from "@/components/osler/settings/engines-section";
 import { PlanSettingsSection } from "@/components/osler/settings/plan-section";
 import { InstanceSettingsSection } from "@/components/osler/settings/instance-section";
+import { PaidPlansPanel } from "@/components/osler/admin/paid-plans-panel";
 import { NavigationStack } from "@/components/osler/navigation-stack";
 import { useIsMobile } from "@/hooks/use-mobile";
 import type { LucideIcon } from "lucide-react";
@@ -79,6 +81,7 @@ const SECTIONS: AdminSectionDef[] = [
   { id: "ai", labelKey: "admin.settings.section.ai", descriptionKey: "admin.settings.section.ai.desc", icon: Sparkles },
   { id: "engines", labelKey: "admin.settings.section.engines", descriptionKey: "admin.settings.section.engines.desc", icon: LayoutGrid },
   { id: "plan", labelKey: "admin.settings.section.plan", descriptionKey: "admin.settings.section.plan.desc", icon: Gauge },
+  { id: "paidPlans", labelKey: "admin.settings.section.paidPlans", descriptionKey: "admin.settings.section.paidPlans.desc", icon: CreditCard },
   { id: "instance", labelKey: "admin.settings.section.instance", descriptionKey: "admin.settings.section.instance.desc", icon: ShieldCheck },
   { id: "behavior", labelKey: "admin.settings.section.behavior", descriptionKey: "admin.settings.section.behavior.desc", icon: RotateCcw },
   { id: "about", labelKey: "admin.settings.section.about", descriptionKey: "admin.settings.section.about.desc", icon: Info },
@@ -118,6 +121,10 @@ function renderSection(id: string, aiTab?: AdminAiTab) {
       return <EnginesSettingsSection />;
     case "plan":
       return <PlanSettingsSection />;
+    case "paidPlans":
+      // Plans are instance terms (repricing is the instance admin's);
+      // pack locks live in Content and student unlocks in Users.
+      return <PaidPlansPanel />;
     case "instance":
       // Version and content backups. Reading them is admin-only, and the
       // backup runs on the Worker, so a content admin never sees this.
@@ -161,7 +168,7 @@ function AdminSettingsView() {
     ?? isAdminRole(identity.user.role);
   const sections = React.useMemo(
     () => SECTIONS.filter(
-      (s) => !["ai", "plan", "engines", "instance"].includes(s.id) || isSuper,
+      (s) => !["ai", "plan", "paidPlans", "engines", "instance"].includes(s.id) || isSuper,
     ),
     [isSuper],
   );

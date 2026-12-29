@@ -856,6 +856,8 @@ export const adminApi = {
   // audits every one of these calls.
   billingPlans:    ()                            => req<{ billing: AdminBilling }>("/v1/admin/billing/plans"),
   saveBillingPlans: (billing: AdminBilling)      => req<{ ok: boolean; billing: AdminBilling }>("/v1/admin/billing/plans", "PUT", billing),
+  setPaidPack:     (body: { cohortId: string; packId: string; paid: boolean; priceLabel?: string; protection?: AdminBillingProtection }) =>
+    req<{ ok: boolean; billing: AdminBilling }>("/v1/admin/billing/pack", "POST", body),
   userAccess:      (query: { userId?: string; username?: string; cohortId?: string; semesterId?: string; allScopes?: boolean }) => {
     const params = new URLSearchParams();
     if (query.userId) params.set("userId", query.userId);
@@ -2375,8 +2377,42 @@ export interface AdminBillingProtection {
 
 export interface AdminBilling {
   plans: AdminBillingPlan[];
+  /** Legacy instance-wide paid packs. New locks are cohort-scoped below. */
   paidPacks: string[];
+  /** Packs locked inside one cohort, keyed by cohort id. */
+  cohortPaidPacks: Record<string, string[]>;
+  /** Price label per pack, keyed `cohortId|packId` (or bare packId legacy). */
+  packPrices: Record<string, string>;
+  /** Copy-protection switches per pack, same keying as packPrices. */
+  packProtection: Record<string, AdminBillingProtection>;
   protection: AdminBillingProtection;
+}
+
+/** The paid state of one pack in one cohort, as Content edits it. */
+export interface PaidPackState {
+  paid: boolean;
+  priceLabel: string;
+  protection: AdminBillingProtection;
+  /** True when the lock is the legacy instance-wide list, not this cohort's. */
+  legacy: boolean;
+}
+
+export function paidPackState(
+  billing: AdminBilling | null | undefined,
+  cohortId: string | null | undefined,
+  packId: string,
+): PaidPackState {
+  const fallback: AdminBillingProtection = { blockCopy: true, blockPrint: true, blockSelect: true, blockContextMenu: true };
+  if (!billing) return { paid: false, priceLabel: "", protection: fallback, legacy: false };
+  const key = cohortId ? `${cohortId}|${packId}` : packId;
+  const cohortPaid = cohortId ? (billing.cohortPaidPacks?.[cohortId] ?? []).includes(packId) : false;
+  const legacy = billing.paidPacks.includes(packId);
+  return {
+    paid: cohortPaid || legacy,
+    priceLabel: billing.packPrices?.[key] ?? billing.packPrices?.[packId] ?? "",
+    protection: billing.packProtection?.[key] ?? billing.packProtection?.[packId] ?? billing.protection ?? fallback,
+    legacy: legacy && !cohortPaid,
+  };
 }
 
 export interface AdminEntitlement {
