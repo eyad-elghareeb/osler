@@ -98,6 +98,8 @@ for (const key of ["plugins.perm.content.read", "plugins.perm.ai.provider", "plu
   assert.match(ar, new RegExp(`"${key.replace(/\./g, "\\.")}":`));
 }
 assert.match(pluginApi, /export function getPluginData/);
+assert.match(pluginApi, /export function putPluginData/);
+assert.match(pluginApi, /export function deletePluginData/);
 assert.match(pluginApi, /export function readPluginContent/);
 assert.match(pluginApi, /confirmUpdate: true/);
 
