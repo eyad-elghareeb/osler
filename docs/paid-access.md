@@ -12,6 +12,20 @@ the admin panel's deferred sections to auto-load on arrival; that flag
 reaches signed-in staff only, as `instance.paidPlan` on
 `GET /v1/admin/me`, and grants nobody any content access.
 
+## Where the controls live (2026-12-29)
+
+There is no Paid tab. A pack's lock, price label and copy-protection
+switches live on the pack itself in Content, inside the batch workspace:
+locking writes `worker.billing.cohortPaidPacks[cohortId]` (plus
+`packPrices["cohortId|packId"]` and `packProtection[...]`), so a namesake
+pack in another batch stays open and unpriced there. The legacy
+instance-wide `paidPacks` list still locks everywhere. Unlocking a student
+is the paid-access section on their page in Users; the plan catalogue is
+the super-only Paid plans section in Settings. MCP mirrors the same three
+surfaces (`list_paid_packs`/`set_paid_pack`, `grant_paid_access`/
+`list_paid_access`/`revoke_paid_access`), confined to the caller's managed
+batches and to a named workspace.
+
 ## The honest part: screenshots
 
 On the open web, capture of text and PDF cannot be prevented. The browser APIs

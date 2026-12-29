@@ -19,6 +19,7 @@
 // so the relay is a wire-up rather than a second design.
 
 import type { Funding } from "./contract.ts";
+import aiModels from "../../../config/ai-models.json";
 
 // The frame translation lives in the main worker so its relay can use the same
 // code (that package's tsconfig cannot import from here; see the header of the
@@ -69,58 +70,8 @@ export interface VoiceModelEntry {
   transport: VoiceTransport;
 }
 
-// Gemini Live models, mirroring `src/lib/osler/gemini-models.ts` the same way
-// the chat catalog mirrors the app's model list. Audio rates are Google's:
-// 16 kHz in, 24 kHz out, on every one of them.
-const GEMINI_LIVE = (model: string, label: string, id = `google/${model}`): VoiceModelEntry => ({
-  id,
-  provider: "google",
-  model,
-  label,
-  inputRate: 16_000,
-  outputRate: 24_000,
-  voices: ["Charon", "Aoede"],
-  transcripts: "opt-in",
-  // $0.005/min audio in + $0.018/min audio out, rounded up to the micro.
-  priceMicrosPerMin: 23_000,
-  // Relayed: the browser connects to our worker, which holds the provider
-  // socket. Instance-funded voice has to be closable, and a credential handed
-  // to the browser cannot be taken back.
-  transport: "relay",
-});
-
-/** GPT-Live, priced and shaped from OpenAI's own pages (read 21 Dec 2026).
- *  The video rate is $0.07/minute; video is not wired, so it is recorded here
- *  and nowhere else. Voices: `marin` is the one the provider's own examples use;
- *  the list is short because it is the list we have seen, not the list that
- *  exists. */
-const OPENAI_LIVE_ENTRY: VoiceModelEntry = {
-  id: "openai/gpt-live-1.2",
-  provider: "openai",
-  model: "gpt-live-1.2",
-  label: "GPT-Live-1.2",
-  // PCM16 at 24 kHz in both directions, per the provider's own example.
-  inputRate: 24_000,
-  outputRate: 24_000,
-  voices: ["marin"],
-  // Transcript deltas arrive on every session; there is no opt-in flag.
-  transcripts: "always",
-  // $0.05/minute active audio. With video it is $0.07.
-  priceMicrosPerMin: 50_000,
-  // Relayed: the project key cannot be handed to a browser, so our worker holds
-  // the socket exactly as it does for Gemini.
-  transport: "relay",
-};
-
-export const VOICE_CATALOG: readonly VoiceModelEntry[] = [
-  GEMINI_LIVE("gemini-4-live", "Gemini 4 Live"),
-  GEMINI_LIVE("gemini-4-live-translate", "Gemini 4 Live Translate"),
-  GEMINI_LIVE("gemini-3.8-live", "Gemini 3.8 Live"),
-  GEMINI_LIVE("gemini-3.8-live-extended-thinking", "Gemini 3.8 Live Extended Thinking"),
-  GEMINI_LIVE("gemini-3.1-flash-live-preview", "Gemini 3.1 Flash Live"),
-  GEMINI_LIVE("gemini-2.5-flash-native-audio-preview-12-2025", "Gemini 2.5 Flash Native Audio"),
-  OPENAI_LIVE_ENTRY,
-];
+// Rows live in config/ai-models.json beside the chat catalog.
+export const VOICE_CATALOG: readonly VoiceModelEntry[] = aiModels.voice as VoiceModelEntry[];
 
 export const DEFAULT_VOICE_MODEL = "google/gemini-4-live";
 
