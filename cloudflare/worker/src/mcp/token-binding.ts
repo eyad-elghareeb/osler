@@ -31,10 +31,19 @@ export function toolPermissionGroup(toolName: string): TokenPermissionGroup {
   if (/question_flag/.test(toolName)) return "flags";
   if (/question_bank|bank_question/.test(toolName)) return "banks";
   if (/social_card/.test(toolName)) return "social";
-  if (/cohort|semester|staff_grant/.test(toolName)) return "cohorts";
+  // `grant_staff` does not contain "staff_grant" (its sibling
+  // `revoke_staff_grant` does): without naming it, a content-only
+  // bound token could appoint batch/content admins.
+  if (/cohort|semester|staff/.test(toolName)) return "cohorts";
   if (/paid/.test(toolName)) return "paid";
-  if (/user|invite|access_request/.test(toolName)) return "people";
-  if (/exam|grading/.test(toolName)) return "exams";
+  // Support tickets carry reporter identity and a reply channel, so
+  // they ride with people: `list_tickets`/`get_ticket` must not fall
+  // through to "read", nor `update_ticket` to "content".
+  if (/user|invite|access_request|ticket/.test(toolName)) return "people";
+  // `grade_attempt`/`import_grades` name neither "exam" nor
+  // "grading": without them, a content-only token could score and
+  // re-release exam attempts.
+  if (/exam|grad/.test(toolName)) return "exams";
   if (/config|audit|analytics|js_errors|instance_overview|publish_batch|mcp_approval/.test(toolName)) return "system";
   if (/^(list|get|search|read|validate|parse|verify|download|export|sync_state|sync_read|tracker_summary|notes_search|content_search|question_read|attempt_summary|curriculum_read)/.test(toolName)) return "read";
   return "content";
