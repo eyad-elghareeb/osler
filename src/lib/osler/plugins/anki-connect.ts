@@ -22,6 +22,7 @@ export async function ankiInvoke<T = any>(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let response: Response;
+  let payload: { result?: T; error?: unknown } | null;
   try {
     response = await fetch(ANKI_CONNECT_URL, {
       method: "POST",
@@ -29,14 +30,19 @@ export async function ankiInvoke<T = any>(
       body: JSON.stringify({ action, version: 6, params }),
       signal: controller.signal,
     });
+    // Read the body inside the same deadline: clearing the timer when the
+    // headers arrive let a stalled body hang the export forever.
+    payload = await response.json().catch(() => null) as { result?: T; error?: unknown } | null;
   } catch {
     throw new AnkiConnectError("AnkiConnect is not responding. Open Anki Desktop and try again.", true);
   } finally {
     clearTimeout(timer);
   }
-  const payload = await response.json().catch(() => null) as { result?: T; error?: string | null } | null;
-  if (!payload || payload.error) {
-    throw new AnkiConnectError(payload?.error || `AnkiConnect answered ${response.status}`);
+  if (!response.ok || !payload || payload.error) {
+    const detail = typeof payload?.error === "string" && payload.error
+      ? payload.error
+      : `AnkiConnect answered ${response.status}`;
+    throw new AnkiConnectError(detail);
   }
   return payload.result as T;
 }
@@ -64,7 +70,8 @@ const MODEL_FIELDS: Record<AnkiNote["model"], string[]> = {
 };
 
 export async function ensureAnkiModels(models: { mcq: AnkiModelDef; written: AnkiModelDef }): Promise<void> {
-  const existing = await ankiInvoke<string[]>("modelNames");
+  const existingResult = await ankiInvoke<string[]>("modelNames");
+  const existing = Array.isArray(existingResult) ? existingResult : [];
   const defs: Array<{ name: string; fields: string[]; css: string; templates: Array<{ name: string; qfmt: string; afmt: string }>; isCloze?: boolean }> = [
     { name: models.mcq.name, fields: models.mcq.fields, css: models.mcq.css, templates: models.mcq.templates },
     { name: models.written.name, fields: models.written.fields, css: models.written.css, templates: models.written.templates },
@@ -79,7 +86,8 @@ export async function ensureAnkiModels(models: { mcq: AnkiModelDef; written: Ank
   ];
   for (const def of defs) {
     if (existing.includes(def.name)) {
-      const fields = await ankiInvoke<string[]>("modelFieldNames", { modelName: def.name });
+      const fieldsResult = await ankiInvoke<string[]>("modelFieldNames", { modelName: def.name });
+      const fields = Array.isArray(fieldsResult) ? fieldsResult : [];
       const same = fields.length === def.fields.length && fields.every((f, i) => f === def.fields[i]);
       if (!same) {
         // Never overwrite a note type the student may have edited.
@@ -127,15 +135,15 @@ export async function findExistingNotes(
       const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
       query = `tag:osler-id-${hash.slice(0, 24)}`;
     }
-    let ids: number[] = [];
-    try {
-      ids = await ankiInvoke<number[]>("findNotes", { query });
-    } catch {
-      ids = [];
-    }
-    if (!ids?.length) { out.set(item.identity, []); continue; }
-    const infos = await ankiInvoke<any[]>("notesInfo", { notes: ids.slice(0, 20) });
-    out.set(item.identity, (infos ?? []).map((info) => ({
+    // Fail closed: reading a lookup error as "not in Anki yet" turns an
+    // update/skip export into duplicates. The dialog's preview load may
+    // hide the existing count on error, but the export itself must stop.
+    const idsResult = await ankiInvoke<number[]>("findNotes", { query });
+    const ids = Array.isArray(idsResult) ? idsResult.filter((id) => Number.isFinite(Number(id))) : [];
+    if (!ids.length) { out.set(item.identity, []); continue; }
+    const infosResult = await ankiInvoke<any[]>("notesInfo", { notes: ids.slice(0, 20) });
+    const infos = Array.isArray(infosResult) ? infosResult : [];
+    out.set(item.identity, infos.map((info) => ({
       noteId: Number(info.noteId),
       modelName: String(info.modelName ?? ""),
       fields: Object.fromEntries(
@@ -186,12 +194,15 @@ export async function exportNotesToAnkiConnect(input: {
     try {
       for (const media of note.media) {
         if (storedMedia.has(media.filename)) continue;
-        storedMedia.add(media.filename);
         const blob = await input.fetchMedia(media.filename);
         await ankiInvoke("storeMediaFile", {
           filename: media.filename,
           data: base64FromBuffer(await blob.arrayBuffer()),
         }, 30_000);
+        // Only remember it once AnkiConnect has it. Marking it first made
+        // every later note sharing the file skip the retry and export a
+        // reference to media that was never stored.
+        storedMedia.add(media.filename);
       }
       const deckName = input.deckForNote(note);
       const modelName = MODEL_NAMES[note.model];
@@ -202,15 +213,22 @@ export async function exportNotesToAnkiConnect(input: {
         outcomes.push({ identity: note.identity, outcome: "skipped" });
       } else if (found.length && input.policy === "update") {
         const target = found[0];
+        if (target.modelName !== modelName) {
+          throw new AnkiConnectError(
+            `The existing note for this card uses the "${target.modelName || "unknown"}" note type, not "${modelName}". Rename or fix it in Anki, then try again.`,
+          );
+        }
         // Preserve the student's own notes field and tags; only Osler
-        // fields are refreshed, scheduling is untouched.
+        // fields are refreshed, scheduling is untouched. Tag/deck errors
+        // fail this note so a retry can finish the update instead of the
+        // export reporting a clean update that only half landed.
         if ("PersonalNotes" in fields) fields.PersonalNotes = target.fields.PersonalNotes ?? "";
         await ankiInvoke("updateNoteFields", { note: { id: target.noteId, fields } });
         if (note.tags.length) {
-          await ankiInvoke("addTags", { notes: [target.noteId], tags: note.tags.join(" ") }).catch(() => undefined);
+          await ankiInvoke("addTags", { notes: [target.noteId], tags: note.tags.join(" ") });
         }
         if (target.cards.length) {
-          await ankiInvoke("changeDeck", { cards: target.cards, deck: deckName }).catch(() => undefined);
+          await ankiInvoke("changeDeck", { cards: target.cards, deck: deckName });
         }
         outcomes.push({ identity: note.identity, outcome: "updated" });
       } else {

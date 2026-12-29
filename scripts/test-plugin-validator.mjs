@@ -1,11 +1,18 @@
 #!/usr/bin/env node
-/** Plugin manifest validator contract: example validates, bad input refuses. */
+/**
+ * Plugin manifest validator contract: example validates, bad input refuses.
+ *
+ * CLAIM: runs: scripts/validate-plugin-manifest.mjs on the example source,
+ * a bad manifest, --help and no arguments.
+ */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+
+const CLAIM = "runs: scripts/validate-plugin-manifest.mjs on the example source, a bad manifest, --help and no arguments";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = join(ROOT, "scripts", "validate-plugin-manifest.mjs");

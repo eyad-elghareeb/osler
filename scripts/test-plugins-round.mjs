@@ -1,0 +1,85 @@
+#!/usr/bin/env node
+/**
+ * Round guard for the plugin/Anki surfaces that have no component harness:
+ * consent must bind to the manifest the student actually reviewed, webhook
+ * secrets/drafts stay on their own plugin card, and AnkiConnect export must
+ * fail closed instead of duplicating notes or referencing missing media.
+ *
+ * CLAIM: source: plugins-section.tsx, anki-export-dialog.tsx,
+ * anki-connect.ts, plugins/api.ts and the i18n files contain the consent,
+ * webhook-scoping, fail-closed and .apkg-independence facts named below.
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const CLAIM = "source: plugins-section.tsx, anki-export-dialog.tsx, anki-connect.ts, plugins/api.ts and the i18n files contain the consent, webhook-scoping, fail-closed and .apkg-independence facts named below";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const read = (path) => readFileSync(join(ROOT, path), "utf8");
+
+const settings = read("src/components/osler/settings/plugins-section.tsx");
+assert.match(settings, /fresh\.manifestHash !== consent\.manifestHash/);
+assert.match(settings, /setConsent\(fresh\)/);
+assert.match(settings, /installPlugin\(consent\.sourceId, consent\)/);
+assert.doesNotMatch(settings, /manifestHash: fresh\.manifestHash, manifest: fresh\.manifest/);
+assert.match(settings, /webhookSecrets\[install\.pluginId\]/);
+assert.match(settings, /webhookUrls\[install\.pluginId\]/);
+assert.doesNotMatch(settings, /const \[webhookSecret, setWebhookSecret\]/);
+
+const en = read("src/lib/osler/i18n/en.ts");
+const ar = read("src/lib/osler/i18n/ar.ts");
+assert.match(en, /"plugins\.manifestChanged":/);
+assert.match(ar, /"plugins\.manifestChanged":/);
+
+const ankiConnect = read("src/lib/osler/plugins/anki-connect.ts");
+// The timeout covers reading the body too, not only response headers.
+assert.match(ankiConnect, /payload = await response\.json\(\)[\s\S]*?finally \{\s*clearTimeout\(timer\);/);
+assert.match(ankiConnect, /if \(!response\.ok \|\| !payload \|\| payload\.error\)/);
+// Existing-note lookup is what makes update/skip safe; an error there must
+// not be read as "no existing note" and turn into a duplicate.
+assert.doesNotMatch(ankiConnect, /catch \{\s*ids = \[\];\s*\}/);
+// Media is only remembered after AnkiConnect stored it, so a later note
+// sharing the file retries instead of referencing a missing attachment.
+assert.match(
+  ankiConnect,
+  /await ankiInvoke\("storeMediaFile"[\s\S]*?storedMedia\.add\(media\.filename\);/,
+);
+assert.doesNotMatch(
+  ankiConnect,
+  /storedMedia\.add\(media\.filename\);\s*const blob = await input\.fetchMedia/,
+);
+// An identity found under another note type is not an update target, and
+// tag/deck failures are reported instead of counted as a clean update.
+assert.match(ankiConnect, /target\.modelName !== modelName/);
+assert.doesNotMatch(ankiConnect, /addTags[\s\S]*?\.catch\(\(\) => undefined\)/);
+assert.doesNotMatch(ankiConnect, /changeDeck[\s\S]*?\.catch\(\(\) => undefined\)/);
+
+const dialog = read("src/components/osler/plugins/anki-export-dialog.tsx");
+// Completion is per reservation: an earlier batch's failure must not mark
+// every later, successful batch as failed.
+assert.match(dialog, /const batchFailed = outcomes\.filter/);
+assert.match(dialog, /completeAnkiExport\(reservation\.reservationId, outcomes, batchFailed === 0\)/);
+
+// .apkg is independent of AnkiConnect: export entries are not gated on a
+// connection test or a Settings switch, the dialog installs/enables the
+// official plugin inline when needed, the optional desktop probe does not
+// hold the loading state, desktop sends preflight before reserving quota,
+// and the download anchor is attached so mobile browsers honour it.
+const pluginApi = read("src/lib/osler/plugins/api.ts");
+assert.match(pluginApi, /export function ankiExportVisible\(\): boolean \{\s*return true;\s*\}/);
+assert.doesNotMatch(pluginApi, /link\.enabled && \(link\.desktopVerifiedAt/);
+assert.match(dialog, /errorCode === "anki_not_enabled"/);
+assert.match(dialog, /previewPlugin\("official", "osler\.anki"\)/);
+assert.match(dialog, /installPlugin\("official", entry\)/);
+assert.match(dialog, /setLoading\(false\);[\s\S]*?if \(next && readAnkiLink\(\)\.desktopVerifiedAt\)/);
+assert.match(dialog, /const tested = await testAnkiConnect\(\)[\s\S]*?for \(const batch of preview\.batches\)/);
+assert.match(dialog, /document\.body\.appendChild\(anchor\);\s*anchor\.click\(\);\s*anchor\.remove\(\);/);
+assert.match(dialog, /const refsKey = JSON\.stringify\(refs\);/);
+assert.match(dialog, /\}, \[refsKey, verifyTracker, resolution, t\]\);/);
+assert.doesNotMatch(settings, /anki\.enableLink|anki\.enableMobile/);
+const quizView = read("src/components/osler/qbank/quiz-view.tsx");
+assert.match(quizView, /title=\{t\("anki\.export"\)\}\s*disabled=\{!submitted\}/);
+
+console.log("OK  - plugin consent, webhook scoping and AnkiConnect fail-closed guards");

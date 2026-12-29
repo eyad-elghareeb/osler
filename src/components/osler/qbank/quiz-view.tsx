@@ -2265,8 +2265,16 @@ export function QuizView({
                       title={t("qbank.session.openArticle")}
                     />
                   )}
-                  {!isExamMode && submitted && ankiExportVisible() && (
-                    <ToolButton onClick={() => { haptic("light"); setAnkiExportOpen(true); }} icon={Download} title={t("anki.export")} />
+                  {!isExamMode && ankiExportVisible() && (
+                    // Always in the bar (disabled until reveal) so the
+                    // tools row does not grow and shift when the answer
+                    // lands; the dialog itself stays gated on submitted.
+                    <ToolButton
+                      onClick={() => { haptic("light"); setAnkiExportOpen(true); }}
+                      icon={Download}
+                      title={t("anki.export")}
+                      disabled={!submitted}
+                    />
                   )}
                   <ToolButton onClick={() => setShowShortcuts((s) => !s)} icon={Keyboard} active={showShortcuts} title={t("qbank.session.keyboardShortcuts")} />
                 </div>
