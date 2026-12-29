@@ -39,7 +39,7 @@ import { verifyGuestToken, verifyMediaToken, guestTokenFromRequest, mediaTokenFr
 import { normalizeCohortId, normalizeSemesterId, scopeFromPath } from "./cohort-context";
 import { DEFAULT_COHORT, cohortClaimMatches, studentCohortAllowed } from "./tenant";
 import { billingSettings } from "./worker-plan";
-import { isPaidPack, packIdFromContentPath, readEntitlementsForUser, resolveAccess, type BillingSettings, type EntitlementRow } from "./entitlements";
+import { hasPaidPacks, isPaidPack, packIdFromContentPath, paidPackIds, readEntitlementsForUser, resolveAccess, type BillingSettings, type EntitlementRow } from "./entitlements";
 import { isStaffRole } from "./roles";
 
 /** Re-exported from `roles.ts`, where the role set is declared once. The
@@ -317,9 +317,10 @@ export async function packAccessFor(args: {
   request?: Request;
 }): Promise<PackAccess> {
   const billing = args.billing ?? billingSettings();
-  if (!billing.paidPacks.length) return OPEN_ACCESS;
+  if (!hasPaidPacks(billing)) return OPEN_ACCESS;
   const packId = packIdFromContentPath(args.contentPath);
-  if (!isPaidPack(billing, packId)) return { packId, paid: false, allowed: true };
+  const cohortId = args.scope?.cohortId ?? args.reader.cohort;
+  if (!isPaidPack(billing, packId, cohortId)) return { packId, paid: false, allowed: true };
   if (args.reader.kind === "staff") return { packId, paid: true, allowed: true };
   if (!args.reader.userId) return { packId, paid: true, allowed: false, ...PACK_NEEDS_ACCOUNT };
   const reader = scopedReader(args.reader, args.scope);
@@ -348,13 +349,14 @@ export async function blockedPacksFor(args: {
   request?: Request;
 }): Promise<Set<string>> {
   const billing = args.billing ?? billingSettings();
-  if (!billing.paidPacks.length) return new Set();
+  if (!hasPaidPacks(billing)) return new Set();
   if (args.reader.kind === "staff") return new Set();
-  if (!args.reader.userId) return new Set(billing.paidPacks);
+  const cohortPacks = paidPackIds(billing, args.scope?.cohortId ?? args.reader.cohort);
+  if (!args.reader.userId) return new Set(cohortPacks);
   const reader = scopedReader(args.reader, args.scope);
   const rows = await readEntitlementsForRequest({ db: args.db, userId: reader.userId as string, cohort: reader.cohort, semester: reader.semester ?? null, request: args.request });
   const access = resolveAccess(rows, billing, args.nowMs ?? Date.now());
-  return new Set(billing.paidPacks.filter((packId) => !access.packs.has(packId)));
+  return new Set(cohortPacks.filter((packId) => !access.packs.has(packId)));
 }
 
 /* ───────────────────────────── list-shaped answers ───────────────────────── */
@@ -600,7 +602,7 @@ export function paidGuardBucket(
   },
 ): R2Bucket {
   const billing = args.billing ?? billingSettings();
-  if (!billing.paidPacks.length) return bucket;
+  if (!hasPaidPacks(billing)) return bucket;
   // Resolved at most once per request, and only if a paid key is actually
   // touched: a request that never reads content pays nothing.
   let allowed: Promise<Set<string> | null> | null = null;
@@ -617,7 +619,7 @@ export function paidGuardBucket(
   };
   const denied = async (key: string): Promise<boolean> => {
     const packId = packIdOfKey(key);
-    if (!packId || !isPaidPack(billing, packId)) return false;
+    if (!packId || !isPaidPack(billing, packId, args.scope?.cohortId)) return false;
     const set = await blocked();
     return set === null ? false : set.has(packId);
   };

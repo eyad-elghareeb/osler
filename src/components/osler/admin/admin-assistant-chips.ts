@@ -47,7 +47,6 @@ const PAGE_CHIPS: Record<string, readonly string[]> = {
   pipeline: ["waiting", "risks", "recent"],
   access: ["joined", "changes", "roles"],
   cohorts: ["batches", "semesters", "guests"],
-  billing: ["grants", "catalog", "paid"],
   notifications: ["draft", "recent", "audience"],
   email: ["config", "problems", "checklist"],
   curriculum: ["structure", "gaps", "changes"],

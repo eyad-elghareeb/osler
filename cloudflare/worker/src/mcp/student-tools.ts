@@ -29,6 +29,7 @@ import { searchContent } from "../search-index";
 import { blockedPacksFor, filterManifestTree, packAccessFor, type ContentReader } from "../pack-access";
 import { DEFAULT_COHORT } from "../tenant";
 import { billingSettings } from "../worker-plan";
+import { hasPaidPacks } from "../entitlements";
 import { parseBooleanFlag } from "../core";
 import { parseWindowArg, ToolError, type McpCtx, type ToolDef } from "./tools";
 
@@ -123,7 +124,7 @@ const PACK_NOT_INCLUDED =
  *  query at all on an instance that sells nothing. */
 async function packRefusal(ctx: McpCtx, category: string, packPath: string): Promise<string | null> {
   const billing = billingSettings();
-  if (!billing.paidPacks.length) return null;
+  if (!hasPaidPacks(billing)) return null;
   const verdict = await packAccessFor({
     db: (ctx.env as any).DB,
     reader: readerOf(ctx),
@@ -139,7 +140,7 @@ async function packRefusal(ctx: McpCtx, category: string, packPath: string): Pro
  *  instance that sells nothing. */
 async function blockedFor(ctx: McpCtx): Promise<Set<string>> {
   const billing = billingSettings();
-  if (!billing.paidPacks.length) return new Set();
+  if (!hasPaidPacks(billing)) return new Set();
   return blockedPacksFor({ db: (ctx.env as any).DB, reader: readerOf(ctx), billing, scope: ctx.cohortId ? { cohortId: ctx.cohortId, semesterId: ctx.semesterId ?? null } : null, request: ctx.request });
 }
 

@@ -35,7 +35,7 @@ import { decryptField, hmac, id, now, parseBooleanFlag, parseContentLanguage, pa
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { telemetryDb } from "./d1";
 import { emailProviderName, emailProviderReady, sendEmail, testEmail } from "./email";
-import { grantEntitlement, listEntitlements, parseBillingSettings, parseGrant, readEntitlementsForUser, resolveAccess, revokeEntitlement, validateBillingSettings } from "./entitlements";
+import { MAX_PRICE_LABEL, grantEntitlement, listEntitlements, normalizePackId, packScopeKey, parseBillingSettings, parseGrant, parseProtection, readEntitlementsForUser, resolveAccess, revokeEntitlement, validateBillingSettings } from "./entitlements";
 import { Env, Logger, Session, SessionRow, UserRow } from "./env";
 import { ensureExamSchema, examAdminStats, examAttemptsForUser, examDb, handleExamAdminRoutes, type ExamRouteCtx } from "./exams";
 import { SECURITY_HEADERS, clientIp, cors, json, bodyFallback, BodyRefusalError, readBodyOrNull, readJson, rethrowBodyRefusal, readJsonBody, readJsonLarge, requestBodyText, safeParseJSON, validate } from "./http";
@@ -5641,7 +5641,7 @@ function parseAuditDetail(raw: unknown): unknown {
       // guestEpoch a racing kill switch had just bumped.
       const mutated = await mutateWorkerConfig(env, (cfg) => {
         const workerSection = cfg.worker && typeof cfg.worker === "object" && !Array.isArray(cfg.worker) ? { ...(cfg.worker as Record<string, unknown>) } : {};
-        workerSection.billing = { plans: billing.plans, paidPacks: billing.paidPacks, protection: billing.protection };
+        workerSection.billing = { plans: billing.plans, paidPacks: billing.paidPacks, cohortPaidPacks: billing.cohortPaidPacks, packPrices: billing.packPrices, packProtection: billing.packProtection, protection: billing.protection };
         cfg.worker = workerSection;
       });
       if (!mutated.ok) {
@@ -5658,6 +5658,72 @@ function parseAuditDetail(raw: unknown): unknown {
       return json({ ok: true, billing }, 200, origin, log);
     }
     return json({ error: "Method not allowed" }, 405, origin, log);
+  }
+
+  // One pack's paid state, edited from Content inside the batch workspace
+  // (Eyad, 2026-12-29: no Paid tab; the pack itself carries lock, price
+  // and copy protection). Cohort-scoped by construction: the toggle writes
+  // cohortPaidPacks[cohortId], never the legacy instance-wide list, so a
+  // namesake pack in another batch is untouched. A batch admin may act
+  // only on a batch they manage whole (a semester slice cannot reprice
+  // the batch's pack); the instance admin may act on any cohort, and a
+  // named workspace confines even them to that batch.
+  if (path === "/v1/admin/billing/pack" && request.method === "POST") {
+    if (!canPaidAccess) return json({ error: "Forbidden" }, 403, origin, log);
+    if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+    const body = await readJson(request);
+    if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Body must be an object" }, 400, origin, log);
+    const allowed = ["cohortId", "packId", "paid", "priceLabel", "protection"];
+    const unknown = Object.keys(body).find((key) => !allowed.includes(key));
+    if (unknown) return json({ error: `unknown field "${unknown}"` }, 400, origin, log);
+    const cohortId = typeof body.cohortId === "string" ? body.cohortId.trim().toLowerCase() : "";
+    const packId = normalizePackId(body.packId);
+    if (!cohortId || /[\s|/\\]/.test(cohortId) || cohortId.length > 80) return json({ error: "cohortId is required" }, 400, origin, log);
+    if (!packId || packId !== body.packId) return json({ error: "packId must be a category/pack id" }, 400, origin, log);
+    if (typeof body.paid !== "boolean") return json({ error: "paid must be true or false" }, 400, origin, log);
+    if (body.priceLabel !== undefined && (typeof body.priceLabel !== "string" || body.priceLabel.trim().length > MAX_PRICE_LABEL)) {
+      return json({ error: `priceLabel must be a string of at most ${MAX_PRICE_LABEL} characters` }, 400, origin, log);
+    }
+    if (body.protection !== undefined) {
+      if (!body.protection || typeof body.protection !== "object" || Array.isArray(body.protection)) {
+        return json({ error: "protection must be an object" }, 400, origin, log);
+      }
+      for (const [key, value] of Object.entries(body.protection as Record<string, unknown>)) {
+        if (!["blockCopy", "blockPrint", "blockSelect", "blockContextMenu"].includes(key) || typeof value !== "boolean") {
+          return json({ error: `protection.${key} must be true or false` }, 400, origin, log);
+        }
+      }
+    }
+    if (outsideNamed(cohortId)) return namedRefusal("That cohort");
+    if (!actor.isInstance && !actor.canManageBatch(cohortId)) return forbidden();
+    const key = packScopeKey(cohortId, packId);
+    let nextBilling: ReturnType<typeof parseBillingSettings> | null = null;
+    const mutated = await mutateWorkerConfig(env, (cfg) => {
+      const workerSection = cfg.worker && typeof cfg.worker === "object" && !Array.isArray(cfg.worker) ? { ...(cfg.worker as Record<string, unknown>) } : {};
+      const billing = parseBillingSettings(workerSection.billing);
+      const cohortPacks = new Set(billing.cohortPaidPacks[cohortId] ?? []);
+      if (body.paid) cohortPacks.add(packId); else cohortPacks.delete(packId);
+      if (cohortPacks.size) billing.cohortPaidPacks[cohortId] = [...cohortPacks];
+      else delete billing.cohortPaidPacks[cohortId];
+      if (body.priceLabel !== undefined) {
+        const label = (body.priceLabel as string).trim();
+        if (label) billing.packPrices[key] = label; else delete billing.packPrices[key];
+      }
+      if (body.protection !== undefined) billing.packProtection[key] = parseProtection(body.protection);
+      workerSection.billing = { plans: billing.plans, paidPacks: billing.paidPacks, cohortPaidPacks: billing.cohortPaidPacks, packPrices: billing.packPrices, packProtection: billing.packProtection, protection: billing.protection };
+      cfg.worker = workerSection;
+      nextBilling = billing;
+    });
+    if (!mutated.ok) {
+      return mutated.reason === "corrupt"
+        ? json({ error: "Corrupt config" }, 500, origin, log)
+        : json({ error: "The config changed while saving; retry", code: "config_changed" }, 409, origin, log);
+    }
+    await invalidateWorkerConfigCache(env);
+    resetCacheFlags();
+    invalidateWorkerPlan();
+    await auditLog(env, session.user.id, "update_paid_pack", packId, { cohortId, paid: body.paid }, log);
+    return json({ ok: true, billing: nextBilling }, 200, origin, log);
   }
 
   if (path === "/v1/admin/billing/access") {

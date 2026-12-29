@@ -269,7 +269,7 @@ import { COHORT_ECHO_HEADER, SEMESTER_ECHO_HEADER, adminCohortScope, cohortEchoF
 import { DEFAULT_ALLOWANCE, DEFAULT_VOICE, capWindows, geminiEndpointAllowed, readAiSettings } from "./ai-policy";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
 import { planViewFor } from "./me-plan";
-import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, isPaidPack, listEntitlements, packAllowed, parseBillingSettings, parseGrant, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
+import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, hasPaidPacks, isPaidPack, listEntitlements, packAllowed, parseBillingSettings, parseGrant, protectionForPack, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
 import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortOf, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
 import { normalizeCohortId, normalizeSemesterId, pathWithoutCohort, scopeFromPath, staffScope } from "./cohort-context";
 import { planActiveSemesterSwitch, planCohortSwitch, planSemesterSet } from "./me-scope";
@@ -1286,7 +1286,7 @@ async function paidContentVerdict(
   url: URL,
 ): Promise<{ paidPack: string | null; allowed: boolean; error?: string; code?: string; status?: number }> {
   const billing = billingSettings();
-  if (!billing.paidPacks.length) return { paidPack: null, allowed: true };
+  if (!hasPaidPacks(billing)) return { paidPack: null, allowed: true };
   let contentPath = url.pathname.slice("/v1/content/".length);
   try {
     contentPath = decodeURIComponent(contentPath);
@@ -1455,7 +1455,7 @@ export default {
     // below sees exactly the paths it always saw. Done for public routes too:
     // a prefixed public URL must still answer.
     url.pathname = pathWithoutCohort(url.pathname);
-    if (url.pathname !== "/v1/mcp" && env.CONTENT && billingSettings().paidPacks.length) {
+    if (url.pathname !== "/v1/mcp" && env.CONTENT && hasPaidPacks(billingSettings())) {
       env = {
         ...env,
         CONTENT: paidGuardBucket(env.CONTENT, {
@@ -1588,7 +1588,7 @@ export default {
         // the reference path needs the caller's identity for their own tickets
         // even on an instance that sells nothing.
         const searchReader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
-        const blocked = searchBilling.paidPacks.length
+        const blocked = hasPaidPacks(searchBilling)
           ? await blockedPacksFor({ db: env.DB, reader: searchReader, billing: searchBilling, scope: scopeOfEnv(env), request })
           : new Set<string>();
         // A typed number is a reference, not text: "1042" is answered by
@@ -1708,7 +1708,7 @@ export default {
         // without a grant does not hear about it at all. The event carries a
         // uid and no path, so the manifest is what turns one into the other.
         const editBilling = billingSettings();
-        if (editBilling.paidPacks.length && result.events.length) {
+        if (hasPaidPacks(editBilling) && result.events.length) {
           const editReader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
           const editBlocked = await blockedPacksFor({ db: env.DB, reader: editReader, billing: editBilling, scope: scopeOfEnv(env), request });
           if (editBlocked.size) {
@@ -1805,7 +1805,7 @@ export default {
         // setting at all: a cached paid copy would be served to the next
         // caller, which is the one mistake this design exists to prevent.
         const paidHeaders: Record<string, string> = paid.paidPack
-          ? { "x-osler-paid": "1", "x-osler-protect": protectionHeaderValue(billingSettings().protection), "cache-control": "private, no-store" }
+          ? { "x-osler-paid": "1", "x-osler-protect": protectionHeaderValue(protectionForPack(billingSettings(), scopeOfEnv(env)?.cohortId, paid.paidPack)), "cache-control": "private, no-store" }
           : {};
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         const edgeEnabled = (await getCacheFlags(env)).enabled;
@@ -2253,7 +2253,7 @@ export default {
         // shared edge cache: a cached full manifest served to the next caller is
         // the exact mistake this exists to prevent.
         const billing = billingSettings();
-        const paidConfigured = billing.paidPacks.length > 0;
+        const paidConfigured = hasPaidPacks(billing);
         const manifestCacheEnabled = (await getCacheFlags(env)).enabled && !paidConfigured;
         const versioned = url.searchParams.has("v");
         // Normalized key: versioned keeps `?v=`, unversioned strips the query
@@ -3376,7 +3376,7 @@ export default {
       // drift apart.
       const packUidRefusal = async (packUidArg: string | null): Promise<Response | null> => {
         const packBilling = billingSettings();
-        if (!packBilling.paidPacks.length || !packUidArg) return null;
+        if (!hasPaidPacks(packBilling) || !packUidArg) return null;
         const packReader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
         const packBlocked = await blockedPacksFor({ db: env.DB, reader: packReader, billing: packBilling, scope: scopeOfEnv(env), request });
         if (!packBlocked.size) return null;

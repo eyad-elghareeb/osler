@@ -1,8 +1,8 @@
 // The model catalog: one row per model the app is allowed to ask for, with the
 // prices needed to count a call's cost.
 //
-// Prices are USD per 1,000,000 tokens and were read from each provider's own
-// pricing page on 15 Dec 2026 (DeepSeek, OpenAI, Google, Workers AI). They are
+// Prices are USD per 1,000,000 tokens, read from each provider's own
+// pricing page (DeepSeek, OpenAI, Google, Workers AI) into the config file. They are
 // an estimate used for quota and reporting, never a bill: the provider is the
 // only authority on what a token costs. A model missing from this table cannot
 // be called, which is the point — an unknown id must not silently run at an
@@ -10,6 +10,7 @@
 
 import type { Usage } from "./contract.ts";
 import { validGatewayBaseUrl } from "../../worker/src/webhook-url.ts";
+import aiModels from "../../../config/ai-models.json";
 
 export type ProviderId = "deepseek" | "openai" | "google" | "workers-ai";
 
@@ -60,93 +61,9 @@ export interface ModelEntry {
 // test proves the request shape, the headers and the usage parsing; it cannot
 // prove that DeepSeek accepts the key, the model id or the streaming options.
 // The first live call is scripts/smoke-deepseek.mjs, run by hand with a key.
-export const MODEL_CATALOG: readonly ModelEntry[] = [
-  {
-    id: "deepseek/deepseek-flash",
-    provider: "deepseek",
-    model: "deepseek-flash",
-    label: "DeepSeek Flash",
-    // Off-peak rates from DeepSeek's pricing page, read 15 Dec 2026. Peak
-    // windows are double and are applied by estimateCostUsd, not ignored.
-    // The model name is `deepseek-flash` (served by DeepSeek-V4.1-Flash-1214);
-    // this row has never made a live call - see the note on the provider.
-    priceIn: 0.15,
-    priceOut: 0.6,
-    priceCachedIn: 0.003,
-    contextTokens: 1_000_000,
-    maxOutputTokens: 384_000,
-    supportsVision: true,
-    peak: { windows: [[1, 4], [6, 10]], weekdaysOnly: true, multiplier: 2 },
-  },
-  {
-    id: "deepseek/deepseek-v4-pro",
-    provider: "deepseek",
-    model: "deepseek-v4-pro",
-    label: "DeepSeek V4 Pro",
-    priceIn: 0.66,
-    priceOut: 1.98,
-    priceCachedIn: 0.022,
-    contextTokens: 1_000_000,
-    maxOutputTokens: 384_000,
-    supportsVision: false,
-    peak: { windows: [[1, 4], [6, 10]], weekdaysOnly: true, multiplier: 2 },
-  },
-  {
-    id: "openai/gpt-6-luna",
-    provider: "openai",
-    model: "gpt-6-luna",
-    label: "GPT-6 Luna",
-    priceIn: 0.1,
-    priceOut: 0.5,
-    priceCachedIn: 0.01,
-    contextTokens: 400_000,
-    maxOutputTokens: 128_000,
-    supportsVision: true,
-  },
-  {
-    id: "google/gemini-3.5-flash-lite",
-    provider: "google",
-    model: "gemini-3.5-flash-lite",
-    label: "Gemini 3.5 Flash-Lite",
-    priceIn: 0.3,
-    priceOut: 2.5,
-    priceCachedIn: 0.03,
-    contextTokens: 1_000_000,
-    maxOutputTokens: 65_536,
-    supportsVision: true,
-    native: "gemini",
-  },
-  {
-    // Written-answer grading. Not a chat model: it is only reachable through
-    // POST /v1beta/decisions (model named in the body), returns probabilities
-    // with zero output tokens, and is Preview - so a fallback stays wired.
-    // Price read from Google's Decisions pricing, Dec 2026: $0.10 per 1M
-    // input tokens, no output tokens to price.
-    id: "google/gemini-decision-2",
-    provider: "google",
-    kind: "decision",
-    model: "gemini-decision-2",
-    label: "Gemini Decision 2 (written grading)",
-    priceIn: 0.1,
-    priceOut: 0,
-    contextTokens: 262_144,
-    maxOutputTokens: 0,
-    supportsVision: false,
-    native: "gemini",
-  },
-  {
-    id: "workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1214",
-    provider: "workers-ai",
-    model: "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
-    label: "DeepSeek V4.1 Flash (Workers AI)",
-    priceIn: 0.3,
-    priceOut: 1.2,
-    priceCachedIn: 0.006,
-    contextTokens: 1_000_000,
-    maxOutputTokens: 384_000,
-    supportsVision: false,
-  },
-];
+// Rows live in config/ai-models.json (one config-like file for chat,
+// voice and Gemini lists; refresh via scripts/refresh-ai-models.mjs).
+export const MODEL_CATALOG: readonly ModelEntry[] = aiModels.chat as ModelEntry[];
 
 /** A custom provider's model as a catalog entry, or null when the shape
  *  cannot be trusted: the main worker sends these rows with the call, and

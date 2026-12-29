@@ -31,6 +31,9 @@ import { deletionGuardSql, insertUnlessDeleting, revokeApiTokens } from "./auth"
 import { confinePairsToNamed, grantView, GRANT_TARGET_NOT_MEMBER, namedPairCovers, isMissingUserCohortsTable, loadActorScope, pairClause, parseGrantInput, semesterInCohort, targetInSemester, targetIsCohortMember, usersPairPredicate, type ActorScope } from "../staff-scope";
 import { parseCreateSemester, readCohortRegistry } from "../cohort-admin";
 import { readAdminUserSessionsAndContent, readMcpUserPage } from "../admin-reads";
+import { MAX_PRICE_LABEL, grantEntitlement, listEntitlements, normalizePackId, packPriceLabel, packScopeKey, paidPackIds, parseBillingSettings, parseGrant, parseProtection, protectionForPack, revokeEntitlement } from "../entitlements";
+import { billingSettings, invalidateWorkerPlan } from "../worker-plan";
+import { invalidateWorkerConfigCache, mutateWorkerConfig, resetCacheFlags } from "../caching";
 
 const str = (description: string) => ({ type: "string", description });
 const int = (description: string) => ({ type: "integer", description });
@@ -1076,6 +1079,232 @@ export const ADMIN_TOOLS: ToolDef[] = [
       const claimed: any = await ctx.env.DB.prepare("UPDATE staff_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL").bind(Date.now(), ctx.userId, id).run();
       if (Number(claimed?.meta?.changes ?? 0) === 0) throw new ToolError("No such grant");
       await ctx.audit("mcp_revoke_staff", row.user_id, { role: row.role, cohortId: row.cohort_id, semesterId: row.semester_id ?? null, via: "mcp" });
+      return { ok: true, id };
+    },
+  },
+
+  // ─── Paid access (Content packs + student unlocks) ─────────────────────
+  // Mirrors the panel: a pack's lock/price/protection lives on the pack
+  // inside its batch, and unlocking a student is a scoped grant. Every
+  // tool is confined to the caller's managed batches and to a named
+  // workspace; a global (null-cohort) spelling never escapes either.
+  {
+    name: "list_paid_packs",
+    scopes: ["admin", "content_admin"],
+    description:
+      "Paid packs in one cohort: pack id, price label, and copy-protection switches, plus the plans that bundle packs. cohortId defaults to the named workspace; a batch_admin sees only batches they manage.",
+    inputSchema: {
+      type: "object",
+      properties: { cohortId: str("Batch whose paid packs to list") },
+    },
+    async run(ctx, args) {
+      refuseUnknown(args, ["cohortId"]);
+      refuseNulls(args, ["cohortId"]);
+      const cohortId = optionalExactId(args, "cohortId") ?? namedWorkspaceCohort(ctx);
+      if (!cohortId) throw new ToolError("cohortId is required outside a named workspace.");
+      refuseOutsideNamedWorkspace(ctx, cohortId, "That cohort");
+      const actor = await requireBatchAdmin(ctx);
+      if (!actor.isInstance && !actor.canManageBatch(cohortId)) throw new ToolError("That cohort is outside your batches.");
+      const billing = billingSettings();
+      return {
+        cohortId,
+        packs: paidPackIds(billing, cohortId).map((packId) => ({
+          packId,
+          priceLabel: packPriceLabel(billing, cohortId, packId),
+          cohortScoped: (billing.cohortPaidPacks[cohortId] ?? []).includes(packId),
+          protection: protectionForPack(billing, cohortId, packId),
+        })),
+        plans: billing.plans.map((plan) => ({ id: plan.id, name: plan.name, priceLabel: plan.priceLabel, packIds: plan.packIds ?? [] })),
+      };
+    },
+  },
+  {
+    name: "set_paid_pack",
+    scopes: ["admin", "content_admin"],
+    description:
+      "Lock or unlock one pack as paid inside one cohort, with its price label and copy-protection switches — the same control as Content's pack panel. Cohort-scoped: a namesake pack in another batch is untouched. Needs whole-batch reach (or instance admin); audited.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        cohortId: str("Batch the pack belongs to"),
+        packId: str("Pack id, category/pack"),
+        paid: { type: "boolean", description: "True locks the pack behind paid access; false opens it" },
+        priceLabel: str("Price shown on the pack card (omit to keep, empty string to clear)"),
+        protection: {
+          type: "object",
+          description: "Copy-protection switches for this pack",
+          properties: {
+            blockCopy: { type: "boolean" }, blockPrint: { type: "boolean" },
+            blockSelect: { type: "boolean" }, blockContextMenu: { type: "boolean" },
+          },
+        },
+      },
+      required: ["cohortId", "packId", "paid"],
+    },
+    async run(ctx, args) {
+      refuseUnknown(args, ["cohortId", "packId", "paid", "priceLabel", "protection"]);
+      refuseNulls(args, ["cohortId", "packId", "paid", "priceLabel", "protection"]);
+      const cohortId = exactId(args, "cohortId").toLowerCase();
+      const packId = normalizePackId(args?.packId);
+      if (!packId || packId !== args?.packId) throw new ToolError("packId must be a category/pack id.");
+      if (typeof args?.paid !== "boolean") throw new ToolError("paid must be true or false.");
+      if (args?.priceLabel !== undefined && (typeof args.priceLabel !== "string" || args.priceLabel.trim().length > MAX_PRICE_LABEL)) {
+        throw new ToolError(`priceLabel must be a string of at most ${MAX_PRICE_LABEL} characters.`);
+      }
+      if (args?.protection !== undefined) {
+        if (!args.protection || typeof args.protection !== "object" || Array.isArray(args.protection)) throw new ToolError("protection must be an object.");
+        for (const [key, value] of Object.entries(args.protection)) {
+          if (!["blockCopy", "blockPrint", "blockSelect", "blockContextMenu"].includes(key) || typeof value !== "boolean") {
+            throw new ToolError(`protection.${key} must be true or false.`);
+          }
+        }
+      }
+      refuseOutsideNamedWorkspace(ctx, cohortId, "That cohort");
+      const actor = await requireBatchAdmin(ctx);
+      if (!actor.isInstance && !actor.canManageBatch(cohortId)) throw new ToolError("That cohort is outside your batches.");
+      if (!(ctx.env as any).CONTENT) throw new ToolError("Content storage not configured.");
+      const key = packScopeKey(cohortId, packId);
+      const mutated = await mutateWorkerConfig(ctx.env as any, (cfg: any) => {
+        const workerSection = cfg.worker && typeof cfg.worker === "object" && !Array.isArray(cfg.worker) ? { ...cfg.worker } : {};
+        const billing = parseBillingSettings(workerSection.billing);
+        const cohortPacks = new Set(billing.cohortPaidPacks[cohortId] ?? []);
+        if (args.paid) cohortPacks.add(packId); else cohortPacks.delete(packId);
+        if (cohortPacks.size) billing.cohortPaidPacks[cohortId] = [...cohortPacks];
+        else delete billing.cohortPaidPacks[cohortId];
+        if (args.priceLabel !== undefined) {
+          const label = args.priceLabel.trim();
+          if (label) billing.packPrices[key] = label; else delete billing.packPrices[key];
+        }
+        if (args.protection !== undefined) billing.packProtection[key] = parseProtection(args.protection);
+        workerSection.billing = { plans: billing.plans, paidPacks: billing.paidPacks, cohortPaidPacks: billing.cohortPaidPacks, packPrices: billing.packPrices, packProtection: billing.packProtection, protection: billing.protection };
+        cfg.worker = workerSection;
+      });
+      if (!mutated.ok) throw new ToolError(mutated.reason === "corrupt" ? "Corrupt config." : "The config changed while saving; retry.");
+      await invalidateWorkerConfigCache(ctx.env as any);
+      resetCacheFlags();
+      invalidateWorkerPlan();
+      await ctx.audit("mcp_set_paid_pack", packId, { cohortId, paid: args.paid, via: "mcp" });
+      return { ok: true, cohortId, packId, paid: args.paid };
+    },
+  },
+  {
+    name: "grant_paid_access",
+    scopes: ["admin", "content_admin"],
+    description:
+      "Unlock a paid pack or plan for one student (or a whole cohort) inside a batch — the Users-tab control. Scoped admins grant only to students in batches they manage, always with that batch as the scope; a global grant needs the instance door and an instance admin. Audited.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        subjectType: { type: "string", enum: ["user", "cohort"], description: "Who receives the unlock" },
+        subjectId: str("User id, or cohort id when subjectType is cohort"),
+        kind: { type: "string", enum: ["pack", "plan"], description: "What is unlocked" },
+        packId: str("Pack id when kind is pack"),
+        planId: str("Plan id when kind is plan"),
+        cohortId: str("Batch the grant is sold for (required for scoped admins)"),
+        semesterId: str("Semester inside that batch (omit for the whole batch)"),
+        expiresInDays: { type: "number", description: "Days until the grant expires (omit for no expiry)" },
+        note: str("Why this grant exists"),
+      },
+      required: ["subjectType", "subjectId", "kind"],
+    },
+    async run(ctx, args) {
+      const fields = ["subjectType", "subjectId", "kind", "packId", "planId", "cohortId", "semesterId", "expiresInDays", "note"];
+      refuseUnknown(args, fields);
+      refuseNulls(args, fields);
+      const actor = await requireBatchAdmin(ctx);
+      const named = namedWorkspaceCohort(ctx);
+      const body = { ...(args ?? {}) };
+      if (body.cohortId === undefined && named) body.cohortId = named;
+      if (body.semesterId === undefined && namedWorkspaceSemester(ctx)) body.semesterId = namedWorkspaceSemester(ctx);
+      const parsed = parseGrant(body, billingSettings(), Date.now());
+      if (!parsed.ok) throw new ToolError(parsed.error);
+      const grant = parsed.value;
+      const scopeCohort = grant.subjectType === "cohort" ? grant.subjectId.toLowerCase() : grant.cohortId;
+      refuseOutsideNamedWorkspace(ctx, scopeCohort, "That grant");
+      refuseOutsideNamedSemester(ctx, grant.semesterId, "That grant");
+      if (!actor.isInstance) {
+        if (!scopeCohort || !actor.canManageBatch(scopeCohort, grant.semesterId)) {
+          throw new ToolError("That grant is outside your batches — name a cohortId you manage.");
+        }
+      }
+      if (scopeCohort && grant.semesterId && !(await semesterInCohort(ctx.env.DB, scopeCohort, grant.semesterId))) {
+        throw new ToolError(`No semester "${grant.semesterId}" in cohort "${scopeCohort}".`);
+      }
+      if (grant.subjectType === "user") {
+        const target = await ctx.env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(grant.subjectId).first<any>();
+        if (!target) throw new ToolError("User not found");
+        if (scopeCohort && !(await targetIsCohortMember(ctx.env.DB, grant.subjectId, scopeCohort).catch(() => false))) {
+          throw new ToolError("That student is not in that batch.");
+        }
+        if (scopeCohort && grant.semesterId && !(await targetInSemester(ctx.env.DB, grant.subjectId, scopeCohort, grant.semesterId).catch(() => false))) {
+          throw new ToolError("That student is not in that semester.");
+        }
+      }
+      const result = await grantEntitlement(ctx.env.DB, grant, { id: ctx.uuid(), actorId: ctx.userId, source: "mcp", nowMs: Date.now() });
+      await ctx.audit("mcp_grant_paid_access", grant.subjectId, { kind: grant.kind, itemKey: grant.itemKey, cohortId: scopeCohort, semesterId: grant.semesterId, via: "mcp" });
+      return { ok: true, id: result.id, extended: result.extended };
+    },
+  },
+  {
+    name: "list_paid_access",
+    scopes: ["admin", "content_admin"],
+    description:
+      "A student's (or cohort's) paid grants, live and historical. Scoped admins see only grants in their batches; a named workspace shows only that batch's grants.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        subjectType: { type: "string", enum: ["user", "cohort"] },
+        subjectId: str("User id, or cohort id when subjectType is cohort"),
+      },
+      required: ["subjectType", "subjectId"],
+    },
+    async run(ctx, args) {
+      refuseUnknown(args, ["subjectType", "subjectId"]);
+      refuseNulls(args, ["subjectType", "subjectId"]);
+      if (args?.subjectType !== "user" && args?.subjectType !== "cohort") throw new ToolError("subjectType must be user or cohort.");
+      const subjectId = exactId(args, "subjectId");
+      const actor = await requireBatchAdmin(ctx);
+      if (args.subjectType === "cohort") refuseOutsideNamedWorkspace(ctx, subjectId.toLowerCase(), "That cohort");
+      if (!actor.isInstance && args.subjectType === "cohort" && !actor.canManageBatch(subjectId.toLowerCase())) {
+        throw new ToolError("That cohort is outside your batches.");
+      }
+      if (!actor.isInstance && args.subjectType === "user" && !(await targetInBatches(ctx, actor, subjectId))) {
+        throw new ToolError("That student is outside your batches.");
+      }
+      const rows = await listEntitlements(ctx.env.DB, args.subjectType, subjectId);
+      const visible = rows.filter((row) => {
+        const rowCohort = row.cohort_id ?? (args.subjectType === "cohort" ? subjectId.toLowerCase() : null);
+        if (!namedPairCovers(namedWorkspacePair(ctx), rowCohort, row.semester_id ?? null)) return false;
+        if (actor.isInstance) return true;
+        return !!rowCohort && actor.canManageBatch(rowCohort, row.semester_id ?? null);
+      });
+      return { entitlements: visible };
+    },
+  },
+  {
+    name: "revoke_paid_access",
+    scopes: ["admin", "content_admin"],
+    description:
+      "Revoke one paid grant by id (from list_paid_access). Scoped admins revoke only grants in their batches; a global grant is instance-door only. Audited.",
+    inputSchema: {
+      type: "object",
+      properties: { id: str("Grant id") },
+      required: ["id"],
+    },
+    async run(ctx, args) {
+      refuseUnknown(args, ["id"]);
+      const id = exactId(args, "id");
+      const actor = await requireBatchAdmin(ctx);
+      const row = await ctx.env.DB.prepare("SELECT * FROM entitlements WHERE id = ? AND revoked_at IS NULL").bind(id).first<any>().catch(() => null);
+      if (!row) throw new ToolError("No such grant");
+      const rowCohort = row.cohort_id ?? (row.subject_type === "cohort" ? String(row.subject_id).toLowerCase() : null);
+      if (!namedPairCovers(namedWorkspacePair(ctx), rowCohort, row.semester_id ?? null)) throw new ToolError("No such grant");
+      if (!actor.isInstance && (!rowCohort || !actor.canManageBatch(rowCohort, row.semester_id ?? null))) {
+        throw new ToolError("That grant is outside your batches.");
+      }
+      const revoked = await revokeEntitlement(ctx.env.DB, id, ctx.userId, Date.now());
+      if (!revoked) throw new ToolError("No such grant");
+      await ctx.audit("mcp_revoke_paid_access", row.subject_id, { kind: row.kind, itemKey: row.item_key, cohortId: rowCohort, via: "mcp" });
       return { ok: true, id };
     },
   },

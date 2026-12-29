@@ -9,6 +9,8 @@
  * exercise them directly.
  */
 
+import aiModels from "../../../config/ai-models.json" with { type: "json" };
+
 export interface InstanceChatError {
   /** The server's code, when it sent one. */
   code: string;
@@ -209,18 +211,20 @@ export interface AiCatalogModel {
 }
 
 /** The catalog as shipped, for when the route cannot answer (no AI binding
- *  on the instance answers `models: []` with a 200). A panel that cannot
- *  reach the catalog must still let the admin see and change what is
- *  configured, so this mirrors `cloudflare/ai-worker/src/catalog.ts` and
- *  is only ever a fallback, never the source when the route answers. */
-export const FALLBACK_AI_CATALOG: readonly AiCatalogModel[] = [
-  { id: "google/gemini-3.5-flash-lite", provider: "google", label: "Gemini 3.5 Flash-Lite", kind: "chat", priceIn: 0.3, priceOut: 2.5 },
-  { id: "deepseek/deepseek-flash", provider: "deepseek", label: "DeepSeek Flash", kind: "chat", priceIn: 0.15, priceOut: 0.6 },
-  { id: "deepseek/deepseek-v4-pro", provider: "deepseek", label: "DeepSeek V4 Pro", kind: "chat", priceIn: 0.66, priceOut: 1.98 },
-  { id: "openai/gpt-6-luna", provider: "openai", label: "GPT-6 Luna", kind: "chat", priceIn: 0.1, priceOut: 0.5 },
-  { id: "workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1214", provider: "workers-ai", label: "DeepSeek V4.1 Flash (Workers AI)", kind: "chat", priceIn: 0.3, priceOut: 1.2 },
-  { id: "google/gemini-decision-2", provider: "google", label: "Gemini Decision 2 (written grading)", kind: "decision", priceIn: 0.1, priceOut: 0 },
-];
+ *  on the instance answers `models: []` with a 200). Rows live in
+ *  `config/ai-models.json` — the same file the AI worker serves — so the
+ *  fallback can never drift from the live list. Refresh that file with
+ *  `npm run refresh:ai-models`. */
+export const FALLBACK_AI_CATALOG: readonly AiCatalogModel[] = (
+  aiModels.chat as Array<Record<string, unknown>>
+).map((row) => ({
+  id: String(row.id),
+  provider: String(row.provider),
+  label: String(row.label),
+  kind: row.kind === "decision" ? ("decision" as const) : ("chat" as const),
+  priceIn: typeof row.priceIn === "number" ? row.priceIn : undefined,
+  priceOut: typeof row.priceOut === "number" ? row.priceOut : undefined,
+}));
 
 /** Whatever the models route sent, as rows safe to render. A row without a
  *  `provider/model` id cannot be selected or called, so it is dropped; a

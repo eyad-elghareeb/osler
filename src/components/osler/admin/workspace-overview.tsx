@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The workspace overview: what this batch is, and its six doors.
+ * The workspace overview: what this batch is, and its doors.
  * Every number here is read inside the workspace scope (the seam-bound
  * transport), so a stat can never quietly be another batch's — or every
  * batch's. Instance-wide numbers live in their own labelled section on
@@ -9,7 +9,7 @@
  */
 import * as React from "react";
 import Link from "next/link";
-import { ClipboardList, CreditCard, FileBadge, FileText, GraduationCap, Settings as SettingsIcon, Users } from "lucide-react";
+import { ClipboardList, FileBadge, FileText, GraduationCap, Settings as SettingsIcon, Users } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
@@ -21,7 +21,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 const DOORS = [
   { href: "/admin/content", icon: FileText, labelKey: "admin.workspace.content", descKey: "admin.workspace.contentDesc" },
   { href: "/admin/users", icon: Users, labelKey: "admin.workspace.students", descKey: "admin.workspace.studentsDesc" },
-  { href: "/admin/billing", icon: CreditCard, labelKey: "admin.workspace.paid", descKey: "admin.workspace.paidDesc" },
   { href: "/admin/exams", icon: FileBadge, labelKey: "admin.workspace.exams", descKey: "admin.workspace.examsDesc" },
   { href: "/admin/cohorts", icon: SettingsIcon, labelKey: "admin.workspace.settings", descKey: "admin.workspace.settingsDesc" },
 ] as const;
@@ -62,7 +61,7 @@ export function WorkspaceOverview() {
     <Link
       href={withCohortParam(href, selected)}
       onClick={() => haptic("selection")}
-      className="flex min-h-11 flex-col justify-center rounded-xl border border-border bg-card px-4 py-3 outline-none transition-colors hover:bg-muted/40 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      className="flex min-h-11 flex-col justify-center rounded-xl border border-border bg-card px-3.5 py-2.5 outline-none transition-colors hover:bg-muted/40 focus-visible:ring-[3px] focus-visible:ring-ring/50"
     >
       <span className="text-xs font-medium text-muted-foreground">{t(labelKey as never)}</span>
       {state.failed ? (
@@ -76,9 +75,9 @@ export function WorkspaceOverview() {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <section aria-label={t("admin.workspace.overview")} className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="flex min-h-11 flex-col justify-center rounded-xl border border-border bg-card px-4 py-3">
+        <div className="flex min-h-11 flex-col justify-center rounded-xl border border-border bg-card px-3.5 py-2.5">
           <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <Users className="size-3.5" aria-hidden="true" />
             {t("admin.workspace.members")}
@@ -87,7 +86,7 @@ export function WorkspaceOverview() {
         </div>
         {stat("admin.workspace.pendingReview", pending, "/admin/review")}
         {stat("admin.workspace.examsCount", exams, "/admin/exams")}
-        <div className="flex min-h-11 flex-col justify-center rounded-xl border border-border bg-card px-4 py-3">
+        <div className="flex min-h-11 flex-col justify-center rounded-xl border border-border bg-card px-3.5 py-2.5">
           <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <GraduationCap className="size-3.5" aria-hidden="true" />
             {t("admin.workspace.semesters")}
@@ -121,16 +120,16 @@ export function WorkspaceOverview() {
               href={withCohortParam(door.href, selected)}
               onClick={() => haptic("selection")}
               className={cn(
-                "group flex min-h-11 items-start gap-3 rounded-xl border border-border bg-card px-4 py-4 outline-none transition-colors",
+                "group flex min-h-11 items-start gap-3 rounded-xl border border-border bg-card px-3.5 py-3 outline-none transition-colors",
                 "hover:bg-muted/40 focus-visible:ring-[3px] focus-visible:ring-ring/50",
               )}
             >
-              <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary-soft">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary-soft">
                 <Icon className="size-5 text-primary" aria-hidden="true" />
               </span>
               <span className="min-w-0">
                 <span className="block text-sm font-semibold">{t(door.labelKey as never)}</span>
-                <span className="mt-0.5 block text-sm text-muted-foreground">{t(door.descKey as never)}</span>
+                <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">{t(door.descKey as never)}</span>
               </span>
             </Link>
           );
@@ -138,14 +137,14 @@ export function WorkspaceOverview() {
         <Link
           href={withCohortParam("/admin/review", selected)}
           onClick={() => haptic("selection")}
-          className="group flex min-h-11 items-start gap-3 rounded-xl border border-border bg-card px-4 py-4 outline-none transition-colors hover:bg-muted/40 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          className="group flex min-h-11 items-start gap-3 rounded-xl border border-border bg-card px-3.5 py-3 outline-none transition-colors hover:bg-muted/40 focus-visible:ring-[3px] focus-visible:ring-ring/50"
         >
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-warning-soft">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-warning-soft">
             <ClipboardList className="size-5 text-warning" aria-hidden="true" />
           </span>
           <span className="min-w-0">
             <span className="block text-sm font-semibold">{t("admin.nav.review")}</span>
-            <span className="mt-0.5 block text-sm text-muted-foreground">
+            <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">
               {pending.value != null
                 ? `${t("admin.workspace.pendingReview")}: ${pending.value}`
                 : t("admin.workspace.overviewSubtitle", { cohort: workspace.label ?? "" })}

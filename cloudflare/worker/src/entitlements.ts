@@ -79,18 +79,67 @@ export const DEFAULT_PROTECTION: ProtectionSettings = { blockCopy: true, blockPr
 
 export interface BillingSettings {
   plans: PlanDef[];
-  /** Content packs sold on their own. A path under one of these needs an
-   *  entitlement; every other pack stays open to any student, exactly as now. */
+  /** Content packs sold on their own, instance-wide (legacy shape). A path
+   *  under one of these needs an entitlement in every cohort. */
   paidPacks: string[];
+  /** Packs sold inside ONE cohort, keyed by cohort id. The same pack id in
+   *  another cohort is different content, so locking a pack from a batch
+   *  workspace must not lock its namesake elsewhere (Eyad, 2026-12-29:
+   *  paid access lives in Content, inside the batch workspace). */
+  cohortPaidPacks: Record<string, string[]>;
+  /** Price label per pack, keyed `cohortId|packId` for a cohort pack or
+   *  bare `packId` for a legacy instance-wide one. A label, not a charge. */
+  packPrices: Record<string, string>;
+  /** Copy-protection switches per pack, same keying as packPrices. Absent
+   *  means the instance-wide `protection` below. */
+  packProtection: Record<string, ProtectionSettings>;
   protection: ProtectionSettings;
 }
 
-export const EMPTY_BILLING: BillingSettings = { plans: [], paidPacks: [], protection: DEFAULT_PROTECTION };
+export const EMPTY_BILLING: BillingSettings = {
+  plans: [], paidPacks: [], cohortPaidPacks: {}, packPrices: {}, packProtection: {},
+  protection: DEFAULT_PROTECTION,
+};
+
+/** The key packPrices/packProtection use for one cohort's pack. */
+export function packScopeKey(cohortId: string | null | undefined, packId: string): string {
+  return cohortId ? `${cohortId}|${packId}` : packId;
+}
+
+/** Every pack sold in one cohort: the legacy instance-wide list plus that
+ *  cohort's own. A null cohort reads the legacy list only. */
+export function paidPackIds(billing: BillingSettings, cohortId?: string | null): string[] {
+  const own = cohortId ? billing.cohortPaidPacks?.[cohortId] ?? [] : [];
+  return [...new Set([...billing.paidPacks, ...own])];
+}
+
+/** True when anything is sold anywhere — the hot-path gate, which must not
+ *  skip a cohort-only paid pack just because the legacy list is empty. */
+export function hasPaidPacks(billing: BillingSettings): boolean {
+  return billing.paidPacks.length > 0 ||
+    Object.values(billing.cohortPaidPacks ?? {}).some((packs) => packs.length > 0);
+}
+
+export function packPriceLabel(
+  billing: BillingSettings, cohortId: string | null | undefined, packId: string,
+): string {
+  return billing.packPrices?.[packScopeKey(cohortId, packId)] ?? billing.packPrices?.[packId] ?? "";
+}
+
+export function protectionForPack(
+  billing: BillingSettings, cohortId: string | null | undefined, packId: string | null,
+): ProtectionSettings {
+  if (!packId) return billing.protection;
+  return billing.packProtection?.[packScopeKey(cohortId, packId)] ??
+    billing.packProtection?.[packId] ?? billing.protection;
+}
 
 /** Bounds on what an operator can configure, so a typo cannot mint a plan that
  *  hands out a petabyte or an unlimited model budget. */
 export const MAX_PLANS = 12;
 export const MAX_PAID_PACKS = 200;
+export const MAX_COHORT_PAID = 100;
+export const MAX_PACK_META = 400;
 export const MAX_PLAN_ID = 40;
 export const MAX_PRICE_LABEL = 60;
 export const MAX_PACK_ID = 160;
@@ -136,6 +185,19 @@ export function normalizePackId(value: unknown): string | null {
   const raw = text(value, MAX_PACK_ID).replace(/^\/+/, "").replace(/\/+$/, "");
   if (!raw || raw.includes("..") || raw.includes("\\") || raw.includes("//")) return null;
   return raw;
+}
+
+/** A packPrices/packProtection key: `packId` or `cohortId|packId`, kept
+ *  exactly as written or dropped — a key the reader rewrites would price
+ *  or protect a different pack than the admin named. */
+export function normalizePackScopeKey(value: unknown): string | null {
+  if (typeof value !== "string" || value.trim() !== value || !value) return null;
+  const bar = value.indexOf("|");
+  if (bar === -1) return normalizePackId(value) === value ? value : null;
+  const cohort = value.slice(0, bar);
+  const pack = value.slice(bar + 1);
+  if (!cohort || cohort !== cohort.toLowerCase() || cohort.length > 80 || /[\s|/\\]/.test(cohort)) return null;
+  return normalizePackId(pack) === pack ? value : null;
 }
 
 /**
@@ -196,7 +258,33 @@ export function parseBillingSettings(raw: unknown): BillingSettings {
       if (id && !paidPacks.includes(id)) paidPacks.push(id);
     }
   }
-  return { plans, paidPacks, protection: parseProtection((source as { protection?: unknown }).protection) };
+  const extra = source as Record<string, unknown>;
+  const cohortPaidPacks: Record<string, string[]> = {};
+  if (extra.cohortPaidPacks && typeof extra.cohortPaidPacks === "object" && !Array.isArray(extra.cohortPaidPacks)) {
+    for (const [cohortId, list] of Object.entries(extra.cohortPaidPacks as Record<string, unknown>).slice(0, MAX_COHORT_PAID)) {
+      const cohort = text(cohortId, 80).toLowerCase();
+      if (!cohort || cohort.includes("|") || !Array.isArray(list)) continue;
+      const packs = [...new Set(list.slice(0, MAX_PAID_PACKS).map(normalizePackId).filter((v): v is string => v !== null))];
+      if (packs.length) cohortPaidPacks[cohort] = packs;
+    }
+  }
+  const packPrices: Record<string, string> = {};
+  if (extra.packPrices && typeof extra.packPrices === "object" && !Array.isArray(extra.packPrices)) {
+    for (const [key, value] of Object.entries(extra.packPrices as Record<string, unknown>).slice(0, MAX_PACK_META)) {
+      const label = text(value, MAX_PRICE_LABEL);
+      if (label && normalizePackScopeKey(key)) packPrices[key] = label;
+    }
+  }
+  const packProtection: Record<string, ProtectionSettings> = {};
+  if (extra.packProtection && typeof extra.packProtection === "object" && !Array.isArray(extra.packProtection)) {
+    for (const [key, value] of Object.entries(extra.packProtection as Record<string, unknown>).slice(0, MAX_PACK_META)) {
+      if (normalizePackScopeKey(key)) packProtection[key] = parseProtection(value);
+    }
+  }
+  return {
+    plans, paidPacks, cohortPaidPacks, packPrices, packProtection,
+    protection: parseProtection(extra.protection),
+  };
 }
 
 /** Read the four protection switches. Absent means on, for the reason above;
@@ -232,8 +320,8 @@ export function validateBillingSettings(raw: unknown): { ok: true } | { ok: fals
   const billing = raw as Record<string, unknown>;
   const errors: string[] = [];
   for (const key of Object.keys(billing)) {
-    if (!["plans", "paidPacks", "protection"].includes(key)) {
-      errors.push(`worker.billing.${key}: unknown field (known: plans, paidPacks, protection)`);
+    if (!["plans", "paidPacks", "cohortPaidPacks", "packPrices", "packProtection", "protection"].includes(key)) {
+      errors.push(`worker.billing.${key}: unknown field (known: plans, paidPacks, cohortPaidPacks, packPrices, packProtection, protection)`);
     }
   }
   const intField = (where: string, value: unknown, max: number): void => {
@@ -316,6 +404,60 @@ export function validateBillingSettings(raw: unknown): { ok: true } | { ok: fals
     }
   }
   packList("worker.billing.paidPacks", billing.paidPacks);
+  if (billing.cohortPaidPacks !== undefined) {
+    if (!billing.cohortPaidPacks || typeof billing.cohortPaidPacks !== "object" || Array.isArray(billing.cohortPaidPacks)) {
+      errors.push("worker.billing.cohortPaidPacks must be an object keyed by cohort id");
+    } else {
+      const entries = Object.entries(billing.cohortPaidPacks as Record<string, unknown>);
+      if (entries.length > MAX_COHORT_PAID) errors.push(`worker.billing.cohortPaidPacks: at most ${MAX_COHORT_PAID} cohorts`);
+      for (const [cohortId, list] of entries) {
+        if (!cohortId || cohortId !== cohortId.toLowerCase() || cohortId.length > 80 || /[\s|/\\]/.test(cohortId)) {
+          errors.push(`worker.billing.cohortPaidPacks: ${JSON.stringify(cohortId)} is not a cohort id the reader keeps as written`);
+          continue;
+        }
+        packList(`worker.billing.cohortPaidPacks.${cohortId}`, list);
+      }
+    }
+  }
+  if (billing.packPrices !== undefined) {
+    if (!billing.packPrices || typeof billing.packPrices !== "object" || Array.isArray(billing.packPrices)) {
+      errors.push("worker.billing.packPrices must be an object keyed by cohortId|packId");
+    } else {
+      const entries = Object.entries(billing.packPrices as Record<string, unknown>);
+      if (entries.length > MAX_PACK_META) errors.push(`worker.billing.packPrices: at most ${MAX_PACK_META} packs`);
+      for (const [key, value] of entries) {
+        if (!normalizePackScopeKey(key)) errors.push(`worker.billing.packPrices: ${JSON.stringify(key)} is not a pack key the reader keeps as written`);
+        else if (typeof value !== "string" || !value.trim() || value.trim().length > MAX_PRICE_LABEL) {
+          errors.push(`worker.billing.packPrices.${key} must be a price label of at most ${MAX_PRICE_LABEL} characters`);
+        }
+      }
+    }
+  }
+  if (billing.packProtection !== undefined) {
+    if (!billing.packProtection || typeof billing.packProtection !== "object" || Array.isArray(billing.packProtection)) {
+      errors.push("worker.billing.packProtection must be an object keyed by cohortId|packId");
+    } else {
+      const entries = Object.entries(billing.packProtection as Record<string, unknown>);
+      if (entries.length > MAX_PACK_META) errors.push(`worker.billing.packProtection: at most ${MAX_PACK_META} packs`);
+      for (const [key, value] of entries) {
+        if (!normalizePackScopeKey(key)) {
+          errors.push(`worker.billing.packProtection: ${JSON.stringify(key)} is not a pack key the reader keeps as written`);
+          continue;
+        }
+        if (!value || typeof value !== "object" || Array.isArray(value)) {
+          errors.push(`worker.billing.packProtection.${key} must be an object`);
+          continue;
+        }
+        for (const [switchKey, switchValue] of Object.entries(value as Record<string, unknown>)) {
+          if (!["blockCopy", "blockPrint", "blockSelect", "blockContextMenu"].includes(switchKey)) {
+            errors.push(`worker.billing.packProtection.${key}.${switchKey}: unknown switch`);
+          } else if (typeof switchValue !== "boolean") {
+            errors.push(`worker.billing.packProtection.${key}.${switchKey} must be true or false`);
+          }
+        }
+      }
+    }
+  }
   if (billing.protection !== undefined) {
     if (!billing.protection || typeof billing.protection !== "object" || Array.isArray(billing.protection)) {
       errors.push("worker.billing.protection must be an object");
@@ -349,7 +491,7 @@ export function protectionHeaderValue(protection: ProtectionSettings): string {
  *  first so an install with no billing configured pays neither a query nor a
  *  branch it did not have before. */
 export function billingEnabled(billing: BillingSettings): boolean {
-  return billing.plans.length > 0 || billing.paidPacks.length > 0;
+  return billing.plans.length > 0 || hasPaidPacks(billing);
 }
 
 /**
@@ -370,8 +512,10 @@ export function packIdFromContentPath(path: string): string | null {
 
 /** Whether a pack is sold on its own. Exact match, never a prefix: a paid pack
  *  must not accidentally gate a sibling whose id merely starts with its own. */
-export function isPaidPack(billing: BillingSettings, packId: string | null): boolean {
-  return !!packId && billing.paidPacks.includes(packId);
+export function isPaidPack(
+  billing: BillingSettings, packId: string | null, cohortId?: string | null,
+): boolean {
+  return !!packId && paidPackIds(billing, cohortId).includes(packId);
 }
 
 export interface EntitlementRow {

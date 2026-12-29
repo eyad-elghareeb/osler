@@ -717,9 +717,17 @@ export function answer(route, url, world, role, overrides = {}) {
   if (path.endsWith("/admin/invites")) return jsonBody(route, 200, JSON.stringify({ invites: [], total: 0 }));
   if (path.endsWith("/admin/cards")) return jsonBody(route, 200, JSON.stringify({ cards: [], total: 0 }));
   // GET /v1/admin/billing/plans -> `{billing}` (admin-api.ts billingPlans).
-  if (path.endsWith("/admin/billing/plans")) {
+  if (path.endsWith("/admin/billing/plans") || path.endsWith("/admin/billing/pack")) {
     return jsonBody(route, 200, JSON.stringify({
-      billing: { plans: [], paidPacks: [], protection: { blockCopy: true, blockPrint: true, blockSelect: true, blockContextMenu: true } },
+      ok: true,
+      billing: {
+        plans: [{ id: "pro", name: "Pro", priceLabel: "300 EGP / month", answersPerDay: 50, packIds: ["qbank/cardio"] }],
+        paidPacks: [],
+        cohortPaidPacks: { default: ["qbank/cardio"] },
+        packPrices: { "default|qbank/cardio": "250 EGP" },
+        packProtection: {},
+        protection: { blockCopy: true, blockPrint: true, blockSelect: true, blockContextMenu: true },
+      },
     }));
   }
   // The declared shape is EmailOverview in admin-api.ts: provider{},

@@ -291,6 +291,7 @@
     "test:media-token": "node scripts/test-media-token.mjs",
     "test:ticket-sources": "node scripts/test-ticket-sources.mjs",
     "test:gemini-models": "node scripts/test-gemini-models.mjs",
+    "refresh:ai-models": "node scripts/refresh-ai-models.mjs",
     "test:notifications": "node scripts/test-notifications.mjs",
     "test:quota-audit-r2": "node scripts/test-quota-audit-r2.mjs",
     "test:pdf-text-parity": "node scripts/test-pdf-text-parity.mjs",

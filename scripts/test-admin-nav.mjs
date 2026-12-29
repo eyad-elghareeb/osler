@@ -63,12 +63,14 @@ const hrefs = (nav) => [...nav.work, ...nav.system].map((i) => i.href);
 {
   const nav = buildAdminNav({ manageContent: true, manageInstance: true, manageUsers: true }, { engineEnabled: engineOn });
   const got = hrefs(nav);
-  for (const href of ["/admin/dashboard", "/admin/users", "/admin/audit", "/admin/billing", "/admin/exams", "/admin/content"]) {
+  for (const href of ["/admin/dashboard", "/admin/users", "/admin/audit", "/admin/exams", "/admin/content"]) {
     check(`full admin sees ${href}`, got.includes(href), got.join(", "));
   }
   // Health is a Dashboard section now, not a tab: no role gets a nav entry
   // for it, and /admin/health only redirects to the section.
   check("full admin does NOT see /admin/health as a tab", !got.includes("/admin/health"), got.join(", "));
+  // No Paid tab: pack locks live in Content, unlocks in Users, plans in Settings.
+  check("full admin does NOT see /admin/billing as a tab", !got.includes("/admin/billing"), got.join(", "));
 }
 
 // ── A Worker older than manageInstance: the pre-change nav, not a bare one ─
@@ -81,7 +83,7 @@ const hrefs = (nav) => [...nav.work, ...nav.system].map((i) => i.href);
   // A batch_admin: manageInstance false, manageUsers true. Their batch
   // surfaces show; instance surfaces never do.
   const nav2 = buildAdminNav({ manageContent: true, manageInstance: false, manageUsers: true }, { engineEnabled: engineOn });
-  for (const href of ["/admin/users", "/admin/exams", "/admin/cohorts", "/admin/review", "/admin/access", "/admin/curriculum", "/admin/content", "/admin/dashboard", "/admin/tickets", "/admin/billing", "/admin/pipeline", "/admin/notifications"]) {
+  for (const href of ["/admin/users", "/admin/exams", "/admin/cohorts", "/admin/review", "/admin/access", "/admin/curriculum", "/admin/content", "/admin/dashboard", "/admin/tickets", "/admin/pipeline", "/admin/notifications"]) {
     check(`batch admin sees ${href}`, hrefs(nav2).includes(href), hrefs(nav2).join(", "));
   }
   for (const href of ["/admin/audit", "/admin/analytics", "/admin/email", "/admin/health"]) {
@@ -127,8 +129,8 @@ const hrefs = (nav) => [...nav.work, ...nav.system].map((i) => i.href);
   check("cohort admin gets no System section", splitBatch.system.length === 0, JSON.stringify(splitBatch.system));
   check("cohort admin keeps personal Settings in More tools",
     splitBatch.more.some((i) => i.href === "/admin/settings"));
-  check("cohort admin doors are the six workspace doors",
-    splitBatch.doors.length === 6, splitBatch.doors.map((i) => i.href).join(","));
+  check("cohort admin doors are the five workspace doors (no Paid tab)",
+    splitBatch.doors.length === 5 && !splitBatch.doors.some((i) => i.href === "/admin/billing"), splitBatch.doors.map((i) => i.href).join(","));
   const sup = buildAdminNav({ manageContent: true, manageInstance: true, manageUsers: true }, { engineEnabled: engineOn });
   const splitSuper = splitWorkspaceNav(sup, { instanceAdmin: true });
   const systemHrefs = splitSuper.system.map((i) => i.href);
@@ -173,7 +175,7 @@ const hrefs = (nav) => [...nav.work, ...nav.system].map((i) => i.href);
   // instance sections (and the AI aliases that deep-link them) stay super-only.
   const settings = read("src/app/admin/settings/page.tsx");
   check("settings System sections are super-only",
-    settings.includes('!["ai", "plan", "engines", "instance"].includes(s.id) || isSuper'));
+    settings.includes('!["ai", "plan", "paidPlans", "engines", "instance"].includes(s.id) || isSuper'));
   check("settings AI section aliases are super-only",
     settings.includes("const aliasLinked = Boolean(aliasTab && isSuper)"));
   // The palette mirrors the same set: systemOnly entries are withheld from a

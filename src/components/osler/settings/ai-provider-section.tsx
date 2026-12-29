@@ -37,6 +37,7 @@ import {
 } from "@/components/ui/select";
 import { formatNumber } from "@/lib/number-format";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { dateLocale } from "@/lib/osler/i18n";
 import { FormField } from "@/components/osler/ui-primitives";
 import { aiApi, configSectionPatch, type AiCapsState } from "@/components/osler/admin/admin-api";
 import { formatUsd, voiceBudgetSentence, voiceBudgetView, type VoiceModelRow } from "@/lib/osler/voice-budget";
@@ -223,7 +224,7 @@ function ModelOption({ model }: { model: AiCatalogModel }) {
 /* ── Admin ─────────────────────────────────────────────────────────────── */
 
 export function AiProviderSettingsSection() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
   const [config, setConfig] = React.useState<InstanceConfig | null>(null);
@@ -246,6 +247,8 @@ export function AiProviderSettingsSection() {
    *  and again if it cannot (no binding answers `models: []`). */
   const [catalog, setCatalog] = React.useState<readonly AiCatalogModel[]>(FALLBACK_AI_CATALOG);
   const [catalogFallback, setCatalogFallback] = React.useState(false);
+  const [catalogUpdatedAt, setCatalogUpdatedAt] = React.useState<Date | null>(null);
+  const [catalogRefreshing, setCatalogRefreshing] = React.useState(false);
   /** Whether an AI worker is bound at all. `not-configured` is a setup
    *  state the server names (`binding: false`), not a load failure: no
    *  catalog and no instance keys exist to load, so the screen says that
@@ -302,6 +305,7 @@ export function AiProviderSettingsSection() {
         const liveCatalog = modelCatalog.ok ? normalizeAiCatalog(modelCatalog.value.models) : [];
         setCatalog(liveCatalog.length ? liveCatalog : FALLBACK_AI_CATALOG);
         setCatalogFallback(liveCatalog.length === 0);
+        if (liveCatalog.length) setCatalogUpdatedAt(new Date());
         const notConfigured =
           (modelCatalog.ok && modelCatalog.value.binding === false) ||
           (keys.ok && keys.value.binding === false);
@@ -444,6 +448,37 @@ export function AiProviderSettingsSection() {
     }
   };
 
+  /** Re-pull the models list live: the AI worker catalog, the voice
+   *  catalog, and every custom provider's discovery. This is the admin's
+   *  Refresh — automatic on press, no deploy, and the list below shows
+   *  exactly what came back (or says it is the built-in fallback). */
+  const refreshModels = async () => {
+    haptic("light");
+    setCatalogRefreshing(true);
+    try {
+      const [modelCatalog, voiceCatalog] = await Promise.all([
+        aiApi.models(),
+        aiApi.voice().catch(() => null),
+      ]);
+      const live = normalizeAiCatalog(modelCatalog.models);
+      setCatalog(live.length ? live : FALLBACK_AI_CATALOG);
+      setCatalogFallback(live.length === 0);
+      setAiService(modelCatalog.binding === false ? "not-configured" : "connected");
+      if (voiceCatalog) {
+        setVoiceModels(voiceCatalog.models ?? []);
+        setVoiceModelsFailed(false);
+      }
+      await Promise.all(customProviders.map((provider) => discoverModels(provider)));
+      setCatalogUpdatedAt(new Date());
+      toast({ title: t("admin.ai.models.refreshed", { count: String(live.length || FALLBACK_AI_CATALOG.length) }) });
+    } catch {
+      setAiService("unreachable");
+      toast({ title: t("admin.ai.models.refreshFailed"), variant: "destructive" });
+    } finally {
+      setCatalogRefreshing(false);
+    }
+  };
+
   const addCustomProvider = () => {
     const id = newProvider.id.trim().toLowerCase();
     const baseUrl = newProvider.baseUrl.trim().replace(/\/+$/, "");
@@ -528,7 +563,7 @@ export function AiProviderSettingsSection() {
           {providerRows.map((provider) => {
             const enabled = order.includes(provider);
             return (
-              <label key={provider} className="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2">
+              <label key={provider} className="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2 md:min-h-9 md:py-1.5">
                 <span className="text-sm">{labelFor(provider)}</span>
                 <input
                   type="checkbox"
@@ -551,7 +586,7 @@ export function AiProviderSettingsSection() {
           {providerRows.map((provider) => {
             const allowed = studentKeyProviders.includes(provider);
             return (
-              <label key={provider} className="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2">
+              <label key={provider} className="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2 md:min-h-9 md:py-1.5">
                 <span className="text-sm">{labelFor(provider)}</span>
                 <input
                   type="checkbox"
@@ -671,7 +706,7 @@ export function AiProviderSettingsSection() {
                   <p className="text-2xs text-muted-foreground">{t("admin.ai.custom.noModels")}</p>
                 ) : (
                   provider.models.map((model) => (
-                    <div key={model.model} className="flex min-h-11 flex-wrap items-center gap-2 rounded-md border border-border/60 px-2 py-1.5">
+                    <div key={model.model} className="flex min-h-11 flex-wrap items-center gap-2 rounded-md border border-border/60 px-2 py-1.5 md:min-h-9">
                       <span className="min-w-0 flex-1 truncate text-xs">
                         <bdi dir="ltr">{model.label || model.model}</bdi>
                         <span className="text-muted-foreground"> · <bdi dir="ltr">{provider.id}/{model.model}</bdi></span>
@@ -713,7 +748,7 @@ export function AiProviderSettingsSection() {
                     {visible.slice(0, 60).map((entry) => {
                       const added = provider.models.some((model) => model.model === entry.model);
                       return (
-                        <div key={entry.model} className="flex min-h-11 flex-wrap items-center gap-2 rounded-md border border-border/60 px-2 py-1.5">
+                        <div key={entry.model} className="flex min-h-11 flex-wrap items-center gap-2 rounded-md border border-border/60 px-2 py-1.5 md:min-h-9">
                           <span className="min-w-0 flex-1 truncate text-xs">
                             <bdi dir="ltr">{entry.label}</bdi>
                             <span className="text-muted-foreground"> · <bdi dir="ltr">{entry.model}</bdi></span>
@@ -749,7 +784,11 @@ export function AiProviderSettingsSection() {
             </div>
           );
         })}
-        <div className="grid gap-3 rounded-xl border border-border/60 bg-muted/30 p-3 @min-[40rem]:grid-cols-[minmax(0,140px)_minmax(0,160px)_minmax(0,1fr)_auto] @min-[40rem]:items-end">
+        {/* items-start, not items-end: fields with a hint are taller, so
+            bottom-aligning pushed their inputs up and the button down.
+            Labels, inputs and hints now share one rhythm; the button is
+            offset by the label row so it sits on the input line. */}
+        <div className="grid items-start gap-3 rounded-xl border border-border/60 bg-muted/30 p-3 @min-[40rem]:grid-cols-[minmax(0,140px)_minmax(0,160px)_minmax(0,1fr)_auto]">
           <FormField label={t("admin.ai.custom.id")} hint={t("admin.ai.custom.idHint")} htmlFor="ai-custom-id">
             <Input
               id="ai-custom-id"
@@ -759,7 +798,7 @@ export function AiProviderSettingsSection() {
               dir="ltr"
             />
           </FormField>
-          <FormField label={t("admin.ai.custom.label")} htmlFor="ai-custom-label">
+          <FormField label={t("admin.ai.custom.label")} hint={"\u00a0"} htmlFor="ai-custom-label">
             <Input
               id="ai-custom-label"
               value={newProvider.label}
@@ -781,13 +820,100 @@ export function AiProviderSettingsSection() {
             variant="outline"
             disabled={!newProvider.id.trim() || !newProvider.baseUrl.trim()}
             onClick={addCustomProvider}
-            className="min-h-11 gap-1.5 text-xs"
+            className="min-h-11 gap-1.5 text-xs @min-[40rem]:mt-[1.625rem]"
           >
             <Plus className="size-3.5" />
             {t("admin.ai.custom.addProvider")}
           </Button>
         </div>
         <p className="text-2xs text-muted-foreground">{t("admin.ai.custom.example")}</p>
+      </Card>
+
+      {/* The models list itself, visible without opening a dropdown
+          (Eyad, 2026-12-29: "models list still not visible" — it only
+          lived inside per-feature selects). Grouped by provider, with
+          its source named and a Refresh that re-pulls live. */}
+      <Card className="@container space-y-3 p-4 sm:p-6" data-ai-models-list>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <h3 className="text-sm font-semibold">{t("admin.ai.models.title")}</h3>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {t("admin.ai.models.desc", { count: String(effectiveCatalog.length + voiceModels.length) })}
+            </p>
+            <p className="text-2xs text-muted-foreground">
+              {catalogFallback ? t("admin.ai.models.fallback") : t("admin.ai.models.live")}
+              {catalogUpdatedAt
+                ? ` · ${t("admin.ai.models.updated", { time: catalogUpdatedAt.toLocaleTimeString(dateLocale(lang)) })}`
+                : ""}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={catalogRefreshing}
+            onClick={() => void refreshModels()}
+            className="min-h-11 gap-1.5 text-xs md:min-h-9"
+          >
+            {catalogRefreshing ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+            {t("admin.ai.models.refresh")}
+          </Button>
+        </div>
+        <div className="space-y-3">
+          {[...new Set(effectiveCatalog.map((model) => model.provider))].map((provider) => (
+            <div key={provider} className="space-y-1">
+              <div className="text-xs font-semibold text-muted-foreground">
+                {labelFor(provider)}
+                {customProviders.some((entry) => entry.id === provider)
+                  ? ` · ${t("admin.ai.models.custom")}`
+                  : ""}
+              </div>
+              {effectiveCatalog
+                .filter((model) => model.provider === provider)
+                .map((model) => (
+                  <div
+                    key={model.id}
+                    className="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md border border-border/60 px-2.5 py-1.5"
+                  >
+                    <span className="min-w-0 flex-1 truncate text-xs font-medium">
+                      <bdi dir="ltr">{model.label}</bdi>
+                      <span className="font-normal text-muted-foreground"> · <bdi dir="ltr">{model.id}</bdi></span>
+                    </span>
+                    <Badge variant="outline" className="shrink-0 text-2xs">
+                      {t(model.kind === "decision" ? "admin.ai.models.kind.decision" : "admin.ai.models.kind.chat")}
+                    </Badge>
+                    {model.priceIn !== undefined && model.priceOut !== undefined ? (
+                      <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                        {t("admin.ai.model.price", { input: money(model.priceIn), output: money(model.priceOut) })}
+                      </span>
+                    ) : null}
+                  </div>
+                ))}
+            </div>
+          ))}
+          {voiceModels.length ? (
+            <div className="space-y-1">
+              <div className="text-xs font-semibold text-muted-foreground">{t("admin.ai.models.kind.voice")}</div>
+              {voiceModels.map((model) => (
+                <div
+                  key={model.id}
+                  className="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md border border-border/60 px-2.5 py-1.5"
+                >
+                  <span className="min-w-0 flex-1 truncate text-xs font-medium">
+                    <bdi dir="ltr">{model.label}</bdi>
+                    <span className="font-normal text-muted-foreground"> · <bdi dir="ltr">{model.id}</bdi></span>
+                  </span>
+                  <Badge variant="outline" className="shrink-0 text-2xs">{t("admin.ai.models.kind.voice")}</Badge>
+                  {model.priceMicrosPerMin != null ? (
+                    <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                      {t("admin.ai.models.voicePrice", { price: money(model.priceMicrosPerMin / 1_000_000) })}
+                    </span>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
       </Card>
 
       <Card className="@container space-y-4 p-4 sm:p-6">

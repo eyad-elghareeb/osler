@@ -68,18 +68,18 @@ export function AdminPageFrame({
     <div className="osler-page">
       <div className="osler-page__inner--wide">
         {trail.length > 0 && (
-          <nav aria-label={t("admin.shell.breadcrumb")} className="mb-2">
+          <nav aria-label={t("admin.shell.breadcrumb")} className="mb-1">
             <ol className="flex items-center gap-1 text-xs text-muted-foreground flex-wrap">
               {trail.map((crumb, i) => {
                 const last = i === trail.length - 1;
                 return (
-                  <li key={i} className="flex min-h-11 items-center gap-1 min-w-0">
+                  <li key={i} className="flex min-h-9 items-center gap-1 min-w-0">
                     {i > 0 && <ChevronRight className="size-3 shrink-0 rtl-flip-x" />}
                     {crumb.href && !last ? (
                       <Link
                         href={crumb.href}
                         onClick={() => haptic("selection")}
-                        className="inline-flex min-h-11 items-center px-1 -mx-1 rounded-md hover:text-foreground transition-colors truncate outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                        className="osler-touch-halo inline-flex min-h-9 items-center px-1 -mx-1 rounded-md hover:text-foreground transition-colors truncate outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                       >
                         {crumb.label}
                       </Link>
