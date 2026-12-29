@@ -98,6 +98,46 @@ describe("token binding groups", () => {
     expect(bindingAllowsTool({ cohortId: "batch-a", semesterId: null, permissions: ["push"] }, "delete_content_object")).toBe(false);
   });
 
+  it("sensitive tools never fall through to the content/read defaults", () => {
+    // Regression (security audit 2026-12-29): these names matched no
+    // group pattern, so a content-only bound token could appoint
+    // staff, score exams and answer support tickets, and a read-only
+    // token could read ticket reporter data.
+    expect(toolPermissionGroup("grant_staff")).toBe("cohorts");
+    expect(toolPermissionGroup("revoke_staff_grant")).toBe("cohorts");
+    expect(toolPermissionGroup("list_staff_grants")).toBe("cohorts");
+    expect(toolPermissionGroup("grade_attempt")).toBe("exams");
+    expect(toolPermissionGroup("import_grades")).toBe("exams");
+    expect(toolPermissionGroup("list_tickets")).toBe("people");
+    expect(toolPermissionGroup("get_ticket")).toBe("people");
+    expect(toolPermissionGroup("update_ticket")).toBe("people");
+    const contentOnly = { cohortId: "batch-a", semesterId: null, permissions: ["content" as const] };
+    for (const tool of ["grant_staff", "grade_attempt", "import_grades", "update_ticket"]) {
+      expect(bindingAllowsTool(contentOnly, tool)).toBe(false);
+    }
+    const readOnly = { cohortId: "batch-a", semesterId: null, permissions: ["read" as const] };
+    for (const tool of ["list_tickets", "get_ticket", "grant_staff"]) {
+      expect(bindingAllowsTool(readOnly, tool)).toBe(false);
+    }
+    // The owning groups still reach them.
+    expect(bindingAllowsTool({ cohortId: "batch-a", semesterId: null, permissions: ["cohorts"] }, "grant_staff")).toBe(true);
+    expect(bindingAllowsTool({ cohortId: "batch-a", semesterId: null, permissions: ["exams"] }, "grade_attempt")).toBe(true);
+    expect(bindingAllowsTool({ cohortId: "batch-a", semesterId: null, permissions: ["people"] }, "update_ticket")).toBe(true);
+  });
+
+  it("a content-bound token cannot call grant_staff through the dispatcher", async () => {
+    const ctx = makeCtx({ binding: { cohortId: "batch-a", semesterId: null, permissions: ["content", "read"] } });
+    const list: any = await handleRpc(ctx, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const names = list.result.tools.map((t: any) => t.name);
+    expect(names).not.toContain("grant_staff");
+    expect(names).not.toContain("grade_attempt");
+    expect(names).not.toContain("list_tickets");
+    const refused = await callRaw(ctx, "grant_staff", { userId: "admin-b", role: "batch_admin", cohortId: "batch-a" });
+    expect(refused.isError).toBe(true);
+    const grants = await db().prepare("SELECT COUNT(*) AS n FROM staff_grants WHERE user_id = 'admin-b' AND cohort_id = 'batch-a'").first();
+    expect(grants.n).toBe(0);
+  });
+
   it("a push-only bound token does not list content tools and cannot call them", async () => {
     const ctx = makeCtx({ binding: { cohortId: "batch-a", semesterId: null, permissions: ["push", "read"] } });
     const list: any = await handleRpc(ctx, { jsonrpc: "2.0", id: 1, method: "tools/list" });
