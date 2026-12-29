@@ -12,8 +12,8 @@ export interface ApkgNote {
   /** Stable source identity (pack path + card id) the GUID is derived from. */
   guidSeed: string;
   deckName: string;
-  type: "basic" | "cloze";
-  fields: [string, string];
+  type: "basic" | "cloze" | "mcq" | "written";
+  fields: string[];
   tags: string[];
   /** Cloze ordinals (0-based); ignored for basic notes. */
   clozeOrds?: number[];
@@ -26,10 +26,36 @@ export interface ApkgMedia {
 
 const BASIC_MODEL_ID = 1720000000001;
 const CLOZE_MODEL_ID = 1720000000002;
+export const OSLER_MCQ_MODEL_ID = 1720000000003;
+export const OSLER_WRITTEN_MODEL_ID = 1720000000004;
 
-const MODEL_CSS = `.card { font-family: sans-serif; font-size: 20px; text-align: center; color: black; background-color: white; }
-.card[dir="rtl"] { direction: rtl; }
-img { max-width: 100%; }`;
+export const OSLER_MCQ_FIELDS = [
+  "Question", "Choices", "CorrectIndexes", "Answer", "Explanation", "Images",
+  "Source", "PersonalNotes", "OslerIdentity", "OslerHash",
+] as const;
+export const OSLER_WRITTEN_FIELDS = [
+  "Question", "ModelAnswer", "Explanation", "Images", "Source",
+  "PersonalNotes", "OslerIdentity", "OslerHash",
+] as const;
+
+const MODEL_CSS = `.card { font-family: sans-serif; font-size: 20px; text-align: start; color: #111; background-color: #fff; line-height: 1.55; }
+.card[dir="rtl"], [dir="rtl"] { direction: rtl; }
+img { max-width: 100%; height: auto; }
+.osler-wrap { max-width: 760px; margin: 0 auto; padding: 12px; text-align: start; }
+.osler-question { font-size: 1.05em; font-weight: 600; margin-bottom: 16px; }
+.osler-choice { display: block; width: 100%; box-sizing: border-box; min-height: 52px; margin: 10px 0; padding: 12px 14px; border: 2px solid #9ca3af; border-radius: 12px; background: #fff; color: #111; font: inherit; text-align: start; cursor: pointer; }
+.osler-choice[disabled] { cursor: default; opacity: 1; }
+.osler-choice.is-correct { border-color: #15803d; background: #dcfce7; }
+.osler-choice.is-wrong { border-color: #b91c1c; background: #fee2e2; }
+.osler-answer { border-inline-start: 4px solid #15803d; padding: 8px 12px; margin: 16px 0; background: #f0fdf4; }
+.osler-explanation { margin-top: 16px; }
+.osler-source { margin-top: 20px; font-size: .8em; }
+.osler-notes { margin-top: 16px; font-size: .9em; }
+.nightMode .card { color: #f3f4f6; background-color: #111827; }
+.nightMode .osler-choice { background: #1f2937; color: #f3f4f6; border-color: #6b7280; }
+.nightMode .osler-choice.is-correct { background: #14532d; }
+.nightMode .osler-choice.is-wrong { background: #7f1d1d; }
+.nightMode .osler-answer { background: #052e16; }`;
 
 function model(id: number, name: string, type: number, fields: string[], templates: Array<{ name: string; qfmt: string; afmt: string }>) {
   return {
@@ -123,6 +149,37 @@ function sanitizeTag(tag: string): string {
   return tag.trim().replace(/\s+/g, "-").replace(/["\u0000-\u001f]/g, "");
 }
 
+
+const MCQ_FRONT = `<div class="osler-wrap"><div class="osler-question">{{Question}}</div><div id="osler-choices">{{Choices}}</div><div id="osler-feedback" aria-live="polite"></div></div>
+<script>
+(function(){
+  var root=document.getElementById('osler-choices'); if(!root) return;
+  var correct='{{CorrectIndexes}}'.split(',').map(function(x){return parseInt(x,10)}).filter(function(x){return !isNaN(x)});
+  var buttons=root.querySelectorAll('.osler-choice'); var locked=false;
+  buttons.forEach(function(btn,idx){
+    btn.setAttribute('type','button');
+    btn.addEventListener('click',function(){
+      if(locked) return; locked=true;
+      buttons.forEach(function(b,i){
+        b.disabled=true;
+        if(correct.indexOf(i)>=0){ b.classList.add('is-correct'); b.innerHTML += ' ✓'; }
+      });
+      if(correct.indexOf(idx)<0){ btn.classList.add('is-wrong'); btn.innerHTML += ' ✗'; }
+      var fb=document.getElementById('osler-feedback');
+      if(fb) fb.textContent=correct.indexOf(idx)>=0?'Correct ✓':'Not quite ✗ — show the answer for the explanation.';
+    });
+  });
+})();
+</script>`;
+const MCQ_BACK = `{{FrontSide}}<hr id="answer"><div class="osler-wrap"><div class="osler-answer"><b>Answer:</b> {{Answer}}</div><div class="osler-explanation">{{Explanation}}</div><div>{{Images}}</div><div class="osler-source">{{Source}}</div>{{#PersonalNotes}}<div class="osler-notes"><b>Notes:</b><br>{{PersonalNotes}}</div>{{/PersonalNotes}}</div>`;
+const WRITTEN_FRONT = `<div class="osler-wrap"><div class="osler-question">{{Question}}</div><div>{{Images}}</div></div>`;
+const WRITTEN_BACK = `{{FrontSide}}<hr id="answer"><div class="osler-wrap"><div class="osler-answer">{{ModelAnswer}}</div><div class="osler-explanation">{{Explanation}}</div><div class="osler-source">{{Source}}</div>{{#PersonalNotes}}<div class="osler-notes"><b>Notes:</b><br>{{PersonalNotes}}</div>{{/PersonalNotes}}</div>`;
+
+export const OSLER_ANKI_MODELS = {
+  mcq: { id: OSLER_MCQ_MODEL_ID, name: "Osler MCQ", fields: [...OSLER_MCQ_FIELDS], css: MODEL_CSS, templates: [{ name: "MCQ", qfmt: MCQ_FRONT, afmt: MCQ_BACK }] },
+  written: { id: OSLER_WRITTEN_MODEL_ID, name: "Osler Written", fields: [...OSLER_WRITTEN_FIELDS], css: MODEL_CSS, templates: [{ name: "Written", qfmt: WRITTEN_FRONT, afmt: WRITTEN_BACK }] },
+} as const;
+
 export async function buildApkg(input: {
   notes: ApkgNote[];
   media: ApkgMedia[];
@@ -153,6 +210,12 @@ export async function buildApkg(input: {
     [CLOZE_MODEL_ID]: model(CLOZE_MODEL_ID, "Osler Cloze", 1, ["Text", "Extra"], [
       { name: "Cloze", qfmt: "{{cloze:Text}}", afmt: "{{cloze:Text}}<br>\n{{Extra}}" },
     ]),
+    [OSLER_MCQ_MODEL_ID]: model(OSLER_MCQ_MODEL_ID, "Osler MCQ", 0, [...OSLER_MCQ_FIELDS], [
+      { name: "MCQ", qfmt: MCQ_FRONT, afmt: MCQ_BACK },
+    ]),
+    [OSLER_WRITTEN_MODEL_ID]: model(OSLER_WRITTEN_MODEL_ID, "Osler Written", 0, [...OSLER_WRITTEN_FIELDS], [
+      { name: "Written", qfmt: WRITTEN_FRONT, afmt: WRITTEN_BACK },
+    ]),
   };
   const conf = {
     nextPos: input.notes.length + 1,
@@ -176,14 +239,15 @@ export async function buildApkg(input: {
   for (let i = 0; i < input.notes.length; i++) {
     const note = input.notes[i];
     const noteId = input.nowMs + i * 2;
-    const fields = note.fields.map((f) => f.replace(/\u001f/g, " "));
+    const expectedFields = note.type === "mcq" ? OSLER_MCQ_FIELDS.length : note.type === "written" ? OSLER_WRITTEN_FIELDS.length : 2;
+    const fields = Array.from({ length: expectedFields }, (_, i) => String(note.fields[i] ?? "").replace(/\u001f/g, " "));
     const tags = [...new Set(note.tags.map(sanitizeTag).filter(Boolean))];
     noteRows.push({
       rowid: noteId,
       values: [
         null,
         await guidFor(note.guidSeed),
-        note.type === "cloze" ? CLOZE_MODEL_ID : BASIC_MODEL_ID,
+        note.type === "cloze" ? CLOZE_MODEL_ID : note.type === "mcq" ? OSLER_MCQ_MODEL_ID : note.type === "written" ? OSLER_WRITTEN_MODEL_ID : BASIC_MODEL_ID,
         nowSec,
         -1,
         tags.length ? ` ${tags.join(" ")} ` : "",

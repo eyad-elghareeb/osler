@@ -1,0 +1,743 @@
+/**
+ * Plugin platform contracts (Tier 0 connect + Tier 1 declarative).
+ *
+ * The MVP deliberately runs no plugin code on the Osler server and no
+ * third-party code in the Osler page. A plugin is a validated manifest:
+ * the host renders its actions/pages/settings with Osler's own UI, and any
+ * real compute lives outside Osler (the maker's service, reached through
+ * signed webhooks / scoped tokens) or locally in the student's browser.
+ * Tier 2 sandboxed UI and OAuth-hosted apps are later phases in the plan;
+ * their extension points are declared here so manifests written today do
+ * not need a new schema tomorrow.
+ */
+
+export const PLUGIN_API_VERSION = 1;
+export const OFFICIAL_PLUGIN_SOURCE_ID = "official";
+export const OFFICIAL_PLUGIN_SOURCE_URL = "osler://official-plugins";
+
+export const PLUGIN_TRUST_LEVELS = ["first-party", "reviewed", "community"] as const;
+export type PluginTrust = (typeof PLUGIN_TRUST_LEVELS)[number];
+
+export const PLUGIN_PERMISSIONS = [
+  "content.read",
+  "content.readPaid",
+  "export.anki",
+  "export.content",
+  "import.content",
+  "plugin.data",
+  "plugin.settings",
+  "ui.action",
+  "ui.page",
+  "network.declared",
+  "webhooks.send",
+  "notifications.send",
+  "ai.provider",
+] as const;
+export type PluginPermission = (typeof PLUGIN_PERMISSIONS)[number];
+
+export const PLUGIN_SLOTS = [
+  "question.actions",
+  "flashcard.actions",
+  "dashboard.widgets",
+  "navigation",
+  "settings.sections",
+  "command.palette",
+  "lesson.toolbar",
+  "admin.cohortTabs",
+] as const;
+export type PluginSlot = (typeof PLUGIN_SLOTS)[number];
+
+export const PLUGIN_EVENTS = [
+  "plugin.installed",
+  "plugin.updated",
+  "plugin.enabled",
+  "plugin.disabled",
+  "plugin.action",
+  "anki.exported",
+  "content.published",
+  "user.registered",
+] as const;
+export type PluginEvent = (typeof PLUGIN_EVENTS)[number];
+
+export interface LocalizedText { en: string; ar: string }
+
+export interface PluginAction {
+  id: string;
+  slot: PluginSlot;
+  label: LocalizedText;
+  description?: LocalizedText;
+  kind: "page" | "link" | "webhook" | "anki-export";
+  /** Page id for kind=page, https URL for kind=link, event for kind=webhook. */
+  target?: string;
+  destructive?: boolean;
+}
+
+export interface PluginPageBlock {
+  type: "text" | "link" | "list";
+  title?: LocalizedText;
+  body?: LocalizedText;
+  href?: string;
+  items?: LocalizedText[];
+}
+
+export interface PluginPage {
+  id: string;
+  path: string;
+  label: LocalizedText;
+  description?: LocalizedText;
+  blocks: PluginPageBlock[];
+}
+
+export interface PluginSettingField {
+  key: string;
+  type: "text" | "number" | "boolean" | "select" | "secret";
+  label: LocalizedText;
+  description?: LocalizedText;
+  default?: string | number | boolean;
+  options?: Array<{ value: string; label: LocalizedText }>;
+}
+
+export interface PluginManifest {
+  id: string;
+  version: string;
+  apiVersion: number;
+  name: LocalizedText;
+  description: LocalizedText;
+  author: string;
+  license: string;
+  homepage?: string;
+  repository?: string;
+  trust: PluginTrust;
+  permissions: PluginPermission[];
+  networkDomains: string[];
+  offline: { mode: "online-only" | "cache" | "queue" | "crdt" };
+  storageQuotaBytes: number;
+  contributes: {
+    actions: PluginAction[];
+    pages: PluginPage[];
+    exporters: string[];
+    settings: PluginSettingField[];
+    webhookEvents: PluginEvent[];
+  };
+}
+
+export interface AnkiExportLimits {
+  enabled: boolean;
+  timezone: string;
+  freeDaily: number;
+  freeBatch: number;
+  paidDaily: number;
+  paidBatch: number;
+  batchBytes: number;
+  imageBytes: number;
+  imagesPerCard: number;
+  cardTextBytes: number;
+}
+
+export interface AnkiLimitOverride extends Partial<Omit<AnkiExportLimits, "enabled">> {
+  cohortId: string;
+  semesterId?: string | null;
+}
+
+export interface PluginPlatformSettings {
+  enabled: boolean;
+  allowedTrust: PluginTrust[];
+  revoked: string[];
+  anki: AnkiExportLimits & { overrides: AnkiLimitOverride[] };
+}
+
+export const DEFAULT_ANKI_LIMITS: AnkiExportLimits = {
+  enabled: true,
+  timezone: "Africa/Cairo",
+  freeDaily: 200,
+  freeBatch: 100,
+  paidDaily: 50,
+  paidBatch: 25,
+  batchBytes: 25 * 1024 * 1024,
+  imageBytes: 2 * 1024 * 1024,
+  imagesPerCard: 10,
+  cardTextBytes: 100 * 1024,
+};
+
+export const DEFAULT_PLUGIN_SETTINGS: PluginPlatformSettings = {
+  enabled: true,
+  allowedTrust: ["first-party", "reviewed", "community"],
+  revoked: [],
+  anki: { ...DEFAULT_ANKI_LIMITS, overrides: [] },
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function boundedInt(value: unknown, fallback: number, min: number, max: number): number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max
+    ? value
+    : fallback;
+}
+
+export function validTimezone(value: unknown): value is string {
+  if (typeof value !== "string" || !value.trim() || value.length > 80) return false;
+  try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; }
+}
+
+function parseAnkiLimits(raw: unknown, base: AnkiExportLimits = DEFAULT_ANKI_LIMITS): AnkiExportLimits {
+  const r = isRecord(raw) ? raw : {};
+  return {
+    enabled: typeof r.enabled === "boolean" ? r.enabled : base.enabled,
+    timezone: validTimezone(r.timezone) ? (r.timezone as string) : base.timezone,
+    freeDaily: boundedInt(r.freeDaily, base.freeDaily, 0, 100_000),
+    freeBatch: boundedInt(r.freeBatch, base.freeBatch, 0, 100_000),
+    paidDaily: boundedInt(r.paidDaily, base.paidDaily, 0, 100_000),
+    paidBatch: boundedInt(r.paidBatch, base.paidBatch, 0, 100_000),
+    batchBytes: boundedInt(r.batchBytes, base.batchBytes, 0, 500 * 1024 * 1024),
+    imageBytes: boundedInt(r.imageBytes, base.imageBytes, 0, 50 * 1024 * 1024),
+    imagesPerCard: boundedInt(r.imagesPerCard, base.imagesPerCard, 0, 100),
+    cardTextBytes: boundedInt(r.cardTextBytes, base.cardTextBytes, 0, 5 * 1024 * 1024),
+  };
+}
+
+/** Lenient read side: a stored document from before a check must keep booting. */
+export function parsePluginSettings(raw: unknown): PluginPlatformSettings {
+  const r = isRecord(raw) ? raw : {};
+  const allowedTrust = Array.isArray(r.allowedTrust)
+    ? [...new Set(r.allowedTrust.filter((t): t is PluginTrust => PLUGIN_TRUST_LEVELS.includes(t as PluginTrust)))]
+    : [...DEFAULT_PLUGIN_SETTINGS.allowedTrust];
+  const revoked = Array.isArray(r.revoked)
+    ? [...new Set(r.revoked.filter((id): id is string => typeof id === "string" && id.length <= 128))].slice(0, 500)
+    : [];
+  const ankiRaw = isRecord(r.anki) ? r.anki : {};
+  const overrides: AnkiLimitOverride[] = [];
+  if (Array.isArray(ankiRaw.overrides)) {
+    for (const entry of ankiRaw.overrides.slice(0, 200)) {
+      if (!isRecord(entry) || typeof entry.cohortId !== "string" || !entry.cohortId.trim()) continue;
+      const parsed = parseAnkiLimits(entry, DEFAULT_ANKI_LIMITS);
+      const override: AnkiLimitOverride = {
+        cohortId: entry.cohortId.trim().slice(0, 128),
+        semesterId: typeof entry.semesterId === "string" && entry.semesterId.trim()
+          ? entry.semesterId.trim().slice(0, 128)
+          : null,
+      };
+      // Only fields actually present override; absent fields inherit.
+      for (const key of ["freeDaily", "freeBatch", "paidDaily", "paidBatch", "batchBytes", "imageBytes", "imagesPerCard", "cardTextBytes"] as const) {
+        if (entry[key] !== undefined) override[key] = parsed[key];
+      }
+      if (validTimezone(entry.timezone)) override.timezone = entry.timezone;
+      overrides.push(override);
+    }
+  }
+  return {
+    enabled: typeof r.enabled === "boolean" ? r.enabled : true,
+    allowedTrust,
+    revoked,
+    anki: { ...parseAnkiLimits(ankiRaw), overrides },
+  };
+}
+
+/** Effective Anki limits for one cohort/semester: semester override beats cohort beats instance. */
+export function effectiveAnkiLimits(
+  settings: PluginPlatformSettings,
+  cohortId: string | null,
+  semesterId: string | null,
+): AnkiExportLimits {
+  const { overrides, ...base } = settings.anki;
+  let out: AnkiExportLimits = { ...base };
+  for (const override of overrides) {
+    if (override.cohortId !== cohortId) continue;
+    if (override.semesterId && override.semesterId !== semesterId) continue;
+    // A cohort-wide override applies first, then the semester one, regardless
+    // of stored order: apply cohort-wide now, semester-specific in a second pass.
+    if (!override.semesterId) out = { ...out, ...overrideFields(override) };
+  }
+  for (const override of overrides) {
+    if (override.cohortId === cohortId && override.semesterId && override.semesterId === semesterId) {
+      out = { ...out, ...overrideFields(override) };
+    }
+  }
+  return out;
+}
+
+function overrideFields(override: AnkiLimitOverride): Partial<AnkiExportLimits> {
+  const { cohortId: _cohortId, semesterId: _semesterId, ...fields } = override;
+  return fields;
+}
+
+const LIMIT_FIELDS = ["freeDaily", "freeBatch", "paidDaily", "paidBatch", "batchBytes", "imageBytes", "imagesPerCard", "cardTextBytes"] as const;
+
+/** Write-side validator for `worker.plugins` in the instance config. */
+export function validatePluginSettings(raw: unknown): { ok: true } | { ok: false; errors: string[] } {
+  if (raw === undefined || raw === null) return { ok: true };
+  if (!isRecord(raw)) return { ok: false, errors: ["worker.plugins must be an object"] };
+  const errors: string[] = [];
+  if (raw.enabled !== undefined && typeof raw.enabled !== "boolean") errors.push("worker.plugins.enabled must be true or false");
+  if (raw.allowedTrust !== undefined) {
+    if (!Array.isArray(raw.allowedTrust) || raw.allowedTrust.some((t) => !PLUGIN_TRUST_LEVELS.includes(t as PluginTrust))) {
+      errors.push(`worker.plugins.allowedTrust must be a subset of ${PLUGIN_TRUST_LEVELS.join(", ")}`);
+    }
+  }
+  if (raw.revoked !== undefined) {
+    if (!Array.isArray(raw.revoked) || raw.revoked.length > 500 || raw.revoked.some((id) => typeof id !== "string" || !id || id.length > 128)) {
+      errors.push("worker.plugins.revoked must be an array of plugin ids (max 500)");
+    }
+  }
+  if (raw.anki !== undefined) {
+    if (!isRecord(raw.anki)) {
+      errors.push("worker.plugins.anki must be an object");
+    } else {
+      const anki = raw.anki;
+      if (anki.enabled !== undefined && typeof anki.enabled !== "boolean") errors.push("worker.plugins.anki.enabled must be true or false");
+      if (anki.timezone !== undefined && !validTimezone(anki.timezone)) errors.push("worker.plugins.anki.timezone must be an IANA timezone");
+      for (const field of LIMIT_FIELDS) {
+        const value = anki[field];
+        if (value !== undefined && (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > 500 * 1024 * 1024)) {
+          errors.push(`worker.plugins.anki.${field} must be a whole number of at least 0`);
+        }
+      }
+      if (anki.overrides !== undefined) {
+        if (!Array.isArray(anki.overrides) || anki.overrides.length > 200) {
+          errors.push("worker.plugins.anki.overrides must be an array (max 200)");
+        } else {
+          anki.overrides.forEach((entry, i) => {
+            if (!isRecord(entry) || typeof entry.cohortId !== "string" || !entry.cohortId.trim()) {
+              errors.push(`worker.plugins.anki.overrides[${i}].cohortId is required`);
+              return;
+            }
+            if (entry.semesterId !== undefined && entry.semesterId !== null && typeof entry.semesterId !== "string") {
+              errors.push(`worker.plugins.anki.overrides[${i}].semesterId must be a string`);
+            }
+            if (entry.timezone !== undefined && !validTimezone(entry.timezone)) errors.push(`worker.plugins.anki.overrides[${i}].timezone must be an IANA timezone`);
+            for (const field of LIMIT_FIELDS) {
+              const value = entry[field];
+              if (value !== undefined && (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)) {
+                errors.push(`worker.plugins.anki.overrides[${i}].${field} must be a whole number of at least 0`);
+              }
+            }
+          });
+        }
+      }
+    }
+  }
+  return errors.length ? { ok: false, errors } : { ok: true };
+}
+
+/* ── Manifest validation ─────────────────────────────────────────────────── */
+
+const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9._-]{2,127}$/;
+const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
+const DOMAIN_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+function localized(value: unknown, where: string, errors: string[]): LocalizedText {
+  if (!isRecord(value) || typeof value.en !== "string" || !value.en.trim() || typeof value.ar !== "string" || !value.ar.trim()) {
+    errors.push(`${where} must carry non-empty en and ar text`);
+    return { en: "", ar: "" };
+  }
+  return { en: value.en.trim().slice(0, 500), ar: value.ar.trim().slice(0, 500) };
+}
+
+function optionalLocalized(value: unknown, where: string, errors: string[]): LocalizedText | undefined {
+  return value === undefined ? undefined : localized(value, where, errors);
+}
+
+function httpsUrl(value: unknown, where: string, errors: string[]): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || value.length > 2048) {
+    errors.push(`${where} must be an https URL`);
+    return undefined;
+  }
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password) throw new Error("not https");
+    return url.toString();
+  } catch {
+    errors.push(`${where} must be an https URL`);
+    return undefined;
+  }
+}
+
+export type ManifestVerdict =
+  | { ok: true; manifest: PluginManifest }
+  | { ok: false; errors: string[] };
+
+/**
+ * Validate + normalize one plugin manifest. Unknown permissions/slots/events
+ * refuse (a capability the host does not know must never silently install),
+ * labels must exist in English AND Arabic (Osler's standing i18n rule), and
+ * network domains are declared here so the consent screen can show them and
+ * the host can refuse undeclared destinations.
+ */
+export function validatePluginManifest(raw: unknown): ManifestVerdict {
+  if (!isRecord(raw)) return { ok: false, errors: ["manifest must be a JSON object"] };
+  const errors: string[] = [];
+  const id = typeof raw.id === "string" ? raw.id.trim().toLowerCase() : "";
+  if (!PLUGIN_ID_RE.test(id)) errors.push("manifest.id must be 3-128 chars of lowercase letters, digits, dot, dash or underscore");
+  const version = typeof raw.version === "string" ? raw.version.trim() : "";
+  if (!VERSION_RE.test(version)) errors.push("manifest.version must be semver (x.y.z)");
+  if (raw.apiVersion !== PLUGIN_API_VERSION) errors.push(`manifest.apiVersion must be ${PLUGIN_API_VERSION}`);
+  const name = localized(raw.name, "manifest.name", errors);
+  const description = localized(raw.description, "manifest.description", errors);
+  const author = typeof raw.author === "string" ? raw.author.trim().slice(0, 200) : "";
+  if (!author) errors.push("manifest.author is required");
+  const license = typeof raw.license === "string" ? raw.license.trim().slice(0, 100) : "";
+  if (!license) errors.push("manifest.license is required");
+  const homepage = httpsUrl(raw.homepage, "manifest.homepage", errors);
+  const repository = httpsUrl(raw.repository, "manifest.repository", errors);
+  const trust = PLUGIN_TRUST_LEVELS.includes(raw.trust as PluginTrust) ? (raw.trust as PluginTrust) : null;
+  if (!trust) errors.push(`manifest.trust must be one of ${PLUGIN_TRUST_LEVELS.join(", ")}`);
+
+  const permissions: PluginPermission[] = [];
+  if (!Array.isArray(raw.permissions)) {
+    errors.push("manifest.permissions must be an array");
+  } else {
+    for (const permission of raw.permissions) {
+      if (!PLUGIN_PERMISSIONS.includes(permission as PluginPermission)) {
+        errors.push(`unknown permission: ${String(permission)}`);
+      } else if (!permissions.includes(permission as PluginPermission)) {
+        permissions.push(permission as PluginPermission);
+      }
+    }
+  }
+
+  const networkDomains: string[] = [];
+  if (raw.networkDomains !== undefined) {
+    if (!Array.isArray(raw.networkDomains) || raw.networkDomains.length > 20) {
+      errors.push("manifest.networkDomains must be an array of at most 20 domains");
+    } else {
+      for (const domain of raw.networkDomains) {
+        const clean = typeof domain === "string" ? domain.trim().toLowerCase() : "";
+        if (!DOMAIN_RE.test(clean)) errors.push(`invalid network domain: ${String(domain)}`);
+        else if (!networkDomains.includes(clean)) networkDomains.push(clean);
+      }
+    }
+  }
+  if (networkDomains.length && !permissions.includes("network.declared")) {
+    errors.push("manifest.networkDomains requires the network.declared permission");
+  }
+
+  const offlineRaw = isRecord(raw.offline) ? raw.offline : {};
+  const offlineMode = ["online-only", "cache", "queue", "crdt"].includes(String(offlineRaw.mode))
+    ? (offlineRaw.mode as PluginManifest["offline"]["mode"])
+    : null;
+  if (!offlineMode) errors.push("manifest.offline.mode must be online-only, cache, queue or crdt");
+
+  const storageQuotaBytes = boundedInt(raw.storageQuotaBytes, 256 * 1024, 0, 1024 * 1024);
+  if (raw.storageQuotaBytes !== undefined && storageQuotaBytes !== raw.storageQuotaBytes) {
+    errors.push("manifest.storageQuotaBytes must be a whole number between 0 and 1048576");
+  }
+
+  const contributesRaw = isRecord(raw.contributes) ? raw.contributes : {};
+  const actions: PluginAction[] = [];
+  if (contributesRaw.actions !== undefined) {
+    if (!Array.isArray(contributesRaw.actions) || contributesRaw.actions.length > 50) {
+      errors.push("contributes.actions must be an array of at most 50 actions");
+    } else {
+      contributesRaw.actions.forEach((entry, i) => {
+        if (!isRecord(entry)) { errors.push(`contributes.actions[${i}] must be an object`); return; }
+        const actionId = typeof entry.id === "string" ? entry.id.trim() : "";
+        if (!PLUGIN_ID_RE.test(actionId)) errors.push(`contributes.actions[${i}].id is invalid`);
+        const slot = PLUGIN_SLOTS.includes(entry.slot as PluginSlot) ? (entry.slot as PluginSlot) : null;
+        if (!slot) errors.push(`contributes.actions[${i}].slot is unknown`);
+        const kind = ["page", "link", "webhook", "anki-export"].includes(String(entry.kind))
+          ? (entry.kind as PluginAction["kind"])
+          : null;
+        if (!kind) errors.push(`contributes.actions[${i}].kind is unknown`);
+        let target: string | undefined;
+        if (kind === "link") target = httpsUrl(entry.target, `contributes.actions[${i}].target`, errors);
+        else if (typeof entry.target === "string") target = entry.target.trim().slice(0, 2048);
+        if ((kind === "page" || kind === "webhook") && !target) {
+          errors.push(`contributes.actions[${i}].target is required for kind ${kind}`);
+        }
+        if (kind === "link" && target) {
+          const host = new URL(target).hostname.toLowerCase();
+          if (!networkDomains.some((domain) => host === domain || host.endsWith(`.${domain}`))) {
+            errors.push(`contributes.actions[${i}].target host ${host} is not a declared network domain`);
+          }
+        }
+        actions.push({
+          id: actionId,
+          slot: slot ?? "question.actions",
+          label: localized(entry.label, `contributes.actions[${i}].label`, errors),
+          description: optionalLocalized(entry.description, `contributes.actions[${i}].description`, errors),
+          kind: kind ?? "page",
+          target,
+          destructive: entry.destructive === true,
+        });
+      });
+    }
+  }
+
+  const pages: PluginPage[] = [];
+  if (contributesRaw.pages !== undefined) {
+    if (!Array.isArray(contributesRaw.pages) || contributesRaw.pages.length > 20) {
+      errors.push("contributes.pages must be an array of at most 20 pages");
+    } else {
+      contributesRaw.pages.forEach((entry, i) => {
+        if (!isRecord(entry)) { errors.push(`contributes.pages[${i}] must be an object`); return; }
+        const pageId = typeof entry.id === "string" ? entry.id.trim() : "";
+        if (!PLUGIN_ID_RE.test(pageId)) errors.push(`contributes.pages[${i}].id is invalid`);
+        const path = typeof entry.path === "string" ? entry.path.trim() : "";
+        if (!/^[a-z0-9][a-z0-9/_-]{0,127}$/.test(path)) errors.push(`contributes.pages[${i}].path is invalid`);
+        const blocks: PluginPageBlock[] = [];
+        if (!Array.isArray(entry.blocks) || entry.blocks.length > 50) {
+          errors.push(`contributes.pages[${i}].blocks must be an array of at most 50 blocks`);
+        } else {
+          entry.blocks.forEach((block, j) => {
+            if (!isRecord(block) || !["text", "link", "list"].includes(String(block.type))) {
+              errors.push(`contributes.pages[${i}].blocks[${j}].type is unknown`);
+              return;
+            }
+            blocks.push({
+              type: block.type as PluginPageBlock["type"],
+              title: optionalLocalized(block.title, `contributes.pages[${i}].blocks[${j}].title`, errors),
+              body: optionalLocalized(block.body, `contributes.pages[${i}].blocks[${j}].body`, errors),
+              href: httpsUrl(block.href, `contributes.pages[${i}].blocks[${j}].href`, errors),
+              items: Array.isArray(block.items)
+                ? block.items.slice(0, 50).map((item, k) => localized(item, `contributes.pages[${i}].blocks[${j}].items[${k}]`, errors))
+                : undefined,
+            });
+          });
+        }
+        pages.push({
+          id: pageId,
+          path,
+          label: localized(entry.label, `contributes.pages[${i}].label`, errors),
+          description: optionalLocalized(entry.description, `contributes.pages[${i}].description`, errors),
+          blocks,
+        });
+      });
+    }
+  }
+  for (const action of actions) {
+    if (action.kind === "page" && action.target && !pages.some((page) => page.id === action.target)) {
+      errors.push(`action ${action.id} targets unknown page ${action.target}`);
+    }
+  }
+
+  const settings: PluginSettingField[] = [];
+  if (contributesRaw.settings !== undefined) {
+    if (!Array.isArray(contributesRaw.settings) || contributesRaw.settings.length > 50) {
+      errors.push("contributes.settings must be an array of at most 50 fields");
+    } else {
+      contributesRaw.settings.forEach((entry, i) => {
+        if (!isRecord(entry)) { errors.push(`contributes.settings[${i}] must be an object`); return; }
+        const key = typeof entry.key === "string" ? entry.key.trim() : "";
+        if (!/^[a-zA-Z][a-zA-Z0-9._-]{0,127}$/.test(key)) errors.push(`contributes.settings[${i}].key is invalid`);
+        const type = ["text", "number", "boolean", "select", "secret"].includes(String(entry.type))
+          ? (entry.type as PluginSettingField["type"])
+          : null;
+        if (!type) errors.push(`contributes.settings[${i}].type is unknown`);
+        settings.push({
+          key,
+          type: type ?? "text",
+          label: localized(entry.label, `contributes.settings[${i}].label`, errors),
+          description: optionalLocalized(entry.description, `contributes.settings[${i}].description`, errors),
+          default: ["string", "number", "boolean"].includes(typeof entry.default)
+            ? (entry.default as string | number | boolean)
+            : undefined,
+          options: Array.isArray(entry.options)
+            ? entry.options.slice(0, 50).filter(isRecord).map((option, j) => ({
+                value: String(option.value ?? "").slice(0, 200),
+                label: localized(option.label, `contributes.settings[${i}].options[${j}].label`, errors),
+              }))
+            : undefined,
+        });
+      });
+    }
+  }
+
+  const exporters = Array.isArray(contributesRaw.exporters)
+    ? [...new Set(contributesRaw.exporters.filter((e): e is string => typeof e === "string" && PLUGIN_ID_RE.test(e)))].slice(0, 20)
+    : [];
+  if (contributesRaw.exporters !== undefined && (!Array.isArray(contributesRaw.exporters) || exporters.length !== contributesRaw.exporters.length)) {
+    errors.push("contributes.exporters must be an array of exporter ids");
+  }
+
+  const webhookEvents: PluginEvent[] = [];
+  if (contributesRaw.webhookEvents !== undefined) {
+    if (!Array.isArray(contributesRaw.webhookEvents)) {
+      errors.push("contributes.webhookEvents must be an array");
+    } else {
+      for (const event of contributesRaw.webhookEvents) {
+        if (!PLUGIN_EVENTS.includes(event as PluginEvent)) errors.push(`unknown webhook event: ${String(event)}`);
+        else if (!webhookEvents.includes(event as PluginEvent)) webhookEvents.push(event as PluginEvent);
+      }
+    }
+  }
+  if (webhookEvents.length && !permissions.includes("webhooks.send")) {
+    errors.push("contributes.webhookEvents requires the webhooks.send permission");
+  }
+  if (actions.length && !permissions.includes("ui.action")) errors.push("contributes.actions requires the ui.action permission");
+  if (pages.length && !permissions.includes("ui.page")) errors.push("contributes.pages requires the ui.page permission");
+  if (settings.length && !permissions.includes("plugin.settings")) errors.push("contributes.settings requires the plugin.settings permission");
+  if (exporters.includes("anki") && !permissions.includes("export.anki")) errors.push("the anki exporter requires the export.anki permission");
+
+  if (errors.length) return { ok: false, errors: [...new Set(errors)].slice(0, 50) };
+  return {
+    ok: true,
+    manifest: {
+      id, version, apiVersion: PLUGIN_API_VERSION, name, description, author, license,
+      homepage, repository, trust: trust!, permissions, networkDomains,
+      offline: { mode: offlineMode! }, storageQuotaBytes,
+      contributes: { actions, pages, exporters, settings, webhookEvents },
+    },
+  };
+}
+
+/** Permissions a new manifest asks for that the installed one did not. */
+export function permissionDiff(before: readonly string[], after: readonly string[]): string[] {
+  const held = new Set(before);
+  return after.filter((permission) => !held.has(permission));
+}
+
+/** True for a GitHub raw URL — the only external source host in the MVP. */
+export function isGithubRawUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:"
+      && url.hostname === "raw.githubusercontent.com"
+      && !url.username && !url.password
+      && url.pathname.split("/").filter(Boolean).length >= 4;
+  } catch {
+    return false;
+  }
+}
+
+export interface PluginSourceIndexEntry {
+  id: string;
+  version: string;
+  manifestUrl: string;
+  sha256: string;
+}
+
+export function validateSourceIndex(raw: unknown): { ok: true; entries: PluginSourceIndexEntry[] } | { ok: false; errors: string[] } {
+  if (!isRecord(raw) || raw.version !== 1 || !Array.isArray(raw.plugins)) {
+    return { ok: false, errors: ["source index must be { version: 1, plugins: [...] }"] };
+  }
+  if (raw.plugins.length > 200) return { ok: false, errors: ["source index lists too many plugins (max 200)"] };
+  const errors: string[] = [];
+  const entries: PluginSourceIndexEntry[] = [];
+  raw.plugins.forEach((entry, i) => {
+    if (!isRecord(entry)) { errors.push(`plugins[${i}] must be an object`); return; }
+    const id = typeof entry.id === "string" ? entry.id.trim().toLowerCase() : "";
+    const version = typeof entry.version === "string" ? entry.version.trim() : "";
+    const manifestUrl = typeof entry.manifestUrl === "string" ? entry.manifestUrl.trim() : "";
+    const sha256 = typeof entry.sha256 === "string" ? entry.sha256.trim().toLowerCase() : "";
+    if (!PLUGIN_ID_RE.test(id)) errors.push(`plugins[${i}].id is invalid`);
+    if (id.startsWith("osler.")) errors.push(`plugins[${i}].id uses the reserved osler. namespace`);
+    if (!VERSION_RE.test(version)) errors.push(`plugins[${i}].version must be semver`);
+    if (!isGithubRawUrl(manifestUrl)) errors.push(`plugins[${i}].manifestUrl must be a GitHub raw URL`);
+    if (!/^[0-9a-f]{64}$/.test(sha256)) errors.push(`plugins[${i}].sha256 must be a SHA-256 hex digest`);
+    entries.push({ id, version, manifestUrl, sha256 });
+  });
+  const ids = entries.map((entry) => entry.id);
+  if (new Set(ids).size !== ids.length) errors.push("source index lists a plugin id twice");
+  return errors.length ? { ok: false, errors } : { ok: true, entries };
+}
+
+/* ── Official (first-party) plugins ──────────────────────────────────────── */
+
+export const OFFICIAL_PLUGINS: PluginManifest[] = [
+  {
+    id: "osler.anki",
+    version: "1.0.0",
+    apiVersion: 1,
+    name: { en: "Anki export", ar: "تصدير Anki" },
+    description: {
+      en: "Send questions and flashcards from Osler to Anki Desktop (local AnkiConnect) or download an .apkg for mobile.",
+      ar: "ابعت الأسئلة والفلاش كاردز من Osler إلى Anki على سطح المكتب (AnkiConnect محليًا) أو نزّل ملف .apkg للموبايل.",
+    },
+    author: "Osler",
+    license: "AGPL-3.0",
+    trust: "first-party",
+    permissions: ["content.read", "content.readPaid", "export.anki", "ui.action", "ui.page", "plugin.settings"],
+    networkDomains: [],
+    offline: { mode: "online-only" },
+    storageQuotaBytes: 0,
+    contributes: {
+      actions: [
+        {
+          id: "osler.anki.export-question",
+          slot: "question.actions",
+          label: { en: "Export to Anki", ar: "تصدير إلى Anki" },
+          kind: "anki-export",
+        },
+        {
+          id: "osler.anki.export-flashcard",
+          slot: "flashcard.actions",
+          label: { en: "Export to Anki", ar: "تصدير إلى Anki" },
+          kind: "anki-export",
+        },
+      ],
+      pages: [
+        {
+          id: "osler.anki.setup",
+          path: "anki",
+          label: { en: "Anki setup", ar: "إعداد Anki" },
+          description: {
+            en: "Connect this device to Anki Desktop, or use .apkg downloads on mobile.",
+            ar: "اربط الجهاز ده بـ Anki على سطح المكتب، أو استخدم تنزيل .apkg على الموبايل.",
+          },
+          blocks: [
+            {
+              type: "text",
+              title: { en: "Desktop", ar: "سطح المكتب" },
+              body: {
+                en: "Osler talks to AnkiConnect on your own computer (127.0.0.1:8765). Nothing is queued on the Osler server.",
+                ar: "Osler بيكلم AnkiConnect على جهازك نفسه (127.0.0.1:8765). مفيش حاجة بتتخزن في طابور على سيرفر Osler.",
+              },
+            },
+            {
+              type: "text",
+              title: { en: "Mobile", ar: "الموبايل" },
+              body: {
+                en: "Download an .apkg file and import it in AnkiDroid or AnkiMobile, then sync Anki yourself.",
+                ar: "نزّل ملف .apkg واستورده في AnkiDroid أو AnkiMobile، وبعدين اعمل sync في Anki بنفسك.",
+              },
+            },
+          ],
+        },
+      ],
+      exporters: ["anki"],
+      settings: [],
+      webhookEvents: [],
+    },
+  },
+  {
+    id: "osler.webhooks",
+    version: "1.0.0",
+    apiVersion: 1,
+    name: { en: "Webhooks", ar: "Webhooks" },
+    description: {
+      en: "Send signed Osler events to your own service (n8n, a Telegram bot you host, a script).",
+      ar: "ابعت أحداث Osler موقعة لخدمتك الخاصة (n8n أو بوت Telegram تستضيفه بنفسك أو سكربت).",
+    },
+    author: "Osler",
+    license: "AGPL-3.0",
+    trust: "first-party",
+    permissions: ["ui.page", "plugin.settings", "webhooks.send", "network.declared"],
+    networkDomains: [],
+    offline: { mode: "online-only" },
+    storageQuotaBytes: 0,
+    contributes: {
+      actions: [],
+      pages: [
+        {
+          id: "osler.webhooks.page",
+          path: "webhooks",
+          label: { en: "Webhooks", ar: "Webhooks" },
+          blocks: [
+            {
+              type: "text",
+              body: {
+                en: "Deliveries are signed with HMAC-SHA256 over timestamp.rawBody and can be replayed from Settings → Plugins.",
+                ar: "التسليمات موقعة بـ HMAC-SHA256 على timestamp.rawBody وتقدر تعيد تشغيلها من الإعدادات ← الإضافات.",
+              },
+            },
+          ],
+        },
+      ],
+      exporters: [],
+      settings: [],
+      webhookEvents: [...PLUGIN_EVENTS],
+    },
+  },
+];

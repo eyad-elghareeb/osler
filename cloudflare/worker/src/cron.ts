@@ -27,6 +27,7 @@ import { LOGIN_LOCKOUT_MS } from "./rate-limit";
 import { reportExamsSchemaDrift } from "./exams-schema";
 import { cleanupExpiredApkgExports, processApkgExports } from "./apkg/builder";
 import { pushCronGateOpen, runPushCron } from "./push";
+import { processPluginDeliveries } from "./plugins";
 const AUDIT_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
 // Contributor dedup: each (contributor, question) pair increments the
 // aggregate counters exactly once, ever. Respondent rows are pruned after
@@ -773,6 +774,9 @@ export async function runScheduled(event: ScheduledEvent, env: Env, ctx: Executi
     // per change, at most 6h after the change instead of at most 1h.
     if (slowSweep) ctx.waitUntil(reportExamsSchemaDriftCron(env));
     ctx.waitUntil(reconcileAccountDeletions(env));
+    // Tier-0 plugin webhook outbox retries + Anki reservation expiry.
+    // (Anki delivery itself is immediate/local; this is not an Anki queue.)
+    ctx.waitUntil(processPluginDeliveries(env).catch((error) => console.error("plugin delivery cron failed", error)));
     // Exam mode: grade in-progress attempts whose deadline passed without
     // an explicit submit (their last autosaved answers become the verdict).
     ctx.waitUntil(sweepExpiredExamAttempts(env));
