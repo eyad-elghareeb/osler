@@ -48,41 +48,70 @@ Example: `screenshots/mobile/library-ar-390.png`,
 
 ## Current README showcase set
 
-Captured from the real running app (production build, the `scripts/e2e`
-harness with its stubbed Worker, bundled demo content, demo student session;
-no real student data and no admin shortcut in student shots). The dashboard
-was shot after answering three demo questions so its stats are real activity.
-The PDF ink GIF draws on a one-page demo lecture document — the repo ships
-no PDF and the e2e fixture PDF is a labelled sample, so it is not used here;
-the freehand circle is held so the smart-inking shape snap is the app's own.
+Captured 2026-12-29 from the real running app at `e403fe96` (production
+build served locally, dark theme, desktop 1280x800 + phone 390x844) with
+`node scripts/screenshot-press-kit.mjs --showcase`. The capture mirrors the
+repo's bundled demo packs from disk, mocks the Worker API with fictional
+demo data (demo student, demo batches/users), and seeds the demo student's
+own progress, sessions, notes and study-tracker board locally — no real
+student data and no live instance. GIFs are frame sequences of real
+interactions (answering, rating, browsing, ticking a to-do, inking). The
+PDF reader is fed a one-page fictional lecture generated at capture time
+and labelled "DEMO CONTENT" in-frame, because the repo ships no PDF; the
+freehand circle is held so the smart-inking shape snap is the app's own.
+Written-answer AI grading is shown ungraded: a graded result would need a
+real model call, and a mocked grade would be fabricated.
 
-Stills are WebP (quality 80) capped at 1024 px wide (mobile 390 px) rather
-than PNG, and GIFs are palette-optimised at 2.5–3 fps capped at 880 px
-(mobile 360 px); the naming contract above otherwise holds, with the
-extension naming the format. English is primary in the root README, Arabic
-is the parallel set in `README.ar.md`, and the GIFs are shared by both.
+Stills are WebP (quality 80) capped at 1024 px wide (mobile 390 px)
+rather than PNG, and GIFs are palette-optimised at 2.5 fps capped at
+880 px (mobile 360 px); the naming contract above otherwise holds, with
+the extension naming the format. English is primary in the root README,
+Arabic is the parallel set in `README.ar.md`, and the GIFs are shared by
+both.
 
 | File | Size |
 |---|---|
-| `screenshots/desktop/dashboard-en-1280.webp` | 23.6 KB |
-| `screenshots/desktop/study-plan-en-1280.webp` | 15.9 KB |
-| `screenshots/desktop/qbank-custom-en-1280.webp` | 24.6 KB |
-| `screenshots/desktop/qbank-session-en-1280.gif` | 148.7 KB |
-| `screenshots/desktop/flashcards-en-1280.webp` | 19.1 KB |
-| `screenshots/desktop/library-en-1280.webp` | 39.0 KB |
-| `screenshots/desktop/dashboard-ar-1280.webp` | 21.1 KB |
-| `screenshots/desktop/study-plan-ar-1280.webp` | 15.3 KB |
-| `screenshots/desktop/qbank-custom-ar-1280.webp` | 21.4 KB |
-| `screenshots/desktop/flashcards-ar-1280.webp` | 19.0 KB |
-| `screenshots/desktop/library-ar-1280.webp` | 37.1 KB |
-| `screenshots/mobile/dashboard-en-390.webp` | 20.5 KB |
-| `screenshots/mobile/dashboard-ar-390.webp` | 16.7 KB |
-| `screenshots/mobile/flashcards-en-390.gif` | 100.5 KB |
-| `screenshots/admin/admin-batches-en-1280.webp` | 32.9 KB |
-| `screenshots/pdf/pdf-reader-en-1280.webp` | 40.2 KB |
-| `screenshots/pdf/pdf-ink-en-1280.gif` | 103.4 KB |
+|`screenshots/admin/admin-analytics-en-1280.webp` | 23.9 KB |
+|`screenshots/admin/admin-batches-en-1280.webp` | 33.7 KB |
+|`screenshots/admin/admin-content-en-1280.webp` | 27.4 KB |
+|`screenshots/admin/admin-dashboard-en-1280.webp` | 27.3 KB |
+|`screenshots/admin/admin-users-en-1280.webp` | 28.8 KB |
+|`screenshots/desktop/dashboard-ar-1280.webp` | 21.5 KB |
+|`screenshots/desktop/dashboard-en-1280.webp` | 23.7 KB |
+|`screenshots/desktop/flashcard-study-en-1280.webp` | 8.6 KB |
+|`screenshots/desktop/flashcards-ar-1280.webp` | 18.3 KB |
+|`screenshots/desktop/flashcards-en-1280.webp` | 18.9 KB |
+|`screenshots/desktop/library-ar-1280.webp` | 38.0 KB |
+|`screenshots/desktop/library-en-1280.gif` | 110.7 KB |
+|`screenshots/desktop/library-en-1280.webp` | 39.5 KB |
+|`screenshots/desktop/notes-ar-1280.webp` | 16.3 KB |
+|`screenshots/desktop/notes-en-1280.webp` | 16.4 KB |
+|`screenshots/desktop/osce-en-1280.webp` | 26.7 KB |
+|`screenshots/desktop/profile-ar-1280.webp` | 17.5 KB |
+|`screenshots/desktop/profile-en-1280.webp` | 19.4 KB |
+|`screenshots/desktop/qbank-custom-ar-1280.webp` | 19.9 KB |
+|`screenshots/desktop/qbank-custom-en-1280.webp` | 22.7 KB |
+|`screenshots/desktop/qbank-session-en-1280.gif` | 131.0 KB |
+|`screenshots/desktop/qbank-tracker-en-1280.webp` | 22.3 KB |
+|`screenshots/desktop/qbank-urworld-en-1280.webp` | 27.1 KB |
+|`screenshots/desktop/settings-ai-en-1280.webp` | 34.3 KB |
+|`screenshots/desktop/settings-plugins-en-1280.webp` | 32.1 KB |
+|`screenshots/desktop/study-plan-ar-1280.webp` | 13.4 KB |
+|`screenshots/desktop/study-plan-en-1280.webp` | 14.5 KB |
+|`screenshots/desktop/study-tracker-ar-1280.webp` | 30.2 KB |
+|`screenshots/desktop/study-tracker-en-1280.gif` | 168.6 KB |
+|`screenshots/desktop/study-tracker-en-1280.webp` | 33.8 KB |
+|`screenshots/desktop/videos-en-1280.webp` | 11.5 KB |
+|`screenshots/desktop/written-en-1280.webp` | 21.6 KB |
+|`screenshots/mobile/dashboard-ar-390.webp` | 18.3 KB |
+|`screenshots/mobile/dashboard-en-390.webp` | 19.4 KB |
+|`screenshots/mobile/flashcards-en-390.gif` | 161.0 KB |
+|`screenshots/mobile/notes-en-390.webp` | 11.4 KB |
+|`screenshots/mobile/study-tracker-en-390.webp` | 18.1 KB |
+|`screenshots/pdf/pdf-ink-en-1280.gif` | 100.5 KB |
+|`screenshots/pdf/pdf-reader-en-1280.webp` | 46.8 KB |
 
-Total: about 720 KB for both READMEs. When refreshing, keep alt text in
+Total: about 1.5 MB for both READMEs. When refreshing, keep alt text in
 both READMEs and verify every relative path resolves.
 
 ## Provenance audit (2026-12-29)
@@ -95,7 +124,7 @@ and that single warning.
 
 | Assets | Count | Provenance |
 |---|---:|---|
-| `docs/assets/screenshots/**` (WebP stills + GIFs) | 17 | Captured from the real Osler app (production build, e2e harness, bundled demo content, demo student). Visually re-checked: every frame is Osler UI; the question/flashcard shown come from the demo packs below; the PDF GIF draws on a one-page demo lecture labelled "DEMO CONTENT" in-frame. No third-party platform screen, logo or content. |
+| `docs/assets/screenshots/**` (WebP stills + GIFs) | 39 | Captured from the real Osler app (production build, e2e harness, bundled demo content, demo student). Visually re-checked: every frame is Osler UI; the question/flashcard shown come from the demo packs below; the PDF GIF draws on a one-page demo lecture labelled "DEMO CONTENT" in-frame. No third-party platform screen, logo or content. |
 | `docs/social/midterm-update/*.png` | 4 | Drawn in HTML/CSS from Osler's own dark theme; sources (`*.html`, `social.css`) sit beside the exports. No screenshots. |
 | `public/assets/icon.svg`, `icons/*.png`, `favicon.png` | 8 | Osler's own mark (pulse/cross drawn in the SVG); PNGs are rasterisations of it. |
 | `public/assets/og-image.png`, `public/assets/og/*.png` | 8 | Generated by `scripts/generate-social-images.js` from `public/osler.config.json` and the app design tokens. Regenerated on every build. |

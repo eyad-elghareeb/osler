@@ -10,10 +10,22 @@
  *   node scripts/screenshot-press-kit.mjs [--forms=desktop,phone] [--themes=dark,light] [--only=dashboard,admin-*]
  *
  * Output: screenshots/<form>/<theme>/<surface>.png
+ *
+ * Showcase mode (the README set in docs/assets/screenshots/):
+ *   OSLER_BASE_URL=http://localhost:3210 node scripts/screenshot-press-kit.mjs --showcase [--only=dashboard,notes]
+ * Dark theme only, desktop 1280x800 + phone 390x844, English + Arabic
+ * stills as WebP and short looping GIFs of real interactions. Point it at a
+ * LOCAL production build (`out/` served statically, cloud enabled in the
+ * baked config — see scripts/e2e/lib/harness.mjs for that trick): content
+ * is mirrored from the repo's bundled demo packs on disk, the Worker API is
+ * mocked with demo data, and no real student data can appear. Requires
+ * ffmpeg on PATH for the GIF palette pass and the still resize.
  */
 
 import { chromium } from "playwright-core";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, rm } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 
 const BASE = (process.env.OSLER_BASE_URL || "https://osler-demo.pages.dev").replace(/\/$/, "");
@@ -48,6 +60,8 @@ const arg = (name, def) => {
 const FORMS = arg("forms", "desktop,phone").split(",");
 const THEMES = arg("themes", "dark,light").split(",");
 const ONLY = arg("only", "").split(",").filter(Boolean).map((s) => s.replace(/\.png$/, ""));
+const SHOWCASE = args.includes("--showcase");
+const CHROME_PATH = process.env.CHROME_PATH || undefined;
 
 const FORMS_CFG = {
   desktop: { viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1, isMobile: false, hasTouch: false },
@@ -60,23 +74,35 @@ const USER_AGENT_PHONE =
 // ── Seed storage (runs before page scripts on every navigation) ──────────────
 
 const SESSION_KEY = "osler-cloud-session-v1";
+// Showcase captures name the account what it is — a demo student — because
+// the name is visible in the chrome of every shot.
 const mockSession = {
   token: "press-kit-mock-token",
   expiresAt: Date.now() + 365 * 24 * 60 * 60 * 1000,
-  user: {
-    id: "u-press-sarah",
-    username: "sarah",
-    displayName: "Sarah Chen",
-    role: "admin",
-    email: "sarah.chen@osler.app",
-    hasPassword: true,
-  },
+  user: SHOWCASE
+    ? {
+        id: "u-demo-student",
+        username: "demo",
+        displayName: "Demo Student",
+        role: "admin",
+        email: "demo@osler.app",
+        hasPassword: true,
+      }
+    : {
+        id: "u-press-sarah",
+        username: "sarah",
+        displayName: "Sarah Chen",
+        role: "admin",
+        email: "sarah.chen@osler.app",
+        hasPassword: true,
+      },
 };
 
-function initScript(theme, { session = true } = {}) {
+function initScript(theme, { session = true, lang = "en" } = {}) {
   return `(function () {
     try {
       localStorage.setItem("osler-theme", ${JSON.stringify(theme)});
+      localStorage.setItem("osler-ui-lang", ${JSON.stringify(lang)});
       localStorage.setItem("osler-onboarding-complete", "1");
       localStorage.setItem("osler_cookie_consent", "1");
       for (const tour of ["qbank-hub", "qbank-session", "library", "osce", "flashcards"]) {
@@ -86,8 +112,8 @@ function initScript(theme, { session = true } = {}) {
       const s = ${JSON.stringify(mockSession)};
       sessionStorage.setItem(${JSON.stringify(SESSION_KEY)}, JSON.stringify(s));
       localStorage.setItem(${JSON.stringify(SESSION_KEY)}, JSON.stringify(s));
-      sessionStorage.setItem("osler-local-session", "Sarah Chen");
-      localStorage.setItem("osler-local-session", "Sarah Chen");` : ""}
+      sessionStorage.setItem("osler-local-session", ${JSON.stringify(mockSession.user.displayName)});
+      localStorage.setItem("osler-local-session", ${JSON.stringify(mockSession.user.displayName)});` : ""}
     } catch {}
   })();`;
 }
@@ -104,11 +130,38 @@ const adminIdentity = {
   user: { ...mockSession.user, createdAt: iso(400), updatedAt: iso(2) },
   capabilities: {
     manageUsers: true, manageContent: true, approveContent: true, publishDirect: true,
-    viewStats: true, viewAudit: true, manageSessions: true,
+    viewStats: true, viewAudit: true, manageSessions: true, manageInstance: true,
   },
 };
 
 const adminStats = { userCount: 128, sessionCount: 342, contentCount: 96, pendingCount: 3, publishedCount: 84, draftCount: 12 };
+
+// Demo cohorts for the admin workspace / batches surfaces. Fictional batch
+// names and counts, same spirit as the demo users below.
+const cohortSemester = (cohortId, slug, label, sortOrder) => ({
+  id: `${cohortId}-${slug}`, cohortId, slug, label, status: "active",
+  listed: true, guestOpen: false, startsOn: null, endsOn: null, sortOrder,
+});
+const adminCohorts = {
+  current: "batch-2027",
+  default: "batch-2027",
+  cohorts: ["batch-2027", "batch-2028"],
+  registry: [
+    {
+      id: "batch-2027", label: "Batch 2027", kind: "batch", parentId: null,
+      status: "active", listed: true, guestOpen: false, startsOn: null, endsOn: null,
+      sortOrder: 0, memberCount: 86,
+      semesters: [cohortSemester("batch-2027", "sem-5", "Semester 5", 0), cohortSemester("batch-2027", "sem-6", "Semester 6", 1)],
+    },
+    {
+      id: "batch-2028", label: "Batch 2028", kind: "batch", parentId: null,
+      status: "active", listed: true, guestOpen: true, startsOn: null, endsOn: null,
+      sortOrder: 1, memberCount: 42,
+      semesters: [cohortSemester("batch-2028", "sem-3", "Semester 3", 0)],
+    },
+  ],
+  scope: { global: true, instance: true, batches: ["batch-2027", "batch-2028"], grants: [], cohort: "batch-2027", semester: null },
+};
 
 const contentObjects = [
   { id: "co-101", content_type: "quiz", title: "Acute Coronary Syndromes — Advanced Set", status: "published", language: "en", creator_display_name: "Sarah Chen", created_by: "u-press-sarah", created_at: iso(40), updated_at: iso(1), submitted_at: null, reviewed_by: "u-press-sarah", reviewed_at: iso(38), rejection_reason: null },
@@ -122,7 +175,9 @@ const contentObjects = [
 ];
 
 const adminUsers = [
-  ["u-press-sarah", "sarah", "Sarah Chen", "admin", "sarah.chen@osler.app", 400],
+  SHOWCASE
+    ? ["u-demo-student", "demo", "Demo Student", "admin", "demo@osler.app", 400]
+    : ["u-press-sarah", "sarah", "Sarah Chen", "admin", "sarah.chen@osler.app", 400],
   ["u-omar", "omar.haddad", "Omar Haddad", "content_admin", "omar.h@medschool.edu", 380],
   ["u-lina", "lina.farouk", "Lina Farouk", "student", "lina.farouk@medschool.edu", 210],
   ["u-james", "james.okafor", "James Okafor", "student", "j.okafor@medschool.edu", 190],
@@ -445,7 +500,8 @@ async function seedProgress(context) {
 async function mockWorkerApi(route) {
   const req = route.request();
   const url = new URL(req.url());
-  const p = url.pathname;
+  // Cohort-scoped admin calls carry a /c/<cohort> prefix before /v1/.
+  const p = url.pathname.replace(/^\/c\/[^/]+(?=\/v1\/)/, "");
   const m = req.method();
 
   if (p === "/v1/health") return route.fulfill(json({ ok: true, googleEnabled: false }));
@@ -474,6 +530,17 @@ async function mockWorkerApi(route) {
   if (p === "/v1/admin/analytics/cloudflare-limits") return route.fulfill(json(cloudflareLimits));
   if (p === "/v1/admin/analytics/question-stats") return route.fulfill(json({ packs: [] }));
   if (p === "/v1/admin/tokens") return route.fulfill(json({ items: [] }));
+  if (p === "/v1/admin/cohorts" && m === "GET") return route.fulfill(json(adminCohorts));
+  if (p === "/v1/admin/staff-grants") return route.fulfill(json({ grants: [], scope: adminCohorts.scope }));
+  if (p === "/v1/me/plan") return route.fulfill(json({ plan: "free", paid: false, entitlements: [] }));
+  if (p === "/v1/plugins") return route.fulfill(json({
+    ok: true, enabled: true, allowedTrust: ["official"],
+    anki: { enabled: true, timezone: "Africa/Cairo", freeDaily: 50, freeBatch: 50, paidDaily: 500, paidBatch: 500, batchBytes: 52428800, imageBytes: 5242880, imagesPerCard: 4, cardTextBytes: 65536 },
+    sources: [{ id: "official", url: null, name: "Official" }],
+    installs: [], actions: [], pages: [], extensionPoints: [], permissions: [], events: [],
+  }));
+  if (p === "/v1/plugins/catalog") return route.fulfill(json({ plugins: [] }));
+  if (p === "/v1/plugins/webhooks") return route.fulfill(json({ webhooks: [] }));
   if (p === "/v1/account/gemini-key") return route.fulfill(json({ apiKey: null, model: null, maxWait: null, hasKey: false }));
   // Everything else (analytics beacons, mutations, account endpoints): ack.
   return route.fulfill(json({ ok: true }));
@@ -511,8 +578,12 @@ const STUDENT_SURFACES = [
   { name: "osce-session", path: "/osce/?uid=osce-internal-medicine-osce-med-history-med-hist-chest-pain-acs", steps: [{ click: "Enter Consultation Room" }, { wait: 2600 }] },
   { name: "videos-hub", path: "/videos/" },
   { name: "video-player", path: "/videos/?video=ecg-basic-interpretation" },
+  { name: "notes", path: "/notes/" },
+  { name: "study-tracker", path: "/study-tracker/" },
+  { name: "study-plan", path: "/plan/" },
   { name: "profile", path: "/profile/" },
   { name: "settings", path: "/settings/" },
+  { name: "settings-plugins", path: "/settings/?section=plugins" },
   { name: "settings-account", path: "/settings/?section=account" },
   { name: "settings-sessions", path: "/settings/?section=sessions" },
   { name: "settings-appearance", path: "/settings/?section=appearance" },
@@ -545,6 +616,7 @@ const STUDENT_SURFACES = [
 
 const ADMIN_SURFACES = [
   { name: "admin-dashboard", path: "/admin/dashboard/" },
+  { name: "admin-cohorts", path: "/admin/cohorts/" },
   { name: "admin-content", path: "/admin/content/" },
   { name: "admin-review", path: "/admin/review/" },
   { name: "admin-tickets", path: "/admin/tickets/" },
@@ -595,8 +667,563 @@ async function settle(page, extraWaitMs = 2000) {
   await page.waitForTimeout(extraWaitMs);
 }
 
+// ── Showcase mode (README set) ───────────────────────────────────────────────
+// Reuses the press-kit session/mocks above; differs in identity (Demo
+// Student), dark-only 1280/390 viewports, EN+AR stills written as WebP into
+// docs/assets/screenshots/, GIFs of real interactions, and content mirrored
+// from the repo's bundled demo packs so a local static build is enough.
+
+const SHOWCASE_OUT = path.resolve("docs/assets/screenshots");
+const SHOWCASE_FRAMES = path.resolve("/tmp/osler-showcase-frames");
+const ACUTE_UID = "quiz-cardiology-acute-coronary";
+const MULTI_UID = "quiz-multisystem-quiz";
+
+function showcaseSeed(interfaceMode) {
+  const progress = [];
+  const rec = (uid, qid, correct, ts, selected) => progress.push({
+    key: `${uid}:${qid}`, uid, qid, engine: "quiz", selected: selected ?? (correct ? 1 : 2),
+    correct, flagged: false, timestamp: ts, attempts: 1, correctCount: correct ? 1 : 0,
+  });
+  // Today: acute coronary set (drives streak + daily goal).
+  [true, true, true, false, true, true].forEach((c, i) =>
+    rec(ACUTE_UID, `q-ac-00${i + 1}`, c, now - (5 - i) * HOUR_MS));
+  // Multisystem spread over the last 12 days (fills activity charts).
+  for (let i = 0; i < 15; i++)
+    rec(MULTI_UID, `q-${String(i + 1).padStart(3, "0")}`, i % 4 !== 3,
+      now - (1 + (i % 12)) * DAY_MS - (i % 5) * HOUR_MS);
+  const session = (id, packUid, packTitle, mode, ids, correct, hoursAgo) => ({
+    key: `session:${id}`,
+    value: {
+      id, packUid, packTitle, engine: "quiz", mode,
+      totalQuestions: ids.length, answeredCount: ids.length,
+      correctCount: correct, incorrectCount: ids.length - correct, flaggedCount: 1,
+      startedAt: now - (hoursAgo + 1) * HOUR_MS, completedAt: now - hoursAgo * HOUR_MS,
+      answers: Object.fromEntries(ids.map((_, i) => [i, i % 3])),
+      revealed: Object.fromEntries(ids.map((_, i) => [i, true])),
+      flagged: { 2: true }, current: ids.length - 1, examTimeRemaining: 0,
+      questionRefs: ids.map((qid) => ({ id: qid, sourceUid: packUid })),
+      sources: [packUid],
+    },
+  });
+  const sessions = [
+    session("sess-demo-1", ACUTE_UID, "Acute Coronary", "tutor",
+      ["q-ac-001", "q-ac-002", "q-ac-003", "q-ac-004", "q-ac-005", "q-ac-006"], 5, 2),
+    session("sess-demo-2", MULTI_UID, "Multisystem Quiz", "timed",
+      Array.from({ length: 15 }, (_, i) => `q-${String(i + 1).padStart(3, "0")}`), 11, 26),
+    session("sess-demo-3", MULTI_UID, "Multisystem Quiz", "tutor",
+      Array.from({ length: 10 }, (_, i) => `q-${String(i + 1).padStart(3, "0")}`), 8, 74),
+  ];
+  const note = (id, title, body, tags, folderId, daysAgo) => ({
+    key: id,
+    value: { id, title, body, tags, folderId, createdAt: now - (daysAgo + 2) * DAY_MS, updatedAt: now - daysAgo * DAY_MS },
+  });
+  const notes = [
+    note("note-demo-1", "Acute coronary syndromes — one page",
+      "# Acute coronary syndromes\n\n**STEMI:** ST elevation in 2 contiguous leads → reperfusion now (PCI first choice).\n\n- Aspirin + P2Y12 inhibitor + anticoagulation\n- Morphine only for refractory pain\n- Beta-blocker once stable, no acute heart failure\n\n> Door-to-balloon goal: under 90 minutes.",
+      ["cardiology", "exam"], "folder-demo-cardio", 0.2),
+    note("note-demo-2", "Heart failure — reduced EF pillars",
+      "# HFrEF pillars\n\n1. ARNI / ACE inhibitor\n2. Beta-blocker\n3. Mineralocorticoid receptor antagonist\n4. SGLT2 inhibitor\n\nTitrate each toward target dose as blood pressure and potassium allow.",
+      ["cardiology"], "folder-demo-cardio", 1),
+    note("note-demo-3", "ECG intervals to memorise",
+      "# ECG intervals\n\n- PR: 120–200 ms\n- QRS: under 120 ms\n- QTc: under 450 ms (men), under 470 ms (women)\n\nWide QRS + tall T waves → think hyperkalaemia first.",
+      ["ecg"], null, 2),
+    note("note-demo-4", "DKA — fluids, insulin, potassium",
+      "# DKA\n\n- Fluids first, then fixed-rate insulin\n- Watch potassium: replace when it falls into range\n- Add dextrose when glucose drops so insulin can continue\n\nClose the anion gap, not just the glucose number.",
+      ["endocrine"], null, 3),
+  ];
+  const folders = [{
+    key: "folder-demo-cardio",
+    value: { id: "folder-demo-cardio", name: "Cardiology", parentId: null, createdAt: now - 9 * DAY_MS, updatedAt: now - DAY_MS },
+  }];
+  const subjects = [
+    ["sub-demo-med", "Medicine", "chart-1"], ["sub-demo-surg", "Surgery", "destructive"],
+    ["sub-demo-peds", "Pediatrics", "chart-2"], ["sub-demo-ob", "OB/GYN", "chart-3"],
+    ["sub-demo-psych", "Psychiatry", "chart-4"], ["sub-demo-comm", "Community", "chart-5"],
+  ].map(([id, label, color]) => ({ id, label, color }));
+  const dateStr = (offsetDays) => {
+    const d = new Date(now + offsetDays * DAY_MS);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const item = (id, title, status, subjectId, due, todos, order) => ({
+    key: id,
+    value: {
+      id, type: "item", boardId: "bd-demo", title, status, subjectId,
+      fieldValues: {}, dueDate: due == null ? null : dateStr(due),
+      todos: todos.map(([text, done], i) => ({ id: `${id}-todo-${i}`, text, done })),
+      links: [], notes: "", order, createdAt: now - 6 * DAY_MS, updatedAt: now - HOUR_MS,
+    },
+  });
+  const trackerRecords = [
+    {
+      key: "bd-demo",
+      value: {
+        id: "bd-demo", type: "board", title: "", subjects, fields: [],
+        prefs: { groupBy: "status", view: "kanban" },
+        createdAt: now - 20 * DAY_MS, updatedAt: now - HOUR_MS,
+      },
+    },
+    item("it-demo-1", "Cardiology — acute coronary syndromes", "in_progress", "sub-demo-med", 0,
+      [["Read the library article", true], ["Solve the Acute Coronary pack", true], ["Review explanations", false], ["Flashcards: cardiology deck", false]], 0.5),
+    item("it-demo-2", "ECG interpretation drills", "in_progress", "sub-demo-med", 1,
+      [["Intervals and axis", true], ["STEMI patterns", false]], 1),
+    item("it-demo-3", "Surgery — acute abdomen", "not_started", "sub-demo-surg", 2,
+      [["Read notes", false], ["20 practice questions", false]], 0.5),
+    item("it-demo-4", "Pediatrics — growth and development", "not_started", "sub-demo-peds", 4,
+      [["Milestones table", false]], 1),
+    item("it-demo-5", "Endocrine — diabetes emergencies", "done", "sub-demo-med", -1,
+      [["DKA summary note", true], ["Multisystem quiz", true]], 0.5),
+    item("it-demo-6", "Psychiatry — mood disorders", "done", "sub-demo-psych", -2,
+      [["Read article", true], ["Flashcards", true]], 1),
+  ];
+  const settings = interfaceMode
+    ? [{ key: "quiz-settings-v1", value: { interfaceMode } }]
+    : [];
+  // Achievements the seeded activity has genuinely earned, unlocked days
+  // ago — otherwise every first page load pops an "unlocked" toast.
+  const achievements = ["first-steps", "sharp-shooter", "on-fire", "streak-3", "streak-7"]
+    .map((id, i) => ({ key: id, value: { id, unlockedAt: now - (6 - i) * DAY_MS } }));
+  return { progress, sessions, notes, folders, trackerRecords, settings, achievements };
+}
+
+async function seedShowcase(context, interfaceMode) {
+  const page = await context.newPage();
+  try {
+    await page.goto(`${BASE}/`, { waitUntil: "load", timeout: 60000 });
+    await page.waitForTimeout(2500);
+    await page.evaluate(async (seed) => {
+      const db = await new Promise((res, rej) => {
+        const req = indexedDB.open("osler-db-v1");
+        req.onsuccess = () => res(req.result);
+        req.onerror = () => rej(req.error);
+      });
+      try {
+        const stores = {
+          progress: seed.progress.map((r) => ({ key: r.key, value: r })),
+          sessions: seed.sessions,
+          // notes/noteFolders are keyed by `id` and hold the record itself;
+          // every other store holds { key, value } wrappers.
+          notes: seed.notes.map((r) => r.value),
+          noteFolders: seed.folders.map((r) => r.value),
+          trackerRecords: seed.trackerRecords, settings: seed.settings,
+          achievements: seed.achievements,
+        };
+        await new Promise((res, rej) => {
+          const names = Object.keys(stores).filter((s) => db.objectStoreNames.contains(s));
+          const tx = db.transaction(names, "readwrite");
+          for (const name of names) {
+            const store = tx.objectStore(name);
+            for (const row of stores[name]) store.put(row);
+          }
+          tx.oncomplete = () => res(null);
+          tx.onerror = () => rej(tx.error);
+        });
+      } finally { db.close(); }
+    }, showcaseSeed(interfaceMode));
+  } finally {
+    await page.close().catch(() => {});
+  }
+}
+
+// One-page fictional lecture PDF, generated at capture time (never shipped):
+// the repo bundles no PDF, so the reader is fed this through the same
+// content routes a real instance would serve a pack from.
+let demoPdfCache = null;
+async function demoPdfBytes() {
+  if (demoPdfCache) return demoPdfCache;
+  const { jsPDF } = await import("jspdf");
+  const doc = new jsPDF({ unit: "pt", format: "a4" });
+  doc.setFont("helvetica", "bold"); doc.setFontSize(11);
+  doc.setTextColor(180, 60, 60);
+  doc.text("DEMO CONTENT — fictional lecture for screenshots", 48, 44);
+  doc.setTextColor(20, 20, 30); doc.setFontSize(24);
+  doc.text("Acute Coronary Syndromes", 48, 84);
+  doc.setFont("helvetica", "normal"); doc.setFontSize(12);
+  const lines = [
+    "Recognition: crushing central chest pain radiating to the jaw or arm,",
+    "with sweating and nausea, is ischaemia until proven otherwise.",
+    "",
+    "First steps",
+    "  1. 12-lead ECG within 10 minutes of arrival.",
+    "  2. Aspirin 300 mg chewed, unless truly allergic.",
+    "  3. IV access, bloods including troponin, continuous monitoring.",
+    "",
+    "STEMI: ST elevation in two contiguous leads means reperfusion now —",
+    "primary PCI when available within the target window, otherwise",
+    "thrombolysis after checking contraindications.",
+    "",
+    "NSTEMI: risk-stratify (for example GRACE), antiplatelet and",
+    "anticoagulant therapy, and time angiography by risk.",
+    "",
+    "Complications to watch: arrhythmia, heart failure, cardiogenic",
+    "shock, mechanical complications in the days that follow.",
+  ];
+  lines.forEach((line, i) => doc.text(line, 48, 122 + i * 20));
+  doc.setFont("helvetica", "bold"); doc.setFontSize(13);
+  doc.text("Key numbers", 48, 540);
+  doc.setFont("helvetica", "normal"); doc.setFontSize(12);
+  doc.text("Door-to-balloon goal: under 90 minutes.", 48, 566);
+  doc.text("Door-to-needle goal: under 30 minutes.", 48, 590);
+  demoPdfCache = Buffer.from(doc.output("arraybuffer"));
+  return demoPdfCache;
+}
+
+const MIME = { ".json": "application/json", ".md": "text/markdown", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".pdf": "application/pdf" };
+
+async function routeShowcase(context) {
+  const pdf = await demoPdfBytes();
+  const pdfManifest = {
+    type: "pdf",
+    items: [{
+      uid: "pdf-demo-lecture", title: "Acute Coronary Syndromes — Demo Lecture",
+      type: "pdf", path: "", files: ["demo-lecture.pdf"], images: [], items: [],
+      packCount: 0, questionCount: 0, itemCount: 0, tags: [],
+    }],
+  };
+  const serveContent = (route, rest) => {
+    if (rest === "pdf/manifest.json") return route.fulfill(json(pdfManifest));
+    if (rest === "pdf/demo-lecture.pdf" || rest === "pdf/pdf-demo-lecture")
+      return route.fulfill({ status: 200, contentType: "application/pdf", body: pdf });
+    const file = path.resolve("public/osler-content", rest);
+    if (!file.startsWith(path.resolve("public/osler-content")) || !existsSync(file))
+      return route.fulfill(json({ error: "no such content" }, 404));
+    return route.fulfill({
+      status: 200, body: readFileSync(file),
+      contentType: MIME[path.extname(file)] || "application/octet-stream",
+    });
+  };
+  await context.route("**/v1/**", (route) => {
+    const p = new URL(route.request().url()).pathname.replace(/^\/c\/[^/]+(?=\/v1\/)/, "");
+    if (p.startsWith("/v1/content-manifests/")) return serveContent(route, p.slice("/v1/content-manifests/".length));
+    if (p.startsWith("/v1/content/") && !p.includes("/notifications/") && !p.endsWith("/content/edit-events"))
+      return serveContent(route, p.slice("/v1/content/".length));
+    if (p === "/v1/config") return route.fulfill(json({}));
+    if (p === "/v1/sync")
+      return route.fulfill(json({ ok: true, timestamps: {}, counts: {}, kinds: {}, storageBytes: 0 }));
+    return mockWorkerApi(route);
+  });
+  await context.route("**/osler-content/pdf/**", (route) => {
+    const p = new URL(route.request().url()).pathname;
+    return serveContent(route, p.slice(p.indexOf("/osler-content/") + "/osler-content/".length));
+  });
+}
+
+function ffmpeg(args) {
+  execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args], { stdio: "inherit" });
+}
+
+async function showcaseStill(page, dir, name, widthCap) {
+  const tmp = path.join(SHOWCASE_FRAMES, `${name}.png`);
+  await mkdir(SHOWCASE_FRAMES, { recursive: true });
+  await page.screenshot({ path: tmp });
+  const out = path.join(SHOWCASE_OUT, dir, name);
+  await mkdir(path.dirname(out), { recursive: true });
+  ffmpeg(["-i", tmp, "-vf", `scale=${widthCap}:-2`, "-c:v", "libwebp", "-quality", "80", out]);
+  console.log(`[showcase] ${dir}/${name}`);
+}
+
+async function showcaseGif(page, dir, name, widthCap, actions) {
+  const frameDir = path.join(SHOWCASE_FRAMES, name.replace(/\.gif$/, ""));
+  await rm(frameDir, { recursive: true, force: true });
+  await mkdir(frameDir, { recursive: true });
+  let n = 0;
+  const frame = async (hold = 1) => {
+    for (let i = 0; i < hold; i++)
+      await page.screenshot({ path: path.join(frameDir, `frame-${String(n++).padStart(3, "0")}.png`) });
+  };
+  for (const action of actions) {
+    try { await action(page, frame); }
+    catch (err) { console.warn(`[showcase-gif-step] ${name}: ${err.message.split("\n")[0]}`); }
+  }
+  if (n < 3) { console.warn(`[showcase] ${name}: only ${n} frames, skipped`); return; }
+  const out = path.join(SHOWCASE_OUT, dir, name);
+  await mkdir(path.dirname(out), { recursive: true });
+  ffmpeg([
+    "-framerate", "2.5", "-i", path.join(frameDir, "frame-%03d.png"),
+    "-vf", `scale=${widthCap}:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=bayer:bayer_scale=4`,
+    "-loop", "0", out,
+  ]);
+  console.log(`[showcase] ${dir}/${name} (${n} frames)`);
+}
+
+const clickText = (text) => async (page) => {
+  await page.getByText(text, { exact: false }).first().click({ timeout: 8000 });
+  await page.waitForTimeout(1200);
+};
+
+async function showcaseContext(browser, { lang, form, interfaceMode }) {
+  const cfg = form === "phone"
+    ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
+    : { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, isMobile: false, hasTouch: false };
+  const context = await browser.newContext({
+    ...cfg, locale: lang === "ar" ? "ar-EG" : "en-US", timezoneId: "Africa/Cairo", colorScheme: "dark",
+    userAgent: form === "phone" ? USER_AGENT_PHONE : undefined,
+  });
+  await context.addInitScript(initScript("dark", { session: true, lang }));
+  await routeShowcase(context);
+  await seedShowcase(context, interfaceMode);
+  return context;
+}
+
+async function showcasePage(context, urlPath, waitMs = 5200) {
+  const page = await context.newPage();
+  await page.goto(`${BASE}${urlPath}`, { waitUntil: "load", timeout: 60000 });
+  await page.addStyleTag({ content: HIDE_SCROLLBARS }).catch(() => {});
+  await settle(page, waitMs);
+  return page;
+}
+
+const onlyWanted = (name) => ONLY.length === 0 || ONLY.includes(name);
+
+async function showcaseMain() {
+  const browser = await chromium.launch({
+    headless: true,
+    ...(CHROME_PATH ? { executablePath: CHROME_PATH } : { channel: "chrome" }),
+    args: ["--no-sandbox"],
+  });
+  try {
+    // ── Desktop English ──
+    {
+      const context = await showcaseContext(browser, { lang: "en", form: "desktop" });
+      const stills = [
+        ["dashboard", "/", "desktop", "dashboard-en-1280.webp", 1024],
+        ["study-plan", "/plan/", "desktop", "study-plan-en-1280.webp", 1024],
+        ["study-tracker", "/study-tracker/", "desktop", "study-tracker-en-1280.webp", 1024],
+        ["profile", "/profile/", "desktop", "profile-en-1280.webp", 1024],
+        ["settings-plugins", "/settings/?section=plugins", "desktop", "settings-plugins-en-1280.webp", 1024],
+        ["settings-ai", "/settings/?section=ai", "desktop", "settings-ai-en-1280.webp", 1024],
+        ["osce-hub", "/osce/", "desktop", "osce-en-1280.webp", 1024],
+        ["videos-hub", "/videos/", "desktop", "videos-en-1280.webp", 1024],
+        ["flashcards-hub", "/flashcards/", "desktop", "flashcards-en-1280.webp", 1024],
+        ["library-article", `/library/?article=${encodeURIComponent("cardiology/heart-failure/heart-failure-reduced-ef.md")}`, "desktop", "library-en-1280.webp", 1024],
+        ["admin-cohorts", "/admin/cohorts/", "admin", "admin-batches-en-1280.webp", 1024],
+        ["admin-dashboard", "/admin/dashboard/", "admin", "admin-dashboard-en-1280.webp", 1024],
+        ["admin-content", "/admin/content/", "admin", "admin-content-en-1280.webp", 1024],
+        ["admin-users", "/admin/users/", "admin", "admin-users-en-1280.webp", 1024],
+        ["admin-analytics", "/admin/analytics/", "admin", "admin-analytics-en-1280.webp", 1024],
+      ];
+      for (const [name, urlPath, dir, file, cap] of stills) {
+        if (!onlyWanted(name)) continue;
+        const page = await showcasePage(context, urlPath);
+        // Some admin surfaces snapshot-load on demand; press the button a
+        // real admin would press so the shot shows data, not the prompt.
+        const load = page.getByRole("button", { name: /load data/i }).first();
+        if (await load.count()) { await load.click().catch(() => {}); await page.waitForTimeout(2500); }
+        await showcaseStill(page, dir, file, cap);
+        await page.close();
+      }
+      // Q-Bank hub tabs + flashcard study + written (UI-driven surfaces).
+      if (onlyWanted("qbank-custom")) {
+        const page = await showcasePage(context, "/qbank/");
+        await clickText("Custom")(page);
+        await showcaseStill(page, "desktop", "qbank-custom-en-1280.webp", 1024);
+        await page.close();
+      }
+      if (onlyWanted("qbank-tracker")) {
+        const page = await showcasePage(context, "/qbank/");
+        await clickText("Tracker")(page);
+        await showcaseStill(page, "desktop", "qbank-tracker-en-1280.webp", 1024);
+        await page.close();
+      }
+      if (onlyWanted("notes")) {
+        const page = await showcasePage(context, "/notes/");
+        await clickText("Cardiology")(page);
+        await clickText("Acute coronary syndromes — one page")(page).catch(() => {});
+        await page.waitForTimeout(1500);
+        await showcaseStill(page, "desktop", "notes-en-1280.webp", 1024);
+        await page.close();
+      }
+      if (onlyWanted("flashcard-study")) {
+        const page = await showcasePage(context, "/flashcards/");
+        await clickText("Medical Board Review")(page);
+        await clickText("Cardiology")(page);
+        await page.getByRole("button", { name: /study/i }).first().click({ timeout: 8000 });
+        await page.waitForTimeout(1500);
+        await showcaseStill(page, "desktop", "flashcard-study-en-1280.webp", 1024);
+        await page.close();
+      }
+      if (onlyWanted("written-session")) {
+        const page = await showcasePage(context, "/qbank/?uid=written-clinical-written");
+        await clickText("Start")(page).catch(() => {});
+        await page.getByRole("button", { name: /start (session|quiz)/i }).first().click({ timeout: 8000 }).catch(() => {});
+        await page.waitForTimeout(2000);
+        await showcaseStill(page, "desktop", "written-en-1280.webp", 1024);
+        await page.close();
+      }
+      // GIF: tutor-mode answer → explanation.
+      if (onlyWanted("qbank-session-gif")) {
+        const page = await showcasePage(context, `/qbank/?uid=${ACUTE_UID}`);
+        await showcaseGif(page, "desktop", "qbank-session-en-1280.gif", 880, [
+          async (p, frame) => {
+            // The uid deep link auto-opens the setup dialog.
+            await p.getByText("Start quiz", { exact: true }).click({ timeout: 8000 });
+            await p.waitForTimeout(1600); await frame(2);
+          },
+          async (p, frame) => { await p.locator('[data-choice-idx="1"]').first().click({ timeout: 8000 }); await p.waitForTimeout(700); await frame(2); },
+          async (p, frame) => {
+            const submit = p.getByRole("button", { name: /submit/i }).first();
+            if (await submit.count()) await submit.click({ timeout: 5000 }).catch(() => {});
+            await p.waitForTimeout(1400); await frame(3);
+          },
+          async (p, frame) => { await p.mouse.wheel(0, 500); await p.waitForTimeout(900); await frame(3); },
+        ]);
+        await page.close();
+      }
+      // GIF: library browse → article → scroll.
+      if (onlyWanted("library-gif")) {
+        const page = await showcasePage(context, "/library/");
+        await showcaseGif(page, "desktop", "library-en-1280.gif", 880, [
+          async (p, frame) => { await frame(2); },
+          async (p, frame) => { await clickText("Cardiology")(p); await frame(2); },
+          async (p, frame) => { await clickText("Heart Failure")(p); await p.waitForTimeout(1400); await frame(3); },
+          async (p, frame) => { await p.mouse.wheel(0, 600); await p.waitForTimeout(900); await frame(3); },
+        ]);
+        await page.close();
+      }
+      // GIF: study tracker — open a card, tick a to-do.
+      if (onlyWanted("study-tracker-gif")) {
+        const page = await showcasePage(context, "/study-tracker/");
+        await showcaseGif(page, "desktop", "study-tracker-en-1280.gif", 880, [
+          async (p, frame) => { await frame(2); },
+          async (p, frame) => { await clickText("Cardiology — acute coronary")(p); await p.waitForTimeout(1000); await frame(2); },
+          async (p, frame) => {
+            const row = p.locator('input[value="Review explanations"]').first();
+            const bb = await row.boundingBox();
+            if (bb) await p.mouse.click(bb.x - 22, bb.y + bb.height / 2);
+            await p.waitForTimeout(900); await frame(3);
+          },
+        ]);
+        await page.close();
+      }
+      // PDF reader still + ink GIF.
+      if (onlyWanted("pdf-reader") || onlyWanted("pdf-ink-gif")) {
+        const page = await showcasePage(context, "/pdfs/?uid=pdf-demo-lecture", 4000);
+        if (onlyWanted("pdf-reader")) await showcaseStill(page, "pdf", "pdf-reader-en-1280.webp", 1024);
+        if (onlyWanted("pdf-ink-gif")) {
+          await showcaseGif(page, "pdf", "pdf-ink-en-1280.gif", 880, [
+            async (p, frame) => {
+              await p.getByLabel(/round pen/i).first().click({ timeout: 8000 }).catch(() => {});
+              await p.waitForTimeout(800); await frame(2);
+            },
+            async (p, frame) => {
+              // Freehand loop around the heading, held so smart inking snaps it.
+              const cx = 545, cy = 208, rx = 245, ry = 42;
+              await p.mouse.move(cx - rx, cy);
+              await p.mouse.down();
+              for (let i = 1; i <= 24; i++) {
+                const a = (i / 24) * Math.PI * 2;
+                await p.mouse.move(cx + Math.cos(a + Math.PI) * rx, cy + Math.sin(a + Math.PI) * ry);
+                if (i % 8 === 0) await frame(1);
+              }
+              await p.waitForTimeout(900); // hold → shape snap
+              await frame(2);
+              await p.mouse.up();
+              await p.waitForTimeout(700); await frame(3);
+            },
+            async (p, frame) => {
+              await p.mouse.move(330, 565); await p.mouse.down();
+              for (let i = 1; i <= 10; i++) await p.mouse.move(330 + i * 34, 565 + Math.sin(i) * 3);
+              await frame(1);
+              await p.mouse.up();
+              await p.waitForTimeout(700); await frame(3);
+            },
+          ]);
+        }
+        await page.close();
+      }
+      await context.close();
+    }
+    // ── Desktop English, UrWorld runner ──
+    if (onlyWanted("qbank-urworld")) {
+      const context = await showcaseContext(browser, { lang: "en", form: "desktop", interfaceMode: "urworld" });
+      const page = await showcasePage(context, `/qbank/?uid=${ACUTE_UID}`);
+      await clickText("Start")(page).catch(() => {});
+      await page.getByRole("button", { name: /start quiz/i }).first().click({ timeout: 8000 }).catch(() => {});
+      await page.waitForTimeout(2200);
+      await showcaseStill(page, "desktop", "qbank-urworld-en-1280.webp", 1024);
+      await page.close();
+      await context.close();
+    }
+    // ── Desktop Arabic ──
+    {
+      const context = await showcaseContext(browser, { lang: "ar", form: "desktop" });
+      const stills = [
+        ["dashboard", "/", "dashboard-ar-1280.webp"],
+        ["study-plan", "/plan/", "study-plan-ar-1280.webp"],
+        ["study-tracker", "/study-tracker/", "study-tracker-ar-1280.webp"],
+        ["profile", "/profile/", "profile-ar-1280.webp"],
+        ["flashcards-hub", "/flashcards/", "flashcards-ar-1280.webp"],
+        ["library-article", `/library/?article=${encodeURIComponent("cardiology/heart-failure/heart-failure-reduced-ef.md")}`, "library-ar-1280.webp"],
+      ];
+      for (const [name, urlPath, file] of stills) {
+        if (!onlyWanted(name)) continue;
+        const page = await showcasePage(context, urlPath, 3200);
+        await showcaseStill(page, "desktop", file, 1024);
+        await page.close();
+      }
+      if (onlyWanted("notes")) {
+        const page = await showcasePage(context, "/notes/", 3200);
+        await clickText("Cardiology")(page).catch(() => {});
+        await clickText("Acute coronary syndromes — one page")(page).catch(() => {});
+        await page.waitForTimeout(1500);
+        await showcaseStill(page, "desktop", "notes-ar-1280.webp", 1024);
+        await page.close();
+      }
+      if (onlyWanted("qbank-custom")) {
+        const page = await showcasePage(context, "/qbank/", 3200);
+        // Arabic tab label for Custom; fall back to the second tab.
+        await page.getByText(/مخصص|Custom/).first().click({ timeout: 8000 }).catch(() => {});
+        await page.waitForTimeout(1200);
+        await showcaseStill(page, "desktop", "qbank-custom-ar-1280.webp", 1024);
+        await page.close();
+      }
+      await context.close();
+    }
+    // ── Phone English + Arabic dashboard ──
+    {
+      const context = await showcaseContext(browser, { lang: "en", form: "phone" });
+      const stills = [
+        ["dashboard", "/", "dashboard-en-390.webp"],
+        ["study-tracker", "/study-tracker/", "study-tracker-en-390.webp"],
+        ["notes", "/notes/", "notes-en-390.webp"],
+      ];
+      for (const [name, urlPath, file] of stills) {
+        if (!onlyWanted(name)) continue;
+        const page = await showcasePage(context, urlPath, 3200);
+        await showcaseStill(page, "mobile", file, 390);
+        await page.close();
+      }
+      if (onlyWanted("flashcards-gif")) {
+        const page = await showcasePage(context, "/flashcards/", 3200);
+        await showcaseGif(page, "mobile", "flashcards-en-390.gif", 360, [
+          async (p, frame) => { await clickText("Medical Board Review")(p); await frame(2); },
+          async (p, frame) => { await clickText("Cardiology")(p); await frame(1); },
+          async (p, frame) => { await p.getByRole("button", { name: /study/i }).first().click({ timeout: 8000 }); await p.waitForTimeout(1600); await frame(2); },
+          async (p, frame) => { await p.mouse.click(195, 380); await p.waitForTimeout(1100); await frame(3); },
+          async (p, frame) => { await p.getByRole("button", { name: /good/i }).first().click({ timeout: 8000 }); await p.waitForTimeout(1300); await frame(3); },
+        ]);
+        await page.close();
+      }
+      await context.close();
+      if (onlyWanted("dashboard")) {
+        const arContext = await showcaseContext(browser, { lang: "ar", form: "phone" });
+        const page = await showcasePage(arContext, "/", 3200);
+        await showcaseStill(page, "mobile", "dashboard-ar-390.webp", 390);
+        await page.close();
+        await arContext.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+  console.log("Showcase done.");
+}
+
 async function main() {
-  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  if (SHOWCASE) return showcaseMain();
+  const browser = await chromium.launch({
+    headless: true,
+    ...(CHROME_PATH ? { executablePath: CHROME_PATH } : { channel: "chrome" }),
+  });
   const libraryEntries = [];
   await mkdir(LIBRARY_OUT, { recursive: true });
 
