@@ -125,6 +125,20 @@ export function refuseOutsideNamedSemester(ctx: McpCtx, semesterId: string | nul
   }
 }
 
+/** A usable http(s) origin, or undefined. The opaque-origin spelling
+ *  "null" (what workerd's global `origin` answers), an empty string
+ *  (a refused CORS origin) and anything unparseable must read as
+ *  absent, never as a URL base: `null/v1/admin/exams` is not a URL. */
+export function validOrigin(value: unknown): string | undefined {
+  if (typeof value !== "string" || !value.trim()) return undefined;
+  try {
+    const parsed = new URL(value.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function authoringCohort(ctx: McpCtx, actionName: string, opts: { read?: boolean } = {}): string {
   const request = cohortOf(ctx.env as { COHORT?: string });
   // No God-token fallback: a global/legacy token that named no batch

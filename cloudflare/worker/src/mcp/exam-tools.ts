@@ -13,7 +13,7 @@
 import { handleExamAdminRoutes, type ExamRouteCtx } from "../exams";
 import { parseOptionalEnum } from "../core";
 import { readJson } from "../http";
-import { ToolError, namedWorkspacePair, workspaceIsNamed, type McpCtx, type ToolDef } from "./tools";
+import { ToolError, namedWorkspacePair, validOrigin, workspaceIsNamed, type McpCtx, type ToolDef } from "./tools";
 import { confinePairsToNamed } from "../staff-scope";
 
 const str = (description: string) => ({ type: "string", description });
@@ -88,7 +88,9 @@ function examRouteCtx(ctx: McpCtx, request: Request): ExamRouteCtx {
     // moment a route starts reading session.user.role instead of ctx.isAdmin.
     session: { user: { id: ctx.userId, role: ctx.scope }, sessionId: `mcp:${ctx.tokenId}` },
     url,
-    origin: ctx.origin ?? url.origin,
+    // The fabricated request was built on the validated base, so its
+    // origin is the one asset tickets and release emails embed.
+    origin: url.origin,
     log: { requestId: ctx.tokenId },
     // Publish-tier in the active slice: a batch_admin runs their batch's
     // exams, a semester admin their semester's; actorPairs confines
@@ -133,7 +135,10 @@ function examRouteCtx(ctx: McpCtx, request: Request): ExamRouteCtx {
  *  JSON bodies come back parsed; CSV endpoints come back as { csv: string }. */
 async function examAdmin(ctx: McpCtx, path: string, init?: { method?: string; body?: unknown; contentType?: string; bodyText?: string }): Promise<unknown> {
   const method = init?.method ?? "GET";
-  const base = ctx.origin ?? "https://osler.local";
+  // Never trust ctx.origin as a URL base unchecked: a context built
+  // without one once carried workerd's global origin, the string
+  // "null", and every exam tool died on `null/v1/admin/exams`.
+  const base = validOrigin(ctx.origin) ?? "https://osler.local";
   const bodyText = init?.bodyText != null ? init.bodyText : init?.body != null ? JSON.stringify(init.body) : undefined;
   const request = new Request(`${base}${path}`, {
     method,

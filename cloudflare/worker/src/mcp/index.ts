@@ -14,7 +14,7 @@ import { ledgerFrom, type OpLedger } from "../backfill-scope";
 import { safeParseJSON } from "../http";
 import { SERVER_NAME, SERVER_VERSION } from "./instructions";
 import { ERR_PARSE, handleRpc, MAX_BODY_BYTES } from "./rpc";
-import type { ContentDeleteClaim, McpCtx } from "./tools";
+import { validOrigin, type ContentDeleteClaim, type McpCtx } from "./tools";
 
 export { AccountDeletionRefused, deletionGuardSql, insertUnlessDeleting, TOKEN_PREFIX, verifyApiToken, touchToken, revokeApiTokens, revokePendingCredentials } from "./auth";
 export { SERVER_NAME, SERVER_VERSION };
@@ -147,6 +147,13 @@ export function createMcpCtx(args: {
   responseMode?: McpCtx["responseMode"];
   /** The transport request, carried for per-request memos (see McpCtx). */
   request?: Request;
+  /** The admitted origin of the transport request (see McpCtx.origin).
+   *  Required in spirit: omitting it once left a bare `origin`
+   *  shorthand here, which resolved to workerd's global `origin` —
+   *  the string "null" — and every exam tool fabricated
+   *  `null/v1/admin/exams`. @cloudflare/workers-types declares that
+   *  global, so the compiler never flagged it. */
+  origin?: string;
 }): McpCtx {
   const { env, log, host, identity, responseMode, request } = args;
   const auth = {
@@ -225,7 +232,7 @@ export function createMcpCtx(args: {
     syncRead: host.studentSyncRead ? (kinds) => host.studentSyncRead!(env, { id: auth.userId, sync_shard: auth.syncShard }, kinds) : undefined,
     syncWrite: host.studentSyncWrite ? (body, opts) => host.studentSyncWrite!(env, { id: auth.userId, sync_shard: auth.syncShard }, body, opts) : undefined,
     uuid: () => crypto.randomUUID(),
-    origin,
+    origin: validOrigin(args.origin),
     waitUntil: host.waitUntil ? (promise) => host.waitUntil!(promise) : undefined,
   };
 }
@@ -335,6 +342,7 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     // this existed. An unrecognised value is ignored rather than refused.
     responseMode: headerResponseMode(request),
     request,
+    origin,
   });
 
   log.info("mcp_request", { tokenId: auth.tokenId, username: auth.username, scope: auth.scope });
