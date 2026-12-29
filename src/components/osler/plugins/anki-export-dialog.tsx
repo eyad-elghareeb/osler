@@ -123,9 +123,10 @@ export function AnkiExportDialog({
           fetchMedia: (filename) => fetchAnkiMedia(reservation.reservationId, filename),
           onProgress: (batchDone) => setProgress({ done: done + batchDone, total: preview.count }),
         });
-        failed += outcomes.filter((o) => o.outcome === "failed").length;
+        const batchFailed = outcomes.filter((o) => o.outcome === "failed").length;
+        failed += batchFailed;
         done += reservation.notes.length;
-        await completeAnkiExport(reservation.reservationId, outcomes, failed === 0);
+        await completeAnkiExport(reservation.reservationId, outcomes, batchFailed === 0);
       }
       setFailedCount(failed);
       if (failed > 0) {

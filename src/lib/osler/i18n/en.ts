@@ -3251,6 +3251,7 @@ export const en = {
     "plugins.trustNotAllowed": "Trust level not allowed here",
     "plugins.consentTitle": "Install {name}?",
     "plugins.consentDesc": "Review what this plugin can do before installing. It installs for your account only.",
+    "plugins.manifestChanged": "This plugin changed since you opened this review. Check the updated permissions and domains, then install again if you still agree.",
     "anki.title": "Anki export",
     "anki.desc": "Send questions and flashcards to Anki Desktop on this device, or download an .apkg for mobile.",
     "anki.enableLink": "Enable Anki link on this device",

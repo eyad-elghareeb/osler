@@ -67,8 +67,11 @@ export function PluginsSettingsSection() {
   const [confirmUninstall, setConfirmUninstall] = React.useState<string | null>(null);
   const [openPage, setOpenPage] = React.useState<{ pluginId: string; pageId: string } | null>(null);
   const [webhookData, setWebhookData] = React.useState<Record<string, any>>({});
-  const [webhookUrl, setWebhookUrl] = React.useState("");
-  const [webhookSecret, setWebhookSecret] = React.useState<string | null>(null);
+  // Draft URLs and one-time signing secrets belong to one plugin card.
+  // Keeping them in shared state showed one plugin's secret under every
+  // other plugin that had a webhook form.
+  const [webhookUrls, setWebhookUrls] = React.useState<Record<string, string>>({});
+  const [webhookSecrets, setWebhookSecrets] = React.useState<Record<string, string>>({});
   const [settingValues, setSettingValues] = React.useState<Record<string, Record<string, unknown>>>({});
 
   const refresh = React.useCallback(async (nextSource = sourceId) => {
@@ -243,14 +246,24 @@ export function PluginsSettingsSection() {
               const data = await listPluginWebhooks(install.pluginId);
               setWebhookData((prev) => ({ ...prev, [install.pluginId]: data }));
             })}
-            webhookUrl={webhookUrl}
-            onWebhookUrl={setWebhookUrl}
-            webhookSecret={webhookSecret}
+            webhookUrl={webhookUrls[install.pluginId] ?? ""}
+            onWebhookUrl={(value) => setWebhookUrls((prev) => ({ ...prev, [install.pluginId]: value }))}
+            webhookSecret={webhookSecrets[install.pluginId] ?? null}
             onAddWebhook={() => void act(`add-webhook-${install.pluginId}`, async () => {
               const events = install.manifest?.contributes.webhookEvents ?? [];
-              const result = await createPluginWebhook(install.pluginId, webhookUrl.trim(), events);
-              setWebhookSecret(result?.secret ?? result?.webhook?.secret ?? null);
-              setWebhookUrl("");
+              const result = await createPluginWebhook(
+                install.pluginId,
+                (webhookUrls[install.pluginId] ?? "").trim(),
+                events,
+              );
+              const secret = result?.secret ?? result?.webhook?.secret;
+              setWebhookSecrets((prev) => {
+                const next = { ...prev };
+                if (typeof secret === "string" && secret) next[install.pluginId] = secret;
+                else delete next[install.pluginId];
+                return next;
+              });
+              setWebhookUrls((prev) => ({ ...prev, [install.pluginId]: "" }));
               const data = await listPluginWebhooks(install.pluginId);
               setWebhookData((prev) => ({ ...prev, [install.pluginId]: data }));
             }, t("plugins.saved"))}
@@ -391,8 +404,16 @@ export function PluginsSettingsSection() {
                 <Button
                   loading={busy === `install-${consent.pluginId}`}
                   onClick={() => void act(`install-${consent.pluginId}`, async () => {
+                    // Re-preview only to detect a swap. Installing the
+                    // fresh manifest here would silently grant whatever
+                    // permissions/domains appeared after the student read
+                    // the consent card; show the new card and stop instead.
                     const fresh = await previewPlugin(consent.sourceId, consent.pluginId);
-                    await installPlugin(consent.sourceId, { ...consent, manifestHash: fresh.manifestHash, manifest: fresh.manifest });
+                    if (fresh.manifestHash !== consent.manifestHash) {
+                      setConsent(fresh);
+                      throw new Error(t("plugins.manifestChanged"));
+                    }
+                    await installPlugin(consent.sourceId, consent);
                     setConsent(null);
                   }, t("plugins.installedBadge"))}
                 >

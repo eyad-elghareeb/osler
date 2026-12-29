@@ -3243,6 +3243,7 @@ export const ar = {
     "plugins.trustNotAllowed": "مستوى الثقة ده مش مسموح هنا",
     "plugins.consentTitle": "تثبّت {name}؟",
     "plugins.consentDesc": "راجع الإضافة دي تقدر تعمل إيه قبل التثبيت. هتتثبت لحسابك انت بس.",
+    "plugins.manifestChanged": "الإضافة دي اتغيّرت من ساعة ما فتحت المراجعة. راجع الصلاحيات والدومينات المحدّثة، وبعدين ثبّت تاني لو لسه موافق.",
     "anki.title": "تصدير Anki",
     "anki.desc": "ابعت الأسئلة والفلاش كاردز لـ Anki على سطح المكتب من الجهاز ده، أو نزّل .apkg للموبايل.",
     "anki.enableLink": "فعّل ربط Anki على الجهاز ده",
