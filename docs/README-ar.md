@@ -31,25 +31,70 @@ Osler منصة دراسة طبية مفتوحة المصدر: بنوك أسئل�
 
 <img alt="لوحة Osler الرئيسية: متابعة التعلم وإحصائيات المحاولات والدقة وسلسلة الأيام والهدف اليومي" src="assets/screenshots/desktop/dashboard-ar-1280.webp" width="1024">
 
-| خطة دراسة اليوم | بناء بنك أسئلة مخصص |
+### بنك الأسئلة
+
+| بناء بنك أسئلة مخصص | وضع المعلم مع شرح فوري |
 |---|---|
-| <img alt="خطة اليوم: مراجعات مستحقة وتدريب على المواضيع الضعيفة وأسئلة جديدة" src="assets/screenshots/desktop/study-plan-ar-1280.webp" width="500"> | <img alt="منشئ بنك الأسئلة المخصص: اختيار الحزم ووضع الاختبار وعدد الأسئلة" src="assets/screenshots/desktop/qbank-custom-ar-1280.webp" width="500"> |
+| <img alt="منشئ بنك الأسئلة المخصص: اختيار الحزم ووضع الاختبار وعدد الأسئلة" src="assets/screenshots/desktop/qbank-custom-ar-1280.webp" width="500"> | <img alt="صورة متحركة: إجابة سؤال حالة إكلينيكية في وضع المعلم وظهور الشرح فورًا" src="assets/screenshots/desktop/qbank-session-en-1280.gif" width="500"> |
 
-**وضع المعلم مع شرح فوري**
-
-<img alt="صورة متحركة: إجابة سؤال حالة إكلينيكية في وضع المعلم وظهور الشرح فورًا" src="assets/screenshots/desktop/qbank-session-en-1280.gif" width="880">
+### البطاقات والمكتبة
 
 | البطاقات | الكشف والتقييم على الموبايل |
 |---|---|
-| <img alt="صفحة البطاقات: المستحق الآن وتوزيع الجديد والتعلم والناضج والمجموعات" src="assets/screenshots/desktop/flashcards-ar-1280.webp" width="500"> | <img alt="صورة متحركة: كشف إجابة بطاقة على الموبايل وتقييمها جيد" src="assets/screenshots/mobile/flashcards-en-390.gif" width="300"> |
+| <img alt="صفحة البطاقات: المستحق الآن وتوزيع الجديد والتعلم والناضج والمجموعات" src="assets/screenshots/desktop/flashcards-ar-1280.webp" width="500"> | <img alt="صورة متحركة: كشف إجابة بطاقة على الموبايل وتقييمها جيد والانتقال للبطاقة اللي بعدها" src="assets/screenshots/mobile/flashcards-en-390.gif" width="300"> |
 
-**قارئ PDF مع حبر ذكي** — ارسم واثبت، والدائرة الحرة بتتظبط لشكل نضيف.
-
-<img alt="صورة متحركة: رسم دائرة حول عنوان في ملف محاضرة وتظبيطها لشكل بيضاوي نضيف ثم خط تحت صف في جدول" src="assets/screenshots/pdf/pdf-ink-en-1280.gif" width="880">
-
-| مكتبة المقالات | اللوحة على الموبايل |
+| مكتبة المقالات | تصفح المكتبة |
 |---|---|
-| <img alt="مكتبة المقالات أثناء قراءة مقال عن فشل القلب مع شريط التخصصات" src="assets/screenshots/desktop/library-ar-1280.webp" width="500"> | <img alt="لوحة Osler على الموبايل مع شريط تبويبات سفلي" src="assets/screenshots/mobile/dashboard-ar-390.webp" width="300"> |
+| <img alt="مكتبة المقالات أثناء قراءة مقال عن فشل القلب مع شريط التخصصات" src="assets/screenshots/desktop/library-ar-1280.webp" width="500"> | <img alt="صورة متحركة: تصفح مكتبة المقالات بالتخصص وفتح مقال عن فشل القلب" src="assets/screenshots/desktop/library-en-1280.gif" width="500"> |
+
+### الملاحظات ومتتبع الدراسة والخطة
+
+| الملاحظات | متتبع الدراسة |
+|---|---|
+| <img alt="استوديو الملاحظات أثناء تحرير ملخص قلب في مجلد" src="assets/screenshots/desktop/notes-ar-1280.webp" width="500"> | <img alt="لوحة متتبع الدراسة: مواد ومواعيد ومهام فرعية وتقدم" src="assets/screenshots/desktop/study-tracker-ar-1280.webp" width="500"> |
+
+**تعليم مهمة كمكتملة** — افتح الكارت وعلّم على مهمة فرعية والتقدم بيتحرك.
+
+<img alt="صورة متحركة: فتح كارت في متتبع الدراسة وتعليم مهمة فرعية من اتنين من أربعة لتلاتة من أربعة" src="assets/screenshots/desktop/study-tracker-en-1280.gif" width="880">
+
+| خطة دراسة اليوم | الملف الشخصي والنشاط |
+|---|---|
+| <img alt="خطة اليوم: مراجعات مستحقة وتدريب على المواضيع الضعيفة وأسئلة جديدة" src="assets/screenshots/desktop/study-plan-ar-1280.webp" width="500"> | <img alt="الملف الشخصي: الدقة وسلسلة الدراسة ورسم النشاط والإنجازات" src="assets/screenshots/desktop/profile-ar-1280.webp" width="500"> |
+
+### قارئ PDF مع حبر ذكي
+
+ارسم واثبت، والدائرة الحرة بتتظبط لشكل نضيف.
+
+<img alt="صورة متحركة: رسم دائرة حول عنوان في ملف محاضرة وتظبيطها لشكل بيضاوي نضيف ثم خط تحت سطر" src="assets/screenshots/pdf/pdf-ink-en-1280.gif" width="880">
+
+### على الموبايل
+
+<img alt="لوحة Osler على الموبايل مع شريط تبويبات سفلي" src="assets/screenshots/mobile/dashboard-ar-390.webp" width="300">
+
+<details>
+<summary>أسطح أكتر (بالإنجليزية)</summary>
+
+| مشغّل UrWorld بأسلوب الامتحان | إجابات مقالية بتقييم ذكاء اصطناعي |
+|---|---|
+| <img alt="مشغّل UrWorld: واجهة بأسلوب الامتحان مع قائمة أسئلة وقيم معملية وآلة حاسبة ومؤقت" src="assets/screenshots/desktop/qbank-urworld-en-1280.webp" width="500"> | <img alt="سؤال مقالي مع محرر إجابة وخيارات التقييم بالذكاء الاصطناعي أو يدويًا أو بالصورة" src="assets/screenshots/desktop/written-en-1280.webp" width="500"> |
+
+| محطات OSCE | دروس الفيديو |
+|---|---|
+| <img alt="صفحة OSCE: محطات مهارات إكلينيكية بالتخصص" src="assets/screenshots/desktop/osce-en-1280.webp" width="500"> | <img alt="صفحة دروس الفيديو مجمعة بالتخصص" src="assets/screenshots/desktop/videos-en-1280.webp" width="500"> |
+
+| الإضافات وتصدير Anki | إعدادات الذكاء الاصطناعي |
+|---|---|
+| <img alt="الإعدادات: الإضافات وتصدير Anki بالتنزيل أو AnkiConnect" src="assets/screenshots/desktop/settings-plugins-en-1280.webp" width="500"> | <img alt="الإعدادات: مزود ونموذج مساعد الذكاء الاصطناعي وخيارات التقييم" src="assets/screenshots/desktop/settings-ai-en-1280.webp" width="500"> |
+
+| مساحة عمل الدفعة للإدارة | الدفعات والفصول الدراسية |
+|---|---|
+| <img alt="نظرة عامة على مساحة عمل دفعة في الإدارة: طلبة ومحتوى وامتحانات" src="assets/screenshots/admin/admin-dashboard-en-1280.webp" width="500"> | <img alt="صفحة الدفعات والفصول الدراسية في الإدارة" src="assets/screenshots/admin/admin-batches-en-1280.webp" width="500"> |
+
+| محتوى الدفعة | طلبة الدفعة |
+|---|---|
+| <img alt="استوديو المحتوى في الإدارة: حزم حسب المحرك للدفعة المختارة" src="assets/screenshots/admin/admin-content-en-1280.webp" width="500"> | <img alt="قائمة المستخدمين في الإدارة مع الأدوار للدفعة المختارة" src="assets/screenshots/admin/admin-users-en-1280.webp" width="500"> |
+
+</details>
 
 تفاصيل أكتر: [قائمة القدرات الكاملة](overview.md) ·
 [فهرس التوثيق](README.ar.md) · [دليل الاستضافة الذاتية](SELF-HOSTING.ar.md) ·

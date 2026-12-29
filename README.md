@@ -31,29 +31,90 @@ Osler is an open-source medical study platform: question banks, flashcards, OSCE
 
 <img alt="Osler dashboard with continue-learning card, attempt stats, accuracy, day streak and daily goal" src="docs/assets/screenshots/desktop/dashboard-en-1280.webp" width="1024">
 
-| Today's study plan | Custom question bank builder |
-|---|---|
-| <img alt="Today's plan mixing due reviews, weak-topic practice and new questions" src="docs/assets/screenshots/desktop/study-plan-en-1280.webp" width="500"> | <img alt="Custom Q-Bank builder: pick source packs, test mode and question count" src="docs/assets/screenshots/desktop/qbank-custom-en-1280.webp" width="500"> |
+### Question bank
 
-**Tutor mode with instant explanations**
+| Custom test builder | Tracker & analytics |
+|---|---|
+| <img alt="Custom Q-Bank builder: pick source packs, test mode and question count" src="docs/assets/screenshots/desktop/qbank-custom-en-1280.webp" width="500"> | <img alt="Q-Bank tracker with accuracy, recent sessions and per-pack progress" src="docs/assets/screenshots/desktop/qbank-tracker-en-1280.webp" width="500"> |
+
+**Tutor mode with instant explanations** — answer, submit, read why.
 
 <img alt="Animated: answering a clinical vignette in tutor mode and getting the explanation immediately" src="docs/assets/screenshots/desktop/qbank-session-en-1280.gif" width="880">
 
+| UrWorld exam-style runner | Written answers, graded with AI |
+|---|---|
+| <img alt="UrWorld runner: classic exam-style interface with question list, mark flag, lab values, calculator and elapsed timer" src="docs/assets/screenshots/desktop/qbank-urworld-en-1280.webp" width="500"> | <img alt="Written question with a response editor and Grade with AI, manual grade and photo options" src="docs/assets/screenshots/desktop/written-en-1280.webp" width="500"> |
+
+### Flashcards and library
+
 | Flashcards hub | Reveal and rate on mobile |
 |---|---|
-| <img alt="Flashcards hub with due counts, new/learning/mature breakdown and decks" src="docs/assets/screenshots/desktop/flashcards-en-1280.webp" width="500"> | <img alt="Animated: revealing a flashcard answer on mobile and rating it Good" src="docs/assets/screenshots/mobile/flashcards-en-390.gif" width="300"> |
+| <img alt="Flashcards hub with due counts, new/learning/mature breakdown and decks" src="docs/assets/screenshots/desktop/flashcards-en-1280.webp" width="500"> | <img alt="Animated: revealing a flashcard answer on mobile, rating it Good and moving to the next card" src="docs/assets/screenshots/mobile/flashcards-en-390.gif" width="300"> |
 
-**PDF reader with smart inking** — draw-and-hold snaps a freehand loop to a clean shape.
+**Article library** — browse by specialty, read with a table of contents.
 
-<img alt="Animated: circling a heading in a lecture PDF, the stroke snapping to a clean ellipse, then underlining a table row" src="docs/assets/screenshots/pdf/pdf-ink-en-1280.gif" width="880">
+<img alt="Animated: browsing the article library by specialty and opening a heart-failure article" src="docs/assets/screenshots/desktop/library-en-1280.gif" width="880">
 
-| PDF tools | Article library |
+### Notes, study tracker and plan
+
+| Notes studio | Study tracker board |
 |---|---|
-| <img alt="PDF reader toolbar with pens, chisel nib, marker, eraser, lasso and ink colours" src="docs/assets/screenshots/pdf/pdf-reader-en-1280.webp" width="500"> | <img alt="Article library reading a heart-failure article with specialty sidebar" src="docs/assets/screenshots/desktop/library-en-1280.webp" width="500"> |
+| <img alt="Notes studio editing a cardiology summary note in a folder" src="docs/assets/screenshots/desktop/notes-en-1280.webp" width="500"> | <img alt="Study tracker kanban board with subjects, due dates, to-dos and progress" src="docs/assets/screenshots/desktop/study-tracker-en-1280.webp" width="500"> |
 
-| Admin: batches & semesters (cohorts) | Mobile dashboard |
+**Ticking off a task** — open a card, check a to-do, progress moves.
+
+<img alt="Animated: opening a study tracker card and ticking a to-do from two of four to three of four" src="docs/assets/screenshots/desktop/study-tracker-en-1280.gif" width="880">
+
+| Today's study plan | Profile & activity |
 |---|---|
-| <img alt="Admin batches and semesters page for cohort and semester management" src="docs/assets/screenshots/admin/admin-batches-en-1280.webp" width="500"> | <img alt="Osler dashboard on a phone with bottom tab bar" src="docs/assets/screenshots/mobile/dashboard-en-390.webp" width="300"> |
+| <img alt="Today's plan mixing due reviews, weak-topic practice and new questions" src="docs/assets/screenshots/desktop/study-plan-en-1280.webp" width="500"> | <img alt="Profile with accuracy, study streak, activity chart and achievements" src="docs/assets/screenshots/desktop/profile-en-1280.webp" width="500"> |
+
+### PDF reader with smart inking
+
+Draw-and-hold snaps a freehand loop to a clean shape.
+
+<img alt="Animated: circling a heading in a lecture PDF, the stroke snapping to a clean ellipse, then underlining a line" src="docs/assets/screenshots/pdf/pdf-ink-en-1280.gif" width="880">
+
+<img alt="PDF reader with pen toolbar, ink colours and a demo lecture page" src="docs/assets/screenshots/pdf/pdf-reader-en-1280.webp" width="640">
+
+### OSCE, videos and settings
+
+| OSCE stations | Video lessons |
+|---|---|
+| <img alt="OSCE hub with clinical-skills stations by specialty" src="docs/assets/screenshots/desktop/osce-en-1280.webp" width="500"> | <img alt="Video lessons hub grouped by specialty" src="docs/assets/screenshots/desktop/videos-en-1280.webp" width="500"> |
+
+| Plugins & Anki export | AI settings |
+|---|---|
+| <img alt="Settings: plugins and Anki export with download and AnkiConnect options" src="docs/assets/screenshots/desktop/settings-plugins-en-1280.webp" width="500"> | <img alt="Settings: AI assistant provider, model and grading options" src="docs/assets/screenshots/desktop/settings-ai-en-1280.webp" width="500"> |
+
+### Admin: cohort workspace
+
+| Batch workspace | Batches & semesters |
+|---|---|
+| <img alt="Admin cohort workspace overview for a batch with students, content and exams" src="docs/assets/screenshots/admin/admin-dashboard-en-1280.webp" width="500"> | <img alt="Admin batches and semesters page for cohort and semester management" src="docs/assets/screenshots/admin/admin-batches-en-1280.webp" width="500"> |
+
+| Batch content | Batch students |
+|---|---|
+| <img alt="Admin content studio with packs by engine for the selected batch" src="docs/assets/screenshots/admin/admin-content-en-1280.webp" width="500"> | <img alt="Admin users list with roles for the selected batch" src="docs/assets/screenshots/admin/admin-users-en-1280.webp" width="500"> |
+
+### On a phone
+
+| Dashboard | Study tracker | Notes |
+|---|---|---|
+| <img alt="Osler dashboard on a phone with bottom tab bar" src="docs/assets/screenshots/mobile/dashboard-en-390.webp" width="300"> | <img alt="Study tracker on a phone with task lanes" src="docs/assets/screenshots/mobile/study-tracker-en-390.webp" width="300"> | <img alt="Notes on a phone with folders and unfiled notes" src="docs/assets/screenshots/mobile/notes-en-390.webp" width="300"> |
+
+<details>
+<summary>More surfaces</summary>
+
+| Flashcard study | Article reader |
+|---|---|
+| <img alt="Flashcard study session showing a cardiology question card" src="docs/assets/screenshots/desktop/flashcard-study-en-1280.webp" width="500"> | <img alt="Article library reading a heart-failure article with specialty sidebar" src="docs/assets/screenshots/desktop/library-en-1280.webp" width="500"> |
+
+| Admin analytics |
+|---|
+| <img alt="Admin site analytics with users, sessions, published content and health" src="docs/assets/screenshots/admin/admin-analytics-en-1280.webp" width="640"> |
+
+</details>
 
 More detail: [full capability list](docs/overview.md) ·
 [documentation index](docs/README.md) · [self-hosting guide](docs/SELF-HOSTING.md) ·
