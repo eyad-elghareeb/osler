@@ -3,6 +3,7 @@ import { handleRpc } from "../mcp/rpc";
 import { findTool, type McpCtx } from "../mcp/tools";
 import { handleMcpUploadRequest } from "../mcp/upload-route";
 import { ledgerFrom } from "../backfill-scope";
+import { approveIfParked, approvalIdFrom } from "./mcp-approval-helper";
 
 // Direct file uploads: a pack body can arrive as a staged file instead of
 // inline text. The staged bytes live under the uploader's own folder, so one
@@ -35,6 +36,7 @@ function makeCtx(overrides: Partial<McpCtx> = {}): McpCtx {
   const db = {
     prepare: (_sql: string) => ({
       bind: (..._args: unknown[]) => ({ first: async () => ownedObject, all: async () => ({ results: [] }), run: async () => ({ meta: { changes: 1 } }) }),
+      first: async () => ownedObject, all: async () => ({ results: [] }), run: async () => ({ meta: { changes: 1 } }),
     }),
   } as unknown as McpCtx["env"]["DB"];
   const bucket = {
@@ -70,9 +72,16 @@ function makeCtx(overrides: Partial<McpCtx> = {}): McpCtx {
   } as McpCtx;
 }
 
-async function tool(ctx: McpCtx, name: string, args?: any) {
+async function toolRaw(ctx: McpCtx, name: string, args?: any) {
   const response = (await handleRpc(ctx, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args ?? {} } })) as any;
   return response.result;
+}
+
+async function tool(ctx: McpCtx, name: string, args?: any) {
+  const first = await toolRaw(ctx, name, args);
+  const approvalId = await approveIfParked(ctx, first);
+  if (!approvalId) return first;
+  return toolRaw(ctx, name, { ...(args ?? {}), approvalId });
 }
 
 describe("staged uploads", () => {
@@ -183,17 +192,18 @@ describe("staged uploads", () => {
     expect(listed.structuredContent.count).toBe(1);
     expect(listed.structuredContent.uploads[0]).toMatchObject({ uploadId, filename: "pack.json" });
 
-    // Deleting a staged file is irreversible — it takes the same two-step
-    // confirm as every other destructive MCP tool.
-    const first = await tool(ctx, "delete_upload", { uploadId });
-    const text = JSON.stringify(first.content[0].text);
-    expect(text).toMatch(/DESTRUCTIVE ACTION/);
-    const token = text.match(/continueToken\\": \\"([0-9a-z]+)\\"/)?.[1];
-    expect(token).toBeTypeOf("string");
+    // Deleting a staged file is irreversible — it parks for human
+    // approval like every other destructive MCP tool.
+    const first = await toolRaw(ctx, "delete_upload", { uploadId });
+    const text = String(first.content[0].text);
+    expect(text).toMatch(/HUMAN APPROVAL REQUIRED/);
+    const approvalId = approvalIdFrom(text);
+    expect(approvalId).toBeTypeOf("string");
     // Still staged — the first call only warns.
     expect((await tool(ctx, "list_uploads", {})).structuredContent.count).toBe(1);
 
-    const deleted = await tool(ctx, "delete_upload", { uploadId, confirm: true, continueToken: token });
+    await approveIfParked(ctx, first);
+    const deleted = await toolRaw(ctx, "delete_upload", { uploadId, approvalId });
     expect(deleted.structuredContent.ok).toBe(true);
     const after = await tool(ctx, "list_uploads", {});
     expect(after.structuredContent.count).toBe(0);

@@ -35,6 +35,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { handleAdmin } from "../admin";
 import { deleteContentObject } from "../content";
 import { findTool, type McpCtx } from "../mcp/tools";
+import { approvalIdFrom, approveInDb } from "./mcp-approval-helper";
 import { ledgerFrom } from "../backfill-scope";
 import { adoptCohortSchema } from "./helpers/schema";
 
@@ -269,14 +270,15 @@ function mcpCtx(e: any, audits: string[], wired: boolean): McpCtx {
 
 async function confirmed(ctx: McpCtx, tool: string, args: Record<string, unknown>) {
   const def = findTool(tool)!;
-  let token = "";
+  let approvalId = "";
   try {
     await def.run(ctx, args);
   } catch (err: any) {
-    token = String(err?.message ?? err).match(/"continueToken":\s*"([0-9a-z]+)"/)?.[1] ?? "";
+    approvalId = approvalIdFrom(String(err?.message ?? err)) ?? "";
   }
-  expect(token).not.toBe("");
-  return def.run(ctx, { ...args, confirm: true, continueToken: token });
+  expect(approvalId).not.toBe("");
+  await approveInDb((ctx.env as any).DB, approvalId);
+  return def.run(ctx, { ...args, approvalId });
 }
 
 describe("MCP content delete must claim the row it read", () => {
@@ -287,7 +289,7 @@ describe("MCP content delete must claim the row it read", () => {
     expect((await row()).status).toBe("published");
     expect(stored.has(`${BASE}/draft.json`)).toBe(true);
     expect(stored.has(PUB_KEY)).toBe(true);
-    expect(audits).toEqual([]);
+    expect(audits).toEqual(["mcp_approval_requested", "mcp_approval_consumed"]);
   });
 
   it("bulk delete skips the raced item inline and still deletes the rest", async () => {
@@ -307,6 +309,6 @@ describe("MCP content delete must claim the row it read", () => {
     expect((await row()).status).toBe("published");
     expect(stored.has(PUB_KEY)).toBe(true);
     expect(await row(OBJ2)).toBeNull();
-    expect(audits).toEqual(["mcp_delete_object"]);
+    expect(audits).toEqual(["mcp_approval_requested", "mcp_approval_consumed", "mcp_delete_object"]);
   });
 });

@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { handleRpc } from "../mcp/rpc";
 import type { McpCtx } from "../mcp/tools";
 import { ledgerFrom } from "../backfill-scope";
+import { approveIfParked, approvalIdFrom } from "./mcp-approval-helper";
 
 /**
  * Phase 1 batch-workspace MCP isolation: a semester-bound batch_admin's
@@ -101,9 +102,16 @@ function makeCtx(overrides: Partial<McpCtx> = {}) {
   return { ctx, captured, publishObject, unpublishObject, deleteObject };
 }
 
-async function call(ctx: McpCtx, name: string, args: any = {}) {
+async function callRaw(ctx: McpCtx, name: string, args: any = {}) {
   const r: any = await handleRpc(ctx, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
   return r.result;
+}
+
+async function call(ctx: McpCtx, name: string, args: any = {}) {
+  const first = await callRaw(ctx, name, args);
+  const approvalId = await approveIfParked(ctx, first);
+  if (!approvalId) return first;
+  return callRaw(ctx, name, { ...args, approvalId });
 }
 const errText = (r: any) => String(r.content?.[0]?.text ?? "");
 
@@ -267,11 +275,13 @@ describe("legacy global content_admin (null-cohort author tier)", () => {
     expect(shelf!.sql).not.toContain("1 = 0");
     const read = await call(ctx, "get_content_object", { id: id(7) });
     expect(read.isError).toBeFalsy();
-    const warn = await call(ctx, "delete_content_object", { id: id(7) });
+    const warn = await callRaw(ctx, "delete_content_object", { id: id(7) });
     expect(warn.isError).toBe(true);
     expect(errText(warn)).toContain("Pack 7");
-    const token = /"continueToken": "([^"]+)"/.exec(errText(warn))?.[1];
-    const del = await call(ctx, "delete_content_object", { id: id(7), confirm: true, continueToken: token });
+    expect(errText(warn)).toContain("HUMAN APPROVAL REQUIRED");
+    const approvalId = approvalIdFrom(errText(warn));
+    await approveIfParked(ctx, warn);
+    const del = await callRaw(ctx, "delete_content_object", { id: id(7), approvalId });
     expect(del.isError).toBeFalsy();
     expect(deleteObject).toHaveBeenCalled();
   });

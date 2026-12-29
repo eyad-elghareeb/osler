@@ -1,0 +1,243 @@
+/**
+ * MCP completion (Eyad, 2026-12-29): ops tools mirror the panel,
+ * tokens bind to cohort/semester/permission groups, and destructive/
+ * publish actions park for human approval outside the agent.
+ * Real D1 (vitest pool) so approval consume/replay/retarget and the
+ * isolation negatives are proven against actual SQL, not stubs.
+ */
+import { env } from "cloudflare:test";
+import { beforeAll, describe, expect, it } from "vitest";
+import { handleRpc } from "../mcp/rpc";
+import { findTool, type McpCtx } from "../mcp/tools";
+import { ledgerFrom } from "../backfill-scope";
+import { bindingAllowsTool, parseTokenPermissions, toolPermissionGroup } from "../mcp/token-binding";
+import { approvalIdFrom, approveInDb } from "./mcp-approval-helper";
+
+const db = () => env.DB as any;
+const stored = new Map<string, string>();
+
+function makeCtx(overrides: Partial<McpCtx> = {}): McpCtx {
+  return {
+    env: {
+      DB: db(),
+      CONTENT: {
+        put: async (k: string, v: any) => void stored.set(k, String(v)),
+        get: async (k: string) => (stored.has(k) ? { text: async () => stored.get(k)! } : null),
+        delete: async (k: string) => void stored.delete(k),
+        list: async ({ prefix }: any) => ({
+          objects: [...stored.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key })),
+          truncated: false,
+        }),
+      },
+      COHORT: "batch-a",
+    } as any,
+    userId: "admin-a", username: "admin-a", tokenId: "tok-a",
+    scope: "content_admin", role: "student",
+    cohortId: "batch-a", semesterId: null,
+    actorBatches: ["batch-a"], publishBatches: ["batch-a"],
+    publishPairs: [{ cohortId: "batch-a", semesterId: null }],
+    authorPairs: [{ cohortId: "batch-a", semesterId: null }],
+    isInstance: false, isGlobalAuthor: false,
+    log: { info() {}, warn() {}, error() {} },
+    audit: async () => {},
+    r2Get: async (k: string) => stored.get(k) ?? null,
+    r2GetBinary: async () => null,
+    r2Put: async (k: string, v: any) => void stored.set(k, String(v)),
+    r2Delete: async (k: string) => void stored.delete(k),
+    r2List: async (prefix: string) => ({ keys: [...stored.keys()].filter((k) => k.startsWith(prefix)), truncated: false }),
+    ledger: ledgerFrom({}),
+    draftKey: (b: string) => `${b}/draft.json`,
+    pendingKey: (b: string) => `${b}/pending.json`,
+    publishedKey: (b: string) => `${b}/published.json`,
+    validateContent: () => [],
+    uuid: () => crypto.randomUUID(),
+    ...overrides,
+  } as McpCtx;
+}
+
+async function callRaw(ctx: McpCtx, name: string, args: any = {}) {
+  const r: any = await handleRpc(ctx, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+  // Dispatcher refusals (scope/binding) are JSON-RPC errors, not tool results.
+  return r.result ?? { isError: true, content: [{ type: "text", text: String(r.error?.message ?? "refused") }] };
+}
+const text = (r: any) => String(r.content?.[0]?.text ?? "");
+
+beforeAll(async () => {
+  for (const t of ["mcp_approvals", "announcements", "push_events", "push_subscriptions", "user_cohorts",
+    "staff_grants", "cohorts", "semesters", "users", "question_flags", "question_flag_settings"]) {
+    await db().prepare(`DROP TABLE IF EXISTS ${t}`).run();
+  }
+  await db().prepare("CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, role TEXT, cohort_id TEXT, semester_id TEXT)").run();
+  await db().prepare("CREATE TABLE staff_grants (id TEXT PRIMARY KEY, user_id TEXT, cohort_id TEXT, semester_id TEXT, role TEXT, revoked_at INTEGER)").run();
+  await db().prepare("CREATE TABLE cohorts (id TEXT PRIMARY KEY, label TEXT, kind TEXT, parent_id TEXT, listed INTEGER, guest_open INTEGER, starts_on TEXT, ends_on TEXT, sort_order INTEGER, status TEXT DEFAULT 'active', created_at INTEGER, updated_at INTEGER, created_by TEXT)").run();
+  await db().prepare("CREATE TABLE semesters (id TEXT PRIMARY KEY, cohort_id TEXT, slug TEXT, label TEXT, status TEXT DEFAULT 'active', listed INTEGER DEFAULT 1, guest_open INTEGER DEFAULT 0, starts_on TEXT, ends_on TEXT, sort_order INTEGER DEFAULT 0)").run();
+  await db().prepare(`CREATE TABLE announcements (id TEXT PRIMARY KEY, cohort_id TEXT, semester_id TEXT, title TEXT, body_md TEXT,
+    level TEXT, status TEXT, pinned INTEGER, publish_at INTEGER, expires_at INTEGER, created_by TEXT, created_at INTEGER, updated_at INTEGER)`).run();
+  await db().prepare("CREATE TABLE push_events (event_key TEXT PRIMARY KEY, kind TEXT, title TEXT, body TEXT, navigate TEXT, cohort_id TEXT, semester_id TEXT, created_at INTEGER, sent_at INTEGER)").run();
+  await db().prepare("CREATE TABLE push_subscriptions (id TEXT PRIMARY KEY, user_id TEXT, endpoint TEXT)").run();
+  await db().prepare("CREATE TABLE user_cohorts (user_id TEXT, cohort_id TEXT, semester_id TEXT, left_at INTEGER)").run();
+
+  await db().prepare("INSERT INTO users VALUES ('admin-a','admin-a','student','batch-a',NULL),('admin-b','admin-b','student','batch-b',NULL),('root','root','admin','batch-a',NULL)").run();
+  await db().prepare("INSERT INTO staff_grants VALUES ('g1','admin-a','batch-a',NULL,'batch_admin',NULL),('g2','admin-b','batch-b',NULL,'batch_admin',NULL)").run();
+  await db().prepare("INSERT INTO cohorts (id,label,kind,listed,guest_open,sort_order,created_at,updated_at) VALUES ('batch-a','Batch A','batch',1,0,1,1,1),('batch-b','Batch B','batch',1,0,2,1,1)").run();
+  await db().prepare("INSERT INTO semesters (id,cohort_id,slug,label) VALUES ('batch-a-s1','batch-a','s1','S1'),('batch-b-s1','batch-b','s1','S1')").run();
+  await db().prepare(`INSERT INTO announcements VALUES
+    ('ann-a','batch-a',NULL,'A notice','body','info','draft',0,NULL,NULL,'admin-a',1,1),
+    ('ann-b','batch-b',NULL,'B secret','body','info','published',0,NULL,NULL,'admin-b',1,1)`).run();
+});
+
+describe("token binding groups", () => {
+  it("maps tools to groups and refuses unknown permissions", () => {
+    expect(toolPermissionGroup("send_push")).toBe("push");
+    expect(toolPermissionGroup("list_announcements")).toBe("announcements");
+    expect(toolPermissionGroup("delete_bank_question")).toBe("banks");
+    expect(toolPermissionGroup("create_cohort")).toBe("cohorts");
+    expect(parseTokenPermissions(["push", "bogus"]).ok).toBe(false);
+    expect(parseTokenPermissions([]).ok).toBe(false);
+    expect(bindingAllowsTool({ cohortId: "batch-a", semesterId: null, permissions: ["push"] }, "send_push")).toBe(true);
+    expect(bindingAllowsTool({ cohortId: "batch-a", semesterId: null, permissions: ["push"] }, "delete_content_object")).toBe(false);
+  });
+
+  it("a push-only bound token does not list content tools and cannot call them", async () => {
+    const ctx = makeCtx({ binding: { cohortId: "batch-a", semesterId: null, permissions: ["push", "read"] } });
+    const list: any = await handleRpc(ctx, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const names = list.result.tools.map((t: any) => t.name);
+    expect(names).toContain("send_push");
+    expect(names).not.toContain("delete_content_object");
+    expect(names).not.toContain("create_announcement");
+    const refused = await callRaw(ctx, "create_announcement", { cohortId: "batch-a", title: "x", bodyMd: "y" });
+    expect(refused.isError).toBe(true);
+    expect(text(refused)).toMatch(/different token scope|not permitted/);
+  });
+
+  it("a batch-bound token cannot act in another batch, even for its owner", async () => {
+    const ctx = makeCtx({ binding: { cohortId: "batch-a", semesterId: null, permissions: null } });
+    const r = await callRaw(ctx, "create_announcement", { cohortId: "batch-b", title: "x", bodyMd: "y" });
+    expect(r.isError).toBe(true);
+    expect(text(r)).toContain("bound to batch batch-a");
+  });
+});
+
+describe("announcements isolation + approval", () => {
+  it("lists only own batch; other batch's announcement answers not found", async () => {
+    const ctx = makeCtx();
+    const list = await callRaw(ctx, "list_announcements", {});
+    expect(list.structuredContent.announcements.map((a: any) => a.id)).toEqual(["ann-a"]);
+    const del = await callRaw(ctx, "delete_announcement", { id: "ann-b" });
+    expect(del.isError).toBe(true);
+    expect(text(del)).toContain("not found");
+    expect(text(del)).not.toContain("B secret");
+  });
+
+  it("draft create is free; publish parks, approve+recall publishes, replay refuses", async () => {
+    const ctx = makeCtx();
+    const draft = await callRaw(ctx, "create_announcement", { cohortId: "batch-a", title: "Exam", bodyMd: "Room 4" });
+    expect(draft.structuredContent.status).toBe("draft");
+    const id = draft.structuredContent.id;
+
+    const parked = await callRaw(ctx, "update_announcement", { id, status: "published" });
+    expect(parked.isError).toBe(true);
+    expect(text(parked)).toContain("HUMAN APPROVAL REQUIRED");
+    const approvalId = approvalIdFrom(text(parked))!;
+    expect(approvalId).toBeTruthy();
+    // Still draft, and re-calling while pending refuses.
+    const pending = await callRaw(ctx, "update_announcement", { id, status: "published", approvalId });
+    expect(text(pending)).toContain("still pending");
+    let row = await db().prepare("SELECT status FROM announcements WHERE id = ?").bind(id).first();
+    expect(row.status).toBe("draft");
+
+    await approveInDb(db(), approvalId);
+    // Retargeted args refuse even with a real approval.
+    const retarget = await callRaw(ctx, "update_announcement", { id, status: "published", title: "Changed", approvalId });
+    expect(retarget.isError).toBe(true);
+    expect(text(retarget)).toContain("cannot authorize");
+
+    const done = await callRaw(ctx, "update_announcement", { id, status: "published", approvalId });
+    expect(done.structuredContent.status).toBe("published");
+    // Replay: consumed approval authorizes nothing twice.
+    const replay = await callRaw(ctx, "update_announcement", { id, status: "published", approvalId });
+    expect(replay.isError).toBe(true);
+    row = await db().prepare("SELECT status FROM announcements WHERE id = ?").bind(id).first();
+    expect(row.status).toBe("published");
+  });
+
+  it("another token cannot spend the approval; rejection refuses", async () => {
+    const ctx = makeCtx();
+    const parked = await callRaw(ctx, "delete_announcement", { id: "ann-a" });
+    const approvalId = approvalIdFrom(text(parked))!;
+    await approveInDb(db(), approvalId);
+    const other = makeCtx({ tokenId: "tok-other" });
+    const stolen = await callRaw(other, "delete_announcement", { id: "ann-a", approvalId });
+    expect(stolen.isError).toBe(true);
+    expect(await db().prepare("SELECT id FROM announcements WHERE id = 'ann-a'").first()).toBeTruthy();
+
+    const parked2 = await callRaw(ctx, "delete_announcement", { id: "ann-a" });
+    const id2 = approvalIdFrom(text(parked2))!;
+    await db().prepare("UPDATE mcp_approvals SET status = 'rejected' WHERE id = ?").bind(id2).run();
+    const rejected = await callRaw(ctx, "delete_announcement", { id: "ann-a", approvalId: id2 });
+    expect(rejected.isError).toBe(true);
+    expect(text(rejected)).toContain("cannot authorize");
+  });
+});
+
+describe("push, flags, social, cohort creation", () => {
+  it("send_push parks for approval, then queues only for own batch", async () => {
+    const ctx = makeCtx();
+    const parked = await callRaw(ctx, "send_push", { cohortId: "batch-a", title: "Hi", body: "Exam tomorrow" });
+    expect(text(parked)).toContain("HUMAN APPROVAL REQUIRED");
+    const approvalId = approvalIdFrom(text(parked))!;
+    await approveInDb(db(), approvalId);
+    const done = await callRaw(ctx, "send_push", { cohortId: "batch-a", title: "Hi", body: "Exam tomorrow", approvalId });
+    expect(done.structuredContent.queued).toBe(true);
+    const cross = await callRaw(ctx, "send_push", { cohortId: "batch-b", title: "Hi", body: "x" });
+    expect(cross.isError).toBe(true);
+  });
+
+  it("question flags list is scoped; settings update is instance-door only", async () => {
+    const ctx = makeCtx();
+    const list = await callRaw(ctx, "list_question_flags", {});
+    expect(list.isError).toBeFalsy();
+    expect(Array.isArray(list.structuredContent.flags)).toBe(true);
+    const settings = await callRaw(ctx, "update_question_flag_settings", { enabled: false });
+    expect(settings.isError).toBe(true);
+  });
+
+  it("social cards stay in their batch; delete parks", async () => {
+    const ctx = makeCtx();
+    const created = await callRaw(ctx, "create_social_card", { cohortId: "batch-a", template: "square", headline: "Cardio" });
+    expect(created.structuredContent.ok).toBe(true);
+    const id = created.structuredContent.card.id;
+    const list = await callRaw(ctx, "list_social_cards", { cohortId: "batch-a" });
+    expect(list.structuredContent.cards.map((c: any) => c.id)).toContain(id);
+    const crossList = await callRaw(ctx, "list_social_cards", { cohortId: "batch-b" });
+    expect(crossList.isError).toBe(true);
+    const parked = await callRaw(ctx, "delete_social_card", { cohortId: "batch-a", id });
+    expect(text(parked)).toContain("HUMAN APPROVAL REQUIRED");
+  });
+
+  it("create_cohort refuses a batch admin and a bound token; instance admin succeeds", async () => {
+    const batchAdmin = makeCtx({ scope: "admin" });
+    const refused = await callRaw(batchAdmin, "create_cohort", { id: "batch-c", label: "Batch C" });
+    expect(refused.isError).toBe(true);
+
+    const root = makeCtx({
+      userId: "root", username: "root", tokenId: "tok-root", scope: "admin", role: "admin",
+      actorBatches: null, publishBatches: null, publishPairs: null, authorPairs: null, isInstance: true,
+    });
+    const bound = { ...root, binding: { cohortId: "batch-a", semesterId: null, permissions: null } } as McpCtx;
+    expect((await callRaw(bound, "create_cohort", { id: "batch-c", label: "Batch C" })).isError).toBe(true);
+    const done = await callRaw(root, "create_cohort", { id: "batch-c", label: "Batch C" });
+    expect(done.structuredContent.ok).toBe(true);
+    expect(done.structuredContent.cohort.id).toBe("batch-c");
+  });
+
+  it("ops tools are registered with approvalId where destructive/publish", () => {
+    for (const name of ["list_announcements", "create_announcement", "send_push", "list_question_flags",
+      "list_question_banks", "create_social_card", "create_cohort", "list_mcp_approvals"]) {
+      expect(findTool(name), name).toBeTruthy();
+    }
+    for (const name of ["delete_announcement", "send_push", "delete_bank_question", "delete_social_card", "publish_content"]) {
+      expect(findTool(name)!.inputSchema.properties.approvalId, name).toBeTruthy();
+    }
+  });
+});

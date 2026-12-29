@@ -4,6 +4,7 @@ import { findTool, type McpCtx } from "../mcp/tools";
 import { ledgerFrom } from "../backfill-scope";
 import { PROMPTS, SERVER_INSTRUCTIONS } from "../mcp/instructions";
 import { sha1Hex } from "../publish-guard";
+import { approveIfParked, approvalIdFrom } from "./mcp-approval-helper";
 
 // Pure tests — dispatch and tool logic against a stub context. No Cloudflare
 // runtime needed: handlers only touch env.DB / CONTENT on success paths that
@@ -18,6 +19,7 @@ function makeCtx(overrides: Partial<McpCtx> = {}): McpCtx {
   const db = {
     prepare: (_sql: string) => ({
       bind: (..._args: unknown[]) => ({ first: async () => ownedObject, all: async () => ({ results: [] }), run: async () => ({ meta: { changes: 1 } }) }),
+      first: async () => ownedObject, all: async () => ({ results: [] }), run: async () => ({ meta: { changes: 1 } }),
     }),
   } as unknown as McpCtx["env"]["DB"];
   return {
@@ -52,9 +54,20 @@ function makeCtx(overrides: Partial<McpCtx> = {}): McpCtx {
   };
 }
 
-async function call(ctx: McpCtx, method: string, params?: any) {
+async function callRaw(ctx: McpCtx, method: string, params?: any) {
   const response = await handleRpc(ctx, { jsonrpc: "2.0", id: 1, method, params });
   return (Array.isArray(response) ? response[0] : response) as any;
+}
+
+/** Auto-approve: a parked destructive/publish call is approved by the
+ *  test "human" and retried once with its approvalId, mirroring the
+ *  panel flow. Tests of the gate itself use callRaw. */
+async function call(ctx: McpCtx, method: string, params?: any) {
+  const first = await callRaw(ctx, method, params);
+  if (method !== "tools/call") return first;
+  const approvalId = await approveIfParked(ctx, first.result);
+  if (!approvalId) return first;
+  return callRaw(ctx, method, { ...params, arguments: { ...params.arguments, approvalId } });
 }
 
 describe("MCP protocol", () => {
@@ -341,30 +354,39 @@ describe("MCP duplicate_content_object", () => {
 describe("MCP bulk_delete_content_objects", () => {
   const ID_A = "11111111-1111-4111-8111-111111111111";
 
-  it("requires two-step confirm, then deletes", async () => {
+  it("requires human approval, then deletes", async () => {
     const ctx = makeCtx();
-    const first = await call(ctx, "tools/call", { name: "bulk_delete_content_objects", arguments: { ids: [ID_A] } });
-    const text = JSON.stringify(first.result.content[0].text);
-    expect(text).toMatch(/DESTRUCTIVE ACTION/);
-    const token = text.match(/continueToken\\": \\"([0-9a-z]+)\\"/)?.[1];
-    expect(token).toBeTypeOf("string");
-    const second = await call(ctx, "tools/call", {
+    const first = await callRaw(ctx, "tools/call", { name: "bulk_delete_content_objects", arguments: { ids: [ID_A] } });
+    const text = String(first.result.content[0].text);
+    expect(text).toMatch(/HUMAN APPROVAL REQUIRED/);
+    const approvalId = approvalIdFrom(text);
+    expect(approvalId).toBeTypeOf("string");
+    // confirm/continueToken authorize nothing any more.
+    const agentOnly = await callRaw(ctx, "tools/call", {
       name: "bulk_delete_content_objects",
-      arguments: { ids: [ID_A], confirm: true, continueToken: token },
+      arguments: { ids: [ID_A], confirm: true, continueToken: "whatever" },
+    });
+    expect(String(agentOnly.result.content[0].text)).toMatch(/HUMAN APPROVAL REQUIRED/);
+    await approveIfParked(ctx, first.result);
+    const second = await callRaw(ctx, "tools/call", {
+      name: "bulk_delete_content_objects",
+      arguments: { ids: [ID_A], approvalId },
     });
     expect(second.result.structuredContent).toMatchObject({ ok: true, deleted: [ID_A] });
   });
 
-  it("restarts the flow when the id set changes", async () => {
+  it("parks a fresh approval naming the exact id set", async () => {
     const ctx = makeCtx();
-    const first = await call(ctx, "tools/call", { name: "bulk_delete_content_objects", arguments: { ids: [ID_A] } });
-    const token = JSON.stringify(first.result.content[0].text).match(/continueToken\\": \\"([0-9a-z]+)\\"/)?.[1];
+    const first = await callRaw(ctx, "tools/call", { name: "bulk_delete_content_objects", arguments: { ids: [ID_A] } });
+    const approvalId = approvalIdFrom(String(first.result.content[0].text));
+    await approveIfParked(ctx, first.result);
     const ID_B = "22222222-2222-4222-8222-222222222222";
-    const retry = await call(ctx, "tools/call", {
+    const retry = await callRaw(ctx, "tools/call", {
       name: "bulk_delete_content_objects",
-      arguments: { ids: [ID_A, ID_B], confirm: true, continueToken: token },
+      arguments: { ids: [ID_A, ID_B] },
     });
-    expect(JSON.stringify(retry.result.content[0].text)).toMatch(/DESTRUCTIVE ACTION/);
+    expect(String(retry.result.content[0].text)).toMatch(/HUMAN APPROVAL REQUIRED/);
+    expect(approvalIdFrom(String(retry.result.content[0].text))).not.toBe(approvalId);
   });
 
   it("skips published items inline for content_admin", async () => {
@@ -373,8 +395,9 @@ describe("MCP bulk_delete_content_objects", () => {
         bind: (..._args: unknown[]) => ({
           first: async () => ({ id: ID_A, r2_key_base: "content/quiz/obj1", content_type: "quiz", title: "T", language: "en", status: "published", created_by: "user-1" }),
           all: async () => ({ results: [] }),
-          run: async () => {},
+          run: async () => ({ meta: { changes: 1 } }),
         }),
+        first: async () => null, all: async () => ({ results: [] }), run: async () => ({ meta: { changes: 1 } }),
       }),
     } as unknown as McpCtx["env"]["DB"];
     const ctx = makeCtx({ env: { ...makeCtx().env, DB: db } as any });
@@ -393,8 +416,9 @@ describe("MCP review triage tools", () => {
         bind: (..._args: unknown[]) => ({
           first: async () => ({ id: ID_A, r2_key_base: "content/quiz/obj1", content_type: "quiz", title: "T", language: "en", status, created_by: "user-1" }),
           all: async () => ({ results: [] }),
-          run: async () => {},
+          run: async () => ({ meta: { changes: 1 } }),
         }),
+        first: async () => null, all: async () => ({ results: [] }), run: async () => ({ meta: { changes: 1 } }),
       }),
     } as unknown as McpCtx["env"]["DB"];
     return makeCtx({ env: { ...makeCtx().env, DB: db } as any, ...overrides });
