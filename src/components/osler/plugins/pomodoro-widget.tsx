@@ -23,8 +23,8 @@ import { readLocal, writeLocal } from "@/lib/osler/local";
 import { getPluginsState, HOST_WIDGET_OPEN_EVENT, PLUGINS_CHANGED_EVENT } from "@/lib/osler/plugins/api";
 import { useEscapeLayer } from "@/lib/osler/escape-stack";
 import {
-  advance, formatClock, idleState, pause, phaseDurationMs, pomodoroSettings,
-  remainingAt, settle, start,
+  advance, formatClock, idleState, isDragDistance, pause, phaseDurationMs,
+  pomodoroSettings, reconcileSettings, remainingAt, sanitizeState, settle, start,
   type PomodoroSettings, type PomodoroState,
 } from "@/lib/osler/plugins/pomodoro";
 
@@ -36,15 +36,7 @@ function loadState(settings: PomodoroSettings): PomodoroState {
   try {
     const raw = readLocal(STATE_KEY);
     if (!raw) return idleState(settings);
-    const parsed = JSON.parse(raw) as Partial<PomodoroState>;
-    if (!["focus", "break", "longBreak"].includes(String(parsed.phase))) return idleState(settings);
-    return settle({
-      phase: parsed.phase as PomodoroState["phase"],
-      cycle: typeof parsed.cycle === "number" ? parsed.cycle : 0,
-      running: parsed.running === true,
-      endsAt: typeof parsed.endsAt === "number" ? parsed.endsAt : null,
-      remainingMs: typeof parsed.remainingMs === "number" ? parsed.remainingMs : phaseDurationMs("focus", settings),
-    }, settings, Date.now()).state;
+    return sanitizeState(JSON.parse(raw) as Partial<PomodoroState>, settings, Date.now());
   } catch {
     return idleState(settings);
   }
@@ -60,14 +52,16 @@ export function PomodoroWidget() {
   const [pos, setPos] = React.useState<{ x: number; y: number } | null>(() => {
     try {
       const parsed = JSON.parse(readLocal(POS_KEY) ?? "null") as { x?: number; y?: number } | null;
-      return parsed && typeof parsed.x === "number" && typeof parsed.y === "number"
+      return parsed && typeof parsed.x === "number" && Number.isFinite(parsed.x)
+        && typeof parsed.y === "number" && Number.isFinite(parsed.y)
         ? { x: parsed.x, y: parsed.y }
         : null;
     } catch {
       return null;
     }
   });
-  const dragRef = React.useRef<{ dx: number; dy: number; moved: boolean } | null>(null);
+  const dragRef = React.useRef<{ dx: number; dy: number; startX: number; startY: number; moved: boolean } | null>(null);
+  const suppressClickUntilRef = React.useRef(0);
 
   // The student's choice gates everything: no install, no widget.
   // Re-read on every plugin mutation in this session, so installing in
@@ -87,7 +81,19 @@ export function PomodoroWidget() {
             return;
           }
           const resolved = pomodoroSettings(install.settings);
-          setSettings(resolved);
+          setSettings((prev) => {
+            if (prev && JSON.stringify(prev) !== JSON.stringify(resolved)) {
+              // Settings apply to the live timer too, keeping its
+              // elapsed fraction (see reconcileSettings).
+              setState((cur) => {
+                if (!cur) return cur;
+                const next = reconcileSettings(cur, prev, resolved, Date.now());
+                writeLocal(STATE_KEY, JSON.stringify(next));
+                return next;
+              });
+            }
+            return resolved;
+          });
           setState((cur) => cur ?? loadState(resolved));
         })
         .catch(() => { /* signed out / plugins off: no widget */ });
@@ -171,7 +177,7 @@ export function PomodoroWidget() {
 
   const onPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    dragRef.current = { dx: e.clientX - rect.left, dy: e.clientY - rect.top, moved: false };
+    dragRef.current = { dx: e.clientX - rect.left, dy: e.clientY - rect.top, startX: e.clientX, startY: e.clientY, moved: false };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const onPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -179,11 +185,16 @@ export function PomodoroWidget() {
     if (!drag) return;
     const x = Math.max(8, Math.min(e.clientX - drag.dx, window.innerWidth - 120));
     const y = Math.max(8, Math.min(e.clientY - drag.dy, window.innerHeight - 64));
-    if (Math.abs(e.movementX) + Math.abs(e.movementY) > 0) drag.moved = true;
+    if (isDragDistance(drag.startX, drag.startY, e.clientX, e.clientY)) drag.moved = true;
     setPos({ x, y });
   };
   const onPointerUp = () => {
-    if (dragRef.current?.moved && pos) writeLocal(POS_KEY, JSON.stringify(pos));
+    if (dragRef.current?.moved) {
+      if (pos) writeLocal(POS_KEY, JSON.stringify(pos));
+      // pointerup fires before click, and the drag record is gone by
+      // then: without this, letting go after a drag opened the panel.
+      suppressClickUntilRef.current = Date.now() + 400;
+    }
     dragRef.current = null;
   };
 
@@ -271,13 +282,14 @@ export function PomodoroWidget() {
           type="button"
           aria-label={`${t("pomodoro.title")} — ${phaseLabel} ${formatClock(remaining)}`}
           onClick={() => {
-            if (dragRef.current?.moved) return;
+            if (Date.now() < suppressClickUntilRef.current) return;
             setPos((cur) => (cur ? clampPos(cur, true) : cur));
             setExpanded(true);
           }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
           className={cn(
             "flex h-11 touch-none items-center gap-2 rounded-full border border-border bg-popover px-4 text-sm font-medium text-popover-foreground shadow-e3",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
