@@ -467,7 +467,7 @@ export const tracker = {
 
   /** Uninstall purge: tombstone every live record so the deletion
    *  syncs and boards do not resurrect on re-enable. */
-  async clearAll(): Promise<void> {
+  async purgeAll(): Promise<void> {
     const at = Date.now();
     const live = Object.values(this.records()).filter((r) => !r.deletedAt);
     await this.putMany(live.map((r) => ({ ...r, deletedAt: at, updatedAt: Math.max(at, r.updatedAt + 1) })));
@@ -1178,7 +1178,7 @@ export const storage = {
    * show an empty screen now and put the progress back on the next reload,
    * with the user already told it was gone.
    */
-  async clearAll(): Promise<void> {
+  async purgeAll(): Promise<void> {
     const targetKeys: string[] = [];
     for (const [k, v] of memoryCache) {
       if (k.startsWith("progress:") && !(v as QuestionRecord).deletedAt) {
@@ -2646,7 +2646,7 @@ export const flashcardReview = {
     dispatchChange("osler-flashcard-changed");
   },
 
-  async clearAll() {
+  async purgeAll() {
     // Tombstone every record (same semantics as clearDeck) so a full reset
     // propagates to every synced device instead of being resurrected by pulls.
     // Each tombstone steps past its own card (see stampPast).
