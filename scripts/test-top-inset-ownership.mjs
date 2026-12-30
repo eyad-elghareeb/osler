@@ -35,8 +35,6 @@ const read = (p) => stripComments(fs.readFileSync(p, "utf8"));
 
 // In-flow / centred / popover surfaces: no inset fold at all.
 for (const [file, label] of [
-  ["src/components/osler/library.tsx", "library article header"],
-  ["src/components/osler/notes-studio.tsx", "drawing pills"],
   ["src/components/osler/qbank/article-picker.tsx", "article picker dialog"],
   ["src/components/osler/content-change-dialog.tsx", "content change dialog"],
 ]) {
@@ -56,6 +54,15 @@ check(
   "epub chapters: inset only in the full-height sheet",
   epub.includes("topInset") && epub.includes("reserveClose topInset"),
 );
+
+// Conditional owners: PDF article (immersive, shell hidden) and notes
+// editors (md+ immersive; below md main pads the inset) fold only there.
+const lib = read("src/components/osler/library.tsx");
+check("library: inset fold only for PDF articles", lib.includes('article.contentType === "pdf" ? "osler-wco-bar'));
+const notes = read("src/components/osler/notes-studio.tsx");
+check("notes: drawing/text inset gated at md (immersive)", notes.includes("md:pt-[calc(0.75rem+var(--osler-top-inset") && !notes.includes("sm:pt-[calc"));
+const urw = read("src/components/osler/qbank/urworld/urworld.css");
+check("urworld: root does not pad inset (bar folds it)", !/\.urworld-experience \{[^}]*padding-top: var\(--osler-top-inset/.test(urw) && urw.includes(".rt-list {\n  padding-top: var(--osler-top-inset"));
 
 // Full-screen owners keep folding it (the fix must not strip these).
 for (const [file, label] of [
