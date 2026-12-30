@@ -68,6 +68,14 @@ const SUGGESTIONS = [
 interface AiAssistantProps {
   open?: boolean;
   onClose?: () => void;
+  /**
+   * Who owns the chrome. "standalone" (default) renders the panel's own
+   * header with title and close. "window" is for a host window that already
+   * carries the title and the close button (the UrWorld tool window): the
+   * internal header collapses to a compact context bar so the title and
+   * the close control are never duplicated inside it.
+   */
+  chrome?: "standalone" | "window";
   questionContext?: {
     stem: string;
     choices?: string[];
@@ -118,8 +126,10 @@ function buildUserPrompt(context: NonNullable<AiAssistantProps["questionContext"
 export function AiAssistant({
   open,
   onClose,
+  chrome = "standalone",
   questionContext,
 }: AiAssistantProps) {
+  const inWindow = chrome === "window";
   const { t, rtl } = useI18n();
   const platform = usePlatform();
   const resizable = useResizableSidebar({
@@ -227,7 +237,10 @@ export function AiAssistant({
   // for discrete sends.
   React.useEffect(() => {
     const el = scrollRef.current;
-    if (!el) return;
+    // Nothing to scroll to in the empty state, and scrolling anyway parks
+    // a short window at the suggestions with the tutor heading clipped
+    // above the fold.
+    if (!el || messages.length === 0) return;
     if (loading) {
       el.scrollTop = el.scrollHeight;
     } else {
@@ -488,52 +501,78 @@ export function AiAssistant({
     setError(null);
   };
 
+  const contextLine = questionContext
+    ? t("ai.subtitle.context", { engine: questionContext.engine })
+    : t("ai.subtitle.general");
+  const settingsButton = (
+    <button
+      onClick={() => setShowSettings(!showSettings)}
+      className={cn(
+        "size-7 rounded-lg flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95 shrink-0",
+        showSettings ? "bg-primary/15 text-primary-bright" : "hover:bg-muted active:bg-muted/80 text-muted-foreground",
+      )}
+      title={t("ai.settings")}
+      aria-label={t("ai.settings")}
+      aria-expanded={showSettings}
+    >
+      <Settings className="size-3.5" />
+    </button>
+  );
+
   const content = (
-    <div className="flex flex-col h-full">
-      {/* Header follows the in-session top-bar recipe (h-12, standard
-          padding): a custom py-3/padding-grown header stood taller than every
-          other session bar and left a visible step at the panel top. */}
-      <div className="h-12 flex items-center px-3 sm:px-4 gap-2 shrink-0 border-b border-border bg-card/60 backdrop-blur-md safe-pt">
-        <div className="size-8 rounded-full bg-primary/15 text-primary flex items-center justify-center shrink-0">
-          <Bot className="size-4" />
-        </div>
-        <div className="flex-1 min-w-0">
-          <h3 className="text-sm font-semibold leading-tight truncate">{t("ai.title")}</h3>
-          <p className="text-2xs text-muted-foreground leading-tight truncate">
-            {questionContext
-              ? t("ai.subtitle.context", { engine: questionContext.engine })
-              : t("ai.subtitle.general")}
+    <div className="flex flex-col h-full min-h-0">
+      {inWindow ? (
+        /* The host window owns the title and the close button, so all that
+           remains here is the context line and the settings gear, on one
+           compact bar. No safe-area padding: the window header above this
+           bar is what meets the screen edge, and padding inside a fixed
+           height is what pushed the context line under the divider. */
+        <div className="h-9 flex items-center px-3 sm:px-4 gap-2 shrink-0 border-b border-border bg-card/60">
+          <p className="flex-1 min-w-0 text-xs text-muted-foreground leading-tight truncate">
+            {contextLine}
           </p>
+          {settingsButton}
         </div>
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => setShowSettings(!showSettings)}
-            className={`size-7 rounded-lg flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95 ${
-              showSettings ? "bg-primary/15 text-primary-bright" : "hover:bg-muted active:bg-muted/80 text-muted-foreground"
-            }`}
-            title={t("ai.settings")}
-            aria-label={t("ai.settings")}
-          >
-            <Settings className="size-3.5" />
-          </button>
-          {onClose && (
-            <button
-              onClick={onClose}
-              className="size-7 rounded-lg hover:bg-muted active:bg-muted/80 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
-              title={t("common.close")}
-              aria-label={t("common.close")}
-            >
-              <X className="size-4" />
-            </button>
+      ) : (
+        /* Header follows the in-session top-bar recipe (h-12, standard
+           padding): a custom py-3/padding-grown header stood taller than
+           every other session bar and left a visible step at the panel top.
+           No safe-pt inside the fixed height either: both overlay roots
+           already own the top inset (the phone root pads by it, the docked
+           root starts below the session bar that carries it), so folding
+           it in here again shrank the content box and pushed the context
+           line across the header's bottom border on notched devices. */
+        <div className="h-12 flex items-center px-3 sm:px-4 gap-2 shrink-0 border-b border-border bg-card/60 backdrop-blur-md">
+          <div className="size-8 rounded-full bg-primary/15 text-primary flex items-center justify-center shrink-0">
+            <Bot className="size-4" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h3 className="text-sm font-semibold leading-tight truncate">{t("ai.title")}</h3>
+            <p className="text-2xs text-muted-foreground leading-tight truncate">
+              {contextLine}
+            </p>
+          </div>
+          <div className="flex items-center gap-1">
+            {settingsButton}
+            {onClose && (
+              <button
+                onClick={onClose}
+                className="size-7 rounded-lg hover:bg-muted active:bg-muted/80 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
+                title={t("common.close")}
+                aria-label={t("common.close")}
+              >
+                <X className="size-4" />
+              </button>
+            )}
+          </div>
+          {messages.length > 0 && !onClose && (
+            <Button variant="ghost" size="sm" onClick={clear}>
+              <Trash2 className="size-3.5" />
+              <span className="hidden sm:inline">{t("ai.clear")}</span>
+            </Button>
           )}
         </div>
-        {messages.length > 0 && !onClose && (
-          <Button variant="ghost" size="sm" onClick={clear}>
-            <Trash2 className="size-3.5" />
-            <span className="hidden sm:inline">{t("ai.clear")}</span>
-          </Button>
-        )}
-      </div>
+      )}
 
       {/* Settings panel */}
       <AnimatePresence>
@@ -770,7 +809,11 @@ function EmptyState({ onSuggestion }: { onSuggestion: (s: string) => void }) {
     <Motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      className="flex flex-col items-center justify-center h-full text-center py-16"
+      // min-h-full, not h-full: when the suggestions wrap taller than the
+      // message area (Arabic, short windows) the block grows and scrolls
+      // instead of centring its overflow past the top edge, which clipped
+      // the icon and title out of reach.
+      className="flex flex-col items-center justify-center min-h-full shrink-0 text-center py-8"
     >
       <div className="w-14 h-14 rounded-full bg-primary/15 text-primary flex items-center justify-center mb-3">
         <Sparkles className="size-7" />
