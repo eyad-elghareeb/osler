@@ -12,7 +12,7 @@ import { findTool, type McpCtx } from "../mcp/tools";
 import { ledgerFrom } from "../backfill-scope";
 import { bindingAllowsTool, parseTokenPermissions, toolPermissionGroup } from "../mcp/token-binding";
 import { approvalIdFrom, approveInDb } from "./mcp-approval-helper";
-import { createApproval, listApprovals } from "../mcp/approvals";
+import { argsHash, createApproval, listApprovals } from "../mcp/approvals";
 
 const db = () => env.DB as any;
 const stored = new Map<string, string>();
@@ -355,5 +355,22 @@ describe("push, flags, social, cohort creation", () => {
     for (const name of ["delete_announcement", "send_push", "delete_bank_question", "delete_social_card", "publish_content"]) {
       expect(findTool(name)!.inputSchema.properties.approvalId, name).toBeTruthy();
     }
+  });
+
+  it("approval hash strips gate keys only at the top level, never nested", async () => {
+    // update_config hashes a whole nested config document: stripping
+    // confirm/approvalId/continueToken at every depth let a nested
+    // value change after the human approved a different one.
+    const base = { config: { worker: { confirm: "a", approvalId: "x", continueToken: "y" } } };
+    const changed = { config: { worker: { confirm: "b", approvalId: "x", continueToken: "y" } } };
+    expect(await argsHash("update_config", base)).not.toBe(await argsHash("update_config", changed));
+    const inArray = { items: [{ confirm: true }] };
+    const inArrayChanged = { items: [{ confirm: false }] };
+    expect(await argsHash("bulk", inArray)).not.toBe(await argsHash("bulk", inArrayChanged));
+    // The gate keys themselves still do not change the hash: the
+    // re-call adds approvalId (and legacy confirm) to the same args.
+    expect(await argsHash("update_config", base)).toBe(
+      await argsHash("update_config", { ...base, approvalId: "id-1", confirm: true, continueToken: "t" }),
+    );
   });
 });
