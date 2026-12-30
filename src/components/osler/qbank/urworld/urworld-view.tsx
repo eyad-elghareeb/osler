@@ -40,6 +40,8 @@ import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
 import { UrwCalculator, UrwFlag, UrwLabPanel, UrwIco, UrwModal, UrwMoreMenu } from "./urworld-ui";
 import "./urworld.css";
 import { formatPercent } from "@/lib/number-format";
+import { useCalculatorInstall } from "@/components/osler/plugins/calculator-install";
+import { toggleCalculatorWidget, CALCULATOR_OPEN_STATE_EVENT } from "@/components/osler/plugins/calculator-widget";
 
 type Props = React.ComponentProps<typeof QuizView> & {
   /** Runner skin: the classic UrWorld chrome, or the NBME theme over the
@@ -240,7 +242,20 @@ export function UrWorldQuizView(props: Props) {
   // The two tools that open their own window. The bar button (wide bars) and the
   // overflow menu (narrow bars) call the same function, so they cannot drift.
   const toggleLab = () => { haptic("selection"); win.setWindowOpen("labvalues", !lab); setLab((v) => !v); };
-  const toggleCalc = () => { haptic("selection"); win.setWindowOpen("calculator", !calc); setCalc((v) => !v); };
+  const calculatorInstall = useCalculatorInstall();
+  const toggleCalc = () => {
+    haptic("selection");
+    // Installed scientific-calculator plugin replaces the built-in one.
+    if (calculatorInstall) { toggleCalculatorWidget(); return; }
+    win.setWindowOpen("calculator", !calc); setCalc((v) => !v);
+  };
+  React.useEffect(() => {
+    if (!calculatorInstall) return;
+    setCalc(false);
+    const onState = (e: Event) => setCalc((e as CustomEvent).detail === true);
+    window.addEventListener(CALCULATOR_OPEN_STATE_EVENT, onState);
+    return () => window.removeEventListener(CALCULATOR_OPEN_STATE_EVENT, onState);
+  }, [calculatorInstall]);
   const notesWin = useUrwWindow({ id: "notes", manager: win, initial: { x: 0, y: 0, width: 600, height: 450 }, minWidth: 360, minHeight: 280 });
   const assistantWin = useUrwWindow({ id: "assistant", manager: win, initial: { x: 0, y: 0, width: 620, height: 520 }, minWidth: 360, minHeight: 320 });
   const exhibitWin = useUrwWindow({ id: "exhibit", manager: win, initial: { x: 0, y: 0, width: 750, height: 550 }, minWidth: 400, minHeight: 320 });
@@ -1020,7 +1035,7 @@ export function UrWorldQuizView(props: Props) {
         </div>
       </div>
 
-      {calc && <UrwCalculator onClose={() => { win.setWindowOpen("calculator", false); setCalc(false); }} />}
+      {calc && !calculatorInstall && <UrwCalculator onClose={() => { win.setWindowOpen("calculator", false); setCalc(false); }} />}
       {moreOpen && (
         <UrwMoreMenu
           anchor={moreBtnRef.current}

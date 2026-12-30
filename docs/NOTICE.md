@@ -73,6 +73,18 @@ MIT licence text ships in `node_modules/@excalidraw/excalidraw/LICENSE`;
 retain it when redistributing a build. Excalidraw is a trademark of its
 owners; the name is used nominatively for the integration.
 
+## Scientific calculator emulator core
+
+The official `osler.calculator` plugin ships
+`public/assets/calculator/fx991es-core.wasm`, compiled from
+`crates/fx991es-core/` in this repository. That source is adapted from
+devilAPI/casio-emu-rs (GPL-3.0-or-later; full text in
+`crates/fx991es-core/LICENSE`, provenance in its README), which ports
+Fraserbc/u8_emu CPU semantics. No calculator firmware is included: the
+emulator runs only a ROM image the student supplies, stored in their
+browser only. CASIO and fx-991ES are trademarks of CASIO COMPUTER
+CO., LTD., used nominatively; no affiliation or endorsement is implied.
+
 ## Dependencies
 
 JavaScript dependencies are listed in `package.json` and

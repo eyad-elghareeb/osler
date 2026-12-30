@@ -54,6 +54,7 @@ import { getPaidState, usePaidProtection } from "@/lib/osler/paid-protection";
 import { streamInstanceChat } from "@/lib/osler/ai-instance";
 import { TRANSLATE_MAX_CHARS, translateMessages, translateTargetFor, type TranslateTarget } from "@/lib/osler/translate-selection";
 import { localizedText, runSurfaceAction, usePluginSurfaces } from "@/lib/osler/plugins/surfaces";
+import { HOST_WIDGET_OPEN_EVENT } from "@/lib/osler/plugins/api";
 import { useOslerRouter } from "@/lib/osler/navigation";
 
 /** Keeps the native menu alive for editing surfaces and explicit opt-outs. */
@@ -515,13 +516,17 @@ export function ContentContextMenu() {
     close();
     void (async () => {
       try {
+        // Host-widget actions (the calculator) only open a surface:
+        // the selection never leaves the device for them.
         const result = await runSurfaceAction(action.pluginId!, action.id, {
           surface: "contextMenu",
-          selection: selection || undefined,
-          packUid: exportUid ?? undefined,
+          selection: action.kind === "widget" ? undefined : selection || undefined,
+          packUid: action.kind === "widget" ? undefined : exportUid ?? undefined,
           confirm: action.destructive === true,
         });
-        if (result.kind === "page") navigate("plugin-page", { plugin: result.pluginId, pluginPage: result.pageId });
+        if (result.kind === "widget") {
+          window.dispatchEvent(new CustomEvent(HOST_WIDGET_OPEN_EVENT, { detail: result.target }));
+        } else if (result.kind === "page") navigate("plugin-page", { plugin: result.pluginId, pluginPage: result.pageId });
         else if (result.kind === "link") window.open(result.href, "_blank", "noopener,noreferrer");
         else toast({ title: t(result.kind === "progress" ? "plugins.progressDone" : "plugins.actionQueued") });
       } catch {

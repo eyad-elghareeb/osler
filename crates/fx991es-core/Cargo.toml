@@ -1,0 +1,17 @@
+[package]
+name = "fx991es-core"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Casio fx-991ES PLUS C (incl. 2nd edition) nX-U8/100 emulator core, Rust + WebAssembly, Osler-plugin ready"
+
+[lib]
+name = "fx991es_core"
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

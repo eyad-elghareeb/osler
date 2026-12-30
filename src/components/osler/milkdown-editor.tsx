@@ -48,6 +48,7 @@ import { useToast } from "@/hooks/use-toast";
 import { CALLOUT_DEFAULT_TITLES, parseCalloutMarker } from "@/lib/osler/callouts";
 import { CALLOUT_MENU_TYPES, calloutIconSvg } from "@/lib/osler/callout-icons";
 import { sanitizeMarkdownLinks } from "@/lib/osler/markdown-sanitize";
+import { registerNoteInsert } from "@/lib/osler/note-insert";
 import {
   uploadImageForEditor,
   resolveImageForPreview,
@@ -238,6 +239,9 @@ export interface MilkdownEditorProps {
    *  disabled, the ImageBlock feature is turned off entirely (no image
    *  button in slash menu, no drag-drop, no paste). */
   enableImageUpload?: boolean;
+  /** Register insert-at-cursor for host surfaces (calculator insert
+   *  into note). Notes editors only — never admin/exam editors. */
+  enableNoteInsert?: boolean;
 }
 
 // ── Inner editor (must be a child of MilkdownProvider) ────────────────────
@@ -609,6 +613,7 @@ export function MilkdownEditor({
   enableEmbeds = false,
   enableTopBar = false,
   enableImageUpload = true,
+  enableNoteInsert = false,
 }: MilkdownEditorProps) {
   const { t, rtl, lang } = useI18n();
   const crepeRef = React.useRef<Crepe | null>(null);
@@ -645,6 +650,21 @@ export function MilkdownEditor({
   const registerCrepe = React.useCallback((crepe: Crepe | null) => {
     crepeRef.current = crepe;
   }, []);
+
+  // Offer insert-at-cursor to host surfaces outside the editor (the
+  // scientific calculator's "insert into note"). Read-only editors
+  // never register, so insert stays unavailable there.
+  React.useEffect(() => {
+    if (readOnly || !enableNoteInsert) return;
+    return registerNoteInsert((text) => {
+      const crepe = crepeRef.current;
+      if (!crepe) return false;
+      // Plain text only: escape markdown so calculator output can
+      // never plant links/images in a synced note.
+      crepe.editor.action(insert(text.replace(/[\\`*_{}()[\]#+.!|<>~-]/g, "\\$&")));
+      return true;
+    });
+  }, [readOnly, enableNoteInsert]);
 
   React.useEffect(() => {
     return () => {

@@ -60,6 +60,7 @@ import { PwaInstallButton } from "./pwa-install-button";
 import { LightboxProvider } from "./lightbox-provider";
 import { ContentContextMenu } from "./content-context-menu";
 import { PomodoroWidget } from "./plugins/pomodoro-widget";
+import { CalculatorWidget } from "./plugins/calculator-widget";
 import { localizedText, usePluginSurfaces } from "@/lib/osler/plugins/surfaces";
 import { ShortcutCheatsheet } from "@/components/osler/shortcut-cheatsheet";
 import { SwipeableSheetContent } from "./ui-primitives";
@@ -894,6 +895,9 @@ export function AppShell({ children }: AppShellProps) {
         {/* Floating Pomodoro: renders only if the student installed
             and enabled the official plugin (opt-in, separate). */}
         <PomodoroWidget />
+        {/* Floating scientific calculator: self-gates on the official
+            plugin install; opens from QBank/Notes/context menu only. */}
+        <CalculatorWidget />
       </main>
 
       {/* Mobile tab bar — 4 tabs: Dashboard, Q-Bank, Learn, Profile.

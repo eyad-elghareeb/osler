@@ -5,9 +5,10 @@
  * Run by `prebuild`. Fails when:
  *   - the app's policy re-acquires 'unsafe-eval' (Mermaid is the only library
  *     that needed it, and it now runs inside a sandboxed frame);
- *   - the app's policy re-acquires 'wasm-unsafe-eval' (nothing in the page
- *     compiles WebAssembly: the search kernel is Worker-side and the PDF
- *     reader is pdf.js, so the keyword would be allowance without a user);
+ *   - the app's policy loses 'wasm-unsafe-eval' (the official scientific
+ *     calculator compiles its same-origin emulator core in the page; the
+ *     keyword admits no remote code) or script-src grows a remote source
+ *     beyond the two named hosts;
  *   - the frame loses its scoped 'unsafe-eval', its opaque-origin sandbox, or
  *     its `connect-src 'none'` — that combination is what makes the eval
  *     harmless, so losing any part of it is a real regression;
@@ -55,8 +56,16 @@ const scriptSrc = directive(policy, "script-src");
 check(scriptSrc.length > 0, "and it has a script-src list");
 check(!scriptSrc.includes("'unsafe-eval'"), "script-src has no 'unsafe-eval'", `script-src is: ${scriptSrc.join(" ")}`);
 check(
-  !scriptSrc.includes("'wasm-unsafe-eval'"),
-  "script-src has no 'wasm-unsafe-eval' (no page-side WASM to compile)",
+  JSON.stringify(scriptSrc) === JSON.stringify([
+    "'self'", "'unsafe-inline'", "'wasm-unsafe-eval'",
+    "https://challenges.cloudflare.com", "https://www.youtube.com",
+  ]),
+  "script-src is exactly the five approved sources",
+  `script-src is: ${scriptSrc.join(" ")}`,
+);
+check(
+  scriptSrc.includes("'wasm-unsafe-eval'"),
+  "script-src carries 'wasm-unsafe-eval' (official calculator's same-origin core)",
   `script-src is: ${scriptSrc.join(" ")}`,
 );
 check(

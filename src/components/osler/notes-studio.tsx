@@ -84,6 +84,7 @@ import {
 import { getPluginsState, PLUGINS_CHANGED_EVENT } from "@/lib/osler/plugins/api";
 import { EXCALIDRAW_PLUGIN_ID, quotaState } from "@/lib/osler/plugins/excalidraw-scene";
 import { sceneIndexTotalBytes } from "@/lib/osler/plugins/excalidraw-data";
+import { CalculatorNotesButton } from "./plugins/calculator-widget";
 import { readLocal, writeLocal } from "@/lib/osler/local";
 import {
   ExcalidrawSurface,
@@ -1036,6 +1037,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
               ) : saving ? t("qbank.notes.editor.saving") : t("qbank.notes.editor.saved")}
             </span>
             <div className="ms-auto flex items-center gap-1">
+              <CalculatorNotesButton iconOnly />
               <Button
                 variant="ghost"
                 size="icon"
@@ -1168,6 +1170,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
           )}
         </>
       )}
+      <CalculatorNotesButton />
       {notesHere.length > 0 && (
         <Button
           size="sm"

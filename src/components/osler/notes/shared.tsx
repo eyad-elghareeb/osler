@@ -1010,6 +1010,7 @@ export function EditorView({
             // Image upload is DISABLED because notes don't have an R2
             // destination — uploads would silently fail.
             enableMermaid
+            enableNoteInsert
             enableTopBar
             enableImageUpload={false}
             showCounters

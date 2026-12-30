@@ -19,6 +19,8 @@ import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { notes as notesStore } from "@/lib/osler/storage";
 import { EXCALIDRAW_PLUGIN_ID } from "@/lib/osler/plugins/excalidraw-scene";
+import { CALCULATOR_PLUGIN_ID, clearStoredFirmware } from "@/lib/osler/plugins/calculator";
+import { CalculatorSettingsSection } from "@/components/osler/plugins/calculator-settings";
 import {
   addPluginSource,
   applyPluginUpdate,
@@ -369,12 +371,17 @@ export function PluginsSettingsSection() {
             confirmUninstall={confirmUninstall === install.pluginId}
             uninstallWarning={install.pluginId === EXCALIDRAW_PLUGIN_ID && drawingCount !== null
               ? t("plugins.uninstallDrawingWarn", { n: drawingCount })
-              : undefined}
+              : install.pluginId === CALCULATOR_PLUGIN_ID
+                ? t("sciCalc.uninstallWarn")
+                : undefined}
             onConfirmUninstall={() => setConfirmUninstall(install.pluginId)}
             onCancelUninstall={() => setConfirmUninstall(null)}
             onToggle={(enabled) => void act(`toggle-${install.pluginId}`, () => setPluginEnabled(install.pluginId, enabled))}
             onUninstall={() => void act(`uninstall-${install.pluginId}`, async () => {
               await uninstallPlugin(install.pluginId);
+              // The calculator firmware lives only in this browser;
+              // uninstall deletes it here too.
+              if (install.pluginId === CALCULATOR_PLUGIN_ID) await clearStoredFirmware();
               setConfirmUninstall(null);
             })}
             onCheckUpdate={() => void act(`update-${install.pluginId}`, async () => {
@@ -817,9 +824,16 @@ function InstalledPlugin(props: {
         </div>
       ) : null}
 
-      {manifest.contributes.actions.filter((a) => a.slot !== "context.menu").length ? (
+      {install.pluginId === CALCULATOR_PLUGIN_ID && install.effectiveEnabled
+        ? <CalculatorSettingsSection hapticEnabled={install.settings.haptic !== false} />
+        : null}
+
+      {manifest.contributes.actions.filter((a) => a.slot !== "context.menu"
+        && !(install.pluginId === CALCULATOR_PLUGIN_ID && a.slot !== "settings.sections")).length ? (
         <div className="flex flex-wrap gap-2">
-          {manifest.contributes.actions.filter((a) => a.slot !== "context.menu").map((action) => (
+          {manifest.contributes.actions.filter((a) => a.slot !== "context.menu"
+            && !(install.pluginId === CALCULATOR_PLUGIN_ID && a.slot !== "settings.sections")
+            && !(install.pluginId === CALCULATOR_PLUGIN_ID && a.kind === "page")).map((action) => (
             props.confirmActionId === `${install.pluginId}:${action.id}` ? (
               <span key={action.id} className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="text-destructive">{localized(action.label, lang)}</span>
@@ -847,7 +861,7 @@ function InstalledPlugin(props: {
         </div>
       ) : null}
 
-      {manifest.contributes.pages.length ? (
+      {manifest.contributes.pages.length && install.pluginId !== CALCULATOR_PLUGIN_ID ? (
         <div className="space-y-2">
           <div className="text-sm font-semibold">{t("plugins.pages")}</div>
           <div className="flex flex-wrap gap-2">

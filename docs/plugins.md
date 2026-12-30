@@ -27,7 +27,11 @@ service of the maker's that receives signed webhooks (Tier 0). The host
 renders the manifest's pages, action buttons and settings fields with
 Osler's own UI, per student. Official plugins: `osler.anki` (Anki export),
 `osler.webhooks` (signed event webhooks), `osler.pomodoro` (floating
-focus timer) and `osler.excalidraw` (drawing pages in Notes), built
+focus timer), `osler.excalidraw` (drawing pages in Notes) and
+`osler.calculator` (scientific calculator running the student's own
+fx-991ES PLUS firmware in a same-origin WASM emulator core; the firmware
+file is supplied by the student, stored only in their browser's
+IndexedDB, never uploaded, and deleted on uninstall), built
 into the Worker
 (`osler://official-plugins`); there is no external official source.
 
@@ -80,10 +84,10 @@ manifest validates and consent shows it, but no host surface consumes it.
 | Slot | Status |
 | --- | --- |
 | `settings.sections` | live — buttons in the plugin's settings modal |
-| `context.menu` | live — ≤3 items below a separator; page/link/webhook/progress kinds; selection only with `ui.contextSelection` + per-send preview |
+| `context.menu` | live — ≤3 items below a separator; page/link/webhook/progress kinds (plus a host `widget` action for official plugins, e.g. the calculator opens its floating surface; no selection is passed); selection only with `ui.contextSelection` + per-send preview |
 | `question.actions`, `flashcard.actions` | **declared-only for community plugins** — the only in-context action is the hardcoded official Anki export; generic plugin actions are not rendered in quiz/flashcard context and receive no question/card context from those surfaces |
 | `dashboard.widgets`, `navigation`, `command.palette`, `lesson.toolbar`, `admin.cohortTabs` | **declared-only** action slots — dashboard/navigation surfaces are `contributes.dashboardCards` / `pages[].navigation`, not these slots |
-| `floating.widgets` | live for the official Pomodoro plugin only — a `widget` action naming a host widget (`target: "pomodoro"`), rendered by Osler's own floating timer when the student installs and enables it. Community manifests cannot claim the `osler.` namespace or a `widget` action (validation refuses both), and no third-party code runs in the page |
+| `floating.widgets` | live for official plugins only — a `widget` action naming a host widget (`target: "pomodoro"` floating timer, `target: "calculator"` floating scientific calculator, also reachable from `context.menu` and `settings.sections`), rendered by Osler's own surfaces when the student installs and enables it. Community manifests cannot claim the `osler.` namespace or a `widget` action (validation refuses both), and no third-party code runs in the page |
 | `notes.actions` | live for the official drawing plugin only — a `widget` action naming the host surface (`target: "excalidraw"`), rendered by Osler's own lazy Excalidraw editor as drawing pages inside Notes when the student installs and enables it. Same first-party-only validation as `floating.widgets`; the scene lives in `plugin.data` (1 MiB total, chunked under the 64 KiB per-value cap), images/embeds/libraries are off, and uninstalling deletes the drawings. See [`excalidraw-notes-spike.md`](excalidraw-notes-spike.md) |
 
 Action kinds: `page` opens the declared page, `link` opens the
