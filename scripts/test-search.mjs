@@ -100,8 +100,8 @@ eq(S.filterByView(allKinds, "not-a-view").length, S.SEARCH_GROUP_ORDER.length, "
 eq(S.filterByView(allKinds, "qbank").map((r) => r.kind), ["question", "ticket", "nav", "qbank"], "the qbank view keeps question hits, navigation and qbank (input order preserved)");
 eq(S.filterByView(allKinds, "library").map((r) => r.kind), ["ticket", "nav", "article", "pdf"], "the library view keeps navigation, articles and pdfs");
 eq(S.filterByView(allKinds, "notes").map((r) => r.kind), ["ticket", "nav", "note"], "the notes view keeps navigation and notes");
-eq(S.filterByView(allKinds, "profile").map((r) => r.kind), ["ticket", "nav", "setting"], "the profile view keeps navigation and settings");
-eq(S.filterByView(allKinds, "settings").map((r) => r.kind), ["ticket", "nav", "setting"], "the settings view keeps navigation and settings");
+eq(S.filterByView(allKinds, "profile").map((r) => r.kind), ["ticket", "nav", "plugin", "setting"], "the profile view keeps navigation and settings");
+eq(S.filterByView(allKinds, "settings").map((r) => r.kind), ["ticket", "nav", "plugin", "setting"], "the settings view keeps navigation and settings");
 // A ticket hit only exists because the student typed its number, so no view
 // may narrow it away: "1042" from the dashboard must show Ticket 1042 beside
 // Question 1042, not the question alone.

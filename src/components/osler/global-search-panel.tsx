@@ -30,6 +30,7 @@ import {
   FileText,
   LifeBuoy,
   RotateCw,
+  Blocks,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -51,6 +52,7 @@ import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
+import { localizedText, usePluginSurfaces } from "@/lib/osler/plugins/surfaces";
 
 /**
  * Max rows rendered per result group. Ultra-short queries can match hundreds
@@ -84,6 +86,7 @@ const KIND_ICON: Record<SearchKind, LucideIcon> = {
   video: VideoIcon,
   note: NotebookPen,
   setting: SettingsIcon,
+  plugin: Blocks,
   nav: ArrowRight,
 };
 
@@ -95,6 +98,7 @@ export function GlobalSearchPanel({
   seedQuery = "",
 }: GlobalSearchPanelProps) {
   const { t, lang, rtl } = useI18n();
+  const pluginSurfaces = usePluginSurfaces();
   // Owned here, not in AppShell: every keystroke used to re-render the
   // entire shell (nav, bars, and the mounted view behind the panel). The
   // popover/sheet unmounts on close, so the query resets naturally.
@@ -251,14 +255,39 @@ export function GlobalSearchPanel({
     const questions = remote.state === "ok" && (kindFilter === null || kindFilter === "question")
       ? remote.result.items
       : [];
-    const base = [...questions, ...local];
+    // Plugin search entries: static declared items matched locally —
+    // no maker call on keystroke, capped at 4 rows.
+    const q = query.trim().toLowerCase();
+    const pluginHits: SearchResult[] = q && (kindFilter === null || kindFilter === "plugin")
+      ? pluginSurfaces.searchItems
+          .filter((item) => {
+            const haystack = [
+              item.label.en, item.label.ar,
+              item.description?.en ?? "", item.description?.ar ?? "",
+              ...(item.keywords?.en ?? []), ...(item.keywords?.ar ?? []),
+              item.pluginName?.en ?? "", item.pluginName?.ar ?? "",
+            ].join(" ").toLowerCase();
+            return q.split(/\s+/).every((word) => haystack.includes(word));
+          })
+          .slice(0, 4)
+          .map((item) => ({
+            kind: "plugin" as const,
+            id: `plugin:${item.pluginId}:${item.id}`,
+            title: localizedText(item.label, lang),
+            subtitle: localizedText(item.description, lang) || undefined,
+            meta: localizedText(item.pluginName, lang) || undefined,
+            payload: { type: "plugin" as const, pluginId: item.pluginId!, actionId: item.actionId },
+            _haystack: "",
+          }))
+      : [];
+    const base = [...questions, ...local, ...pluginHits];
     // Browse chips filter by content kind directly — typing a translated
     // label into the query matched only the nav row, never the content.
     const scoped = kindFilter ? base.filter((r) => r.kind === kindFilter) : base;
     // A browse chip is an explicit kind choice — sub-view filters would drop
     // that kind on pages like Library and make the chip appear broken.
     return kindFilter ? scoped : filterByView(scoped, view);
-  }, [index, query, view, kindFilter, remote, localHits]);
+  }, [index, query, view, kindFilter, remote, localHits, pluginSurfaces.searchItems, lang]);
 
   const grouped = React.useMemo(() => groupResults(results), [results]);
   // Browse collects only the first page; count the rest so the overflow

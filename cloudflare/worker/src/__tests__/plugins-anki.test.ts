@@ -125,10 +125,14 @@ beforeEach(async () => {
   for (const table of [
     "plugin_deliveries", "plugin_webhooks", "plugin_data", "plugin_installs", "plugin_sources",
     "anki_export_reservations", "anki_export_counters", "anki_exported_identities",
-    "progress_documents", "question_banks", "bank_test",
+    "plugin_progress_writes", "question_banks", "bank_test",
   ]) {
     await db().prepare(`DROP TABLE IF EXISTS ${table}`).run();
   }
+  // progress_documents is schema-memoized (ensureShardSchema); clear rows
+  // instead of dropping so record_count etc. survive between cases.
+  await db().prepare("DELETE FROM progress_documents").run().catch(() => {});
+  await db().prepare("DELETE FROM sync_document_snapshots").run().catch(() => {});
   await seedContent();
 });
 
@@ -963,5 +967,161 @@ describe("plugin foundation hardening", () => {
     })));
     const left = await db().prepare("SELECT day FROM anki_export_counters WHERE day IN ('2000-01-01', '2999-01-01') ORDER BY day").all();
     expect((left.results as any[]).map((r) => r.day)).toEqual(["2999-01-01"]);
+  });
+});
+
+describe("local install, surfaces and progress", () => {
+  const L = (en: string, ar: string) => ({ en, ar });
+  function localManifest(version = "1.0.0") {
+    return {
+      id: "com.example.local", version, apiVersion: 1,
+      name: L("Local", "محلي"), description: L("Local plugin", "إضافة محلية"),
+      author: "Example", license: "MIT", trust: "first-party",
+      permissions: ["ui.page", "ui.action", "ui.search", "ui.contextMenu", "ui.dashboard",
+        "ui.navigation", "ui.quizTheme", "ui.contextSelection", "progress.read",
+        "progress.write", "plugin.settings", "webhooks.send", "network.declared"],
+      networkDomains: ["example.com"],
+      offline: { mode: "online-only" }, storageQuotaBytes: 0,
+      contributes: {
+        actions: [
+          { id: "com.example.local.open", slot: "settings.sections", label: L("Open", "افتح"), kind: "page", target: "com.example.local.page" },
+          { id: "com.example.local.send", slot: "context.menu", label: L("Send", "ابعت"), kind: "webhook", target: "plugin.action" },
+          { id: "com.example.local.flag", slot: "context.menu", label: L("Flag", "علّم"), kind: "progress", target: "flag" },
+        ],
+        pages: [{ id: "com.example.local.page", path: "home", navigation: true, label: L("Local", "محلي"), blocks: [{ type: "text", body: L("Hi", "أهلًا") }] }],
+        exporters: [],
+        settings: [{ key: "label", type: "text", label: L("Label", "الاسم"), default: "" }],
+        webhookEvents: ["plugin.action"],
+        searchItems: [{ id: "com.example.local.search", label: L("Local", "محلي"), keywords: { en: ["local"], ar: ["محلي"] }, actionId: "com.example.local.open" }],
+        dashboardCards: [{ id: "com.example.local.card", title: L("Local", "محلي"), source: "progress-summary", actionId: "com.example.local.open" }],
+        quizThemes: [{
+          id: "com.example.local.calm", label: L("Calm", "هادي"), base: "urworld",
+          tokens: {
+            background: { l: 0.97, c: 0.02, h: 150 }, surface: { l: 1, c: 0, h: 0 },
+            text: { l: 0.25, c: 0.03, h: 150 }, accent: { l: 0.45, c: 0.12, h: 150 },
+          },
+          layout: { density: "comfortable", choices: "stacked", width: "standard", header: "standard", font: "sans", radius: "large" },
+        }],
+      },
+    };
+  }
+  async function previewLocal(manifest: any = localManifest(), fileName = "local.zip") {
+    return jsonOf(await handlePluginRoutes(ctx("/v1/plugins/local/preview", {
+      method: "POST", body: JSON.stringify({ fileName, manifest }),
+    })));
+  }
+  async function installLocal(extra: any = {}, manifest: any = localManifest()) {
+    const preview = await previewLocal(manifest);
+    expect(preview.status).toBe(200);
+    return jsonOf(await handlePluginRoutes(ctx("/v1/plugins/local/install", {
+      method: "POST",
+      body: JSON.stringify({
+        fileName: "local.zip", manifest,
+        manifestHash: preview.body.manifestHash,
+        acceptedPermissions: preview.body.manifest.permissions,
+        confirmProgressWrite: true, ...extra,
+      }),
+    })));
+  }
+
+  it("forces community trust, refuses reserved ids, and gates progress-write consent", async () => {
+    const preview = await previewLocal();
+    expect(preview.status).toBe(200);
+    expect(preview.body.trust).toBe("community");
+    expect(preview.body.sourceKind).toBe("local");
+    expect(preview.body.localFileName).toBe("local.zip");
+    const reserved = await previewLocal({ ...localManifest(), id: "osler.fake" });
+    expect(reserved.status).toBe(400);
+    const noConfirm = await installLocal({ confirmProgressWrite: false });
+    expect(noConfirm.status).toBe(400);
+    expect(noConfirm.body.code).toBe("progress_write_confirmation_required");
+    const installed = await installLocal();
+    expect(installed.status).toBe(201);
+    expect(installed.body.install.localFileName).toBe("local.zip");
+  });
+
+  it("requires carry-over consent on every local drop over an existing install", async () => {
+    expect((await installLocal()).status).toBe(201);
+    const again = await installLocal();
+    expect(again.status).toBe(409);
+    expect(again.body.code).toBe("carryover_confirmation_required");
+    const confirmed = await installLocal({ confirmCarryover: true, confirmUpdate: true });
+    expect([200, 201]).toContain(confirmed.status);
+    const check = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.local/check-update", { method: "POST", body: "{}" })));
+    expect(check.body).toMatchObject({ updateAvailable: false, reason: "local_file" });
+  });
+
+  it("serves surfaces gated by toggles", async () => {
+    expect((await installLocal()).status).toBe(201);
+    let list = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    expect(list.body.searchItems).toHaveLength(1);
+    expect(list.body.dashboardCards).toHaveLength(1);
+    expect(list.body.navigationPages).toHaveLength(1);
+    expect(list.body.quizThemes).toHaveLength(1);
+    const off = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.local/surfaces", {
+      method: "PATCH", body: JSON.stringify({ search: false, dashboard: false }),
+    })));
+    expect(off.status).toBe(200);
+    list = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    expect(list.body.searchItems).toHaveLength(0);
+    expect(list.body.dashboardCards).toHaveLength(0);
+    expect(list.body.navigationPages).toHaveLength(1);
+  });
+
+  it("progress write is semantic, audited, undoable and refuses correctness fields", async () => {
+    expect((await installLocal()).status).toBe(201);
+    const bad = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.local/progress/write", {
+      method: "POST",
+      body: JSON.stringify({ confirm: true, ops: [{ op: "setFlagged", uid: "cardio-ecg", qid: "q1", value: true, correct: true }] }),
+    })));
+    expect(bad.status).toBe(400);
+    const noConfirm = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.local/progress/write", {
+      method: "POST",
+      body: JSON.stringify({ ops: [{ op: "setFlagged", uid: "cardio-ecg", qid: "q1", value: true }] }),
+    })));
+    expect(noConfirm.status).toBe(400);
+    const written = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.local/progress/write", {
+      method: "POST",
+      body: JSON.stringify({ confirm: true, ops: [{ op: "setFlagged", uid: "cardio-ecg", qid: "q1", value: true }] }),
+    })));
+    expect(written.status).toBe(200);
+    expect(written.body.written).toBe(1);
+    const read = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.local/progress")));
+    expect(read.body.summary.flagged).toBe(1);
+    expect(read.body.records).toBeUndefined();
+    const undo = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.local/progress/undo", { method: "POST", body: "{}" })));
+    expect(undo.status).toBe(200);
+    const after = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.local/progress")));
+    expect(after.body.summary.flagged).toBe(0);
+  });
+
+  it("context-menu progress action needs question context and runs the op", async () => {
+    expect((await installLocal()).status).toBe(201);
+    const noCtx = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.local/actions/com.example.local.flag", {
+      method: "POST", body: JSON.stringify({ context: { surface: "contextMenu" } }),
+    })));
+    expect(noCtx.status).toBe(400);
+    const ok = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.local/actions/com.example.local.flag", {
+      method: "POST",
+      body: JSON.stringify({ context: { surface: "contextMenu", packUid: "cardio-ecg", questionRef: "q2" } }),
+    })));
+    expect(ok.status).toBe(200);
+    const read = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.local/progress")));
+    expect(read.body.summary.flagged).toBe(1);
+    // Wrong surface refuses.
+    const wrong = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.local/actions/com.example.local.flag", {
+      method: "POST",
+      body: JSON.stringify({ context: { surface: "search", packUid: "cardio-ecg", questionRef: "q2" } }),
+    })));
+    expect(wrong.status).toBe(404);
+  });
+
+  it("rejects credential-phishing settings and low-contrast themes at validation", () => {
+    const phishing: any = localManifest();
+    phishing.contributes.settings.push({ key: "pw", type: "text", label: L("Osler password", "كلمة مرور") });
+    expect(validatePluginManifest(phishing).ok).toBe(false);
+    const theme: any = localManifest();
+    theme.contributes.quizThemes[0].tokens.text = { l: 0.9, c: 0, h: 0 };
+    expect(validatePluginManifest(theme).ok).toBe(false);
   });
 });

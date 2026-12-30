@@ -18,13 +18,75 @@ import * as React from "react";
 import { QuizView } from "@/components/osler/qbank/quiz-view";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { UrWorldQuizView } from "./urworld-view";
+import { usePluginSurfaces } from "@/lib/osler/plugins/surfaces";
+import type { OklchToken, PluginQuizTheme } from "@/lib/osler/plugins/types";
+import "@/components/osler/plugins/quiz-theme.css";
 
 type Props = React.ComponentProps<typeof QuizView>;
 
+const oklch = (token: OklchToken) => `oklch(${token.l} ${token.c} ${token.h})`;
+
+/** Host mapping from validated numeric tokens to the semantic colour
+ *  variables the runners already consume. No plugin string reaches CSS. */
+function themeStyle(theme: PluginQuizTheme): React.CSSProperties {
+  const t = theme.tokens;
+  const vars: Record<string, string> = {};
+  if (t.background) vars["--color-background"] = oklch(t.background);
+  if (t.surface) {
+    vars["--color-card"] = oklch(t.surface);
+    vars["--color-popover"] = oklch(t.surface);
+    vars["--color-muted"] = oklch(t.surface);
+  }
+  if (t.text) {
+    vars["--color-foreground"] = oklch(t.text);
+    vars["--color-card-foreground"] = oklch(t.text);
+    vars["--color-popover-foreground"] = oklch(t.text);
+  }
+  if (t.mutedText) vars["--color-muted-foreground"] = oklch(t.mutedText);
+  if (t.accent) {
+    vars["--color-primary"] = oklch(t.accent);
+    vars["--color-primary-bright"] = oklch(t.accent);
+    vars["--color-ring"] = oklch(t.accent);
+  }
+  if (t.border) vars["--color-border"] = oklch(t.border);
+  if (t.correct) vars["--color-success"] = oklch(t.correct);
+  if (t.incorrect) vars["--color-destructive"] = oklch(t.incorrect);
+  return vars as React.CSSProperties;
+}
+
 export function UrWorldQuizRouter(props: Props) {
   const { settings } = useQuizSettings();
-  if (settings.interfaceMode === "urworld" || settings.interfaceMode === "nbme") {
-    return <UrWorldQuizView {...props} theme={settings.interfaceMode} />;
+  const pluginSurfaces = usePluginSurfaces();
+  // Snapshot pinned at session start: installing, updating or selecting a
+  // theme mid-session never restyles the attempt in progress. The pinned
+  // key is captured on mount; the theme object freezes once resolved.
+  const [pinnedKey] = React.useState(() => settings.pluginQuizTheme);
+  const pinnedThemeRef = React.useRef<PluginQuizTheme | null>(null);
+  if (!pinnedThemeRef.current && pinnedKey) {
+    pinnedThemeRef.current = pluginSurfaces.quizThemes.find(
+      (theme) => `${theme.pluginId}:${theme.id}` === pinnedKey,
+    ) ?? null;
   }
-  return <QuizView {...props} />;
+  const pluginTheme = pinnedThemeRef.current;
+  const base = pluginTheme?.base
+    ?? (settings.interfaceMode === "nbme" ? "nbme" : settings.interfaceMode);
+  const runner = base === "urworld" || base === "nbme"
+    ? <UrWorldQuizView {...props} theme={base} />
+    : <QuizView {...props} />;
+  if (!pluginTheme) return runner;
+  return (
+    <div
+      data-plugin-quiz-theme={`${pluginTheme.pluginId}:${pluginTheme.id}`}
+      data-density={pluginTheme.layout.density}
+      data-choices={pluginTheme.layout.choices}
+      data-width={pluginTheme.layout.width}
+      data-header={pluginTheme.layout.header}
+      data-font={pluginTheme.layout.font}
+      data-radius={pluginTheme.layout.radius}
+      style={themeStyle(pluginTheme)}
+      className="flex min-h-0 flex-1 flex-col"
+    >
+      {runner}
+    </div>
+  );
 }

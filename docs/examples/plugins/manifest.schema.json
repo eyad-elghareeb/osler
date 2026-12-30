@@ -4,112 +4,771 @@
   "title": "Osler plugin manifest (apiVersion 1)",
   "description": "Machine-readable mirror of validatePluginManifest in cloudflare/worker/src/plugin-platform.ts. The Worker is authoritative; this schema is for editors/agents. Cross-field rules JSON Schema cannot express (declared-domain hosts, permission requirements, duplicate ids, secret defaults, webhook-action events) are enforced by scripts/validate-plugin-manifest.mjs and the Worker. See docs/plugins.md.",
   "type": "object",
-  "required": ["id", "version", "apiVersion", "name", "description", "author", "license", "trust", "permissions", "offline"],
+  "required": [
+    "id",
+    "version",
+    "apiVersion",
+    "name",
+    "description",
+    "author",
+    "license",
+    "trust",
+    "permissions",
+    "offline"
+  ],
   "properties": {
-    "$schema": { "type": "string" },
-    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$", "description": "Lowercase dot/dash/underscore. External sources may not use the reserved osler. prefix." },
-    "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.-]+)?$", "description": "Semver. Downgrades and same-version content changes park for student approval." },
-    "apiVersion": { "const": 1 },
-    "name": { "$ref": "#/$defs/localized" },
-    "description": { "$ref": "#/$defs/localized" },
-    "author": { "type": "string", "minLength": 1, "maxLength": 200 },
-    "license": { "type": "string", "minLength": 1, "maxLength": 100 },
-    "homepage": { "$ref": "#/$defs/httpsUrl" },
-    "repository": { "$ref": "#/$defs/httpsUrl" },
-    "trust": { "enum": ["first-party", "reviewed", "community"], "description": "External installs are forced to community regardless of this value." },
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$",
+      "description": "Lowercase dot/dash/underscore. External sources may not use the reserved osler. prefix."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.-]+)?$",
+      "description": "Semver. Downgrades and same-version content changes park for student approval."
+    },
+    "apiVersion": {
+      "const": 1
+    },
+    "name": {
+      "$ref": "#/$defs/localized"
+    },
+    "description": {
+      "$ref": "#/$defs/localized"
+    },
+    "author": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "license": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "homepage": {
+      "$ref": "#/$defs/httpsUrl"
+    },
+    "repository": {
+      "$ref": "#/$defs/httpsUrl"
+    },
+    "trust": {
+      "enum": [
+        "first-party",
+        "reviewed",
+        "community"
+      ],
+      "description": "External installs are forced to community regardless of this value."
+    },
     "permissions": {
-      "type": "array", "uniqueItems": true,
-      "items": { "enum": ["content.read", "content.readPaid", "export.anki", "export.content", "import.content", "plugin.data", "plugin.settings", "ui.action", "ui.page", "network.declared", "webhooks.send", "notifications.send", "ai.provider"] },
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "content.read",
+          "content.readPaid",
+          "export.anki",
+          "export.content",
+          "import.content",
+          "plugin.data",
+          "plugin.settings",
+          "ui.action",
+          "ui.page",
+          "ui.search",
+          "ui.contextMenu",
+          "ui.dashboard",
+          "ui.navigation",
+          "progress.read",
+          "progress.write",
+          "ui.quizTheme",
+          "ui.contextSelection",
+          "network.declared",
+          "webhooks.send",
+          "notifications.send",
+          "ai.provider"
+        ]
+      },
       "description": "export.content, import.content, notifications.send and ai.provider are declared-only today (no host consumer). See the capability matrix in docs/plugins.md."
     },
     "networkDomains": {
-      "type": "array", "maxItems": 20, "uniqueItems": true,
-      "items": { "type": "string", "pattern": "^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$" },
+      "type": "array",
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
+      },
       "description": "Exact domains (subdomains allowed). Requires network.declared. Link actions, page link blocks and webhook URLs must be on these hosts."
     },
     "offline": {
-      "type": "object", "required": ["mode"],
-      "properties": { "mode": { "enum": ["online-only", "cache", "queue", "crdt"], "description": "Label only today: no offline cache/queue/CRDT engine exists for plugins. Use online-only unless you mean to declare intent." } }
+      "type": "object",
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "online-only",
+            "cache",
+            "queue",
+            "crdt"
+          ],
+          "description": "Label only today: no offline cache/queue/CRDT engine exists for plugins. Use online-only unless you mean to declare intent."
+        }
+      }
     },
-    "storageQuotaBytes": { "type": "integer", "minimum": 0, "maximum": 1048576, "default": 262144 },
+    "storageQuotaBytes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1048576,
+      "default": 262144
+    },
     "contributes": {
       "type": "object",
       "properties": {
         "actions": {
-          "type": "array", "maxItems": 50,
+          "type": "array",
+          "maxItems": 50,
           "items": {
-            "type": "object", "required": ["id", "slot", "label", "kind"],
+            "type": "object",
+            "required": [
+              "id",
+              "slot",
+              "label",
+              "kind"
+            ],
             "properties": {
-              "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$" },
-              "slot": { "enum": ["question.actions", "flashcard.actions", "dashboard.widgets", "navigation", "settings.sections", "command.palette", "lesson.toolbar", "admin.cohortTabs", "floating.widgets", "notes.actions"], "description": "Only settings.sections actions are rendered generically today; question/flashcard slots exist only as the hardcoded Anki action. floating.widgets (pomodoro) and notes.actions (excalidraw) are host-widget slots reserved for official osler.* plugins. Others are declared-only." },
-              "label": { "$ref": "#/$defs/localized" },
-              "description": { "$ref": "#/$defs/localized" },
-              "kind": { "enum": ["page", "link", "webhook", "anki-export", "widget"] },
-              "target": { "type": "string", "maxLength": 2048, "description": "Page id (kind=page), https URL on a declared domain (kind=link), declared webhook event (kind=webhook)." },
-              "destructive": { "type": "boolean", "default": false }
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$"
+              },
+              "slot": {
+                "enum": [
+                  "question.actions",
+                  "flashcard.actions",
+                  "dashboard.widgets",
+                  "navigation",
+                  "settings.sections",
+                  "command.palette",
+                  "lesson.toolbar",
+                  "admin.cohortTabs",
+                  "floating.widgets",
+                  "notes.actions",
+                  "context.menu"
+                ],
+                "description": "Live generic slots: settings.sections and context.menu (max 3, ui.contextMenu). floating.widgets/notes.actions are official host widgets. Others declared-only."
+              },
+              "label": {
+                "$ref": "#/$defs/localized"
+              },
+              "description": {
+                "$ref": "#/$defs/localized"
+              },
+              "kind": {
+                "enum": [
+                  "page",
+                  "link",
+                  "webhook",
+                  "anki-export",
+                  "widget",
+                  "progress"
+                ],
+                "description": "progress target is flag|unflag|dismiss|undismiss|review and requires progress.write."
+              },
+              "target": {
+                "type": "string",
+                "maxLength": 2048,
+                "description": "Page id (kind=page), https URL on a declared domain (kind=link), declared webhook event (kind=webhook)."
+              },
+              "destructive": {
+                "type": "boolean",
+                "default": false
+              }
             }
           }
         },
         "pages": {
-          "type": "array", "maxItems": 20,
+          "type": "array",
+          "maxItems": 20,
           "items": {
-            "type": "object", "required": ["id", "path", "label", "blocks"],
+            "type": "object",
+            "required": [
+              "id",
+              "path",
+              "label",
+              "blocks"
+            ],
             "properties": {
-              "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$" },
-              "path": { "type": "string", "pattern": "^[a-z0-9][a-z0-9/_-]{0,127}$" },
-              "label": { "$ref": "#/$defs/localized" },
-              "description": { "$ref": "#/$defs/localized" },
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$"
+              },
+              "path": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9/_-]{0,127}$"
+              },
+              "label": {
+                "$ref": "#/$defs/localized"
+              },
+              "description": {
+                "$ref": "#/$defs/localized"
+              },
               "blocks": {
-                "type": "array", "maxItems": 50,
+                "type": "array",
+                "maxItems": 50,
                 "items": {
-                  "type": "object", "required": ["type"],
+                  "type": "object",
+                  "required": [
+                    "type"
+                  ],
                   "properties": {
-                    "type": { "enum": ["text", "link", "list"] },
-                    "title": { "$ref": "#/$defs/localized" },
-                    "body": { "$ref": "#/$defs/localized" },
-                    "href": { "$ref": "#/$defs/httpsUrl", "description": "Host must be a declared network domain." },
-                    "items": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/localized" } }
+                    "type": {
+                      "enum": [
+                        "text",
+                        "link",
+                        "list"
+                      ]
+                    },
+                    "title": {
+                      "$ref": "#/$defs/localized"
+                    },
+                    "body": {
+                      "$ref": "#/$defs/localized"
+                    },
+                    "href": {
+                      "$ref": "#/$defs/httpsUrl",
+                      "description": "Host must be a declared network domain."
+                    },
+                    "items": {
+                      "type": "array",
+                      "maxItems": 50,
+                      "items": {
+                        "$ref": "#/$defs/localized"
+                      }
+                    }
+                  }
+                }
+              },
+              "navigation": {
+                "type": "boolean",
+                "default": false,
+                "description": "Show in host navigation (desktop Plugins group + Learn hub). Max 1 per plugin; requires ui.navigation."
+              }
+            }
+          }
+        },
+        "exporters": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "anki"
+            ]
+          },
+          "description": "Only the built-in anki exporter exists."
+        },
+        "settings": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "required": [
+              "key",
+              "type",
+              "label"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "pattern": "^[a-zA-Z][a-zA-Z0-9._-]{0,127}$"
+              },
+              "type": {
+                "enum": [
+                  "text",
+                  "number",
+                  "boolean",
+                  "select",
+                  "secret"
+                ]
+              },
+              "label": {
+                "$ref": "#/$defs/localized"
+              },
+              "description": {
+                "$ref": "#/$defs/localized"
+              },
+              "default": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ],
+                "description": "Forbidden on secret fields. Number defaults must be within min/max when declared."
+              },
+              "min": {
+                "type": "number",
+                "description": "Number settings only: smallest value the host accepts on save."
+              },
+              "max": {
+                "type": "number",
+                "description": "Number settings only: largest value the host accepts on save."
+              },
+              "step": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Number settings only: input step."
+              },
+              "options": {
+                "type": "array",
+                "maxItems": 50,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "value",
+                    "label"
+                  ],
+                  "properties": {
+                    "value": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "$ref": "#/$defs/localized"
+                    }
                   }
                 }
               }
             }
           }
         },
-        "exporters": { "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "enum": ["anki"] }, "description": "Only the built-in anki exporter exists." },
-        "settings": {
-          "type": "array", "maxItems": 50,
+        "webhookEvents": {
+          "type": "array",
+          "uniqueItems": true,
           "items": {
-            "type": "object", "required": ["key", "type", "label"],
+            "enum": [
+              "plugin.installed",
+              "plugin.updated",
+              "plugin.enabled",
+              "plugin.disabled",
+              "plugin.action",
+              "anki.exported",
+              "content.published",
+              "user.registered"
+            ]
+          },
+          "description": "content.published and user.registered are never emitted to plugins today. Requires webhooks.send."
+        },
+        "searchItems": {
+          "type": "array",
+          "maxItems": 10,
+          "description": "Global-search entries (ui.search). Static, matched locally, cap 4 rows shown. actionId must reference a page/link/webhook/progress action.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label",
+              "actionId"
+            ],
             "properties": {
-              "key": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9._-]{0,127}$" },
-              "type": { "enum": ["text", "number", "boolean", "select", "secret"] },
-              "label": { "$ref": "#/$defs/localized" },
-              "description": { "$ref": "#/$defs/localized" },
-              "default": { "type": ["string", "number", "boolean"], "description": "Forbidden on secret fields. Number defaults must be within min/max when declared." },
-              "min": { "type": "number", "description": "Number settings only: smallest value the host accepts on save." },
-              "max": { "type": "number", "description": "Number settings only: largest value the host accepts on save." },
-              "step": { "type": "number", "exclusiveMinimum": 0, "description": "Number settings only: input step." },
-              "options": {
-                "type": "array", "maxItems": 50,
-                "items": { "type": "object", "required": ["value", "label"], "properties": { "value": { "type": "string" }, "label": { "$ref": "#/$defs/localized" } } }
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$"
+              },
+              "label": {
+                "$ref": "#/$defs/localized"
+              },
+              "description": {
+                "$ref": "#/$defs/localized"
+              },
+              "keywords": {
+                "type": "object",
+                "properties": {
+                  "en": {
+                    "type": "array",
+                    "maxItems": 10,
+                    "items": {
+                      "type": "string",
+                      "maxLength": 64
+                    }
+                  },
+                  "ar": {
+                    "type": "array",
+                    "maxItems": 10,
+                    "items": {
+                      "type": "string",
+                      "maxLength": 64
+                    }
+                  }
+                }
+              },
+              "actionId": {
+                "type": "string"
               }
             }
           }
         },
-        "webhookEvents": {
-          "type": "array", "uniqueItems": true,
-          "items": { "enum": ["plugin.installed", "plugin.updated", "plugin.enabled", "plugin.disabled", "plugin.action", "anki.exported", "content.published", "user.registered"] },
-          "description": "content.published and user.registered are never emitted to plugins today. Requires webhooks.send."
+        "dashboardCards": {
+          "type": "array",
+          "maxItems": 1,
+          "description": "Host-rendered dashboard card (ui.dashboard). Opt-in extra: starts hidden, student shows/reorders in Settings > Dashboard. source progress-summary requires progress.read.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "title"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$"
+              },
+              "title": {
+                "$ref": "#/$defs/localized"
+              },
+              "body": {
+                "$ref": "#/$defs/localized"
+              },
+              "items": {
+                "type": "array",
+                "maxItems": 10,
+                "items": {
+                  "$ref": "#/$defs/localized"
+                }
+              },
+              "actionId": {
+                "type": "string"
+              },
+              "source": {
+                "enum": [
+                  "progress-summary"
+                ]
+              }
+            }
+          }
+        },
+        "quizThemes": {
+          "type": "array",
+          "maxItems": 5,
+          "description": "Declarative quiz-player themes (ui.quizTheme): numeric oklch tokens + layout enums, host-rendered, contrast-validated (text 4.5:1, accent 3:1). Installing never auto-applies; snapshot pinned at session start.",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$"
+              },
+              "label": {
+                "$ref": "#/$defs/localized"
+              },
+              "description": {
+                "$ref": "#/$defs/localized"
+              },
+              "base": {
+                "enum": [
+                  "osler",
+                  "urworld"
+                ],
+                "default": "osler"
+              },
+              "tokens": {
+                "type": "object",
+                "properties": {
+                  "background": {
+                    "type": "object",
+                    "required": [
+                      "l",
+                      "c",
+                      "h"
+                    ],
+                    "properties": {
+                      "l": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "c": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 0.4
+                      },
+                      "h": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 360
+                      }
+                    },
+                    "description": "Numeric OKLCH only; no CSS strings."
+                  },
+                  "surface": {
+                    "type": "object",
+                    "required": [
+                      "l",
+                      "c",
+                      "h"
+                    ],
+                    "properties": {
+                      "l": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "c": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 0.4
+                      },
+                      "h": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 360
+                      }
+                    },
+                    "description": "Numeric OKLCH only; no CSS strings."
+                  },
+                  "text": {
+                    "type": "object",
+                    "required": [
+                      "l",
+                      "c",
+                      "h"
+                    ],
+                    "properties": {
+                      "l": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "c": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 0.4
+                      },
+                      "h": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 360
+                      }
+                    },
+                    "description": "Numeric OKLCH only; no CSS strings."
+                  },
+                  "mutedText": {
+                    "type": "object",
+                    "required": [
+                      "l",
+                      "c",
+                      "h"
+                    ],
+                    "properties": {
+                      "l": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "c": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 0.4
+                      },
+                      "h": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 360
+                      }
+                    },
+                    "description": "Numeric OKLCH only; no CSS strings."
+                  },
+                  "accent": {
+                    "type": "object",
+                    "required": [
+                      "l",
+                      "c",
+                      "h"
+                    ],
+                    "properties": {
+                      "l": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "c": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 0.4
+                      },
+                      "h": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 360
+                      }
+                    },
+                    "description": "Numeric OKLCH only; no CSS strings."
+                  },
+                  "border": {
+                    "type": "object",
+                    "required": [
+                      "l",
+                      "c",
+                      "h"
+                    ],
+                    "properties": {
+                      "l": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "c": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 0.4
+                      },
+                      "h": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 360
+                      }
+                    },
+                    "description": "Numeric OKLCH only; no CSS strings."
+                  },
+                  "correct": {
+                    "type": "object",
+                    "required": [
+                      "l",
+                      "c",
+                      "h"
+                    ],
+                    "properties": {
+                      "l": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "c": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 0.4
+                      },
+                      "h": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 360
+                      }
+                    },
+                    "description": "Numeric OKLCH only; no CSS strings."
+                  },
+                  "incorrect": {
+                    "type": "object",
+                    "required": [
+                      "l",
+                      "c",
+                      "h"
+                    ],
+                    "properties": {
+                      "l": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "c": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 0.4
+                      },
+                      "h": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 360
+                      }
+                    },
+                    "description": "Numeric OKLCH only; no CSS strings."
+                  }
+                }
+              },
+              "layout": {
+                "type": "object",
+                "properties": {
+                  "density": {
+                    "enum": [
+                      "compact",
+                      "comfortable",
+                      "spacious"
+                    ]
+                  },
+                  "choices": {
+                    "enum": [
+                      "stacked",
+                      "grid"
+                    ]
+                  },
+                  "width": {
+                    "enum": [
+                      "narrow",
+                      "standard",
+                      "wide"
+                    ]
+                  },
+                  "header": {
+                    "enum": [
+                      "standard",
+                      "minimal",
+                      "prominent"
+                    ]
+                  },
+                  "font": {
+                    "enum": [
+                      "system",
+                      "serif",
+                      "sans",
+                      "mono"
+                    ]
+                  },
+                  "radius": {
+                    "enum": [
+                      "none",
+                      "small",
+                      "medium",
+                      "large"
+                    ]
+                  }
+                }
+              }
+            }
+          }
         }
       }
     }
   },
   "$defs": {
     "localized": {
-      "type": "object", "required": ["en", "ar"],
-      "properties": { "en": { "type": "string", "minLength": 1, "maxLength": 500 }, "ar": { "type": "string", "minLength": 1, "maxLength": 500 } },
+      "type": "object",
+      "required": [
+        "en",
+        "ar"
+      ],
+      "properties": {
+        "en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "ar": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
       "description": "English AND Arabic are both required for every label."
     },
-    "httpsUrl": { "type": "string", "pattern": "^https://", "maxLength": 2048 }
+    "httpsUrl": {
+      "type": "string",
+      "pattern": "^https://",
+      "maxLength": 2048
+    }
   }
 }

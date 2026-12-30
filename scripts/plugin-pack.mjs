@@ -2,8 +2,9 @@
 /**
  * Scaffold and pack an Osler plugin source (offline, local files only).
  *
- *   node scripts/plugin-pack.mjs init <dir> [--id com.example.timer] [--name "Study timer"]
+ *   node scripts/plugin-pack.mjs init <dir> [--id com.example.timer] [--name "Study timer"] [--surface all|page|search|context-menu|dashboard|navigation|quiz-theme|progress|webhook]
  *   node scripts/plugin-pack.mjs pack <manifest.json> --index <index.json> --manifest-url <github-raw-url>
+ *   node scripts/plugin-pack.mjs pack <manifest.json> --zip <plugin.zip> [--readme README.md] [--license LICENSE]
  *   node scripts/plugin-pack.mjs pack <manifest.json> --print-sha
  *
  * `init` writes manifest.json + index.json + README.md + receiver.mjs into a
@@ -25,8 +26,9 @@ function help() {
   console.log(`Scaffold and pack an Osler plugin source (offline).
 
 Usage:
-  node scripts/plugin-pack.mjs init <dir> [--id com.example.timer] [--name "Study timer"]
+  node scripts/plugin-pack.mjs init <dir> [--id com.example.timer] [--name "Study timer"] [--surface all|page|search|context-menu|dashboard|navigation|quiz-theme|progress|webhook]
   node scripts/plugin-pack.mjs pack <manifest.json> --index <index.json> --manifest-url <github-raw-url>
+  node scripts/plugin-pack.mjs pack <manifest.json> --zip <plugin.zip> [--readme README.md] [--license LICENSE]
   node scripts/plugin-pack.mjs pack <manifest.json> --print-sha
   node scripts/plugin-pack.mjs --help
 
@@ -65,43 +67,118 @@ createServer((req, res) => {
 }).listen(8788, () => console.log("listening on http://127.0.0.1:8788"));
 `;
 
-function init(dir, id, name) {
+function init(dir, id, name, surfaces = ["all"]) {
   if (existsSync(join(dir, "manifest.json"))) {
     console.error(`refusing to overwrite ${join(dir, "manifest.json")}`);
     return 1;
   }
   mkdirSync(dir, { recursive: true });
+  const L = (en, ar) => ({ en, ar });
+  const want = (surface) => surfaces.includes("all") || surfaces.includes(surface);
+  const permissions = new Set(["ui.page", "ui.action", "plugin.settings"]);
+  const actions = [{
+    id: `${id}.open-page`, slot: "settings.sections",
+    label: L(`Open ${name}`, `افتح ${name}`), kind: "page", target: `${id}.page`,
+  }];
+  const contributes = {
+    actions,
+    pages: [{
+      id: `${id}.page`, path: "home", label: L(name, name),
+      ...(want("navigation") ? { navigation: true } : {}),
+      blocks: [{ type: "text", body: L("TODO: page text.", "TODO: نص الصفحة.") }],
+    }],
+    exporters: [],
+    settings: [{
+      key: "label", type: "text",
+      label: L("Label", "الاسم"), default: "",
+    }],
+    webhookEvents: [],
+    searchItems: [],
+    dashboardCards: [],
+    quizThemes: [],
+  };
+  if (want("navigation")) permissions.add("ui.navigation");
+  if (want("search")) {
+    permissions.add("ui.search");
+    contributes.searchItems.push({
+      id: `${id}.search`, label: L(name, name),
+      description: L(`Open ${name}`, `افتح ${name}`),
+      keywords: { en: ["todo"], ar: ["مثال"] },
+      actionId: `${id}.open-page`,
+    });
+  }
+  if (want("webhook") || want("context-menu")) {
+    permissions.add("webhooks.send"); permissions.add("network.declared");
+    contributes.webhookEvents.push("plugin.action");
+    actions.push({
+      id: `${id}.ping`, slot: "settings.sections",
+      label: L("Send a test event", "ابعت حدث تجريبي"),
+      kind: "webhook", target: "plugin.action",
+    });
+  }
+  if (want("context-menu")) {
+    permissions.add("ui.contextMenu"); permissions.add("ui.contextSelection");
+    actions.push({
+      id: `${id}.send-selection`, slot: "context.menu",
+      label: L(`Send selection to ${name}`, `ابعت التحديد لـ ${name}`),
+      kind: "webhook", target: "plugin.action",
+    });
+  }
+  if (want("dashboard")) {
+    permissions.add("ui.dashboard");
+    if (want("progress")) permissions.add("progress.read");
+    contributes.dashboardCards.push({
+      id: `${id}.card`, title: L(name, name),
+      body: L("TODO: card text.", "TODO: نص الكارت."),
+      ...(want("progress") ? { source: "progress-summary" } : {}),
+      actionId: `${id}.open-page`,
+    });
+  }
+  if (want("progress")) {
+    permissions.add("progress.read"); permissions.add("progress.write");
+    permissions.add("ui.contextMenu");
+    actions.push({
+      id: `${id}.flag-question`, slot: "context.menu",
+      label: L("Flag this question", "علّم على السؤال ده"),
+      kind: "progress", target: "flag",
+    });
+  }
+  if (want("quiz-theme")) {
+    permissions.add("ui.quizTheme");
+    contributes.quizThemes.push({
+      id: `${id}.calm`, label: L("Calm focus", "تركيز هادي"),
+      description: L("Soft green layout, comfortable density.", "تخطيط أخضر هادي وكثافة مريحة."),
+      base: "urworld",
+      tokens: {
+        background: { l: 0.97, c: 0.02, h: 150 },
+        surface: { l: 1, c: 0, h: 0 },
+        text: { l: 0.25, c: 0.03, h: 150 },
+        mutedText: { l: 0.45, c: 0.03, h: 150 },
+        accent: { l: 0.45, c: 0.12, h: 150 },
+        border: { l: 0.85, c: 0.03, h: 150 },
+        correct: { l: 0.5, c: 0.14, h: 150 },
+        incorrect: { l: 0.5, c: 0.18, h: 25 },
+      },
+      layout: {
+        density: "comfortable", choices: "stacked", width: "standard",
+        header: "standard", font: "sans", radius: "large",
+      },
+    });
+  }
   const manifest = {
     $schema: "../../manifest.schema.json",
     id, version: "1.0.0", apiVersion: 1,
-    name: { en: name, ar: name },
-    description: {
-      en: "TODO: one sentence. Arabic text is required too — replace both.",
-      ar: "TODO: جملة واحدة. النص العربي مطلوب أيضًا — استبدل الاتنين.",
-    },
+    name: L(name, name),
+    description: L(
+      "TODO: one sentence. Arabic text is required too — replace both.",
+      "TODO: جملة واحدة. النص العربي مطلوب أيضًا — استبدل الاتنين.",
+    ),
     author: "TODO your name", license: "MIT", trust: "community",
-    permissions: ["ui.page", "ui.action", "plugin.settings", "webhooks.send", "network.declared"],
-    networkDomains: ["example.com"],
+    permissions: [...permissions],
+    networkDomains: permissions.has("network.declared") ? ["example.com"] : [],
     offline: { mode: "online-only" },
     storageQuotaBytes: 0,
-    contributes: {
-      actions: [{
-        id: `${id}.ping`, slot: "settings.sections",
-        label: { en: "Send a test event", ar: "ابعت حدث تجريبي" },
-        kind: "webhook", target: "plugin.action",
-      }],
-      pages: [{
-        id: `${id}.page`, path: "home",
-        label: { en: name, ar: name },
-        blocks: [{ type: "text", body: { en: "TODO: page text.", ar: "TODO: نص الصفحة." } }],
-      }],
-      exporters: [],
-      settings: [{
-        key: "label", type: "text",
-        label: { en: "Label", ar: "الاسم" }, default: "",
-      }],
-      webhookEvents: ["plugin.action"],
-    },
+    contributes,
   };
   const errors = validateManifest(manifest);
   if (errors.length) { console.error(errors.join("\n")); return 1; }
@@ -113,9 +190,92 @@ function init(dir, id, name) {
     plugins: [{ id, version: "1.0.0", manifestUrl: "https://raw.githubusercontent.com/YOU/REPO/main/manifest.json", sha256 }],
   }, null, 2)}\n`);
   writeFileSync(join(dir, "receiver.mjs"), RECEIVER);
-  writeFileSync(join(dir, "README.md"), `# ${name} (Osler plugin source)\n\nSee docs/plugins.md in the Osler repo: edit manifest.json (English AND Arabic labels, declared networkDomains), run \`npm run plugin:pack -- manifest.json --index index.json --manifest-url <raw-url>\` after every edit, push to GitHub, and share the raw index.json URL. Students add it in Settings -> Plugins -> Sources and consent to the exact manifest hash.\n`);
+  writeFileSync(join(dir, "README.md"), `# ${name} (Osler plugin)\n\nGuide: docs/plugin-authoring.md in the Osler repo (contract: docs/plugins.md).\n\nEdit manifest.json (English AND Arabic labels, declared networkDomains, minimal permissions), then either:\n\n- Local ZIP: \`npm run plugin:pack -- manifest.json --zip ${id}.zip --readme README.md\` and share the .zip — students drop it in Settings -> Plugins and review before installing.\n- GitHub source: \`npm run plugin:pack -- manifest.json --index index.json --manifest-url <raw-url>\` after every edit, push, and share the raw index.json URL.\n`);
   console.log(`created ${dir}/manifest.json, index.json, receiver.mjs, README.md`);
-  console.log("next: edit labels/domains, set the real manifestUrl with plugin:pack, push, share the raw index URL");
+  console.log("next: edit labels/domains, validate, then pack --zip for a local file or set the real manifestUrl and push for a GitHub source");
+  return 0;
+}
+
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(buf) {
+  let crc = 0xffffffff;
+  for (const byte of buf) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+/** Stored (uncompressed) ZIP with exactly the allowlisted entries. */
+export function buildPluginZip(entries) {
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+  for (const { name, data } of entries) {
+    const nameBuf = Buffer.from(name, "utf8");
+    const crc = crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6); // UTF-8 names
+    local.writeUInt16LE(0, 8); // stored
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    chunks.push(local, nameBuf, data);
+    const dir = Buffer.alloc(46);
+    dir.writeUInt32LE(0x02014b50, 0);
+    dir.writeUInt16LE(20, 4);
+    dir.writeUInt16LE(20, 6);
+    dir.writeUInt16LE(0x0800, 8);
+    dir.writeUInt32LE(crc, 16);
+    dir.writeUInt32LE(data.length, 20);
+    dir.writeUInt32LE(data.length, 24);
+    dir.writeUInt16LE(nameBuf.length, 28);
+    dir.writeUInt32LE(offset, 42);
+    central.push(dir, nameBuf);
+    offset += 30 + nameBuf.length + data.length;
+  }
+  const centralSize = central.reduce((n, c) => n + c.length, 0);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(centralSize, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...chunks, ...central, end]);
+}
+
+function packZip(manifestPath, zipPath, readmePath, licensePath) {
+  let manifestBytes; let manifest;
+  try {
+    manifestBytes = readFileSync(manifestPath);
+    manifest = JSON.parse(manifestBytes.toString("utf8"));
+  } catch (error) {
+    console.error(`cannot read/parse manifest: ${error.message}`);
+    return 1;
+  }
+  const errors = validateManifest(manifest);
+  if (errors.length) { console.error(errors.map((e) => `FAIL ${e}`).join("\n")); return 1; }
+  const entries = [{ name: "manifest.json", data: manifestBytes }];
+  for (const [path, name] of [[readmePath, "README.md"], [licensePath, "LICENSE"]]) {
+    if (!path) continue;
+    try {
+      entries.push({ name, data: readFileSync(path) });
+    } catch (error) {
+      console.error(`cannot read ${path}: ${error.message}`);
+      return 1;
+    }
+  }
+  const zip = buildPluginZip(entries);
+  if (zip.length > 512 * 1024) {
+    console.error(`package is ${zip.length} bytes; the local-install limit is 512 KiB`);
+    return 1;
+  }
+  writeFileSync(zipPath, zip);
+  console.log(`packed ${manifest.id} ${manifest.version} -> ${zipPath} (${entries.map((e) => e.name).join(", ")})`);
+  console.log("students drop this file in Settings -> Plugins and review before installing");
   return 0;
 }
 
@@ -164,10 +324,17 @@ function main(argv) {
   const opt = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
   if (argv[0] === "init") {
     if (!argv[1]) { help(); return 2; }
-    return init(argv[1], opt("--id") ?? "com.example.my-plugin", opt("--name") ?? "My plugin");
+    const surface = opt("--surface") ?? "all";
+    const known = ["all", "page", "search", "context-menu", "dashboard", "navigation", "quiz-theme", "progress", "webhook"];
+    if (!known.includes(surface)) {
+      console.error(`--surface must be one of ${known.join(", ")}`);
+      return 2;
+    }
+    return init(argv[1], opt("--id") ?? "com.example.my-plugin", opt("--name") ?? "My plugin", [surface]);
   }
   if (argv[0] === "pack") {
     if (!argv[1]) { help(); return 2; }
+    if (opt("--zip")) return packZip(argv[1], opt("--zip"), opt("--readme"), opt("--license"));
     return pack(argv[1], opt("--index"), opt("--manifest-url"), argv.includes("--print-sha"));
   }
   help();

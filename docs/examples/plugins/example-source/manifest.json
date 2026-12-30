@@ -1,27 +1,51 @@
 {
   "$schema": "../../manifest.schema.json",
   "id": "com.example.study-timer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "apiVersion": 1,
-  "name": { "en": "Study timer", "ar": "مؤقّت مذاكرة" },
+  "name": {
+    "en": "Study timer",
+    "ar": "مؤقّت مذاكرة"
+  },
   "description": {
-    "en": "Declarative example: a custom page, one setting, and a webhook action your own service receives.",
-    "ar": "مثال تعريفي: صفحة مخصصة وإعداد واحد وأكشن webhook تستقبله خدمتك الخاصة."
+    "en": "Declarative example: custom page + navigation, settings, search entry, context-menu action, dashboard card, quiz theme, progress read/write, and a webhook your own service receives.",
+    "ar": "مثال تعريفي: صفحة مخصصة وتنقّل وإعدادات وعنصر بحث وأكشن قائمة سياق وكارت داشبورد وسمة أسئلة وقراءة/كتابة تقدم، وwebhook تستقبله خدمتك الخاصة."
   },
   "author": "Example",
   "license": "MIT",
   "homepage": "https://example.com/study-timer",
   "trust": "community",
-  "permissions": ["ui.page", "ui.action", "plugin.settings", "webhooks.send", "network.declared"],
-  "networkDomains": ["example.com"],
-  "offline": { "mode": "online-only" },
+  "permissions": [
+    "ui.page",
+    "ui.action",
+    "ui.search",
+    "ui.contextMenu",
+    "ui.contextSelection",
+    "ui.dashboard",
+    "ui.navigation",
+    "ui.quizTheme",
+    "plugin.settings",
+    "progress.read",
+    "progress.write",
+    "webhooks.send",
+    "network.declared"
+  ],
+  "networkDomains": [
+    "example.com"
+  ],
+  "offline": {
+    "mode": "online-only"
+  },
   "storageQuotaBytes": 0,
   "contributes": {
     "actions": [
       {
         "id": "com.example.study-timer.ping",
         "slot": "settings.sections",
-        "label": { "en": "Send a study-session event", "ar": "ابعت حدث جلسة مذاكرة" },
+        "label": {
+          "en": "Send a study-session event",
+          "ar": "ابعت حدث جلسة مذاكرة"
+        },
         "description": {
           "en": "Sends a signed plugin.action webhook to the endpoint you configured for this plugin.",
           "ar": "بيبعت webhook موقّع من نوع plugin.action للعنوان اللي ظبطته للإضافة دي."
@@ -32,32 +56,78 @@
       {
         "id": "com.example.study-timer.open-page",
         "slot": "settings.sections",
-        "label": { "en": "Open the timer page", "ar": "افتح صفحة المؤقّت" },
+        "label": {
+          "en": "Open the timer page",
+          "ar": "افتح صفحة المؤقّت"
+        },
         "kind": "page",
         "target": "com.example.study-timer.page"
+      },
+      {
+        "id": "com.example.study-timer.send-selection",
+        "slot": "context.menu",
+        "label": {
+          "en": "Send selection to Study timer",
+          "ar": "ابعت التحديد لمؤقّت المذاكرة"
+        },
+        "description": {
+          "en": "Sends the selected text to your webhook after you confirm.",
+          "ar": "بيبعت النص المحدد للـwebhook بتاعك بعد ما تأكد."
+        },
+        "kind": "webhook",
+        "target": "plugin.action"
+      },
+      {
+        "id": "com.example.study-timer.flag-question",
+        "slot": "context.menu",
+        "label": {
+          "en": "Flag this question",
+          "ar": "علّم على السؤال ده"
+        },
+        "kind": "progress",
+        "target": "flag"
       }
     ],
     "pages": [
       {
         "id": "com.example.study-timer.page",
         "path": "timer",
-        "label": { "en": "Study timer", "ar": "مؤقّت مذاكرة" },
-        "description": { "en": "Pomodoro guidance", "ar": "إرشادات بومودورو" },
+        "label": {
+          "en": "Study timer",
+          "ar": "مؤقّت مذاكرة"
+        },
+        "description": {
+          "en": "Pomodoro guidance",
+          "ar": "إرشادات بومودورو"
+        },
         "blocks": [
           {
             "type": "list",
-            "title": { "en": "One cycle", "ar": "دورة واحدة" },
+            "title": {
+              "en": "One cycle",
+              "ar": "دورة واحدة"
+            },
             "items": [
-              { "en": "Study 25 minutes", "ar": "ذاكر ٢٥ دقيقة" },
-              { "en": "Rest 5 minutes", "ar": "ارتاح ٥ دقائق" }
+              {
+                "en": "Study 25 minutes",
+                "ar": "ذاكر ٢٥ دقيقة"
+              },
+              {
+                "en": "Rest 5 minutes",
+                "ar": "ارتاح ٥ دقائق"
+              }
             ]
           },
           {
             "type": "link",
-            "title": { "en": "About this example", "ar": "عن المثال ده" },
+            "title": {
+              "en": "About this example",
+              "ar": "عن المثال ده"
+            },
             "href": "https://example.com/study-timer"
           }
-        ]
+        ],
+        "navigation": true
       }
     ],
     "exporters": [],
@@ -65,7 +135,10 @@
       {
         "key": "minutes",
         "type": "number",
-        "label": { "en": "Minutes per cycle", "ar": "الدقائق في الدورة" },
+        "label": {
+          "en": "Minutes per cycle",
+          "ar": "الدقائق في الدورة"
+        },
         "description": {
           "en": "Stored for your account. Nothing reads it yet — a declarative plugin has no code in Osler to consume settings; your webhook service cannot read it either (no token API).",
           "ar": "بيتخزن لحسابك. مفيش حاجة بتقراه لسه — الإضافة التعريفية مفيهاش كود جوه Osler يستهلك الإعدادات، وخدمة الـwebhook بتاعتك مش هتقدر تقراه برضه (مفيش token API)."
@@ -73,6 +146,123 @@
         "default": 25
       }
     ],
-    "webhookEvents": ["plugin.action"]
+    "webhookEvents": [
+      "plugin.action"
+    ],
+    "searchItems": [
+      {
+        "id": "com.example.study-timer.search",
+        "label": {
+          "en": "Study timer",
+          "ar": "مؤقّت مذاكرة"
+        },
+        "description": {
+          "en": "Open the study timer page",
+          "ar": "افتح صفحة مؤقّت المذاكرة"
+        },
+        "keywords": {
+          "en": [
+            "timer",
+            "pomodoro",
+            "focus"
+          ],
+          "ar": [
+            "مؤقت",
+            "تركيز",
+            "بومودورو"
+          ]
+        },
+        "actionId": "com.example.study-timer.open-page"
+      }
+    ],
+    "dashboardCards": [
+      {
+        "id": "com.example.study-timer.card",
+        "title": {
+          "en": "Study timer",
+          "ar": "مؤقّت مذاكرة"
+        },
+        "body": {
+          "en": "One focused cycle at a time.",
+          "ar": "دورة تركيز واحدة في كل مرة."
+        },
+        "items": [
+          {
+            "en": "Study 25 minutes",
+            "ar": "ذاكر ٢٥ دقيقة"
+          },
+          {
+            "en": "Rest 5 minutes",
+            "ar": "ارتاح ٥ دقائق"
+          }
+        ],
+        "source": "progress-summary",
+        "actionId": "com.example.study-timer.open-page"
+      }
+    ],
+    "quizThemes": [
+      {
+        "id": "com.example.study-timer.calm",
+        "label": {
+          "en": "Calm focus",
+          "ar": "تركيز هادي"
+        },
+        "description": {
+          "en": "Soft green UrWorld-style layout, comfortable density.",
+          "ar": "تخطيط أخضر هادي بأسلوب UrWorld وكثافة مريحة."
+        },
+        "base": "urworld",
+        "tokens": {
+          "background": {
+            "l": 0.97,
+            "c": 0.02,
+            "h": 150
+          },
+          "surface": {
+            "l": 1,
+            "c": 0,
+            "h": 0
+          },
+          "text": {
+            "l": 0.25,
+            "c": 0.03,
+            "h": 150
+          },
+          "mutedText": {
+            "l": 0.45,
+            "c": 0.03,
+            "h": 150
+          },
+          "accent": {
+            "l": 0.45,
+            "c": 0.12,
+            "h": 150
+          },
+          "border": {
+            "l": 0.85,
+            "c": 0.03,
+            "h": 150
+          },
+          "correct": {
+            "l": 0.5,
+            "c": 0.14,
+            "h": 150
+          },
+          "incorrect": {
+            "l": 0.5,
+            "c": 0.18,
+            "h": 25
+          }
+        },
+        "layout": {
+          "density": "comfortable",
+          "choices": "stacked",
+          "width": "standard",
+          "header": "standard",
+          "font": "sans",
+          "radius": "large"
+        }
+      }
+    ]
   }
 }

@@ -31,6 +31,7 @@ import {
 import { validWebhookUrl } from "./webhook-url";
 import { pluginSettings } from "./worker-plan";
 import { rateLimitUser } from "./rate-limit";
+import { applySyncPush, getDocument } from "./sync-store";
 
 export interface PluginRouteCtx {
   request: Request;
@@ -78,6 +79,37 @@ const MAX_WEBHOOKS_PER_INSTALL = 10;
 const MAX_SOURCES_PER_USER = 20;
 const MAX_INSTALLS_PER_USER = 100;
 const MAX_DATA_KEYS_PER_INSTALL = 1000;
+export const LOCAL_PLUGIN_SOURCE_ID = "local";
+const LOCAL_SOURCE_PREFIX = "osler-local:";
+const MAX_LOCAL_MANIFEST_BYTES = 256 * 1024;
+const MAX_LOCAL_PACKAGE_FILES = 100;
+const MAX_PROGRESS_BATCH = 50;
+const MAX_PROGRESS_READ = 50;
+
+/** Per-surface student toggles (Settings modal). Stored in settings_json
+ *  under a reserved key no manifest field can claim (keys start with a
+ *  letter); absent means on, for surfaces the student consented to. */
+export interface PluginSurfaceToggles {
+  search: boolean; contextMenu: boolean; dashboard: boolean;
+  navigation: boolean; quizTheme: boolean;
+}
+export function surfaceToggles(settingsJson: string): PluginSurfaceToggles {
+  const stored = parseJson<Record<string, unknown>>(settingsJson, {});
+  const raw = stored.__surfaces && typeof stored.__surfaces === "object"
+    ? stored.__surfaces as Record<string, unknown> : {};
+  return {
+    search: raw.search !== false,
+    contextMenu: raw.contextMenu !== false,
+    dashboard: raw.dashboard !== false,
+    navigation: raw.navigation !== false,
+    quizTheme: raw.quizTheme !== false,
+  };
+}
+export function localFileName(sourceUrl: string | null): string | null {
+  if (!sourceUrl?.startsWith(LOCAL_SOURCE_PREFIX)) return null;
+  try { return decodeURIComponent(sourceUrl.slice(LOCAL_SOURCE_PREFIX.length)); }
+  catch { return sourceUrl.slice(LOCAL_SOURCE_PREFIX.length); }
+}
 
 let schemaReady: Promise<void> | null = null;
 
@@ -97,6 +129,7 @@ export function ensurePluginSchema(env: Env): Promise<void> {
         `CREATE TABLE IF NOT EXISTS anki_export_counters (user_id TEXT NOT NULL, day TEXT NOT NULL, category TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, day, category))`,
         `CREATE TABLE IF NOT EXISTS anki_export_reservations (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, cohort_id TEXT NOT NULL, semester_id TEXT, payload_json TEXT NOT NULL, free_count INTEGER NOT NULL DEFAULT 0, paid_count INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'reserved', created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, completed_at INTEGER)`,
         `CREATE TABLE IF NOT EXISTS anki_exported_identities (user_id TEXT NOT NULL, identity_hash TEXT NOT NULL, category TEXT NOT NULL, first_exported_at INTEGER NOT NULL, PRIMARY KEY(user_id, identity_hash))`,
+        `CREATE TABLE IF NOT EXISTS plugin_progress_writes (id TEXT PRIMARY KEY, install_id TEXT NOT NULL, user_id TEXT NOT NULL, plugin_id TEXT NOT NULL, previous_json TEXT NOT NULL, created_at INTEGER NOT NULL)`,
         `CREATE INDEX IF NOT EXISTS idx_plugin_installs_user ON plugin_installs(user_id, enabled, updated_at DESC)`,
         `CREATE INDEX IF NOT EXISTS idx_plugin_deliveries_due ON plugin_deliveries(status, next_at)`,
         `CREATE INDEX IF NOT EXISTS idx_anki_reservations_expiry ON anki_export_reservations(status, expires_at)`,
@@ -171,6 +204,8 @@ function installView(row: InstallRow, settings: PluginPlatformSettings) {
     pendingUpdate: pending
       ? { version: pending.manifest.version, hash: pending.hash, addedPermissions: pending.addedPermissions, reasons: pending.reasons ?? [], manifest: pending.manifest }
       : null,
+    surfaces: surfaceToggles(row.settings_json),
+    localFileName: row.source_id === LOCAL_PLUGIN_SOURCE_ID ? localFileName(row.source_url) : null,
     installedAt: row.installed_at,
     updatedAt: row.updated_at,
   };
@@ -544,6 +579,27 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     const pages = views.filter((view) => view.effectiveEnabled).flatMap((view) =>
       (view.manifest?.contributes.pages ?? []).map((page) => ({ pluginId: view.pluginId, ...page })),
     );
+    // Declarative surfaces: only effective-enabled installs, only the
+    // permission the student consented to, only surfaces they left on.
+    const surfaceViews = views.filter((view) => view.effectiveEnabled && view.manifest);
+    const searchItems = surfaceViews
+      .filter((view) => view.permissions.includes("ui.search") && view.surfaces.search)
+      .flatMap((view) => (view.manifest!.contributes.searchItems ?? [])
+        .map((item) => ({ pluginId: view.pluginId, pluginName: view.manifest!.name, ...item })));
+    const dashboardCards = surfaceViews
+      .filter((view) => view.permissions.includes("ui.dashboard") && view.surfaces.dashboard)
+      .flatMap((view) => (view.manifest!.contributes.dashboardCards ?? [])
+        .map((card) => ({ pluginId: view.pluginId, pluginName: view.manifest!.name, ...card })));
+    const navigationPages = surfaceViews
+      .filter((view) => view.permissions.includes("ui.navigation") && view.surfaces.navigation)
+      .flatMap((view) => (view.manifest!.contributes.pages ?? [])
+        .filter((page) => page.navigation)
+        .map((page) => ({ pluginId: view.pluginId, pluginName: view.manifest!.name, pageId: page.id, label: page.label, description: page.description })))
+      .slice(0, 3);
+    const quizThemes = surfaceViews
+      .filter((view) => view.permissions.includes("ui.quizTheme") && view.surfaces.quizTheme)
+      .flatMap((view) => (view.manifest!.contributes.quizThemes ?? [])
+        .map((theme) => ({ pluginId: view.pluginId, pluginName: view.manifest!.name, ...theme })));
     return json({
       ok: true,
       enabled: settings.enabled,
@@ -556,6 +612,10 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
       installs: views,
       actions,
       pages,
+      searchItems,
+      dashboardCards,
+      navigationPages,
+      quizThemes,
       extensionPoints: PLUGIN_SLOTS,
       permissions: PLUGIN_PERMISSIONS,
       events: PLUGIN_EVENTS,
@@ -725,6 +785,141 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     return json({ ok: true, install: row ? installView(row, settings) : null }, existing ? 200 : 201, origin, log);
   }
 
+
+  // Local file install (drag-and-drop ZIP / manifest.json): the browser
+  // extracts and lists the package, the Worker re-validates everything.
+  // Only the manifest is installed — a declarative plugin has no code or
+  // assets for Osler to host, and extra package files are never executed
+  // or stored. Trust is forced to community, provenance is the file name,
+  // and there is no auto-update: updating means dropping a newer file.
+  const parseLocalPackage = async (input: Record<string, unknown> | null) => {
+    const fileNameRaw = typeof input?.fileName === "string" ? input.fileName.trim() : "";
+    const fileName = fileNameRaw.split(/[\\/]/).pop()?.slice(0, 200) ?? "";
+    if (!fileName || !/\.(zip|json)$/i.test(fileName)) {
+      return { error: "Choose a plugin .zip or manifest .json file", code: "invalid_local_file" as const };
+    }
+    const manifestJson = JSON.stringify(input?.manifest ?? null);
+    if (new TextEncoder().encode(manifestJson).byteLength > MAX_LOCAL_MANIFEST_BYTES) {
+      return { error: "That manifest is too large", code: "manifest_too_large" as const };
+    }
+    const verdict = validatePluginManifest(input?.manifest);
+    if (!verdict.ok) {
+      return { error: verdict.errors.join("; "), code: "invalid_manifest" as const, errors: verdict.errors };
+    }
+    const manifest = verdict.manifest;
+    if (manifest.id.startsWith("osler.")) {
+      return { error: "Local files cannot use the reserved osler. namespace", code: "reserved_plugin_id" as const };
+    }
+    manifest.trust = "community";
+    return { fileName, manifest, manifestHash: await manifestHash(manifest) };
+  };
+
+  if (request.method === "POST" && path === "/v1/plugins/local/preview") {
+    if (!settings.enabled) return refuseDisabled();
+    const parsed = await parseLocalPackage(await body());
+    if ("error" in parsed) return json({ error: parsed.error, code: parsed.code, errors: (parsed as any).errors }, 400, origin, log);
+    const existing = await getInstall(env, userId, parsed.manifest.id);
+    const existingManifest = existing ? parseJson<PluginManifest | null>(existing.manifest_json, null) : null;
+    const reasons = existing && existingManifest
+      ? pluginUpdateReasons(existingManifest, parsed.manifest, existing.manifest_hash, parsed.manifestHash)
+      : [];
+    return json({
+      ok: true,
+      pluginId: parsed.manifest.id,
+      version: parsed.manifest.version,
+      sourceId: LOCAL_PLUGIN_SOURCE_ID,
+      sourceKind: "local",
+      fileName: parsed.fileName,
+      localFileName: parsed.fileName,
+      trust: parsed.manifest.trust,
+      manifest: parsed.manifest,
+      manifestHash: parsed.manifestHash,
+      trustAllowed: settings.allowedTrust.includes(parsed.manifest.trust),
+      revoked: settings.revoked.includes(parsed.manifest.id),
+      updateReasons: reasons,
+      addedPermissions: existing
+        ? permissionDiff(consentedPermissions(existing), parsed.manifest.permissions) : [],
+      existingInstall: existing ? {
+        sourceId: existing.source_id, sourceUrl: existing.source_url,
+        version: existing.version, enabled: existing.enabled === 1,
+        sameSource: existing.source_id === LOCAL_PLUGIN_SOURCE_ID,
+      } : null,
+    }, 200, origin, log);
+  }
+
+  if (request.method === "POST" && path === "/v1/plugins/local/install") {
+    if (!settings.enabled) return refuseDisabled();
+    const input = await body();
+    const parsed = await parseLocalPackage(input);
+    if ("error" in parsed) return json({ error: parsed.error, code: parsed.code, errors: (parsed as any).errors }, 400, origin, log);
+    const { manifest } = parsed;
+    if (settings.revoked.includes(manifest.id)) {
+      return json({ error: "This plugin has been revoked by the instance admin", code: "plugin_revoked" }, 403, origin, log);
+    }
+    if (!settings.allowedTrust.includes(manifest.trust)) {
+      return json({ error: "Community plugins are not allowed on this instance", code: "trust_not_allowed" }, 403, origin, log);
+    }
+    // Consent pins the exact normalized manifest previewed.
+    if (input?.manifestHash !== parsed.manifestHash) {
+      return json({ error: "The plugin changed since preview; review it again", code: "manifest_changed" }, 409, origin, log);
+    }
+    const accepted = Array.isArray(input?.acceptedPermissions)
+      ? input.acceptedPermissions.filter((x): x is string => typeof x === "string") : [];
+    const missing = manifest.permissions.filter((permission) => !accepted.includes(permission));
+    if (missing.length) {
+      return json({ error: "Every requested permission must be accepted", code: "permissions_not_accepted", missing }, 400, origin, log);
+    }
+    // Writing progress is its own consent, never bundled into Install.
+    if (manifest.permissions.includes("progress.write") && input?.confirmProgressWrite !== true) {
+      return json({ error: "Confirm the progress-write warning to install this plugin", code: "progress_write_confirmation_required" }, 400, origin, log);
+    }
+    const existing = await getInstall(env, userId, manifest.id);
+    if (existing && input?.confirmCarryover !== true) {
+      return json({
+        error: "This plugin is already installed. Installing from this local file carries its settings, secrets, data and webhooks over to the file's manifest and re-enables it; confirm that carry-over explicitly, or uninstall first.",
+        code: "carryover_confirmation_required",
+        existingSourceId: existing.source_id, existingSourceUrl: existing.source_url, existingVersion: existing.version,
+      }, 409, origin, log);
+    }
+    // A newer (or changed) local file is an update: any security-relevant
+    // diff — added permissions, downgrade, same-version change included —
+    // needs the explicit confirmation the consent card collected.
+    if (existing) {
+      const existingManifest = parseJson<PluginManifest | null>(existing.manifest_json, null);
+      const reasons = existingManifest
+        ? pluginUpdateReasons(existingManifest, manifest, existing.manifest_hash, parsed.manifestHash) : ["same_version_changed"];
+      if (reasons.length && input?.confirmUpdate !== true) {
+        return json({ error: "Review the update changes and confirm to update", code: "confirm_update_required", reasons }, 400, origin, log);
+      }
+    }
+    const at = now();
+    const installId = existing?.id ?? id();
+    const inserted = await env.DB.prepare(
+      `INSERT INTO plugin_installs (id, user_id, plugin_id, source_id, source_url, version, manifest_json, manifest_hash, permissions_json, settings_json, enabled, pending_json, installed_at, updated_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, ?
+        WHERE EXISTS (SELECT 1 FROM plugin_installs WHERE user_id = ? AND plugin_id = ?)
+           OR (SELECT COUNT(*) FROM plugin_installs WHERE user_id = ?) < ${MAX_INSTALLS_PER_USER}
+       ON CONFLICT(user_id, plugin_id) DO UPDATE SET source_id = excluded.source_id, source_url = excluded.source_url,
+         version = excluded.version, manifest_json = excluded.manifest_json, manifest_hash = excluded.manifest_hash,
+         permissions_json = excluded.permissions_json, enabled = 1, pending_json = NULL, updated_at = excluded.updated_at`,
+    ).bind(
+      installId, userId, manifest.id, LOCAL_PLUGIN_SOURCE_ID,
+      `${LOCAL_SOURCE_PREFIX}${encodeURIComponent(parsed.fileName)}`,
+      manifest.version, JSON.stringify(manifest), parsed.manifestHash,
+      JSON.stringify(manifest.permissions), existing?.settings_json ?? "{}", at, at,
+      userId, manifest.id, userId,
+    ).run();
+    if (Number(inserted.meta?.changes ?? 0) === 0) {
+      return json({ error: "Too many installed plugins; uninstall one first", code: "install_limit" }, 429, origin, log);
+    }
+    await auditLog(env, userId, existing ? "plugin_local_update" : "plugin_local_install", manifest.id,
+      { version: manifest.version, fileName: parsed.fileName, permissions: manifest.permissions }, log);
+    ctx.waitUntil(emitPluginEvent(env, userId, existing ? "plugin.updated" : "plugin.installed",
+      { pluginId: manifest.id, version: manifest.version }, undefined, { onlyPluginId: manifest.id }));
+    const row = await getInstall(env, userId, manifest.id);
+    return json({ ok: true, install: row ? installView(row, settings) : null }, existing ? 200 : 201, origin, log);
+  }
+
   const installMatch = /^\/v1\/plugins\/([^/]+)(?:\/(.*))?$/.exec(path);
   if (!installMatch) return json({ error: "Not found" }, 404, origin, log);
   const pluginId = safeDecodePathSegment(installMatch[1]);
@@ -746,6 +941,7 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
       env.DB.prepare("DELETE FROM plugin_deliveries WHERE install_id = ? AND user_id = ?").bind(row.id, userId),
       env.DB.prepare("DELETE FROM plugin_webhooks WHERE install_id = ? AND user_id = ?").bind(row.id, userId),
       env.DB.prepare("DELETE FROM plugin_data WHERE install_id = ? AND user_id = ?").bind(row.id, userId),
+      env.DB.prepare("DELETE FROM plugin_progress_writes WHERE install_id = ? AND user_id = ?").bind(row.id, userId),
       env.DB.prepare("DELETE FROM plugin_installs WHERE id = ? AND user_id = ?").bind(row.id, userId),
     ]);
     await auditLog(env, userId, "plugin_uninstall", pluginId, { version: row.version }, log);
@@ -773,6 +969,10 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     if (!settings.enabled) return refuseDisabled();
     if (settings.revoked.includes(pluginId)) {
       return json({ error: "This plugin has been revoked by the instance admin", code: "plugin_revoked" }, 403, origin, log);
+    }
+    if (row.source_id === LOCAL_PLUGIN_SOURCE_ID) {
+      // No auto-update for local files, by design: drop a newer file.
+      return json({ ok: true, updateAvailable: false, reason: "local_file" }, 200, origin, log);
     }
     let entry: CatalogEntry | undefined;
     try {
@@ -837,6 +1037,225 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     return json({ ok: true, install: updated ? installView(updated, settings) : null }, 200, origin, log);
   }
 
+
+  // Per-surface toggles from the plugin settings modal. Turning a surface
+  // off hides it everywhere without uninstalling or losing data.
+  if (request.method === "PATCH" && rest === "surfaces") {
+    const input = await body();
+    const stored = parseJson<Record<string, unknown>>(row.settings_json, {});
+    const next = { ...surfaceToggles(row.settings_json) };
+    for (const key of ["search", "contextMenu", "dashboard", "navigation", "quizTheme"] as const) {
+      if (input?.[key] !== undefined) {
+        if (typeof input[key] !== "boolean") return json({ error: `${key} must be true or false` }, 400, origin, log);
+        next[key] = input[key] as boolean;
+      }
+    }
+    stored.__surfaces = next;
+    await env.DB.prepare("UPDATE plugin_installs SET settings_json = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+      .bind(JSON.stringify(stored), now(), row.id, userId).run();
+    await auditLog(env, userId, "plugin_surfaces_save", pluginId, { surfaces: next }, log);
+    const updated = await getInstall(env, userId, pluginId);
+    return json({ ok: true, install: updated ? installView(updated, settings) : null }, 200, origin, log);
+  }
+
+  /* ── Student progress (progress.read / progress.write, separate) ───────
+   * QBank question records only: no content bodies, no paid drain, no
+   * other kinds (notes/settings/sessions never leave through here).
+   * Scoped to the session's cohort/semester; legacy unscoped records
+   * count as the student's own (same rule as the client reader). Writes
+   * are capped, audited, and undoable from a previous-value snapshot. */
+  const progressScope = () => ({ cohortId: ctx.cohortId, semesterId: ctx.semesterId });
+  const recordInScope = (record: any): boolean => {
+    if (!record || typeof record !== "object") return false;
+    if (record.deletedAt) return false;
+    const { cohortId, semesterId } = progressScope();
+    if (record.cohortId && cohortId && record.cohortId !== cohortId) return false;
+    if (record.semesterId && semesterId && record.semesterId !== semesterId) return false;
+    return true;
+  };
+  const progressKeyFor = (uid: string, qid: string): string => {
+    const { cohortId, semesterId } = progressScope();
+    return cohortId ? `scope:${cohortId}|${semesterId ?? "-"}|${uid}:${qid}` : `${uid}:${qid}`;
+  };
+  const readProgressDoc = async (): Promise<{ records: Record<string, any>; updatedAt: number }> => {
+    const doc = await getDocument(env, session.user, "qbank");
+    return { records: doc.records ?? {}, updatedAt: doc.updatedAt ?? 0 };
+  };
+  const readProgressRecords = async (): Promise<Record<string, any>> =>
+    (await readProgressDoc()).records;
+  // Sync OCC: re-read and retry a bounded number of times on conflict, so
+  // a concurrent student sync never surfaces as a plugin failure.
+  const pushProgress = async (build: (doc: { records: Record<string, any>; updatedAt: number }) => Record<string, any>) => {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const doc = await readProgressDoc();
+      try {
+        await applySyncPush(env, session.user, { qbank: { records: build(doc) } },
+          { waitUntil: ctx.waitUntil, sinceByKind: { qbank: doc.updatedAt } });
+        return doc;
+      } catch (error: any) {
+        if (error?.status !== 409 && !/Conflict/.test(String(error?.message ?? ""))) throw error;
+        if (attempt === 2) {
+          throw Object.assign(new Error(
+            `Progress write conflict after retries (since=${doc.updatedAt}): ${JSON.stringify(error?.body ?? error?.message)}`,
+          ), { code: "progress_conflict" });
+        }
+      }
+    }
+    throw new Error("progress write conflict");
+  };
+
+  if (request.method === "GET" && rest === "progress") {
+    if (!view.effectiveEnabled || !consentedPermissions(row).includes("progress.read")) {
+      return json({ error: "Not found" }, 404, origin, log);
+    }
+    // Aggregate-first: records leave only when explicitly requested, capped.
+    const wantRecords = url.searchParams.get("records") === "1";
+    const limit = wantRecords
+      ? Math.min(50, Math.max(1, Number(url.searchParams.get("limit")) || 50)) : 0;
+    const records = Object.values(await readProgressRecords())
+      .filter(recordInScope)
+      .sort((a: any, b: any) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
+    const summary = {
+      attempted: records.length,
+      correct: records.filter((r: any) => r.correct === true).length,
+      flagged: records.filter((r: any) => r.flagged === true).length,
+    };
+    return json({
+      ok: true, summary,
+      ...(wantRecords ? { records: records.slice(0, limit).map((r: any) => ({
+        uid: String(r.uid ?? ""), qid: String(r.qid ?? ""),
+        correct: r.correct === true, flagged: r.flagged === true,
+        ...(typeof r.selected === "number" ? { selected: r.selected } : {}),
+        attempts: Number(r.attempts) || 1,
+        timestamp: Number(r.timestamp) || 0,
+      })) } : {}),
+    }, 200, origin, log);
+  }
+
+  type ProgressOp = {
+    op: "setFlagged" | "setDismissed" | "recordReview";
+    uid: string; qid: string; value?: boolean;
+  };
+  // Semantic host operations only. A plugin can never assert correctness,
+  // attempts, timestamps, deletions, resets or exam results: the host
+  // stamps time, keeps counters, and refuses exam records.
+  const writeProgress = async (ops: ProgressOp[]): Promise<{ written: number; writeId: string }> => {
+    let previous: Record<string, unknown> = {};
+    await pushProgress(({ records: current }) => {
+      const at = now();
+      previous = {};
+      const next: Record<string, any> = {};
+      for (const op of ops) {
+        const key = progressKeyFor(op.uid, op.qid);
+        const before = current[key] && recordInScope(current[key]) ? current[key] : null;
+        if ((before && (before.examId || before.exam === true)) || op.uid.startsWith("exam:")) {
+          throw Object.assign(new Error("Plugin progress writes never touch exam records"),
+            { code: "exam_progress_forbidden" });
+        }
+        previous[key] = before;
+        const { cohortId, semesterId } = progressScope();
+        next[key] = {
+          ...(before ?? { uid: op.uid, qid: op.qid, correct: false, flagged: false, engine: "quiz", timestamp: at }),
+          ...(cohortId ? { cohortId, semesterId: semesterId ?? null } : {}),
+          ...(op.op === "setFlagged" ? { flagged: op.value === true } : {}),
+          ...(op.op === "setDismissed" ? { dismissed: op.value === true } : {}),
+          ...(op.op === "recordReview" ? { reviewedAt: at } : {}),
+          // Merge rank only; correctness/attempts are the host's facts.
+          timestamp: Math.max(at, Number(before?.timestamp) || 0),
+        };
+        delete next[key].deletedAt;
+      }
+      return next;
+    });
+    const writeId = id();
+    const at = now();
+    await env.DB.prepare(
+      "INSERT INTO plugin_progress_writes (id, install_id, user_id, plugin_id, previous_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ).bind(writeId, row.id, userId, pluginId, JSON.stringify(previous), at).run();
+    await env.DB.prepare(
+      `DELETE FROM plugin_progress_writes WHERE install_id = ? AND user_id = ? AND id NOT IN (
+         SELECT id FROM plugin_progress_writes WHERE install_id = ? AND user_id = ?
+          ORDER BY created_at DESC LIMIT 20)`,
+    ).bind(row.id, userId, row.id, userId).run();
+    return { written: ops.length, writeId };
+  };
+
+  if (request.method === "POST" && rest === "progress/write") {
+    if (!view.effectiveEnabled || !consentedPermissions(row).includes("progress.write")) {
+      return json({ error: "Not found" }, 404, origin, log);
+    }
+    if (!rateLimitUser(userId, "plugin:data")) {
+      return json({ error: "Too many progress writes", code: "progress_rate_limited" }, 429, origin, log);
+    }
+    const input = await body();
+    // Student-confirmed: the host UI collected an explicit confirmation.
+    if (input?.confirm !== true) {
+      return json({ error: "Progress writes need the student's explicit confirmation", code: "confirm_required" }, 400, origin, log);
+    }
+    const raw = Array.isArray(input?.ops) ? input.ops : [];
+    if (!raw.length || raw.length > MAX_PROGRESS_BATCH) {
+      return json({ error: `ops must list 1-${MAX_PROGRESS_BATCH} entries`, code: "invalid_progress_batch" }, 400, origin, log);
+    }
+    const ops: ProgressOp[] = [];
+    for (const entry of raw) {
+      const op = entry && typeof entry === "object" ? entry.op : "";
+      const uid = entry && typeof entry === "object" && typeof entry.uid === "string" ? entry.uid.trim() : "";
+      const qid = entry && typeof entry === "object" && typeof entry.qid === "string" ? entry.qid.trim() : "";
+      if (!["setFlagged", "setDismissed", "recordReview"].includes(op)) {
+        return json({ error: "op must be setFlagged, setDismissed or recordReview", code: "invalid_progress_op" }, 400, origin, log);
+      }
+      if (!/^[\w.:/-]{1,256}$/.test(uid) || !/^[\w.:/-]{1,256}$/.test(qid)) {
+        return json({ error: "Each op needs a valid uid and qid", code: "invalid_progress_record" }, 400, origin, log);
+      }
+      if (op !== "recordReview" && typeof entry.value !== "boolean") {
+        return json({ error: `${op} needs a boolean value`, code: "invalid_progress_record" }, 400, origin, log);
+      }
+      // Anything else in the entry (correct/attempts/timestamp/…) is
+      // refused, not ignored: the plugin must not believe it asserted it.
+      const extra = Object.keys(entry).filter((k) => !["op", "uid", "qid", "value"].includes(k));
+      if (extra.length) {
+        return json({ error: `Progress ops cannot set ${extra.join(", ")}`, code: "invalid_progress_op" }, 400, origin, log);
+      }
+      ops.push({ op, uid, qid, value: entry.value });
+    }
+    try {
+      const result = await writeProgress(ops);
+      await auditLog(env, userId, "plugin_progress_write", pluginId,
+        { written: result.written, writeId: result.writeId, ops: ops.map((o) => o.op) }, log);
+      return json({ ok: true, ...result }, 200, origin, log);
+    } catch (error: any) {
+      if (error?.code === "exam_progress_forbidden") {
+        return json({ error: error.message, code: error.code }, 403, origin, log);
+      }
+      throw error;
+    }
+  }
+
+  if (request.method === "POST" && rest === "progress/undo") {
+    if (!consentedPermissions(row).includes("progress.write")) {
+      return json({ error: "Not found" }, 404, origin, log);
+    }
+    const snapshot = await env.DB.prepare(
+      "SELECT * FROM plugin_progress_writes WHERE install_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 1",
+    ).bind(row.id, userId).first<any>();
+    if (!snapshot) return json({ error: "Nothing to undo", code: "nothing_to_undo" }, 409, origin, log);
+    const previous = parseJson<Record<string, any>>(snapshot.previous_json, {});
+    const at = now();
+    const restored: Record<string, any> = {};
+    for (const [key, before] of Object.entries(previous)) {
+      // No previous record: tombstone, so the undo wins merges everywhere.
+      restored[key] = before
+        ? { ...before, timestamp: at }
+        : { uid: key.split(":").at(-2) ?? "", qid: key.split(":").at(-1) ?? "", correct: false, flagged: false, timestamp: at, deletedAt: at };
+    }
+    await pushProgress(() => restored);
+    await env.DB.prepare("DELETE FROM plugin_progress_writes WHERE id = ? AND user_id = ?")
+      .bind(snapshot.id, userId).run();
+    await auditLog(env, userId, "plugin_progress_undo", pluginId,
+      { writeId: snapshot.id, restored: Object.keys(restored).length }, log);
+    return json({ ok: true, restored: Object.keys(restored).length }, 200, origin, log);
+  }
+
   // Settings values (secret fields encrypted, never returned).
   if (request.method === "PUT" && rest === "settings") {
     if (!consentedPermissions(row).includes("plugin.settings")) return json({ error: "Not found" }, 404, origin, log);
@@ -877,6 +1296,9 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
           ? await encryptField(String(value), env.JWT_SECRET)
           : value;
       }
+    }
+    if (new TextEncoder().encode(JSON.stringify(stored)).byteLength > 32 * 1024) {
+      return json({ error: "Plugin settings are too large in total (32 KiB max)", code: "settings_too_large" }, 413, origin, log);
     }
     await env.DB.prepare("UPDATE plugin_installs SET settings_json = ?, updated_at = ? WHERE id = ? AND user_id = ?")
       .bind(JSON.stringify(stored), now(), row.id, userId).run();
@@ -966,15 +1388,69 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     const context = input?.context && typeof input.context === "object" && !Array.isArray(input.context)
       ? (input.context as Record<string, unknown>)
       : {};
+    // The surface the student invoked from must be consented and left on:
+    // a search/dashboard/context-menu entry is not a back door around the
+    // toggles, and the settings card cannot claim a surface it is not.
+    const surface = typeof context.surface === "string" ? context.surface : "";
+    const surfaceGate: Record<string, { permission: string; toggle: keyof PluginSurfaceToggles }> = {
+      search: { permission: "ui.search", toggle: "search" },
+      dashboard: { permission: "ui.dashboard", toggle: "dashboard" },
+      contextMenu: { permission: "ui.contextMenu", toggle: "contextMenu" },
+    };
+    if (surface) {
+      const gate = surfaceGate[surface];
+      if (!gate || !consentedPermissions(row).includes(gate.permission as never)
+        || !surfaceToggles(row.settings_json)[gate.toggle]) {
+        return json({ error: "Not found" }, 404, origin, log);
+      }
+    }
+    if (action.slot === "context.menu" && surface !== "contextMenu") {
+      return json({ error: "Not found" }, 404, origin, log);
+    }
     const safeContext: Record<string, unknown> = {};
     for (const key of ["questionRef", "packUid", "cardId", "cohortId", "semesterId"]) {
-      if (typeof context[key] === "string" && /^[\w.:/-]{1,256}$/.test(context[key])) safeContext[key] = context[key];
+      if (typeof context[key] === "string" && /^[\w.:/-]{1,256}$/.test(context[key] as string)) safeContext[key] = context[key];
     }
-    await auditLog(env, userId, "plugin_action", pluginId, { actionId: action.id, kind: action.kind, ...safeContext }, log);
+    // Selected text rides only to this plugin's own webhook, only when the
+    // student clicked its context-menu item, capped, and never into audit.
+    const selection = surface === "contextMenu" && typeof context.selection === "string"
+      && consentedPermissions(row).includes("ui.contextSelection")
+      ? context.selection.slice(0, 1000) : "";
+    const auditContext = { ...safeContext, ...(surface ? { surface } : {}) };
+    await auditLog(env, userId, "plugin_action", pluginId, { actionId: action.id, kind: action.kind, ...auditContext }, log);
+    if (action.kind === "progress") {
+      if (!consentedPermissions(row).includes("progress.write")) {
+        return json({ error: "Not found" }, 404, origin, log);
+      }
+      const uid = typeof safeContext.packUid === "string" ? safeContext.packUid : "";
+      const qid = typeof safeContext.questionRef === "string" ? safeContext.questionRef : "";
+      if (!uid || !qid) {
+        return json({ error: "This action needs a question in context", code: "needs_question_context" }, 400, origin, log);
+      }
+      const mode = action.target ?? "";
+      let result;
+      try {
+        result = await writeProgress([{
+          uid, qid,
+          op: mode === "review" ? "recordReview" : mode.startsWith("dismiss") || mode === "undismiss" ? "setDismissed" : "setFlagged",
+          value: mode === "flag" || mode === "dismiss",
+        }]);
+      } catch (error: any) {
+        if (error?.code === "exam_progress_forbidden") {
+          return json({ error: error.message, code: error.code }, 403, origin, log);
+        }
+        throw error;
+      }
+      await auditLog(env, userId, "plugin_progress_write", pluginId,
+        { written: result.written, writeId: result.writeId, viaAction: action.id }, log);
+      return json({ ok: true, kind: action.kind, written: result.written }, 200, origin, log);
+    }
     if (action.kind === "webhook") {
       const event = action.target as PluginEvent;
       if (!manifest.contributes.webhookEvents.includes(event)) return json({ error: "Not found" }, 404, origin, log);
-      const queued = await emitPluginEvent(env, userId, event, { pluginId, actionId: action.id, ...safeContext }, ctx.waitUntil, { onlyPluginId: pluginId });
+      const queued = await emitPluginEvent(env, userId, event,
+        { pluginId, actionId: action.id, ...safeContext, ...(selection ? { selection } : {}) },
+        ctx.waitUntil, { onlyPluginId: pluginId });
       return json({ ok: true, kind: action.kind, queued }, 200, origin, log);
     }
     ctx.waitUntil(emitPluginEvent(env, userId, "plugin.action", { pluginId, actionId: action.id, ...safeContext }, undefined, { onlyPluginId: pluginId }));

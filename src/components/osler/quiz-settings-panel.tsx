@@ -48,6 +48,8 @@ import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import type {
   QuestionAlign,
 } from "@/lib/osler/storage";
+import { localizedText, usePluginSurfaces } from "@/lib/osler/plugins/surfaces";
+import { Blocks } from "lucide-react";
 
 const FONT_SIZE_MIN = 12;
 const FONT_SIZE_MAX = 24;
@@ -84,7 +86,8 @@ export function QuizSettingsPanel({
   examMode = false,
 }: QuizSettingsPanelProps) {
   const platform = usePlatform();
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
+  const pluginSurfaces = usePluginSurfaces();
   const { isDark, setVariant } = useOslerTheme();
   const { settings, update, reset } = useQuizSettings();
   const isPhone = platform.isPhone;
@@ -219,27 +222,52 @@ export function QuizSettingsPanel({
           >
             <div className="grid grid-cols-3 gap-2">
               <LayoutOption
-                active={settings.interfaceMode === "osler"}
-                onClick={() => { haptic("selection"); update({ interfaceMode: "osler" }); }}
+                active={settings.interfaceMode === "osler" && !settings.pluginQuizTheme}
+                onClick={() => { haptic("selection"); update({ interfaceMode: "osler", pluginQuizTheme: null }); }}
                 icon={BookOpenText}
                 label={t("qbank.settings.interfaceMode.osler")}
                 description={t("qbank.settings.interfaceMode.osler.desc")}
               />
               <LayoutOption
-                active={settings.interfaceMode === "urworld"}
-                onClick={() => { haptic("selection"); update({ interfaceMode: "urworld" }); }}
+                active={settings.interfaceMode === "urworld" && !settings.pluginQuizTheme}
+                onClick={() => { haptic("selection"); update({ interfaceMode: "urworld", pluginQuizTheme: null }); }}
                 icon={GraduationCap}
                 label={t("qbank.settings.interfaceMode.urworld")}
                 description={t("qbank.settings.interfaceMode.urworld.desc")}
               />
               <LayoutOption
-                active={settings.interfaceMode === "nbme"}
-                onClick={() => { haptic("selection"); update({ interfaceMode: "nbme" }); }}
+                active={settings.interfaceMode === "nbme" && !settings.pluginQuizTheme}
+                onClick={() => { haptic("selection"); update({ interfaceMode: "nbme", pluginQuizTheme: null }); }}
                 icon={LayoutTemplate}
                 label={t("qbank.settings.interfaceMode.nbme")}
                 description={t("qbank.settings.interfaceMode.nbme.desc")}
               />
             </div>
+            {pluginSurfaces.quizThemes.length ? (
+              <div className="mt-3 space-y-2">
+                <div className="text-xs font-medium">{t("qbank.settings.pluginThemes")}</div>
+                <p className="text-xs text-muted-foreground">{t("qbank.settings.pluginThemes.desc")}</p>
+                <div className="grid grid-cols-1 gap-2.5">
+                  {pluginSurfaces.quizThemes.map((theme) => {
+                    const key = `${theme.pluginId}:${theme.id}`;
+                    return (
+                      <LayoutOption
+                        key={key}
+                        active={settings.pluginQuizTheme === key}
+                        onClick={() => {
+                          haptic("selection");
+                          update({ interfaceMode: theme.base, pluginQuizTheme: key });
+                        }}
+                        icon={Blocks}
+                        label={localizedText(theme.label, lang)}
+                        description={localizedText(theme.description, lang)
+                          || t("plugins.themeBy", { name: localizedText(theme.pluginName, lang) })}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
           </Section>
         </div>
         )}

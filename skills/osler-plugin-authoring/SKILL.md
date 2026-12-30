@@ -5,7 +5,9 @@ description: Create, validate, publish, install, update or debug an Osler plugin
 
 # Osler plugin authoring
 
-Canonical contract: [`docs/plugins.md`](../../docs/plugins.md) — read it
+Step-by-step guide with per-surface templates:
+[`docs/plugin-authoring.md`](../../docs/plugin-authoring.md). Canonical
+contract: [`docs/plugins.md`](../../docs/plugins.md) — read it
 first; it wins over this skill, and the Worker code
 (`cloudflare/worker/src/plugin-platform.ts`, `plugins.ts`, `anki.ts`)
 wins over both. Schemas: `docs/examples/plugins/manifest.schema.json`,
@@ -14,10 +16,18 @@ wins over both. Schemas: `docs/examples/plugins/manifest.schema.json`,
 
 ## Rules that bite
 
-- No plugin code runs in Osler. Declarative Tier 1 + webhook Tier 0 only.
-  Do not promise declared-only surfaces: `export.content`,
-  `import.content`, `notifications.send`, `ai.provider`; slots other
-  than `settings.sections` (question/flashcard context is Anki-only);
+- No plugin code runs in Osler. Declarative Tier 1 + webhook Tier 0 only;
+  no JS/HTML/CSS/SVG/iframe/font/image URL/selector/template anywhere.
+  Live surfaces: settings modal + pages, navigation page (≤1), search
+  items (≤10), context menu (≤3; selection needs `ui.contextSelection` +
+  per-send preview), dashboard card (≤1, opt-in hidden), quiz theme
+  (≤5, numeric OKLCH + layout enums, contrast-validated, never
+  auto-applied), progress read (aggregate-first) and progress write
+  (separate permission/checkbox, semantic ops only, audited/undoable,
+  never correctness/exam). Do not promise declared-only surfaces:
+  `export.content`, `import.content`, `notifications.send`,
+  `ai.provider`; action slots other than `settings.sections` /
+  `context.menu` (question/flashcard context is Anki-only);
   `content.published` / `user.registered` events; offline
   cache/queue/crdt; settings/data consumption by the maker (no token
   API, session-only routes, no MCP).
@@ -32,22 +42,32 @@ wins over both. Schemas: `docs/examples/plugins/manifest.schema.json`,
 
 ```bash
 npm run plugin:init -- my-plugin --id com.example.my-plugin --name "My plugin"
+#   or one surface: --surface quiz-theme|search|context-menu|dashboard|navigation|progress|webhook|page
 # edit manifest.json (EN+AR, real domains, minimal permissions)
+node scripts/validate-plugin-manifest.mjs my-plugin/manifest.json
+# local ZIP (manifest.json + README + LICENSE only, <=512 KiB):
+npm run plugin:pack -- my-plugin/manifest.json --zip my-plugin.zip --readme my-plugin/README.md
+# or GitHub source with updates:
 npm run plugin:pack -- my-plugin/manifest.json --index my-plugin/index.json \
   --manifest-url https://raw.githubusercontent.com/YOU/REPO/main/manifest.json
-node scripts/validate-plugin-manifest.mjs my-plugin/manifest.json --index my-plugin/index.json
-# push to GitHub; student adds the raw index URL in Settings -> Plugins
+# student drops the ZIP (review opens, never auto-installs) or adds the
+# raw index URL in Settings -> Plugins
 ```
 
 Re-pack after every manifest edit (sha256 = exact bytes) and bump
 `version`; same-version changes/downgrades and any security-relevant
-diff park for student approval. No local/sideload install exists.
+diff park for student approval. Local installs never auto-update
+(update = drop a newer file, carry-over diff consent every time) and
+show honest provenance (`Local file: name.zip`, community).
 
 ## Verify before claiming done
 
 Validator green on manifest+index; receiver verifies HMAC over
 `<timestamp>.<rawBody>` (constant-time, stale-timestamp rejection);
-consent card matches the manifest (permissions/domains/license/source);
-test webhook + action deliver; update parks or applies as documented in
+consent card matches the manifest (permissions/domains/license/source/
+surfaces, progress-write checkbox); every declared surface checked as a
+student (search, context menu, dashboard settings, navigation, quiz
+settings, settings modal toggles); test webhook + action deliver;
+update parks or applies as documented in
 `docs/plugins.md` §Source index. Never touch `main`/production or the
 live student instance for plugin testing — local/TEST only.

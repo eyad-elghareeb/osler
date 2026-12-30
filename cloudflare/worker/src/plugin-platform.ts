@@ -28,6 +28,14 @@ export const PLUGIN_PERMISSIONS = [
   "plugin.settings",
   "ui.action",
   "ui.page",
+  "ui.search",
+  "ui.contextMenu",
+  "ui.dashboard",
+  "ui.navigation",
+  "progress.read",
+  "progress.write",
+  "ui.quizTheme",
+  "ui.contextSelection",
   "network.declared",
   "webhooks.send",
   "notifications.send",
@@ -46,6 +54,7 @@ export const PLUGIN_SLOTS = [
   "admin.cohortTabs",
   "floating.widgets",
   "notes.actions",
+  "context.menu",
 ] as const;
 
 /** Host-rendered surfaces a `widget` action may name, and the slot each
@@ -78,7 +87,7 @@ export interface PluginAction {
   slot: PluginSlot;
   label: LocalizedText;
   description?: LocalizedText;
-  kind: "page" | "link" | "webhook" | "anki-export" | "widget";
+  kind: "page" | "link" | "webhook" | "anki-export" | "widget" | "progress";
   /** Page id for kind=page, https URL for kind=link, event for kind=webhook,
    *  host widget id for kind=widget (host-rendered, first-party only in
    *  practice: external manifests cannot claim the osler. namespace). */
@@ -100,6 +109,61 @@ export interface PluginPage {
   label: LocalizedText;
   description?: LocalizedText;
   blocks: PluginPageBlock[];
+  /** Show this page in the host navigation (desktop nav + Learn hub).
+   *  Requires ui.navigation; at most 3 navigation pages per plugin and
+   *  the host shows at most 3 across all plugins. */
+  navigation?: boolean;
+}
+
+/** One host-rendered global-search entry. Selecting it runs the referenced
+ *  declarative action (page/link/webhook) — never plugin code. */
+export interface PluginSearchItem {
+  id: string;
+  label: LocalizedText;
+  description?: LocalizedText;
+  keywords?: { en: string[]; ar: string[] };
+  actionId: string;
+}
+
+/** One host-rendered dashboard card (text/list + optional action button).
+ *  The student can hide/reorder it in Settings -> Dashboard. */
+export interface PluginDashboardCard {
+  id: string;
+  title: LocalizedText;
+  body?: LocalizedText;
+  items?: LocalizedText[];
+  actionId?: string;
+  /** "progress-summary" renders the student's own live progress totals
+   *  (host-computed, requires progress.read) under the static text. */
+  source?: "progress-summary";
+}
+
+/** One declarative quiz-player theme: host-mapped colour tokens + layout
+ *  enums only. No CSS, no code, no hiding controls — the host renders the
+ *  same session (answer isolation, tutor/exam rules unchanged) with these
+ *  tokens. Colours are #rrggbb and text/background must pass WCAG AA
+ *  contrast (4.5:1) at validation time. */
+/** Numeric OKLCH colour: l 0-1, c 0-0.4, h 0-360. Numbers only — a theme
+ *  can never smuggle a CSS string, url() or selector into the host. */
+export interface OklchToken { l: number; c: number; h: number }
+
+export interface PluginQuizTheme {
+  id: string;
+  label: LocalizedText;
+  description?: LocalizedText;
+  base: "osler" | "urworld";
+  tokens: {
+    background?: OklchToken; surface?: OklchToken; text?: OklchToken; mutedText?: OklchToken;
+    accent?: OklchToken; border?: OklchToken; correct?: OklchToken; incorrect?: OklchToken;
+  };
+  layout: {
+    density: "compact" | "comfortable" | "spacious";
+    choices: "stacked" | "grid";
+    width: "narrow" | "standard" | "wide";
+    header: "standard" | "minimal" | "prominent";
+    font: "system" | "serif" | "sans" | "mono";
+    radius: "none" | "small" | "medium" | "large";
+  };
 }
 
 export interface PluginSettingField {
@@ -136,6 +200,9 @@ export interface PluginManifest {
     exporters: string[];
     settings: PluginSettingField[];
     webhookEvents: PluginEvent[];
+    searchItems: PluginSearchItem[];
+    dashboardCards: PluginDashboardCard[];
+    quizThemes: PluginQuizTheme[];
   };
 }
 
@@ -461,7 +528,7 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
         if (!PLUGIN_ID_RE.test(actionId)) errors.push(`contributes.actions[${i}].id is invalid`);
         const slot = PLUGIN_SLOTS.includes(entry.slot as PluginSlot) ? (entry.slot as PluginSlot) : null;
         if (!slot) errors.push(`contributes.actions[${i}].slot is unknown`);
-        const kind = ["page", "link", "webhook", "anki-export", "widget"].includes(String(entry.kind))
+        const kind = ["page", "link", "webhook", "anki-export", "widget", "progress"].includes(String(entry.kind))
           ? (entry.kind as PluginAction["kind"])
           : null;
         if (!kind) errors.push(`contributes.actions[${i}].kind is unknown`);
@@ -484,6 +551,9 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
         // built in and never pass through an external source.
         if (kind === "widget" && !id.startsWith("osler.")) {
           errors.push(`contributes.actions[${i}] is a widget; host widgets are reserved for official osler.* plugins`);
+        }
+        if (kind === "progress" && !["flag", "unflag", "dismiss", "undismiss", "review"].includes(target ?? "")) {
+          errors.push(`contributes.actions[${i}].target must be flag, unflag, dismiss, undismiss or review for kind progress`);
         }
         if ((kind === "page" || kind === "webhook") && !target) {
           errors.push(`contributes.actions[${i}].target is required for kind ${kind}`);
@@ -545,9 +615,13 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
             });
           });
         }
+        if (entry.navigation !== undefined && typeof entry.navigation !== "boolean") {
+          errors.push(`contributes.pages[${i}].navigation must be true or false`);
+        }
         pages.push({
           id: pageId,
           path,
+          navigation: entry.navigation === true,
           label: localized(entry.label, `contributes.pages[${i}].label`, errors),
           description: optionalLocalized(entry.description, `contributes.pages[${i}].description`, errors),
           blocks,
@@ -576,6 +650,13 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
           ? (entry.type as PluginSettingField["type"])
           : null;
         if (!type) errors.push(`contributes.settings[${i}].type is unknown`);
+        // Credential-phishing guard: a plugin setting must never ask for
+        // the student's Osler password, a one-time code, or payment/ID
+        // credentials. Labels/descriptions in either language.
+        const labelText = `${isRecord(entry.label) ? `${entry.label.en ?? ""} ${entry.label.ar ?? ""}` : ""} ${isRecord(entry.description) ? `${entry.description.en ?? ""} ${entry.description.ar ?? ""}` : ""}`.toLowerCase();
+        if (/password|passcode|one[- ]?time (code|password)|verification code|\botp\b|credit card|debit card|\bcvv\b|bank account|social security|\bssn\b|national id|كلمة المرور|رمز التحقق|بطاقة ائتمان|حساب بنكي|الرقم القومي/.test(labelText)) {
+          errors.push(`contributes.settings[${i}] must not ask for passwords, one-time codes, or payment/ID credentials`);
+        }
         if (type === "secret" && entry.default !== undefined) {
           errors.push(`contributes.settings[${i}] is a secret field and must not carry a default`);
         }
@@ -630,6 +711,185 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
     }
   }
 
+  const searchItems: PluginSearchItem[] = [];
+  if (contributesRaw.searchItems !== undefined) {
+    if (!Array.isArray(contributesRaw.searchItems) || contributesRaw.searchItems.length > 10) {
+      errors.push("contributes.searchItems must be an array of at most 10 items");
+    } else {
+      contributesRaw.searchItems.forEach((entry, i) => {
+        if (!isRecord(entry)) { errors.push(`contributes.searchItems[${i}] must be an object`); return; }
+        const itemId = typeof entry.id === "string" ? entry.id.trim() : "";
+        if (!PLUGIN_ID_RE.test(itemId)) errors.push(`contributes.searchItems[${i}].id is invalid`);
+        const actionId = typeof entry.actionId === "string" ? entry.actionId.trim() : "";
+        if (!actionId) errors.push(`contributes.searchItems[${i}].actionId is required`);
+        let keywords: PluginSearchItem["keywords"];
+        if (entry.keywords !== undefined) {
+          if (!isRecord(entry.keywords)) {
+            errors.push(`contributes.searchItems[${i}].keywords must be {en: [], ar: []}`);
+          } else {
+            keywords = { en: [], ar: [] };
+            for (const lang of ["en", "ar"] as const) {
+              const list = entry.keywords[lang];
+              if (list === undefined) continue;
+              if (!Array.isArray(list) || list.length > 10
+                || list.some((k) => typeof k !== "string" || !k.trim() || k.trim().length > 64)) {
+                errors.push(`contributes.searchItems[${i}].keywords.${lang} must be at most 10 short strings`);
+              } else {
+                keywords[lang] = list.map((k) => (k as string).trim());
+              }
+            }
+          }
+        }
+        searchItems.push({
+          id: itemId,
+          label: localized(entry.label, `contributes.searchItems[${i}].label`, errors),
+          description: optionalLocalized(entry.description, `contributes.searchItems[${i}].description`, errors),
+          keywords, actionId,
+        });
+      });
+    }
+  }
+  if (new Set(searchItems.map((item) => item.id)).size !== searchItems.length) {
+    errors.push("contributes.searchItems must not repeat an id");
+  }
+
+  const dashboardCards: PluginDashboardCard[] = [];
+  if (contributesRaw.dashboardCards !== undefined) {
+    if (!Array.isArray(contributesRaw.dashboardCards) || contributesRaw.dashboardCards.length > 1) {
+      errors.push("contributes.dashboardCards must be an array of at most 1 card");
+    } else {
+      contributesRaw.dashboardCards.forEach((entry, i) => {
+        if (!isRecord(entry)) { errors.push(`contributes.dashboardCards[${i}] must be an object`); return; }
+        const cardId = typeof entry.id === "string" ? entry.id.trim() : "";
+        if (!PLUGIN_ID_RE.test(cardId)) errors.push(`contributes.dashboardCards[${i}].id is invalid`);
+        const actionId = typeof entry.actionId === "string" && entry.actionId.trim()
+          ? entry.actionId.trim() : undefined;
+        if (entry.actionId !== undefined && !actionId) {
+          errors.push(`contributes.dashboardCards[${i}].actionId is invalid`);
+        }
+        let items: LocalizedText[] | undefined;
+        if (entry.items !== undefined) {
+          if (!Array.isArray(entry.items) || entry.items.length > 10) {
+            errors.push(`contributes.dashboardCards[${i}].items must be an array of at most 10 entries`);
+          } else {
+            items = entry.items.map((item, j) =>
+              localized(item, `contributes.dashboardCards[${i}].items[${j}]`, errors));
+          }
+        }
+        if (entry.source !== undefined && entry.source !== "progress-summary") {
+          errors.push(`contributes.dashboardCards[${i}].source is unknown`);
+        }
+        dashboardCards.push({
+          id: cardId,
+          source: entry.source === "progress-summary" ? "progress-summary" : undefined,
+          title: localized(entry.title, `contributes.dashboardCards[${i}].title`, errors),
+          body: optionalLocalized(entry.body, `contributes.dashboardCards[${i}].body`, errors),
+          items, actionId,
+        });
+      });
+    }
+  }
+  if (new Set(dashboardCards.map((card) => card.id)).size !== dashboardCards.length) {
+    errors.push("contributes.dashboardCards must not repeat an id");
+  }
+
+  const quizThemes: PluginQuizTheme[] = [];
+  if (contributesRaw.quizThemes !== undefined) {
+    if (!Array.isArray(contributesRaw.quizThemes) || contributesRaw.quizThemes.length > 5) {
+      errors.push("contributes.quizThemes must be an array of at most 5 themes");
+    } else {
+      // OKLCH -> relative luminance (Ottosson matrices) for contrast.
+      const luminance = (t: OklchToken) => {
+        const hr = (t.h * Math.PI) / 180;
+        const a = t.c * Math.cos(hr);
+        const b = t.c * Math.sin(hr);
+        const l_ = t.l + 0.3963377774 * a + 0.2158037573 * b;
+        const m_ = t.l - 0.1055613458 * a - 0.0638541728 * b;
+        const s_ = t.l - 0.0894841775 * a - 1.291485548 * b;
+        const [lc, mc, sc] = [l_ ** 3, m_ ** 3, s_ ** 3];
+        const r = 4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc;
+        const g = -1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc;
+        const bl = -0.0041960863 * lc - 0.7034186147 * mc + 1.707614701 * sc;
+        const clamp = (v: number) => Math.min(1, Math.max(0, v));
+        return 0.2126 * clamp(r) + 0.7152 * clamp(g) + 0.0722 * clamp(bl);
+      };
+      const contrast = (a: OklchToken, b: OklchToken) => {
+        const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+        return (hi + 0.05) / (lo + 0.05);
+      };
+      contributesRaw.quizThemes.forEach((entry, i) => {
+        if (!isRecord(entry)) { errors.push(`contributes.quizThemes[${i}] must be an object`); return; }
+        const themeId = typeof entry.id === "string" ? entry.id.trim() : "";
+        if (!PLUGIN_ID_RE.test(themeId)) errors.push(`contributes.quizThemes[${i}].id is invalid`);
+        const base = entry.base === "urworld" ? "urworld" : entry.base === "osler" || entry.base === undefined ? "osler" : null;
+        if (!base) errors.push(`contributes.quizThemes[${i}].base must be osler or urworld`);
+        const tokens: PluginQuizTheme["tokens"] = {};
+        const TOKEN_KEYS = ["background", "surface", "text", "mutedText", "accent", "border", "correct", "incorrect"] as const;
+        if (entry.tokens !== undefined && !isRecord(entry.tokens)) {
+          errors.push(`contributes.quizThemes[${i}].tokens must be an object`);
+        } else if (isRecord(entry.tokens)) {
+          for (const key of Object.keys(entry.tokens)) {
+            if (!(TOKEN_KEYS as readonly string[]).includes(key)) {
+              errors.push(`contributes.quizThemes[${i}].tokens.${key} is unknown`);
+            }
+          }
+          for (const key of TOKEN_KEYS) {
+            const value = entry.tokens[key];
+            if (value === undefined) continue;
+            if (!isRecord(value)
+              || typeof value.l !== "number" || !(value.l >= 0 && value.l <= 1)
+              || typeof value.c !== "number" || !(value.c >= 0 && value.c <= 0.4)
+              || typeof value.h !== "number" || !(value.h >= 0 && value.h <= 360)) {
+              errors.push(`contributes.quizThemes[${i}].tokens.${key} must be numeric oklch {l:0-1, c:0-0.4, h:0-360}`);
+            } else {
+              tokens[key] = { l: value.l, c: value.c, h: value.h };
+            }
+          }
+        }
+        if (tokens.text && tokens.background && contrast(tokens.text, tokens.background) < 4.5) {
+          errors.push(`contributes.quizThemes[${i}] text/background contrast must be at least 4.5:1`);
+        }
+        if (tokens.text && tokens.surface && contrast(tokens.text, tokens.surface) < 4.5) {
+          errors.push(`contributes.quizThemes[${i}] text/surface contrast must be at least 4.5:1`);
+        }
+        if (tokens.accent && tokens.background && contrast(tokens.accent, tokens.background) < 3) {
+          errors.push(`contributes.quizThemes[${i}] accent/background contrast must be at least 3:1`);
+        }
+        const layoutRaw = isRecord(entry.layout) ? entry.layout : {};
+        const pick = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
+          const value = layoutRaw[key];
+          if (value === undefined) return fallback;
+          if (!allowed.includes(value as T)) {
+            errors.push(`contributes.quizThemes[${i}].layout.${key} must be one of ${allowed.join(", ")}`);
+            return fallback;
+          }
+          return value as T;
+        };
+        quizThemes.push({
+          id: themeId,
+          label: localized(entry.label, `contributes.quizThemes[${i}].label`, errors),
+          description: optionalLocalized(entry.description, `contributes.quizThemes[${i}].description`, errors),
+          base: base ?? "osler",
+          tokens,
+          layout: {
+            density: pick("density", ["compact", "comfortable", "spacious"] as const, "comfortable"),
+            choices: pick("choices", ["stacked", "grid"] as const, "stacked"),
+            width: pick("width", ["narrow", "standard", "wide"] as const, "standard"),
+            header: pick("header", ["standard", "minimal", "prominent"] as const, "standard"),
+            font: pick("font", ["system", "serif", "sans", "mono"] as const, "system"),
+            radius: pick("radius", ["none", "small", "medium", "large"] as const, "medium"),
+          },
+        });
+      });
+    }
+  }
+  if (new Set(quizThemes.map((theme) => theme.id)).size !== quizThemes.length) {
+    errors.push("contributes.quizThemes must not repeat an id");
+  }
+  if (quizThemes.length && !permissions.includes("ui.quizTheme")) {
+    errors.push("contributes.quizThemes requires the ui.quizTheme permission");
+  }
+
   const exporters = Array.isArray(contributesRaw.exporters)
     ? [...new Set(contributesRaw.exporters.filter((e): e is string => typeof e === "string" && PLUGIN_ID_RE.test(e)))].slice(0, 20)
     : [];
@@ -654,6 +914,44 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
   if (actions.length && !permissions.includes("ui.action")) errors.push("contributes.actions requires the ui.action permission");
   if (pages.length && !permissions.includes("ui.page")) errors.push("contributes.pages requires the ui.page permission");
   if (settings.length && !permissions.includes("plugin.settings")) errors.push("contributes.settings requires the plugin.settings permission");
+  if (searchItems.length && !permissions.includes("ui.search")) errors.push("contributes.searchItems requires the ui.search permission");
+  if (dashboardCards.length && !permissions.includes("ui.dashboard")) errors.push("contributes.dashboardCards requires the ui.dashboard permission");
+  if (pages.some((pg) => pg.navigation) && !permissions.includes("ui.navigation")) {
+    errors.push("navigation pages require the ui.navigation permission");
+  }
+  if (pages.filter((pg) => pg.navigation).length > 1) {
+    errors.push("contributes.pages may mark at most 1 page for navigation");
+  }
+  if (dashboardCards.some((card) => card.source === "progress-summary") && !permissions.includes("progress.read")) {
+    errors.push("a progress-summary dashboard card requires the progress.read permission");
+  }
+  for (const action of actions) {
+    if (action.kind === "progress" && !permissions.includes("progress.write")) {
+      errors.push(`action ${action.id} writes progress and requires the progress.write permission`);
+    }
+  }
+  if (actions.filter((a) => a.slot === "context.menu").length > 3) {
+    errors.push("contributes.actions may place at most 3 actions in the context menu");
+  }
+  if (actions.some((a) => a.slot === "context.menu") && !permissions.includes("ui.contextMenu")) {
+    errors.push("context.menu actions require the ui.contextMenu permission");
+  }
+  for (const action of actions) {
+    if (action.slot === "context.menu" && !["page", "link", "webhook", "progress"].includes(action.kind)) {
+      errors.push(`action ${action.id} is in the context menu; only page, link, webhook and progress actions can run there`);
+    }
+  }
+  // Search/dashboard entries run a declared action through the host, so the
+  // target must exist and be a kind every surface can run identically.
+  const surfaceAction = (where: string, actionId: string) => {
+    const target = actions.find((a) => a.id === actionId);
+    if (!target) errors.push(`${where} references unknown action ${actionId}`);
+    else if (!["page", "link", "webhook", "progress"].includes(target.kind)) {
+      errors.push(`${where} action ${actionId} must be a page, link, webhook or progress action`);
+    }
+  };
+  for (const item of searchItems) surfaceAction(`search item ${item.id}`, item.actionId);
+  for (const card of dashboardCards) if (card.actionId) surfaceAction(`dashboard card ${card.id}`, card.actionId);
   if (exporters.includes("anki") && !permissions.includes("export.anki")) errors.push("the anki exporter requires the export.anki permission");
   for (const exporter of exporters) {
     if (exporter !== "anki") errors.push(`unknown exporter: ${exporter} (only "anki" exists)`);
@@ -675,7 +973,7 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
       id, version, apiVersion: PLUGIN_API_VERSION, name, description, author, license,
       homepage, repository, trust: trust!, permissions, networkDomains,
       offline: { mode: offlineMode! }, storageQuotaBytes,
-      contributes: { actions, pages, exporters, settings, webhookEvents },
+      contributes: { actions, pages, exporters, settings, webhookEvents, searchItems, dashboardCards, quizThemes },
     },
   };
 }
@@ -759,6 +1057,9 @@ export function pluginUpdateReasons(
   if (stable(before.contributes.pages) !== stable(after.contributes.pages)) reasons.push("pages");
   if (stable(before.contributes.settings) !== stable(after.contributes.settings)) reasons.push("settings");
   if (stable(before.contributes.exporters) !== stable(after.contributes.exporters)) reasons.push("exporters");
+  if (stable(before.contributes.searchItems ?? []) !== stable(after.contributes.searchItems ?? [])) reasons.push("search_items");
+  if (stable(before.contributes.dashboardCards ?? []) !== stable(after.contributes.dashboardCards ?? [])) reasons.push("dashboard_cards");
+  if (stable(before.contributes.quizThemes ?? []) !== stable(after.contributes.quizThemes ?? [])) reasons.push("quiz_themes");
   if (before.author !== after.author) reasons.push("author");
   if (before.license !== after.license) reasons.push("license");
   if ((before.homepage ?? "") !== (after.homepage ?? "")) reasons.push("homepage");
@@ -881,6 +1182,9 @@ export const OFFICIAL_PLUGINS: PluginManifest[] = [
       exporters: ["anki"],
       settings: [],
       webhookEvents: [],
+      searchItems: [],
+      dashboardCards: [],
+      quizThemes: [],
     },
   },
   {
@@ -920,6 +1224,9 @@ export const OFFICIAL_PLUGINS: PluginManifest[] = [
       exporters: [],
       settings: [],
       webhookEvents: [...PLUGIN_EVENTS],
+      searchItems: [],
+      dashboardCards: [],
+      quizThemes: [],
     },
   },
   {
@@ -958,6 +1265,9 @@ export const OFFICIAL_PLUGINS: PluginManifest[] = [
         { key: "notify", type: "boolean", label: { en: "Notify when a phase ends", ar: "نبّهني لما المرحلة تخلص" }, default: true },
       ],
       webhookEvents: [],
+      searchItems: [],
+      dashboardCards: [],
+      quizThemes: [],
     },
   },
   {
@@ -994,6 +1304,9 @@ export const OFFICIAL_PLUGINS: PluginManifest[] = [
       exporters: [],
       settings: [],
       webhookEvents: [],
+      searchItems: [],
+      dashboardCards: [],
+      quizThemes: [],
     },
   },
 ];

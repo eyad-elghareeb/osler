@@ -5,7 +5,7 @@ export interface PluginAction {
   slot: string;
   label: LocalizedText;
   description?: LocalizedText;
-  kind: "page" | "link" | "webhook" | "anki-export" | "widget";
+  kind: "page" | "link" | "webhook" | "anki-export" | "widget" | "progress";
   target?: string;
   destructive?: boolean;
   pluginId?: string;
@@ -25,7 +25,65 @@ export interface PluginPage {
   label: LocalizedText;
   description?: LocalizedText;
   blocks: PluginPageBlock[];
+  navigation?: boolean;
   pluginId?: string;
+}
+
+export interface PluginSearchItem {
+  id: string;
+  label: LocalizedText;
+  description?: LocalizedText;
+  keywords?: { en: string[]; ar: string[] };
+  actionId: string;
+  pluginId?: string;
+  pluginName?: LocalizedText;
+}
+
+export interface PluginDashboardCard {
+  id: string;
+  title: LocalizedText;
+  body?: LocalizedText;
+  items?: LocalizedText[];
+  actionId?: string;
+  source?: "progress-summary";
+  pluginId?: string;
+  pluginName?: LocalizedText;
+}
+
+export interface OklchToken { l: number; c: number; h: number }
+
+export interface PluginQuizTheme {
+  id: string;
+  label: LocalizedText;
+  description?: LocalizedText;
+  base: "osler" | "urworld";
+  tokens: {
+    background?: OklchToken; surface?: OklchToken; text?: OklchToken; mutedText?: OklchToken;
+    accent?: OklchToken; border?: OklchToken; correct?: OklchToken; incorrect?: OklchToken;
+  };
+  layout: {
+    density: "compact" | "comfortable" | "spacious";
+    choices: "stacked" | "grid";
+    width: "narrow" | "standard" | "wide";
+    header: "standard" | "minimal" | "prominent";
+    font: "system" | "serif" | "sans" | "mono";
+    radius: "none" | "small" | "medium" | "large";
+  };
+  pluginId?: string;
+  pluginName?: LocalizedText;
+}
+
+export interface PluginSurfaceToggles {
+  search: boolean; contextMenu: boolean; dashboard: boolean;
+  navigation: boolean; quizTheme: boolean;
+}
+
+export interface PluginNavigationPage {
+  pluginId: string;
+  pluginName: LocalizedText;
+  pageId: string;
+  label: LocalizedText;
+  description?: LocalizedText;
 }
 
 export interface PluginSettingField {
@@ -61,6 +119,9 @@ export interface PluginManifest {
     exporters: string[];
     settings: PluginSettingField[];
     webhookEvents: string[];
+    searchItems: PluginSearchItem[];
+    dashboardCards: PluginDashboardCard[];
+    quizThemes: PluginQuizTheme[];
   };
 }
 
@@ -86,6 +147,8 @@ export interface PluginInstall {
     reasons: string[];
     manifest: PluginManifest;
   } | null;
+  surfaces: PluginSurfaceToggles;
+  localFileName: string | null;
   installedAt: number;
   updatedAt: number;
 }
@@ -114,12 +177,23 @@ export interface PluginsState {
   installs: PluginInstall[];
   actions: PluginAction[];
   pages: PluginPage[];
+  searchItems: PluginSearchItem[];
+  dashboardCards: PluginDashboardCard[];
+  navigationPages: PluginNavigationPage[];
+  quizThemes: PluginQuizTheme[];
   extensionPoints: string[];
   permissions: string[];
   events: string[];
 }
 
 export interface CatalogEntry {
+  sourceKind?: "local";
+  fileName?: string;
+  packageFiles?: Array<{ path: string; bytes: number }>;
+  updateReasons?: string[];
+  addedPermissions?: string[];
+  trustAllowed?: boolean;
+  revoked?: boolean;
   existingInstall?: {
     sourceId: string; sourceUrl: string | null; version: string;
     enabled: boolean; sameSource: boolean;

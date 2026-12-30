@@ -203,3 +203,59 @@ export function clearAnkiLink(): void {
 export function ankiExportVisible(): boolean {
   return true;
 }
+
+/* ── Local file install ──────────────────────────────────────────────────
+ * The browser extracted the ZIP/manifest; the Worker re-validated it and
+ * pinned consent to manifestHash. Install re-sends the previewed manifest
+ * so the server can refuse any swap between review and install. */
+export function previewLocalPlugin(input: {
+  fileName: string;
+  manifest: unknown;
+}): Promise<CatalogEntry & { trustAllowed: boolean; revoked: boolean }> {
+  return cloudApiRequest("/v1/plugins/local/preview", jsonInit("POST", input));
+}
+export function installLocalPlugin(
+  entry: CatalogEntry,
+  options: { confirmCarryover?: boolean; confirmUpdate?: boolean; confirmProgressWrite?: boolean } = {},
+): Promise<{ install: unknown }> {
+  return changed(cloudApiRequest("/v1/plugins/local/install", jsonInit("POST", {
+    fileName: entry.fileName,
+    manifest: entry.manifest,
+    manifestHash: entry.manifestHash,
+    acceptedPermissions: entry.manifest.permissions,
+    confirmCarryover: options.confirmCarryover === true,
+    confirmUpdate: options.confirmUpdate === true,
+    confirmProgressWrite: options.confirmProgressWrite === true,
+  })));
+}
+export function setPluginSurfaces(
+  pluginId: string,
+  surfaces: Partial<{ search: boolean; contextMenu: boolean; dashboard: boolean; navigation: boolean; quizTheme: boolean }>,
+): Promise<{ install: unknown }> {
+  return changed(cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/surfaces`,
+    jsonInit("PATCH", surfaces)));
+}
+
+/* ── Student progress ────────────────────────────────────────────────────
+ * progress.read and progress.write are separate consents. Read returns
+ * the student's own QBank records (scoped, capped, no content bodies);
+ * write is capped, audited and undoable. */
+export interface PluginProgressSummary { attempted: number; correct: number; flagged: number }
+export function readPluginProgress(pluginId: string, options: { records?: boolean; limit?: number } = {}): Promise<{
+  summary: PluginProgressSummary;
+  records: Array<{ uid: string; qid: string; correct: boolean; flagged: boolean; attempts: number; timestamp: number }>;
+}> {
+  const params = new URLSearchParams();
+  if (options.records) {
+    params.set("records", "1");
+    params.set("limit", String(options.limit ?? 50));
+  }
+  const qs = params.toString();
+  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/progress${qs ? `?${qs}` : ""}`);
+}
+/** Semantic host ops only — a plugin cannot assert correctness, attempts
+ *  or timestamps. `confirm` is the student's explicit confirmation. */
+export function undoPluginProgress(pluginId: string): Promise<{ restored: number }> {
+  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/progress/undo`,
+    jsonInit("POST", {}));
+}

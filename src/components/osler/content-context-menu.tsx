@@ -36,7 +36,7 @@
 import { useEscapeLayer } from "@/lib/osler/escape-stack";
 import * as React from "react";
 import { m as Motion, AnimatePresence } from "framer-motion";
-import { Copy, Link2, Share2, FileDown, Download, Languages, X, Loader2 } from "lucide-react";
+import { Copy, Link2, Share2, FileDown, Download, Languages, X, Loader2, Blocks } from "lucide-react";
 import { useI18n } from "./i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { useContentCache } from "@/hooks/use-content-cache";
@@ -53,6 +53,8 @@ import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { getPaidState, usePaidProtection } from "@/lib/osler/paid-protection";
 import { streamInstanceChat } from "@/lib/osler/ai-instance";
 import { TRANSLATE_MAX_CHARS, translateMessages, translateTargetFor, type TranslateTarget } from "@/lib/osler/translate-selection";
+import { localizedText, runSurfaceAction, usePluginSurfaces } from "@/lib/osler/plugins/surfaces";
+import { useOslerRouter } from "@/lib/osler/navigation";
 
 /** Keeps the native menu alive for editing surfaces and explicit opt-outs. */
 function shouldKeepNativeMenu(target: EventTarget | null): boolean {
@@ -96,7 +98,14 @@ async function resolveExportNode(uid: string): Promise<ContentTreeNode | null> {
 }
 
 export function ContentContextMenu() {
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
+  const { navigate } = useOslerRouter();
+  const pluginSurfaces = usePluginSurfaces();
+  // Selection preview: a webhook item that would receive the selected text
+  // first turns into an explicit send/cancel row. Nothing is sent on the
+  // first click, and the server drops the selection unless the student
+  // consented to ui.contextSelection for that plugin.
+  const [confirmSelection, setConfirmSelection] = React.useState<string | null>(null);
   const { toast } = useToast();
   const [open, setOpen] = React.useState(false);
   const [pos, setPos] = React.useState({ x: 0, y: 0 });
@@ -134,6 +143,7 @@ export function ContentContextMenu() {
   const close = React.useCallback(() => {
     openRef.current = false;
     resolveRef.current += 1;
+    setConfirmSelection(null);
     setOpen(false);
   }, []);
 
@@ -365,7 +375,7 @@ export function ContentContextMenu() {
       const y = Math.max(8, Math.min(p.y, window.innerHeight - rect.height - 8));
       return x === p.x && y === p.y ? p : { x, y };
     });
-  }, [open, downloadNode, hasSelection]);
+  }, [open, downloadNode, hasSelection, pluginSurfaces.actions, confirmSelection]);
 
   const runAction = async (action: () => Promise<void> | void, successKey?: StringKey) => {
     close();
@@ -492,6 +502,34 @@ export function ContentContextMenu() {
   const canExportPdf = !!article?.requestExportPdf || !!exportUid;
   const isFolderDownload = !!downloadNode && downloadNode.items.length > 0;
 
+  const pluginItems = pluginSurfaces.actions
+    .filter((action) => action.slot === "context.menu" && action.pluginId)
+    .slice(0, 3);
+  const runPluginItem = (action: (typeof pluginItems)[number]) => {
+    const selection = selectionTextRef.current.trim();
+    const key = `${action.pluginId}:${action.id}`;
+    if (action.kind === "webhook" && selection && confirmSelection !== key) {
+      setConfirmSelection(key);
+      return;
+    }
+    close();
+    void (async () => {
+      try {
+        const result = await runSurfaceAction(action.pluginId!, action.id, {
+          surface: "contextMenu",
+          selection: selection || undefined,
+          packUid: exportUid ?? undefined,
+          confirm: action.destructive === true,
+        });
+        if (result.kind === "page") navigate("plugin-page", { plugin: result.pluginId, pluginPage: result.pageId });
+        else if (result.kind === "link") window.open(result.href, "_blank", "noopener,noreferrer");
+        else toast({ title: t(result.kind === "progress" ? "plugins.progressDone" : "plugins.actionQueued") });
+      } catch {
+        toast({ title: t("plugins.failed"), variant: "destructive" });
+      }
+    })();
+  };
+
   const items: Array<{
     key: string;
     label: string;
@@ -533,7 +571,7 @@ export function ContentContextMenu() {
   return (
     <>
     <AnimatePresence>
-      {open && visibleItems.length > 0 && (
+      {open && (visibleItems.length > 0 || pluginItems.length > 0) && (
         <Motion.div
           ref={menuRef}
           initial={{ opacity: 0, scale: 0.96 }}
@@ -565,6 +603,36 @@ export function ContentContextMenu() {
               <span className="min-w-0 flex-1 truncate">{item.label}</span>
             </button>
           ))}
+          {pluginItems.length ? (
+            <>
+              <div role="separator" className="my-1 border-t border-border" />
+              {pluginItems.map((action) => {
+                const key = `${action.pluginId}:${action.id}`;
+                const confirming = confirmSelection === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { haptic("light"); runPluginItem(action); }}
+                    className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-3 text-start text-sm text-foreground transition-colors osler-touch-target hover:bg-primary/10 hover:text-primary-bright focus-visible:bg-primary/10 focus-visible:text-primary-bright focus-visible:outline-none"
+                  >
+                    <Blocks className="size-4 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate">
+                      {confirming
+                        ? t("plugins.selectionConfirm", { name: localizedText(action.label, lang) })
+                        : localizedText(action.label, lang)}
+                    </span>
+                    {confirming ? (
+                      <span className="shrink-0 text-xs font-medium text-primary-bright">
+                        {t("plugins.selectionSend")}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </>
+          ) : null}
         </Motion.div>
       )}
     </AnimatePresence>

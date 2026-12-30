@@ -18,6 +18,7 @@ import {
   Search,
   Settings as SettingsIcon,
   GraduationCap,
+  Blocks,
   Cloud,
   ShieldCheck,
 } from "lucide-react";
@@ -59,6 +60,7 @@ import { PwaInstallButton } from "./pwa-install-button";
 import { LightboxProvider } from "./lightbox-provider";
 import { ContentContextMenu } from "./content-context-menu";
 import { PomodoroWidget } from "./plugins/pomodoro-widget";
+import { localizedText, usePluginSurfaces } from "@/lib/osler/plugins/surfaces";
 import { ShortcutCheatsheet } from "@/components/osler/shortcut-cheatsheet";
 import { SwipeableSheetContent } from "./ui-primitives";
 import type { SearchResult } from "@/lib/osler/search";
@@ -93,6 +95,7 @@ export type OslerView =
   | "study-tracker"
   | "notes"
   | "profile"
+  | "plugin-page"
   | "settings";
 
 /**
@@ -131,6 +134,7 @@ const VIEW_TITLE_KEY: Record<OslerView, StringKey> = {
   "study-tracker": "studyTracker.title",
   notes: "qbank.notes.title",
   profile: "nav.profile",
+  "plugin-page": "nav.plugins",
   settings: "nav.settings",
 };
 
@@ -185,7 +189,8 @@ interface AppShellProps {
 
 export function AppShell({ children }: AppShellProps) {
   const { theme, isDark, toggleTheme } = useOslerTheme();
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
+  const pluginSurfaces = usePluginSurfaces();
   const isMobile = useIsMobile();
   const immersive = useImmersiveMode();
   const { username, cloudSession: sessionContextCloudSession, logout } = useOslerSession();
@@ -553,6 +558,18 @@ export function AppShell({ children }: AppShellProps) {
       case "nav":
         navigate(r.payload.view as OslerView);
         return;
+      case "plugin": {
+        try {
+          const { runSurfaceAction } = await import("@/lib/osler/plugins/surfaces");
+          const result = await runSurfaceAction(r.payload.pluginId, r.payload.actionId, { surface: "search" });
+          if (result.kind === "page") navigate("plugin-page", { plugin: result.pluginId, pluginPage: result.pageId });
+          else if (result.kind === "link") window.open(result.href, "_blank", "noopener,noreferrer");
+          else toast({ title: t(result.kind === "progress" ? "plugins.progressDone" : "plugins.actionQueued") });
+        } catch {
+          toast({ title: t("plugins.failed"), variant: "destructive" });
+        }
+        return;
+      }
     }
   }, [navigate]);
 
@@ -676,6 +693,38 @@ export function AppShell({ children }: AppShellProps) {
                 label={t("nav.learn")}
                 layoutId="nav-active"
               />
+              {pluginSurfaces.navigationPages.length ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      className="flex h-9 items-center gap-1.5 rounded-md px-2.5 text-sm text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      aria-label={t("nav.plugins")}
+                    >
+                      <Blocks className="size-4" />
+                      <span className="hidden xl:inline">{t("nav.plugins")}</span>
+                      <ChevronDown className="size-3.5" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    <DropdownMenuLabel>{t("nav.plugins")}</DropdownMenuLabel>
+                    <DropdownMenuSeparator />
+                    {pluginSurfaces.navigationPages.map((page) => (
+                      <DropdownMenuItem
+                        key={`${page.pluginId}:${page.pageId}`}
+                        onSelect={() => navigate("plugin-page", { plugin: page.pluginId, pluginPage: page.pageId })}
+                      >
+                        <span className="min-w-0">
+                          <span className="block truncate">{localizedText(page.label, lang)}</span>
+                          <span className="block truncate text-xs text-muted-foreground">
+                            {localizedText(page.pluginName, lang)}
+                          </span>
+                        </span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : null}
             </nav>
           </div>
 
