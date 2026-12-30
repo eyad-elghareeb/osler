@@ -27,8 +27,8 @@ const check = (name, condition, detail) => {
 
 // Comments blanked in both languages: a className or a CSS rule commented
 // out during a refactor must not keep satisfying these checks.
-const view = stripComments(fs.readFileSync("src/components/osler/qbank/urworld/urworld-view.tsx", "utf8"));
-const css = stripCssComments(fs.readFileSync("src/components/osler/qbank/urworld/urworld.css", "utf8"));
+const view = stripComments(fs.readFileSync("plugins/urworld/src/urworld-view.tsx", "utf8"));
+const css = stripCssComments(fs.readFileSync("plugins/urworld/src/urworld.css", "utf8"));
 const quiz = stripComments(fs.readFileSync("src/components/osler/qbank/quiz-view.tsx", "utf8"));
 
 // The bar element itself.

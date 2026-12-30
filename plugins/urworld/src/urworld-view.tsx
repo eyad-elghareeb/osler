@@ -15,11 +15,11 @@ import { sessionIsExamMode, settingLockedDuringExam } from "@/lib/osler/exam-set
 import * as React from "react";
 import { ArrowLeft, BarChart3, Clock3, CalendarDays, LayoutTemplate, Moon, Contrast, Highlighter, List, Timer, Type, BookOpen, Zap, Forward, GraduationCap, Loader2 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
-import type { QuizView } from "../quiz-view";
-import { MarkdownContent } from "../markdown-content";
-import { questionAssetBase, questionTimeKey, choiceLetter, imageListOf, ContentImageFigure, multiSelectAnswer, questionIsMcq } from "../shared";
+import type { QuizView } from "@/components/osler/qbank/quiz-view";
+import { MarkdownContent } from "@/components/osler/qbank/markdown-content";
+import { questionAssetBase, questionTimeKey, choiceLetter, imageListOf, ContentImageFigure, multiSelectAnswer, questionIsMcq } from "@/components/osler/qbank/shared";
 import { rubricLabel } from "@/lib/osler/qbank-pool";
-import { questionIsAnswered, questionIsCorrect } from "../results-analytics";
+import { questionIsAnswered, questionIsCorrect } from "@/components/osler/qbank/results-analytics";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";

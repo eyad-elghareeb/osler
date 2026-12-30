@@ -742,6 +742,10 @@
           }
         }
       }
+    },
+    "defaultInstalled": {
+      "type": "boolean",
+      "description": "Official osler.* only: installed by default, disableable."
     }
   },
   "$defs": {

@@ -68,12 +68,19 @@ export function UrWorldQuizRouter(props: Props) {
     ) ?? null;
   }
   const pluginTheme = pinnedThemeRef.current;
-  const base = pluginTheme?.base
+  const known = pluginSurfaces.enabledPluginIds;
+  const pluginOn = (id: string) => known === null || known.includes(id);
+  const isExamAttempt = !!(props as { session?: { examAttempt?: unknown } }).session?.examAttempt;
+  let base = pluginTheme?.base
     ?? (settings.interfaceMode === "nbme" ? "nbme" : settings.interfaceMode);
+  // Official exams always run the official (core) player.
+  if (isExamAttempt) base = "osler";
+  else if ((base === "urworld" || base === "nbme") && !pluginOn("osler.urworld")) base = "osler";
+  else if (base === "nbme" && !pluginOn("osler.nbme")) base = "urworld";
   const runner = base === "urworld" || base === "nbme"
     ? <UrWorldQuizView {...props} theme={base} />
     : <QuizView {...props} />;
-  if (!pluginTheme) return runner;
+  if (!pluginTheme || isExamAttempt) return runner;
   return (
     <div
       data-plugin-quiz-theme={`${pluginTheme.pluginId}:${pluginTheme.id}`}

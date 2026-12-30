@@ -3443,6 +3443,7 @@ export const en = {
     "plugins.dashboardCards": "Dashboard card",
     "plugins.navigationPages": "Navigation page",
     "plugins.quizThemes": "Quiz themes",
+    "plugins.trackerDisabled": "Study tracker is disabled. Enable it in Settings → Plugins.",
     "plugins.progressWriteWarn": "This plugin can change your progress: set/clear flags and dismissals and record reviews. It cannot change correctness, attempt counts or exam results, and every write is audited and undoable from its settings.",
     "plugins.progressWriteConfirm": "I understand — allow progress writes",
     "plugins.openSettings": "Settings",

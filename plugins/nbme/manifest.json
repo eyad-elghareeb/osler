@@ -1,0 +1,35 @@
+{
+  "id": "osler.nbme",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "name": {
+    "en": "NBME theme",
+    "ar": "ثيم NBME"
+  },
+  "description": {
+    "en": "The NBME look inside the UrWorld player. Installed by default; disable it any time.",
+    "ar": "شكل NBME جوه مشغّل UrWorld. مثبت افتراضيًا وتقدر تعطّله في أي وقت."
+  },
+  "author": "Osler",
+  "license": "AGPL-3.0",
+  "trust": "first-party",
+  "defaultInstalled": true,
+  "permissions": [
+    "ui.quizTheme"
+  ],
+  "networkDomains": [],
+  "offline": {
+    "mode": "cache"
+  },
+  "storageQuotaBytes": 0,
+  "contributes": {
+    "actions": [],
+    "pages": [],
+    "exporters": [],
+    "settings": [],
+    "webhookEvents": [],
+    "searchItems": [],
+    "dashboardCards": [],
+    "quizThemes": []
+  }
+}

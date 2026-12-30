@@ -16,6 +16,9 @@ plugins/
   pomodoro/            official: osler.pomodoro
   excalidraw/          official: osler.excalidraw
   calculator/          official: osler.calculator
+  urworld/             official: osler.urworld (default-installed player)
+  nbme/                official: osler.nbme (default-installed theme)
+  study-tracker/       official: osler.study-tracker (default-installed)
   sample/              copyable community example (every surface)
   <your-plugin>/       yours: `npm run plugin:init -- <your-plugin>`
 ```
@@ -58,7 +61,7 @@ it under your own id and it installs like any community plugin.
 
 `plugins/<name>/manifest.json` is the **single source of truth**. The
 Worker imports it directly (`cloudflare/worker/src/plugin-platform.ts`
-builds `OFFICIAL_PLUGINS` from these five files), so editing name,
+builds `OFFICIAL_PLUGINS` from these files), so editing name,
 description, permissions, settings, actions/pages/search items and
 rebuilding is all it takes — no site-code edits for manifest, settings
 or surfaces. Bump `version` when you change it, exactly like a

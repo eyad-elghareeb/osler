@@ -29,7 +29,7 @@ import {
   todayLocal,
   updateBoard,
   updateItem,
-} from "@/lib/osler/tracker";
+} from "@plugins/study-tracker/src/lib";
 import { colorSoft, colorVar } from "./color-token";
 import { formatPercent } from "@/lib/number-format";
 

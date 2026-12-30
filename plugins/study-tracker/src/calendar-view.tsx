@@ -24,7 +24,7 @@ import {
   parseDueDate,
   todayLocal,
   uiLocale,
-} from "@/lib/osler/tracker";
+} from "@plugins/study-tracker/src/lib";
 import { colorSoft, colorVar } from "./color-token";
 
 interface CalendarViewProps {

@@ -15,12 +15,12 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 
 const OUT = "out/.tracker-orphans.cjs";
-runNpx(["esbuild", "src/lib/osler/tracker/logic.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"]);
+runNpx(["esbuild", "plugins/study-tracker/src/lib/logic.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"]);
 const require = createRequire(import.meta.url);
 
 // The store imports IndexedDB plumbing; the orphan rule is pure and lives with
 // the record readers, so drive it from the source module through a tiny shim.
-const store = readFileSync("src/lib/osler/tracker/store.ts", "utf8");
+const store = readFileSync("plugins/study-tracker/src/lib/store.ts", "utf8");
 const failures = [];
 const check = (ok, msg) => { if (!ok) failures.push(msg); };
 
@@ -39,7 +39,7 @@ check(/await tracker\.putMany\(moved\)/.test(store), "the move must go through t
 // ── it runs where the tracker state is read, and it is said out loud ───────
 check(/void repairOrphanedItems\(\)\.then\(\(n\) => \{ if \(n > 0\) setRehomed\(n\); \}\)/.test(store), "the tracker hook must repair on hydrate and on change");
 check(/rehomed: number;/.test(store), "the hook must expose how many cards moved");
-const page = readFileSync("src/components/osler/study-tracker/study-tracker-page.tsx", "utf8");
+const page = readFileSync("plugins/study-tracker/src/study-tracker-page.tsx", "utf8");
 check(/rehomed > 0/.test(page), "the page must notice when cards moved");
 check(/studyTracker\.rehomed/.test(page), "the page must say so rather than move work silently");
 for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {

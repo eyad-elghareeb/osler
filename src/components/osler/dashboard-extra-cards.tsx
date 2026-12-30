@@ -27,7 +27,7 @@ import { flashcardReview, notes, storage, tracker, type NoteRecord } from "@/lib
 import { summarizeMetrics, weakestTopics } from "@/lib/osler/metrics";
 import { getCachedExamsSync, hydrateExamCache, canStartExam, EXAMS_EVENT } from "@/lib/osler/exams";
 import { loadConfig } from "@/lib/osler/config";
-import { todayLocal } from "@/lib/osler/tracker/logic";
+import { todayLocal } from "@plugins/study-tracker/src/lib/logic";
 import { dateLocale } from "@/lib/osler/i18n";
 import { formatPercent } from "@/lib/number-format";
 import { useI18n } from "@/components/osler/i18n-provider";

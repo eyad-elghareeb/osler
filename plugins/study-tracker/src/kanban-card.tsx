@@ -23,7 +23,7 @@ import {
   setItemStatus,
   toggleTodo,
   todayLocal,
-} from "@/lib/osler/tracker";
+} from "@plugins/study-tracker/src/lib";
 import { colorSoft, colorVar } from "./color-token";
 
 export interface KanbanCardProps {

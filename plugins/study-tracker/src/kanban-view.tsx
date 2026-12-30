@@ -31,7 +31,7 @@ import {
   laneOf,
   sortLaneItems,
   todayLocal,
-} from "@/lib/osler/tracker";
+} from "@plugins/study-tracker/src/lib";
 import { KanbanCard } from "./kanban-card";
 import { colorVar } from "./color-token";
 

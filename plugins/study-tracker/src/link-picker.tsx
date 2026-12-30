@@ -37,7 +37,7 @@ import { loadConfig, type CurriculumCourse, type CurriculumLecture } from "@/lib
 import { loadCategoryTrees } from "@/lib/osler/content";
 import { loadArticleTree } from "@/lib/osler/articles";
 import { loadSearchIndex, searchAll, groupResults, SEARCH_GROUP_LABEL_KEY, type SearchKind, type SearchResult } from "@/lib/osler/search";
-import { curriculumLinkToTracker, type TrackerLink } from "@/lib/osler/tracker";
+import { curriculumLinkToTracker, type TrackerLink } from "@plugins/study-tracker/src/lib";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import {
   Dialog,

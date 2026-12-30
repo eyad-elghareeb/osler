@@ -9,8 +9,8 @@
 
 import { AlertTriangle, CalendarArrowUp, CalendarClock, ListTodo, ListChecks } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
-import type { TrackerItem } from "@/lib/osler/tracker";
-import { dueBucket, formatDate, parseDueDate, todayLocal } from "@/lib/osler/tracker";
+import type { TrackerItem } from "@plugins/study-tracker/src/lib";
+import { dueBucket, formatDate, parseDueDate, todayLocal } from "@plugins/study-tracker/src/lib";
 import { StatTile } from "@/components/osler/ui-primitives";
 import { ActivityRings, type ActivityRingData } from "@/components/osler/activity-rings";
 import { cn } from "@/lib/utils";

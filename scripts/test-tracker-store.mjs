@@ -2,7 +2,7 @@
 /**
  * Study tracker store mutators: `npm run test:tracker-store`.
  *
- * `src/lib/osler/tracker/store.ts` is the write path for every tracker edit:
+ * `plugins/study-tracker/src/lib/store.ts` is the write path for every tracker edit:
  * cards, boards, subjects, fields and the nested to-do tree. It sits on a
  * write-through store, so a wrong mutation is persisted and synced before
  * anyone sees it. The failures that matter are the silent ones: a delete that
@@ -32,7 +32,7 @@ export const storage = {};
 `);
 
 runNpx(
-  ["esbuild", "src/lib/osler/tracker/store.ts", "--bundle", "--platform=node", "--format=cjs", "--alias:@/lib/osler/storage=./out/.tracker-storage-stub.js", "--alias:@=./src", "--outfile=out/.tracker-store.cjs", "--log-level=error"],
+  ["esbuild", "plugins/study-tracker/src/lib/store.ts", "--bundle", "--platform=node", "--format=cjs", "--alias:@/lib/osler/storage=./out/.tracker-storage-stub.js", "--alias:@=./src", "--outfile=out/.tracker-store.cjs", "--log-level=error"],
 );
 
 const requireBundle = createRequire(import.meta.url);

@@ -25,7 +25,7 @@ const ROOT = process.cwd();
 const entry = `
 import * as React from "react";
 import { createRoot } from "react-dom/client";
-import { UrwMoreMenu } from ${JSON.stringify(path.join(ROOT, "src/components/osler/qbank/urworld/urworld-ui.tsx").replace(/\\/g, "/"))};
+import { UrwMoreMenu } from ${JSON.stringify(path.join(ROOT, "plugins/urworld/src/urworld-ui.tsx").replace(/\\/g, "/"))};
 const root = createRoot(document.getElementById("root"));
 window.__closed = 0;
 window.openMenu = () => {
@@ -46,7 +46,7 @@ const out = await esbuild.build({
   jsx: "automatic", define: { "process.env.NODE_ENV": '"production"' }, logLevel: "silent", plugins: [stubPlugin],
 });
 const js = out.outputFiles[0].text;
-const css = fs.readFileSync("src/components/osler/qbank/urworld/urworld.css", "utf8");
+const css = fs.readFileSync("plugins/urworld/src/urworld.css", "utf8");
 const html = `<!doctype html><meta charset=utf-8><style>${css}
  body{margin:0} #bar{width:800px} .tb{padding:8px}</style>
 <div class="urworld-experience"><div class="rt-top" id="bar"><button class="tb tb-more" id="more" aria-haspopup="menu">More</button><button class="tb" id="next">Next</button></div></div>

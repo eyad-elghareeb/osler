@@ -228,20 +228,22 @@ export function QuizSettingsPanel({
                 label={t("qbank.settings.interfaceMode.osler")}
                 description={t("qbank.settings.interfaceMode.osler.desc")}
               />
+              {(pluginSurfaces.enabledPluginIds === null || pluginSurfaces.enabledPluginIds.includes("osler.urworld")) && (
               <LayoutOption
                 active={settings.interfaceMode === "urworld" && !settings.pluginQuizTheme}
                 onClick={() => { haptic("selection"); update({ interfaceMode: "urworld", pluginQuizTheme: null }); }}
                 icon={GraduationCap}
                 label={t("qbank.settings.interfaceMode.urworld")}
                 description={t("qbank.settings.interfaceMode.urworld.desc")}
-              />
+              />)}
+              {(pluginSurfaces.enabledPluginIds === null || (pluginSurfaces.enabledPluginIds.includes("osler.urworld") && pluginSurfaces.enabledPluginIds.includes("osler.nbme"))) && (
               <LayoutOption
                 active={settings.interfaceMode === "nbme" && !settings.pluginQuizTheme}
                 onClick={() => { haptic("selection"); update({ interfaceMode: "nbme", pluginQuizTheme: null }); }}
                 icon={LayoutTemplate}
                 label={t("qbank.settings.interfaceMode.nbme")}
                 description={t("qbank.settings.interfaceMode.nbme.desc")}
-              />
+              />)}
             </div>
             {pluginSurfaces.quizThemes.length ? (
               <div className="mt-3 space-y-2">

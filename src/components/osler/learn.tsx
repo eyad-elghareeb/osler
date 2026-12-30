@@ -369,7 +369,7 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
               </Motion.button>
             );
           })}
-          <TrackerCard onOpen={() => onNavigate("study-tracker")} />
+          {(pluginSurfaces.enabledPluginIds === null || pluginSurfaces.enabledPluginIds.includes("osler.study-tracker")) && <TrackerCard onOpen={() => onNavigate("study-tracker")} />}
           <NotesCard onOpen={() => onNavigate("notes")} count={noteCount} />
         </Motion.div>
       </div>

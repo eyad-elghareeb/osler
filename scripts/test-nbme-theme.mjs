@@ -46,7 +46,7 @@ check(
 check("normalize sends junk to osler", /return "osler";\s*$/.test(normalize.trim()));
 
 // ── Router: one runner, theme prop ──────────────────────────────────────────
-const router = read("src/components/osler/qbank/urworld/urworld-router.tsx");
+const router = read("plugins/urworld/src/urworld-router.tsx");
 check(
   "router mounts UrWorldQuizView for both urworld and nbme",
   /base === "urworld" \|\| base === "nbme"/.test(router),
@@ -62,7 +62,7 @@ check(
 );
 
 // ── Runner: theme prop, root class, in-player switch ───────────────────────
-const view = read("src/components/osler/qbank/urworld/urworld-view.tsx");
+const view = read("plugins/urworld/src/urworld-view.tsx");
 check("runner accepts a urworld|nbme theme prop", /theme\?: "urworld" \| "nbme"/.test(view));
 check(
   "runner root carries the nbme-theme skin class only in NBME",
@@ -118,7 +118,7 @@ for (const lang of ["en", "ar"]) {
 }
 
 // ── Skin scoping ────────────────────────────────────────────────────────────
-const css = read("src/components/osler/qbank/urworld/urworld.css");
+const css = read("plugins/urworld/src/urworld.css");
 check("urworld.css defines the nbme-theme skin", /\.urworld-experience\.nbme-theme \{/.test(css));
 check(
   "nbme skin uses the captured bar colour and geometry",

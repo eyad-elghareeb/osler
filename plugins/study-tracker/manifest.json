@@ -1,0 +1,36 @@
+{
+  "id": "osler.study-tracker",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "name": {
+    "en": "Study tracker",
+    "ar": "متتبّع المذاكرة"
+  },
+  "description": {
+    "en": "Boards and planning for your study, linked to the curriculum. Its data lives in the plugin; it reads your progress with permission. Installed by default; disable it any time.",
+    "ar": "لوحات وتخطيط لمذاكرتك، مرتبطة بالمنهج. بياناته جوه الـ plugin وبيقرأ تقدمك بإذن. مثبت افتراضيًا وتقدر تعطّله في أي وقت."
+  },
+  "author": "Osler",
+  "license": "AGPL-3.0",
+  "trust": "first-party",
+  "defaultInstalled": true,
+  "permissions": [
+    "plugin.data",
+    "progress.read"
+  ],
+  "networkDomains": [],
+  "offline": {
+    "mode": "cache"
+  },
+  "storageQuotaBytes": 1048576,
+  "contributes": {
+    "actions": [],
+    "pages": [],
+    "exporters": [],
+    "settings": [],
+    "webhookEvents": [],
+    "searchItems": [],
+    "dashboardCards": [],
+    "quizThemes": []
+  }
+}
