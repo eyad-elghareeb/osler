@@ -412,7 +412,7 @@ export function PluginsSettingsSection() {
               // The calculator firmware lives only in this browser;
               // uninstall deletes it here too.
               if (install.pluginId === CALCULATOR_PLUGIN_ID) await clearStoredFirmware();
-              if (install.pluginId === "osler.study-tracker") await trackerStore.clearAll();
+              if (install.pluginId === "osler.study-tracker") await trackerStore.purgeAll();
               setConfirmUninstall(null);
               closeModal(install.pluginId);
             })}
