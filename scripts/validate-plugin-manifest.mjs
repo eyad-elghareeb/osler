@@ -237,6 +237,10 @@ export function validateManifest(m) {
             ((min !== undefined && entry.default < min) || (max !== undefined && entry.default > max))) {
           errors.push(`contributes.settings[${i}].default must be within min/max`);
         }
+        if (type === "number" && typeof entry.default === "number" && step !== undefined && step > 0) {
+          const q = (entry.default - (min ?? 0)) / step;
+          if (Math.abs(q - Math.round(q)) >= 1e-9) errors.push(`contributes.settings[${i}].default must align to step`);
+        }
       localized(entry.label, `contributes.settings[${i}].label`, errors);
       optionalLocalized(entry.description, `contributes.settings[${i}].description`, errors);
       if (Array.isArray(entry.options)) entry.options.slice(0, 50).filter(isRecord).forEach((option, j) =>
