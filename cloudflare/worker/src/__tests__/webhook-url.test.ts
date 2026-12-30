@@ -73,6 +73,10 @@ describe("validWebhookUrl keeps refusing the IPv4 and name forms", () => {
     "https://app.localhost./hook",
     "https://printer.local./hook",
     "https://db.internal./hook",
+    // Credentials in the URL are stored plaintext and listed back;
+    // the signing secret is the authentication, never URL userinfo.
+    "https://user:pass@hooks.example.com/hook",
+    "https://hooks.example.com@evil.example.net/hook",
   ])("refuses %s", (url) => {
     expect(validWebhookUrl(url).ok).toBe(false);
   });
