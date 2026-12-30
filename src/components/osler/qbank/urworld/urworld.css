@@ -15,7 +15,10 @@
   position: fixed;
   inset: 0;
   display: flex;
-  padding-top: var(--osler-top-inset, 0px);
+  /* No root inset pad: .rt-top folds the inset itself (48px+inset +
+     titlebar-pt) so its navy bleeds under the status bar; padding the
+     root too pushed controls to 48+2x inset with a white strip on top.
+     The rail carries its own inset pad below. */
   font-family: Arial, "Liberation Sans", sans-serif;
   font-size: 15.5px;
   color: #000;
@@ -36,6 +39,7 @@
 
 /* question list rail */
 .urworld-experience .rt-list {
+  padding-top: var(--osler-top-inset, 0px);
   width: 110px;
   flex: none;
   overflow-block: auto;
