@@ -997,6 +997,15 @@ async function sweepReservations(env: Env): Promise<void> {
         WHERE status IN ('completed', 'expired') AND created_at < ?
         LIMIT 500)`,
   ).bind(now() - 30 * 24 * 60 * 60 * 1000).run().catch(() => undefined);
+  // Daily counters are read for today only, yet a row per student per
+  // day per category accumulated forever. 40 days matches the daily
+  // counters retention elsewhere; bounded like the prune above.
+  await env.DB.prepare(
+    `DELETE FROM anki_export_counters WHERE (user_id, day, category) IN (
+       SELECT user_id, day, category FROM anki_export_counters
+        WHERE updated_at < ?
+        LIMIT 500)`,
+  ).bind(now() - 40 * 24 * 60 * 60 * 1000).run().catch(() => undefined);
 }
 
 interface ReservationRow {
