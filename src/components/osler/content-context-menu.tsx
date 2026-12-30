@@ -141,6 +141,14 @@ export function ContentContextMenu() {
     if (protection.menu && openRef.current) close();
   }, [protection.menu, close]);
 
+  // Copy protection arriving while a translation is open (or still
+  // streaming) takes the panel down too: the selection it shows was
+  // sent to the AI provider, and its copy button would hand the
+  // protected text back out.
+  React.useEffect(() => {
+    if (protection.copy) closeTranslation();
+  }, [protection.copy, closeTranslation]);
+
   const openAt = React.useCallback((clientX: number, clientY: number, target: EventTarget | null) => {
     // Paid protection: the server asked for no context menu on this
     // content. The document blocker in paid-protection registers after
@@ -395,8 +403,13 @@ export function ContentContextMenu() {
       return;
     }
     const target = translateTargetFor(text);
+    // A second translation supersedes the first: abort it, and guard
+    // every state write by controller identity so a late delta from
+    // the old stream cannot append into the new panel.
+    translateAbortRef.current?.abort();
     const controller = new AbortController();
     translateAbortRef.current = controller;
+    const current = () => translateAbortRef.current === controller;
     setTranslation({ target, text: "", loading: true, error: false });
     void (async () => {
       try {
@@ -404,11 +417,14 @@ export function ContentContextMenu() {
           feature: "translate",
           messages: translateMessages(text, target),
           signal: controller.signal,
-          onDelta: (delta) => setTranslation((cur) => (cur ? { ...cur, text: cur.text + delta } : cur)),
+          onDelta: (delta) => { if (current()) setTranslation((cur) => (cur ? { ...cur, text: cur.text + delta } : cur)); },
         });
-        setTranslation((cur) => (cur ? { ...cur, loading: false } : cur));
+        // An empty stream is a failure, not a spinner that never ends.
+        if (current()) {
+          setTranslation((cur) => (cur ? { ...cur, loading: false, error: !cur.text.trim() } : cur));
+        }
       } catch (err) {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || !current()) return;
         console.error("[osler/context-menu] translation failed:", err);
         setTranslation((cur) => (cur ? { ...cur, loading: false, error: true } : cur));
       }
@@ -543,7 +559,7 @@ export function ContentContextMenu() {
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.96 }}
           transition={MOTION_TRANSITION.fast}
-          className="fixed z-[100] w-[min(420px,calc(100vw-1rem))] rounded-xl border border-border bg-popover text-popover-foreground shadow-e4 p-3"
+          className="fixed z-[100] max-h-[calc(100dvh-1rem)] w-[min(420px,calc(100vw-1rem))] overflow-y-auto rounded-xl border border-border bg-popover text-popover-foreground shadow-e4 p-3"
           style={{
             left: Math.max(8, Math.min(pos.x, window.innerWidth - 428)),
             top: Math.max(8, Math.min(pos.y, window.innerHeight - 260)),
@@ -587,7 +603,7 @@ export function ContentContextMenu() {
           {translation.error ? (
             <p className="text-sm text-destructive">{t("contextMenu.translationFailed")}</p>
           ) : translation.text ? (
-            <p dir="auto" className="max-h-[40vh] overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed">
+            <p dir="auto" aria-live="polite" className="max-h-[40vh] overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed">
               {translation.text}
             </p>
           ) : (

@@ -725,6 +725,21 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
   if (body.messages.length > 60) return json({ error: "Too many messages" }, 400, origin, log);
   const messages = strictChatMessages(body.messages);
   if (!messages) return json({ error: "messages must be {role, content} with a system, user or assistant role and string content" }, 400, origin, log);
+  if (featureName === "translate") {
+    // Selection translation is one passage, not a general chat door:
+    // the client's 2,000-char cap is a courtesy, this is the boundary.
+    // Without it a caller could spend the translate feature's larger
+    // output ceiling on a 1 MB multi-turn prompt the UI never sends.
+    const userTurns = messages.filter((m) => m.role === "user");
+    const totalChars = messages.reduce((n, m) => n + m.content.length, 0);
+    if (
+      messages.length > 2 || userTurns.length !== 1 ||
+      userTurns[0].content.length > 2_000 || totalChars > 2_600 ||
+      messages.some((m) => m.role === "assistant")
+    ) {
+      return json({ error: "Translate takes one selection of at most 2000 characters", code: "ai_translate_too_large" }, 400, origin, log);
+    }
+  }
 
   const targets = targetsFromModels(feature.model ?? "", feature.fallback);
   if (targets.length === 0) return json({ error: "No model is configured for this feature" }, 503, origin, log);
