@@ -162,6 +162,7 @@ export function PomodoroWidget() {
       {expanded ? (
         <div
           role="dialog"
+          aria-modal="false"
           aria-label={t("pomodoro.title")}
           className="w-64 max-w-[calc(100vw-1rem)] rounded-2xl border border-border bg-popover p-4 text-popover-foreground shadow-e4"
         >
