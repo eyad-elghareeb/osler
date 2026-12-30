@@ -64,7 +64,7 @@ export const AI_PROVIDERS = ["google", "deepseek", "openai", "workers-ai"] as co
  *  decision model cannot chat. Defaults mirror the worker's
  *  DEFAULT_FEATURES, shown until the config names a model. */
 const FEATURES: ReadonlyArray<{
-  name: "tutor" | "explain" | "grade" | "decisions" | "osce" | "admin";
+  name: "tutor" | "explain" | "grade" | "decisions" | "osce" | "admin" | "translate";
   kind: AiModelKind;
   defaultModel: string;
 }> = [
@@ -74,6 +74,7 @@ const FEATURES: ReadonlyArray<{
   { name: "decisions", kind: "decision", defaultModel: "google/gemini-decision-2" },
   { name: "osce", kind: "chat", defaultModel: "google/gemini-3.5-flash-lite" },
   { name: "admin", kind: "chat", defaultModel: "google/gemini-3.5-flash-lite" },
+  { name: "translate", kind: "chat", defaultModel: "google/gemini-3.5-flash-lite" },
 ];
 
 /** Providers a student key may point at when the config does not say,

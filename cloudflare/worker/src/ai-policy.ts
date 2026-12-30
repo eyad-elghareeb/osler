@@ -196,7 +196,7 @@ export interface AiSettings {
 
 /** The features the app actually calls. A name that is not here is refused
  *  rather than invented, so a typo in a client cannot become a model bill. */
-export const AI_FEATURES = ["tutor", "explain", "grade", "osce", "admin", "decisions"] as const;
+export const AI_FEATURES = ["tutor", "explain", "grade", "osce", "admin", "decisions", "translate"] as const;
 export type AiFeature = (typeof AI_FEATURES)[number];
 
 /** What a feature's model must be able to do. `decisions` (written-answer
@@ -212,6 +212,7 @@ export const FEATURE_KIND: Record<AiFeature, AiModelKind> = {
   osce: "chat",
   admin: "chat",
   decisions: "decision",
+  translate: "chat",
 };
 
 /** The model catalog, mirrored from cloudflare/ai-worker/src/catalog.ts.
@@ -336,6 +337,10 @@ export const DEFAULT_FEATURES: Record<string, AiFeatureConfig> = {
   // through the gateway funding rules (student key first, then the
   // instance's) rather than the student's legacy key alone.
   decisions: { enabled: true, model: "google/gemini-decision-2", maxTokens: 0, temperature: 0, cache: false },
+  // Selection translation from the content context menu (Arabic <-> English).
+  // Short input, short output, near-deterministic; no shared cache, because
+  // the input is whatever text the student selected.
+  translate: { enabled: true, model: "google/gemini-3.5-flash-lite", maxTokens: 1_200, temperature: 0.2, cache: false },
 };
 
 export const DEFAULT_STUDENT_KEY_RATE_LIMIT = 20;

@@ -34,7 +34,7 @@
 import { useEscapeLayer } from "@/lib/osler/escape-stack";
 import * as React from "react";
 import { m as Motion, AnimatePresence } from "framer-motion";
-import { Copy, Link2, Share2, FileDown, Download } from "lucide-react";
+import { Copy, Link2, Share2, FileDown, Download, Languages, X, Loader2 } from "lucide-react";
 import { useI18n } from "./i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { useContentCache } from "@/hooks/use-content-cache";
@@ -48,13 +48,16 @@ import { enabledEngines } from "@/lib/osler/config";
 import { findNodeByUid, flattenTree, getCachedCategoryTree, loadCategoryTree, nodeUrls } from "@/lib/osler/content";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
+import { getPaidState, usePaidProtection } from "@/lib/osler/paid-protection";
+import { streamInstanceChat } from "@/lib/osler/ai-instance";
+import { TRANSLATE_MAX_CHARS, translateMessages, translateTargetFor, type TranslateTarget } from "@/lib/osler/translate-selection";
 
 /** Keeps the native menu alive for editing surfaces and explicit opt-outs. */
 function shouldKeepNativeMenu(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   if (!el || typeof el.closest !== "function") return true;
   return !!el.closest(
-    "input, textarea, select, [contenteditable='true'], [data-native-context-menu]",
+    "input, textarea, select, [contenteditable]:not([contenteditable='false']), [data-native-context-menu]",
   );
 }
 
@@ -104,23 +107,57 @@ export function ContentContextMenu() {
    *  download every leaf pack underneath). Resolved async on open. */
   const [downloadNode, setDownloadNode] = React.useState<ContentTreeNode | null>(null);
   const resolveRef = React.useRef(0);
+  /** Selection text captured at open: focusing the first menu item (and
+   *  the click on Copy) can collapse the page selection before Copy runs. */
+  const selectionTextRef = React.useRef("");
+  const openRef = React.useRef(false);
+  const { protection } = usePaidProtection();
+  /** Translation result panel (selection -> Arabic/English via the
+   *  instance AI `translate` feature). Null when closed. */
+  const [translation, setTranslation] = React.useState<{
+    target: TranslateTarget; text: string; loading: boolean; error: boolean;
+  } | null>(null);
+  const translateAbortRef = React.useRef<AbortController | null>(null);
+  const closeTranslation = React.useCallback(() => {
+    translateAbortRef.current?.abort();
+    translateAbortRef.current = null;
+    setTranslation(null);
+  }, []);
+  useEscapeLayer(!!translation, () => { closeTranslation(); return true; });
   const { precache, swReady } = useContentCache();
   const menuRef = React.useRef<HTMLDivElement | null>(null);
   /** Focused element before the menu opened, so closing can hand focus back. */
   const returnFocusRef = React.useRef<HTMLElement | null>(null);
 
-  const close = React.useCallback(() => setOpen(false), []);
+  const close = React.useCallback(() => {
+    openRef.current = false;
+    resolveRef.current += 1;
+    setOpen(false);
+  }, []);
+
+  // Paid menu protection arriving while the menu is open (the pack
+  // finished loading under it) takes the menu down with it.
+  React.useEffect(() => {
+    if (protection.menu && openRef.current) close();
+  }, [protection.menu, close]);
 
   const openAt = React.useCallback((clientX: number, clientY: number, target: EventTarget | null) => {
+    // Paid protection: the server asked for no context menu on this
+    // content. The document blocker in paid-protection registers after
+    // this menu's listener, so preventDefault there arrives too late —
+    // and the touch long-press never fires contextmenu at all. Both
+    // doors check here.
+    if (getPaidState().protection.menu) return;
     const sel = window.getSelection();
-    const selectionText = sel && !sel.isCollapsed ? sel.toString().trim() : "";
+    const selectionText = sel && !sel.isCollapsed ? sel.toString() : "";
+    selectionTextRef.current = selectionText;
 
     haptic("selection");
     returnFocusRef.current =
       document.activeElement instanceof HTMLElement && document.activeElement !== document.body
         ? document.activeElement
         : null;
-    setHasSelection(!!selectionText);
+    setHasSelection(!!selectionText.trim());
     setContentLink(resolveContentLink(target));
     const uid = (target as HTMLElement | null)?.closest?.("[data-ctx-export]")?.getAttribute("data-ctx-export") ?? null;
     setExportUid(uid);
@@ -129,8 +166,11 @@ export function ContentContextMenu() {
     // live manifest load per engine. Stale resolutions are dropped so a fast
     // reopen can't arm the item for the wrong card.
     setDownloadNode(null);
+    // Every open invalidates the previous resolution, uid or not: a
+    // slow resolve from the last card must not arm Download in a menu
+    // opened somewhere with no pack under the cursor.
+    const req = (resolveRef.current += 1);
     if (uid) {
-      const req = (resolveRef.current += 1);
       void (async () => {
         const node = await resolveExportNode(uid);
         if (resolveRef.current === req) setDownloadNode(node);
@@ -140,6 +180,7 @@ export function ContentContextMenu() {
     const x = Math.min(clientX, window.innerWidth - 230);
     const y = Math.min(clientY, window.innerHeight - 210);
     setPos({ x: Math.max(8, x), y: Math.max(8, y) });
+    openRef.current = true;
     setOpen(true);
   }, []);
 
@@ -151,7 +192,14 @@ export function ContentContextMenu() {
       if (!target?.closest("main")) return;
 
       e.preventDefault();
-      openAt(e.clientX, e.clientY, e.target);
+      // Keyboard invocation (Shift+F10 / Menu key) reports 0,0 in some
+      // browsers: anchor to the focused element instead of the corner.
+      if (e.clientX === 0 && e.clientY === 0 && target) {
+        const r = target.getBoundingClientRect();
+        openAt(r.left, r.bottom, e.target);
+      } else {
+        openAt(e.clientX, e.clientY, e.target);
+      }
     };
 
     document.addEventListener("contextmenu", onContextMenu);
@@ -186,7 +234,12 @@ export function ContentContextMenu() {
     };
 
     const onTouchStart = (e: TouchEvent) => {
-      if (e.touches.length !== 1) return;
+      if (e.touches.length !== 1) {
+        // A second finger is a pinch, not a hold: cancel the timer the
+        // first finger started or the menu opens mid-zoom.
+        clearTimer();
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (shouldKeepNativeMenu(target) || !target?.closest("main")) return;
       // Quiz sessions own the long-press gesture (option strikethrough) —
@@ -199,6 +252,10 @@ export function ContentContextMenu() {
       startY = e.touches[0].clientY;
       timer = window.setTimeout(() => {
         timer = null;
+        // Android fires the native contextmenu for the same hold, which
+        // already opened the menu: opening again would recapture the
+        // menu item as the focus-return target and lose focus on close.
+        if (openRef.current) return;
         openAt(startX, startY, e.target);
         swallowNextClick();
       }, LONG_PRESS_MS);
@@ -261,7 +318,19 @@ export function ContentContextMenu() {
   React.useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (!menuRef.current?.contains(e.target as Node)) close();
+      if (menuRef.current?.contains(e.target as Node)) return;
+      close();
+      // Dismissing by tapping away must not also activate the card
+      // underneath (native menus swallow that click). Right-click is
+      // exempt: its contextmenu reopens the menu at the new spot.
+      if (e.button === 0) {
+        const block = (ev: MouseEvent) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+        };
+        document.addEventListener("click", block, { capture: true, once: true });
+        window.setTimeout(() => document.removeEventListener("click", block, { capture: true }), 600);
+      }
     };
     const onScrollOrResize = () => close();
     document.addEventListener("pointerdown", onPointerDown);
@@ -294,6 +363,9 @@ export function ContentContextMenu() {
       await action();
       if (successKey) toast({ title: t(successKey) });
     } catch (err) {
+      // Dismissing the native share sheet rejects with AbortError:
+      // that is the user changing their mind, not a failure.
+      if (err instanceof DOMException && err.name === "AbortError") return;
       console.error("[osler/context-menu] action failed:", err);
       toast({ title: t("contextMenu.actionFailed"), variant: "destructive" });
     }
@@ -311,9 +383,37 @@ export function ContentContextMenu() {
 
   const copySelection = () =>
     runAction(async () => {
-      const text = window.getSelection()?.toString() ?? "";
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(selectionTextRef.current);
     }, "contextMenu.copied");
+
+  const translateSelection = () => {
+    const text = selectionTextRef.current.trim();
+    close();
+    if (!text) return;
+    if (text.length > TRANSLATE_MAX_CHARS) {
+      toast({ title: t("contextMenu.translationTooLong"), variant: "destructive" });
+      return;
+    }
+    const target = translateTargetFor(text);
+    const controller = new AbortController();
+    translateAbortRef.current = controller;
+    setTranslation({ target, text: "", loading: true, error: false });
+    void (async () => {
+      try {
+        await streamInstanceChat({
+          feature: "translate",
+          messages: translateMessages(text, target),
+          signal: controller.signal,
+          onDelta: (delta) => setTranslation((cur) => (cur ? { ...cur, text: cur.text + delta } : cur)),
+        });
+        setTranslation((cur) => (cur ? { ...cur, loading: false } : cur));
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        console.error("[osler/context-menu] translation failed:", err);
+        setTranslation((cur) => (cur ? { ...cur, loading: false, error: true } : cur));
+      }
+    })();
+  };
 
   const copyLink = () =>
     runAction(async () => {
@@ -374,10 +474,19 @@ export function ContentContextMenu() {
     show: boolean;
     disabled?: boolean;
   }> = [
-    { key: "copy", label: t("contextMenu.copy"), icon: Copy, onSelect: copySelection, show: hasSelection },
+    { key: "copy", label: t("contextMenu.copy"), icon: Copy, onSelect: copySelection, show: hasSelection && !protection.copy },
+    {
+      key: "translate",
+      label: t(translateTargetFor(selectionTextRef.current) === "ar" ? "contextMenu.translateToArabic" : "contextMenu.translateToEnglish"),
+      icon: Languages,
+      onSelect: translateSelection,
+      // Translating a protected selection sends it to the AI provider:
+      // the copy switch governs it exactly like Copy itself.
+      show: hasSelection && !protection.copy,
+    },
     { key: "copyLink", label: t("contextMenu.copyLink"), icon: Link2, onSelect: copyLink, show: true },
     { key: "share", label: t("contextMenu.share"), icon: Share2, onSelect: share, show: canShare },
-    { key: "exportPdf", label: t("contextMenu.exportPdf"), icon: FileDown, onSelect: exportPdf, show: canExportPdf },
+    { key: "exportPdf", label: t("contextMenu.exportPdf"), icon: FileDown, onSelect: exportPdf, show: canExportPdf && !protection.print },
     {
       key: "download",
       label: isFolderDownload ? t("contextMenu.downloadFolder") : t("cache.download"),
@@ -390,6 +499,7 @@ export function ContentContextMenu() {
   const visibleItems = items.filter((item) => item.show);
 
   return (
+    <>
     <AnimatePresence>
       {open && visibleItems.length > 0 && (
         <Motion.div
@@ -415,8 +525,8 @@ export function ContentContextMenu() {
                 void item.onSelect();
               }}
               className={cn(
-                "w-full flex items-center gap-2.5 px-3 h-9 rounded-lg text-sm text-start transition-colors",
-                "text-foreground hover:bg-primary/10 hover:text-primary-bright",
+                "w-full flex items-center gap-2.5 px-3 min-h-9 rounded-lg text-sm text-start transition-colors osler-touch-target",
+                "text-foreground hover:bg-primary/10 hover:text-primary-bright focus-visible:bg-primary/10 focus-visible:text-primary-bright focus-visible:outline-none",
               )}
             >
               <item.icon className="size-4 text-muted-foreground" />
@@ -426,5 +536,67 @@ export function ContentContextMenu() {
         </Motion.div>
       )}
     </AnimatePresence>
+    <AnimatePresence>
+      {translation && (
+        <Motion.div
+          initial={{ opacity: 0, scale: 0.96 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, scale: 0.96 }}
+          transition={MOTION_TRANSITION.fast}
+          className="fixed z-[100] w-[min(420px,calc(100vw-1rem))] rounded-xl border border-border bg-popover text-popover-foreground shadow-e4 p-3"
+          style={{
+            left: Math.max(8, Math.min(pos.x, window.innerWidth - 428)),
+            top: Math.max(8, Math.min(pos.y, window.innerHeight - 260)),
+            transformOrigin: rtl ? "top right" : "top left",
+          }}
+          role="dialog"
+          aria-label={t("contextMenu.translate")}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <div className="mb-2 flex items-center gap-2">
+            <Languages className="size-4 text-muted-foreground" />
+            <span className="flex-1 text-sm font-medium">
+              {t(translation.target === "ar" ? "contextMenu.translateToArabic" : "contextMenu.translateToEnglish")}
+            </span>
+            {translation.text && !translation.error && (
+              <button
+                type="button"
+                aria-label={t("contextMenu.copyTranslation")}
+                title={t("contextMenu.copyTranslation")}
+                onClick={() => {
+                  haptic("light");
+                  void navigator.clipboard.writeText(translation.text)
+                    .then(() => toast({ title: t("contextMenu.copied") }))
+                    .catch(() => toast({ title: t("contextMenu.actionFailed"), variant: "destructive" }));
+                }}
+                className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target"
+              >
+                <Copy className="size-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label={t("common.close")}
+              onClick={closeTranslation}
+              className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+          {translation.error ? (
+            <p className="text-sm text-destructive">{t("contextMenu.translationFailed")}</p>
+          ) : translation.text ? (
+            <p dir="auto" className="max-h-[40vh] overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed">
+              {translation.text}
+            </p>
+          ) : (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" /> {t("contextMenu.translating")}
+            </p>
+          )}
+        </Motion.div>
+      )}
+    </AnimatePresence>
+    </>
   );
 }

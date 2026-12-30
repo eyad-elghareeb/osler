@@ -235,12 +235,22 @@ export function FileExplorer({
     const row = (e.target as HTMLElement).closest("[data-node-id]") as HTMLElement | null;
     if (!row) { setContextNode(null); return; }
     const id = row.dataset.nodeId;
-    if (!id) return;
-    const node = items.find((n) => n.id === id) ?? findNodeInTree(treeRoots, id);
-    if (node) setContextNode(node);
+    const node = id
+      ? items.find((n) => n.id === id) ?? findNodeInTree(treeRoots, id)
+      : undefined;
+    // An unresolvable row must clear the previous node, not keep it:
+    // the menu would offer Delete/Rename for a node the cursor is not on.
+    setContextNode(node ?? null);
+    // Right-click selects what it acts on (unless it is part of the
+    // current multi-selection), so the highlighted row and the menu
+    // never disagree about the target.
+    if (node && !selectedIds.has(node.id)) onSelectionChange(new Set([node.id]));
   }
 
   const sharedProps = {
+    // Radix owns the touch long-press here (700ms); the app-wide menu
+    // synthesizes its own at 500ms, so without this both menus open.
+    "data-suppress-ctx-longpress": true,
     ref: containerRef,
     onDragOver: handleDragOver,
     onDragLeave: handleDragLeave,
@@ -257,7 +267,9 @@ export function FileExplorer({
   // ── Render: empty state ────────────────────────────────────────────────
   if (items.length === 0 && !loading) {
     return (
-      <div {...sharedProps} className={cn(sharedProps.className, "items-center justify-center gap-2 p-8 text-center")}>
+      <ContextMenu>
+      <ContextMenuTrigger asChild>
+      <div {...sharedProps} onContextMenu={handleContextMenu} className={cn(sharedProps.className, "items-center justify-center gap-2 p-8 text-center")}>
         <div className="osler-empty__icon"><Inbox className="size-6" /></div>
         <div>
           <p className="osler-empty__title text-sm">{t("admin.studio.empty")}</p>
@@ -265,6 +277,11 @@ export function FileExplorer({
         </div>
         {dragOver && <p className="text-xs font-medium text-primary">{t("admin.studio.dropToUpload")}</p>}
       </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        <ExplorerContextMenu node={contextNode} canManage={canManage} actions={contextActions} />
+      </ContextMenuContent>
+      </ContextMenu>
     );
   }
 

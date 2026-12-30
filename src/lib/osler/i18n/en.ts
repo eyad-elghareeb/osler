@@ -62,6 +62,13 @@ export const en = {
     "contextMenu.copied": "Copied to clipboard",
     "contextMenu.linkCopied": "Link copied",
     "contextMenu.actionFailed": "Action failed",
+    "contextMenu.translate": "Translate",
+    "contextMenu.translateToArabic": "Translate to Arabic",
+    "contextMenu.translateToEnglish": "Translate to English",
+    "contextMenu.translating": "Translating…",
+    "contextMenu.translationFailed": "Translation failed — check AI settings or your key",
+    "contextMenu.translationTooLong": "Select a shorter passage to translate",
+    "contextMenu.copyTranslation": "Copy translation",
 
     "common.comingSoon": "Coming soon",
     "common.comingSoonDesc": "This section hasn't been populated with content yet. Check back soon.",

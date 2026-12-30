@@ -49,6 +49,14 @@ function publish(next: PaidState): void {
   for (const listener of listeners) listener(next);
 }
 
+/** The current switches, synchronously — for event handlers that must
+ *  decide before React re-renders (the app context menu checks the menu
+ *  switch at open time; the document blocker below registers after that
+ *  menu's own listener and cannot stop it by preventDefault alone). */
+export function getPaidState(): PaidState {
+  return state;
+}
+
 /** Parse the `x-osler-protect` value: a comma list of switches, or `none`. */
 export function parseProtectionHeader(value: string | null): PaidProtection {
   const parts = (value ?? "").split(",").map((entry) => entry.trim()).filter(Boolean);
