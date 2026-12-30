@@ -905,4 +905,21 @@ describe("plugin foundation hardening", () => {
     const left = await db().prepare("SELECT id FROM plugin_deliveries ORDER BY id").all();
     expect((left.results as any[]).map((r) => r.id)).toEqual(["d-new-delivered", "d-old-pending"]);
   });
+
+  it("settled Anki reservations older than 30 days are pruned", async () => {
+    await installAnki();
+    const old = Date.now() - 31 * 24 * 60 * 60 * 1000;
+    for (const [id, created] of [["res-old", old], ["res-new", Date.now()]] as const) {
+      await db().prepare(
+        `INSERT INTO anki_export_reservations (id, user_id, cohort_id, semester_id, payload_json, free_count, paid_count, status, created_at, expires_at)
+         VALUES (?, 'student-1', 'default', NULL, '{}', 0, 0, 'completed', ?, ?)`,
+      ).bind(id, created, created + 1000).run();
+    }
+    const gone = await jsonOf(await handleAnkiRoutes(ctx("/v1/anki/reservations/res-old/complete", {
+      method: "POST", body: JSON.stringify({ outcomes: [], final: true }),
+    })));
+    expect(gone.status).toBe(404);
+    const left = await db().prepare("SELECT id FROM anki_export_reservations ORDER BY id").all();
+    expect((left.results as any[]).map((r) => r.id)).toEqual(["res-new"]);
+  });
 });
