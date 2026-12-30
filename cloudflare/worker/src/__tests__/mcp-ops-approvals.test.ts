@@ -373,4 +373,20 @@ describe("push, flags, social, cohort creation", () => {
       await argsHash("update_config", { ...base, approvalId: "id-1", confirm: true, continueToken: "t" }),
     );
   });
+
+  it("expired approvals leave the pending list and read as expired", async () => {
+    const approval = await createApproval(db(), {
+      tokenId: "tok-expiry", userId: "admin-a", tool: "delete_announcement",
+      args: { id: "ann-expiry" }, summary: "Delete announcement",
+      cohortId: "batch-a", semesterId: null,
+    });
+    await db().prepare("UPDATE mcp_approvals SET expires_at = ? WHERE id = ?")
+      .bind(Date.now() - 1000, approval.id).run();
+    // The human's pending list must not offer a decision the decide
+    // door will refuse as expired, and the full list names it expired.
+    const pending = await listApprovals(db(), { status: "pending", cohortIds: ["batch-a"] });
+    expect(pending.find((a) => a.id === approval.id)).toBeUndefined();
+    const all = await listApprovals(db(), { cohortIds: ["batch-a"] });
+    expect(all.find((a) => a.id === approval.id)?.status).toBe("expired");
+  });
 });
