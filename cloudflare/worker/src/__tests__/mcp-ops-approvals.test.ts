@@ -389,4 +389,35 @@ describe("push, flags, social, cohort creation", () => {
     const all = await listApprovals(db(), { cohortIds: ["batch-a"] });
     expect(all.find((a) => a.id === approval.id)?.status).toBe("expired");
   });
+
+  it("settled approvals older than 30 days are pruned on the next request", async () => {
+    const seed = await createApproval(db(), {
+      tokenId: "tok-prune", userId: "admin-a", tool: "delete_announcement",
+      args: { id: "ann-prune-seed" }, summary: "Delete announcement",
+      cohortId: "batch-a", semesterId: null,
+    });
+    const old = Date.now() - 31 * 24 * 60 * 60 * 1000;
+    const rows: [string, string, number, number][] = [
+      ["ap-old-consumed", "consumed", old, old + 1000],
+      ["ap-old-expired", "pending", old, old + 1000],
+      ["ap-new-consumed", "consumed", Date.now(), Date.now() + 1000],
+      ["ap-old-live", "pending", old, Date.now() + 60_000],
+    ];
+    for (const [id, status, created, expires] of rows) {
+      await db().prepare(
+        `INSERT INTO mcp_approvals (id, token_id, user_id, tool, args_hash, summary, cohort_id, semester_id, status, created_at, expires_at)
+         VALUES (?, 'tok-prune', 'admin-a', 'delete_announcement', ?, 's', 'batch-a', NULL, ?, ?, ?)`,
+      ).bind(id, `hash-${id}`, status, created, expires).run();
+    }
+    await createApproval(db(), {
+      tokenId: "tok-prune", userId: "admin-a", tool: "delete_announcement",
+      args: { id: "ann-prune-next" }, summary: "Delete announcement",
+      cohortId: "batch-a", semesterId: null,
+    });
+    const left = await db().prepare(
+      "SELECT id FROM mcp_approvals WHERE id LIKE 'ap-%' ORDER BY id",
+    ).all();
+    expect((left.results as any[]).map((r) => r.id)).toEqual(["ap-new-consumed", "ap-old-live"]);
+    expect(seed.id).toBeTruthy();
+  });
 });

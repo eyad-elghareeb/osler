@@ -80,6 +80,17 @@ export async function createApproval(
   await ensureApprovalSchema(db);
   const id = crypto.randomUUID();
   const at = Date.now();
+  // Settled approvals are history (summaries can name content):
+  // prune past 30 days, bounded, on the next request. A live
+  // pending/approved row is never pruned, however old.
+  await db.prepare(
+    `DELETE FROM mcp_approvals WHERE id IN (
+       SELECT id FROM mcp_approvals
+        WHERE created_at < ?
+          AND (status IN ('rejected', 'consumed', 'expired')
+            OR (status IN ('pending', 'approved') AND expires_at <= ?))
+        LIMIT 500)`,
+  ).bind(at - 30 * 24 * 60 * 60 * 1000, at).run().catch(() => undefined);
   const hash = await argsHash(input.tool, input.args);
   // The summary is what the human actually approves: a bulk damage
   // report (20 items with titles/keys) runs well past 500 chars, and
