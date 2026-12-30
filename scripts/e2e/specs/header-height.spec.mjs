@@ -117,6 +117,51 @@ async function startUrWorldSession(page) {
   return bar;
 }
 
+/**
+ * The article header must not absorb the status-bar inset a second time.
+ *
+ * On an inset tablet (iPad PWA) the app-shell header already grows by
+ * `--osler-top-inset`; the article breadcrumb bar below it folding the
+ * inset in again left a dead notch-sized strip above the breadcrumb
+ * (Eyad's screenshot). Desktop Chrome reports a 0 inset, so the flow
+ * simulates one by overriding the var — nothing in JS writes it, and the
+ * inline override wins over the :root rule — and proves the simulation
+ * took before measuring, so a 0-inset run cannot pass as this check.
+ */
+async function measureArticleInset(page, { mobile }) {
+  await page.goto(`${BASE}/library/?article=${encodeURIComponent(ARTICLE)}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+  await page.getByRole("heading", { name: /Acute Coronary/i }).first().waitFor({ timeout: 60_000 });
+  const out = {};
+  for (const inset of [47, 0]) {
+    await page.evaluate((px) => document.documentElement.style.setProperty("--osler-top-inset", `${px}px`), inset);
+    await page.waitForTimeout(400);
+    out[inset] = await page.evaluate((isMobile) => {
+      const applied = getComputedStyle(document.documentElement).getPropertyValue("--osler-top-inset").trim();
+      const shell = document.querySelector("header.osler-vt-header");
+      const anchor = isMobile
+        ? document.querySelector('button[aria-label="Back to library"]') ||
+          document.querySelector('button[aria-label="العودة إلى المكتبة"]')
+        : document.querySelector('[data-walkthrough="library-bookmark"]');
+      const header = anchor?.closest("header");
+      const rect = (el) => (el ? { top: Math.round(el.getBoundingClientRect().top), h: Math.round(el.getBoundingClientRect().height) } : null);
+      return {
+        applied,
+        shell: rect(shell),
+        shellVisible: shell ? getComputedStyle(shell).display !== "none" : false,
+        mainPadTop: Math.round(parseFloat(getComputedStyle(document.querySelector("main#main")).paddingTop)),
+        header: rect(header),
+        headerPadTop: header ? Math.round(parseFloat(getComputedStyle(header).paddingTop)) : null,
+      };
+    }, mobile);
+    out[inset].shot = await frame(page, `header-article-inset-${mobile ? 390 : 1180}-${inset}`);
+    if (out[inset].applied !== `${inset}px`) {
+      throw new Error(`inset simulation did not take: --osler-top-inset reads "${out[inset].applied}", not ${inset}px`);
+    }
+    if (!out[inset].header) throw new Error(`no article header found at inset ${inset}px`);
+  }
+  return out;
+}
+
 export const headerHeightSpec = {
   name: "header height",
   role: "student",
@@ -195,5 +240,46 @@ export const headerHeightSpec = {
         return `UrWorld ${urworld[1280].h}px at 1280 and ${urworld[820].h}px at 820; library ${reader[1280].h}px at 1280 (${reader[1280].kind}) and ${reader[820].h}px at 820 (${reader[820].kind}, back arrow ${reader[820].icon}px) (${urworld[1280].shot}, ${urworld[820].shot}, ${reader[1280].shot}, ${reader[820].shot})`;
       },
     },
+    {
+      name: "article header inset is owned once on iPad",
+      covers: ["/library"],
+      role: "student",
+      viewport: { width: 1180, height: 820 },
+      async run({ page }) {
+        const m = await measureArticleInset(page, { mobile: false });
+        const wrong = [];
+        // Shell owns the inset: 48 + 47. Article bar below it: plain 48,
+        // flush under the shell, no inset padding of its own.
+        if (m[47].shell?.h !== 95) wrong.push(`shell header is ${m[47].shell?.h}px at inset 47, not 95 (48+47)`);
+        if (m[47].header.h !== BAR) wrong.push(`article header is ${m[47].header.h}px at inset 47, not ${BAR} - the inset is being counted twice`);
+        if (m[47].header.top !== 95) wrong.push(`article header starts at ${m[47].header.top}px at inset 47, not flush under the 95px shell header`);
+        if (m[47].headerPadTop !== 0) wrong.push(`article header pads its top by ${m[47].headerPadTop}px at inset 47, not 0`);
+        if (m[0].header.h !== BAR || m[0].header.top !== BAR) {
+          wrong.push(`control at inset 0: article header h=${m[0].header.h} top=${m[0].header.top}, not ${BAR}/${BAR}`);
+        }
+        if (wrong.length) throw new Error(wrong.join("; "));
+        return `iPad 1180: shell ${m[47].shell.h}px, article header ${m[47].header.h}px at top ${m[47].header.top} with inset 47; control h=${m[0].header.h} top=${m[0].header.top} (${m[47].shot})`;
+      },
+    },
+    {
+      name: "article header inset is owned once on phone",
+      covers: ["/library"],
+      role: "student",
+      viewport: { width: 390, height: 844 },
+      async run({ page }) {
+        const m = await measureArticleInset(page, { mobile: true });
+        const wrong = [];
+        // Phone: shell header hidden, main pads the inset once, reader
+        // header (inner h-12 + 1px border) sits flush under that pad.
+        if (m[47].mainPadTop !== 47) wrong.push(`main pads ${m[47].mainPadTop}px at inset 47, not 47`);
+        if (m[47].header.top !== 47) wrong.push(`reader header starts at ${m[47].header.top}px at inset 47, not 47`);
+        if (Math.abs(m[47].header.h - (BAR + 1)) > 1) wrong.push(`reader header is ${m[47].header.h}px at inset 47, not ~${BAR + 1}`);
+        if (m[47].headerPadTop !== 0) wrong.push(`reader header pads its top by ${m[47].headerPadTop}px at inset 47, not 0`);
+        if (m[0].header.top !== 0) wrong.push(`control at inset 0: reader header top=${m[0].header.top}, not 0`);
+        if (wrong.length) throw new Error(wrong.join("; "));
+        return `phone 390: main pad ${m[47].mainPadTop}px, reader header ${m[47].header.h}px at top ${m[47].header.top} with inset 47 (${m[47].shot})`;
+      },
+    },
+
   ],
 };

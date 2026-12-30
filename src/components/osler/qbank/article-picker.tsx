@@ -130,10 +130,10 @@ export function ArticlePickerDialog({
           which squeezed the two-column card grid into ~235px cards and
           truncated every title to a few characters. */}
       <DialogContent className="flex h-[min(38rem,88dvh)] flex-col overflow-hidden p-0 sm:max-w-3xl">
-        {/* Top padding is the design padding plus the top inset (`.safe-pt`
-            alone replaces it with the raw inset, 0 on most screens), and
-            pe-12 reserves the floating close button's column. */}
-        <DialogHeader className="shrink-0 border-b border-border ps-4 pe-12 pb-3 pt-[calc(0.75rem+var(--osler-top-inset,0px))]">
+        {/* Design padding only: the dialog is centred, so folding the
+            status-bar inset in left dead space above the title on inset
+            tablets. pe-12 reserves the floating close button's column. */}
+        <DialogHeader className="shrink-0 border-b border-border ps-4 pe-12 pb-3 pt-3">
           <DialogTitle className="flex items-center gap-3 text-start">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-primary/20 bg-primary/10 text-primary">
               <BookOpen className="size-4" />

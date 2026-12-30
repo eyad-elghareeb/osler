@@ -34,17 +34,18 @@ export type EpubChaptersData = Pick<
 >;
 
 /** Cover + title + reading progress — the header of both containers. */
-function ChaptersHeader({ data, fallbackTitle, reserveClose = false }: { data: EpubChaptersData; fallbackTitle: string; reserveClose?: boolean }) {
+function ChaptersHeader({ data, fallbackTitle, reserveClose = false, topInset = false }: { data: EpubChaptersData; fallbackTitle: string; reserveClose?: boolean; topInset?: boolean }) {
   const { t } = useI18n();
   const percent = data.spineLength > 0 ? Math.min(100, Math.round(((data.index + 1) / data.spineLength) * 100)) : 0;
   const label = data.spineLength > 0 ? t("library.epub.chapter", { n: data.index + 1, total: data.spineLength }) : "";
   return (
-    // Top padding is the design padding PLUS the top inset: `.safe-pt`
-    // alone would replace py-3's top with the raw inset (0 away from a
-    // notch), leaving the header flush against the sheet/popover edge.
-    // In the sheet the close button floats at the inline end, so reserve
-    // its column or a long book title runs underneath it.
-    <div className={cn("flex items-start gap-3 ps-3.5 pe-3.5 pb-3 pt-[calc(0.75rem+var(--osler-top-inset,0px))] border-b border-border", reserveClose && "pe-11")}>
+    // Top padding is the design padding, plus the top inset ONLY in the
+    // full-height sheet that owns the viewport top. In the popover (which
+    // hangs below the article header) folding the inset in left dead
+    // space above the cover on inset tablets. In the sheet the close
+    // button floats at the inline end, so reserve its column or a long
+    // book title runs underneath it.
+    <div className={cn("flex items-start gap-3 ps-3.5 pe-3.5 pb-3 border-b border-border", topInset ? "pt-[calc(0.75rem+var(--osler-top-inset,0px))]" : "pt-3", reserveClose && "pe-11")}>
       {data.coverUrl ? (
         <img
           src={data.coverUrl}
@@ -228,7 +229,7 @@ export function EpubChaptersSheet({
         <SheetHeader className="sr-only">
           <SheetTitle>{t("library.epub.chapters")}</SheetTitle>
         </SheetHeader>
-        <ChaptersHeader data={data} fallbackTitle={fallbackTitle} reserveClose />
+        <ChaptersHeader data={data} fallbackTitle={fallbackTitle} reserveClose topInset />
         {/* Bottom clearance so the last chapter clears the home indicator,
             on top of the list's own padding (a bare safe-area padding
             would replace it and leave the last row flush with the sheet

@@ -2337,9 +2337,13 @@ function ArticleHeader({
   const canHighlight = article.contentType === "md" || isBook;
 
   return (
-    <header className="osler-wco-bar osler-titlebar-safe-x shrink-0 h-[calc(3rem+var(--osler-top-inset,0px))] flex items-center px-3 sm:px-4 gap-2 border-b border-border bg-card/60 backdrop-blur-md osler-titlebar-pt relative z-20">
-      {/* Height grows with the notch (content row stays 48px): h-12 +
-          safe-pt alone would crush the bar on inset devices. */}
+    <header className="shrink-0 h-12 flex items-center px-3 sm:px-4 gap-2 border-b border-border bg-card/60 backdrop-blur-md relative z-20">
+      {/* No top inset / WCO reservation here: this bar sits BELOW the app
+          shell header, which already owns the status-bar inset and the
+          caption-controls column. Folding either again left a dead
+          notch-sized strip above the breadcrumb and pushed the tools in
+          from the trailing edge on inset tablets (iPad PWA) — the same
+          double-count the mobile reader header already avoids. */}
       <div className="flex-1 min-w-0">
         {isBook ? (
           // Books render no in-body h1 (the reader owns the stage), so the

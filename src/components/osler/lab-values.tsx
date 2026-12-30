@@ -130,9 +130,12 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
 
   const content = (
     <div className="h-full flex flex-col">
-      {/* Height grows with the notch (content row stays 48px) so the bar
-          is not crushed on notched iPhones. */}
-      <div className="h-[calc(3rem+var(--osler-top-inset,0px))] px-4 flex items-center justify-between border-b border-border bg-card/60 backdrop-blur-md shrink-0 safe-pt">
+      {/* Only the phone full-screen overlay owns the top inset (height
+          grows with the notch, content row stays 48px). The docked panel
+          starts below the session header and the embedded surface below
+          the shell header — folding the inset there too left a dead
+          notch-sized strip above the title on inset tablets. */}
+      <div className={cn("px-4 flex items-center justify-between border-b border-border bg-card/60 backdrop-blur-md shrink-0", isOverlay && isPhone ? "h-[calc(3rem+var(--osler-top-inset,0px))] safe-pt" : "h-12")}>
         <div className="flex items-center gap-2">
           <FlaskConical className="size-4 text-primary" />
           <h3 className="text-sm font-semibold text-foreground">{t("lab.title")}</h3>
