@@ -22,6 +22,7 @@ import { handleAiRoutes, resetAiKeyCaches, type AiRouteCtx } from "../ai";
 
 function harness(body: unknown, path = "/v1/ai/chat", method = "POST") {
   const calls: string[] = [];
+  const chatBodies: any[] = [];
   const binding = {
     async fetch(input: string, init?: RequestInit) {
       const p = String(input).replace("https://osler-ai", "");
@@ -33,6 +34,7 @@ function harness(body: unknown, path = "/v1/ai/chat", method = "POST") {
           : Response.json({ providers: [] });
       }
       if (p === "/chat") {
+        chatBodies.push(JSON.parse(String(init?.body ?? "{}")));
         return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), {
           headers: {
             "content-type": "application/json",
@@ -80,13 +82,13 @@ function harness(body: unknown, path = "/v1/ai/chat", method = "POST") {
   (ctx as any).readDailyCounterStrict = (ctx as any).readDailyCounter;
   (ctx as any).sumDailyCountersStrict = (ctx as any).sumDailyCounters;
   (ctx as any).sumDailyCountersByDayStrict = (ctx as any).sumDailyCountersByDay;
-  return { ctx, calls };
+  return { ctx, calls, chatBodies };
 }
 
 async function chat(body: unknown) {
-  const { ctx, calls } = harness(body);
+  const { ctx, calls, chatBodies } = harness(body);
   const res = await handleAiRoutes(ctx);
-  return { status: res?.status ?? 0, json: (await res?.json().catch(() => null)) as any, calls };
+  return { status: res?.status ?? 0, json: (await res?.json().catch(() => null)) as any, calls, chatBodies };
 }
 
 beforeEach(() => resetAiKeyCaches());
@@ -153,6 +155,14 @@ describe("round 100 QC: /v1/ai/chat messages refuse, not forward", () => {
     });
     expect(ok.status).toBe(200);
     expect(ok.calls).toContain("POST /chat");
+    // The server owns the translate instruction: a caller-supplied
+    // system prompt must not turn the feature into general chat.
+    const sent = ok.chatBodies[0].body.messages;
+    expect(sent[0].role).toBe("system");
+    expect(sent[0].content).toContain("translation engine");
+    expect(sent[0].content).toContain("Arabic");
+    expect(sent[0].content).not.toContain("Translate into Arabic.");
+    expect(sent[1]).toEqual({ role: "user", content: "Chest pain" });
   });
 
   it("refuses a coerced feature name", async () => {
