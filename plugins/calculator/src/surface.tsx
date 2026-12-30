@@ -231,7 +231,7 @@ export function CalculatorSurface({
       role="application"
       aria-label={t("sciCalc.title")}
       onKeyDown={onKeyDown}
-      className="relative w-full select-none overflow-hidden outline-none"
+      className="osler-calculator-surface relative w-full select-none overflow-hidden outline-none"
       style={{
         aspectRatio: `${CALCULATOR_BODY.width} / ${CALCULATOR_BODY.height}`,
         // Clip to the artwork's own corner silhouette (measured from

@@ -1837,8 +1837,12 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
  * exactly that ring (the :not guards); everything else — raw buttons,
  * links, tab stops, fields without a ring recipe — gets a 2px outline in
  * the theme's ring token. :focus-visible only, so a tap or click does not
- * paint it. */
-:focus-visible:not([class*="focus-visible:ring"]):not([class*="focus:ring"]) {
+ * paint it. The calculator surface is exempt: the body artwork is the
+ * surface and it auto-focuses for physical-keyboard entry, so this
+ * outline painted a blue rectangular frame around the body on desktop
+ * (outranking its outline-none); the buttons inside it keep their own
+ * focus rings. */
+:focus-visible:not([class*="focus-visible:ring"]):not([class*="focus:ring"]):not(.osler-calculator-surface) {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
