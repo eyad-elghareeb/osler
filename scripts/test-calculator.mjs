@@ -11,7 +11,7 @@
  * focus ring around the body and the body artwork has no grey wedges
  * outside the LCD frame corners.
  */
-const CLAIM = "runs: the bundled calculator settings, synthetic firmware inspection, key data, copy extraction and display frame stabilizer for the inputs asserted below; reads: the calculator surface source carries no focus ring around the body, the body artwork has no grey wedges outside the LCD frame corners, and the cover reference renders only on the full page with no bundled or hotlinked cover photo";
+const CLAIM = "runs: the bundled calculator settings, synthetic firmware inspection, key data, copy extraction and display frame stabilizer for the inputs asserted below; reads: the calculator surface source carries no focus ring around the body, the body artwork has no grey wedges outside the LCD frame corners, is served under a versioned URL so cached old artwork cannot persist, and a body-colour backing hides the frame corners, and the cover reference renders only on the full page with no bundled or hotlinked cover photo";
 import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
@@ -113,6 +113,13 @@ if (!surface.includes("overflow-hidden") || !surface.includes('borderRadius: "11
 if (!surface.includes('left: "7.6642%"') || !surface.includes('borderRadius: "2.55cqw"')) {
   failures.push("calculator LCD frame is not repainted over the artwork");
 }
+if (!surface.includes('background: "#20242a"')) {
+  failures.push("calculator LCD frame has no body-colour backing; cached artwork wedges can show through its corners");
+}
+const calcLogic = readFileSync("plugins/calculator/src/calculator.ts", "utf8");
+if (!calcLogic.includes('CALCULATOR_BODY_URL = "/assets/calculator/body-v2.png"')) {
+  failures.push("calculator body artwork URL is not versioned; devices keep the cached old artwork");
+}
 const pluginPage = readFileSync("plugins/_host/plugin-page.tsx", "utf8");
 if (!pluginPage.includes("openCalculatorWidget()") || !pluginPage.includes('t("sciCalc.float")')) {
   failures.push("calculator page has no floating button opening the widget");
@@ -181,7 +188,7 @@ if (/joyroombd|https?:\/\//.test(coverReference)) {
 // carried outside the black frame (grey wedges at all four corners),
 // and the body's own outer corners stay transparent.
 {
-  const body = PNG.sync.read(readFileSync("public/assets/calculator/body.png"));
+  const body = PNG.sync.read(readFileSync("public/assets/calculator/body-v2.png"));
   eq(body.width, C.CALCULATOR_BODY.width, "body artwork width");
   eq(body.height, C.CALCULATOR_BODY.height, "body artwork height");
   let wedges = 0;

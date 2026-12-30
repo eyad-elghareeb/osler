@@ -16,7 +16,11 @@
 
 export const CALCULATOR_PLUGIN_ID = "osler.calculator";
 export const CALCULATOR_WASM_URL = "/assets/calculator/fx991es-core.wasm";
-export const CALCULATOR_BODY_URL = "/assets/calculator/body.png";
+// Versioned filename: static assets are cached for a day (stale for a
+// week), so a same-URL artwork fix never reached devices that had the
+// old body cached — Eyad kept seeing the pre-fix corner wedges after
+// three deploys. Bump the suffix whenever the artwork changes.
+export const CALCULATOR_BODY_URL = "/assets/calculator/body-v2.png";
 
 export type CalculatorCopyFormat = "result" | "expression";
 
