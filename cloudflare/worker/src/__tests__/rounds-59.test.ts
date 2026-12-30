@@ -273,4 +273,19 @@ describe("round 59", () => {
     const rows = await db.prepare("SELECT id FROM ai_voice_sessions WHERE id LIKE ? ORDER BY id").bind(`vs-%${suffix}`).all<any>();
     expect((rows.results ?? []).map((r: any) => r.id)).toEqual([`vs-live-${suffix}`, `vs-recent-${suffix}`]);
   });
+
+  it("the cron sweep prunes decided semester requests past 180 days, keeps pending", async () => {
+    const db = testEnv.DB;
+    __setWorkerPlanForTests(false, 0);
+    await db.prepare(`CREATE TABLE IF NOT EXISTS semester_requests (id TEXT PRIMARY KEY, user_id TEXT, cohort_id TEXT, semester_id TEXT, status TEXT, created_at INTEGER, decided_at INTEGER, decided_by TEXT)`).run();
+    const t = Date.now();
+    for (const [id, status, decidedAt] of [[`sr-old-${suffix}`, "rejected", t - 181 * 86_400_000], [`sr-recent-${suffix}`, "approved", t - 86_400_000], [`sr-pending-${suffix}`, "pending", null]] as const) {
+      await db.prepare("DELETE FROM semester_requests WHERE id = ?").bind(id).run();
+      await db.prepare("INSERT INTO semester_requests (id, user_id, cohort_id, semester_id, status, created_at, decided_at) VALUES (?, 'u1', 'c1', 's1', ?, ?, ?)")
+        .bind(id, status, t - 200 * 86_400_000, decidedAt).run();
+    }
+    await cleanupStale({ DB: db } as any, Date.UTC(2026, 11, 27, 0));
+    const rows = await db.prepare("SELECT id FROM semester_requests WHERE id LIKE ? ORDER BY id").bind(`sr-%${suffix}`).all<any>();
+    expect((rows.results ?? []).map((r: any) => r.id)).toEqual([`sr-pending-${suffix}`, `sr-recent-${suffix}`]);
+  });
 });
