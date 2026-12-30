@@ -734,6 +734,7 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
     const totalChars = messages.reduce((n, m) => n + m.content.length, 0);
     if (
       messages.length > 2 || userTurns.length !== 1 ||
+      !userTurns[0].content.trim() ||
       userTurns[0].content.length > 2_000 || totalChars > 2_600 ||
       messages.some((m) => m.role === "assistant")
     ) {

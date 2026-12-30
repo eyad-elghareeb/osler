@@ -146,6 +146,14 @@ describe("round 100 QC: /v1/ai/chat messages refuse, not forward", () => {
     });
     expect(multi.status).toBe(400);
     expect(multi.calls).not.toContain("POST /chat");
+    // An empty/whitespace selection is not a translation: it must
+    // refuse here instead of spending a model call on nothing.
+    const empty = await chat({
+      feature: "translate", stream: false,
+      messages: [{ role: "user", content: "   " }],
+    });
+    expect(empty.status).toBe(400);
+    expect(empty.calls).not.toContain("POST /chat");
     const ok = await chat({
       feature: "translate", stream: false,
       messages: [
