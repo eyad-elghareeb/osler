@@ -12,6 +12,7 @@ import { findTool, type McpCtx } from "../mcp/tools";
 import { ledgerFrom } from "../backfill-scope";
 import { bindingAllowsTool, parseTokenPermissions, toolPermissionGroup } from "../mcp/token-binding";
 import { approvalIdFrom, approveInDb } from "./mcp-approval-helper";
+import { createApproval, listApprovals } from "../mcp/approvals";
 
 const db = () => env.DB as any;
 const stored = new Map<string, string>();
@@ -231,6 +232,57 @@ describe("push, flags, social, cohort creation", () => {
     expect(done.structuredContent.queued).toBe(true);
     const cross = await callRaw(ctx, "send_push", { cohortId: "batch-b", title: "Hi", body: "x" });
     expect(cross.isError).toBe(true);
+  });
+
+  it("an approval parked in one named workspace cannot be spent in another", async () => {
+    // Regression (overnight security round 2026-12-30): send_push and
+    // create_announcement default cohortId to the NAMED workspace, so
+    // the cohort is not in the hashed args. The approval row recorded
+    // batch-a (and the human approved a summary naming batch-a), but
+    // consumeApproval never compared the stored slice, so re-calling
+    // the same args inside batch-b's workspace queued the push there —
+    // a batch the approver may not even manage.
+    const inWorkspace = (cohortId: string) => {
+      const base = makeCtx({
+        userId: "root", username: "root", tokenId: "tok-root-ws", scope: "admin", role: "admin",
+        actorBatches: null, publishBatches: null, publishPairs: null, authorPairs: null, isInstance: true,
+      });
+      return { ...base, env: { ...base.env, COHORT: cohortId, WORKSPACE_NAMED: true, WORKSPACE_EXPLICIT: true } } as McpCtx;
+    };
+    const args = { title: "WS bound", body: "Exam tomorrow" };
+    const parked = await callRaw(inWorkspace("batch-a"), "send_push", args);
+    expect(text(parked)).toContain("HUMAN APPROVAL REQUIRED");
+    expect(text(parked)).toContain("batch-a");
+    const approvalId = approvalIdFrom(text(parked))!;
+    await approveInDb(db(), approvalId);
+
+    const cross = await callRaw(inWorkspace("batch-b"), "send_push", { ...args, approvalId });
+    expect(cross.isError).toBe(true);
+    const leaked = await db().prepare(
+      "SELECT COUNT(*) AS n FROM push_events WHERE cohort_id = 'batch-b' AND title = 'WS bound'",
+    ).first();
+    expect(leaked.n).toBe(0);
+
+    // The refused cross-workspace attempt must not burn the approval:
+    // re-calling in the approved workspace still lands.
+    const done = await callRaw(inWorkspace("batch-a"), "send_push", { ...args, approvalId });
+    expect(done.structuredContent.queued).toBe(true);
+    expect(done.structuredContent.cohortId).toBe("batch-a");
+  });
+
+  it("the stored approval summary is the whole damage report, not a 500-char slice", async () => {
+    // A bulk delete of 20 packs lists every target; slicing at 500
+    // chars hid most of them from the human approving the deletion.
+    const lines = Array.from({ length: 20 }, (_, i) => `• "Pack number ${i} with a reasonably long title" (quiz, status: published)`);
+    const summary = `20 item(s):\n${lines.join("\n")}`;
+    expect(summary.length).toBeGreaterThan(500);
+    const approval = await createApproval(db(), {
+      tokenId: "tok-a", userId: "admin-a", tool: "bulk_delete_content_objects",
+      args: { ids: ["x"] }, summary, cohortId: "batch-a", semesterId: null,
+    });
+    const listed = await listApprovals(db(), { status: "pending", cohortIds: ["batch-a"] });
+    const row = listed.find((a) => a.id === approval.id)!;
+    expect(row.summary).toBe(summary);
   });
 
   it("question flags list is scoped; settings update is instance-door only", async () => {

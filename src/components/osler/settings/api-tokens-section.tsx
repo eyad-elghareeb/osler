@@ -365,9 +365,9 @@ export function ApiTokensSection() {
         ) : (
           <ul className="divide-y divide-border">
             {approvals.map((a) => (
-              <li key={a.id} className="flex items-center justify-between gap-3 py-3">
+              <li key={a.id} className="flex items-start justify-between gap-3 py-3">
                 <div className="min-w-0 flex-1 space-y-1">
-                  <div className="text-sm font-medium">{a.summary}</div>
+                  <div className="text-sm font-medium whitespace-pre-line break-words">{a.summary}</div>
                   <div className="text-xs text-muted-foreground">
                     <code dir="ltr">{a.tool}</code>
                     {a.cohortId ? ` · ${a.cohortId}${a.semesterId ? ` / ${a.semesterId}` : ""}` : ""}

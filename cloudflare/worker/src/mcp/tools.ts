@@ -859,10 +859,26 @@ function sanitizeTargetPath(input: unknown): string | null {
  */
 export async function requireHumanApproval(ctx: McpCtx, toolName: string, args: any, summary: string): Promise<void> {
   if (ctx.humanApprovalPregranted) return;
+  // The slice this call acts in, resolved the same way at park and at
+  // spend: named workspace first, then the token binding, then an
+  // explicit cohort/semester argument. Workspace-defaulted tools
+  // (send_push, create_announcement) carry no cohort in their args, so
+  // this slice is the only thing tying the human's approval to the
+  // batch it named — spending it in another workspace refuses and
+  // leaves the approval unspent for the approved workspace.
+  const slice = {
+    cohortId: workspaceIsNamed(ctx) ? cohortOf(ctx.env)
+      : ctx.binding?.cohortId
+      ?? (typeof args?.cohortId === "string" && args.cohortId ? args.cohortId : null),
+    semesterId: namedWorkspaceSemester(ctx)
+      ?? ctx.binding?.semesterId
+      ?? (typeof args?.semesterId === "string" && args.semesterId ? args.semesterId : null),
+  };
   const approvalId = typeof args?.approvalId === "string" && args.approvalId ? args.approvalId : null;
   if (approvalId) {
     const refusal = await consumeApproval(ctx.env.DB, {
       approvalId, tokenId: ctx.tokenId, userId: ctx.userId, tool: toolName, args,
+      cohortId: slice.cohortId, semesterId: slice.semesterId,
     });
     if (!refusal) {
       await ctx.audit("mcp_approval_consumed", approvalId, { tool: toolName, via: "mcp" });
@@ -876,8 +892,8 @@ export async function requireHumanApproval(ctx: McpCtx, toolName: string, args: 
   }
   const approval = await createApproval(ctx.env.DB, {
     tokenId: ctx.tokenId, userId: ctx.userId, tool: toolName, args, summary,
-    cohortId: workspaceIsNamed(ctx) ? cohortOf(ctx.env) : (ctx.binding?.cohortId ?? null),
-    semesterId: namedWorkspaceSemester(ctx) ?? ctx.binding?.semesterId ?? null,
+    cohortId: slice.cohortId,
+    semesterId: slice.semesterId,
   });
   await ctx.audit("mcp_approval_requested", approval.id, { tool: toolName, summary, via: "mcp" });
   throw new ToolError(
