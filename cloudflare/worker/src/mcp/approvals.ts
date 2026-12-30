@@ -185,7 +185,20 @@ export async function listApprovals(
   await ensureApprovalSchema(db);
   const clauses: string[] = [];
   const params: unknown[] = [];
-  if (filter.status) { clauses.push("a.status = ?"); params.push(filter.status); }
+  const at = Date.now();
+  if (filter.status === "expired") {
+    // Expiry is a clock verdict, not a stored flip: a pending or
+    // approved row past expires_at is expired wherever it is read.
+    clauses.push("a.status IN ('pending', 'approved') AND a.expires_at <= ?");
+    params.push(at);
+  } else if (filter.status) {
+    clauses.push("a.status = ?");
+    params.push(filter.status);
+    if (filter.status === "pending" || filter.status === "approved") {
+      clauses.push("a.expires_at > ?");
+      params.push(at);
+    }
+  }
   if (filter.cohortIds) {
     // A batch admin sees their batches' requests (plus cohort-less
     // instance ones only when they are instance — caller passes null).
@@ -203,7 +216,10 @@ export async function listApprovals(
   return (rows.results ?? []).map((r) => ({
     id: r.id, tool: r.tool, summary: r.summary,
     cohortId: r.cohort_id ?? null, semesterId: r.semester_id ?? null,
-    status: r.status, createdAt: r.created_at, expiresAt: r.expires_at,
+    status: (r.status === "pending" || r.status === "approved") && Number(r.expires_at) <= at
+      ? "expired"
+      : r.status,
+    createdAt: r.created_at, expiresAt: r.expires_at,
     decidedBy: r.decided_by ?? null, decidedAt: r.decided_at ?? null,
     requestedBy: r.requested_by ?? null,
   }));
