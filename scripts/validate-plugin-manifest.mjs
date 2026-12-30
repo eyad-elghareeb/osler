@@ -150,11 +150,15 @@ export function validateManifest(m) {
         errors.push(`contributes.actions[${i}].target must be flag, unflag, dismiss, undismiss or review for kind progress`);
       }
       if (kind === "widget") {
-        const hostSlots = { pomodoro: "floating.widgets", excalidraw: "notes.actions" };
+        const hostSlots = {
+          pomodoro: ["floating.widgets"],
+          excalidraw: ["notes.actions"],
+          calculator: ["floating.widgets", "context.menu", "settings.sections"],
+        };
         if (!Object.prototype.hasOwnProperty.call(hostSlots, target)) {
-          errors.push(`contributes.actions[${i}].target must name a host widget (pomodoro, excalidraw)`);
-        } else if (entry.slot !== hostSlots[target]) {
-          errors.push(`contributes.actions[${i}] is the ${target} host widget and must use the ${hostSlots[target]} slot`);
+          errors.push(`contributes.actions[${i}].target must name a host widget (pomodoro, excalidraw, calculator)`);
+        } else if (!hostSlots[target].includes(entry.slot)) {
+          errors.push(`contributes.actions[${i}] is the ${target} host widget and must use the ${hostSlots[target].join(" or ")} slot`);
         }
       }
       if (kind === "widget" && !id.startsWith("osler.")) {
@@ -392,8 +396,8 @@ export function validateManifest(m) {
     errors.push("context.menu actions require the ui.contextMenu permission");
   }
   for (const action of actions) {
-    if (action.slot === "context.menu" && !["page", "link", "webhook", "progress"].includes(action.kind)) {
-      errors.push(`action ${action.id} is in the context menu; only page, link, webhook and progress actions can run there`);
+    if (action.slot === "context.menu" && !["page", "link", "webhook", "progress", "widget"].includes(action.kind)) {
+      errors.push(`action ${action.id} is in the context menu; only page, link, webhook, progress and host-widget actions can run there`);
     }
     if (action.kind === "progress" && !permissions.includes("progress.write")) {
       errors.push(`action ${action.id} writes progress and requires the progress.write permission`);

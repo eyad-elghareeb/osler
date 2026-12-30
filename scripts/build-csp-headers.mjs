@@ -13,9 +13,11 @@
  *   - `script-src` carries NO 'unsafe-eval'. Mermaid, the only thing that
  *     needed it, now runs in public/mermaid-frame.html behind an opaque-origin
  *     sandbox with its own scoped block (below), so the app itself has no
- *     string-to-code gadget. No 'wasm-unsafe-eval' either: nothing in the
- *     page compiles WebAssembly (the search kernel runs in the Worker,
- *     which this policy does not govern, and the PDF reader is pdf.js).
+ *     string-to-code gadget. 'wasm-unsafe-eval' is present for exactly
+ *     one consumer: the official scientific-calculator plugin compiles
+ *     its same-origin emulator core (/assets/calculator/*.wasm, fetched
+ *     from 'self' only — the keyword admits no remote code and no
+ *     string-to-code path). The search kernel stays Worker-side.
  *   - `script-src` keeps 'unsafe-inline'. Next inlines its RSC flight payload
  *     per route, so the hashes are not build-stable and a static _headers file
  *     cannot carry them; a nonce needs a server, and this is a static export.
@@ -81,7 +83,7 @@ export function buildCspPolicy({ apiUrl = "", invidiousHost = "", imageHosts = [
 
   return [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://www.youtube.com",
+    "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://challenges.cloudflare.com https://www.youtube.com",
     "style-src 'self' 'unsafe-inline' blob:",
     `img-src ${img.join(" ")}`,
     "font-src 'self' data: blob:",
@@ -122,9 +124,10 @@ export const MERMAID_FRAME_POLICY = [
 const EXPLAINER = `# ── Content-Security-Policy (generated; see scripts/build-csp-headers.mjs) ──
 #
 # Why the allowances are what they are:
-#  · script-src has NO 'unsafe-eval' and no 'wasm-unsafe-eval': nothing in
-#    the page compiles WebAssembly — the search kernel runs in the Worker
-#    and the PDF reader is pdf.js. Nothing in src/ builds a function from a
+#  · script-src has NO 'unsafe-eval'. 'wasm-unsafe-eval' is there for the
+#    official scientific calculator, which compiles its same-origin
+#    emulator core in the page; it admits no remote code. The search
+#    kernel runs in the Worker and the PDF reader is pdf.js. Nothing in src/ builds a function from a
 #    string; several dependencies ship the Function("return this") globalThis
 #    fallback (mermaid, epubjs, pdfjs-dist, jspdf, recharts, milkdown), which
 #    short-circuits on self in a browser and never calls the constructor.

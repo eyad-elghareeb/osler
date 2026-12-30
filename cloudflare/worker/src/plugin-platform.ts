@@ -62,8 +62,11 @@ export const PLUGIN_SLOTS = [
  *  Osler UI, so a community manifest must not put it behind its own
  *  consent card. */
 export const HOST_WIDGET_SLOTS = {
-  pomodoro: "floating.widgets",
-  excalidraw: "notes.actions",
+  pomodoro: ["floating.widgets"],
+  excalidraw: ["notes.actions"],
+  // The calculator opens from its floating button, the content context
+  // menu and its settings card — all the same host surface.
+  calculator: ["floating.widgets", "context.menu", "settings.sections"],
 } as const;
 export type HostWidgetTarget = keyof typeof HOST_WIDGET_SLOTS;
 export type PluginSlot = (typeof PLUGIN_SLOTS)[number];
@@ -536,13 +539,13 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
         if (kind === "link") target = httpsUrl(entry.target, `contributes.actions[${i}].target`, errors);
         else if (typeof entry.target === "string") target = entry.target.trim().slice(0, 2048);
         if (kind === "widget") {
-          const hostSlot = target && target in HOST_WIDGET_SLOTS
+          const hostSlots = target && target in HOST_WIDGET_SLOTS
             ? HOST_WIDGET_SLOTS[target as HostWidgetTarget]
             : null;
-          if (!hostSlot) {
+          if (!hostSlots) {
             errors.push(`contributes.actions[${i}].target must name a host widget (${Object.keys(HOST_WIDGET_SLOTS).join(", ")})`);
-          } else if (slot !== hostSlot) {
-            errors.push(`contributes.actions[${i}] is the ${target} host widget and must use the ${hostSlot} slot`);
+          } else if (!slot || !(hostSlots as readonly string[]).includes(slot)) {
+            errors.push(`contributes.actions[${i}] is the ${target} host widget and must use the ${hostSlots.join(" or ")} slot`);
           }
         }
         // Host widgets are Osler UI, not a community surface: a
@@ -937,8 +940,8 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
     errors.push("context.menu actions require the ui.contextMenu permission");
   }
   for (const action of actions) {
-    if (action.slot === "context.menu" && !["page", "link", "webhook", "progress"].includes(action.kind)) {
-      errors.push(`action ${action.id} is in the context menu; only page, link, webhook and progress actions can run there`);
+    if (action.slot === "context.menu" && !["page", "link", "webhook", "progress", "widget"].includes(action.kind)) {
+      errors.push(`action ${action.id} is in the context menu; only page, link, webhook, progress and host-widget actions can run there`);
     }
   }
   // Search/dashboard entries run a declared action through the host, so the
@@ -1305,6 +1308,120 @@ export const OFFICIAL_PLUGINS: PluginManifest[] = [
       settings: [],
       webhookEvents: [],
       searchItems: [],
+      dashboardCards: [],
+      quizThemes: [],
+    },
+  },
+  {
+    id: "osler.calculator",
+    version: "1.0.0",
+    apiVersion: 1,
+    name: { en: "Scientific calculator", ar: "آلة حاسبة علمية" },
+    description: {
+      en: "Your fx-991ES PLUS calculator, running its original firmware in the browser. You supply your own firmware file once in the plugin settings; it stays in this browser only, never reaches the server, and is deleted when you uninstall. Opens as a page and as a floating widget in QBank and Notes, including during exams.",
+      ar: "آلتك fx-991ES PLUS شغالة بالفيرموير الأصلي في المتصفح. بتحط ملف الفيرموير بتاعك مرة واحدة من إعدادات الإضافة؛ بيقعد في متصفحك بس، ومبيوصلش للسيرفر أبدًا، وبيتمسح لما تلغي التثبيت. بتفتح كصفحة وكأداة عائمة في QBank والملاحظات، وحتى في الامتحان.",
+    },
+    author: "Osler",
+    license: "AGPL-3.0",
+    trust: "first-party",
+    permissions: [
+      "ui.action", "ui.page", "ui.navigation", "ui.search", "ui.contextMenu",
+      "plugin.settings",
+    ],
+    networkDomains: [],
+    offline: { mode: "cache" },
+    storageQuotaBytes: 0,
+    contributes: {
+      actions: [
+        {
+          id: "osler.calculator.widget",
+          slot: "floating.widgets",
+          label: { en: "Scientific calculator", ar: "آلة حاسبة علمية" },
+          kind: "widget",
+          target: "calculator",
+        },
+        {
+          id: "osler.calculator.context",
+          slot: "context.menu",
+          label: { en: "Open scientific calculator", ar: "افتح الآلة الحاسبة العلمية" },
+          kind: "widget",
+          target: "calculator",
+        },
+        {
+          id: "osler.calculator.open",
+          slot: "settings.sections",
+          label: { en: "Open calculator", ar: "افتح الآلة الحاسبة" },
+          kind: "widget",
+          target: "calculator",
+        },
+        {
+          id: "osler.calculator.page-action",
+          slot: "settings.sections",
+          label: { en: "Scientific calculator", ar: "آلة حاسبة علمية" },
+          kind: "page",
+          target: "osler.calculator.page",
+        },
+      ],
+      pages: [
+        {
+          id: "osler.calculator.page",
+          path: "calculator",
+          label: { en: "Scientific calculator", ar: "آلة حاسبة علمية" },
+          description: {
+            en: "fx-991ES PLUS C running its original firmware. Load your firmware file in the plugin settings first.",
+            ar: "fx-991ES PLUS C شغالة بالفيرموير الأصلي. حمّل ملف الفيرموير بتاعك من إعدادات الإضافة الأول.",
+          },
+          navigation: true,
+          blocks: [],
+        },
+      ],
+      exporters: [],
+      settings: [
+        {
+          key: "speed",
+          type: "select",
+          label: { en: "Emulation speed", ar: "سرعة المحاكاة" },
+          default: "32",
+          options: [
+            { value: "1", label: { en: "1× (real speed)", ar: "1× (السرعة الحقيقية)" } },
+            { value: "4", label: { en: "4×", ar: "4×" } },
+            { value: "8", label: { en: "8×", ar: "8×" } },
+            { value: "32", label: { en: "32× (fastest)", ar: "32× (الأسرع)" } },
+          ],
+        },
+        {
+          key: "haptic",
+          type: "boolean",
+          label: { en: "Vibrate on key press", ar: "اهتزاز عند ضغط الزراير" },
+          default: true,
+        },
+        {
+          key: "copyFormat",
+          type: "select",
+          label: { en: "Copy format", ar: "صيغة النسخ" },
+          default: "result",
+          options: [
+            { value: "result", label: { en: "Result only", ar: "النتيجة بس" } },
+            { value: "expression", label: { en: "Expression = result", ar: "المعادلة = النتيجة" } },
+          ],
+        },
+      ],
+      webhookEvents: [],
+      searchItems: [
+        {
+          id: "osler.calculator.search",
+          actionId: "osler.calculator.page-action",
+          label: { en: "Scientific calculator", ar: "آلة حاسبة علمية" },
+          description: {
+            en: "Open the fx-991ES PLUS emulator",
+            ar: "افتح محاكي fx-991ES PLUS",
+          },
+          keywords: {
+            en: ["calculator", "casio", "fx-991", "991", "scientific"],
+            ar: ["آلة حاسبة", "حاسبة", "كاسيو", "علمية"],
+          },
+        },
+      ],
       dashboardCards: [],
       quizThemes: [],
     },
