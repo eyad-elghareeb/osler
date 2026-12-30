@@ -56,6 +56,14 @@ const scriptSrc = directive(policy, "script-src");
 check(scriptSrc.length > 0, "and it has a script-src list");
 check(!scriptSrc.includes("'unsafe-eval'"), "script-src has no 'unsafe-eval'", `script-src is: ${scriptSrc.join(" ")}`);
 check(
+  JSON.stringify(scriptSrc) === JSON.stringify([
+    "'self'", "'unsafe-inline'", "'wasm-unsafe-eval'",
+    "https://challenges.cloudflare.com", "https://www.youtube.com",
+  ]),
+  "script-src is exactly the five approved sources",
+  `script-src is: ${scriptSrc.join(" ")}`,
+);
+check(
   scriptSrc.includes("'wasm-unsafe-eval'"),
   "script-src carries 'wasm-unsafe-eval' (official calculator's same-origin core)",
   `script-src is: ${scriptSrc.join(" ")}`,

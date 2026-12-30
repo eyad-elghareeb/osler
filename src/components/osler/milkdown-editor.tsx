@@ -239,6 +239,9 @@ export interface MilkdownEditorProps {
    *  disabled, the ImageBlock feature is turned off entirely (no image
    *  button in slash menu, no drag-drop, no paste). */
   enableImageUpload?: boolean;
+  /** Register insert-at-cursor for host surfaces (calculator insert
+   *  into note). Notes editors only — never admin/exam editors. */
+  enableNoteInsert?: boolean;
 }
 
 // ── Inner editor (must be a child of MilkdownProvider) ────────────────────
@@ -610,6 +613,7 @@ export function MilkdownEditor({
   enableEmbeds = false,
   enableTopBar = false,
   enableImageUpload = true,
+  enableNoteInsert = false,
 }: MilkdownEditorProps) {
   const { t, rtl, lang } = useI18n();
   const crepeRef = React.useRef<Crepe | null>(null);
@@ -651,14 +655,16 @@ export function MilkdownEditor({
   // scientific calculator's "insert into note"). Read-only editors
   // never register, so insert stays unavailable there.
   React.useEffect(() => {
-    if (readOnly) return;
+    if (readOnly || !enableNoteInsert) return;
     return registerNoteInsert((text) => {
       const crepe = crepeRef.current;
       if (!crepe) return false;
-      crepe.editor.action(insert(text));
+      // Plain text only: escape markdown so calculator output can
+      // never plant links/images in a synced note.
+      crepe.editor.action(insert(text.replace(/[\\`*_{}()[\]#+.!|<>~-]/g, "\\$&")));
       return true;
     });
-  }, [readOnly]);
+  }, [readOnly, enableNoteInsert]);
 
   React.useEffect(() => {
     return () => {

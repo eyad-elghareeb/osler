@@ -125,8 +125,8 @@ const EXPLAINER = `# ── Content-Security-Policy (generated; see scripts/buil
 #
 # Why the allowances are what they are:
 #  · script-src has NO 'unsafe-eval'. 'wasm-unsafe-eval' is there for the
-#    official scientific calculator, which compiles its same-origin
-#    emulator core in the page; it admits no remote code. The search
+#    official scientific calculator's emulator core; the keyword is not
+#    origin-scoped, but it enables no eval or remote JS. The search
 #    kernel runs in the Worker and the PDF reader is pdf.js. Nothing in src/ builds a function from a
 #    string; several dependencies ship the Function("return this") globalThis
 #    fallback (mermaid, epubjs, pdfjs-dist, jspdf, recharts, milkdown), which

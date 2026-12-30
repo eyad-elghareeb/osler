@@ -824,9 +824,16 @@ function InstalledPlugin(props: {
         </div>
       ) : null}
 
-      {manifest.contributes.actions.filter((a) => a.slot !== "context.menu").length ? (
+      {install.pluginId === CALCULATOR_PLUGIN_ID && install.effectiveEnabled
+        ? <CalculatorSettingsSection hapticEnabled={install.settings.haptic !== false} />
+        : null}
+
+      {manifest.contributes.actions.filter((a) => a.slot !== "context.menu"
+        && !(install.pluginId === CALCULATOR_PLUGIN_ID && a.slot !== "settings.sections")).length ? (
         <div className="flex flex-wrap gap-2">
-          {manifest.contributes.actions.filter((a) => a.slot !== "context.menu").map((action) => (
+          {manifest.contributes.actions.filter((a) => a.slot !== "context.menu"
+            && !(install.pluginId === CALCULATOR_PLUGIN_ID && a.slot !== "settings.sections")
+            && !(install.pluginId === CALCULATOR_PLUGIN_ID && a.kind === "page")).map((action) => (
             props.confirmActionId === `${install.pluginId}:${action.id}` ? (
               <span key={action.id} className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="text-destructive">{localized(action.label, lang)}</span>
@@ -854,7 +861,7 @@ function InstalledPlugin(props: {
         </div>
       ) : null}
 
-      {manifest.contributes.pages.length ? (
+      {manifest.contributes.pages.length && install.pluginId !== CALCULATOR_PLUGIN_ID ? (
         <div className="space-y-2">
           <div className="text-sm font-semibold">{t("plugins.pages")}</div>
           <div className="flex flex-wrap gap-2">
@@ -891,8 +898,6 @@ function InstalledPlugin(props: {
           ) : null}
         </div>
       ) : null}
-
-      {install.pluginId === CALCULATOR_PLUGIN_ID ? <CalculatorSettingsSection /> : null}
 
       {manifest.contributes.settings.length ? (
         <div className="space-y-2">

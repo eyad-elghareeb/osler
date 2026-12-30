@@ -16,12 +16,15 @@ import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { haptic } from "@/lib/osler/native";
 import {
+  CALCULATOR_BODY_URL, CALCULATOR_WASM_URL, FIRMWARE_SIZE,
   calculatorEngine, clearStoredFirmware, inspectFirmware, loadStoredFirmware,
   type FirmwareInfo,
 } from "@/lib/osler/plugins/calculator";
-import { resetCalculatorPosition } from "@/components/osler/plugins/calculator-widget";
+import {
+  openCalculatorWidget, resetCalculatorPosition,
+} from "@/components/osler/plugins/calculator-widget";
 
-export function CalculatorSettingsSection() {
+export function CalculatorSettingsSection({ hapticEnabled = true }: { hapticEnabled?: boolean }) {
   const { t } = useI18n();
   const { toast } = useToast();
   const [firmware, setFirmware] = React.useState<FirmwareInfo | null>(null);
@@ -41,6 +44,10 @@ export function CalculatorSettingsSection() {
   }, []);
 
   const offer = async (file: File) => {
+    if (file.size !== FIRMWARE_SIZE) {
+      toast({ title: t("sciCalc.firmwareBadSize"), variant: "destructive" });
+      return;
+    }
     setBusy(true);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -58,7 +65,11 @@ export function CalculatorSettingsSection() {
         return;
       }
       setFirmware(verdict.info);
-      haptic("success");
+      // Warm the service-worker cache so the calculator opens offline
+      // even if it was never opened online.
+      void fetch(CALCULATOR_WASM_URL).catch(() => undefined);
+      void fetch(CALCULATOR_BODY_URL).catch(() => undefined);
+      if (hapticEnabled) haptic("success");
       toast({ title: t("sciCalc.firmwareSaved") });
     } finally {
       setBusy(false);
@@ -68,10 +79,12 @@ export function CalculatorSettingsSection() {
   const remove = async () => {
     setBusy(true);
     try {
-      await clearStoredFirmware();
+      const deleted = await clearStoredFirmware();
       setFirmware(null);
-      haptic("light");
-      toast({ title: t("sciCalc.firmwareRemoved") });
+      if (hapticEnabled) haptic("light");
+      toast(deleted
+        ? { title: t("sciCalc.firmwareRemoved") }
+        : { title: t("sciCalc.firmwareRemoveFailed"), variant: "destructive" as const });
     } finally {
       setBusy(false);
     }
@@ -110,11 +123,22 @@ export function CalculatorSettingsSection() {
             {t("sciCalc.firmwareRemove")}
           </Button>
         ) : null}
+        {firmware ? (
+          <Button
+            size="sm"
+            onClick={() => {
+              if (hapticEnabled) haptic("light");
+              openCalculatorWidget();
+            }}
+          >
+            {t("sciCalc.open")}
+          </Button>
+        ) : null}
         <Button
           size="sm"
           variant="ghost"
           onClick={() => {
-            haptic("light");
+            if (hapticEnabled) haptic("light");
             resetCalculatorPosition();
             toast({ title: t("sciCalc.positionReset") });
           }}

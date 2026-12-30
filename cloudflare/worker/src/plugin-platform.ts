@@ -539,7 +539,7 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
         if (kind === "link") target = httpsUrl(entry.target, `contributes.actions[${i}].target`, errors);
         else if (typeof entry.target === "string") target = entry.target.trim().slice(0, 2048);
         if (kind === "widget") {
-          const hostSlots = target && target in HOST_WIDGET_SLOTS
+          const hostSlots = target && Object.hasOwn(HOST_WIDGET_SLOTS, target)
             ? HOST_WIDGET_SLOTS[target as HostWidgetTarget]
             : null;
           if (!hostSlots) {

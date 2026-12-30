@@ -1,7 +1,7 @@
 //! fx-991ES PLUS C / 2nd edition emulator core (nX-U8/100), Rust + WASM.
 //!
 //! The CPU/machine core is adapted from devilAPI/casio-emu-rs (GPL-3.0-or-later),
-//! itself ported from Fraserbc/u8_emu; see ../NOTICE.md.  This crate adds the
+//! itself ported from Fraserbc/u8_emu; see ../README.md and ../../../docs/NOTICE.md.  This crate adds the
 //! fx-991ES PLUS C 2nd edition model (`CY-847A`, Ver.5.00.0022), raw VRAM/RAM
 //! access, and a dependency-free C ABI so the same `.wasm` drops into a plain
 //! web page today and an Osler first-party plugin surface later — no

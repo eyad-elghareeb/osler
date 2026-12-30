@@ -49,7 +49,8 @@ function loadGeometry(): Geometry | null {
 }
 
 function clampGeometry(g: Geometry): Geometry {
-  const width = Math.max(MIN_WIDTH, Math.min(g.width, window.innerWidth - 16, (window.innerHeight - 16) / ASPECT));
+  const maxWidth = Math.min(window.innerWidth - 16, (window.innerHeight - 16) / ASPECT);
+  const width = Math.max(Math.min(MIN_WIDTH, maxWidth), Math.min(g.width, maxWidth));
   const height = width * ASPECT;
   return {
     width,
@@ -60,6 +61,14 @@ function clampGeometry(g: Geometry): Geometry {
 
 export function openCalculatorWidget(): void {
   window.dispatchEvent(new CustomEvent(HOST_WIDGET_OPEN_EVENT, { detail: "calculator" }));
+}
+
+export const CALCULATOR_TOGGLE_EVENT = "osler-calculator-toggle";
+export const CALCULATOR_OPEN_STATE_EVENT = "osler-calculator-open-state";
+
+/** QBank/Notes buttons toggle, like the built-in calculator they replace. */
+export function toggleCalculatorWidget(): void {
+  window.dispatchEvent(new CustomEvent(CALCULATOR_TOGGLE_EVENT));
 }
 
 export function resetCalculatorPosition(): void {
@@ -88,20 +97,38 @@ export function CalculatorWidget() {
     });
   }, []);
 
+  const installRef = React.useRef(install);
+  installRef.current = install;
+  const openRef = React.useRef(open);
+  openRef.current = open;
+
   React.useEffect(() => {
-    const onOpen = (e: Event) => {
-      if ((e as CustomEvent).detail !== "calculator") return;
+    const show = () => {
+      if (!installRef.current) return; // never pre-arm before install
       setGeometry((cur) => clampGeometry(cur ?? loadGeometry() ?? defaultGeometry()));
       setOpen(true);
     };
+    const onOpen = (e: Event) => {
+      if ((e as CustomEvent).detail === "calculator") show();
+    };
+    const onToggle = () => {
+      if (openRef.current) setOpen(false);
+      else show();
+    };
     const onReset = () => setGeometry(defaultGeometry());
     window.addEventListener(HOST_WIDGET_OPEN_EVENT, onOpen);
+    window.addEventListener(CALCULATOR_TOGGLE_EVENT, onToggle);
     window.addEventListener(CALCULATOR_RESET_POSITION_EVENT, onReset);
     return () => {
       window.removeEventListener(HOST_WIDGET_OPEN_EVENT, onOpen);
+      window.removeEventListener(CALCULATOR_TOGGLE_EVENT, onToggle);
       window.removeEventListener(CALCULATOR_RESET_POSITION_EVENT, onReset);
     };
   }, [defaultGeometry]);
+
+  React.useEffect(() => {
+    window.dispatchEvent(new CustomEvent(CALCULATOR_OPEN_STATE_EVENT, { detail: open }));
+  }, [open]);
 
   React.useEffect(() => {
     if (!install) setOpen(false);
@@ -136,9 +163,10 @@ export function CalculatorWidget() {
     if (!drag) return;
     const dx = e.clientX - drag.startX;
     const dy = e.clientY - drag.startY;
+    const rtl = document.documentElement.dir === "rtl";
     const next = drag.mode === "move"
       ? clampGeometry({ ...drag.origin, x: drag.origin.x + dx, y: drag.origin.y + dy })
-      : clampGeometry({ ...drag.origin, width: drag.origin.width + dx });
+      : clampGeometry({ ...drag.origin, width: drag.origin.width + (rtl ? -dx : dx) });
     drag.last = next;
     setGeometry(next);
   };
@@ -159,8 +187,10 @@ export function CalculatorWidget() {
         onPointerMove={onDragMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
-        className="absolute inset-x-[18%] top-0 z-10 h-[4%] min-h-6 cursor-grab touch-none active:cursor-grabbing"
-      />
+        className="absolute inset-x-[38%] top-0 z-10 flex h-[4%] min-h-6 cursor-grab touch-none items-start justify-center active:cursor-grabbing"
+      >
+        <span aria-hidden className="mt-1.5 h-1 w-10 rounded-full bg-white/25" />
+      </div>
       <CalculatorSurface
         settings={install.settings}
         autoFocus

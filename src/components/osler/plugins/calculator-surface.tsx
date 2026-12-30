@@ -117,8 +117,14 @@ export function CalculatorSurface({
     engine.press(code);
   }, [engine, settings.haptic]);
 
+  const [focused, setFocused] = React.useState(false);
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    // Enter/Space on a focused overlay button activates that button,
+    // not the calculator's equals key. Escape closes the floating
+    // widget (escape stack) instead of also pressing AC.
+    if ((e.target as HTMLElement).closest("button") && (e.key === "Enter" || e.key === " ")) return;
+    if (e.key === "Escape" && onClose) return;
     if (e.repeat && !["Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
     const code = CALCULATOR_KEYBOARD[e.key];
     if (code === undefined) return;
@@ -135,7 +141,7 @@ export function CalculatorSurface({
     }
     try {
       await navigator.clipboard.writeText(text);
-      haptic("success");
+      if (settings.haptic) haptic("success");
       toast({ title: t("sciCalc.copied") });
     } catch {
       toast({ title: t("sciCalc.copyFailed"), variant: "destructive" });
@@ -148,7 +154,7 @@ export function CalculatorSurface({
       toast({ title: t("sciCalc.copyFailed"), variant: "destructive" });
       return;
     }
-    haptic("success");
+    if (settings.haptic) haptic("success");
     toast({ title: t("sciCalc.inserted") });
   };
 
@@ -159,7 +165,12 @@ export function CalculatorSurface({
       role="application"
       aria-label={t("sciCalc.title")}
       onKeyDown={onKeyDown}
-      className="relative w-full select-none outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-[10%]"
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      className={cn(
+        "relative w-full select-none outline-none rounded-[10%]",
+        focused && "ring-2 ring-primary/50",
+      )}
       style={{ aspectRatio: `${CALCULATOR_BODY.width} / ${CALCULATOR_BODY.height}` }}
     >
       {/* Measured artwork with key hit-areas; plain img, no re-encode. */}
@@ -203,8 +214,9 @@ export function CalculatorSurface({
         <button
           key={label}
           type="button"
-          aria-label={label}
-          title={label}
+          tabIndex={-1}
+          aria-label={label.replaceAll("_", " ")}
+          title={label.replaceAll("_", " ")}
           onPointerDown={(e) => {
             e.preventDefault();
             rootRef.current?.focus();
@@ -223,9 +235,9 @@ export function CalculatorSurface({
         />
       ))}
 
-      {state === "ready" ? (
-        <div className="absolute end-1 top-1 flex gap-1">
-          {canInsert ? (
+      {state === "ready" || onClose ? (
+        <div className="absolute end-1 top-1 z-20 flex gap-1">
+          {state === "ready" && canInsert ? (
             <button
               type="button"
               aria-label={t("sciCalc.insertNote")}
@@ -236,6 +248,7 @@ export function CalculatorSurface({
               <NotebookPen className="size-4" />
             </button>
           ) : null}
+          {state === "ready" ? (
           <button
             type="button"
             aria-label={t("sciCalc.copy")}
@@ -245,6 +258,7 @@ export function CalculatorSurface({
           >
             <Copy className="size-4" />
           </button>
+          ) : null}
           {onClose ? (
             <button
               type="button"
@@ -259,11 +273,28 @@ export function CalculatorSurface({
         </div>
       ) : null}
 
+      {state === "loading" || state === "idle" ? (
+        <div className="absolute inset-x-[8%] top-[7%] rounded-2xl bg-black/55 px-4 py-3 text-center text-sm text-white backdrop-blur-sm">
+          {t("sciCalc.loading")}
+        </div>
+      ) : null}
       {state === "no-firmware" || state === "error" ? (
         <div className="absolute inset-x-[8%] top-[7%] rounded-2xl bg-black/70 p-4 text-center text-white backdrop-blur-sm">
           <p className="text-sm font-semibold">
             {t(state === "error" ? "sciCalc.loadFailed" : "sciCalc.noFirmwareTitle")}
           </p>
+          {state === "error" ? (
+            <Button
+              size="sm"
+              className="mt-3"
+              onClick={() => {
+                if (settings.haptic) haptic("light");
+                engine.retry();
+              }}
+            >
+              {t("sciCalc.retry")}
+            </Button>
+          ) : null}
           {state === "no-firmware" ? (
             <>
               <p className="mt-1 text-xs leading-relaxed text-white/80">

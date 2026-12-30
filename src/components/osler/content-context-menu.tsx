@@ -516,10 +516,12 @@ export function ContentContextMenu() {
     close();
     void (async () => {
       try {
+        // Host-widget actions (the calculator) only open a surface:
+        // the selection never leaves the device for them.
         const result = await runSurfaceAction(action.pluginId!, action.id, {
           surface: "contextMenu",
-          selection: selection || undefined,
-          packUid: exportUid ?? undefined,
+          selection: action.kind === "widget" ? undefined : selection || undefined,
+          packUid: action.kind === "widget" ? undefined : exportUid ?? undefined,
           confirm: action.destructive === true,
         });
         if (result.kind === "widget") {

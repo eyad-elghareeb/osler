@@ -58,10 +58,13 @@ for (const [, x, y, w, h, label] of C.CALCULATOR_KEYS) {
 }
 
 // Copy extraction from synthetic RAM (layouts verified on real firmware).
-const ramWith = (result, expression) => {
+const ramWith = (result, expression, display = "") => {
   const ram = new Uint8Array(3584);
+  ram[0xfe] = 0x03; // result shown
+  ram[0x100] = 0xaa; // S<->D state: decode the register
   ram.set(result, 0x140);
   for (let i = 0; i < expression.length; i += 1) ram[0x154 + i] = expression.charCodeAt(i);
+  for (let i = 0; i < display.length; i += 1) ram[0x398 + i] = display.charCodeAt(i);
   return { ramView: () => ram };
 };
 // 1+2=3, 7×8=56, 1/3, -0.001, 1e20, exact-form refusal, zero.
@@ -71,7 +74,11 @@ eq(C.calculatorCopyText(ramWith([0x03,0x33,0x33,0x33,0x33,0x33,0x33,0x33,0x99,0x
    "0.333333333333333", "1/3 copy");
 eq(C.calculatorCopyText(ramWith([0x01,0,0,0,0,0,0,0,0x97,0x05], ""), "result"), "-0.001", "negative small copy");
 eq(C.calculatorCopyText(ramWith([0x01,0,0,0,0,0,0,0,0x20,0x01], ""), "result"), "1e20", "large copy");
-eq(C.calculatorCopyText(ramWith([0x80,0,0,0x01,0,0x02,0x01,0x01,0x01,0], ""), "result"), null, "exact form refused");
+eq(C.calculatorCopyText(ramWith([0x80,0,0,0x01,0,0x02,0x01,0x01,0x01,0], ""), "result"), "√2", "exact surd copy");
+eq(C.calculatorCopyText(ramWith([0x03,0,0,0,0,0,0,0,0,0x01], "1+2"), "expression"), "1+2 = 3", "gated copy");
+const editing = ramWith([0x03,0,0,0,0,0,0,0,0,0x01], "2+3");
+editing.ramView()[0xfe] = 0x01;
+eq(C.calculatorCopyText(editing, "expression"), null, "stale result refused while editing");
 eq(C.calculatorCopyText(ramWith(new Array(10).fill(0), "0"), "result"), "0", "zero copy");
 eq(C.calculatorCopyText({ ramView: () => null }, "result"), null, "no engine, no copy");
 

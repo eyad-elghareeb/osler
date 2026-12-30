@@ -72,18 +72,14 @@ export type FirmwareVerdict =
   | { ok: false; reason: "size" | "stamp"; stamp: string };
 
 function stampOf(bytes: Uint8Array): string {
-  let best = "";
-  let run = "";
-  for (let i = Math.max(0, bytes.length - 32); i < bytes.length; i += 1) {
-    const b = bytes[i];
-    if (b >= 0x20 && b < 0x7f) {
-      run += String.fromCharCode(b);
-      if (run.length > best.length) best = run;
-    } else {
-      run = "";
-    }
+  // Same check as the core's model detection: the 7-char stamp sits at
+  // 0x1FFF4 in both known images.
+  let stamp = "";
+  for (let i = 0; i < 7; i += 1) {
+    const b = bytes[0x1fff4 + i];
+    stamp += b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : "·";
   }
-  return best.trim();
+  return stamp;
 }
 
 /** Accept only the two known fx-991ES PLUS images, by size + stamp. */
@@ -142,14 +138,15 @@ export async function storeFirmware(bytes: Uint8Array): Promise<void> {
   await firmwareTx("readwrite", (s) => s.put(bytes, FIRMWARE_KEY));
 }
 
-export async function clearStoredFirmware(): Promise<void> {
-  await new Promise<void>((resolve) => {
+export async function clearStoredFirmware(): Promise<boolean> {
+  const deleted = await new Promise<boolean>((resolve) => {
     const req = indexedDB.deleteDatabase(FIRMWARE_DB);
-    req.onsuccess = () => resolve();
-    req.onerror = () => resolve();
-    req.onblocked = () => resolve();
+    req.onsuccess = () => resolve(true);
+    req.onerror = () => resolve(false);
+    req.onblocked = () => resolve(false);
   });
   resetCalculatorEngine();
+  return deleted;
 }
 
 /* ── Body artwork geometry ───────────────────────────────────────────── */
@@ -283,6 +280,7 @@ class CalculatorEngine {
   private readonly holdUntil = new Float64Array(512 * 8);
   private listeners = new Set<() => void>();
   private booting: Promise<void> | null = null;
+  private generation = 0;
 
   subscribe(fn: () => void): () => void {
     this.listeners.add(fn);
@@ -307,10 +305,12 @@ class CalculatorEngine {
   private boot(): Promise<void> {
     if (this.state === "ready" || this.state === "no-firmware") return Promise.resolve();
     if (!this.booting) {
+      const generation = this.generation;
       this.state = "loading";
       this.booting = (async () => {
         try {
           const rom = await loadStoredFirmware();
+          if (generation !== this.generation) return;
           if (!rom) {
             this.state = "no-firmware";
             return;
@@ -320,9 +320,9 @@ class CalculatorEngine {
             this.state = "no-firmware";
             return;
           }
-          await this.startWith(rom, verdict.info);
+          await this.startWith(rom, verdict.info, generation);
         } catch {
-          this.state = "error";
+          if (generation === this.generation) this.state = "error";
         } finally {
           this.booting = null;
           this.emit();
@@ -330,6 +330,15 @@ class CalculatorEngine {
       })();
     }
     return this.booting;
+  }
+
+  /** Error-state retry: fresh instance, boot again from stored firmware. */
+  retry(): void {
+    this.generation += 1;
+    this.ex = null;
+    this.state = "idle";
+    void this.boot();
+    this.emit();
   }
 
   private async instantiate(): Promise<CoreExports> {
@@ -342,8 +351,13 @@ class CalculatorEngine {
     return this.ex;
   }
 
-  private async startWith(rom: Uint8Array, info: FirmwareInfo): Promise<void> {
+  private async startWith(
+    rom: Uint8Array,
+    info: FirmwareInfo,
+    generation = this.generation,
+  ): Promise<void> {
     const ex = await this.instantiate();
+    if (generation !== this.generation) return;
     new Uint8Array(ex.memory.buffer).set(rom, ex.fx_rom_ptr());
     if (ex.fx_init() !== info.code) throw new Error("core rejected firmware");
     this.firmware = info;
@@ -357,17 +371,22 @@ class CalculatorEngine {
     this.state = "ready";
   }
 
-  /** Settings supplied a new firmware file: validate, store, reboot. */
+  /** Settings supplied a new firmware file: validate, boot, then store
+   *  only once the core accepts it. */
   async offerFirmware(bytes: Uint8Array): Promise<FirmwareVerdict> {
     const verdict = inspectFirmware(bytes);
     if (!verdict.ok) return verdict;
-    await storeFirmware(bytes);
+    const generation = ++this.generation;
     this.state = "loading";
     this.emit();
     try {
-      await this.startWith(bytes, verdict.info);
+      await this.startWith(bytes, verdict.info, generation);
+      if (generation !== this.generation) return verdict;
+      await storeFirmware(bytes);
     } catch {
-      this.state = "error";
+      if (generation === this.generation) this.state = "error";
+      this.emit();
+      return { ok: false, reason: "stamp", stamp: verdict.info.stamp };
     }
     this.emit();
     return verdict;
@@ -375,6 +394,7 @@ class CalculatorEngine {
 
   /** Firmware removed in settings / uninstall: back to no-firmware. */
   forget(): void {
+    this.generation += 1;
     this.state = "no-firmware";
     this.firmware = null;
     this.queue = [];
@@ -385,7 +405,11 @@ class CalculatorEngine {
   press(code: number): void {
     if (this.state !== "ready" || !this.ex) return;
     if (code === 0xff) {
-      this.ex.fx_reset();
+      try {
+        this.ex.fx_reset();
+      } catch {
+        this.trap();
+      }
       this.queue = [];
       return;
     }
@@ -398,7 +422,12 @@ class CalculatorEngine {
     if (!this.ex || !this.queue.length) return;
     if (this.instructions - this.dispatchedAt < KEY_GAP) return;
     const code = this.queue.shift() as number;
-    this.ex.fx_press_code(code);
+    try {
+      this.ex.fx_press_code(code);
+    } catch {
+      this.trap();
+      return;
+    }
     this.dispatchedAt = this.instructions;
   }
 
@@ -436,6 +465,15 @@ class CalculatorEngine {
     }
   }
 
+  /** A WASM trap bricks the instance; surface error, retry rebuilds. */
+  private trap(): void {
+    this.generation += 1;
+    this.ex = null;
+    this.queue = [];
+    this.state = "error";
+    this.emit();
+  }
+
   private startClock(): void {
     if (this.raf) return;
     this.last = performance.now();
@@ -451,7 +489,12 @@ class CalculatorEngine {
       while (budget > 0) {
         this.pump();
         const slice = Math.min(budget, 7000);
-        this.ex.fx_run(slice);
+        try {
+          this.ex.fx_run(slice);
+        } catch {
+          this.trap();
+          return;
+        }
         this.instructions += slice;
         // Sample VRAM inside the frame, not just at its end: the cursor
         // toggles about every 21k cycles, so end-of-frame sampling

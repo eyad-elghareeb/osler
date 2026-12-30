@@ -44,7 +44,7 @@ import { markSessionDismissed, isSessionDismissed, clearSessionDismissed } from 
 import { queueChoiceStat, flushQuestionStats, type QuestionChoiceStats } from "@/lib/osler/question-stats";
 import { useQuestionStats } from "@/hooks/use-question-stats";
 import { useCalculatorInstall } from "@/components/osler/plugins/calculator-install";
-import { openCalculatorWidget } from "@/components/osler/plugins/calculator-widget";
+import { toggleCalculatorWidget, CALCULATOR_OPEN_STATE_EVENT } from "@/components/osler/plugins/calculator-widget";
 import { loadActiveExam, saveActiveExam, clearActiveExam, examSessionFromState, examSessionToState, examAnswersFromSession, type ActiveExamState } from "@/lib/osler/exams";
 import { answerD1Question, fetchExamAttemptResult, saveExamProgress, submitExamAttempt, CloudApiError } from "@/lib/osler/cloud";
 import { classifyExamWriteFailure } from "@/lib/osler/exam-write-outcome";
@@ -977,11 +977,16 @@ export function QBankStudio({
   const calculatorInstall = useCalculatorInstall();
   const toggleCalculator = React.useCallback(() => {
     if (calculatorInstall) {
-      setCalculatorOpen(false);
-      openCalculatorWidget();
+      toggleCalculatorWidget();
     } else {
       setCalculatorOpen((o) => !o);
     }
+  }, [calculatorInstall]);
+  React.useEffect(() => {
+    if (!calculatorInstall) return;
+    const onState = (e: Event) => setCalculatorOpen((e as CustomEvent).detail === true);
+    window.addEventListener(CALCULATOR_OPEN_STATE_EVENT, onState);
+    return () => window.removeEventListener(CALCULATOR_OPEN_STATE_EVENT, onState);
   }, [calculatorInstall]);
   // Retake resolution popup — pending deep-link retake awaiting the user's
   // override/accumulate choice. The pool is prebuilt (source packs already
@@ -2421,7 +2426,7 @@ export function QBankStudio({
         />
         {/* Floating tools */}
         <AnimatePresence>
-          {calculatorOpen && (
+          {calculatorOpen && !calculatorInstall && (
             <CalculatorModal onClose={() => setCalculatorOpen(false)} />
           )}
         </AnimatePresence>
