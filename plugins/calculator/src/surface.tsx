@@ -261,6 +261,22 @@ export function CalculatorSurface({
           wedges outside its rounded corners on device, so the frame
           is repainted here and covers whatever the artwork carries
           underneath; the paper canvas sits inside it. */}
+      {/* Body-colour backing slightly larger than the frame: the
+          frame's rounded corners cut away to whatever is beneath, so
+          any pale wedge in a cached older artwork showed through the
+          corner. This backing (body colour #20242a) hides it. */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute"
+        style={{
+          left: "6.2%",
+          top: "2.9%",
+          width: "87.6%",
+          height: "22%",
+          borderRadius: "2cqw",
+          background: "#20242a",
+        }}
+      />
       <div
         aria-hidden
         className="pointer-events-none absolute bg-black"
