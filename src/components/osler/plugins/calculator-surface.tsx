@@ -209,7 +209,6 @@ export function CalculatorSurface({
     engine.press(code);
   }, [engine, settings.haptic]);
 
-  const [focused, setFocused] = React.useState(false);
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     // Enter/Space on a focused overlay button activates that button,
@@ -232,12 +231,7 @@ export function CalculatorSurface({
       role="application"
       aria-label={t("sciCalc.title")}
       onKeyDown={onKeyDown}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
-      className={cn(
-        "relative w-full select-none outline-none rounded-[10%]",
-        focused && "ring-2 ring-primary/50",
-      )}
+      className="relative w-full select-none outline-none rounded-[10%]"
       style={{ aspectRatio: `${CALCULATOR_BODY.width} / ${CALCULATOR_BODY.height}` }}
     >
       {/* Measured artwork with key hit-areas; plain img, no re-encode.
