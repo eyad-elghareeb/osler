@@ -23,13 +23,14 @@ import { readFileSync } from "node:fs";
 export const PERMISSIONS = [
   "content.read", "content.readPaid", "export.anki", "export.content",
   "import.content", "plugin.data", "plugin.settings", "ui.action",
-  "ui.page", "network.declared", "webhooks.send", "notifications.send",
-  "ai.provider",
+  "ui.page", "ui.search", "ui.contextMenu", "ui.dashboard", "ui.navigation",
+  "progress.read", "progress.write", "ui.quizTheme", "ui.contextSelection",
+  "network.declared", "webhooks.send", "notifications.send", "ai.provider",
 ];
 export const SLOTS = [
   "question.actions", "flashcard.actions", "dashboard.widgets",
   "navigation", "settings.sections", "command.palette",
-  "lesson.toolbar", "admin.cohortTabs", "floating.widgets", "notes.actions",
+  "lesson.toolbar", "admin.cohortTabs", "floating.widgets", "notes.actions", "context.menu",
 ];
 export const EVENTS = [
   "plugin.installed", "plugin.updated", "plugin.enabled",
@@ -139,12 +140,15 @@ export function validateManifest(m) {
       const actionId = typeof entry.id === "string" ? entry.id.trim() : "";
       if (!ID_RE.test(actionId)) errors.push(`contributes.actions[${i}].id is invalid`);
       if (!SLOTS.includes(entry.slot)) errors.push(`contributes.actions[${i}].slot is unknown`);
-      const kind = ["page", "link", "webhook", "anki-export", "widget"].includes(entry.kind) ? entry.kind : null;
+      const kind = ["page", "link", "webhook", "anki-export", "widget", "progress"].includes(entry.kind) ? entry.kind : null;
       if (!kind) errors.push(`contributes.actions[${i}].kind is unknown`);
       let target;
       if (kind === "link") target = httpsUrl(entry.target, `contributes.actions[${i}].target`, errors);
       else if (typeof entry.target === "string") target = entry.target.trim().slice(0, 2048);
       if ((kind === "page" || kind === "webhook") && !target) errors.push(`contributes.actions[${i}].target is required for kind ${kind}`);
+      if (kind === "progress" && !["flag", "unflag", "dismiss", "undismiss", "review"].includes(target ?? "")) {
+        errors.push(`contributes.actions[${i}].target must be flag, unflag, dismiss, undismiss or review for kind progress`);
+      }
       if (kind === "widget") {
         const hostSlots = { pomodoro: "floating.widgets", excalidraw: "notes.actions" };
         if (!Object.prototype.hasOwnProperty.call(hostSlots, target)) {
@@ -161,7 +165,7 @@ export function validateManifest(m) {
       }
       localized(entry.label, `contributes.actions[${i}].label`, errors);
       optionalLocalized(entry.description, `contributes.actions[${i}].description`, errors);
-      actions.push({ id: actionId, kind, target });
+      actions.push({ id: actionId, kind, target, slot: entry.slot });
     });
   }
   const pages = [];
@@ -190,7 +194,7 @@ export function validateManifest(m) {
       });
       localized(entry.label, `contributes.pages[${i}].label`, errors);
       optionalLocalized(entry.description, `contributes.pages[${i}].description`, errors);
-      pages.push({ id: pageId });
+      pages.push({ id: pageId, navigation: entry.navigation === true });
     });
   }
   if (new Set(actions.map((a) => a.id)).size !== actions.length) errors.push("contributes.actions must not repeat an id");
@@ -209,6 +213,10 @@ export function validateManifest(m) {
       if (!/^[a-zA-Z][a-zA-Z0-9._-]{0,127}$/.test(key)) errors.push(`contributes.settings[${i}].key is invalid`);
       const type = ["text", "number", "boolean", "select", "secret"].includes(entry.type) ? entry.type : null;
       if (!type) errors.push(`contributes.settings[${i}].type is unknown`);
+      const labelText = `${isRecord(entry.label) ? `${entry.label.en ?? ""} ${entry.label.ar ?? ""}` : ""} ${isRecord(entry.description) ? `${entry.description.en ?? ""} ${entry.description.ar ?? ""}` : ""}`.toLowerCase();
+      if (/password|passcode|one[- ]?time (code|password)|verification code|\botp\b|credit card|debit card|\bcvv\b|bank account|social security|\bssn\b|national id|كلمة المرور|رمز التحقق|بطاقة ائتمان|حساب بنكي|الرقم القومي/.test(labelText)) {
+        errors.push(`contributes.settings[${i}] must not ask for passwords, one-time codes, or payment/ID credentials`);
+      }
       if (type === "secret" && entry.default !== undefined) {
         errors.push(`contributes.settings[${i}] is a secret field and must not carry a default`);
       }
@@ -249,6 +257,147 @@ export function validateManifest(m) {
         localized(option.label, `contributes.settings[${i}].options[${j}].label`, errors));
       settings.push({ key });
     });
+  }
+  const searchItems = Array.isArray(c.searchItems) ? c.searchItems : [];
+  if (c.searchItems !== undefined && (!Array.isArray(c.searchItems) || searchItems.length > 10)) {
+    errors.push("contributes.searchItems must be an array of at most 10 items");
+  }
+  searchItems.forEach((entry, i) => {
+    if (!isRecord(entry)) { errors.push(`contributes.searchItems[${i}] must be an object`); return; }
+    if (!ID_RE.test(typeof entry.id === "string" ? entry.id.trim() : "")) errors.push(`contributes.searchItems[${i}].id is invalid`);
+    localized(entry.label, `contributes.searchItems[${i}].label`, errors);
+    optionalLocalized(entry.description, `contributes.searchItems[${i}].description`, errors);
+    const target = actions.find((a) => a.id === entry.actionId);
+    if (!target) errors.push(`search item ${entry.id} references unknown action ${entry.actionId}`);
+    else if (!["page", "link", "webhook", "progress"].includes(target.kind)) {
+      errors.push(`search item ${entry.id} action ${entry.actionId} must be a page, link, webhook or progress action`);
+    }
+    if (entry.keywords !== undefined) {
+      if (!isRecord(entry.keywords)) errors.push(`contributes.searchItems[${i}].keywords must be {en: [], ar: []}`);
+      else for (const lang of ["en", "ar"]) {
+        const list = entry.keywords[lang];
+        if (list !== undefined && (!Array.isArray(list) || list.length > 10
+          || list.some((k) => typeof k !== "string" || !k.trim() || k.trim().length > 64))) {
+          errors.push(`contributes.searchItems[${i}].keywords.${lang} must be at most 10 short strings`);
+        }
+      }
+    }
+  });
+  if (new Set(searchItems.map((i) => i?.id)).size !== searchItems.length) {
+    errors.push("contributes.searchItems must not repeat an id");
+  }
+  const dashboardCards = Array.isArray(c.dashboardCards) ? c.dashboardCards : [];
+  if (c.dashboardCards !== undefined && (!Array.isArray(c.dashboardCards) || dashboardCards.length > 1)) {
+    errors.push("contributes.dashboardCards must be an array of at most 1 card");
+  }
+  dashboardCards.forEach((entry, i) => {
+    if (!isRecord(entry)) { errors.push(`contributes.dashboardCards[${i}] must be an object`); return; }
+    if (!ID_RE.test(typeof entry.id === "string" ? entry.id.trim() : "")) errors.push(`contributes.dashboardCards[${i}].id is invalid`);
+    localized(entry.title, `contributes.dashboardCards[${i}].title`, errors);
+    optionalLocalized(entry.body, `contributes.dashboardCards[${i}].body`, errors);
+    if (entry.source !== undefined && entry.source !== "progress-summary") {
+      errors.push(`contributes.dashboardCards[${i}].source is unknown`);
+    }
+    if (entry.actionId !== undefined) {
+      const target = actions.find((a) => a.id === entry.actionId);
+      if (!target) errors.push(`dashboard card ${entry.id} references unknown action ${entry.actionId}`);
+      else if (!["page", "link", "webhook", "progress"].includes(target.kind)) {
+        errors.push(`dashboard card ${entry.id} action ${entry.actionId} must be a page, link, webhook or progress action`);
+      }
+    }
+  });
+  const quizThemes = Array.isArray(c.quizThemes) ? c.quizThemes : [];
+  if (c.quizThemes !== undefined && (!Array.isArray(c.quizThemes) || quizThemes.length > 5)) {
+    errors.push("contributes.quizThemes must be an array of at most 5 themes");
+  }
+  const luminance = (t) => {
+    const hr = (t.h * Math.PI) / 180;
+    const a = t.c * Math.cos(hr); const b = t.c * Math.sin(hr);
+    const l_ = t.l + 0.3963377774 * a + 0.2158037573 * b;
+    const m_ = t.l - 0.1055613458 * a - 0.0638541728 * b;
+    const s_ = t.l - 0.0894841775 * a - 1.291485548 * b;
+    const [lc, mc, sc] = [l_ ** 3, m_ ** 3, s_ ** 3];
+    const clamp = (v) => Math.min(1, Math.max(0, v));
+    return 0.2126 * clamp(4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc)
+      + 0.7152 * clamp(-1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc)
+      + 0.0722 * clamp(-0.0041960863 * lc - 0.7034186147 * mc + 1.707614701 * sc);
+  };
+  const contrast = (a, b) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  quizThemes.forEach((entry, i) => {
+    if (!isRecord(entry)) { errors.push(`contributes.quizThemes[${i}] must be an object`); return; }
+    if (!ID_RE.test(typeof entry.id === "string" ? entry.id.trim() : "")) errors.push(`contributes.quizThemes[${i}].id is invalid`);
+    localized(entry.label, `contributes.quizThemes[${i}].label`, errors);
+    optionalLocalized(entry.description, `contributes.quizThemes[${i}].description`, errors);
+    if (entry.base !== undefined && !["osler", "urworld"].includes(entry.base)) {
+      errors.push(`contributes.quizThemes[${i}].base must be osler or urworld`);
+    }
+    const tokens = isRecord(entry.tokens) ? entry.tokens : {};
+    const TOKEN_KEYS = ["background", "surface", "text", "mutedText", "accent", "border", "correct", "incorrect"];
+    for (const key of Object.keys(tokens)) {
+      if (!TOKEN_KEYS.includes(key)) errors.push(`contributes.quizThemes[${i}].tokens.${key} is unknown`);
+    }
+    const valid = {};
+    for (const key of TOKEN_KEYS) {
+      const v = tokens[key];
+      if (v === undefined) continue;
+      if (!isRecord(v) || typeof v.l !== "number" || !(v.l >= 0 && v.l <= 1)
+        || typeof v.c !== "number" || !(v.c >= 0 && v.c <= 0.4)
+        || typeof v.h !== "number" || !(v.h >= 0 && v.h <= 360)) {
+        errors.push(`contributes.quizThemes[${i}].tokens.${key} must be numeric oklch {l:0-1, c:0-0.4, h:0-360}`);
+      } else valid[key] = v;
+    }
+    if (valid.text && valid.background && contrast(valid.text, valid.background) < 4.5) {
+      errors.push(`contributes.quizThemes[${i}] text/background contrast must be at least 4.5:1`);
+    }
+    if (valid.text && valid.surface && contrast(valid.text, valid.surface) < 4.5) {
+      errors.push(`contributes.quizThemes[${i}] text/surface contrast must be at least 4.5:1`);
+    }
+    if (valid.accent && valid.background && contrast(valid.accent, valid.background) < 3) {
+      errors.push(`contributes.quizThemes[${i}] accent/background contrast must be at least 3:1`);
+    }
+    const layout = isRecord(entry.layout) ? entry.layout : {};
+    const layoutRules = {
+      density: ["compact", "comfortable", "spacious"],
+      choices: ["stacked", "grid"],
+      width: ["narrow", "standard", "wide"],
+      header: ["standard", "minimal", "prominent"],
+      font: ["system", "serif", "sans", "mono"],
+      radius: ["none", "small", "medium", "large"],
+    };
+    for (const [key, allowed] of Object.entries(layoutRules)) {
+      if (layout[key] !== undefined && !allowed.includes(layout[key])) {
+        errors.push(`contributes.quizThemes[${i}].layout.${key} must be one of ${allowed.join(", ")}`);
+      }
+    }
+  });
+  if (searchItems.length && !permissions.includes("ui.search")) errors.push("contributes.searchItems requires the ui.search permission");
+  if (dashboardCards.length && !permissions.includes("ui.dashboard")) errors.push("contributes.dashboardCards requires the ui.dashboard permission");
+  if (dashboardCards.some((card) => card?.source === "progress-summary") && !permissions.includes("progress.read")) {
+    errors.push("a progress-summary dashboard card requires the progress.read permission");
+  }
+  if (quizThemes.length && !permissions.includes("ui.quizTheme")) errors.push("contributes.quizThemes requires the ui.quizTheme permission");
+  if (pages.some((pg) => pg.navigation) && !permissions.includes("ui.navigation")) {
+    errors.push("navigation pages require the ui.navigation permission");
+  }
+  if (pages.filter((pg) => pg.navigation).length > 1) {
+    errors.push("contributes.pages may mark at most 1 page for navigation");
+  }
+  if (actions.filter((a) => a.slot === "context.menu").length > 3) {
+    errors.push("contributes.actions may place at most 3 actions in the context menu");
+  }
+  if (actions.some((a) => a.slot === "context.menu") && !permissions.includes("ui.contextMenu")) {
+    errors.push("context.menu actions require the ui.contextMenu permission");
+  }
+  for (const action of actions) {
+    if (action.slot === "context.menu" && !["page", "link", "webhook", "progress"].includes(action.kind)) {
+      errors.push(`action ${action.id} is in the context menu; only page, link, webhook and progress actions can run there`);
+    }
+    if (action.kind === "progress" && !permissions.includes("progress.write")) {
+      errors.push(`action ${action.id} writes progress and requires the progress.write permission`);
+    }
   }
   const exportersRaw = Array.isArray(c.exporters) ? c.exporters : [];
   const exporters = [...new Set(exportersRaw.filter((e) => typeof e === "string" && ID_RE.test(e)))].slice(0, 20);

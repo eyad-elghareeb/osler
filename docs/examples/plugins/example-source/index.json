@@ -4,9 +4,9 @@
   "plugins": [
     {
       "id": "com.example.study-timer",
-      "version": "1.0.0",
-      "manifestUrl": "https://raw.githubusercontent.com/example/osler-plugins/main/study-timer/manifest.json",
-      "sha256": "a53030ffdd19931bdbff160225ecb267bc4502ade74784cece2e53799c94d458"
+      "version": "1.1.0",
+      "manifestUrl": "https://raw.githubusercontent.com/example/osler-plugins/main/manifest.json",
+      "sha256": "d64ae963c9d15a922b5c9d5e3e1e9111a36f0c80520465f5f89453bb7db390e5"
     }
   ]
 }

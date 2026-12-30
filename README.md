@@ -128,6 +128,7 @@ More detail: [full capability list](docs/overview.md) ·
 - **Sync your way** — cloud accounts (password or Google) on a Worker, plus WebRTC peer-to-peer and file backups.
 - **Native-app feel** — offline content, haptics, slide transitions, safe-area layout, wake lock.
 - **Yours to brand** — one `osler.config.json` controls identity, engines, themes and defaults; the desktop app automates setup and updates.
+- **Plugins anyone can make** — a declarative `manifest.json` (no plugin code runs in Osler) can add pages, navigation, search entries, context-menu actions, a dashboard card, a quiz-player theme, settings, progress read/write and signed webhooks, per student with explicit consent. Install from a local ZIP by drag-and-drop or from a GitHub source. Start here: **[`docs/plugin-authoring.md`](docs/plugin-authoring.md)** (step-by-step, templates per surface); contract: [`docs/plugins.md`](docs/plugins.md).
 
 Full capability list: [`docs/overview.md`](docs/overview.md). Screenshots and showcase assets: [`docs/assets/`](docs/assets/README.md).
 

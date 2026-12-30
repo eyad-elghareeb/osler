@@ -9,7 +9,8 @@ the machine-readable schemas is the whole surface:
 - Copyable example: [`examples/plugins/example-source/`](examples/plugins/example-source/README.md)
   (study-timer page + settings + webhook action + `receiver.mjs`)
 - Offline validator: `node scripts/validate-plugin-manifest.mjs <manifest> --index <index>`
-- Scaffold/pack: `npm run plugin:init -- <dir>` · `npm run plugin:pack -- <manifest> --index <index> --manifest-url <raw-url>`
+- Step-by-step authoring guide (templates per surface): [`plugin-authoring.md`](plugin-authoring.md)
+- Scaffold/pack: `npm run plugin:init -- <dir> [--surface all|page|search|context-menu|dashboard|navigation|quiz-theme|progress|webhook]` · `npm run plugin:pack -- <manifest> --zip <plugin.zip>` (local file) · `npm run plugin:pack -- <manifest> --index <index> --manifest-url <raw-url>` (GitHub source)
 - Skill: [`../skills/osler-plugin-authoring/SKILL.md`](../skills/osler-plugin-authoring/SKILL.md)
 - Worker source of truth: `cloudflare/worker/src/plugin-platform.ts`
   (validation) and `cloudflare/worker/src/plugins.ts` + `anki.ts` (routes).
@@ -59,8 +60,16 @@ manifest validates and consent shows it, but no host surface consumes it.
 | `import.content` | **declared-only** | No importer exists |
 | `plugin.data` | live (API only) | Per-student KV via session routes; no generic UI, no token access |
 | `plugin.settings` | live (storage) | Host renders fields, values stored; **no consumer reads them** — neither Osler code nor the maker's service (no token API). Secrets are write-only |
-| `ui.action` | live (Settings card) | Action buttons on the plugin's Settings card |
-| `ui.page` | live (Settings card) | Declarative pages opened from the Settings card |
+| `ui.action` | live | Action buttons (settings modal, and the surfaces below) |
+| `ui.page` | live | Declarative pages, host-rendered at `/plugins/?plugin=&page=` |
+| `ui.search` | live | ≤10 static search entries, matched locally, ≤4 rows shown, after Notes before Settings |
+| `ui.contextMenu` | live | ≤3 items below a separator in the content context menu |
+| `ui.contextSelection` | live | Selected text (≤1000 chars) rides to the plugin's own webhook only after the student confirms the send preview; never audited |
+| `ui.dashboard` | live | ≤1 host-rendered card; opt-in extra, starts hidden, student shows/reorders in Settings → Dashboard |
+| `ui.navigation` | live | ≤1 page in navigation (desktop Plugins group, mobile Learn hub; never a 5th mobile tab; ≤3 shown across plugins) |
+| `ui.quizTheme` | live | ≤5 declarative quiz themes (numeric OKLCH tokens + layout enums, contrast-validated); student selects in quiz settings, snapshot pinned at session start, install never auto-applies |
+| `progress.read` | live | Aggregate-first QBank progress (totals, then ≤50 scoped records); no content bodies |
+| `progress.write` | live, separate consent | Semantic ops only (`setFlagged`/`setDismissed`/`recordReview`), student-confirmed, capped, audited, undoable; never correctness/attempts/timestamps/exam |
 | `network.declared` | live (allowlist) | Gates link actions, page link blocks and webhook hosts. **No Osler proxy and no client fetch helper** |
 | `webhooks.send` | live | Student-chosen HTTPS endpoints receive signed events |
 | `notifications.send` | **declared-only** | Push notifications are a core feature, not plugin-driven |
@@ -70,17 +79,24 @@ manifest validates and consent shows it, but no host surface consumes it.
 
 | Slot | Status |
 | --- | --- |
-| `settings.sections` | live — buttons on the plugin's Settings card |
+| `settings.sections` | live — buttons in the plugin's settings modal |
+| `context.menu` | live — ≤3 items below a separator; page/link/webhook/progress kinds; selection only with `ui.contextSelection` + per-send preview |
 | `question.actions`, `flashcard.actions` | **declared-only for community plugins** — the only in-context action is the hardcoded official Anki export; generic plugin actions are not rendered in quiz/flashcard context and receive no question/card context from those surfaces |
-| `dashboard.widgets`, `navigation`, `command.palette`, `lesson.toolbar`, `admin.cohortTabs` | **declared-only** — not rendered anywhere |
+| `dashboard.widgets`, `navigation`, `command.palette`, `lesson.toolbar`, `admin.cohortTabs` | **declared-only** action slots — dashboard/navigation surfaces are `contributes.dashboardCards` / `pages[].navigation`, not these slots |
 | `floating.widgets` | live for the official Pomodoro plugin only — a `widget` action naming a host widget (`target: "pomodoro"`), rendered by Osler's own floating timer when the student installs and enables it. Community manifests cannot claim the `osler.` namespace or a `widget` action (validation refuses both), and no third-party code runs in the page |
 | `notes.actions` | live for the official drawing plugin only — a `widget` action naming the host surface (`target: "excalidraw"`), rendered by Osler's own lazy Excalidraw editor as drawing pages inside Notes when the student installs and enables it. Same first-party-only validation as `floating.widgets`; the scene lives in `plugin.data` (1 MiB total, chunked under the 64 KiB per-value cap), images/embeds/libraries are off, and uninstalling deletes the drawings. See [`excalidraw-notes-spike.md`](excalidraw-notes-spike.md) |
 
-Action kinds, when invoked from the Settings card: `page` opens the
-declared page, `link` opens the declared-domain URL in a new tab,
-`webhook` queues the declared event to that plugin's own webhooks,
-`anki-export` scrolls to the Anki link card. `destructive: true` requires
-an explicit in-UI confirmation; the server refuses `confirm` ≠ true.
+Action kinds: `page` opens the declared page, `link` opens the
+declared-domain URL in a new tab, `webhook` queues the declared event to
+that plugin's own webhooks, `progress` runs one semantic progress op
+(`flag|unflag|dismiss|undismiss|review`, needs `progress.write` and a
+question in context), `anki-export` scrolls to the Anki link card.
+`destructive: true` requires an explicit in-UI confirmation; the server
+refuses `confirm` ≠ true. Surface invocations carry `context.surface`
+(`search|dashboard|contextMenu`) and the server re-checks that surface's
+permission and the student's per-surface toggle (settings modal).
+Surfaces are static declared data: no maker call happens on keystroke,
+selection or render.
 
 ### Events
 
@@ -114,17 +130,36 @@ node scripts/validate-plugin-manifest.mjs my-plugin/manifest.json --index my-plu
 git -C my-plugin init && git -C my-plugin add -A && git -C my-plugin commit -m "plugin" # then push to GitHub
 ```
 
-There is **no local/sideload install and no non-GitHub source**: every
-iteration that a student installs goes through a public GitHub-raw index.
-Validate locally first; the dev loop is edit → pack → push → check-update.
+Two install paths, same consent:
 
-Student side: Settings → Plugins & Anki → Sources → paste the raw
-`index.json` URL → Install → read the consent card (permissions in plain
-EN/AR, declared domains, trust, author, license, homepage, source,
+- **Local file (drag-and-drop ZIP or manifest.json).** Package allowlist
+  is exactly `manifest.json` + `README` + `LICENSE`, ≤512 KiB, ≤8 files,
+  ≤512 KiB unpacked, manifest ≤256 KiB, compression ratio ≤20;
+  duplicates/collisions, traversal, symlinks, encrypted entries, nested
+  archives and code files refuse the package. The browser parses the ZIP
+  and sends **only the manifest JSON**; the Worker re-validates, forces
+  community trust, refuses `osler.*`, and hashes it itself. Dropping
+  opens the review, never installs. Provenance is honest
+  (`Local file: name.zip`, community, not reviewed), there is **no
+  auto-update** (update = drop a newer file and review the diff), and
+  every drop over an existing install is a carry-over diff consent.
+  Only the manifest is installed; README/LICENSE are listed, never
+  uploaded or run. Pack one with
+  `npm run plugin:pack -- manifest.json --zip my-plugin.zip --readme README.md`.
+- **GitHub source.** Push and share the raw `index.json` URL (below);
+  updates can then be checked/applied in Settings.
+
+Student side: Settings → Plugins → drop a file, or Sources → paste the
+raw `index.json` URL → Install → read the consent card (permissions in
+plain EN/AR, declared domains, trust, author, license, homepage, source,
 offline mode, quota, events/actions/pages/settings incl. secret fields,
-exporters) → install. Consent pins the exact manifest SHA-256 and
-permission set previewed; if the manifest changes between preview and
-install, install refuses (`manifest_changed`) and re-preview is required.
+surfaces, exporters; `progress.write` gets its own warning checkbox) →
+install. Consent pins the exact manifest hash and permission set
+previewed; if the manifest changes between preview and install, install
+refuses (`manifest_changed`) and re-preview is required. Installed
+plugins are compact rows opening a settings modal (declared settings
+host-rendered and merged with Osler UI, per-surface toggles, actions,
+pages, webhooks, update/uninstall, progress undo).
 
 Test a webhook: run `receiver.mjs` from the example (or your service)
 behind public HTTPS, add its URL under the plugin's Webhooks, copy the
@@ -148,17 +183,30 @@ allowed and ignored by the Worker. Full field rules are in
   **no** domains (the official Webhooks plugin) lets the student point
   webhooks at their own service — deliberate, student-chosen.
 - `storageQuotaBytes`: 0–1 MiB, default 256 KiB (`plugin.data` total).
-- `contributes.actions` ≤50, `pages` ≤20 (blocks ≤50), `settings` ≤50,
+- `contributes.actions` ≤50 (context-menu ≤3), `pages` ≤20 (blocks ≤50,
+  navigation ≤1), `settings` ≤50 (stored values ≤32 KiB total; labels
+  asking for passwords/one-time codes/payment or ID credentials refuse),
+  `searchItems` ≤10, `dashboardCards` ≤1, `quizThemes` ≤5,
   `exporters` ≤20. IDs/keys must be unique within each list.
+- Search/dashboard entries reference a page/link/webhook/progress action
+  by `actionId`. Dashboard `source: "progress-summary"` needs
+  `progress.read`. Quiz-theme tokens are numeric OKLCH `{l,c,h}` only
+  (no CSS strings anywhere); text contrast ≥4.5:1, accent ≥3:1; layout
+  is enums (density/choices/width/header/font/radius).
 - Setting types `text|number|boolean|select|secret`; `select` needs
   non-empty unique options and a default among them; **`secret` fields
   must not carry a default**.
 - Permission requirements: actions→`ui.action`, pages→`ui.page`,
+  navigation pages→`ui.navigation`, searchItems→`ui.search`,
+  context-menu actions→`ui.contextMenu`, dashboardCards→`ui.dashboard`,
+  quizThemes→`ui.quizTheme`, progress actions→`progress.write`,
   settings→`plugin.settings`, webhookEvents→`webhooks.send`,
   domains→`network.declared`, `anki` exporter / `anki-export` action→
   `export.anki`. A `webhook` action's `target` must be one of the
   declared `webhookEvents`. A `page` action's `target` must be a declared
   page id. Unknown permissions/slots/events/kinds refuse the manifest.
+  No plugin JS/HTML/CSS/SVG/iframe/font/image URL/selector/class/template
+  is accepted anywhere, including ZIP, settings, surfaces and themes.
 
 ## Source index, publishing, updates
 
@@ -210,11 +258,17 @@ audit-logged (settings audit records keys only, never values/secrets).
 
 | Route | Body → response |
 | --- | --- |
-| `GET /v1/plugins` | → `{enabled, allowedTrust, anki, sources[], installs[], actions[], pages[], extensionPoints, permissions, events}`. Install view: manifest, consented `permissions`, public `settings`, `secretSet[]`, `enabled`, `effectiveEnabled`, `revoked`, `trustAllowed`, `pendingUpdate{version,hash,addedPermissions,reasons,manifest}` |
+| `GET /v1/plugins` | → `{enabled, allowedTrust, anki, sources[], installs[], actions[], pages[], searchItems[], dashboardCards[], navigationPages[], quizThemes[], extensionPoints, permissions, events}` (surfaces only for effective-enabled, consented, toggled-on installs). Install view: manifest, consented `permissions`, public `settings`, `secretSet[]`, `surfaces`, `localFileName`, `enabled`, `effectiveEnabled`, `revoked`, `trustAllowed`, `pendingUpdate{version,hash,addedPermissions,reasons,manifest}` |
 | `POST /v1/plugins/sources` | `{url, name?}` → `201 {source, plugins[], catalogErrors[]}`; `400 invalid_source_url` (non-GitHub-raw), `400 source_unreadable`, `403 plugins_disabled` |
 | `DELETE /v1/plugins/sources/:id` | → `{ok, disabledInstalls}` (installs from it are disabled) |
 | `GET /v1/plugins/catalog?sourceId=` | → `{sourceId, plugins[], catalogErrors[]}`; `404 source_not_found` |
 | `POST /v1/plugins/preview` | `{sourceId, pluginId}` → catalog entry + `trustAllowed`, `revoked`, `existingInstall{sourceId,sourceUrl,version,enabled,sameSource}` |
+| `POST /v1/plugins/local/preview` | `{fileName, manifest}` → consent entry (`sourceKind:"local"`, `updateReasons`, `addedPermissions`, `existingInstall`); `400 invalid_manifest/reserved_plugin_id/invalid_local_file` |
+| `POST /v1/plugins/local/install` | `{fileName, manifest, manifestHash, acceptedPermissions[], confirmCarryover?, confirmUpdate?, confirmProgressWrite?}` → install; carry-over confirmation required over any existing install, update confirmation on any security diff, progress-write confirmation when declared |
+| `PATCH /v1/plugins/:id/surfaces` | `{search?, contextMenu?, dashboard?, navigation?, quizTheme?}` → `{install}` (per-surface toggles) |
+| `GET /v1/plugins/:id/progress` | `progress.read` → `{summary}`; `?records=1&limit≤50` adds scoped records |
+| `POST /v1/plugins/:id/progress/write` | `progress.write`, `{ops:[{op,uid,qid,value?}], confirm:true}` ≤50 ops → `{written, writeId}`; extra fields (correct/attempts/…) refuse; exam records refuse |
+| `POST /v1/plugins/:id/progress/undo` | Restores the newest write snapshot (≤20 kept) |
 | `POST /v1/plugins/install` | `{sourceId, pluginId, manifestHash, acceptedPermissions[], confirmCarryover?}` → `201/200 {install}`; `409 manifest_changed`, `409 carryover_confirmation_required`, `400 permissions_not_accepted{missing}`, `403 plugin_revoked` / `trust_not_allowed` / `plugins_disabled` |
 | `PATCH /v1/plugins/:id` | `{enabled}` → `{install}` |
 | `DELETE /v1/plugins/:id` | `{confirmDeleteData: true}` → `{ok, deletedData}`; else `400 confirm_delete_data` |
@@ -254,7 +308,10 @@ deliberately not a bulk-extraction path. Client wrapper:
 
 ## Settings, secrets, data
 
-Settings fields render on the plugin's Settings card. Non-secret values
+Settings fields render host-side in the plugin's settings modal
+(Settings → Plugins → compact row → Settings), merged with Osler's own
+UI; secret inputs use `autocomplete="new-password"`, others `off`, and
+values are plain text. Non-secret values
 round-trip; secret values are AES-GCM encrypted at rest, write-only, and
 only `secretSet` is exposed. Nothing consumes settings/secrets/data on
 the maker's behalf: no code runs in Osler and no token API exists, so a
@@ -328,11 +385,13 @@ per-student revoke picker — revocation is by plugin id for everyone.
   `content.readPaid` + webhooks and exfiltrate what the student consented
   to, in bounded batches, to declared domains. The consent card and the
   admin trust/revoke switches are the controls.
-- Known limits: GitHub-raw public sources only; no sideload/local dev
-  install; no plugin code/UI sandbox; no token/MCP door; settings/data
+- Known limits: sources are GitHub-raw or a local file (no other remote
+  host, no local auto-update, package files beyond the manifest are not
+  installed); no plugin code/UI sandbox; no token/MCP door; settings/data
   have no maker-side consumer; generic question/flashcard-context actions
-  and six of eight slots are declared-only; `content.published` /
-  `user.registered` never emit; four permissions are declared-only;
-  offline modes are labels; catalog cache up to 60 s; no admin install
-  inventory. Connectors/MCP are separate systems (admin/content tools for
-  agents) and neither extend nor are extended by plugins.
+  and the remaining declared-only slots stay declared-only;
+  `content.published` / `user.registered` never emit; four permissions
+  are declared-only; offline modes are labels; catalog cache up to 60 s;
+  no admin install inventory. Connectors/MCP are separate systems
+  (admin/content tools for agents) and neither extend nor are extended
+  by plugins.

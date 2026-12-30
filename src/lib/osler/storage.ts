@@ -3491,6 +3491,9 @@ export interface QuizSettings {
   progressResolution: ProgressResolution;
   /** Session UI skin. Defaults to Osler; UrWorld and its NBME theme are user choices. */
   interfaceMode: QuizInterfaceMode;
+  /** Selected plugin quiz theme, "pluginId:themeId", or null. Installing a
+   *  plugin never selects its theme; the student picks it explicitly. */
+  pluginQuizTheme: string | null;
   /**
    * How AI marks a written answer. "decisions" (the Decisions API) is the
    * default for every student; "fast" asks the text model for the score and
@@ -3519,6 +3522,7 @@ export const DEFAULT_QUIZ_SETTINGS: QuizSettings = {
   scrolling: true,
   progressResolution: "override",
   interfaceMode: "osler",
+  pluginQuizTheme: null,
   writtenGradeMode: "decisions",
 };
 
@@ -3584,6 +3588,9 @@ async function hydrateQuizSettings(): Promise<void> {
     cachedQuizSettings.interfaceMode = normalizeQuizInterfaceMode(
       (raw as { interfaceMode?: unknown } | null)?.interfaceMode,
     );
+    cachedQuizSettings.pluginQuizTheme =
+      typeof raw?.pluginQuizTheme === "string" && raw.pluginQuizTheme.includes(":")
+        ? raw.pluginQuizTheme : null;
     // A save that predates the grading mode (or carries junk) has made no
     // choice, so it reads as the instance default
     // (`defaults.ai.writtenGradeMode`, itself defaulting to decisions). An

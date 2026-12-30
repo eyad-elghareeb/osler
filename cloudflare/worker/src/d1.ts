@@ -300,10 +300,12 @@ export function ensureShardSchema(env: Env, kind: "sync" | "telemetry", index = 
   const db = kind === "sync" ? syncDb(env, index) : telemetryDb(env);
   const run = (async () => {
     if (await shardSchemaPresent(db, kind)) return;
-    const alters = SHARD_SCHEMA_MIGRATIONS[kind].map((sql) =>
+    await db.batch(SHARD_SCHEMA_SQL[kind].map((sql) => db.prepare(sql)));
+    // Alters after the CREATEs: in parallel the ALTER can lose the race on
+    // a fresh database and its swallowed failure leaves the column missing.
+    await Promise.all(SHARD_SCHEMA_MIGRATIONS[kind].map((sql) =>
       db.prepare(sql).run().catch(() => undefined),
-    );
-    await Promise.all([db.batch(SHARD_SCHEMA_SQL[kind].map((sql) => db.prepare(sql))), ...alters]);
+    ));
   })().then(() => undefined);
   shardSchemaReady[key] = run;
   // A failed bootstrap is never cached — the next request retries, so a

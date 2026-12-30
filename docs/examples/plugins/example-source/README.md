@@ -1,8 +1,12 @@
 # Example plugin source — study timer
 
-A complete, copyable Osler plugin source: one declarative page, one
-setting, a webhook action, and a signature-verifying receiver. The full
-contract is [`../../plugins.md`](../../plugins.md); schemas are
+A complete, copyable Osler plugin demonstrating **every surface**: a
+navigation page, a search entry, context-menu actions (send selection +
+flag question), a dashboard card with progress summary, a quiz theme,
+settings, progress read/write, and a webhook action with a
+signature-verifying receiver. Step-by-step guide:
+[`../../plugin-authoring.md`](../../plugin-authoring.md); full contract:
+[`../../plugins.md`](../../plugins.md); schemas:
 [`../manifest.schema.json`](../manifest.schema.json) and
 [`../index.schema.json`](../index.schema.json).
 
@@ -32,13 +36,18 @@ contract is [`../../plugins.md`](../../plugins.md); schemas are
    node scripts/validate-plugin-manifest.mjs manifest.json --index index.json
    ```
 
-4. Push to GitHub. Share the raw index URL:
-   `https://raw.githubusercontent.com/YOU/REPO/main/index.json`.
-   Sources are public GitHub-raw only; there is no local/sideload install,
-   so each test iteration is edit → pack → push.
-5. In Osler: Settings → Plugins & Anki → Sources → paste the index URL →
-   Install → read the consent card → install. Open the timer page and
-   press **Send a study-session event**.
+4. Share it either way:
+   - **Local ZIP:** `npm run plugin:pack -- manifest.json --zip study-timer.zip --readme README.md`
+     and share the file; students drag it onto Settings → Plugins,
+     review, and install. Updates = drop a newer ZIP.
+   - **GitHub source:** push and share the raw index URL
+     `https://raw.githubusercontent.com/YOU/REPO/main/index.json`.
+5. In Osler: Settings → Plugins → drop the ZIP, or Sources → paste the
+   index URL → Install → read the consent card (progress write has its
+   own warning checkbox) → install. Then try every surface: search
+   "study timer", right-click selected text, Settings → Dashboard to
+   show the card, the navigation entry, and quiz settings for the
+   "Calm focus" theme.
 6. Webhook test: expose `receiver.mjs` over public HTTPS (your host or a
    tunnel), add that URL under the plugin's Webhooks in Settings, copy
    the one-time secret, run `OSLER_WEBHOOK_SECRET=… node receiver.mjs`,
@@ -55,9 +64,10 @@ contract is [`../../plugins.md`](../../plugins.md); schemas are
 - `plugin.data` is deliberately not requested. It exists as a
   session-only KV API (`GET/PUT/DELETE /v1/plugins/:id/data/:key`), with
   no generic UI and no maker-side access.
-- Actions render on the plugin's Settings card (`settings.sections`).
-  Question/flashcard-context actions for community plugins do not exist
-  yet; neither do dashboard/navigation/palette/toolbar/admin slots.
+- Surfaces are static declared data: search matches locally, the
+  dashboard summary is host-computed, and no maker call happens on
+  keystroke/selection/render. The dashboard card starts hidden (opt-in
+  extra) and installing the quiz theme never applies it.
 - `offline.mode` is `online-only` because cache/queue/crdt are labels
   with no engine behind them.
 - Update: push a new version, then Settings → plugin → Check for

@@ -107,7 +107,12 @@ assert.match(pluginApi, /confirmUpdate: true/);
 // uninstall/settings mutation broadcasts, and the Pomodoro widget
 // listens and removes itself when its install goes away.
 assert.match(pluginApi, /PLUGINS_CHANGED_EVENT/);
-assert.equal((pluginApi.match(/changed\(cloudApiRequest/g) ?? []).length, 5);
+assert.equal((pluginApi.match(/changed\(cloudApiRequest/g) ?? []).length, 7);
+// Local install + surfaces wiring stays present.
+assert.match(pluginApi, /previewLocalPlugin/);
+assert.match(pluginApi, /installLocalPlugin/);
+assert.match(pluginApi, /setPluginSurfaces/);
+assert.match(settings, /localPackage|LocalPackage|drop/i);
 const pomodoroWidget = read("src/components/osler/plugins/pomodoro-widget.tsx");
 assert.match(pomodoroWidget, /addEventListener\(PLUGINS_CHANGED_EVENT, refresh\)/);
 assert.match(pomodoroWidget, /if \(!install\) \{[\s\S]{0,80}setSettings\(null\);/);

@@ -573,6 +573,20 @@ export const settingsSpec = {
   name: "settings",
   role: "student",
   flows: [
+    {
+      name: "an unknown plugin page explains itself and links back to plugin settings",
+      covers: ["/plugins"],
+      route: "/plugins",
+      async run({ page }) {
+        await page.goto(`${BASE}/plugins/?plugin=com.example.missing&page=home`, {
+          waitUntil: "domcontentloaded", timeout: 120_000,
+        });
+        const note = page.getByText(/plugin page is not available|صفحة الإضافة دي مش متاحة/i).first();
+        const shown = await note.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
+        if (!shown) throw new Error("unknown plugin page did not show its not-available state");
+        return "unknown plugin page showed the not-available state";
+      },
+    },
     voicePanelFlow,
     voiceSaveFlow,
     adminSectionUrlFlow,

@@ -119,8 +119,11 @@ export function useDashboardLayout() {
   const toggleSection = React.useCallback((id: DashSection) => {
     setLayout((prev) => {
       const hidden = new Set(prev.hidden);
-      if (hidden.has(id)) hidden.delete(id); else hidden.add(id);
-      const next = { order: prev.order, hidden };
+      const inOrder = prev.order.includes(id);
+      // A plugin card the layout never named starts hidden; showing it
+      // appends it to the order the student arranged, never inserts it.
+      if (!inOrder || hidden.has(id)) hidden.delete(id); else hidden.add(id);
+      const next = { order: inOrder ? prev.order : [...prev.order, id], hidden };
       queueMicrotask(() => save(next));
       return next;
     });

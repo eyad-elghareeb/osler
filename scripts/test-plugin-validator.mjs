@@ -71,6 +71,7 @@ refuses((m) => { m.id = "osler.excalidraw"; m.contributes.actions.push({ id: "os
 refuses((m) => { m.id = "osler.excalidraw"; m.contributes.actions.push({ id: "osler.excalidraw.notes", slot: "notes.actions", label: { en: "Sketch", ar: "رسم" }, kind: "widget", target: "whiteboard" }); }, /host widget/);
 { const m = clone(); m.id = "osler.excalidraw";
   m.contributes.actions = [{ id: "osler.excalidraw.notes", slot: "notes.actions", label: { en: "Sketch", ar: "رسم" }, kind: "widget", target: "excalidraw" }];
+  m.contributes.searchItems = []; m.contributes.dashboardCards = [];
   assert.deepEqual(validateManifest(m), []); }
 // Number settings may declare a range; the range itself must be sane.
 { const m = clone(); m.contributes.settings = [{ key: "mins", type: "number", label: { en: "Minutes", ar: "دقائق" }, default: 25, min: 1, max: 180, step: 1 }];
@@ -116,5 +117,47 @@ r = runPack(["pack", join(scaffold, "manifest.json"), "--index", join(scaffold, 
 assert.equal(r.status, 0, r.stdout + r.stderr);
 r = runPack(["pack", join(scaffold, "manifest.json"), "--print-sha"]);
 assert.match(r.stdout.trim(), /^[0-9a-f]{64}$/);
+
+
+// ── Surfaces: search/context/dashboard/navigation/progress/quiz theme ──────
+refuses((m) => { m.permissions = m.permissions.filter((x) => x !== "ui.search"); }, /ui\.search/);
+refuses((m) => { m.contributes.searchItems[0].actionId = "com.example.study-timer.nope"; }, /search item/);
+refuses((m) => { m.contributes.searchItems = Array.from({ length: 11 }, (_, i) => ({ ...structuredClone(m.contributes.searchItems[0]), id: `com.example.study-timer.s${i}` })); }, /searchItems/);
+refuses((m) => { m.permissions = m.permissions.filter((x) => x !== "ui.contextMenu"); }, /ui\.contextMenu/);
+refuses((m) => { m.contributes.actions.push({ id: "com.example.study-timer.extra1", slot: "context.menu", label: { en: "X", ar: "س" }, kind: "progress", target: "dismiss" }, { id: "com.example.study-timer.extra2", slot: "context.menu", label: { en: "Y", ar: "ص" }, kind: "progress", target: "review" }); }, /context menu/);
+refuses((m) => { m.contributes.actions.find((a) => a.kind === "progress").target = "correct"; }, /kind progress/);
+refuses((m) => { m.permissions = m.permissions.filter((x) => x !== "progress.write"); }, /progress\.write/);
+refuses((m) => { m.contributes.dashboardCards.push(structuredClone(m.contributes.dashboardCards[0])); }, /dashboardCards|repeat/);
+refuses((m) => { m.permissions = m.permissions.filter((x) => x !== "progress.read"); }, /progress\.read/);
+refuses((m) => { m.permissions = m.permissions.filter((x) => x !== "ui.navigation"); }, /ui\.navigation/);
+refuses((m) => { m.contributes.pages.push({ id: "com.example.study-timer.page2", path: "two", navigation: true, label: { en: "Two", ar: "اتنين" }, blocks: [] }); }, /navigation/);
+refuses((m) => { m.contributes.quizThemes[0].tokens.text = { l: 0.9, c: 0, h: 0 }; }, /contrast/);
+refuses((m) => { m.contributes.quizThemes[0].tokens.background = "red"; }, /oklch|token/);
+refuses((m) => { m.contributes.quizThemes[0].layout.density = "huge"; }, /density/);
+refuses((m) => { m.permissions = m.permissions.filter((x) => x !== "ui.quizTheme"); }, /ui\.quizTheme/);
+refuses((m) => { m.contributes.settings.push({ key: "pw", type: "text", label: { en: "Osler password", ar: "كلمة مرور" } }); }, /credential/);
+refuses((m) => { m.contributes.settings.push({ key: "otp", type: "text", label: { en: "Verification code", ar: "رمز التحقق" } }); }, /credential/);
+assert.ok(schema.properties.contributes.properties.searchItems);
+assert.ok(schema.properties.contributes.properties.dashboardCards);
+assert.ok(schema.properties.contributes.properties.quizThemes);
+assert.ok(readFileSync(join(ROOT, "docs/plugin-authoring.md"), "utf8").includes("plugin:pack"));
+assert.ok(readFileSync(join(ROOT, "README.md"), "utf8").includes("docs/plugin-authoring.md"));
+assert.ok(readFileSync(join(ROOT, "docs/README.md"), "utf8").includes("plugin-authoring.md"));
+
+// pack --zip produces an allowlist-only archive; init --surface scaffolds.
+const zipPath = join(dir, "scaffold.zip");
+r = runPack(["pack", join(scaffold, "manifest.json"), "--zip", zipPath, "--readme", join(scaffold, "README.md")]);
+assert.equal(r.status, 0, r.stdout + r.stderr);
+const zipBytes = readFileSync(zipPath);
+assert.equal(zipBytes.readUInt32LE(0), 0x04034b50);
+assert.ok(zipBytes.includes(Buffer.from("manifest.json")));
+assert.ok(!zipBytes.includes(Buffer.from("receiver.mjs")));
+const themeScaffold = join(dir, "theme-scaffold");
+r = runPack(["init", themeScaffold, "--surface", "quiz-theme"]);
+assert.equal(r.status, 0, r.stdout + r.stderr);
+r = run([join(themeScaffold, "manifest.json")]);
+assert.equal(r.status, 0, r.stdout + r.stderr);
+r = runPack(["init", join(dir, "bad-surface"), "--surface", "nope"]);
+assert.equal(r.status, 2);
 
 console.log("OK  - plugin manifest validator: example valid, bad manifest refused, usage exit 2");

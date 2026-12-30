@@ -1,0 +1,77 @@
+/*
+ * Plugin quiz themes: host-owned CSS driven only by data attributes the
+ * host sets from validated layout enums. A plugin supplies numeric OKLCH
+ * tokens + enums; it can never inject selectors, strings or rules, hide
+ * required chrome, or touch answer/reveal behaviour. Required session
+ * chrome keeps a host-pinned 44px minimum touch target in every layout.
+ */
+[data-plugin-quiz-theme] {
+  background: var(--color-background);
+  color: var(--color-foreground);
+}
+[data-plugin-quiz-theme] [data-walkthrough="qbank-session-bar"] button,
+[data-plugin-quiz-theme] [data-walkthrough="qbank-submit"],
+[data-plugin-quiz-theme] [data-walkthrough="qbank-next"],
+[data-plugin-quiz-theme] [data-walkthrough="qbank-flag"] {
+  min-height: 44px;
+  min-width: 44px;
+}
+[data-plugin-quiz-theme][data-density="compact"] [data-choice-idx],
+[data-plugin-quiz-theme][data-density="compact"] .choices > * {
+  padding-top: 0.375rem;
+  padding-bottom: 0.375rem;
+}
+[data-plugin-quiz-theme][data-density="spacious"] [data-choice-idx],
+[data-plugin-quiz-theme][data-density="spacious"] .choices > * {
+  padding-top: 1rem;
+  padding-bottom: 1rem;
+}
+[data-plugin-quiz-theme][data-choices="grid"] .choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+@media (max-width: 640px) {
+  [data-plugin-quiz-theme][data-choices="grid"] .choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+[data-plugin-quiz-theme][data-width="narrow"] [data-walkthrough="qbank-session"] {
+  max-width: 44rem;
+  margin-inline: auto;
+  width: 100%;
+}
+[data-plugin-quiz-theme][data-width="wide"] [data-walkthrough="qbank-session"] {
+  max-width: none;
+}
+[data-plugin-quiz-theme][data-header="minimal"] [data-walkthrough="qbank-session-bar"] {
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+  font-size: 0.8125rem;
+}
+[data-plugin-quiz-theme][data-header="prominent"] [data-walkthrough="qbank-session-bar"] {
+  padding-top: 0.875rem;
+  padding-bottom: 0.875rem;
+  font-size: 1rem;
+}
+[data-plugin-quiz-theme][data-font="serif"] {
+  font-family: var(--font-serif), Georgia, serif;
+}
+[data-plugin-quiz-theme][data-font="sans"] {
+  font-family: var(--font-sans), system-ui, sans-serif;
+}
+[data-plugin-quiz-theme][data-font="mono"] {
+  font-family: var(--font-mono), ui-monospace, monospace;
+}
+[data-plugin-quiz-theme][data-radius="none"] [data-choice-idx],
+[data-plugin-quiz-theme][data-radius="none"] .choices > * {
+  border-radius: 0;
+}
+[data-plugin-quiz-theme][data-radius="small"] [data-choice-idx],
+[data-plugin-quiz-theme][data-radius="small"] .choices > * {
+  border-radius: 0.375rem;
+}
+[data-plugin-quiz-theme][data-radius="large"] [data-choice-idx],
+[data-plugin-quiz-theme][data-radius="large"] .choices > * {
+  border-radius: 1rem;
+}

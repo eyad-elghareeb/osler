@@ -49,12 +49,11 @@ check("normalize sends junk to osler", /return "osler";\s*$/.test(normalize.trim
 const router = read("src/components/osler/qbank/urworld/urworld-router.tsx");
 check(
   "router mounts UrWorldQuizView for both urworld and nbme",
-  /interfaceMode === "urworld" \|\| settings\.interfaceMode === "nbme"/.test(router) ||
-    /interfaceMode === "urworld" \|\| .*interfaceMode === "nbme"/.test(router),
+  /base === "urworld" \|\| base === "nbme"/.test(router),
 );
 check(
   "router passes the mode as the runner theme (same component, no remount)",
-  /<UrWorldQuizView \{\.\.\.props\} theme=\{settings\.interfaceMode\} \/>/.test(router),
+  /<UrWorldQuizView \{\.\.\.props\} theme=\{base\} \/>/.test(router),
 );
 check("router still falls back to the Osler QuizView", /<QuizView \{\.\.\.props\} \/>/.test(router));
 check(
@@ -87,7 +86,7 @@ check(
 const panel = read("src/components/osler/quiz-settings-panel.tsx");
 check(
   "quiz settings panel offers NBME",
-  /update\(\{ interfaceMode: "nbme" \}\)/.test(panel) &&
+  /update\(\{ interfaceMode: "nbme", pluginQuizTheme: null \}\)/.test(panel) &&
     panel.includes('t("qbank.settings.interfaceMode.nbme")') &&
     panel.includes('t("qbank.settings.interfaceMode.nbme.desc")'),
 );

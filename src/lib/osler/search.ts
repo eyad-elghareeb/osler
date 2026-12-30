@@ -40,6 +40,7 @@ export type SearchKind =
   | "video"
   | "note"
   | "setting"
+  | "plugin"
   | "nav";
 
 export interface SearchResult {
@@ -61,6 +62,7 @@ export interface SearchResult {
     | { type: "video"; id: string; nodeUid: string }
     | { type: "note"; id: string }
     | { type: "setting"; section: string }
+    | { type: "plugin"; pluginId: string; actionId: string }
     | { type: "nav"; view: string };
   /** The question's site-wide number, when the hit carries one. The panel
    *  labels it ("سؤال 1042"); a bare number is never shown on its own. */
@@ -120,7 +122,8 @@ export const SETTINGS_CATALOG: SettingCatalogItem[] = [
   { section: "privacy", labelKey: "settings.section.privacy", keywords: "privacy analytics opt out telemetry tracking do not track dnt data collection الخصوصية والتحليلات" },
   { section: "support", labelKey: "settings.section.support", descKey: "support.section.desc", keywords: "support help report problem bug ticket feedback contact admin issue الدعم" },
   { section: "backup", labelKey: "settings.section.backup", keywords: "backup restore export import file النسخ والاستعادة" },
-  { section: "about", labelKey: "settings.section.about", keywords: "about github repo version site name theme plugins config حول" },
+  { section: "plugins", labelKey: "settings.section.plugins", descKey: "settings.section.plugins.desc", keywords: "plugins anki addons install zip local sources webhooks إضافات تثبيت" },
+  { section: "about", labelKey: "settings.section.about", keywords: "about github repo version site name theme config حول" },
   { section: "danger", labelKey: "settings.section.danger", keywords: "danger reset clear data delete wipe progress البيانات وإعادة التعيين" },
 ];
 
@@ -479,6 +482,7 @@ export const SEARCH_GROUP_ORDER: SearchKind[] = [
   "osce",
   "video",
   "note",
+  "plugin",
   "setting",
 ];
 
@@ -494,6 +498,7 @@ export function groupResults(results: SearchResult[]): Array<{ kind: SearchKind;
     osce: [],
     video: [],
     note: [],
+    plugin: [],
     setting: [],
   };
   for (const r of results) groups[r.kind].push(r);
@@ -514,6 +519,7 @@ export const SEARCH_GROUP_LABEL_KEY: Record<SearchKind, StringKey> = {
   osce: "search.group.osce",
   video: "search.group.videos",
   note: "search.group.notes",
+  plugin: "search.group.plugins",
   setting: "search.group.settings",
   nav: "search.group.navigation",
 };
@@ -522,17 +528,17 @@ export const SEARCH_GROUP_LABEL_KEY: Record<SearchKind, StringKey> = {
 
 /** Which SearchKinds are relevant for each OslerView. */
 const VIEW_KINDS: Record<string, SearchKind[]> = {
-  dashboard: ["question", "article", "pdf", "qbank", "flashcard", "osce", "video", "note", "setting", "nav"],
-  learn:     ["question", "article", "pdf", "qbank", "flashcard", "osce", "video", "note", "nav"],
+  dashboard: ["question", "article", "pdf", "qbank", "flashcard", "osce", "video", "note", "plugin", "setting", "nav"],
+  learn:     ["question", "article", "pdf", "qbank", "flashcard", "osce", "video", "note", "plugin", "nav"],
   library:   ["article", "pdf", "nav"],
   qbank:     ["question", "qbank", "nav"],
   notes:     ["note", "nav"],
   flashcards:["flashcard", "nav"],
   osce:      ["osce", "nav"],
   videos:    ["video", "nav"],
-  profile:   ["nav", "setting"],
-  settings:  ["setting", "nav"],
-  plan:      ["question", "article", "pdf", "qbank", "flashcard", "osce", "video", "note", "nav"],
+  profile:   ["nav", "plugin", "setting"],
+  settings:  ["setting", "plugin", "nav"],
+  plan:      ["question", "article", "pdf", "qbank", "flashcard", "osce", "video", "note", "plugin", "nav"],
   pdfs:      ["pdf", "article", "nav"],
 };
 

@@ -11,6 +11,7 @@ import {
   ArrowRight,
   SquareKanban,
   NotebookPen,
+  Blocks,
   type LucideIcon,
 } from "lucide-react";
 import { useI18n } from "./i18n-provider";
@@ -42,6 +43,8 @@ import { PageHeader, StaleTreeBanner } from "./ui-primitives";
  */
 
 import { useOslerRouter } from "@/lib/osler/navigation";
+import { localizedText, usePluginSurfaces } from "@/lib/osler/plugins/surfaces";
+import { haptic } from "@/lib/osler/native";
 
 interface LearnProps {
   /** Navigate to a sub-view (library / flashcards / osce / videos). */
@@ -99,7 +102,8 @@ const ALL_MODULES: ModuleCardDef[] = [
 ];
 
 export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
+  const pluginSurfaces = usePluginSurfaces();
   const { navigate } = useOslerRouter();
 
   const onNavigate = propOnNavigate || navigate;
@@ -321,6 +325,38 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
               rtl={rtl}
               t={t}
             />
+          ))}
+          {pluginSurfaces.navigationPages.map((page) => (
+            <Motion.button
+              key={`${page.pluginId}:${page.pageId}`}
+              type="button"
+              variants={fadeUp}
+              whileHover={{ y: -2 }}
+              whileTap={{ scale: 0.99 }}
+              onClick={() => {
+                haptic("selection");
+                navigate("plugin-page", { plugin: page.pluginId, pluginPage: page.pageId });
+              }}
+              className="group relative text-start osler-card--default osler-motion-card overflow-hidden hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            >
+              <div className="flex items-start gap-4">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <Blocks className="size-6" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h2 className="mb-1 text-base font-semibold md:text-lg">
+                    {localizedText(page.label, lang)}
+                  </h2>
+                  <p className="mb-3 line-clamp-2 text-xs text-muted-foreground">
+                    {localizedText(page.description, lang) || localizedText(page.pluginName, lang)}
+                  </p>
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright">
+                    {t("learn.open")}
+                    <ArrowRight className={cn("size-3.5", rtl && "rtl-flip-x")} />
+                  </span>
+                </div>
+              </div>
+            </Motion.button>
           ))}
           <TrackerCard onOpen={() => onNavigate("study-tracker")} />
           <NotesCard onOpen={() => onNavigate("notes")} count={noteCount} wide={(modules.length + 2) % 2 === 1} />

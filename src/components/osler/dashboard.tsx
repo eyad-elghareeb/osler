@@ -69,7 +69,9 @@ import {
   DashboardWeeklyCard,
 } from "./dashboard-extra-cards";
 import { useDashboardLayout } from "./use-dashboard-layout";
-import type { DashSection } from "@/lib/osler/dashboard-layout";
+import { isPluginDashSection, pluginDashSectionId, type DashSection } from "@/lib/osler/dashboard-layout";
+import { usePluginSurfaces } from "@/lib/osler/plugins/surfaces";
+import { PluginDashboardCardView } from "./plugins/plugin-dashboard-card";
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, routeForContentNode } from "@/lib/osler/deep-link";
 import { useOslerSession } from "@/lib/osler/session-context";
@@ -232,6 +234,7 @@ export function Dashboard({
   // Settings → Dashboard and saved on the account. The dashboard only
   // renders it — there is no Customize button here anymore.
   const { order: dashOrder, hidden: dashHidden } = useDashboardLayout();
+  const pluginSurfaces = usePluginSurfaces();
 
   React.useEffect(() => {
     const unsubHydrated = storage.onHydrated(() => setHydrated(true));
@@ -585,7 +588,7 @@ export function Dashboard({
 
   // Sections render in the student's chosen order in the DOM itself, so
   // keyboard and screen-reader order match the visual order.
-  const dashSections: Record<DashSection, React.ReactNode> = {
+  const dashSections: Partial<Record<DashSection, React.ReactNode>> = {
     stats: (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6" data-walkthrough="dash-stats">
           <StatTile
@@ -918,9 +921,24 @@ export function Dashboard({
           </Motion.div>
         )}
 
-        {dashOrder.map((id) =>
-          dashHidden.has(id) ? null : <div key={id}>{dashSections[id]}</div>,
-        )}
+        {dashOrder.map((id) => {
+          if (dashHidden.has(id)) return null;
+          if (isPluginDashSection(id)) {
+            const card = pluginSurfaces.dashboardCards.find(
+              (c) => c.pluginId && pluginDashSectionId(c.pluginId, c.id) === id,
+            );
+            if (!card) return null;
+            const action = pluginSurfaces.actions.find(
+              (a) => a.pluginId === card.pluginId && a.id === card.actionId,
+            );
+            return (
+              <div key={id}>
+                <PluginDashboardCardView card={card} action={action} />
+              </div>
+            );
+          }
+          return <div key={id}>{dashSections[id]}</div>;
+        })}
       </div>
 
     </div>

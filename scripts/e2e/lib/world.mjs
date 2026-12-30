@@ -16,6 +16,7 @@
  *    that gap is the whole reason to drive the UI.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { join } from "node:path";
 import { PDF_SAMPLE_BASE64, PDF_SAMPLE_MANIFEST_ITEMS, PDF_SAMPLE_NAMES } from "../fixtures/pdf-sample.mjs";
 
@@ -1319,6 +1320,64 @@ export function answer(route, url, world, role, overrides = {}) {
     enabled: true, effectiveEnabled: true, revoked: false, trustAllowed: true,
     pendingUpdate: null, installedAt: NOW, updatedAt: NOW,
   };
+  // Local-file install + surfaces: stateful from the posted manifest, so
+  // the drop-zone -> consent -> install -> surfaces flow runs end to end.
+  const pluginBody = () => {
+    const raw = route.request().postDataBuffer();
+    if (!raw?.length) return {};
+    const text = raw[0] === 0x1f && raw[1] === 0x8b
+      ? gunzipSync(raw).toString("utf8") : raw.toString("utf8");
+    return JSON.parse(text || "{}");
+  };
+  const localInstallOf = (manifest, fileName) => ({
+    id: `install-${manifest.id}`, pluginId: manifest.id, sourceId: "local",
+    sourceUrl: `osler-local:${encodeURIComponent(fileName)}`,
+    version: manifest.version, manifest: { ...manifest, trust: "community" },
+    manifestHash: "e2e-local-hash", permissions: manifest.permissions,
+    settings: {}, secretSet: [], enabled: true, effectiveEnabled: true,
+    revoked: false, trustAllowed: true, pendingUpdate: null,
+    surfaces: world.localSurfaces ?? { search: true, contextMenu: true, dashboard: true, navigation: true, quizTheme: true },
+    localFileName: fileName, installedAt: NOW, updatedAt: NOW,
+  });
+  if (path.endsWith("/v1/plugins/local/preview")) {
+    const body = pluginBody();
+    const manifest = { ...body.manifest, trust: "community" };
+    return jsonBody(route, 200, JSON.stringify({
+      ok: true, pluginId: manifest.id, version: manifest.version,
+      sourceId: "local", sourceKind: "local", fileName: body.fileName,
+      localFileName: body.fileName, trust: "community", manifest,
+      manifestHash: "e2e-local-hash", trustAllowed: true, revoked: false,
+      updateReasons: [], addedPermissions: [],
+      existingInstall: world.localInstall ? {
+        sourceId: "local", sourceUrl: world.localInstall.sourceUrl,
+        version: world.localInstall.version, enabled: true, sameSource: true,
+      } : null,
+    }));
+  }
+  if (path.endsWith("/v1/plugins/local/install")) {
+    const body = pluginBody();
+    world.localInstall = localInstallOf(body.manifest, body.fileName);
+    return jsonBody(route, 201, JSON.stringify({ ok: true, install: world.localInstall }));
+  }
+  if (path.includes("/v1/plugins/") && path.endsWith("/surfaces")) {
+    const body = pluginBody();
+    world.localSurfaces = { ...(world.localSurfaces ?? {}), ...body };
+    if (world.localInstall) world.localInstall.surfaces = { ...world.localInstall.surfaces, ...body };
+    return jsonBody(route, 200, JSON.stringify({ ok: true, install: world.localInstall }));
+  }
+  if (path.includes("/v1/plugins/") && path.endsWith("/progress")) {
+    return jsonBody(route, 200, JSON.stringify({ ok: true, summary: { attempted: 12, correct: 9, flagged: 2 } }));
+  }
+  if (path.includes("/v1/plugins/") && path.includes("/actions/")) {
+    const body = pluginBody();
+    const actionId = decodeURIComponent(path.split("/actions/")[1] ?? "");
+    const action = world.localInstall?.manifest?.contributes?.actions?.find((a) => a.id === actionId);
+    if (!action) return jsonBody(route, 404, JSON.stringify({ error: "Not found" }));
+    if (action.kind === "progress" && !body.context?.questionRef) {
+      return jsonBody(route, 400, JSON.stringify({ error: "needs question", code: "needs_question_context" }));
+    }
+    return jsonBody(route, 200, JSON.stringify({ ok: true, kind: action.kind, target: action.target, queued: action.kind === "webhook" }));
+  }
   if (path.endsWith("/v1/plugins/catalog")) return jsonBody(route, 200, JSON.stringify({ plugins: [ankiEntry] }));
   if (path.endsWith("/v1/plugins/preview")) {
     return jsonBody(route, 200, JSON.stringify({ ...ankiEntry, trustAllowed: true, revoked: false }));
@@ -1331,7 +1390,34 @@ export function answer(route, url, world, role, overrides = {}) {
     return jsonBody(route, 200, JSON.stringify({
       ok: true, enabled: true, allowedTrust: ["first-party", "reviewed", "community"], anki: ankiLimits,
       sources: [{ id: "official", url: "osler://official-plugins", name: "Osler", official: true }],
-      installs: world.ankiInstalled ? [ankiInstall] : [], actions: [], pages: [], extensionPoints: [], permissions: [], events: [],
+      installs: [
+        ...(world.ankiInstalled ? [ankiInstall] : []),
+        ...(world.localInstall ? [world.localInstall] : []),
+      ],
+      actions: (world.localInstall?.manifest?.contributes?.actions ?? []).map((a) => ({
+        ...a, pluginId: world.localInstall.pluginId, pluginName: world.localInstall.manifest.name,
+      })),
+      pages: (world.localInstall?.manifest?.contributes?.pages ?? []).map((pg) => ({
+        ...pg, pluginId: world.localInstall.pluginId, pluginName: world.localInstall.manifest.name,
+      })),
+      searchItems: world.localInstall && world.localInstall.surfaces.search !== false
+        ? (world.localInstall.manifest.contributes.searchItems ?? []).map((i) => ({
+            ...i, pluginId: world.localInstall.pluginId, pluginName: world.localInstall.manifest.name,
+          })) : [],
+      dashboardCards: world.localInstall && world.localInstall.surfaces.dashboard !== false
+        ? (world.localInstall.manifest.contributes.dashboardCards ?? []).map((c) => ({
+            ...c, pluginId: world.localInstall.pluginId, pluginName: world.localInstall.manifest.name,
+          })) : [],
+      navigationPages: world.localInstall && world.localInstall.surfaces.navigation !== false
+        ? (world.localInstall.manifest.contributes.pages ?? []).filter((pg) => pg.navigation).map((pg) => ({
+            pluginId: world.localInstall.pluginId, pluginName: world.localInstall.manifest.name,
+            pageId: pg.id, label: pg.label,
+          })) : [],
+      quizThemes: world.localInstall && world.localInstall.surfaces.quizTheme !== false
+        ? (world.localInstall.manifest.contributes.quizThemes ?? []).map((th) => ({
+            ...th, pluginId: world.localInstall.pluginId, pluginName: world.localInstall.manifest.name,
+          })) : [],
+      extensionPoints: [], permissions: [], events: [],
     }));
   }
   if (path.endsWith("/v1/anki/status")) {

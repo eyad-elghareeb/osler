@@ -17,12 +17,14 @@ import { ToastAction } from "@/components/ui/toast";
 import { useToast } from "@/hooks/use-toast";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useDashboardLayout } from "@/components/osler/use-dashboard-layout";
-import { isDashExtraSection, type DashSection } from "@/lib/osler/dashboard-layout";
+import { isDashExtraSection, isPluginDashSection, pluginDashSectionId, type DashSection } from "@/lib/osler/dashboard-layout";
+import { localizedText, usePluginSurfaces } from "@/lib/osler/plugins/surfaces";
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { cn } from "@/lib/utils";
 
 export function DashboardSettingsSection() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const pluginSurfaces = usePluginSurfaces();
   const { navigate } = useOslerRouter();
   const { toast } = useToast();
   const { order, hidden, moveSection, toggleSection, resetLayout, restoreLayout } = useDashboardLayout();
@@ -39,16 +41,32 @@ export function DashboardSettingsSection() {
     });
   };
 
-  const sectionName = (id: DashSection) => t(`dash.section.${id}` as never);
+  const pluginCardFor = (id: DashSection) => isPluginDashSection(id)
+    ? pluginSurfaces.dashboardCards.find(
+        (c) => c.pluginId && pluginDashSectionId(c.pluginId, c.id) === id)
+    : undefined;
+  const sectionName = (id: DashSection) => {
+    const card = pluginCardFor(id);
+    return card ? localizedText(card.title, lang) : t(`dash.section.${id}` as never);
+  };
+  // Plugin cards are opt-in extras: listed here (hidden) even when the
+  // stored layout never named them, never auto-added to the dashboard.
+  const pluginIds = pluginSurfaces.dashboardCards
+    .filter((c) => c.pluginId)
+    .map((c) => pluginDashSectionId(c.pluginId!, c.id));
+  const rows: DashSection[] = [
+    ...order.filter((id) => !isPluginDashSection(id) || pluginIds.includes(id)),
+    ...pluginIds.filter((id) => !order.includes(id)),
+  ];
   // Screen readers get the new position, not just a silently swapped row:
   // the focused button keeps its label after a move, so without this the
   // student hears nothing change.
   const [announcement, setAnnouncement] = React.useState("");
   const onMove = (id: DashSection, idx: number, dir: -1 | 1) => {
     const next = idx + dir;
-    if (next < 0 || next >= order.length) return;
+    if (next < 0 || next >= rows.length) return;
     moveSection(id, dir);
-    const message = t("dash.movedSection", { name: sectionName(id), position: next + 1, total: order.length });
+    const message = t("dash.movedSection", { name: sectionName(id), position: next + 1, total: rows.length });
     // Alternate a trailing nbsp so moving a row back to a position it just
     // announced still re-announces instead of diffing to no change.
     setAnnouncement((prev) => (prev.endsWith("\u00a0") ? message : `${message}\u00a0`));
@@ -70,8 +88,8 @@ export function DashboardSettingsSection() {
 
         <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
         <ul className="mt-4 space-y-1">
-          {order.map((id, idx) => {
-            const isHidden = hidden.has(id);
+          {rows.map((id, idx) => {
+            const isHidden = hidden.has(id) || !order.includes(id);
             const extra = isDashExtraSection(id);
             return (
               <li
@@ -88,7 +106,7 @@ export function DashboardSettingsSection() {
                     <span className="truncate text-sm font-medium">{sectionName(id)}</span>
                     {extra && (
                       <span className="shrink-0 rounded-full bg-primary-soft px-1.5 py-0.5 text-2xs font-medium text-foreground">
-                        {t("settings.dashboard.extraBadge")}
+                        {isPluginDashSection(id) ? t("plugins.dashboardBadge") : t("settings.dashboard.extraBadge")}
                       </span>
                     )}
                   </span>
@@ -97,7 +115,9 @@ export function DashboardSettingsSection() {
                     // ~140px for the label column, and a one-line ellipsis
                     // cut every extra card's description mid-word.
                     <span className="block text-xs leading-snug text-muted-foreground">
-                      {t(`dash.section.${id}.desc` as never)}
+                      {pluginCardFor(id)
+                        ? localizedText(pluginCardFor(id)!.pluginName, lang)
+                        : t(`dash.section.${id}.desc` as never)}
                     </span>
                   )}
                 </span>
@@ -117,10 +137,10 @@ export function DashboardSettingsSection() {
                 <Button
                   size="icon"
                   variant="ghost"
-                  aria-disabled={idx === order.length - 1 || undefined}
+                  aria-disabled={idx === rows.length - 1 || undefined}
                   onClick={() => onMove(id, idx, 1)}
                   aria-label={t("dash.moveDown", { name: sectionName(id) })}
-                  className={idx === order.length - 1 ? "opacity-40" : undefined}
+                  className={idx === rows.length - 1 ? "opacity-40" : undefined}
                 >
                   <ArrowDown className="size-3.5" />
                 </Button>

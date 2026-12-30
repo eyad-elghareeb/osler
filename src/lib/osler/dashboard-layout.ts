@@ -17,7 +17,19 @@ export const DASH_DEFAULT_SECTIONS = ["stats", "streak", "insights", "quick", "r
 export const DASH_EXTRA_SECTIONS = ["due", "weak", "exams", "notes", "weekly"] as const;
 export const DASH_SECTIONS = [...DASH_DEFAULT_SECTIONS, ...DASH_EXTRA_SECTIONS] as const;
 
-export type DashSection = (typeof DASH_SECTIONS)[number];
+export type BuiltinDashSection = (typeof DASH_SECTIONS)[number];
+/** Plugin dashboard cards join the same layout as `plugin:<pluginId>:<cardId>`
+ *  sections. They are opt-in extras: a card the stored layout never named
+ *  starts hidden and is never auto-added to the dashboard — the student
+ *  shows it from Settings -> Dashboard, then can reorder/hide it here. */
+export type DashSection = BuiltinDashSection | `plugin:${string}`;
+
+export function pluginDashSectionId(pluginId: string, cardId: string): DashSection {
+  return `plugin:${pluginId}:${cardId}`;
+}
+export function isPluginDashSection(id: string): id is `plugin:${string}` {
+  return /^plugin:[a-z0-9][a-z0-9._-]{2,127}:[a-z0-9][a-z0-9._-]{2,127}$/.test(id);
+}
 
 export interface DashLayout {
   order: DashSection[];
@@ -25,7 +37,7 @@ export interface DashLayout {
 }
 
 export function isDashExtraSection(id: DashSection): boolean {
-  return (DASH_EXTRA_SECTIONS as readonly string[]).includes(id);
+  return (DASH_EXTRA_SECTIONS as readonly string[]).includes(id) || isPluginDashSection(id);
 }
 
 export function defaultDashLayout(): DashLayout {
@@ -47,14 +59,17 @@ export function parseDashLayout(raw: string | null): DashLayout {
   } catch { /* a corrupt layout falls back to the default order */ }
   if (Array.isArray(parsed?.order)) {
     for (const id of parsed.order) {
-      if (typeof id === "string" && (DASH_SECTIONS as readonly string[]).includes(id) && !order.includes(id as DashSection)) {
+      if (typeof id === "string"
+        && ((DASH_SECTIONS as readonly string[]).includes(id) || isPluginDashSection(id))
+        && !order.includes(id as DashSection)) {
         order.push(id as DashSection);
       }
     }
   }
   if (Array.isArray(parsed?.hidden)) {
     for (const id of parsed.hidden) {
-      if (typeof id === "string" && (DASH_SECTIONS as readonly string[]).includes(id)) {
+      if (typeof id === "string"
+        && ((DASH_SECTIONS as readonly string[]).includes(id) || isPluginDashSection(id))) {
         hidden.add(id as DashSection);
       }
     }

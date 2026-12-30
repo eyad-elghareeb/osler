@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Blocks, CheckCircle2, Download, Loader2, PlugZap, RefreshCw, Trash2 } from "lucide-react";
+import { Blocks, CheckCircle2, Download, Loader2, PlugZap, RefreshCw, Settings2, Trash2, Upload } from "lucide-react";
 
 import { useI18n } from "@/components/osler/i18n-provider";
 import { dateLocale } from "@/lib/osler/i18n";
@@ -30,9 +30,15 @@ import {
   getPluginCatalog,
   getPluginsState,
   HOST_WIDGET_OPEN_EVENT,
+  installLocalPlugin,
   installPlugin,
   listPluginWebhooks,
+  LocalPackageError,
+  previewLocalPlugin,
   previewPlugin,
+  readLocalPluginPackage,
+  setPluginSurfaces,
+  undoPluginProgress,
   rejectPluginUpdate,
   runPluginAction,
   readAnkiLink,
@@ -111,6 +117,33 @@ export function PluginsSettingsSection() {
   const [webhookSecrets, setWebhookSecrets] = React.useState<Record<string, string>>({});
   const [settingValues, setSettingValues] = React.useState<Record<string, Record<string, unknown>>>({});
   const [carryoverOk, setCarryoverOk] = React.useState(false);
+  const [progressWriteOk, setProgressWriteOk] = React.useState(false);
+  const [dragOver, setDragOver] = React.useState(false);
+  const [localError, setLocalError] = React.useState<string | null>(null);
+  const [localBusy, setLocalBusy] = React.useState(false);
+  const [modalPluginId, setModalPluginId] = React.useState<string | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  // Release-to-review, never release-to-install: parse locally, preview on
+  // the Worker, then the same consent dialog as every other source.
+  const reviewLocalFile = async (file: File) => {
+    setLocalError(null);
+    setLocalBusy(true);
+    try {
+      const pkg = await readLocalPluginPackage(file);
+      const entry = await previewLocalPlugin({ fileName: pkg.fileName, manifest: pkg.manifest });
+      setCarryoverOk(false);
+      setProgressWriteOk(false);
+      setConsent({ ...entry, packageFiles: pkg.packageFiles });
+    } catch (err: any) {
+      setLocalError(err instanceof LocalPackageError
+        ? t(`plugins.localError.${err.code}` as never)
+        : err?.message || t("plugins.failed"));
+      haptic("error");
+    } finally {
+      setLocalBusy(false);
+    }
+  };
   const [confirmAction, setConfirmAction] = React.useState<string | null>(null);
   // act() refreshes after add/remove-source, and a refresh keyed on
   // the render's stale sourceId overwrote the new source's catalog
@@ -190,6 +223,49 @@ export function PluginsSettingsSection() {
         <div className="rounded-xl bg-warning-soft p-4 text-sm text-warning">{t("plugins.disabled")}</div>
       ) : null}
 
+      {/* Local file install: compact drop zone at the top. */}
+      {state?.enabled ? (
+        <section
+          aria-label={t("plugins.localTitle")}
+          className={`rounded-xl border border-dashed p-4 transition-colors ${dragOver ? "border-primary bg-primary/5" : "border-border-strong"}`}
+          onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(event) => {
+            event.preventDefault();
+            setDragOver(false);
+            const file = event.dataTransfer.files?.[0];
+            if (file) void reviewLocalFile(file);
+          }}
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            <Upload className="size-5 shrink-0 text-muted-foreground" />
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-semibold">{dragOver ? t("plugins.localDropHere") : t("plugins.localTitle")}</div>
+              <p className="mt-0.5 text-xs text-muted-foreground">{t("plugins.localHint")}</p>
+            </div>
+            <Button size="sm" variant="outline" loading={localBusy}
+              onClick={() => fileInputRef.current?.click()}>
+              {localBusy ? t("plugins.localReviewing") : t("plugins.localChoose")}
+            </Button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".zip,.json,application/zip,application/json"
+              className="hidden"
+              aria-label={t("plugins.localTitle")}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) void reviewLocalFile(file);
+              }}
+            />
+          </div>
+          {localError ? (
+            <p role="alert" className="mt-3 rounded-lg bg-destructive-soft p-3 text-sm text-destructive">{localError}</p>
+          ) : null}
+        </section>
+      ) : null}
+
       {/* Anki link */}
       <section className="space-y-3" id="osler-anki-link">
         <SectionHeading icon={PlugZap}>{t("anki.title")}</SectionHeading>
@@ -250,6 +326,41 @@ export function PluginsSettingsSection() {
         {!state?.installs.length ? (
           <p className="text-sm text-muted-foreground">{t("plugins.noInstalled")}</p>
         ) : state.installs.map((install) => (
+          <React.Fragment key={install.id}>
+          <Card className="flex items-center gap-3 p-3">
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-semibold">
+                {install.manifest ? localized(install.manifest.name, lang) : install.pluginId}
+              </div>
+              <div className="truncate text-xs text-muted-foreground">
+                {t("plugins.version", { version: install.version })}
+                {install.manifest ? ` · ${t(`plugins.trust.${install.manifest.trust}` as never)}` : ""}
+                {install.localFileName ? ` · ${t("plugins.localSource", { name: install.localFileName })}` : ""}
+                {install.revoked ? ` · ${t("plugins.revoked")}` : ""}
+              </div>
+            </div>
+            <Switch
+              checked={install.enabled}
+              aria-label={t("plugins.enable")}
+              onCheckedChange={(enabled) => void act(`toggle-${install.pluginId}`, () => setPluginEnabled(install.pluginId, enabled))}
+            />
+            <Button size="sm" variant="outline" onClick={() => { haptic("light"); setModalPluginId(install.pluginId); }}>
+              <Settings2 className="size-4" /> {t("plugins.openSettings")}
+            </Button>
+          </Card>
+          <Dialog open={modalPluginId === install.pluginId}
+            onOpenChange={(open) => { if (!open) setModalPluginId(null); }}>
+            <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+              <DialogHeader>
+                <DialogTitle>
+                  {install.manifest ? localized(install.manifest.name, lang) : install.pluginId}
+                </DialogTitle>
+                <DialogDescription>
+                  {install.localFileName
+                    ? t("plugins.localSource", { name: install.localFileName })
+                    : t("plugins.settings")}
+                </DialogDescription>
+              </DialogHeader>
           <InstalledPlugin
             key={install.id}
             install={install}
@@ -353,7 +464,19 @@ export function PluginsSettingsSection() {
                 }
               });
             }}
+            onSurfaceToggle={(surface, enabled) => void act(
+              `surface-${install.pluginId}-${surface}`,
+              () => setPluginSurfaces(install.pluginId, { [surface]: enabled }),
+            )}
+            onUndoProgress={() => void act(
+              `undo-progress-${install.pluginId}`,
+              () => undoPluginProgress(install.pluginId),
+              t("plugins.progressDone"),
+            )}
           />
+            </DialogContent>
+          </Dialog>
+          </React.Fragment>
         ))}
       </section>
 
@@ -430,7 +553,7 @@ export function PluginsSettingsSection() {
                   <Badge variant="secondary"><CheckCircle2 className="size-3" /> {t("plugins.installedBadge")}</Badge>
                 ) : (
                   <Button size="sm" onClick={() => {
-                    haptic("light"); setCarryoverOk(false);
+                    haptic("light"); setCarryoverOk(false); setProgressWriteOk(false);
                     void previewPlugin(entry.sourceId, entry.pluginId)
                       .then((fresh) => setConsent(fresh))
                       .catch(() => setConsent(entry));
@@ -468,7 +591,9 @@ export function PluginsSettingsSection() {
                 <dl className="space-y-1 text-muted-foreground">
                   <div>{t("plugins.trust")}: {t(`plugins.trust.${consent.manifest.trust}` as never)} · {t("plugins.version", { version: consent.version })} · {t("plugins.by", { author: consent.manifest.author })}</div>
                   <div>{t("plugins.license")}: {consent.manifest.license}</div>
-                  <div>{t("plugins.source")}: <span dir="ltr">{consent.sourceId === "official" ? t("plugins.officialSource") : (state?.sources.find((src) => src.id === consent.sourceId)?.url ?? consent.sourceId)}</span></div>
+                  <div>{t("plugins.source")}: <span dir="ltr">{consent.sourceKind === "local"
+                    ? t("plugins.localSource", { name: consent.fileName ?? "" })
+                    : consent.sourceId === "official" ? t("plugins.officialSource") : (state?.sources.find((src) => src.id === consent.sourceId)?.url ?? consent.sourceId)}</span></div>
                   {consent.manifest.homepage ? (
                     <div>{t("plugins.homepage")}: <a className="text-primary-bright underline" href={consent.manifest.homepage} target="_blank" rel="noreferrer" dir="ltr">{consent.manifest.homepage}</a></div>
                   ) : null}
@@ -491,8 +616,50 @@ export function PluginsSettingsSection() {
                   {consent.manifest.contributes.exporters.length ? (
                     <div>{t("plugins.exporters")}: {consent.manifest.contributes.exporters.join(", ")}</div>
                   ) : null}
+                  {consent.manifest.contributes.searchItems?.length ? (
+                    <div>{t("plugins.searchItems")}: {consent.manifest.contributes.searchItems.map((i) => localized(i.label, lang)).join("، ")}</div>
+                  ) : null}
+                  {consent.manifest.contributes.dashboardCards?.length ? (
+                    <div>{t("plugins.dashboardCards")}: {consent.manifest.contributes.dashboardCards.map((c) => localized(c.title, lang)).join("، ")}</div>
+                  ) : null}
+                  {consent.manifest.contributes.pages.some((pg) => pg.navigation) ? (
+                    <div>{t("plugins.navigationPages")}: {consent.manifest.contributes.pages.filter((pg) => pg.navigation).map((pg) => localized(pg.label, lang)).join("، ")}</div>
+                  ) : null}
+                  {consent.manifest.contributes.quizThemes?.length ? (
+                    <div>{t("plugins.quizThemes")}: {consent.manifest.contributes.quizThemes.map((th) => localized(th.label, lang)).join("، ")}</div>
+                  ) : null}
                 </dl>
-                {consent.existingInstall && !consent.existingInstall.sameSource ? (
+                {consent.sourceKind === "local" ? (
+                  <div className="space-y-2 rounded-lg bg-warning-soft p-3 text-warning">
+                    <p>{t("plugins.localCommunity")}</p>
+                    <p>{t("plugins.localNoAutoUpdate")}</p>
+                    {consent.packageFiles?.length ? (
+                      <div>
+                        <div className="font-semibold">{t("plugins.localFiles")}</div>
+                        <ul dir="ltr" className="mt-1 space-y-0.5 text-xs">
+                          {consent.packageFiles.map((f) => (
+                            <li key={f.path}>{f.path} ({f.bytes} B)</li>
+                          ))}
+                        </ul>
+                        <p className="mt-1 text-xs">{t("plugins.localFilesIgnored")}</p>
+                      </div>
+                    ) : null}
+                    {(consent.updateReasons?.length ?? 0) > 0 ? (
+                      <p>
+                        <span className="font-medium">{t("plugins.updateChanges")}:</span>{" "}
+                        {consent.updateReasons!.map((reason) => t(`plugins.reason.${reason}` as never)).join("، ")}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+                {consent.manifest.permissions.includes("progress.write") ? (
+                  <label className="flex items-start gap-2 rounded-lg bg-warning-soft p-3 text-warning">
+                    <input type="checkbox" className="mt-1" checked={progressWriteOk}
+                      onChange={(event) => setProgressWriteOk(event.target.checked)} />
+                    <span>{t("plugins.progressWriteWarn")} {t("plugins.progressWriteConfirm")}</span>
+                  </label>
+                ) : null}
+                {consent.existingInstall && (consent.sourceKind === "local" || !consent.existingInstall.sameSource) ? (
                   <label className="flex items-start gap-2 rounded-lg bg-warning-soft p-3 text-warning">
                     <input type="checkbox" className="mt-1" checked={carryoverOk}
                       onChange={(event) => setCarryoverOk(event.target.checked)} />
@@ -503,9 +670,20 @@ export function PluginsSettingsSection() {
               <DialogFooter>
                 <Button variant="ghost" onClick={() => setConsent(null)}>{t("plugins.cancel")}</Button>
                 <Button
-                  disabled={!!consent.existingInstall && !consent.existingInstall.sameSource && !carryoverOk}
+                  disabled={(!!consent.existingInstall
+                      && (consent.sourceKind === "local" || !consent.existingInstall.sameSource) && !carryoverOk)
+                    || (consent.manifest.permissions.includes("progress.write") && !progressWriteOk)}
                   loading={busy === `install-${consent.pluginId}`}
                   onClick={() => void act(`install-${consent.pluginId}`, async () => {
+                    if (consent.sourceKind === "local") {
+                      await installLocalPlugin(consent, {
+                        confirmCarryover: carryoverOk,
+                        confirmUpdate: (consent.updateReasons?.length ?? 0) > 0,
+                        confirmProgressWrite: progressWriteOk,
+                      });
+                      setConsent(null);
+                      return;
+                    }
                     // Re-preview only to detect a swap. Installing the
                     // fresh manifest here would silently grant whatever
                     // permissions/domains appeared after the student read
@@ -560,14 +738,21 @@ function InstalledPlugin(props: {
   onTestWebhook: (webhookId: string) => void;
   onReplay: (deliveryId: string) => void;
   onRunAction: (action: { id: string; kind: string; target?: string; destructive?: boolean }, confirm: boolean) => void;
+  onSurfaceToggle: (surface: "search" | "contextMenu" | "dashboard" | "navigation" | "quizTheme", enabled: boolean) => void;
+  onUndoProgress: () => void;
 }) {
   const { t } = useI18n();
   const { install, lang } = props;
   const manifest = install.manifest;
   if (!manifest) return null;
   const page = manifest.contributes.pages.find((entry) => entry.id === props.openPageId);
+  const surfaceRows = ([
+    ["search", "ui.search"], ["contextMenu", "ui.contextMenu"],
+    ["dashboard", "ui.dashboard"], ["navigation", "ui.navigation"],
+    ["quizTheme", "ui.quizTheme"],
+  ] as const).filter(([, permission]) => install.permissions.includes(permission));
   return (
-    <Card className="space-y-3 p-4">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <div className="font-semibold">{localized(manifest.name, lang)}</div>
@@ -581,6 +766,29 @@ function InstalledPlugin(props: {
         <Switch checked={install.enabled} onCheckedChange={props.onToggle} aria-label={t("plugins.enable")} />
       </div>
       <PermissionList permissions={install.permissions} t={t as never} />
+
+      {surfaceRows.length ? (
+        <div className="space-y-2">
+          <div className="text-sm font-semibold">{t("plugins.surfacesTitle")}</div>
+          <p className="text-xs text-muted-foreground">{t("plugins.surfacesHint")}</p>
+          {surfaceRows.map(([surface]) => (
+            <div key={surface} className="flex items-center justify-between gap-3 text-sm">
+              <span>{t(`plugins.surface.${surface}` as never)}</span>
+              <Switch
+                checked={install.surfaces[surface]}
+                aria-label={t(`plugins.surface.${surface}` as never)}
+                onCheckedChange={(enabled) => props.onSurfaceToggle(surface, enabled)}
+              />
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {install.permissions.includes("progress.write") ? (
+        <Button size="sm" variant="outline" onClick={props.onUndoProgress}>
+          {t("plugins.undoProgress")}
+        </Button>
+      ) : null}
 
       {install.pendingUpdate ? (
         <div className="rounded-lg bg-warning-soft p-3 text-sm">
@@ -609,9 +817,9 @@ function InstalledPlugin(props: {
         </div>
       ) : null}
 
-      {manifest.contributes.actions.length ? (
+      {manifest.contributes.actions.filter((a) => a.slot !== "context.menu").length ? (
         <div className="flex flex-wrap gap-2">
-          {manifest.contributes.actions.map((action) => (
+          {manifest.contributes.actions.filter((a) => a.slot !== "context.menu").map((action) => (
             props.confirmActionId === `${install.pluginId}:${action.id}` ? (
               <span key={action.id} className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="text-destructive">{localized(action.label, lang)}</span>
@@ -690,6 +898,9 @@ function InstalledPlugin(props: {
             return (
               <label key={field.key} className="block text-sm">
                 <span className="font-medium">{localized(field.label, lang)}</span>
+                {field.description ? (
+                  <span className="block text-xs text-muted-foreground">{localized(field.description, lang)}</span>
+                ) : null}
                 {field.type === "boolean" ? (
                   <span className="ms-3 inline-flex align-middle">
                     <Switch aria-label={localized(field.label, lang)} checked={value === true} onCheckedChange={(checked) => props.onSettingChange(field.key, checked)} />
@@ -707,6 +918,7 @@ function InstalledPlugin(props: {
                 ) : (
                   <Input
                     className="mt-1"
+                    autoComplete={field.type === "secret" ? "new-password" : "off"}
                     type={field.type === "secret" ? "password" : field.type === "number" ? "number" : "text"}
                     value={value === null || value === undefined ? "" : String(value)}
                     min={field.type === "number" ? field.min : undefined}
@@ -778,10 +990,14 @@ function InstalledPlugin(props: {
         </div>
       ) : null}
 
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" onClick={props.onCheckUpdate}>
-          <RefreshCw className="size-4" /> {t("plugins.checkUpdate")}
-        </Button>
+      <div className="flex flex-wrap items-center gap-2">
+        {install.localFileName ? (
+          <span className="text-xs text-muted-foreground">{t("plugins.localUpdateHint")}</span>
+        ) : (
+          <Button size="sm" variant="outline" onClick={props.onCheckUpdate}>
+            <RefreshCw className="size-4" /> {t("plugins.checkUpdate")}
+          </Button>
+        )}
         {!props.confirmUninstall ? (
           <Button size="sm" variant="ghost" className="text-destructive" onClick={props.onConfirmUninstall}>
             <Trash2 className="size-4" /> {t("plugins.uninstall")}
@@ -794,6 +1010,6 @@ function InstalledPlugin(props: {
           </span>
         )}
       </div>
-    </Card>
+    </div>
   );
 }

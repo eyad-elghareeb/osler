@@ -81,6 +81,8 @@ export function useCurrentView(): OslerView {
       return "profile";
     case "settings":
       return "settings";
+    case "plugins":
+      return "plugin-page";
     default:
       return "dashboard";
   }
@@ -128,6 +130,9 @@ export interface OslerRouteParams {
   review?: string;
   /** Rebuild a new attempt from a saved session (?retake=<sessionId>). */
   retake?: string;
+  /** Plugin page deep link: plugin id + declared page id. */
+  plugin?: string;
+  pluginPage?: string;
 }
 
 export function routeFor(
@@ -203,6 +208,13 @@ export function routeFor(
     }
     case "profile":
       return "/profile/";
+    case "plugin-page": {
+      const q = new URLSearchParams();
+      if (params?.plugin) q.set("plugin", params.plugin);
+      if (params?.pluginPage) q.set("page", params.pluginPage);
+      const qs = q.toString();
+      return qs ? `/plugins/?${qs}` : "/plugins/";
+    }
     case "settings": {
       const sp = new URLSearchParams();
       if (params?.section) sp.set("section", params.section);
