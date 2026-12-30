@@ -119,3 +119,15 @@ console.log("OK  - plugin consent, webhook scoping and AnkiConnect fail-closed g
 // the field must show empty, not fall through ?? to the stored value.
 assert.match(settings, /field\.key in props\.settingValues/);
 assert.doesNotMatch(settings, /props\.settingValues\[field\.key\] \?\? install\.settings/);
+
+// Source switching: act() refreshes after add/remove, and a refresh
+// keyed on the render's stale sourceId overwrote the new source's
+// catalog with the old one's (or an empty one after removal). The
+// refresh reads a ref updated at choose time, and only the latest
+// refresh may land. Staged settings (secrets included) clear after a
+// successful save instead of lingering in state. A refused Anki
+// preview disables the export buttons instead of failing at reserve.
+assert.match(settings, /sourceIdRef\.current = next/);
+assert.match(settings, /refreshSeqRef/);
+assert.match(settings, /delete next\[install\.pluginId\]/);
+assert.match(dialog, /!preview\?\.count \|\| !!preview\.refusal/);
