@@ -105,8 +105,13 @@ if (!surface.includes("osler-calculator-surface") ||
 }
 // Corners clip to the artwork silhouette, and the page carries a
 // floating button that opens the draggable widget.
-if (!surface.includes("overflow-hidden") || !surface.includes("9.3% 9.3% 11.3% 11.3% / 3.5% 3.5% 7.3% 7.3%")) {
-  failures.push("calculator surface does not clip to the artwork corner silhouette");
+if (!surface.includes("overflow-hidden") || !surface.includes('borderRadius: "11.3% / 7.3%"')) {
+  failures.push("calculator surface top corners do not match the bottom radius");
+}
+// The LCD black frame is repainted in CSS over the artwork frame so
+// no pale wedge can show outside its rounded corners on device.
+if (!surface.includes('left: "7.6642%"') || !surface.includes('borderRadius: "2.55cqw"')) {
+  failures.push("calculator LCD frame is not repainted over the artwork");
 }
 const pluginPage = readFileSync("plugins/_host/plugin-page.tsx", "utf8");
 if (!pluginPage.includes("openCalculatorWidget()") || !pluginPage.includes('t("sciCalc.float")')) {
