@@ -20,7 +20,8 @@ import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { readLocal, writeLocal } from "@/lib/osler/local";
-import { getPluginsState } from "@/lib/osler/plugins/api";
+import { getPluginsState, PLUGINS_CHANGED_EVENT } from "@/lib/osler/plugins/api";
+import { useEscapeLayer } from "@/lib/osler/escape-stack";
 import {
   advance, formatClock, idleState, pause, phaseDurationMs, pomodoroSettings,
   remainingAt, settle, start,
@@ -69,20 +70,51 @@ export function PomodoroWidget() {
   const dragRef = React.useRef<{ dx: number; dy: number; moved: boolean } | null>(null);
 
   // The student's choice gates everything: no install, no widget.
+  // Re-read on every plugin mutation in this session, so installing in
+  // Settings shows the widget at once and disabling/uninstalling (or
+  // changing its settings) takes effect without a reload.
   React.useEffect(() => {
     let cancelled = false;
-    getPluginsState()
-      .then((plugins) => {
-        if (cancelled) return;
-        const install = plugins.installs.find((i) => i.pluginId === PLUGIN_ID && i.effectiveEnabled);
-        if (!install) return;
-        const resolved = pomodoroSettings(install.settings);
-        setSettings(resolved);
-        setState(loadState(resolved));
-      })
-      .catch(() => { /* signed out / plugins off: no widget */ });
-    return () => { cancelled = true; };
+    const refresh = () => {
+      getPluginsState()
+        .then((plugins) => {
+          if (cancelled) return;
+          const install = plugins.installs.find((i) => i.pluginId === PLUGIN_ID && i.effectiveEnabled);
+          if (!install) {
+            setSettings(null);
+            setState(null);
+            setExpanded(false);
+            return;
+          }
+          const resolved = pomodoroSettings(install.settings);
+          setSettings(resolved);
+          setState((cur) => cur ?? loadState(resolved));
+        })
+        .catch(() => { /* signed out / plugins off: no widget */ });
+    };
+    refresh();
+    window.addEventListener(PLUGINS_CHANGED_EVENT, refresh);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(PLUGINS_CHANGED_EVENT, refresh);
+    };
   }, []);
+
+  useEscapeLayer(expanded, () => { setExpanded(false); return true; });
+
+  // A position saved on a larger screen (or before rotation) must not
+  // strand the widget off-screen; the expanded panel is wider/taller
+  // than the pill, so clamp against the surface actually shown.
+  const clampPos = React.useCallback((p: { x: number; y: number }, wide: boolean) => ({
+    x: Math.max(8, Math.min(p.x, window.innerWidth - (wide ? 272 : 150))),
+    y: Math.max(8, Math.min(p.y, window.innerHeight - (wide ? 230 : 64))),
+  }), []);
+  React.useEffect(() => {
+    const onResize = () => setPos((cur) => (cur ? clampPos(cur, expanded) : cur));
+    window.addEventListener("resize", onResize);
+    onResize();
+    return () => window.removeEventListener("resize", onResize);
+  }, [clampPos, expanded]);
 
   const persist = React.useCallback((next: PomodoroState) => {
     setState(next);
@@ -226,7 +258,11 @@ export function PomodoroWidget() {
         <button
           type="button"
           aria-label={`${t("pomodoro.title")} — ${phaseLabel} ${formatClock(remaining)}`}
-          onClick={() => { if (!dragRef.current?.moved) setExpanded(true); }}
+          onClick={() => {
+            if (dragRef.current?.moved) return;
+            setPos((cur) => (cur ? clampPos(cur, true) : cur));
+            setExpanded(true);
+          }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}

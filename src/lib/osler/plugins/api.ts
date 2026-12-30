@@ -12,6 +12,20 @@ const jsonInit = (method: string, body?: unknown): RequestInit => ({
 export function getPluginsState(): Promise<PluginsState> {
   return cloudApiRequest<PluginsState>("/v1/plugins");
 }
+
+/** Fired after a mutation that changes what is installed/enabled or an
+ *  install's settings, so host surfaces (the Pomodoro widget) can
+ *  re-read state without a reload: installing shows the widget,
+ *  disabling/uninstalling removes it, in the same session. */
+export const PLUGINS_CHANGED_EVENT = "osler-plugins-changed";
+
+async function changed<T>(request: Promise<T>): Promise<T> {
+  const result = await request;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(PLUGINS_CHANGED_EVENT));
+  }
+  return result;
+}
 export function getPluginCatalog(sourceId = "official"): Promise<{ plugins: CatalogEntry[] }> {
   return cloudApiRequest(`/v1/plugins/catalog?sourceId=${encodeURIComponent(sourceId)}`);
 }
@@ -27,26 +41,26 @@ export function previewPlugin(sourceId: string, pluginId: string): Promise<Catal
 export function installPlugin(
   sourceId: string, entry: CatalogEntry, options: { confirmCarryover?: boolean } = {},
 ): Promise<{ install: unknown }> {
-  return cloudApiRequest("/v1/plugins/install", jsonInit("POST", {
+  return changed(cloudApiRequest("/v1/plugins/install", jsonInit("POST", {
     sourceId,
     pluginId: entry.pluginId,
     manifestHash: entry.manifestHash,
     acceptedPermissions: entry.manifest.permissions,
     confirmCarryover: options.confirmCarryover === true,
-  }));
+  })));
 }
 export function setPluginEnabled(pluginId: string, enabled: boolean): Promise<{ install: unknown }> {
-  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}`, jsonInit("PATCH", { enabled }));
+  return changed(cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}`, jsonInit("PATCH", { enabled })));
 }
 export function uninstallPlugin(pluginId: string): Promise<{ ok: boolean }> {
-  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}`, jsonInit("DELETE", { confirmDeleteData: true }));
+  return changed(cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}`, jsonInit("DELETE", { confirmDeleteData: true })));
 }
 export function checkPluginUpdate(pluginId: string): Promise<any> {
   return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/check-update`, jsonInit("POST", {}));
 }
 export function applyPluginUpdate(pluginId: string, acceptedPermissions: string[]): Promise<any> {
-  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/apply-update`,
-    jsonInit("POST", { acceptedPermissions, confirmUpdate: true }));
+  return changed(cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/apply-update`,
+    jsonInit("POST", { acceptedPermissions, confirmUpdate: true })));
 }
 
 export function rejectPluginUpdate(pluginId: string): Promise<any> {
@@ -73,7 +87,7 @@ export function readPluginContent(pluginId: string, refs: AnkiRef[]): Promise<an
   return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/content`, jsonInit("POST", { refs }));
 }
 export function savePluginSettings(pluginId: string, values: Record<string, unknown>): Promise<any> {
-  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/settings`, jsonInit("PUT", { values }));
+  return changed(cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/settings`, jsonInit("PUT", { values })));
 }
 export function runPluginAction(pluginId: string, actionId: string, context: Record<string, unknown> = {}, confirm = false): Promise<any> {
   return cloudApiRequest(

@@ -103,4 +103,14 @@ assert.match(pluginApi, /export function deletePluginData/);
 assert.match(pluginApi, /export function readPluginContent/);
 assert.match(pluginApi, /confirmUpdate: true/);
 
+// Host surfaces re-read installs in-session: every install/enable/
+// uninstall/settings mutation broadcasts, and the Pomodoro widget
+// listens and removes itself when its install goes away.
+assert.match(pluginApi, /PLUGINS_CHANGED_EVENT/);
+assert.equal((pluginApi.match(/changed\(cloudApiRequest/g) ?? []).length, 5);
+const pomodoroWidget = read("src/components/osler/plugins/pomodoro-widget.tsx");
+assert.match(pomodoroWidget, /addEventListener\(PLUGINS_CHANGED_EVENT, refresh\)/);
+assert.match(pomodoroWidget, /if \(!install\) \{\s*setSettings\(null\);/);
+assert.match(pomodoroWidget, /useEscapeLayer\(expanded/);
+
 console.log("OK  - plugin consent, webhook scoping and AnkiConnect fail-closed guards");
