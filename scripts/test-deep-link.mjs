@@ -32,6 +32,7 @@ const {
   ctxLinkAttrs,
   resolveContentLink,
   syncUrlParam,
+  cloudAuthTicketFromHash,
 } = createRequire(import.meta.url)(`../${OUT}`);
 
 const failures = [];
@@ -160,6 +161,15 @@ syncUrlParam("uid", "library-b");
 eq(replaced.at(-1), "/library/?article=a.md&x=1&uid=library-b#top", "sets a param and keeps the hash");
 syncUrlParam("article", null);
 eq(replaced.at(-1), "/library/?x=1&uid=library-b#top", "null removes the param");
+
+// --- cloudAuth ticket fragment -------------------------------------------
+// A malformed percent-escape in the ticket must read as a failed sign-in,
+// not throw out of the session effect and trap the form behind the
+// signing-in overlay until its 30s safety timer.
+eq(cloudAuthTicketFromHash("#cloudAuth=abc%20def"), "abc def", "ticket decodes");
+eq(cloudAuthTicketFromHash("#cloudAuth=%zz"), null, "malformed ticket is null, not a throw");
+eq(cloudAuthTicketFromHash("#other=1"), undefined, "no ticket fragment");
+eq(cloudAuthTicketFromHash(""), undefined, "empty hash");
 
 if (failures.length) {
   console.error(`test:deep-link - ${failures.length} failure(s)`);

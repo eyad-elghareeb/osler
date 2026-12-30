@@ -29,6 +29,7 @@ import {
   type CloudSession,
 } from "@/lib/osler/cloud";
 import { bootCanRevive } from "@/lib/osler/cloud/boot-restore";
+import { cloudAuthTicketFromHash } from "@/lib/osler/deep-link";
 import { flushPendingTickets } from "@/lib/osler/support";
 import { maybeReportGuestPresence } from "@/lib/osler/guest-presence";
 import { getConfig, isConfigCached, loadBootConfig, loadConfig } from "@/lib/osler/config";
@@ -324,10 +325,25 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
   const consumedTicketRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (typeof window === "undefined") return;
-    const hash = window.location.hash;
-    const match = hash.match(/^#cloudAuth=([^&]+)/);
-    if (!match) return;
-    const ticket = decodeURIComponent(match[1]);
+    const ticket = cloudAuthTicketFromHash(window.location.hash);
+    if (ticket === undefined) return;
+    if (ticket === null) {
+      // Malformed percent-encoding: report it exactly like a burned
+      // ticket instead of throwing out of this effect.
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("cloudAuthError", "google");
+        history.replaceState(null, "", `${url.pathname}?${url.searchParams.toString()}`);
+      } catch {
+        // ignore
+      }
+      try {
+        window.dispatchEvent(new CustomEvent("osler-cloud-auth-error", { detail: "expired" }));
+      } catch {
+        // ignore
+      }
+      return;
+    }
     // Guard against double-consume on remount — tickets are single-use, so a
     // second POST would 400 and overwrite a success with a phantom error.
     if (consumedTicketRef.current === ticket) return;

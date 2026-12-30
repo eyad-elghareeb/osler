@@ -106,6 +106,23 @@ export function contentHref(link: TrackerLink): string {
  * makes the URL the single source of truth for what is on screen, which is
  * what "Copy link" shares.
  */
+/**
+ * The Google sign-in ticket in a `#cloudAuth=<ticket>` fragment.
+ * `undefined` means no ticket fragment at all; `null` means one was
+ * present but its percent-encoding is malformed — a failed sign-in the
+ * caller reports, never a URIError thrown out of the session effect
+ * (which trapped the login form behind its signing-in overlay).
+ */
+export function cloudAuthTicketFromHash(hash: string): string | null | undefined {
+  const match = hash.match(/^#cloudAuth=([^&]+)/);
+  if (!match) return undefined;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return null;
+  }
+}
+
 export function syncUrlParam(param: string, value: string | null): void {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
