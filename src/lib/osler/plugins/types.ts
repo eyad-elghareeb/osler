@@ -5,7 +5,7 @@ export interface PluginAction {
   slot: string;
   label: LocalizedText;
   description?: LocalizedText;
-  kind: "page" | "link" | "webhook" | "anki-export";
+  kind: "page" | "link" | "webhook" | "anki-export" | "widget";
   target?: string;
   destructive?: boolean;
   pluginId?: string;

@@ -29,7 +29,7 @@ export const PERMISSIONS = [
 export const SLOTS = [
   "question.actions", "flashcard.actions", "dashboard.widgets",
   "navigation", "settings.sections", "command.palette",
-  "lesson.toolbar", "admin.cohortTabs",
+  "lesson.toolbar", "admin.cohortTabs", "floating.widgets",
 ];
 export const EVENTS = [
   "plugin.installed", "plugin.updated", "plugin.enabled",
@@ -139,7 +139,7 @@ export function validateManifest(m) {
       const actionId = typeof entry.id === "string" ? entry.id.trim() : "";
       if (!ID_RE.test(actionId)) errors.push(`contributes.actions[${i}].id is invalid`);
       if (!SLOTS.includes(entry.slot)) errors.push(`contributes.actions[${i}].slot is unknown`);
-      const kind = ["page", "link", "webhook", "anki-export"].includes(entry.kind) ? entry.kind : null;
+      const kind = ["page", "link", "webhook", "anki-export", "widget"].includes(entry.kind) ? entry.kind : null;
       if (!kind) errors.push(`contributes.actions[${i}].kind is unknown`);
       let target;
       if (kind === "link") target = httpsUrl(entry.target, `contributes.actions[${i}].target`, errors);

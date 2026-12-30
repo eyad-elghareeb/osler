@@ -41,10 +41,10 @@
             "type": "object", "required": ["id", "slot", "label", "kind"],
             "properties": {
               "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$" },
-              "slot": { "enum": ["question.actions", "flashcard.actions", "dashboard.widgets", "navigation", "settings.sections", "command.palette", "lesson.toolbar", "admin.cohortTabs"], "description": "Only settings.sections actions are rendered generically today; question/flashcard slots exist only as the hardcoded Anki action. Others are declared-only." },
+              "slot": { "enum": ["question.actions", "flashcard.actions", "dashboard.widgets", "navigation", "settings.sections", "command.palette", "lesson.toolbar", "admin.cohortTabs", "floating.widgets"], "description": "Only settings.sections actions are rendered generically today; question/flashcard slots exist only as the hardcoded Anki action. Others are declared-only." },
               "label": { "$ref": "#/$defs/localized" },
               "description": { "$ref": "#/$defs/localized" },
-              "kind": { "enum": ["page", "link", "webhook", "anki-export"] },
+              "kind": { "enum": ["page", "link", "webhook", "anki-export", "widget"] },
               "target": { "type": "string", "maxLength": 2048, "description": "Page id (kind=page), https URL on a declared domain (kind=link), declared webhook event (kind=webhook)." },
               "destructive": { "type": "boolean", "default": false }
             }
