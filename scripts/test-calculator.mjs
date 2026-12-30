@@ -94,6 +94,15 @@ const surface = readFileSync("plugins/calculator/src/surface.tsx", "utf8");
 if (/focused\s*&&\s*"ring-|ring-primary\/50/.test(surface)) {
   failures.push("calculator surface paints a focus ring around the body");
 }
+// The global :focus-visible outline must exempt the calculator
+// surface too: it auto-focuses for keyboard entry and the outline
+// outranked outline-none, painting a blue frame around the body on
+// desktop.
+const globals = readFileSync("src/app/globals.css", "utf8");
+if (!surface.includes("osler-calculator-surface") ||
+    !globals.includes(":not(.osler-calculator-surface)")) {
+  failures.push("global focus outline is not exempted for the calculator surface");
+}
 // Corners clip to the artwork silhouette, and the page carries a
 // floating button that opens the draggable widget.
 if (!surface.includes("overflow-hidden") || !surface.includes("9.3% 9.3% 11.3% 11.3% / 3.5% 3.5% 7.3% 7.3%")) {
