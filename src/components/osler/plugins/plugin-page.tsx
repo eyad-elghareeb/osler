@@ -19,7 +19,7 @@ import { localizedText } from "@/lib/osler/plugins/surfaces";
 import type { PluginPage as PluginPageData } from "@/lib/osler/plugins/types";
 import { haptic } from "@/lib/osler/native";
 import {
-  CALCULATOR_BODY, CALCULATOR_PLUGIN_ID, type CalculatorSettings,
+  CALCULATOR_PLUGIN_ID, type CalculatorSettings,
 } from "@/lib/osler/plugins/calculator";
 import {
   CalculatorActionButtons, CalculatorSurface,
@@ -36,7 +36,7 @@ import { setImmersiveMode } from "@/components/osler/immersive-mode";
 const CALCULATOR_IMMERSIVE_QUERY =
   "(max-width: 767.98px), (max-height: 499.98px)";
 
-function useCalculatorImmersive(active: boolean): boolean {
+function useCalculatorImmersive(): boolean {
   const [immersive, setImmersive] = React.useState(
     () =>
       typeof window !== "undefined" &&
@@ -53,10 +53,10 @@ function useCalculatorImmersive(active: boolean): boolean {
     return () => mql.removeEventListener("change", onChange);
   }, []);
   React.useEffect(() => {
-    if (!active || !immersive) return;
+    if (!immersive) return;
     setImmersiveMode(true);
     return () => setImmersiveMode(false);
-  }, [active, immersive]);
+  }, [immersive]);
   return immersive;
 }
 
@@ -77,7 +77,7 @@ const CALCULATOR_PILL_BUTTON =
 function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
   const { t, rtl } = useI18n();
   const { navigate } = useOslerRouter();
-  const immersive = useCalculatorImmersive(true);
+  const immersive = useCalculatorImmersive();
   return (
     <div
       className={cn(
@@ -86,6 +86,11 @@ function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
         // (the capsule is hidden while immersive, and no in-flow bar
         // sits under the body on desktop).
         "pb-[calc(0.5rem+var(--osler-bottom-inset,0px))]",
+        // Inline safe areas (landscape notch): the body centers in the
+        // safe box, not the physical one. env() insets are physical,
+        // so the logical sides swap under RTL.
+        "ps-[calc(0.5rem+env(safe-area-inset-left,0px))] rtl:ps-[calc(0.5rem+env(safe-area-inset-right,0px))]",
+        "pe-[calc(0.5rem+env(safe-area-inset-right,0px))] rtl:pe-[calc(0.5rem+env(safe-area-inset-left,0px))]",
         // Top inset ownership, exactly once: on phones <main> already
         // pads var(--osler-top-inset); on md+ the in-flow header owns
         // it — except a short immersive window, where the header is
@@ -93,17 +98,18 @@ function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
         immersive && "md:pt-[calc(0.5rem+var(--osler-top-inset,0px))]",
       )}
     >
-      <div
-        className="drop-shadow-[0_24px_40px_rgba(0,0,0,.45)] [container-type:inline-size]"
-        style={{
-          width: `min(640px, 100cqw, calc(100cqh * ${CALCULATOR_BODY.width} / ${CALCULATOR_BODY.height}))`,
-        }}
-      >
+      <div className="osler-calculator-page-body drop-shadow-[0_24px_40px_rgba(0,0,0,.45)] [container-type:inline-size]">
         <CalculatorSurface settings={settings} autoFocus chrome="none" />
       </div>
       <div
         className={cn(
-          "absolute start-2 top-2 z-20",
+          // Inline offset folds the landscape notch inset on the
+          // physical side the start corner sits on; titlebar-safe-x
+          // covers the WCO caption column when that corner is the
+          // physical right (RTL).
+          "osler-titlebar-safe-x absolute top-2 z-20",
+          "start-[calc(0.5rem+env(safe-area-inset-left,0px))]",
+          "rtl:start-[calc(0.5rem+env(safe-area-inset-right,0px))]",
           immersive && "md:top-[calc(0.5rem+var(--osler-top-inset,0px))]",
         )}
       >
@@ -125,7 +131,9 @@ function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
           // titlebar-safe-x reserves the Window Controls Overlay
           // caption column (physical right) so the pills never sit
           // under the native buttons in a short immersive window.
-          "osler-titlebar-safe-x absolute end-2 top-2 z-20 flex gap-2",
+          "osler-titlebar-safe-x absolute top-2 z-20 flex gap-2",
+          "end-[calc(0.5rem+env(safe-area-inset-right,0px))]",
+          "rtl:end-[calc(0.5rem+env(safe-area-inset-left,0px))]",
           immersive && "md:top-[calc(0.5rem+var(--osler-top-inset,0px))]",
         )}
       >

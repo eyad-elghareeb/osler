@@ -56,32 +56,78 @@ function cssPxVar(name: string, fallback: number): number {
 }
 
 /**
+ * A safe-area inset in px. The vars carry env() (e.g. --osler-top-inset
+ * is env(safe-area-inset-top) off the Window Controls Overlay), which
+ * parseFloat cannot read, so measure a probe element instead. Cached:
+ * clampGeometry runs on every drag move, and insets only change with
+ * the viewport, which clears the cache.
+ */
+const insetCache = new Map<string, number>();
+let insetCacheArmed = false;
+function measuredInset(cssValue: string): number {
+  const cached = insetCache.get(cssValue);
+  if (cached !== undefined) return cached;
+  if (!insetCacheArmed) {
+    insetCacheArmed = true;
+    const clear = () => insetCache.clear();
+    window.addEventListener("resize", clear);
+    window.addEventListener("orientationchange", clear);
+  }
+  const probe = document.createElement("div");
+  probe.style.cssText =
+    `position:fixed;visibility:hidden;pointer-events:none;height:${cssValue}`;
+  document.body.appendChild(probe);
+  const value = probe.offsetHeight;
+  probe.remove();
+  insetCache.set(cssValue, value);
+  return value;
+}
+
+/**
  * Keep the whole body on screen and clear of the floating chrome: on
- * phones the two-row header floats over the top
- * (--osler-mobile-header-h) and the tab capsule owns the bottom edge
- * (--osler-pinned-bottom, published by usePinnedBottomBar — in a quiz
- * session that is the action bar instead, which the widget likewise
- * rests above). A remembered desktop geometry therefore shrinks and
- * shifts into the clear box on a small phone instead of covering the
- * search pill or the capsule.
+ * phones the two-row header floats over the top, starting below the
+ * top inset (its bottom edge is inset + --osler-mobile-header-h, the
+ * header height alone excludes the inset), and the tab capsule owns
+ * the bottom edge (--osler-pinned-bottom, published by
+ * usePinnedBottomBar — in a quiz session that is the action bar
+ * instead, which the widget likewise rests above). In immersive
+ * sessions (quiz, exam, notes editor, the calculator page itself) the
+ * header is hidden, so no top reserve applies. Landscape notch zones
+ * reserve the inline insets. A remembered desktop geometry therefore
+ * shrinks and shifts into the clear box on a small phone instead of
+ * covering the search pill or the capsule.
  */
 function clampGeometry(g: Geometry): Geometry {
   const margin = 8;
-  const topReserve = window.innerWidth < 768
-    ? cssPxVar("--osler-mobile-header-h", 105) + margin
+  const immersive = document.querySelector("[data-immersive]") !== null;
+  const topReserve = window.innerWidth < 768 && !immersive
+    ? measuredInset("var(--osler-top-inset, 0px)")
+      + cssPxVar("--osler-mobile-header-h", 105)
+      + margin
     : margin;
   const bottomReserve = cssPxVar("--osler-pinned-bottom", 0);
+  const leftReserve = margin + measuredInset("env(safe-area-inset-left, 0px)");
+  const rightReserve = margin + measuredInset("env(safe-area-inset-right, 0px)");
   const availableHeight =
     window.innerHeight - topReserve - bottomReserve - margin;
-  const maxWidth = Math.min(
-    window.innerWidth - margin * 2,
-    availableHeight / ASPECT,
+  // Floored so a tiny viewport still renders a body instead of a
+  // negative width; it may overflow such a window, but it stays
+  // visible and closable.
+  const maxWidth = Math.max(
+    48,
+    Math.min(
+      window.innerWidth - leftReserve - rightReserve,
+      availableHeight / ASPECT,
+    ),
   );
   const width = Math.max(Math.min(MIN_WIDTH, maxWidth), Math.min(g.width, maxWidth));
   const height = width * ASPECT;
   return {
     width,
-    x: Math.max(margin, Math.min(g.x, window.innerWidth - width - margin)),
+    x: Math.max(
+      leftReserve,
+      Math.min(g.x, window.innerWidth - width - rightReserve),
+    ),
     y: Math.max(
       topReserve,
       Math.min(g.y, window.innerHeight - bottomReserve - margin - height),
@@ -117,6 +163,11 @@ export function CalculatorWidget() {
     origin: Geometry;
     last: Geometry;
   } | null>(null);
+  // The width the student actually asked for (remembered, default, or
+  // resize-dragged). Clamping for a small window shrinks the rendered
+  // body without forgetting it, so rotating back restores the size
+  // instead of latching the shrunken one.
+  const preferredWidthRef = React.useRef<number | null>(null);
 
   const defaultGeometry = React.useCallback((): Geometry => {
     const width = Math.min(300, window.innerWidth - 32);
@@ -137,7 +188,11 @@ export function CalculatorWidget() {
   React.useEffect(() => {
     const show = () => {
       if (!installRef.current) return; // never pre-arm before install
-      setGeometry((cur) => clampGeometry(cur ?? loadGeometry() ?? defaultGeometry()));
+      setGeometry((cur) => {
+        const wanted = cur ?? loadGeometry() ?? defaultGeometry();
+        preferredWidthRef.current ??= wanted.width;
+        return clampGeometry({ ...wanted, width: preferredWidthRef.current });
+      });
       setOpen(true);
     };
     const onOpen = (e: Event) => {
@@ -147,7 +202,11 @@ export function CalculatorWidget() {
       if (openRef.current) setOpen(false);
       else show();
     };
-    const onReset = () => setGeometry(defaultGeometry());
+    const onReset = () => {
+      const fallback = defaultGeometry();
+      preferredWidthRef.current = fallback.width;
+      setGeometry(fallback);
+    };
     window.addEventListener(HOST_WIDGET_OPEN_EVENT, onOpen);
     window.addEventListener(CALCULATOR_TOGGLE_EVENT, onToggle);
     window.addEventListener(CALCULATOR_RESET_POSITION_EVENT, onReset);
@@ -168,21 +227,51 @@ export function CalculatorWidget() {
 
   React.useEffect(() => {
     let frame = 0;
-    const reclamp = () => setGeometry((cur) => (cur ? clampGeometry(cur) : cur));
-    const onResize = () => {
-      reclamp();
-      // The pinned-bottom bar re-measures itself a frame or two after
-      // a breakpoint swap; clamp again once it has settled so a
-      // rotation cannot leave the body resting on the capsule.
+    const reclamp = () =>
+      setGeometry((cur) =>
+        cur
+          ? clampGeometry({
+              ...cur,
+              width: preferredWidthRef.current ?? cur.width,
+            })
+          : cur,
+      );
+    const scheduleReclamp = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(reclamp);
       });
     };
+    const onResize = () => {
+      reclamp();
+      // The pinned-bottom bar re-measures itself a frame or two after
+      // a breakpoint swap; clamp again once it has settled so a
+      // rotation cannot leave the body resting on the capsule.
+      scheduleReclamp();
+    };
     window.addEventListener("resize", onResize);
     window.addEventListener("orientationchange", onResize);
+    // The clear box also changes without a resize: immersive sessions
+    // hide the phone header (shell root data-immersive), and a bar
+    // claiming/releasing the bottom edge republishes
+    // --osler-pinned-bottom on <html> style. Reclamp on both so the
+    // body never rests over chrome that just appeared, and regains
+    // the space chrome just gave back.
+    const observer = new MutationObserver(scheduleReclamp);
+    const shell = document.querySelector(".osler-shell-height");
+    if (shell) {
+      observer.observe(shell, {
+        attributes: true,
+        attributeFilter: ["data-immersive"],
+      });
+    }
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["style"],
+    });
     return () => {
       cancelAnimationFrame(frame);
+      observer.disconnect();
       window.removeEventListener("resize", onResize);
       window.removeEventListener("orientationchange", onResize);
     };
@@ -212,9 +301,12 @@ export function CalculatorWidget() {
     const dx = e.clientX - drag.startX;
     const dy = e.clientY - drag.startY;
     const rtl = document.documentElement.dir === "rtl";
+    if (drag.mode === "resize") {
+      preferredWidthRef.current = drag.origin.width + (rtl ? -dx : dx);
+    }
     const next = drag.mode === "move"
       ? clampGeometry({ ...drag.origin, x: drag.origin.x + dx, y: drag.origin.y + dy })
-      : clampGeometry({ ...drag.origin, width: drag.origin.width + (rtl ? -dx : dx) });
+      : clampGeometry({ ...drag.origin, width: preferredWidthRef.current as number });
     drag.last = next;
     setGeometry(next);
   };

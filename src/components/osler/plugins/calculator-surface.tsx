@@ -98,7 +98,16 @@ export function CalculatorActionButtons({
         type="button"
         aria-label={t("sciCalc.copy")}
         title={t("sciCalc.copy")}
-        onClick={() => void copy()}
+        onClick={(e) => {
+          void copy();
+          // Hand focus back to the calculator so physical-keyboard
+          // entry keeps working after tapping copy (the pill sits
+          // outside the surface on the page, inside it in the widget).
+          const surface =
+            e.currentTarget.closest('[role="application"]')
+            ?? document.querySelector('[role="application"]');
+          (surface as HTMLElement | null)?.focus();
+        }}
         className={buttonClassName}
       >
         <Copy className="size-4" />
@@ -300,11 +309,15 @@ export function CalculatorSurface({
       {chrome === "overlay" && (state === "ready" || onClose) ? (
         // Bottom-start dead strip below the key rows: the top corners
         // overlap the LCD paper (and its status row) at widget widths,
-        // and the bottom-end corner carries the resize handle.
-        <div className="absolute bottom-1 start-1 z-20 flex gap-1">
+        // and the bottom-end corner carries the resize handle. The
+        // strip is only 7.4% of the body height, so the cluster scales
+        // with the body (cqw) and drops its 44px touch halo under a
+        // 240px body — a fixed 28px cluster plus halo stole taps from
+        // the bottom key row at small widget widths.
+        <div className="absolute bottom-[min(0.25rem,1.5cqw)] start-[min(0.25rem,1.5cqw)] z-20 flex gap-1">
           <CalculatorActionButtons
             settings={settings}
-            buttonClassName="osler-touch-halo flex size-7 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition-colors hover:bg-black/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+            buttonClassName="osler-touch-halo flex size-[min(1.75rem,10.5cqw)] items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition-colors hover:bg-black/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 @max-[15rem]:after:hidden"
           />
           {onClose ? (
             <button
@@ -312,7 +325,7 @@ export function CalculatorSurface({
               aria-label={t("sciCalc.close")}
               title={t("sciCalc.close")}
               onClick={onClose}
-              className="osler-touch-halo flex size-7 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition-colors hover:bg-black/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+              className="osler-touch-halo flex size-[min(1.75rem,10.5cqw)] items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition-colors hover:bg-black/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 @max-[15rem]:after:hidden"
             >
               <X className="size-4" />
             </button>
