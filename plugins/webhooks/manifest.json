@@ -53,9 +53,7 @@
       "plugin.enabled",
       "plugin.disabled",
       "plugin.action",
-      "anki.exported",
-      "content.published",
-      "user.registered"
+      "anki.exported"
     ],
     "searchItems": [],
     "dashboardCards": [],

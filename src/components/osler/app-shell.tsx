@@ -561,18 +561,33 @@ export function AppShell({ children }: AppShellProps) {
         return;
       case "plugin": {
         try {
-          const { runSurfaceAction } = await import("@plugins/_host/surfaces");
-          const result = await runSurfaceAction(r.payload.pluginId, r.payload.actionId, { surface: "search" });
+          const { runSurfaceAction, localizedText: pluginText } = await import("@plugins/_host/surfaces");
+          const { pluginId, actionId } = r.payload;
+          const result = await runSurfaceAction(pluginId, actionId, {
+            surface: "search",
+            // Destructive/progress search actions confirm explicitly,
+            // naming the plugin (and destination host) — never derived
+            // from the manifest's own flags.
+            confirmAction: async ({ action }) => {
+              const plugin = pluginText(action?.pluginName, lang) || pluginId;
+              const label = pluginText(action?.label, lang) || actionId;
+              const host = action?.networkDomains?.[0];
+              return window.confirm(host
+                ? t("plugins.confirmRunActionHost", { plugin, action: label, host })
+                : t("plugins.confirmRunAction", { plugin, action: label }));
+            },
+          });
           if (result.kind === "page") navigate("plugin-page", { plugin: result.pluginId, pluginPage: result.pageId });
           else if (result.kind === "link") window.open(result.href, "_blank", "noopener,noreferrer");
-          else toast({ title: t(result.kind === "progress" ? "plugins.progressDone" : "plugins.actionQueued") });
+          else if (result.kind === "progress") toast({ title: t(result.written > 0 ? "plugins.progressDone" : "plugins.nothingQueued") });
+          else if (result.kind === "webhook") toast({ title: t(result.queued > 0 ? "plugins.actionQueued" : "plugins.nothingQueued") });
         } catch {
           toast({ title: t("plugins.failed"), variant: "destructive" });
         }
         return;
       }
     }
-  }, [navigate]);
+  }, [navigate, t, lang]);
 
   const searchPlaceholder = t((VIEW_PLACEHOLDER_KEY[view] ?? "search.globalPlaceholder") as StringKey);
 

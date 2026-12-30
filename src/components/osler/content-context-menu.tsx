@@ -54,7 +54,6 @@ import { getPaidState, usePaidProtection } from "@/lib/osler/paid-protection";
 import { streamInstanceChat } from "@/lib/osler/ai-instance";
 import { TRANSLATE_MAX_CHARS, translateMessages, translateTargetFor, type TranslateTarget } from "@/lib/osler/translate-selection";
 import { localizedText, runSurfaceAction, usePluginSurfaces } from "@plugins/_host/surfaces";
-import { HOST_WIDGET_OPEN_EVENT } from "@plugins/_host/api";
 import { useOslerRouter } from "@/lib/osler/navigation";
 
 /** Keeps the native menu alive for editing surfaces and explicit opt-outs. */
@@ -160,6 +159,9 @@ export function ContentContextMenu() {
   // protected text back out.
   React.useEffect(() => {
     if (protection.copy) closeTranslation();
+    // A pending plugin-selection confirm shows the selection preview:
+    // copy protection takes that down too.
+    if (protection.copy) setConfirmSelection(null);
   }, [protection.copy, closeTranslation]);
 
   const openAt = React.useCallback((clientX: number, clientY: number, target: EventTarget | null) => {
@@ -503,32 +505,82 @@ export function ContentContextMenu() {
   const canExportPdf = !!article?.requestExportPdf || !!exportUid;
   const isFolderDownload = !!downloadNode && downloadNode.items.length > 0;
 
-  const pluginItems = pluginSurfaces.actions
-    .filter((action) => action.slot === "context.menu" && action.pluginId)
-    .slice(0, 3);
-  const runPluginItem = (action: (typeof pluginItems)[number]) => {
+  // Defense in depth (the server re-checks): only actions whose plugin
+  // consented to ui.contextMenu and whose context-menu surface the
+  // student left on. Fair cap: round-robin per plugin, 3 total, so one
+  // plugin cannot crowd the others out. Under copy protection with a
+  // selection, non-widget plugin items hide exactly like Copy/Translate
+  // — they would receive the protected text.
+  const pluginItems = (() => {
+    const eligible = pluginSurfaces.actions.filter((action) =>
+      action.slot === "context.menu" && action.pluginId
+      && action.kind !== "anki-export"
+      && (action.pluginPermissions?.includes("ui.contextMenu") ?? false)
+      && action.pluginSurfaces?.contextMenu !== false
+      && !(protection.copy && hasSelection && action.kind !== "widget"));
+    const byPlugin = new Map<string, typeof eligible>();
+    for (const action of eligible) {
+      const list = byPlugin.get(action.pluginId!) ?? [];
+      list.push(action);
+      byPlugin.set(action.pluginId!, list);
+    }
+    const picked: typeof eligible = [];
+    for (let round = 0; picked.length < 3; round += 1) {
+      let added = false;
+      for (const list of byPlugin.values()) {
+        if (picked.length >= 3) break;
+        if (list[round]) { picked.push(list[round]); added = true; }
+      }
+      if (!added) break;
+    }
+    return picked;
+  })();
+  const pluginActionHost = (action: (typeof pluginItems)[number]): string | null => {
+    if (action.kind === "link" && action.target) {
+      try { return new URL(action.target).host; } catch { return null; }
+    }
+    if (action.kind === "webhook") {
+      return action.networkDomains?.length ? action.networkDomains.join(", ") : null;
+    }
+    return null;
+  };
+  const runPluginItem = (action: (typeof pluginItems)[number], confirmed = false) => {
     const selection = selectionTextRef.current.trim();
     const key = `${action.pluginId}:${action.id}`;
-    if (action.kind === "webhook" && selection && confirmSelection !== key) {
+    // Re-check at action time, like Copy: protection arriving while
+    // the menu is open must not let the selection out.
+    if (getPaidState().protection.copy && selection && action.kind !== "widget") {
+      close();
+      return;
+    }
+    // Anything that sends data out, writes progress, opens an external
+    // link, or is destructive needs the explicit confirm row first —
+    // confirm is never derived from action.destructive itself.
+    const needsConfirm = action.kind !== "widget" && action.kind !== "page";
+    if (needsConfirm && !confirmed) {
       setConfirmSelection(key);
       return;
     }
     close();
     void (async () => {
       try {
-        // Host-widget actions (the calculator) only open a surface:
-        // the selection never leaves the device for them.
+        // Host-widget/page actions only open a surface: the selection
+        // and pack context never leave the device for them. Selection
+        // + packUid go out only after the explicit confirm above.
         const result = await runSurfaceAction(action.pluginId!, action.id, {
           surface: "contextMenu",
-          selection: action.kind === "widget" ? undefined : selection || undefined,
-          packUid: action.kind === "widget" ? undefined : exportUid ?? undefined,
-          confirm: action.destructive === true,
+          selection: needsConfirm && selection ? selection : undefined,
+          packUid: needsConfirm ? exportUid ?? undefined : undefined,
+          confirm: confirmed,
         });
-        if (result.kind === "widget") {
-          window.dispatchEvent(new CustomEvent(HOST_WIDGET_OPEN_EVENT, { detail: result.target }));
-        } else if (result.kind === "page") navigate("plugin-page", { plugin: result.pluginId, pluginPage: result.pageId });
+        if (result.kind === "page") navigate("plugin-page", { plugin: result.pluginId, pluginPage: result.pageId });
         else if (result.kind === "link") window.open(result.href, "_blank", "noopener,noreferrer");
-        else toast({ title: t(result.kind === "progress" ? "plugins.progressDone" : "plugins.actionQueued") });
+        else if (result.kind === "widget") { /* opened by runSurfaceAction */ }
+        else if (result.kind === "progress") {
+          toast({ title: t(result.written > 0 ? "plugins.progressDone" : "plugins.nothingQueued") });
+        } else {
+          toast({ title: t(result.queued > 0 ? "plugins.actionQueued" : "plugins.nothingQueued") });
+        }
       } catch {
         toast({ title: t("plugins.failed"), variant: "destructive" });
       }
@@ -614,25 +666,59 @@ export function ContentContextMenu() {
               {pluginItems.map((action) => {
                 const key = `${action.pluginId}:${action.id}`;
                 const confirming = confirmSelection === key;
+                const pluginName = localizedText(action.pluginName, lang) || action.pluginId!;
+                const host = pluginActionHost(action);
+                const selection = selectionTextRef.current.trim();
+                if (confirming) {
+                  return (
+                    <div key={key} role="menuitem" className="max-w-[320px] space-y-2 rounded-lg px-3 py-2 text-sm">
+                      <p dir="auto" className="break-words font-medium">
+                        {selection && action.kind !== "widget"
+                          ? t("plugins.selectionConfirm", { name: pluginName })
+                          : t("plugins.actionConfirm", { action: localizedText(action.label, lang), name: pluginName })}
+                      </p>
+                      {host ? (
+                        <p dir="ltr" className="break-all text-xs text-muted-foreground">
+                          {t("plugins.actionDestination", { host })}
+                        </p>
+                      ) : null}
+                      {selection && action.kind !== "widget" ? (
+                        <p dir="auto" className="max-h-20 overflow-hidden break-words rounded-md bg-muted/60 p-2 text-xs text-muted-foreground">
+                          {selection.length > 160 ? `${selection.slice(0, 160)}…` : selection}
+                        </p>
+                      ) : null}
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => { haptic("light"); runPluginItem(action, true); }}
+                          className="min-h-9 flex-1 rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground osler-touch-target"
+                        >
+                          {selection ? t("plugins.selectionSend") : t("plugins.confirmAction")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmSelection(null)}
+                          className="min-h-9 rounded-lg border border-border px-3 text-sm osler-touch-target"
+                        >
+                          {t("plugins.cancel")}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
                 return (
                   <button
                     key={key}
                     type="button"
                     role="menuitem"
                     onClick={() => { haptic("light"); runPluginItem(action); }}
-                    className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-3 text-start text-sm text-foreground transition-colors osler-touch-target hover:bg-primary/10 hover:text-primary-bright focus-visible:bg-primary/10 focus-visible:text-primary-bright focus-visible:outline-none"
+                    className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-3 py-1 text-start text-sm text-foreground transition-colors osler-touch-target hover:bg-primary/10 hover:text-primary-bright focus-visible:bg-primary/10 focus-visible:text-primary-bright focus-visible:outline-none"
                   >
-                    <Blocks className="size-4 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate">
-                      {confirming
-                        ? t("plugins.selectionConfirm", { name: localizedText(action.label, lang) })
-                        : localizedText(action.label, lang)}
+                    <Blocks className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1">
+                      <span dir="auto" className="block truncate">{localizedText(action.label, lang)}</span>
+                      <span dir="auto" className="block truncate text-xs text-muted-foreground">{pluginName}</span>
                     </span>
-                    {confirming ? (
-                      <span className="shrink-0 text-xs font-medium text-primary-bright">
-                        {t("plugins.selectionSend")}
-                      </span>
-                    ) : null}
                   </button>
                 );
               })}

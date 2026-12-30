@@ -137,6 +137,7 @@ async function completePersistedAccountDeletionSteps(env: Env, intent: AccountDe
         ["plugin_deliveries", "DELETE FROM plugin_deliveries WHERE user_id = ?", [userId]],
         ["plugin_webhooks", "DELETE FROM plugin_webhooks WHERE user_id = ?", [userId]],
         ["plugin_data", "DELETE FROM plugin_data WHERE user_id = ?", [userId]],
+        ["plugin_progress_writes", "DELETE FROM plugin_progress_writes WHERE user_id = ?", [userId]],
         ["plugin_installs", "DELETE FROM plugin_installs WHERE user_id = ?", [userId]],
         ["plugin_sources", "DELETE FROM plugin_sources WHERE user_id = ?", [userId]],
         ["anki_export_reservations", "DELETE FROM anki_export_reservations WHERE user_id = ?", [userId]],

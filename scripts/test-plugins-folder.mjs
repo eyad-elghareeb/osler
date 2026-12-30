@@ -94,8 +94,9 @@ for (const official of platform.OFFICIAL_PLUGINS) {
   assert.equal(official.trust, "first-party", `${official.id} must declare first-party trust in its manifest`);
 }
 const webhooks = manifests.get(ids.get("osler.webhooks"));
-assert.deepEqual(webhooks.contributes.webhookEvents, [...platform.PLUGIN_EVENTS],
-  "plugins/webhooks/manifest.json webhookEvents must list every PLUGIN_EVENTS entry");
+assert.deepEqual(webhooks.contributes.webhookEvents,
+  platform.PLUGIN_EVENTS.filter((e) => !platform.DECLARED_ONLY_EVENTS.includes(e)),
+  "plugins/webhooks/manifest.json webhookEvents must list every live PLUGIN_EVENTS entry (declared-only events are refused)");
 
 // The sample's source index pins its manifest bytes.
 const sampleManifest = readFileSync(join(ROOT, "plugins/sample/manifest.json"));

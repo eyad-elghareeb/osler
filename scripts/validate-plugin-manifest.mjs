@@ -37,6 +37,11 @@ export const EVENTS = [
   "plugin.disabled", "plugin.action", "anki.exported",
   "content.published", "user.registered",
 ];
+// Declared in the schema but not live: the Worker refuses these at
+// validation, so the offline validator must too (consent is never
+// collected for a capability the host cannot honour yet).
+export const DECLARED_ONLY_PERMISSIONS = ["export.content", "import.content", "notifications.send", "ai.provider"];
+export const DECLARED_ONLY_EVENTS = ["content.published", "user.registered"];
 const TRUST = new Set(["first-party", "reviewed", "community"]);
 const OFFLINE = new Set(["online-only", "cache", "queue", "crdt"]);
 const ID_RE = /^[a-z0-9][a-z0-9._-]{2,127}$/;
@@ -109,6 +114,7 @@ export function validateManifest(m) {
   if (!Array.isArray(m.permissions)) errors.push("manifest.permissions must be an array");
   else for (const p of m.permissions) {
     if (!PERMISSIONS.includes(p)) errors.push(`unknown permission: ${p}`);
+    else if (DECLARED_ONLY_PERMISSIONS.includes(p)) errors.push(`permission ${p} is declared-only and cannot be requested yet`);
     else if (!permissions.includes(p)) permissions.push(p);
   }
   const domains = [];
@@ -413,6 +419,7 @@ export function validateManifest(m) {
     if (!Array.isArray(c.webhookEvents)) errors.push("contributes.webhookEvents must be an array");
     else for (const event of c.webhookEvents) {
       if (!EVENTS.includes(event)) errors.push(`unknown webhook event: ${event}`);
+      else if (DECLARED_ONLY_EVENTS.includes(event)) errors.push(`webhook event ${event} is declared-only and never emits yet`);
       else if (!webhookEvents.includes(event)) webhookEvents.push(event);
     }
   }

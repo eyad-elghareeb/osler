@@ -22,7 +22,7 @@ const read = (path) => readFileSync(join(ROOT, path), "utf8");
 const settings = read("src/components/osler/settings/plugins-section.tsx");
 assert.match(settings, /fresh\.manifestHash !== consent\.manifestHash/);
 assert.match(settings, /setConsent\(fresh\)/);
-assert.match(settings, /installPlugin\(consent\.sourceId, consent, \{ confirmCarryover: carryoverOk \}\)/);
+assert.match(settings, /installPlugin\(consent\.sourceId, consent, \{[\s\S]*?acceptedPermissions: consent\.manifest\.permissions/);
 assert.doesNotMatch(settings, /manifestHash: fresh\.manifestHash, manifest: fresh\.manifest/);
 assert.match(settings, /webhookSecrets\[install\.pluginId\]/);
 assert.match(settings, /webhookUrls\[install\.pluginId\]/);
@@ -72,7 +72,7 @@ assert.match(pluginApi, /export function ankiExportVisible\(\): boolean \{\s*ret
 assert.doesNotMatch(pluginApi, /link\.enabled && \(link\.desktopVerifiedAt/);
 assert.match(dialog, /errorCode === "anki_not_enabled"/);
 assert.match(dialog, /previewPlugin\("official", "osler\.anki"\)/);
-assert.match(dialog, /installPlugin\("official", entry\)/);
+assert.match(dialog, /installPlugin\("official", entry, \{[\s\S]*?acceptedPermissions: entry\.manifest\.permissions/);
 assert.match(dialog, /setLoading\(false\);[\s\S]*?if \(next && readAnkiLink\(\)\.desktopVerifiedAt\)/);
 assert.match(dialog, /const tested = await testAnkiConnect\(\)[\s\S]*?for \(const batch of preview\.batches\)/);
 assert.match(dialog, /document\.body\.appendChild\(anchor\);\s*anchor\.click\(\);\s*anchor\.remove\(\);/);
@@ -107,7 +107,7 @@ assert.match(pluginApi, /confirmUpdate: true/);
 // uninstall/settings mutation broadcasts, and the Pomodoro widget
 // listens and removes itself when its install goes away.
 assert.match(pluginApi, /PLUGINS_CHANGED_EVENT/);
-assert.equal((pluginApi.match(/changed\(cloudApiRequest/g) ?? []).length, 7);
+assert.equal((pluginApi.match(/changed\(cloudApiRequest/g) ?? []).length, 10);
 // Local install + surfaces wiring stays present.
 assert.match(pluginApi, /previewLocalPlugin/);
 assert.match(pluginApi, /installLocalPlugin/);
@@ -145,3 +145,113 @@ assert.match(pomodoroWidget, /if \(!drag\.moved\) return;/);
 assert.match(pomodoroWidget, /--osler-float-bottom/);
 assert.doesNotMatch(pomodoroWidget, /5\.5rem/);
 assert.match(pomodoroWidget, /settingsRef/);
+
+// ── Security hardening round ─────────────────────────────────────────
+// Consent integrity: install helpers require explicit accepted
+// permissions + confirm flags; no silent auto-accept from the manifest.
+assert.match(pluginApi, /acceptedPermissions: options\.acceptedPermissions/);
+assert.doesNotMatch(pluginApi, /acceptedPermissions: entry\.manifest\.permissions/);
+assert.match(pluginApi, /confirmProgressWrite: options\.confirmProgressWrite === true/);
+assert.match(settings, /confirmProgressWrite: progressWriteOk/);
+assert.match(settings, /pendingProgressOk/);
+assert.match(settings, /DECLARED_ONLY_SLOTS/);
+assert.match(settings, /clearPluginDrafts/);
+assert.match(dialog, /anki\.disabledByYou/);
+assert.match(dialog, /consentOk/);
+assert.doesNotMatch(dialog, /installPlugin\("official", entry\);/);
+
+// Context menu: copy protection, attribution, explicit confirm (never
+// confirm derived from destructive), round-robin cap.
+const ctxMenu = read("src/components/osler/content-context-menu.tsx");
+assert.match(ctxMenu, /ui\.contextMenu/);
+assert.match(ctxMenu, /protection\.copy && hasSelection && action\.kind !== "widget"/);
+assert.match(ctxMenu, /getPaidState\(\)\.protection\.copy && selection/);
+assert.doesNotMatch(ctxMenu, /confirm: action\.destructive/);
+assert.match(ctxMenu, /runPluginItem\(action, true\)/);
+const dashCard = read("plugins/_host/plugin-dashboard-card.tsx");
+assert.doesNotMatch(dashCard, /confirm: action\?\.destructive/);
+assert.match(dashCard, /plugins\.nothingQueued/);
+const surfaces = read("plugins/_host/surfaces.ts");
+assert.match(surfaces, /osler-account-scope-changed/);
+assert.match(surfaces, /generation \+= 1/);
+assert.match(surfaces, /SURFACES_TTL_MS/);
+assert.match(surfaces, /PluginActionNeedsConfirmError/);
+assert.match(surfaces, /HOST_WIDGET_OPEN_EVENT/);
+for (const key of ["plugins.nothingQueued", "plugins.actionConfirm", "anki.disabledByYou", "plugins.localError.multipleManifests"]) {
+  assert.match(en, new RegExp(`"${key.replace(/\./g, "\\.")}":`));
+  assert.match(ar, new RegExp(`"${key.replace(/\./g, "\\.")}":`));
+}
+
+// Local ZIP: real capped inflation. A lying central directory (small
+// declared size, huge actual deflate output) must abort at the cap;
+// two manifest candidates refuse; a stored manifest reads fine.
+{
+  const { runNpx } = await import("./lib/npx.mjs");
+  const zlib = await import("node:zlib");
+  runNpx(["esbuild", "plugins/_host/local-package.ts", "--bundle", "--platform=node",
+    "--format=cjs", "--outfile=out/.local-package.cjs", "--log-level=error"]);
+  const { createRequire } = await import("node:module");
+  const { readLocalPluginPackage, LocalPackageError } =
+    createRequire(import.meta.url)("../out/.local-package.cjs");
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc32 = (buf) => {
+    let c = 0xffffffff;
+    for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const zipOf = (entries) => {
+    const locals = []; const centrals = []; let offset = 0;
+    for (const e of entries) {
+      const name = Buffer.from(e.name);
+      const data = e.data; const crc = crc32(e.raw ?? data);
+      const local = Buffer.alloc(30);
+      local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4);
+      local.writeUInt16LE(e.method, 8); local.writeUInt32LE(crc, 14);
+      local.writeUInt32LE(data.length, 18);
+      local.writeUInt32LE(e.declared ?? (e.raw ?? data).length, 22);
+      local.writeUInt16LE(name.length, 26);
+      locals.push(local, name, data);
+      const central = Buffer.alloc(46);
+      central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 6);
+      central.writeUInt16LE(e.method, 10); central.writeUInt32LE(crc, 16);
+      central.writeUInt32LE(data.length, 20);
+      central.writeUInt32LE(e.declared ?? (e.raw ?? data).length, 24);
+      central.writeUInt16LE(name.length, 28);
+      central.writeUInt32LE(offset, 42);
+      centrals.push(central, name);
+      offset += 30 + name.length + data.length;
+    }
+    const centralSize = centrals.reduce((n, b) => n + b.length, 0);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(entries.length, 8); eocd.writeUInt16LE(entries.length, 10);
+    eocd.writeUInt32LE(centralSize, 12); eocd.writeUInt32LE(offset, 16);
+    return Buffer.concat([...locals, ...centrals, eocd]);
+  };
+  const asFile = (buf) => new File([buf], "plugin.zip", { type: "application/zip" });
+  const manifest = Buffer.from(JSON.stringify({ id: "com.example.x" }));
+  const ok = await readLocalPluginPackage(asFile(zipOf([
+    { name: "manifest.json", method: 0, data: manifest },
+  ])));
+  assert.equal(ok.manifest.id, "com.example.x");
+  // Lying central directory: declares 10 bytes, inflates past 256 KiB.
+  const huge = Buffer.alloc(300 * 1024, 0x61);
+  await assert.rejects(
+    readLocalPluginPackage(asFile(zipOf([
+      { name: "manifest.json", method: 8, data: zlib.deflateRawSync(huge), raw: huge, declared: 10 },
+    ]))),
+    (err) => err instanceof LocalPackageError && err.code === "manifestTooLarge",
+  );
+  await assert.rejects(
+    readLocalPluginPackage(asFile(zipOf([
+      { name: "manifest.json", method: 0, data: manifest },
+      { name: "folder/manifest.json", method: 0, data: manifest },
+    ]))),
+    (err) => err instanceof LocalPackageError && err.code === "multipleManifests",
+  );
+  console.log("OK  - local ZIP capped inflation + multiple-manifest refusal");
+}

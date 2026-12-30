@@ -32,6 +32,7 @@ export type LocalPackageErrorCode =
   | "encryptedEntry"
   | "fileNotAllowed"
   | "noManifest"
+  | "multipleManifests"
   | "manifestTooLarge"
   | "manifestNotJson"
   | "unreadableZip";
@@ -64,9 +65,11 @@ const ALLOWED_BASENAMES = new Set([
 interface CentralEntry {
   path: string;
   flags: number;
+  method: number;
   compressed: number;
   uncompressed: number;
   externalAttrs: number;
+  localHeaderOffset: number;
 }
 
 /** Parse the ZIP central directory; null when the archive is unreadable. */
@@ -85,19 +88,88 @@ export function parseZipCentralDirectory(bytes: Uint8Array): CentralEntry[] | nu
   for (let n = 0; n < count; n += 1) {
     if (offset + 46 > bytes.length || view.getUint32(offset, true) !== 0x02014b50) return null;
     const flags = view.getUint16(offset + 8, true);
+    const method = view.getUint16(offset + 10, true);
     const compressed = view.getUint32(offset + 20, true);
     const uncompressed = view.getUint32(offset + 24, true);
     const nameLen = view.getUint16(offset + 28, true);
     const extraLen = view.getUint16(offset + 30, true);
     const commentLen = view.getUint16(offset + 32, true);
     const externalAttrs = view.getUint32(offset + 38, true);
+    const localHeaderOffset = view.getUint32(offset + 42, true);
     const nameStart = offset + 46;
     if (nameStart + nameLen > bytes.length) return null;
     const path = decoder.decode(bytes.subarray(nameStart, nameStart + nameLen));
-    entries.push({ path, flags, compressed, uncompressed, externalAttrs });
+    entries.push({ path, flags, method, compressed, uncompressed, externalAttrs, localHeaderOffset });
     offset = nameStart + nameLen + extraLen + commentLen;
   }
   return entries;
+}
+
+/**
+ * Inflate one entry with a hard output cap. The central directory's
+ * declared sizes are attacker-controlled, so they are only a pre-check:
+ * decompression streams and aborts the moment actual output passes
+ * `cap`, and the actual size must match the declared size exactly.
+ * (JSZip's async() inflates fully before any size check can run.)
+ */
+export async function inflateZipEntryCapped(
+  bytes: Uint8Array,
+  entry: CentralEntry,
+  cap: number,
+): Promise<Uint8Array> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const at = entry.localHeaderOffset;
+  if (at + 30 > bytes.length || view.getUint32(at, true) !== 0x04034b50) {
+    throw new LocalPackageError("unreadableZip");
+  }
+  const nameLen = view.getUint16(at + 26, true);
+  const extraLen = view.getUint16(at + 28, true);
+  const nameStart = at + 30;
+  const dataStart = nameStart + nameLen + extraLen;
+  // The local name must be the entry the central directory described.
+  const localName = new TextDecoder().decode(bytes.subarray(nameStart, nameStart + nameLen));
+  if (localName !== entry.path || dataStart + entry.compressed > bytes.length) {
+    throw new LocalPackageError("unreadableZip");
+  }
+  const data = bytes.subarray(dataStart, dataStart + entry.compressed);
+  let out: Uint8Array;
+  if (entry.method === 0) {
+    if (data.byteLength > cap) throw new LocalPackageError("manifestTooLarge");
+    out = data.slice();
+  } else if (entry.method === 8) {
+    if (typeof DecompressionStream === "undefined") {
+      throw new LocalPackageError("unreadableZip");
+    }
+    const stream = new Blob([data as BlobPart]).stream()
+      .pipeThrough(new DecompressionStream("deflate-raw"));
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > cap) {
+          await reader.cancel().catch(() => undefined);
+          throw new LocalPackageError("manifestTooLarge");
+        }
+        chunks.push(value);
+      }
+    } catch (err) {
+      if (err instanceof LocalPackageError) throw err;
+      throw new LocalPackageError("unreadableZip");
+    }
+    out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.byteLength; }
+  } else {
+    throw new LocalPackageError("unreadableZip");
+  }
+  if (out.byteLength !== entry.uncompressed) {
+    throw new LocalPackageError("unreadableZip");
+  }
+  return out;
 }
 
 export async function readLocalPluginPackage(file: File): Promise<LocalPackage> {
@@ -150,29 +222,18 @@ export async function readLocalPluginPackage(file: File): Promise<LocalPackage> 
   const manifests = files.filter((entry) =>
     entry.path === "manifest.json" || /^[^/]+\/manifest\.json$/.test(entry.path));
   if (!manifests.length) throw new LocalPackageError("noManifest");
+  // Two candidates (root + folder, or two folders) is ambiguous about
+  // which manifest the student reviewed — refuse, never pick first.
+  if (manifests.length > 1) throw new LocalPackageError("multipleManifests");
   const manifestEntry = manifests[0];
   if (manifestEntry.uncompressed > LOCAL_MANIFEST_MAX_BYTES) {
     throw new LocalPackageError("manifestTooLarge");
   }
 
-  const mod = await import("jszip");
-  const JSZip = (mod as { default?: unknown }).default ?? mod;
-  let manifestText: string;
-  try {
-    const zip = await (JSZip as {
-      loadAsync: (data: ArrayBuffer) => Promise<{
-        files: Record<string, { async: (type: string) => Promise<string> }>;
-      }>;
-    }).loadAsync(bytes.buffer as ArrayBuffer);
-    const entry = zip.files[manifestEntry.path];
-    if (!entry) throw new Error("manifest vanished");
-    manifestText = await entry.async("string");
-  } catch {
-    throw new LocalPackageError("unreadableZip");
-  }
-  if (new TextEncoder().encode(manifestText).byteLength > LOCAL_MANIFEST_MAX_BYTES) {
-    throw new LocalPackageError("manifestTooLarge");
-  }
+  const manifestBytes = await inflateZipEntryCapped(
+    bytes, manifestEntry, LOCAL_MANIFEST_MAX_BYTES,
+  );
+  const manifestText = new TextDecoder().decode(manifestBytes);
   let manifest: unknown;
   try {
     manifest = JSON.parse(manifestText);

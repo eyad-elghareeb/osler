@@ -28,6 +28,7 @@ import {
   writeAnkiLink,
   type AnkiPreview,
   type AnkiRef,
+  type CatalogEntry,
 } from "@plugins/_host";
 
 export function AnkiExportDialog({
@@ -51,6 +52,12 @@ export function AnkiExportDialog({
   const [error, setError] = React.useState<string | null>(null);
   const [errorCode, setErrorCode] = React.useState<string | null>(null);
   const [installing, setInstalling] = React.useState(false);
+  // Inline install is its own consent step, distinct from exporting:
+  // the previewed manifest's permissions are shown and must be
+  // explicitly accepted before anything installs or re-enables.
+  const [consentEntry, setConsentEntry] = React.useState<CatalogEntry | null>(null);
+  const [consentOk, setConsentOk] = React.useState(false);
+  const [consentLoading, setConsentLoading] = React.useState(false);
   const [doneMessage, setDoneMessage] = React.useState<string | null>(null);
   const [desktopDecks, setDesktopDecks] = React.useState<string[] | null>(null);
   const [existingIdentities, setExistingIdentities] = React.useState<string[]>([]);
@@ -106,15 +113,46 @@ export function AnkiExportDialog({
     }
   }, [refsKey, verifyTracker, resolution, t]);
 
+  // When export refuses because the plugin is missing/disabled, load
+  // its preview so the consent panel can distinguish not-installed
+  // from disabled-by-the-student (existingInstall.enabled === false).
+  React.useEffect(() => {
+    if (!open || errorCode !== "anki_not_enabled" || consentEntry) return;
+    let alive = true;
+    setConsentLoading(true);
+    void previewPlugin("official", "osler.anki")
+      .then((entry) => { if (alive) { setConsentEntry(entry); setConsentOk(false); } })
+      .catch((err: any) => { if (alive) setError(err?.message || t("plugins.failed")); })
+      .finally(() => { if (alive) setConsentLoading(false); });
+    return () => { alive = false; };
+  }, [open, errorCode, consentEntry, t]);
+
   const installAndEnable = async () => {
-    if (installing) return;
+    if (installing || !consentEntry || !consentOk) return;
     haptic("light");
     setInstalling(true);
     setError(null);
-    setErrorCode(null);
     try {
+      // Re-preview only to detect a swap since the student read the
+      // permissions; a changed manifest goes back to review.
       const entry = await previewPlugin("official", "osler.anki");
-      await installPlugin("official", entry);
+      if (entry.manifestHash !== consentEntry.manifestHash) {
+        setConsentEntry(entry);
+        setConsentOk(false);
+        setError(t("plugins.manifestChanged"));
+        return;
+      }
+      await installPlugin("official", entry, {
+        acceptedPermissions: entry.manifest.permissions,
+        confirmCarryover: !!entry.existingInstall && !entry.existingInstall.sameSource,
+        confirmUpdate: !!entry.existingInstall?.sameSource
+          && (entry.updateReasons?.length ?? 0) > 0,
+        // Anki declares no progress.write; sent explicitly as false.
+        confirmProgressWrite: false,
+      });
+      setConsentEntry(null);
+      setConsentOk(false);
+      setErrorCode(null);
       writeAnkiLink({ ...readAnkiLink(), enabled: true, mobileEnabled: true });
       await load();
     } catch (err: any) {
@@ -286,6 +324,57 @@ export function AnkiExportDialog({
               </div>
             ) : null}
 
+            {errorCode === "anki_not_enabled" ? (
+              <div className="space-y-3 rounded-xl border border-warning/40 bg-warning-soft p-4 text-sm">
+                <div className="font-semibold">{t("anki.consentTitle")}</div>
+                <p className="text-muted-foreground">{t("anki.consentDesc")}</p>
+                {consentLoading || !consentEntry ? (
+                  <div className="flex items-center gap-2 text-muted-foreground">
+                    <Loader2 className="size-4 animate-spin" /> {t("common.loading")}
+                  </div>
+                ) : (
+                  <>
+                    {consentEntry.existingInstall && !consentEntry.existingInstall.enabled ? (
+                      <p className="font-medium text-warning">{t("anki.disabledByYou")}</p>
+                    ) : null}
+                    <div>
+                      <div className="font-semibold">{t("plugins.permissions")}</div>
+                      <ul className="mt-2 space-y-1">
+                        {consentEntry.manifest.permissions.map((permission) => (
+                          <li key={permission} className="flex flex-wrap items-center gap-2">
+                            <span dir="ltr" className="rounded-md border border-border px-1.5 py-0.5 text-xs">{permission}</span>
+                            <span className="text-muted-foreground">
+                              {t(`plugins.perm.${permission}` as never)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="mt-2 text-muted-foreground">
+                        {t("plugins.networkDomains")}: {consentEntry.manifest.networkDomains.length
+                          ? consentEntry.manifest.networkDomains.join(", ")
+                          : t("plugins.noNetwork")}
+                      </p>
+                    </div>
+                    <label className="flex items-start gap-2">
+                      <input type="checkbox" className="mt-1" checked={consentOk}
+                        onChange={(event) => setConsentOk(event.target.checked)} />
+                      <span>{t("anki.consentCheck")}</span>
+                    </label>
+                    <Button
+                      onClick={() => void installAndEnable()}
+                      disabled={!consentOk || installing || loading}
+                      loading={installing}
+                    >
+                      <Download className="size-4" />
+                      {consentEntry.existingInstall && !consentEntry.existingInstall.enabled
+                        ? t("anki.reEnable")
+                        : t("anki.installEnable")}
+                    </Button>
+                  </>
+                )}
+              </div>
+            ) : null}
+
             <div className="space-y-2">
               <div className="text-sm font-semibold">{t("anki.chooseDeck")}</div>
               <div className="grid grid-cols-2 gap-2">
@@ -342,12 +431,6 @@ export function AnkiExportDialog({
         )}
 
         <DialogFooter className="flex-col gap-2 sm:flex-col sm:items-stretch">
-          {errorCode === "anki_not_enabled" ? (
-            <Button onClick={() => void installAndEnable()} disabled={installing || loading} loading={installing}>
-              <Download className="size-4" />
-              {t("anki.installEnable")}
-            </Button>
-          ) : null}
           {/* .apkg first and always present: it needs no AnkiConnect, no
               Anki Desktop and no prior connection test. */}
           <Button

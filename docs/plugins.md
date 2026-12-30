@@ -76,7 +76,12 @@ are reserved and refused.
 ## Capability matrix (live vs declared-only)
 
 Do not promise a declared-only row to a user. "Declared-only" means the
-manifest validates and consent shows it, but no host surface consumes it.
+schema names it but no host surface consumes it — and a community
+manifest requesting a declared-only permission or webhook event is
+**refused at validation**, so consent is never collected for a
+capability the host cannot honour. (The official Webhooks manifest
+lists the declared-only events for its catalogue page; they still
+never emit.)
 
 ### Permissions
 
@@ -85,8 +90,8 @@ manifest validates and consent shows it, but no host surface consumes it.
 | `content.read` | live | Bounded content read (§Content read), session only |
 | `content.readPaid` | live | Same, for paid items the student is entitled to |
 | `export.anki` | live | Anki export door (official plugin in practice) |
-| `export.content` | **declared-only** | No exporter consumes it |
-| `import.content` | **declared-only** | No importer exists |
+| `export.content` | **declared-only, refused** | No exporter consumes it; validation rejects the request |
+| `import.content` | **declared-only, refused** | No importer exists; validation rejects the request |
 | `plugin.data` | live (API only) | Per-student KV via session routes; no generic UI, no token access |
 | `plugin.settings` | live (storage) | Host renders fields, values stored; **no consumer reads them** — neither Osler code nor the maker's service (no token API). Secrets are write-only |
 | `ui.action` | live | Action buttons (settings modal, and the surfaces below) |
@@ -101,8 +106,8 @@ manifest validates and consent shows it, but no host surface consumes it.
 | `progress.write` | live, separate consent | Semantic ops only (`setFlagged`/`setDismissed`/`recordReview`), student-confirmed, capped, audited, undoable; never correctness/attempts/timestamps/exam |
 | `network.declared` | live (allowlist) | Gates link actions, page link blocks and webhook hosts. **No Osler proxy and no client fetch helper** |
 | `webhooks.send` | live | Student-chosen HTTPS endpoints receive signed events |
-| `notifications.send` | **declared-only** | Push notifications are a core feature, not plugin-driven |
-| `ai.provider` | **declared-only** | AI providers are instance/student config, not plugins |
+| `notifications.send` | **declared-only, refused** | Push notifications are a core feature, not plugin-driven |
+| `ai.provider` | **declared-only, refused** | AI providers are instance/student config, not plugins |
 
 ### Action slots
 
@@ -120,10 +125,18 @@ declared-domain URL in a new tab, `webhook` queues the declared event to
 that plugin's own webhooks, `progress` runs one semantic progress op
 (`flag|unflag|dismiss|undismiss|review`, needs `progress.write` and a
 question in context), `anki-export` scrolls to the Anki link card.
-`destructive: true` requires an explicit in-UI confirmation; the server
-refuses `confirm` ≠ true. Surface invocations carry `context.surface`
-(`search|dashboard|contextMenu`) and the server re-checks that surface's
-permission and the student's per-surface toggle (settings modal).
+`destructive: true` and every `progress` action require an explicit
+in-UI confirmation; the server refuses `confirm` ≠ true. Surface
+invocations carry `context.surface` (`search|dashboard|contextMenu`)
+and the server re-checks that surface's permission, the student's
+per-surface toggle, **and that the action lives on that surface**
+(search/dashboard actions are bound by the item/card referencing them;
+context-menu actions by their slot). An omitted surface means the
+Settings card: only `settings.sections` actions (and official host
+widgets) run that way. Declared-only slots never execute through the
+API, and every action kind re-checks its consented permission
+(`ui.action` always; `ui.page`/`network.declared`+declared domain/
+`webhooks.send`/`export.anki`/`progress.write` per kind).
 Surfaces are static declared data: no maker call happens on keystroke,
 selection or render.
 
@@ -207,6 +220,13 @@ allowed and ignored by the Worker. Full field rules are in
 - Every label is `{en, ar}`, both non-empty (≤500 chars each).
 - `homepage`/`repository`: https, no credentials.
 - `networkDomains`: ≤20 exact domains, requires `network.declared`.
+  A domain must be a specific registrable domain: public suffixes and
+  shared-hosting platforms (`co.uk`, `github.io`, `workers.dev`,
+  `pages.dev`, `netlify.app`, `vercel.app`, …) refuse, because host
+  matching allows subdomains and consenting to the platform would
+  consent to every tenant. A specific tenant (`myname.github.io`,
+  `example.co.uk`) is allowed. Labels are stripped of bidi/zero-width
+  characters at validation.
   Link-action targets, page link-block `href`s and webhook URLs must be
   on a declared domain (subdomains count). Exception: a plugin declaring
   **no** domains (the official Webhooks plugin) lets the student point
@@ -220,11 +240,17 @@ allowed and ignored by the Worker. Full field rules are in
 - Search/dashboard entries reference a page/link/webhook/progress action
   by `actionId`. Dashboard `source: "progress-summary"` needs
   `progress.read`. Quiz-theme tokens are numeric OKLCH `{l,c,h}` only
-  (no CSS strings anywhere); text contrast ≥4.5:1, accent ≥3:1; layout
-  is enums (density/choices/width/header/font/radius).
-- Setting types `text|number|boolean|select|secret`; `select` needs
-  non-empty unique options and a default among them; **`secret` fields
-  must not carry a default**.
+  (no CSS strings anywhere); text contrast ≥4.5:1, accent ≥3:1;
+  `text` and `background` must be declared together (a lone token is
+  illegible in one host mode), `surface` needs `text`, `mutedText`
+  needs a declared backdrop, and `correct`/`incorrect` must be
+  distinguishable colours each contrasting ≥3:1 with their backdrop;
+  layout is enums (density/choices/width/header/font/radius).
+- Setting types `text|number|boolean|select|secret`; a `default` must
+  be the field's own type; `select` needs 1–50 non-empty options unique
+  as stored (values truncate at 200 chars) and a default among them;
+  **`secret` fields must not carry a default**. Page ids **and paths**
+  must be unique.
 - Permission requirements: actions→`ui.action`, pages→`ui.page`,
   navigation pages→`ui.navigation`, searchItems→`ui.search`,
   context-menu actions→`ui.contextMenu`, dashboardCards→`ui.dashboard`,
@@ -246,8 +272,10 @@ Index: `{version: 1, plugins: [{id, version, manifestUrl, sha256}]}`,
 even whitespace, changes it. Re-run `plugin:pack` after every edit and
 bump `version`; never reuse a version for different content.
 
-Fetching: index ≤512 KiB, manifest ≤256 KiB, 10 s timeout, redirects
-refused, hash/id/version verified. Manifests are fetched with bounded
+Fetching: index ≤512 KiB, manifest ≤256 KiB, **4 MiB total per source
+catalog** (index + manifests; entries past the budget land in
+`catalogErrors` as failed), 10 s timeout, redirects refused,
+hash/id/version verified. Manifests are fetched with bounded
 parallelism (8) and **per-entry isolation**: one bad manifest lands in
 `catalogErrors` and does not poison the source. Catalogs are cached
 per-isolate for 60 s, so a just-pushed update can take up to a minute to
@@ -262,18 +290,33 @@ shown and **Keep current version** (reject) beside apply: added/removed
 permissions, network domains, webhook events, actions, pages, settings
 (incl. secret fields), exporters, author, license, homepage, repository,
 name, trust, offline mode, storage quota, **downgrade**, or
-**same-version content change**. Applying requires accepting every added
-permission plus explicit confirmation. Refusing keeps the old version
-running. Removing a source **disables** its installs (data kept, pending
-update cleared); re-adding the source does not re-enable them —
-reinstall (with carry-over confirmation, below) or uninstall.
+**same-version content change**. A newly granted `progress.write`
+always parks. Applying re-validates the parked manifest against the
+install as it stands (base hash, added permissions and reasons are
+recomputed; a stale or corrupt pending update is cleared and refused
+`409 pending_stale` / `pending_corrupt`) and requires accepting every
+added permission, explicit `confirmUpdate`, and — when the update
+newly grants `progress.write` — its separate `confirmProgressWrite`.
+Refusing keeps the old version running. Removing a source **disables**
+its installs and clears pending updates for **all** of them, enabled
+or not, in one batch (data kept); an install whose source row is gone
+fails closed everywhere (`sourceMissing: true`, re-enable/apply/action/
+page/data-write refused `409 source_missing` or 404) until the source
+is re-added and the plugin reinstalled, or it is uninstalled.
 
 **Reinstall / carry-over.** Installing an id already installed from a
 *different* source would carry settings, secrets, data and webhooks to
 the new source and re-enable it. The server refuses without
 `confirmCarryover: true` (`409 carryover_confirmation_required`); the
-consent card shows the warning and requires the checkbox. Same-source
-reinstall is a plain refresh. **Disable** keeps everything;
+consent card shows the warning and requires the checkbox. Reinstalling
+over an existing install is an update: a security-relevant diff or
+downgrade needs `confirmUpdate: true` (`400 confirm_update_required
+{reasons}`) on any source, and any install path that newly grants
+`progress.write` needs `confirmProgressWrite: true` (`400
+progress_write_confirmation_required`) — preview reports
+`updateReasons`, `addedPermissions` and `requiresProgressWriteConfirm`
+so the consent card can collect both up front. **Disable** keeps
+everything;
 **uninstall** (explicit `confirmDeleteData`) permanently deletes data,
 settings, secrets, webhooks and deliveries, and stays available while
 plugins are disabled/revoked.
@@ -287,32 +330,32 @@ audit-logged (settings audit records keys only, never values/secrets).
 
 | Route | Body → response |
 | --- | --- |
-| `GET /v1/plugins` | → `{enabled, allowedTrust, anki, sources[], installs[], actions[], pages[], searchItems[], dashboardCards[], navigationPages[], quizThemes[], extensionPoints, permissions, events}` (surfaces only for effective-enabled, consented, toggled-on installs). Install view: manifest, consented `permissions`, public `settings`, `secretSet[]`, `surfaces`, `localFileName`, `enabled`, `effectiveEnabled`, `revoked`, `trustAllowed`, `pendingUpdate{version,hash,addedPermissions,reasons,manifest}` |
+| `GET /v1/plugins` | → `{enabled, allowedTrust, anki, sources[], installs[], actions[], pages[], searchItems[], dashboardCards[], navigationPages[], quizThemes[], extensionPoints, permissions, events}` (surfaces only for effective-enabled, consented, toggled-on installs). Install view: manifest (null + `manifestError` when the stored manifest is corrupt/quarantined), consented `permissions`, public `settings`, `secretSet[]`, `surfaces`, `localFileName`, `enabled`, `effectiveEnabled`, `revoked`, `trustAllowed`, `sourceMissing`, `pendingUpdate{version,hash,addedPermissions,reasons,manifest}`, `pendingError` |
 | `POST /v1/plugins/sources` | `{url, name?}` → `201 {source, plugins[], catalogErrors[]}`; `400 invalid_source_url` (non-GitHub-raw), `400 source_unreadable`, `403 plugins_disabled` |
 | `DELETE /v1/plugins/sources/:id` | → `{ok, disabledInstalls}` (installs from it are disabled) |
 | `GET /v1/plugins/catalog?sourceId=` | → `{sourceId, plugins[], catalogErrors[]}`; `404 source_not_found` |
-| `POST /v1/plugins/preview` | `{sourceId, pluginId}` → catalog entry + `trustAllowed`, `revoked`, `existingInstall{sourceId,sourceUrl,version,enabled,sameSource}` |
+| `POST /v1/plugins/preview` | `{sourceId, pluginId}` → catalog entry + `trustAllowed`, `revoked`, `updateReasons[]`, `addedPermissions[]`, `requiresProgressWriteConfirm`, `existingInstall{sourceId,sourceUrl,version,enabled,sameSource}` |
 | `POST /v1/plugins/local/preview` | `{fileName, manifest}` → consent entry (`sourceKind:"local"`, `updateReasons`, `addedPermissions`, `existingInstall`); `400 invalid_manifest/reserved_plugin_id/invalid_local_file` |
 | `POST /v1/plugins/local/install` | `{fileName, manifest, manifestHash, acceptedPermissions[], confirmCarryover?, confirmUpdate?, confirmProgressWrite?}` → install; carry-over confirmation required over any existing install, update confirmation on any security diff, progress-write confirmation when declared |
 | `PATCH /v1/plugins/:id/surfaces` | `{search?, contextMenu?, dashboard?, navigation?, quizTheme?}` → `{install}` (per-surface toggles) |
 | `GET /v1/plugins/:id/progress` | `progress.read` → `{summary}`; `?records=1&limit≤50` adds scoped records |
-| `POST /v1/plugins/:id/progress/write` | `progress.write`, `{ops:[{op,uid,qid,value?}], confirm:true}` ≤50 ops → `{written, writeId}`; extra fields (correct/attempts/…) refuse; exam records refuse |
-| `POST /v1/plugins/:id/progress/undo` | Restores the newest write snapshot (≤20 kept) |
-| `POST /v1/plugins/install` | `{sourceId, pluginId, manifestHash, acceptedPermissions[], confirmCarryover?}` → `201/200 {install}`; `409 manifest_changed`, `409 carryover_confirmation_required`, `400 permissions_not_accepted{missing}`, `403 plugin_revoked` / `trust_not_allowed` / `plugins_disabled` |
-| `PATCH /v1/plugins/:id` | `{enabled}` → `{install}` |
+| `POST /v1/plugins/:id/progress/write` | `progress.write`, `{ops:[{op,uid,qid,value?}], confirm:true}` ≤50 ops (exact duplicates deduped; ops on one record accumulate) → `{written, writeId}`; extra fields (correct/attempts/…) refuse; exam records refuse; scoped records match only their own cohort/semester |
+| `POST /v1/plugins/:id/progress/undo` | Restores the newest write snapshot (≤20 kept) → `{restored, skipped}`; a key is restored only while it still equals what the plugin wrote (newer student progress is skipped, never clobbered); corrupt snapshot `409 progress_undo_corrupt` |
+| `POST /v1/plugins/install` | `{sourceId, pluginId, manifestHash, acceptedPermissions[], confirmCarryover?, confirmUpdate?, confirmProgressWrite?}` → `201/200 {install}`; `409 manifest_changed`, `409 carryover_confirmation_required`, `400 permissions_not_accepted{missing}` / `confirm_update_required{reasons}` / `progress_write_confirmation_required`, `403 plugin_revoked` / `trust_not_allowed` / `plugins_disabled` |
+| `PATCH /v1/plugins/:id` | `{enabled}` → `{install}`; enabling refused `409 source_missing` / `manifest_corrupt` (disabling always works) |
 | `DELETE /v1/plugins/:id` | `{confirmDeleteData: true}` → `{ok, deletedData}`; else `400 confirm_delete_data` |
 | `POST /v1/plugins/:id/check-update` | → `{updateAvailable, applied?, version?, addedPermissions?, reasons?}` |
-| `POST /v1/plugins/:id/apply-update` | `{acceptedPermissions[], confirmUpdate: true}` → `{install}`; `409 no_pending_update`, `400 permissions_not_accepted` / `confirm_update_required{reasons}` |
+| `POST /v1/plugins/:id/apply-update` | `{acceptedPermissions[], confirmUpdate: true, confirmProgressWrite?}` → `{install}`; `409 no_pending_update` / `pending_stale` / `pending_corrupt` / `source_missing`, `400 permissions_not_accepted` / `confirm_update_required{reasons}` / `progress_write_confirmation_required` |
 | `POST /v1/plugins/:id/reject-update` | → `{install}` (keeps current version) |
 | `PUT /v1/plugins/:id/settings` | `{values}` → `{install}`. Type/select/length (≤4096) and declared number ranges (`min`/`max`/`step`, number fields only) checked per field; `null` clears; secrets encrypted, never returned. Blocked when plugins disabled/revoked/trust disallowed; allowed while the install itself is disabled |
 | `GET/PUT/DELETE /v1/plugins/:id/data/:key` | PUT `{value}` → `{key, bytes}`. Key ≤256 chars, value ≤64 KiB, total ≤ manifest quota (`413 plugin_quota_exceeded` / `data_value_too_large`). PUT needs effective-enabled; GET/DELETE work while disabled. Client wrappers: `getPluginData/putPluginData/deletePluginData` in `plugins/_host/api.ts` |
-| `GET /v1/plugins/:id/pages/:pageId` | → `{pluginId, page}` (effective-enabled only) |
-| `POST /v1/plugins/:id/actions/:actionId` | `{context?, confirm?}` → `{kind, target}` or `{kind:"webhook", queued}`; `400 confirm_required` for destructive without confirm |
+| `GET /v1/plugins/:id/pages/:pageId` | → `{pluginId, page}` (effective-enabled + consented `ui.page` only) |
+| `POST /v1/plugins/:id/actions/:actionId` | `{context?: {surface?, …}, confirm?}` → `{kind, target}` or `{kind:"webhook", queued}`; `400 confirm_required` for destructive/progress actions without `confirm: true`; 404 when the surface, slot or kind permission does not allow the invocation |
 | `GET /v1/plugins/:id/webhooks` | → `{webhooks[], deliveries[]}` (latest 50 each; no secrets) |
-| `POST /v1/plugins/:id/webhooks` | `{url, events[]}` → `201 {webhook, secret}` — **secret shown once**. ≤10 per plugin (`429 webhook_limit`); `400 invalid_webhook_url` / `undeclared_domain` / `invalid_events` |
+| `POST /v1/plugins/:id/webhooks` | `{url, events[]}` → `201 {webhook, secret}` — **secret shown once**. Every requested event must be declared and live, else `400 invalid_events{invalid[]}` (nothing is silently filtered). ≤10 per plugin (`429 webhook_limit`); `400 invalid_webhook_url` / `undeclared_domain` |
 | `DELETE /v1/plugins/:id/webhooks/:wid` | → `{ok}` (deliveries deleted too) |
 | `POST /v1/plugins/:id/webhooks/:wid/test` | → `{deliveryId, delivered, event}` — first still-declared subscribed event, `{test:true}` |
-| `POST /v1/plugins/:id/deliveries/:did/replay` | → `{deliveryId, delivered}` (attempts reset; delivery-time checks still apply) |
+| `POST /v1/plugins/:id/deliveries/:did/replay` | → `{deliveryId, delivered}` for `dead`/`failed` deliveries only (attempts reset; delivery-time checks still apply); pending/in-flight/delivered refuse `409 delivery_not_replayable` |
 | `POST /v1/plugins/:id/content` | §Content read |
 | `GET /v1/anki/status`, `POST /v1/anki/preview`, `POST /v1/anki/reserve`, `POST /v1/anki/reservations/:rid/complete|apkg`, `GET …/media/:file` | Anki door — see `anki.md` / api-reference §6.1 |
 
@@ -346,7 +389,8 @@ only `secretSet` is exposed. Nothing consumes settings/secrets/data on
 the maker's behalf: no code runs in Osler and no token API exists, so a
 secret setting cannot authenticate the maker's service — webhook signing
 secrets are the separate, per-webhook mechanism below. Account deletion
-removes installs, data, webhooks, deliveries and sources.
+removes installs, data, progress-write snapshots, webhooks, deliveries
+and sources.
 
 ## Webhooks (Tier 0)
 
@@ -418,9 +462,11 @@ per-student revoke picker — revocation is by plugin id for everyone.
   host, no local auto-update, package files beyond the manifest are not
   installed); no plugin code/UI sandbox; no token/MCP door; settings/data
   have no maker-side consumer; generic question/flashcard-context actions
-  and the remaining declared-only slots stay declared-only;
-  `content.published` / `user.registered` never emit; four permissions
-  are declared-only; offline modes are labels; catalog cache up to 60 s;
+  and the remaining declared-only slots stay declared-only (and never
+  execute through the API); `content.published` / `user.registered`
+  never emit and community manifests declaring them — or the four
+  declared-only permissions — are refused at validation; offline modes
+  are labels; catalog cache up to 60 s;
   no admin install inventory. Connectors/MCP are separate systems
   (admin/content tools for agents) and neither extend nor are extended
   by plugins.
