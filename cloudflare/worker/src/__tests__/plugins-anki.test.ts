@@ -862,4 +862,27 @@ describe("plugin foundation hardening", () => {
     expect(over.status).toBe(429);
     expect(over.body.code).toBe("install_limit");
   });
+
+  it("plugin data keys are capped; updating an existing key still works", async () => {
+    await insertInstall(baseManifest({ storageQuotaBytes: 1024 * 1024 }) as any);
+    const statements = [];
+    for (let i = 0; i < 1000; i += 1) {
+      statements.push(db().prepare(
+        "INSERT INTO plugin_data (install_id, user_id, key, value_json, bytes, updated_at) VALUES ('install-1', 'student-1', ?, '1', 1, 0)",
+      ).bind(`k${i}`));
+    }
+    for (let i = 0; i < statements.length; i += 100) {
+      await db().batch(statements.slice(i, i + 100));
+    }
+    // Byte quota alone allowed unbounded tiny rows.
+    const over = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/data/k1000", {
+      method: "PUT", body: JSON.stringify({ value: 1 }),
+    })));
+    expect(over.status).toBe(413);
+    expect(over.body.code).toBe("plugin_key_limit");
+    const update = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/data/k0", {
+      method: "PUT", body: JSON.stringify({ value: 2 }),
+    })));
+    expect(update.status).toBe(200);
+  });
 });
