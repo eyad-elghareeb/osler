@@ -111,6 +111,10 @@ export async function streamInstanceChat(call: InstanceChatCall): Promise<string
     }
     const tail = buffer.trim();
     if (tail) {
+      // The final frame may be an error with no trailing newline;
+      // swallowing it reported a failed stream as an empty success.
+      const failure = errorFromLine(tail);
+      if (failure) throw new Error(failure);
       const delta = deltaFromLine(tail);
       if (delta) {
         text += delta;

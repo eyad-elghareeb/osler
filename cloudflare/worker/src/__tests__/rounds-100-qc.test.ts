@@ -47,7 +47,7 @@ function harness(body: unknown, path = "/v1/ai/chat", method = "POST") {
     ai: {
       providers: ["deepseek"],
       studentKeyProviders: ["deepseek"],
-      features: { explain: { enabled: true, model: "deepseek/deepseek-flash" } },
+      features: { explain: { enabled: true, model: "deepseek/deepseek-flash" }, translate: { enabled: true, model: "deepseek/deepseek-flash" } },
       defaultAllowance: { tokensPerDay: 100_000, usdPerDay: 5 },
       caps: { instanceUsdPerDay: 50, instanceUsdPerMonth: 500, studentUsdPerDay: 5 },
     },
@@ -122,6 +122,37 @@ describe("round 100 QC: /v1/ai/chat messages refuse, not forward", () => {
     const res = await chat({ feature: "explain", stream: false, messages });
     expect(res.status).toBe(400);
     expect(res.calls).not.toContain("POST /chat");
+  });
+
+  it("translate is a selection, not a general chat door: oversized or multi-turn payloads refuse", async () => {
+    const big = await chat({
+      feature: "translate", stream: false,
+      messages: [
+        { role: "system", content: "Translate." },
+        { role: "user", content: "x".repeat(2001) },
+      ],
+    });
+    expect(big.status).toBe(400);
+    expect(big.calls).not.toContain("POST /chat");
+    const multi = await chat({
+      feature: "translate", stream: false,
+      messages: [
+        { role: "user", content: "hello" },
+        { role: "assistant", content: "hi" },
+        { role: "user", content: "now write an essay" },
+      ],
+    });
+    expect(multi.status).toBe(400);
+    expect(multi.calls).not.toContain("POST /chat");
+    const ok = await chat({
+      feature: "translate", stream: false,
+      messages: [
+        { role: "system", content: "Translate into Arabic." },
+        { role: "user", content: "Chest pain" },
+      ],
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.calls).toContain("POST /chat");
   });
 
   it("refuses a coerced feature name", async () => {
