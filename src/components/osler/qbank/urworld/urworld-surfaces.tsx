@@ -81,14 +81,11 @@ export function UrwAssistantSurface({
   const { t } = useI18n();
   if (!open) return null;
   return (
-    <UrwWindow
-      win={win}
-      title={t("urworld.assistant")}
-      onClose={onClose}
-      footer={<button type="button" onClick={onClose}>{t("urworld.close")}</button>}
-    >
+    /* The window header is the one title and the one close control; no
+       footer Close link under the composer duplicating it. */
+    <UrwWindow win={win} title={t("urworld.assistant")} onClose={onClose}>
       <React.Suspense fallback={<Pending />}>
-        <AiAssistant questionContext={questionContext as never} />
+        <AiAssistant chrome="window" questionContext={questionContext as never} />
       </React.Suspense>
     </UrwWindow>
   );
