@@ -20,7 +20,7 @@ import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { readLocal, writeLocal } from "@/lib/osler/local";
-import { getPluginsState, PLUGINS_CHANGED_EVENT } from "@/lib/osler/plugins/api";
+import { getPluginsState, HOST_WIDGET_OPEN_EVENT, PLUGINS_CHANGED_EVENT } from "@/lib/osler/plugins/api";
 import { useEscapeLayer } from "@/lib/osler/escape-stack";
 import {
   advance, formatClock, idleState, pause, phaseDurationMs, pomodoroSettings,
@@ -100,8 +100,6 @@ export function PomodoroWidget() {
     };
   }, []);
 
-  useEscapeLayer(expanded, () => { setExpanded(false); return true; });
-
   // A position saved on a larger screen (or before rotation) must not
   // strand the widget off-screen; the expanded panel is wider/taller
   // than the pill, so clamp against the surface actually shown.
@@ -109,6 +107,20 @@ export function PomodoroWidget() {
     x: Math.max(8, Math.min(p.x, window.innerWidth - (wide ? 272 : 150))),
     y: Math.max(8, Math.min(p.y, window.innerHeight - (wide ? 230 : 64))),
   }), []);
+
+  useEscapeLayer(expanded, () => { setExpanded(false); return true; });
+
+  // The Settings card's widget action opens the panel in place.
+  React.useEffect(() => {
+    const onOpen = (e: Event) => {
+      if ((e as CustomEvent).detail !== "pomodoro") return;
+      setPos((cur) => (cur ? clampPos(cur, true) : cur));
+      setExpanded(true);
+    };
+    window.addEventListener(HOST_WIDGET_OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(HOST_WIDGET_OPEN_EVENT, onOpen);
+  }, [clampPos]);
+
   React.useEffect(() => {
     const onResize = () => setPos((cur) => (cur ? clampPos(cur, expanded) : cur));
     window.addEventListener("resize", onResize);

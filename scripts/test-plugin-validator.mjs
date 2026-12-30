@@ -62,6 +62,9 @@ refuses((m) => { m.contributes.pages[0].blocks.push({ type: "link", href: "https
 refuses((m) => { m.homepage = "http://example.com"; }, /https URL/);
 refuses((m) => { m.storageQuotaBytes = 2 * 1024 * 1024; }, /storageQuotaBytes/);
 refuses((m) => { m.contributes.settings = [{ key: "k", type: "select", label: { en: "K", ar: "ك" }, options: [] }]; }, /select options/);
+// Host widgets are official-only: a community manifest cannot claim one.
+refuses((m) => { m.contributes.actions.push({ id: "com.example.study-timer.widget", slot: "floating.widgets", label: { en: "Timer", ar: "مؤقت" }, kind: "widget", target: "pomodoro" }); }, /reserved for official/);
+refuses((m) => { m.contributes.actions.push({ id: "com.example.study-timer.widget", slot: "settings.sections", label: { en: "Timer", ar: "مؤقت" }, kind: "widget", target: "pomodoro" }); }, /floating\.widgets slot/);
 assert.deepEqual(validateIndex({ version: 1, plugins: [{ id: "com.example.x", version: "1.0.0", manifestUrl: "https://raw.githubusercontent.com/a/b/main/m.json", sha256: "A".repeat(64) }] }), []); // worker lowercases sha256
 assert.match(validateIndex({ version: 1, plugins: [{ id: "com.example.x", version: "1.0.0", manifestUrl: "https://example.com/m.json", sha256: "a".repeat(64) }] }).join(";"), /GitHub raw/);
 

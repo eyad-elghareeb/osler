@@ -26,6 +26,7 @@ import {
   getAnkiStatus,
   getPluginCatalog,
   getPluginsState,
+  HOST_WIDGET_OPEN_EVENT,
   installPlugin,
   listPluginWebhooks,
   previewPlugin,
@@ -289,6 +290,11 @@ export function PluginsSettingsSection() {
             onTestWebhook={(webhookId) => void act(`test-webhook-${webhookId}`, () => testPluginWebhook(install.pluginId, webhookId), t("plugins.saved"))}
             onReplay={(deliveryId) => void act(`replay-${deliveryId}`, () => replayPluginDelivery(install.pluginId, deliveryId), t("plugins.saved"))}
             onRunAction={(action, confirm) => {
+              if (action.kind === "widget") {
+                // Host-rendered surface: open it here, no server round-trip.
+                window.dispatchEvent(new CustomEvent(HOST_WIDGET_OPEN_EVENT, { detail: action.target ?? "pomodoro" }));
+                return;
+              }
               if (action.kind === "anki-export") {
                 document.getElementById("osler-anki-link")?.scrollIntoView({ behavior: "smooth" });
                 return;
@@ -510,7 +516,7 @@ function InstalledPlugin(props: {
   onDeleteWebhook: (webhookId: string) => void;
   onTestWebhook: (webhookId: string) => void;
   onReplay: (deliveryId: string) => void;
-  onRunAction: (action: { id: string; kind: string; destructive?: boolean }, confirm: boolean) => void;
+  onRunAction: (action: { id: string; kind: string; target?: string; destructive?: boolean }, confirm: boolean) => void;
 }) {
   const { t } = useI18n();
   const { install, lang } = props;

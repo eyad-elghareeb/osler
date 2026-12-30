@@ -19,6 +19,9 @@ export function getPluginsState(): Promise<PluginsState> {
  *  disabling/uninstalling removes it, in the same session. */
 export const PLUGINS_CHANGED_EVENT = "osler-plugins-changed";
 
+/** Ask a host widget (detail: its target id, e.g. "pomodoro") to open. */
+export const HOST_WIDGET_OPEN_EVENT = "osler-host-widget-open";
+
 async function changed<T>(request: Promise<T>): Promise<T> {
   const result = await request;
   if (typeof window !== "undefined") {

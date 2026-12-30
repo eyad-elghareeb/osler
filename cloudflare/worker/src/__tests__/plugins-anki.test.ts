@@ -578,6 +578,12 @@ describe("plugin foundation hardening", () => {
     const exporter = baseManifest() as any;
     exporter.contributes.exporters = ["csv"];
     expect(validatePluginManifest(exporter).ok).toBe(false);
+    const widget = baseManifest() as any;
+    widget.contributes.actions.push({
+      id: "com.example.timer.widget", slot: "floating.widgets",
+      label: { en: "Timer", ar: "مؤقت" }, kind: "widget", target: "pomodoro",
+    });
+    expect(validatePluginManifest(widget).ok).toBe(false);
     expect(validatePluginManifest(baseManifest()).ok).toBe(true);
   });
 
