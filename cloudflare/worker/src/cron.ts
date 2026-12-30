@@ -477,6 +477,15 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
       .run()
       .catch(() => undefined);
 
+    // Decided semester requests are history the queue list only shows
+    // recent-first; nothing pruned them, so a row per ask accumulated
+    // forever. Same 180-day window as access requests; pending rows
+    // are the queue itself and are never pruned. Bounded, best-effort.
+    if (slowPrune) await env.DB.prepare("DELETE FROM semester_requests WHERE id IN (SELECT id FROM semester_requests WHERE status != 'pending' AND decided_at IS NOT NULL AND decided_at < ? LIMIT ?)")
+      .bind(now() - 180 * 24 * 60 * 60 * 1000, planLimits().pruneRowsPerRun)
+      .run()
+      .catch(() => undefined);
+
     // Support deletes are soft (resolved tickets only) and nothing ever
     // hard-deleted them: the thread, its messages and the legacy ticket
     // row kept the student's words forever, with no restore door to
