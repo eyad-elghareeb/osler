@@ -48,14 +48,44 @@ function loadGeometry(): Geometry | null {
   }
 }
 
+function cssPxVar(name: string, fallback: number): number {
+  const value = Number.parseFloat(
+    getComputedStyle(document.documentElement).getPropertyValue(name),
+  );
+  return Number.isFinite(value) ? value : fallback;
+}
+
+/**
+ * Keep the whole body on screen and clear of the floating chrome: on
+ * phones the two-row header floats over the top
+ * (--osler-mobile-header-h) and the tab capsule owns the bottom edge
+ * (--osler-pinned-bottom, published by usePinnedBottomBar — in a quiz
+ * session that is the action bar instead, which the widget likewise
+ * rests above). A remembered desktop geometry therefore shrinks and
+ * shifts into the clear box on a small phone instead of covering the
+ * search pill or the capsule.
+ */
 function clampGeometry(g: Geometry): Geometry {
-  const maxWidth = Math.min(window.innerWidth - 16, (window.innerHeight - 16) / ASPECT);
+  const margin = 8;
+  const topReserve = window.innerWidth < 768
+    ? cssPxVar("--osler-mobile-header-h", 105) + margin
+    : margin;
+  const bottomReserve = cssPxVar("--osler-pinned-bottom", 0);
+  const availableHeight =
+    window.innerHeight - topReserve - bottomReserve - margin;
+  const maxWidth = Math.min(
+    window.innerWidth - margin * 2,
+    availableHeight / ASPECT,
+  );
   const width = Math.max(Math.min(MIN_WIDTH, maxWidth), Math.min(g.width, maxWidth));
   const height = width * ASPECT;
   return {
     width,
-    x: Math.max(8, Math.min(g.x, window.innerWidth - width - 8)),
-    y: Math.max(8, Math.min(g.y, window.innerHeight - height - 8)),
+    x: Math.max(margin, Math.min(g.x, window.innerWidth - width - margin)),
+    y: Math.max(
+      topReserve,
+      Math.min(g.y, window.innerHeight - bottomReserve - margin - height),
+    ),
   };
 }
 
@@ -93,7 +123,9 @@ export function CalculatorWidget() {
     return clampGeometry({
       width,
       x: window.innerWidth - width - 16,
-      y: Math.max(8, window.innerHeight - width * ASPECT - 84),
+      // Rest just above whatever owns the bottom edge (the phone tab
+      // capsule, a quiz action bar), never on top of it.
+      y: window.innerHeight - width * ASPECT - cssPxVar("--osler-pinned-bottom", 0) - 16,
     });
   }, []);
 
@@ -135,9 +167,25 @@ export function CalculatorWidget() {
   }, [install]);
 
   React.useEffect(() => {
-    const onResize = () => setGeometry((cur) => (cur ? clampGeometry(cur) : cur));
+    let frame = 0;
+    const reclamp = () => setGeometry((cur) => (cur ? clampGeometry(cur) : cur));
+    const onResize = () => {
+      reclamp();
+      // The pinned-bottom bar re-measures itself a frame or two after
+      // a breakpoint swap; clamp again once it has settled so a
+      // rotation cannot leave the body resting on the capsule.
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(reclamp);
+      });
+    };
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    window.addEventListener("orientationchange", onResize);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("orientationchange", onResize);
+    };
   }, []);
 
   useEscapeLayer(open, () => {
@@ -177,7 +225,7 @@ export function CalculatorWidget() {
 
   return (
     <div
-      className="fixed z-[90] drop-shadow-[0_24px_40px_rgba(0,0,0,.55)]"
+      className="fixed z-[90] drop-shadow-[0_24px_40px_rgba(0,0,0,.55)] [container-type:inline-size]"
       style={{ left: geometry.x, top: geometry.y, width: geometry.width }}
     >
       {/* Drag handle: the body's top edge above the LCD. */}

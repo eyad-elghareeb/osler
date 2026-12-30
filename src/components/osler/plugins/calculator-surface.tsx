@@ -6,7 +6,8 @@
  * the one session engine (lib/osler/plugins/calculator.ts), so state
  * survives closing/reopening the floating widget. Settings and firmware
  * loading live in the plugin settings, not here; the only chrome is a
- * small copy / insert-into-note / close cluster over the body corner.
+ * small copy / insert-into-note / close cluster, on the body for the
+ * floating widget and in the page margin for the navigation page.
  */
 
 import * as React from "react";
@@ -27,31 +28,113 @@ import {
 } from "@/lib/osler/plugins/calculator";
 import { calculatorCopyText } from "@/lib/osler/plugins/calculator-copy";
 
+/**
+ * Copy-result / insert-into-note buttons, shared by the floating
+ * widget's on-body cluster and the page's floating pill cluster (the
+ * page pills sit in the margin around the body, so they cannot be
+ * rendered from inside the surface). Renders nothing until the engine
+ * is ready; insert only while a note editor is listening.
+ */
+export function CalculatorActionButtons({
+  settings,
+  buttonClassName,
+}: {
+  settings: CalculatorSettings;
+  buttonClassName: string;
+}) {
+  const { t } = useI18n();
+  const { toast } = useToast();
+  const engine = calculatorEngine();
+  const [state, setState] = React.useState(engine.state);
+  const [canInsert, setCanInsert] = React.useState(canInsertIntoNote);
+
+  React.useEffect(
+    () => engine.subscribe(() => setState(engine.state)),
+    [engine],
+  );
+  React.useEffect(() => subscribeNoteInsert(() => setCanInsert(canInsertIntoNote())), []);
+
+  if (state !== "ready") return null;
+
+  const copy = async () => {
+    const text = calculatorCopyText(engine, settings.copyFormat);
+    if (!text) {
+      toast({ title: t("sciCalc.copyFailed"), variant: "destructive" });
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      if (settings.haptic) haptic("success");
+      toast({ title: t("sciCalc.copied") });
+    } catch {
+      toast({ title: t("sciCalc.copyFailed"), variant: "destructive" });
+    }
+  };
+
+  const insert = () => {
+    const text = calculatorCopyText(engine, settings.copyFormat);
+    if (!text || !insertIntoNote(text)) {
+      toast({ title: t("sciCalc.copyFailed"), variant: "destructive" });
+      return;
+    }
+    if (settings.haptic) haptic("success");
+    toast({ title: t("sciCalc.inserted") });
+  };
+
+  return (
+    <>
+      {canInsert ? (
+        <button
+          type="button"
+          aria-label={t("sciCalc.insertNote")}
+          title={t("sciCalc.insertNote")}
+          onClick={insert}
+          className={buttonClassName}
+        >
+          <NotebookPen className="size-4" />
+        </button>
+      ) : null}
+      <button
+        type="button"
+        aria-label={t("sciCalc.copy")}
+        title={t("sciCalc.copy")}
+        onClick={() => void copy()}
+        className={buttonClassName}
+      >
+        <Copy className="size-4" />
+      </button>
+    </>
+  );
+}
+
 export function CalculatorSurface({
   settings,
   onClose,
   autoFocus = false,
+  chrome = "overlay",
 }: {
   settings: CalculatorSettings;
   onClose?: () => void;
   autoFocus?: boolean;
+  /**
+   * "overlay" (floating widget): copy/insert/close cluster on the body.
+   * "none" (navigation page): the page renders its own floating pills
+   * in the margin, clear of the LCD at every body size.
+   */
+  chrome?: "overlay" | "none";
 }) {
   const { t } = useI18n();
-  const { toast } = useToast();
   const { navigate } = useOslerRouter();
   const engine = calculatorEngine();
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const rootRef = React.useRef<HTMLDivElement>(null);
   const [state, setState] = React.useState(engine.state);
   const [downCode, setDownCode] = React.useState<number | null>(null);
-  const [canInsert, setCanInsert] = React.useState(canInsertIntoNote);
   const downTimer = React.useRef(0);
 
   React.useEffect(() => {
     engine.speed = settings.speed;
   }, [engine, settings.speed]);
-
-  React.useEffect(() => subscribeNoteInsert(() => setCanInsert(canInsertIntoNote())), []);
 
   // Attach to the session engine and paint the LCD from its stabilized
   // VRAM on every frame it emits.
@@ -133,31 +216,6 @@ export function CalculatorSurface({
     press(code);
   };
 
-  const copy = async () => {
-    const text = calculatorCopyText(engine, settings.copyFormat);
-    if (!text) {
-      toast({ title: t("sciCalc.copyFailed"), variant: "destructive" });
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(text);
-      if (settings.haptic) haptic("success");
-      toast({ title: t("sciCalc.copied") });
-    } catch {
-      toast({ title: t("sciCalc.copyFailed"), variant: "destructive" });
-    }
-  };
-
-  const insert = () => {
-    const text = calculatorCopyText(engine, settings.copyFormat);
-    if (!text || !insertIntoNote(text)) {
-      toast({ title: t("sciCalc.copyFailed"), variant: "destructive" });
-      return;
-    }
-    if (settings.haptic) haptic("success");
-    toast({ title: t("sciCalc.inserted") });
-  };
-
   return (
     <div
       ref={rootRef}
@@ -173,20 +231,24 @@ export function CalculatorSurface({
       )}
       style={{ aspectRatio: `${CALCULATOR_BODY.width} / ${CALCULATOR_BODY.height}` }}
     >
-      {/* Measured artwork with key hit-areas; plain img, no re-encode. */}
+      {/* Measured artwork with key hit-areas; plain img, no re-encode.
+          pointer-events-none: the artwork is not a picture to open —
+          without it a tap between keys hit the global image lightbox
+          delegation and covered the calculator with a zoom viewer. */}
       {/* img-eager-ok: the body is the surface; it paints with the first frame */}
       <img
         src={CALCULATOR_BODY_URL}
         alt=""
         decoding="async"
         draggable={false}
-        className="absolute inset-0 h-full w-full"
+        data-lightbox="false"
+        className="pointer-events-none absolute inset-0 h-full w-full"
       />
       <canvas
         ref={canvasRef}
         width={CALCULATOR_LCD.canvasWidth}
         height={CALCULATOR_LCD.canvasHeight}
-        className="absolute"
+        className="pointer-events-none absolute"
         style={{
           left: CALCULATOR_LCD.left,
           top: CALCULATOR_LCD.top,
@@ -235,37 +297,22 @@ export function CalculatorSurface({
         />
       ))}
 
-      {state === "ready" || onClose ? (
-        <div className="absolute end-1 top-1 z-20 flex gap-1">
-          {state === "ready" && canInsert ? (
-            <button
-              type="button"
-              aria-label={t("sciCalc.insertNote")}
-              title={t("sciCalc.insertNote")}
-              onClick={insert}
-              className="flex size-8 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition-colors hover:bg-black/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
-            >
-              <NotebookPen className="size-4" />
-            </button>
-          ) : null}
-          {state === "ready" ? (
-          <button
-            type="button"
-            aria-label={t("sciCalc.copy")}
-            title={t("sciCalc.copy")}
-            onClick={() => void copy()}
-            className="flex size-8 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition-colors hover:bg-black/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
-          >
-            <Copy className="size-4" />
-          </button>
-          ) : null}
+      {chrome === "overlay" && (state === "ready" || onClose) ? (
+        // Bottom-start dead strip below the key rows: the top corners
+        // overlap the LCD paper (and its status row) at widget widths,
+        // and the bottom-end corner carries the resize handle.
+        <div className="absolute bottom-1 start-1 z-20 flex gap-1">
+          <CalculatorActionButtons
+            settings={settings}
+            buttonClassName="osler-touch-halo flex size-7 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition-colors hover:bg-black/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+          />
           {onClose ? (
             <button
               type="button"
               aria-label={t("sciCalc.close")}
               title={t("sciCalc.close")}
               onClick={onClose}
-              className="flex size-8 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition-colors hover:bg-black/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+              className="osler-touch-halo flex size-7 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition-colors hover:bg-black/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
             >
               <X className="size-4" />
             </button>
@@ -274,13 +321,28 @@ export function CalculatorSurface({
       ) : null}
 
       {state === "loading" || state === "idle" ? (
-        <div className="absolute inset-x-[8%] top-[7%] rounded-2xl bg-black/55 px-4 py-3 text-center text-sm text-white backdrop-blur-sm">
+        <div
+          className="absolute inset-x-[8%] top-[7%] rounded-2xl bg-black/55 text-center text-white backdrop-blur-sm"
+          style={{
+            // cqw = body width (the page/widget wrapper is the inline
+            // container), so the card stays legible on a landscape
+            // phone's ~197px body instead of overflowing it.
+            fontSize: "clamp(11px, 4.2cqw, 14px)",
+            padding: "clamp(8px, 3.5cqw, 12px) clamp(10px, 4.5cqw, 16px)",
+          }}
+        >
           {t("sciCalc.loading")}
         </div>
       ) : null}
       {state === "no-firmware" || state === "error" ? (
-        <div className="absolute inset-x-[8%] top-[7%] rounded-2xl bg-black/70 p-4 text-center text-white backdrop-blur-sm">
-          <p className="text-sm font-semibold">
+        <div
+          className="absolute inset-x-[8%] top-[7%] rounded-2xl bg-black/70 text-center text-white backdrop-blur-sm"
+          style={{
+            fontSize: "clamp(11px, 4.2cqw, 14px)",
+            padding: "clamp(10px, 4.5cqw, 16px)",
+          }}
+        >
+          <p className="font-semibold">
             {t(state === "error" ? "sciCalc.loadFailed" : "sciCalc.noFirmwareTitle")}
           </p>
           {state === "error" ? (
@@ -297,7 +359,10 @@ export function CalculatorSurface({
           ) : null}
           {state === "no-firmware" ? (
             <>
-              <p className="mt-1 text-xs leading-relaxed text-white/80">
+              <p
+                className="mt-1 leading-relaxed text-white/80"
+                style={{ fontSize: "0.86em" }}
+              >
                 {t("sciCalc.noFirmwareBody")}
               </p>
               <Button
