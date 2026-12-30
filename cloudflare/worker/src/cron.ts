@@ -466,6 +466,17 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
       ] : []),
     ]);
 
+    // Decided access requests carry a name, an email and a free-text
+    // note from someone who may never have joined; nothing pruned them,
+    // so that PII accumulated forever. 180 days past the decision is a
+    // full semester cycle of admin history; pending rows are the queue
+    // itself and are never pruned. Bounded and best-effort like the
+    // prunes below.
+    if (slowPrune) await env.DB.prepare("DELETE FROM access_requests WHERE id IN (SELECT id FROM access_requests WHERE status != 'pending' AND decided_at IS NOT NULL AND decided_at < ? LIMIT ?)")
+      .bind(now() - 180 * 24 * 60 * 60 * 1000, planLimits().pruneRowsPerRun)
+      .run()
+      .catch(() => undefined);
+
     // Spent and expired assistant proposals live in the main database, not the
     // telemetry one: the table only has to answer "was this used", so a day
     // past expiry is enough to keep one. Best-effort, like every other prune.
