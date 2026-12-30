@@ -15,7 +15,6 @@
   "trust": "first-party",
   "defaultInstalled": true,
   "permissions": [
-    "ui.action",
     "ui.quizTheme"
   ],
   "networkDomains": [],
@@ -24,18 +23,7 @@
   },
   "storageQuotaBytes": 0,
   "contributes": {
-    "actions": [
-      {
-        "id": "osler.urworld.player",
-        "slot": "question.actions",
-        "label": {
-          "en": "UrWorld player",
-          "ar": "مشغّل UrWorld"
-        },
-        "kind": "widget",
-        "target": "urworld"
-      }
-    ],
+    "actions": [],
     "pages": [],
     "exporters": [],
     "settings": [],

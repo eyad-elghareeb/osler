@@ -18,6 +18,10 @@ import type {
 
 export interface PluginSurfaces {
   enabled: boolean;
+  /** Effective-enabled plugin ids, or null while unknown (offline/first
+   *  read): default-installed surfaces fail open offline, fail closed
+   *  once the server state is known. */
+  enabledPluginIds: string[] | null;
   actions: PluginAction[];
   searchItems: PluginSearchItem[];
   dashboardCards: PluginDashboardCard[];
@@ -26,7 +30,7 @@ export interface PluginSurfaces {
 }
 
 const EMPTY: PluginSurfaces = {
-  enabled: false, actions: [], searchItems: [], dashboardCards: [],
+  enabled: false, enabledPluginIds: null, actions: [], searchItems: [], dashboardCards: [],
   navigationPages: [], quizThemes: [],
 };
 
@@ -40,7 +44,7 @@ const SURFACES_TTL_MS = 60_000;
 export const ACCOUNT_SCOPE_EVENT = "osler-account-scope-changed";
 
 function fromState(state: PluginsState): PluginSurfaces {
-  if (!state.enabled) return EMPTY;
+  if (!state.enabled) return { ...EMPTY, enabledPluginIds: [] };
   // The server action list carries only pluginId; join the install
   // record so host UI can attribute the action to its plugin and
   // re-check consented permissions / surface toggles client-side.
@@ -58,6 +62,7 @@ function fromState(state: PluginsState): PluginSurfaces {
   });
   return {
     enabled: true,
+    enabledPluginIds: (state.installs ?? []).filter((i) => i.effectiveEnabled).map((i) => i.pluginId),
     actions,
     searchItems: state.searchItems ?? [],
     dashboardCards: state.dashboardCards ?? [],

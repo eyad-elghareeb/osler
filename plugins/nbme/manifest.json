@@ -30,28 +30,6 @@
     "webhookEvents": [],
     "searchItems": [],
     "dashboardCards": [],
-    "quizThemes": [
-      {
-        "id": "osler.nbme.theme",
-        "label": {
-          "en": "NBME",
-          "ar": "NBME"
-        },
-        "description": {
-          "en": "NBME theme inside the UrWorld runner",
-          "ar": "ثيم NBME داخل مشغّل UrWorld"
-        },
-        "base": "urworld",
-        "tokens": {},
-        "layout": {
-          "density": "comfortable",
-          "choices": "stacked",
-          "width": "standard",
-          "header": "standard",
-          "font": "sans",
-          "radius": "small"
-        }
-      }
-    ]
+    "quizThemes": []
   }
 }

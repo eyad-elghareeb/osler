@@ -44,7 +44,7 @@ const EXEMPT = new Set([
 ]);
 const EXEMPT_DIRS = [
   "src/components/osler/qbank/nbme/",
-  "src/components/osler/qbank/urworld/",
+  "plugins/urworld/src/",
 ];
 // A class token starts after whitespace/quote/backtick/colon (variant) and
 // ends at whitespace/quote/backtick. The lookarounds keep `box-shadow`

@@ -3435,6 +3435,7 @@ export const ar = {
     "plugins.dashboardCards": "كارت الداشبورد",
     "plugins.navigationPages": "صفحة التنقّل",
     "plugins.quizThemes": "سمات الأسئلة",
+    "plugins.trackerDisabled": "متتبّع المذاكرة معطّل. فعّله من الإعدادات ← الإضافات.",
     "plugins.progressWriteWarn": "الإضافة دي تقدر تغيّر تقدمك: تحط/تشيل علامات وإخفاء وتسجّل مراجعات. متقدرش تغيّر الصحة أو عدد المحاولات أو نتائج الامتحانات، وكل كتابة مسجلة وتقدر تتراجع عنها من إعداداتها.",
     "plugins.progressWriteConfirm": "فاهم — اسمح بكتابة التقدم",
     "plugins.openSettings": "الإعدادات",

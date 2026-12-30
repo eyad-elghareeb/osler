@@ -465,6 +465,14 @@ export const tracker = {
     dispatchChange(TRACKER_EVENT);
   },
 
+  /** Uninstall purge: tombstone every live record so the deletion
+   *  syncs and boards do not resurrect on re-enable. */
+  async clearAll(): Promise<void> {
+    const at = Date.now();
+    const live = Object.values(this.records()).filter((r) => !r.deletedAt);
+    await this.putMany(live.map((r) => ({ ...r, deletedAt: at, updatedAt: Math.max(at, r.updatedAt + 1) })));
+  },
+
   subscribe(cb: () => void): () => void {
     if (typeof window === "undefined") return () => {};
     const handler = () => cb();

@@ -27,7 +27,7 @@ const PANELS = [
   "src/components/osler/calculator.tsx",
   "src/components/osler/mermaid-modal.tsx",
   "src/components/osler/app-shell.tsx",
-  "src/components/osler/qbank/urworld/urworld-window.tsx",
+  "plugins/urworld/src/urworld-window.tsx",
   "src/components/ui/image-lightbox.tsx",
   "src/components/osler/content-context-menu.tsx",
   "src/components/osler/pdf-reader/marks-panel.tsx",

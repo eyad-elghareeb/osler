@@ -1250,12 +1250,16 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     if (input?.confirmDeleteData !== true) {
       return json({ error: "Uninstalling deletes this plugin's data permanently; confirm to continue", code: "confirm_delete_data" }, 400, origin, log);
     }
+    if (pluginId === "osler.study-tracker") {
+      // Tracker records sync as progress_documents kind 'tracker*'.
+      await env.DB.prepare("DELETE FROM progress_documents WHERE user_id = ? AND (kind = 'tracker' OR kind LIKE 'tracker:%')").bind(userId).run().catch(() => undefined);
+    }
     await env.DB.batch([
       env.DB.prepare("DELETE FROM plugin_deliveries WHERE install_id = ? AND user_id = ?").bind(row.id, userId),
       env.DB.prepare("DELETE FROM plugin_webhooks WHERE install_id = ? AND user_id = ?").bind(row.id, userId),
       env.DB.prepare("DELETE FROM plugin_data WHERE install_id = ? AND user_id = ?").bind(row.id, userId),
       env.DB.prepare("DELETE FROM plugin_progress_writes WHERE install_id = ? AND user_id = ?").bind(row.id, userId),
-      ...(manifest?.defaultInstalled
+      ...(OFFICIAL_PLUGINS.some((m) => m.id === pluginId && m.defaultInstalled)
         ? [env.DB.prepare("UPDATE plugin_installs SET enabled = 0, settings_json = '{}', pending_json = NULL, updated_at = ? WHERE id = ? AND user_id = ?").bind(now(), row.id, userId)]
         : [env.DB.prepare("DELETE FROM plugin_installs WHERE id = ? AND user_id = ?").bind(row.id, userId)]),
       // Anki reservations hold full card payloads; uninstall must not

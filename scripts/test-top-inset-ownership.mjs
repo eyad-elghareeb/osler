@@ -61,7 +61,7 @@ const lib = read("src/components/osler/library.tsx");
 check("library: inset fold only for PDF articles", lib.includes('article.contentType === "pdf" ? "osler-wco-bar'));
 const notes = read("src/components/osler/notes-studio.tsx");
 check("notes: drawing/text inset gated at md (immersive)", notes.includes("md:pt-[calc(0.75rem+var(--osler-top-inset") && !notes.includes("sm:pt-[calc"));
-const urw = read("src/components/osler/qbank/urworld/urworld.css");
+const urw = read("plugins/urworld/src/urworld.css");
 check("urworld: root does not pad inset (bar folds it)", !/\.urworld-experience \{[^}]*padding-top: var\(--osler-top-inset/.test(urw) && urw.includes(".rt-list {\n  padding-top: var(--osler-top-inset"));
 
 // Full-screen owners keep folding it (the fix must not strip these).

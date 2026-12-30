@@ -25,7 +25,7 @@ const lacks = (path, needle, label) => {
   if (read(path).includes(needle)) failures.push(`${label}: ${path} still contains ${JSON.stringify(needle)}`);
 };
 
-const board = "src/components/osler/study-tracker/board-settings.tsx";
+const board = "plugins/study-tracker/src/board-settings.tsx";
 /* Every row control names the row it acts on. */
 has(board, 'aria-label={t("studyTracker.settings.renameSubject", { name: label })}', "subject rename names the subject");
 has(board, 'aria-label={t("studyTracker.settings.deleteSubject", { name: label })}', "subject delete names the subject");

@@ -117,7 +117,7 @@ for (const [file, needle] of [
   ["src/components/osler/ui-primitives/states.tsx", '<Motion.h2\n        className="osler-empty__title"'],
   ["src/components/osler/learn.tsx", '<h2 className="text-base md:text-lg font-semibold">'],
   ["src/components/osler/library.tsx", '<h2 className="text-xs font-semibold uppercase tracking-wider'],
-  ["src/components/osler/study-tracker/kanban-view.tsx", '<h2 className="flex items-center gap-2 px-1 pt-1'],
+  ["plugins/study-tracker/src/kanban-view.tsx", '<h2 className="flex items-center gap-2 px-1 pt-1'],
   ["src/components/osler/admin/export/source-picker.tsx", '<h2 className="text-sm font-semibold">'],
   ["src/components/osler/content-folder-browser.tsx", '<h3 className="break-words text-sm font-medium"'],
 ]) {

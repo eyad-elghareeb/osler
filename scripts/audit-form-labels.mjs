@@ -47,7 +47,7 @@ const PRIMITIVES = new Set(["src/components/ui/input.tsx", "src/components/ui/te
 // stale in the silent direction.
 const LABELLING_WRAPPERS = [
   { name: "Field", definedIn: "src/components/osler/admin/editors/structured/shared.tsx", clone: '"aria-label": label' },
-  { name: "UrwSettingRow", definedIn: "src/components/osler/qbank/urworld/urworld-view.tsx", clone: '"aria-label": label' },
+  { name: "UrwSettingRow", definedIn: "plugins/urworld/src/urworld-view.tsx", clone: '"aria-label": label' },
   { name: "SettingsField", definedIn: "src/components/osler/settings-controls.tsx", clone: '"aria-labelledby": labelId' },
 ];
 

@@ -831,10 +831,10 @@ check(/isCacheHydrationFailed/.test(idb), "the idb cache must record a failed hy
 const storageFile = read("src/lib/osler/storage.ts");
 check(/hydrationFailed\(\): boolean/.test(storageFile), "storage must expose the failed hydration");
 
-const trackerStore = read("src/lib/osler/tracker/store.ts");
+const trackerStore = read("plugins/study-tracker/src/lib/store.ts");
 check(/readFailed: boolean/.test(trackerStore), "the tracker store must expose a failed read");
 check(/retryRead/.test(trackerStore), "the tracker store must offer a re-read");
-const trackerPage = read("src/components/osler/study-tracker/study-tracker-page.tsx");
+const trackerPage = read("plugins/study-tracker/src/study-tracker-page.tsx");
 check(
   trackerPage.indexOf("readFailed ?") !== -1 &&
     trackerPage.indexOf("readFailed ?") < trackerPage.indexOf('t("studyTracker.empty.title")'),

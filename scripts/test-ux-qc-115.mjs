@@ -43,8 +43,8 @@ has("src/components/osler/study-plan.tsx", 'variant={plan.due === 0 && plan.weak
 has("src/components/osler/study-plan.tsx", "plan.due === 0 && plan.weak === 0 && plan.fresh > 0", "plan fresh primary");
 
 /* Tracker: chips and lane add-task clear their halos. */
-has("src/components/osler/study-tracker/study-tracker-page.tsx", "inline-flex min-h-8 items-center gap-1.5 rounded-full", "subject chip height");
-has("src/components/osler/study-tracker/kanban-view.tsx", "flex min-h-10 items-center justify-center", "add task height");
+has("plugins/study-tracker/src/study-tracker-page.tsx", "inline-flex min-h-8 items-center gap-1.5 rounded-full", "subject chip height");
+has("plugins/study-tracker/src/kanban-view.tsx", "flex min-h-10 items-center justify-center", "add task height");
 
 /* Videos: back link and pills are finger-sized; folders say Open. */
 has("src/components/osler/videos-studio/index.tsx", "flex min-h-9 items-center gap-1.5", "videos back height");

@@ -45,7 +45,7 @@ eq(menuNavTarget("ArrowDown", 0, 0), null, "an empty menu has nowhere to move");
 // Normalise line endings: on a Windows checkout (autocrlf, no .gitattributes)
 // the sources are CRLF and the multi-line needles below would never match.
 const src = readFileSync("src/components/osler/content-context-menu.tsx", "utf8").replaceAll("\r\n", "\n");
-const uw = readFileSync("src/components/osler/qbank/urworld/urworld-ui.tsx", "utf8").replaceAll("\r\n", "\n");
+const uw = readFileSync("plugins/urworld/src/urworld-ui.tsx", "utf8").replaceAll("\r\n", "\n");
 const has = (needle, label, haystack = src) => {
   if (!haystack.includes(needle)) failures.push(label);
 };

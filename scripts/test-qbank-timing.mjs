@@ -28,7 +28,7 @@ const check = (name, condition, detail) => {
   console.log(`  FAIL ${name}${detail ? " :: " + detail : ""}`);
 };
 
-const view = stripComments(fs.readFileSync("src/components/osler/qbank/urworld/urworld-view.tsx", "utf8"));
+const view = stripComments(fs.readFileSync("plugins/urworld/src/urworld-view.tsx", "utf8"));
 const timer = stripComments(fs.readFileSync("src/components/osler/qbank/qbank-timer.tsx", "utf8"));
 
 check(

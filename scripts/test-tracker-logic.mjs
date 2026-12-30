@@ -2,7 +2,7 @@
 /**
  * Study-tracker domain logic: `npm run test:tracker-logic`.
  *
- * `src/lib/osler/tracker/logic.ts` is the pure half of the study tracker: local
+ * `plugins/study-tracker/src/lib/logic.ts` is the pure half of the study tracker: local
  * dates, due buckets, checklist semantics, kanban lane grouping, and the
  * normalizer every cloud / P2P / backup merge runs through. It takes no I/O and
  * no React, so it can be exercised directly. None of it was covered before.
@@ -17,7 +17,7 @@ import { createRequire } from "node:module";
 
 const OUT = "out/.tracker-logic.cjs";
 runNpx(
-  ["esbuild", "src/lib/osler/tracker/logic.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
+  ["esbuild", "plugins/study-tracker/src/lib/logic.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
 );
 
 const L = createRequire(import.meta.url)(`../${OUT}`);
