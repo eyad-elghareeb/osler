@@ -477,6 +477,24 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
       .run()
       .catch(() => undefined);
 
+    // Support deletes are soft (resolved tickets only) and nothing ever
+    // hard-deleted them: the thread, its messages and the legacy ticket
+    // row kept the student's words forever, with no restore door to
+    // justify keeping them. A 30-day grace past deleted_at, then the
+    // rows go — messages first, while their thread still names them.
+    // Bounded and best-effort like the prunes around it.
+    if (slowPrune) {
+      const supportCutoff = now() - 30 * 24 * 60 * 60 * 1000;
+      const supportLimit = planLimits().pruneRowsPerRun;
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM support_messages WHERE id IN (SELECT m.id FROM support_messages m JOIN support_threads th ON th.id = m.thread_id WHERE th.deleted_at IS NOT NULL AND th.deleted_at < ? LIMIT ?)").bind(supportCutoff, supportLimit),
+        // A thread goes only once its messages have drained, so a
+        // backlog past one run's bound never orphans the remainder.
+        env.DB.prepare("DELETE FROM support_threads WHERE id IN (SELECT th.id FROM support_threads th WHERE th.deleted_at IS NOT NULL AND th.deleted_at < ? AND NOT EXISTS (SELECT 1 FROM support_messages m WHERE m.thread_id = th.id) LIMIT ?)").bind(supportCutoff, supportLimit),
+        env.DB.prepare("DELETE FROM support_tickets WHERE id IN (SELECT id FROM support_tickets WHERE deleted_at IS NOT NULL AND deleted_at < ? LIMIT ?)").bind(supportCutoff, supportLimit),
+      ]).catch(() => undefined);
+    }
+
     // Spent and expired assistant proposals live in the main database, not the
     // telemetry one: the table only has to answer "was this used", so a day
     // past expiry is enough to keep one. Best-effort, like every other prune.
