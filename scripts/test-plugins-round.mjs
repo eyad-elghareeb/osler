@@ -114,3 +114,8 @@ assert.match(pomodoroWidget, /if \(!install\) \{\s*setSettings\(null\);/);
 assert.match(pomodoroWidget, /useEscapeLayer\(expanded/);
 
 console.log("OK  - plugin consent, webhook scoping and AnkiConnect fail-closed guards");
+
+// Clearing a number setting stages null (reset to default on save);
+// the field must show empty, not fall through ?? to the stored value.
+assert.match(settings, /field\.key in props\.settingValues/);
+assert.doesNotMatch(settings, /props\.settingValues\[field\.key\] \?\? install\.settings/);

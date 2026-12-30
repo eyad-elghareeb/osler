@@ -638,7 +638,12 @@ function InstalledPlugin(props: {
         <div className="space-y-2">
           <div className="text-sm font-semibold">{t("plugins.settings")}</div>
           {manifest.contributes.settings.map((field) => {
-            const value = props.settingValues[field.key] ?? install.settings[field.key] ?? field.default ?? "";
+            // A staged null (cleared number = reset to default on
+            // save) must show empty: ?? would fall through to the
+            // stored value and clearing would look broken.
+            const value = field.key in props.settingValues
+              ? props.settingValues[field.key]
+              : install.settings[field.key] ?? field.default ?? "";
             return (
               <label key={field.key} className="block text-sm">
                 <span className="font-medium">{localized(field.label, lang)}</span>
@@ -672,7 +677,9 @@ function InstalledPlugin(props: {
                       // manifest default (null deletes the stored
                       // value); Number("") would silently save 0.
                       field.type === "number"
-                        ? (event.target.value === "" ? null : Number(event.target.value))
+                        ? (event.target.value === "" || !Number.isFinite(Number(event.target.value))
+                            ? null
+                            : Number(event.target.value))
                         : event.target.value,
                     )}
                   />
