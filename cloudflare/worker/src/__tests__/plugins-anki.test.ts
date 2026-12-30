@@ -4,6 +4,7 @@ import { handleAnkiRoutes, ankiDay, nextAnkiReset, renderAnkiField } from "../an
 import { handlePluginRoutes, processPluginDeliveries, __resetPluginSchemaForTests } from "../plugins";
 import {
   DEFAULT_PLUGIN_SETTINGS,
+  OFFICIAL_PLUGINS,
   effectiveAnkiLimits,
   parsePluginSettings,
   validatePluginManifest,
@@ -584,6 +585,31 @@ describe("plugin foundation hardening", () => {
       label: { en: "Timer", ar: "مؤقت" }, kind: "widget", target: "pomodoro",
     });
     expect(validatePluginManifest(widget).ok).toBe(false);
+    // Drawing host widget: community claim and wrong slot both refuse.
+    const sketch = baseManifest() as any;
+    sketch.contributes.actions.push({
+      id: "com.example.sketch.widget", slot: "notes.actions",
+      label: { en: "Sketch", ar: "رسم" }, kind: "widget", target: "excalidraw",
+    });
+    expect(validatePluginManifest(sketch).ok).toBe(false);
+    const sketchWrongSlot = baseManifest() as any;
+    sketchWrongSlot.id = "osler.excalidraw";
+    sketchWrongSlot.contributes.actions.push({
+      id: "osler.excalidraw.notes", slot: "floating.widgets",
+      label: { en: "Sketch", ar: "رسم" }, kind: "widget", target: "excalidraw",
+    });
+    expect(validatePluginManifest(sketchWrongSlot).ok).toBe(false);
+    // The official drawing manifest itself: minimal permissions, no
+    // network, 1 MiB quota, and it passes its own validator.
+    const drawing = OFFICIAL_PLUGINS.find((m) => m.id === "osler.excalidraw");
+    expect(drawing).toBeTruthy();
+    expect(drawing!.permissions).toEqual(["plugin.data", "ui.action"]);
+    expect(drawing!.networkDomains).toEqual([]);
+    expect(drawing!.storageQuotaBytes).toBe(1048576);
+    expect(validatePluginManifest(drawing).ok).toBe(true);
+    for (const official of OFFICIAL_PLUGINS) {
+      expect(validatePluginManifest(official).ok, official.id).toBe(true);
+    }
     const offStep = baseManifest() as any;
     offStep.contributes.settings = [{ key: "minutes", type: "number", label: { en: "M", ar: "د" }, default: 27, min: 5, max: 180, step: 5 }];
     expect(validatePluginManifest(offStep).ok).toBe(false); // default off the declared step

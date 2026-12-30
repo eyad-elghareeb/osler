@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useRouter } from "next/navigation";
 import { Blocks, CheckCircle2, Download, Loader2, PlugZap, RefreshCw, Trash2 } from "lucide-react";
 
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -16,6 +17,8 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
+import { notes as notesStore } from "@/lib/osler/storage";
+import { EXCALIDRAW_PLUGIN_ID } from "@/lib/osler/plugins/excalidraw-scene";
 import {
   addPluginSource,
   applyPluginUpdate,
@@ -76,6 +79,7 @@ function PermissionList({ permissions, t }: { permissions: string[]; t: (key: ne
 }
 
 export function PluginsSettingsSection() {
+  const router = useRouter();
   const { t, lang } = useI18n();
   const { toast } = useToast();
   const [state, setState] = React.useState<PluginsState | null>(null);
@@ -89,6 +93,15 @@ export function PluginsSettingsSection() {
   const [consent, setConsent] = React.useState<CatalogEntry | null>(null);
   const [sourceUrl, setSourceUrl] = React.useState("");
   const [confirmUninstall, setConfirmUninstall] = React.useState<string | null>(null);
+  const [drawingCount, setDrawingCount] = React.useState<number | null>(null);
+  React.useEffect(() => {
+    if (confirmUninstall !== EXCALIDRAW_PLUGIN_ID) return;
+    let cancelled = false;
+    notesStore.list()
+      .then((list) => { if (!cancelled) setDrawingCount(list.filter((n) => n.kind === "drawing").length); })
+      .catch(() => { if (!cancelled) setDrawingCount(null); });
+    return () => { cancelled = true; };
+  }, [confirmUninstall]);
   const [openPage, setOpenPage] = React.useState<{ pluginId: string; pageId: string } | null>(null);
   const [webhookData, setWebhookData] = React.useState<Record<string, any>>({});
   // Draft URLs and one-time signing secrets belong to one plugin card.
@@ -243,6 +256,9 @@ export function PluginsSettingsSection() {
             lang={lang}
             busy={busy}
             confirmUninstall={confirmUninstall === install.pluginId}
+            uninstallWarning={install.pluginId === EXCALIDRAW_PLUGIN_ID && drawingCount !== null
+              ? t("plugins.uninstallDrawingWarn", { n: drawingCount })
+              : undefined}
             onConfirmUninstall={() => setConfirmUninstall(install.pluginId)}
             onCancelUninstall={() => setConfirmUninstall(null)}
             onToggle={(enabled) => void act(`toggle-${install.pluginId}`, () => setPluginEnabled(install.pluginId, enabled))}
@@ -313,6 +329,11 @@ export function PluginsSettingsSection() {
             onRunAction={(action, confirm) => {
               if (action.kind === "widget") {
                 // Host-rendered surface: open it here, no server round-trip.
+                // The drawing surface lives in Notes; the timer floats.
+                if (action.target === "excalidraw") {
+                  router.push("/notes/");
+                  return;
+                }
                 window.dispatchEvent(new CustomEvent(HOST_WIDGET_OPEN_EVENT, { detail: action.target ?? "pomodoro" }));
                 return;
               }
@@ -514,6 +535,7 @@ function InstalledPlugin(props: {
   lang: string;
   busy: string | null;
   confirmUninstall: boolean;
+  uninstallWarning?: string;
   onConfirmUninstall: () => void;
   onCancelUninstall: () => void;
   onToggle: (enabled: boolean) => void;
@@ -766,7 +788,7 @@ function InstalledPlugin(props: {
           </Button>
         ) : (
           <span className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-destructive">{t("plugins.uninstallWarn")}</span>
+            <span className="text-destructive">{props.uninstallWarning ?? t("plugins.uninstallWarn")}</span>
             <Button size="sm" variant="destructive" onClick={props.onUninstall}>{t("plugins.confirmUninstall")}</Button>
             <Button size="sm" variant="ghost" onClick={props.onCancelUninstall}>{t("plugins.cancel")}</Button>
           </span>

@@ -32,6 +32,20 @@ const EXEMPT = {
   settings: "carried as osler_settings; the restore fills only keys this device has no value for",
 };
 
+// Drawing pages (osler.excalidraw): the note record (kind/title/folder)
+// rides the notes kind above, but the scene lives in plugin.data on the
+// account and is deliberately NOT in the transfer payload or P2P sync.
+// That gap must stay explicit — documented and told to the student —
+// never a silent pass.
+check(
+  read("docs/excalidraw-notes-spike.md").includes("not in device backups"),
+  "drawing scenes are absent from backups but docs/excalidraw-notes-spike.md no longer says so",
+);
+check(
+  read("src/lib/osler/i18n/en.ts").includes("not in device backups"),
+  "drawing scenes are absent from backups but the student-facing copy no longer says so",
+);
+
 const storage = read("src/lib/osler/storage.ts");
 const helpers = read("src/lib/osler/sync/sync-helpers.ts");
 

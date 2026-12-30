@@ -229,6 +229,11 @@ export const RATE_LIMIT_MAX = {
   // spend the instance's whole daily D1 write budget; twelve a minute
   // is far above a settings page plus an hourly report.
   "push:write": 12,
+  // Plugin-data writes: a drawing autosave is a handful of chunk PUTs
+  // every couple of seconds while sketching, so 240/min per user is far
+  // above real use and still stops one account looping 64 KiB writes
+  // through the instance's D1 write budget.
+  "plugin:data": 240,
   "gemini:proxy:ip": 60,
   "gemini:live": 60,
   "gemini:live:ip": 60,

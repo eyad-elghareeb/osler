@@ -176,6 +176,14 @@ ${EXPLAINER}/*
   Cross-Origin-Resource-Policy: cross-origin
   ! Cache-Control
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+# Drawing-editor fonts (public/excalidraw-assets, copied at build time
+# from the pinned @excalidraw/excalidraw package). Same-origin only —
+# font-src already allows 'self'; this block is cache policy, matching
+# /vendor/*: unhashed filenames, a day fresh plus stale-while-revalidate.
+# The detach removes the /* default Cache-Control instead of joining it.
+/excalidraw-assets/*
+  ! Cache-Control
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 ${END_MARKER}`;
 }
 

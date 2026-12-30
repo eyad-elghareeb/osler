@@ -25,8 +25,9 @@ Arabic summary: [`plugins.ar.md`](plugins.ar.md). Anki specifics:
 service of the maker's that receives signed webhooks (Tier 0). The host
 renders the manifest's pages, action buttons and settings fields with
 Osler's own UI, per student. Official plugins: `osler.anki` (Anki export),
-`osler.webhooks` (signed event webhooks) and `osler.pomodoro` (floating
-focus timer), built into the Worker
+`osler.webhooks` (signed event webhooks), `osler.pomodoro` (floating
+focus timer) and `osler.excalidraw` (drawing pages in Notes), built
+into the Worker
 (`osler://official-plugins`); there is no external official source.
 
 **Is not:** no plugin code runs on the Osler server, in the Osler page, or
@@ -73,6 +74,7 @@ manifest validates and consent shows it, but no host surface consumes it.
 | `question.actions`, `flashcard.actions` | **declared-only for community plugins** — the only in-context action is the hardcoded official Anki export; generic plugin actions are not rendered in quiz/flashcard context and receive no question/card context from those surfaces |
 | `dashboard.widgets`, `navigation`, `command.palette`, `lesson.toolbar`, `admin.cohortTabs` | **declared-only** — not rendered anywhere |
 | `floating.widgets` | live for the official Pomodoro plugin only — a `widget` action naming a host widget (`target: "pomodoro"`), rendered by Osler's own floating timer when the student installs and enables it. Community manifests cannot claim the `osler.` namespace or a `widget` action (validation refuses both), and no third-party code runs in the page |
+| `notes.actions` | live for the official drawing plugin only — a `widget` action naming the host surface (`target: "excalidraw"`), rendered by Osler's own lazy Excalidraw editor as drawing pages inside Notes when the student installs and enables it. Same first-party-only validation as `floating.widgets`; the scene lives in `plugin.data` (1 MiB total, chunked under the 64 KiB per-value cap), images/embeds/libraries are off, and uninstalling deletes the drawings. See [`excalidraw-notes-spike.md`](excalidraw-notes-spike.md) |
 
 Action kinds, when invoked from the Settings card: `page` opens the
 declared page, `link` opens the declared-domain URL in a new tab,

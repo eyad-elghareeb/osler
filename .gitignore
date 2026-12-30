@@ -93,6 +93,8 @@ lite/.verify/
 
 # Copied from node_modules by scripts/copy-mermaid-vendor.mjs (5.7 MB).
 public/vendor/mermaid.min.js
+# Copied from node_modules by scripts/copy-excalidraw-assets.mjs.
+public/excalidraw-assets/
 .wipe-cache-build/
 .local-store-build/
 

@@ -61,6 +61,18 @@ Cloudflare, GitHub, Google, Gemini, Telegram and Excalidraw) are used
 nominatively, to name the integration or service being talked about; they
 belong to their owners and no affiliation is implied.
 
+## Drawing editor (Excalidraw)
+
+The official `osler.excalidraw` plugin renders
+[`@excalidraw/excalidraw`](https://github.com/excalidraw/excalidraw)
+0.18.1 (exact pin in `package.json`), MIT-licensed, as a lazy chunk
+behind the plugin surface. Its canvas fonts are copied at build time
+from the package into `public/excalidraw-assets/` (gitignored; the CJK
+Xiaolai fallback is not copied) and served same-origin — no CDN. The
+MIT licence text ships in `node_modules/@excalidraw/excalidraw/LICENSE`;
+retain it when redistributing a build. Excalidraw is a trademark of its
+owners; the name is used nominatively for the integration.
+
 ## Dependencies
 
 JavaScript dependencies are listed in `package.json` and

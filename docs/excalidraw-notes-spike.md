@@ -70,3 +70,71 @@ editor. Community manifests are also refused `widget` actions
 - Storage option 1 (plugin.data, images capped) vs 2 (sync kind).
 - Surface: full custom page from Settings, or also a Notes entry?
 - Embeds/libraries off (recommended) or declared domains?
+
+## Implementation (2026-12-30, Eyad's decisions)
+
+Eyad settled the open decisions: Excalidraw **inside Notes** as a
+different page type in the same folder (text notes and drawing pages
+side by side), drawing only (no text under it), **autosave**, storage
+at the current `plugin.data` limit (1 MiB), **embeds off** (no images
+or videos). Implemented as designed above:
+
+- Official manifest `osler.excalidraw` (`plugin.data` + `ui.action`
+  only, no network domains, quota 1048576) with a `widget` action in
+  the new `notes.actions` slot naming the `excalidraw` host surface.
+  Validation keeps host widgets first-party-only in both the Worker
+  and the offline validator; the Notes UI additionally gates by
+  identity (`pluginId` + official source + first-party trust +
+  effectiveEnabled), never by label/path.
+- A drawing page is a `NoteRecord` with `kind: "drawing"` — title,
+  folder and tags sync/backup like any note; the **scene is only in
+  `plugin.data`**, never in the note body. Consequences, all surfaced
+  in the UI: scenes are **not in device backups or P2P sync** (a
+  restored page opens with an explicit "no saved sketch" state),
+  in-drawing text is not search-indexed (title/tags/folder are),
+  drawings are personal across cohorts like other notes, and
+  **uninstalling the plugin deletes the drawings themselves** (the
+  uninstall warning counts them; pages stay, locked and empty).
+  Disabling (or the super admin turning plugins off) locks the
+  surface in the UI — cards stay visible dimmed, move/delete still
+  work, create/edit do not. GET/DELETE on plugin data stay available
+  while disabled as a data-rights path; PUT requires effectiveEnabled.
+- The 64 KiB per-value cap is real regardless of quota, so scenes are
+  **chunked on element boundaries** into content-addressed keys
+  (`scene:<id>:c:<hash>`, ~44k chars each) plus a meta key written
+  last naming the current and previous generations: a torn save reads
+  back as the previous complete scene, unchanged chunks are not
+  rewritten, and a scene that verifies neither generation shows an
+  explicit corrupt state, never a silent blank. A `scene:index` key
+  totals stored bytes for quota guidance (warn at 80%, block create
+  at 98%); the server SUM and the 1000-key cap stay authoritative.
+  Plugin-data writes are rate-limited per user (240/min).
+- Security: `@excalidraw/excalidraw` pinned exact at **0.18.1**
+  (0.18.0 rejected; the magicframe/customData XSS class is mitigated
+  by the sanitizer, not the version). An allowlist sanitizer rebuilds
+  elements field-by-field on save **and** load — only
+  rectangle/diamond/ellipse/arrow/line/freedraw/text/frame survive;
+  image/embeddable/iframe/magicframe, `files`, `customData` and links
+  are dropped; element/point/text/coordinate caps bound DoS.
+  `validateEmbeddable={false}`, image tool off, custom main menu (no
+  Open/Library), paste/drop of files intercepted, AI off. Export is
+  .excalidraw/PNG/SVG as blob downloads (SVG never injected into the
+  page), filenames sanitized, dimensions capped.
+- Entry point: no third toolbar button — the New note button becomes
+  a split button (primary stays text note) only while the plugin is
+  enabled; not installed = zero trace in Notes, discovery via
+  Settings → Plugins. The QBank notes panel never shows or creates
+  drawing pages. Zip export carries drawings as `.excalidraw` files
+  in their folder path (or an explicit unavailable note).
+- Build: fonts self-hosted via `scripts/copy-excalidraw-assets.mjs`
+  (Xiaolai CJK fallback skipped, ~13 MB; CJK text uses the system
+  font), `EXCALIDRAW_ASSET_PATH` same-origin constant set before the
+  dynamic import, CSP unchanged (no unsafe-eval, no CDN), cache
+  headers for `/excalidraw-assets/*`, heavy-libs audit marker so the
+  chunk can never leak into first load, NOTICE entry.
+- Known limits: 1 MiB total across all drawings is small for heavy
+  sketchers (quota errors are explicit and keep the last saved
+  version); a tombstone arriving via sync does not clean plugin.data
+  (chunks orphan until page delete/uninstall — counted in quota);
+  conflict copies never share a scene key; iPad Safari pen/palm feel
+  is Eyad's on-device judgement.

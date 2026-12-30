@@ -30,6 +30,7 @@ import {
 } from "./plugin-platform";
 import { validWebhookUrl } from "./webhook-url";
 import { pluginSettings } from "./worker-plan";
+import { rateLimitUser } from "./rate-limit";
 
 export interface PluginRouteCtx {
   request: Request;
@@ -905,6 +906,9 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     }
     if (request.method === "PUT") {
       if (!view.effectiveEnabled) return refuseDisabled();
+      if (!rateLimitUser(userId, "plugin:data")) {
+        return json({ error: "Too many plugin data writes", code: "plugin_data_rate_limited" }, 429, origin, log);
+      }
       const input = await body();
       if (!input || !("value" in input)) return json({ error: "value is required" }, 400, origin, log);
       const valueJson = JSON.stringify(input.value);
