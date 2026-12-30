@@ -47,7 +47,7 @@ import { parseTokenPermissions } from "./mcp/token-binding";
 import { decideApproval, ensureApprovalSchema, listApprovals } from "./mcp/approvals";
 import { copyPackAssets } from "./pack-assets";
 import { syncDraftFromLive } from "./publish-guard";
-import { queueContentPublished } from "./push";
+import { queueAnnouncementPush, queueContentPublished, queueTicketPush } from "./push";
 import { MAX_PUBLISH_PER_RUN, dedupeStagedKeys, isStagedKey, publishStagedBatch } from "./publish-staged";
 import { handleQbankAnalysisRoutes, type AnalysisCtx } from "./qbank-analysis";
 import {
@@ -452,6 +452,7 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
     path === "/v1/admin/webhooks" || path.startsWith("/v1/admin/webhooks/") ||
     path === "/v1/admin/config" ||
     path === "/v1/admin/guest/revoke" ||
+    path === "/v1/admin/notifications/push" ||
     path === "/v1/admin/question-flags/settings" ||
     (path === "/v1/admin/billing/plans" && request.method !== "GET") ||
     (path === "/v1/admin/cohorts" && request.method === "POST");
@@ -1688,6 +1689,50 @@ function parseAuditDetail(raw: unknown): unknown {
   try { return JSON.parse(raw); } catch { return raw; }
 }
 
+  /* ── Manual announcement push ──
+   * The admin-menu broadcast lives in R2 (in-app center); this queues
+   * the same announcement as a push event (Eyad, 2026-12-30).
+   * Super-admin only, instance door only, deduplicated by the
+   * announcement id the panel minted, and a targeted announcement
+   * resolves its username server-side so the push can only ever
+   * reach that one account. */
+  if (request.method === "POST" && path === "/v1/admin/notifications/push") {
+    if (!isAdmin(session)) return forbidden();
+    if (!rateLimitUser(session.user.id, "announcements_user")) {
+      return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+    }
+    const body = await readBodyOrNull(request);
+    if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
+    const text = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+    const announcementId = text(body.id, 80);
+    const title = text(body.title, 160);
+    const pushBody = text(body.body, 2000);
+    if (!/^[A-Za-z0-9_-]+$/.test(announcementId) || !title || !pushBody) {
+      return json({ error: "id, title and body are required" }, 400, origin, log);
+    }
+    let targetUserId: string | null = null;
+    const targetUsername = text(body.targetUsername, 80);
+    if (targetUsername) {
+      const row = await env.DB.prepare(
+        "SELECT id FROM users WHERE lower(username) = lower(?) LIMIT 1",
+      ).bind(targetUsername).first<{ id: string }>().catch(() => null);
+      if (!row) return json({ error: "Target user not found", code: "target_not_found" }, 404, origin, log);
+      targetUserId = row.id;
+    }
+    const queued = await queueAnnouncementPush(env, {
+      id: announcementId,
+      title,
+      titleAr: text(body.titleAr, 160) || null,
+      body: pushBody,
+      bodyAr: text(body.bodyAr, 2000) || null,
+      userId: targetUserId,
+    }).catch(() => false);
+    await auditLog(env, session.user.id, "announcement.push", announcementId, {
+      targeted: targetUserId !== null, queued,
+    });
+    return json({ ok: true, queued }, 200, origin, log);
+  }
+
 /* ── Support tickets ── */
   if (pathUnder(path, "/v1/admin/tickets")) {
     // A batch_admin works their own batches' queue; the ticket cohort
@@ -1761,6 +1806,16 @@ function parseAuditDetail(raw: unknown): unknown {
         void env.USER_SYNC_HUB.getByName(existing.user_id).notifySupport("", threadId).catch(() => {});
       }
       await auditLog(env, session.user.id, "ticket.update", ticketPatch[1], { status: nextStatus, replied: nextReply != null });
+      // The owner hears about the update by push too, not only in-app
+      // (Eyad, 2026-12-30). Subject only — never the reply text.
+      if (existing.user_id && (nextReply != null || nextStatus !== existing.status)) {
+        await queueTicketPush(env, {
+          ticketId: tid,
+          version: expectedVersion + 1,
+          userId: existing.user_id,
+          subject: String(existing.subject ?? ""),
+        }).catch(() => {});
+      }
       const joined = await env.DB.prepare(
         `SELECT t.*, u.username AS acct_username, u.display_name AS acct_display_name, u.email AS acct_email, u.role AS acct_role, u.created_at AS acct_created_at
          FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id WHERE t.id = ?`

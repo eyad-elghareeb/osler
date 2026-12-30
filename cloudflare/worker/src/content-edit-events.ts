@@ -15,6 +15,7 @@
  * D1 write — that is the resource saving for minor fixes.
  */
 
+import { queueContentEditPush } from "./push";
 import { DEFAULT_COHORT } from "./tenant";
 
 export type EditField =
@@ -356,6 +357,14 @@ export async function recordContentEditEvent(
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(...values).run();
     }
+    // Corrections push too (one per pack per day, same slice as the
+    // feed row) — best-effort inside the same guard as the row.
+    await queueContentEditPush(env, {
+      packUid: input.packUid,
+      packTitle: input.packTitle,
+      cohortId: editCohort(env),
+      semesterId: editSemester(env),
+    }).catch(() => {});
     await env.DB.prepare(
       `DELETE FROM content_edit_events
         WHERE id <= (SELECT COALESCE(MAX(id), 0) - ${MAX_STORED_EVENTS} FROM content_edit_events)`,

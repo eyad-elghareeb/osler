@@ -210,7 +210,7 @@ import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type Vital
 import { validGatewayBaseUrl, validWebhookUrl, webhookSubscribes } from "./webhook-url";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
-import { fanOut, isPushEndpoint, parsePushPreferenceFlags, pushConfigured, pushCopy, readPushConfigState, readPushTestState, upsertPushPreferences } from "./push";
+import { fanOut, isPushEndpoint, parsePushPreferenceFlags, pushConfigured, pushCopy, queueAnnouncementPush, readPushConfigState, readPushTestState, upsertPushPreferences } from "./push";
 import { adminPushAudienceKinds, isAdminPushAudience, notifyAdmins, parseAdminPushToggles, readAdminPushPreferences, upsertAdminPushPreferences, type AdminPushEvent, type AdminPushNotifyInput } from "./admin-push";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
 import { measureR2Bytes } from "./r2-size";
@@ -5086,6 +5086,16 @@ export default {
           session.user.id, at, at,
         ).run();
         clearAnnouncementsRouteMemo(placement.cohortId);
+        // Published announcements also push (Eyad, 2026-12-30), scoped
+        // to the same cohort/semester slice the placement decided; a
+        // scheduled one queues at its publish instant. Drafts never do.
+        if (item.publish) {
+          await queueAnnouncementPush(env, {
+            id, title: item.title, body: item.bodyMd,
+            cohortId: placement.cohortId, semesterId: placement.semesterId,
+            publishAt: item.publishAt,
+          }).catch(() => {});
+        }
         return announce(json({ ok: true, id, cohort: placement.cohortId, semester: placement.semesterId, status: item.publish ? "published" : "draft" }, 201, origin, log));
       }
 

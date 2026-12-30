@@ -1,12 +1,14 @@
 /**
  * Web Push, Worker-side.
  *
- * Two student events only, by Eyad's decision: new content/exam
- * published, and a due-review reminder at a time the student chose
- * (no default). Staff additionally choose per-event admin alerts
- * (ticket, registration, login, semester request) in admin-push.ts,
- * sent immediately through sendPush below. Everything else that could
- * notify stays in-app.
+ * Student events, by Eyad's decision (expanded 2026-12-30: anything
+ * that can push, pushes): new content/exam published, announcements
+ * (manual admin broadcast and cohort/semester), support-ticket
+ * updates, content corrections (one per pack per day), and a
+ * due-review reminder at a time the student chose (no default).
+ * Staff additionally choose per-event admin alerts (ticket,
+ * registration, login, semester request) in admin-push.ts, sent
+ * immediately through sendPush below.
  *
  * The payload is the declarative shape ({web_push:8030, notification})
  * so iOS 18.4+ renders it with no service-worker code; older browsers
@@ -604,16 +606,20 @@ export async function dropExamsPublished(env: PushEnv, examIds: string[]): Promi
   }
 }
 
-export function pushCopy(language: string | null | undefined, kind: "content" | "exam" | "review" | "test", detail: string): { title: string; body: string } {
+export function pushCopy(language: string | null | undefined, kind: "content" | "exam" | "review" | "test" | "ticket" | "content-edit", detail: string): { title: string; body: string } {
   if (language === "ar") {
     if (kind === "content") return { title: "محتوى جديد اتنشر", body: detail };
     if (kind === "exam") return { title: "امتحان جديد اتنشر", body: detail };
     if (kind === "review") return { title: "مراجعات مستحقة", body: `${detail} كارت مستني مراجعة.` };
+    if (kind === "ticket") return { title: "الدعم رد عليك", body: detail };
+    if (kind === "content-edit") return { title: "محتوى اتحدّث", body: detail };
     return { title: "إشعارات Osler شغالة", body: "ده إشعار تجريبي. المحتوى الجديد وتذكير المراجعة هيوصلوا هنا." };
   }
   if (kind === "content") return { title: "New content published", body: detail };
   if (kind === "exam") return { title: "New exam published", body: detail };
   if (kind === "review") return { title: "Reviews due", body: `${detail} cards are waiting for review.` };
+  if (kind === "ticket") return { title: "Support replied", body: detail };
+  if (kind === "content-edit") return { title: "Content updated", body: detail };
   return { title: "Osler notifications are on", body: "This is a test notification. New content and review reminders will arrive here." };
 }
 
@@ -643,6 +649,136 @@ function fanoutBudget(env: PushEnv): { sends: number; ceiling: number } {
     if (Number.isFinite(parsed)) sends = Math.max(0, Math.min(1000, Math.floor(parsed)));
   }
   return { sends, ceiling: workerOpBudget(env) };
+}
+
+
+/** Queue one push event in the shared fan-out shape. Semester-sliced
+ *  events fail closed on a pre-0076 database (no cohort-wide
+ *  fallback); batch-wide/targeted events retry in the old shape.
+ *  Returns whether a row was queued (false = duplicate key, push
+ *  unconfigured, or the insert failed). Best-effort by contract:
+ *  callers never fail their own write because a notification did. */
+async function queuePushEvent(
+  env: PushEnv,
+  event: {
+    key: string; kind: string; title: string; body: string; navigate: string;
+    cohortId?: string | null; semesterId?: string | null; userId?: string | null;
+    at?: number;
+  },
+): Promise<boolean> {
+  if (!pushConfigured(env)) return false;
+  const semesterId = event.semesterId?.trim() || null;
+  const at = event.at ?? now();
+  const binds = [event.key, event.kind, event.title.slice(0, 160), event.body, event.navigate,
+    event.cohortId ?? null, event.userId ?? null];
+  const queued = await env.DB.prepare(
+    "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, cohort_id, user_id, semester_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).bind(...binds, semesterId, at).run().catch(() => null);
+  if (queued) return Number((queued as any).meta?.changes ?? 0) > 0;
+  if (semesterId !== null) return false;
+  const fallback = await env.DB.prepare(
+    "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, cohort_id, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  ).bind(...binds, at).run().catch(() => null);
+  return Number((fallback as any)?.meta?.changes ?? 0) > 0;
+}
+
+/** Queue an announcement push (manual admin broadcast/targeted, or a
+ *  cohort/semester announcement). The authored copy travels with the
+ *  event: title is the English (or only) title, body is a small JSON
+ *  carrying both languages so the fan-out can pick per recipient
+ *  without a schema change. A scheduled announcement carries its
+ *  publish instant as created_at, like a future-opening exam, so
+ *  students are told when it appears, not when it was written.
+ *  Deduplicated by announcement id: re-publishing never re-pushes. */
+export async function queueAnnouncementPush(
+  env: PushEnv,
+  event: {
+    id: string; title: string; titleAr?: string | null;
+    body: string; bodyAr?: string | null;
+    cohortId?: string | null; semesterId?: string | null;
+    userId?: string | null; publishAt?: number | null;
+  },
+): Promise<boolean> {
+  const strip = (s: string) => s.replace(/[#>*_`[\]()!]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
+  return queuePushEvent(env, {
+    key: `announcement:${event.id}`,
+    kind: "announcement",
+    title: event.title,
+    body: JSON.stringify({
+      en: strip(event.body),
+      ...(event.bodyAr?.trim() ? { ar: strip(event.bodyAr) } : {}),
+      ...(event.titleAr?.trim() ? { titleAr: event.titleAr.trim().slice(0, 160) } : {}),
+    }),
+    navigate: "/",
+    cohortId: event.cohortId ?? null,
+    semesterId: event.semesterId ?? null,
+    userId: event.userId ?? null,
+    at: Math.max(now(), Number(event.publishAt) || 0),
+  });
+}
+
+/** Queue a support-ticket update push to the ticket's owner. Only
+ *  the subject travels (never the reply text) so a lock screen shows
+ *  what it is about without leaking the conversation. Deduplicated
+ *  by ticket + version: one push per admin update, retries free. */
+export async function queueTicketPush(
+  env: PushEnv,
+  event: { ticketId: string; version: number; userId: string; subject: string },
+): Promise<boolean> {
+  return queuePushEvent(env, {
+    key: `ticket:${event.ticketId}:${event.version}`,
+    kind: "ticket",
+    title: "Support update",
+    body: event.subject.slice(0, 160),
+    navigate: "/",
+    userId: event.userId,
+  });
+}
+
+/** Queue a content-correction push. One per pack per day: an admin
+ *  fixing twenty questions in an afternoon is one notification, not
+ *  twenty. Scoped to the pack's cohort/semester slice. */
+export async function queueContentEditPush(
+  env: PushEnv,
+  event: { packUid: string; packTitle: string; cohortId?: string | null; semesterId?: string | null },
+): Promise<boolean> {
+  const day = new Date(now()).toISOString().slice(0, 10);
+  return queuePushEvent(env, {
+    key: `content-edit:${event.packUid}:${day}`,
+    kind: "content-edit",
+    title: "Content updated",
+    body: event.packTitle.slice(0, 160),
+    navigate: `/qbank/?uid=${encodeURIComponent(event.packUid)}`,
+    cohortId: event.cohortId ?? null,
+    semesterId: event.semesterId ?? null,
+  });
+}
+
+/** The copy one recipient actually sees for a queued event.
+ *  Announcements carry authored copy in both languages (JSON in
+ *  body); every other kind localizes its fixed title around the
+ *  stored detail. Never empty: declarative Web Push must not be
+ *  silent. */
+export function eventPushCopy(
+  event: { kind: string; title: string; body: string },
+  language: string | null | undefined,
+): { title: string; body: string } {
+  if (event.kind === "announcement") {
+    try {
+      const parsed = JSON.parse(event.body) as { en?: string; ar?: string; titleAr?: string };
+      if (language === "ar" && (parsed.titleAr || parsed.ar)) {
+        return { title: parsed.titleAr || event.title, body: parsed.ar || parsed.en || event.title };
+      }
+      return { title: event.title, body: parsed.en || parsed.ar || event.title };
+    } catch {
+      return { title: event.title, body: event.body || event.title };
+    }
+  }
+  if (event.kind === "ticket" || event.kind === "content-edit") {
+    return pushCopy(language, event.kind, event.body);
+  }
+  if (event.kind === "review") return pushCopy(language, "review", event.body);
+  return pushCopy(language, event.kind === "exam" ? "exam" : "content", event.body);
 }
 
 interface PushLedger { used: number; ceiling: number }
@@ -988,9 +1124,7 @@ export async function runPushCron(
       if (page.length === 0) { completed = true; break; }
       const goneIds: string[] = [];
       for (const sub of page) {
-        const copy = event.kind === "review"
-          ? pushCopy(sub.language, "review", event.body)
-          : pushCopy(sub.language, event.kind === "exam" ? "exam" : "content", event.body);
+        const copy = eventPushCopy(event, sub.language);
         ledger.used += 1;
         const result = await sendPush(env, sub, { title: copy.title, body: copy.body, navigate: event.navigate });
         budget -= 1;

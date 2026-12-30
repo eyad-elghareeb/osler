@@ -112,6 +112,11 @@ export const contentApi = {
    *  binary assets. */
   uploadFile:      (key: string, body: string)   => req<{ ok: boolean; key: string }>("/v1/admin/content/upload-file", "POST", { key, body }),
 
+  /** Queue the manual announcement as a push event too (the in-app
+   *  copy lives in R2; the server resolves a targeted username). */
+  announcementPush: (entry: { id: string; title: string; titleAr?: string; body: string; bodyAr?: string; targetUsername?: string }) =>
+    req<{ ok: boolean; queued: boolean }>("/v1/admin/notifications/push", "POST", entry),
+
   /** Upload a file, choosing the transport by size.
    *
    *  Small files keep the original single-request JSON path — one round trip,
