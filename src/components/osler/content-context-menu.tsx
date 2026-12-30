@@ -550,6 +550,7 @@ export function ContentContextMenu() {
             transformOrigin: rtl ? "top right" : "top left",
           }}
           role="dialog"
+          aria-modal="false"
           aria-label={t("contextMenu.translate")}
           onContextMenu={(e) => e.preventDefault()}
         >
