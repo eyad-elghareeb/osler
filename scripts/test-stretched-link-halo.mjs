@@ -24,7 +24,7 @@ const check = (ok, label) => {
 };
 
 check(
-  /button\.osler-stretched-link\s*\{\s*position:\s*static;/.test(css),
+  /button\.osler-stretched-link:not\(\.fixed\):not\(\.absolute\):not\(\.sticky\)\s*\{\s*position:\s*static;/.test(css),
   "globals.css restores static positioning for stretched-link buttons",
 );
 check(
