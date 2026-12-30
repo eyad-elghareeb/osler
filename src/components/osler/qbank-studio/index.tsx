@@ -43,6 +43,8 @@ import { routeFor, useOslerRouter } from "@/lib/osler/navigation";
 import { markSessionDismissed, isSessionDismissed, clearSessionDismissed } from "@/components/osler/resume-session-dialog";
 import { queueChoiceStat, flushQuestionStats, type QuestionChoiceStats } from "@/lib/osler/question-stats";
 import { useQuestionStats } from "@/hooks/use-question-stats";
+import { useCalculatorInstall } from "@/components/osler/plugins/calculator-install";
+import { openCalculatorWidget } from "@/components/osler/plugins/calculator-widget";
 import { loadActiveExam, saveActiveExam, clearActiveExam, examSessionFromState, examSessionToState, examAnswersFromSession, type ActiveExamState } from "@/lib/osler/exams";
 import { answerD1Question, fetchExamAttemptResult, saveExamProgress, submitExamAttempt, CloudApiError } from "@/lib/osler/cloud";
 import { classifyExamWriteFailure } from "@/lib/osler/exam-write-outcome";
@@ -970,6 +972,17 @@ export function QBankStudio({
 
   // Tools state (calculator, lab values, article modal, AI, quiz settings, notes)
   const [calculatorOpen, setCalculatorOpen] = React.useState(false);
+  // Installed scientific-calculator plugin: the session calculator
+  // button opens its floating widget instead of the built-in modal.
+  const calculatorInstall = useCalculatorInstall();
+  const toggleCalculator = React.useCallback(() => {
+    if (calculatorInstall) {
+      setCalculatorOpen(false);
+      openCalculatorWidget();
+    } else {
+      setCalculatorOpen((o) => !o);
+    }
+  }, [calculatorInstall]);
   // Retake resolution popup — pending deep-link retake awaiting the user's
   // override/accumulate choice. The pool is prebuilt (source packs already
   // loaded); confirming applies the chosen predicate and starts the session.
@@ -2012,7 +2025,7 @@ export function QBankStudio({
           navOpenMobile={navOpenMobile}
           articleTree={articleTree ?? []}
           articlesLoading={articleTree === null}
-          onToggleCalculator={() => setCalculatorOpen((o) => !o)}
+          onToggleCalculator={toggleCalculator}
           onToggleLabValues={() => setLabValuesOpen((o) => !o)}
           onToggleAiAssistant={() => setAiAssistantOpen((o) => !o)}
           onToggleQuizSettings={() => setQuizSettingsOpen((o) => !o)}

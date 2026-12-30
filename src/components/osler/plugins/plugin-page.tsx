@@ -17,8 +17,12 @@ import { getPluginsState } from "@/lib/osler/plugins/api";
 import { localizedText } from "@/lib/osler/plugins/surfaces";
 import type { PluginPage as PluginPageData } from "@/lib/osler/plugins/types";
 import { haptic } from "@/lib/osler/native";
+import { CALCULATOR_PLUGIN_ID } from "@/lib/osler/plugins/calculator";
+import { CalculatorSurface } from "@/components/osler/plugins/calculator-surface";
+import { useCalculatorInstall } from "@/components/osler/plugins/calculator-install";
 
 export function PluginPageView() {
+  const calculatorInstall = useCalculatorInstall();
   const params = useSearchParams();
   const pluginId = params.get("plugin") ?? "";
   const pageId = params.get("page") ?? "";
@@ -44,6 +48,18 @@ export function PluginPageView() {
       .finally(() => { if (alive) setLoaded(true); });
     return () => { alive = false; };
   }, [pluginId, pageId, lang]);
+
+  // The scientific calculator's page is the calculator body itself,
+  // not declarative blocks (host surface, like Excalidraw in Notes).
+  if (pluginId === CALCULATOR_PLUGIN_ID && calculatorInstall) {
+    return (
+      <div className="flex flex-1 min-h-0 items-start justify-center overflow-y-auto p-4">
+        <div className="w-full max-w-[min(380px,92vw)] drop-shadow-[0_24px_40px_rgba(0,0,0,.45)]">
+          <CalculatorSurface settings={calculatorInstall.settings} autoFocus />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="osler-page flex-1 min-h-0">

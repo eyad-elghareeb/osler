@@ -48,6 +48,7 @@ import { useToast } from "@/hooks/use-toast";
 import { CALLOUT_DEFAULT_TITLES, parseCalloutMarker } from "@/lib/osler/callouts";
 import { CALLOUT_MENU_TYPES, calloutIconSvg } from "@/lib/osler/callout-icons";
 import { sanitizeMarkdownLinks } from "@/lib/osler/markdown-sanitize";
+import { registerNoteInsert } from "@/lib/osler/note-insert";
 import {
   uploadImageForEditor,
   resolveImageForPreview,
@@ -645,6 +646,19 @@ export function MilkdownEditor({
   const registerCrepe = React.useCallback((crepe: Crepe | null) => {
     crepeRef.current = crepe;
   }, []);
+
+  // Offer insert-at-cursor to host surfaces outside the editor (the
+  // scientific calculator's "insert into note"). Read-only editors
+  // never register, so insert stays unavailable there.
+  React.useEffect(() => {
+    if (readOnly) return;
+    return registerNoteInsert((text) => {
+      const crepe = crepeRef.current;
+      if (!crepe) return false;
+      crepe.editor.action(insert(text));
+      return true;
+    });
+  }, [readOnly]);
 
   React.useEffect(() => {
     return () => {

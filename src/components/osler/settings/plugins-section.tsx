@@ -19,6 +19,8 @@ import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { notes as notesStore } from "@/lib/osler/storage";
 import { EXCALIDRAW_PLUGIN_ID } from "@/lib/osler/plugins/excalidraw-scene";
+import { CALCULATOR_PLUGIN_ID, clearStoredFirmware } from "@/lib/osler/plugins/calculator";
+import { CalculatorSettingsSection } from "@/components/osler/plugins/calculator-settings";
 import {
   addPluginSource,
   applyPluginUpdate,
@@ -369,12 +371,17 @@ export function PluginsSettingsSection() {
             confirmUninstall={confirmUninstall === install.pluginId}
             uninstallWarning={install.pluginId === EXCALIDRAW_PLUGIN_ID && drawingCount !== null
               ? t("plugins.uninstallDrawingWarn", { n: drawingCount })
-              : undefined}
+              : install.pluginId === CALCULATOR_PLUGIN_ID
+                ? t("sciCalc.uninstallWarn")
+                : undefined}
             onConfirmUninstall={() => setConfirmUninstall(install.pluginId)}
             onCancelUninstall={() => setConfirmUninstall(null)}
             onToggle={(enabled) => void act(`toggle-${install.pluginId}`, () => setPluginEnabled(install.pluginId, enabled))}
             onUninstall={() => void act(`uninstall-${install.pluginId}`, async () => {
               await uninstallPlugin(install.pluginId);
+              // The calculator firmware lives only in this browser;
+              // uninstall deletes it here too.
+              if (install.pluginId === CALCULATOR_PLUGIN_ID) await clearStoredFirmware();
               setConfirmUninstall(null);
             })}
             onCheckUpdate={() => void act(`update-${install.pluginId}`, async () => {
@@ -884,6 +891,8 @@ function InstalledPlugin(props: {
           ) : null}
         </div>
       ) : null}
+
+      {install.pluginId === CALCULATOR_PLUGIN_ID ? <CalculatorSettingsSection /> : null}
 
       {manifest.contributes.settings.length ? (
         <div className="space-y-2">

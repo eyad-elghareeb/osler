@@ -98,6 +98,7 @@ export function pluginPageHref(pluginId: string, pageId: string): string {
 }
 
 export type SurfaceRunResult =
+  | { kind: "widget"; target: string }
   | { kind: "page"; href: string; pluginId: string; pageId: string }
   | { kind: "link"; href: string }
   | { kind: "webhook"; queued: number }
@@ -125,6 +126,9 @@ export async function runSurfaceAction(
     ...(options.packUid ? { packUid: options.packUid } : {}),
     ...(options.questionRef ? { questionRef: options.questionRef } : {}),
   }, options.confirm === true);
+  if (result?.kind === "widget" && typeof result.target === "string") {
+    return { kind: "widget", target: result.target };
+  }
   if (result?.kind === "page" && typeof result.target === "string") {
     return { kind: "page", href: pluginPageHref(pluginId, result.target), pluginId, pageId: result.target };
   }
