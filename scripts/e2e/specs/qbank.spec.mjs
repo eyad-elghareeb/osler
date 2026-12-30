@@ -378,6 +378,112 @@ async function waitForIdsCardTerminal(card, { budgetMs = 25_000, label = "the Bu
   );
 }
 
+/**
+ * The Review tab's dynamic load must not move the student's place.
+ *
+ * Rows mount in chunks as the sentinel scrolls into range. The scroll
+ * effect used to follow the cursor on every window growth, so a student
+ * who had clicked/keyboarded to a row and then scrolled down was yanked
+ * back to that row the moment the next chunk mounted — a flicker that
+ * only happened sometimes (only once the cursor had moved). The fixture
+ * pack ships two questions, far under one chunk, so this flow serves a
+ * 240-question pack of its own: click row 2, scroll to the end of the
+ * rendered chunk, and the chunk that mounts must leave the viewport
+ * where the student put it. End must still land on the last row, which
+ * is the growth the pending-scroll path exists for.
+ */
+function reviewChunkOverrides() {
+  const questions = Array.from({ length: 240 }, (_, i) => ({
+    id: `q-${i + 1}`,
+    question: `Review question ${i + 1}: which finding best fits this ordinary clinical stem number ${i + 1}?`,
+    choices: [`Correct option ${i + 1}`, "Distractor one", "Distractor two", "Distractor three"],
+    correct: 0,
+    explanation: `Explanation ${i + 1}: the correct option fits because the stem points to it directly.`,
+  }));
+  const json = (route, body) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+  return {
+    "/v1/content-manifests/qbank/manifest.json": (route) => json(route, {
+      type: "qbank",
+      items: [{
+        uid: "quiz-ui-fixture", title: "UI Fixture", type: "quiz", path: "ui-fixture/",
+        files: ["questions.json"], images: [], items: [], packCount: 1,
+        questionCount: questions.length, itemCount: questions.length, tags: [], reviewWeight: 3,
+      }],
+    }),
+    "/v1/content/qbank/ui-fixture/questions.json": (route) =>
+      json(route, { type: "quiz", title: "UI Fixture", questions }),
+  };
+}
+
+const reviewDynamicLoadFlow = {
+  name: "review dynamic load keeps the student's place, End still lands",
+  covers: ["/qbank"],
+  role: "student",
+  route: "/qbank",
+  overrides: reviewChunkOverrides(),
+  async run({ page }) {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`${BASE}/qbank/?tab=review`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+    const rows = () => page.evaluate(() =>
+      [...document.querySelectorAll('[data-walkthrough="qbank-review"] li')]
+        .filter((li) => li.querySelector("[data-qid-chip]")).length);
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('[data-walkthrough="qbank-review"] li')]
+        .filter((li) => li.querySelector("[data-qid-chip]")).length >= 60,
+    null, { timeout: 60_000 });
+    const initial = await rows();
+    if (initial >= 240) throw new Error(`the review list mounted all ${initial} rows at once, so no dynamic load was tested`);
+    // Move the cursor off row 1, then scroll to the end of the chunk.
+    await page.evaluate(() => {
+      const list = [...document.querySelectorAll('[data-walkthrough="qbank-review"] li')]
+        .filter((li) => li.querySelector("[data-qid-chip]"));
+      list[1].click();
+    });
+    await page.waitForTimeout(300);
+    await page.evaluate(() => {
+      const scroller = [...document.querySelectorAll('[data-walkthrough="qbank-review"] div')]
+        .find((d) => d.scrollHeight > d.clientHeight + 100 && getComputedStyle(d).overflowY === "auto");
+      scroller.scrollTop = scroller.scrollHeight;
+    });
+    await page.waitForFunction((before) =>
+      [...document.querySelectorAll('[data-walkthrough="qbank-review"] li')]
+        .filter((li) => li.querySelector("[data-qid-chip]")).length > before,
+    initial, { timeout: 30_000 });
+    await page.waitForTimeout(700);
+    const after = await page.evaluate(() => {
+      const scroller = [...document.querySelectorAll('[data-walkthrough="qbank-review"] div')]
+        .find((d) => d.scrollHeight > d.clientHeight + 100 && getComputedStyle(d).overflowY === "auto");
+      const list = [...document.querySelectorAll('[data-walkthrough="qbank-review"] li')]
+        .filter((li) => li.querySelector("[data-qid-chip]"));
+      const box = scroller.getBoundingClientRect();
+      return {
+        rows: list.length,
+        scrollTop: Math.round(scroller.scrollTop),
+        firstVisible: list.findIndex((li) => li.getBoundingClientRect().bottom > box.top + 40) + 1,
+        active: list.findIndex((li) => li.getAttribute("aria-current")) + 1,
+      };
+    });
+    const shot = "/tmp/e2e-ui-shots/qbank-review-dynamic-load.png";
+    await page.screenshot({ path: shot }).catch(() => {});
+    if (after.active !== 2 || after.firstVisible < 30 || after.scrollTop < 1000) {
+      throw new Error(
+        `dynamic load moved the student: rows ${initial}->${after.rows}, scrollTop ${after.scrollTop}, ` +
+        `first visible row ${after.firstVisible}, cursor row ${after.active} (screenshot ${shot})`,
+      );
+    }
+    await page.keyboard.press("End");
+    await page.waitForFunction(() => {
+      const list = [...document.querySelectorAll('[data-walkthrough="qbank-review"] li')]
+        .filter((li) => li.querySelector("[data-qid-chip]"));
+      const active = list.find((li) => li.getAttribute("aria-current"));
+      if (!active || list.indexOf(active) !== list.length - 1) return false;
+      const r = active.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= innerHeight + 4;
+    }, null, { timeout: 30_000 });
+    return `chunk ${initial}->${after.rows} rows kept scrollTop ${after.scrollTop} (first visible ${after.firstVisible}, cursor 2); End landed on row 240; ${shot}`;
+  },
+};
+
 export const qbankSpec = {
   name: "qbank",
   role: "student",
@@ -598,6 +704,7 @@ export const qbankSpec = {
       },
     },
     tabStripFlow,
+    reviewDynamicLoadFlow,
     {
       name: "the hub lists the packs the instance ships",
       covers: ["/qbank"],

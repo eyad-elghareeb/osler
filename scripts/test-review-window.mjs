@@ -129,6 +129,18 @@ check("review tab windows its groups", tab.includes("windowGroups("));
 check("scrolling grows the window (IntersectionObserver sentinel)", tab.includes("IntersectionObserver"));
 check("rows skip offscreen layout (content-visibility)", tab.includes("content-visibility:auto"));
 check("rows are memoized so a cursor move re-renders two rows, not 1400", /React\.memo|memo\(/.test(tab));
+// Dynamic-load flicker: growing the window (sentinel scroll / Show more)
+// must not scroll back to wherever the cursor was left. Only a cursor
+// move records a pending scroll, and mounting the row spends it once —
+// that pending path is also what lets End land past the window.
+check(
+  "chunk growth alone never scrolls back to the cursor",
+  /cursor !== lastCursor\.current/.test(tab) && tab.includes("pendingScroll.current = flat[cursor]?.key"),
+);
+check(
+  "a pending cursor scroll is spent exactly once, when its row mounts",
+  /pendingScroll\.current = null;\s*\n\s*node\.scrollIntoView/.test(tab),
+);
 check(
   "display text is derived per rendered row, not for every question upfront",
   !/rows: ReviewRow\[\] = ranked\.map/.test(tab) || !tab.includes("explanation: cramPlainText"),
