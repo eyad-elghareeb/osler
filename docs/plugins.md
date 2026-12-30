@@ -219,7 +219,7 @@ audit-logged (settings audit records keys only, never values/secrets).
 | `POST /v1/plugins/:id/check-update` | → `{updateAvailable, applied?, version?, addedPermissions?, reasons?}` |
 | `POST /v1/plugins/:id/apply-update` | `{acceptedPermissions[], confirmUpdate: true}` → `{install}`; `409 no_pending_update`, `400 permissions_not_accepted` / `confirm_update_required{reasons}` |
 | `POST /v1/plugins/:id/reject-update` | → `{install}` (keeps current version) |
-| `PUT /v1/plugins/:id/settings` | `{values}` → `{install}`. Type/select/length (≤4096) checked per field; `null` clears; secrets encrypted, never returned. Blocked when plugins disabled/revoked/trust disallowed; allowed while the install itself is disabled |
+| `PUT /v1/plugins/:id/settings` | `{values}` → `{install}`. Type/select/length (≤4096) and declared number ranges (`min`/`max`/`step`, number fields only) checked per field; `null` clears; secrets encrypted, never returned. Blocked when plugins disabled/revoked/trust disallowed; allowed while the install itself is disabled |
 | `GET/PUT/DELETE /v1/plugins/:id/data/:key` | PUT `{value}` → `{key, bytes}`. Key ≤256 chars, value ≤64 KiB, total ≤ manifest quota (`413 plugin_quota_exceeded` / `data_value_too_large`). PUT needs effective-enabled; GET/DELETE work while disabled. Client wrappers: `getPluginData/putPluginData/deletePluginData` in `src/lib/osler/plugins/api.ts` |
 | `GET /v1/plugins/:id/pages/:pageId` | → `{pluginId, page}` (effective-enabled only) |
 | `POST /v1/plugins/:id/actions/:actionId` | `{context?, confirm?}` → `{kind, target}` or `{kind:"webhook", queued}`; `400 confirm_required` for destructive without confirm |

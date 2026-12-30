@@ -85,7 +85,10 @@
               "type": { "enum": ["text", "number", "boolean", "select", "secret"] },
               "label": { "$ref": "#/$defs/localized" },
               "description": { "$ref": "#/$defs/localized" },
-              "default": { "type": ["string", "number", "boolean"], "description": "Forbidden on secret fields." },
+              "default": { "type": ["string", "number", "boolean"], "description": "Forbidden on secret fields. Number defaults must be within min/max when declared." },
+              "min": { "type": "number", "description": "Number settings only: smallest value the host accepts on save." },
+              "max": { "type": "number", "description": "Number settings only: largest value the host accepts on save." },
+              "step": { "type": "number", "exclusiveMinimum": 0, "description": "Number settings only: input step." },
               "options": {
                 "type": "array", "maxItems": 50,
                 "items": { "type": "object", "required": ["value", "label"], "properties": { "value": { "type": "string" }, "label": { "$ref": "#/$defs/localized" } } }

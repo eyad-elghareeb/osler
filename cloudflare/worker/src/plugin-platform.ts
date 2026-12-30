@@ -98,6 +98,10 @@ export interface PluginSettingField {
   description?: LocalizedText;
   default?: string | number | boolean;
   options?: Array<{ value: string; label: LocalizedText }>;
+  /** Number fields only: the range the host enforces on save. */
+  min?: number;
+  max?: number;
+  step?: number;
 }
 
 export interface PluginManifest {
@@ -563,6 +567,23 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
             errors.push(`contributes.settings[${i}].default must be one of its options`);
           }
         }
+
+        const hasRange = entry.min !== undefined || entry.max !== undefined || entry.step !== undefined;
+        if (hasRange && type !== "number") {
+          errors.push(`contributes.settings[${i}] range (min/max/step) is only number settings`);
+        }
+        const rangeNum = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+        const min = rangeNum(entry.min);
+        const max = rangeNum(entry.max);
+        const step = rangeNum(entry.step);
+        if (entry.min !== undefined && min === undefined) errors.push(`contributes.settings[${i}].min must be a finite number`);
+        if (entry.max !== undefined && max === undefined) errors.push(`contributes.settings[${i}].max must be a finite number`);
+        if (entry.step !== undefined && (step === undefined || step <= 0)) errors.push(`contributes.settings[${i}].step must be positive`);
+        if (min !== undefined && max !== undefined && min > max) errors.push(`contributes.settings[${i}].min must not exceed max`);
+        if (type === "number" && typeof entry.default === "number" &&
+            ((min !== undefined && entry.default < min) || (max !== undefined && entry.default > max))) {
+          errors.push(`contributes.settings[${i}].default must be within min/max`);
+        }
         settings.push({
           key,
           type: type ?? "text",
@@ -577,6 +598,7 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
                 label: localized(option.label, `contributes.settings[${i}].options[${j}].label`, errors),
               }))
             : undefined,
+          min, max, step,
         });
       });
     }
@@ -903,10 +925,10 @@ export const OFFICIAL_PLUGINS: PluginManifest[] = [
       pages: [],
       exporters: [],
       settings: [
-        { key: "focusMinutes", type: "number", label: { en: "Focus minutes", ar: "دقائق التركيز" }, default: 25 },
-        { key: "breakMinutes", type: "number", label: { en: "Break minutes", ar: "دقائق الراحة" }, default: 5 },
-        { key: "longBreakMinutes", type: "number", label: { en: "Long break minutes", ar: "دقائق الراحة الطويلة" }, default: 15 },
-        { key: "cyclesBeforeLong", type: "number", label: { en: "Focus sessions before a long break", ar: "جلسات التركيز قبل الراحة الطويلة" }, default: 4 },
+        { key: "focusMinutes", type: "number", label: { en: "Focus minutes", ar: "دقائق التركيز" }, default: 25, min: 1, max: 180, step: 1 },
+        { key: "breakMinutes", type: "number", label: { en: "Break minutes", ar: "دقائق الراحة" }, default: 5, min: 1, max: 180, step: 1 },
+        { key: "longBreakMinutes", type: "number", label: { en: "Long break minutes", ar: "دقائق الراحة الطويلة" }, default: 15, min: 1, max: 180, step: 1 },
+        { key: "cyclesBeforeLong", type: "number", label: { en: "Focus sessions before a long break", ar: "جلسات التركيز قبل الراحة الطويلة" }, default: 4, min: 1, max: 12, step: 1 },
         { key: "notify", type: "boolean", label: { en: "Notify when a phase ends", ar: "نبّهني لما المرحلة تخلص" }, default: true },
       ],
       webhookEvents: [],

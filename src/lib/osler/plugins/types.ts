@@ -35,6 +35,9 @@ export interface PluginSettingField {
   description?: LocalizedText;
   default?: string | number | boolean;
   options?: Array<{ value: string; label: LocalizedText }>;
+  min?: number;
+  max?: number;
+  step?: number;
 }
 
 export interface PluginManifest {

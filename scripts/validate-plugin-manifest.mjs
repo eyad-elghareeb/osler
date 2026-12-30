@@ -220,6 +220,23 @@ export function validateManifest(m) {
           errors.push(`contributes.settings[${i}].default must be one of its options`);
         }
       }
+
+        const hasRange = entry.min !== undefined || entry.max !== undefined || entry.step !== undefined;
+        if (hasRange && type !== "number") {
+          errors.push(`contributes.settings[${i}] range (min/max/step) is only number settings`);
+        }
+        const rangeNum = (v) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+        const min = rangeNum(entry.min);
+        const max = rangeNum(entry.max);
+        const step = rangeNum(entry.step);
+        if (entry.min !== undefined && min === undefined) errors.push(`contributes.settings[${i}].min must be a finite number`);
+        if (entry.max !== undefined && max === undefined) errors.push(`contributes.settings[${i}].max must be a finite number`);
+        if (entry.step !== undefined && (step === undefined || step <= 0)) errors.push(`contributes.settings[${i}].step must be positive`);
+        if (min !== undefined && max !== undefined && min > max) errors.push(`contributes.settings[${i}].min must not exceed max`);
+        if (type === "number" && typeof entry.default === "number" &&
+            ((min !== undefined && entry.default < min) || (max !== undefined && entry.default > max))) {
+          errors.push(`contributes.settings[${i}].default must be within min/max`);
+        }
       localized(entry.label, `contributes.settings[${i}].label`, errors);
       optionalLocalized(entry.description, `contributes.settings[${i}].description`, errors);
       if (Array.isArray(entry.options)) entry.options.slice(0, 50).filter(isRecord).forEach((option, j) =>
