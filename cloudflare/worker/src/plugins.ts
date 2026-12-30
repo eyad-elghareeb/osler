@@ -6,7 +6,7 @@
  * a batch admin has no plugin switch), and no plugin code ever runs here.
  */
 import { auditLog } from "./audit";
-import { decryptField, encryptField, hmac, id, now } from "./core";
+import { decryptField, encryptField, hmac, id, now, safeDecodePathSegment } from "./core";
 import type { Env, Logger, Session } from "./env";
 import { bodyFallback, json, readJson } from "./http";
 import {
@@ -572,7 +572,7 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     return json({ ok: true, source: { id: inserted?.id ?? sourceId, url: sourceUrl, name, official: false }, plugins, catalogErrors: catalog.errors }, 201, origin, log);
   }
   if (request.method === "DELETE" && path.startsWith("/v1/plugins/sources/")) {
-    const sourceId = decodeURIComponent(path.slice("/v1/plugins/sources/".length));
+    const sourceId = safeDecodePathSegment(path.slice("/v1/plugins/sources/".length));
     const deleted = await env.DB.prepare("DELETE FROM plugin_sources WHERE id = ? AND user_id = ?")
       .bind(sourceId, userId).run();
     if (!deleted.meta.changes) return json({ error: "Not found" }, 404, origin, log);
@@ -685,7 +685,7 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
 
   const installMatch = /^\/v1\/plugins\/([^/]+)(?:\/(.*))?$/.exec(path);
   if (!installMatch) return json({ error: "Not found" }, 404, origin, log);
-  const pluginId = decodeURIComponent(installMatch[1]);
+  const pluginId = safeDecodePathSegment(installMatch[1]);
   const rest = installMatch[2] ?? "";
   const row = await getInstall(env, userId, pluginId);
   if (!row) return json({ error: "Not found" }, 404, origin, log);
@@ -843,7 +843,7 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
   const dataMatch = /^data\/(.+)$/.exec(rest);
   if (dataMatch) {
     if (!consentedPermissions(row).includes("plugin.data")) return json({ error: "Not found" }, 404, origin, log);
-    const key = decodeURIComponent(dataMatch[1]);
+    const key = safeDecodePathSegment(dataMatch[1]);
     if (!key || key.length > 256) return json({ error: "Invalid data key" }, 400, origin, log);
     if (request.method === "GET") {
       const found = await env.DB.prepare("SELECT value_json FROM plugin_data WHERE install_id = ? AND user_id = ? AND key = ?")
@@ -885,7 +885,7 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
   const pageMatch = /^pages\/([^/]+)$/.exec(rest);
   if (request.method === "GET" && pageMatch) {
     if (!view.effectiveEnabled) return json({ error: "Not found" }, 404, origin, log);
-    const page = manifest.contributes.pages.find((candidate) => candidate.id === decodeURIComponent(pageMatch[1]));
+    const page = manifest.contributes.pages.find((candidate) => candidate.id === safeDecodePathSegment(pageMatch[1]));
     if (!page) return json({ error: "Not found" }, 404, origin, log);
     return json({ ok: true, pluginId, page }, 200, origin, log);
   }
@@ -895,7 +895,7 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
   const actionMatch = /^actions\/([^/]+)$/.exec(rest);
   if (request.method === "POST" && actionMatch) {
     if (!view.effectiveEnabled) return json({ error: "Not found" }, 404, origin, log);
-    const action = manifest.contributes.actions.find((candidate) => candidate.id === decodeURIComponent(actionMatch[1]));
+    const action = manifest.contributes.actions.find((candidate) => candidate.id === safeDecodePathSegment(actionMatch[1]));
     if (!action) return json({ error: "Not found" }, 404, origin, log);
     const input = await body();
     if (action.destructive && input?.confirm !== true) {
@@ -968,17 +968,22 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
   }
   const webhookMatch = /^webhooks\/([^/]+)(?:\/(test))?$/.exec(rest);
   if (webhookMatch && request.method === "DELETE" && !webhookMatch[2]) {
-    const webhookId = decodeURIComponent(webhookMatch[1]);
-    await env.DB.batch([
-      env.DB.prepare("DELETE FROM plugin_deliveries WHERE webhook_id = ? AND user_id = ?").bind(webhookId, userId),
-      env.DB.prepare("DELETE FROM plugin_webhooks WHERE id = ? AND install_id = ? AND user_id = ?").bind(webhookId, row.id, userId),
-    ]);
+    const webhookId = safeDecodePathSegment(webhookMatch[1]);
+    // Claim the webhook under this install first: deleting deliveries
+    // by webhook id alone let one plugin wipe another plugin's outbox
+    // (same user), and a missing id answered ok instead of 404.
+    const deleted = await env.DB.prepare(
+      "DELETE FROM plugin_webhooks WHERE id = ? AND install_id = ? AND user_id = ? RETURNING id",
+    ).bind(webhookId, row.id, userId).first<{ id: string }>();
+    if (!deleted) return json({ error: "Not found" }, 404, origin, log);
+    await env.DB.prepare("DELETE FROM plugin_deliveries WHERE webhook_id = ? AND install_id = ? AND user_id = ?")
+      .bind(webhookId, row.id, userId).run();
     await auditLog(env, userId, "plugin_webhook_delete", pluginId, { webhookId }, log);
     return json({ ok: true }, 200, origin, log);
   }
   if (webhookMatch && request.method === "POST" && webhookMatch[2] === "test") {
     if (!view.effectiveEnabled) return refuseDisabled();
-    const webhookId = decodeURIComponent(webhookMatch[1]);
+    const webhookId = safeDecodePathSegment(webhookMatch[1]);
     const hook = await env.DB.prepare("SELECT * FROM plugin_webhooks WHERE id = ? AND install_id = ? AND user_id = ?")
       .bind(webhookId, row.id, userId).first<any>();
     if (!hook) return json({ error: "Not found" }, 404, origin, log);
@@ -999,7 +1004,7 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
   const replayMatch = /^deliveries\/([^/]+)\/replay$/.exec(rest);
   if (replayMatch && request.method === "POST") {
     if (!view.effectiveEnabled) return refuseDisabled();
-    const deliveryId = decodeURIComponent(replayMatch[1]);
+    const deliveryId = safeDecodePathSegment(replayMatch[1]);
     const updated = await env.DB.prepare(
       "UPDATE plugin_deliveries SET status = 'pending', attempts = 0, next_at = ?, last_error = NULL WHERE id = ? AND install_id = ? AND user_id = ?",
     ).bind(now(), deliveryId, row.id, userId).run();
