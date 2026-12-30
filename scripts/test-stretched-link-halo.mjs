@@ -7,7 +7,12 @@
  * opt-out restores the card-sized hit area and static positioning.
  * Without it, most of every QBank/Library card was dead to touch
  * (Eyad, 2026-12-30: clicks needed multiple/long presses).
+ *
+ * CLAIM: source: src/app/globals.css contains the stretched-link
+ * opt-out rules, and every after:inset-0 stretched link under src/
+ * carries .osler-stretched-link in its class list.
  */
+const CLAIM = "source: globals.css opt-out rules and .osler-stretched-link on every stretched-link class list under src/";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
