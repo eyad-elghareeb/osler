@@ -95,6 +95,9 @@ export function buildCspPolicy({ apiUrl = "", invidiousHost = "", imageHosts = [
       "https://0.peerjs.com",
       "wss://0.peerjs.com",
       "wss://broker.emqx.io:8084",
+      // AnkiConnect on the student's own device (official Anki plugin).
+      // Exactly this loopback origin+port — no other local service.
+      "http://127.0.0.1:8765",
     ].join(" ")}`,
     `media-src 'self' blob: ${workerAssets.join(" ")}`,
     `frame-src ${frame.join(" ")}`,

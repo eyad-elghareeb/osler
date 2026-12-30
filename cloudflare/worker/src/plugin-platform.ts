@@ -89,6 +89,19 @@ export const PLUGIN_EVENTS = [
 ] as const;
 export type PluginEvent = (typeof PLUGIN_EVENTS)[number];
 
+/** Declared in the schema so manifests written today keep their shape,
+ *  but nothing consumes them yet. A community manifest requesting one is
+ *  refused at validation: consent must never be collected for a
+ *  capability the host cannot honour (or audit). Official manifests
+ *  are held to the same rule; the allowance exists only so legacy
+ *  stored installs are stripped on read instead of quarantined. */
+export const DECLARED_ONLY_PERMISSIONS: readonly PluginPermission[] = [
+  "export.content", "import.content", "notifications.send", "ai.provider",
+];
+export const DECLARED_ONLY_EVENTS: readonly PluginEvent[] = [
+  "content.published", "user.registered",
+];
+
 export interface LocalizedText { en: string; ar: string }
 
 export interface PluginAction {
@@ -276,29 +289,57 @@ export function validTimezone(value: unknown): value is string {
 }
 
 function parseAnkiLimits(raw: unknown, base: AnkiExportLimits = DEFAULT_ANKI_LIMITS): AnkiExportLimits {
+  // Absent section inherits; a present-but-corrupt section fails closed
+  // (export off, limits zero) instead of silently restoring defaults
+  // the admin may have deliberately narrowed.
+  if (raw !== undefined && !isRecord(raw)) {
+    return { ...base, enabled: false, freeDaily: 0, freeBatch: 0, paidDaily: 0, paidBatch: 0,
+      batchBytes: 0, imageBytes: 0, imagesPerCard: 0, cardTextBytes: 0 };
+  }
   const r = isRecord(raw) ? raw : {};
+  // A present-but-invalid limit is zero, not the default: a corrupt
+  // stored value must never widen a cap.
+  const limit = (value: unknown, fallback: number, max: number) =>
+    value === undefined ? fallback : boundedInt(value, 0, 0, max);
   return {
-    enabled: typeof r.enabled === "boolean" ? r.enabled : base.enabled,
+    enabled: r.enabled === undefined ? base.enabled : r.enabled === true,
     timezone: validTimezone(r.timezone) ? (r.timezone as string) : base.timezone,
-    freeDaily: boundedInt(r.freeDaily, base.freeDaily, 0, 100_000),
-    freeBatch: boundedInt(r.freeBatch, base.freeBatch, 0, 100_000),
-    paidDaily: boundedInt(r.paidDaily, base.paidDaily, 0, 100_000),
-    paidBatch: boundedInt(r.paidBatch, base.paidBatch, 0, 100_000),
-    batchBytes: boundedInt(r.batchBytes, base.batchBytes, 0, 500 * 1024 * 1024),
-    imageBytes: boundedInt(r.imageBytes, base.imageBytes, 0, 50 * 1024 * 1024),
-    imagesPerCard: boundedInt(r.imagesPerCard, base.imagesPerCard, 0, 100),
-    cardTextBytes: boundedInt(r.cardTextBytes, base.cardTextBytes, 0, 5 * 1024 * 1024),
+    freeDaily: limit(r.freeDaily, base.freeDaily, 100_000),
+    freeBatch: limit(r.freeBatch, base.freeBatch, 100_000),
+    paidDaily: limit(r.paidDaily, base.paidDaily, 100_000),
+    paidBatch: limit(r.paidBatch, base.paidBatch, 100_000),
+    batchBytes: limit(r.batchBytes, base.batchBytes, 500 * 1024 * 1024),
+    imageBytes: limit(r.imageBytes, base.imageBytes, 50 * 1024 * 1024),
+    imagesPerCard: limit(r.imagesPerCard, base.imagesPerCard, 100),
+    cardTextBytes: limit(r.cardTextBytes, base.cardTextBytes, 5 * 1024 * 1024),
   };
 }
 
-/** Lenient read side: a stored document from before a check must keep booting. */
+/**
+ * Read side. Absent fields keep their defaults (a stored document from
+ * before a field existed must keep booting), but a present field of the
+ * wrong type fails closed: governance that cannot be read must never
+ * widen into "everything allowed" — a string `allowedTrust` used to
+ * restore all three trust levels, and a corrupt `revoked` silently
+ * un-revoked every plugin.
+ */
 export function parsePluginSettings(raw: unknown): PluginPlatformSettings {
+  if (raw !== undefined && raw !== null && !isRecord(raw)) {
+    return { ...structuredClone(DEFAULT_PLUGIN_SETTINGS), enabled: false, allowedTrust: [] };
+  }
   const r = isRecord(raw) ? raw : {};
-  const allowedTrust = Array.isArray(r.allowedTrust)
-    ? [...new Set(r.allowedTrust.filter((t): t is PluginTrust => PLUGIN_TRUST_LEVELS.includes(t as PluginTrust)))]
-    : [...DEFAULT_PLUGIN_SETTINGS.allowedTrust];
+  const allowedTrust = r.allowedTrust === undefined
+    ? [...DEFAULT_PLUGIN_SETTINGS.allowedTrust]
+    : Array.isArray(r.allowedTrust)
+      ? [...new Set(r.allowedTrust.filter((t): t is PluginTrust => PLUGIN_TRUST_LEVELS.includes(t as PluginTrust)))]
+      : [];
+  const revokedCorrupt = r.revoked !== undefined
+    && (!Array.isArray(r.revoked) || r.revoked.some((id) => typeof id !== "string"));
   const revoked = Array.isArray(r.revoked)
-    ? [...new Set(r.revoked.filter((id): id is string => typeof id === "string" && id.length <= 128))].slice(0, 500)
+    ? [...new Set(r.revoked
+        .filter((id): id is string => typeof id === "string")
+        .map((id) => id.trim().toLowerCase())
+        .filter((id) => id.length > 0 && id.length <= 128))].slice(0, 500)
     : [];
   const ankiRaw = isRecord(r.anki) ? r.anki : {};
   const overrides: AnkiLimitOverride[] = [];
@@ -321,10 +362,12 @@ export function parsePluginSettings(raw: unknown): PluginPlatformSettings {
     }
   }
   return {
-    enabled: typeof r.enabled === "boolean" ? r.enabled : true,
+    // Present-but-non-boolean `enabled`, or a `revoked` list that cannot
+    // be read, disables plugins rather than guessing the admin meant on.
+    enabled: !revokedCorrupt && (r.enabled === undefined ? true : r.enabled === true),
     allowedTrust,
     revoked,
-    anki: { ...parseAnkiLimits(ankiRaw), overrides },
+    anki: { ...parseAnkiLimits(r.anki), overrides },
   };
 }
 
@@ -370,7 +413,11 @@ export function validatePluginSettings(raw: unknown): { ok: true } | { ok: false
     }
   }
   if (raw.revoked !== undefined) {
-    if (!Array.isArray(raw.revoked) || raw.revoked.length > 500 || raw.revoked.some((id) => typeof id !== "string" || !id || id.length > 128)) {
+    // Ids are stored lowercase; an admin typing OSLER.ANKI means the
+    // same plugin, so validation judges the normalized form parse will
+    // store — and refuses entries that are not plugin ids at all.
+    if (!Array.isArray(raw.revoked) || raw.revoked.length > 500
+      || raw.revoked.some((id) => typeof id !== "string" || !PLUGIN_ID_RE.test(id.trim().toLowerCase()))) {
       errors.push("worker.plugins.revoked must be an array of plugin ids (max 500)");
     }
   }
@@ -420,12 +467,68 @@ const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9._-]{2,127}$/;
 const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 const DOMAIN_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
+/**
+ * Suffixes a declared domain must never BE. Declaring `github.io` (or
+ * `co.uk`) would consent to every tenant/registrant under it, because
+ * host matching allows subdomains of a declared domain. A specific
+ * tenant (`myname.github.io`, `example.co.uk`) is a registrable-looking
+ * domain the consent screen can name exactly, so it stays allowed.
+ * This is a denylist, not the public suffix list — no PSL dependency —
+ * covering the shared-hosting and two-level suffixes a plugin would
+ * plausibly reach for.
+ */
+const PUBLIC_SUFFIX_DENYLIST = new Set([
+  // Two-level public suffixes (a registrable domain needs one more label).
+  "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "net.uk", "sch.uk",
+  "com.au", "net.au", "org.au", "edu.au", "gov.au", "co.nz", "org.nz",
+  "com.br", "com.cn", "com.tw", "com.hk", "com.sg", "com.mx", "com.ar",
+  "com.co", "com.pe", "com.ve", "com.eg", "com.sa", "com.ae", "com.qa",
+  "co.jp", "co.kr", "co.in", "co.za", "co.id", "co.th", "co.il",
+  "com.pl", "com.tr", "com.vn", "com.ph", "com.my", "com.pk", "com.bd",
+  "com.ng", "com.gh", "com.ke", "com.ua", "com.ru",
+  // Shared hosting / tenant platforms.
+  "github.io", "gitlab.io", "githubusercontent.com", "raw.githubusercontent.com",
+  "workers.dev", "pages.dev", "r2.dev", "trycloudflare.com",
+  "netlify.app", "vercel.app", "herokuapp.com", "firebaseapp.com", "web.app",
+  "appspot.com", "azurewebsites.net", "cloudfront.net", "s3.amazonaws.com",
+  "amazonaws.com", "googleapis.com", "blogspot.com", "wordpress.com",
+  "tumblr.com", "ngrok.io", "ngrok-free.app", "replit.app", "repl.co",
+  "glitch.me", "surge.sh", "onrender.com", "fly.dev", "deno.dev",
+  "supabase.co", "streamlit.app", "hf.space", "gradio.live",
+  "pythonanywhere.com", "eu.pythonanywhere.com", "000webhostapp.com",
+  "infinityfreeapp.com", "byethost.com", "weebly.com", "wixsite.com",
+  "squarespace.com", "shopify.com", "myshopify.com", "notion.site",
+  "gitbook.io", "readthedocs.io", "bitbucket.io",
+]);
+
+export function isDeclarableDomain(domain: string): boolean {
+  if (!DOMAIN_RE.test(domain)) return false;
+  if (PUBLIC_SUFFIX_DENYLIST.has(domain)) return false;
+  // A parent of a denylisted suffix (e.g. declaring a bare platform
+  // domain whose tenant suffix sits under it) is just as broad.
+  for (const suffix of PUBLIC_SUFFIX_DENYLIST) {
+    if (suffix.endsWith(`.${domain}`)) return false;
+  }
+  return true;
+}
+
+/** Bidi controls and zero-width characters have no legitimate use in a
+ *  plugin label: they spoof consent text (reversed/overlaid words) and
+ *  split credential-phishing keywords past the settings guard. Strip
+ *  them everywhere manifest text is normalized. */
+const INVISIBLE_TEXT_RE = /[\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+export function stripInvisibleText(value: string): string {
+  return value.replace(INVISIBLE_TEXT_RE, "");
+}
+
 function localized(value: unknown, where: string, errors: string[]): LocalizedText {
-  if (!isRecord(value) || typeof value.en !== "string" || !value.en.trim() || typeof value.ar !== "string" || !value.ar.trim()) {
+  const en = isRecord(value) && typeof value.en === "string" ? stripInvisibleText(value.en).trim() : "";
+  const ar = isRecord(value) && typeof value.ar === "string" ? stripInvisibleText(value.ar).trim() : "";
+  if (!en || !ar) {
     errors.push(`${where} must carry non-empty en and ar text`);
     return { en: "", ar: "" };
   }
-  return { en: value.en.trim().slice(0, 500), ar: value.ar.trim().slice(0, 500) };
+  return { en: en.slice(0, 500), ar: ar.slice(0, 500) };
 }
 
 function optionalLocalized(value: unknown, where: string, errors: string[]): LocalizedText | undefined {
@@ -466,7 +569,14 @@ export function stepAligned(value: number, min: number | undefined, step: number
   return Math.abs(quotient - Math.round(quotient)) < 1e-9;
 }
 
-export function validatePluginManifest(raw: unknown): ManifestVerdict {
+export interface ValidateManifestOptions {
+  /** First-party official catalog only: the webhooks manifest lists
+   *  declared-only events for display. Never set this for a manifest
+   *  that arrived from a source, a local file, or a pending update. */
+  allowDeclaredOnly?: boolean;
+}
+
+export function validatePluginManifest(raw: unknown, options: ValidateManifestOptions = {}): ManifestVerdict {
   if (!isRecord(raw)) return { ok: false, errors: ["manifest must be a JSON object"] };
   const errors: string[] = [];
   const id = typeof raw.id === "string" ? raw.id.trim().toLowerCase() : "";
@@ -476,9 +586,9 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
   if (raw.apiVersion !== PLUGIN_API_VERSION) errors.push(`manifest.apiVersion must be ${PLUGIN_API_VERSION}`);
   const name = localized(raw.name, "manifest.name", errors);
   const description = localized(raw.description, "manifest.description", errors);
-  const author = typeof raw.author === "string" ? raw.author.trim().slice(0, 200) : "";
+  const author = typeof raw.author === "string" ? stripInvisibleText(raw.author).trim().slice(0, 200) : "";
   if (!author) errors.push("manifest.author is required");
-  const license = typeof raw.license === "string" ? raw.license.trim().slice(0, 100) : "";
+  const license = typeof raw.license === "string" ? stripInvisibleText(raw.license).trim().slice(0, 100) : "";
   if (!license) errors.push("manifest.license is required");
   const homepage = httpsUrl(raw.homepage, "manifest.homepage", errors);
   const repository = httpsUrl(raw.repository, "manifest.repository", errors);
@@ -492,6 +602,8 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
     for (const permission of raw.permissions) {
       if (!PLUGIN_PERMISSIONS.includes(permission as PluginPermission)) {
         errors.push(`unknown permission: ${String(permission)}`);
+      } else if (!options.allowDeclaredOnly && DECLARED_ONLY_PERMISSIONS.includes(permission as PluginPermission)) {
+        errors.push(`permission ${String(permission)} is declared-only and cannot be requested yet`);
       } else if (!permissions.includes(permission as PluginPermission)) {
         permissions.push(permission as PluginPermission);
       }
@@ -505,8 +617,9 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
     } else {
       for (const domain of raw.networkDomains) {
         const clean = typeof domain === "string" ? domain.trim().toLowerCase() : "";
-        if (!DOMAIN_RE.test(clean)) errors.push(`invalid network domain: ${String(domain)}`);
-        else if (!networkDomains.includes(clean)) networkDomains.push(clean);
+        if (!isDeclarableDomain(clean)) {
+          errors.push(`invalid network domain: ${String(domain)} (declare a specific registrable domain, not a public suffix or shared-hosting platform)`);
+        } else if (!networkDomains.includes(clean)) networkDomains.push(clean);
       }
     }
   }
@@ -558,8 +671,19 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
         // community manifest naming one would put a first-party timer
         // behind a third-party consent card. Official plugins are
         // built in and never pass through an external source.
-        if (kind === "widget" && !id.startsWith("osler.")) {
+        if (kind === "widget" && (!id.startsWith("osler.") || trust !== "first-party")) {
           errors.push(`contributes.actions[${i}] is a widget; host widgets are reserved for official osler.* plugins`);
+        }
+        // Kind-level consent: the permission the runtime will check must
+        // be on the consent card, not merely implied by a contribution.
+        if (kind === "link" && !permissions.includes("network.declared")) {
+          errors.push(`contributes.actions[${i}] is a link action and requires the network.declared permission`);
+        }
+        if (kind === "page" && !permissions.includes("ui.page")) {
+          errors.push(`contributes.actions[${i}] is a page action and requires the ui.page permission`);
+        }
+        if (kind === "webhook" && !permissions.includes("webhooks.send")) {
+          errors.push(`contributes.actions[${i}] is a webhook action and requires the webhooks.send permission`);
         }
         if (kind === "progress" && !["flag", "unflag", "dismiss", "undismiss", "review"].includes(target ?? "")) {
           errors.push(`contributes.actions[${i}].target must be flag, unflag, dismiss, undismiss or review for kind progress`);
@@ -640,6 +764,7 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
   }
   if (new Set(actions.map((a) => a.id)).size !== actions.length) errors.push("contributes.actions must not repeat an id");
   if (new Set(pages.map((pg) => pg.id)).size !== pages.length) errors.push("contributes.pages must not repeat an id");
+  if (new Set(pages.map((pg) => pg.path)).size !== pages.length) errors.push("contributes.pages must not repeat a path");
   for (const action of actions) {
     if (action.kind === "page" && action.target && !pages.some((page) => page.id === action.target)) {
       errors.push(`action ${action.id} targets unknown page ${action.target}`);
@@ -662,20 +787,40 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
         // Credential-phishing guard: a plugin setting must never ask for
         // the student's Osler password, a one-time code, or payment/ID
         // credentials. Labels/descriptions in either language.
-        const labelText = `${isRecord(entry.label) ? `${entry.label.en ?? ""} ${entry.label.ar ?? ""}` : ""} ${isRecord(entry.description) ? `${entry.description.en ?? ""} ${entry.description.ar ?? ""}` : ""}`.toLowerCase();
+        const labelText = stripInvisibleText(`${isRecord(entry.label) ? `${entry.label.en ?? ""} ${entry.label.ar ?? ""}` : ""} ${isRecord(entry.description) ? `${entry.description.en ?? ""} ${entry.description.ar ?? ""}` : ""}`).toLowerCase();
         if (/password|passcode|one[- ]?time (code|password)|verification code|\botp\b|credit card|debit card|\bcvv\b|bank account|social security|\bssn\b|national id|كلمة المرور|رمز التحقق|بطاقة ائتمان|حساب بنكي|الرقم القومي/.test(labelText)) {
           errors.push(`contributes.settings[${i}] must not ask for passwords, one-time codes, or payment/ID credentials`);
         }
         if (type === "secret" && entry.default !== undefined) {
           errors.push(`contributes.settings[${i}] is a secret field and must not carry a default`);
         }
+        // The default must be the field's own type: a boolean default on
+        // a text field (or a string on a number field) renders and saves
+        // through paths that assume the declared type.
+        if (entry.default !== undefined && type) {
+          const defaultOk = type === "number"
+            ? typeof entry.default === "number" && Number.isFinite(entry.default)
+            : type === "boolean"
+              ? typeof entry.default === "boolean"
+              : typeof entry.default === "string" && entry.default.length <= 4096;
+          if (!defaultOk) errors.push(`contributes.settings[${i}].default must be a ${type === "number" ? "finite number" : type === "boolean" ? "boolean" : "string of at most 4096 chars"}`);
+        }
+        if (entry.options !== undefined && type !== "select") {
+          errors.push(`contributes.settings[${i}] options are only for select settings`);
+        }
         if (type === "select") {
-          const opts = Array.isArray(entry.options) ? entry.options.filter(isRecord) : [];
-          const values = opts.map((o) => String(o.value ?? ""));
-          if (!opts.length || values.some((v) => !v) || new Set(values).size !== values.length) {
-            errors.push(`contributes.settings[${i}] select options must be non-empty with unique values`);
+          const opts = Array.isArray(entry.options) ? entry.options : [];
+          // Judge the values as stored (truncated to 200 chars): two
+          // options differing only past the cut, or a default matching
+          // only pre-truncation, would collapse into one stored value.
+          const values = opts.map((o) => (isRecord(o) && typeof o.value === "string"
+            ? stripInvisibleText(o.value).slice(0, 200) : ""));
+          if (!opts.length || opts.length > 50 || values.some((v) => !v)
+            || new Set(values).size !== values.length) {
+            errors.push(`contributes.settings[${i}] select options must be 1-50 non-empty unique values`);
           }
-          if (entry.default !== undefined && !values.includes(String(entry.default))) {
+          if (entry.default !== undefined
+            && (typeof entry.default !== "string" || !values.includes(entry.default))) {
             errors.push(`contributes.settings[${i}].default must be one of its options`);
           }
         }
@@ -710,7 +855,7 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
             : undefined,
           options: Array.isArray(entry.options)
             ? entry.options.slice(0, 50).filter(isRecord).map((option, j) => ({
-                value: String(option.value ?? "").slice(0, 200),
+                value: stripInvisibleText(String(option.value ?? "")).slice(0, 200),
                 label: localized(option.label, `contributes.settings[${i}].options[${j}].label`, errors),
               }))
             : undefined,
@@ -741,10 +886,11 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
               const list = entry.keywords[lang];
               if (list === undefined) continue;
               if (!Array.isArray(list) || list.length > 10
-                || list.some((k) => typeof k !== "string" || !k.trim() || k.trim().length > 64)) {
+                || list.some((k) => typeof k !== "string" || !stripInvisibleText(k).trim()
+                  || stripInvisibleText(k).trim().length > 64)) {
                 errors.push(`contributes.searchItems[${i}].keywords.${lang} must be at most 10 short strings`);
               } else {
-                keywords[lang] = list.map((k) => (k as string).trim());
+                keywords[lang] = list.map((k) => stripInvisibleText(k as string).trim());
               }
             }
           }
@@ -864,6 +1010,56 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
         if (tokens.accent && tokens.background && contrast(tokens.accent, tokens.background) < 3) {
           errors.push(`contributes.quizThemes[${i}] accent/background contrast must be at least 3:1`);
         }
+        // Partial themes inherit the host's other tokens, and the host
+        // runs in both modes (light background oklch(0.99 …), dark
+        // oklch(0.14 …) in globals.css). A lone text or background
+        // token is illegible in one mode no matter its value, so the
+        // pair must be declared together; surface paints card text
+        // (the text token), and muted text needs a declared backdrop.
+        const DEFAULT_BACKGROUNDS: OklchToken[] = [
+          { l: 0.99, c: 0.005, h: 240 }, { l: 0.14, c: 0.018, h: 260 },
+        ];
+        if (!!tokens.text !== !!tokens.background) {
+          errors.push(`contributes.quizThemes[${i}] must declare text and background together (a lone token is illegible in one host mode)`);
+        }
+        if (tokens.surface && !tokens.text) {
+          errors.push(`contributes.quizThemes[${i}] surface requires text (card text inherits the text token)`);
+        }
+        if (tokens.mutedText && !tokens.background && !tokens.surface) {
+          errors.push(`contributes.quizThemes[${i}] mutedText requires a declared background or surface`);
+        }
+        if (tokens.mutedText && tokens.background && contrast(tokens.mutedText, tokens.background) < 4.5) {
+          errors.push(`contributes.quizThemes[${i}] mutedText/background contrast must be at least 4.5:1`);
+        }
+        if (tokens.mutedText && tokens.surface && contrast(tokens.mutedText, tokens.surface) < 4.5) {
+          errors.push(`contributes.quizThemes[${i}] mutedText/surface contrast must be at least 4.5:1`);
+        }
+        // Tokens judged against whichever backdrop they will actually
+        // sit on: the declared background, or both host defaults.
+        const backdrops = tokens.background ? [tokens.background] : DEFAULT_BACKGROUNDS;
+        if (tokens.accent && !tokens.background
+          && backdrops.some((bg) => contrast(tokens.accent!, bg) < 3)) {
+          errors.push(`contributes.quizThemes[${i}] accent must contrast at least 3:1 with both host backgrounds, or declare background`);
+        }
+        for (const key of ["correct", "incorrect"] as const) {
+          if (tokens[key] && backdrops.some((bg) => contrast(tokens[key]!, bg) < 3)) {
+            errors.push(`contributes.quizThemes[${i}] ${key} must contrast at least 3:1 with its background`);
+          }
+        }
+        if (tokens.correct && tokens.incorrect) {
+          // Correct and incorrect must be tellable apart: OKLab distance
+          // between the two tokens (hue counts, not just luminance).
+          const lab = (t: OklchToken) => {
+            const hr = (t.h * Math.PI) / 180;
+            return [t.l, t.c * Math.cos(hr), t.c * Math.sin(hr)];
+          };
+          const [cl, ca, cb] = lab(tokens.correct);
+          const [il, ia, ib] = lab(tokens.incorrect);
+          const distance = Math.hypot(cl - il, ca - ia, cb - ib);
+          if (distance < 0.06) {
+            errors.push(`contributes.quizThemes[${i}] correct and incorrect must be distinguishable colours`);
+          }
+        }
         const layoutRaw = isRecord(entry.layout) ? entry.layout : {};
         const pick = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
           const value = layoutRaw[key];
@@ -913,7 +1109,9 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
     } else {
       for (const event of contributesRaw.webhookEvents) {
         if (!PLUGIN_EVENTS.includes(event as PluginEvent)) errors.push(`unknown webhook event: ${String(event)}`);
-        else if (!webhookEvents.includes(event as PluginEvent)) webhookEvents.push(event as PluginEvent);
+        else if (!options.allowDeclaredOnly && DECLARED_ONLY_EVENTS.includes(event as PluginEvent)) {
+          errors.push(`webhook event ${String(event)} is declared-only and never emits yet`);
+        } else if (!webhookEvents.includes(event as PluginEvent)) webhookEvents.push(event as PluginEvent);
       }
     }
   }
@@ -1136,10 +1334,25 @@ export function validateSourceIndex(raw: unknown): { ok: true; entries: PluginSo
  * match the folders on disk (and that webhooks lists every PLUGIN_EVENTS
  * entry).
  */
-export const OFFICIAL_PLUGINS: PluginManifest[] = [
+const OFFICIAL_MANIFESTS_RAW = [
   ankiManifest,
   webhooksManifest,
   pomodoroManifest,
   excalidrawManifest,
   calculatorManifest,
 ] as unknown as PluginManifest[];
+
+/**
+ * Official manifests pass the same validator as community ones,
+ * checked once at module load and cached in this list: a manifest that
+ * fails its own validator is excluded from the catalog rather than
+ * installed on trust. The raw objects are kept (not the normalized
+ * copies) so manifest hashes — and therefore update detection for
+ * existing installs — do not churn when validation learns a default.
+ */
+export const OFFICIAL_PLUGINS: PluginManifest[] = OFFICIAL_MANIFESTS_RAW.filter((manifest) => {
+  const verdict = validatePluginManifest(manifest);
+  return verdict.ok
+    && manifest.id.startsWith("osler.")
+    && manifest.trust === "first-party";
+});

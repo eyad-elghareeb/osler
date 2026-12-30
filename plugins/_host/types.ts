@@ -9,6 +9,14 @@ export interface PluginAction {
   target?: string;
   destructive?: boolean;
   pluginId?: string;
+  /** Joined client-side from the install record in surfaces.ts (the
+   *  server action list carries no attribution): who owns this action,
+   *  what the student consented to, and which surfaces they left on —
+   *  so host UI can attribute and re-check before offering it. */
+  pluginName?: LocalizedText;
+  pluginPermissions?: string[];
+  pluginSurfaces?: PluginSurfaceToggles;
+  networkDomains?: string[];
 }
 
 export interface PluginPageBlock {

@@ -8,7 +8,7 @@
 
 import * as React from "react";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, Blocks, Calculator as CalculatorIcon } from "lucide-react";
+import { ArrowLeft, Blocks, Calculator as CalculatorIcon, Loader2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -180,9 +180,17 @@ export function PluginPageView() {
   const [page, setPage] = React.useState<PluginPageData | null>(null);
   const [pluginName, setPluginName] = React.useState("");
   const [loaded, setLoaded] = React.useState(false);
+  const [loadError, setLoadError] = React.useState(false);
+  const [retrySeq, setRetrySeq] = React.useState(0);
 
   React.useEffect(() => {
     let alive = true;
+    // Reset on param change: never flash the previous plugin's page
+    // (or its name) under the new route.
+    setPage(null);
+    setPluginName("");
+    setLoaded(false);
+    setLoadError(false);
     void getPluginsState()
       .then((state) => {
         if (!alive) return;
@@ -193,14 +201,15 @@ export function PluginPageView() {
         setPage(found ?? null);
         setPluginName(install?.manifest ? localizedText(install.manifest.name, lang) : "");
       })
-      .catch(() => { if (alive) setPage(null); })
+      .catch(() => { if (alive) { setPage(null); setLoadError(true); } })
       .finally(() => { if (alive) setLoaded(true); });
     return () => { alive = false; };
-  }, [pluginId, pageId, lang]);
+  }, [pluginId, pageId, lang, retrySeq]);
 
   // The scientific calculator's page is the calculator body itself,
-  // not declarative blocks (host surface, like Excalidraw in Notes).
-  if (pluginId === CALCULATOR_PLUGIN_ID && calculatorInstall) {
+  // not declarative blocks (host surface, like Excalidraw in Notes) —
+  // only for its declared page id, never any page of that plugin.
+  if (pluginId === CALCULATOR_PLUGIN_ID && pageId === "osler.calculator.page" && calculatorInstall) {
     return <CalculatorPage settings={calculatorInstall.settings} />;
   }
 
@@ -210,14 +219,14 @@ export function PluginPageView() {
         {page ? (
           <>
             <div>
-              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <p dir="auto" className="flex items-center gap-1.5 break-words text-xs text-muted-foreground">
                 <Blocks className="size-3.5" /> {pluginName}
               </p>
-              <h1 className="mt-1 text-xl font-bold tracking-tight">
+              <h1 dir="auto" className="mt-1 break-words text-xl font-bold tracking-tight">
                 {localizedText(page.label, lang)}
               </h1>
               {page.description ? (
-                <p className="mt-1 text-sm text-muted-foreground">
+                <p dir="auto" className="mt-1 break-words text-sm text-muted-foreground">
                   {localizedText(page.description, lang)}
                 </p>
               ) : null}
@@ -226,35 +235,51 @@ export function PluginPageView() {
               {page.blocks.map((block, index) => (
                 <div key={index} className="space-y-1.5">
                   {block.title ? (
-                    <div className="font-semibold">{localizedText(block.title, lang)}</div>
+                    <div dir="auto" className="break-words font-semibold">{localizedText(block.title, lang)}</div>
                   ) : null}
                   {block.body ? (
-                    <p className="text-sm leading-relaxed text-muted-foreground">
+                    <p dir="auto" className="break-words text-sm leading-relaxed text-muted-foreground">
                       {localizedText(block.body, lang)}
                     </p>
                   ) : null}
                   {block.type === "list" && block.items ? (
                     <ul className="list-disc space-y-1 ps-5 text-sm text-muted-foreground">
                       {block.items.map((item, i) => (
-                        <li key={i}>{localizedText(item, lang)}</li>
+                        <li key={i} dir="auto" className="break-words">{localizedText(item, lang)}</li>
                       ))}
                     </ul>
                   ) : null}
                   {block.type === "link" && block.href ? (
                     <a
-                      className="text-sm text-primary-bright underline"
+                      className="break-all text-sm text-primary-bright underline"
                       href={block.href}
                       target="_blank"
                       rel="noreferrer"
                     >
-                      {block.title ? localizedText(block.title, lang) : block.href}
+                      <span dir="auto">{block.title ? localizedText(block.title, lang) : block.href}</span>
+                      {" "}
+                      <span dir="ltr" className="text-xs text-muted-foreground">
+                        ({(() => { try { return new URL(block.href).host; } catch { return block.href; } })()})
+                      </span>
                     </a>
                   ) : null}
                 </div>
               ))}
             </Card>
           </>
-        ) : loaded ? (
+        ) : !loaded ? (
+          <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
+            <Loader2 className="size-5 animate-spin" /> {t("common.loading")}
+          </div>
+        ) : loadError ? (
+          <Card className="space-y-3 p-5">
+            <p className="text-sm text-destructive">{t("plugins.pageLoadFailed")}</p>
+            <Button size="sm" variant="outline"
+              onClick={() => { haptic("light"); setRetrySeq((n) => n + 1); }}>
+              {t("common.retry")}
+            </Button>
+          </Card>
+        ) : (
           <Card className="space-y-3 p-5">
             <p className="text-sm text-muted-foreground">{t("plugins.pageNotFound")}</p>
             <Button
@@ -265,7 +290,7 @@ export function PluginPageView() {
               {t("plugins.pageOpenSettings")}
             </Button>
           </Card>
-        ) : null}
+        )}
       </div>
     </div>
   );

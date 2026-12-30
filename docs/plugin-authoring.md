@@ -40,6 +40,13 @@ Rules that bite:
 - `id` is yours (`com.example.my-plugin`); `osler.*` is reserved. External
   and local installs are always **community** trust, whatever you declare.
 - Link/webhook hosts must be in `networkDomains` (+ `network.declared`).
+  Declare a specific registrable domain (`hooks.example.com`,
+  `myname.github.io`): public suffixes and shared-hosting platforms
+  (`github.io`, `co.uk`, `workers.dev`, `netlify.app`, …) are refused.
+- Declared-only capabilities (`export.content`, `import.content`,
+  `notifications.send`, `ai.provider`, events `content.published` /
+  `user.registered`) are refused at validation until they go live —
+  do not request them.
 - No JS/HTML/CSS/SVG/iframe/font/image URL/selector/template anywhere.
   Everything is declarative data the host renders.
 - Settings fields must never ask for passwords, one-time codes, or

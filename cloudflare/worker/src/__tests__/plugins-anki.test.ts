@@ -1,7 +1,7 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "cloudflare:test";
 import { handleAnkiRoutes, ankiDay, nextAnkiReset, renderAnkiField } from "../anki";
-import { handlePluginRoutes, processPluginDeliveries, __resetPluginSchemaForTests } from "../plugins";
+import { emitPluginEvent, handlePluginRoutes, processPluginDeliveries, __clearPluginCatalogCacheForTests, __resetPluginSchemaForTests } from "../plugins";
 import {
   DEFAULT_PLUGIN_SETTINGS,
   OFFICIAL_PLUGINS,
@@ -121,6 +121,7 @@ async function seedContent() {
 
 beforeEach(async () => {
   __resetPluginSchemaForTests();
+  __clearPluginCatalogCacheForTests();
   __setWorkerPlanForTests(false, 0, ACCESS_OPEN, EMPTY_COHORTS, new Set(), null, EMPTY_BILLING, undefined as any, structuredClone(DEFAULT_PLUGIN_SETTINGS));
   for (const table of [
     "plugin_deliveries", "plugin_webhooks", "plugin_data", "plugin_installs", "plugin_sources",
@@ -391,7 +392,7 @@ describe("Anki export", () => {
       method: "POST", body: JSON.stringify({ refs }),
     })));
     expect(preview.body.batches).toHaveLength(2);
-    expect(preview.body.refusal).toContain("per-batch limit");
+    expect(preview.body.refusal).toContain("Daily free limit");
     const reserve = await jsonOf(await handleAnkiRoutes(ctx("/v1/anki/reserve", {
       method: "POST", body: JSON.stringify({ refs }),
     })));
@@ -560,6 +561,12 @@ describe("plugin foundation hardening", () => {
 
   async function insertInstall(manifest: any, opts: { sourceId?: string; permissions?: string[]; enabled?: number } = {}) {
     await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    const sourceId = opts.sourceId ?? "source-1";
+    if (sourceId !== "official" && sourceId !== "local") {
+      await db().prepare(
+        "INSERT OR IGNORE INTO plugin_sources (id, user_id, url, name, created_at, updated_at) VALUES (?, 'student-1', ?, 'a/b', 0, 0)",
+      ).bind(sourceId, `https://raw.githubusercontent.com/a/${sourceId}/main/index.json`).run();
+    }
     await db().prepare(
       `INSERT INTO plugin_installs (id, user_id, plugin_id, source_id, source_url, version, manifest_json, manifest_hash, permissions_json, settings_json, enabled, pending_json, installed_at, updated_at)
        VALUES ('install-1', 'student-1', ?, ?, 'https://raw.githubusercontent.com/a/b/main/index.json', ?, ?, 'hash-1', ?, '{}', ?, NULL, 0, 0)`,
@@ -614,6 +621,10 @@ describe("plugin foundation hardening", () => {
     for (const official of OFFICIAL_PLUGINS) {
       expect(validatePluginManifest(official).ok, official.id).toBe(true);
     }
+    // The webhooks manifest lists declared-only events for its
+    // catalogue page; the community validator refuses them.
+    const webhooks = OFFICIAL_PLUGINS.find((m) => m.id === "osler.webhooks")!;
+    expect(validatePluginManifest(webhooks).ok).toBe(false);
     const offStep = baseManifest() as any;
     offStep.contributes.settings = [{ key: "minutes", type: "number", label: { en: "M", ar: "د" }, default: 27, min: 5, max: 180, step: 5 }];
     expect(validatePluginManifest(offStep).ok).toBe(false); // default off the declared step
@@ -712,13 +723,30 @@ describe("plugin foundation hardening", () => {
 
   it("source removal disables its installs; different-source reinstall needs carry-over consent", async () => {
     await insertInstall(baseManifest());
-    await db().prepare("INSERT INTO plugin_sources (id, user_id, url, name, created_at, updated_at) VALUES ('source-1', 'student-1', 'https://raw.githubusercontent.com/a/b/main/index.json', 'a/b', 0, 0)").run();
+    // A parked update on the install must not survive its source.
+    await db().prepare("UPDATE plugin_installs SET pending_json = ? WHERE plugin_id = 'com.example.timer'")
+      .bind(JSON.stringify({ manifest: baseManifest(), hash: "pending-hash", baseHash: "hash-1" })).run();
     const removed = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/sources/source-1", { method: "DELETE" })));
     expect(removed.status).toBe(200);
     expect(removed.body.disabledInstalls).toBe(1);
     const state = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
     expect(state.body.installs[0].enabled).toBe(false);
     expect(state.body.installs[0].effectiveEnabled).toBe(false);
+    expect(state.body.installs[0].sourceMissing).toBe(true);
+    expect(state.body.installs[0].pendingUpdate).toBeNull();
+    const row = await db().prepare("SELECT pending_json FROM plugin_installs WHERE plugin_id = 'com.example.timer'").first<any>();
+    expect(row.pending_json).toBeNull();
+    // Re-enabling and applying updates stay blocked while the source is gone.
+    const enable = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer", {
+      method: "PATCH", body: JSON.stringify({ enabled: true }),
+    })));
+    expect(enable.status).toBe(409);
+    expect(enable.body.code).toBe("source_missing");
+    const apply = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/apply-update", {
+      method: "POST", body: "{}",
+    })));
+    expect(apply.status).toBe(409);
+    expect(apply.body.code).toBe("source_missing");
   });
 
   it("delivery fails closed when the webhook secret cannot be decrypted", async () => {
@@ -1098,12 +1126,18 @@ describe("local install, surfaces and progress", () => {
   it("context-menu progress action needs question context and runs the op", async () => {
     expect((await installLocal()).status).toBe(201);
     const noCtx = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.local/actions/com.example.local.flag", {
-      method: "POST", body: JSON.stringify({ context: { surface: "contextMenu" } }),
+      method: "POST", body: JSON.stringify({ confirm: true, context: { surface: "contextMenu" } }),
     })));
     expect(noCtx.status).toBe(400);
-    const ok = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.local/actions/com.example.local.flag", {
+    const unconfirmed = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.local/actions/com.example.local.flag", {
       method: "POST",
       body: JSON.stringify({ context: { surface: "contextMenu", packUid: "cardio-ecg", questionRef: "q2" } }),
+    })));
+    expect(unconfirmed.status).toBe(400);
+    expect(unconfirmed.body.code).toBe("confirm_required");
+    const ok = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.local/actions/com.example.local.flag", {
+      method: "POST",
+      body: JSON.stringify({ confirm: true, context: { surface: "contextMenu", packUid: "cardio-ecg", questionRef: "q2" } }),
     })));
     expect(ok.status).toBe(200);
     const read = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.local/progress")));
@@ -1111,7 +1145,7 @@ describe("local install, surfaces and progress", () => {
     // Wrong surface refuses.
     const wrong = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.local/actions/com.example.local.flag", {
       method: "POST",
-      body: JSON.stringify({ context: { surface: "search", packUid: "cardio-ecg", questionRef: "q2" } }),
+      body: JSON.stringify({ confirm: true, context: { surface: "search", packUid: "cardio-ecg", questionRef: "q2" } }),
     })));
     expect(wrong.status).toBe(404);
   });
@@ -1123,5 +1157,543 @@ describe("local install, surfaces and progress", () => {
     const theme: any = localManifest();
     theme.contributes.quizThemes[0].tokens.text = { l: 0.9, c: 0, h: 0 };
     expect(validatePluginManifest(theme).ok).toBe(false);
+  });
+});
+
+describe("plugin security hardening", () => {
+  const L = (en: string, ar: string) => ({ en, ar });
+  const manifest = (over: Record<string, unknown> = {}) => ({
+    id: "com.example.timer", version: "1.0.0", apiVersion: 1,
+    name: L("Timer", "مؤقت"), description: L("D", "وصف"),
+    author: "Example", license: "MIT", trust: "community",
+    permissions: ["ui.page", "ui.action", "ui.search", "ui.contextMenu", "ui.dashboard",
+      "plugin.settings", "plugin.data", "webhooks.send", "network.declared"],
+    networkDomains: ["example.com"], offline: { mode: "online-only" }, storageQuotaBytes: 65536,
+    contributes: {
+      actions: [
+        { id: "com.example.timer.open", slot: "settings.sections", label: L("Open", "افتح"), kind: "page", target: "com.example.timer.page" },
+        { id: "com.example.timer.send", slot: "context.menu", label: L("Send", "ابعت"), kind: "webhook", target: "plugin.action" },
+        { id: "com.example.timer.question", slot: "question.actions", label: L("Q", "س"), kind: "webhook", target: "plugin.action" },
+      ],
+      pages: [{ id: "com.example.timer.page", path: "timer", label: L("Timer", "مؤقت"), blocks: [{ type: "text", body: L("Hi", "أهلا") }] }],
+      exporters: [],
+      settings: [{ key: "minutes", type: "number", label: L("Minutes", "دقائق"), default: 25 }],
+      webhookEvents: ["plugin.action"],
+      searchItems: [{ id: "com.example.timer.search", label: L("Timer", "مؤقت"), actionId: "com.example.timer.open" }],
+      dashboardCards: [],
+      quizThemes: [],
+    },
+    ...over,
+  });
+
+  async function insertInstall(m: any, opts: {
+    sourceId?: string; permissions?: string[]; enabled?: number; manifestJson?: string; installId?: string;
+  } = {}) {
+    await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    const sourceId = opts.sourceId ?? "source-1";
+    if (sourceId !== "official" && sourceId !== "local") {
+      await db().prepare(
+        "INSERT OR IGNORE INTO plugin_sources (id, user_id, url, name, created_at, updated_at) VALUES (?, 'student-1', ?, 'a/b', 0, 0)",
+      ).bind(sourceId, `https://raw.githubusercontent.com/a/${sourceId}/main/index.json`).run();
+    }
+    await db().prepare(
+      `INSERT INTO plugin_installs (id, user_id, plugin_id, source_id, source_url, version, manifest_json, manifest_hash, permissions_json, settings_json, enabled, pending_json, installed_at, updated_at)
+       VALUES (?, 'student-1', ?, ?, NULL, ?, ?, 'hash-1', ?, '{}', ?, NULL, 0, 0)`,
+    ).bind(opts.installId ?? "install-1", m.id, sourceId, m.version,
+      opts.manifestJson ?? JSON.stringify(m),
+      JSON.stringify(opts.permissions ?? m.permissions), opts.enabled ?? 1).run();
+  }
+
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("validator refuses declared-only capabilities, broad domains and spoofed text", () => {
+    for (const permission of ["export.content", "import.content", "notifications.send", "ai.provider"]) {
+      const m: any = manifest();
+      m.permissions = [...m.permissions, permission];
+      const verdict = validatePluginManifest(m);
+      expect(verdict.ok, permission).toBe(false);
+      if (!verdict.ok) expect(verdict.errors.join(" ")).toContain("declared-only");
+    }
+    for (const event of ["content.published", "user.registered"]) {
+      const m: any = manifest();
+      m.contributes.webhookEvents = [event];
+      m.contributes.actions = [];
+      expect(validatePluginManifest(m).ok, event).toBe(false);
+    }
+    for (const domain of ["github.io", "co.uk", "workers.dev", "pages.dev", "netlify.app", "vercel.app", "raw.githubusercontent.com"]) {
+      const m: any = manifest({ networkDomains: [domain] });
+      m.contributes.actions = [];
+      m.contributes.pages[0].blocks = [];
+      expect(validatePluginManifest(m).ok, domain).toBe(false);
+    }
+    for (const domain of ["example.com", "example.co.uk", "myname.github.io", "hooks.example.com"]) {
+      const m: any = manifest({ networkDomains: [domain] });
+      m.contributes.actions = m.contributes.actions.filter((a: any) => a.kind !== "webhook");
+      expect(validatePluginManifest(m).ok, domain).toBe(true);
+    }
+    // Bidi/zero-width spoofing is stripped from labels, and a label of
+    // nothing but invisible characters is empty.
+    const spoofed: any = manifest();
+    spoofed.name = { en: "Ti\u202Emer\u200B", ar: "مؤقت\u2066" };
+    const verdict = validatePluginManifest(spoofed);
+    expect(verdict.ok).toBe(true);
+    if (verdict.ok) expect(verdict.manifest.name.en).toBe("Timer");
+    const invisible: any = manifest();
+    invisible.name = { en: "\u200B\u202E", ar: "مؤقت" };
+    expect(validatePluginManifest(invisible).ok).toBe(false);
+    // Credential-phishing keywords split by zero-width chars still match.
+    const phishing: any = manifest();
+    phishing.contributes.settings = [{ key: "pw", type: "text", label: L("pass\u200Bword", "كلمة") }];
+    expect(validatePluginManifest(phishing).ok).toBe(false);
+  });
+
+  it("validator checks setting defaults, select truncation, page paths and theme pairs", () => {
+    const wrongDefault: any = manifest();
+    wrongDefault.contributes.settings = [{ key: "label", type: "text", label: L("Label", "الاسم"), default: true }];
+    expect(validatePluginManifest(wrongDefault).ok).toBe(false);
+    const wrongNumber: any = manifest();
+    wrongNumber.contributes.settings = [{ key: "n", type: "number", label: L("N", "ن"), default: "25" }];
+    expect(validatePluginManifest(wrongNumber).ok).toBe(false);
+    // Options differing only past the 200-char storage cut collapse.
+    const collapsing: any = manifest();
+    collapsing.contributes.settings = [{
+      key: "choice", type: "select", label: L("Choice", "اختيار"),
+      options: [
+        { value: `${"x".repeat(200)}a`, label: L("A", "أ") },
+        { value: `${"x".repeat(200)}b`, label: L("B", "ب") },
+      ],
+    }];
+    expect(validatePluginManifest(collapsing).ok).toBe(false);
+    const dupPath: any = manifest();
+    dupPath.contributes.pages.push({ ...dupPath.contributes.pages[0], id: "com.example.timer.page2" });
+    expect(validatePluginManifest(dupPath).ok).toBe(false);
+    const theme = (tokens: any) => {
+      const m: any = manifest();
+      m.permissions = [...m.permissions, "ui.quizTheme"];
+      m.contributes.quizThemes = [{
+        id: "com.example.timer.theme", label: L("Theme", "سمة"), base: "osler", tokens,
+        layout: { density: "comfortable", choices: "stacked", width: "standard", header: "standard", font: "sans", radius: "medium" },
+      }];
+      return validatePluginManifest(m);
+    };
+    // Lone text token: illegible in one host mode.
+    expect(theme({ text: { l: 0.2, c: 0, h: 0 } }).ok).toBe(false);
+    // Correct and incorrect identical: answers indistinguishable.
+    expect(theme({
+      background: { l: 0.97, c: 0, h: 0 }, text: { l: 0.2, c: 0, h: 0 },
+      correct: { l: 0.5, c: 0.15, h: 150 }, incorrect: { l: 0.5, c: 0.15, h: 150 },
+    }).ok).toBe(false);
+    expect(theme({
+      background: { l: 0.97, c: 0, h: 0 }, text: { l: 0.2, c: 0, h: 0 },
+      correct: { l: 0.45, c: 0.15, h: 150 }, incorrect: { l: 0.5, c: 0.18, h: 25 },
+    }).ok).toBe(true);
+  });
+
+  it("governance parsing fails closed on corrupt types and normalizes revoked ids", () => {
+    const absent = parsePluginSettings(undefined);
+    expect(absent.enabled).toBe(true);
+    expect(absent.allowedTrust).toContain("community");
+    expect(parsePluginSettings({ allowedTrust: "community" }).allowedTrust).toEqual([]);
+    expect(parsePluginSettings({ enabled: "yes" }).enabled).toBe(false);
+    expect(parsePluginSettings({ revoked: "osler.anki" }).enabled).toBe(false);
+    expect(parsePluginSettings({ revoked: ["OSLER.ANKI", " osler.anki ", "Com.Example.Timer"] }).revoked)
+      .toEqual(["osler.anki", "com.example.timer"]);
+    expect(parsePluginSettings("junk").enabled).toBe(false);
+    expect(parsePluginSettings({ anki: { freeDaily: "many" } }).anki.freeDaily).toBe(0);
+    expect(validatePluginSettings({ revoked: ["OSLER.ANKI"] }).ok).toBe(true);
+    expect(validatePluginSettings({ revoked: ["not a plugin id!"] }).ok).toBe(false);
+  });
+
+  it("orphan installs fail closed and corrupt manifests quarantine without 500s", async () => {
+    await insertInstall(manifest(), { sourceId: "gone-source" });
+    await db().prepare("DELETE FROM plugin_sources WHERE id = 'gone-source'").run();
+    let state = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    expect(state.status).toBe(200);
+    expect(state.body.installs[0].sourceMissing).toBe(true);
+    expect(state.body.installs[0].effectiveEnabled).toBe(false);
+    expect(state.body.actions).toEqual([]);
+    const dataPut = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/data/k", {
+      method: "PUT", body: JSON.stringify({ value: 1 }),
+    })));
+    expect(dataPut.status).toBe(403);
+    const action = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/actions/com.example.timer.open", {
+      method: "POST", body: "{}",
+    })));
+    expect(action.status).toBe(404);
+
+    const broken: any = manifest({ id: "com.example.broken" });
+    await insertInstall(broken, { sourceId: "official", installId: "install-broken", manifestJson: '{"bogus":1}' });
+    state = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    expect(state.status).toBe(200);
+    const brokenView = state.body.installs.find((i: any) => i.pluginId === "com.example.broken");
+    expect(brokenView.manifest).toBeNull();
+    expect(brokenView.manifestError).toBeTruthy();
+    expect(brokenView.effectiveEnabled).toBe(false);
+    // Recovery routes stay open for a quarantined install.
+    const removed = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.broken", {
+      method: "DELETE", body: JSON.stringify({ confirmDeleteData: true }),
+    })));
+    expect(removed.status).toBe(200);
+  });
+
+  it("pending updates revalidate, need progress-write consent, and stale ones are cleared", async () => {
+    await insertInstall(manifest());
+    const pendingManifest: any = manifest({ version: "1.1.0" });
+    pendingManifest.permissions = [...pendingManifest.permissions, "progress.write"];
+    await db().prepare("UPDATE plugin_installs SET pending_json = ? WHERE plugin_id = 'com.example.timer'")
+      .bind(JSON.stringify({ manifest: pendingManifest, hash: "pending-hash", baseHash: "hash-1" })).run();
+    const noProgressConfirm = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/apply-update", {
+      method: "POST",
+      body: JSON.stringify({ acceptedPermissions: ["progress.write"], confirmUpdate: true }),
+    })));
+    expect(noProgressConfirm.status).toBe(400);
+    expect(noProgressConfirm.body.code).toBe("progress_write_confirmation_required");
+    const applied = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/apply-update", {
+      method: "POST",
+      body: JSON.stringify({ acceptedPermissions: ["progress.write"], confirmUpdate: true, confirmProgressWrite: true }),
+    })));
+    expect(applied.status).toBe(200);
+    expect(applied.body.install.permissions).toContain("progress.write");
+
+    await db().prepare("UPDATE plugin_installs SET pending_json = ? WHERE plugin_id = 'com.example.timer'")
+      .bind(JSON.stringify({ manifest: pendingManifest, hash: "other-hash", baseHash: "hash-1" })).run();
+    const stale = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/apply-update", {
+      method: "POST", body: JSON.stringify({ acceptedPermissions: [], confirmUpdate: true }),
+    })));
+    expect(stale.status).toBe(409);
+    expect(stale.body.code).toBe("pending_stale");
+    let row = await db().prepare("SELECT pending_json FROM plugin_installs WHERE plugin_id = 'com.example.timer'").first<any>();
+    expect(row.pending_json).toBeNull();
+
+    await db().prepare("UPDATE plugin_installs SET pending_json = ? WHERE plugin_id = 'com.example.timer'")
+      .bind(JSON.stringify({ manifest: { id: "x" }, hash: "h" })).run();
+    const corrupt = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/apply-update", {
+      method: "POST", body: "{}",
+    })));
+    expect(corrupt.status).toBe(409);
+    expect(corrupt.body.code).toBe("pending_corrupt");
+    row = await db().prepare("SELECT pending_json FROM plugin_installs WHERE plugin_id = 'com.example.timer'").first<any>();
+    expect(row.pending_json).toBeNull();
+  });
+
+  it("actions and pages are bound to consented permissions and live surfaces", async () => {
+    await insertInstall(manifest());
+    let state = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    const actionIds = state.body.actions.map((a: any) => a.id);
+    expect(actionIds).toContain("com.example.timer.send");
+    expect(actionIds).not.toContain("com.example.timer.question");
+    // Declared-only slot never executes, whatever surface it claims.
+    for (const surface of [undefined, "search", "contextMenu", "dashboard"]) {
+      const res = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/actions/com.example.timer.question", {
+        method: "POST", body: JSON.stringify({ context: surface ? { surface } : {} }),
+      })));
+      expect(res.status, String(surface)).toBe(404);
+    }
+    // Search-bound action runs from search, not from dashboard.
+    const viaSearch = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/actions/com.example.timer.open", {
+      method: "POST", body: JSON.stringify({ context: { surface: "search" } }),
+    })));
+    expect(viaSearch.status).toBe(200);
+    const viaDashboard = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/actions/com.example.timer.open", {
+      method: "POST", body: JSON.stringify({ context: { surface: "dashboard" } }),
+    })));
+    expect(viaDashboard.status).toBe(404);
+    // Context-menu toggle removes the action from state and execution.
+    await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/surfaces", {
+      method: "PATCH", body: JSON.stringify({ contextMenu: false }),
+    })));
+    state = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    expect(state.body.actions.map((a: any) => a.id)).not.toContain("com.example.timer.send");
+    const viaMenu = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/actions/com.example.timer.send", {
+      method: "POST", body: JSON.stringify({ context: { surface: "contextMenu" } }),
+    })));
+    expect(viaMenu.status).toBe(404);
+    // Consented permissions are the ceiling, not the manifest's claims.
+    await db().prepare("UPDATE plugin_installs SET permissions_json = ? WHERE plugin_id = 'com.example.timer'")
+      .bind(JSON.stringify(["ui.page"])).run();
+    const noActionPerm = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/actions/com.example.timer.open", {
+      method: "POST", body: "{}",
+    })));
+    expect(noActionPerm.status).toBe(404);
+    const page = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/pages/com.example.timer.page")));
+    expect(page.status).toBe(200);
+    await db().prepare("UPDATE plugin_installs SET permissions_json = ? WHERE plugin_id = 'com.example.timer'")
+      .bind(JSON.stringify(["ui.action"])).run();
+    const noPagePerm = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/pages/com.example.timer.page")));
+    expect(noPagePerm.status).toBe(404);
+  });
+
+  it("webhook creation rejects undeclared events and replay only settles failures", async () => {
+    await insertInstall(manifest());
+    for (const events of [["plugin.action", "content.published"], ["nope"], ["plugin.updated"], []]) {
+      const res = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/webhooks", {
+        method: "POST", body: JSON.stringify({ url: "https://hooks.example.com/x", events }),
+      })));
+      expect(res.status, JSON.stringify(events)).toBe(400);
+      expect(res.body.code).toBe("invalid_events");
+    }
+    const created = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/webhooks", {
+      method: "POST", body: JSON.stringify({ url: "https://hooks.example.com/x", events: ["plugin.action"] }),
+    })));
+    expect(created.status).toBe(201);
+    const webhookId = created.body.webhook.id;
+    vi.stubGlobal("fetch", async () => new Response("ok", { status: 200 }));
+    for (const [deliveryId, status] of [["d-pending", "pending"], ["d-delivered", "delivered"], ["d-dead", "dead"], ["d-failed", "failed"]] as const) {
+      await db().prepare(
+        `INSERT INTO plugin_deliveries (id, webhook_id, install_id, user_id, plugin_id, event, payload_json, status, attempts, next_at, created_at)
+         VALUES (?, ?, 'install-1', 'student-1', 'com.example.timer', 'plugin.action', '{}', ?, 1, 0, 0)`,
+      ).bind(deliveryId, webhookId, status).run();
+    }
+    for (const deliveryId of ["d-pending", "d-delivered"]) {
+      const res = await jsonOf(await handlePluginRoutes(ctx(`/v1/plugins/com.example.timer/deliveries/${deliveryId}/replay`, {
+        method: "POST", body: "{}",
+      })));
+      expect(res.status, deliveryId).toBe(409);
+      expect(res.body.code).toBe("delivery_not_replayable");
+    }
+    for (const deliveryId of ["d-dead", "d-failed"]) {
+      const res = await jsonOf(await handlePluginRoutes(ctx(`/v1/plugins/com.example.timer/deliveries/${deliveryId}/replay`, {
+        method: "POST", body: "{}",
+      })));
+      expect(res.status, deliveryId).toBe(200);
+      expect(res.body.delivered).toBe(true);
+    }
+  });
+
+  it("scoped webhook emit is not starved by a hundred other webhooks", async () => {
+    const other: any = manifest({ id: "com.example.other" });
+    await insertInstall(other, { installId: "install-other" });
+    await insertInstall(manifest(), { installId: "install-1" });
+    const statements = [];
+    for (let i = 0; i < 105; i += 1) {
+      statements.push(db().prepare(
+        `INSERT INTO plugin_webhooks (id, install_id, user_id, plugin_id, url, events_json, secret_enc, enabled, failures, created_at, updated_at)
+         VALUES (?, 'install-other', 'student-1', 'com.example.other', 'https://hooks.example.com/x', '["plugin.action"]', 'enc', 1, 0, ?, 0)`,
+      ).bind(`hook-other-${i}`, i));
+    }
+    statements.push(db().prepare(
+      `INSERT INTO plugin_webhooks (id, install_id, user_id, plugin_id, url, events_json, secret_enc, enabled, failures, created_at, updated_at)
+       VALUES ('hook-target', 'install-1', 'student-1', 'com.example.timer', 'https://hooks.example.com/x', '["plugin.action"]', 'enc', 1, 0, 999, 0)`,
+    ));
+    for (let i = 0; i < statements.length; i += 50) await db().batch(statements.slice(i, i + 50));
+    const queued = await emitPluginEvent(ctx("/v1/plugins").env, "student-1", "plugin.action", {}, undefined,
+      { onlyPluginId: "com.example.timer" });
+    expect(queued).toBe(1);
+  });
+
+  it("progress writes dedupe, accumulate, scope strictly and undo without clobbering", async () => {
+    const local: any = manifest({ id: "com.example.progress" });
+    local.permissions = ["ui.action", "progress.read", "progress.write"];
+    local.networkDomains = [];
+    local.contributes = { actions: [], pages: [], exporters: [], settings: [], webhookEvents: [] };
+    await insertInstall(local, { sourceId: "local" });
+    const write = async (ops: any[]) => jsonOf(await handlePluginRoutes(ctx(
+      "/v1/plugins/com.example.progress/progress/write",
+      { method: "POST", body: JSON.stringify({ confirm: true, ops }) },
+    )));
+    const deduped = await write([
+      { op: "setFlagged", uid: "cardio-ecg", qid: "q1", value: true },
+      { op: "setFlagged", uid: "cardio-ecg", qid: "q1", value: true },
+      { op: "recordReview", uid: "cardio-ecg", qid: "q1" },
+    ]);
+    expect(deduped.status).toBe(200);
+    expect(deduped.body.written).toBe(2);
+    let read = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.progress/progress")));
+    expect(read.body.summary.flagged).toBe(1);
+
+    // A null session scope reads only unscoped records, never scoped ones.
+    const unscopedCtx = ctx("/v1/plugins/com.example.progress/progress");
+    unscopedCtx.cohortId = null;
+    read = await jsonOf(await handlePluginRoutes(unscopedCtx));
+    expect(read.body.summary.attempted).toBe(0);
+
+    // Newer progress from elsewhere is not clobbered by undo.
+    const other: any = manifest({ id: "com.example.progress2" });
+    other.permissions = ["ui.action", "progress.read", "progress.write"];
+    other.networkDomains = [];
+    other.contributes = { actions: [], pages: [], exporters: [], settings: [], webhookEvents: [] };
+    await insertInstall(other, { sourceId: "local", installId: "install-2" });
+    const unflag = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.progress2/progress/write", {
+      method: "POST",
+      body: JSON.stringify({ confirm: true, ops: [{ op: "setFlagged", uid: "cardio-ecg", qid: "q1", value: false }] }),
+    })));
+    expect(unflag.status).toBe(200);
+    const undo = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.progress/progress/undo", {
+      method: "POST", body: "{}",
+    })));
+    expect(undo.status).toBe(200);
+    expect(undo.body.restored).toBe(0);
+    expect(undo.body.skipped).toBe(1);
+    read = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.progress/progress")));
+    expect(read.body.summary.flagged).toBe(0);
+
+    // A corrupt snapshot errors instead of reporting a successful no-op.
+    await db().prepare(
+      "INSERT INTO plugin_progress_writes (id, install_id, user_id, plugin_id, previous_json, created_at) VALUES ('snap-bad', 'install-1', 'student-1', 'com.example.progress', 'not json', ?)",
+    ).bind(Date.now() + 60_000).run();
+    const corruptUndo = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.progress/progress/undo", {
+      method: "POST", body: "{}",
+    })));
+    expect(corruptUndo.status).toBe(409);
+    expect(corruptUndo.body.code).toBe("progress_undo_corrupt");
+  });
+
+  it("remote install needs progress-write consent and reinstall needs update consent", async () => {
+    const remote: any = manifest({ id: "com.example.remote", version: "1.0.0" });
+    remote.permissions = ["ui.action", "progress.write"];
+    remote.networkDomains = [];
+    remote.contributes = { actions: [], pages: [], exporters: [], settings: [], webhookEvents: [] };
+    const sha256 = async (text: string) => {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+      return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    };
+    const indexUrl = "https://raw.githubusercontent.com/a/remote/main/index.json";
+    const manifestUrl = "https://raw.githubusercontent.com/a/remote/main/manifest.json";
+    let current = remote;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (String(url) === indexUrl) {
+        const body = JSON.stringify({
+          version: 1,
+          plugins: [{ id: current.id, version: current.version, manifestUrl, sha256: await sha256(JSON.stringify(current)) }],
+        });
+        return new Response(body, { headers: { "content-type": "application/json" } });
+      }
+      if (String(url) === manifestUrl) {
+        return new Response(JSON.stringify(current), { headers: { "content-type": "application/json" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+    const added = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/sources", {
+      method: "POST", body: JSON.stringify({ url: indexUrl }),
+    })));
+    expect(added.status).toBe(201);
+    const sourceId = added.body.source.id;
+    const entry = added.body.plugins[0];
+    const noConfirm = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/install", {
+      method: "POST",
+      body: JSON.stringify({
+        sourceId, pluginId: remote.id, manifestHash: entry.manifestHash,
+        acceptedPermissions: remote.permissions,
+      }),
+    })));
+    expect(noConfirm.status).toBe(400);
+    expect(noConfirm.body.code).toBe("progress_write_confirmation_required");
+    const installed = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/install", {
+      method: "POST",
+      body: JSON.stringify({
+        sourceId, pluginId: remote.id, manifestHash: entry.manifestHash,
+        acceptedPermissions: remote.permissions, confirmProgressWrite: true,
+      }),
+    })));
+    expect(installed.status).toBe(201);
+
+    // Same-source reinstall of a downgrade is an update, not a quiet path.
+    current = { ...remote, version: "0.9.0" };
+    __clearPluginCatalogCacheForTests();
+    const preview = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/preview", {
+      method: "POST", body: JSON.stringify({ sourceId, pluginId: remote.id }),
+    })));
+    expect(preview.body.updateReasons).toContain("downgrade");
+    expect(preview.body.requiresProgressWriteConfirm).toBe(false);
+    const downgrade = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/install", {
+      method: "POST",
+      body: JSON.stringify({
+        sourceId, pluginId: remote.id, manifestHash: preview.body.manifestHash,
+        acceptedPermissions: remote.permissions,
+      }),
+    })));
+    expect(downgrade.status).toBe(400);
+    expect(downgrade.body.code).toBe("confirm_update_required");
+    const confirmed = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/install", {
+      method: "POST",
+      body: JSON.stringify({
+        sourceId, pluginId: remote.id, manifestHash: preview.body.manifestHash,
+        acceptedPermissions: remote.permissions, confirmUpdate: true,
+      }),
+    })));
+    expect(confirmed.status).toBe(200);
+    expect(confirmed.body.install.version).toBe("0.9.0");
+  });
+
+  it("reinstalling the identical official plugin needs no update confirmation", async () => {
+    const preview = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/preview", {
+      method: "POST", body: JSON.stringify({ sourceId: "official", pluginId: "osler.pomodoro" }),
+    })));
+    const install = async () => jsonOf(await handlePluginRoutes(ctx("/v1/plugins/install", {
+      method: "POST",
+      body: JSON.stringify({
+        sourceId: "official", pluginId: "osler.pomodoro",
+        manifestHash: preview.body.manifestHash,
+        acceptedPermissions: preview.body.manifest.permissions,
+      }),
+    })));
+    expect((await install()).status).toBe(201);
+    const again = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/preview", {
+      method: "POST", body: JSON.stringify({ sourceId: "official", pluginId: "osler.pomodoro" }),
+    })));
+    expect(again.body.updateReasons).toEqual([]);
+    expect((await install()).status).toBe(200);
+  });
+
+  it("source cap holds under concurrent adds", async () => {
+    await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    for (let i = 0; i < 19; i += 1) {
+      await db().prepare(
+        "INSERT INTO plugin_sources (id, user_id, url, name, created_at, updated_at) VALUES (?, 'student-1', ?, 'a/b', 0, 0)",
+      ).bind(`src-${i}`, `https://raw.githubusercontent.com/a/b${i}/main/index.json`).run();
+    }
+    const m: any = manifest({ id: "com.example.race" });
+    m.permissions = ["ui.action"];
+    m.networkDomains = [];
+    m.contributes = { actions: [], pages: [], exporters: [], settings: [], webhookEvents: [] };
+    const manifestUrl = "https://raw.githubusercontent.com/a/race/main/manifest.json";
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(m)));
+    const sha = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (String(url) === manifestUrl) return new Response(JSON.stringify(m));
+      return new Response(JSON.stringify({
+        version: 1, plugins: [{ id: m.id, version: "1.0.0", manifestUrl, sha256: sha }],
+      }));
+    });
+    const results = await Promise.all(["one", "two"].map(async (name) => jsonOf(await handlePluginRoutes(ctx(
+      "/v1/plugins/sources",
+      { method: "POST", body: JSON.stringify({ url: `https://raw.githubusercontent.com/a/${name}/main/index.json` }) },
+    )))));
+    expect(results.map((r) => r.status).sort()).toEqual([201, 429]);
+    const count = await db().prepare("SELECT COUNT(*) AS n FROM plugin_sources WHERE user_id = 'student-1'").first<any>();
+    expect(count.n).toBe(20);
+  });
+
+  it("source catalog fetch stops at the total byte budget", async () => {
+    const sha256 = async (text: string) => {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+      return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    };
+    const bodies = new Map<string, string>();
+    const entries = [];
+    for (let i = 0; i < 25; i += 1) {
+      const m: any = manifest({ id: `com.example.padded${i}` });
+      m.permissions = ["ui.action"];
+      m.networkDomains = [];
+      m.contributes = { actions: [], pages: [], exporters: [], settings: [], webhookEvents: [] };
+      m.pad = "x".repeat(200 * 1024);
+      const url = `https://raw.githubusercontent.com/a/padded/main/m${i}.json`;
+      bodies.set(url, JSON.stringify(m));
+      entries.push({ id: m.id, version: "1.0.0", manifestUrl: url, sha256: await sha256(bodies.get(url)!) });
+    }
+    const indexUrl = "https://raw.githubusercontent.com/a/padded/main/index.json";
+    bodies.set(indexUrl, JSON.stringify({ version: 1, plugins: entries }));
+    vi.stubGlobal("fetch", async (url: string) => {
+      const body = bodies.get(String(url));
+      return body
+        ? new Response(body, { headers: { "content-type": "application/json" } })
+        : new Response("not found", { status: 404 });
+    });
+    const added = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/sources", {
+      method: "POST", body: JSON.stringify({ url: indexUrl }),
+    })));
+    expect(added.status).toBe(201);
+    expect(added.body.plugins.length).toBeLessThan(25);
+    expect(added.body.catalogErrors.join(" ")).toContain("byte budget");
   });
 });

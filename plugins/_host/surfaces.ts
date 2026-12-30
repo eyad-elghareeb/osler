@@ -10,7 +10,7 @@
  */
 
 import * as React from "react";
-import { getPluginsState, PLUGINS_CHANGED_EVENT, runPluginAction } from "./api";
+import { getPluginsState, HOST_WIDGET_OPEN_EVENT, PLUGINS_CHANGED_EVENT, runPluginAction } from "./api";
 import type {
   PluginAction, PluginDashboardCard, PluginNavigationPage, PluginQuizTheme,
   PluginSearchItem, PluginsState,
@@ -31,13 +31,34 @@ const EMPTY: PluginSurfaces = {
 };
 
 let cache: PluginSurfaces | null = null;
+let cacheAt = 0;
 let inflight: Promise<PluginSurfaces> | null = null;
+/** Bumped on every invalidation so a fetch that started before it
+ *  (e.g. under the previous account) can never repopulate the cache. */
+let generation = 0;
+const SURFACES_TTL_MS = 60_000;
+export const ACCOUNT_SCOPE_EVENT = "osler-account-scope-changed";
 
 function fromState(state: PluginsState): PluginSurfaces {
   if (!state.enabled) return EMPTY;
+  // The server action list carries only pluginId; join the install
+  // record so host UI can attribute the action to its plugin and
+  // re-check consented permissions / surface toggles client-side.
+  const installs = new Map((state.installs ?? []).map((i) => [i.pluginId, i]));
+  const actions = (state.actions ?? []).map((action) => {
+    const install = action.pluginId ? installs.get(action.pluginId) : undefined;
+    if (!install) return action;
+    return {
+      ...action,
+      pluginName: install.manifest?.name,
+      pluginPermissions: install.permissions,
+      pluginSurfaces: install.surfaces,
+      networkDomains: install.manifest?.networkDomains ?? [],
+    };
+  });
   return {
     enabled: true,
-    actions: state.actions ?? [],
+    actions,
     searchItems: state.searchItems ?? [],
     dashboardCards: state.dashboardCards ?? [],
     navigationPages: state.navigationPages ?? [],
@@ -46,25 +67,36 @@ function fromState(state: PluginsState): PluginSurfaces {
 }
 
 export function loadPluginSurfaces(): Promise<PluginSurfaces> {
-  if (cache) return Promise.resolve(cache);
+  if (cache && Date.now() - cacheAt < SURFACES_TTL_MS) return Promise.resolve(cache);
   if (!inflight) {
+    const gen = generation;
     inflight = getPluginsState()
       .then((state) => {
-        cache = fromState(state);
-        return cache;
+        const next = fromState(state);
+        if (gen === generation) {
+          cache = next;
+          cacheAt = Date.now();
+        }
+        return next;
       })
       .catch(() => EMPTY)
-      .finally(() => { inflight = null; });
+      .finally(() => { if (gen === generation) inflight = null; });
   }
   return inflight;
 }
 
 export function invalidatePluginSurfaces(): void {
+  generation += 1;
   cache = null;
+  cacheAt = 0;
+  inflight = null;
 }
 
 if (typeof window !== "undefined") {
   window.addEventListener(PLUGINS_CHANGED_EVENT, invalidatePluginSurfaces);
+  // Account switch: the previous student's plugins must never render
+  // (or run) under the new account, even from an in-flight fetch.
+  window.addEventListener(ACCOUNT_SCOPE_EVENT, invalidatePluginSurfaces);
 }
 
 /** Surfaces for a component; empty until the first read lands. */
@@ -75,11 +107,18 @@ export function usePluginSurfaces(): PluginSurfaces {
     const load = () => {
       void loadPluginSurfaces().then((next) => { if (alive) setSurfaces(next); });
     };
+    const onAccountScope = () => {
+      // Drop the previous account's surfaces before re-reading.
+      if (alive) setSurfaces(EMPTY);
+      load();
+    };
     load();
     window.addEventListener(PLUGINS_CHANGED_EVENT, load);
+    window.addEventListener(ACCOUNT_SCOPE_EVENT, onAccountScope);
     return () => {
       alive = false;
       window.removeEventListener(PLUGINS_CHANGED_EVENT, load);
+      window.removeEventListener(ACCOUNT_SCOPE_EVENT, onAccountScope);
     };
   }, []);
   return surfaces;
@@ -104,10 +143,36 @@ export type SurfaceRunResult =
   | { kind: "webhook"; queued: number }
   | { kind: "progress"; written: number };
 
+/** Thrown when an action needs the student's explicit confirmation
+ *  (destructive, progress write, or carrying a selection) and the
+ *  caller neither confirmed nor supplied a confirmation callback.
+ *  Callers must show who/what/where and retry with confirm: true —
+ *  never derive confirm from the action's own flags. */
+export class PluginActionNeedsConfirmError extends Error {
+  readonly code = "plugin_action_needs_confirm";
+  constructor(
+    readonly pluginId: string,
+    readonly actionId: string,
+    readonly action?: PluginAction,
+  ) {
+    super("plugin-action-needs-confirm");
+    this.name = "PluginActionNeedsConfirmError";
+  }
+}
+
+export interface SurfaceConfirmInfo {
+  pluginId: string;
+  actionId: string;
+  action?: PluginAction;
+  selection?: string;
+}
+
 /**
  * Run one declarative action from a host surface. The server re-checks
  * the surface permission + toggle; page/link targets come back from the
  * server, never from the manifest copy the client happened to hold.
+ * A widget result opens the host widget here (once, for every surface)
+ * instead of leaving callers to toast "queued" for it.
  */
 export async function runSurfaceAction(
   pluginId: string,
@@ -118,15 +183,33 @@ export async function runSurfaceAction(
     packUid?: string;
     questionRef?: string;
     confirm?: boolean;
+    confirmAction?: (info: SurfaceConfirmInfo) => Promise<boolean>;
   },
 ): Promise<SurfaceRunResult> {
+  const known = cache?.actions.find((a) => a.pluginId === pluginId && a.id === actionId);
+  const needsConfirm = !!options.selection
+    || known?.destructive === true
+    || known?.kind === "progress";
+  let confirm = options.confirm === true;
+  if (needsConfirm && !confirm) {
+    if (!options.confirmAction) {
+      throw new PluginActionNeedsConfirmError(pluginId, actionId, known);
+    }
+    confirm = await options.confirmAction({
+      pluginId, actionId, action: known, selection: options.selection,
+    });
+    if (!confirm) throw new PluginActionNeedsConfirmError(pluginId, actionId, known);
+  }
   const result = await runPluginAction(pluginId, actionId, {
     surface: options.surface,
     ...(options.selection ? { selection: options.selection.slice(0, 1000) } : {}),
     ...(options.packUid ? { packUid: options.packUid } : {}),
     ...(options.questionRef ? { questionRef: options.questionRef } : {}),
-  }, options.confirm === true);
+  }, confirm);
   if (result?.kind === "widget" && typeof result.target === "string") {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(HOST_WIDGET_OPEN_EVENT, { detail: result.target }));
+    }
     return { kind: "widget", target: result.target };
   }
   if (result?.kind === "page" && typeof result.target === "string") {

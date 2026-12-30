@@ -36,20 +36,35 @@ export function addPluginSource(url: string, name?: string): Promise<{ source: {
   return cloudApiRequest("/v1/plugins/sources", jsonInit("POST", { url, name }));
 }
 export function removePluginSource(sourceId: string): Promise<{ ok: boolean }> {
-  return cloudApiRequest(`/v1/plugins/sources/${encodeURIComponent(sourceId)}`, jsonInit("DELETE"));
+  // Removing a source disables its plugins: surfaces must re-read.
+  return changed(cloudApiRequest(`/v1/plugins/sources/${encodeURIComponent(sourceId)}`, jsonInit("DELETE")));
 }
 export function previewPlugin(sourceId: string, pluginId: string): Promise<CatalogEntry & { trustAllowed: boolean; revoked: boolean }> {
   return cloudApiRequest("/v1/plugins/preview", jsonInit("POST", { sourceId, pluginId }));
 }
+export interface InstallConsent {
+  /** The exact permissions the student saw and accepted on a consent
+   *  surface. Required: this helper must never auto-accept whatever
+   *  the manifest happens to claim. */
+  acceptedPermissions: string[];
+  confirmCarryover?: boolean;
+  /** Same-source reinstall whose manifest differs from the install. */
+  confirmUpdate?: boolean;
+  /** Newly granting progress.write (separate explicit checkbox). */
+  confirmProgressWrite?: boolean;
+}
+
 export function installPlugin(
-  sourceId: string, entry: CatalogEntry, options: { confirmCarryover?: boolean } = {},
+  sourceId: string, entry: CatalogEntry, options: InstallConsent,
 ): Promise<{ install: unknown }> {
   return changed(cloudApiRequest("/v1/plugins/install", jsonInit("POST", {
     sourceId,
     pluginId: entry.pluginId,
     manifestHash: entry.manifestHash,
-    acceptedPermissions: entry.manifest.permissions,
+    acceptedPermissions: options.acceptedPermissions,
     confirmCarryover: options.confirmCarryover === true,
+    confirmUpdate: options.confirmUpdate === true,
+    confirmProgressWrite: options.confirmProgressWrite === true,
   })));
 }
 export function setPluginEnabled(pluginId: string, enabled: boolean): Promise<{ install: unknown }> {
@@ -59,15 +74,24 @@ export function uninstallPlugin(pluginId: string): Promise<{ ok: boolean }> {
   return changed(cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}`, jsonInit("DELETE", { confirmDeleteData: true })));
 }
 export function checkPluginUpdate(pluginId: string): Promise<any> {
-  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/check-update`, jsonInit("POST", {}));
+  // A check can stage (or apply) an update server-side: surfaces re-read.
+  return changed(cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/check-update`, jsonInit("POST", {})));
 }
-export function applyPluginUpdate(pluginId: string, acceptedPermissions: string[]): Promise<any> {
+export function applyPluginUpdate(
+  pluginId: string,
+  acceptedPermissions: string[],
+  options: { confirmProgressWrite?: boolean } = {},
+): Promise<any> {
   return changed(cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/apply-update`,
-    jsonInit("POST", { acceptedPermissions, confirmUpdate: true })));
+    jsonInit("POST", {
+      acceptedPermissions,
+      confirmUpdate: true,
+      confirmProgressWrite: options.confirmProgressWrite === true,
+    })));
 }
 
 export function rejectPluginUpdate(pluginId: string): Promise<any> {
-  return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/reject-update`, jsonInit("POST", {}));
+  return changed(cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/reject-update`, jsonInit("POST", {})));
 }
 
 /** Per-student plugin key/value storage (plugin.data permission). Session
@@ -216,13 +240,13 @@ export function previewLocalPlugin(input: {
 }
 export function installLocalPlugin(
   entry: CatalogEntry,
-  options: { confirmCarryover?: boolean; confirmUpdate?: boolean; confirmProgressWrite?: boolean } = {},
+  options: InstallConsent,
 ): Promise<{ install: unknown }> {
   return changed(cloudApiRequest("/v1/plugins/local/install", jsonInit("POST", {
     fileName: entry.fileName,
     manifest: entry.manifest,
     manifestHash: entry.manifestHash,
-    acceptedPermissions: entry.manifest.permissions,
+    acceptedPermissions: options.acceptedPermissions,
     confirmCarryover: options.confirmCarryover === true,
     confirmUpdate: options.confirmUpdate === true,
     confirmProgressWrite: options.confirmProgressWrite === true,

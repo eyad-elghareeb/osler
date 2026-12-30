@@ -69,6 +69,18 @@ const DECLARED_ONLY_PERMISSIONS = new Set([
   "export.content", "import.content", "notifications.send", "ai.provider",
 ]);
 
+/** Action slots with no host consumer yet — declared in the manifest
+ *  for consent transparency, never executable from any surface. */
+const DECLARED_ONLY_SLOTS = new Set([
+  "admin.cohortTabs", "lesson.toolbar", "command.palette",
+  "dashboard.widgets", "navigation",
+]);
+
+function hostOf(url: string | undefined): string | null {
+  if (!url) return null;
+  try { return new URL(url).host; } catch { return null; }
+}
+
 function PermissionList({ permissions, t }: { permissions: string[]; t: (key: never) => string }) {
   const tr = t as (key: string) => string;
   return (
@@ -196,6 +208,21 @@ export function PluginsSettingsSection() {
     } finally {
       setBusy(null);
     }
+  };
+
+  // Closing a plugin's settings (or uninstalling it) drops staged
+  // setting values — typed secrets included — and any one-time
+  // webhook secret/draft, so they never linger in shared state.
+  const clearPluginDrafts = (pluginId: string) => {
+    setSettingValues((prev) => { const next = { ...prev }; delete next[pluginId]; return next; });
+    setWebhookSecrets((prev) => { const next = { ...prev }; delete next[pluginId]; return next; });
+    setWebhookUrls((prev) => { const next = { ...prev }; delete next[pluginId]; return next; });
+    setConfirmAction((cur) => (cur?.startsWith(`${pluginId}:`) ? null : cur));
+  };
+  const closeModal = (pluginId: string) => {
+    clearPluginDrafts(pluginId);
+    setConfirmUninstall((cur) => (cur === pluginId ? null : cur));
+    setModalPluginId(null);
   };
 
   const updateLink = (next: AnkiLinkState) => {
@@ -351,7 +378,7 @@ export function PluginsSettingsSection() {
             </Button>
           </Card>
           <Dialog open={modalPluginId === install.pluginId}
-            onOpenChange={(open) => { if (!open) setModalPluginId(null); }}>
+            onOpenChange={(open) => { if (!open) closeModal(install.pluginId); }}>
             <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
               <DialogHeader>
                 <DialogTitle>
@@ -363,6 +390,9 @@ export function PluginsSettingsSection() {
                     : t("plugins.settings")}
                 </DialogDescription>
               </DialogHeader>
+              {error ? (
+                <div role="alert" className="rounded-lg bg-destructive-soft p-3 text-sm text-destructive">{error}</div>
+              ) : null}
           <InstalledPlugin
             key={install.id}
             install={install}
@@ -383,13 +413,15 @@ export function PluginsSettingsSection() {
               // uninstall deletes it here too.
               if (install.pluginId === CALCULATOR_PLUGIN_ID) await clearStoredFirmware();
               setConfirmUninstall(null);
+              closeModal(install.pluginId);
             })}
             onCheckUpdate={() => void act(`update-${install.pluginId}`, async () => {
               const result = await checkPluginUpdate(install.pluginId);
               if (result?.updateAvailable && !result?.applied) toast({ title: t("plugins.updateAvailable") });
             })}
-            onApplyUpdate={() => void act(`apply-${install.pluginId}`, () =>
-              applyPluginUpdate(install.pluginId, install.pendingUpdate?.addedPermissions ?? []), t("plugins.saved"))}
+            onApplyUpdate={(confirmProgressWrite) => void act(`apply-${install.pluginId}`, () =>
+              applyPluginUpdate(install.pluginId, install.pendingUpdate?.addedPermissions ?? [],
+                { confirmProgressWrite }), t("plugins.saved"))}
             onRejectUpdate={() => void act(`reject-${install.pluginId}`, () =>
               rejectPluginUpdate(install.pluginId), t("plugins.saved"))}
             confirmActionId={confirmAction}
@@ -467,7 +499,9 @@ export function PluginsSettingsSection() {
                 } else if (result?.kind === "page" && typeof result.target === "string") {
                   setOpenPage({ pluginId: install.pluginId, pageId: result.target });
                 } else if (result?.kind === "webhook") {
-                  toast({ title: t("plugins.actionQueued") });
+                  toast({ title: t(Number(result.queued) > 0 ? "plugins.actionQueued" : "plugins.nothingQueued") });
+                } else if (result?.kind === "progress") {
+                  toast({ title: t(Number(result.written) > 0 ? "plugins.progressDone" : "plugins.nothingQueued") });
                 }
               });
             }}
@@ -597,7 +631,11 @@ export function PluginsSettingsSection() {
                 </div>
                 <dl className="space-y-1 text-muted-foreground">
                   <div>{t("plugins.trust")}: {t(`plugins.trust.${consent.manifest.trust}` as never)} · {t("plugins.version", { version: consent.version })} · {t("plugins.by", { author: consent.manifest.author })}</div>
+                  <div>{t("plugins.pluginId")}: <span dir="ltr">{consent.pluginId}</span></div>
                   <div>{t("plugins.license")}: {consent.manifest.license}</div>
+                  {consent.manifest.repository ? (
+                    <div>{t("plugins.repository")}: <a className="break-all text-primary-bright underline" href={consent.manifest.repository} target="_blank" rel="noreferrer" dir="ltr">{consent.manifest.repository}</a></div>
+                  ) : null}
                   <div>{t("plugins.source")}: <span dir="ltr">{consent.sourceKind === "local"
                     ? t("plugins.localSource", { name: consent.fileName ?? "" })
                     : consent.sourceId === "official" ? t("plugins.officialSource") : (state?.sources.find((src) => src.id === consent.sourceId)?.url ?? consent.sourceId)}</span></div>
@@ -609,7 +647,38 @@ export function PluginsSettingsSection() {
                     <div>{t("plugins.events")}: <span dir="ltr">{consent.manifest.contributes.webhookEvents.join(", ")}</span></div>
                   ) : null}
                   {consent.manifest.contributes.actions.length ? (
-                    <div>{t("plugins.actions")}: {consent.manifest.contributes.actions.map((a) => localized(a.label, lang)).join("، ")}</div>
+                    <div>
+                      <div className="font-medium">{t("plugins.actions")}:</div>
+                      <ul className="mt-1 space-y-1">
+                        {consent.manifest.contributes.actions.map((a) => (
+                          <li key={a.id} className="flex flex-wrap items-center gap-1.5">
+                            <span dir="auto" className="break-words">{localized(a.label, lang)}</span>
+                            <Badge variant="outline">{a.kind}</Badge>
+                            <Badge variant="outline">{a.slot}</Badge>
+                            {a.destructive ? <Badge variant="destructive">{t("plugins.destructive")}</Badge> : null}
+                            {DECLARED_ONLY_SLOTS.has(a.slot) ? (
+                              <Badge variant="secondary">{t("plugins.declaredOnly")}</Badge>
+                            ) : null}
+                            {a.kind === "link" && hostOf(a.target) ? (
+                              <span dir="ltr" className="text-xs">{t("plugins.actionDestination", { host: hostOf(a.target)! })}</span>
+                            ) : null}
+                            {a.kind === "page" && a.target ? (
+                              <span dir="ltr" className="text-xs">{a.target}</span>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  {consent.manifest.contributes.pages.some((pg) => pg.blocks.some((b) => b.type === "link" && b.href)) ? (
+                    <div>
+                      {t("plugins.pages")}:{" "}
+                      <span dir="ltr">
+                        {[...new Set(consent.manifest.contributes.pages.flatMap((pg) =>
+                          pg.blocks.filter((b) => b.type === "link" && b.href)
+                            .map((b) => hostOf(b.href)).filter(Boolean)))].join(", ")}
+                      </span>
+                    </div>
                   ) : null}
                   {consent.manifest.contributes.pages.length ? (
                     <div>{t("plugins.pages")}: {consent.manifest.contributes.pages.map((pg) => localized(pg.label, lang)).join("، ")}</div>
@@ -684,6 +753,7 @@ export function PluginsSettingsSection() {
                   onClick={() => void act(`install-${consent.pluginId}`, async () => {
                     if (consent.sourceKind === "local") {
                       await installLocalPlugin(consent, {
+                        acceptedPermissions: consent.manifest.permissions,
                         confirmCarryover: carryoverOk,
                         confirmUpdate: (consent.updateReasons?.length ?? 0) > 0,
                         confirmProgressWrite: progressWriteOk,
@@ -700,7 +770,14 @@ export function PluginsSettingsSection() {
                       setConsent(fresh);
                       throw new Error(t("plugins.manifestChanged"));
                     }
-                    await installPlugin(consent.sourceId, consent, { confirmCarryover: carryoverOk });
+                    await installPlugin(consent.sourceId, consent, {
+                      acceptedPermissions: consent.manifest.permissions,
+                      confirmCarryover: carryoverOk,
+                      confirmUpdate: !!consent.existingInstall?.sameSource
+                        && ((consent.updateReasons?.length ?? 0) > 0
+                          || consent.version !== consent.existingInstall.version),
+                      confirmProgressWrite: progressWriteOk,
+                    });
                     setConsent(null);
                   }, t("plugins.installedBadge"))}
                 >
@@ -726,7 +803,7 @@ function InstalledPlugin(props: {
   onToggle: (enabled: boolean) => void;
   onUninstall: () => void;
   onCheckUpdate: () => void;
-  onApplyUpdate: () => void;
+  onApplyUpdate: (confirmProgressWrite: boolean) => void;
   onRejectUpdate: () => void;
   confirmActionId: string | null;
   onConfirmAction: (actionId: string | null) => void;
@@ -749,6 +826,7 @@ function InstalledPlugin(props: {
   onUndoProgress: () => void;
 }) {
   const { t } = useI18n();
+  const [pendingProgressOk, setPendingProgressOk] = React.useState(false);
   const { install, lang } = props;
   const manifest = install.manifest;
   if (!manifest) return null;
@@ -762,8 +840,8 @@ function InstalledPlugin(props: {
     <div className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <div className="font-semibold">{localized(manifest.name, lang)}</div>
-          <div className="text-sm text-muted-foreground">{localized(manifest.description, lang)}</div>
+          <div dir="auto" className="break-words font-semibold">{localized(manifest.name, lang)}</div>
+          <div dir="auto" className="break-words text-sm text-muted-foreground">{localized(manifest.description, lang)}</div>
           <div className="mt-1 text-xs text-muted-foreground">
             {t("plugins.version", { version: install.version })} · {t(`plugins.trust.${manifest.trust}` as never)} · {t("plugins.license")}: {manifest.license}
             {install.revoked ? ` · ${t("plugins.revoked")}` : ""}
@@ -817,8 +895,17 @@ function InstalledPlugin(props: {
             <div>{t("plugins.by", { author: manifest.author })} ← {install.pendingUpdate.manifest.author} · {t("plugins.license")}: {manifest.license} ← {install.pendingUpdate.manifest.license}</div>
             <div>{t("plugins.quota", { bytes: manifest.storageQuotaBytes })} ← {install.pendingUpdate.manifest.storageQuotaBytes}</div>
           </dl>
+          {install.pendingUpdate.addedPermissions.includes("progress.write") ? (
+            <label className="mt-2 flex items-start gap-2 rounded-lg bg-warning-soft p-3 text-warning">
+              <input type="checkbox" className="mt-1" checked={pendingProgressOk}
+                onChange={(event) => setPendingProgressOk(event.target.checked)} />
+              <span>{t("plugins.progressWriteWarn")} {t("plugins.progressWriteConfirm")}</span>
+            </label>
+          ) : null}
           <span className="mt-2 flex flex-wrap gap-2">
-            <Button size="sm" onClick={props.onApplyUpdate}>{t("plugins.applyUpdate")}</Button>
+            <Button size="sm"
+              disabled={install.pendingUpdate.addedPermissions.includes("progress.write") && !pendingProgressOk}
+              onClick={() => props.onApplyUpdate(pendingProgressOk)}>{t("plugins.applyUpdate")}</Button>
             <Button size="sm" variant="ghost" onClick={props.onRejectUpdate}>{t("plugins.rejectUpdate")}</Button>
           </span>
         </div>
@@ -828,16 +915,35 @@ function InstalledPlugin(props: {
         ? <CalculatorSettingsSection hapticEnabled={install.settings.haptic !== false} />
         : null}
 
-      {manifest.contributes.actions.filter((a) => a.slot !== "context.menu"
-        && !(install.pluginId === CALCULATOR_PLUGIN_ID && a.slot !== "settings.sections")).length ? (
+      {(() => {
+        // The settings modal runs only settings.sections actions for
+        // community plugins; first-party host widgets / Anki setup
+        // keep their buttons here. Declared-only slots never render
+        // as executable buttons.
+        const modalActions = manifest.contributes.actions.filter((a) =>
+          !DECLARED_ONLY_SLOTS.has(a.slot)
+          && (a.slot === "settings.sections"
+            || (manifest.trust === "first-party" && (a.kind === "widget" || a.kind === "anki-export")))
+          && !(install.pluginId === CALCULATOR_PLUGIN_ID && a.kind === "page"));
+        if (!modalActions.length) return null;
+        return (
         <div className="flex flex-wrap gap-2">
-          {manifest.contributes.actions.filter((a) => a.slot !== "context.menu"
-            && !(install.pluginId === CALCULATOR_PLUGIN_ID && a.slot !== "settings.sections")
-            && !(install.pluginId === CALCULATOR_PLUGIN_ID && a.kind === "page")).map((action) => (
-            props.confirmActionId === `${install.pluginId}:${action.id}` ? (
+          {modalActions.map((action) => {
+            const needsConfirm = action.kind !== "widget" && action.kind !== "page"
+              && action.kind !== "anki-export";
+            const host = action.kind === "link" ? hostOf(action.target)
+              : action.kind === "webhook" && manifest.networkDomains.length
+                ? manifest.networkDomains.join(", ") : null;
+            return props.confirmActionId === `${install.pluginId}:${action.id}` ? (
               <span key={action.id} className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="text-destructive">{localized(action.label, lang)}</span>
-                <Button size="sm" variant="destructive" onClick={() => props.onRunAction(action, true)}>
+                <span dir="auto" className="break-words text-destructive">
+                  {t("plugins.actionConfirm", {
+                    action: localized(action.label, lang),
+                    name: localized(manifest.name, lang),
+                  })}
+                  {host ? <> <span dir="ltr">({t("plugins.actionDestination", { host })})</span></> : null}
+                </span>
+                <Button size="sm" variant={action.destructive ? "destructive" : "default"} onClick={() => props.onRunAction(action, true)}>
                   {t("plugins.confirmAction")}
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => props.onConfirmAction(null)}>
@@ -850,16 +956,20 @@ function InstalledPlugin(props: {
                 size="sm"
                 variant="outline"
                 disabled={!install.effectiveEnabled}
-                onClick={() => action.destructive
+                onClick={() => needsConfirm
                   ? props.onConfirmAction(`${install.pluginId}:${action.id}`)
                   : props.onRunAction(action, false)}
               >
-                {localized(action.label, lang)}
+                <span dir="auto" className="break-words">{localized(action.label, lang)}</span>
+                {DECLARED_ONLY_SLOTS.has(action.slot) ? (
+                  <Badge variant="secondary">{t("plugins.declaredOnly")}</Badge>
+                ) : null}
               </Button>
-            )
-          ))}
+            );
+          })}
         </div>
-      ) : null}
+        );
+      })()}
 
       {manifest.contributes.pages.length && install.pluginId !== CALCULATOR_PLUGIN_ID ? (
         <div className="space-y-2">
@@ -888,8 +998,11 @@ function InstalledPlugin(props: {
                     </ul>
                   ) : null}
                   {block.type === "link" && block.href ? (
-                    <a className="text-primary-bright underline" href={block.href} target="_blank" rel="noreferrer">
-                      {block.title ? localized(block.title, lang) : block.href}
+                    <a className="break-all text-primary-bright underline" href={block.href} target="_blank" rel="noreferrer">
+                      <span dir="auto">{block.title ? localized(block.title, lang) : block.href}</span>
+                      {hostOf(block.href) ? (
+                        <> <span dir="ltr" className="text-xs text-muted-foreground">({hostOf(block.href)})</span></>
+                      ) : null}
                     </a>
                   ) : null}
                 </div>
@@ -953,6 +1066,9 @@ function InstalledPlugin(props: {
                     )}
                   />
                 )}
+                {field.type === "secret" ? (
+                  <span className="mt-1 block text-xs text-warning">{t("plugins.clearSecretWarn")}</span>
+                ) : null}
               </label>
             );
           })}

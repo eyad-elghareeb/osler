@@ -90,6 +90,18 @@ check(
   connect.some((s) => s.includes("workers.dev") || s.startsWith("https://")),
   "connect-src admits the Worker origin",
 );
+// AnkiConnect: exactly the loopback origin the official Anki plugin
+// talks to, and no other http:/loopback source sneaks in with it.
+check(
+  connect.filter((s) => s === "http://127.0.0.1:8765").length === 1,
+  "connect-src admits exactly http://127.0.0.1:8765 for AnkiConnect",
+  `connect-src is: ${connect.join(" ")}`,
+);
+check(
+  !connect.some((s) => s.startsWith("http:") && s !== "http://127.0.0.1:8765"),
+  "connect-src admits no other http: source",
+  `connect-src is: ${connect.join(" ")}`,
+);
 
 // The diagram frame: the one document allowed to eval.
 const headerLines = headersText.split("\n");

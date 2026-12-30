@@ -103,6 +103,10 @@ interface ReservationPayload {
 const RESERVATION_TTL_MS = 30 * 60 * 1000;
 const MAX_REFS = 500;
 const MAX_ACTIVE_RESERVATIONS = 5;
+/** Hard cap on media bytes bundled into one .apkg, whatever the payload says. */
+const APKG_MEDIA_CAP_BYTES = 50 * 1024 * 1024;
+/** Manifests are an index, not content; refuse to parse an unbounded one. */
+const MAX_MANIFEST_BYTES = 20 * 1024 * 1024;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -306,32 +310,63 @@ async function releaseCounter(env: Env, userId: string, day: string, category: "
  * when the daily limit refuses (nothing claimed, nothing recorded).
  * Legacy reservations still subtract through `held` in usageFor; new
  * reservations store free/paid_count 0 because they are counted here.
+ *
+ * The ledger insert is the claim, and it goes first: INSERT ... ON
+ * CONFLICT DO NOTHING reports changes=1 only to the one concurrent
+ * request that actually recorded an identity, so two simultaneous
+ * reserves of the same card cannot both count it (the old
+ * read-known-then-count-then-insert order let both read "unknown").
+ * Counters are claimed for exactly the identities this request won;
+ * if a counter refuses, the ledger rows this request inserted are
+ * deleted again and any counter already claimed is released, so a
+ * refused delivery records nothing. One narrow window remains by
+ * design: a concurrent duplicate that lost the ledger race is treated
+ * as a free re-export even if the winner then fails its counter claim
+ * and rolls the ledger back — that bounds the leak to a duplicate of
+ * a card already being delivered, instead of double-counting quota.
  */
 async function claimDelivery(
   env: Env, userId: string, limits: AnkiExportLimits, notes: AnkiNotePayload[],
 ): Promise<{ countedFree: number; countedPaid: number } | null> {
-  const known = await knownExported(env, userId, notes);
-  const fresh = notes.filter((note) => !known.has(note.identity));
-  const countedFree = fresh.filter((n) => n.category === "free").length;
-  const countedPaid = fresh.filter((n) => n.category === "paid").length;
-  const day = ankiDay(now(), limits.timezone);
-  if (!(await claimCounter(env, userId, day, "free", countedFree, limits.freeDaily))) return null;
-  if (!(await claimCounter(env, userId, day, "paid", countedPaid, limits.paidDaily))) {
-    await releaseCounter(env, userId, day, "free", countedFree);
-    return null;
-  }
-  if (fresh.length) {
+  const unique = [...new Map(notes.map((note) => [note.identity, note])).values()];
+  const claimed: Array<{ note: AnkiNotePayload; hash: string }> = [];
+  const rollbackLedger = async () => {
+    const hashes = claimed.map((entry) => entry.hash);
+    for (let i = 0; i < hashes.length; i += 90) {
+      const chunk = hashes.slice(i, i + 90);
+      await env.DB.prepare(
+        `DELETE FROM anki_exported_identities WHERE user_id = ? AND identity_hash IN (${chunk.map(() => "?").join(",")})`,
+      ).bind(userId, ...chunk).run().catch(() => undefined);
+    }
+  };
+  try {
     const at = now();
-    const statements = [];
-    for (const note of fresh) {
-      statements.push(env.DB.prepare(
+    const entries = await Promise.all(unique.map(async (note) => ({ note, hash: await identityHash(note.identity) })));
+    for (let i = 0; i < entries.length; i += 100) {
+      const chunk = entries.slice(i, i + 100);
+      const results = await env.DB.batch(chunk.map((entry) => env.DB.prepare(
         `INSERT INTO anki_exported_identities (user_id, identity_hash, category, first_exported_at)
          VALUES (?, ?, ?, ?) ON CONFLICT(user_id, identity_hash) DO NOTHING`,
-      ).bind(userId, await identityHash(note.identity), note.category, at));
+      ).bind(userId, entry.hash, entry.note.category, at)));
+      results.forEach((result, index) => {
+        if ((result.meta?.changes ?? 0) === 1) claimed.push(chunk[index]);
+      });
     }
-    for (let i = 0; i < statements.length; i += 100) {
-      await env.DB.batch(statements.slice(i, i + 100));
-    }
+  } catch (error) {
+    await rollbackLedger();
+    throw error;
+  }
+  const countedFree = claimed.filter((entry) => entry.note.category === "free").length;
+  const countedPaid = claimed.filter((entry) => entry.note.category === "paid").length;
+  const day = ankiDay(now(), limits.timezone);
+  if (!(await claimCounter(env, userId, day, "free", countedFree, limits.freeDaily))) {
+    await rollbackLedger();
+    return null;
+  }
+  if (!(await claimCounter(env, userId, day, "paid", countedPaid, limits.paidDaily))) {
+    await releaseCounter(env, userId, day, "free", countedFree);
+    await rollbackLedger();
+    return null;
   }
   return { countedFree, countedPaid };
 }
@@ -390,9 +425,27 @@ interface Resolver {
   manifests: Map<string, Leaf[] | null>;
   packs: Map<string, any[]>;
   mediaCache: Map<string, MediaDescriptor | null>;
+  accessCache: Map<string, { paid: boolean; allowed: boolean }>;
   progress: Record<string, any> | null;
   verifyTracker: boolean;
   resolution: "override" | "accumulate";
+  /** Preview never needs media bodies (only sizes), so it heads, not gets. */
+  mediaMode: "body" | "head";
+  /** Cumulative per-request byte budget: pack files + unique media + text. */
+  budgetLimit: number;
+  budgetUsed: number;
+  budgetExceeded: boolean;
+}
+
+/** Charge the request budget; false (and the flag set) when it would pass. */
+function chargeBudget(r: Resolver, bytes: number): boolean {
+  if (bytes <= 0) return true;
+  if (r.budgetUsed + bytes > r.budgetLimit) {
+    r.budgetExceeded = true;
+    return false;
+  }
+  r.budgetUsed += bytes;
+  return true;
 }
 
 async function leavesFor(r: Resolver, category: "qbank" | "flashcard"): Promise<Leaf[] | null> {
@@ -400,7 +453,9 @@ async function leavesFor(r: Resolver, category: "qbank" | "flashcard"): Promise<
   let leaves: Leaf[] | null = null;
   try {
     const object = await r.ctx.env.CONTENT?.get(`content-manifests/${category}/manifest.json`);
-    if (object) leaves = collectLeaves((await object.json()) as ManifestNode);
+    if (object && object.size <= MAX_MANIFEST_BYTES && chargeBudget(r, object.size)) {
+      leaves = collectLeaves((await object.json()) as ManifestNode);
+    }
   } catch { leaves = null; }
   r.manifests.set(category, leaves);
   return leaves;
@@ -414,7 +469,9 @@ async function packParts(r: Resolver, category: string, leaf: Leaf): Promise<any
   for (const file of leaf.files) {
     try {
       const object = await r.ctx.env.CONTENT?.get(`content-files/${category}/${leaf.path}/${file}`);
-      if (object) parts.push(await object.json());
+      // Size is known before the body is read: an oversized pack file is
+      // refused without downloading/parsing it into the request budget.
+      if (object && chargeBudget(r, object.size)) parts.push(await object.json());
     } catch { /* one unreadable file does not void the pack */ }
   }
   r.packs.set(cacheKey, parts);
@@ -449,37 +506,92 @@ function contentTypeFor(filename: string): string {
   return ({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", mp3: "audio/mpeg", ogg: "audio/ogg", wav: "audio/wav" } as Record<string, string>)[ext] ?? "application/octet-stream";
 }
 
+/**
+ * An authored media ref is untrusted relative to the item carrying it:
+ * `../../paid-pack/img.png` (or an absolute `qbank/paid-pack/img.png`)
+ * must not smuggle another pack's media into a free/entitled card.
+ * Media inside the item's own pack is fine (that pack's access was
+ * already decided). Anything else must belong to a manifest pack the
+ * student may open, and paid-pack media never rides on a free card
+ * (it would also undercount the paid quota). No containing pack, no
+ * media — fail closed.
+ */
+async function mediaKeyAllowed(
+  r: Resolver,
+  category: string,
+  packPath: string,
+  key: string,
+  itemCategory: "free" | "paid",
+): Promise<boolean> {
+  const rel = key.slice("content-files/".length);
+  if (packPath && rel.startsWith(`${category}/${packPath}/`)) return true;
+  if (category !== "qbank" && category !== "flashcard") return false;
+  const leaves = await leavesFor(r, category);
+  if (!leaves) return false;
+  let owner: Leaf | null = null;
+  for (const leaf of leaves) {
+    if (leaf.path && rel.startsWith(`${category}/${leaf.path}/`)
+      && (!owner || leaf.path.length > owner.path.length)) owner = leaf;
+  }
+  if (!owner) return false;
+  const access = await packCategory(r, category, owner);
+  return access.allowed && !(access.paid && itemCategory === "free");
+}
+
 async function mediaDescriptor(
   r: Resolver,
   category: string,
   packPath: string,
   ref: string,
-  alt?: string,
+  alt: string | undefined,
+  itemCategory: "free" | "paid",
 ): Promise<MediaDescriptor | null> {
   if (r.limits.imagesPerCard === 0 || r.limits.imageBytes === 0) return null;
   const key = mediaKeyFor(category, packPath, ref);
   if (!key) return null;
+  if (!(await mediaKeyAllowed(r, category, packPath, key, itemCategory))) return null;
   if (r.mediaCache.has(key)) {
     const cached = r.mediaCache.get(key) ?? null;
     return cached ? { ...cached, alt: alt ?? cached.alt } : null;
   }
   let descriptor: MediaDescriptor | null = null;
   try {
-    const object = await r.ctx.env.CONTENT?.get(key);
-    if (object && object.size > 0 && object.size <= r.limits.imageBytes) {
-      const bytes = new Uint8Array(await object.arrayBuffer());
-      const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
-      const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    // Head first: size (and the cumulative budget) is decided before
+    // any media body is downloaded. Preview stops here — it only
+    // reports sizes, so its filename is keyed to the object key, not
+    // the content hash reserve will compute.
+    const head = await r.ctx.env.CONTENT?.head(key);
+    if (head && head.size > 0 && head.size <= r.limits.imageBytes && chargeBudget(r, head.size)) {
       const original = key.split("/").pop() || "media";
       const ext = original.includes(".") ? original.slice(original.lastIndexOf(".")).toLowerCase().replace(/[^a-z0-9.]/g, "") : "";
-      descriptor = {
-        filename: `osler-${hash.slice(0, 24)}${ext}`,
-        key,
-        bytes: bytes.byteLength,
-        hash,
-        contentType: object.httpMetadata?.contentType || contentTypeFor(original),
-        alt,
-      };
+      if (r.mediaMode === "head") {
+        const hash = await sha256(key);
+        descriptor = {
+          filename: `osler-${hash.slice(0, 24)}${ext}`,
+          key,
+          bytes: head.size,
+          hash,
+          contentType: head.httpMetadata?.contentType || contentTypeFor(original),
+          alt,
+        };
+      } else {
+        const object = await r.ctx.env.CONTENT?.get(key);
+        if (object && object.size === head.size) {
+          const bytes = new Uint8Array(await object.arrayBuffer());
+          if (bytes.byteLength === head.size) {
+            const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
+            const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+            descriptor = {
+              filename: `osler-${hash.slice(0, 24)}${ext}`,
+              key,
+              bytes: bytes.byteLength,
+              hash,
+              contentType: object.httpMetadata?.contentType || contentTypeFor(original),
+              alt,
+            };
+          }
+        }
+      }
     }
   } catch { descriptor = null; }
   r.mediaCache.set(key, descriptor);
@@ -532,6 +644,9 @@ async function packCategory(
   category: string,
   leaf: Leaf,
 ): Promise<{ paid: boolean; allowed: boolean }> {
+  const cacheKey = `${category}:${leaf.path}`;
+  const cached = r.accessCache.get(cacheKey);
+  if (cached) return cached;
   const access = await packAccessFor({
     db: r.ctx.env.DB,
     reader: {
@@ -546,7 +661,9 @@ async function packCategory(
     scope: { cohortId: r.cohortId, semesterId: r.semesterId },
     request: r.ctx.request,
   });
-  return { paid: access.paid, allowed: access.allowed };
+  const verdict = { paid: access.paid, allowed: access.allowed };
+  r.accessCache.set(cacheKey, verdict);
+  return verdict;
 }
 
 async function trackerVerified(r: Resolver, uid: string, itemId: string): Promise<boolean> {
@@ -698,8 +815,19 @@ async function buildNote(
   for (const ref of wantedRefs) {
     if (media.length >= r.limits.imagesPerCard) break;
     if (mediaByRef.has(ref.src)) continue;
-    const descriptor = await mediaDescriptor(r, args.mediaCategory, args.packPath, ref.src, ref.alt);
-    if (!descriptor) continue;
+    const found = await mediaDescriptor(r, args.mediaCategory, args.packPath, ref.src, ref.alt, args.category);
+    if (!found) continue;
+    // Same filename, different object (hash-prefix collision): rename
+    // deterministically instead of silently dropping one image.
+    let descriptor = found;
+    if (media.some((m) => m.filename === descriptor.filename && m.key !== descriptor.key)) {
+      const dot = descriptor.filename.lastIndexOf(".");
+      const stem = dot > 0 ? descriptor.filename.slice(0, dot) : descriptor.filename;
+      const ext = dot > 0 ? descriptor.filename.slice(dot) : "";
+      let suffix = 2;
+      while (media.some((m) => m.filename === `${stem}-${suffix}${ext}`)) suffix += 1;
+      descriptor = { ...descriptor, filename: `${stem}-${suffix}${ext}` };
+    }
     mediaByRef.set(ref.src, descriptor);
     if (!media.some((m) => m.filename === descriptor.filename)) media.push(descriptor);
   }
@@ -891,6 +1019,7 @@ interface ResolvedBatch {
   freeCount: number;
   paidCount: number;
   bytes: number;
+  budgetExceeded: boolean;
   batches: Array<{ refs: AnkiRef[]; freeCount: number; paidCount: number; bytes: number }>;
 }
 
@@ -898,7 +1027,7 @@ async function resolveRefs(
   ctx: AnkiRouteCtx,
   refs: AnkiRef[],
   limits: AnkiExportLimits,
-  opts: { verifyTracker?: boolean; resolution?: string } = {},
+  opts: { verifyTracker?: boolean; resolution?: string; preview?: boolean } = {},
 ): Promise<ResolvedBatch> {
   const resolver: Resolver = {
     ctx,
@@ -908,19 +1037,45 @@ async function resolveRefs(
     manifests: new Map(),
     packs: new Map(),
     mediaCache: new Map(),
+    accessCache: new Map(),
     progress: null,
     verifyTracker: opts.verifyTracker === true,
     resolution: opts.resolution === "accumulate" ? "accumulate" : "override",
+    mediaMode: opts.preview ? "head" : "body",
+    // One request resolves a whole selection the dialog then splits
+    // into batches, so the budget spans several batches — but it is a
+    // hard cumulative bound, not per-card: past it, resolution stops
+    // instead of downloading every remaining pack/media body.
+    budgetLimit: Math.min(200 * 1024 * 1024, Math.max(100 * 1024 * 1024, limits.batchBytes * 2)),
+    budgetUsed: 0,
+    budgetExceeded: false,
   };
   const notes: AnkiNotePayload[] = [];
   const excluded: ExcludedRef[] = [];
   const noteRefs: AnkiRef[] = [];
+  const seenIdentities = new Set<string>();
   for (const ref of refs) {
+    if (resolver.budgetExceeded) {
+      excluded.push({ ref, reason: "budget_exceeded" });
+      continue;
+    }
     const result = ref.kind === "bank-question"
       ? await resolveBankRef(resolver, ref)
       : await resolvePackRef(resolver, ref);
-    if ("reason" in result) excluded.push({ ref, reason: result.reason });
-    else { notes.push(result); noteRefs.push(ref); }
+    if ("reason" in result) {
+      excluded.push({ ref, reason: result.reason });
+    } else if (seenIdentities.has(result.identity)) {
+      // Same item reached by uid and by path alias (or listed twice
+      // under different spellings): one note, one quota charge.
+      excluded.push({ ref, reason: "duplicate" });
+    } else {
+      seenIdentities.add(result.identity);
+      notes.push(result);
+      noteRefs.push(ref);
+      // Media bytes were charged as they were headed/downloaded;
+      // charge the card text here so text-only selections are bounded too.
+      chargeBudget(resolver, result.bytes - result.media.reduce((sum, m) => sum + m.bytes, 0));
+    }
   }
   // Automatic splitting by per-category batch count and batch bytes.
   const batches: ResolvedBatch["batches"] = [];
@@ -948,6 +1103,7 @@ async function resolveRefs(
     freeCount: notes.filter((n) => n.category === "free").length,
     paidCount: notes.filter((n) => n.category === "paid").length,
     bytes: notes.reduce((sum, n) => sum + n.bytes, 0),
+    budgetExceeded: resolver.budgetExceeded,
     batches,
   };
 }
@@ -956,9 +1112,15 @@ function batchRefusal(batch: ResolvedBatch, limits: AnkiExportLimits, usage: Usa
   if (!batch.notes.length) return "No exportable cards in this selection";
   if (limits.freeBatch === 0 && batch.freeCount > 0) return "Free-content Anki export is disabled by the instance admin";
   if (limits.paidBatch === 0 && batch.paidCount > 0) return "Paid-content Anki export is disabled by the instance admin";
-  if (batch.freeCount > limits.freeBatch) return `This batch has ${batch.freeCount} free cards; the per-batch limit is ${limits.freeBatch}. It was split into ${batch.batches.length} batches.`;
-  if (batch.paidCount > limits.paidBatch) return `This batch has ${batch.paidCount} paid cards; the per-batch limit is ${limits.paidBatch}. It was split into ${batch.batches.length} batches.`;
-  if (limits.batchBytes > 0 && batch.bytes > limits.batchBytes) return `This batch is larger than the ${limits.batchBytes}-byte batch limit. It was split into ${batch.batches.length} batches.`;
+  if (batch.budgetExceeded) return "This selection is too large to export at once; split it into smaller selections.";
+  // A total past the per-batch limit is NOT a refusal: preview splits
+  // it and the dialog reserves/downloads batch by batch. Refusal is
+  // only for a single batch that cannot fit (splitting already
+  // guarantees this unless a limit is degenerate) or the daily cap.
+  const unsplittable = batch.batches.some((entry) =>
+    entry.freeCount > limits.freeBatch || entry.paidCount > limits.paidBatch
+    || (limits.batchBytes > 0 && entry.bytes > limits.batchBytes && entry.refs.length === 1));
+  if (unsplittable) return "A single card exceeds the per-batch export limit set by the instance admin.";
   const newFree = batch.notes.filter((n) => n.category === "free" && !attestedExisting.has(n.identity)).length;
   const newPaid = batch.notes.filter((n) => n.category === "paid" && !attestedExisting.has(n.identity)).length;
   if (newFree > usage.freeRemaining) return `Daily free limit reached: ${usage.freeRemaining} remaining, resets ${new Date(usage.resetAt).toISOString()}`;
@@ -966,10 +1128,24 @@ function batchRefusal(batch: ResolvedBatch, limits: AnkiExportLimits, usage: Usa
   return null;
 }
 
-async function requireAnkiInstall(ctx: AnkiRouteCtx): Promise<Response | null> {
+/**
+ * The governance gate every Anki door re-checks, including the
+ * reservation doors: plugins enabled, Anki enabled for the scope,
+ * osler.anki not revoked, its trust level allowed, the install still
+ * present and enabled, and export.anki consented (the last four via
+ * enabledInstall + the permission check). A reservation deliberately
+ * survives subscription expiry, but never an admin kill switch or an
+ * uninstall/disable. Scope defaults to the request's; reservation
+ * doors pass the reservation's own cohort/semester.
+ */
+async function requireAnkiInstall(
+  ctx: AnkiRouteCtx,
+  cohortId: string | null = ctx.cohortId,
+  semesterId: string | null = ctx.semesterId,
+): Promise<Response | null> {
   const settings = pluginSettings();
   if (!settings.enabled) return json({ error: "Plugins are disabled on this instance", code: "plugins_disabled" }, 403, ctx.origin, ctx.log);
-  const limits = effectiveAnkiLimits(settings, ctx.cohortId, ctx.semesterId);
+  const limits = effectiveAnkiLimits(settings, cohortId, semesterId);
   if (!limits.enabled) return json({ error: "Anki export is disabled on this instance", code: "anki_disabled" }, 403, ctx.origin, ctx.log);
   const install = await enabledInstall(ctx.env, ctx.session.user.id, "osler.anki");
   if (!install || !install.permissions.includes("export.anki")) {
@@ -1058,6 +1234,7 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
   // whole-bank/course extraction. Paid needs its own permission.
   if (pluginContent && request.method === "POST") {
     const pluginId = safeDecodePathSegment(pluginContent[1]);
+    if (!pluginSettings().enabled) return json({ error: "Plugins are disabled on this instance", code: "plugins_disabled" }, 403, origin, log);
     if (!limits.enabled) return json({ error: "Anki export is disabled on this instance", code: "anki_disabled" }, 403, origin, log);
     const install = await enabledInstall(env, userId, pluginId);
     if (!install) return json({ error: "Plugin not found" }, 404, origin, log);
@@ -1107,6 +1284,7 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
     const batch = await resolveRefs(ctx, refs, limits, {
       verifyTracker: input.verifyTracker === true,
       resolution: typeof input.resolution === "string" ? input.resolution : undefined,
+      preview: path === "/v1/anki/preview",
     });
     const usage = await usageFor(env, userId, limits);
     // Quota trusts only the server ledger. The client's existingIdentities
@@ -1167,7 +1345,16 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
     }
     // The reserve response carries the full note fields, so quota is
     // claimed now, not on the client's later complete attestation.
-    const claimed = await claimDelivery(env, userId, limits, notes);
+    // Any claim failure deletes the just-inserted row: no orphan
+    // payload (full card fields) may outlive a refused reserve.
+    let claimed: { countedFree: number; countedPaid: number } | null;
+    try {
+      claimed = await claimDelivery(env, userId, limits, notes);
+    } catch {
+      await env.DB.prepare("DELETE FROM anki_export_reservations WHERE id = ? AND user_id = ?")
+        .bind(reservationId, userId).run().catch(() => undefined);
+      return json({ error: "Anki export could not be reserved; try again", code: "reserve_failed" }, 500, origin, log);
+    }
     if (!claimed) {
       await env.DB.prepare("DELETE FROM anki_export_reservations WHERE id = ? AND user_id = ?")
         .bind(reservationId, userId).run();
@@ -1191,16 +1378,32 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
     const action = reservationMatch[2];
     const row = await getReservation(ctx, reservationId);
     if (!row || row.expires_at <= now()) return json({ error: "Export not found or expired", code: "reservation_expired" }, 404, origin, log);
+    // Governance is re-checked at every reservation door, not only at
+    // reserve: disabling plugins/Anki, revoking osler.anki, narrowing
+    // trust, or the student disabling/uninstalling it must stop a
+    // reserved export completing/downloading. Entitlement/subscription
+    // is deliberately NOT re-checked — finishing after expiry is the
+    // reservation's purpose.
+    const governance = await requireAnkiInstall(ctx, row.cohort_id, row.semester_id);
+    if (governance) return governance;
     const payload = parseJson<ReservationPayload>(row.payload_json, { version: 1, notes: [], excluded: [] });
     if (!payload.notes?.length) return json({ error: "Export not found or expired", code: "reservation_expired" }, 404, origin, log);
 
     if (request.method === "GET" && action.startsWith("media/")) {
       const filename = safeDecodePathSegment(reservationMatch[3] ?? "");
       const descriptor = payload.notes.flatMap((n) => n.media).find((m) => m.filename === filename);
-      if (!descriptor) return json({ error: "Media not found" }, 404, origin, log);
+      if (!descriptor || !descriptor.key.startsWith("content-files/")
+        || descriptor.key.split("/").includes("..")) {
+        return json({ error: "Media not found" }, 404, origin, log);
+      }
       const scoped = withScope(ctx.rawEnv, { cohortId: row.cohort_id, semesterId: row.semester_id });
       const object = await scoped.CONTENT?.get(descriptor.key);
       if (!object) return json({ error: "Media not found" }, 404, origin, log);
+      // Serve exactly the object that was authorized at reserve: a
+      // same-key replacement of a different size is not that object.
+      if (typeof descriptor.bytes === "number" && object.size !== descriptor.bytes) {
+        return json({ error: "Media changed since this export was reserved", code: "media_changed" }, 409, origin, log);
+      }
       return new Response(object.body, {
         status: 200,
         headers: {
@@ -1213,49 +1416,85 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
     }
 
     if (request.method === "POST" && action === "complete") {
+      const alreadyCompleted = async () => {
+        const stored = isRecord(payload.completion) ? payload.completion : {};
+        const summary: Record<string, number> = { created: 0, copy: 0, updated: 0, skipped: 0, failed: 0 };
+        for (const key of Object.keys(summary)) {
+          if (typeof stored[key] === "number") summary[key] = stored[key] as number;
+        }
+        return json({
+          ok: true, alreadyCompleted: true, summary, countedFree: 0, countedPaid: 0,
+          usage: await usageFor(env, userId, limits),
+        }, 200, origin, log);
+      };
+      // Completion is single-use: a repeat (final or not) returns the
+      // stored result and never resurrects, recounts, re-audits or
+      // re-emits anki.exported.
+      if (row.status === "completed") return alreadyCompleted();
       const input = await body();
       const outcomes = Array.isArray(input?.outcomes) ? input.outcomes : [];
       const counted = new Set(payload.countedIdentities ?? []);
       const byIdentity = new Map(payload.notes.map((n) => [n.identity, n]));
+      const newlyCounted: AnkiNotePayload[] = [];
       let countedFree = 0;
       let countedPaid = 0;
       const summary: Record<string, number> = { created: 0, copy: 0, updated: 0, skipped: 0, failed: 0 };
+      const seenOutcomes = new Set<string>();
       for (const entry of outcomes.slice(0, MAX_REFS)) {
         if (!isRecord(entry)) continue;
         const identity = cleanId(entry.identity, 1000);
         const outcome = cleanId(entry.outcome, 32);
         const note = byIdentity.get(identity);
-        if (!note || !(outcome in summary)) continue;
+        if (!note || !(outcome in summary) || seenOutcomes.has(identity)) continue;
+        seenOutcomes.add(identity);
         summary[outcome] += 1;
         if ((outcome === "created" || outcome === "copy") && !counted.has(identity)) {
           counted.add(identity);
+          newlyCounted.push(note);
           if (note.category === "free") countedFree += 1; else countedPaid += 1;
         }
-      }
-      const day = ankiDay(row.created_at, limits.timezone);
-      await bumpCounter(env, userId, day, "free", countedFree);
-      await bumpCounter(env, userId, day, "paid", countedPaid);
-      if (countedFree + countedPaid > 0) {
-        const at = now();
-        const statements = [];
-        for (const identity of counted) {
-          const note = byIdentity.get(identity);
-          if (!note) continue;
-          statements.push(env.DB.prepare(
-            `INSERT INTO anki_exported_identities (user_id, identity_hash, category, first_exported_at)
-             VALUES (?, ?, ?, ?) ON CONFLICT(user_id, identity_hash) DO NOTHING`,
-          ).bind(userId, await identityHash(identity), note.category, at));
-        }
-        if (statements.length) await env.DB.batch(statements).catch(() => undefined);
       }
       payload.countedIdentities = [...counted];
       payload.completion = { ...summary, countedFree, countedPaid, at: now() };
       const final = input?.final !== false;
-      await env.DB.prepare(
-        `UPDATE anki_export_reservations
-            SET payload_json = ?, status = ?, completed_at = ?
-          WHERE id = ? AND user_id = ?`,
-      ).bind(JSON.stringify(payload), final ? "completed" : row.status, final ? now() : row.completed_at, reservationId, userId).run();
+      // The conditional UPDATE is the single-use gate: only the
+      // request that moves reserved -> completed (or, for a partial
+      // final:false, wins the payload compare-and-swap) may count,
+      // audit and emit. Concurrent/repeated completes lose here.
+      const transition = final
+        ? await env.DB.prepare(
+          `UPDATE anki_export_reservations
+              SET payload_json = ?, status = 'completed', completed_at = ?
+            WHERE id = ? AND user_id = ? AND status = 'reserved'`,
+        ).bind(JSON.stringify(payload), now(), reservationId, userId).run()
+        : await env.DB.prepare(
+          `UPDATE anki_export_reservations
+              SET payload_json = ?
+            WHERE id = ? AND user_id = ? AND status = 'reserved' AND payload_json = ?`,
+        ).bind(JSON.stringify(payload), reservationId, userId, row.payload_json).run();
+      if ((transition.meta?.changes ?? 0) !== 1) {
+        const current = await getReservation(ctx, reservationId);
+        if (current?.status === "completed") {
+          const currentPayload = parseJson<ReservationPayload>(current.payload_json, payload);
+          payload.completion = currentPayload.completion;
+          return alreadyCompleted();
+        }
+        return json({ error: "This export was updated concurrently; retry", code: "reservation_conflict" }, 409, origin, log);
+      }
+      const day = ankiDay(row.created_at, limits.timezone);
+      await bumpCounter(env, userId, day, "free", countedFree);
+      await bumpCounter(env, userId, day, "paid", countedPaid);
+      if (newlyCounted.length) {
+        const at = now();
+        const statements = [];
+        for (const note of newlyCounted) {
+          statements.push(env.DB.prepare(
+            `INSERT INTO anki_exported_identities (user_id, identity_hash, category, first_exported_at)
+             VALUES (?, ?, ?, ?) ON CONFLICT(user_id, identity_hash) DO NOTHING`,
+          ).bind(userId, await identityHash(note.identity), note.category, at));
+        }
+        await env.DB.batch(statements).catch(() => undefined);
+      }
       await auditLog(env, userId, "anki_export_completed", reservationId, { ...summary, countedFree, countedPaid }, log);
       await emitPluginEvent(env, userId, "anki.exported", {
         reservationId, ...summary, free: countedFree, paid: countedPaid,
@@ -1271,26 +1510,85 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
         return json({ error: "deckName is required for a single-deck .apkg", code: "invalid_deck" }, 400, origin, log);
       }
       const scoped = withScope(ctx.rawEnv, { cohortId: row.cohort_id, semesterId: row.semester_id });
-      const media: ApkgMedia[] = [];
-      const seenMedia = new Set<string>();
+      // Unique media by object key, with the total declared size
+      // capped before any body is downloaded.
+      const descriptors = new Map<string, MediaDescriptor>();
       for (const note of payload.notes) {
         for (const descriptor of note.media) {
-          if (seenMedia.has(descriptor.filename)) continue;
-          seenMedia.add(descriptor.filename);
-          const object = await scoped.CONTENT?.get(descriptor.key);
-          if (object) media.push({ filename: descriptor.filename, data: new Uint8Array(await object.arrayBuffer()) });
+          if (!descriptor.key.startsWith("content-files/") || descriptor.key.split("/").includes("..")) {
+            return json({ error: "Media not found" }, 404, origin, log);
+          }
+          if (!descriptors.has(descriptor.key)) descriptors.set(descriptor.key, descriptor);
         }
       }
-      const notes: ApkgNote[] = payload.notes.map((note) => ({
-        guidSeed: note.guidSeed,
-        deckName: deckMode === "single" ? singleDeck : note.defaultDeck,
-        type: note.model,
-        fields: note.fields,
-        tags: note.tags,
-        clozeOrds: note.clozeOrds,
-      }));
+      const declaredBytes = [...descriptors.values()].reduce((sum, d) => sum + (d.bytes || 0), 0);
+      if (declaredBytes > APKG_MEDIA_CAP_BYTES) {
+        return json({ error: "This export's media exceeds the .apkg size limit; split the selection", code: "apkg_too_large" }, 413, origin, log);
+      }
+      const media: ApkgMedia[] = [];
+      const finalNameByKey = new Map<string, string>();
+      const usedNames = new Map<string, string>();
+      let mediaBytes = 0;
+      for (const descriptor of descriptors.values()) {
+        // Filename collision across different objects: deterministic
+        // suffix rename (fields are rewritten below), never a silent skip.
+        let filename = descriptor.filename;
+        if (usedNames.has(filename) && usedNames.get(filename) !== descriptor.key) {
+          const dot = filename.lastIndexOf(".");
+          const stem = dot > 0 ? filename.slice(0, dot) : filename;
+          const ext = dot > 0 ? filename.slice(dot) : "";
+          let suffix = 2;
+          while (usedNames.has(`${stem}-${suffix}${ext}`)) suffix += 1;
+          filename = `${stem}-${suffix}${ext}`;
+        }
+        usedNames.set(filename, descriptor.key);
+        finalNameByKey.set(descriptor.key, filename);
+        const object = await scoped.CONTENT?.get(descriptor.key);
+        if (!object) {
+          return json({ error: "Media for this export is no longer available", code: "media_unavailable" }, 409, origin, log);
+        }
+        // Exactly the authorized object: size must match the
+        // descriptor recorded at reserve, before and after reading.
+        if (typeof descriptor.bytes === "number" && object.size !== descriptor.bytes) {
+          return json({ error: "Media changed since this export was reserved", code: "media_changed" }, 409, origin, log);
+        }
+        mediaBytes += object.size;
+        if (mediaBytes > APKG_MEDIA_CAP_BYTES) {
+          return json({ error: "This export's media exceeds the .apkg size limit; split the selection", code: "apkg_too_large" }, 413, origin, log);
+        }
+        const data = new Uint8Array(await object.arrayBuffer());
+        if (data.byteLength !== object.size
+          || (typeof descriptor.bytes === "number" && data.byteLength !== descriptor.bytes)) {
+          return json({ error: "Media changed since this export was reserved", code: "media_changed" }, 409, origin, log);
+        }
+        media.push({ filename, data });
+      }
+      const notes: ApkgNote[] = payload.notes.map((note) => {
+        let fields = note.fields;
+        for (const descriptor of note.media) {
+          const finalName = finalNameByKey.get(descriptor.key);
+          if (finalName && finalName !== descriptor.filename) {
+            fields = fields.map((field) => field
+              .split(`src="${descriptor.filename}"`).join(`src="${finalName}"`)
+              .split(`[sound:${descriptor.filename}]`).join(`[sound:${finalName}]`));
+          }
+        }
+        return {
+          guidSeed: note.guidSeed,
+          deckName: deckMode === "single" ? singleDeck : note.defaultDeck,
+          type: note.model,
+          fields,
+          tags: note.tags,
+          clozeOrds: note.clozeOrds,
+        };
+      });
       const built = await buildApkg({ notes, media, nowMs: now() });
-      if (!payload.apkgCounted) {
+      // Legacy reservations (counted at download, not reserve) count
+      // exactly once: only the request that wins the reserved ->
+      // completed transition counts/audits/emits. Re-downloads of an
+      // already-counted or already-completed reservation just serve
+      // the file again within its TTL.
+      if (!payload.apkgCounted && row.status === "reserved") {
         const counted = new Set(payload.countedIdentities ?? []);
         let countedFree = 0;
         let countedPaid = 0;
@@ -1299,21 +1597,25 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
           counted.add(note.identity);
           if (note.category === "free") countedFree += 1; else countedPaid += 1;
         }
-        const day = ankiDay(row.created_at, limits.timezone);
-        await bumpCounter(env, userId, day, "free", countedFree);
-        await bumpCounter(env, userId, day, "paid", countedPaid);
         payload.countedIdentities = [...counted];
         payload.apkgCounted = true;
         payload.completion = { apkg: payload.notes.length, countedFree, countedPaid, at: now() };
-        await env.DB.prepare(
-          "UPDATE anki_export_reservations SET payload_json = ?, status = 'completed', completed_at = ? WHERE id = ? AND user_id = ?",
+        const transition = await env.DB.prepare(
+          `UPDATE anki_export_reservations
+              SET payload_json = ?, status = 'completed', completed_at = ?
+            WHERE id = ? AND user_id = ? AND status = 'reserved'`,
         ).bind(JSON.stringify(payload), now(), reservationId, userId).run();
-        await auditLog(env, userId, "anki_export_apkg", reservationId, {
-          count: payload.notes.length, countedFree, countedPaid, bytes: built.bytes,
-        }, log);
-        await emitPluginEvent(env, userId, "anki.exported", {
-          reservationId, apkg: payload.notes.length, free: countedFree, paid: countedPaid,
-        }, ctx.waitUntil).catch(() => 0);
+        if ((transition.meta?.changes ?? 0) === 1) {
+          const day = ankiDay(row.created_at, limits.timezone);
+          await bumpCounter(env, userId, day, "free", countedFree);
+          await bumpCounter(env, userId, day, "paid", countedPaid);
+          await auditLog(env, userId, "anki_export_apkg", reservationId, {
+            count: payload.notes.length, countedFree, countedPaid, bytes: built.bytes,
+          }, log);
+          await emitPluginEvent(env, userId, "anki.exported", {
+            reservationId, apkg: payload.notes.length, free: countedFree, paid: countedPaid,
+          }, ctx.waitUntil).catch(() => 0);
+        }
       }
       const blob = new Blob(built.parts as unknown as ArrayBuffer[], { type: "application/octet-stream" });
       return new Response(blob, {
@@ -1332,6 +1634,19 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
   return json({ error: "Not found" }, 404, origin, log);
 }
 
+/**
+ * Uninstall cleanup for osler.anki, for plugins.ts to call inside its
+ * uninstall batch: reservations hold full card payloads, so they must
+ * not outlive the install. Daily counters and the exported-identity
+ * ledger are deliberately NOT deleted here — they are the quota
+ * accounting, and wiping them on uninstall would let a student reset
+ * the daily limit (and re-export paid cards as "new") by reinstalling.
+ * They go only with the account (deleteUserPluginData below).
+ */
+export function deleteUserAnkiReservations(env: Env, userId: string) {
+  return env.DB.prepare("DELETE FROM anki_export_reservations WHERE user_id = ?").bind(userId);
+}
+
 /** Account-deletion cleanup for plugin + Anki rows (no FK cascade by design). */
 export async function deleteUserPluginData(env: Env, userId: string): Promise<void> {
   await ensurePluginSchema(env).catch(() => undefined);
@@ -1339,6 +1654,7 @@ export async function deleteUserPluginData(env: Env, userId: string): Promise<vo
     "DELETE FROM plugin_deliveries WHERE user_id = ?",
     "DELETE FROM plugin_webhooks WHERE user_id = ?",
     "DELETE FROM plugin_data WHERE user_id = ?",
+    "DELETE FROM plugin_progress_writes WHERE user_id = ?",
     "DELETE FROM plugin_installs WHERE user_id = ?",
     "DELETE FROM plugin_sources WHERE user_id = ?",
     "DELETE FROM anki_export_reservations WHERE user_id = ?",
