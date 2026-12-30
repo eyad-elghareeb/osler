@@ -263,7 +263,7 @@ export function QuestionFlagsPanel() {
       <p className="text-sm text-muted-foreground">{ruleText}</p>
 
       {!settings.enabled ? (
-        <Card className="flex items-start gap-3 border-warning/40 bg-warning-soft p-4">
+        <Card className="flex flex-row items-start gap-3 border-warning/40 bg-warning-soft p-4">
           <EyeOff className="mt-0.5 size-5 shrink-0 text-warning" />
           <p className="text-sm text-foreground">{t("admin.questionFlags.disabledBanner")}</p>
         </Card>

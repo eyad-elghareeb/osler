@@ -327,7 +327,7 @@ export function PluginsSettingsSection() {
           <p className="text-sm text-muted-foreground">{t("plugins.noInstalled")}</p>
         ) : state.installs.map((install) => (
           <React.Fragment key={install.id}>
-          <Card className="flex items-center gap-3 p-3">
+          <Card className="flex flex-row items-center gap-3 p-3">
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm font-semibold">
                 {install.manifest ? localized(install.manifest.name, lang) : install.pluginId}
@@ -344,7 +344,7 @@ export function PluginsSettingsSection() {
               aria-label={t("plugins.enable")}
               onCheckedChange={(enabled) => void act(`toggle-${install.pluginId}`, () => setPluginEnabled(install.pluginId, enabled))}
             />
-            <Button size="sm" variant="outline" onClick={() => { haptic("light"); setModalPluginId(install.pluginId); }}>
+            <Button size="sm" variant="outline" className="shrink-0" onClick={() => { haptic("light"); setModalPluginId(install.pluginId); }}>
               <Settings2 className="size-4" /> {t("plugins.openSettings")}
             </Button>
           </Card>

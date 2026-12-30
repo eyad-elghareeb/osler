@@ -414,7 +414,7 @@ export function AccountSettingsSection() {
 
   if (loading) {
     return (
-      <Card className="p-8 flex items-center justify-center text-muted-foreground">
+      <Card className="flex flex-row items-center justify-center p-8 text-muted-foreground">
         <Loader2 className="size-6 animate-spin me-2" />
         <span>{t("common.loading")}</span>
       </Card>
