@@ -15,6 +15,9 @@
  *    (PATCH) checked only the new parent's depth, not the moved
  *    subtree's height, so moving a 4-deep tree under a depth-4 folder
  *    built depth 8 — past the cap every other door enforces.
+ * 4. Decided access requests (name, email, free-text note) were kept
+ *    forever; the sweep now prunes them 180 days after the decision,
+ *    pending rows never.
  * 3. Dynamic OAuth client registration is pre-auth (60/min/IP, a row
  *    of up to ~20KB of redirect URIs per call) and mcp_oauth_clients
  *    was never pruned: registrations that never completed a consent
@@ -201,5 +204,25 @@ describe("round 59", () => {
     const rows = await db.prepare("SELECT client_id FROM mcp_oauth_clients WHERE client_id LIKE ? ORDER BY client_id")
       .bind(`%${suffix}`).all<any>();
     expect((rows.results ?? []).map((r: any) => r.client_id)).toEqual([`fresh-${suffix}`, `used-${suffix}`]);
+  });
+
+  it("the cron sweep prunes decided access requests past 180 days, keeps pending", async () => {
+    const db = testEnv.DB;
+    __setWorkerPlanForTests(false, 0);
+    await db.prepare(`CREATE TABLE IF NOT EXISTS access_requests (id TEXT PRIMARY KEY, name TEXT, email TEXT, note TEXT, status TEXT, created_at INTEGER, decided_at INTEGER, decided_by TEXT, invite_id TEXT, cohort_id TEXT)`).run();
+    const t = Date.now();
+    const seed = async (id: string, status: string, decidedAt: number | null) => {
+      await db.prepare("DELETE FROM access_requests WHERE id = ?").bind(id).run();
+      await db.prepare("INSERT INTO access_requests (id, name, email, note, status, created_at, decided_at) VALUES (?, 'Asker', ?, 'note', ?, ?, ?)")
+        .bind(id, `${id}@example.com`, status, t - 200 * 86_400_000, decidedAt).run();
+    };
+    await seed(`ar-old-denied-${suffix}`, "denied", t - 181 * 86_400_000);
+    await seed(`ar-old-approved-${suffix}`, "approved", t - 181 * 86_400_000);
+    await seed(`ar-recent-${suffix}`, "denied", t - 10 * 86_400_000);
+    await seed(`ar-pending-${suffix}`, "pending", null);
+    await cleanupStale({ DB: db } as any, Date.UTC(2026, 11, 27, 0));
+    const rows = await db.prepare("SELECT id FROM access_requests WHERE id LIKE ? ORDER BY id")
+      .bind(`ar-%${suffix}`).all<any>();
+    expect((rows.results ?? []).map((r: any) => r.id)).toEqual([`ar-pending-${suffix}`, `ar-recent-${suffix}`]);
   });
 });
