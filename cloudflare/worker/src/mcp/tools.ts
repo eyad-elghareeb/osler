@@ -890,18 +890,30 @@ export async function requireHumanApproval(ctx: McpCtx, toolName: string, args: 
         : `Approval ${approvalId} cannot authorize this call (${refusal}). Call ${toolName} without approvalId to request a fresh approval. Nothing was changed.`,
     );
   }
-  const approval = await createApproval(ctx.env.DB, {
-    tokenId: ctx.tokenId, userId: ctx.userId, tool: toolName, args, summary,
-    cohortId: slice.cohortId,
-    semesterId: slice.semesterId,
-  });
-  await ctx.audit("mcp_approval_requested", approval.id, { tool: toolName, summary, via: "mcp" });
+  let approval;
+  try {
+    approval = await createApproval(ctx.env.DB, {
+      tokenId: ctx.tokenId, userId: ctx.userId, tool: toolName, args, summary,
+      cohortId: slice.cohortId,
+      semesterId: slice.semesterId,
+    });
+  } catch (err) {
+    if (err instanceof Error && /pending approval limit/i.test(err.message)) {
+      throw new ToolError(`${err.message} Nothing was changed.`);
+    }
+    throw err;
+  }
+  if (!approval.reused) {
+    await ctx.audit("mcp_approval_requested", approval.id, { tool: toolName, summary, via: "mcp" });
+  }
   throw new ToolError(
     [
       `⏸ HUMAN APPROVAL REQUIRED — ${summary}`,
       "",
       `Approval id: ${approval.id} (expires in 24h). Nothing was changed.`,
-      "A human must approve this in the admin panel (Settings → AI Agents → Pending approvals) — the agent cannot approve its own request.",
+      approval.status === "approved"
+        ? "This exact request was already approved — re-call with the approvalId below to spend it."
+        : "A human must approve this in the admin panel (Settings → AI Agents → Pending approvals) — the agent cannot approve its own request.",
       `After approval, re-call \`${toolName}\` with the same arguments plus "approvalId": "${approval.id}".`,
     ].join("\n"),
   );

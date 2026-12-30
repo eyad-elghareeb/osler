@@ -19,6 +19,10 @@
  */
 
 export const APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
+/** Parked approvals one token may hold at once. The MCP bucket allows
+ *  240 calls/min, so without a cap a token can bury the human's
+ *  approval list (and D1 writes) under pending rows. */
+export const MAX_PENDING_APPROVALS_PER_TOKEN = 20;
 
 let schemaReady: Promise<void> | null = null;
 /** Lazy schema so a Worker deployed a breath before migration 0077
@@ -60,6 +64,8 @@ export interface ApprovalRequest {
   id: string; tool: string; summary: string; status: string;
   cohortId: string | null; semesterId: string | null;
   createdAt: number; expiresAt: number;
+  /** True when an identical live request was already parked. */
+  reused?: boolean;
 }
 
 export async function createApproval(
@@ -78,11 +84,52 @@ export async function createApproval(
   const summary = input.summary.length > 10_000
     ? `${input.summary.slice(0, 10_000)}\n… [summary truncated — reject and ask the agent to split this into smaller calls]`
     : input.summary;
-  await db.prepare(
+  // One guarded INSERT: an identical live request (same token, tool,
+  // args hash and workspace slice) dedupes to its parked row instead
+  // of minting a twin, and a token at the pending cap parks nothing
+  // new. Both checks live in the statement so concurrent calls cannot
+  // race past either.
+  const inserted = await db.prepare(
     `INSERT INTO mcp_approvals (id, token_id, user_id, tool, args_hash, summary, cohort_id, semester_id, status, created_at, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-  ).bind(id, input.tokenId, input.userId, input.tool, hash, summary, input.cohortId, input.semesterId, at, at + APPROVAL_TTL_MS).run();
-  return { id, tool: input.tool, summary: input.summary, status: "pending", cohortId: input.cohortId, semesterId: input.semesterId, createdAt: at, expiresAt: at + APPROVAL_TTL_MS };
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?
+      WHERE NOT EXISTS (
+              SELECT 1 FROM mcp_approvals
+               WHERE token_id = ? AND user_id = ? AND tool = ? AND args_hash = ?
+                 AND cohort_id IS ? AND semester_id IS ?
+                 AND status IN ('pending', 'approved') AND expires_at > ?)
+        AND (SELECT COUNT(*) FROM mcp_approvals
+              WHERE token_id = ? AND status = 'pending' AND expires_at > ?)
+            < ${MAX_PENDING_APPROVALS_PER_TOKEN}`,
+  ).bind(
+    id, input.tokenId, input.userId, input.tool, hash, summary,
+    input.cohortId, input.semesterId, at, at + APPROVAL_TTL_MS,
+    input.tokenId, input.userId, input.tool, hash,
+    input.cohortId, input.semesterId, at,
+    input.tokenId, at,
+  ).run();
+  if (Number(inserted.meta?.changes ?? 0) > 0) {
+    return { id, tool: input.tool, summary, status: "pending", cohortId: input.cohortId, semesterId: input.semesterId, createdAt: at, expiresAt: at + APPROVAL_TTL_MS };
+  }
+  const existing = await db.prepare(
+    `SELECT id, summary, status, created_at, expires_at FROM mcp_approvals
+      WHERE token_id = ? AND user_id = ? AND tool = ? AND args_hash = ?
+        AND cohort_id IS ? AND semester_id IS ?
+        AND status IN ('pending', 'approved') AND expires_at > ?
+      ORDER BY created_at DESC LIMIT 1`,
+  ).bind(input.tokenId, input.userId, input.tool, hash, input.cohortId, input.semesterId, at)
+    .first<{ id: string; summary: string; status: string; created_at: number; expires_at: number }>()
+    .catch(() => null);
+  if (existing) {
+    return {
+      id: existing.id, tool: input.tool, summary: existing.summary, status: existing.status,
+      cohortId: input.cohortId, semesterId: input.semesterId,
+      createdAt: existing.created_at, expiresAt: existing.expires_at, reused: true,
+    };
+  }
+  throw new Error(
+    `Pending approval limit reached (${MAX_PENDING_APPROVALS_PER_TOKEN} per token): ` +
+    "a human must decide or let expire the parked approvals before new destructive calls can park.",
+  );
 }
 
 /**
