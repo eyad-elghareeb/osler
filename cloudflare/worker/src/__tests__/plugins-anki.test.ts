@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { env } from "cloudflare:test";
 import { handleAnkiRoutes, ankiDay, nextAnkiReset, renderAnkiField } from "../anki";
-import { handlePluginRoutes, __resetPluginSchemaForTests } from "../plugins";
+import { handlePluginRoutes, processPluginDeliveries, __resetPluginSchemaForTests } from "../plugins";
 import {
   DEFAULT_PLUGIN_SETTINGS,
   effectiveAnkiLimits,
@@ -884,5 +884,25 @@ describe("plugin foundation hardening", () => {
       method: "PUT", body: JSON.stringify({ value: 2 }),
     })));
     expect(update.status).toBe(200);
+  });
+
+  it("cron sweep prunes settled deliveries older than 30 days only", async () => {
+    await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    const old = Date.now() - 31 * 24 * 60 * 60 * 1000;
+    const rows: [string, string, number][] = [
+      ["d-old-delivered", "delivered", old],
+      ["d-old-dead", "dead", old],
+      ["d-new-delivered", "delivered", Date.now()],
+      ["d-old-pending", "pending", old],
+    ];
+    for (const [id, status, created] of rows) {
+      await db().prepare(
+        `INSERT INTO plugin_deliveries (id, webhook_id, install_id, user_id, plugin_id, event, payload_json, status, attempts, next_at, created_at)
+         VALUES (?, 'wh-1', 'install-1', 'student-1', 'com.example.timer', 'plugin.test', '{}', ?, 0, ?, ?)`,
+      ).bind(id, status, Date.now() + 60_000, created).run();
+    }
+    await processPluginDeliveries(env as any);
+    const left = await db().prepare("SELECT id FROM plugin_deliveries ORDER BY id").all();
+    expect((left.results as any[]).map((r) => r.id)).toEqual(["d-new-delivered", "d-old-pending"]);
   });
 });

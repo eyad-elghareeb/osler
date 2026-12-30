@@ -456,7 +456,15 @@ export async function processPluginDeliveries(env: Env, limit = 20): Promise<num
         WHERE status IN ('pending', 'failed') AND next_at <= ?
         ORDER BY next_at ASC LIMIT ?`,
     ).bind(at, limit),
-  ]) as [unknown, { results?: { id: string }[] }];
+    // Settled deliveries are history, not state: without a prune the
+    // outbox grows forever. 30 days keeps replay/debug value.
+    env.DB.prepare(
+      `DELETE FROM plugin_deliveries WHERE id IN (
+         SELECT id FROM plugin_deliveries
+          WHERE status IN ('delivered', 'dead') AND created_at < ?
+          LIMIT 500)`,
+    ).bind(at - 30 * 24 * 60 * 60 * 1000),
+  ]) as [unknown, { results?: { id: string }[] }, unknown];
   let delivered = 0;
   for (const row of rows.results ?? []) {
     if (await deliverOne(env, row.id).catch(() => false)) delivered += 1;
