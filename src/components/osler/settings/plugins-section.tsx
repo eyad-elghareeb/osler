@@ -660,11 +660,20 @@ function InstalledPlugin(props: {
                   <Input
                     className="mt-1"
                     type={field.type === "secret" ? "password" : field.type === "number" ? "number" : "text"}
-                    value={String(value)}
+                    value={value === null || value === undefined ? "" : String(value)}
+                    min={field.type === "number" ? field.min : undefined}
+                    max={field.type === "number" ? field.max : undefined}
+                    step={field.type === "number" ? field.step : undefined}
+                    inputMode={field.type === "number" ? "decimal" : undefined}
                     placeholder={field.type === "secret" && install.secretSet.includes(field.key) ? "••••••••" : undefined}
                     onChange={(event) => props.onSettingChange(
                       field.key,
-                      field.type === "number" ? Number(event.target.value) : event.target.value,
+                      // Clearing a number field resets it to the
+                      // manifest default (null deletes the stored
+                      // value); Number("") would silently save 0.
+                      field.type === "number"
+                        ? (event.target.value === "" ? null : Number(event.target.value))
+                        : event.target.value,
                     )}
                   />
                 )}

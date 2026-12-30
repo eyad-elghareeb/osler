@@ -810,6 +810,10 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
       if (value === null) { delete stored[field.key]; continue; }
       if (field.type === "boolean" && typeof value !== "boolean") return json({ error: `${field.key} must be true or false` }, 400, origin, log);
       if (field.type === "number" && (typeof value !== "number" || !Number.isFinite(value))) return json({ error: `${field.key} must be a number` }, 400, origin, log);
+      if (field.type === "number" && typeof value === "number" &&
+          ((field.min !== undefined && value < field.min) || (field.max !== undefined && value > field.max))) {
+        return json({ error: `${field.key} must be between ${field.min ?? "-∞"} and ${field.max ?? "∞"}` }, 400, origin, log);
+      }
       if ((field.type === "text" || field.type === "secret" || field.type === "select") && typeof value !== "string") {
         return json({ error: `${field.key} must be a string` }, 400, origin, log);
       }

@@ -65,6 +65,13 @@ refuses((m) => { m.contributes.settings = [{ key: "k", type: "select", label: { 
 // Host widgets are official-only: a community manifest cannot claim one.
 refuses((m) => { m.contributes.actions.push({ id: "com.example.study-timer.widget", slot: "floating.widgets", label: { en: "Timer", ar: "مؤقت" }, kind: "widget", target: "pomodoro" }); }, /reserved for official/);
 refuses((m) => { m.contributes.actions.push({ id: "com.example.study-timer.widget", slot: "settings.sections", label: { en: "Timer", ar: "مؤقت" }, kind: "widget", target: "pomodoro" }); }, /floating\.widgets slot/);
+// Number settings may declare a range; the range itself must be sane.
+{ const m = clone(); m.contributes.settings = [{ key: "mins", type: "number", label: { en: "Minutes", ar: "دقائق" }, default: 25, min: 1, max: 180, step: 1 }];
+  assert.deepEqual(validateManifest(m), []); }
+refuses((m) => { m.contributes.settings = [{ key: "mins", type: "number", label: { en: "M", ar: "د" }, min: 10, max: 5 }]; }, /min must not exceed max/);
+refuses((m) => { m.contributes.settings = [{ key: "mins", type: "number", label: { en: "M", ar: "د" }, default: 999, max: 180 }]; }, /default must be within/);
+refuses((m) => { m.contributes.settings = [{ key: "name", type: "text", label: { en: "N", ar: "ن" }, min: 1 }]; }, /only number settings/);
+refuses((m) => { m.contributes.settings = [{ key: "mins", type: "number", label: { en: "M", ar: "د" }, step: 0 }]; }, /step must be positive/);
 assert.deepEqual(validateIndex({ version: 1, plugins: [{ id: "com.example.x", version: "1.0.0", manifestUrl: "https://raw.githubusercontent.com/a/b/main/m.json", sha256: "A".repeat(64) }] }), []); // worker lowercases sha256
 assert.match(validateIndex({ version: 1, plugins: [{ id: "com.example.x", version: "1.0.0", manifestUrl: "https://example.com/m.json", sha256: "a".repeat(64) }] }).join(";"), /GitHub raw/);
 
