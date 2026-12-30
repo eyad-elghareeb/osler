@@ -546,6 +546,14 @@ export async function cleanupExpiredApkgExports(env: Env, nowMs = Date.now()): P
       .bind(row.id).run();
     cleaned += 1;
   }
+  // The expired/failed rows themselves accumulated forever — no list
+  // reads them (the student door reads queued/building and one row by
+  // id), so 30 days past creation they are pure dead weight naming a
+  // student and their packs. Bounded like the object sweep above;
+  // queued/building rows are live work and never pruned here.
+  await env.DB.prepare(
+    "DELETE FROM apkg_exports WHERE id IN (SELECT id FROM apkg_exports WHERE status IN ('expired', 'failed') AND created_at < ? LIMIT 500)",
+  ).bind(nowMs - 30 * 24 * 60 * 60 * 1000).run().catch(() => undefined);
   return cleaned;
 }
 
