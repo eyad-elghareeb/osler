@@ -181,6 +181,25 @@ describe("apkg export builder", () => {
     expect(row.error).toBe("export_build_failed");
   });
 
+it("cleanup prunes expired and failed rows past 30 days, keeps live ones", async () => {
+    const seed = async (id: string, status: string, createdAt: number) => {
+      await db().prepare("DELETE FROM apkg_exports WHERE id = ?").bind(id).run();
+      await db().prepare("INSERT INTO apkg_exports (id, user_id, cohort_id, scope, status, created_at) VALUES (?, 'student-1', 'default', 'all', ?, ?)")
+        .bind(id, status, createdAt).run();
+    };
+    await seed("exp-prune-expired", "expired", NOW - 31 * 86_400_000);
+    await seed("exp-prune-failed", "failed", NOW - 31 * 86_400_000);
+    await seed("exp-keep-recent", "expired", NOW - 86_400_000);
+    await seed("exp-keep-queued", "queued", NOW - 31 * 86_400_000);
+    await cleanupExpiredApkgExports(env as any, NOW);
+    const rows = await db().prepare("SELECT id FROM apkg_exports WHERE id LIKE 'exp-%' ORDER BY id").all<any>();
+    const ids = (rows.results ?? []).map((r: any) => r.id);
+    expect(ids).not.toContain("exp-prune-expired");
+    expect(ids).not.toContain("exp-prune-failed");
+    expect(ids).toContain("exp-keep-recent");
+    expect(ids).toContain("exp-keep-queued");
+  });
+
   it("cleanup deletes the expired object and marks the row expired", async () => {
     await queueExport("exp-old", "pack", "flashcard-cardio-ecg");
     await buildApkgExport(env as any, "exp-old", NOW);
