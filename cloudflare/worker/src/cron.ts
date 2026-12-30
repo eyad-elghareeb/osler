@@ -495,6 +495,15 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
       ]).catch(() => undefined);
     }
 
+    // Closed voice sessions are read only by the close path itself;
+    // nothing pruned them, so a row per call accumulated forever.
+    // 90 days keeps a quarter of cost history; live sessions (closed_at
+    // NULL) are never pruned. Bounded and best-effort.
+    if (slowPrune) await env.DB.prepare("DELETE FROM ai_voice_sessions WHERE id IN (SELECT id FROM ai_voice_sessions WHERE closed_at IS NOT NULL AND closed_at < ? LIMIT ?)")
+      .bind(now() - 90 * 24 * 60 * 60 * 1000, planLimits().pruneRowsPerRun)
+      .run()
+      .catch(() => undefined);
+
     // Spent and expired assistant proposals live in the main database, not the
     // telemetry one: the table only has to answer "was this used", so a day
     // past expiry is enough to keep one. Best-effort, like every other prune.

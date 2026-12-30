@@ -258,4 +258,19 @@ describe("round 59", () => {
     expect(await ids("support_tickets", "stk-")).toEqual([`stk-live-${suffix}`]);
     expect(await ids("support_messages", "sm-")).toEqual([`sm-live-${suffix}`]);
   });
+
+  it("the cron sweep prunes closed voice sessions past 90 days, keeps live", async () => {
+    const db = testEnv.DB;
+    __setWorkerPlanForTests(false, 0);
+    await db.prepare(`CREATE TABLE IF NOT EXISTS ai_voice_sessions (id TEXT PRIMARY KEY, user_id TEXT, started_at INTEGER, closed_at INTEGER)`).run();
+    const t = Date.now();
+    for (const [id, closedAt] of [[`vs-old-${suffix}`, t - 91 * 86_400_000], [`vs-recent-${suffix}`, t - 86_400_000], [`vs-live-${suffix}`, null]] as const) {
+      await db.prepare("DELETE FROM ai_voice_sessions WHERE id = ?").bind(id).run();
+      await db.prepare("INSERT INTO ai_voice_sessions (id, user_id, started_at, closed_at) VALUES (?, 'u1', ?, ?)")
+        .bind(id, t - 100 * 86_400_000, closedAt).run();
+    }
+    await cleanupStale({ DB: db } as any, Date.UTC(2026, 11, 27, 0));
+    const rows = await db.prepare("SELECT id FROM ai_voice_sessions WHERE id LIKE ? ORDER BY id").bind(`vs-%${suffix}`).all<any>();
+    expect((rows.results ?? []).map((r: any) => r.id)).toEqual([`vs-live-${suffix}`, `vs-recent-${suffix}`]);
+  });
 });
