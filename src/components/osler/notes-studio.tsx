@@ -847,138 +847,45 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
 
   if (view === "editor" && activeNote) {
     const drawingSaveFailed = drawingSaveState === "failed" || drawingSaveState === "quota" || drawingSaveState === "gone";
-    return (
-      <div className="flex-1 min-h-0 flex flex-col w-full p-0 sm:p-4 lg:p-6">
-        <div className="flex-1 min-h-0 flex flex-col w-full max-w-6xl sm:mx-auto rounded-none sm:rounded-xl border border-border sm:shadow-e1 overflow-hidden bg-card">
-          <div className="h-12 flex items-center px-3 sm:px-4 gap-2 shrink-0 border-b border-border bg-card/60 backdrop-blur-md">
-            <Button variant="ghost" size="sm" onClick={backToGrid}>
-              <ArrowLeft className={cn("size-4", rtl && "rtl-flip-x")} />
-              {t("qbank.notes.editor.done")}
-            </Button>
-            {activeIsDrawing ? (
-              <>
-                <input
-                  aria-label={t("drawing.titlePlaceholder")}
-                  value={activeNote.title}
-                  onChange={(e) => updateActive({ title: e.target.value })}
-                  onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); void backToGrid(); } }}
-                  placeholder={t("drawing.titlePlaceholder")}
-                  disabled={!drawingEnabled}
-                  className="min-w-0 flex-1 bg-transparent text-sm font-semibold outline-none placeholder:text-muted-foreground/60 disabled:opacity-70"
-                />
-                {drawingEnabled && (
-                <span
-                  className={cn(
-                    "flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground",
-                    drawingSaveState === "saving" && "text-warning",
-                    drawingSaveFailed && "text-destructive",
-                  )}
-                  role="status"
-                >
-                  <span
-                    className={cn("size-1.5 rounded-full", drawingSaveFailed ? "bg-destructive" : drawingSaveState === "saving" || drawingSaveState === "loading" ? "bg-warning animate-pulse" : "bg-success")}
-                    aria-hidden
-                  />
-                  {drawingSaveFailed ? (
-                    <button
-                      type="button"
-                      className="max-w-44 truncate underline underline-offset-2 sm:max-w-none"
-                      title={t(drawingSaveState === "quota" ? "drawing.quotaSaveFailed" : drawingSaveState === "gone" ? "drawing.pluginGone" : "drawing.saveFailed")}
-                      onClick={() => { haptic("light"); drawingSurfaceRef.current?.retry(); }}
-                    >
-                      {t(drawingSaveState === "quota" ? "drawing.quotaSaveFailed" : drawingSaveState === "gone" ? "drawing.pluginGone" : "drawing.saveFailed")}
-                    </button>
-                  ) : drawingSaveState === "saving" || drawingSaveState === "loading"
-                    ? t("qbank.notes.editor.saving") : t("qbank.notes.editor.saved")}
-                </span>
-                )}
-              </>
-            ) : (
-              <span
-                className={cn(
-                  "flex items-center gap-1.5 text-2xs text-muted-foreground",
-                  saving && "text-warning",
-                  saveFailed && "text-destructive",
-                )}
-              >
-                <span
-                  className={cn("size-1.5 rounded-full", saveFailed ? "bg-destructive" : saving ? "bg-warning animate-pulse" : "bg-success")}
-                  aria-hidden
-                />
-                {saveFailed ? (
-                  <button type="button" className="underline underline-offset-2" onClick={() => { haptic("light"); retrySave(); }}>
-                    {t("qbank.notes.editor.saveFailedRetry")}
-                  </button>
-                ) : saving ? t("qbank.notes.editor.saving") : t("qbank.notes.editor.saved")}
-              </span>
-            )}
-            <div className="ms-auto flex items-center gap-1">
-              {activeIsDrawing ? (
-                drawingEnabled && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        title={t("qbank.notes.export")}
-                        aria-label={t("qbank.notes.export")}
-                        onClick={() => haptic("light")}
-                      >
-                        <Download className="size-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem onClick={() => void drawingSurfaceRef.current?.exportScene("file")}>
-                        {t("drawing.exportFile")}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => void drawingSurfaceRef.current?.exportScene("png")}>
-                        {t("drawing.exportPng")}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => void drawingSurfaceRef.current?.exportScene("svg")}>
-                        {t("drawing.exportSvg")}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )
-              ) : (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => {
-                    haptic("light");
-                    downloadNoteMarkdown(activeNote);
-                  }}
-                  title={t("qbank.notes.export")}
-                  aria-label={t("qbank.notes.export")}
-                >
-                  <Download className="size-4" />
-                </Button>
-              )}
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => {
-                  if (confirmDeleteNote) {
-                    void handleDeleteNote(activeNote.id);
-                    return;
-                  }
-                  haptic("light");
-                  setConfirmDeleteNote(true);
-                  if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
-                  confirmTimerRef.current = setTimeout(() => setConfirmDeleteNote(false), 2500);
-                }}
-                title={t("qbank.notes.editor.delete")}
-                aria-label={t("qbank.notes.editor.delete")}
-                className={cn(
-                  confirmDeleteNote ? "text-destructive hover:text-destructive" : "text-muted-foreground",
-                )}
-              >
-                <Trash2 className="size-4" />
-              </Button>
-            </div>
-          </div>
-          {activeIsDrawing ? (
-            drawingEnabled ? (
+    const deleteButton = (
+      <Button
+        variant="ghost"
+        size="icon"
+        onClick={() => {
+          if (confirmDeleteNote) {
+            void handleDeleteNote(activeNote.id);
+            return;
+          }
+          haptic("light");
+          setConfirmDeleteNote(true);
+          if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+          confirmTimerRef.current = setTimeout(() => setConfirmDeleteNote(false), 2500);
+        }}
+        title={t("qbank.notes.editor.delete")}
+        aria-label={t("qbank.notes.editor.delete")}
+        className={cn(
+          "min-h-11 min-w-11",
+          confirmDeleteNote ? "text-destructive hover:text-destructive" : "text-muted-foreground",
+        )}
+      >
+        <Trash2 className="size-4" />
+      </Button>
+    );
+
+    if (activeIsDrawing) {
+      // Full-bleed drawing page (Eyad, 2026-12-30): the canvas takes
+      // the whole page — no page padding, no max-width card, no frame
+      // leaving empty space around it. Chrome is one compact bar on
+      // phones (Excalidraw's toolbar owns the full top row there) and
+      // two floating pills on wider screens, offset around
+      // Excalidraw's own hamburger (top-start in LTR; it sits at the
+      // bottom in RTL) and centered toolbar, so pen/finger draws
+      // everywhere except the pills themselves.
+      const pill = "pointer-events-auto flex min-h-11 items-center gap-1 rounded-full border border-border bg-popover/90 px-1.5 py-1 text-popover-foreground shadow-e2 backdrop-blur-md";
+      return (
+        <div className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-card">
+          <div className="flex min-h-0 flex-1 flex-col sm:absolute sm:inset-0">
+            {drawingEnabled ? (
               <ExcalidrawSurface
                 key={activeNote.id}
                 ref={drawingSurfaceRef}
@@ -1006,35 +913,162 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
                     : "drawing.locked.notInstalledBody")}
                 </p>
               </div>
-            )
-          ) : (
-            <EditorView
-              note={activeNote}
-              conflict={
-                externalChange
-                  ? { onLoadNewer: loadExternalChange, onKeepMine: () => void keepMineAsCopy() }
-                  : undefined
-              }
-              onUpdate={(patch) => updateActive(patch)}
-              onAddTag={() => {
-                const tag = tagInput.trim();
-                if (!activeNote || !tag || activeNote.tags.includes(tag)) {
-                  setTagInput("");
-                  return;
-                }
-                updateActive({ tags: [...activeNote.tags, tag] });
+            )}
+          </div>
+          <div className="osler-wco-bar osler-titlebar-safe-x pointer-events-none relative z-30 flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/60 px-2 backdrop-blur-md sm:absolute sm:inset-x-0 sm:top-0 sm:h-auto sm:border-0 sm:bg-transparent sm:px-3 sm:pt-[calc(0.75rem+var(--osler-top-inset,0px))] sm:backdrop-blur-none">
+            <div className={cn("pointer-events-auto flex min-w-0 items-center gap-1", !rtl && "sm:ms-13", "sm:min-h-11 sm:rounded-full sm:border sm:border-border sm:bg-popover/90 sm:px-1.5 sm:py-1 sm:text-popover-foreground sm:shadow-e2 sm:backdrop-blur-md")}>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={backToGrid}
+                title={t("qbank.notes.editor.done")}
+                aria-label={t("qbank.notes.editor.done")}
+                className="min-h-11 min-w-11 shrink-0"
+              >
+                <ArrowLeft className={cn("size-4", rtl && "rtl-flip-x")} />
+              </Button>
+              <input
+                aria-label={t("drawing.titlePlaceholder")}
+                value={activeNote.title}
+                onChange={(e) => updateActive({ title: e.target.value })}
+                onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); void backToGrid(); } }}
+                placeholder={t("drawing.titlePlaceholder")}
+                disabled={!drawingEnabled}
+                className="w-32 min-w-0 bg-transparent pe-2 text-base font-semibold outline-none placeholder:text-muted-foreground/60 disabled:opacity-70 sm:w-44 sm:text-sm"
+              />
+            </div>
+            <div className={cn("flex shrink-0 items-center gap-1", pill, "max-sm:pointer-events-auto max-sm:min-h-0 max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent max-sm:p-0 max-sm:shadow-none max-sm:backdrop-blur-none")}>
+              {drawingEnabled && (
+                <span
+                  className={cn(
+                    "flex shrink-0 items-center gap-1.5 px-1 text-2xs text-muted-foreground",
+                    drawingSaveState === "saving" && "text-warning",
+                    drawingSaveFailed && "text-destructive",
+                  )}
+                  role="status"
+                >
+                  <span
+                    className={cn("size-1.5 rounded-full", drawingSaveFailed ? "bg-destructive" : drawingSaveState === "saving" || drawingSaveState === "loading" ? "bg-warning animate-pulse" : "bg-success")}
+                    aria-hidden
+                  />
+                  {drawingSaveFailed ? (
+                    <button
+                      type="button"
+                      className="max-w-44 truncate underline underline-offset-2 sm:max-w-none"
+                      title={t(drawingSaveState === "quota" ? "drawing.quotaSaveFailed" : drawingSaveState === "gone" ? "drawing.pluginGone" : "drawing.saveFailed")}
+                      onClick={() => { haptic("light"); drawingSurfaceRef.current?.retry(); }}
+                    >
+                      {t(drawingSaveState === "quota" ? "drawing.quotaSaveFailed" : drawingSaveState === "gone" ? "drawing.pluginGone" : "drawing.saveFailed")}
+                    </button>
+                  ) : (
+                    <span className="max-sm:sr-only">
+                      {drawingSaveState === "saving" || drawingSaveState === "loading"
+                        ? t("qbank.notes.editor.saving") : t("qbank.notes.editor.saved")}
+                    </span>
+                  )}
+                </span>
+              )}
+              {drawingEnabled && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      title={t("qbank.notes.export")}
+                      aria-label={t("qbank.notes.export")}
+                      onClick={() => haptic("light")}
+                      className="min-h-11 min-w-11"
+                    >
+                      <Download className="size-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onClick={() => void drawingSurfaceRef.current?.exportScene("file")}>
+                      {t("drawing.exportFile")}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => void drawingSurfaceRef.current?.exportScene("png")}>
+                      {t("drawing.exportPng")}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => void drawingSurfaceRef.current?.exportScene("svg")}>
+                      {t("drawing.exportSvg")}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+              {deleteButton}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="flex-1 min-h-0 flex flex-col w-full p-0 sm:p-4 lg:p-6">
+        <div className="flex-1 min-h-0 flex flex-col w-full max-w-6xl sm:mx-auto rounded-none sm:rounded-xl border border-border sm:shadow-e1 overflow-hidden bg-card">
+          <div className="h-12 flex items-center px-3 sm:px-4 gap-2 shrink-0 border-b border-border bg-card/60 backdrop-blur-md">
+            <Button variant="ghost" size="sm" onClick={backToGrid}>
+              <ArrowLeft className={cn("size-4", rtl && "rtl-flip-x")} />
+              {t("qbank.notes.editor.done")}
+            </Button>
+            <span
+              className={cn(
+                "flex items-center gap-1.5 text-2xs text-muted-foreground",
+                saving && "text-warning",
+                saveFailed && "text-destructive",
+              )}
+            >
+              <span
+                className={cn("size-1.5 rounded-full", saveFailed ? "bg-destructive" : saving ? "bg-warning animate-pulse" : "bg-success")}
+                aria-hidden
+              />
+              {saveFailed ? (
+                <button type="button" className="underline underline-offset-2" onClick={() => { haptic("light"); retrySave(); }}>
+                  {t("qbank.notes.editor.saveFailedRetry")}
+                </button>
+              ) : saving ? t("qbank.notes.editor.saving") : t("qbank.notes.editor.saved")}
+            </span>
+            <div className="ms-auto flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => {
+                  haptic("light");
+                  downloadNoteMarkdown(activeNote);
+                }}
+                title={t("qbank.notes.export")}
+                aria-label={t("qbank.notes.export")}
+              >
+                <Download className="size-4" />
+              </Button>
+              {deleteButton}
+            </div>
+          </div>
+          <EditorView
+            note={activeNote}
+            conflict={
+              externalChange
+                ? { onLoadNewer: loadExternalChange, onKeepMine: () => void keepMineAsCopy() }
+                : undefined
+            }
+            onUpdate={(patch) => updateActive(patch)}
+            onAddTag={() => {
+              const tag = tagInput.trim();
+              if (!activeNote || !tag || activeNote.tags.includes(tag)) {
                 setTagInput("");
-              }}
-              onRemoveTag={(tag) => {
-                if (!activeNote) return;
-                updateActive({ tags: activeNote.tags.filter((x) => x !== tag) });
-              }}
-              tagInput={tagInput}
-              onTagInputChange={setTagInput}
-              folders={folders}
-              wide
-            />
-          )}
+                return;
+              }
+              updateActive({ tags: [...activeNote.tags, tag] });
+              setTagInput("");
+            }}
+            onRemoveTag={(tag) => {
+              if (!activeNote) return;
+              updateActive({ tags: activeNote.tags.filter((x) => x !== tag) });
+            }}
+            tagInput={tagInput}
+            onTagInputChange={setTagInput}
+            folders={folders}
+            wide
+          />
         </div>
       </div>
     );

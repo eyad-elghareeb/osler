@@ -392,7 +392,9 @@ export const ExcalidrawSurface = React.forwardRef<DrawingSurfaceHandle, {
       }}
     >
       {load.missing && (
-        <p className="shrink-0 border-b border-warning/40 bg-warning/10 px-4 py-2 text-xs text-muted-foreground" role="status">
+        // Overlay, not an in-flow strip: the canvas is full-page and
+        // a banner must not shift it (or the drawing under the pen).
+        <p className="absolute start-1/2 top-16 z-20 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-xl border border-warning/40 bg-popover/90 px-4 py-2 text-center text-xs text-muted-foreground shadow-e2 backdrop-blur-md rtl:translate-x-1/2" role="status">
           <span className="font-semibold text-warning">{t("drawing.missingTitle")}</span>
           {" — "}{t("drawing.missingBody")}
         </p>
