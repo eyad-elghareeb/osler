@@ -3418,8 +3418,10 @@ export const notes = {
 
 export type QuestionAlign = "left" | "center" | "right";
 export type ExplanationMode = "split" | "continuous"; // split = 2-page, continuous = single scroll
-/** QBank session skin — the standard Osler view or the UrWorld runner. */
-export type QuizInterfaceMode = "osler" | "urworld";
+/** QBank session skin — the standard Osler view, the UrWorld runner, or the
+ *  NBME theme inside that same UrWorld runner (same session, same rules;
+ *  only the chrome changes — see urworld-router.tsx). */
+export type QuizInterfaceMode = "osler" | "urworld" | "nbme";
 
 /**
  * Read a stored interface mode, migrating the pre-rename saved value.
@@ -3429,6 +3431,7 @@ export type QuizInterfaceMode = "osler" | "urworld";
  * keep their preference instead of silently falling back to Osler.
  */
 export function normalizeQuizInterfaceMode(value: unknown): QuizInterfaceMode {
+  if (value === "nbme") return "nbme";
   // trademark-audit: legacy-migration
   if (value === "urworld" || value === "uworld") return "urworld";
   return "osler";
@@ -3477,7 +3480,7 @@ export interface QuizSettings {
    * override the old wrong/flagged state, or accumulate it?
    */
   progressResolution: ProgressResolution;
-  /** Session UI skin. Defaults to Osler; switching to UrWorld is a user choice. */
+  /** Session UI skin. Defaults to Osler; UrWorld and its NBME theme are user choices. */
   interfaceMode: QuizInterfaceMode;
   /**
    * How AI marks a written answer. "decisions" (the Decisions API) is the

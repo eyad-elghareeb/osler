@@ -5,12 +5,14 @@ import { RouteReady } from "@/components/osler/route-ready";
 import { NbmeScreen, type NbmeItem } from "@/components/osler/qbank/nbme/nbme-screen";
 
 /**
- * NBME mode — the opt-in skin, beside the current exam UI, never a replacement.
+ * NBME capture preview — kept deliberately, but no longer the only NBME.
  *
- * The frame and the item screen, driven here by the two items from the captured
- * interface so the render can be compared against the reference line for line.
- * Wiring it to a live attempt is the next step; until then this route is a
- * preview.
+ * A real session runs the NBME theme inside the UrWorld player
+ * (`interfaceMode: "nbme"`, chosen in QBank settings or the player's own
+ * settings modal; see urworld-router.tsx). This route remains what it was
+ * built for: the captured frame driven by two fixed items, so the render
+ * can be compared against the reference line for line. It is not wired to
+ * a live attempt and must not become a second session engine.
  *
  * It sits outside the (app) route group on purpose: the original owns the whole
  * window, so the app's own header and navigation must not sit behind it.

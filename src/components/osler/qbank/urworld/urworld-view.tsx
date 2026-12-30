@@ -41,7 +41,11 @@ import { UrwCalculator, UrwFlag, UrwLabPanel, UrwIco, UrwModal, UrwMoreMenu } fr
 import "./urworld.css";
 import { formatPercent } from "@/lib/number-format";
 
-type Props = React.ComponentProps<typeof QuizView>;
+type Props = React.ComponentProps<typeof QuizView> & {
+  /** Runner skin: the classic UrWorld chrome, or the NBME theme over the
+   *  exact same session and rules (see urworld-router.tsx). */
+  theme?: "urworld" | "nbme";
+};
 
 const LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"];
 const URW_PREFS_KEY = "osler-urworld-prefs";
@@ -172,6 +176,8 @@ function useFitDisplayMath(
 }
 
 export function UrWorldQuizView(props: Props) {
+  const theme = props.theme ?? "urworld";
+  const isNbme = theme === "nbme";
   const {
     session,
     activeItem: activeItemProp,
@@ -705,7 +711,7 @@ export function UrWorldQuizView(props: Props) {
   ) : null;
 
   return (
-    <div ref={rootRef} className={cn("urworld-experience", rev && "rev", dark && "dark", `z${zoom}`)} data-suppress-ctx-longpress>
+    <div ref={rootRef} className={cn("urworld-experience", isNbme && "nbme-theme", rev && "rev", dark && "dark", `z${zoom}`)} data-interface-theme={theme} data-suppress-ctx-longpress>
       {listOpen && (
         <div className="rt-list">
           <button
@@ -1019,6 +1025,7 @@ export function UrWorldQuizView(props: Props) {
         <UrwMoreMenu
           anchor={moreBtnRef.current}
           dark={dark}
+          nbme={isNbme}
           onClose={closeMore}
           items={[
             { key: "labvalues", label: t("urworld.labValues"), icon: "flask", on: lab, onSelect: () => { closeMore(); toggleLab(); } },
@@ -1060,6 +1067,7 @@ export function UrWorldQuizView(props: Props) {
       {modal === "end1" && (
         <UrwModal
           dark={dark}
+          nbme={isNbme}
           title={isExam ? t("qbank.finishConfirm.examTitle") : t("urworld.endTest")}
           actions={<><button className="yes" onClick={() => setModal("end2")}>{isExam ? t("qbank.finishConfirm.examFinish") : t("urworld.yes")}</button><button className="no" onClick={() => setModal(null)}>{isExam ? t("qbank.finishConfirm.examStay") : t("urworld.no")}</button></>}
         >
@@ -1081,6 +1089,7 @@ export function UrWorldQuizView(props: Props) {
       {modal === "end2" && (
         <UrwModal
           dark={dark}
+          nbme={isNbme}
           title={isExam ? t("qbank.finishConfirm.examTitle") : t("urworld.endTest")}
           color="#ee5766"
           actions={<><button className="yes" onClick={endNow}>{isExam ? t("qbank.finishConfirm.examFinish") : t("urworld.yes")}</button><button className="no" onClick={() => setModal(null)}>{isExam ? t("qbank.finishConfirm.examStay") : t("urworld.no")}</button></>}
@@ -1090,13 +1099,14 @@ export function UrWorldQuizView(props: Props) {
         </UrwModal>
       )}
       {modal === "timeup" && (
-        <UrwModal dark={dark} title={t("urworld.timeUp")} color="var(--destructive)" actions={<button className="yes" onClick={() => { setModal(null); onTimeUp(); }}>{t("urworld.ok")}</button>}>
+        <UrwModal dark={dark} nbme={isNbme} title={t("urworld.timeUp")} color="var(--destructive)" actions={<button className="yes" onClick={() => { setModal(null); onTimeUp(); }}>{t("urworld.ok")}</button>}>
           <p><b>{t("urworld.timeUpBody")}</b></p>
         </UrwModal>
       )}
       {modal === "suspend" && (
         <UrwModal
           dark={dark}
+          nbme={isNbme}
           title={t("urworld.suspendTest")}
           actions={<><button className="yes" onClick={onSaveAndExit}>{t("urworld.yes")}</button><button className="no" onClick={() => setModal(null)}>{t("urworld.no")}</button></>}
         >
@@ -1107,21 +1117,37 @@ export function UrWorldQuizView(props: Props) {
       {modal === "settings" && (
         <UrwModal
           dark={dark}
+          nbme={isNbme}
           title={t("urworld.settingsTitle")}
-          color="#3a50a4"
+          color={isNbme ? "#004976" : "#3a50a4"}
           wide
           actions={<button className="yes" onClick={() => setModal(null)}>{t("urworld.close")}</button>}
         >
           <div className="urw-settings-grid">
             <div className="urw-settings-col">
           {/* Interface switch — persisted, so the next session opens in the
-              chosen view. Locked while a timed attempt runs: it swaps the
-              mounted runner. */}
+              chosen view. UrWorld <-> NBME is a theme prop on this mounted
+              runner, so the modal stays open and the attempt is untouched;
+              switching to Osler swaps the runner and closes the modal.
+              Locked while a timed attempt runs (exam-settings.ts). */}
           {!settingLocked("interfaceMode") && (<>
           <div className="urw-section-head"><LayoutTemplate className="size-4" />{t("qbank.settings.interfaceMode")}</div>
           <div className="urw-iface-row">
-            <button className="urw-iface-btn on" disabled>
+            <button
+              className={cn("urw-iface-btn", !isNbme && "on")}
+              disabled={!isNbme}
+              aria-pressed={!isNbme}
+              onClick={() => { haptic("selection"); updateQuizPrefs({ interfaceMode: "urworld" }); }}
+            >
               <GraduationCap className="size-4" />{t("qbank.settings.interfaceMode.urworld")}
+            </button>
+            <button
+              className={cn("urw-iface-btn", isNbme && "on")}
+              disabled={isNbme}
+              aria-pressed={isNbme}
+              onClick={() => { haptic("selection"); updateQuizPrefs({ interfaceMode: "nbme" }); }}
+            >
+              <LayoutTemplate className="size-4" />{t("qbank.settings.interfaceMode.nbme")}
             </button>
             <button
               className="urw-iface-btn"

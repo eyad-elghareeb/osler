@@ -185,6 +185,7 @@ export function UrwModal({
   title,
   color = "#f8a858",
   dark = false,
+  nbme = false,
   wide = false,
   children,
   actions,
@@ -192,6 +193,8 @@ export function UrwModal({
   title: string;
   color?: string;
   dark?: boolean;
+  /** NBME theme of the runner: re-skins the portalled modal to match. */
+  nbme?: boolean;
   wide?: boolean;
   children: React.ReactNode;
   actions: React.ReactNode;
@@ -221,7 +224,7 @@ export function UrwModal({
   // Portal to body so the runner's full-screen stacking context cannot trap
   // its own modals beneath studio dialogs mounted later at the same z-index.
   return createPortal(
-    <div className={dark ? "urworld-portal dark" : "urworld-portal"}>
+    <div className={`urworld-portal${dark ? " dark" : ""}${nbme ? " nbme-theme" : ""}`}>
       <div className="mo">
         <div ref={boxRef} className={wide ? "mo-box mo-wide" : "mo-box"} role="dialog" aria-modal="true" aria-label={title}>
         <div className="mo-h" style={{ background: color }}>{title}</div>
@@ -247,11 +250,13 @@ export function UrwModal({
 export function UrwMoreMenu({
   anchor,
   dark,
+  nbme = false,
   items,
   onClose,
 }: {
   anchor: HTMLElement | null;
   dark: boolean;
+  nbme?: boolean;
   items: Array<{ key: string; label: string; icon: string; on: boolean; onSelect: () => void }>;
   onClose: () => void;
 }) {
@@ -334,7 +339,7 @@ export function UrwMoreMenu({
   React.useEffect(() => () => anchor?.focus({ preventScroll: true }), [anchor]);
 
   return createPortal(
-    <div className={dark ? "urw-more-portal dark" : "urw-more-portal"}>
+    <div className={`urw-more-portal${dark ? " dark" : ""}${nbme ? " nbme-theme" : ""}`}>
       <div className="urw-more-bd" aria-hidden="true" onPointerDown={onClose} />
       <div
         ref={boxRef}

@@ -207,8 +207,9 @@ export function QuizSettingsPanel({
           </Section>
         </div>
 
-        {/* Test interface: standard Osler view or the UrWorld runner.
-            Locked during a timed attempt: it swaps the mounted runner. */}
+        {/* Test interface: standard Osler view, the UrWorld runner, or the
+            NBME theme inside that runner. Locked during a timed attempt:
+            it swaps the mounted runner. */}
         {!locked("interfaceMode") && (
         <div data-walkthrough="quiz-settings-interface">
           <Section
@@ -216,7 +217,7 @@ export function QuizSettingsPanel({
             title={t("qbank.settings.interfaceMode")}
             description={t("qbank.settings.interfaceMode.desc")}
           >
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               <LayoutOption
                 active={settings.interfaceMode === "osler"}
                 onClick={() => { haptic("selection"); update({ interfaceMode: "osler" }); }}
@@ -230,6 +231,13 @@ export function QuizSettingsPanel({
                 icon={GraduationCap}
                 label={t("qbank.settings.interfaceMode.urworld")}
                 description={t("qbank.settings.interfaceMode.urworld.desc")}
+              />
+              <LayoutOption
+                active={settings.interfaceMode === "nbme"}
+                onClick={() => { haptic("selection"); update({ interfaceMode: "nbme" }); }}
+                icon={LayoutTemplate}
+                label={t("qbank.settings.interfaceMode.nbme")}
+                description={t("qbank.settings.interfaceMode.nbme.desc")}
               />
             </div>
           </Section>
