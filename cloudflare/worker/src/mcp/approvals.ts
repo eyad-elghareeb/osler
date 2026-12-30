@@ -45,14 +45,19 @@ export function ensureApprovalSchema(db: D1Database): Promise<void> {
   return schemaReady;
 }
 
-/** Canonical JSON (sorted keys) so argument order never changes the hash. */
-export function canonicalArgs(args: unknown): string {
+/** Canonical JSON (sorted keys) so argument order never changes the hash.
+ *  The gate keys (approvalId/confirm/continueToken) are stripped only at
+ *  the top level, where the re-call adds them: stripping them at every
+ *  depth let a nested value (update_config hashes a whole config
+ *  document) change after the human approved a different one. */
+export function canonicalArgs(args: unknown, topLevel = true): string {
   if (args === null || typeof args !== "object") return JSON.stringify(args) ?? "null";
-  if (Array.isArray(args)) return `[${args.map(canonicalArgs).join(",")}]`;
+  if (Array.isArray(args)) return `[${args.map((item) => canonicalArgs(item, false)).join(",")}]`;
   const entries = Object.entries(args as Record<string, unknown>)
-    .filter(([k, v]) => v !== undefined && k !== "approvalId" && k !== "confirm" && k !== "continueToken")
+    .filter(([k, v]) => v !== undefined
+      && !(topLevel && (k === "approvalId" || k === "confirm" || k === "continueToken")))
     .sort(([a], [b]) => (a < b ? -1 : 1));
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalArgs(v)}`).join(",")}}`;
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalArgs(v, false)}`).join(",")}}`;
 }
 
 export async function argsHash(tool: string, args: unknown): Promise<string> {
