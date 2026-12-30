@@ -8,8 +8,8 @@ only after that student reviews and consents to your permissions. If you
 need real compute, run your own service and receive signed webhooks.
 
 Canonical contract (capability matrix, limits, API): [`plugins.md`](plugins.md).
-Machine-readable schema: [`examples/plugins/manifest.schema.json`](examples/plugins/manifest.schema.json).
-Working example using every surface: [`examples/plugins/example-source/`](examples/plugins/example-source/README.md).
+Machine-readable schema: [`../plugins/_schema/manifest.schema.json`](../plugins/_schema/manifest.schema.json).
+Working example using every surface: [`../plugins/sample/`](../plugins/sample/README.md).
 Arabic summary: [`plugins.ar.md`](plugins.ar.md).
 
 ## 1. Scaffold
@@ -21,8 +21,13 @@ npm run plugin:init -- my-theme --surface quiz-theme
 # surfaces: all | page | search | context-menu | dashboard | navigation | quiz-theme | progress | webhook
 ```
 
-This writes `manifest.json`, `index.json`, `README.md` and `receiver.mjs`
-(a webhook receiver you host yourself). The default `all` template already
+This writes `plugins/my-plugin/` — one folder per plugin, the same
+structure the official plugins use (`plugins/anki`, `plugins/calculator`,
+…; see [`../plugins/README.md`](../plugins/README.md)). The folder root
+is the installable package: `manifest.json`, `README.md` and optional
+`LICENSE` are exactly what the ZIP carries; `index.json` and
+`receiver.mjs` (a webhook receiver you host yourself) stay outside it.
+Copying `plugins/sample/` and editing its manifest works the same way. The default `all` template already
 contains a working example of every surface — delete what you don't use
 and remove its permission too. Minimal permissions install better: the
 consent card names every one.
@@ -142,7 +147,7 @@ settings modal in Settings → Plugins, merged with Osler's own UI
 ## 3. Validate
 
 ```bash
-node scripts/validate-plugin-manifest.mjs my-plugin/manifest.json
+node scripts/validate-plugin-manifest.mjs plugins/my-plugin/manifest.json
 ```
 
 The validator mirrors the Worker's rules; the Worker re-validates at
@@ -154,7 +159,7 @@ preview/install and wins on any conflict.
 `README` and `LICENSE` (≤512 KiB, ≤8 files):
 
 ```bash
-npm run plugin:pack -- my-plugin/manifest.json --zip my-plugin.zip --readme my-plugin/README.md
+npm run plugin:pack -- plugins/my-plugin --zip my-plugin.zip
 ```
 
 Students drag the `.zip` (or a bare `manifest.json`) onto
@@ -169,7 +174,7 @@ README/LICENSE are listed for review, never uploaded or run.
 `index.json` URL:
 
 ```bash
-npm run plugin:pack -- my-plugin/manifest.json --index my-plugin/index.json \
+npm run plugin:pack -- plugins/my-plugin \
   --manifest-url https://raw.githubusercontent.com/YOU/REPO/main/manifest.json
 ```
 

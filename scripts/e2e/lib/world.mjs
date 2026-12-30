@@ -1296,7 +1296,7 @@ export function answer(route, url, world, role, overrides = {}) {
   if (path.endsWith("/content/edit-events")) return jsonBody(route, 200, JSON.stringify({ events: [] }));
 
 
-  // Plugins + Anki (src/lib/osler/plugins/api.ts): the settings plugins
+  // Plugins + Anki (plugins/_host/api.ts): the settings plugins
   // section loads state, the official catalog, and Anki status together.
   // Shapes are PluginsState / {plugins: CatalogEntry[]} / AnkiStatus.
   // The export flow also drives preview -> inline install -> preview ->

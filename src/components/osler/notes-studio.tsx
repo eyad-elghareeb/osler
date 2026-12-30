@@ -81,17 +81,17 @@ import {
   useDragPressGate,
   type SortMode,
 } from "./notes/shared";
-import { getPluginsState, PLUGINS_CHANGED_EVENT } from "@/lib/osler/plugins/api";
-import { EXCALIDRAW_PLUGIN_ID, quotaState } from "@/lib/osler/plugins/excalidraw-scene";
-import { sceneIndexTotalBytes } from "@/lib/osler/plugins/excalidraw-data";
-import { CalculatorNotesButton } from "./plugins/calculator-widget";
+import { getPluginsState, PLUGINS_CHANGED_EVENT } from "@plugins/_host/api";
+import { EXCALIDRAW_PLUGIN_ID, quotaState } from "@plugins/excalidraw/src/scene";
+import { sceneIndexTotalBytes } from "@plugins/excalidraw/src/data";
+import { CalculatorNotesButton } from "@plugins/calculator/src/widget";
 import { readLocal, writeLocal } from "@/lib/osler/local";
 import {
   ExcalidrawSurface,
   deleteDrawingScene,
   type DrawingSaveState,
   type DrawingSurfaceHandle,
-} from "./plugins/excalidraw-surface";
+} from "@plugins/excalidraw/src/surface";
 
 /** Drawing-plugin gate, by identity only: a community manifest can
  *  declare any label/path, so nothing here keys off action targets. */

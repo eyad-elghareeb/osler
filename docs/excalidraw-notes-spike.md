@@ -55,7 +55,7 @@ editor. Community manifests are also refused `widget` actions
    `plugin.settings`, a `floating.widgets`-style host action or a
    custom page target naming the host surface (extend the widget
    target allowlist beyond `pomodoro`).
-2. Lazy `src/components/osler/plugins/excalidraw-surface.tsx`:
+2. Lazy `plugins/excalidraw/src/surface.tsx`:
    dynamic-import the editor + its CSS, set the asset path, theme from
    Osler's light/dark, save scene (debounced) to `plugin.data`,
    export PNG/SVG/.excalidraw via the package utils.

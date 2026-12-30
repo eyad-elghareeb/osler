@@ -44,7 +44,7 @@ function walk(dir) {
 
 const failures = [];
 const stale = [];
-for (const file of walk("src")) {
+for (const file of [...walk("src"), ...walk("plugins")]) {
   if (EXEMPT.has(file)) continue;
   const text = readFileSync(file, "utf8");
   const hits = text.split("\n").filter((line) => PATTERN.test(line) && !NUMBER_ONLY.test(line)).length;
@@ -61,7 +61,7 @@ if (stale.length) {
 // Numbers are the same decision (docs/numerals.md): a device-locale number on
 // an Arabic phone prints Eastern-Arabic digits beside Western counters.
 const NUMBER_BYPASS = /toLocaleString\(\s*(?:undefined)?\s*,?\s*\{[^}]*\b(?:maximumFractionDigits|minimumFractionDigits)\b/;
-for (const file of walk("src")) {
+for (const file of [...walk("src"), ...walk("plugins")]) {
   if (EXEMPT.has(file) || file === "src/lib/number-format.ts") continue;
   const text = readFileSync(file, "utf8");
   const hits = text.split("\n").filter((line) => NUMBER_BYPASS.test(line)).length;

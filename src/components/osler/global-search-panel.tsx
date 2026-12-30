@@ -52,7 +52,7 @@ import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
-import { localizedText, usePluginSurfaces } from "@/lib/osler/plugins/surfaces";
+import { localizedText, usePluginSurfaces } from "@plugins/_host/surfaces";
 
 /**
  * Max rows rendered per result group. Ultra-short queries can match hundreds

@@ -14,7 +14,7 @@
  * clear on logout/uninstall.
  */
 
-import { deletePluginData, getPluginData, putPluginData } from "./api";
+import { deletePluginData, getPluginData, putPluginData } from "@plugins/_host/api";
 import {
   EXCALIDRAW_PLUGIN_ID,
   SCENE_INDEX_KEY,
@@ -30,7 +30,7 @@ import {
   sceneMetaKey,
   type SanitizedScene,
   type SceneMeta,
-} from "./excalidraw-scene";
+} from "./scene";
 
 export type SceneLoadResult =
   | { status: "ok"; scene: SanitizedScene; meta: SceneMeta; recovered: boolean }

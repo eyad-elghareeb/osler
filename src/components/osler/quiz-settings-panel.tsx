@@ -48,7 +48,7 @@ import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import type {
   QuestionAlign,
 } from "@/lib/osler/storage";
-import { localizedText, usePluginSurfaces } from "@/lib/osler/plugins/surfaces";
+import { localizedText, usePluginSurfaces } from "@plugins/_host/surfaces";
 import { Blocks } from "lucide-react";
 
 const FONT_SIZE_MIN = 12;

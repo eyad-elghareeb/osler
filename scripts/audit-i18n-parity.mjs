@@ -105,7 +105,7 @@ function sourceFiles(dir, acc = []) {
 }
 
 const usedKeys = new Map(); // key -> first file that references it
-for (const file of sourceFiles(join(ROOT, "src"))) {
+for (const file of [...sourceFiles(join(ROOT, "src")), ...sourceFiles(join(ROOT, "plugins"))]) {
   const src = readFileSync(file, "utf8");
   for (const m of src.matchAll(/\bt\(\s*"([a-z][\w.]+)"/g)) {
     if (!usedKeys.has(m[1])) usedKeys.set(m[1], relative(ROOT, file));

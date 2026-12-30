@@ -1,0 +1,97 @@
+{
+  "id": "osler.anki",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "name": {
+    "en": "Anki export",
+    "ar": "تصدير Anki"
+  },
+  "description": {
+    "en": "Send questions and flashcards from Osler to Anki Desktop (local AnkiConnect) or download an .apkg for mobile.",
+    "ar": "ابعت الأسئلة والفلاش كاردز من Osler إلى Anki على سطح المكتب (AnkiConnect محليًا) أو نزّل ملف .apkg للموبايل."
+  },
+  "author": "Osler",
+  "license": "AGPL-3.0",
+  "trust": "first-party",
+  "permissions": [
+    "content.read",
+    "content.readPaid",
+    "export.anki",
+    "ui.action",
+    "ui.page",
+    "plugin.settings"
+  ],
+  "networkDomains": [],
+  "offline": {
+    "mode": "online-only"
+  },
+  "storageQuotaBytes": 0,
+  "contributes": {
+    "actions": [
+      {
+        "id": "osler.anki.export-question",
+        "slot": "question.actions",
+        "label": {
+          "en": "Export to Anki",
+          "ar": "تصدير إلى Anki"
+        },
+        "kind": "anki-export"
+      },
+      {
+        "id": "osler.anki.export-flashcard",
+        "slot": "flashcard.actions",
+        "label": {
+          "en": "Export to Anki",
+          "ar": "تصدير إلى Anki"
+        },
+        "kind": "anki-export"
+      }
+    ],
+    "pages": [
+      {
+        "id": "osler.anki.setup",
+        "path": "anki",
+        "label": {
+          "en": "Anki setup",
+          "ar": "إعداد Anki"
+        },
+        "description": {
+          "en": "Connect this device to Anki Desktop, or use .apkg downloads on mobile.",
+          "ar": "اربط الجهاز ده بـ Anki على سطح المكتب، أو استخدم تنزيل .apkg على الموبايل."
+        },
+        "blocks": [
+          {
+            "type": "text",
+            "title": {
+              "en": "Desktop",
+              "ar": "سطح المكتب"
+            },
+            "body": {
+              "en": "Osler talks to AnkiConnect on your own computer (127.0.0.1:8765). Nothing is queued on the Osler server.",
+              "ar": "Osler بيكلم AnkiConnect على جهازك نفسه (127.0.0.1:8765). مفيش حاجة بتتخزن في طابور على سيرفر Osler."
+            }
+          },
+          {
+            "type": "text",
+            "title": {
+              "en": "Mobile",
+              "ar": "الموبايل"
+            },
+            "body": {
+              "en": "Download an .apkg file and import it in AnkiDroid or AnkiMobile, then sync Anki yourself.",
+              "ar": "نزّل ملف .apkg واستورده في AnkiDroid أو AnkiMobile، وبعدين اعمل sync في Anki بنفسك."
+            }
+          }
+        ]
+      }
+    ],
+    "exporters": [
+      "anki"
+    ],
+    "settings": [],
+    "webhookEvents": [],
+    "searchItems": [],
+    "dashboardCards": [],
+    "quizThemes": []
+  }
+}

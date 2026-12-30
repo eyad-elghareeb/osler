@@ -44,7 +44,7 @@ import { join, relative, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const ROOTS = ["src/components/osler", "src/app"];
+const ROOTS = ["src/components/osler", "src/app", "plugins"];
 const ICON = /<(ArrowRight|ArrowLeft|ChevronRight|ChevronLeft|MoveRight|MoveLeft)\b/;
 const CHEVRON = /<(ChevronRight|ChevronLeft|ChevronDown|ChevronUp)\b/;
 const ROTATE_90 = /-?rotate-90\b/;

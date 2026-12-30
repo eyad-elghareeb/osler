@@ -4,13 +4,13 @@ Canonical contract for Osler plugins (apiVersion 1). If you are an agent
 asked to create, publish, install, review or debug a plugin, this page plus
 the machine-readable schemas is the whole surface:
 
-- Manifest schema: [`examples/plugins/manifest.schema.json`](examples/plugins/manifest.schema.json)
-- Source-index schema: [`examples/plugins/index.schema.json`](examples/plugins/index.schema.json)
-- Copyable example: [`examples/plugins/example-source/`](examples/plugins/example-source/README.md)
+- Manifest schema: [`../plugins/_schema/manifest.schema.json`](../plugins/_schema/manifest.schema.json)
+- Source-index schema: [`../plugins/_schema/index.schema.json`](../plugins/_schema/index.schema.json)
+- Copyable example: [`../plugins/sample/`](../plugins/sample/README.md)
   (study-timer page + settings + webhook action + `receiver.mjs`)
 - Offline validator: `node scripts/validate-plugin-manifest.mjs <manifest> --index <index>`
 - Step-by-step authoring guide (templates per surface): [`plugin-authoring.md`](plugin-authoring.md)
-- Scaffold/pack: `npm run plugin:init -- <dir> [--surface all|page|search|context-menu|dashboard|navigation|quiz-theme|progress|webhook]` · `npm run plugin:pack -- <manifest> --zip <plugin.zip>` (local file) · `npm run plugin:pack -- <manifest> --index <index> --manifest-url <raw-url>` (GitHub source)
+- Scaffold/pack: `npm run plugin:init -- <name> [--surface all|page|search|context-menu|dashboard|navigation|quiz-theme|progress|webhook]` (scaffolds `plugins/<name>/`) · `npm run plugin:pack -- plugins/<name> --zip <plugin.zip>` (local file; the folder root is the package) · `npm run plugin:pack -- plugins/<name> --index <index> --manifest-url <raw-url>` (GitHub source)
 - Skill: [`../skills/osler-plugin-authoring/SKILL.md`](../skills/osler-plugin-authoring/SKILL.md)
 - Worker source of truth: `cloudflare/worker/src/plugin-platform.ts`
   (validation) and `cloudflare/worker/src/plugins.ts` + `anki.ts` (routes).
@@ -19,6 +19,31 @@ the machine-readable schemas is the whole surface:
 Arabic summary: [`plugins.ar.md`](plugins.ar.md). Anki specifics:
 [`anki.md`](anki.md). HTTP reference: [`api-reference.md`](api-reference.md)
 §6.1.
+
+## One structure for official and community plugins
+
+Every plugin is one folder in the top-level `plugins/` directory and
+the folder root is the installable package (`manifest.json` +
+`README.md` + optional `LICENSE` — exactly the drag-and-drop ZIP
+allowlist): `plugins/anki`, `plugins/webhooks`, `plugins/pomodoro`,
+`plugins/excalidraw`, `plugins/calculator` (official),
+`plugins/sample` (copyable example), `plugins/_schema/` (schemas) and
+`plugins/_host/` (the host runtime that renders any plugin — site
+code, not a plugin). Guide: [`../plugins/README.md`](../plugins/README.md).
+
+Official manifests are the single source of truth in their folders;
+the Worker imports them to build its official catalog. Same schema,
+same validator (every surface requires its permission, official or
+not), same consent/install/update/uninstall flow, same
+settings/data/webhook/progress endpoints, same admin trust allowlist.
+Copy any folder, edit the manifest, `npm run plugin:pack --
+plugins/<name> --zip <name>.zip`, and it installs by drag-and-drop
+like a community plugin — under your own id, because `osler.*` is
+reserved and external installs are forced to `community` trust. The
+only other divergence is anti-spoofing: host widgets
+(`kind: "widget"`, Osler's own UI in `plugins/<name>/src/`, never in
+the ZIP) may only be declared by `osler.*` manifests, each in its
+fixed slot; community plugins use every declarative surface instead.
 
 ## What a plugin is — and is not
 
@@ -280,7 +305,7 @@ audit-logged (settings audit records keys only, never values/secrets).
 | `POST /v1/plugins/:id/apply-update` | `{acceptedPermissions[], confirmUpdate: true}` → `{install}`; `409 no_pending_update`, `400 permissions_not_accepted` / `confirm_update_required{reasons}` |
 | `POST /v1/plugins/:id/reject-update` | → `{install}` (keeps current version) |
 | `PUT /v1/plugins/:id/settings` | `{values}` → `{install}`. Type/select/length (≤4096) and declared number ranges (`min`/`max`/`step`, number fields only) checked per field; `null` clears; secrets encrypted, never returned. Blocked when plugins disabled/revoked/trust disallowed; allowed while the install itself is disabled |
-| `GET/PUT/DELETE /v1/plugins/:id/data/:key` | PUT `{value}` → `{key, bytes}`. Key ≤256 chars, value ≤64 KiB, total ≤ manifest quota (`413 plugin_quota_exceeded` / `data_value_too_large`). PUT needs effective-enabled; GET/DELETE work while disabled. Client wrappers: `getPluginData/putPluginData/deletePluginData` in `src/lib/osler/plugins/api.ts` |
+| `GET/PUT/DELETE /v1/plugins/:id/data/:key` | PUT `{value}` → `{key, bytes}`. Key ≤256 chars, value ≤64 KiB, total ≤ manifest quota (`413 plugin_quota_exceeded` / `data_value_too_large`). PUT needs effective-enabled; GET/DELETE work while disabled. Client wrappers: `getPluginData/putPluginData/deletePluginData` in `plugins/_host/api.ts` |
 | `GET /v1/plugins/:id/pages/:pageId` | → `{pluginId, page}` (effective-enabled only) |
 | `POST /v1/plugins/:id/actions/:actionId` | `{context?, confirm?}` → `{kind, target}` or `{kind:"webhook", queued}`; `400 confirm_required` for destructive without confirm |
 | `GET /v1/plugins/:id/webhooks` | → `{webhooks[], deliveries[]}` (latest 50 each; no secrets) |
@@ -308,7 +333,7 @@ instance Anki must be enabled (`403 anki_disabled`), per-batch free/paid
 limits apply (`409 anki_limit`), and delivered items consume the daily
 free/paid quota (already-exported identities are not re-counted). This is
 deliberately not a bulk-extraction path. Client wrapper:
-`readPluginContent` in `src/lib/osler/plugins/api.ts`.
+`readPluginContent` in `plugins/_host/api.ts`.
 
 ## Settings, secrets, data
 
@@ -343,7 +368,7 @@ x-osler-signature: sha256=<base64url HMAC-SHA256(secret, "<timestamp>.<rawBody>"
 
 Verify over the **raw body bytes**, compare in constant time, and reject
 stale timestamps (the example receiver uses 300 s). Node: see
-`examples/plugins/example-source/receiver.mjs`. Python:
+`../plugins/sample/receiver.mjs`. Python:
 
 ```python
 import base64, hashlib, hmac, time

@@ -3224,6 +3224,7 @@ export const en = {
     "pomodoro.phaseDoneBreak": "Break over — back to focus",
     "sciCalc.title": "Scientific calculator",
     "sciCalc.open": "Open scientific calculator",
+    "sciCalc.float": "Floating calculator",
     "sciCalc.close": "Close calculator",
     "sciCalc.copy": "Copy result",
     "sciCalc.copied": "Result copied",

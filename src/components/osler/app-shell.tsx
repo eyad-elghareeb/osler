@@ -59,9 +59,9 @@ import { useDocumentTitle } from "@/hooks/use-document-title";
 import { PwaInstallButton } from "./pwa-install-button";
 import { LightboxProvider } from "./lightbox-provider";
 import { ContentContextMenu } from "./content-context-menu";
-import { PomodoroWidget } from "./plugins/pomodoro-widget";
-import { CalculatorWidget } from "./plugins/calculator-widget";
-import { localizedText, usePluginSurfaces } from "@/lib/osler/plugins/surfaces";
+import { PomodoroWidget } from "@plugins/pomodoro/src/widget";
+import { CalculatorWidget } from "@plugins/calculator/src/widget";
+import { localizedText, usePluginSurfaces } from "@plugins/_host/surfaces";
 import { ShortcutCheatsheet } from "@/components/osler/shortcut-cheatsheet";
 import { SwipeableSheetContent } from "./ui-primitives";
 import type { SearchResult } from "@/lib/osler/search";
@@ -561,7 +561,7 @@ export function AppShell({ children }: AppShellProps) {
         return;
       case "plugin": {
         try {
-          const { runSurfaceAction } = await import("@/lib/osler/plugins/surfaces");
+          const { runSurfaceAction } = await import("@plugins/_host/surfaces");
           const result = await runSurfaceAction(r.payload.pluginId, r.payload.actionId, { surface: "search" });
           if (result.kind === "page") navigate("plugin-page", { plugin: result.pluginId, pluginPage: result.pageId });
           else if (result.kind === "link") window.open(result.href, "_blank", "noopener,noreferrer");

@@ -12,8 +12,9 @@
  *
  * What counts as dead, exactly: an `export` declaration under `src/` (outside
  * `src/app/`, whose exports are Next.js route conventions the framework
- * calls) whose name occurs nowhere else in the code corpus - `src/`,
- * `scripts/` and `cloudflare/` - and not even a second time in its own file.
+ * calls) or `plugins/` (official plugin + host code) whose name occurs
+ * nowhere else in the code corpus - `src/`, `plugins/`, `scripts/` and
+ * `cloudflare/` - and not even a second time in its own file.
  * That last clause is the line between dead and merely over-exported: a
  * `*Props` interface used by its own component is exported wider than it
  * needs to be, but it is not dead code, and failing the build on hundreds of
@@ -30,7 +31,7 @@
  * name in the barrel counts as a reference to the original, and the barrel's
  * own surface is the module's deliberate API.
  */
-const CLAIM = "source: export declarations under src outside src/app, and every occurrence of each exported name across src, scripts and cloudflare as written";
+const CLAIM = "source: export declarations under src outside src/app and under plugins, and every occurrence of each exported name across src, plugins, scripts and cloudflare as written";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,7 +55,10 @@ function walk(dir, extensions, out = []) {
   return out;
 }
 
-const srcFiles = walk(join(ROOT, "src"), [".ts", ".tsx"]);
+const srcFiles = [
+  ...walk(join(ROOT, "src"), [".ts", ".tsx"]),
+  ...walk(join(ROOT, "plugins"), [".ts", ".tsx"]),
+];
 const corpusFiles = [
   ...srcFiles,
   ...walk(join(ROOT, "scripts"), [".mjs", ".js", ".ts"]),

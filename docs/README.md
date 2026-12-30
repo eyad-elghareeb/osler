@@ -88,7 +88,7 @@ Skills point at the canonical docs below; the docs win on conflict.
 | [`plan-limits.md`](plan-limits.md) | The plan flag: what `worker.paidPlan` changes. |
 | [`push-notifications.md`](push-notifications.md) | Push notifications: events, preferences, delivery. |
 | [`plugin-authoring.md`](plugin-authoring.md) | Make a plugin yourself: scaffold (`plugin:init`, per-surface templates), validate, pack a local ZIP (`plugin:pack --zip`) or publish a GitHub source, test like a student. |
-| [`plugins.md`](plugins.md) | Plugin contract: capability matrix (live vs declared-only), surfaces (search/context menu/dashboard/navigation/quiz theme/progress), local ZIP install, manifest/index schemas, consent/updates, runtime API, webhooks. Arabic: [plugins.ar.md](plugins.ar.md). Example: [examples/plugins/example-source/](examples/plugins/example-source/README.md). |
+| [`plugins.md`](plugins.md) | Plugin contract: capability matrix (live vs declared-only), surfaces (search/context menu/dashboard/navigation/quiz theme/progress), local ZIP install, manifest/index schemas, consent/updates, runtime API, webhooks. Arabic: [plugins.ar.md](plugins.ar.md). Example: [../plugins/sample/](../plugins/sample/README.md). |
 | [`anki.md`](anki.md) | Anki export (official `osler.anki` plugin): paths, limits, .apkg/AnkiConnect. |
 | [`cram-mode.md`](cram-mode.md) | Cram mode. |
 | [`nbme-skin.md`](nbme-skin.md) | NBME skin. |

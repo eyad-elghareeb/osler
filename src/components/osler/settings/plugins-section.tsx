@@ -18,9 +18,9 @@ import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { notes as notesStore } from "@/lib/osler/storage";
-import { EXCALIDRAW_PLUGIN_ID } from "@/lib/osler/plugins/excalidraw-scene";
-import { CALCULATOR_PLUGIN_ID, clearStoredFirmware } from "@/lib/osler/plugins/calculator";
-import { CalculatorSettingsSection } from "@/components/osler/plugins/calculator-settings";
+import { EXCALIDRAW_PLUGIN_ID } from "@plugins/excalidraw/src/scene";
+import { CALCULATOR_PLUGIN_ID, clearStoredFirmware } from "@plugins/calculator/src/calculator";
+import { CalculatorSettingsSection } from "@plugins/calculator/src/settings";
 import {
   addPluginSource,
   applyPluginUpdate,
@@ -57,7 +57,7 @@ import {
   type CatalogEntry,
   type PluginInstall,
   type PluginsState,
-} from "@/lib/osler/plugins";
+} from "@plugins/_host";
 
 function localized(value: { en: string; ar: string } | undefined, lang: string): string {
   if (!value) return "";

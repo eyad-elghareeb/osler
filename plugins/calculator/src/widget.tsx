@@ -18,10 +18,10 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { haptic } from "@/lib/osler/native";
 import { readLocal, removeLocal, writeLocal } from "@/lib/osler/local";
-import { HOST_WIDGET_OPEN_EVENT } from "@/lib/osler/plugins/api";
+import { HOST_WIDGET_OPEN_EVENT } from "@plugins/_host/api";
 import { useEscapeLayer } from "@/lib/osler/escape-stack";
-import { CalculatorSurface } from "@/components/osler/plugins/calculator-surface";
-import { useCalculatorInstall } from "@/components/osler/plugins/calculator-install";
+import { CalculatorSurface } from "@plugins/calculator/src/surface";
+import { useCalculatorInstall } from "@plugins/calculator/src/install";
 
 const GEOMETRY_KEY = "osler-calculator-geometry-v1";
 export const CALCULATOR_RESET_POSITION_EVENT = "osler-calculator-reset-position";

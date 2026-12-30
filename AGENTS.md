@@ -6,7 +6,7 @@
 
 2. **Use named exports only.** Never use `export default`. Import with destructured named imports.
 
-3. **Use `@/` path aliases.** Never use relative imports like `../../components/`. Use `@/components/osler/...`, `@/lib/osler/...`, `@/hooks/...`.
+3. **Use `@/` path aliases.** Never use relative imports like `../../components/`. Use `@/components/osler/...`, `@/lib/osler/...`, `@/hooks/...`. Plugin code lives in the top-level `plugins/` folder (one folder per plugin, official and community alike; host runtime in `plugins/_host/`) and is imported as `@plugins/<name>/...` / `@plugins/_host/...` — never nested back under `src/`.
 
 4. **Use `cn()` for className merging.** Import from `@/lib/utils`. Never write raw template literal class strings.
 

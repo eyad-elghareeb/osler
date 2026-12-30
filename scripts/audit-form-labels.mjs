@@ -36,7 +36,7 @@ import { fileURLToPath } from "node:url";
 import { stripComments } from "./lib/code-text.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const ROOTS = ["src"];
+const ROOTS = ["src", "plugins"];
 
 // Passthrough primitives: the element inside forwards its props, and the
 // name is checked where the component is used.

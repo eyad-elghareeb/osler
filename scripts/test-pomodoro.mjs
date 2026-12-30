@@ -11,7 +11,7 @@ import { createRequire } from "node:module";
 
 const OUT = "out/.pomodoro.cjs";
 runNpx([
-  "esbuild", "src/lib/osler/plugins/pomodoro.ts", "--bundle", "--platform=node",
+  "esbuild", "plugins/pomodoro/src/pomodoro.ts", "--bundle", "--platform=node",
   "--format=cjs", `--outfile=${OUT}`, "--log-level=error",
 ]);
 const P = createRequire(import.meta.url)(`../${OUT}`);

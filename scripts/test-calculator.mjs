@@ -17,8 +17,8 @@ const OUT = "out/.calculator.cjs";
 import { mkdirSync, writeFileSync } from "node:fs";
 mkdirSync("out", { recursive: true });
 writeFileSync("out/.calculator-entry.ts",
-  "export * from '../src/lib/osler/plugins/calculator';\n" +
-  "export * from '../src/lib/osler/plugins/calculator-copy';\n");
+  "export * from '../plugins/calculator/src/calculator';\n" +
+  "export * from '../plugins/calculator/src/calculator-copy';\n");
 runNpx([
   "esbuild", "out/.calculator-entry.ts", "--bundle", "--platform=node",
   "--format=cjs", `--outfile=${OUT}`, "--log-level=error",
@@ -86,9 +86,21 @@ eq(C.calculatorCopyText({ ramView: () => null }, "result"), null, "no engine, no
 
 // The body itself is the surface: focusing it for keyboard entry must not
 // paint a blue frame around the artwork.
-const surface = readFileSync("src/components/osler/plugins/calculator-surface.tsx", "utf8");
+const surface = readFileSync("plugins/calculator/src/surface.tsx", "utf8");
 if (/focused\s*&&\s*"ring-|ring-primary\/50/.test(surface)) {
   failures.push("calculator surface paints a focus ring around the body");
+}
+// Corners clip to the artwork silhouette, and the page carries a
+// floating button that opens the draggable widget.
+if (!surface.includes("overflow-hidden") || !surface.includes("9.3% 9.3% 11.3% 11.3% / 3.5% 3.5% 7.3% 7.3%")) {
+  failures.push("calculator surface does not clip to the artwork corner silhouette");
+}
+const pluginPage = readFileSync("plugins/_host/plugin-page.tsx", "utf8");
+if (!pluginPage.includes("openCalculatorWidget()") || !pluginPage.includes('t("sciCalc.float")')) {
+  failures.push("calculator page has no floating button opening the widget");
+}
+if (!pluginPage.includes("pt-14") || !pluginPage.includes("pb-[calc(4.75rem+var(--osler-bottom-inset,0px))]")) {
+  failures.push("calculator page chrome bands missing; frame can overlap pills/floating button");
 }
 
 if (failures.length) {

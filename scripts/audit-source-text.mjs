@@ -13,7 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const ROOTS = ["src", "scripts"];
+const ROOTS = ["src", "scripts", "plugins"];
 const TEXT_EXT = /\.(ts|tsx|js|jsx|mjs|cjs|css|json|md|txt)$/;
 
 function walk(dir, out = []) {

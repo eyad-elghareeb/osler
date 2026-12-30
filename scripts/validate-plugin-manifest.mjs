@@ -51,8 +51,8 @@ Usage:
   node scripts/validate-plugin-manifest.mjs --help
 
 Examples:
-  node scripts/validate-plugin-manifest.mjs docs/examples/plugins/example-source/manifest.json --index docs/examples/plugins/example-source/index.json
-  npm run plugin:pack -- docs/examples/plugins/example-source/manifest.json --index docs/examples/plugins/example-source/index.json --manifest-url https://raw.githubusercontent.com/YOU/REPO/main/manifest.json
+  node scripts/validate-plugin-manifest.mjs plugins/sample/manifest.json --index plugins/sample/index.json
+  npm run plugin:pack -- plugins/sample/manifest.json --index plugins/sample/index.json --manifest-url https://raw.githubusercontent.com/YOU/REPO/main/manifest.json
 
 Read-only, offline. Exit 0 = valid, 1 = invalid, 2 = usage error.
 See docs/plugins.md for the manifest and source-index schema.`);

@@ -10,9 +10,13 @@ Step-by-step guide with per-surface templates:
 contract: [`docs/plugins.md`](../../docs/plugins.md) — read it
 first; it wins over this skill, and the Worker code
 (`cloudflare/worker/src/plugin-platform.ts`, `plugins.ts`, `anki.ts`)
-wins over both. Schemas: `docs/examples/plugins/manifest.schema.json`,
-`docs/examples/plugins/index.schema.json`. Example:
-`docs/examples/plugins/example-source/` (README + receiver.mjs).
+wins over both. Schemas: `plugins/_schema/manifest.schema.json`,
+`plugins/_schema/index.schema.json`. Example:
+`plugins/sample/` (README + receiver.mjs). Layout guide:
+`plugins/README.md` — one folder per plugin in top-level `plugins/`,
+folder root = installable package, official and community identical
+(official manifests are the source of truth in `plugins/<name>/`; host
+runtime in `plugins/_host/`, not a plugin).
 
 ## Rules that bite
 
@@ -44,11 +48,11 @@ wins over both. Schemas: `docs/examples/plugins/manifest.schema.json`,
 npm run plugin:init -- my-plugin --id com.example.my-plugin --name "My plugin"
 #   or one surface: --surface quiz-theme|search|context-menu|dashboard|navigation|progress|webhook|page
 # edit manifest.json (EN+AR, real domains, minimal permissions)
-node scripts/validate-plugin-manifest.mjs my-plugin/manifest.json
+node scripts/validate-plugin-manifest.mjs plugins/my-plugin/manifest.json
 # local ZIP (manifest.json + README + LICENSE only, <=512 KiB):
-npm run plugin:pack -- my-plugin/manifest.json --zip my-plugin.zip --readme my-plugin/README.md
+npm run plugin:pack -- plugins/my-plugin --zip my-plugin.zip
 # or GitHub source with updates:
-npm run plugin:pack -- my-plugin/manifest.json --index my-plugin/index.json \
+npm run plugin:pack -- plugins/my-plugin \
   --manifest-url https://raw.githubusercontent.com/YOU/REPO/main/manifest.json
 # student drops the ZIP (review opens, never auto-installs) or adds the
 # raw index URL in Settings -> Plugins

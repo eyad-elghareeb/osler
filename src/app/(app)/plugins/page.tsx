@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { PluginPageView } from "@/components/osler/plugins/plugin-page";
+import { PluginPageView } from "@plugins/_host/plugin-page";
 import { RouteReady } from "@/components/osler/route-ready";
 
 export default function PluginsPage() {

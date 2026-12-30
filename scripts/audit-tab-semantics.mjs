@@ -56,7 +56,7 @@ const failures = [];
 let tabs = 0;
 let radios = 0;
 
-for (const file of walk(join(ROOT, "src"))) {
+for (const file of [...walk(join(ROOT, "src")), ...walk(join(ROOT, "plugins"))]) {
   const rel = relative(ROOT, file);
   const src = stripComments(readFileSync(file, "utf8"));
   const lineOf = (index) => src.slice(0, index).split("\n").length;

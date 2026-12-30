@@ -39,3 +39,13 @@ These are not documentation; moving them breaks the tool that reads them.
 Dotfiles (`.gitignore`, `.gitattributes`, `.nvmrc`) are already hidden in
 most file listings; the rest are the build entry points a visitor expects
 in a JavaScript repository.
+
+## Top-level `plugins/`
+
+Every plugin — official or community — is one folder in `plugins/`,
+and the folder root is the installable package (`manifest.json` +
+`README.md` + optional `LICENSE`, exactly the drag-and-drop ZIP).
+Official manifests there are the single source of truth the Worker
+imports; first-party host-surface code lives in each plugin's `src/`,
+schemas in `plugins/_schema/`, and the host runtime (site code, not a
+plugin) in `plugins/_host/`. See `plugins/README.md`.

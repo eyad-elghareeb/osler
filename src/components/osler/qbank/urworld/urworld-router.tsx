@@ -18,9 +18,9 @@ import * as React from "react";
 import { QuizView } from "@/components/osler/qbank/quiz-view";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { UrWorldQuizView } from "./urworld-view";
-import { usePluginSurfaces } from "@/lib/osler/plugins/surfaces";
-import type { OklchToken, PluginQuizTheme } from "@/lib/osler/plugins/types";
-import "@/components/osler/plugins/quiz-theme.css";
+import { usePluginSurfaces } from "@plugins/_host/surfaces";
+import type { OklchToken, PluginQuizTheme } from "@plugins/_host/types";
+import "@plugins/_host/quiz-theme.css";
 
 type Props = React.ComponentProps<typeof QuizView>;
 

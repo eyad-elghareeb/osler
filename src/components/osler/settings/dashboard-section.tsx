@@ -18,7 +18,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useDashboardLayout } from "@/components/osler/use-dashboard-layout";
 import { isDashExtraSection, isPluginDashSection, pluginDashSectionId, type DashSection } from "@/lib/osler/dashboard-layout";
-import { localizedText, usePluginSurfaces } from "@/lib/osler/plugins/surfaces";
+import { localizedText, usePluginSurfaces } from "@plugins/_host/surfaces";
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { cn } from "@/lib/utils";
 

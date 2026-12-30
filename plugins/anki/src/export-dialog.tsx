@@ -28,7 +28,7 @@ import {
   writeAnkiLink,
   type AnkiPreview,
   type AnkiRef,
-} from "@/lib/osler/plugins";
+} from "@plugins/_host";
 
 export function AnkiExportDialog({
   open,

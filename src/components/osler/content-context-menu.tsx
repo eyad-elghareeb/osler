@@ -53,8 +53,8 @@ import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { getPaidState, usePaidProtection } from "@/lib/osler/paid-protection";
 import { streamInstanceChat } from "@/lib/osler/ai-instance";
 import { TRANSLATE_MAX_CHARS, translateMessages, translateTargetFor, type TranslateTarget } from "@/lib/osler/translate-selection";
-import { localizedText, runSurfaceAction, usePluginSurfaces } from "@/lib/osler/plugins/surfaces";
-import { HOST_WIDGET_OPEN_EVENT } from "@/lib/osler/plugins/api";
+import { localizedText, runSurfaceAction, usePluginSurfaces } from "@plugins/_host/surfaces";
+import { HOST_WIDGET_OPEN_EVENT } from "@plugins/_host/api";
 import { useOslerRouter } from "@/lib/osler/navigation";
 
 /** Keeps the native menu alive for editing surfaces and explicit opt-outs. */

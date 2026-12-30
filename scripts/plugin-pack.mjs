@@ -2,11 +2,18 @@
 /**
  * Scaffold and pack an Osler plugin source (offline, local files only).
  *
- *   node scripts/plugin-pack.mjs init <dir> [--id com.example.timer] [--name "Study timer"] [--surface all|page|search|context-menu|dashboard|navigation|quiz-theme|progress|webhook]
- *   node scripts/plugin-pack.mjs pack <manifest.json> --index <index.json> --manifest-url <github-raw-url>
- *   node scripts/plugin-pack.mjs pack <manifest.json> --zip <plugin.zip> [--readme README.md] [--license LICENSE]
- *   node scripts/plugin-pack.mjs pack <manifest.json> --print-sha
+ *   node scripts/plugin-pack.mjs init <name> [--id com.example.timer] [--name "Study timer"] [--surface all|page|search|context-menu|dashboard|navigation|quiz-theme|progress|webhook]
+ *   node scripts/plugin-pack.mjs pack <plugin-folder|manifest.json> --index <index.json> --manifest-url <github-raw-url>
+ *   node scripts/plugin-pack.mjs pack <plugin-folder|manifest.json> --zip <plugin.zip> [--readme README.md] [--license LICENSE]
+ *   node scripts/plugin-pack.mjs pack <plugin-folder|manifest.json> --print-sha
  *
+ * One structure for every plugin, official or community: a folder whose
+ * root is the installable package (manifest.json + README.md + optional
+ * LICENSE — exactly what the drag-and-drop ZIP carries; see
+ * plugins/_host/local-package.ts). `init <name>` scaffolds
+ * plugins/<name>/ (a path with a slash is used as-is). `pack` takes the
+ * folder itself and zips the package files from its root, leaving any
+ * src/ host code, index.json and receiver.mjs out of the ZIP.
  * `init` writes manifest.json + index.json + README.md + receiver.mjs into a
  * new directory (refuses to overwrite). `pack` validates the manifest,
  * recomputes the SHA-256 of its exact bytes, and upserts the index entry
@@ -18,21 +25,21 @@
  * Exit codes: 0 ok, 1 invalid/refused, 2 usage error.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import { isGithubRawUrl, validateIndex, validateManifest } from "./validate-plugin-manifest.mjs";
 
 function help() {
   console.log(`Scaffold and pack an Osler plugin source (offline).
 
 Usage:
-  node scripts/plugin-pack.mjs init <dir> [--id com.example.timer] [--name "Study timer"] [--surface all|page|search|context-menu|dashboard|navigation|quiz-theme|progress|webhook]
-  node scripts/plugin-pack.mjs pack <manifest.json> --index <index.json> --manifest-url <github-raw-url>
-  node scripts/plugin-pack.mjs pack <manifest.json> --zip <plugin.zip> [--readme README.md] [--license LICENSE]
-  node scripts/plugin-pack.mjs pack <manifest.json> --print-sha
+  node scripts/plugin-pack.mjs init <name> [--id com.example.timer] [--name "Study timer"] [--surface all|page|search|context-menu|dashboard|navigation|quiz-theme|progress|webhook]
+  node scripts/plugin-pack.mjs pack <plugin-folder|manifest.json> --index <index.json> --manifest-url <github-raw-url>
+  node scripts/plugin-pack.mjs pack <plugin-folder|manifest.json> --zip <plugin.zip> [--readme README.md] [--license LICENSE]
+  node scripts/plugin-pack.mjs pack <plugin-folder|manifest.json> --print-sha
   node scripts/plugin-pack.mjs --help
 
-See docs/plugins.md (quickstart) and docs/examples/plugins/example-source/.`);
+See docs/plugins.md (quickstart) and plugins/sample/.`);
 }
 
 const RECEIVER = `#!/usr/bin/env node
@@ -68,6 +75,10 @@ createServer((req, res) => {
 `;
 
 function init(dir, id, name, surfaces = ["all"]) {
+  // $schema points at the repo schemas when the folder lives in this repo
+  // (plugins/<name>/ -> ../_schema/); outside it, keep the old guess.
+  const schemaRel = relative(resolve(dir), resolve("plugins/_schema")).split("\\").join("/");
+  const schemaDir = schemaRel.startsWith("..") && !resolve(dir).startsWith(resolve(".")) ? "../../" : schemaRel;
   if (existsSync(join(dir, "manifest.json"))) {
     console.error(`refusing to overwrite ${join(dir, "manifest.json")}`);
     return 1;
@@ -166,7 +177,7 @@ function init(dir, id, name, surfaces = ["all"]) {
     });
   }
   const manifest = {
-    $schema: "../../manifest.schema.json",
+    $schema: `${schemaDir}/manifest.schema.json`,
     id, version: "1.0.0", apiVersion: 1,
     name: L(name, name),
     description: L(
@@ -186,7 +197,7 @@ function init(dir, id, name, surfaces = ["all"]) {
   writeFileSync(join(dir, "manifest.json"), manifestText);
   const sha256 = createHash("sha256").update(manifestText).digest("hex");
   writeFileSync(join(dir, "index.json"), `${JSON.stringify({
-    $schema: "../../index.schema.json", version: 1,
+    $schema: `${schemaDir}/index.schema.json`, version: 1,
     plugins: [{ id, version: "1.0.0", manifestUrl: "https://raw.githubusercontent.com/YOU/REPO/main/manifest.json", sha256 }],
   }, null, 2)}\n`);
   writeFileSync(join(dir, "receiver.mjs"), RECEIVER);
@@ -324,18 +335,34 @@ function main(argv) {
   const opt = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
   if (argv[0] === "init") {
     if (!argv[1]) { help(); return 2; }
+    // Bare name -> plugins/<name>/, the one folder per plugin. A path
+    // (contains a slash) is used as given, for scaffolding elsewhere.
+    const dir = argv[1].includes("/") ? argv[1] : join("plugins", argv[1]);
     const surface = opt("--surface") ?? "all";
     const known = ["all", "page", "search", "context-menu", "dashboard", "navigation", "quiz-theme", "progress", "webhook"];
     if (!known.includes(surface)) {
       console.error(`--surface must be one of ${known.join(", ")}`);
       return 2;
     }
-    return init(argv[1], opt("--id") ?? "com.example.my-plugin", opt("--name") ?? "My plugin", [surface]);
+    return init(dir, opt("--id") ?? "com.example.my-plugin", opt("--name") ?? "My plugin", [surface]);
   }
   if (argv[0] === "pack") {
     if (!argv[1]) { help(); return 2; }
-    if (opt("--zip")) return packZip(argv[1], opt("--zip"), opt("--readme"), opt("--license"));
-    return pack(argv[1], opt("--index"), opt("--manifest-url"), argv.includes("--print-sha"));
+    // Folder = package root: manifest.json/README.md/LICENSE at its root
+    // are the ZIP; src/, index.json, receiver.mjs stay out. A manifest
+    // path still works exactly as before.
+    let manifestPath = argv[1];
+    let readme = opt("--readme");
+    let license = opt("--license");
+    try {
+      if (statSync(argv[1]).isDirectory()) {
+        manifestPath = join(argv[1], "manifest.json");
+        if (!readme && existsSync(join(argv[1], "README.md"))) readme = join(argv[1], "README.md");
+        if (!license && existsSync(join(argv[1], "LICENSE"))) license = join(argv[1], "LICENSE");
+      }
+    } catch { /* missing path: pack/packZip report it */ }
+    if (opt("--zip")) return packZip(manifestPath, opt("--zip"), readme, license);
+    return pack(manifestPath, opt("--index") ?? (manifestPath !== argv[1] && existsSync(join(argv[1], "index.json")) ? join(argv[1], "index.json") : undefined), opt("--manifest-url"), argv.includes("--print-sha"));
   }
   help();
   return 2;

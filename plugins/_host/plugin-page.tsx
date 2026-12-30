@@ -8,23 +8,24 @@
 
 import * as React from "react";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, Blocks } from "lucide-react";
+import { ArrowLeft, Blocks, Calculator as CalculatorIcon } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { useOslerRouter } from "@/lib/osler/navigation";
-import { getPluginsState } from "@/lib/osler/plugins/api";
-import { localizedText } from "@/lib/osler/plugins/surfaces";
-import type { PluginPage as PluginPageData } from "@/lib/osler/plugins/types";
+import { getPluginsState } from "@plugins/_host/api";
+import { localizedText } from "@plugins/_host/surfaces";
+import type { PluginPage as PluginPageData } from "@plugins/_host/types";
 import { haptic } from "@/lib/osler/native";
 import {
   CALCULATOR_PLUGIN_ID, type CalculatorSettings,
-} from "@/lib/osler/plugins/calculator";
+} from "@plugins/calculator/src/calculator";
 import {
   CalculatorActionButtons, CalculatorSurface,
-} from "@/components/osler/plugins/calculator-surface";
-import { useCalculatorInstall } from "@/components/osler/plugins/calculator-install";
+} from "@plugins/calculator/src/surface";
+import { useCalculatorInstall } from "@plugins/calculator/src/install";
+import { openCalculatorWidget } from "@plugins/calculator/src/widget";
 import { setImmersiveMode } from "@/components/osler/immersive-mode";
 
 /**
@@ -81,11 +82,16 @@ function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
   return (
     <div
       className={cn(
-        "relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-2 [container-type:size]",
+        "relative flex min-h-0 flex-1 items-center justify-center overflow-hidden px-2 pt-14 [container-type:size]",
+        // Chrome bands: the pill clusters (top) and the floating
+        // button (bottom) live in reserved padding bands, and the
+        // body fit uses the container content box, so the frame can
+        // never slide under the chrome at any size or rotation —
+        // width-constrained phones used to overlap the top corners.
         // Bottom safe area is this page's to own in every form factor
         // (the capsule is hidden while immersive, and no in-flow bar
         // sits under the body on desktop).
-        "pb-[calc(0.5rem+var(--osler-bottom-inset,0px))]",
+        "pb-[calc(4.75rem+var(--osler-bottom-inset,0px))]",
         // Inline safe areas (landscape notch): the body centers in the
         // safe box, not the physical one. env() insets are physical,
         // so the logical sides swap under RTL.
@@ -95,7 +101,7 @@ function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
         // pads var(--osler-top-inset); on md+ the in-flow header owns
         // it — except a short immersive window, where the header is
         // hidden and this page must pad it itself.
-        immersive && "md:pt-[calc(0.5rem+var(--osler-top-inset,0px))]",
+        immersive && "md:pt-[calc(3.5rem+var(--osler-top-inset,0px))]",
       )}
     >
       <div className="osler-calculator-page-body drop-shadow-[0_24px_40px_rgba(0,0,0,.45)] [container-type:inline-size]">
@@ -142,6 +148,21 @@ function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
           buttonClassName={CALCULATOR_PILL_BUTTON}
         />
       </div>
+      {/* Floating button: pop the same calculator out into the
+          draggable floating widget without leaving the page. */}
+      <button
+        type="button"
+        aria-label={t("sciCalc.float")}
+        title={t("sciCalc.float")}
+        onClick={() => {
+          haptic("light");
+          openCalculatorWidget();
+        }}
+        className="osler-touch-halo absolute end-4 bottom-[calc(1rem+var(--osler-bottom-inset,0px))] z-20 flex h-11 items-center gap-2 rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground shadow-e2 transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+      >
+        <CalculatorIcon className="size-4" />
+        {t("sciCalc.float")}
+      </button>
     </div>
   );
 }

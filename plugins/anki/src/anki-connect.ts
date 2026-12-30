@@ -1,4 +1,4 @@
-import type { AnkiModelDef, AnkiNote } from "./types";
+import type { AnkiModelDef, AnkiNote } from "@plugins/_host/types";
 
 /**
  * Browser -> AnkiConnect on the student's own device (127.0.0.1:8765).

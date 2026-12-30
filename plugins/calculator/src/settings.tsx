@@ -19,10 +19,10 @@ import {
   CALCULATOR_BODY_URL, CALCULATOR_WASM_URL, FIRMWARE_SIZE,
   calculatorEngine, clearStoredFirmware, inspectFirmware, loadStoredFirmware,
   type FirmwareInfo,
-} from "@/lib/osler/plugins/calculator";
+} from "@plugins/calculator/src/calculator";
 import {
   openCalculatorWidget, resetCalculatorPosition,
-} from "@/components/osler/plugins/calculator-widget";
+} from "@plugins/calculator/src/widget";
 
 export function CalculatorSettingsSection({ hapticEnabled = true }: { hapticEnabled?: boolean }) {
   const { t } = useI18n();
