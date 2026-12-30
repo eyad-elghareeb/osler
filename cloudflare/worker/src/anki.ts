@@ -1118,24 +1118,10 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
     const refusalText = batchRefusal(batch, limits, usage, attestedExisting);
     if (refusalText) return json({ error: refusalText, code: "anki_limit", ...summary }, 409, origin, log);
     await sweepReservations(env);
-    const active = await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM anki_export_reservations WHERE user_id = ? AND status = 'reserved' AND expires_at > ?",
-    ).bind(userId, now()).first<{ n: number }>();
-    if ((Number(active?.n) || 0) >= MAX_ACTIVE_RESERVATIONS) {
-      return json({ error: "Too many unfinished Anki exports; finish or wait for one to expire", code: "too_many_reservations" }, 409, origin, log);
-    }
     const copy = input.existingPolicy === "copy";
     const notes = batch.notes.map((note) => copy
       ? { ...note, identity: `${note.identity}:copy:${id()}`, guidSeed: `${note.guidSeed}:copy:${id()}` }
       : note);
-    // The reserve response carries the full note fields, so quota is
-    // claimed now, not on the client's later complete attestation.
-    const claimed = await claimDelivery(env, userId, limits, notes);
-    if (!claimed) {
-      return json({ error: "Daily Anki export limit reached", code: "anki_limit", ...summary }, 409, origin, log);
-    }
-    const holdFree = 0;
-    const holdPaid = 0;
     const reservationId = id();
     const createdAt = now();
     const payload: ReservationPayload = {
@@ -1144,14 +1130,32 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
       countedIdentities: notes.map((n) => n.identity),
       apkgCounted: true,
     };
-    await env.DB.prepare(
+    // Cap inside the INSERT, before the quota claim: count-then-insert
+    // with the claim awaited between let concurrent reserves both
+    // read 4 active and land at 6, and refusing after the claim
+    // would burn quota for notes never delivered.
+    const inserted = await env.DB.prepare(
       `INSERT INTO anki_export_reservations
          (id, user_id, cohort_id, semester_id, payload_json, free_count, paid_count, status, created_at, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?)`,
+       SELECT ?, ?, ?, ?, ?, 0, 0, 'reserved', ?, ?
+        WHERE (SELECT COUNT(*) FROM anki_export_reservations
+                WHERE user_id = ? AND status = 'reserved' AND expires_at > ?) < ${MAX_ACTIVE_RESERVATIONS}`,
     ).bind(
       reservationId, userId, ctx.cohortId ?? env.COHORT ?? DEFAULT_COHORT, ctx.semesterId ?? env.SEMESTER ?? null,
-      JSON.stringify(payload), holdFree, holdPaid, createdAt, createdAt + RESERVATION_TTL_MS,
+      JSON.stringify(payload), createdAt, createdAt + RESERVATION_TTL_MS,
+      userId, createdAt,
     ).run();
+    if (Number(inserted.meta?.changes ?? 0) === 0) {
+      return json({ error: "Too many unfinished Anki exports; finish or wait for one to expire", code: "too_many_reservations" }, 409, origin, log);
+    }
+    // The reserve response carries the full note fields, so quota is
+    // claimed now, not on the client's later complete attestation.
+    const claimed = await claimDelivery(env, userId, limits, notes);
+    if (!claimed) {
+      await env.DB.prepare("DELETE FROM anki_export_reservations WHERE id = ? AND user_id = ?")
+        .bind(reservationId, userId).run();
+      return json({ error: "Daily Anki export limit reached", code: "anki_limit", ...summary }, 409, origin, log);
+    }
     await auditLog(env, userId, "anki_export_reserved", reservationId, {
       count: notes.length, free: batch.freeCount, paid: batch.paidCount, bytes: batch.bytes, ...claimed,
     }, log);

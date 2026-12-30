@@ -816,4 +816,27 @@ describe("plugin foundation hardening", () => {
     const row = await db().prepare("SELECT settings_json FROM plugin_installs WHERE plugin_id = 'com.example.timer'").first<any>();
     expect(JSON.parse(row.settings_json)).not.toHaveProperty("apiKey");
   });
+
+  it("active reservation cap holds under concurrent reserves", async () => {
+    await installAnki();
+    const at = Date.now();
+    for (let i = 0; i < 4; i += 1) {
+      await db().prepare(
+        `INSERT INTO anki_export_reservations (id, user_id, cohort_id, semester_id, payload_json, free_count, paid_count, status, created_at, expires_at)
+         VALUES (?, 'student-1', 'default', NULL, '{"version":1,"notes":[],"excluded":[]}', 0, 0, 'reserved', ?, ?)`,
+      ).bind(`held-${i}`, at, at + 60_000).run();
+    }
+    // Count-then-insert with the quota claim awaited between: both
+    // reserves read 4 active, both landed, cap 5 became 6.
+    const refs = [{ kind: "question", uid: "cardio-ecg", id: "q1" }];
+    const results = await Promise.all([0, 1].map(async () => jsonOf(await handleAnkiRoutes(ctx("/v1/anki/reserve", {
+      method: "POST", body: JSON.stringify({ refs }),
+    })))));
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(results.find((r) => r.status === 409)?.body.code).toBe("too_many_reservations");
+    const active = await db().prepare(
+      "SELECT COUNT(*) AS n FROM anki_export_reservations WHERE status = 'reserved'",
+    ).first<any>();
+    expect(active.n).toBe(5);
+  });
 });
