@@ -1782,7 +1782,10 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
    * only landed when they hit the title (Eyad, 2026-12-30). The
    * button also goes back to static so inset-0 anchors to the card,
    * not to the title. */
-  button.osler-stretched-link {
+  /* Specificity must beat the halo's button:not(.fixed):not(.absolute)
+   * :not(.sticky) (three classes) or position:relative survives and
+   * inset-0 anchors to the title again — measured in Chromium. */
+  button.osler-stretched-link:not(.fixed):not(.absolute):not(.sticky) {
     position: static;
   }
   button.osler-stretched-link::after {
