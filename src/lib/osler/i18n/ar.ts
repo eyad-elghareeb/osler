@@ -62,6 +62,13 @@ export const ar = {
     "contextMenu.copied": "تم النسخ إلى الحافظة",
     "contextMenu.linkCopied": "تم نسخ الرابط",
     "contextMenu.actionFailed": "فشل الإجراء",
+    "contextMenu.translate": "ترجمة",
+    "contextMenu.translateToArabic": "ترجمة للعربي",
+    "contextMenu.translateToEnglish": "ترجمة للإنجليزي",
+    "contextMenu.translating": "جارٍ الترجمة…",
+    "contextMenu.translationFailed": "فشلت الترجمة — راجع إعدادات الذكاء الاصطناعي أو مفتاحك",
+    "contextMenu.translationTooLong": "حدّد جزءاً أقصر للترجمة",
+    "contextMenu.copyTranslation": "نسخ الترجمة",
 
     "common.comingSoon": "قريبًا",
     "common.comingSoonDesc": "لم يُضف محتوى إلى هذا القسم بعد. عد لزيارتنا قريبًا.",

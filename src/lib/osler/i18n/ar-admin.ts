@@ -3710,6 +3710,7 @@ export const arAdmin = {
     "admin.ai.feature.promptPlaceholder": "اتركه فارغًا لاستخدام توجيه التطبيق المدمج",
     "admin.ai.feature.promptNote": "يستبدل التوجيه المدمج لهذه الميزة: يُرسَل أولًا في كل طلب تقوم به.",
     "admin.ai.feature.decisions": "تصحيح Decisions",
+    "admin.ai.feature.translate": "ترجمة التحديد",
     "admin.ai.feature.decisionsNote": "يصحّح الإجابات المكتوبة عبر نقطة Decisions، لذا لا يمكن اختيار إلا موديلات القرار هنا. يُجرَّب مفتاح الطالب أولًا، ثم مفتاح النسخة.",
     "admin.ai.feature.modelNotInCatalog": "هذا الموديل غير موجود في القائمة التي أرسلها الخادم، فقد تُرفض طلباته. اختر موديلًا من القائمة.",
     "admin.ai.catalog.unavailable": "تعذّر الوصول إلى خدمة الذكاء الاصطناعي لجلب قائمة الموديلات، لذا هذه هي القائمة المدمجة وقد لا تكون محدّثة.",

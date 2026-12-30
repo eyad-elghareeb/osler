@@ -63,6 +63,31 @@ has("onKeyDown={onMenuKeyDown}", "the UrWorld more-menu container must handle ke
 has('querySelectorAll<HTMLElement>(\'[role^="menuitem"]\')', "the UrWorld more-menu must walk its menuitemcheckbox items", uw);
 has("items[next]?.focus({ preventScroll: true })", "the UrWorld more-menu must move focus with the arrows", uw);
 
+// Comprehensive context-menu review (2026-12-30). Each needle pins a
+// defect found by reading every menu surface together:
+//  - paid protection: the document contextmenu blocker registered after
+//    this menu's listener, so the app menu opened anyway (Copy/Export on
+//    paid content), and the touch long-press bypassed the event entirely;
+//  - a download-node resolution from a previous open could land in a
+//    later menu that had no pack under the cursor;
+//  - a second finger (pinch) did not cancel the long-press timer;
+//  - cancelling the native share sheet toasted "action failed";
+//  - Copy re-read the selection at click time, after focus had moved;
+//  - the explorer's Radix menu and the app long-press menu both opened
+//    on touch, a stale node survived an unresolvable right-click, and
+//    the empty explorer had no menu at all.
+const explorer = readFileSync("src/components/osler/admin/content-studio/file-explorer.tsx", "utf8").replaceAll("\r\n", "\n");
+const explorerMenu = readFileSync("src/components/osler/admin/content-studio/explorer-context-menu.tsx", "utf8").replaceAll("\r\n", "\n");
+has("getPaidState", "the content menu must consult paid protection before opening");
+has("protection.menu", "paid menu protection must stand the app menu down");
+has("resolveRef.current += 1", "every open must invalidate the previous download resolution");
+has("e.touches.length !== 1", "a second finger must cancel the long-press");
+has("AbortError", "cancelling the share sheet must not toast a failure");
+has("selectionTextRef", "Copy must use the selection captured at open");
+has("data-suppress-ctx-longpress", "the explorer must suppress the app long-press menu (Radix owns touch there)", explorer);
+has("setContextNode(node ?? null)", "an unresolvable right-click must not keep the previous node", explorer);
+has("variant=\"destructive\"", "explorer delete items must use the destructive variant", explorerMenu);
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} menu keyboard problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);

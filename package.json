@@ -366,7 +366,8 @@
     "test:plugins-round": "node scripts/test-plugins-round.mjs",
     "validate:plugin": "node scripts/validate-plugin-manifest.mjs",
     "plugin:pack": "node scripts/plugin-pack.mjs pack",
-    "plugin:init": "node scripts/plugin-pack.mjs init"
+    "plugin:init": "node scripts/plugin-pack.mjs init",
+    "test:translate-selection": "node scripts/test-translate-selection.mjs"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.22.1",

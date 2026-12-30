@@ -85,7 +85,7 @@ export function ExplorerContextMenu({ node, canManage, actions }: ExplorerContex
             <CheckSquare className="size-3.5 me-2" /> {t("admin.studio.context.selectAll")}
           </ContextMenuItem>
         )}
-        <ContextMenuSeparator />
+        {(actions.onSearch || actions.onSelectAll) && <ContextMenuSeparator />}
         {canManage && (
           <>
             {actions.onNewContent && (
@@ -173,7 +173,7 @@ export function ExplorerContextMenu({ node, canManage, actions }: ExplorerContex
             <ContextMenuItem onClick={() => actions.onDuplicate(node)}>
               <Copy className="size-3.5 me-2" /> {t("admin.studio.duplicate")}
             </ContextMenuItem>
-            <ContextMenuItem onClick={() => actions.onDelete(node)}>
+            <ContextMenuItem variant="destructive" onClick={() => actions.onDelete(node)}>
               <Trash2 className="size-3.5 me-2 text-destructive" /> {t("admin.studio.delete")}
             </ContextMenuItem>
           </>
@@ -213,7 +213,7 @@ export function ExplorerContextMenu({ node, canManage, actions }: ExplorerContex
             <ContextMenuItem onClick={() => actions.onPublishStaged(node)}>
               <Sparkles className="size-3.5 me-2" /> {t("admin.studio.publishStaged")}
             </ContextMenuItem>
-            <ContextMenuItem onClick={() => actions.onDiscardStaged(node)}>
+            <ContextMenuItem variant="destructive" onClick={() => actions.onDiscardStaged(node)}>
               <Trash2 className="size-3.5 me-2 text-destructive" /> {t("admin.studio.discardStaged")}
             </ContextMenuItem>
           </>
@@ -258,10 +258,32 @@ export function ExplorerContextMenu({ node, canManage, actions }: ExplorerContex
             <ContextMenuItem onClick={() => actions.onDuplicate(node)}>
               <Copy className="size-3.5 me-2" /> {t("admin.studio.duplicate")}
             </ContextMenuItem>
-            <ContextMenuItem onClick={() => actions.onDelete(node)}>
+            <ContextMenuItem variant="destructive" onClick={() => actions.onDelete(node)}>
               <Trash2 className="size-3.5 me-2 text-destructive" /> {t("admin.studio.delete")}
             </ContextMenuItem>
           </>
+        )}
+      </>
+    );
+  }
+
+  // ── Folder, read-only ─────────────────────────────────────────────────
+  // Returning null here opened an empty popover: a folder a cohort
+  // admin may browse but not manage still has honest read actions.
+  if (isFolder && !canManage) {
+    const folderPath = folderPathOf(node);
+    const isDrafts = isDraftsFolder(node);
+    return (
+      <>
+        {!isDrafts && node.r2Key && actions.onDownloadFolder && (
+          <ContextMenuItem onClick={() => actions.onDownloadFolder?.(node)}>
+            <Download className="size-3.5 me-2" /> {t("admin.studio.downloadFolder")}
+          </ContextMenuItem>
+        )}
+        {!isDrafts && (
+          <ContextMenuItem onClick={() => copyToClipboard(folderPath)}>
+            <Copy className="size-3.5 me-2" /> {t("admin.studio.context.copyPath")}
+          </ContextMenuItem>
         )}
       </>
     );
@@ -307,7 +329,7 @@ export function ExplorerContextMenu({ node, canManage, actions }: ExplorerContex
             <ContextMenuItem onClick={() => actions.onPublishStaged(node)}>
               <Sparkles className="size-3.5 me-2" /> {t("admin.studio.publishStaged")}
             </ContextMenuItem>
-            <ContextMenuItem onClick={() => actions.onDiscardStaged(node)}>
+            <ContextMenuItem variant="destructive" onClick={() => actions.onDiscardStaged(node)}>
               <Trash2 className="size-3.5 me-2 text-destructive" /> {t("admin.studio.discardStaged")}
             </ContextMenuItem>
             <ContextMenuSeparator />
@@ -361,7 +383,7 @@ export function ExplorerContextMenu({ node, canManage, actions }: ExplorerContex
             <ContextMenuItem onClick={() => actions.onRename(node)}>
               <Pencil className="size-3.5 me-2" /> {t("admin.content.context.renameFolder")}
             </ContextMenuItem>
-            <ContextMenuItem onClick={() => actions.onDelete(node)}>
+            <ContextMenuItem variant="destructive" onClick={() => actions.onDelete(node)}>
               <Trash2 className="size-3.5 me-2 text-destructive" /> {t("admin.content.context.deleteFolder")}
             </ContextMenuItem>
           </>
