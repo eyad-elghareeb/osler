@@ -5,6 +5,7 @@
  * CLAIM: runs: the bundled translate-selection.ts direction, message-building
  * and cap functions return the values asserted below for the given inputs.
  */
+const CLAIM = "runs: the bundled translate-selection.ts direction, message-building and cap functions for the inputs asserted below";
 import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
