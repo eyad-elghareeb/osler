@@ -11,6 +11,11 @@
  * SAME arguments plus `approvalId`; the stored args hash must match
  * exactly and the row flips approved→consumed in one statement, so a
  * second use, a retargeted argument, or another token all refuse.
+ * The stored (cohort, semester) slice must match too: tools like
+ * send_push default their target to the named workspace, so the
+ * cohort is not in the hashed args — without the slice check an
+ * approval parked (and human-approved) for batch A could be spent
+ * inside batch B's workspace with identical arguments.
  */
 
 export const APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
@@ -65,10 +70,18 @@ export async function createApproval(
   const id = crypto.randomUUID();
   const at = Date.now();
   const hash = await argsHash(input.tool, input.args);
+  // The summary is what the human actually approves: a bulk damage
+  // report (20 items with titles/keys) runs well past 500 chars, and
+  // silently slicing it hid most targets from the approver. Keep the
+  // whole report up to a generous cap, and mark any cut explicitly so
+  // a truncated summary never reads as the complete list.
+  const summary = input.summary.length > 10_000
+    ? `${input.summary.slice(0, 10_000)}\n… [summary truncated — reject and ask the agent to split this into smaller calls]`
+    : input.summary;
   await db.prepare(
     `INSERT INTO mcp_approvals (id, token_id, user_id, tool, args_hash, summary, cohort_id, semester_id, status, created_at, expires_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-  ).bind(id, input.tokenId, input.userId, input.tool, hash, input.summary.slice(0, 500), input.cohortId, input.semesterId, at, at + APPROVAL_TTL_MS).run();
+  ).bind(id, input.tokenId, input.userId, input.tool, hash, summary, input.cohortId, input.semesterId, at, at + APPROVAL_TTL_MS).run();
   return { id, tool: input.tool, summary: input.summary, status: "pending", cohortId: input.cohortId, semesterId: input.semesterId, createdAt: at, expiresAt: at + APPROVAL_TTL_MS };
 }
 
@@ -79,7 +92,10 @@ export async function createApproval(
  */
 export async function consumeApproval(
   db: D1Database,
-  input: { approvalId: string; tokenId: string; userId: string; tool: string; args: unknown },
+  input: {
+    approvalId: string; tokenId: string; userId: string; tool: string; args: unknown;
+    cohortId: string | null; semesterId: string | null;
+  },
 ): Promise<string | null> {
   await ensureApprovalSchema(db);
   const hash = await argsHash(input.tool, input.args);
@@ -87,14 +103,22 @@ export async function consumeApproval(
   const spent = await db.prepare(
     `UPDATE mcp_approvals SET status = 'consumed', consumed_at = ?
       WHERE id = ? AND token_id = ? AND user_id = ? AND tool = ? AND args_hash = ?
+        AND cohort_id IS ? AND semester_id IS ?
         AND status = 'approved' AND expires_at > ?`,
-  ).bind(at, input.approvalId, input.tokenId, input.userId, input.tool, hash, at).run();
+  ).bind(at, input.approvalId, input.tokenId, input.userId, input.tool, hash,
+    input.cohortId, input.semesterId, at).run();
   if (Number(spent.meta?.changes ?? 0) > 0) return null;
   const row = await db.prepare(
-    "SELECT status, expires_at, tool, token_id FROM mcp_approvals WHERE id = ?",
-  ).bind(input.approvalId).first<{ status: string; expires_at: number; tool: string; token_id: string }>().catch(() => null);
+    "SELECT status, expires_at, tool, token_id, cohort_id, semester_id FROM mcp_approvals WHERE id = ?",
+  ).bind(input.approvalId).first<{
+    status: string; expires_at: number; tool: string; token_id: string;
+    cohort_id: string | null; semester_id: string | null;
+  }>().catch(() => null);
   // Out-of-scope ids answer exactly like missing ones: no oracle.
   if (!row || row.token_id !== input.tokenId || row.tool !== input.tool) return "approval_not_found";
+  if ((row.cohort_id ?? null) !== input.cohortId || (row.semester_id ?? null) !== input.semesterId) {
+    return "approval_workspace_mismatch";
+  }
   if (row.status === "pending") return "approval_pending";
   if (row.status === "rejected") return "approval_rejected";
   if (row.status === "consumed") return "approval_consumed";
