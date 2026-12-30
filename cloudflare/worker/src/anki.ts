@@ -989,6 +989,14 @@ async function sweepReservations(env: Env): Promise<void> {
   await env.DB.prepare(
     "UPDATE anki_export_reservations SET payload_json = '{}' WHERE status = 'completed' AND expires_at <= ? AND payload_json != '{}'",
   ).bind(now()).run().catch(() => undefined);
+  // Settled rows are history: prune past 30 days so the table does
+  // not grow forever. Reserved rows are never pruned here.
+  await env.DB.prepare(
+    `DELETE FROM anki_export_reservations WHERE id IN (
+       SELECT id FROM anki_export_reservations
+        WHERE status IN ('completed', 'expired') AND created_at < ?
+        LIMIT 500)`,
+  ).bind(now() - 30 * 24 * 60 * 60 * 1000).run().catch(() => undefined);
 }
 
 interface ReservationRow {
