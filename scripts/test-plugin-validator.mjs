@@ -23,8 +23,8 @@ assert.equal(r.status, 0);
 assert.match(r.stdout, /Usage:/);
 
 r = run([
-  "docs/examples/plugins/example-source/manifest.json",
-  "--index", "docs/examples/plugins/example-source/index.json",
+  "plugins/sample/manifest.json",
+  "--index", "plugins/sample/index.json",
   "--json",
 ]);
 assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -43,7 +43,7 @@ assert.equal(r.status, 2);
 // ── Parity with the Worker validator (plugin-platform.ts) ──────────────────
 const { validateManifest, validateIndex, PERMISSIONS, SLOTS, EVENTS } =
   await import("./validate-plugin-manifest.mjs");
-const example = JSON.parse(readFileSync(join(ROOT, "docs/examples/plugins/example-source/manifest.json"), "utf8"));
+const example = JSON.parse(readFileSync(join(ROOT, "plugins/sample/manifest.json"), "utf8"));
 assert.deepEqual(validateManifest(example), []);
 const clone = () => structuredClone(example);
 const refuses = (mutate, pattern) => {
@@ -85,11 +85,11 @@ assert.deepEqual(validateIndex({ version: 1, plugins: [{ id: "com.example.x", ve
 assert.match(validateIndex({ version: 1, plugins: [{ id: "com.example.x", version: "1.0.0", manifestUrl: "https://example.com/m.json", sha256: "a".repeat(64) }] }).join(";"), /GitHub raw/);
 
 // ── Schema / docs / example drift guards ───────────────────────────────────
-const schema = JSON.parse(readFileSync(join(ROOT, "docs/examples/plugins/manifest.schema.json"), "utf8"));
+const schema = JSON.parse(readFileSync(join(ROOT, "plugins/_schema/manifest.schema.json"), "utf8"));
 assert.deepEqual(schema.properties.permissions.items.enum, PERMISSIONS);
 assert.deepEqual(schema.properties.contributes.properties.actions.items.properties.slot.enum, SLOTS);
 assert.deepEqual(schema.properties.contributes.properties.webhookEvents.items.enum, EVENTS);
-const indexSchema = JSON.parse(readFileSync(join(ROOT, "docs/examples/plugins/index.schema.json"), "utf8"));
+const indexSchema = JSON.parse(readFileSync(join(ROOT, "plugins/_schema/index.schema.json"), "utf8"));
 assert.equal(indexSchema.properties.version.const, 1);
 const workerPlatform = readFileSync(join(ROOT, "cloudflare/worker/src/plugin-platform.ts"), "utf8");
 for (const value of [...PERMISSIONS, ...SLOTS, ...EVENTS]) assert.ok(workerPlatform.includes(`"${value}"`), value);

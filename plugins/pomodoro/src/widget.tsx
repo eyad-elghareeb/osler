@@ -7,7 +7,7 @@
  * Settings → Plugins, and uninstalling/disabling removes it. No plugin
  * code runs here; this is Osler UI reading the install's settings.
  *
- * The timer is timestamp-based (see lib/osler/plugins/pomodoro.ts) and
+ * The timer is timestamp-based (see plugins/pomodoro/src/pomodoro.ts) and
  * persisted on this device, so it survives refresh and navigation and
  * a sleeping tab cannot stretch a phase. Drag the pill anywhere;
  * minimise collapses it back to the pill.
@@ -20,13 +20,13 @@ import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { readLocal, writeLocal } from "@/lib/osler/local";
-import { getPluginsState, HOST_WIDGET_OPEN_EVENT, PLUGINS_CHANGED_EVENT } from "@/lib/osler/plugins/api";
+import { getPluginsState, HOST_WIDGET_OPEN_EVENT, PLUGINS_CHANGED_EVENT } from "@plugins/_host/api";
 import { useEscapeLayer } from "@/lib/osler/escape-stack";
 import {
   advance, formatClock, idleState, isDragDistance, pause, phaseDurationMs,
   pomodoroSettings, reconcileSettings, remainingAt, sanitizeState, settle, start,
   type PomodoroSettings, type PomodoroState,
-} from "@/lib/osler/plugins/pomodoro";
+} from "@plugins/pomodoro/src/pomodoro";
 
 const PLUGIN_ID = "osler.pomodoro";
 const STATE_KEY = "osler-pomodoro-state-v1";

@@ -33,7 +33,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const ROOTS = ["src/components/osler", "src/app"];
+const ROOTS = ["src/components/osler", "src/app", "plugins"];
 const OPT_OUT = "modal-a11y-ok";
 /** How far above an element its opt-out comment may sit, in characters. */
 const OPT_OUT_LOOKBACK = 600;

@@ -26,7 +26,8 @@ import { twMerge } from "tailwind-merge";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-const ROOT = process.argv[2] ?? "src";
+const ROOTS = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
+if (!ROOTS.length) ROOTS.push("src", "plugins");
 /* --all drops the selection-attribute filter and lists EVERY default-variant
  * Button/Badge whose resting background is a filled brand fill, CTAs included.
  * A filled fill is correct for a call to action, so the default (filtered) mode
@@ -131,7 +132,7 @@ const restingBg = (merged) =>
 const rows = [];
 /* coverage, so a low finding count is distinguishable from a parser that gave up */
 const seen = { total: 0, varianted: 0, noClassName: 0, filtered: 0, checked: 0, unknown: 0, plain: 0, unknownAt: [] };
-for (const file of walk(ROOT)) {
+for (const file of ROOTS.flatMap((root) => walk(root))) {
   const src = readFileSync(file, "utf8");
   const lines = src.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
@@ -200,13 +201,13 @@ for (const file of walk(ROOT)) {
   }
 }
 
-const coverage = () => `  coverage: ${seen.total} <Button|Badge> in ${ROOT} — ${seen.varianted} pass a variant, `
+const coverage = () => `  coverage: ${seen.total} <Button|Badge> in ${ROOTS.join(", ")} — ${seen.varianted} pass a variant, `
   + `${seen.filtered} skipped, ${seen.noClassName} with no className, `
   + `${seen.checked} resolved (${seen.plain} plain string)`
   + (seen.unknown ? `, ${seen.unknown} NOT readable by the parser: ${seen.unknownAt.join(", ")}` : "");
 
 if (!rows.length) {
-  console.log(`\nOK - no ${Object.keys(DEFAULTS).join("/")} surface in ${ROOT} renders as a filled brand fill`);
+  console.log(`\nOK - no ${Object.keys(DEFAULTS).join("/")} surface in ${ROOTS.join(", ")} renders as a filled brand fill`);
   console.log(coverage() + "\n");
   process.exit(0);
 }

@@ -40,8 +40,8 @@ import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
 import { UrwCalculator, UrwFlag, UrwLabPanel, UrwIco, UrwModal, UrwMoreMenu } from "./urworld-ui";
 import "./urworld.css";
 import { formatPercent } from "@/lib/number-format";
-import { useCalculatorInstall } from "@/components/osler/plugins/calculator-install";
-import { toggleCalculatorWidget, CALCULATOR_OPEN_STATE_EVENT } from "@/components/osler/plugins/calculator-widget";
+import { useCalculatorInstall } from "@plugins/calculator/src/install";
+import { toggleCalculatorWidget, CALCULATOR_OPEN_STATE_EVENT } from "@plugins/calculator/src/widget";
 
 type Props = React.ComponentProps<typeof QuizView> & {
   /** Runner skin: the classic UrWorld chrome, or the NBME theme over the

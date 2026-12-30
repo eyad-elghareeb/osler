@@ -46,8 +46,8 @@ import { useOslerSession } from "@/lib/osler/session-context";
 import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
 import { RECENT_SESSION_PREVIEW_COUNT, TestMode, SessionData, PackEntry, formatTime, formatMs, sessionDurationSec, remapSessionIndexMaps } from "./shared";
 import { formatPercent } from "@/lib/number-format";
-import { AnkiExportDialog } from "@/components/osler/plugins/anki-export-dialog";
-import { ankiExportVisible, type AnkiRef } from "@/lib/osler/plugins";
+import { AnkiExportDialog } from "@plugins/anki/src/export-dialog";
+import { ankiExportVisible, type AnkiRef } from "@plugins/_host";
 
 
 

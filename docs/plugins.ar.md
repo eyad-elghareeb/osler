@@ -20,6 +20,24 @@
   بيحذف الرسومات نفسها). أي مصدر خارجي
   بيبقى **community** (مش مراجع) مهما كتب، و`osler.*` محجوزة.
 
+## بنية واحدة للرسمي والمجتمعي
+
+كل إضافة فولدر واحد في `plugins/` وجذر الفولدر هو الحزمة القابلة
+للتثبيت نفسها (`manifest.json` + `README.md` + `LICENSE` اختياري —
+نفس ملفات ZIP السحب والإفلات بالظبط): الرسمية في `plugins/anki`
+و`plugins/webhooks` و`plugins/pomodoro` و`plugins/excalidraw`
+و`plugins/calculator`، والمثال القابل للنسخ في `plugins/sample`،
+والـschemas في `plugins/_schema/`، ومحرك الاستضافة في
+`plugins/_host/` (كود موقع، مش إضافة). الدليل:
+[`../plugins/README.md`](../plugins/README.md). نفس الـschema ونفس
+التحقق (كل سطح بيحتاج صلاحيته، رسمي أو مجتمعي) ونفس التثبيت
+والموافقة والتحديث. انسخ أي فولدر، عدّل الـmanifest، واعمل
+`npm run plugin:pack -- plugins/<name> --zip <name>.zip` فيتثبت
+بالسحب والإفلات زي أي إضافة مجتمعية — بمعرّفك انت، لأن `osler.*`
+محجوزة والخارجي بيبقى `community` دايمًا. الاستثناء الوحيد:
+الـhost widgets (واجهة Osler نفسها في `plugins/<name>/src/` ومش
+داخلة الـZIP) للرسمي بس، والمجتمعي بيستخدم الأسطح التعريفية كلها.
+
 ## تقدر تعمل إيه / متقدرش تعمل إيه
 
 تقدر: صفحة مخصصة + صفحة في التنقّل + مدخل بحث عام + أزرار في قائمة
@@ -63,5 +81,5 @@ labels)، أحداث `content.published` و`user.registered` (مش بتتبعت
 إضافاته (البيانات بتفضل). التعطيل بيحتفظ بكل حاجة؛ إلغاء التثبيت
 بيحذف نهائيًا.
 
-مثال جاهز للنسخ: [`examples/plugins/example-source/`](examples/plugins/example-source/README.md)
+مثال جاهز للنسخ: [`../plugins/sample/`](../plugins/sample/README.md)
 مع `receiver.mjs` بيتحقق من توقيع الـwebhook.

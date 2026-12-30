@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 
 const OUT = "out/.excalidraw-scene.cjs";
 runNpx([
-  "esbuild", "src/lib/osler/plugins/excalidraw-scene.ts", "--bundle", "--platform=node",
+  "esbuild", "plugins/excalidraw/src/scene.ts", "--bundle", "--platform=node",
   "--format=cjs", `--outfile=${OUT}`, "--log-level=error",
 ]);
 const S = createRequire(import.meta.url)(`../${OUT}`);
@@ -155,7 +155,7 @@ eq(merged.merged[0].kind, "drawing", "title edit preserves kind");
 eq(merged.conflicts.length, 0, "drawing merge makes no conflict copy (empty body)");
 
 /* ── Source guards: lazy boundary + locks stay put ─────────────────── */
-const surface = readFileSync("src/components/osler/plugins/excalidraw-surface.tsx", "utf8");
+const surface = readFileSync("plugins/excalidraw/src/surface.tsx", "utf8");
 ok(surface.includes('import("@excalidraw/excalidraw")'), "editor is a dynamic import");
 ok(!/^import .*@excalidraw/m.test(surface), "no static excalidraw import in surface");
 ok(surface.includes('EXCALIDRAW_ASSET_PATH = "/excalidraw-assets/"'), "same-origin asset path constant");

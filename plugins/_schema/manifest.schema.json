@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/eyad-elghareeb/osler/blob/dev/docs/examples/plugins/manifest.schema.json",
+  "$id": "https://github.com/eyad-elghareeb/osler/blob/dev/plugins/_schema/manifest.schema.json",
   "title": "Osler plugin manifest (apiVersion 1)",
   "description": "Machine-readable mirror of validatePluginManifest in cloudflare/worker/src/plugin-platform.ts. The Worker is authoritative; this schema is for editors/agents. Cross-field rules JSON Schema cannot express (declared-domain hosts, permission requirements, duplicate ids, secret defaults, webhook-action events) are enforced by scripts/validate-plugin-manifest.mjs and the Worker. See docs/plugins.md.",
   "type": "object",

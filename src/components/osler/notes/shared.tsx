@@ -189,8 +189,8 @@ function zipSegment(name: string, fallback: string): string {
 async function drawingExportText(note: NoteRecord): Promise<string> {
   try {
     const [{ loadScene }, { sceneFileText }] = await Promise.all([
-      import("@/lib/osler/plugins/excalidraw-data"),
-      import("@/lib/osler/plugins/excalidraw-scene"),
+      import("@plugins/excalidraw/src/data"),
+      import("@plugins/excalidraw/src/scene"),
     ]);
     const result = await loadScene(note.id);
     if (result.status === "ok") return sceneFileText(result.scene);

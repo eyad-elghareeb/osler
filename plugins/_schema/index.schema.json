@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/eyad-elghareeb/osler/blob/dev/docs/examples/plugins/index.schema.json",
+  "$id": "https://github.com/eyad-elghareeb/osler/blob/dev/plugins/_schema/index.schema.json",
   "title": "Osler plugin source index (version 1)",
   "description": "Mirror of validateSourceIndex in cloudflare/worker/src/plugin-platform.ts. Regenerate sha256 after every manifest edit with: npm run plugin:pack -- manifest.json --index index.json --manifest-url <raw-url>. See docs/plugins.md.",
   "type": "object",

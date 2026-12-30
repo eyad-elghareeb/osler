@@ -43,7 +43,7 @@ import { PageHeader, StaleTreeBanner } from "./ui-primitives";
  */
 
 import { useOslerRouter } from "@/lib/osler/navigation";
-import { localizedText, usePluginSurfaces } from "@/lib/osler/plugins/surfaces";
+import { localizedText, usePluginSurfaces } from "@plugins/_host/surfaces";
 import { haptic } from "@/lib/osler/native";
 
 interface LearnProps {

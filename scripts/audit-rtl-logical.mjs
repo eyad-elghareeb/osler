@@ -25,7 +25,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
-const roots = process.argv[2] ? [process.argv[2]] : ["src/components/osler", "src/app"];
+const roots = process.argv[2] ? [process.argv[2]] : ["src/components/osler", "src/app", "plugins"];
 const OPT_OUT = "rtl-physical-ok";
 
 const RULES = [

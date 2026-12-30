@@ -16,11 +16,11 @@
  */
 
 import * as React from "react";
-import { getPluginsState, PLUGINS_CHANGED_EVENT } from "@/lib/osler/plugins/api";
+import { getPluginsState, PLUGINS_CHANGED_EVENT } from "@plugins/_host/api";
 import { readLocal, removeLocal, writeLocal } from "@/lib/osler/local";
 import {
   CALCULATOR_PLUGIN_ID, calculatorSettings, type CalculatorSettings,
-} from "@/lib/osler/plugins/calculator";
+} from "@plugins/calculator/src/calculator";
 
 const SNAPSHOT_KEY = "osler-calculator-install-v1";
 const SNAPSHOT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;

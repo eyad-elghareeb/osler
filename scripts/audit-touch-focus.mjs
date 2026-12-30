@@ -42,7 +42,7 @@ function walk(dir, out = []) {
 }
 
 let small = 0;
-for (const file of walk(join(ROOT, "src"))) {
+for (const file of [...walk(join(ROOT, "src")), ...walk(join(ROOT, "plugins"))]) {
   const src = readFileSync(file, "utf8");
   small += (src.match(/\b(?:size|h)-(?:6|7|8|9|10)\b/g) ?? []).length;
 }

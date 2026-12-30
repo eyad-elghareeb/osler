@@ -3,7 +3,7 @@
 /**
  * The calculator body — the whole window, per the settled spec. The
  * navigation page and the floating widget both render this surface over
- * the one session engine (lib/osler/plugins/calculator.ts), so state
+ * the one session engine (plugins/calculator/src/calculator.ts), so state
  * survives closing/reopening the floating widget. Settings and firmware
  * loading live in the plugin settings, not here; the only chrome is a
  * small copy / insert-into-note / close cluster, on the body for the
@@ -25,8 +25,8 @@ import {
   CALCULATOR_BODY, CALCULATOR_BODY_URL, CALCULATOR_KEYBOARD, CALCULATOR_KEYS,
   CALCULATOR_LCD, CALCULATOR_STATUS, calculatorEngine,
   type CalculatorSettings,
-} from "@/lib/osler/plugins/calculator";
-import { calculatorCopyText } from "@/lib/osler/plugins/calculator-copy";
+} from "@plugins/calculator/src/calculator";
+import { calculatorCopyText } from "@plugins/calculator/src/calculator-copy";
 
 /**
  * Copy-result / insert-into-note buttons, shared by the floating
@@ -231,8 +231,16 @@ export function CalculatorSurface({
       role="application"
       aria-label={t("sciCalc.title")}
       onKeyDown={onKeyDown}
-      className="relative w-full select-none outline-none rounded-[10%]"
-      style={{ aspectRatio: `${CALCULATOR_BODY.width} / ${CALCULATOR_BODY.height}` }}
+      className="relative w-full select-none overflow-hidden outline-none"
+      style={{
+        aspectRatio: `${CALCULATOR_BODY.width} / ${CALCULATOR_BODY.height}`,
+        // Clip to the artwork's own corner silhouette (measured from
+        // body.png alpha: top corners ~51x36px, bottom ~62x76px of
+        // 548x1041). A uniform rounded-[10%] never matched — its
+        // vertical radius is 10% of the tall body — and without
+        // overflow-hidden nothing clipped the square image corners.
+        borderRadius: "9.3% 9.3% 11.3% 11.3% / 3.5% 3.5% 7.3% 7.3%",
+      }}
     >
       {/* Measured artwork with key hit-areas; plain img, no re-encode.
           pointer-events-none: the artwork is not a picture to open —

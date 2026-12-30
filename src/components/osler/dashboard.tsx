@@ -70,8 +70,8 @@ import {
 } from "./dashboard-extra-cards";
 import { useDashboardLayout } from "./use-dashboard-layout";
 import { isPluginDashSection, pluginDashSectionId, type DashSection } from "@/lib/osler/dashboard-layout";
-import { usePluginSurfaces } from "@/lib/osler/plugins/surfaces";
-import { PluginDashboardCardView } from "./plugins/plugin-dashboard-card";
+import { usePluginSurfaces } from "@plugins/_host/surfaces";
+import { PluginDashboardCardView } from "@plugins/_host/plugin-dashboard-card";
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, routeForContentNode } from "@/lib/osler/deep-link";
 import { useOslerSession } from "@/lib/osler/session-context";

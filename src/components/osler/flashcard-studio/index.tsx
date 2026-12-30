@@ -124,8 +124,8 @@ import {
   nextSessionId,
 } from "./constants";
 import { AnkiExportDialog } from "./anki-export-dialog";
-import { AnkiExportDialog as PluginAnkiExportDialog } from "@/components/osler/plugins/anki-export-dialog";
-import { ankiExportVisible, getAnkiStatus, type AnkiRef } from "@/lib/osler/plugins";
+import { AnkiExportDialog as PluginAnkiExportDialog } from "@plugins/anki/src/export-dialog";
+import { ankiExportVisible, getAnkiStatus, type AnkiRef } from "@plugins/_host";
 import { RateButton } from "./rate-button";
 import { useDeckDueCounts, useReviewTick } from "./hooks";
 import type { ActiveFlashcardSession, FlashcardStudioProps, SessionCard, ViewMode, WalkthroughActionBridge } from "./types";

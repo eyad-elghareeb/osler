@@ -31,7 +31,7 @@ import { join, relative } from "node:path";
 
 const CLAIM = "source: class tokens in src tsx/css files against the radius, shadow and spacing token scale";
 
-const root = process.argv[2] ?? "src";
+const roots = process.argv[2] ? [process.argv[2]] : ["src", "plugins"];
 const EXEMPT = new Set([
   "src/components/osler/pdf-reader/annotations-bar.tsx",
   "src/components/osler/pdf-reader/ink-layer.tsx",
@@ -60,13 +60,14 @@ const RULES = [
    "sub-11px text - 11px (`text-2xs`) is the floor, Arabic x-height sits below the Latin faces"],
 ];
 const files = [];
-(function walk(dir) {
+function walk(dir) {
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
     if (statSync(full).isDirectory()) walk(full);
     else if (/\.(tsx|css)$/.test(entry)) files.push(full); // .ts is prompts/logic, not class recipes
   }
-})(root);
+}
+for (const root of roots) walk(root);
 
 const hits = [];
 for (const file of files) {
@@ -90,7 +91,7 @@ for (const file of files) {
   });
 }
 // The meta step itself: exactly 11px, distinct from `text-xs` (12px).
-const globals = readFileSync(join(root, "app", "globals.css"), "utf8");
+const globals = readFileSync(join("src", "app", "globals.css"), "utf8");
 const metaStep = globals.match(/--text-2xs:\s*([0-9.]+rem)/)?.[1];
 if (metaStep !== "0.6875rem") {
   hits.push(`src/app/globals.css  --text-2xs is ${metaStep ?? "missing"} - the meta step is 0.6875rem (11px), the floor of the 14/12/11 ladder`);

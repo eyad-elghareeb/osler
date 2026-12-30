@@ -13,16 +13,17 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
-const root = process.argv[2] ?? "src";
+const roots = process.argv[2] ? [process.argv[2]] : ["src", "plugins"];
 const files = [];
-(function walk(dir) {
+function walk(dir) {
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
     const st = statSync(full);
     if (st.isDirectory()) walk(full);
     else if (/\.tsx$/.test(entry)) files.push(full);
   }
-})(root);
+}
+for (const root of roots) walk(root);
 
 /** index just past the opening tag that starts at `i` */
 function endOfTag(src, i) {
@@ -80,4 +81,4 @@ if (hits.length) {
   console.error("\nAdd aria-label={t(\"...\")}, aria-labelledby, title, or an sr-only child.");
   process.exit(1);
 }
-console.log(`OK  - every icon-only button in ${root}/ carries an accessible name`);
+console.log(`OK  - every icon-only button in ${roots.join(", ")}/ carries an accessible name`);

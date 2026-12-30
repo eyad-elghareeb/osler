@@ -55,8 +55,8 @@ import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
 import { WalkthroughDialog, isWalkthroughCompleted, markWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { ArticlePickerDialog, RelatedArticlesStrip } from "./article-picker";
 import { relatedArticlesFor } from "@/lib/osler/related-articles";
-import { AnkiExportDialog } from "@/components/osler/plugins/anki-export-dialog";
-import { ankiExportVisible, type AnkiRef } from "@/lib/osler/plugins";
+import { AnkiExportDialog } from "@plugins/anki/src/export-dialog";
+import { ankiExportVisible, type AnkiRef } from "@plugins/_host";
 
 
 

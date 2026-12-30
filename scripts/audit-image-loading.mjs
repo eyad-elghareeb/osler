@@ -22,15 +22,16 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
-const root = process.argv[2] ?? "src/components/osler";
+const roots = process.argv[2] ? [process.argv[2]] : ["src/components/osler", "plugins"];
 const files = [];
-(function walk(dir) {
+function walk(dir) {
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
     if (statSync(full).isDirectory()) walk(full);
     else if (/\.tsx$/.test(entry)) files.push(full);
   }
-})(root);
+}
+for (const root of roots) walk(root);
 
 const failures = [];
 for (const file of files) {
@@ -69,7 +70,7 @@ for (const file of files) {
 }
 
 if (failures.length === 0) {
-  console.log(`ok: every <img> in ${root} declares decoding, and loading unless marked eager (${files.length} files)`);
+  console.log(`ok: every <img> in ${roots.join(", ")} declares decoding, and loading unless marked eager (${files.length} files)`);
   process.exit(0);
 }
 console.error(`<img> without loading/decoding (${failures.length}):`);

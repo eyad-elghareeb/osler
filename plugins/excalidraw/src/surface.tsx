@@ -39,7 +39,7 @@ import {
   isQuotaError,
   loadScene,
   saveScene,
-} from "@/lib/osler/plugins/excalidraw-data";
+} from "@plugins/excalidraw/src/data";
 import {
   elementsHash,
   quotaState,
@@ -47,7 +47,7 @@ import {
   sceneFileText,
   type SanitizedScene,
   type SceneMeta,
-} from "@/lib/osler/plugins/excalidraw-scene";
+} from "@plugins/excalidraw/src/scene";
 
 export { _deleteScene as deleteDrawingScene };
 

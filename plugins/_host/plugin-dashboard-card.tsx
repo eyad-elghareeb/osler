@@ -15,9 +15,9 @@ import { Card } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { useOslerRouter } from "@/lib/osler/navigation";
-import { readPluginProgress } from "@/lib/osler/plugins/api";
-import { localizedText, runSurfaceAction } from "@/lib/osler/plugins/surfaces";
-import type { PluginAction, PluginDashboardCard } from "@/lib/osler/plugins/types";
+import { readPluginProgress } from "@plugins/_host/api";
+import { localizedText, runSurfaceAction } from "@plugins/_host/surfaces";
+import type { PluginAction, PluginDashboardCard } from "@plugins/_host/types";
 
 export function PluginDashboardCardView({
   card,

@@ -1,12 +1,12 @@
 {
-  "$schema": "../../index.schema.json",
+  "$schema": "../_schema/index.schema.json",
   "version": 1,
   "plugins": [
     {
       "id": "com.example.study-timer",
       "version": "1.1.0",
       "manifestUrl": "https://raw.githubusercontent.com/example/osler-plugins/main/manifest.json",
-      "sha256": "d64ae963c9d15a922b5c9d5e3e1e9111a36f0c80520465f5f89453bb7db390e5"
+      "sha256": "5dae182c4ff3d014000eb8c9d6fd6882147ae7b38200880f8af0881c8d229ede"
     }
   ]
 }

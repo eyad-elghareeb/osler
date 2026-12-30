@@ -33,7 +33,7 @@ const ar = read("src/lib/osler/i18n/ar.ts");
 assert.match(en, /"plugins\.manifestChanged":/);
 assert.match(ar, /"plugins\.manifestChanged":/);
 
-const ankiConnect = read("src/lib/osler/plugins/anki-connect.ts");
+const ankiConnect = read("plugins/anki/src/anki-connect.ts");
 // The timeout covers reading the body too, not only response headers.
 assert.match(ankiConnect, /payload = await response\.json\(\)[\s\S]*?finally \{\s*clearTimeout\(timer\);/);
 assert.match(ankiConnect, /if \(!response\.ok \|\| !payload \|\| payload\.error\)/);
@@ -56,7 +56,7 @@ assert.match(ankiConnect, /target\.modelName !== modelName/);
 assert.doesNotMatch(ankiConnect, /addTags[\s\S]*?\.catch\(\(\) => undefined\)/);
 assert.doesNotMatch(ankiConnect, /changeDeck[\s\S]*?\.catch\(\(\) => undefined\)/);
 
-const dialog = read("src/components/osler/plugins/anki-export-dialog.tsx");
+const dialog = read("plugins/anki/src/export-dialog.tsx");
 // Completion is per reservation: an earlier batch's failure must not mark
 // every later, successful batch as failed.
 assert.match(dialog, /const batchFailed = outcomes\.filter/);
@@ -67,7 +67,7 @@ assert.match(dialog, /completeAnkiExport\(reservation\.reservationId, outcomes, 
 // official plugin inline when needed, the optional desktop probe does not
 // hold the loading state, desktop sends preflight before reserving quota,
 // and the download anchor is attached so mobile browsers honour it.
-const pluginApi = read("src/lib/osler/plugins/api.ts");
+const pluginApi = read("plugins/_host/api.ts");
 assert.match(pluginApi, /export function ankiExportVisible\(\): boolean \{\s*return true;\s*\}/);
 assert.doesNotMatch(pluginApi, /link\.enabled && \(link\.desktopVerifiedAt/);
 assert.match(dialog, /errorCode === "anki_not_enabled"/);
@@ -113,7 +113,7 @@ assert.match(pluginApi, /previewLocalPlugin/);
 assert.match(pluginApi, /installLocalPlugin/);
 assert.match(pluginApi, /setPluginSurfaces/);
 assert.match(settings, /localPackage|LocalPackage|drop/i);
-const pomodoroWidget = read("src/components/osler/plugins/pomodoro-widget.tsx");
+const pomodoroWidget = read("plugins/pomodoro/src/widget.tsx");
 assert.match(pomodoroWidget, /addEventListener\(PLUGINS_CHANGED_EVENT, refresh\)/);
 assert.match(pomodoroWidget, /if \(!install\) \{[\s\S]{0,80}setSettings\(null\);/);
 assert.match(pomodoroWidget, /useEscapeLayer\(expanded/);

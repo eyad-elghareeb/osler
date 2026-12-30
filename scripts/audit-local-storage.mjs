@@ -73,7 +73,7 @@ function walk(dir) {
 
 const failures = [];
 const counts = {};
-for (const file of walk("src")) {
+for (const file of [...walk("src"), ...walk("plugins")]) {
   if (ALLOWED.has(file)) continue;
   const hits = readFileSync(file, "utf8").match(CALL);
   if (hits) counts[file] = hits.length;

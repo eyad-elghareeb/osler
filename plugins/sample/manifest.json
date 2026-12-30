@@ -1,5 +1,5 @@
 {
-  "$schema": "../../manifest.schema.json",
+  "$schema": "../_schema/manifest.schema.json",
   "id": "com.example.study-timer",
   "version": "1.1.0",
   "apiVersion": 1,

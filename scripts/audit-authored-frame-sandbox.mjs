@@ -44,7 +44,7 @@ function walk(dir) {
   return out;
 }
 
-for (const path of walk("src")) {
+for (const path of [...walk("src"), ...walk("plugins")]) {
   const src = readFileSync(path, "utf8")
     .replace(/\/\*\s*frame-sandbox-exempt:[\s\S]*?\*\//g, "@@EXEMPT@@")
     .replace(/\/\*[\s\S]*?\*\//g, "");

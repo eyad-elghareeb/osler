@@ -3216,6 +3216,7 @@ export const ar = {
     "pomodoro.phaseDoneBreak": "خلصت الراحة — ارجع للتركيز",
     "sciCalc.title": "آلة حاسبة علمية",
     "sciCalc.open": "افتح الآلة الحاسبة العلمية",
+    "sciCalc.float": "آلة حاسبة عائمة",
     "sciCalc.close": "اقفل الآلة الحاسبة",
     "sciCalc.copy": "انسخ النتيجة",
     "sciCalc.copied": "النتيجة اتنسخت",
