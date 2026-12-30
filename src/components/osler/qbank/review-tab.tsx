@@ -493,18 +493,33 @@ export function ReviewTab({ footer }: { footer?: React.ReactNode } = {}) {
     return () => window.removeEventListener("keydown", onKey);
   }, [flat.length]);
 
-  const navigated = React.useRef(false);
+  // Scroll follows the cursor only when the cursor itself moves. The
+  // window also grows while the student simply scrolls (the sentinel
+  // mounts the next chunk) or asks for more, and an effect that scrolled
+  // on every growth yanked the list back to wherever the cursor had been
+  // left — the dynamic load read as a flicker/jump, but only sometimes:
+  // only once the cursor had moved off the first row. A cursor jump past
+  // the window (End) still needs the growth to land first, so the move
+  // records a pending scroll and the growth that mounts the row spends
+  // it, exactly once. First paint never scrolls: the cursor starts at 0,
+  // which is not a move.
+  const lastCursor = React.useRef(0);
+  const pendingScroll = React.useRef<string | null>(null);
   React.useEffect(() => {
-    // First paint must not scroll: the cursor starts at the top, and
-    // scrollIntoView on mount slid the first card under the sticky group
-    // header on phones. Only follow the cursor once it actually moves.
-    if (!navigated.current) { navigated.current = cursor !== 0; if (cursor === 0) return; }
-    const row = flat[cursor];
-    if (!row) return;
-    // A cursor jump past the window (End) mounts the row in the same commit
-    // that grows the window; `visible` in the deps re-runs this once the
-    // row exists, instead of scrolling to a row that was not there yet.
-    rowRefs.current.get(row.key)?.scrollIntoView({ block: "nearest" });
+    if (cursor !== lastCursor.current) {
+      lastCursor.current = cursor;
+      pendingScroll.current = flat[cursor]?.key ?? null;
+    }
+    const key = pendingScroll.current;
+    if (!key) return;
+    if (!flat.some((row) => row.key === key)) {
+      pendingScroll.current = null; // its group collapsed before it mounted
+      return;
+    }
+    const node = rowRefs.current.get(key);
+    if (!node) return; // window still growing; `visible` re-runs this
+    pendingScroll.current = null;
+    node.scrollIntoView({ block: "nearest" });
   }, [cursor, flat, visible]);
 
   if (state === "loading") {
