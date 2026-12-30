@@ -18,6 +18,7 @@
 /** The fields this merge needs. Structural, so it works on NoteRecord. */
 export interface MergeableNote {
   id: string;
+  kind?: "text" | "drawing";
   title: string;
   body: string;
   updatedAt: number;
@@ -78,12 +79,17 @@ export function normalizeNoteRecord<T extends MergeableNote>(raw: unknown): T | 
     (r.deletedAt === undefined || (typeof r.deletedAt === "number" && r.deletedAt > 0)) &&
     (r.folderId === undefined || r.folderId === null || typeof r.folderId === "string") &&
     [r.packUid, r.packTitle, r.engine, r.itemId, r.conflictOf].every((v) => v === undefined || typeof v === "string") &&
+    (r.kind === undefined || r.kind === "text" || r.kind === "drawing") &&
     (r.questionIdx === undefined || (typeof r.questionIdx === "number" && Number.isFinite(r.questionIdx)))
   ) return raw as T;
   const deletedAt = asEpoch(r.deletedAt);
   return {
     ...r,
     id: r.id,
+    // Unknown kinds read as text notes; a drawing marker survives an
+    // older client's merge/title edit because unknown fields ride
+    // through the spread above.
+    kind: r.kind === "drawing" ? "drawing" : r.kind === "text" ? "text" : undefined,
     title: asText(r.title),
     body: asText(r.body),
     tags: Array.isArray(r.tags) ? r.tags.filter((t): t is string => typeof t === "string") : [],

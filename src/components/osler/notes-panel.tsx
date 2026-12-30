@@ -213,35 +213,43 @@ export function NotesPanel({
     };
   }, [refresh]);
 
+  // Drawing pages live in the Notes hub only: this panel is for text
+  // notes tied to questions/packs, and a sketch must never open here as
+  // an empty markdown note (or be created tied to a question).
+  const textNotes = React.useMemo(
+    () => allNotes.filter((n) => n.kind !== "drawing"),
+    [allNotes],
+  );
+
   // Folder lookup + tree maps (breadcrumb, children, recursive counts).
   const { folderById, childFolders, folderNoteCounts } = React.useMemo(
-    () => folderIndex(folders, allNotes),
-    [folders, allNotes],
+    () => folderIndex(folders, textNotes),
+    [folders, textNotes],
   );
   const breadcrumb = React.useMemo(() => folderChain(folders, selectedFolderId), [folders, selectedFolderId]);
 
   // Filtered notes — the tag filter applies within the pack + folder scope.
   const visibleNotes = React.useMemo(() => {
     let list = showAllPacks || !packUid
-      ? allNotes
-      : allNotes.filter((n) => n.packUid === packUid);
+      ? textNotes
+      : textNotes.filter((n) => n.packUid === packUid);
     if (selectedFolderId != null) list = list.filter((n) => n.folderId === selectedFolderId);
     if (tagFilter) list = list.filter((n) => n.tags.includes(tagFilter));
     return sortNotes(list, sortMode);
-  }, [allNotes, packUid, showAllPacks, selectedFolderId, tagFilter, sortMode]);
+  }, [textNotes, packUid, showAllPacks, selectedFolderId, tagFilter, sortMode]);
 
   // Tag chips — the most-used tags within the current scope (pre-search).
   const scopeTags = React.useMemo(() => {
     const scoped = showAllPacks || !packUid
-      ? allNotes
-      : allNotes.filter((n) => n.packUid === packUid);
+      ? textNotes
+      : textNotes.filter((n) => n.packUid === packUid);
     const counts = new Map<string, number>();
     for (const n of scoped) for (const tag of n.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
     return [...counts.entries()]
       .sort((a, b) => b[1] - a[1])
       .slice(0, 8)
       .map(([tag]) => tag);
-  }, [allNotes, packUid, showAllPacks]);
+  }, [textNotes, packUid, showAllPacks]);
 
   const handleCreate = async (prefill?: NotePrefill | null) => {
     haptic("light");
@@ -453,8 +461,8 @@ export function NotesPanel({
   /** Export-all scope: every note in the current pack scope (folder drill
    *  and tag filter don't narrow it — the button means *all*). */
   const scopeNotes = React.useMemo(() => (
-    showAllPacks || !packUid ? allNotes : allNotes.filter((n) => n.packUid === packUid)
-  ), [allNotes, packUid, showAllPacks]);
+    showAllPacks || !packUid ? textNotes : textNotes.filter((n) => n.packUid === packUid)
+  ), [textNotes, packUid, showAllPacks]);
 
   const exportAll = async () => {
     if (scopeNotes.length === 0) return;

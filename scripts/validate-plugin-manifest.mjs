@@ -29,7 +29,7 @@ export const PERMISSIONS = [
 export const SLOTS = [
   "question.actions", "flashcard.actions", "dashboard.widgets",
   "navigation", "settings.sections", "command.palette",
-  "lesson.toolbar", "admin.cohortTabs", "floating.widgets",
+  "lesson.toolbar", "admin.cohortTabs", "floating.widgets", "notes.actions",
 ];
 export const EVENTS = [
   "plugin.installed", "plugin.updated", "plugin.enabled",
@@ -145,11 +145,13 @@ export function validateManifest(m) {
       if (kind === "link") target = httpsUrl(entry.target, `contributes.actions[${i}].target`, errors);
       else if (typeof entry.target === "string") target = entry.target.trim().slice(0, 2048);
       if ((kind === "page" || kind === "webhook") && !target) errors.push(`contributes.actions[${i}].target is required for kind ${kind}`);
-      if (kind === "widget" && entry.slot !== "floating.widgets") {
-        errors.push(`contributes.actions[${i}] is a widget and must use the floating.widgets slot`);
-      }
-      if (kind === "widget" && target !== "pomodoro") {
-        errors.push(`contributes.actions[${i}].target must name a host widget (pomodoro)`);
+      if (kind === "widget") {
+        const hostSlots = { pomodoro: "floating.widgets", excalidraw: "notes.actions" };
+        if (!Object.prototype.hasOwnProperty.call(hostSlots, target)) {
+          errors.push(`contributes.actions[${i}].target must name a host widget (pomodoro, excalidraw)`);
+        } else if (entry.slot !== hostSlots[target]) {
+          errors.push(`contributes.actions[${i}] is the ${target} host widget and must use the ${hostSlots[target]} slot`);
+        }
       }
       if (kind === "widget" && !id.startsWith("osler.")) {
         errors.push(`contributes.actions[${i}] is a widget; host widgets are reserved for official osler.* plugins`);

@@ -65,6 +65,13 @@ refuses((m) => { m.contributes.settings = [{ key: "k", type: "select", label: { 
 // Host widgets are official-only: a community manifest cannot claim one.
 refuses((m) => { m.contributes.actions.push({ id: "com.example.study-timer.widget", slot: "floating.widgets", label: { en: "Timer", ar: "مؤقت" }, kind: "widget", target: "pomodoro" }); }, /reserved for official/);
 refuses((m) => { m.contributes.actions.push({ id: "com.example.study-timer.widget", slot: "settings.sections", label: { en: "Timer", ar: "مؤقت" }, kind: "widget", target: "pomodoro" }); }, /floating\.widgets slot/);
+// Drawing host widget: same first-party-only rule, its own slot.
+refuses((m) => { m.contributes.actions.push({ id: "com.example.sketch.widget", slot: "notes.actions", label: { en: "Sketch", ar: "رسم" }, kind: "widget", target: "excalidraw" }); }, /reserved for official/);
+refuses((m) => { m.id = "osler.excalidraw"; m.contributes.actions.push({ id: "osler.excalidraw.notes", slot: "floating.widgets", label: { en: "Sketch", ar: "رسم" }, kind: "widget", target: "excalidraw" }); }, /notes\.actions slot/);
+refuses((m) => { m.id = "osler.excalidraw"; m.contributes.actions.push({ id: "osler.excalidraw.notes", slot: "notes.actions", label: { en: "Sketch", ar: "رسم" }, kind: "widget", target: "whiteboard" }); }, /host widget/);
+{ const m = clone(); m.id = "osler.excalidraw";
+  m.contributes.actions = [{ id: "osler.excalidraw.notes", slot: "notes.actions", label: { en: "Sketch", ar: "رسم" }, kind: "widget", target: "excalidraw" }];
+  assert.deepEqual(validateManifest(m), []); }
 // Number settings may declare a range; the range itself must be sane.
 { const m = clone(); m.contributes.settings = [{ key: "mins", type: "number", label: { en: "Minutes", ar: "دقائق" }, default: 25, min: 1, max: 180, step: 1 }];
   assert.deepEqual(validateManifest(m), []); }

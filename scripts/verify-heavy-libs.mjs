@@ -38,6 +38,9 @@ const LIBS = [
   // peerjs's own branding strings ("Connecting to PeerJS…", the cloud
   // host) also live in app code — the TURN credential blob is lib-only.
   { name: "peerjs", marker: /turn:\S*turn\.peerjs\.com/ },
+  // Excalidraw drawing editor: lazy behind the osler.excalidraw plugin
+  // surface; students who never install it must never download it.
+  { name: "excalidraw", markers: [/excalidraw__canvas/, /Excalifont/] },
 ];
 
 function walk(dir, ext, accumulator = []) {

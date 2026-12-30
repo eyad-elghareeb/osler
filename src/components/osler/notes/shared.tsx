@@ -19,6 +19,7 @@ import {
   Clock,
   Download,
   Folder,
+  PenTool,
   Tag,
   Trash2,
   X,
@@ -101,6 +102,9 @@ function noteToMarkdown(note: NoteRecord): string {
 
 /** Download a note as a `.md` file (used by the editor + list card buttons). */
 export function downloadNoteMarkdown(note: NoteRecord): void {
+  // Drawing pages export from their editor (.excalidraw/PNG/SVG) or the
+  // zip below — a markdown file would be an empty lie.
+  if (note.kind === "drawing") return;
   const blob = new Blob([noteToMarkdown(note)], { type: "text/markdown;charset=utf-8" });
   downloadBlob(blob, noteFileName(note));
 }
@@ -182,6 +186,19 @@ function zipSegment(name: string, fallback: string): string {
 
 /** Export notes as a `.zip` of markdown files, mirroring the folder tree
  *  (jszip lazy-loads so non-exporters never pay for it). */
+async function drawingExportText(note: NoteRecord): Promise<string> {
+  try {
+    const [{ loadScene }, { sceneFileText }] = await Promise.all([
+      import("@/lib/osler/plugins/excalidraw-data"),
+      import("@/lib/osler/plugins/excalidraw-scene"),
+    ]);
+    const result = await loadScene(note.id);
+    if (result.status === "ok") return sceneFileText(result.scene);
+  } catch { /* plugin off / offline: fall through to the note below */ }
+  return "Sketch unavailable (plugin not installed/enabled or sketch missing). "
+    + "Open the drawing page in Osler with the plugin enabled to export it.\n";
+}
+
 export async function exportNotesZip(notes: NoteRecord[], folders: NoteFolderRecord[]): Promise<void> {
   const mod = await import("jszip");
   const JSZip = (mod as { default?: unknown }).default ?? mod;
@@ -199,14 +216,22 @@ export async function exportNotesZip(notes: NoteRecord[], folders: NoteFolderRec
     }
     let base = noteFileName(note).replace(/\.md$/, "");
     base = zipSegment(base, `note-${note.id.slice(0, 8)}`);
-    let rel = dir ? `${dir}/${base}.md` : `${base}.md`;
+    // Drawing pages travel as .excalidraw scene files in the same folder
+    // path; when the sketch is unavailable (plugin off/missing) a plain
+    // note says so instead of an empty markdown file.
+    const ext = note.kind === "drawing" ? "excalidraw" : "md";
+    let rel = dir ? `${dir}/${base}.${ext}` : `${base}.${ext}`;
     let n = 1;
     while (usedPaths.has(rel)) {
       n += 1;
-      rel = dir ? `${dir}/${base}-${n}.md` : `${base}-${n}.md`;
+      rel = dir ? `${dir}/${base}-${n}.${ext}` : `${base}-${n}.${ext}`;
     }
     usedPaths.add(rel);
-    zip.file(rel, noteToMarkdown(note));
+    if (note.kind === "drawing") {
+      zip.file(rel, await drawingExportText(note));
+    } else {
+      zip.file(rel, noteToMarkdown(note));
+    }
   }
   const blob = await zip.generateAsync({ type: "blob" });
   downloadBlob(blob, `osler-notes-${new Date().toISOString().slice(0, 10)}.zip`);
@@ -652,6 +677,7 @@ export function NoteCard({
   onOpenInQBank,
   onDragPointerDown,
   dragGhosting,
+  drawingLocked,
 }: {
   note: NoteRecord;
   onOpen: () => void;
@@ -666,8 +692,11 @@ export function NoteCard({
    *  drag from the card; the card itself stays a plain tap surface. */
   onDragPointerDown?: (e: React.PointerEvent) => void;
   dragGhosting?: boolean;
+  /** Drawing page while the plugin is disabled/absent: dimmed, locked. */
+  drawingLocked?: boolean;
 }) {
   const { t, lang } = useI18n();
+  const isDrawing = note.kind === "drawing";
   const gateRef = useDragPressGate(onDragPointerDown);
   const preview = React.useMemo(() => {
     const body = note.body || "";
@@ -695,10 +724,11 @@ export function NoteCard({
         "group rounded-xl border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors p-3 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:bg-primary/[0.07] active:border-primary/40",
         confirming ? "border-destructive/40" : selected ? "border-primary/50 bg-primary/5" : "border-border",
         dragGhosting && "opacity-40",
+        drawingLocked && "opacity-60 saturate-50",
       )}
       role="button"
       tabIndex={0}
-      aria-label={note.title || t("qbank.notes.card.untitled")}
+      aria-label={note.title || t(isDrawing ? "drawing.untitled" : "qbank.notes.card.untitled")}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget || e.repeat) return;
         if (e.key === "Enter" || e.key === " ") {
@@ -717,15 +747,29 @@ export function NoteCard({
               </span>
             )}
             <h4 className="text-sm font-semibold truncate flex-1">
-              {note.title || <span className="italic text-muted-foreground">{t("qbank.notes.card.untitled")}</span>}
+              {note.title || <span className="italic text-muted-foreground">{t(isDrawing ? "drawing.untitled" : "qbank.notes.card.untitled")}</span>}
             </h4>
+            {isDrawing && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-1.5 py-0.5 text-2xs font-medium text-primary">
+                <PenTool className="size-3" aria-hidden />
+                {t("drawing.badge")}
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-0.5 text-2xs text-muted-foreground shrink-0">
             <Clock className="size-3" />
             <span>{timeAgo(note.updatedAt, t, lang)}</span>
           </div>
         </div>
-        {preview && (
+        {isDrawing ? (
+          <div
+            aria-hidden
+            className="flex h-14 items-center justify-center rounded-lg border border-dashed border-border bg-muted/40 text-muted-foreground"
+            style={{ backgroundImage: "radial-gradient(circle, var(--border) 1px, transparent 1px)", backgroundSize: "12px 12px" }}
+          >
+            <PenTool className="size-5" />
+          </div>
+        ) : preview && (
           <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
             {preview}
           </p>
@@ -781,6 +825,7 @@ export function NoteCard({
             {t("qbank.notes.card.openInQBank")}
           </button>
         )}
+        {!isDrawing && (
         <button
           onClick={(e) => {
             e.stopPropagation();
@@ -793,6 +838,7 @@ export function NoteCard({
           <Download className="size-3" />
           {t("qbank.notes.exportShort")}
         </button>
+        )}
         <button
           onClick={(e) => {
             e.stopPropagation();

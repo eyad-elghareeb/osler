@@ -274,16 +274,21 @@ function notePreview(body: string): string {
 }
 
 function noteResult(n: NoteRecord, folderName?: string): SearchResult {
-  const preview = notePreview(n.body || "");
+  const isDrawing = n.kind === "drawing";
+  const preview = isDrawing ? "" : notePreview(n.body || "");
   const tags = (n.tags ?? []).join(" ");
   return {
     kind: "note",
     id: `note:${n.id}`,
-    title: n.title || preview || "Untitled note",
-    subtitle: folderName ?? preview,
+    title: n.title || preview || (isDrawing ? "Untitled drawing" : "Untitled note"),
+    // In-drawing text is not indexed (the scene lives in plugin.data);
+    // title/tags/folder find the page, and the subtitle says what it is.
+    subtitle: isDrawing
+      ? (folderName ? `${folderName} · Drawing` : "Drawing")
+      : folderName ?? preview,
     meta: preview && folderName ? preview : undefined,
     payload: { type: "note", id: n.id },
-    _haystack: `${n.title} ${preview} ${tags} ${folderName ?? ""} note`.toLowerCase(),
+    _haystack: `${n.title} ${preview} ${tags} ${folderName ?? ""} note${isDrawing ? " drawing excalidraw sketch رسم" : ""}`.toLowerCase(),
   };
 }
 

@@ -45,7 +45,18 @@ export const PLUGIN_SLOTS = [
   "lesson.toolbar",
   "admin.cohortTabs",
   "floating.widgets",
+  "notes.actions",
 ] as const;
+
+/** Host-rendered surfaces a `widget` action may name, and the slot each
+ *  one lives in. First-party only (validation below): the surface is
+ *  Osler UI, so a community manifest must not put it behind its own
+ *  consent card. */
+export const HOST_WIDGET_SLOTS = {
+  pomodoro: "floating.widgets",
+  excalidraw: "notes.actions",
+} as const;
+export type HostWidgetTarget = keyof typeof HOST_WIDGET_SLOTS;
 export type PluginSlot = (typeof PLUGIN_SLOTS)[number];
 
 export const PLUGIN_EVENTS = [
@@ -457,11 +468,15 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
         let target: string | undefined;
         if (kind === "link") target = httpsUrl(entry.target, `contributes.actions[${i}].target`, errors);
         else if (typeof entry.target === "string") target = entry.target.trim().slice(0, 2048);
-        if (kind === "widget" && slot !== "floating.widgets") {
-          errors.push(`contributes.actions[${i}] is a widget and must use the floating.widgets slot`);
-        }
-        if (kind === "widget" && target !== "pomodoro") {
-          errors.push(`contributes.actions[${i}].target must name a host widget (pomodoro)`);
+        if (kind === "widget") {
+          const hostSlot = target && target in HOST_WIDGET_SLOTS
+            ? HOST_WIDGET_SLOTS[target as HostWidgetTarget]
+            : null;
+          if (!hostSlot) {
+            errors.push(`contributes.actions[${i}].target must name a host widget (${Object.keys(HOST_WIDGET_SLOTS).join(", ")})`);
+          } else if (slot !== hostSlot) {
+            errors.push(`contributes.actions[${i}] is the ${target} host widget and must use the ${hostSlot} slot`);
+          }
         }
         // Host widgets are Osler UI, not a community surface: a
         // community manifest naming one would put a first-party timer
@@ -942,6 +957,42 @@ export const OFFICIAL_PLUGINS: PluginManifest[] = [
         { key: "cyclesBeforeLong", type: "number", label: { en: "Focus sessions before a long break", ar: "جلسات التركيز قبل الراحة الطويلة" }, default: 4, min: 1, max: 12, step: 1 },
         { key: "notify", type: "boolean", label: { en: "Notify when a phase ends", ar: "نبّهني لما المرحلة تخلص" }, default: true },
       ],
+      webhookEvents: [],
+    },
+  },
+  {
+    id: "osler.excalidraw",
+    version: "1.0.0",
+    apiVersion: 1,
+    name: { en: "Drawing pages (Excalidraw)", ar: "صفحات رسم (Excalidraw)" },
+    description: {
+      en: "Sketch pages inside Notes, beside your text notes in the same folders. Drawings autosave to your account (1 MiB total for all drawings; images and embeds are off). Uninstalling this plugin deletes the drawings themselves, not just the entry point. Drawing scenes are not part of device backups or peer sync.",
+      ar: "صفحات رسم جوه الملاحظات، جنب ملاحظاتك النصية في نفس الفولدرات. الرسومات بتتحفظ تلقائيًا في حسابك (1 MiB إجمالي لكل الرسومات؛ الصور والتضمينات مقفولة). إلغاء تثبيت الإضافة بيحذف الرسومات نفسها، مش بس نقطة الدخول. مشاهد الرسم مش جزء من نسخ الجهاز الاحتياطية ولا المزامنة بين الأجهزة.",
+    },
+    author: "Osler",
+    license: "AGPL-3.0",
+    trust: "first-party",
+    permissions: ["plugin.data", "ui.action"],
+    networkDomains: [],
+    offline: { mode: "online-only" },
+    storageQuotaBytes: 1048576,
+    contributes: {
+      actions: [
+        {
+          id: "osler.excalidraw.notes",
+          slot: "notes.actions",
+          label: { en: "New drawing page", ar: "صفحة رسم جديدة" },
+          description: {
+            en: "Adds a Drawing option to the New note button in Notes.",
+            ar: "بيضيف خيار رسم لزرار ملاحظة جديدة في الملاحظات.",
+          },
+          kind: "widget",
+          target: "excalidraw",
+        },
+      ],
+      pages: [],
+      exporters: [],
+      settings: [],
       webhookEvents: [],
     },
   },

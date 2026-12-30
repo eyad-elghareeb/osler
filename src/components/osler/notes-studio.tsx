@@ -23,6 +23,7 @@ import { m as Motion } from "framer-motion";
 import {
   ArrowLeft,
   CheckSquare,
+  ChevronDown,
   ChevronRight,
   Download,
   Folder,
@@ -30,6 +31,7 @@ import {
   MoreHorizontal,
   NotepadText,
   NotebookPen,
+  PenTool,
   Pencil,
   Plus,
   RefreshCw,
@@ -79,6 +81,20 @@ import {
   useDragPressGate,
   type SortMode,
 } from "./notes/shared";
+import { getPluginsState, PLUGINS_CHANGED_EVENT } from "@/lib/osler/plugins/api";
+import { EXCALIDRAW_PLUGIN_ID, quotaState } from "@/lib/osler/plugins/excalidraw-scene";
+import { sceneIndexTotalBytes } from "@/lib/osler/plugins/excalidraw-data";
+import { readLocal, writeLocal } from "@/lib/osler/local";
+import {
+  ExcalidrawSurface,
+  deleteDrawingScene,
+  type DrawingSaveState,
+  type DrawingSurfaceHandle,
+} from "./plugins/excalidraw-surface";
+
+/** Drawing-plugin gate, by identity only: a community manifest can
+ *  declare any label/path, so nothing here keys off action targets. */
+type DrawingGate = "unknown" | "enabled" | "disabled" | "not-installed" | "admin-off";
 
 /* ── Tracker-style pointer drag primitives ─────────────────────────── */
 
@@ -229,6 +245,38 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   const [tagInput, setTagInput] = React.useState("");
   const [confirmDeleteNote, setConfirmDeleteNote] = React.useState(false);
 
+  // ── Drawing plugin gate (osler.excalidraw, official + first-party) ──
+  // Not installed / guest / load failure = zero effect in Notes: no
+  // split button, no teaser. Discovery is Settings → Plugins only.
+  const [drawingGate, setDrawingGate] = React.useState<DrawingGate>("unknown");
+  const [drawingSaveState, setDrawingSaveState] = React.useState<DrawingSaveState>("saved");
+  const drawingSurfaceRef = React.useRef<DrawingSurfaceHandle | null>(null);
+  React.useEffect(() => {
+    let cancelled = false;
+    const refreshGate = () => {
+      getPluginsState()
+        .then((state) => {
+          if (cancelled) return;
+          if (!state.enabled) { setDrawingGate("admin-off"); return; }
+          const install = state.installs.find((i) =>
+            i.pluginId === EXCALIDRAW_PLUGIN_ID
+            && i.sourceId === "official"
+            && i.manifest?.trust === "first-party");
+          if (!install) { setDrawingGate("not-installed"); return; }
+          setDrawingGate(install.effectiveEnabled ? "enabled" : "disabled");
+        })
+        .catch(() => { if (!cancelled) setDrawingGate("unknown"); });
+    };
+    refreshGate();
+    window.addEventListener(PLUGINS_CHANGED_EVENT, refreshGate);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(PLUGINS_CHANGED_EVENT, refreshGate);
+    };
+  }, []);
+  const drawingEnabled = drawingGate === "enabled";
+  const activeIsDrawing = activeNote?.kind === "drawing";
+
   // ── Drag-to-file state ────────────────────────────────────────────
   const [drag, setDrag] = React.useState<DragInfo | null>(null);
   const lastDragEndedAt = React.useRef(0);
@@ -265,6 +313,17 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
       toast({ title: t("qbank.notes.editor.saveFailedRetry"), variant: "destructive" });
       return;
     }
+    if (activeNote?.kind === "drawing" && drawingEnabled && drawingSurfaceRef.current) {
+      if (!(await drawingSurfaceRef.current.flush())) {
+        haptic("warning");
+        toast({
+          title: t(drawingSaveState === "quota" ? "drawing.quotaSaveFailed"
+            : drawingSaveState === "gone" ? "drawing.pluginGone" : "drawing.saveFailed"),
+          variant: "destructive",
+        });
+        return;
+      }
+    }
     if (!(await flushSave())) {
       haptic("warning");
       toast({ title: t("qbank.notes.editor.saveFailedRetry"), variant: "destructive" });
@@ -273,7 +332,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
     setView("grid");
     setActiveNote(null);
     setConfirmDeleteNote(false);
-  }, [flushSave, setActiveNote, externalChange, t]);
+  }, [flushSave, setActiveNote, externalChange, t, activeNote?.kind, drawingEnabled, drawingSaveState]);
 
   const pushFolder = React.useCallback((id: string) => {
     if (clickGuardedRef.current()) return;
@@ -331,9 +390,55 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
     setView("editor");
   }, [currentFolderId, setActiveNote]);
 
+  const handleCreateDrawing = React.useCallback(async () => {
+    haptic("light");
+    // Quota guidance before creating a page that can never save: the
+    // index total is advisory, the server SUM is the authority.
+    const total = await sceneIndexTotalBytes().catch(() => null);
+    if (total !== null && quotaState(total) === "full") {
+      haptic("warning");
+      toast({ title: t("drawing.quotaFull"), variant: "destructive" });
+      return;
+    }
+    if (total !== null && quotaState(total) === "near") {
+      toast({ title: t("drawing.quotaNear") });
+    }
+    setSelectMode(false);
+    setSelectedIds([]);
+    setConfirmBulkDelete(false);
+    const note = await notesStore.create({
+      kind: "drawing", title: "", body: "", tags: [], folderId: currentFolderId,
+    });
+    setActiveNote(note);
+    setConfirmDeleteNote(false);
+    setView("editor");
+    if (!readLocal("osler-drawing-hint-seen")) {
+      writeLocal("osler-drawing-hint-seen", "1");
+      toast({ title: t("drawing.firstHint") });
+    }
+  }, [currentFolderId, setActiveNote, t]);
+
+  /** Best-effort scene cleanup after a drawing page delete. Failure
+   *  never blocks the delete and is never silent (orphan chunks still
+   *  count toward the 1 MiB quota until uninstall clears them). */
+  const cleanupDrawingScenes = React.useCallback(async (ids: string[]) => {
+    if (!ids.length) return;
+    const results = await Promise.all(ids.map((id) => deleteDrawingScene(id).catch(() => ({ failedKeys: ["scene"] }))));
+    if (results.some((r) => r.failedKeys.length > 0)) {
+      toast({ title: t("drawing.cleanupFailed"), variant: "destructive" });
+    }
+  }, [t]);
+
   const handleDeleteNote = React.useCallback(
     async (id: string) => {
       haptic("warning");
+      const target = allNotesRef.current.find((n) => n.id === id)
+        ?? (activeNote?.id === id ? activeNote : null);
+      // Cancel pending saves first: an in-flight autosave landing after
+      // the tombstone would resurrect the page/scene.
+      if (target?.kind === "drawing" && activeNote?.id === id) {
+        await drawingSurfaceRef.current?.cancelPending();
+      }
       await cancelPendingSave();
       await notesStore.delete(id);
       if (activeNote?.id === id) {
@@ -341,8 +446,9 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
         setActiveNote(null);
         setConfirmDeleteNote(false);
       }
+      if (target?.kind === "drawing") void cleanupDrawingScenes([id]);
     },
-    [activeNote?.id, setActiveNote],
+    [activeNote, setActiveNote, cancelPendingSave, cleanupDrawingScenes],
   );
 
   /** Two-step delete on the note grid (click again within 2.5s). */
@@ -432,10 +538,14 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
 
   const deleteSelected = React.useCallback(async () => {
     haptic("warning");
+    const drawingIds = allNotesRef.current
+      .filter((n) => selectedIds.includes(n.id) && n.kind === "drawing")
+      .map((n) => n.id);
     await notesStore.deleteMany(selectedIds);
     setSelectedIds([]);
     setConfirmBulkDelete(false);
-  }, [selectedIds]);
+    void cleanupDrawingScenes(drawingIds);
+  }, [selectedIds, cleanupDrawingScenes]);
 
   const exportSelected = React.useCallback(() => {
     const picked = allNotes.filter((n) => selectedIds.includes(n.id));
@@ -632,6 +742,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
       const el = e.target as HTMLElement | null;
       if (el?.closest?.("[data-folder-input]")) return;
       if (viewRef.current === "editor") {
+        if (el?.closest?.("[data-drawing-surface]")) return;
         e.preventDefault();
         backToGridRef.current();
         return;
@@ -650,6 +761,29 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, []);
+
+  // Drawing page deleted in another tab/device while open here: cancel
+  // pending saves (autosave must not resurrect it) and leave the editor.
+  const seenActiveRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (view !== "editor" || !activeNote || activeNote.kind !== "drawing") {
+      seenActiveRef.current = null;
+      return;
+    }
+    if (allNotes.some((n) => n.id === activeNote.id)) {
+      seenActiveRef.current = activeNote.id;
+      return;
+    }
+    if (seenActiveRef.current !== activeNote.id || !loaded) return;
+    seenActiveRef.current = null;
+    void (async () => {
+      await drawingSurfaceRef.current?.cancelPending();
+      await cancelPendingSave();
+      setView("grid");
+      setActiveNote(null);
+      toast({ title: t("drawing.deletedElsewhere") });
+    })();
+  }, [view, activeNote, allNotes, loaded, cancelPendingSave, setActiveNote, t]);
 
   // ── Deep links (?note= / ?folder=) — honoured once data lands ─────
   React.useEffect(() => {
@@ -712,6 +846,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   /* ── Editor scene ───────────────────────────────────────────────── */
 
   if (view === "editor" && activeNote) {
+    const drawingSaveFailed = drawingSaveState === "failed" || drawingSaveState === "quota" || drawingSaveState === "gone";
     return (
       <div className="flex-1 min-h-0 flex flex-col w-full p-0 sm:p-4 lg:p-6">
         <div className="flex-1 min-h-0 flex flex-col w-full max-w-6xl sm:mx-auto rounded-none sm:rounded-xl border border-border sm:shadow-e1 overflow-hidden bg-card">
@@ -720,36 +855,105 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
               <ArrowLeft className={cn("size-4", rtl && "rtl-flip-x")} />
               {t("qbank.notes.editor.done")}
             </Button>
-            <span
-              className={cn(
-                "flex items-center gap-1.5 text-2xs text-muted-foreground",
-                saving && "text-warning",
-                saveFailed && "text-destructive",
-              )}
-            >
+            {activeIsDrawing ? (
+              <>
+                <input
+                  aria-label={t("drawing.titlePlaceholder")}
+                  value={activeNote.title}
+                  onChange={(e) => updateActive({ title: e.target.value })}
+                  onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); void backToGrid(); } }}
+                  placeholder={t("drawing.titlePlaceholder")}
+                  disabled={!drawingEnabled}
+                  className="min-w-0 flex-1 bg-transparent text-sm font-semibold outline-none placeholder:text-muted-foreground/60 disabled:opacity-70"
+                />
+                {drawingEnabled && (
+                <span
+                  className={cn(
+                    "flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground",
+                    drawingSaveState === "saving" && "text-warning",
+                    drawingSaveFailed && "text-destructive",
+                  )}
+                  role="status"
+                >
+                  <span
+                    className={cn("size-1.5 rounded-full", drawingSaveFailed ? "bg-destructive" : drawingSaveState === "saving" || drawingSaveState === "loading" ? "bg-warning animate-pulse" : "bg-success")}
+                    aria-hidden
+                  />
+                  {drawingSaveFailed ? (
+                    <button
+                      type="button"
+                      className="max-w-44 truncate underline underline-offset-2 sm:max-w-none"
+                      title={t(drawingSaveState === "quota" ? "drawing.quotaSaveFailed" : drawingSaveState === "gone" ? "drawing.pluginGone" : "drawing.saveFailed")}
+                      onClick={() => { haptic("light"); drawingSurfaceRef.current?.retry(); }}
+                    >
+                      {t(drawingSaveState === "quota" ? "drawing.quotaSaveFailed" : drawingSaveState === "gone" ? "drawing.pluginGone" : "drawing.saveFailed")}
+                    </button>
+                  ) : drawingSaveState === "saving" || drawingSaveState === "loading"
+                    ? t("qbank.notes.editor.saving") : t("qbank.notes.editor.saved")}
+                </span>
+                )}
+              </>
+            ) : (
               <span
-                className={cn("size-1.5 rounded-full", saveFailed ? "bg-destructive" : saving ? "bg-warning animate-pulse" : "bg-success")}
-                aria-hidden
-              />
-              {saveFailed ? (
-                <button type="button" className="underline underline-offset-2" onClick={() => { haptic("light"); retrySave(); }}>
-                  {t("qbank.notes.editor.saveFailedRetry")}
-                </button>
-              ) : saving ? t("qbank.notes.editor.saving") : t("qbank.notes.editor.saved")}
-            </span>
-            <div className="ms-auto flex items-center gap-1">
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => {
-                  haptic("light");
-                  downloadNoteMarkdown(activeNote);
-                }}
-                title={t("qbank.notes.export")}
-                aria-label={t("qbank.notes.export")}
+                className={cn(
+                  "flex items-center gap-1.5 text-2xs text-muted-foreground",
+                  saving && "text-warning",
+                  saveFailed && "text-destructive",
+                )}
               >
-                <Download className="size-4" />
-              </Button>
+                <span
+                  className={cn("size-1.5 rounded-full", saveFailed ? "bg-destructive" : saving ? "bg-warning animate-pulse" : "bg-success")}
+                  aria-hidden
+                />
+                {saveFailed ? (
+                  <button type="button" className="underline underline-offset-2" onClick={() => { haptic("light"); retrySave(); }}>
+                    {t("qbank.notes.editor.saveFailedRetry")}
+                  </button>
+                ) : saving ? t("qbank.notes.editor.saving") : t("qbank.notes.editor.saved")}
+              </span>
+            )}
+            <div className="ms-auto flex items-center gap-1">
+              {activeIsDrawing ? (
+                drawingEnabled && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        title={t("qbank.notes.export")}
+                        aria-label={t("qbank.notes.export")}
+                        onClick={() => haptic("light")}
+                      >
+                        <Download className="size-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onClick={() => void drawingSurfaceRef.current?.exportScene("file")}>
+                        {t("drawing.exportFile")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => void drawingSurfaceRef.current?.exportScene("png")}>
+                        {t("drawing.exportPng")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => void drawingSurfaceRef.current?.exportScene("svg")}>
+                        {t("drawing.exportSvg")}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )
+              ) : (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => {
+                    haptic("light");
+                    downloadNoteMarkdown(activeNote);
+                  }}
+                  title={t("qbank.notes.export")}
+                  aria-label={t("qbank.notes.export")}
+                >
+                  <Download className="size-4" />
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="icon"
@@ -773,38 +977,120 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
               </Button>
             </div>
           </div>
-          <EditorView
-            note={activeNote}
-            conflict={
-              externalChange
-                ? { onLoadNewer: loadExternalChange, onKeepMine: () => void keepMineAsCopy() }
-                : undefined
-            }
-            onUpdate={(patch) => updateActive(patch)}
-            onAddTag={() => {
-              const tag = tagInput.trim();
-              if (!activeNote || !tag || activeNote.tags.includes(tag)) {
-                setTagInput("");
-                return;
+          {activeIsDrawing ? (
+            drawingEnabled ? (
+              <ExcalidrawSurface
+                key={activeNote.id}
+                ref={drawingSurfaceRef}
+                noteId={activeNote.id}
+                title={activeNote.title}
+                onSaveState={setDrawingSaveState}
+                onRequestClose={() => void backToGrid()}
+                onDeletedElsewhere={() => {
+                  setView("grid");
+                  setActiveNote(null);
+                  toast({ title: t("drawing.deletedElsewhere") });
+                }}
+              />
+            ) : (
+              <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+                <PenTool className="size-8 text-muted-foreground" aria-hidden />
+                <p className="font-semibold">
+                  {t(drawingGate === "admin-off" ? "drawing.locked.adminTitle"
+                    : drawingGate === "disabled" ? "drawing.locked.disabledTitle"
+                    : "drawing.locked.notInstalledTitle")}
+                </p>
+                <p className="max-w-md text-sm text-muted-foreground">
+                  {t(drawingGate === "admin-off" ? "drawing.locked.adminBody"
+                    : drawingGate === "disabled" ? "drawing.locked.disabledBody"
+                    : "drawing.locked.notInstalledBody")}
+                </p>
+              </div>
+            )
+          ) : (
+            <EditorView
+              note={activeNote}
+              conflict={
+                externalChange
+                  ? { onLoadNewer: loadExternalChange, onKeepMine: () => void keepMineAsCopy() }
+                  : undefined
               }
-              updateActive({ tags: [...activeNote.tags, tag] });
-              setTagInput("");
-            }}
-            onRemoveTag={(tag) => {
-              if (!activeNote) return;
-              updateActive({ tags: activeNote.tags.filter((x) => x !== tag) });
-            }}
-            tagInput={tagInput}
-            onTagInputChange={setTagInput}
-            folders={folders}
-            wide
-          />
+              onUpdate={(patch) => updateActive(patch)}
+              onAddTag={() => {
+                const tag = tagInput.trim();
+                if (!activeNote || !tag || activeNote.tags.includes(tag)) {
+                  setTagInput("");
+                  return;
+                }
+                updateActive({ tags: [...activeNote.tags, tag] });
+                setTagInput("");
+              }}
+              onRemoveTag={(tag) => {
+                if (!activeNote) return;
+                updateActive({ tags: activeNote.tags.filter((x) => x !== tag) });
+              }}
+              tagInput={tagInput}
+              onTagInputChange={setTagInput}
+              folders={folders}
+              wide
+            />
+          )}
         </div>
       </div>
     );
   }
 
   /* ── Page layers ────────────────────────────────────────────────── */
+
+  /**
+   * New-note button. Only when the drawing plugin is enabled does it
+   * become a split button (primary stays text note; the chevron offers
+   * Note / Drawing) — no third toolbar button, and no trace at all
+   * when the plugin is absent.
+   */
+  const CreateNoteButton = ({ variant, label }: { variant?: "outline"; label?: string }) => {
+    const text = label ?? t("qbank.notes.newNote");
+    if (!drawingEnabled) {
+      return (
+        <Button size="sm" variant={variant} onClick={() => void handleCreate()}>
+          <Plus className="size-3.5" />
+          {text}
+        </Button>
+      );
+    }
+    return (
+      <div className="flex items-center">
+        <Button size="sm" variant={variant} className="rounded-e-none" onClick={() => void handleCreate()}>
+          <Plus className="size-3.5" />
+          {text}
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              size="sm"
+              variant={variant}
+              className="rounded-s-none border-s border-s-background/30 px-1.5"
+              aria-label={t("drawing.splitLabel")}
+              title={t("drawing.splitLabel")}
+              onClick={() => haptic("light")}
+            >
+              <ChevronDown className="size-3.5" aria-hidden />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onClick={() => void handleCreate()}>
+              <NotepadText className="size-3.5 me-2" aria-hidden />
+              {t("drawing.menuNote")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void handleCreateDrawing()}>
+              <PenTool className="size-3.5 me-2" aria-hidden />
+              {t("drawing.menuDrawing")}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    );
+  };
 
   /** Toolbar shared by the root hub, folder pages and the unfiled bucket. */
   const Toolbar = ({
@@ -824,10 +1110,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
           subpages, which have no page header. */}
       {scope !== "root" && (
         <>
-          <Button size="sm" onClick={() => void handleCreate()}>
-            <Plus className="size-3.5" />
-            {t("qbank.notes.newNote")}
-          </Button>
+          <CreateNoteButton />
           {scope !== "unfiled" && (
             <Button
               size="sm"
@@ -1032,6 +1315,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
                   onToggleSelect={() => toggleSelect(n.id)}
                   onDragPointerDown={(e) => beginPress(e, "note", n.id)}
                   dragGhosting={drag?.kind === "note" && drag.item.id === n.id}
+                  drawingLocked={n.kind === "drawing" && !drawingEnabled}
                 />
               </div>
             ))}
@@ -1055,10 +1339,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
             stackActions
             actions={
               <div className="flex items-center gap-2">
-                <Button size="sm" onClick={() => void handleCreate()}>
-                  <Plus className="size-3.5" />
-                  {t("qbank.notes.newNote")}
-                </Button>
+                <CreateNoteButton />
                 <Button
                   size="sm"
                   variant="outline"
@@ -1105,10 +1386,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
                 title={t("qbank.notes.empty.title")}
                 description={t("qbank.notes.empty.body")}
                 actions={
-                  <Button size="sm" onClick={() => void handleCreate()}>
-                    <Plus className="size-3.5 me-1" />
-                    {t("qbank.notes.empty.createFirst")}
-                  </Button>
+                  <CreateNoteButton label={t("qbank.notes.empty.createFirst")} />
                 }
               />
             </div>
@@ -1168,10 +1446,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
                 title={t("notes.page.emptyFolder.title")}
                 description={t("notes.page.emptyFolder.body")}
                 actions={
-                  <Button size="sm" variant="outline" onClick={() => void handleCreate()}>
-                    <Plus className="size-3.5 me-1" />
-                    {t("qbank.notes.newNote")}
-                  </Button>
+                  <CreateNoteButton variant="outline" />
                 }
               />
             </div>
@@ -1211,10 +1486,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
                 title={t("notes.page.emptyFolder.title")}
                 description={t("notes.page.emptyFolder.body")}
                 actions={
-                  <Button size="sm" variant="outline" onClick={() => void handleCreate()}>
-                    <Plus className="size-3.5 me-1" />
-                    {t("qbank.notes.newNote")}
-                  </Button>
+                  <CreateNoteButton variant="outline" />
                 }
               />
             </div>

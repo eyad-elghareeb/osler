@@ -2902,6 +2902,14 @@ export const achievements = {
 
 export interface NoteRecord {
   id: string;
+  /** Page kind. Absent/"text" = markdown note; "drawing" = an
+   *  Excalidraw sketch page (osler.excalidraw plugin). The scene itself
+   *  is NOT here: it lives in plugin.data on the student's account, so
+   *  sync/backup/P2P carry only this marker + title/folder/tags, and
+   *  uninstalling the plugin deletes the drawings. `body` stays empty
+   *  for drawings — a scene in the body would survive uninstall and
+   *  leak into search/zip/sync. */
+  kind?: "text" | "drawing";
   title: string;
   body: string; // markdown source
   tags: string[];
@@ -3387,6 +3395,7 @@ export const notes = {
     const now = Date.now();
     const note: NoteRecord = {
       id: partial.id ?? randomId(),
+      kind: partial.kind === "drawing" ? "drawing" : undefined,
       title: partial.title ?? "Untitled note",
       body: partial.body ?? "",
       tags: partial.tags ?? [],
