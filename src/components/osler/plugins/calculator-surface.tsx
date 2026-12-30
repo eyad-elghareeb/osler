@@ -162,10 +162,12 @@ export function CalculatorSurface({
       className="relative w-full select-none outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-[10%]"
       style={{ aspectRatio: `${CALCULATOR_BODY.width} / ${CALCULATOR_BODY.height}` }}
     >
-          artwork with key hit-areas; next/image would re-encode it. */}
+      {/* Measured artwork with key hit-areas; plain img, no re-encode. */}
+      {/* img-eager-ok: the body is the surface; it paints with the first frame */}
       <img
         src={CALCULATOR_BODY_URL}
         alt=""
+        decoding="async"
         draggable={false}
         className="absolute inset-0 h-full w-full"
       />
@@ -173,22 +175,24 @@ export function CalculatorSurface({
         ref={canvasRef}
         width={CALCULATOR_LCD.canvasWidth}
         height={CALCULATOR_LCD.canvasHeight}
-        className="absolute rounded-[3px]"
+        className="absolute"
         style={{
           left: CALCULATOR_LCD.left,
           top: CALCULATOR_LCD.top,
           width: CALCULATOR_LCD.width,
           height: CALCULATOR_LCD.height,
+          borderRadius: 3,
         }}
       />
       <div
         aria-hidden
-        className="pointer-events-none absolute rounded-[3px]"
+        className="pointer-events-none absolute"
         style={{
           left: CALCULATOR_LCD.left,
           top: CALCULATOR_LCD.top,
           width: CALCULATOR_LCD.width,
           height: CALCULATOR_LCD.height,
+          borderRadius: 3,
           boxShadow:
             "inset 0 0 0 1px rgba(20,30,22,.22), inset 0 2px 6px rgba(20,30,22,.20), inset 0 -1px 3px rgba(255,255,255,.25)",
           background:

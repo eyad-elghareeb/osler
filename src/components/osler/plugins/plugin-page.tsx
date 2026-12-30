@@ -54,7 +54,8 @@ export function PluginPageView() {
   if (pluginId === CALCULATOR_PLUGIN_ID && calculatorInstall) {
     return (
       <div className="flex flex-1 min-h-0 items-start justify-center overflow-y-auto p-4">
-        <div className="w-full max-w-[min(380px,92vw)] drop-shadow-[0_24px_40px_rgba(0,0,0,.45)]">
+        <div className="w-full drop-shadow-[0_24px_40px_rgba(0,0,0,.45)]"
+          style={{ maxWidth: "min(380px, 92vw, calc((100dvh - 190px) / 1.9))" }}>
           <CalculatorSurface settings={calculatorInstall.settings} autoFocus />
         </div>
       </div>
