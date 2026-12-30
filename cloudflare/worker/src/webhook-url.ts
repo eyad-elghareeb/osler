@@ -161,6 +161,11 @@ export function validWebhookUrl(raw: string): Verdict {
   let url: URL;
   try { url = new URL(raw); } catch { return { ok: false, reason: "Webhook URL is invalid" }; }
   if (url.protocol !== "https:") return { ok: false, reason: "Webhook URL must use https" };
+  // No credentials in the URL: they would be stored plaintext and
+  // listed back to the owner, and https://expected@evil reads as the
+  // expected host while delivering elsewhere. The HMAC signing
+  // secret is the authentication (same rule as the AI gateway base).
+  if (url.username || url.password) return { ok: false, reason: "Webhook URL must not carry credentials" };
   // A trailing dot is the same DNS name ("localhost." resolves exactly
   // where "localhost" does, and "printer.local." is still mDNS space), so
   // the name checks run on the undotted form or they check a spelling the
