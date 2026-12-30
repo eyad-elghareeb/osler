@@ -142,3 +142,67 @@ export function formatClock(ms: number): string {
   const seconds = totalSeconds % 60;
   return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
+
+/**
+ * Apply changed settings to the live timer. An untouched phase takes the
+ * new full duration; a phase in progress keeps its elapsed fraction, so
+ * doubling focus from 25 to 50 halfway through leaves 25 minutes, not a
+ * progress bar that jumps backwards. The cycle count is clamped into
+ * the new set size.
+ */
+export function reconcileSettings(
+  state: PomodoroState,
+  previous: PomodoroSettings,
+  next: PomodoroSettings,
+  now: number,
+): PomodoroState {
+  const oldDuration = phaseDurationMs(state.phase, previous);
+  const newDuration = phaseDurationMs(state.phase, next);
+  const remaining = remainingAt(state, now);
+  const fraction = oldDuration > 0 ? Math.min(1, Math.max(0, remaining / oldDuration)) : 1;
+  const nextRemaining = Math.round(newDuration * fraction);
+  return {
+    ...state,
+    cycle: Math.min(Math.max(0, state.cycle), next.cyclesBeforeLong),
+    endsAt: state.running ? now + nextRemaining : null,
+    remainingMs: nextRemaining,
+  };
+}
+
+/**
+ * Persisted state is device-local input, not a trusted shape: a NaN end,
+ * a negative remaining or a remaining longer than the phase itself must
+ * not strand the widget showing a clock that never ends.
+ */
+export function sanitizeState(
+  raw: Partial<PomodoroState> | null | undefined,
+  settings: PomodoroSettings,
+  now: number,
+): PomodoroState {
+  if (!raw || !["focus", "break", "longBreak"].includes(String(raw.phase))) {
+    return idleState(settings);
+  }
+  const phase = raw.phase as PomodoroPhase;
+  const duration = phaseDurationMs(phase, settings);
+  const cycle = typeof raw.cycle === "number" && Number.isFinite(raw.cycle)
+    ? Math.min(settings.cyclesBeforeLong, Math.max(0, Math.floor(raw.cycle)))
+    : 0;
+  const endsAt = typeof raw.endsAt === "number" && Number.isFinite(raw.endsAt) ? raw.endsAt : null;
+  const running = raw.running === true && endsAt !== null;
+  let remainingMs = typeof raw.remainingMs === "number" && Number.isFinite(raw.remainingMs)
+    ? raw.remainingMs
+    : duration;
+  if (remainingMs <= 0 || remainingMs > duration) remainingMs = duration;
+  return settle(
+    { phase, cycle, running, endsAt: running ? endsAt : null, remainingMs },
+    settings,
+    now,
+  ).state;
+}
+
+/** Pill drag slop: movement within this is a tap that opens the panel. */
+export const POMODORO_DRAG_SLOP_PX = 6;
+
+export function isDragDistance(x0: number, y0: number, x1: number, y1: number): boolean {
+  return Math.hypot(x1 - x0, y1 - y0) > POMODORO_DRAG_SLOP_PX;
+}
