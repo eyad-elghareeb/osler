@@ -285,6 +285,30 @@ describe("push, flags, social, cohort creation", () => {
     expect(row.summary).toBe(summary);
   });
 
+  it("identical approval requests dedupe and pending approvals per token are capped", async () => {
+    // A token may call 240/min: without dedupe + a pending cap it can
+    // bury the human's approval list (and D1) under parked rows.
+    const base = {
+      tokenId: "tok-flood", userId: "admin-a", tool: "delete_announcement",
+      summary: "Delete announcement", cohortId: "batch-a", semesterId: null,
+    };
+    const first = await createApproval(db(), { ...base, args: { id: "ann-flood-0" } });
+    const again = await createApproval(db(), { ...base, args: { id: "ann-flood-0" } });
+    expect(again.id).toBe(first.id);
+    for (let i = 1; i < 20; i += 1) {
+      await createApproval(db(), { ...base, args: { id: `ann-flood-${i}` } });
+    }
+    await expect(createApproval(db(), { ...base, args: { id: "ann-flood-20" } }))
+      .rejects.toThrow(/pending approval limit/i);
+    // The identical request still resolves to its parked row at the cap.
+    const atCap = await createApproval(db(), { ...base, args: { id: "ann-flood-0" } });
+    expect(atCap.id).toBe(first.id);
+    const rows = await db().prepare(
+      "SELECT COUNT(*) AS n FROM mcp_approvals WHERE token_id = 'tok-flood' AND status = 'pending'",
+    ).first();
+    expect(Number(rows.n)).toBe(20);
+  });
+
   it("question flags list is scoped; settings update is instance-door only", async () => {
     const ctx = makeCtx();
     const list = await callRaw(ctx, "list_question_flags", {});
