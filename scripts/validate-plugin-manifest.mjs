@@ -145,6 +145,15 @@ export function validateManifest(m) {
       if (kind === "link") target = httpsUrl(entry.target, `contributes.actions[${i}].target`, errors);
       else if (typeof entry.target === "string") target = entry.target.trim().slice(0, 2048);
       if ((kind === "page" || kind === "webhook") && !target) errors.push(`contributes.actions[${i}].target is required for kind ${kind}`);
+      if (kind === "widget" && entry.slot !== "floating.widgets") {
+        errors.push(`contributes.actions[${i}] is a widget and must use the floating.widgets slot`);
+      }
+      if (kind === "widget" && target !== "pomodoro") {
+        errors.push(`contributes.actions[${i}].target must name a host widget (pomodoro)`);
+      }
+      if (kind === "widget" && !id.startsWith("osler.")) {
+        errors.push(`contributes.actions[${i}] is a widget; host widgets are reserved for official osler.* plugins`);
+      }
       if (kind === "link" && target && !hostDeclared(target, domains)) {
         errors.push(`contributes.actions[${i}].target host ${new URL(target).hostname} is not a declared network domain`);
       }

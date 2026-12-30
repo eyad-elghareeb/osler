@@ -452,6 +452,13 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
         if (kind === "widget" && target !== "pomodoro") {
           errors.push(`contributes.actions[${i}].target must name a host widget (pomodoro)`);
         }
+        // Host widgets are Osler UI, not a community surface: a
+        // community manifest naming one would put a first-party timer
+        // behind a third-party consent card. Official plugins are
+        // built in and never pass through an external source.
+        if (kind === "widget" && !id.startsWith("osler.")) {
+          errors.push(`contributes.actions[${i}] is a widget; host widgets are reserved for official osler.* plugins`);
+        }
         if ((kind === "page" || kind === "webhook") && !target) {
           errors.push(`contributes.actions[${i}].target is required for kind ${kind}`);
         }
