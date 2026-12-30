@@ -1465,7 +1465,7 @@ function MobileArticleRow({
           lang={a.lang ?? undefined}
           onClick={() => onOpenArticle(a.file)}
           aria-current={a.file === activeFile ? "true" : undefined}
-          className={cn("block w-full truncate text-sm font-medium text-start after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40", a.lang === "ar" && "osler-ar-text")}
+          className={cn("block w-full truncate text-sm font-medium text-start osler-stretched-link after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40", a.lang === "ar" && "osler-ar-text")}
           title={a.title}
         >
           {a.title}

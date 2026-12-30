@@ -1774,6 +1774,24 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
     width: max(100%, 44px);
     height: max(100%, 44px);
   }
+  /* Stretched-link card buttons (.osler-stretched-link) already own
+   * the whole card through their ::after inset-0. The halo above is
+   * unlayered, so it outranked Tailwind's layered after: utilities
+   * and collapsed that hit area to a 44px band around the title —
+   * most of every QBank/Library card was dead to touch, and taps
+   * only landed when they hit the title (Eyad, 2026-12-30). The
+   * button also goes back to static so inset-0 anchors to the card,
+   * not to the title. */
+  button.osler-stretched-link {
+    position: static;
+  }
+  button.osler-stretched-link::after {
+    top: 0;
+    left: 0;
+    translate: none;
+    width: auto;
+    height: auto;
+  }
   input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
   select,
   textarea {
