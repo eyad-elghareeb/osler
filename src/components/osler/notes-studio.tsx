@@ -922,7 +922,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
               variant), which painted a solid band over
               Excalidraw's toolbar. The phone bar's material is a
               separate sm:hidden layer instead. */}
-          <div className="osler-wco-bar osler-titlebar-safe-x pointer-events-none relative z-30 order-first flex h-11 shrink-0 items-center justify-between gap-2 px-2 sm:absolute sm:inset-x-0 sm:top-0 sm:h-auto sm:px-3 sm:pt-[calc(0.75rem+var(--osler-top-inset,0px))]">
+          <div className="pointer-events-none relative z-30 order-first flex h-11 shrink-0 items-center justify-between gap-2 px-2 sm:absolute sm:inset-x-0 sm:top-0 sm:h-auto sm:px-3 sm:pt-3">
             <div aria-hidden className="absolute inset-0 border-b border-border bg-popover/90 backdrop-blur-md sm:hidden" />
             <div className={cn("pointer-events-auto relative flex min-w-0 items-center gap-1", !rtl && "sm:ms-13", "sm:min-h-11 sm:rounded-full sm:border sm:border-border sm:bg-popover/90 sm:px-1.5 sm:py-1 sm:text-popover-foreground sm:shadow-e2 sm:backdrop-blur-md")}>
               <Button
