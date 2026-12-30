@@ -100,12 +100,11 @@ function measuredInset(cssValue: string): number {
 function clampGeometry(g: Geometry): Geometry {
   const margin = 8;
   const immersive = document.querySelector("[data-immersive]") !== null;
-  const topReserve = window.innerWidth < 768 && !immersive
-    ? measuredInset("var(--osler-top-inset, 0px)")
-      + cssPxVar("--osler-mobile-header-h", 105)
-      + margin
-    : margin;
-  const bottomReserve = cssPxVar("--osler-pinned-bottom", 0);
+  const topReserve = margin + measuredInset("var(--osler-top-inset, 0px)")
+    + (window.innerWidth < 768 && !immersive
+      ? cssPxVar("--osler-mobile-header-h", 105)
+      : 0);
+  const bottomReserve = measuredInset("var(--osler-float-bottom, 0px)");
   const leftReserve = margin + measuredInset("env(safe-area-inset-left, 0px)");
   const rightReserve = margin + measuredInset("env(safe-area-inset-right, 0px)");
   const availableHeight =
@@ -176,7 +175,7 @@ export function CalculatorWidget() {
       x: window.innerWidth - width - 16,
       // Rest just above whatever owns the bottom edge (the phone tab
       // capsule, a quiz action bar), never on top of it.
-      y: window.innerHeight - width * ASPECT - cssPxVar("--osler-pinned-bottom", 0) - 16,
+      y: window.innerHeight - width * ASPECT - measuredInset("var(--osler-float-bottom, 0px)") - 16,
     });
   }, []);
 
