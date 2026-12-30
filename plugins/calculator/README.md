@@ -16,6 +16,16 @@ and local law allow it) and what is not legitimate.
 - `src/calculator.ts` — emulator core wiring, firmware inspection,
   settings, key data. `src/calculator-copy.ts` — result/expression
   copy extraction.
+- `src/cover-reference.tsx` — the reference data printed inside the
+  sliding cover (40 scientific constants for SHIFT+7 CONST, 40 unit
+  conversions for SHIFT+8 CONV, reset/contrast/mode key sequences),
+  shown only on the full calculator page from the BookOpen pill.
+  Provenance: Eyad supplied a retailer photo of the cover on
+  2026-12-31; that photo and Casio's cover artwork/layout are not
+  bundled, hotlinked or reproduced — the facts are recreated as
+  native Osler UI in Osler's own layout and were cross-checked
+  against the fx-991ES PLUS user manual. No Casio logo/trademark
+  artwork.
 - `src/surface.tsx` — calculator page/floating surface;
   `src/widget.tsx` — floating button + window; `src/install.ts` —
   install gate; `src/settings.tsx` — firmware section of the plugin

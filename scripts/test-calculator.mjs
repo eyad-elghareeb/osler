@@ -11,7 +11,7 @@
  * focus ring around the body and the body artwork has no grey wedges
  * outside the LCD frame corners.
  */
-const CLAIM = "runs: the bundled calculator settings, synthetic firmware inspection, key data, copy extraction and display frame stabilizer for the inputs asserted below; reads: the calculator surface source carries no focus ring around the body and the body artwork has no grey wedges outside the LCD frame corners";
+const CLAIM = "runs: the bundled calculator settings, synthetic firmware inspection, key data, copy extraction and display frame stabilizer for the inputs asserted below; reads: the calculator surface source carries no focus ring around the body, the body artwork has no grey wedges outside the LCD frame corners, and the cover reference renders only on the full page with no bundled or hotlinked cover photo";
 import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
@@ -125,6 +125,21 @@ if (!pluginPage.includes("CALCULATOR_PILL_BUTTON") || pluginPage.includes("botto
 }
 if (!pluginPage.includes("pt-14") || !pluginPage.includes("pb-[calc(0.5rem+var(--osler-bottom-inset,0px))]")) {
   failures.push("calculator page chrome bands missing; frame can overlap pills");
+}
+// The cover reference (constants/conversions/quick keys from inside
+// the sliding cover) belongs to the full page only: the floating
+// widget must not grow it, and the retailer cover photo Eyad
+// supplied is never bundled or hotlinked — facts only, own layout.
+const coverReference = readFileSync("plugins/calculator/src/cover-reference.tsx", "utf8");
+const widget = readFileSync("plugins/calculator/src/widget.tsx", "utf8");
+if (!pluginPage.includes("CalculatorCoverReference") || !pluginPage.includes('t("sciCalc.cover")')) {
+  failures.push("calculator page has no cover-reference toggle/panel");
+}
+if (widget.includes("CoverReference") || widget.includes("sciCalc.cover")) {
+  failures.push("floating widget carries the cover reference; it is full-page only");
+}
+if (/joyroombd|https?:\/\//.test(coverReference)) {
+  failures.push("cover reference bundles or hotlinks an external cover image");
 }
 
 // Frame swap is atomic: a wholesale switch (SHIFT+9 clear menu) must

@@ -8,7 +8,8 @@
 
 import * as React from "react";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, Blocks, Calculator as CalculatorIcon, Loader2 } from "lucide-react";
+import { ArrowLeft, Blocks, BookOpen, Calculator as CalculatorIcon, Loader2 } from "lucide-react";
+import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -26,6 +27,7 @@ import {
 } from "@plugins/calculator/src/surface";
 import { useCalculatorInstall } from "@plugins/calculator/src/install";
 import { openCalculatorWidget } from "@plugins/calculator/src/widget";
+import { CalculatorCoverReference } from "@plugins/calculator/src/cover-reference";
 import { setImmersiveMode } from "@/components/osler/immersive-mode";
 
 /**
@@ -80,10 +82,26 @@ function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
   const { t, rtl } = useI18n();
   const { navigate } = useOslerRouter();
   const immersive = useCalculatorImmersive();
+  const reduceMotion = useReducedMotion() ?? false;
+  // The cover reference (constants / conversions / quick keys printed
+  // inside the sliding cover) is a full-page extra: default closed so
+  // the body keeps its fullscreen fit, a side panel beside the body
+  // on wide screens, an overlay sheet on phone/tablet portrait. The
+  // floating widget never gets it.
+  const [coverOpen, setCoverOpen] = React.useState(false);
+  const bodyWrapRef = React.useRef<HTMLDivElement>(null);
+  const closeCover = React.useCallback(() => {
+    setCoverOpen(false);
+    // Hand keyboard focus back to the calculator body so physical-key
+    // entry works again immediately after closing the reference.
+    bodyWrapRef.current
+      ?.querySelector<HTMLElement>('[role="application"]')
+      ?.focus();
+  }, []);
   return (
     <div
       className={cn(
-        "relative flex min-h-0 flex-1 items-center justify-center overflow-hidden px-2 pt-14 [container-type:size]",
+        "relative flex min-h-0 flex-1 items-stretch justify-center gap-3 overflow-hidden px-2 pt-14",
         // Chrome band: the pill clusters (top) live in a reserved
         // padding band, and the body fit uses the container content
         // box, so the frame can never slide under the chrome at any
@@ -106,9 +124,48 @@ function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
         immersive && "md:pt-[calc(3.5rem+var(--osler-top-inset,0px))]",
       )}
     >
-      <div className="osler-calculator-page-body drop-shadow-[0_24px_40px_rgba(0,0,0,.45)] [container-type:inline-size]">
-        <CalculatorSurface settings={settings} autoFocus chrome="none" />
+      {/* The fit container is the body's own flex cell, not the whole
+          page: closed, it is the full content box (the fullscreen fit
+          is unchanged); open on a wide screen, the reference panel
+          takes its column and the body refits into what remains
+          instead of sliding under the panel or the LCD. */}
+      <div
+        ref={bodyWrapRef}
+        className="flex min-w-0 flex-1 items-center justify-center [container-type:size]"
+      >
+        <div className="osler-calculator-page-body drop-shadow-[0_24px_40px_rgba(0,0,0,.45)] [container-type:inline-size]">
+          <CalculatorSurface settings={settings} autoFocus chrome="none" />
+        </div>
       </div>
+      <AnimatePresence>
+        {coverOpen ? (
+          <Motion.div
+            key="calculator-cover-reference"
+            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
+            transition={{ duration: reduceMotion ? 0 : 0.22 }}
+            className={cn(
+              // Phone / tablet portrait: an overlay sheet below the
+              // pill chrome band, inside the safe areas, scrolling
+              // its own content — the body behind it never resizes.
+              "absolute top-14 bottom-[calc(0.5rem+var(--osler-bottom-inset,0px))] z-30",
+              "left-[calc(0.5rem+env(safe-area-inset-left,0px))]",
+              "right-[calc(0.5rem+env(safe-area-inset-right,0px))]",
+              immersive && "md:top-[calc(3.5rem+var(--osler-top-inset,0px))]",
+              // Wide screens: a real side column beside the body
+              // (reading-end side in both directions), capped so the
+              // body keeps a usable width next to it.
+              "min-[1024px]:static min-[1024px]:z-auto min-[1024px]:w-[min(400px,38vw)] min-[1024px]:shrink-0",
+            )}
+          >
+            <CalculatorCoverReference
+              onClose={closeCover}
+              className="h-full w-full"
+            />
+          </Motion.div>
+        ) : null}
+      </AnimatePresence>
       <div
         className={cn(
           // Inline offset folds the landscape notch inset on the
@@ -145,6 +202,23 @@ function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
           immersive && "md:top-[calc(0.5rem+var(--osler-top-inset,0px))]",
         )}
       >
+        <button
+          type="button"
+          aria-label={t("sciCalc.cover")}
+          title={t("sciCalc.cover")}
+          aria-expanded={coverOpen}
+          onClick={() => {
+            haptic("light");
+            if (coverOpen) closeCover();
+            else setCoverOpen(true);
+          }}
+          className={cn(
+            CALCULATOR_PILL_BUTTON,
+            coverOpen && "bg-primary text-primary-foreground hover:bg-primary",
+          )}
+        >
+          <BookOpen className="size-4" />
+        </button>
         <CalculatorActionButtons
           settings={settings}
           buttonClassName={CALCULATOR_PILL_BUTTON}
