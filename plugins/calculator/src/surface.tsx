@@ -234,12 +234,12 @@ export function CalculatorSurface({
       className="osler-calculator-surface relative w-full select-none overflow-hidden outline-none"
       style={{
         aspectRatio: `${CALCULATOR_BODY.width} / ${CALCULATOR_BODY.height}`,
-        // Clip to the artwork's own corner silhouette (measured from
-        // body.png alpha: top corners ~51x36px, bottom ~62x76px of
-        // 548x1041). A uniform rounded-[10%] never matched — its
-        // vertical radius is 10% of the tall body — and without
-        // overflow-hidden nothing clipped the square image corners.
-        borderRadius: "9.3% 9.3% 11.3% 11.3% / 3.5% 3.5% 7.3% 7.3%",
+        // One corner silhouette on all four corners: the artwork's
+        // bottom radius (~62x76px of 548x1041) applied to the top
+        // too, per Eyad — the artwork's own top corners (~51x36px)
+        // looked squarer than the bottom. overflow-hidden clips the
+        // square image corners to this shape.
+        borderRadius: "11.3% / 7.3%",
       }}
     >
       {/* Measured artwork with key hit-areas; plain img, no re-encode.
@@ -254,6 +254,23 @@ export function CalculatorSurface({
         draggable={false}
         data-lightbox="false"
         className="pointer-events-none absolute inset-0 h-full w-full"
+      />
+      {/* The LCD's black frame, drawn in CSS over the artwork's own
+          frame (measured bbox x42-504, y44-247 of 548x1041, corner
+          radius ~14px). The artwork frame alone kept showing pale
+          wedges outside its rounded corners on device, so the frame
+          is repainted here and covers whatever the artwork carries
+          underneath; the paper canvas sits inside it. */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute bg-black"
+        style={{
+          left: "7.6642%",
+          top: "4.2267%",
+          width: "84.6715%",
+          height: "19.5005%",
+          borderRadius: "2.55cqw",
+        }}
       />
       {/* LCD paper corner radius is ~5px of the 548px artwork, so it
           scales with the body (cqw = body width): a fixed 3px radius
