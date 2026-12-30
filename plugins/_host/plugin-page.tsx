@@ -73,7 +73,8 @@ const CALCULATOR_PILL_BUTTON =
  * artwork is never upscaled into mush on huge screens. No scrolling
  * ever: the whole body, LCD to equals key, is always on screen.
  * Chrome is two small floating pill clusters in the margin (back at
- * the start corner, copy/insert at the end corner), clear of the LCD.
+ * the start corner, copy/insert/float at the end corner), clear of
+ * the LCD.
  */
 function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
   const { t, rtl } = useI18n();
@@ -83,15 +84,16 @@ function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
     <div
       className={cn(
         "relative flex min-h-0 flex-1 items-center justify-center overflow-hidden px-2 pt-14 [container-type:size]",
-        // Chrome bands: the pill clusters (top) and the floating
-        // button (bottom) live in reserved padding bands, and the
-        // body fit uses the container content box, so the frame can
-        // never slide under the chrome at any size or rotation —
-        // width-constrained phones used to overlap the top corners.
-        // Bottom safe area is this page's to own in every form factor
-        // (the capsule is hidden while immersive, and no in-flow bar
-        // sits under the body on desktop).
-        "pb-[calc(4.75rem+var(--osler-bottom-inset,0px))]",
+        // Chrome band: the pill clusters (top) live in a reserved
+        // padding band, and the body fit uses the container content
+        // box, so the frame can never slide under the chrome at any
+        // size or rotation — width-constrained phones used to overlap
+        // the top corners. The bottom is just the safe area plus the
+        // same 8px gutter as the sides: this page owns the bottom
+        // inset in every form factor (the capsule is hidden while
+        // immersive, and no in-flow bar sits under the body on
+        // desktop).
+        "pb-[calc(0.5rem+var(--osler-bottom-inset,0px))]",
         // Inline safe areas (landscape notch): the body centers in the
         // safe box, not the physical one. env() insets are physical,
         // so the logical sides swap under RTL.
@@ -147,22 +149,23 @@ function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
           settings={settings}
           buttonClassName={CALCULATOR_PILL_BUTTON}
         />
+        {/* Pop the same calculator out into the draggable floating
+            widget without leaving the page. It sits in this cluster,
+            directly beside the copy button and in the same pill
+            style, not as a separate labelled button at the bottom. */}
+        <button
+          type="button"
+          aria-label={t("sciCalc.float")}
+          title={t("sciCalc.float")}
+          onClick={() => {
+            haptic("light");
+            openCalculatorWidget();
+          }}
+          className={CALCULATOR_PILL_BUTTON}
+        >
+          <CalculatorIcon className="size-4" />
+        </button>
       </div>
-      {/* Floating button: pop the same calculator out into the
-          draggable floating widget without leaving the page. */}
-      <button
-        type="button"
-        aria-label={t("sciCalc.float")}
-        title={t("sciCalc.float")}
-        onClick={() => {
-          haptic("light");
-          openCalculatorWidget();
-        }}
-        className="osler-touch-halo absolute end-4 bottom-[calc(1rem+var(--osler-bottom-inset,0px))] z-20 flex h-11 items-center gap-2 rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground shadow-e2 transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
-      >
-        <CalculatorIcon className="size-4" />
-        {t("sciCalc.float")}
-      </button>
     </div>
   );
 }

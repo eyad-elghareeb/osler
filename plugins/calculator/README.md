@@ -4,6 +4,10 @@ fx-991ES PLUS running its original firmware in the browser. The
 student supplies their own firmware file once in the plugin settings;
 it stays in that browser only and is deleted on uninstall. The
 firmware is never bundled in this folder or the ZIP.
+[`FIRMWARE.md`](FIRMWARE.md) explains, in Arabic and English, the
+legitimate ways to obtain that file (a dump of your own calculator,
+or extraction from a licensed official emulator where its licence
+and local law allow it) and what is not legitimate.
 
 - `manifest.json` — the installable package root and single source of
   truth (see `../README.md`): widget/context-menu/settings actions,

@@ -5,13 +5,17 @@
  * CLAIM: runs: the bundled calculator.ts settings clamping, firmware
  * inspection (synthetic images only — never a real ROM) and key data,
  * plus calculator-copy.ts BCD/expression extraction from synthetic RAM,
- * return the values asserted below; reads: the calculator surface source
- * carries no focus ring around the body.
+ * return the values asserted below, and the display stabilizer swaps
+ * frames directly (no old/new overlap) while holding a rapidly
+ * toggling cursor; reads: the calculator surface source carries no
+ * focus ring around the body and the body artwork has no grey wedges
+ * outside the LCD frame corners.
  */
-const CLAIM = "runs: the bundled calculator settings, synthetic firmware inspection, key data and copy extraction for the inputs asserted below; reads: the calculator surface source carries no focus ring around the body";
+const CLAIM = "runs: the bundled calculator settings, synthetic firmware inspection, key data, copy extraction and display frame stabilizer for the inputs asserted below; reads: the calculator surface source carries no focus ring around the body and the body artwork has no grey wedges outside the LCD frame corners";
 import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
+import { PNG } from "pngjs";
 
 const OUT = "out/.calculator.cjs";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -99,8 +103,72 @@ const pluginPage = readFileSync("plugins/_host/plugin-page.tsx", "utf8");
 if (!pluginPage.includes("openCalculatorWidget()") || !pluginPage.includes('t("sciCalc.float")')) {
   failures.push("calculator page has no floating button opening the widget");
 }
-if (!pluginPage.includes("pt-14") || !pluginPage.includes("pb-[calc(4.75rem+var(--osler-bottom-inset,0px))]")) {
-  failures.push("calculator page chrome bands missing; frame can overlap pills/floating button");
+// The float button lives in the top-end pill cluster beside copy, in
+// the same pill style — not as a separate labelled bottom button, so
+// the bottom band is only the safe-area gutter.
+if (!pluginPage.includes("CALCULATOR_PILL_BUTTON") || pluginPage.includes("bottom-[calc(1rem")) {
+  failures.push("calculator float button is not a pill beside the copy button");
+}
+if (!pluginPage.includes("pt-14") || !pluginPage.includes("pb-[calc(0.5rem+var(--osler-bottom-inset,0px))]")) {
+  failures.push("calculator page chrome bands missing; frame can overlap pills");
+}
+
+// Frame swap is atomic: a wholesale switch (SHIFT+9 clear menu) must
+// present only the new frame in the same update — the old frame's
+// steady dots are not held over it. Only a rapidly toggling dot (the
+// text cursor) is held steady; a slow blink is not.
+{
+  const stab = new C.CalculatorDisplayStabilizer();
+  const frameA = new Uint8Array(512); frameA[16] = 0xff; frameA[17] = 0xf0;
+  const frameB = new Uint8Array(512); frameB[64] = 0x0f; frameB[65] = 0xff;
+  stab.update(frameA, 1000);
+  eq(stab.disp[16], 0xff, "frame A presented");
+  stab.update(frameA, 1016);
+  stab.update(frameB, 1032);
+  eq(stab.disp[16], 0, "frame A dots gone in the swap update, no overlap");
+  eq(stab.disp[17], 0, "frame A second byte gone in the swap update");
+  eq(stab.disp[64], 0x0f, "frame B presented in the swap update");
+  // Cursor: one dot toggling every few ms stays presented through its
+  // off phases once the rapid toggling is established.
+  const cursorOn = new Uint8Array(frameB); cursorOn[100] = 0x80;
+  let now = 2000;
+  for (let i = 0; i < 8; i += 1) {
+    stab.update(cursorOn, now); now += 4;
+    stab.update(frameB, now); now += 4;
+  }
+  eq(stab.disp[100], 0x80, "rapidly toggling cursor held steady");
+  // Slow blink: transitions far apart are a genuine off, not held.
+  const blink = new C.CalculatorDisplayStabilizer();
+  const blinkOn = new Uint8Array(512); blinkOn[100] = 0x80;
+  blink.update(blinkOn, 1000);
+  blink.update(new Uint8Array(512), 2000);
+  eq(blink.disp[100], 0, "slowly blinking dot not held");
+  blink.reset();
+  eq(blink.disp[100], 0, "reset clears the presented frame");
+}
+
+// Artwork corners: the LCD frame's rounded corners must sit on the
+// body colour, not on the neutral-grey square fill the artwork once
+// carried outside the black frame (grey wedges at all four corners),
+// and the body's own outer corners stay transparent.
+{
+  const body = PNG.sync.read(readFileSync("public/assets/calculator/body.png"));
+  eq(body.width, C.CALCULATOR_BODY.width, "body artwork width");
+  eq(body.height, C.CALCULATOR_BODY.height, "body artwork height");
+  let wedges = 0;
+  for (const [x0, x1, y0, y1] of [[42, 63, 44, 65], [485, 505, 44, 65], [42, 63, 227, 248], [485, 505, 227, 248]]) {
+    for (let y = y0; y < y1; y += 1) {
+      for (let x = x0; x < x1; x += 1) {
+        const i = (y * body.width + x) * 4;
+        const [r, g, b, a] = [body.data[i], body.data[i + 1], body.data[i + 2], body.data[i + 3]];
+        if (a > 200 && r === g && g === b && r > 20) wedges += 1;
+      }
+    }
+  }
+  eq(wedges, 0, "no grey wedges outside the LCD frame corners");
+  for (const [x, y] of [[0, 0], [body.width - 1, 0], [0, body.height - 1], [body.width - 1, body.height - 1]]) {
+    eq(body.data[(y * body.width + x) * 4 + 3], 0, `body outer corner ${x},${y} transparent`);
+  }
 }
 
 if (failures.length) {

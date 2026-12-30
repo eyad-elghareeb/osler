@@ -12,6 +12,7 @@ import {
   SquareKanban,
   NotebookPen,
   Blocks,
+  Calculator,
   type LucideIcon,
 } from "lucide-react";
 import { useI18n } from "./i18n-provider";
@@ -44,6 +45,7 @@ import { PageHeader, StaleTreeBanner } from "./ui-primitives";
 
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { localizedText, usePluginSurfaces } from "@plugins/_host/surfaces";
+import { CALCULATOR_PLUGIN_ID } from "@plugins/calculator/src/calculator";
 import { haptic } from "@/lib/osler/native";
 
 interface LearnProps {
@@ -308,12 +310,16 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
           </p>
         ) : null}
 
-        {/* Simple 2×2 grid (1 col on mobile, 2 cols on md+) */}
+        {/* Dynamic grid: as many equal tracks as fit (1 on phones, 2 on
+            small tablets, 3 on desktop). auto-fill, not auto-fit, so the
+            track size never depends on how many cards there are — a lone
+            last card (Notes today, a plugin page tomorrow) keeps the same
+            size as every other card instead of stretching full width. */}
         <Motion.div
           variants={staggerContainer}
           initial="hidden"
           animate="visible"
-          className="grid grid-cols-1 sm:grid-cols-2 gap-4"
+          className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-4"
         >
           {modules.map((m) => (
             <ModuleCard
@@ -326,40 +332,45 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
               t={t}
             />
           ))}
-          {pluginSurfaces.navigationPages.map((page) => (
-            <Motion.button
-              key={`${page.pluginId}:${page.pageId}`}
-              type="button"
-              variants={fadeUp}
-              whileHover={{ y: -2 }}
-              whileTap={{ scale: 0.99 }}
-              onClick={() => {
-                haptic("selection");
-                navigate("plugin-page", { plugin: page.pluginId, pluginPage: page.pageId });
-              }}
-              className="group relative text-start osler-card--default osler-motion-card overflow-hidden hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-            >
-              <div className="flex items-start gap-4">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                  <Blocks className="size-6" />
+          {pluginSurfaces.navigationPages.map((page) => {
+            // Official plugins with a host surface get their own icon;
+            // declarative community pages keep the generic Blocks.
+            const PageIcon = page.pluginId === CALCULATOR_PLUGIN_ID ? Calculator : Blocks;
+            return (
+              <Motion.button
+                key={`${page.pluginId}:${page.pageId}`}
+                type="button"
+                variants={fadeUp}
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.99 }}
+                onClick={() => {
+                  haptic("selection");
+                  navigate("plugin-page", { plugin: page.pluginId, pluginPage: page.pageId });
+                }}
+                className="group relative text-start osler-card--default osler-motion-card overflow-hidden hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              >
+                <div className="flex items-start gap-4">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <PageIcon className="size-6" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h2 className="mb-1 text-base font-semibold md:text-lg">
+                      {localizedText(page.label, lang)}
+                    </h2>
+                    <p className="mb-3 line-clamp-2 text-xs text-muted-foreground">
+                      {localizedText(page.description, lang) || localizedText(page.pluginName, lang)}
+                    </p>
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright">
+                      {t("learn.open")}
+                      <ArrowRight className={cn("size-3.5", rtl && "rtl-flip-x")} />
+                    </span>
+                  </div>
                 </div>
-                <div className="min-w-0 flex-1">
-                  <h2 className="mb-1 text-base font-semibold md:text-lg">
-                    {localizedText(page.label, lang)}
-                  </h2>
-                  <p className="mb-3 line-clamp-2 text-xs text-muted-foreground">
-                    {localizedText(page.description, lang) || localizedText(page.pluginName, lang)}
-                  </p>
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright">
-                    {t("learn.open")}
-                    <ArrowRight className={cn("size-3.5", rtl && "rtl-flip-x")} />
-                  </span>
-                </div>
-              </div>
-            </Motion.button>
-          ))}
+              </Motion.button>
+            );
+          })}
           <TrackerCard onOpen={() => onNavigate("study-tracker")} />
-          <NotesCard onOpen={() => onNavigate("notes")} count={noteCount} wide={(modules.length + 2) % 2 === 1} />
+          <NotesCard onOpen={() => onNavigate("notes")} count={noteCount} />
         </Motion.div>
       </div>
     </div>
@@ -472,7 +483,7 @@ function TrackerCard({ onOpen }: { onOpen: () => void }) {
 
 /** Notes — the always-on notes hub card. Mirrors TrackerCard styling;
  *  live note count keeps the card informative at a glance. */
-function NotesCard({ onOpen, count, wide }: { onOpen: () => void; count: number | null; wide?: boolean }) {
+function NotesCard({ onOpen, count }: { onOpen: () => void; count: number | null }) {
   const { t, rtl } = useI18n();
   return (
     <Motion.button
@@ -481,7 +492,7 @@ function NotesCard({ onOpen, count, wide }: { onOpen: () => void; count: number 
       variants={fadeUp}
       whileHover={{ y: -2 }}
       whileTap={{ scale: 0.99 }}
-      className={cn("group relative text-start osler-card--default osler-motion-card overflow-hidden hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40", wide && "sm:col-span-2")}
+      className="group relative text-start osler-card--default osler-motion-card overflow-hidden hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
       <div className="flex items-start gap-4">
         <div className="w-12 h-12 rounded-lg flex items-center justify-center shrink-0 bg-primary/10 text-primary">
