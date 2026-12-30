@@ -21,7 +21,7 @@
  */
 import { auditLog } from "./audit";
 import { buildApkg, OSLER_ANKI_MODELS, type ApkgMedia, type ApkgNote } from "./apkg/collection";
-import { id, now, sha256 } from "./core";
+import { id, now, safeDecodePathSegment, sha256 } from "./core";
 import { packIdFromContentPath, readEntitlementsForUser, resolveAccess } from "./entitlements";
 import type { Env, Logger, Session } from "./env";
 import { bodyFallback, json, readJson } from "./http";
@@ -1040,7 +1040,7 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
   // Bounded plugin content read: entitled content only, small batches, no
   // whole-bank/course extraction. Paid needs its own permission.
   if (pluginContent && request.method === "POST") {
-    const pluginId = decodeURIComponent(pluginContent[1]);
+    const pluginId = safeDecodePathSegment(pluginContent[1]);
     if (!limits.enabled) return json({ error: "Anki export is disabled on this instance", code: "anki_disabled" }, 403, origin, log);
     const install = await enabledInstall(env, userId, pluginId);
     if (!install) return json({ error: "Plugin not found" }, 404, origin, log);
@@ -1166,7 +1166,7 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
 
   const reservationMatch = path.match(/^\/v1\/anki\/reservations\/([^/]+)\/(complete|apkg|media\/(.+))$/);
   if (reservationMatch) {
-    const reservationId = decodeURIComponent(reservationMatch[1]);
+    const reservationId = safeDecodePathSegment(reservationMatch[1]);
     const action = reservationMatch[2];
     const row = await getReservation(ctx, reservationId);
     if (!row || row.expires_at <= now()) return json({ error: "Export not found or expired", code: "reservation_expired" }, 404, origin, log);
@@ -1174,7 +1174,7 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
     if (!payload.notes?.length) return json({ error: "Export not found or expired", code: "reservation_expired" }, 404, origin, log);
 
     if (request.method === "GET" && action.startsWith("media/")) {
-      const filename = decodeURIComponent(reservationMatch[3] ?? "");
+      const filename = safeDecodePathSegment(reservationMatch[3] ?? "");
       const descriptor = payload.notes.flatMap((n) => n.media).find((m) => m.filename === filename);
       if (!descriptor) return json({ error: "Media not found" }, 404, origin, log);
       const scoped = withScope(ctx.rawEnv, { cohortId: row.cohort_id, semesterId: row.semester_id });

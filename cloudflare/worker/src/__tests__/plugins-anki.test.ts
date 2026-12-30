@@ -732,4 +732,33 @@ describe("plugin foundation hardening", () => {
     expect(over.status).toBe(409);
     expect(over.body.code).toBe("anki_limit");
   });
+
+  it("malformed path escapes answer 404, never throw", async () => {
+    // Bare decodeURIComponent on "%zz" threw URIError out of these
+    // handlers (round 58 fixed admin/exams; plugins/anki reintroduced
+    // it). A junk id is simply an id that does not exist.
+    await installAnki();
+    const cases: Array<[string, RequestInit]> = [
+      ["/v1/plugins/%zz", { method: "PATCH", body: JSON.stringify({ enabled: false }) }],
+      ["/v1/plugins/sources/%zz", { method: "DELETE" }],
+      ["/v1/plugins/osler.anki/data/%zz", { method: "GET" }],
+      ["/v1/plugins/osler.anki/pages/%zz", { method: "GET" }],
+      ["/v1/plugins/osler.anki/actions/%zz", { method: "POST", body: "{}" }],
+      ["/v1/plugins/osler.anki/webhooks/%zz", { method: "DELETE" }],
+      ["/v1/plugins/osler.anki/webhooks/%zz/test", { method: "POST", body: "{}" }],
+      ["/v1/plugins/osler.anki/deliveries/%zz/replay", { method: "POST", body: "{}" }],
+    ];
+    for (const [path, init] of cases) {
+      const res = await jsonOf(await handlePluginRoutes(ctx(path, init)));
+      expect(res.status, path).toBe(404);
+    }
+    const content = await jsonOf(await handleAnkiRoutes(ctx("/v1/plugins/%zz/content", {
+      method: "POST", body: JSON.stringify({ refs: [] }),
+    })));
+    expect(content.status).toBe(404);
+    const reservation = await jsonOf(await handleAnkiRoutes(ctx("/v1/anki/reservations/%zz/complete", {
+      method: "POST", body: "{}",
+    })));
+    expect(reservation.status).toBe(404);
+  });
 });
