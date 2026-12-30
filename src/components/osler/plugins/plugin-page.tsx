@@ -8,18 +8,143 @@
 
 import * as React from "react";
 import { useSearchParams } from "next/navigation";
-import { Blocks } from "lucide-react";
+import { ArrowLeft, Blocks } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { getPluginsState } from "@/lib/osler/plugins/api";
 import { localizedText } from "@/lib/osler/plugins/surfaces";
 import type { PluginPage as PluginPageData } from "@/lib/osler/plugins/types";
 import { haptic } from "@/lib/osler/native";
-import { CALCULATOR_PLUGIN_ID } from "@/lib/osler/plugins/calculator";
-import { CalculatorSurface } from "@/components/osler/plugins/calculator-surface";
+import {
+  CALCULATOR_PLUGIN_ID, type CalculatorSettings,
+} from "@/lib/osler/plugins/calculator";
+import {
+  CalculatorActionButtons, CalculatorSurface,
+} from "@/components/osler/plugins/calculator-surface";
 import { useCalculatorInstall } from "@/components/osler/plugins/calculator-install";
+import { setImmersiveMode } from "@/components/osler/immersive-mode";
+
+/**
+ * Phone form factors (portrait phones and short landscape windows) get
+ * the immersive treatment: the floating two-row header and the tab
+ * capsule hide, so the body can take the whole screen between the safe
+ * areas. Wider/taller windows keep the desktop header in flow.
+ */
+const CALCULATOR_IMMERSIVE_QUERY =
+  "(max-width: 767.98px), (max-height: 499.98px)";
+
+function useCalculatorImmersive(): boolean {
+  const [immersive, setImmersive] = React.useState(
+    () =>
+      typeof window !== "undefined" &&
+      window.matchMedia(CALCULATOR_IMMERSIVE_QUERY).matches,
+  );
+  React.useEffect(() => {
+    const mql = window.matchMedia(CALCULATOR_IMMERSIVE_QUERY);
+    // The query's own matches, never a fresh innerWidth read (the
+    // useIsMobile rule: iOS can deliver the change before innerWidth
+    // settles, and nothing would correct a stale answer).
+    const onChange = () => setImmersive(mql.matches);
+    mql.addEventListener("change", onChange);
+    setImmersive(mql.matches);
+    return () => mql.removeEventListener("change", onChange);
+  }, []);
+  React.useEffect(() => {
+    if (!immersive) return;
+    setImmersiveMode(true);
+    return () => setImmersiveMode(false);
+  }, [immersive]);
+  return immersive;
+}
+
+const CALCULATOR_PILL_BUTTON =
+  "osler-touch-halo flex size-9 items-center justify-center rounded-full border border-border bg-popover/90 text-popover-foreground shadow-e2 backdrop-blur-md transition-colors hover:bg-popover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60";
+
+/**
+ * The calculator page: the body itself, fullscreen. It is fitted to
+ * the flex container's own box (container-query units, never viewport
+ * arithmetic — the container already excludes the in-flow desktop
+ * header, and URL-bar resizes cannot make it jump), centered on both
+ * axes with an 8px gutter, soft-capped at 640px wide so the 548px
+ * artwork is never upscaled into mush on huge screens. No scrolling
+ * ever: the whole body, LCD to equals key, is always on screen.
+ * Chrome is two small floating pill clusters in the margin (back at
+ * the start corner, copy/insert at the end corner), clear of the LCD.
+ */
+function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
+  const { t, rtl } = useI18n();
+  const { navigate } = useOslerRouter();
+  const immersive = useCalculatorImmersive();
+  return (
+    <div
+      className={cn(
+        "relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-2 [container-type:size]",
+        // Bottom safe area is this page's to own in every form factor
+        // (the capsule is hidden while immersive, and no in-flow bar
+        // sits under the body on desktop).
+        "pb-[calc(0.5rem+var(--osler-bottom-inset,0px))]",
+        // Inline safe areas (landscape notch): the body centers in the
+        // safe box, not the physical one. env() insets are physical,
+        // so the logical sides swap under RTL.
+        "ps-[calc(0.5rem+env(safe-area-inset-left,0px))] rtl:ps-[calc(0.5rem+env(safe-area-inset-right,0px))]",
+        "pe-[calc(0.5rem+env(safe-area-inset-right,0px))] rtl:pe-[calc(0.5rem+env(safe-area-inset-left,0px))]",
+        // Top inset ownership, exactly once: on phones <main> already
+        // pads var(--osler-top-inset); on md+ the in-flow header owns
+        // it — except a short immersive window, where the header is
+        // hidden and this page must pad it itself.
+        immersive && "md:pt-[calc(0.5rem+var(--osler-top-inset,0px))]",
+      )}
+    >
+      <div className="osler-calculator-page-body drop-shadow-[0_24px_40px_rgba(0,0,0,.45)] [container-type:inline-size]">
+        <CalculatorSurface settings={settings} autoFocus chrome="none" />
+      </div>
+      <div
+        className={cn(
+          // Inline offset folds the landscape notch inset on the
+          // physical side the start corner sits on; titlebar-safe-x
+          // covers the WCO caption column when that corner is the
+          // physical right (RTL).
+          "osler-titlebar-safe-x absolute top-2 z-20",
+          "start-[calc(0.5rem+env(safe-area-inset-left,0px))]",
+          "rtl:start-[calc(0.5rem+env(safe-area-inset-right,0px))]",
+          immersive && "md:top-[calc(0.5rem+var(--osler-top-inset,0px))]",
+        )}
+      >
+        <button
+          type="button"
+          aria-label={t("common.back")}
+          title={t("common.back")}
+          onClick={() => {
+            haptic("selection");
+            navigate("dashboard");
+          }}
+          className={CALCULATOR_PILL_BUTTON}
+        >
+          <ArrowLeft className={cn("size-4", rtl && "rtl-flip-x")} />
+        </button>
+      </div>
+      <div
+        className={cn(
+          // titlebar-safe-x reserves the Window Controls Overlay
+          // caption column (physical right) so the pills never sit
+          // under the native buttons in a short immersive window.
+          "osler-titlebar-safe-x absolute top-2 z-20 flex gap-2",
+          "end-[calc(0.5rem+env(safe-area-inset-right,0px))]",
+          "rtl:end-[calc(0.5rem+env(safe-area-inset-left,0px))]",
+          immersive && "md:top-[calc(0.5rem+var(--osler-top-inset,0px))]",
+        )}
+      >
+        <CalculatorActionButtons
+          settings={settings}
+          buttonClassName={CALCULATOR_PILL_BUTTON}
+        />
+      </div>
+    </div>
+  );
+}
 
 export function PluginPageView() {
   const calculatorInstall = useCalculatorInstall();
@@ -52,14 +177,7 @@ export function PluginPageView() {
   // The scientific calculator's page is the calculator body itself,
   // not declarative blocks (host surface, like Excalidraw in Notes).
   if (pluginId === CALCULATOR_PLUGIN_ID && calculatorInstall) {
-    return (
-      <div className="flex flex-1 min-h-0 items-start justify-center overflow-y-auto p-4">
-        <div className="w-full drop-shadow-[0_24px_40px_rgba(0,0,0,.45)]"
-          style={{ maxWidth: "min(380px, 92vw, calc((100dvh - 190px) / 1.9))" }}>
-          <CalculatorSurface settings={calculatorInstall.settings} autoFocus />
-        </div>
-      </div>
-    );
+    return <CalculatorPage settings={calculatorInstall.settings} />;
   }
 
   return (
