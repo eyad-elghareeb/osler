@@ -5,11 +5,13 @@
  * CLAIM: runs: the bundled calculator.ts settings clamping, firmware
  * inspection (synthetic images only — never a real ROM) and key data,
  * plus calculator-copy.ts BCD/expression extraction from synthetic RAM,
- * return the values asserted below.
+ * return the values asserted below; reads: the calculator surface source
+ * carries no focus ring around the body.
  */
-const CLAIM = "runs: the bundled calculator settings, synthetic firmware inspection, key data and copy extraction for the inputs asserted below";
+const CLAIM = "runs: the bundled calculator settings, synthetic firmware inspection, key data and copy extraction for the inputs asserted below; reads: the calculator surface source carries no focus ring around the body";
 import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 
 const OUT = "out/.calculator.cjs";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -81,6 +83,13 @@ editing.ramView()[0xfe] = 0x01;
 eq(C.calculatorCopyText(editing, "expression"), null, "stale result refused while editing");
 eq(C.calculatorCopyText(ramWith(new Array(10).fill(0), "0"), "result"), "0", "zero copy");
 eq(C.calculatorCopyText({ ramView: () => null }, "result"), null, "no engine, no copy");
+
+// The body itself is the surface: focusing it for keyboard entry must not
+// paint a blue frame around the artwork.
+const surface = readFileSync("src/components/osler/plugins/calculator-surface.tsx", "utf8");
+if (/focused\s*&&\s*"ring-|ring-primary\/50/.test(surface)) {
+  failures.push("calculator surface paints a focus ring around the body");
+}
 
 if (failures.length) {
   console.error(`FAIL - ${CLAIM}`);
