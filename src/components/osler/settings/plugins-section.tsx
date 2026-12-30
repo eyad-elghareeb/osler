@@ -99,25 +99,38 @@ export function PluginsSettingsSection() {
   const [settingValues, setSettingValues] = React.useState<Record<string, Record<string, unknown>>>({});
   const [carryoverOk, setCarryoverOk] = React.useState(false);
   const [confirmAction, setConfirmAction] = React.useState<string | null>(null);
+  // act() refreshes after add/remove-source, and a refresh keyed on
+  // the render's stale sourceId overwrote the new source's catalog
+  // with the old one's (or an empty one after removal). The ref is
+  // updated at choose time; only the latest refresh may land, so a
+  // slow earlier catalog cannot overwrite a newer choice either.
+  const sourceIdRef = React.useRef("official");
+  const refreshSeqRef = React.useRef(0);
+  const chooseSource = (next: string) => {
+    sourceIdRef.current = next;
+    setSourceId(next);
+  };
 
-  const refresh = React.useCallback(async (nextSource = sourceId) => {
+  const refresh = React.useCallback(async (nextSource?: string) => {
+    const seq = (refreshSeqRef.current += 1);
     setLoading(true);
     setError(null);
     try {
       const [nextState, nextCatalog, nextAnki] = await Promise.all([
         getPluginsState(),
-        getPluginCatalog(nextSource).catch(() => ({ plugins: [] as CatalogEntry[] })),
+        getPluginCatalog(nextSource ?? sourceIdRef.current).catch(() => ({ plugins: [] as CatalogEntry[] })),
         getAnkiStatus().catch(() => null),
       ]);
+      if (refreshSeqRef.current !== seq) return;
       setState(nextState);
       setCatalog(nextCatalog.plugins);
       setAnkiStatus(nextAnki);
     } catch (err: any) {
-      setError(err?.message || t("plugins.loadFailed"));
+      if (refreshSeqRef.current === seq) setError(err?.message || t("plugins.loadFailed"));
     } finally {
-      setLoading(false);
+      if (refreshSeqRef.current === seq) setLoading(false);
     }
-  }, [sourceId, t]);
+  }, [t]);
 
   React.useEffect(() => { void refresh(); }, [refresh]);
 
@@ -254,8 +267,16 @@ export function PluginsSettingsSection() {
               ...prev,
               [install.pluginId]: { ...(prev[install.pluginId] ?? {}), [key]: value },
             }))}
-            onSaveSettings={() => void act(`settings-${install.pluginId}`, () =>
-              savePluginSettings(install.pluginId, settingValues[install.pluginId] ?? {}), t("plugins.saved"))}
+            onSaveSettings={() => void act(`settings-${install.pluginId}`, async () => {
+              await savePluginSettings(install.pluginId, settingValues[install.pluginId] ?? {});
+              // Staged values (a typed secret included) clear once
+              // saved; the fields then read the stored values back.
+              setSettingValues((prev) => {
+                const next = { ...prev };
+                delete next[install.pluginId];
+                return next;
+              });
+            }, t("plugins.saved"))}
             webhookData={webhookData[install.pluginId]}
             onLoadWebhooks={() => void act(`webhooks-${install.pluginId}`, async () => {
               const data = await listPluginWebhooks(install.pluginId);
@@ -327,7 +348,7 @@ export function PluginsSettingsSection() {
                   <Button
                     size="sm"
                     variant={sourceId === source.id ? "default" : "outline"}
-                    onClick={() => { haptic("selection"); setSourceId(source.id); void refresh(source.id); }}
+                    onClick={() => { haptic("selection"); chooseSource(source.id); void refresh(source.id); }}
                   >
                     {source.official ? t("plugins.officialSource") : source.name}
                   </Button>
@@ -338,7 +359,7 @@ export function PluginsSettingsSection() {
                       aria-label={t("plugins.delete")}
                       onClick={() => void act(`source-${source.id}`, async () => {
                         await removePluginSource(source.id);
-                        setSourceId("official");
+                        chooseSource("official");
                       })}
                     >
                       <Trash2 className="size-4" />
@@ -360,7 +381,7 @@ export function PluginsSettingsSection() {
                 loading={busy === "add-source"}
                 onClick={() => void act("add-source", async () => {
                   const result = await addPluginSource(sourceUrl.trim());
-                  setSourceId(result.source.id);
+                  chooseSource(result.source.id);
                   setCatalog(result.plugins);
                   setSourceUrl("");
                 }, t("plugins.saved"))}

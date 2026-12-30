@@ -352,7 +352,7 @@ export function AnkiExportDialog({
               Anki Desktop and no prior connection test. */}
           <Button
             onClick={() => void runApkg()}
-            disabled={busy || installing || loading || !preview?.count || (deckMode === "single" && !deckName.trim())}
+            disabled={busy || installing || loading || !preview?.count || !!preview.refusal || (deckMode === "single" && !deckName.trim())}
             loading={busy}
           >
             <Download className="size-4" />
@@ -361,7 +361,7 @@ export function AnkiExportDialog({
           <Button
             variant="outline"
             onClick={() => void runDesktop()}
-            disabled={busy || installing || loading || !preview?.count || (deckMode === "single" && !deckName.trim())}
+            disabled={busy || installing || loading || !preview?.count || !!preview.refusal || (deckMode === "single" && !deckName.trim())}
           >
             <MonitorSmartphone className="size-4" />
             {failedCount > 0 ? t("anki.retryFailed") : t("anki.sendDesktop")}
