@@ -72,6 +72,7 @@ refuses((m) => { m.contributes.settings = [{ key: "mins", type: "number", label:
 refuses((m) => { m.contributes.settings = [{ key: "mins", type: "number", label: { en: "M", ar: "د" }, default: 999, max: 180 }]; }, /default must be within/);
 refuses((m) => { m.contributes.settings = [{ key: "name", type: "text", label: { en: "N", ar: "ن" }, min: 1 }]; }, /only number settings/);
 refuses((m) => { m.contributes.settings = [{ key: "mins", type: "number", label: { en: "M", ar: "د" }, step: 0 }]; }, /step must be positive/);
+refuses((m) => { m.contributes.settings = [{ key: "mins", type: "number", label: { en: "M", ar: "د" }, default: 27, min: 5, step: 5 }]; }, /align to step/);
 assert.deepEqual(validateIndex({ version: 1, plugins: [{ id: "com.example.x", version: "1.0.0", manifestUrl: "https://raw.githubusercontent.com/a/b/main/m.json", sha256: "A".repeat(64) }] }), []); // worker lowercases sha256
 assert.match(validateIndex({ version: 1, plugins: [{ id: "com.example.x", version: "1.0.0", manifestUrl: "https://example.com/m.json", sha256: "a".repeat(64) }] }).join(";"), /GitHub raw/);
 

@@ -584,6 +584,9 @@ describe("plugin foundation hardening", () => {
       label: { en: "Timer", ar: "مؤقت" }, kind: "widget", target: "pomodoro",
     });
     expect(validatePluginManifest(widget).ok).toBe(false);
+    const offStep = baseManifest() as any;
+    offStep.contributes.settings = [{ key: "minutes", type: "number", label: { en: "M", ar: "د" }, default: 27, min: 5, max: 180, step: 5 }];
+    expect(validatePluginManifest(offStep).ok).toBe(false); // default off the declared step
     expect(validatePluginManifest(baseManifest()).ok).toBe(true);
   });
 
@@ -653,6 +656,28 @@ describe("plugin foundation hardening", () => {
     expect(action.body.queued).toBe(1);
     const delivery = await db().prepare("SELECT payload_json FROM plugin_deliveries LIMIT 1").first<any>();
     expect(JSON.parse(delivery.payload_json)).not.toHaveProperty("questionRef"); // charset-rejected context
+  });
+
+  it("data quota holds under concurrent writes and settings step is enforced", async () => {
+    const manifest = baseManifest({ storageQuotaBytes: 100 }) as any;
+    manifest.contributes.settings = [{ key: "minutes", type: "number", label: { en: "Minutes", ar: "دقائق" }, default: 25, min: 5, max: 180, step: 5 }];
+    await insertInstall(manifest);
+    const blob = "x".repeat(70);
+    const results = await Promise.all(["a", "b"].map(async (key) => jsonOf(await handlePluginRoutes(ctx(
+      `/v1/plugins/com.example.timer/data/${key}`,
+      { method: "PUT", body: JSON.stringify({ value: blob }) },
+    )))));
+    expect(results.map((r) => r.status).sort()).toEqual([200, 413]);
+    const total = await db().prepare("SELECT COALESCE(SUM(bytes),0) AS total FROM plugin_data").first<any>();
+    expect(total.total).toBeLessThanOrEqual(100);
+    const offStep = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/settings", {
+      method: "PUT", body: JSON.stringify({ values: { minutes: 27 } }),
+    })));
+    expect(offStep.status).toBe(400);
+    const onStep = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/settings", {
+      method: "PUT", body: JSON.stringify({ values: { minutes: 30 } }),
+    })));
+    expect(onStep.status).toBe(200);
   });
 
   it("source removal disables its installs; different-source reinstall needs carry-over consent", async () => {

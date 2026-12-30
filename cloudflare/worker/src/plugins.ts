@@ -20,6 +20,7 @@ import {
   isGithubRawUrl,
   permissionDiff,
   pluginUpdateReasons,
+  stepAligned,
   validatePluginManifest,
   validateSourceIndex,
   type PluginEvent,
@@ -814,6 +815,10 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
           ((field.min !== undefined && value < field.min) || (field.max !== undefined && value > field.max))) {
         return json({ error: `${field.key} must be between ${field.min ?? "-∞"} and ${field.max ?? "∞"}` }, 400, origin, log);
       }
+      if (field.type === "number" && typeof value === "number" &&
+          field.step !== undefined && field.step > 0 && !stepAligned(value, field.min, field.step)) {
+        return json({ error: `${field.key} must align to step ${field.step}` }, 400, origin, log);
+      }
       if ((field.type === "text" || field.type === "secret" || field.type === "select") && typeof value !== "string") {
         return json({ error: `${field.key} must be a string` }, 400, origin, log);
       }
@@ -858,16 +863,20 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
       const valueJson = JSON.stringify(input.value);
       const bytes = new TextEncoder().encode(valueJson).byteLength;
       if (bytes > MAX_DATA_VALUE_BYTES) return json({ error: "Value is too large", code: "data_value_too_large" }, 413, origin, log);
-      const usage = await env.DB.prepare(
-        "SELECT COALESCE(SUM(bytes), 0) AS total FROM plugin_data WHERE install_id = ? AND user_id = ? AND key <> ?",
-      ).bind(row.id, userId, key).first<{ total: number }>();
-      if ((usage?.total ?? 0) + bytes > manifest.storageQuotaBytes) {
+      // Quota check inside the INSERT: concurrent PUTs to different
+      // keys each saw the pre-write usage and both landed, busting
+      // the manifest quota. One statement cannot race itself.
+      const written = await env.DB.prepare(
+        `INSERT INTO plugin_data (install_id, user_id, key, value_json, bytes, updated_at)
+         SELECT ?, ?, ?, ?, ?, ?
+          WHERE (SELECT COALESCE(SUM(bytes), 0) FROM plugin_data
+                  WHERE install_id = ? AND user_id = ? AND key <> ?) + ? <= ?
+         ON CONFLICT(install_id, key) DO UPDATE SET value_json = excluded.value_json, bytes = excluded.bytes, updated_at = excluded.updated_at`,
+      ).bind(row.id, userId, key, valueJson, bytes, now(),
+        row.id, userId, key, bytes, manifest.storageQuotaBytes).run();
+      if (Number(written.meta?.changes ?? 0) === 0) {
         return json({ error: "Plugin storage quota exceeded", code: "plugin_quota_exceeded", quotaBytes: manifest.storageQuotaBytes }, 413, origin, log);
       }
-      await env.DB.prepare(
-        `INSERT INTO plugin_data (install_id, user_id, key, value_json, bytes, updated_at) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(install_id, key) DO UPDATE SET value_json = excluded.value_json, bytes = excluded.bytes, updated_at = excluded.updated_at`,
-      ).bind(row.id, userId, key, valueJson, bytes, now()).run();
       return json({ ok: true, key, bytes }, 200, origin, log);
     }
   }

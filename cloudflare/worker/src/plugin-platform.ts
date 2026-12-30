@@ -372,6 +372,13 @@ export type ManifestVerdict =
  * network domains are declared here so the consent screen can show them and
  * the host can refuse undeclared destinations.
  */
+/** A stepped number value sits on min + k*step (HTML step semantics),
+ *  with float tolerance so 0.3 passes step 0.1. */
+export function stepAligned(value: number, min: number | undefined, step: number): boolean {
+  const quotient = (value - (min ?? 0)) / step;
+  return Math.abs(quotient - Math.round(quotient)) < 1e-9;
+}
+
 export function validatePluginManifest(raw: unknown): ManifestVerdict {
   if (!isRecord(raw)) return { ok: false, errors: ["manifest must be a JSON object"] };
   const errors: string[] = [];
@@ -583,6 +590,10 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
         if (type === "number" && typeof entry.default === "number" &&
             ((min !== undefined && entry.default < min) || (max !== undefined && entry.default > max))) {
           errors.push(`contributes.settings[${i}].default must be within min/max`);
+        }
+        if (type === "number" && typeof entry.default === "number" &&
+            step !== undefined && step > 0 && !stepAligned(entry.default, min, step)) {
+          errors.push(`contributes.settings[${i}].default must align to step`);
         }
         settings.push({
           key,
