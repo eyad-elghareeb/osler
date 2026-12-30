@@ -11,15 +11,15 @@ import { runPushCron } from "../push";
  * one cohort, exams DB bound, nothing due, push gate closed.
  *
  * Before: 16 statements for an off-cadence hourly run.
- * After:  14 — the exam open/close pair is one UPDATE, the scheduled
+ * After:  15 — the exam open/close pair is one UPDATE, the scheduled
  *         publish/unpublish sweep is one UNION ALL per cohort, the
  *         rollup + AI-aggregate markers ride one read, and the hourly
  *         push-fallback marker read is skipped in the hours where the
  *         fallback could only no-op (gate closed, off slow-sweep).
- *         The last two are the plugin sweep (webhook retries + Anki
- *         reservation expiry in one batch; the earlier one-statement
- *         CTE form was Postgres syntax D1 rejects, so the sweep never
- *         actually ran in cron).
+ *         The last three are the plugin sweep (webhook retries +
+ *         Anki reservation expiry + settled-delivery prune in one
+ *         batch; the earlier one-statement CTE form was Postgres
+ *         syntax D1 rejects, so the sweep never actually ran in cron).
  * Push cleanup (gate closed, slow hour / gate open, idle):
  *         3 statements -> 2 (the 48h and 6h-review stale drops fold).
  */
@@ -111,10 +111,10 @@ async function runCron(utcHour: number, cohorts: string[] = ["default"]) {
 }
 
 describe("idle hourly cron statement count (steady-state markers)", () => {
-  it("an off-cadence hour sends 14 statements", async () => {
+  it("an off-cadence hour sends 15 statements", async () => {
     await runCron(5); // warm isolate caches (schema probes) first
     const seen = await runCron(5);
-    expect(seen).toHaveLength(14);
+    expect(seen).toHaveLength(15);
   });
 
   it("the scheduled-content sweep is one statement per cohort", async () => {
