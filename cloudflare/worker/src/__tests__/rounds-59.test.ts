@@ -225,4 +225,37 @@ describe("round 59", () => {
       .bind(`ar-%${suffix}`).all<any>();
     expect((rows.results ?? []).map((r: any) => r.id)).toEqual([`ar-pending-${suffix}`, `ar-recent-${suffix}`]);
   });
+
+  it("the cron sweep hard-deletes support rows soft-deleted past 30 days", async () => {
+    const db = testEnv.DB;
+    __setWorkerPlanForTests(false, 0);
+    for (const ddl of [
+      `CREATE TABLE IF NOT EXISTS support_threads (id TEXT PRIMARY KEY, status TEXT, deleted_at INTEGER)`,
+      `CREATE TABLE IF NOT EXISTS support_messages (id TEXT PRIMARY KEY, thread_id TEXT, message TEXT, deleted_at INTEGER)`,
+      `CREATE TABLE IF NOT EXISTS support_tickets (id TEXT PRIMARY KEY, status TEXT, deleted_at INTEGER)`,
+    ]) await db.prepare(ddl).run();
+    const t = Date.now();
+    const old = t - 31 * 86_400_000;
+    const seed = async (table: string, id: string, deletedAt: number | null, extra = "") => {
+      await db.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(id).run();
+      await db.prepare(`INSERT INTO ${table} (id, ${extra}deleted_at) VALUES (?, ${extra ? "'resolved', " : ""}?)`).bind(id, deletedAt).run();
+    };
+    await seed("support_threads", `st-old-${suffix}`, old, "status, ");
+    await seed("support_threads", `st-recent-${suffix}`, t - 86_400_000, "status, ");
+    await seed("support_threads", `st-live-${suffix}`, null, "status, ");
+    await seed("support_tickets", `stk-old-${suffix}`, old, "status, ");
+    await seed("support_tickets", `stk-live-${suffix}`, null, "status, ");
+    for (const [id, thread] of [[`sm-old-${suffix}`, `st-old-${suffix}`], [`sm-live-${suffix}`, `st-live-${suffix}`]] as const) {
+      await db.prepare("DELETE FROM support_messages WHERE id = ?").bind(id).run();
+      await db.prepare("INSERT INTO support_messages (id, thread_id, message) VALUES (?, ?, 'body')").bind(id, thread).run();
+    }
+    await cleanupStale({ DB: db } as any, Date.UTC(2026, 11, 27, 0));
+    const ids = async (table: string, prefix: string) => {
+      const rows = await db.prepare(`SELECT id FROM ${table} WHERE id LIKE ? ORDER BY id`).bind(`${prefix}%${suffix}`).all<any>();
+      return (rows.results ?? []).map((r: any) => r.id);
+    };
+    expect(await ids("support_threads", "st-")).toEqual([`st-live-${suffix}`, `st-recent-${suffix}`]);
+    expect(await ids("support_tickets", "stk-")).toEqual([`stk-live-${suffix}`]);
+    expect(await ids("support_messages", "sm-")).toEqual([`sm-live-${suffix}`]);
+  });
 });
