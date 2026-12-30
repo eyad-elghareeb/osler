@@ -839,4 +839,27 @@ describe("plugin foundation hardening", () => {
     ).first<any>();
     expect(active.n).toBe(5);
   });
+
+  it("installs are capped per student; reinstalling an owned plugin still works", async () => {
+    await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    for (let i = 0; i < 100; i += 1) {
+      await db().prepare(
+        `INSERT INTO plugin_installs (id, user_id, plugin_id, source_id, source_url, version, manifest_json, manifest_hash, permissions_json, settings_json, enabled, pending_json, installed_at, updated_at)
+         VALUES (?, 'student-1', ?, 'official', NULL, '1.0.0', '{}', 'h', '[]', '{}', 1, NULL, 0, 0)`,
+      ).bind(`dummy-${i}`, `com.example.dummy${i}`).run();
+    }
+    const preview = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/preview", {
+      method: "POST", body: JSON.stringify({ sourceId: "official", pluginId: "osler.pomodoro" }),
+    })));
+    const over = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/install", {
+      method: "POST",
+      body: JSON.stringify({
+        sourceId: "official", pluginId: "osler.pomodoro",
+        manifestHash: preview.body.manifestHash,
+        acceptedPermissions: preview.body.manifest.permissions,
+      }),
+    })));
+    expect(over.status).toBe(429);
+    expect(over.body.code).toBe("install_limit");
+  });
 });

@@ -75,6 +75,7 @@ const MAX_DATA_VALUE_BYTES = 64 * 1024;
 const WEBHOOK_MAX_ATTEMPTS = 5;
 const MAX_WEBHOOKS_PER_INSTALL = 10;
 const MAX_SOURCES_PER_USER = 20;
+const MAX_INSTALLS_PER_USER = 100;
 
 let schemaReady: Promise<void> | null = null;
 
@@ -687,9 +688,14 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
       }, 409, origin, log);
     }
     const installId = existing?.id ?? id();
-    await env.DB.prepare(
+    // Cap inside the INSERT: installs past the list limit (200) were
+    // invisible in Settings yet still effective. Reinstalling an
+    // owned plugin is an update, never a new slot.
+    const inserted = await env.DB.prepare(
       `INSERT INTO plugin_installs (id, user_id, plugin_id, source_id, source_url, version, manifest_json, manifest_hash, permissions_json, settings_json, enabled, pending_json, installed_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, ?)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, ?, ?
+        WHERE EXISTS (SELECT 1 FROM plugin_installs WHERE user_id = ? AND plugin_id = ?)
+           OR (SELECT COUNT(*) FROM plugin_installs WHERE user_id = ?) < ${MAX_INSTALLS_PER_USER}
        ON CONFLICT(user_id, plugin_id) DO UPDATE SET source_id = excluded.source_id, source_url = excluded.source_url,
          version = excluded.version, manifest_json = excluded.manifest_json, manifest_hash = excluded.manifest_hash,
          permissions_json = excluded.permissions_json, enabled = 1, pending_json = NULL, updated_at = excluded.updated_at`,
@@ -697,7 +703,11 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
       installId, userId, entry.pluginId, sourceId, source?.url ?? OFFICIAL_PLUGIN_SOURCE_URL,
       entry.version, JSON.stringify(entry.manifest), entry.manifestHash,
       JSON.stringify(entry.manifest.permissions), existing?.settings_json ?? "{}", at, at,
+      userId, entry.pluginId, userId,
     ).run();
+    if (Number(inserted.meta?.changes ?? 0) === 0) {
+      return json({ error: "Too many installed plugins; uninstall one first", code: "install_limit" }, 429, origin, log);
+    }
     await auditLog(env, userId, existing ? "plugin_reinstall" : "plugin_install", entry.pluginId,
       { version: entry.version, sourceId, permissions: entry.manifest.permissions }, log);
     ctx.waitUntil(emitPluginEvent(env, userId, "plugin.installed", { pluginId: entry.pluginId, version: entry.version }, undefined, { onlyPluginId: entry.pluginId }));
