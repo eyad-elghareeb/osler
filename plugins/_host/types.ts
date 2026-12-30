@@ -117,6 +117,7 @@ export interface PluginManifest {
   homepage?: string;
   repository?: string;
   trust: "first-party" | "reviewed" | "community";
+  defaultInstalled?: boolean;
   permissions: string[];
   networkDomains: string[];
   offline: { mode: string };

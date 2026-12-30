@@ -33,7 +33,7 @@ import {
   type TrackerItem,
   type TrackerStatus,
   type TrackerColor,
-} from "@/lib/osler/tracker";
+} from "@plugins/study-tracker/src/lib";
 import { EmptyState, PageHeader, SegmentedControl } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

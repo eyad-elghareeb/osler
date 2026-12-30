@@ -217,7 +217,7 @@ describe("plugin installs", () => {
   it("keeps installs personal and uninstall deletes data", async () => {
     await installAnki("student-1");
     const other = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins", {}, "student-2")));
-    expect(other.body.installs).toEqual([]);
+    expect(other.body.installs.filter((i:any)=>i.pluginId==='osler.anki')).toEqual([]);
     const unconfirmed = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/osler.anki", {
       method: "DELETE", body: JSON.stringify({}),
     })));
@@ -227,7 +227,7 @@ describe("plugin installs", () => {
     })));
     expect(removed.status).toBe(200);
     const after = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
-    expect(after.body.installs).toEqual([]);
+    expect(after.body.installs.filter((i:any)=>i.pluginId==='osler.anki')).toEqual([]);
   });
 
   it("refuses installs while plugins are disabled", async () => {
@@ -621,10 +621,8 @@ describe("plugin foundation hardening", () => {
     for (const official of OFFICIAL_PLUGINS) {
       expect(validatePluginManifest(official).ok, official.id).toBe(true);
     }
-    // The webhooks manifest lists declared-only events for its
-    // catalogue page; the community validator refuses them.
     const webhooks = OFFICIAL_PLUGINS.find((m) => m.id === "osler.webhooks")!;
-    expect(validatePluginManifest(webhooks).ok).toBe(false);
+    expect(validatePluginManifest(webhooks).ok).toBe(true);
     const offStep = baseManifest() as any;
     offStep.contributes.settings = [{ key: "minutes", type: "number", label: { en: "M", ar: "د" }, default: 27, min: 5, max: 180, step: 5 }];
     expect(validatePluginManifest(offStep).ok).toBe(false); // default off the declared step
@@ -730,10 +728,10 @@ describe("plugin foundation hardening", () => {
     expect(removed.status).toBe(200);
     expect(removed.body.disabledInstalls).toBe(1);
     const state = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
-    expect(state.body.installs[0].enabled).toBe(false);
-    expect(state.body.installs[0].effectiveEnabled).toBe(false);
-    expect(state.body.installs[0].sourceMissing).toBe(true);
-    expect(state.body.installs[0].pendingUpdate).toBeNull();
+    expect(state.body.installs.find((i:any)=>i.pluginId==='com.example.timer').enabled).toBe(false);
+    expect(state.body.installs.find((i:any)=>i.pluginId==='com.example.timer').effectiveEnabled).toBe(false);
+    expect(state.body.installs.find((i:any)=>i.pluginId==='com.example.timer').sourceMissing).toBe(true);
+    expect(state.body.installs.find((i:any)=>i.pluginId==='com.example.timer').pendingUpdate).toBeNull();
     const row = await db().prepare("SELECT pending_json FROM plugin_installs WHERE plugin_id = 'com.example.timer'").first<any>();
     expect(row.pending_json).toBeNull();
     // Re-enabling and applying updates stay blocked while the source is gone.
@@ -1082,18 +1080,18 @@ describe("local install, surfaces and progress", () => {
   it("serves surfaces gated by toggles", async () => {
     expect((await installLocal()).status).toBe(201);
     let list = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
-    expect(list.body.searchItems).toHaveLength(1);
+    expect(list.body.searchItems.filter((i:any)=>i.pluginId==='com.example.local')).toHaveLength(1);
     expect(list.body.dashboardCards).toHaveLength(1);
-    expect(list.body.navigationPages).toHaveLength(1);
-    expect(list.body.quizThemes).toHaveLength(1);
+    expect(list.body.navigationPages.filter((i:any)=>i.pluginId==='com.example.local')).toHaveLength(1);
+    expect(list.body.quizThemes.filter((i:any)=>i.pluginId==='com.example.local')).toHaveLength(1);
     const off = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.local/surfaces", {
       method: "PATCH", body: JSON.stringify({ search: false, dashboard: false }),
     })));
     expect(off.status).toBe(200);
     list = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
-    expect(list.body.searchItems).toHaveLength(0);
+    expect(list.body.searchItems.filter((i:any)=>i.pluginId==='com.example.local')).toHaveLength(0);
     expect(list.body.dashboardCards).toHaveLength(0);
-    expect(list.body.navigationPages).toHaveLength(1);
+    expect(list.body.navigationPages.filter((i:any)=>i.pluginId==='com.example.local')).toHaveLength(1);
   });
 
   it("progress write is semantic, audited, undoable and refuses correctness fields", async () => {
@@ -1309,9 +1307,9 @@ describe("plugin security hardening", () => {
     await db().prepare("DELETE FROM plugin_sources WHERE id = 'gone-source'").run();
     let state = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
     expect(state.status).toBe(200);
-    expect(state.body.installs[0].sourceMissing).toBe(true);
-    expect(state.body.installs[0].effectiveEnabled).toBe(false);
-    expect(state.body.actions).toEqual([]);
+    expect(state.body.installs.find((i:any)=>i.pluginId==='com.example.timer').sourceMissing).toBe(true);
+    expect(state.body.installs.find((i:any)=>i.pluginId==='com.example.timer').effectiveEnabled).toBe(false);
+    expect(state.body.actions.filter((a:any)=>a.pluginId==='com.example.timer')).toEqual([]);
     const dataPut = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/data/k", {
       method: "PUT", body: JSON.stringify({ value: 1 }),
     })));
@@ -1695,5 +1693,16 @@ describe("plugin security hardening", () => {
     expect(added.status).toBe(201);
     expect(added.body.plugins.length).toBeLessThan(25);
     expect(added.body.catalogErrors.join(" ")).toContain("byte budget");
+  });
+
+  it("default-installed official plugins appear enabled and stay disabled once turned off", async () => {
+    const state = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    for (const pluginId of ["osler.urworld", "osler.nbme", "osler.study-tracker"]) {
+      const install = state.body.installs.find((i: any) => i.pluginId === pluginId);
+      expect(install?.effectiveEnabled).toBe(true);
+    }
+    await handlePluginRoutes(ctx("/v1/plugins/osler.urworld", { method: "PATCH", body: JSON.stringify({ enabled: false }) }));
+    const again = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
+    expect(again.body.installs.find((i: any) => i.pluginId === "osler.urworld").effectiveEnabled).toBe(false);
   });
 });

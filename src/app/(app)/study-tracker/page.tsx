@@ -1,6 +1,6 @@
 "use client";
 
-import { StudyTrackerPage } from "@/components/osler/study-tracker/study-tracker-page";
+import { StudyTrackerPage } from "@plugins/study-tracker/src/study-tracker-page";
 import { RouteReady } from "@/components/osler/route-ready";
 
 export default function StudyTrackerPageRoute() {

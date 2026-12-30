@@ -33,7 +33,7 @@ import type { ContentTreeNode } from "./types";
 import { routeFor, type OslerRouteParams } from "./navigation";
 import { isPdfPath } from "./pdf-file";
 import type { OslerView } from "@/components/osler/app-shell";
-import type { TrackerLink } from "./tracker/types";
+import type { TrackerLink } from "@plugins/study-tracker/src/lib/types";
 import { safeAuthoredUrl } from "./safe-url";
 
 /** Manifest pack uids are engine-prefixed; item ids inside a pack are not. */

@@ -1,0 +1,47 @@
+{
+  "id": "osler.urworld",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "name": {
+    "en": "UrWorld player",
+    "ar": "مشغّل UrWorld"
+  },
+  "description": {
+    "en": "The classic exam-style quiz player, built on Osler's shared quiz core. Installed by default; disable it any time and sessions fall back to the Osler player.",
+    "ar": "مشغّل الاختبارات الكلاسيكي، مبني على نواة اختبارات Osler المشتركة. مثبت افتراضيًا وتقدر تعطّله في أي وقت وترجع لمشغّل Osler."
+  },
+  "author": "Osler",
+  "license": "AGPL-3.0",
+  "trust": "first-party",
+  "defaultInstalled": true,
+  "permissions": [
+    "ui.action",
+    "ui.quizTheme"
+  ],
+  "networkDomains": [],
+  "offline": {
+    "mode": "cache"
+  },
+  "storageQuotaBytes": 0,
+  "contributes": {
+    "actions": [
+      {
+        "id": "osler.urworld.player",
+        "slot": "question.actions",
+        "label": {
+          "en": "UrWorld player",
+          "ar": "مشغّل UrWorld"
+        },
+        "kind": "widget",
+        "target": "urworld"
+      }
+    ],
+    "pages": [],
+    "exporters": [],
+    "settings": [],
+    "webhookEvents": [],
+    "searchItems": [],
+    "dashboardCards": [],
+    "quizThemes": []
+  }
+}

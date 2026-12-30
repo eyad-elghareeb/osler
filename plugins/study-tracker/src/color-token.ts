@@ -5,7 +5,7 @@
  * the rest of the app. Soft tints use `color-mix` like the Learn hub chips.
  */
 
-import type { TrackerColor } from "@/lib/osler/tracker";
+import type { TrackerColor } from "@plugins/study-tracker/src/lib";
 
 /** Any token whose CSS var exists in the theme (chart-*, info, success…). */
 export function colorVar(color: TrackerColor): string {

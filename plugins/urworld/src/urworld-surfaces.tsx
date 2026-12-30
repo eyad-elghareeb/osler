@@ -12,7 +12,7 @@ import { UrwWindow, type UrwWindowState } from "./urworld-window";
 import { useI18n } from "@/components/osler/i18n-provider";
 import type { ExhibitType } from "@/lib/osler/types";
 import { resolveContentAsset } from "@/lib/osler/richtext";
-import { MarkdownContent } from "../markdown-content";
+import { MarkdownContent } from "@/components/osler/qbank/markdown-content";
 import { haptic } from "@/lib/osler/native";
 import { AUTHORED_FRAME_SANDBOX } from "@/lib/osler/frame-sandbox";
 import { safeAuthoredUrl } from "@/lib/osler/safe-url";

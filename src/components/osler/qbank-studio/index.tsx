@@ -52,7 +52,7 @@ import { examPushIntervalMs } from "@/lib/osler/exam-autosave-cadence";
 import { examResultReviewSession } from "@/components/osler/exams/exam-result-review";
 import { HomeView } from "../qbank/home-view";
 import { ResultsView } from "@/components/osler/lazy-tools";
-import { UrWorldQuizRouter } from "@/components/osler/qbank/urworld/urworld-router";
+import { UrWorldQuizRouter } from "@plugins/urworld/src/urworld-router";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs, rubricScoreRatio, multiSelectScore, multiSelectAnswer, writtenVerdict, questionIsMcq, questionIsAnswered } from "../qbank/shared";
 import { useSelfLoadedPack } from "./hooks";

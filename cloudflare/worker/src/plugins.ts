@@ -341,6 +341,27 @@ function installView(row: InstallRow, settings: PluginPlatformSettings, sourceMi
   };
 }
 
+
+/** Default-installed official plugins (UrWorld, NBME, Study tracker):
+ *  created enabled on first read, disableable like any install. A
+ *  disabled row is never re-enabled here; uninstall keeps a disabled
+ *  row (below) so the default does not resurrect. Governance still
+ *  wins: disabled instance / revoked / trust not allowed = no install. */
+async function ensureDefaultInstalls(env: Env, userId: string, settings: PluginPlatformSettings): Promise<void> {
+  if (!settings.enabled) return;
+  for (const manifest of OFFICIAL_PLUGINS) {
+    if (!manifest.defaultInstalled || settings.revoked.includes(manifest.id)) continue;
+    if (!settings.allowedTrust.includes(manifest.trust)) continue;
+    const at = now();
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO plugin_installs (id, user_id, plugin_id, source_id, source_url, version, manifest_json, manifest_hash, permissions_json, settings_json, enabled, pending_json, installed_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 1, NULL, ?, ?)`,
+    ).bind(id(), userId, manifest.id, OFFICIAL_PLUGIN_SOURCE_ID, OFFICIAL_PLUGIN_SOURCE_URL,
+      manifest.version, JSON.stringify(manifest), await manifestHash(manifest),
+      JSON.stringify(manifest.permissions), at, at).run();
+  }
+}
+
 async function listInstalls(env: Env, userId: string): Promise<InstallRow[]> {
   const rows = await env.DB.prepare(
     "SELECT * FROM plugin_installs WHERE user_id = ? ORDER BY updated_at DESC LIMIT 200",
@@ -766,6 +787,7 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
 
   // GET /v1/plugins — governance, sources, installs, extension registry.
   if (request.method === "GET" && path === "/v1/plugins") {
+    await ensureDefaultInstalls(env, userId, settings);
     const [installs, sources] = await Promise.all([
       listInstalls(env, userId),
       env.DB.prepare("SELECT * FROM plugin_sources WHERE user_id = ? ORDER BY created_at DESC LIMIT 50")
@@ -1233,7 +1255,9 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
       env.DB.prepare("DELETE FROM plugin_webhooks WHERE install_id = ? AND user_id = ?").bind(row.id, userId),
       env.DB.prepare("DELETE FROM plugin_data WHERE install_id = ? AND user_id = ?").bind(row.id, userId),
       env.DB.prepare("DELETE FROM plugin_progress_writes WHERE install_id = ? AND user_id = ?").bind(row.id, userId),
-      env.DB.prepare("DELETE FROM plugin_installs WHERE id = ? AND user_id = ?").bind(row.id, userId),
+      ...(manifest?.defaultInstalled
+        ? [env.DB.prepare("UPDATE plugin_installs SET enabled = 0, settings_json = '{}', pending_json = NULL, updated_at = ? WHERE id = ? AND user_id = ?").bind(now(), row.id, userId)]
+        : [env.DB.prepare("DELETE FROM plugin_installs WHERE id = ? AND user_id = ?").bind(row.id, userId)]),
       // Anki reservations hold full card payloads; uninstall must not
       // leave them downloadable. Counters/identities stay so an
       // uninstall/reinstall cannot reset the daily export limit.

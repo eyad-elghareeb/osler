@@ -25,7 +25,7 @@ import {
   updateFieldLabel,
   updateFieldOption,
   updateSubject as updateSubjectInStore,
-} from "@/lib/osler/tracker";
+} from "@plugins/study-tracker/src/lib";
 import {
   Dialog,
   DialogContent,

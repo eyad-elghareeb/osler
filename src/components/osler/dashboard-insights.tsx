@@ -15,7 +15,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { OslerCard } from "@/components/osler/ui-primitives";
 import { FadeIn } from "@/components/osler/motion-primitives";
-import { todayLocal } from "@/lib/osler/tracker/logic";
+import { todayLocal } from "@plugins/study-tracker/src/lib/logic";
 import { cn } from "@/lib/utils";
 import type { LucideIcon } from "lucide-react";
 import { formatPercent } from "@/lib/number-format";

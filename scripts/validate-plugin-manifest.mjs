@@ -160,9 +160,10 @@ export function validateManifest(m) {
           pomodoro: ["floating.widgets"],
           excalidraw: ["notes.actions"],
           calculator: ["floating.widgets", "context.menu", "settings.sections"],
+          urworld: ["question.actions"],
         };
         if (!Object.prototype.hasOwnProperty.call(hostSlots, target)) {
-          errors.push(`contributes.actions[${i}].target must name a host widget (pomodoro, excalidraw, calculator)`);
+          errors.push(`contributes.actions[${i}].target must name a host widget (pomodoro, excalidraw, calculator, urworld)`);
         } else if (!hostSlots[target].includes(entry.slot)) {
           errors.push(`contributes.actions[${i}] is the ${target} host widget and must use the ${hostSlots[target].join(" or ")} slot`);
         }

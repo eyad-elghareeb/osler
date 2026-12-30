@@ -1,0 +1,95 @@
+{
+  "id": "osler.study-tracker",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "name": {
+    "en": "Study tracker",
+    "ar": "متتبّع المذاكرة"
+  },
+  "description": {
+    "en": "Boards and planning for your study, linked to the curriculum. Its data lives in the plugin; it reads your progress with permission. Installed by default; disable it any time.",
+    "ar": "لوحات وتخطيط لمذاكرتك، مرتبطة بالمنهج. بياناته جوه الـ plugin وبيقرأ تقدمك بإذن. مثبت افتراضيًا وتقدر تعطّله في أي وقت."
+  },
+  "author": "Osler",
+  "license": "AGPL-3.0",
+  "trust": "first-party",
+  "defaultInstalled": true,
+  "permissions": [
+    "ui.action",
+    "ui.page",
+    "ui.navigation",
+    "ui.search",
+    "plugin.data",
+    "progress.read"
+  ],
+  "networkDomains": [],
+  "offline": {
+    "mode": "cache"
+  },
+  "storageQuotaBytes": 1048576,
+  "contributes": {
+    "actions": [
+      {
+        "id": "osler.study-tracker.open",
+        "slot": "command.palette",
+        "label": {
+          "en": "Study tracker",
+          "ar": "متتبّع المذاكرة"
+        },
+        "kind": "page",
+        "target": "osler.study-tracker.page"
+      }
+    ],
+    "pages": [
+      {
+        "id": "osler.study-tracker.page",
+        "path": "study-tracker",
+        "navigation": true,
+        "label": {
+          "en": "Study tracker",
+          "ar": "متتبّع المذاكرة"
+        },
+        "blocks": [
+          {
+            "type": "text",
+            "title": {
+              "en": "Study tracker",
+              "ar": "متتبّع المذاكرة"
+            },
+            "body": {
+              "en": "Open the study tracker from Learn.",
+              "ar": "افتح متتبّع المذاكرة من التعلّم."
+            }
+          }
+        ]
+      }
+    ],
+    "exporters": [],
+    "settings": [],
+    "webhookEvents": [],
+    "searchItems": [
+      {
+        "id": "osler.study-tracker.search",
+        "label": {
+          "en": "Study tracker",
+          "ar": "متتبّع المذاكرة"
+        },
+        "keywords": {
+          "en": [
+            "tracker",
+            "plan",
+            "boards"
+          ],
+          "ar": [
+            "متتبع",
+            "خطة",
+            "لوحات"
+          ]
+        },
+        "actionId": "osler.study-tracker.open"
+      }
+    ],
+    "dashboardCards": [],
+    "quizThemes": []
+  }
+}

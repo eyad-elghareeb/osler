@@ -62,10 +62,10 @@ import type {
   CurriculumConfig, CurriculumLecture, CurriculumLink, CurriculumNode, CurriculumTodo,
 } from "@/lib/osler/config";
 import { coursesToTree, flattenCurriculum } from "@/lib/osler/config";
-import { DEFAULT_SUBJECTS } from "@/lib/osler/tracker/defaults";
-import type { TrackerLink } from "@/lib/osler/tracker/types";
-import { LinkChip } from "@/components/osler/study-tracker/kanban-card";
-import { ExternalLinkRow, LinkPicker } from "@/components/osler/study-tracker/link-picker";
+import { DEFAULT_SUBJECTS } from "@plugins/study-tracker/src/lib/defaults";
+import type { TrackerLink } from "@plugins/study-tracker/src/lib/types";
+import { LinkChip } from "@plugins/study-tracker/src/kanban-card";
+import { ExternalLinkRow, LinkPicker } from "@plugins/study-tracker/src/link-picker";
 
 /* ── Type utils ────────────────────────────────────────────────────────── */
 

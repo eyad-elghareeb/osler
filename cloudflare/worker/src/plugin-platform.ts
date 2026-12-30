@@ -16,6 +16,9 @@ import webhooksManifest from "../../../plugins/webhooks/manifest.json";
 import pomodoroManifest from "../../../plugins/pomodoro/manifest.json";
 import excalidrawManifest from "../../../plugins/excalidraw/manifest.json";
 import calculatorManifest from "../../../plugins/calculator/manifest.json";
+import urworldManifest from "../../../plugins/urworld/manifest.json";
+import nbmeManifest from "../../../plugins/nbme/manifest.json";
+import studyTrackerManifest from "../../../plugins/study-tracker/manifest.json";
 
 export const PLUGIN_API_VERSION = 1;
 export const OFFICIAL_PLUGIN_SOURCE_ID = "official";
@@ -73,6 +76,7 @@ export const HOST_WIDGET_SLOTS = {
   // The calculator opens from its floating button, the content context
   // menu and its settings card — all the same host surface.
   calculator: ["floating.widgets", "context.menu", "settings.sections"],
+  urworld: ["question.actions"],
 } as const;
 export type HostWidgetTarget = keyof typeof HOST_WIDGET_SLOTS;
 export type PluginSlot = (typeof PLUGIN_SLOTS)[number];
@@ -212,6 +216,8 @@ export interface PluginManifest {
   homepage?: string;
   repository?: string;
   trust: PluginTrust;
+  /** First-party only: installed for every student by default, disableable. */
+  defaultInstalled?: boolean;
   permissions: PluginPermission[];
   networkDomains: string[];
   offline: { mode: "online-only" | "cache" | "queue" | "crdt" };
@@ -594,6 +600,8 @@ export function validatePluginManifest(raw: unknown, options: ValidateManifestOp
   const repository = httpsUrl(raw.repository, "manifest.repository", errors);
   const trust = PLUGIN_TRUST_LEVELS.includes(raw.trust as PluginTrust) ? (raw.trust as PluginTrust) : null;
   if (!trust) errors.push(`manifest.trust must be one of ${PLUGIN_TRUST_LEVELS.join(", ")}`);
+  if (raw.defaultInstalled !== undefined && typeof raw.defaultInstalled !== "boolean") errors.push("manifest.defaultInstalled must be true or false");
+  if (raw.defaultInstalled === true && !(id.startsWith("osler.") && trust === "first-party")) errors.push("manifest.defaultInstalled is reserved for official osler.* plugins");
 
   const permissions: PluginPermission[] = [];
   if (!Array.isArray(raw.permissions)) {
@@ -1118,6 +1126,7 @@ export function validatePluginManifest(raw: unknown, options: ValidateManifestOp
   if (webhookEvents.length && !permissions.includes("webhooks.send")) {
     errors.push("contributes.webhookEvents requires the webhooks.send permission");
   }
+  if (new Set(actions.map((a) => a.id)).size !== actions.length) errors.push("contributes.actions must not repeat an id");
   if (actions.length && !permissions.includes("ui.action")) errors.push("contributes.actions requires the ui.action permission");
   if (pages.length && !permissions.includes("ui.page")) errors.push("contributes.pages requires the ui.page permission");
   if (settings.length && !permissions.includes("plugin.settings")) errors.push("contributes.settings requires the plugin.settings permission");
@@ -1178,7 +1187,7 @@ export function validatePluginManifest(raw: unknown, options: ValidateManifestOp
     ok: true,
     manifest: {
       id, version, apiVersion: PLUGIN_API_VERSION, name, description, author, license,
-      homepage, repository, trust: trust!, permissions, networkDomains,
+      homepage, repository, trust: trust!, defaultInstalled: raw.defaultInstalled === true, permissions, networkDomains,
       offline: { mode: offlineMode! }, storageQuotaBytes,
       contributes: { actions, pages, exporters, settings, webhookEvents, searchItems, dashboardCards, quizThemes },
     },
@@ -1340,6 +1349,9 @@ const OFFICIAL_MANIFESTS_RAW = [
   pomodoroManifest,
   excalidrawManifest,
   calculatorManifest,
+  urworldManifest,
+  nbmeManifest,
+  studyTrackerManifest,
 ] as unknown as PluginManifest[];
 
 /**

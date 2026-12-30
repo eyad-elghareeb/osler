@@ -32,10 +32,10 @@ import { randomId } from "./random";
 import { sourceCardId } from "./flashcard-card";
 import {
   normalizeRecord,
-} from "./tracker/logic";
+} from "@plugins/study-tracker/src/lib/logic";
 import type {
   TrackerRecord,
-} from "./tracker/types";
+} from "@plugins/study-tracker/src/lib/types";
 import {
   DEFAULT_SCHEDULER_CONFIG,
   normalizeState,
