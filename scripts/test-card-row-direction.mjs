@@ -22,8 +22,9 @@ const CLAIM = "source: Card flex call sites name their direction";
 void CLAIM;
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("../src", import.meta.url).pathname;
+const root = fileURLToPath(new URL("../src", import.meta.url));
 let failures = 0;
 let scanned = 0;
 
