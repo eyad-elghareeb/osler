@@ -60,7 +60,7 @@ export function PomodoroWidget() {
       return null;
     }
   });
-  const dragRef = React.useRef<{ dx: number; dy: number; startX: number; startY: number; moved: boolean } | null>(null);
+  const dragRef = React.useRef<{ dx: number; dy: number; startX: number; startY: number; moved: boolean; last: { x: number; y: number } | null } | null>(null);
   const suppressClickUntilRef = React.useRef(0);
 
   // The student's choice gates everything: no install, no widget.
@@ -177,7 +177,7 @@ export function PomodoroWidget() {
 
   const onPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    dragRef.current = { dx: e.clientX - rect.left, dy: e.clientY - rect.top, startX: e.clientX, startY: e.clientY, moved: false };
+    dragRef.current = { dx: e.clientX - rect.left, dy: e.clientY - rect.top, startX: e.clientX, startY: e.clientY, moved: false, last: null };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const onPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -186,11 +186,14 @@ export function PomodoroWidget() {
     const x = Math.max(8, Math.min(e.clientX - drag.dx, window.innerWidth - 120));
     const y = Math.max(8, Math.min(e.clientY - drag.dy, window.innerHeight - 64));
     if (isDragDistance(drag.startX, drag.startY, e.clientX, e.clientY)) drag.moved = true;
+    drag.last = { x, y };
     setPos({ x, y });
   };
   const onPointerUp = () => {
     if (dragRef.current?.moved) {
-      if (pos) writeLocal(POS_KEY, JSON.stringify(pos));
+      // Save the drag's last position, not `pos` from the render
+      // before the final pointermove landed.
+      if (dragRef.current.last) writeLocal(POS_KEY, JSON.stringify(dragRef.current.last));
       // pointerup fires before click, and the drag record is gone by
       // then: without this, letting go after a drag opened the panel.
       suppressClickUntilRef.current = Date.now() + 400;

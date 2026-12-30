@@ -26,6 +26,9 @@ eq(settings.focusMinutes, 25, "default focus");
 eq(P.pomodoroSettings({ focusMinutes: 9999 }).focusMinutes, 180, "focus clamped");
 eq(P.pomodoroSettings({ focusMinutes: "x" }).focusMinutes, 25, "garbage falls back");
 eq(P.pomodoroSettings({ notify: false }).notify, false, "notify off respected");
+eq(P.pomodoroSettings({ focusMinutes: null }).focusMinutes, 25, "null focus falls back, not 1 minute");
+eq(P.pomodoroSettings({ focusMinutes: "" }).focusMinutes, 25, "empty focus falls back");
+eq(P.pomodoroSettings({ cyclesBeforeLong: 0.4 }).cyclesBeforeLong, 1, "fractional cycles clamp to 1");
 
 const t0 = 1_000_000;
 let s = P.idleState(settings);
@@ -58,6 +61,8 @@ eq(P.remainingAt(settled.state, t0 + 31 * 60_000), 24 * 60_000, "anchored to pha
 // Settle never spins on an ancient persisted state.
 const ancient = P.settle(P.start(P.idleState(settings), 0), settings, 365 * 24 * 3600_000);
 eq(ancient.state.running, false, "ancient state pauses instead of spinning");
+eq(ancient.state.phase, "focus", "ancient state resets to focus");
+eq(ancient.state.remainingMs, 25 * 60_000, "ancient state is not stranded at 00:00");
 
 eq(P.formatClock(25 * 60_000), "25:00", "clock format");
 eq(P.formatClock(61_500), "01:02", "clock rounds up");

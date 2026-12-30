@@ -36,8 +36,10 @@ export interface PomodoroState {
 }
 
 function clampMinutes(value: unknown, fallback: number): number {
-  const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n)) return fallback;
+  // Only a real number counts: Number(null) and Number("") are 0,
+  // which clamped to a 1-minute phase instead of the default.
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  const n = value;
   return Math.min(180, Math.max(1, Math.round(n)));
 }
 
@@ -48,7 +50,9 @@ export function pomodoroSettings(raw: Record<string, unknown> | null | undefined
     focusMinutes: clampMinutes(src.focusMinutes, POMODORO_DEFAULTS.focusMinutes),
     breakMinutes: clampMinutes(src.breakMinutes, POMODORO_DEFAULTS.breakMinutes),
     longBreakMinutes: clampMinutes(src.longBreakMinutes, POMODORO_DEFAULTS.longBreakMinutes),
-    cyclesBeforeLong: Math.min(12, Math.max(1, Math.round(Number(src.cyclesBeforeLong)) || POMODORO_DEFAULTS.cyclesBeforeLong)),
+    cyclesBeforeLong: typeof src.cyclesBeforeLong === "number" && Number.isFinite(src.cyclesBeforeLong)
+      ? Math.min(12, Math.max(1, Math.round(src.cyclesBeforeLong)))
+      : POMODORO_DEFAULTS.cyclesBeforeLong,
     notify: src.notify !== false,
   };
 }
@@ -132,7 +136,10 @@ export function settle(
     current = advance(current, settings, endedAt, true);
     completed += 1;
   }
-  if (completed >= 64) current = pause(current, now);
+  // Past the catch-up bound the state is ancient (a week-old tab):
+  // reset to a fresh focus instead of pausing at 00:00, where Start
+  // would instantly "complete" a phase nobody ran.
+  if (completed >= 64) current = idleState(settings);
   return { state: current, completed };
 }
 
