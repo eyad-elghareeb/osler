@@ -288,4 +288,21 @@ describe("round 59", () => {
     const rows = await db.prepare("SELECT id FROM semester_requests WHERE id LIKE ? ORDER BY id").bind(`sr-%${suffix}`).all<any>();
     expect((rows.results ?? []).map((r: any) => r.id)).toEqual([`sr-pending-${suffix}`, `sr-recent-${suffix}`]);
   });
+
+  it("the cron sweep prunes analysis checks of runs done past 90 days, keeps live runs", async () => {
+    const db = testEnv.DB;
+    __setWorkerPlanForTests(false, 0);
+    await db.prepare(`CREATE TABLE IF NOT EXISTS qbank_analysis_runs (id TEXT PRIMARY KEY, status TEXT, finished_at INTEGER)`).run();
+    await db.prepare(`CREATE TABLE IF NOT EXISTS qbank_analysis_checks (run_id TEXT, question_id TEXT, tokens INTEGER, created_at INTEGER, PRIMARY KEY (run_id, question_id))`).run();
+    const t = Date.now();
+    for (const [run, status, finishedAt] of [[`qa-old-${suffix}`, "done", t - 91 * 86_400_000], [`qa-recent-${suffix}`, "done", t - 86_400_000], [`qa-live-${suffix}`, "paused", null]] as const) {
+      await db.prepare("DELETE FROM qbank_analysis_checks WHERE run_id = ?").bind(run).run();
+      await db.prepare("DELETE FROM qbank_analysis_runs WHERE id = ?").bind(run).run();
+      await db.prepare("INSERT INTO qbank_analysis_runs (id, status, finished_at) VALUES (?, ?, ?)").bind(run, status, finishedAt).run();
+      await db.prepare("INSERT INTO qbank_analysis_checks (run_id, question_id, tokens, created_at) VALUES (?, 'q1', 1, ?)").bind(run, t - 100 * 86_400_000).run();
+    }
+    await cleanupStale({ DB: db } as any, Date.UTC(2026, 11, 27, 0));
+    const rows = await db.prepare("SELECT run_id FROM qbank_analysis_checks WHERE run_id LIKE ? ORDER BY run_id").bind(`qa-%${suffix}`).all<any>();
+    expect((rows.results ?? []).map((r: any) => r.run_id)).toEqual([`qa-live-${suffix}`, `qa-recent-${suffix}`]);
+  });
 });

@@ -513,6 +513,16 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
       .run()
       .catch(() => undefined);
 
+    // Analysis checks are a run's resume cursor (MAX(question_id)) plus
+    // per-question tokens the run row already totals; a done run never
+    // steps again, yet its check rows — one per question — accumulated
+    // forever. 90 days past finishing, bounded; running/paused runs
+    // keep their cursor. Flags and the run row itself stay.
+    if (slowPrune) await env.DB.prepare("DELETE FROM qbank_analysis_checks WHERE (run_id, question_id) IN (SELECT c.run_id, c.question_id FROM qbank_analysis_checks c JOIN qbank_analysis_runs r ON r.id = c.run_id WHERE r.status = 'done' AND r.finished_at IS NOT NULL AND r.finished_at < ? LIMIT ?)")
+      .bind(now() - 90 * 24 * 60 * 60 * 1000, planLimits().pruneRowsPerRun)
+      .run()
+      .catch(() => undefined);
+
     // Spent and expired assistant proposals live in the main database, not the
     // telemetry one: the table only has to answer "was this used", so a day
     // past expiry is enough to keep one. Best-effort, like every other prune.
