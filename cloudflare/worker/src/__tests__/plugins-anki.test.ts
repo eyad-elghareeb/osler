@@ -922,4 +922,20 @@ describe("plugin foundation hardening", () => {
     const left = await db().prepare("SELECT id FROM anki_export_reservations ORDER BY id").all();
     expect((left.results as any[]).map((r) => r.id)).toEqual(["res-new"]);
   });
+
+  it("daily Anki counters older than 40 days are pruned by the sweep", async () => {
+    await installAnki();
+    const old = Date.now() - 41 * 24 * 60 * 60 * 1000;
+    for (const [day, updated] of [["2000-01-01", old], ["2999-01-01", Date.now()]] as const) {
+      await db().prepare(
+        `INSERT INTO anki_export_counters (user_id, day, category, count, updated_at)
+         VALUES ('student-1', ?, 'free', 3, ?) ON CONFLICT(user_id, day, category) DO UPDATE SET updated_at = excluded.updated_at`,
+      ).bind(day, updated).run();
+    }
+    await jsonOf(await handleAnkiRoutes(ctx("/v1/anki/reservations/nope/complete", {
+      method: "POST", body: JSON.stringify({ outcomes: [], final: true }),
+    })));
+    const left = await db().prepare("SELECT day FROM anki_export_counters WHERE day IN ('2000-01-01', '2999-01-01') ORDER BY day").all();
+    expect((left.results as any[]).map((r) => r.day)).toEqual(["2999-01-01"]);
+  });
 });
