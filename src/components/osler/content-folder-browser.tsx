@@ -412,7 +412,7 @@ function BrowserRow({
             disabled={!selectable || disabled}
             aria-pressed={selectable ? checked : undefined}
             onClick={() => onToggle(node.uid)}
-            className="w-full break-words text-start after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring disabled:cursor-not-allowed"
+            className="w-full break-words text-start osler-stretched-link after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring disabled:cursor-not-allowed"
           >
             {node.title}
           </button>

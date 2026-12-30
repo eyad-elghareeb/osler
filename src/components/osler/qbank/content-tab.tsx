@@ -154,7 +154,7 @@ function FolderCard({ node, stats, onOpen }: {
           dir="auto"
           onClick={() => { haptic("light"); onOpen(); }}
           aria-label={`${node.title} — ${(stats.packs === 1 ? t("qbank.home.packsCountOne") : t("qbank.home.packsCount", { n: stats.packs }))}, ${(stats.questions === 1 ? t("qbank.home.questionsOne") : t("qbank.home.questions", { n: stats.questions }))}`}
-          className="line-clamp-2 w-full break-words text-start after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40"
+          className="line-clamp-2 w-full break-words text-start osler-stretched-link after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40"
         >
           {node.title}
         </button>
@@ -267,7 +267,7 @@ export const PackCard = React.memo(function PackCard({
           type="button"
           dir="auto"
           onClick={handleCardClick}
-          className="line-clamp-2 w-full break-words text-start after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40"
+          className="line-clamp-2 w-full break-words text-start osler-stretched-link after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40"
         >
           {node.title}
         </button>
@@ -369,7 +369,7 @@ function QuestionBankCard({ bank, onOpen }: { bank: D1Bank; onOpen: () => void }
           disabled={!bank.available}
           onClick={() => { haptic("light"); onOpen(); }}
           aria-label={`${bank.name} — ${t("qbank.banks.cardLabel")}, ${bank.available ? questions : t("qbank.banks.unavailable")}`}
-          className="line-clamp-2 w-full break-words text-start after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40 disabled:cursor-not-allowed"
+          className="line-clamp-2 w-full break-words text-start osler-stretched-link after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40 disabled:cursor-not-allowed"
         >
           {bank.name}
         </button>
