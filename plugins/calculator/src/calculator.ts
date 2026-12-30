@@ -262,12 +262,88 @@ export type CalculatorEngineState = "idle" | "loading" | "ready" | "no-firmware"
 const KEY_GAP = 40000; // instructions between mailbox deliveries (20k verified, 2× margin)
 const BASE_IPS = 300000; // instruction budget per wall second at 1×
 
+/**
+ * Double-buffered LCD frame: the surfaces paint `disp`, never raw VRAM.
+ *
+ * At speed the firmware toggles the text cursor far faster than a 60 Hz
+ * frame can sample, so raw VRAM strobes. The first version held every
+ * lit dot for 70 ms after it was last seen lit — which also held the
+ * whole previous screen while the next one drew, so a wholesale switch
+ * (SHIFT+9's clear menu) showed both frames overlapping for a moment.
+ *
+ * A dot is now held only while it is toggling rapidly (the cursor):
+ * three or more raw transitions within 150 ms of each other. A steady
+ * dot that turns off is a genuine erase and clears in the same update
+ * that brings the new frame in, so the presented frame swaps directly
+ * — old and new are never composited together. A slowly blinking
+ * indicator (transitions further apart than the window) blinks as the
+ * firmware intends instead of being held.
+ */
+export class CalculatorDisplayStabilizer {
+  /** Presented VRAM (512 bytes) the surfaces paint from. */
+  readonly disp = new Uint8Array(512);
+
+  private readonly prevRaw = new Uint8Array(512);
+  private readonly holdUntil = new Float64Array(512 * 8);
+  private readonly lastToggleAt = new Float64Array(512 * 8);
+  private readonly toggleStreak = new Uint8Array(512 * 8);
+
+  reset(): void {
+    this.disp.fill(0);
+    this.prevRaw.fill(0);
+    this.holdUntil.fill(0);
+    this.lastToggleAt.fill(0);
+    this.toggleStreak.fill(0);
+  }
+
+  update(raw: Uint8Array, now: number): void {
+    const HOLD_MS = 70;
+    const TOGGLE_WINDOW_MS = 150;
+    for (let i = 0; i < 512; i += 1) {
+      if (raw[i] === this.prevRaw[i] && raw[i] === this.disp[i]) {
+        if (raw[i]) {
+          for (let bit = 0; bit < 8; bit += 1) {
+            if (raw[i] & (0x80 >> bit)) this.holdUntil[i * 8 + bit] = now + HOLD_MS;
+          }
+        }
+        continue;
+      }
+      for (let bit = 0; bit < 8; bit += 1) {
+        const mask = 0x80 >> bit;
+        const index = i * 8 + bit;
+        const rawOn = (raw[i] & mask) !== 0;
+        if (rawOn !== ((this.prevRaw[i] & mask) !== 0)) {
+          this.toggleStreak[index] =
+            now - this.lastToggleAt[index] < TOGGLE_WINDOW_MS
+              ? Math.min(this.toggleStreak[index] + 1, 255)
+              : 1;
+          this.lastToggleAt[index] = now;
+        }
+        if (rawOn) {
+          this.disp[i] |= mask;
+          this.holdUntil[index] = now + HOLD_MS;
+        } else if (
+          (this.disp[i] & mask) !== 0 &&
+          !(this.toggleStreak[index] >= 3 && now <= this.holdUntil[index])
+        ) {
+          this.disp[i] &= ~mask;
+        }
+      }
+    }
+    this.prevRaw.set(raw.subarray(0, 512));
+  }
+}
+
 class CalculatorEngine {
   state: CalculatorEngineState = "idle";
   firmware: FirmwareInfo | null = null;
   speed: number = CALCULATOR_DEFAULTS.speed;
-  /** Stabilized VRAM (512 bytes) the surfaces paint from. */
-  readonly disp = new Uint8Array(512);
+
+  private readonly stabilizer = new CalculatorDisplayStabilizer();
+  /** Presented VRAM (512 bytes) the surfaces paint from. */
+  get disp(): Uint8Array {
+    return this.stabilizer.disp;
+  }
 
   private ex: CoreExports | null = null;
   private queue: number[] = [];
@@ -277,7 +353,6 @@ class CalculatorEngine {
   private last = 0;
   private raf = 0;
   private surfaces = 0;
-  private readonly holdUntil = new Float64Array(512 * 8);
   private listeners = new Set<() => void>();
   private booting: Promise<void> | null = null;
   private generation = 0;
@@ -366,7 +441,7 @@ class CalculatorEngine {
     this.dispatchedAt = -KEY_GAP;
     ex.fx_run(1000000);
     this.instructions += 1000000;
-    this.disp.fill(0);
+    this.stabilizer.reset();
     this.stabilize(performance.now());
     this.state = "ready";
   }
@@ -398,7 +473,7 @@ class CalculatorEngine {
     this.state = "no-firmware";
     this.firmware = null;
     this.queue = [];
-    this.disp.fill(0);
+    this.stabilizer.reset();
     this.emit();
   }
 
@@ -436,33 +511,12 @@ class CalculatorEngine {
     return new Uint8Array(ex.memory.buffer, ex.fx_screen_ptr(), ex.fx_screen_len());
   }
 
-  // LCD persistence: at speed the firmware toggles the text cursor far
-  // faster than a 60 Hz frame can sample, so raw VRAM strobes. Hold each
-  // lit dot briefly after it was last seen lit; the cursor reads steady
-  // (as on the real LCD) while a genuine erase still lands quickly.
+  // Present raw VRAM through the double buffer (see
+  // CalculatorDisplayStabilizer): wholesale frame switches swap
+  // directly, only the rapidly toggling cursor is held steady.
   private stabilize(now: number): void {
     if (!this.ex) return;
-    const raw = this.screenView();
-    const HOLD_MS = 70;
-    for (let i = 0; i < 512; i += 1) {
-      if (raw[i] === this.disp[i]) {
-        if (raw[i]) {
-          for (let bit = 0; bit < 8; bit += 1) {
-            if (raw[i] & (0x80 >> bit)) this.holdUntil[i * 8 + bit] = now + HOLD_MS;
-          }
-        }
-        continue;
-      }
-      for (let bit = 0; bit < 8; bit += 1) {
-        const mask = 0x80 >> bit;
-        if (raw[i] & mask) {
-          this.disp[i] |= mask;
-          this.holdUntil[i * 8 + bit] = now + HOLD_MS;
-        } else if ((this.disp[i] & mask) && now > this.holdUntil[i * 8 + bit]) {
-          this.disp[i] &= ~mask;
-        }
-      }
-    }
+    this.stabilizer.update(this.screenView(), now);
   }
 
   /** A WASM trap bricks the instance; surface error, retry rebuilds. */

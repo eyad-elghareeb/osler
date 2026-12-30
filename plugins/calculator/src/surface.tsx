@@ -255,6 +255,10 @@ export function CalculatorSurface({
         data-lightbox="false"
         className="pointer-events-none absolute inset-0 h-full w-full"
       />
+      {/* LCD paper corner radius is ~5px of the 548px artwork, so it
+          scales with the body (cqw = body width): a fixed 3px radius
+          let the paper corners poke into the black frame at page
+          size and over-rounded them in a small widget. */}
       <canvas
         ref={canvasRef}
         width={CALCULATOR_LCD.canvasWidth}
@@ -265,7 +269,7 @@ export function CalculatorSurface({
           top: CALCULATOR_LCD.top,
           width: CALCULATOR_LCD.width,
           height: CALCULATOR_LCD.height,
-          borderRadius: 3,
+          borderRadius: "0.9cqw",
         }}
       />
       <div
@@ -276,7 +280,7 @@ export function CalculatorSurface({
           top: CALCULATOR_LCD.top,
           width: CALCULATOR_LCD.width,
           height: CALCULATOR_LCD.height,
-          borderRadius: 3,
+          borderRadius: "0.9cqw",
           boxShadow:
             "inset 0 0 0 1px rgba(20,30,22,.22), inset 0 2px 6px rgba(20,30,22,.20), inset 0 -1px 3px rgba(255,255,255,.25)",
           background:
