@@ -942,7 +942,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
                 onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); void backToGrid(); } }}
                 placeholder={t("drawing.titlePlaceholder")}
                 disabled={!drawingEnabled}
-                className="w-32 min-w-0 bg-transparent pe-2 text-base font-semibold outline-none placeholder:text-muted-foreground/60 disabled:opacity-70 sm:w-44 sm:text-sm"
+                className="w-32 min-w-0 bg-transparent pe-2 text-base font-semibold outline-none placeholder:text-muted-foreground/60 disabled:opacity-70 sm:w-20 sm:text-sm lg:w-44"
               />
             </div>
             <div className={cn("flex shrink-0 items-center gap-1", pill, "max-sm:pointer-events-auto max-sm:min-h-0 max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent max-sm:p-0 max-sm:shadow-none max-sm:backdrop-blur-none")}>
@@ -969,7 +969,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
                       {t(drawingSaveState === "quota" ? "drawing.quotaSaveFailed" : drawingSaveState === "gone" ? "drawing.pluginGone" : "drawing.saveFailed")}
                     </button>
                   ) : (
-                    <span className="max-sm:sr-only">
+                    <span className="max-lg:sr-only">
                       {drawingSaveState === "saving" || drawingSaveState === "loading"
                         ? t("qbank.notes.editor.saving") : t("qbank.notes.editor.saved")}
                     </span>
