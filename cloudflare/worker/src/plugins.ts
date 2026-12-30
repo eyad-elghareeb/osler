@@ -73,6 +73,8 @@ const MAX_SOURCE_BYTES = 512 * 1024;
 const MAX_MANIFEST_BYTES = 256 * 1024;
 const MAX_DATA_VALUE_BYTES = 64 * 1024;
 const WEBHOOK_MAX_ATTEMPTS = 5;
+const MAX_WEBHOOKS_PER_INSTALL = 10;
+const MAX_SOURCES_PER_USER = 20;
 
 let schemaReady: Promise<void> | null = null;
 
@@ -304,6 +306,13 @@ async function externalCatalog(source: SourceRow): Promise<CatalogResult> {
     entries: settled.filter((x): x is CatalogEntry => typeof x !== "string"),
     errors: settled.filter((x): x is string => typeof x === "string"),
   };
+  // Bounded: each entry holds a source's manifests, and source URLs
+  // are student-chosen — an unbounded map grows for the isolate's life.
+  while (catalogCache.size >= 32) {
+    const oldest = catalogCache.keys().next().value;
+    if (oldest === undefined) break;
+    catalogCache.delete(oldest);
+  }
   catalogCache.set(source.url, { at: Date.now(), result });
   return result;
 }
@@ -550,6 +559,19 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     const sourceUrl = typeof input?.url === "string" ? input.url.trim() : "";
     if (!isGithubRawUrl(sourceUrl)) {
       return json({ error: "Plugin sources must be GitHub raw JSON URLs", code: "invalid_source_url" }, 400, origin, log);
+    }
+    // Cap before any fetch: adding a source reads an index plus up to
+    // 200 manifests, and sources had no per-student bound at all.
+    // Re-adding a URL the student already has stays allowed (upsert).
+    const existingSource = await env.DB.prepare(
+      "SELECT id FROM plugin_sources WHERE user_id = ? AND url = ?",
+    ).bind(userId, sourceUrl).first<{ id: string }>();
+    if (!existingSource) {
+      const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM plugin_sources WHERE user_id = ?")
+        .bind(userId).first<{ n: number }>();
+      if ((count?.n ?? 0) >= MAX_SOURCES_PER_USER) {
+        return json({ error: "Too many plugin sources; remove one first", code: "source_limit" }, 429, origin, log);
+      }
     }
     let catalog: CatalogResult;
     const sourceId = id();
@@ -951,17 +973,22 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
           PLUGIN_EVENTS.includes(event as PluginEvent) && manifest.contributes.webhookEvents.includes(event as PluginEvent)))]
       : [];
     if (!events.length) return json({ error: "Choose at least one event this plugin declares", code: "invalid_events" }, 400, origin, log);
-    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM plugin_webhooks WHERE install_id = ? AND user_id = ?")
-      .bind(row.id, userId).first<{ n: number }>();
-    if ((count?.n ?? 0) >= 10) return json({ error: "Too many webhooks for this plugin", code: "webhook_limit" }, 429, origin, log);
     const secretBytes = crypto.getRandomValues(new Uint8Array(32));
     const secret = [...secretBytes].map((b) => b.toString(16).padStart(2, "0")).join("");
     const webhookId = id();
     const at = now();
-    await env.DB.prepare(
+    // Cap inside the INSERT: count-then-insert raced (the encrypt
+    // await between them widened the window), so concurrent creates
+    // at 9 both landed and the cap of 10 became 11.
+    const inserted = await env.DB.prepare(
       `INSERT INTO plugin_webhooks (id, install_id, user_id, plugin_id, url, events_json, secret_enc, enabled, failures, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)`,
-    ).bind(webhookId, row.id, userId, pluginId, webhookUrl, JSON.stringify(events), await encryptField(secret, env.JWT_SECRET), at, at).run();
+       SELECT ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?
+        WHERE (SELECT COUNT(*) FROM plugin_webhooks WHERE install_id = ? AND user_id = ?) < ${MAX_WEBHOOKS_PER_INSTALL}`,
+    ).bind(webhookId, row.id, userId, pluginId, webhookUrl, JSON.stringify(events),
+      await encryptField(secret, env.JWT_SECRET), at, at, row.id, userId).run();
+    if (Number(inserted.meta?.changes ?? 0) === 0) {
+      return json({ error: "Too many webhooks for this plugin", code: "webhook_limit" }, 429, origin, log);
+    }
     await auditLog(env, userId, "plugin_webhook_add", pluginId, { webhookId, host: new URL(webhookUrl).hostname, events }, log);
     // The secret is shown once, at creation.
     return json({ ok: true, webhook: { id: webhookId, url: webhookUrl, events, enabled: true }, secret }, 201, origin, log);

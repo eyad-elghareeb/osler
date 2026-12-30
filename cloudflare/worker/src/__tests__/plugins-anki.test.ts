@@ -761,4 +761,38 @@ describe("plugin foundation hardening", () => {
     })));
     expect(reservation.status).toBe(404);
   });
+
+  it("webhook cap holds under concurrent creates; sources are capped per student", async () => {
+    await insertInstall(baseManifest());
+    for (let i = 0; i < 9; i += 1) {
+      await db().prepare(
+        `INSERT INTO plugin_webhooks (id, install_id, user_id, plugin_id, url, events_json, secret_enc, enabled, failures, created_at, updated_at)
+         VALUES (?, 'install-1', 'student-1', 'com.example.timer', 'https://hooks.example.com/x', '["plugin.action"]', 'enc', 1, 0, 0, 0)`,
+      ).bind(`hook-${i}`).run();
+    }
+    // Count-then-insert raced: both creates read 9, both landed, cap 10
+    // became 11. The cap belongs inside the INSERT, like the data quota.
+    const results = await Promise.all([0, 1].map(async () => jsonOf(await handlePluginRoutes(ctx(
+      "/v1/plugins/com.example.timer/webhooks",
+      { method: "POST", body: JSON.stringify({ url: "https://hooks.example.com/y", events: ["plugin.action"] }) },
+    )))));
+    expect(results.map((r) => r.status).sort()).toEqual([201, 429]);
+    const hooks = await db().prepare("SELECT COUNT(*) AS n FROM plugin_webhooks").first<any>();
+    expect(hooks.n).toBe(10);
+
+    // Sources had no cap at all: each add fetches an index plus up to
+    // 200 manifests, so one student could park unbounded rows and keep
+    // the catalog cache growing. Refuse before any fetch.
+    for (let i = 0; i < 20; i += 1) {
+      await db().prepare(
+        "INSERT INTO plugin_sources (id, user_id, url, name, created_at, updated_at) VALUES (?, 'student-1', ?, 'a/b', 0, 0)",
+      ).bind(`src-${i}`, `https://raw.githubusercontent.com/a/b${i}/main/index.json`).run();
+    }
+    const over = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/sources", {
+      method: "POST",
+      body: JSON.stringify({ url: "https://raw.githubusercontent.com/a/new/main/index.json" }),
+    })));
+    expect(over.status).toBe(429);
+    expect(over.body.code).toBe("source_limit");
+  });
 });
