@@ -76,6 +76,7 @@ const WEBHOOK_MAX_ATTEMPTS = 5;
 const MAX_WEBHOOKS_PER_INSTALL = 10;
 const MAX_SOURCES_PER_USER = 20;
 const MAX_INSTALLS_PER_USER = 100;
+const MAX_DATA_KEYS_PER_INSTALL = 1000;
 
 let schemaReady: Promise<void> | null = null;
 
@@ -909,10 +910,21 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
          SELECT ?, ?, ?, ?, ?, ?
           WHERE (SELECT COALESCE(SUM(bytes), 0) FROM plugin_data
                   WHERE install_id = ? AND user_id = ? AND key <> ?) + ? <= ?
+            AND (EXISTS (SELECT 1 FROM plugin_data WHERE install_id = ? AND user_id = ? AND key = ?)
+              OR (SELECT COUNT(*) FROM plugin_data WHERE install_id = ? AND user_id = ?) < ${MAX_DATA_KEYS_PER_INSTALL})
          ON CONFLICT(install_id, key) DO UPDATE SET value_json = excluded.value_json, bytes = excluded.bytes, updated_at = excluded.updated_at`,
       ).bind(row.id, userId, key, valueJson, bytes, now(),
-        row.id, userId, key, bytes, manifest.storageQuotaBytes).run();
+        row.id, userId, key, bytes, manifest.storageQuotaBytes,
+        row.id, userId, key, row.id, userId).run();
       if (Number(written.meta?.changes ?? 0) === 0) {
+        // Byte quota alone allowed unbounded tiny rows; name which
+        // bound refused so the plugin can prune the right thing.
+        const keys = await env.DB.prepare(
+          "SELECT COUNT(*) AS n FROM plugin_data WHERE install_id = ? AND user_id = ? AND key <> ?",
+        ).bind(row.id, userId, key).first<{ n: number }>();
+        if ((keys?.n ?? 0) >= MAX_DATA_KEYS_PER_INSTALL) {
+          return json({ error: "Plugin data key limit reached", code: "plugin_key_limit", maxKeys: MAX_DATA_KEYS_PER_INSTALL }, 413, origin, log);
+        }
         return json({ error: "Plugin storage quota exceeded", code: "plugin_quota_exceeded", quotaBytes: manifest.storageQuotaBytes }, 413, origin, log);
       }
       return json({ ok: true, key, bytes }, 200, origin, log);
