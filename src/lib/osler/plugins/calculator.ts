@@ -1,0 +1,494 @@
+/**
+ * Scientific calculator logic for the official `osler.calculator` plugin
+ * (Eyad, 2026-12-30): a firmware-accurate fx-991ES PLUS C emulator. The
+ * Rust nX-U8/100 core (crates/fx991es-core, GPL-3.0-or-later) ships as
+ * same-origin WASM and is lazy-loaded only when the calculator first
+ * opens. The firmware itself is never bundled and never reaches the
+ * server: the student supplies their own .bin in the plugin settings,
+ * it is validated by size + self-test stamp, and it lives only in this
+ * browser's IndexedDB (deleted on uninstall).
+ *
+ * One engine per session: the navigation page and the floating widget
+ * are two surfaces over the same WASM instance, so closing and
+ * reopening the floating widget keeps the calculation, while a fresh
+ * session starts from a clean calculator memory.
+ */
+
+export const CALCULATOR_PLUGIN_ID = "osler.calculator";
+export const CALCULATOR_WASM_URL = "/assets/calculator/fx991es-core.wasm";
+export const CALCULATOR_BODY_URL = "/assets/calculator/body.png";
+
+export type CalculatorCopyFormat = "result" | "expression";
+
+export interface CalculatorSettings {
+  /** Emulation speed multiplier; 32 is the settled default. */
+  speed: 1 | 4 | 8 | 32;
+  haptic: boolean;
+  copyFormat: CalculatorCopyFormat;
+}
+
+export const CALCULATOR_DEFAULTS: CalculatorSettings = {
+  speed: 32,
+  haptic: true,
+  copyFormat: "result",
+};
+
+/** Settings from the plugin install record, clamped to declared values. */
+export function calculatorSettings(
+  raw: Record<string, unknown> | null | undefined,
+): CalculatorSettings {
+  const src = raw ?? {};
+  // Select settings round-trip as strings ("32"); accept both shapes.
+  const speedNum = typeof src.speed === "string" ? Number(src.speed) : src.speed;
+  const speed = [1, 4, 8, 32].includes(speedNum as number)
+    ? (speedNum as CalculatorSettings["speed"])
+    : CALCULATOR_DEFAULTS.speed;
+  return {
+    speed,
+    haptic: src.haptic !== false,
+    copyFormat: src.copyFormat === "expression" ? "expression" : "result",
+  };
+}
+
+/* ── Firmware validation ─────────────────────────────────────────────── */
+
+export const FIRMWARE_SIZE = 131072;
+
+export interface FirmwareInfo {
+  stamp: string;
+  /** Core model code fx_init() must agree with. */
+  code: number;
+  model: string;
+  build: string;
+}
+
+const KNOWN_FIRMWARE: Record<string, Omit<FirmwareInfo, "stamp">> = {
+  "CY-847A": { code: 2, model: "fx-991ES PLUS C 2nd edition", build: "v5.00.0022" },
+  LY727XA: { code: 1, model: "fx-991ES PLUS C", build: "v4.00" },
+};
+
+export type FirmwareVerdict =
+  | { ok: true; info: FirmwareInfo }
+  | { ok: false; reason: "size" | "stamp"; stamp: string };
+
+function stampOf(bytes: Uint8Array): string {
+  let best = "";
+  let run = "";
+  for (let i = Math.max(0, bytes.length - 32); i < bytes.length; i += 1) {
+    const b = bytes[i];
+    if (b >= 0x20 && b < 0x7f) {
+      run += String.fromCharCode(b);
+      if (run.length > best.length) best = run;
+    } else {
+      run = "";
+    }
+  }
+  return best.trim();
+}
+
+/** Accept only the two known fx-991ES PLUS images, by size + stamp. */
+export function inspectFirmware(bytes: Uint8Array): FirmwareVerdict {
+  if (bytes.length !== FIRMWARE_SIZE) return { ok: false, reason: "size", stamp: "" };
+  const stamp = stampOf(bytes);
+  const known = KNOWN_FIRMWARE[stamp];
+  if (!known) return { ok: false, reason: "stamp", stamp };
+  return { ok: true, info: { stamp, ...known } };
+}
+
+/* ── Firmware storage (browser only) ─────────────────────────────────── */
+
+// A dedicated database, deliberately outside the Osler storage layer:
+// the firmware must never enter sync, backups or exports, and
+// uninstalling the plugin deletes this database outright.
+const FIRMWARE_DB = "osler-calculator-firmware";
+const FIRMWARE_STORE = "kv";
+const FIRMWARE_KEY = "rom";
+
+function openFirmwareDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(FIRMWARE_DB, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(FIRMWARE_STORE);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function firmwareTx<T>(
+  mode: IDBTransactionMode,
+  run: (store: IDBObjectStore) => IDBRequest<T>,
+): Promise<T> {
+  const db = await openFirmwareDb();
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const req = run(db.transaction(FIRMWARE_STORE, mode).objectStore(FIRMWARE_STORE));
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function loadStoredFirmware(): Promise<Uint8Array | null> {
+  try {
+    const value = await firmwareTx<unknown>("readonly", (s) => s.get(FIRMWARE_KEY));
+    return value instanceof Uint8Array && value.length === FIRMWARE_SIZE ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function storeFirmware(bytes: Uint8Array): Promise<void> {
+  await firmwareTx("readwrite", (s) => s.put(bytes, FIRMWARE_KEY));
+}
+
+export async function clearStoredFirmware(): Promise<void> {
+  await new Promise<void>((resolve) => {
+    const req = indexedDB.deleteDatabase(FIRMWARE_DB);
+    req.onsuccess = () => resolve();
+    req.onerror = () => resolve();
+    req.onblocked = () => resolve();
+  });
+  resetCalculatorEngine();
+}
+
+/* ── Body artwork geometry ───────────────────────────────────────────── */
+
+// Measured hit areas over body.png (548×1041, top cropped and rounded).
+// Each row: [mailbox key code, x, y, width, height, label].
+export const CALCULATOR_BODY = { width: 548, height: 1041 } as const;
+export const CALCULATOR_LCD = {
+  left: "10.7664%",
+  top: "5.7637%",
+  width: "78.2847%",
+  height: "16.5226%",
+  canvasWidth: 858,
+  canvasHeight: 344,
+  dot: 8.5353,
+  originY: 36,
+  paper: "#d6e3d6",
+} as const;
+
+export const CALCULATOR_KEYS: ReadonlyArray<
+  readonly [number, number, number, number, number, string]
+> = [
+  [39, 254, 296, 39, 58, "dpad_up"],
+  [7, 59, 305, 43, 43, "shift"],
+  [23, 131, 305, 43, 43, "alpha"],
+  [71, 373, 305, 43, 43, "mode"],
+  [255, 445, 305, 43, 43, "on"],
+  [38, 190, 343, 59, 39, "dpad_left"],
+  [55, 299, 343, 58, 39, "dpad_right"],
+  [54, 254, 371, 39, 55, "dpad_down"],
+  [6, 51, 397, 63, 39, "calc"],
+  [22, 127, 397, 64, 39, "integral"],
+  [70, 356, 397, 64, 39, "reciprocal_x_inv"],
+  [86, 433, 397, 64, 39, "log_base_n"],
+  [5, 51, 463, 63, 39, "fraction_ab_c"],
+  [21, 127, 463, 64, 39, "sqrt"],
+  [37, 203, 463, 64, 39, "square_x2"],
+  [53, 280, 463, 64, 39, "power_xy"],
+  [69, 356, 463, 64, 39, "log"],
+  [85, 433, 463, 64, 39, "ln"],
+  [4, 51, 528, 63, 39, "negate"],
+  [20, 127, 528, 64, 39, "deg_min_sec"],
+  [36, 203, 528, 64, 39, "hyp"],
+  [52, 280, 528, 64, 39, "sin"],
+  [68, 356, 528, 64, 39, "cos"],
+  [84, 433, 528, 64, 39, "tan"],
+  [3, 51, 594, 63, 39, "rcl"],
+  [19, 127, 594, 64, 39, "eng"],
+  [35, 203, 594, 64, 39, "paren_open"],
+  [51, 280, 594, 64, 39, "paren_close"],
+  [67, 356, 594, 64, 39, "s_d"],
+  [83, 433, 594, 64, 39, "m_plus"],
+  [2, 51, 670, 77, 55, "key_7"],
+  [18, 143, 670, 77, 55, "key_8"],
+  [34, 235, 670, 77, 55, "key_9"],
+  [50, 327, 670, 77, 55, "del"],
+  [66, 419, 670, 78, 55, "ac"],
+  [1, 51, 749, 77, 56, "key_4"],
+  [17, 143, 749, 77, 56, "key_5"],
+  [33, 235, 749, 77, 56, "key_6"],
+  [49, 327, 749, 77, 56, "multiply"],
+  [65, 419, 749, 78, 56, "divide"],
+  [0, 51, 829, 77, 56, "key_1"],
+  [16, 143, 829, 77, 56, "key_2"],
+  [32, 235, 829, 77, 56, "key_3"],
+  [48, 327, 829, 77, 56, "plus"],
+  [64, 419, 829, 78, 56, "minus"],
+  [100, 51, 909, 77, 55, "key_0"],
+  [99, 143, 909, 77, 55, "decimal_point"],
+  [98, 235, 909, 77, 55, "exp_x10x"],
+  [97, 327, 909, 77, 55, "ans"],
+  [96, 419, 909, 78, 55, "equals"],
+];
+
+/** Physical-keyboard map, active only while the calculator is focused. */
+export const CALCULATOR_KEYBOARD: Record<string, number> = {
+  "0": 0x64, "1": 0x00, "2": 0x10, "3": 0x20, "4": 0x01, "5": 0x11, "6": 0x21,
+  "7": 0x02, "8": 0x12, "9": 0x22, "+": 0x30, "-": 0x40, "*": 0x31, "/": 0x41,
+  "=": 0x60, ".": 0x63, Enter: 0x60, Backspace: 0x32, Escape: 0x42, Delete: 0x42,
+  ArrowUp: 0x27, ArrowDown: 0x36, ArrowLeft: 0x26, ArrowRight: 0x37,
+  e: 0x62, a: 0x61, f: 0x05, q: 0x15, w: 0x25, k: 0x35, x: 0x46, l: 0x45,
+  L: 0x55, s: 0x34, c: 0x44, t: 0x54, h: 0x24, p: 0x23, o: 0x33, y: 0x43,
+  m: 0x53, r: 0x03, g: 0x13, n: 0x04, j: 0x14, i: 0x06, I: 0x16, G: 0x56,
+  d: 0x36, u: 0x27, b: 0x26, B: 0x37, S: 0x07, A: 0x17, C: 0x42, M: 0x47,
+};
+
+/** Status-indicator row: [label, VRAM row-0 byte, mask]. ▼▲/Disp bits
+ *  are not mapped yet, so they are not faked. */
+export const CALCULATOR_STATUS: ReadonlyArray<readonly [string, number, number]> = [
+  ["S", 0, 0x10], ["A", 0, 0x04], ["M", 1, 0x10], ["STO", 1, 0x02],
+  ["RCL", 2, 0x40], ["STAT", 3, 0x40], ["CMPLX", 4, 0x80], ["MAT", 5, 0x40],
+  ["VCT", 5, 0x01], ["D", 7, 0x20], ["R", 7, 0x02], ["G", 8, 0x10],
+  ["FIX", 8, 0x01], ["SCI", 9, 0x20], ["Math", 10, 0x40],
+];
+
+/* ── Engine (one per session) ────────────────────────────────────────── */
+
+interface CoreExports {
+  memory: WebAssembly.Memory;
+  fx_rom_ptr(): number;
+  fx_init(): number;
+  fx_run(instructions: number): void;
+  fx_press_code(code: number): void;
+  fx_reset(): void;
+  fx_screen_ptr(): number;
+  fx_screen_len(): number;
+  fx_ram_ptr(): number;
+  fx_ram_len(): number;
+}
+
+export type CalculatorEngineState = "idle" | "loading" | "ready" | "no-firmware" | "error";
+
+const KEY_GAP = 40000; // instructions between mailbox deliveries (20k verified, 2× margin)
+const BASE_IPS = 300000; // instruction budget per wall second at 1×
+
+class CalculatorEngine {
+  state: CalculatorEngineState = "idle";
+  firmware: FirmwareInfo | null = null;
+  speed: number = CALCULATOR_DEFAULTS.speed;
+  /** Stabilized VRAM (512 bytes) the surfaces paint from. */
+  readonly disp = new Uint8Array(512);
+
+  private ex: CoreExports | null = null;
+  private queue: number[] = [];
+  private dispatchedAt = 0;
+  private instructions = 0;
+  private acc = 0;
+  private last = 0;
+  private raf = 0;
+  private surfaces = 0;
+  private readonly holdUntil = new Float64Array(512 * 8);
+  private listeners = new Set<() => void>();
+  private booting: Promise<void> | null = null;
+
+  subscribe(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private emit(): void {
+    for (const fn of this.listeners) fn();
+  }
+
+  /** A surface mounted: boot if needed and run the clock while visible. */
+  attach(): () => void {
+    this.surfaces += 1;
+    void this.boot();
+    this.startClock();
+    return () => {
+      this.surfaces -= 1;
+      if (this.surfaces <= 0) this.stopClock();
+    };
+  }
+
+  private boot(): Promise<void> {
+    if (this.state === "ready" || this.state === "no-firmware") return Promise.resolve();
+    if (!this.booting) {
+      this.state = "loading";
+      this.booting = (async () => {
+        try {
+          const rom = await loadStoredFirmware();
+          if (!rom) {
+            this.state = "no-firmware";
+            return;
+          }
+          const verdict = inspectFirmware(rom);
+          if (!verdict.ok) {
+            this.state = "no-firmware";
+            return;
+          }
+          await this.startWith(rom, verdict.info);
+        } catch {
+          this.state = "error";
+        } finally {
+          this.booting = null;
+          this.emit();
+        }
+      })();
+    }
+    return this.booting;
+  }
+
+  private async instantiate(): Promise<CoreExports> {
+    if (this.ex) return this.ex;
+    const response = await fetch(CALCULATOR_WASM_URL);
+    if (!response.ok) throw new Error(`calculator core ${response.status}`);
+    const bytes = await response.arrayBuffer();
+    const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), {});
+    this.ex = instance.exports as unknown as CoreExports;
+    return this.ex;
+  }
+
+  private async startWith(rom: Uint8Array, info: FirmwareInfo): Promise<void> {
+    const ex = await this.instantiate();
+    new Uint8Array(ex.memory.buffer).set(rom, ex.fx_rom_ptr());
+    if (ex.fx_init() !== info.code) throw new Error("core rejected firmware");
+    this.firmware = info;
+    this.queue = [];
+    this.instructions = 0;
+    this.dispatchedAt = -KEY_GAP;
+    ex.fx_run(1000000);
+    this.instructions += 1000000;
+    this.disp.fill(0);
+    this.stabilize(performance.now());
+    this.state = "ready";
+  }
+
+  /** Settings supplied a new firmware file: validate, store, reboot. */
+  async offerFirmware(bytes: Uint8Array): Promise<FirmwareVerdict> {
+    const verdict = inspectFirmware(bytes);
+    if (!verdict.ok) return verdict;
+    await storeFirmware(bytes);
+    this.state = "loading";
+    this.emit();
+    try {
+      await this.startWith(bytes, verdict.info);
+    } catch {
+      this.state = "error";
+    }
+    this.emit();
+    return verdict;
+  }
+
+  /** Firmware removed in settings / uninstall: back to no-firmware. */
+  forget(): void {
+    this.state = "no-firmware";
+    this.firmware = null;
+    this.queue = [];
+    this.disp.fill(0);
+    this.emit();
+  }
+
+  press(code: number): void {
+    if (this.state !== "ready" || !this.ex) return;
+    if (code === 0xff) {
+      this.ex.fx_reset();
+      this.queue = [];
+      return;
+    }
+    if (this.queue.length > 32) return;
+    this.queue.push(code);
+    this.pump(); // don't wait for the next frame to deliver a ready key
+  }
+
+  private pump(): void {
+    if (!this.ex || !this.queue.length) return;
+    if (this.instructions - this.dispatchedAt < KEY_GAP) return;
+    const code = this.queue.shift() as number;
+    this.ex.fx_press_code(code);
+    this.dispatchedAt = this.instructions;
+  }
+
+  private screenView(): Uint8Array {
+    const ex = this.ex as CoreExports;
+    return new Uint8Array(ex.memory.buffer, ex.fx_screen_ptr(), ex.fx_screen_len());
+  }
+
+  // LCD persistence: at speed the firmware toggles the text cursor far
+  // faster than a 60 Hz frame can sample, so raw VRAM strobes. Hold each
+  // lit dot briefly after it was last seen lit; the cursor reads steady
+  // (as on the real LCD) while a genuine erase still lands quickly.
+  private stabilize(now: number): void {
+    if (!this.ex) return;
+    const raw = this.screenView();
+    const HOLD_MS = 70;
+    for (let i = 0; i < 512; i += 1) {
+      if (raw[i] === this.disp[i]) {
+        if (raw[i]) {
+          for (let bit = 0; bit < 8; bit += 1) {
+            if (raw[i] & (0x80 >> bit)) this.holdUntil[i * 8 + bit] = now + HOLD_MS;
+          }
+        }
+        continue;
+      }
+      for (let bit = 0; bit < 8; bit += 1) {
+        const mask = 0x80 >> bit;
+        if (raw[i] & mask) {
+          this.disp[i] |= mask;
+          this.holdUntil[i * 8 + bit] = now + HOLD_MS;
+        } else if ((this.disp[i] & mask) && now > this.holdUntil[i * 8 + bit]) {
+          this.disp[i] &= ~mask;
+        }
+      }
+    }
+  }
+
+  private startClock(): void {
+    if (this.raf) return;
+    this.last = performance.now();
+    const frame = (now: number) => {
+      this.raf = requestAnimationFrame(frame);
+      const dt = Math.min(now - this.last, 120);
+      this.last = now;
+      if (this.state !== "ready" || !this.ex) return;
+      this.acc += (dt * BASE_IPS * this.speed) / 1000;
+      let budget = Math.floor(this.acc);
+      this.acc -= budget;
+      const deadline = performance.now() + 12;
+      while (budget > 0) {
+        this.pump();
+        const slice = Math.min(budget, 7000);
+        this.ex.fx_run(slice);
+        this.instructions += slice;
+        // Sample VRAM inside the frame, not just at its end: the cursor
+        // toggles about every 21k cycles, so end-of-frame sampling
+        // alone aliases and the persistence hold can still lapse.
+        this.stabilize(now);
+        budget -= slice;
+        if (performance.now() > deadline) {
+          this.acc = 0;
+          break;
+        }
+      }
+      this.pump();
+      this.emit();
+    };
+    this.raf = requestAnimationFrame(frame);
+  }
+
+  private stopClock(): void {
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    this.acc = 0;
+  }
+
+  /** Raw calculator RAM (Ans / variables), for copy-result extraction. */
+  ramView(): Uint8Array | null {
+    if (!this.ex || this.state !== "ready") return null;
+    return new Uint8Array(this.ex.memory.buffer, this.ex.fx_ram_ptr(), this.ex.fx_ram_len());
+  }
+}
+
+let engine: CalculatorEngine | null = null;
+
+export function calculatorEngine(): CalculatorEngine {
+  if (!engine) engine = new CalculatorEngine();
+  return engine;
+}
+
+export function resetCalculatorEngine(): void {
+  engine?.forget();
+}
