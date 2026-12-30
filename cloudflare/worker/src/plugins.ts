@@ -848,9 +848,15 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
         return json({ error: `${field.key} must be one of its options` }, 400, origin, log);
       }
       if (typeof value === "string" && value.length > 4096) return json({ error: `${field.key} is too long` }, 400, origin, log);
-      stored[field.key] = field.type === "secret" && value
-        ? await encryptField(String(value), env.JWT_SECRET)
-        : value;
+      if (field.type === "secret" && !value) {
+        // Clearing a secret deletes it: an empty string stored
+        // plaintext read as "set" nowhere but lingered in the row.
+        delete stored[field.key];
+      } else {
+        stored[field.key] = field.type === "secret"
+          ? await encryptField(String(value), env.JWT_SECRET)
+          : value;
+      }
     }
     await env.DB.prepare("UPDATE plugin_installs SET settings_json = ?, updated_at = ? WHERE id = ? AND user_id = ?")
       .bind(JSON.stringify(stored), now(), row.id, userId).run();

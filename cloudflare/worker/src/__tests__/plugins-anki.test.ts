@@ -795,4 +795,25 @@ describe("plugin foundation hardening", () => {
     expect(over.status).toBe(429);
     expect(over.body.code).toBe("source_limit");
   });
+
+  it("clearing a secret setting deletes it instead of storing an empty string", async () => {
+    const manifest = baseManifest() as any;
+    manifest.contributes.settings = [
+      { key: "minutes", type: "number", label: { en: "Minutes", ar: "دقائق" }, default: 25 },
+      { key: "apiKey", type: "secret", label: { en: "API key", ar: "المفتاح" } },
+    ];
+    await insertInstall(manifest);
+    const saved = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/settings", {
+      method: "PUT", body: JSON.stringify({ values: { apiKey: "sk-live" } }),
+    })));
+    expect(saved.status).toBe(200);
+    expect(saved.body.install.secretSet).toContain("apiKey");
+    const cleared = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/settings", {
+      method: "PUT", body: JSON.stringify({ values: { apiKey: "" } }),
+    })));
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.install.secretSet).not.toContain("apiKey");
+    const row = await db().prepare("SELECT settings_json FROM plugin_installs WHERE plugin_id = 'com.example.timer'").first<any>();
+    expect(JSON.parse(row.settings_json)).not.toHaveProperty("apiKey");
+  });
 });
