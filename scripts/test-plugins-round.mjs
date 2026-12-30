@@ -110,7 +110,7 @@ assert.match(pluginApi, /PLUGINS_CHANGED_EVENT/);
 assert.equal((pluginApi.match(/changed\(cloudApiRequest/g) ?? []).length, 5);
 const pomodoroWidget = read("src/components/osler/plugins/pomodoro-widget.tsx");
 assert.match(pomodoroWidget, /addEventListener\(PLUGINS_CHANGED_EVENT, refresh\)/);
-assert.match(pomodoroWidget, /if \(!install\) \{\s*setSettings\(null\);/);
+assert.match(pomodoroWidget, /if \(!install\) \{[\s\S]{0,80}setSettings\(null\);/);
 assert.match(pomodoroWidget, /useEscapeLayer\(expanded/);
 
 console.log("OK  - plugin consent, webhook scoping and AnkiConnect fail-closed guards");
@@ -131,3 +131,12 @@ assert.match(settings, /sourceIdRef\.current = next/);
 assert.match(settings, /refreshSeqRef/);
 assert.match(settings, /delete next\[install\.pluginId\]/);
 assert.match(dialog, /!preview\?\.count \|\| !!preview\.refusal/);
+
+// Pomodoro pill: a tap must not move it (position only changes once
+// the drag threshold passes), and its resting spot rides the shared
+// floating-surface token instead of a hardcoded 5.5rem that can sit
+// on a taller pinned bar. Settings reconcile outside a state updater.
+assert.match(pomodoroWidget, /if \(!drag\.moved\) return;/);
+assert.match(pomodoroWidget, /--osler-float-bottom/);
+assert.doesNotMatch(pomodoroWidget, /5\.5rem/);
+assert.match(pomodoroWidget, /settingsRef/);

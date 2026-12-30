@@ -27,8 +27,10 @@
  *   • "Export PDF" delegates to the article-view registry — see
  *     `article-view-registry.ts` — so it appears only when a reader that
  *     supports it is open.
- *   • The menu renders at z-[100], above every app overlay (dialogs z-50,
- *     article modal z-[60], mermaid viewer z-[80]).
+ *   • The menu renders at z-[110], above every app overlay (dialogs z-50,
+ *     article modal z-[60], mermaid viewer z-[80]) and above the
+ *     translation panel (z-[100], later in the DOM — at equal z it
+ *     covered a menu opened over it).
  */
 
 import { useEscapeLayer } from "@/lib/osler/escape-stack";
@@ -389,12 +391,20 @@ export function ContentContextMenu() {
   };
   const currentTitle = () => contentLink?.title ?? getArticleViewContext()?.title ?? document.title;
 
-  const copySelection = () =>
-    runAction(async () => {
+  const copySelection = () => {
+    // Re-check at action time: protection arriving while the menu is
+    // open hides the item on re-render, but a click already in flight
+    // must not copy protected text.
+    if (getPaidState().protection.copy) { close(); return; }
+    return runAction(async () => {
       await navigator.clipboard.writeText(selectionTextRef.current);
     }, "contextMenu.copied");
+  };
 
   const translateSelection = () => {
+    // Same re-check as Copy: translating sends the selection to the
+    // AI provider, so protection arriving mid-menu stops it too.
+    if (getPaidState().protection.copy) { close(); return; }
     const text = selectionTextRef.current.trim();
     close();
     if (!text) return;
@@ -513,6 +523,12 @@ export function ContentContextMenu() {
     },
   ];
   const visibleItems = items.filter((item) => item.show);
+  // Panel clamp: a fixed innerHeight-260 top with a viewport-tall
+  // max-height painted the panel's lower half off-screen on short
+  // viewports. Top and max-height now agree.
+  const panelTop = typeof window === "undefined"
+    ? 8
+    : Math.max(8, Math.min(pos.y, window.innerHeight - 280));
 
   return (
     <>
@@ -524,7 +540,7 @@ export function ContentContextMenu() {
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.96 }}
           transition={MOTION_TRANSITION.fast}
-          className="fixed z-[100] min-w-[210px] max-w-[calc(100vw-1rem)] rounded-xl border border-border bg-popover text-popover-foreground shadow-e4 p-1.5"
+          className="fixed z-[110] min-w-[210px] max-w-[calc(100vw-1rem)] rounded-xl border border-border bg-popover text-popover-foreground shadow-e4 p-1.5"
           style={{ left: pos.x, top: pos.y, transformOrigin: rtl ? "top right" : "top left" }}
           role="menu"
           aria-label={t("contextMenu.label")}
@@ -559,10 +575,11 @@ export function ContentContextMenu() {
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.96 }}
           transition={MOTION_TRANSITION.fast}
-          className="fixed z-[100] max-h-[calc(100dvh-1rem)] w-[min(420px,calc(100vw-1rem))] overflow-y-auto rounded-xl border border-border bg-popover text-popover-foreground shadow-e4 p-3"
+          className="fixed z-[100] w-[min(420px,calc(100vw-1rem))] overflow-y-auto rounded-xl border border-border bg-popover text-popover-foreground shadow-e4 p-3"
           style={{
             left: Math.max(8, Math.min(pos.x, window.innerWidth - 428)),
-            top: Math.max(8, Math.min(pos.y, window.innerHeight - 260)),
+            top: panelTop,
+            maxHeight: `calc(100dvh - ${panelTop + 8}px)`,
             transformOrigin: rtl ? "top right" : "top left",
           }}
           role="dialog"

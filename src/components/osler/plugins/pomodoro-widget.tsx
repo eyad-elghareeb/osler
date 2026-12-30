@@ -60,6 +60,7 @@ export function PomodoroWidget() {
       return null;
     }
   });
+  const settingsRef = React.useRef<PomodoroSettings | null>(null);
   const dragRef = React.useRef<{ dx: number; dy: number; startX: number; startY: number; moved: boolean; last: { x: number; y: number } | null } | null>(null);
   const suppressClickUntilRef = React.useRef(0);
 
@@ -75,25 +76,28 @@ export function PomodoroWidget() {
           if (cancelled) return;
           const install = plugins.installs.find((i) => i.pluginId === PLUGIN_ID && i.effectiveEnabled);
           if (!install) {
+            settingsRef.current = null;
             setSettings(null);
             setState(null);
             setExpanded(false);
             return;
           }
           const resolved = pomodoroSettings(install.settings);
-          setSettings((prev) => {
-            if (prev && JSON.stringify(prev) !== JSON.stringify(resolved)) {
-              // Settings apply to the live timer too, keeping its
-              // elapsed fraction (see reconcileSettings).
-              setState((cur) => {
-                if (!cur) return cur;
-                const next = reconcileSettings(cur, prev, resolved, Date.now());
-                writeLocal(STATE_KEY, JSON.stringify(next));
-                return next;
-              });
-            }
-            return resolved;
-          });
+          const prev = settingsRef.current;
+          settingsRef.current = resolved;
+          if (prev && JSON.stringify(prev) !== JSON.stringify(resolved)) {
+            // Settings apply to the live timer too, keeping its
+            // elapsed fraction (see reconcileSettings). Done here,
+            // not inside a setSettings updater: updaters must be
+            // pure and may run twice.
+            setState((cur) => {
+              if (!cur) return cur;
+              const next = reconcileSettings(cur, prev, resolved, Date.now());
+              writeLocal(STATE_KEY, JSON.stringify(next));
+              return next;
+            });
+          }
+          setSettings(resolved);
           setState((cur) => cur ?? loadState(resolved));
         })
         .catch(() => { /* signed out / plugins off: no widget */ });
@@ -183,9 +187,13 @@ export function PomodoroWidget() {
   const onPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     const drag = dragRef.current;
     if (!drag) return;
+    if (isDragDistance(drag.startX, drag.startY, e.clientX, e.clientY)) drag.moved = true;
+    // A tap must not move the pill: position changes only once the
+    // drag threshold passes, or every open nudged it and pinned it
+    // to left/top coordinates.
+    if (!drag.moved) return;
     const x = Math.max(8, Math.min(e.clientX - drag.dx, window.innerWidth - 120));
     const y = Math.max(8, Math.min(e.clientY - drag.dy, window.innerHeight - 64));
-    if (isDragDistance(drag.startX, drag.startY, e.clientX, e.clientY)) drag.moved = true;
     drag.last = { x, y };
     setPos({ x, y });
   };
@@ -215,7 +223,7 @@ export function PomodoroWidget() {
       className="fixed z-[90]"
       style={pos
         ? { left: pos.x, top: pos.y }
-        : { insetInlineEnd: "1rem", bottom: "calc(5.5rem + env(safe-area-inset-bottom))" }}
+        : { insetInlineEnd: "1rem", bottom: "calc(var(--osler-float-bottom, 0px) + 0.75rem)" }}
     >
       {expanded ? (
         <div
