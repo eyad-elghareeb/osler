@@ -71,6 +71,7 @@ manifest validates and consent shows it, but no host surface consumes it.
 | `settings.sections` | live — buttons on the plugin's Settings card |
 | `question.actions`, `flashcard.actions` | **declared-only for community plugins** — the only in-context action is the hardcoded official Anki export; generic plugin actions are not rendered in quiz/flashcard context and receive no question/card context from those surfaces |
 | `dashboard.widgets`, `navigation`, `command.palette`, `lesson.toolbar`, `admin.cohortTabs` | **declared-only** — not rendered anywhere |
+| `floating.widgets` | live for the official Pomodoro plugin only — a `widget` action naming a host widget (`target: "pomodoro"`), rendered by Osler's own floating timer when the student installs and enables it. Community manifests cannot claim the `osler.` namespace, and no third-party code runs in the page |
 
 Action kinds, when invoked from the Settings card: `page` opens the
 declared page, `link` opens the declared-domain URL in a new tab,

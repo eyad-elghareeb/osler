@@ -1,5 +1,11 @@
 #!/usr/bin/env node
-/** Selection translation direction - `npm run test:translate-selection`. */
+/**
+ * Selection translation direction - `npm run test:translate-selection`.
+ *
+ * CLAIM: runs: the bundled translate-selection.ts direction, message-building
+ * and cap functions return the values asserted below for the given inputs.
+ */
+const CLAIM = "runs: the bundled translate-selection.ts direction, message-building and cap functions for the inputs asserted below";
 import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 

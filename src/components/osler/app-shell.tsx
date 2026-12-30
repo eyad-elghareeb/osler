@@ -58,6 +58,7 @@ import { useDocumentTitle } from "@/hooks/use-document-title";
 import { PwaInstallButton } from "./pwa-install-button";
 import { LightboxProvider } from "./lightbox-provider";
 import { ContentContextMenu } from "./content-context-menu";
+import { PomodoroWidget } from "./plugins/pomodoro-widget";
 import { ShortcutCheatsheet } from "@/components/osler/shortcut-cheatsheet";
 import { SwipeableSheetContent } from "./ui-primitives";
 import type { SearchResult } from "@/lib/osler/search";
@@ -841,6 +842,9 @@ export function AppShell({ children }: AppShellProps) {
         {/* Custom right-click menu for the content region (export PDF /
             share / copy link). Inputs and editors keep the native menu. */}
         <ContentContextMenu />
+        {/* Floating Pomodoro: renders only if the student installed
+            and enabled the official plugin (opt-in, separate). */}
+        <PomodoroWidget />
       </main>
 
       {/* Mobile tab bar — 4 tabs: Dashboard, Q-Bank, Learn, Profile.

@@ -44,6 +44,7 @@ export const PLUGIN_SLOTS = [
   "command.palette",
   "lesson.toolbar",
   "admin.cohortTabs",
+  "floating.widgets",
 ] as const;
 export type PluginSlot = (typeof PLUGIN_SLOTS)[number];
 
@@ -66,8 +67,10 @@ export interface PluginAction {
   slot: PluginSlot;
   label: LocalizedText;
   description?: LocalizedText;
-  kind: "page" | "link" | "webhook" | "anki-export";
-  /** Page id for kind=page, https URL for kind=link, event for kind=webhook. */
+  kind: "page" | "link" | "webhook" | "anki-export" | "widget";
+  /** Page id for kind=page, https URL for kind=link, event for kind=webhook,
+   *  host widget id for kind=widget (host-rendered, first-party only in
+   *  practice: external manifests cannot claim the osler. namespace). */
   target?: string;
   destructive?: boolean;
 }
@@ -436,13 +439,19 @@ export function validatePluginManifest(raw: unknown): ManifestVerdict {
         if (!PLUGIN_ID_RE.test(actionId)) errors.push(`contributes.actions[${i}].id is invalid`);
         const slot = PLUGIN_SLOTS.includes(entry.slot as PluginSlot) ? (entry.slot as PluginSlot) : null;
         if (!slot) errors.push(`contributes.actions[${i}].slot is unknown`);
-        const kind = ["page", "link", "webhook", "anki-export"].includes(String(entry.kind))
+        const kind = ["page", "link", "webhook", "anki-export", "widget"].includes(String(entry.kind))
           ? (entry.kind as PluginAction["kind"])
           : null;
         if (!kind) errors.push(`contributes.actions[${i}].kind is unknown`);
         let target: string | undefined;
         if (kind === "link") target = httpsUrl(entry.target, `contributes.actions[${i}].target`, errors);
         else if (typeof entry.target === "string") target = entry.target.trim().slice(0, 2048);
+        if (kind === "widget" && slot !== "floating.widgets") {
+          errors.push(`contributes.actions[${i}] is a widget and must use the floating.widgets slot`);
+        }
+        if (kind === "widget" && target !== "pomodoro") {
+          errors.push(`contributes.actions[${i}].target must name a host widget (pomodoro)`);
+        }
         if ((kind === "page" || kind === "webhook") && !target) {
           errors.push(`contributes.actions[${i}].target is required for kind ${kind}`);
         }
@@ -856,6 +865,44 @@ export const OFFICIAL_PLUGINS: PluginManifest[] = [
       exporters: [],
       settings: [],
       webhookEvents: [...PLUGIN_EVENTS],
+    },
+  },
+  {
+    id: "osler.pomodoro",
+    version: "1.0.0",
+    apiVersion: 1,
+    name: { en: "Pomodoro timer", ar: "مؤقّت بومودورو" },
+    description: {
+      en: "A floating focus timer that stays with you while you study. Install it only if you want it; remove it any time.",
+      ar: "مؤقّت تركيز عائم يفضل معاك وانت بتذاكر. ثبّته بس لو عايزه، وشيله في أي وقت.",
+    },
+    author: "Osler",
+    license: "AGPL-3.0",
+    trust: "first-party",
+    permissions: ["ui.action", "plugin.settings"],
+    networkDomains: [],
+    offline: { mode: "cache" },
+    storageQuotaBytes: 0,
+    contributes: {
+      actions: [
+        {
+          id: "osler.pomodoro.widget",
+          slot: "floating.widgets",
+          label: { en: "Pomodoro timer", ar: "مؤقّت بومودورو" },
+          kind: "widget",
+          target: "pomodoro",
+        },
+      ],
+      pages: [],
+      exporters: [],
+      settings: [
+        { key: "focusMinutes", type: "number", label: { en: "Focus minutes", ar: "دقائق التركيز" }, default: 25 },
+        { key: "breakMinutes", type: "number", label: { en: "Break minutes", ar: "دقائق الراحة" }, default: 5 },
+        { key: "longBreakMinutes", type: "number", label: { en: "Long break minutes", ar: "دقائق الراحة الطويلة" }, default: 15 },
+        { key: "cyclesBeforeLong", type: "number", label: { en: "Focus sessions before a long break", ar: "جلسات التركيز قبل الراحة الطويلة" }, default: 4 },
+        { key: "notify", type: "boolean", label: { en: "Notify when a phase ends", ar: "نبّهني لما المرحلة تخلص" }, default: true },
+      ],
+      webhookEvents: [],
     },
   },
 ];
