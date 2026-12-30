@@ -183,8 +183,21 @@ export function NotificationsAdmin() {
         createdAt: Date.now(),
       };
       await persist([entry, ...current]);
-      haptic("success");
-      toast({ title: t("admin.notif.publishedToast") });
+      // Push too, not only in-app (Eyad, 2026-12-30). A queue failure
+      // never unpublishes the announcement — it is reported plainly.
+      const pushed = await adminApi.announcementPush({
+        id: entry.id,
+        title: entry.title,
+        ...(entry.titleAr ? { titleAr: entry.titleAr } : {}),
+        body: entry.body,
+        ...(entry.bodyAr ? { bodyAr: entry.bodyAr } : {}),
+        ...(entry.targetUsername ? { targetUsername: entry.targetUsername } : {}),
+      }).then((r) => r.queued).catch(() => false);
+      haptic(pushed ? "success" : "warning");
+      toast({
+        title: t(pushed ? "admin.notif.publishedToast" : "admin.notif.pushFailedToast"),
+        ...(pushed ? {} : { variant: "destructive" as const }),
+      });
       setTitle("");
       setTitleAr("");
       setBody("");

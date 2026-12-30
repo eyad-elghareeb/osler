@@ -76,7 +76,7 @@ describe("sendPush", () => {
   });
 });
 
-import { dropExamPublished, fanOut, pushCopy, queueExamPublished, runPushCron, syncExamPublished } from "../push";
+import { dropExamPublished, eventPushCopy, fanOut, pushCopy, queueAnnouncementPush, queueContentEditPush, queueExamPublished, queueTicketPush, runPushCron, syncExamPublished } from "../push";
 import examsSource from "../exams.ts?raw";
 import cronSource from "../cron.ts?raw";
 
@@ -149,6 +149,63 @@ describe("exam publish hook", () => {
   it("scheduled content publish is not silent", () => {
     const src = cronSource as string;
     expect(src).not.toContain("publishContentObject(env, obj.id, obj.created_by || \"system\", null, { silent: true })");
+  });
+});
+
+describe("announcement / ticket / content-edit push (Eyad, 2026-12-30)", () => {
+  it("queues a broadcast announcement with both languages for per-recipient copy", async () => {
+    const { db, calls } = fakeDb();
+    const queued = await queueAnnouncementPush({ DB: db, ...configured } as never, {
+      id: "a1", title: "Exam moved", titleAr: "الامتحان اتأجل",
+      body: "**ENT** moved to Sunday", bodyAr: "امتحان الأنف والأذن اتأجل للأحد",
+    });
+    expect(queued).toBe(true);
+    expect(calls[0].binds[0]).toBe("announcement:a1");
+    expect(calls[0].binds[1]).toBe("announcement");
+    const stored = { kind: "announcement", title: String(calls[0].binds[2]), body: String(calls[0].binds[3]) };
+    expect(eventPushCopy(stored, "en")).toEqual({ title: "Exam moved", body: "ENT moved to Sunday" });
+    expect(eventPushCopy(stored, "ar")).toEqual({ title: "الامتحان اتأجل", body: "امتحان الأنف والأذن اتأجل للأحد" });
+    // No Arabic authored: Arabic recipients still get the copy, never empty.
+    const enOnly = { kind: "announcement", title: "Hi", body: JSON.stringify({ en: "Hello" }) };
+    expect(eventPushCopy(enOnly, "ar")).toEqual({ title: "Hi", body: "Hello" });
+  });
+
+  it("targets one user and defers a scheduled announcement to publish time", async () => {
+    const { db, calls } = fakeDb();
+    const at = Date.now() + 3600_000;
+    await queueAnnouncementPush({ DB: db, ...configured } as never, {
+      id: "a2", title: "T", body: "B", userId: "u9", publishAt: at,
+    });
+    expect(calls[0].binds[6]).toBe("u9");
+    expect(calls[0].binds[8]).toBe(at);
+  });
+
+  it("ticket push carries the subject only, deduped by version", async () => {
+    const { db, calls } = fakeDb();
+    await queueTicketPush({ DB: db, ...configured } as never, {
+      ticketId: "t1", version: 3, userId: "u1", subject: "Cannot open ENT pack",
+    });
+    expect(calls[0].binds[0]).toBe("ticket:t1:3");
+    expect(calls[0].binds[3]).toBe("Cannot open ENT pack");
+    expect(eventPushCopy({ kind: "ticket", title: "x", body: "Cannot open ENT pack" }, "ar").title).toContain("الدعم");
+  });
+
+  it("content-edit push is one per pack per day, slice-scoped", async () => {
+    const { db, calls } = fakeDb();
+    await queueContentEditPush({ DB: db, ...configured } as never, {
+      packUid: "ent-1", packTitle: "ENT", cohortId: "batch-10", semesterId: "s9",
+    });
+    expect(String(calls[0].binds[0])).toMatch(/^content-edit:ent-1:\d{4}-\d{2}-\d{2}$/);
+    expect(calls[0].binds[5]).toBe("batch-10");
+    expect(calls[0].binds[7]).toBe("s9");
+    expect(eventPushCopy({ kind: "content-edit", title: "x", body: "ENT" }, "en"))
+      .toEqual({ title: "Content updated", body: "ENT" });
+  });
+
+  it("queues nothing when VAPID is unconfigured", async () => {
+    const { db, calls } = fakeDb();
+    expect(await queueAnnouncementPush({ DB: db } as never, { id: "a3", title: "T", body: "B" })).toBe(false);
+    expect(calls).toHaveLength(0);
   });
 });
 
