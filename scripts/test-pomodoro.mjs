@@ -1,5 +1,10 @@
 #!/usr/bin/env node
-/** Pomodoro plugin timer logic - `npm run test:pomodoro`. */
+/**
+ * Pomodoro plugin timer logic - `npm run test:pomodoro`.
+ *
+ * CLAIM: runs: the bundled pomodoro.ts settings, remaining-time, phase-order
+ * and settle functions return the values asserted below for the given inputs.
+ */
 import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
