@@ -1188,13 +1188,15 @@ export const en = {
     "qbank.settings.align.right": "Right",
     "qbank.settings.reset": "Reset to defaults",
 
-    /* QBank session interface skin (Osler / UrWorld) */
+    /* QBank session interface skin (Osler / UrWorld / NBME theme) */
     "qbank.settings.interfaceMode": "Test interface",
-    "qbank.settings.interfaceMode.desc": "Choose the classic Osler session view or the UrWorld test runner.",
+    "qbank.settings.interfaceMode.desc": "Choose the classic Osler session view, the UrWorld test runner, or its NBME theme.",
     "qbank.settings.interfaceMode.osler": "Osler",
     "qbank.settings.interfaceMode.osler.desc": "The standard Osler study view",
     "qbank.settings.interfaceMode.urworld": "UrWorld",
     "qbank.settings.interfaceMode.urworld.desc": "The classic exam-style runner",
+    "qbank.settings.interfaceMode.nbme": "NBME",
+    "qbank.settings.interfaceMode.nbme.desc": "NBME theme inside the UrWorld runner",
     "qbank.settings.writtenGradeMode": "Written grading",
     "qbank.settings.writtenGradeMode.desc": "How the AI marks a written answer. Decisions (the default) scores each rubric criterion directly; fast (manual) asks only for the score and rubric decisions; full adds strengths, gaps and feedback.",
     "qbank.settings.writtenGradeMode.decisions": "Decisions",

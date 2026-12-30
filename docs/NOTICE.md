@@ -51,7 +51,10 @@ is an Osler name for an Osler skin: it is not affiliated with, endorsed by,
 or connected to any commercial question-bank provider, and no third-party
 screenshots, questions, articles or other content are bundled with it. The
 questions it renders are whatever packs the instance operator published —
-in this repository, the demo packs above.
+in this repository, the demo packs above. The same runner carries an NBME
+theme (stored value `"nbme"`), named at the product owner's explicit request
+to describe the exam-style chrome it imitates; it likewise bundles no
+third-party questions or content and implies no affiliation or endorsement.
 
 Third-party names that remain in the repository (for example Anki,
 Cloudflare, GitHub, Google, Gemini, Telegram and Excalidraw) are used

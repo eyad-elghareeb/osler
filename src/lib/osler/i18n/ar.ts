@@ -1188,13 +1188,15 @@ export const ar = {
     "qbank.settings.align.right": "يمين",
     "qbank.settings.reset": "إعادة التعيين",
 
-    /* QBank session interface skin (Osler / UrWorld) */
+    /* QBank session interface skin (Osler / UrWorld / NBME theme) */
     "qbank.settings.interfaceMode": "واجهة الاختبار",
-    "qbank.settings.interfaceMode.desc": "اختر بين عرض Osler المعتاد أو مشغّل الاختبارات بنمط UrWorld.",
+    "qbank.settings.interfaceMode.desc": "اختر بين عرض Osler المعتاد، أو مشغّل اختبارات UrWorld، أو ثيم NBME اللي جواه.",
     "qbank.settings.interfaceMode.osler": "Osler",
     "qbank.settings.interfaceMode.osler.desc": "عرض Osler الدراسي المعتاد",
     "qbank.settings.interfaceMode.urworld": "UrWorld",
     "qbank.settings.interfaceMode.urworld.desc": "مشغّل الاختبارات الكلاسيكي",
+    "qbank.settings.interfaceMode.nbme": "NBME",
+    "qbank.settings.interfaceMode.nbme.desc": "ثيم NBME داخل مشغّل UrWorld",
     "qbank.settings.writtenGradeMode": "تصحيح الكتابة",
     "qbank.settings.writtenGradeMode.desc": "كيف يصحح الذكاء الاصطناعي إجابة كتابية. القرارات (الأساسي) يقيّم كل معيار مباشرة، والسريع (يدوي) يطلب الدرجة وقرارات المعايير فقط، والكامل يضيف نقاط القوة والنواقص وتعليقًا مكتوبًا.",
     "qbank.settings.writtenGradeMode.decisions": "القرارات",

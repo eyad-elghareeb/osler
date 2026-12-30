@@ -76,8 +76,8 @@ const storage = readFileSync("src/lib/osler/storage.ts", "utf8");
 if (!storage.includes("export function normalizeQuizInterfaceMode")) {
   hits.push("src/lib/osler/storage.ts  - normalizeQuizInterfaceMode migration is missing");
 }
-if (!storage.includes('export type QuizInterfaceMode = "osler" | "urworld";')) {
-  hits.push('src/lib/osler/storage.ts  - QuizInterfaceMode must be "osler" | "urworld"');
+if (!storage.includes('export type QuizInterfaceMode = "osler" | "urworld" | "nbme";')) {
+  hits.push('src/lib/osler/storage.ts  - QuizInterfaceMode must be "osler" | "urworld" | "nbme"');
 }
 for (const lang of ["en", "ar"]) {
   const dict = readFileSync(`src/lib/osler/i18n/${lang}.ts`, "utf8");

@@ -1,9 +1,24 @@
 # NBME skin
 
-The NBME exam mode is a reproduction of the reference interface captured in
-`SPEC-04c13261.md` and the frame captures it was written from. It lives in
-`src/components/osler/qbank/nbme/` and is reachable at `/nbme` (a standalone
-page outside the `(app)` group, so it can be rendered on its own).
+NBME is a **theme inside the UrWorld player**: a student picks it as the test
+interface (`interfaceMode: "nbme"` in quiz settings, chosen in the QBank
+settings panel or in the player's own settings modal) and the real session —
+questions, answers, marks, navigator, timer, tutor/timed reveal rules,
+finish/review — runs on the UrWorld runner re-skinned with the NBME chrome
+(`.nbme-theme` in `src/components/osler/qbank/urworld/urworld.css`, mounted by
+`urworld-router.tsx`). Switching UrWorld <-> NBME mid-session only changes a
+prop on the mounted runner, so the attempt is untouched; like the rest of
+`interfaceMode` it is locked while a timed attempt runs
+(`src/lib/osler/exam-settings.ts`). The block flow in
+`src/lib/osler/qbank/nbme-mode.ts` is **not** activated by the theme: Eyad
+asked for a theme, so reveal/block rules stay the session's own.
+
+The standalone reproduction of the reference interface captured in
+`SPEC-04c13261.md` still lives in `src/components/osler/qbank/nbme/` and is
+reachable at `/nbme` (a page outside the `(app)` group). It is kept as a
+capture-comparison preview with fixed demo items — not a session route, and
+not the way a student reaches NBME any more. The tables below describe that
+preview; the in-player theme shares its palette and geometry.
 
 ## What is built
 
@@ -68,8 +83,10 @@ LTR-isolated inside the RTL shell.
 
 ## What an existing instance has to do
 
-Nothing. The skin is opt-in at `/nbme`, adds no storage keys, no worker routes
-and no migration. `?theme=` and `?zoom=` exist for renders only.
+Nothing. The theme is a student quiz setting (`interfaceMode: "nbme"`, junk
+values normalize to Osler and the pre-rename UrWorld value still migrates);
+the `/nbme` preview adds no storage keys, no worker routes and no migration.
+`?theme=` and `?zoom=` exist for preview renders only.
 
 `?demo=review` appends a third demo item (an ungraded one) so a render can show
 an unanswered row, a marked row and a `null` grade side by side. It is the only

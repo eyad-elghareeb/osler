@@ -1600,9 +1600,10 @@ export function QBankStudio({
   const requestFinish = React.useCallback(() => {
     haptic("selection");
     const isExamAttempt = !!sessionRef.current?.examAttempt;
-    // The UrWorld runner owns its own two-step End Test confirmation. Showing
+    // The UrWorld runner owns its own two-step End Test confirmation (the
+    // NBME theme is that same runner re-skinned, so it owns it too). Showing
     // Osler's dialog on top would stack two modals, so finish directly there.
-    if (interfaceSettings.interfaceMode === "urworld") {
+    if (interfaceSettings.interfaceMode === "urworld" || interfaceSettings.interfaceMode === "nbme") {
       endSession();
     } else if (isExamAttempt || (interfaceSettings.confirmFinish ?? true)) {
       setFinishConfirmOpen(true);

@@ -12,9 +12,9 @@
  * set", which is also what an existing instance whose config still carries
  * the old verbatim copy resolves to — its copy simply wins, unchanged.
  *
- * The nbme / UrWorld exam skins are NOT themes in this sense and do not live
- * here: they are interface modes (`interfaceMode` in quiz settings, the
- * `/nbme` screen) with their own stylesheets. Nothing in this file gates them.
+ * The UrWorld exam skin and its NBME theme are NOT themes in this sense and
+ * do not live here: they are interface modes (`interfaceMode` in quiz
+ * settings) with their own stylesheet. Nothing in this file gates them.
  */
 
 /** A custom theme palette. All color values are oklch strings. */
