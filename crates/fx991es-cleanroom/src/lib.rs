@@ -242,6 +242,10 @@ mod parity_tests {
         assert_eq!(ev("(VctA·VctB)×2"), "22");
         assert_eq!(ev("VctA×VctB"), "(0, 0, -2)");
         assert_eq!(ev("Abs(VctC)"), "3");
+        // Angle between vectors, in the current angle unit.
+        assert_eq!(ev("Angle(VctA,VctB)"), "10.30484647");
+        assert_eq!(ev("Angle(VctB,VctA)"), "10.30484647");
+        assert_eq!(ev("Angle(VctA,VctA)"), "0");
         assert_eq!(ev("Abs(VctA)"), "2.236067977");
         // 3-dimensional dot/cross.
         c.set_vector(0, vec![1.0, 2.0, 3.0]);
@@ -250,6 +254,12 @@ mod parity_tests {
         assert_eq!(c.eval_text("VctA×VctB").unwrap(), "(-3, 6, -3)");
         assert_eq!(c.eval_text("VctA+VctC").unwrap(), "(3, 1, 5)");
         // Errors.
+        c.set_vector(1, vec![3.0, 4.0]);
+        assert_eq!(c.eval_text("Angle(VctA,VctB)").unwrap_err(), "Dimension ERROR");
+        c.set_vector(1, vec![0.0, 0.0, 0.0]);
+        assert_eq!(c.eval_text("Angle(VctA,VctB)").unwrap_err(), "Math ERROR");
+        assert_eq!(c.eval_text("Angle(VctA)").unwrap_err(), "Syntax ERROR");
+        assert_eq!(c.eval_text("Angle(1,VctA)").unwrap_err(), "Math ERROR");
         c.set_vector(1, vec![3.0, 4.0]);
         assert_eq!(c.eval_text("VctA·VctB").unwrap_err(), "Dimension ERROR");
         assert_eq!(c.eval_text("VctA×VctB").unwrap_err(), "Dimension ERROR");

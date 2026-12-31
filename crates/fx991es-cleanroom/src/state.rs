@@ -19,10 +19,17 @@ enum Screen {
     Expr,
     Menu { title: String, items: Vec<String>, kind: MenuKind },
     Prompt { label: String, input: String, kind: PromptKind },
+    /// MATRIX / VECTOR grid editor: every element on screen at
+    /// once, one cell highlighted as the cursor (see
+    /// `editor_press`). The cell being typed into is held in
+    /// `Calc::editor_input` until `=` (or an arrow) commits it.
+    Editor(EditorKind),
     List { title: String, lines: Vec<String>, scroll: usize },
     Error(String),
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum EditorKind { Matrix, Vector }
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupTable, SetupFix, SetupSci, SetupNorm, SetupCmplx, CmplxMenu, Clr, Const, Conv, StatType, StatMenu, StatSum, StatVar, StatReg, StatMinMax, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType }
 /// Which form of the current result is on display; S⇔D cycles through
 /// the forms that exist for the value (exact, recurring, decimal).
@@ -31,7 +38,7 @@ enum ResultForm { Exact, Recurring, Decimal }
 #[derive(Clone, Debug)]
 enum PromptKind {
     /// STAT data entry stage: 'x', 'y' or 'f' (frequency).
-    StatData(char), EqnCoeff, MatrixEntry, VectorEntry,
+    StatData(char), EqnCoeff,
     /// TABLE function entry: 'f' or 'g'.
     TableFunc(char), TableStart, TableEnd, TableStep,
     SolveGuess, CalcVar(char), IneqCoeff, DistParam,
@@ -105,6 +112,11 @@ pub struct Calc {
     vec_ans: Vec<f64>,
     vec_which: usize,
     vec_pos: usize,
+    /// Uncommitted expression typed into the editor cursor cell.
+    editor_input: String,
+    /// Editor to return to from an error screen (a cell expression
+    /// that failed) or from SETUP opened inside the editor.
+    return_editor: Option<EditorKind>,
     table_func: String,
     table_func_g: String,
     /// SETUP TABLE setting: false = f(x) only (30 rows),
@@ -146,6 +158,7 @@ impl Calc {
             vectors: [Vec::new(), Vec::new(), Vec::new()],
             vec_ans: Vec::new(),
             vec_which: 0, vec_pos: 0,
+            editor_input: String::new(), return_editor: None,
             table_func: String::new(), table_func_g: String::new(), table_two: false, table_range: [1.0, 5.0, 1.0],
             ineq_degree: 2, ineq_rel: Rel::Gt, ineq_coeffs: Vec::new(),
             dist_kind: 1, dist_vals: Vec::new(),
@@ -160,6 +173,11 @@ impl Calc {
         // its lines, not as the typed expression or nothing.
         match &self.screen {
             Screen::Error(e) => return e.clone(),
+            // In the grid editor the stored matrix/vector is the
+            // answer text (an uncommitted cell edit is not in it).
+            Screen::Editor(kind) => {
+                return self.format_value(&self.editor_value(*kind));
+            }
             Screen::List { lines, .. } => {
                 let joined = lines.join("\n");
                 // DIST stores its single line as the scalar result
@@ -522,7 +540,7 @@ impl Calc {
     const MOVE_TOKENS: &[&str] = &[
         "sin⁻¹(", "cos⁻¹(", "tan⁻¹(", "asinh(", "acosh(", "atanh(",
         "sinh(", "cosh(", "tanh(", "sin(", "cos(", "tan(", "log_[",
-        "log(", "ln(", "Abs(", "det(", "Trn(", "GCD(", "LCM(", "Pol(",
+        "log(", "ln(", "Abs(", "det(", "Trn(", "Angle(", "GCD(", "LCM(", "Pol(",
         "Rec(", "RanInt#(", "Intg(", "Int(", "Rnd(", "Not(", "Neg(",
         "arg(", "Conjg(", "▶r∠θ", "▶a+bi", "d/dx(", "√(", "∛(", "∫(", "Σ(", "∏(",
         "×10^", "^(1/", "√[", "10^", "e^", "MatAns", "VctAns", "MatA",
@@ -593,6 +611,8 @@ impl Calc {
                 || text.starts_with('ŷ') || text.starts_with("x\u{302}");
             let wraps = (matches!(text, "det(" | "Trn(" | "Abs(")
                     && !matches!(self.result, Some(Value::Scalar(_))))
+                || (text == "Angle("
+                    && matches!(self.result, Some(Value::Vector(_))))
                 || (matches!(text, "arg(" | "Conjg(" | "Abs(")
                     && matches!(self.result, Some(Value::Scalar(_))));
             self.expr = if op_start {
@@ -1181,11 +1201,19 @@ impl Calc {
 
     pub fn press(&mut self, code: u32) {
         // ON / AC from anywhere
-        if code == 255 { self.screen = Screen::Expr; self.expr.clear(); self.cursor = 0; self.overwrite = false; self.exited.clear(); self.clear_result(); self.const_conv_first = None; return; }
+        if code == 255 { self.screen = Screen::Expr; self.expr.clear(); self.cursor = 0; self.overwrite = false; self.exited.clear(); self.clear_result(); self.const_conv_first = None; self.editor_input.clear(); self.return_editor = None; return; }
         match self.screen.clone() {
             Screen::Error(_) => {
                 if code == 66 || code == 38 || code == 55 {
-                    if code == 66 && self.mode == Mode::Table {
+                    if let Some(kind) = self.return_editor.take() {
+                        // The error was a cell expression in the grid
+                        // editor: [AC]:Cancel drops the typed cell
+                        // input, [◀][▶]:Goto keeps it for fixing;
+                        // either way the editor (and its cursor
+                        // cell) is where the user lands.
+                        if code == 66 { self.editor_input.clear(); }
+                        self.screen = Screen::Editor(kind);
+                    } else if code == 66 && self.mode == Mode::Table {
                         self.open_table_func();
                     } else {
                         self.screen = Screen::Expr;
@@ -1204,6 +1232,7 @@ impl Calc {
             }
             Screen::Menu { kind, items, .. } => { self.menu_press(kind, items.len(), code); return; }
             Screen::Prompt { label, input, kind } => { self.prompt_press(label, input, kind, code); return; }
+            Screen::Editor(kind) => { self.editor_press(kind, code); return; }
             Screen::List { title, lines, scroll } => {
                 match code {
                     // AC on the table screen returns to the f(X)=
@@ -1276,8 +1305,8 @@ impl Calc {
                         }
                         return;
                     }
-                    '4' => { self.screen = Screen::Menu { title: "MATRIX".into(), items: vec!["1:Dim".into(),"2:Data".into(),"3:MatA".into(),"4:MatB".into(),"5:MatC".into(),"6:MatAns".into(),"7:det".into(),"8:Trn".into()], kind: MenuKind::MatrixMenu }; return; }
-                    '5' => { self.screen = Screen::Menu { title: "VECTOR".into(), items: vec!["1:Dim".into(),"2:Data".into(),"3:VctA".into(),"4:VctB".into(),"5:VctC".into(),"6:VctAns".into(),"7:Dot".into()], kind: MenuKind::VectorMenu }; return; }
+                    '4' => { self.open_matrix_menu(); return; }
+                    '5' => { self.open_vector_menu(); return; }
                     '2' => {
                         // SHIFT+2 is the CMPLX menu, CMPLX mode only.
                         if self.mode == Mode::Cmplx {
@@ -1550,12 +1579,8 @@ impl Calc {
             Mode::Eqn => {
                 self.screen = Screen::Menu { title: "EQN".into(), items: vec!["1:anX+bnY=cn".into(),"2:anX+bnY+cnZ=dn".into(),"3:aX2+bX+c=0".into(),"4:aX3+bX2+cX+d=0".into()], kind: MenuKind::EqnType };
             }
-            Mode::Matrix => {
-                self.screen = Screen::Menu { title: "MATRIX".into(), items: vec!["1:MatA".into(),"2:MatB".into(),"3:MatC".into()], kind: MenuKind::MatrixDimWhich };
-            }
-            Mode::Vector => {
-                self.screen = Screen::Menu { title: "VECTOR".into(), items: vec!["1:VctA".into(),"2:VctB".into(),"3:VctC".into()], kind: MenuKind::VectorDimWhich };
-            }
+            Mode::Matrix => self.open_matrix_which(MenuKind::MatrixDimWhich),
+            Mode::Vector => self.open_vector_which(MenuKind::VectorDimWhich),
             Mode::Table => self.open_table_func(),
             Mode::BaseN => {
                 self.screen = Screen::Menu { title: "BASE-N".into(), items: vec!["1:DEC".into(),"2:HEX".into(),"3:OCT".into(),"4:BIN".into()], kind: MenuKind::BaseWhich };
@@ -1606,7 +1631,9 @@ impl Calc {
     fn menu_press(&mut self, kind: MenuKind, _count: usize, code: u32) {
         if code == 66 {
             self.const_conv_first = None;
-            if self.mode == Mode::Table { self.open_table_func(); } else { self.screen = Screen::Expr; }
+            if let Some(editor) = self.return_editor.take() {
+                self.screen = Screen::Editor(editor);
+            } else if self.mode == Mode::Table { self.open_table_func(); } else { self.screen = Screen::Expr; }
             return;
         }
         // MODE menu second page (INEQ/DIST) on the down/up keys, so the
@@ -1813,27 +1840,33 @@ impl Calc {
                 self.eqn_coeffs.clear();
                 self.screen = Screen::Prompt { label: eqn_label(self.eqn_kind, 0), input: String::new(), kind: PromptKind::EqnCoeff };
             }
+            // SHIFT+4 MATRIX menu. A digit the menu does not offer
+            // leaves the menu open (as the STAT type menu does),
+            // rather than dropping to a blank expression.
             MenuKind::MatrixMenu => match digit {
-                1 => self.screen = Screen::Menu { title: "MATRIX".into(), items: vec!["1:MatA".into(),"2:MatB".into(),"3:MatC".into()], kind: MenuKind::MatrixDimWhich },
-                2 => self.screen = Screen::Menu { title: "MATRIX".into(), items: vec!["1:MatA".into(),"2:MatB".into(),"3:MatC".into()], kind: MenuKind::MatrixDataWhich },
+                1 => self.open_matrix_which(MenuKind::MatrixDimWhich),
+                2 => self.open_matrix_which(MenuKind::MatrixDataWhich),
                 3 => self.insert("MatA"),
                 4 => self.insert("MatB"),
                 5 => self.insert("MatC"),
                 6 => self.insert("MatAns"),
                 7 => self.insert("det("),
                 8 => self.insert("Trn("),
-                _ => {}
+                _ => self.open_matrix_menu(),
             },
-            MenuKind::MatrixDimWhich => {
+            MenuKind::MatrixDimWhich | MenuKind::MatrixDataWhich => {
                 if (1..=3).contains(&digit) {
                     self.mat_which = digit as usize - 1;
-                    self.screen = Screen::Menu {
-                        title: "Dimension".into(),
-                        items: vec!["1:3×3".into(),"2:3×2".into(),"3:3×1".into(),
-                                    "4:2×3".into(),"5:2×2".into(),"6:2×1".into(),
-                                    "7:1×3".into(),"8:1×2".into(),"9:1×1".into()],
-                        kind: MenuKind::MatrixDim,
-                    };
+                    if kind == MenuKind::MatrixDataWhich
+                        && !self.matrices[self.mat_which].is_empty() {
+                        self.open_editor(EditorKind::Matrix);
+                    } else {
+                        // Dim, or Data on a matrix with no dimension
+                        // yet (Data falls through to Dim).
+                        self.open_matrix_dim();
+                    }
+                } else {
+                    self.open_matrix_which(kind);
                 }
             }
             MenuKind::MatrixDim => {
@@ -1845,61 +1878,51 @@ impl Calc {
                     self.matrices[self.mat_which] = (0..rows).map(|r|
                         (0..cols).map(|c| old.get(r).and_then(|row| row.get(c)).copied().unwrap_or(0.0)).collect()
                     ).collect();
-                    self.mat_pos = 0;
-                    self.screen = Screen::Prompt { label: "Mat[1,1]=".into(), input: String::new(), kind: PromptKind::MatrixEntry };
+                    self.open_editor(EditorKind::Matrix);
+                } else {
+                    self.open_matrix_dim();
                 }
             }
-            MenuKind::MatrixDataWhich => {
-                if (1..=3).contains(&digit) {
-                    self.mat_which = digit as usize - 1;
-                    if self.matrices[self.mat_which].is_empty() {
-                        // No dimension yet: Data falls through to Dim.
-                        self.screen = Screen::Menu {
-                            title: "Dimension".into(),
-                            items: vec!["1:3×3".into(),"2:3×2".into(),"3:3×1".into(),
-                                        "4:2×3".into(),"5:2×2".into(),"6:2×1".into(),
-                                        "7:1×3".into(),"8:1×2".into(),"9:1×1".into()],
-                            kind: MenuKind::MatrixDim,
-                        };
-                    } else {
-                        self.mat_pos = 0;
-                        self.screen = Screen::Prompt { label: "Mat[1,1]=".into(), input: String::new(), kind: PromptKind::MatrixEntry };
-                    }
-                }
-            }
+            // SHIFT+5 VECTOR menu: Dim/Data/VctA/B/C/VctAns/Dot as
+            // on the device, plus 8:Angle inserting Angle( — the
+            // angle-between-vectors the manual builds from
+            // cos^-1(dot/(Abs·Abs)), as one function.
             MenuKind::VectorMenu => match digit {
-                1 => self.screen = Screen::Menu { title: "VECTOR".into(), items: vec!["1:VctA".into(),"2:VctB".into(),"3:VctC".into()], kind: MenuKind::VectorDimWhich },
-                2 => self.screen = Screen::Menu { title: "VECTOR".into(), items: vec!["1:VctA".into(),"2:VctB".into(),"3:VctC".into()], kind: MenuKind::VectorDataWhich },
+                1 => self.open_vector_which(MenuKind::VectorDimWhich),
+                2 => self.open_vector_which(MenuKind::VectorDataWhich),
                 3 => self.insert("VctA"),
                 4 => self.insert("VctB"),
                 5 => self.insert("VctC"),
                 6 => self.insert("VctAns"),
                 7 => self.insert("·"),
-                _ => {}
+                8 => self.insert("Angle("),
+                _ => self.open_vector_menu(),
             },
-            MenuKind::VectorDimWhich => {
+            MenuKind::VectorDimWhich | MenuKind::VectorDataWhich => {
                 if (1..=3).contains(&digit) {
                     self.vec_which = digit as usize - 1;
-                    self.screen = Screen::Menu { title: "Dimension".into(), items: vec!["1:3".into(),"2:2".into()], kind: MenuKind::VectorDim };
+                    if kind == MenuKind::VectorDataWhich
+                        && !self.vectors[self.vec_which].is_empty() {
+                        self.open_editor(EditorKind::Vector);
+                    } else {
+                        self.open_vector_dim();
+                    }
+                } else {
+                    self.open_vector_which(kind);
                 }
             }
             MenuKind::VectorDim => {
-                let dim = match digit { 1 => 3, 2 => 2, _ => return };
-                let old = std::mem::take(&mut self.vectors[self.vec_which]);
-                self.vectors[self.vec_which] = (0..dim)
-                    .map(|i| old.get(i).copied().unwrap_or(0.0)).collect();
-                self.vec_pos = 0;
-                self.screen = Screen::Prompt { label: "Vct[1]=".into(), input: String::new(), kind: PromptKind::VectorEntry };
-            }
-            MenuKind::VectorDataWhich => {
-                if (1..=3).contains(&digit) {
-                    self.vec_which = digit as usize - 1;
-                    if self.vectors[self.vec_which].is_empty() {
-                        self.screen = Screen::Menu { title: "Dimension".into(), items: vec!["1:3".into(),"2:2".into()], kind: MenuKind::VectorDim };
-                    } else {
-                        self.vec_pos = 0;
-                        self.screen = Screen::Prompt { label: "Vct[1]=".into(), input: String::new(), kind: PromptKind::VectorEntry };
+                match digit {
+                    1 | 2 => {
+                        let dim = if digit == 1 { 3 } else { 2 };
+                        // Re-dimensioning keeps the overlapping
+                        // components (2 -> 3 pads with 0).
+                        let old = std::mem::take(&mut self.vectors[self.vec_which]);
+                        self.vectors[self.vec_which] = (0..dim)
+                            .map(|i| old.get(i).copied().unwrap_or(0.0)).collect();
+                        self.open_editor(EditorKind::Vector);
                     }
+                    _ => self.open_vector_dim(),
                 }
             }
             MenuKind::BaseWhich => {
@@ -1951,6 +1974,336 @@ impl Calc {
         {
             self.open_table_func();
         }
+        // SETUP opened from the grid editor returns to the editor
+        // (cursor cell and uncommitted input intact) once a choice
+        // lands back on the expression screen.
+        if matches!(kind, MenuKind::Setup | MenuKind::Setup2 | MenuKind::SetupTable
+                | MenuKind::SetupRdec | MenuKind::SetupFix | MenuKind::SetupSci | MenuKind::SetupNorm
+                | MenuKind::SetupCmplx)
+            && matches!(self.screen, Screen::Expr)
+        {
+            if let Some(editor) = self.return_editor.take() {
+                self.screen = Screen::Editor(editor);
+            }
+        }
+    }
+
+
+    /// DEL in a typed input (prompt or editor cell) removes a whole
+    /// typed token (`sin(`, `Ans`, `×10^`), not just its last
+    /// character.
+    fn delete_last_token(input: &mut String) {
+        let cut = Self::MOVE_TOKENS.iter().chain(Self::DELETE_TOKENS)
+            .filter(|t| input.ends_with(**t))
+            .map(|t| t.len())
+            .max()
+            .unwrap_or_else(|| input.chars().last().map_or(0, |c| c.len_utf8()));
+        let keep = input.len().saturating_sub(cut);
+        input.truncate(keep);
+    }
+    /// Append typed text to a prompt/editor input, applying the
+    /// hyp-prefix rewrite as on the expression screen.
+    fn append_input_text(input: &mut String, text: &str) {
+        input.push_str(text);
+        for (from, to) in [("hypsin\u{207b}\u{b9}(", "asinh("), ("hypcos\u{207b}\u{b9}(", "acosh("),
+                           ("hyptan\u{207b}\u{b9}(", "atanh("), ("hypsin(", "sinh("),
+                           ("hypcos(", "cosh("), ("hyptan(", "tanh(")] {
+            if input.contains(from) { *input = input.replace(from, to); }
+        }
+    }
+    /// Expression vocabulary for a key typed into a prompt or an
+    /// editor cell: a TABLE function may need X, a fraction, x³, π,
+    /// Abs(, ... and a matrix element may be any real expression.
+    fn prompt_key_text(&self, code: u32, shift: bool, alpha: bool) -> &'static str {
+        if alpha {
+            match code {
+                35 => "X", 51 => "Y", 4 => "A", 20 => "B", 36 => "C",
+                52 => "D", 68 => "E", 84 => "F", 98 => "e",
+                21 if self.math_io => "\u{203e}",
+                _ => "",
+            }
+        } else if shift {
+            match code {
+                100 => "0", 0 => "1", 16 => "2", 32 => "3", 1 => "4",
+                17 => "5", 33 => "6", 2 => "7", 18 => "8", 34 => "9",
+                99 => "Ran#", 98 => "\u{3c0}", 35 => "%", 51 => ",",
+                37 => "\u{b3}", 53 => "^(1/", 69 => "10^", 85 => "e^",
+                21 => "\u{221b}(", 36 => "Abs(", 52 => "sin\u{207b}\u{b9}(",
+                68 => "cos\u{207b}\u{b9}(", 84 => "tan\u{207b}\u{b9}(",
+                70 => "!", 86 => "\u{3a3}(", 22 => "d/dx(",
+                48 => "Pol(", 64 => "Rec(", 49 => "nPr", 65 => "nCr",
+                20 => "\u{b0}",
+                _ => "",
+            }
+        } else {
+            match code {
+                100 => "0", 0 => "1", 16 => "2", 32 => "3", 1 => "4",
+                17 => "5", 33 => "6", 2 => "7", 18 => "8", 34 => "9",
+                99 => ".", 64 | 4 => "-", 48 => "+", 49 => "\u{d7}",
+                65 => "\u{f7}", 35 => "(", 51 => ")", 97 => "Ans",
+                98 => "\u{d7}10^", 21 => "\u{221a}(", 69 => "log(",
+                85 => "ln(", 52 => "sin(", 68 => "cos(", 84 => "tan(",
+                37 => "\u{b2}", 53 => "^", 5 => "/", 70 => "^-1",
+                86 => "log_[", 36 => "hyp", 22 => "\u{222b}(",
+                20 => "\u{b0}",
+                _ => "",
+            }
+        }
+    }
+
+    // ── MATRIX / VECTOR grid editor ────────────────────────────
+    // Manual flow: MODE 6/8 (or SHIFT+4/5 Dim/Data) selects
+    // MatA/B/C (up to 3×3) or VctA/B/C (2- or 3-dimensional),
+    // then the editor shows the whole grid with one highlighted
+    // cursor cell. Typing an expression and pressing = registers
+    // it and moves to the next cell (wrapping from the last cell
+    // back to the first, staying in the editor); the arrow keys
+    // move the cursor cell; AC exits to the calculation screen
+    // showing the stored matrix/vector, from where an operator
+    // (×, +, Dot, det(, Trn(, Abs(, Angle(, x^-1, ...) continues.
+    fn open_matrix_menu(&mut self) {
+        self.screen = Screen::Menu { title: "MATRIX".into(), items: vec!["1:Dim".into(),"2:Data".into(),"3:MatA".into(),"4:MatB".into(),"5:MatC".into(),"6:MatAns".into(),"7:det".into(),"8:Trn".into()], kind: MenuKind::MatrixMenu };
+    }
+    fn open_vector_menu(&mut self) {
+        self.screen = Screen::Menu { title: "VECTOR".into(), items: vec!["1:Dim".into(),"2:Data".into(),"3:VctA".into(),"4:VctB".into(),"5:VctC".into(),"6:VctAns".into(),"7:Dot".into(),"8:Angle".into()], kind: MenuKind::VectorMenu };
+    }
+    fn open_matrix_which(&mut self, kind: MenuKind) {
+        self.screen = Screen::Menu { title: "MATRIX".into(), items: vec!["1:MatA".into(),"2:MatB".into(),"3:MatC".into()], kind };
+    }
+    fn open_vector_which(&mut self, kind: MenuKind) {
+        self.screen = Screen::Menu { title: "VECTOR".into(), items: vec!["1:VctA".into(),"2:VctB".into(),"3:VctC".into()], kind };
+    }
+    fn open_matrix_dim(&mut self) {
+        self.screen = Screen::Menu {
+            title: "Dimension".into(),
+            items: vec!["1:3×3".into(),"2:3×2".into(),"3:3×1".into(),
+                        "4:2×3".into(),"5:2×2".into(),"6:2×1".into(),
+                        "7:1×3".into(),"8:1×2".into(),"9:1×1".into()],
+            kind: MenuKind::MatrixDim,
+        };
+    }
+    fn open_vector_dim(&mut self) {
+        self.screen = Screen::Menu { title: "Dimension".into(), items: vec!["1:3".into(),"2:2".into()], kind: MenuKind::VectorDim };
+    }
+    /// Enter the editor at the first cell (Dim/Data selection).
+    fn open_editor(&mut self, kind: EditorKind) {
+        match kind {
+            EditorKind::Matrix => self.mat_pos = 0,
+            EditorKind::Vector => self.vec_pos = 0,
+        }
+        self.editor_input.clear();
+        self.return_editor = None;
+        self.screen = Screen::Editor(kind);
+    }
+    fn editor_name(&self, kind: EditorKind) -> &'static str {
+        match kind {
+            EditorKind::Matrix => ["MatA", "MatB", "MatC"][self.mat_which],
+            EditorKind::Vector => ["VctA", "VctB", "VctC"][self.vec_which],
+        }
+    }
+    fn editor_value(&self, kind: EditorKind) -> Value {
+        match kind {
+            EditorKind::Matrix => Value::Matrix(self.matrices[self.mat_which].clone()),
+            EditorKind::Vector => Value::Vector(self.vectors[self.vec_which].clone()),
+        }
+    }
+    /// (rows, cols) of the grid; a vector is one column.
+    fn editor_dims(&self, kind: EditorKind) -> (usize, usize) {
+        match kind {
+            EditorKind::Matrix => {
+                let m = &self.matrices[self.mat_which];
+                (m.len(), m.first().map_or(0, |r| r.len()))
+            }
+            EditorKind::Vector => (self.vectors[self.vec_which].len(), 1),
+        }
+    }
+    fn editor_pos(&self, kind: EditorKind) -> usize {
+        match kind {
+            EditorKind::Matrix => self.mat_pos,
+            EditorKind::Vector => self.vec_pos,
+        }
+    }
+    fn set_editor_pos(&mut self, kind: EditorKind, pos: usize) {
+        match kind {
+            EditorKind::Matrix => self.mat_pos = pos,
+            EditorKind::Vector => self.vec_pos = pos,
+        }
+    }
+    fn editor_cell(&self, kind: EditorKind, pos: usize) -> f64 {
+        let (_, cols) = self.editor_dims(kind);
+        match kind {
+            EditorKind::Matrix => self.matrices[self.mat_which][pos / cols.max(1)][pos % cols.max(1)],
+            EditorKind::Vector => self.vectors[self.vec_which][pos],
+        }
+    }
+    fn set_editor_cell(&mut self, kind: EditorKind, pos: usize, value: f64) {
+        let (_, cols) = self.editor_dims(kind);
+        match kind {
+            EditorKind::Matrix => {
+                self.matrices[self.mat_which][pos / cols.max(1)][pos % cols.max(1)] = value;
+            }
+            EditorKind::Vector => self.vectors[self.vec_which][pos] = value,
+        }
+    }
+    /// Register the typed cell expression. An empty input keeps
+    /// the element already there. Elements are real only: a
+    /// complex or non-finite result is a Math ERROR, shown on the
+    /// error screen with a return path into this editor. Returns
+    /// false when the error screen is up (input kept for Goto).
+    fn commit_editor(&mut self, kind: EditorKind) -> bool {
+        if self.editor_input.is_empty() { return true; }
+        let input = self.editor_input.clone();
+        match self.evaluate(&input) {
+            Ok(v) if v.im.abs() <= 1e-12 && v.re.is_finite() => {
+                let pos = self.editor_pos(kind);
+                self.set_editor_cell(kind, pos, v.re);
+                self.editor_input.clear();
+                true
+            }
+            Ok(_) => {
+                self.return_editor = Some(kind);
+                self.screen = Screen::Error("Math ERROR".into());
+                false
+            }
+            Err(e) => {
+                self.return_editor = Some(kind);
+                self.screen = Screen::Error(e);
+                false
+            }
+        }
+    }
+    /// AC in the editor: leave for the calculation screen showing
+    /// the stored matrix/vector; an operator key then continues
+    /// from it (MatA×..., VctA·..., det(MatA), Angle(VctA,...)),
+    /// anything else starts a fresh calculation. An uncommitted
+    /// cell edit is discarded.
+    fn exit_editor(&mut self, kind: EditorKind) {
+        let name = self.editor_name(kind);
+        self.editor_input.clear();
+        self.return_editor = None;
+        self.expr = name.into();
+        self.cursor = self.expr.len();
+        self.result = Some(self.editor_value(kind));
+        self.result_prefix = name.into();
+        self.result_exact = None;
+        self.result_rat = None;
+        self.result_polar = None;
+        self.fact_text = None;
+        self.form = ResultForm::Decimal;
+        self.last_expr = name.into();
+        self.screen = Screen::Expr;
+    }
+    fn editor_press(&mut self, kind: EditorKind, code: u32) {
+        // SHIFT / ALPHA arm the next key, as elsewhere.
+        if code == 7 { self.shift = !self.shift; self.alpha = false; return; }
+        if code == 23 { self.alpha = !self.alpha; self.shift = false; return; }
+        let shift = self.shift;
+        let alpha = self.alpha;
+        self.shift = false; self.alpha = false;
+        match code {
+            66 => self.exit_editor(kind), // AC exits the editor
+            71 => {
+                if shift {
+                    // SETUP from the editor returns to the editor.
+                    self.return_editor = Some(kind);
+                    self.open_setup();
+                } else {
+                    self.exit_editor(kind);
+                    self.open_mode_menu();
+                }
+            }
+            // SHIFT+4 / SHIFT+5 open the MATRIX / VECTOR menu from
+            // the editor (Dim/Data for another matrix, insert a
+            // name, det/Trn/Dot/Angle, ...). Leaving via the menu
+            // first puts the stored value on the calculation
+            // screen, so an inserted name/operator continues from
+            // it exactly as after AC.
+            1 if shift => { self.exit_editor(kind); self.open_matrix_menu(); }
+            17 if shift => { self.exit_editor(kind); self.open_vector_menu(); }
+            50 => {
+                // DEL edits the typed cell input; with nothing
+                // typed it clears the cursor cell to 0.
+                if shift {
+                    // SHIFT+DEL (INS) has no editor meaning.
+                } else if !self.editor_input.is_empty() {
+                    Self::delete_last_token(&mut self.editor_input);
+                } else {
+                    let pos = self.editor_pos(kind);
+                    self.set_editor_cell(kind, pos, 0.0);
+                }
+            }
+            38 | 55 | 39 | 54 => {
+                // Arrows commit any typed cell first, then move
+                // the cursor cell: ◀/▶ in reading order, ▲/▼ in
+                // the same column, clamped at the grid edges.
+                if !self.commit_editor(kind) { return; }
+                let (rows, cols) = self.editor_dims(kind);
+                let total = rows * cols;
+                if total == 0 { return; }
+                let pos = self.editor_pos(kind).min(total - 1);
+                let next = match code {
+                    38 => pos.saturating_sub(1),
+                    55 => (pos + 1).min(total - 1),
+                    39 => pos.saturating_sub(cols),
+                    _ => (pos + cols).min(total - 1),
+                };
+                self.set_editor_pos(kind, next);
+            }
+            96 => {
+                // = registers the cell and moves to the next one,
+                // wrapping from the last cell to the first; the
+                // editor stays open until AC.
+                if !self.commit_editor(kind) { return; }
+                let (rows, cols) = self.editor_dims(kind);
+                let total = rows * cols;
+                if total > 0 {
+                    let pos = self.editor_pos(kind);
+                    self.set_editor_pos(kind, (pos + 1) % total);
+                }
+            }
+            _ => {
+                let text = self.prompt_key_text(code, shift, alpha);
+                if !text.is_empty() {
+                    let mut input = std::mem::take(&mut self.editor_input);
+                    Self::append_input_text(&mut input, text);
+                    self.editor_input = input;
+                }
+            }
+        }
+    }
+    /// Editor display: name line, then one bracketed row per grid
+    /// row, columns aligned to a shared cell width. Returns the
+    /// lines plus the cursor cell's (row, start char, width) so
+    /// `render` can highlight exactly that cell. A cell wider
+    /// than the LCD budget (3 columns: 4 chars, 2: 6, 1: 14) is
+    /// shortened for display only; the stored value and
+    /// `result_text` keep full precision. The cursor cell shows
+    /// the uncommitted input (its tail, so typing stays visible)
+    /// instead of the stored element.
+    fn editor_layout(&self, kind: EditorKind) -> (Vec<String>, usize, usize, usize) {
+        let (rows, cols) = self.editor_dims(kind);
+        let pos = self.editor_pos(kind);
+        let fmt = |x: f64| format_value(x, self.fix, self.sci, self.norm2, 0);
+        let mut cells: Vec<String> = (0..rows * cols)
+            .map(|i| if i == pos && !self.editor_input.is_empty() {
+                self.editor_input.clone()
+            } else {
+                fmt(self.editor_cell(kind, i))
+            })
+            .collect();
+        let budget = match cols { 3 => 4, 2 => 6, _ => 14 };
+        let width = cells.iter().map(|c| c.chars().count()).max().unwrap_or(1)
+            .min(budget).max(1);
+        for (i, cell) in cells.iter_mut().enumerate() {
+            *cell = fit_editor_cell(cell, width, i == pos && !self.editor_input.is_empty());
+        }
+        let mut lines = vec![self.editor_name(kind).to_string()];
+        for r in 0..rows {
+            lines.push(format!("[{}]", cells[r * cols..(r + 1) * cols].join(" ")));
+        }
+        let cursor_row = 1 + if cols == 0 { 0 } else { pos / cols };
+        let cursor_col = 1 + if cols == 0 { 0 } else { (pos % cols) * (width + 1) };
+        (lines, cursor_row, cursor_col, width)
     }
 
     fn prompt_press(&mut self, label: String, mut input: String, kind: PromptKind, code: u32) {
@@ -1975,15 +2328,7 @@ impl Calc {
             return;
         }
         if code == 50 {
-            // DEL removes a whole typed token (`sin(`, `Ans`, `×10^`),
-            // not just its last character.
-            let cut = Self::MOVE_TOKENS.iter().chain(Self::DELETE_TOKENS)
-                .filter(|t| input.ends_with(**t))
-                .map(|t| t.len())
-                .max()
-                .unwrap_or_else(|| input.chars().last().map_or(0, |c| c.len_utf8()));
-            let keep = input.len().saturating_sub(cut);
-            input.truncate(keep);
+            Self::delete_last_token(&mut input);
             self.shift = false; self.alpha = false;
             self.screen = Screen::Prompt { label, input, kind };
             return;
@@ -1994,47 +2339,8 @@ impl Calc {
             let shift = self.shift;
             let alpha = self.alpha;
             self.shift = false; self.alpha = false;
-            let text: &str = if alpha {
-                match code {
-                    35 => "X", 51 => "Y", 4 => "A", 20 => "B", 36 => "C",
-                    52 => "D", 68 => "E", 84 => "F", 98 => "e",
-                    21 if self.math_io => "\u{203e}",
-                    _ => "",
-                }
-            } else if shift {
-                match code {
-                    100 => "0", 0 => "1", 16 => "2", 32 => "3", 1 => "4",
-                    17 => "5", 33 => "6", 2 => "7", 18 => "8", 34 => "9",
-                    99 => "Ran#", 98 => "\u{3c0}", 35 => "%", 51 => ",",
-                    37 => "\u{b3}", 53 => "^(1/", 69 => "10^", 85 => "e^",
-                    21 => "\u{221b}(", 36 => "Abs(", 52 => "sin\u{207b}\u{b9}(",
-                    68 => "cos\u{207b}\u{b9}(", 84 => "tan\u{207b}\u{b9}(",
-                    70 => "!", 86 => "\u{3a3}(", 22 => "d/dx(",
-                    48 => "Pol(", 64 => "Rec(", 49 => "nPr", 65 => "nCr",
-                    20 => "\u{b0}",
-                    _ => "",
-                }
-            } else {
-                match code {
-                    100 => "0", 0 => "1", 16 => "2", 32 => "3", 1 => "4",
-                    17 => "5", 33 => "6", 2 => "7", 18 => "8", 34 => "9",
-                    99 => ".", 64 | 4 => "-", 48 => "+", 49 => "\u{d7}",
-                    65 => "\u{f7}", 35 => "(", 51 => ")", 97 => "Ans",
-                    98 => "\u{d7}10^", 21 => "\u{221a}(", 69 => "log(",
-                    85 => "ln(", 52 => "sin(", 68 => "cos(", 84 => "tan(",
-                    37 => "\u{b2}", 53 => "^", 5 => "/", 70 => "^-1",
-                    86 => "log_[", 36 => "hyp", 22 => "\u{222b}(",
-                    20 => "\u{b0}",
-                    _ => "",
-                }
-            };
-            input.push_str(text);
-            // hyp prefix rewrite, as on the expression screen
-            for (from, to) in [("hypsin\u{207b}\u{b9}(", "asinh("), ("hypcos\u{207b}\u{b9}(", "acosh("),
-                               ("hyptan\u{207b}\u{b9}(", "atanh("), ("hypsin(", "sinh("),
-                               ("hypcos(", "cosh("), ("hyptan(", "tanh(")] {
-                if input.contains(from) { input = input.replace(from, to); }
-            }
+            let text = self.prompt_key_text(code, shift, alpha);
+            Self::append_input_text(&mut input, text);
             self.screen = Screen::Prompt { label, input, kind };
             return;
         }
@@ -2097,63 +2403,6 @@ impl Calc {
                 } else {
                     let label = eqn_label(self.eqn_kind, self.eqn_coeffs.len());
                     self.screen = Screen::Prompt { label, input: String::new(), kind: PromptKind::EqnCoeff };
-                }
-            }
-            PromptKind::MatrixEntry => {
-                let (rows, cols) = (self.matrices[self.mat_which].len(),
-                                    self.matrices[self.mat_which].first().map_or(0, |r| r.len()));
-                let (r, c) = (self.mat_pos / cols.max(1), self.mat_pos % cols.max(1));
-                // An empty entry keeps the element already there (Data edit).
-                if !input.is_empty() {
-                    match self.evaluate(&input) {
-                        Ok(v) => self.matrices[self.mat_which][r][c] = v.re,
-                        Err(e) => { self.screen = Screen::Error(e); return; }
-                    }
-                }
-                self.mat_pos += 1;
-                if self.mat_pos >= rows * cols {
-                    // Show the stored matrix; an operator key continues
-                    // from it, anything else starts a calculation.
-                    let name = ["MatA", "MatB", "MatC"][self.mat_which];
-                    self.expr = name.into();
-                    self.cursor = self.expr.len();
-                    self.result = Some(Value::Matrix(self.matrices[self.mat_which].clone()));
-                    self.result_prefix = name.into();
-                    self.result_exact = None;
-                    self.result_rat = None;
-                    self.result_polar = None;
-                    self.fact_text = None;
-                    self.form = ResultForm::Decimal;
-                    self.last_expr = name.into();
-                    self.screen = Screen::Expr;
-                } else {
-                    let (r, c) = (self.mat_pos / cols, self.mat_pos % cols);
-                    self.screen = Screen::Prompt { label: format!("Mat[{},{}]=", r + 1, c + 1), input: String::new(), kind: PromptKind::MatrixEntry };
-                }
-            }
-            PromptKind::VectorEntry => {
-                if !input.is_empty() {
-                    match self.evaluate(&input) {
-                        Ok(v) => self.vectors[self.vec_which][self.vec_pos] = v.re,
-                        Err(e) => { self.screen = Screen::Error(e); return; }
-                    }
-                }
-                self.vec_pos += 1;
-                if self.vec_pos >= self.vectors[self.vec_which].len() {
-                    let name = ["VctA", "VctB", "VctC"][self.vec_which];
-                    self.expr = name.into();
-                    self.cursor = self.expr.len();
-                    self.result = Some(Value::Vector(self.vectors[self.vec_which].clone()));
-                    self.result_prefix = name.into();
-                    self.result_exact = None;
-                    self.result_rat = None;
-                    self.result_polar = None;
-                    self.fact_text = None;
-                    self.form = ResultForm::Decimal;
-                    self.last_expr = name.into();
-                    self.screen = Screen::Expr;
-                } else {
-                    self.screen = Screen::Prompt { label: format!("Vct[{}]=", self.vec_pos + 1), input: String::new(), kind: PromptKind::VectorEntry };
                 }
             }
             PromptKind::TableFunc(which) => {
@@ -2530,6 +2779,20 @@ impl Calc {
         for (row, line) in lines.iter().take(4).enumerate() {
             draw_text(&mut screen, 0, row * 8, line);
         }
+        // Grid editor cursor: invert the cursor cell's rectangle
+        // (its aligned column span on its grid row).
+        if let Screen::Editor(kind) = self.screen {
+            let (_, row, col, width) = self.editor_layout(kind);
+            if row < 4 {
+                for dx in 0..width * 6 - 1 {
+                    let x = col * 6 + dx;
+                    if x >= 96 { break; }
+                    for y in row * 8..row * 8 + 7 {
+                        screen[(y + 1) * 16 + x / 8] ^= 0x80 >> (x % 8);
+                    }
+                }
+            }
+        }
         // Flat (LineIO / MathIO fallback) cursor: an inverted cell
         // in insert mode, an underline under the character that
         // typing would replace in INS overwrite mode. No cursor is
@@ -2559,7 +2822,14 @@ impl Calc {
     fn display_lines(&self) -> Vec<String> {
         match &self.screen {
             Screen::Error(e) => vec![e.clone(), "[AC] :Cancel".into(), "[◀][▶]:Goto".into()],
-            Screen::Menu { title, items, .. } => {
+            Screen::Menu { title, items, kind } => {
+                if *kind == MenuKind::MatrixDim {
+                    let mut lines = vec![title.clone()];
+                    for chunk in items.chunks(3) {
+                        lines.push(chunk.join(" "));
+                    }
+                    return lines;
+                }
                 let mut lines = vec![title.clone()];
                 // two items per line where they fit
                 let mut cur = String::new();
@@ -2577,6 +2847,7 @@ impl Calc {
                 if lines.len() == 5 { lines.remove(0); }
                 lines
             }
+            Screen::Editor(kind) => self.editor_layout(*kind).0,
             Screen::Prompt { label, input, kind } => {
                 // Start?/End?/Step? show their default value until
                 // something is typed over it.
@@ -2835,6 +3106,28 @@ fn split_top(s: &str) -> Vec<String> {
     parts.push(cur);
     parts
 }
+/// Shorten/pad one editor cell to the shared column width,
+/// right-aligned. `tail` (the cell being typed into) keeps the
+/// last characters so new keystrokes stay visible; a stored
+/// value keeps its head, preserving a ×10^ exponent tail.
+fn fit_editor_cell(text: &str, width: usize, tail: bool) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= width {
+        return format!("{:>width$}", text, width = width);
+    }
+    if tail {
+        return chars[chars.len() - width..].iter().collect();
+    }
+    if let Some((mantissa, exp)) = text.split_once("×10^") {
+        let exp_part = format!("×10^{}", exp);
+        let keep = width.saturating_sub(exp_part.chars().count());
+        if keep >= 1 {
+            let head: String = mantissa.chars().take(keep).collect();
+            return format!("{}{}", head, exp_part);
+        }
+    }
+    chars[..width].iter().collect()
+}
 fn wrap16(s: &str) -> Vec<String> {
     let chars: Vec<char> = s.chars().collect();
     if chars.is_empty() { return vec![String::new()]; }
@@ -2845,7 +3138,12 @@ fn truncate16(s: &str) -> String {
     if chars.len() <= 16 { s.to_string() } else { chars[chars.len()-16..].iter().collect() }
 }
 fn draw_text(screen: &mut [u8; 512], x0: usize, y0: usize, text: &str) {
-    let chars: Vec<char> = text.chars().take(16).collect();
+    // Lines longer than the 16-char grid (the 17-char matrix
+    // dimension rows) compress to a 5px advance so every
+    // character still lands on the 96px LCD.
+    let all: Vec<char> = text.chars().collect();
+    let advance = if all.len() > 16 { 5 } else { 6 };
+    let chars: Vec<char> = all.into_iter().take(19).collect();
     for (ci, ch) in chars.iter().enumerate() {
         let ch = *ch;
         if ch == RECURRING_MARK {
@@ -2867,7 +3165,7 @@ fn draw_text(screen: &mut [u8; 512], x0: usize, y0: usize, text: &str) {
             if y >= 31 { break; }
             for col in 0..5 {
                 if bits & (1 << (4 - col)) != 0 {
-                    let x = x0 + ci * 6 + col;
+                    let x = x0 + ci * advance + col;
                     if x >= 96 { break; }
                     // VRAM layout the host paints: row (y+1), 16 bytes/row,
                     // 12 used, MSB first
@@ -3919,5 +4217,254 @@ mod table_key_tests {
         press(&mut c, &[7, 36, 23, 35, 51, 96]);
         press(&mut c, &[4, 0, 96, 0, 96, 96]);
         assert_eq!(table_lines(&c), ["-1  1", "0  0", "1  1"]);
+    }
+}
+
+#[cfg(test)]
+mod matvec_editor_key_tests {
+    use super::*;
+    // Key codes: SHIFT=7 MODE=71 AC=66 DEL=50 ==96, arrows
+    // left=38 right=55 up=39 down=54, digits via d().
+    fn d(n: u32) -> u32 {
+        match n { 0=>100, 1=>0, 2=>16, 3=>32, 4=>1, 5=>17, 6=>33, 7=>2, 8=>18, 9=>34, _=>panic!() }
+    }
+    fn press(c: &mut Calc, codes: &[u32]) {
+        for &k in codes { c.press(k); }
+    }
+    fn lines(c: &Calc) -> Vec<String> { c.display_lines() }
+    /// MODE 6 MATRIX, 1:MatA, 5:2×2, elements 2,1,1,1 (cursor
+    /// wraps back to the first cell, editor still open).
+    fn mat_a_2111() -> Calc {
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(6), d(1), d(5)]);
+        press(&mut c, &[d(2), 96, d(1), 96, d(1), 96, d(1), 96]);
+        c
+    }
+
+    #[test]
+    fn matrix_editor_grid_type_commit_wrap() {
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(6), d(1), d(5)]); // MODE MATRIX MatA 2×2
+        assert_eq!(lines(&c), ["MatA", "[0 0]", "[0 0]"]);
+        // Typing shows in the cursor cell but is not stored yet.
+        press(&mut c, &[d(2)]);
+        assert_eq!(lines(&c), ["MatA", "[2 0]", "[0 0]"]);
+        assert_eq!(c.result_text(), "[0 0; 0 0]");
+        // = commits and moves right; last = wraps to first cell.
+        press(&mut c, &[96, d(1), 96, d(1), 96, d(1), 96]);
+        assert_eq!(lines(&c), ["MatA", "[2 1]", "[1 1]"]);
+        assert_eq!(c.result_text(), "[2 1; 1 1]");
+        let (_, row, col, width) = c.editor_layout(EditorKind::Matrix);
+        assert_eq!((row, col, width), (1, 1, 1), "cursor back on first cell");
+        // Overwriting the first cell, then AC exits to the result.
+        press(&mut c, &[d(9), 96]);
+        assert_eq!(c.result_text(), "[9 1; 1 1]");
+        press(&mut c, &[38, d(2), 96, 66]); // ◀, restore 2, AC
+        assert_eq!(lines(&c), ["MatA", "[2 1]", "[1 1]"]);
+        assert_eq!(c.result_text(), "[2 1; 1 1]");
+    }
+
+    #[test]
+    fn matrix_editor_arrows_commit_clamp_and_render_highlight() {
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(6), d(2), d(1)]); // MatB 3×3
+        assert_eq!(lines(&c), ["MatB", "[0 0 0]", "[0 0 0]", "[0 0 0]"]);
+        // ▶ commits the typed 5 and moves to the next cell.
+        press(&mut c, &[d(5), 55]);
+        assert_eq!(c.result_text(), "[5 0 0; 0 0 0; 0 0 0]");
+        let before = c.render();
+        press(&mut c, &[54]); // ▼ same column: centre cell
+        assert_ne!(before, c.render(), "cursor highlight moved");
+        press(&mut c, &[d(6), 96]); // centre = 6, cursor right
+        press(&mut c, &[39, 38, 38, 38]); // ▲ then ◀◀◀ clamped at first cell
+        let (_, row, col, _) = c.editor_layout(EditorKind::Matrix);
+        assert_eq!((row, col), (1, 1));
+        assert_eq!(c.result_text(), "[5 0 0; 0 6 0; 0 0 0]");
+        // ▲/◀ at the first cell stay put; ▼/▶ at the last too.
+        press(&mut c, &[39, 38]);
+        assert_eq!(c.editor_pos(EditorKind::Matrix), 0);
+        press(&mut c, &[54, 54, 55, 55, 54, 55]);
+        assert_eq!(c.editor_pos(EditorKind::Matrix), 8);
+    }
+
+    #[test]
+    fn editor_del_edits_input_then_clears_cell() {
+        let mut c = mat_a_2111();
+        // Typed input: DEL removes one character/token at a time.
+        press(&mut c, &[d(1), d(2), 50]);
+        assert_eq!(lines(&c), ["MatA", "[1 1]", "[1 1]"]);
+        press(&mut c, &[50]);
+        assert_eq!(lines(&c), ["MatA", "[2 1]", "[1 1]"], "stored value back");
+        // DEL with nothing typed clears the cursor cell to 0.
+        press(&mut c, &[50]);
+        assert_eq!(c.result_text(), "[0 1; 1 1]");
+        // AC discards an uncommitted edit and exits.
+        press(&mut c, &[d(7), 66]);
+        assert_eq!(c.result_text(), "[0 1; 1 1]");
+    }
+
+    #[test]
+    fn matrix_data_reedit_and_redimension_keeps_overlap() {
+        let mut c = mat_a_2111();
+        press(&mut c, &[66]); // AC to calculation screen
+        press(&mut c, &[7, d(4), d(2), d(1)]); // SHIFT+4 Data MatA
+        assert_eq!(lines(&c), ["MatA", "[2 1]", "[1 1]"]);
+        press(&mut c, &[55, 54, d(5), 96, 66]); // to last cell, 5, AC
+        assert_eq!(c.result_text(), "[2 1; 1 5]");
+        // Dim 3×3 keeps the 2×2 block, pads with 0.
+        press(&mut c, &[7, d(4), d(1), d(1), d(1)]);
+        assert_eq!(lines(&c), ["MatA", "[2 1 0]", "[1 5 0]", "[0 0 0]"]);
+        press(&mut c, &[66]);
+        // Dim 2×3 (menu 4) keeps rows, drops the third.
+        press(&mut c, &[7, d(4), d(1), d(1), d(4)]);
+        assert_eq!(lines(&c), ["MatA", "[2 1 0]", "[1 5 0]"]);
+        // Data on an undefined matrix falls through to Dim.
+        press(&mut c, &[7, d(4), d(2), d(3)]); // SHIFT+4 from editor, Data MatC
+        assert_eq!(lines(&c)[0], "Dimension");
+        press(&mut c, &[d(9)]); // 1×1
+        assert_eq!(lines(&c), ["MatC", "[0]"]);
+        press(&mut c, &[d(7), 96, 66]);
+        assert_eq!(c.result_text(), "[7]");
+    }
+
+    #[test]
+    fn editor_expression_cells_and_error_return() {
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(6), d(1), d(5)]); // MatA 2×2
+        press(&mut c, &[d(1), 5, d(2), 96]); // 1/2 =
+        press(&mut c, &[21, d(4), 51, 96]); // √(4) =
+        assert_eq!(c.result_text(), "[0.5 2; 0 0]");
+        // A failing cell expression errors, ▶ returns to the
+        // editor with the input kept for fixing.
+        press(&mut c, &[d(1), 65, d(0), 96]); // 1÷0 =
+        assert_eq!(lines(&c)[0], "Math ERROR");
+        press(&mut c, &[55]);
+        assert_eq!(lines(&c), ["MatA", "[0.5   2]", "[1÷0   0]"], "columns aligned");
+        press(&mut c, &[50, 50, 50, d(3), 96, d(4), 96, 66]);
+        assert_eq!(c.result_text(), "[0.5 2; 3 4]");
+        // AC on the error cancels the typed input, back in editor.
+        press(&mut c, &[7, d(4), d(2), d(1), d(1), 65, d(0), 96]);
+        assert_eq!(lines(&c)[0], "Math ERROR");
+        press(&mut c, &[66]);
+        assert_eq!(lines(&c), ["MatA", "[0.5   2]", "[  3   4]"]);
+        press(&mut c, &[66]);
+        assert_eq!(c.result_text(), "[0.5 2; 3 4]");
+    }
+
+    #[test]
+    fn matrix_menu_det_trn_inverse_abs_matans() {
+        // MatA = [[-1,2],[-3,4]] via the editor.
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(6), d(1), d(5)]);
+        press(&mut c, &[4, d(1), 96, d(2), 96, 4, d(3), 96, d(4), 96, 66]);
+        assert_eq!(c.result_text(), "[-1 2; -3 4]");
+        // det( wraps the matrix result on screen: det(MatA).
+        press(&mut c, &[7, d(4), d(7), 51, 96]);
+        assert_eq!(c.result_text(), "2");
+        // From a cleared screen: det(MatA), Trn(MatA),
+        // Abs(MatA) (elementwise) with the name inserted.
+        press(&mut c, &[66, 7, d(4), d(7), 7, d(4), d(3), 51, 96]);
+        assert_eq!(c.result_text(), "2");
+        press(&mut c, &[66, 7, d(4), d(8), 7, d(4), d(3), 51, 96]);
+        assert_eq!(c.result_text(), "[-1 -3; 2 4]");
+        press(&mut c, &[66, 7, 36, 7, d(4), d(3), 51, 96]); // SHIFT+hyp Abs(
+        assert_eq!(c.result_text(), "[1 2; 3 4]");
+        press(&mut c, &[66, 7, d(4), d(3), 70, 96]); // MatA x^-1 =
+        assert_eq!(c.result_text(), "[2 -1; 1.5 -0.5]");
+        // That inverse is MatAns; recall it from the menu.
+        press(&mut c, &[66, 7, d(4), d(6), 96]);
+        assert_eq!(c.result_text(), "[2 -1; 1.5 -0.5]");
+        // det/Trn wrap a matrix result: Trn(MatAns) directly.
+        press(&mut c, &[7, d(4), d(8), 51, 96]);
+        assert_eq!(c.result_text(), "[2 1.5; -1 -0.5]");
+    }
+
+    #[test]
+    fn vector_editor_grid_dot_cross_abs_angle() {
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(8), d(1), d(2)]); // MODE VECTOR VctA dim 2
+        assert_eq!(lines(&c), ["VctA", "[0]", "[0]"]);
+        press(&mut c, &[d(1), 96, d(2), 96]); // (1,2), cursor wraps
+        assert_eq!(lines(&c), ["VctA", "[1]", "[2]"]);
+        // SHIFT+5 from the editor: Data VctB dim 2 = (3,4).
+        press(&mut c, &[7, d(5), d(2), d(2), d(2), d(3), 96, d(4), 96, 66]);
+        assert_eq!(c.result_text(), "(3, 4)");
+        // VctA·VctB via Dot, VctA×VctB cross, Abs(VctA).
+        press(&mut c, &[66, 7, d(5), d(3), 7, d(5), d(7), 7, d(5), d(4), 96]);
+        assert_eq!(c.result_text(), "11");
+        press(&mut c, &[66, 7, d(5), d(3), 49, 7, d(5), d(4), 96]);
+        assert_eq!(c.result_text(), "(0, 0, -2)");
+        press(&mut c, &[66, 7, d(5), d(6), 96]); // VctAns recall
+        assert_eq!(c.result_text(), "(0, 0, -2)");
+        press(&mut c, &[66, 7, 36, 7, d(5), d(3), 51, 96]);
+        assert_eq!(c.result_text(), "2.236067977");
+        // Angle(VctA,VctB) via SHIFT+5 8:Angle, comma is SHIFT+).
+        press(&mut c, &[66, 7, d(5), d(8), 7, d(5), d(3), 7, 51, 7, d(5), d(4), 51, 96]);
+        assert_eq!(c.result_text(), "10.30484647");
+        // Angle wraps a vector result: VctB on screen, Angle(VctB,VctA).
+        press(&mut c, &[66, 7, d(5), d(4), 96]);
+        assert_eq!(c.result_text(), "(3, 4)");
+        press(&mut c, &[7, d(5), d(8), 7, 51, 7, d(5), d(3), 51, 96]);
+        assert_eq!(c.result_text(), "10.30484647");
+        // 3-dimensional VctC = (1,2,2), Abs is 3; VctAns recalls it.
+        press(&mut c, &[66, 7, d(5), d(1), d(3), d(1), d(1), 96, d(2), 96, d(2), 96, 66]);
+        assert_eq!(c.result_text(), "(1, 2, 2)");
+        press(&mut c, &[66, 7, 36, 7, d(5), d(5), 51, 96]); // Abs(VctC)
+        assert_eq!(c.result_text(), "3");
+        press(&mut c, &[66, 7, d(5), d(3), 96]); // VctA still (1,2)
+        assert_eq!(c.result_text(), "(1, 2)");
+    }
+
+    #[test]
+    fn vector_redimension_and_data_reedit() {
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(8), d(1), d(2), d(1), 96, d(2), 96, 66]);
+        assert_eq!(c.result_text(), "(1, 2)");
+        // Dim 3 keeps (1,2), pads 0; Data re-edits in place.
+        press(&mut c, &[7, d(5), d(1), d(1), d(1)]);
+        assert_eq!(lines(&c), ["VctA", "[1]", "[2]", "[0]"]);
+        press(&mut c, &[54, 54, d(2), 96, 66]);
+        assert_eq!(c.result_text(), "(1, 2, 2)");
+        press(&mut c, &[7, d(5), d(2), d(1), 50, 66]); // Data, DEL clears cell 1
+        assert_eq!(c.result_text(), "(0, 2, 2)");
+    }
+
+    #[test]
+    fn matvec_menus_invalid_digit_stays_open() {
+        let mut c = Calc::new();
+        press(&mut c, &[7, d(4), d(9)]); // SHIFT+4, 9 not offered
+        assert!(lines(&c).iter().any(|l| l.contains("1:Dim")), "{:?}", lines(&c));
+        press(&mut c, &[d(1), d(9)]); // Dim, 9 not a matrix
+        assert!(lines(&c).iter().any(|l| l.contains("1:MatA")));
+        press(&mut c, &[d(1), d(0)]); // MatA, 0 not a dimension
+        assert_eq!(lines(&c), ["Dimension", "1:3×3 2:3×2 3:3×1",
+            "4:2×3 5:2×2 6:2×1", "7:1×3 8:1×2 9:1×1"],
+            "all nine dimensions visible");
+        press(&mut c, &[d(5)]); // 2×2 editor
+        assert_eq!(lines(&c), ["MatA", "[0 0]", "[0 0]"]);
+        // VECTOR menu shows Angle; 9 stays, 8 inserts Angle(.
+        press(&mut c, &[66, 66, 7, d(5), d(9)]);
+        assert!(lines(&c).iter().any(|l| l.contains("8:Angle")), "{:?}", lines(&c));
+        press(&mut c, &[d(8)]);
+        assert!(lines(&c)[0].contains("Angle("), "{:?}", lines(&c));
+        // Vector dimension menu: 3 is not a dimension choice.
+        let mut v = Calc::new();
+        press(&mut v, &[7, d(5), d(1), d(1), d(3)]);
+        assert_eq!(lines(&v)[0], "Dimension");
+        press(&mut v, &[d(2)]);
+        assert_eq!(lines(&v), ["VctA", "[0]", "[0]"]);
+    }
+
+    #[test]
+    fn editor_setup_returns_to_editor() {
+        let mut c = mat_a_2111();
+        press(&mut c, &[d(5)]); // uncommitted cell edit
+        press(&mut c, &[7, 71, d(3)]); // SHIFT+MODE SETUP, 3:Deg
+        assert_eq!(lines(&c), ["MatA", "[5 1]", "[1 1]"], "back in editor, input kept");
+        press(&mut c, &[96, 66]);
+        assert_eq!(c.result_text(), "[5 1; 1 1]");
+        // AC in SETUP also returns to the editor.
+        press(&mut c, &[7, d(4), d(2), d(1), 7, 71, 66]);
+        assert_eq!(lines(&c), ["MatA", "[5 1]", "[1 1]"]);
     }
 }
