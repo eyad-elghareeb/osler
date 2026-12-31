@@ -501,6 +501,10 @@ export const quizSpec = {
           const body = await pageText(page);
           throw new Error(`the export dialog offered no inline install for the missing plugin: ${body.slice(0, 300)}`);
         }
+        // Consent is explicit: the install button stays disabled until
+        // the permissions checkbox is ticked.
+        const consent = page.getByRole("checkbox", { name: /i understand these permissions/i }).first();
+        if (await consent.count()) await consent.check();
         await install.click();
 
         const downloadButton = page.getByRole("button", { name: /download \.apkg|نزّل \.apkg/i }).first();
