@@ -27,6 +27,10 @@ enum Screen {
     /// `Calc::editor_input` until `=` (or an arrow) commits it.
     Editor(EditorKind),
     List { title: String, lines: Vec<String>, scroll: usize },
+    /// SOLVE result, as recorded: the equation on the entry line,
+    /// `X=` and the root on the middle line, `L-R=` and the
+    /// residual on the bottom line (values right-aligned).
+    Solve { expr: String, value: String, lr: String },
     /// The STAT data editor grid (x / y / FREQ columns). Cursor,
     /// scroll and the uncommitted cell input live on `Calc` so the
     /// editor can be re-entered with its data and place intact.
@@ -38,6 +42,10 @@ enum Screen {
     /// INEQ coefficient grid editor, the EQN grid with the chosen
     /// inequality formula under it. Cursor/input/armed on `Calc`.
     IneqEditor,
+    /// DIST Binomial/Poisson List editor: x values in the first
+    /// column, Ans and the Bpd/Bcd/Ppd/Pcd result columns beside
+    /// them. Cursor/input/results live on `Calc`.
+    DistListEditor,
     Error(String),
     /// CLR confirmation and done screens: Clear Setup? / Clear
     /// Memory? / Reset All? ask first ([=]:Yes [AC]:Cancel), then
@@ -52,7 +60,7 @@ enum Screen {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum EditorKind { Matrix, Vector }
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupTable, SetupFix, SetupSci, SetupNorm, SetupCmplx, SetupFreq, SetupDisp, Hyp, CmplxMenu, Clr, Const, Conv, StatType, StatMenu, StatMenuEditor, StatEdit, StatSum, StatVar, StatReg, StatMinMax, StatDistr, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType, DistType2, VerifyOp }
+enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupTable, SetupFix, SetupSci, SetupNorm, SetupCmplx, SetupFreq, SetupDisp, Hyp, CmplxMenu, Clr, Const, Conv, StatType, StatMenu, StatMenuEditor, StatEdit, StatSum, StatVar, StatReg, StatMinMax, StatDistr, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, MatrixDim2, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType, DistType2, DistListVar, VerifyOp }
 /// Which form of the current result is on display; S⇔D cycles through
 /// the forms that exist for the value (exact, recurring, decimal).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -61,7 +69,7 @@ enum ResultForm { Exact, Recurring, Decimal }
 enum PromptKind {
     /// TABLE function entry: 'f' or 'g'.
     TableFunc(char), TableStart, TableEnd, TableStep,
-    SolveGuess, CalcVar(char), DistParam,
+    SolveGuess, CalcVar(char), SolveVar(char), DistParam,
 }
 
 pub struct Calc {
@@ -107,6 +115,12 @@ pub struct Calc {
     /// TABLE generation in progress: the AC Break screen shows
     /// until enough fx_run ticks pass (or AC/◀/▶ cancels).
     table_break: u32,
+    /// Cursor byte index into a TABLE f(X)=/g(X)= or CALC/SOLVE prompt input
+    /// (usize::MAX = at the end, the usual typing position).
+    /// Recorded: ◀ moves it left, ▶ at the end wraps to the
+    /// start, AC-cancel/error returns land at the start, and
+    /// ◀/▶ Goto from AC Break lands at the end.
+    prompt_cursor: usize,
     form: ResultForm,
     rdec: bool,
     fact_text: Option<String>,
@@ -215,7 +229,19 @@ pub struct Calc {
     /// (initially x/Lower/Upper/Area/N/p/μ 0, σ 1, as recorded).
     dist_vals: Vec<f64>,
     dist_pos: usize,
+    /// DIST Binomial/Poisson input form: false = Var (single x
+    /// prompt), true = List (x list editor, then N/p or mu prompts).
+    dist_list_mode: bool,
+    dist_list: Vec<Option<f64>>,
+    dist_list_results: Vec<Option<f64>>,
+    dist_list_pos: usize,
+    dist_list_scroll: usize,
+    dist_list_input: String,
     pending_solve: Option<String>,
+    /// Other variables of a SOLVE equation still to prompt for
+    /// (recorded: they are prompted, CALC-style, before the
+    /// Solve-for-X initial-value prompt).
+    solve_queue: Vec<char>,
     pending_calc: Option<String>,
     /// Variables still to prompt for in a multi-variable CALC.
     calc_queue: Vec<char>,
@@ -234,7 +260,7 @@ impl Calc {
     pub fn new() -> Self {
         Self {
             mode: Mode::Comp, expr: String::new(), cursor: 0, overwrite: false, exited: Vec::new(), before_fraction: false,
-            result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, result_polar: None, cmplx_polar: false, disp_comma: false, contrast: 5, menu_return: None, table_break: 0, form: ResultForm::Decimal, rdec: true, fact_text: None, fact_blank: false, const_conv_first: None, decimal_only: false, last_expr: String::new(),
+            result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, result_polar: None, cmplx_polar: false, disp_comma: false, contrast: 5, menu_return: None, table_break: 0, prompt_cursor: usize::MAX, form: ResultForm::Decimal, rdec: true, fact_text: None, fact_blank: false, const_conv_first: None, decimal_only: false, last_expr: String::new(),
             shift: false, alpha: false, sto: false, rcl: false,
             angle: Angle::Deg, fix: None, sci: None, norm2: false, mixed: false, math_io: true,
             eng: 0, ans: Cx::r(0.0), pre_ans: Cx::r(0.0), vars: [Cx::r(0.0); 9],
@@ -252,8 +278,8 @@ impl Calc {
             table_func: String::new(), table_func_g: String::new(), table_two: true, table_range: [1.0, 5.0, 1.0],
             ineq_degree: 2, ineq_rel: Rel::Gt, ineq_coeffs: Vec::new(),
             ineq_pos: 0, ineq_input: String::new(), ineq_armed: false, ineq_return_editor: false,
-            dist_kind: 1, dist_vals: dist_defaults(1), dist_pos: 0,
-            base: 10, base_prefix: false, pending_solve: None, pending_calc: None, calc_queue: Vec::new(), pending_stmts: Vec::new(), verify: false, rng: Cell::new(RNG_SEED),
+            dist_kind: 1, dist_vals: dist_defaults(1), dist_pos: 0, dist_list_mode: false, dist_list: Vec::new(), dist_list_results: Vec::new(), dist_list_pos: 0, dist_list_scroll: 0, dist_list_input: String::new(),
+            base: 10, base_prefix: false, pending_solve: None, solve_queue: Vec::new(), pending_calc: None, calc_queue: Vec::new(), pending_stmts: Vec::new(), verify: false, rng: Cell::new(RNG_SEED),
         }
     }
     pub fn reset(&mut self) { *self = Self::new(); }
@@ -291,11 +317,14 @@ impl Calc {
         match &self.screen {
             Screen::Error(e) => return e.clone(),
             // The editor grid is the display while it is open.
-            Screen::StatEditor | Screen::EqnEditor | Screen::IneqEditor => return self.display_lines().join("\n"),
+            Screen::StatEditor | Screen::EqnEditor | Screen::IneqEditor | Screen::DistListEditor => return self.display_lines().join("\n"),
             // In the grid editor the stored matrix/vector is the
             // answer text (an uncommitted cell edit is not in it).
             Screen::Editor(kind) => {
                 return self.format_value(&self.editor_value(*kind));
+            }
+            Screen::Solve { value, lr, .. } => {
+                return format!("{value}\nL-R={lr}");
             }
             Screen::List { lines, .. } => {
                 let joined = lines.join("\n");
@@ -646,10 +675,25 @@ impl Calc {
                     let close = matching_paren(&s, open).ok_or("Syntax ERROR")?;
                     let arg = self.evaluate(&s[open + 1..close])?.re;
                     let cdf = norm_cdf(arg);
-                    let value = match marker {
+                    // Recorded device values carry five significant
+                    // digits (P(1)=0.84134, Q(1)=0.34134,
+                    // R(1)=0.15866, P(5)=1), and Q is the unsigned
+                    // area between 0 and t (Q(-2)=0.47725). The
+                    // device's own approximation differs in the
+                    // last digit for some arguments (Q(0.1),
+                    // R(3) and beyond); five-significant-digit
+                    // rounding of the true value matches the
+                    // recorded frames.
+                    let raw = match marker {
                         "P(" => cdf,
-                        "Q(" => cdf - 0.5,
+                        "Q(" => (cdf - 0.5).abs(),
                         _ => 1.0 - cdf,
+                    };
+                    let value = if raw == 0.0 {
+                        0.0
+                    } else {
+                        let scale = 10f64.powf(4.0 - raw.abs().log10().floor());
+                        (raw * scale).round() / scale
                     };
                     s.replace_range(start..=close, &format!("({:.15E})", value));
                 }
@@ -2011,18 +2055,30 @@ impl Calc {
                         // cell) is where the user lands.
                         if code == 66 { self.editor_input.clear(); }
                         self.screen = Screen::Editor(kind);
-                    } else if code == 66 && self.mode == Mode::Table {
-                        self.open_table_func();
+                    } else if self.mode == Mode::Dist {
+                        // Recorded: cancelling a DIST compute error
+                        // returns to the first parameter prompt (Var)
+                        // or the List editor.
+                        if self.dist_list_mode {
+                            self.screen = Screen::DistListEditor;
+                        } else {
+                            self.open_dist_prompt(0);
+                        }
+                    } else if self.mode == Mode::Table {
+                        // TABLE Math ERROR / Insufficient MEM: AC and
+                        // ◀/▶ alike return to f(X)= with the function
+                        // retained and the cursor at its start
+                        // (recorded).
+                        self.open_table_func_at(true);
                     } else {
                         self.screen = Screen::Expr;
                         self.clear_result();
                         self.exited.clear();
                         self.hist_pos = None;
                         // [AC]:Cancel clears; [◀][▶]:Goto returns to the
-                        // expression for editing, ◀ at its start and ▶
-                        // at its end.
+                        // expression for editing, cursor at its end
+                        // (recorded Can't Solve goto, both arrows).
                         if code == 66 { self.expr.clear(); self.cursor = 0; }
-                        else if code == 38 { self.cursor = 0; }
                         else { self.cursor = self.expr.len(); }
                     }
                 }
@@ -2033,7 +2089,40 @@ impl Calc {
             Screen::StatEditor => { self.stat_editor_press(code); return; }
             Screen::EqnEditor => { self.eqn_editor_press(code); return; }
             Screen::IneqEditor => { self.ineq_editor_press(code); return; }
+            Screen::DistListEditor => { self.dist_list_press(code); return; }
             Screen::Editor(kind) => { self.editor_press(kind, code); return; }
+            Screen::Solve { expr, .. } => {
+                match code {
+                    // AC clears to a blank entry (recorded).
+                    66 => {
+                        self.expr.clear(); self.cursor = 0;
+                        self.clear_result(); self.exited.clear();
+                        self.screen = Screen::Expr;
+                    }
+                    // = re-prompts for a new initial value, the
+                    // root now the stored X shown on the prompt
+                    // (recorded continue-solving flow).
+                    96 => {
+                        self.pending_solve = Some(expr);
+                        self.prompt_cursor = 0;
+                        self.screen = Screen::Prompt {
+                            label: "X=".into(), input: String::new(),
+                            kind: PromptKind::SolveGuess,
+                        };
+                    }
+                    // Arrows edit the equation: ◀ from its end,
+                    // ▶ from its start, as after a result.
+                    38 | 55 => {
+                        self.clear_result(); self.exited.clear();
+                        self.hist_pos = None;
+                        self.cursor = if code == 38 { self.expr.len() } else { 0 };
+                        self.screen = Screen::Expr;
+                    }
+                    71 => { self.open_mode_menu(); }
+                    _ => {}
+                }
+                return;
+            }
             Screen::List { title, lines, scroll } => {
                 // TABLE generation (AC Break): AC cancels to the
                 // f(X)= prompt, ◀/▶ goto it for editing, every
@@ -2042,14 +2131,17 @@ impl Calc {
                 if self.table_break > 0 {
                     if matches!(code, 66 | 38 | 55) {
                         self.table_break = 0;
-                        self.open_table_func();
+                        // AC cancels with the cursor at the start
+                        // of the retained function; ◀/▶ Goto lands
+                        // at its end (both recorded).
+                        self.open_table_func_at(code == 66);
                     }
                     return;
                 }
                 match code {
                     // AC on the table screen returns to the f(X)=
                     // function input screen, not a blank expression.
-                    66 if self.mode == Mode::Table => { self.open_table_func(); }
+                    66 if self.mode == Mode::Table => { self.open_table_func_at(true); }
                     // EQN solutions show one page at a time (the
                     // recorded frame is X= / 2 with scroll-down
                     // lit): = (or ▼) advances to the next solution
@@ -2429,7 +2521,25 @@ impl Calc {
             6 => { // CALC / SOLVE
                 if shift {
                     self.pending_solve = Some(self.expr.clone());
-                    self.screen = Screen::Prompt { label: "X=".into(), input: String::new(), kind: PromptKind::SolveGuess };
+                    self.prompt_cursor = 0;
+                    // Other variables are prompted first, CALC-style
+                    // (recorded X+A=5: A=? then Solve for X); with
+                    // no X in the equation the guess prompt still
+                    // shows and Variable ERROR follows it.
+                    let vars = calc_variables(&self.expr);
+                    let others: Vec<char> = vars.iter()
+                        .copied().filter(|v| *v != 'X').collect();
+                    if vars.contains(&'X') && !others.is_empty() {
+                        self.solve_queue = others[1..].to_vec();
+                        self.screen = Screen::Prompt {
+                            label: format!("{}=", others[0]),
+                            input: String::new(),
+                            kind: PromptKind::SolveVar(others[0]),
+                        };
+                    } else {
+                        self.solve_queue.clear();
+                        self.screen = Screen::Prompt { label: "X=".into(), input: String::new(), kind: PromptKind::SolveGuess };
+                    }
                 } else if alpha {
                     self.insert("=");
                 } else {
@@ -2440,6 +2550,7 @@ impl Calc {
                         self.equals(false);
                     } else {
                         self.pending_calc = Some(self.expr.clone());
+                        self.prompt_cursor = 0;
                         self.calc_queue = vars[1..].to_vec();
                         self.screen = Screen::Prompt { label: format!("{}=", vars[0]), input: String::new(), kind: PromptKind::CalcVar(vars[0]) };
                     }
@@ -2576,6 +2687,20 @@ impl Calc {
         let label = dist_labels(self.dist_kind)[pos].trim_end_matches('=').to_string();
         self.screen = Screen::Prompt { label, input: String::new(), kind: PromptKind::DistParam };
     }
+    /// Binomial/Poisson types first ask List or Var (recorded
+    /// 1:List 2:Var row); AC there lands on the Var x prompt.
+    fn open_dist_list_var(&mut self) {
+        self.screen = Screen::Menu {
+            title: String::new(),
+            items: vec!["1:List".into(), "2:Var".into()],
+            kind: MenuKind::DistListVar,
+        };
+    }
+    fn open_dist_list_editor(&mut self) {
+        self.dist_list_mode = true;
+        self.dist_list_input.clear();
+        self.screen = Screen::DistListEditor;
+    }
     /// Second SETUP page (down arrow), as recorded: 1:ab/c 2:d/c
     /// 3:CMPLX 4:STAT 5:TABLE 6:Rdec 7:Disp 8:◀CONT▶. There is
     /// no third page; ▼ here does nothing, ▲ returns to page 1.
@@ -2590,6 +2715,13 @@ impl Calc {
     }
     /// TABLE f(X)= prompt, retaining the last function for editing.
     fn open_table_func(&mut self) {
+        self.open_table_func_at(false);
+    }
+    /// The f(X)= prompt with the retained function; AC-cancel and
+    /// error returns land with the cursor at the start of the
+    /// function (recorded), Goto/mode entry at the end.
+    fn open_table_func_at(&mut self, cursor_start: bool) {
+        self.prompt_cursor = if cursor_start { 0 } else { usize::MAX };
         self.screen = Screen::Prompt {
             label: "f(X)=".into(),
             input: self.table_func.clone(),
@@ -2901,6 +3033,22 @@ impl Calc {
                     self.ineq_armed = false;
                 }
                 self.screen = Screen::IneqEditor;
+            } else if kind == MenuKind::EqnType {
+                // AC in the EQN type menu opens the two-unknowns
+                // coefficient editor with cleared coefficients
+                // (recorded), whatever type was used before.
+                self.eqn_kind = 1;
+                self.eqn_coeffs = vec![0.0; eqn_count(1)];
+                self.eqn_pos = 0;
+                self.eqn_input.clear();
+                self.eqn_armed = false;
+                self.eqn_return_editor = false;
+                self.screen = Screen::EqnEditor;
+            } else if kind == MenuKind::DistListVar {
+                // AC in the List/Var menu opens the Var x prompt
+                // (recorded).
+                self.dist_list_mode = false;
+                self.open_dist_prompt(0);
             } else if matches!(kind, MenuKind::DistType | MenuKind::DistType2) {
                 // AC in the DIST menu opens the current type's
                 // first parameter prompt (Normal PD at first).
@@ -2937,6 +3085,11 @@ impl Calc {
             self.screen = Screen::Menu { title: "BASE".into(), items: vec!["1:and".into(),"2:or".into(),"3:xor".into(),"4:xnor".into(),"5:Not".into(),"6:Neg".into()], kind: MenuKind::BaseWhich };
             return;
         }
+        // MATRIX dimension menu scrolls down to the 1-row
+        // dimensions (recorded matrix/074); ▲ returns. Digits
+        // 7-9 on page 1 are eaten.
+        if kind == MenuKind::MatrixDim && code == 54 { self.open_matrix_dim2(); return; }
+        if kind == MenuKind::MatrixDim2 && code == 39 { self.open_matrix_dim(); return; }
         // SETUP second screen (Rdec/Freq) via ▼, back via ▲
         if kind == MenuKind::Setup && code == 54 { self.open_setup2(); return; }
         if kind == MenuKind::Setup2 && code == 39 { self.open_setup(); return; }
@@ -2958,12 +3111,15 @@ impl Calc {
             MenuKind::Mode | MenuKind::Setup | MenuKind::Setup2 => (1..=8).contains(&digit),
             MenuKind::Mode2 | MenuKind::DistType2 => (1..=3).contains(&digit),
             MenuKind::DistType | MenuKind::IneqRel => (1..=4).contains(&digit),
+            MenuKind::DistListVar => (1..=2).contains(&digit),
             MenuKind::IneqDegree | MenuKind::SetupNorm | MenuKind::SetupRdec
             | MenuKind::SetupTable | MenuKind::SetupCmplx | MenuKind::SetupFreq
             | MenuKind::SetupDisp => (1..=2).contains(&digit),
             MenuKind::VerifyOp | MenuKind::Hyp | MenuKind::BaseWhich => (1..=6).contains(&digit),
             MenuKind::BaseOp => (1..=4).contains(&digit),
             MenuKind::CmplxMenu => (1..=4).contains(&digit),
+            MenuKind::MatrixDim => (1..=6).contains(&digit),
+            MenuKind::MatrixDim2 => (1..=3).contains(&digit),
             MenuKind::Clr | MenuKind::Drg => (1..=3).contains(&digit),
             MenuKind::StatType => (1..=8).contains(&digit),
             MenuKind::StatMenu => (1..=6).contains(&digit),
@@ -3260,9 +3416,16 @@ impl Calc {
                     self.open_matrix_which(kind);
                 }
             }
-            MenuKind::MatrixDim => {
-                let dims = [(3,3),(3,2),(3,1),(2,3),(2,2),(2,1),(1,3),(1,2),(1,1)];
-                if (1..=9).contains(&digit) {
+            MenuKind::MatrixDim | MenuKind::MatrixDim2 => {
+                // Page 1 offers 3- and 2-row dimensions; the
+                // scrolled page renumbers the 1-row dimensions
+                // 1:1×3, 2:1×2, 3:1×1 (recorded matrix/074).
+                let dims: &[(usize, usize)] = if kind == MenuKind::MatrixDim2 {
+                    &[(1,3),(1,2),(1,1)]
+                } else {
+                    &[(3,3),(3,2),(3,1),(2,3),(2,2),(2,1)]
+                };
+                if (1..=dims.len() as i32).contains(&digit) {
                     let (rows, cols) = dims[digit as usize - 1];
                     // Re-dimensioning keeps the overlapping elements.
                     let old = std::mem::take(&mut self.matrices[self.mat_which]);
@@ -3355,8 +3518,25 @@ impl Calc {
                 if kind != self.dist_kind {
                     self.dist_kind = kind;
                     self.dist_vals = dist_defaults(kind);
+                    self.dist_list_results.clear();
                 }
-                self.open_dist_prompt(0);
+                if kind >= 4 {
+                    // Binomial/Poisson ask List or Var first
+                    // (recorded); Normal/Inverse go straight to
+                    // their parameter prompts.
+                    self.open_dist_list_var();
+                } else {
+                    self.dist_list_mode = false;
+                    self.open_dist_prompt(0);
+                }
+            }
+            MenuKind::DistListVar => {
+                if digit == 1 {
+                    self.open_dist_list_editor();
+                } else {
+                    self.dist_list_mode = false;
+                    self.open_dist_prompt(0);
+                }
             }
             MenuKind::VerifyOp => {
                 let text = match digit {
@@ -3405,6 +3585,22 @@ impl Calc {
     /// DEL in a typed input (prompt or editor cell) removes a whole
     /// typed token (`sin(`, `Ans`, `×10^`), not just its last
     /// character.
+    /// Byte length of the token ending at the end of `s` (0 if
+    /// empty), for TABLE prompt cursor movement / DEL.
+    fn token_len_before(s: &str) -> usize {
+        Self::MOVE_TOKENS.iter().chain(Self::DELETE_TOKENS)
+            .filter(|t| s.ends_with(**t))
+            .map(|t| t.len())
+            .max()
+            .unwrap_or_else(|| s.chars().last().map_or(0, |c| c.len_utf8()))
+    }
+    fn token_len_after(s: &str) -> usize {
+        Self::MOVE_TOKENS.iter()
+            .filter(|t| s.starts_with(**t))
+            .map(|t| t.len())
+            .max()
+            .unwrap_or_else(|| s.chars().next().map_or(0, |c| c.len_utf8()))
+    }
     fn delete_last_token(input: &mut String) {
         let cut = Self::MOVE_TOKENS.iter().chain(Self::DELETE_TOKENS)
             .filter(|t| input.ends_with(**t))
@@ -3444,9 +3640,17 @@ impl Calc {
         self.screen = Screen::Menu {
             title: format!("Mat{}(m×n) m×n?", ['A', 'B', 'C'][self.mat_which]),
             items: vec!["1:3×3".into(),"2:3×2".into(),"3:3×1".into(),
-                        "4:2×3".into(),"5:2×2".into(),"6:2×1".into(),
-                        "7:1×3".into(),"8:1×2".into(),"9:1×1".into()],
+                        "4:2×3".into(),"5:2×2".into(),"6:2×1".into()],
             kind: MenuKind::MatrixDim,
+        };
+    }
+    /// Dimension menu scrolled down (▼): the 1-row dimensions,
+    /// renumbered 1:1×3, 2:1×2, 3:1×1 (recorded matrix/074).
+    fn open_matrix_dim2(&mut self) {
+        self.screen = Screen::Menu {
+            title: format!("Mat{}(m×n) m×n?", ['A', 'B', 'C'][self.mat_which]),
+            items: vec!["1:1×3".into(),"2:1×2".into(),"3:1×1".into()],
+            kind: MenuKind::MatrixDim2,
         };
     }
     fn open_vector_dim(&mut self) {
@@ -3632,7 +3836,9 @@ impl Calc {
                 // = registers the cell and moves to the next one;
                 // on the last cell the selection stays there
                 // (measured grid behaviour), and the editor stays
-                // open until AC.
+                // open until AC. With nothing typed, = is eaten
+                // and the cursor stays (recorded matrix/068).
+                if self.editor_input.is_empty() { return; }
                 if !self.commit_editor(kind) { return; }
                 let (rows, cols) = self.editor_dims(kind);
                 let total = rows * cols;
@@ -3744,14 +3950,83 @@ impl Calc {
     fn prompt_press(&mut self, label: String, mut input: String, kind: PromptKind, code: u32) {
         if code == 66 {
             self.shift = false; self.alpha = false;
-            if matches!(kind, PromptKind::DistParam) {
+            if matches!(kind, PromptKind::DistParam) && self.dist_list_mode {
+                self.open_dist_list_editor();
+            } else if matches!(kind, PromptKind::DistParam) {
                 // AC in a DIST prompt restarts the type's prompts
                 // with the initial defaults (recorded).
                 self.dist_vals = dist_defaults(self.dist_kind);
                 self.open_dist_prompt(0);
+            } else if matches!(kind, PromptKind::TableFunc(_)) {
+                // AC in the f(X)=/g(X)= prompt clears the typed
+                // function and stays on the prompt (recorded).
+                self.prompt_cursor = 0;
+                self.screen = Screen::Prompt { label, input: String::new(), kind };
+            } else if matches!(kind, PromptKind::TableStart | PromptKind::TableEnd | PromptKind::TableStep) {
+                // AC in Start?/End?/Step? returns to f(X)= with
+                // the function retained, cursor at its start
+                // (recorded).
+                self.open_table_func_at(true);
+            } else if matches!(kind, PromptKind::CalcVar(_)
+                | PromptKind::SolveVar(_) | PromptKind::SolveGuess) {
+                // AC in a CALC/SOLVE prompt clears to a blank
+                // entry (recorded), it does not return to the
+                // expression.
+                self.expr.clear(); self.cursor = 0;
+                self.clear_result(); self.exited.clear();
+                self.pending_calc = None; self.pending_solve = None;
+                self.calc_queue.clear(); self.solve_queue.clear();
+                self.screen = Screen::Expr;
             } else {
                 self.screen = Screen::Expr;
             }
+            return;
+        }
+        // TABLE function prompt cursor: ◀ moves left a token, ▶
+        // moves right and wraps from the end to the start
+        // (recorded); typing inserts at the cursor.
+        if matches!(kind, PromptKind::TableFunc(_)) && matches!(code, 38 | 55) {
+            self.shift = false; self.alpha = false;
+            let cur = self.prompt_cursor.min(input.len());
+            self.prompt_cursor = if code == 38 {
+                if cur == 0 {
+                    input.len()
+                } else {
+                    cur.saturating_sub(Self::token_len_before(&input[..cur]))
+                }
+            } else if cur >= input.len() {
+                0
+            } else {
+                cur + Self::token_len_after(&input[cur..])
+            };
+            self.screen = Screen::Prompt { label, input, kind };
+            return;
+        }
+        // CALC/SOLVE prompt input is edited in place: ◀/▶ move
+        // the cursor over the typed value (recorded typed-35 ◀).
+        if matches!(kind, PromptKind::CalcVar(_)
+            | PromptKind::SolveVar(_) | PromptKind::SolveGuess)
+            && matches!(code, 38 | 55) {
+            self.shift = false; self.alpha = false;
+            let cur = self.prompt_cursor.min(input.len());
+            self.prompt_cursor = if code == 38 {
+                let before = &input[..cur];
+                let tok = Self::MOVE_TOKENS.iter()
+                    .filter(|t| before.ends_with(**t))
+                    .map(|t| t.len()).max()
+                    .unwrap_or_else(|| before.chars().last()
+                        .map_or(0, |c| c.len_utf8()));
+                cur - tok
+            } else {
+                let after = &input[cur..];
+                let tok = Self::MOVE_TOKENS.iter()
+                    .filter(|t| after.starts_with(**t))
+                    .map(|t| t.len()).max()
+                    .unwrap_or_else(|| after.chars().next()
+                        .map_or(0, |c| c.len_utf8()));
+                (cur + tok).min(input.len())
+            };
+            self.screen = Screen::Prompt { label, input, kind };
             return;
         }
         // SHIFT / ALPHA arm the next key, as on the expression screen;
@@ -3774,8 +4049,42 @@ impl Calc {
             return;
         }
         if code == 50 {
-            Self::delete_last_token(&mut input);
             self.shift = false; self.alpha = false;
+            if matches!(kind, PromptKind::TableFunc(_)) {
+                // DEL deletes the token before the cursor, except
+                // a trailing ²/³ at the end: the first DEL only
+                // steps the cursor in front of it, and deleting
+                // it then leaves the empty exponent box (X^),
+                // as recorded for f(X)=X² DEL DEL.
+                let cur = self.prompt_cursor.min(input.len());
+                if cur > 0 {
+                    let len = Self::token_len_before(&input[..cur]);
+                    let token = &input[cur - len..cur];
+                    if matches!(token, "\u{b2}" | "\u{b3}") && cur == input.len() {
+                        self.prompt_cursor = cur - len;
+                    } else if matches!(token, "\u{b2}" | "\u{b3}") {
+                        input.replace_range(cur - len..cur, "^");
+                        self.prompt_cursor = cur - len + 1;
+                    } else {
+                        input.drain(cur - len..cur);
+                        self.prompt_cursor = cur - len;
+                    }
+                }
+            } else if matches!(kind, PromptKind::CalcVar(_)
+                | PromptKind::SolveVar(_) | PromptKind::SolveGuess) {
+                // DEL deletes the token before the cursor.
+                let cur = self.prompt_cursor.min(input.len());
+                let before = input[..cur].to_string();
+                let tok = Self::MOVE_TOKENS.iter()
+                    .filter(|t| before.ends_with(**t))
+                    .map(|t| t.len()).max()
+                    .unwrap_or_else(|| before.chars().last()
+                        .map_or(0, |c| c.len_utf8()));
+                input.replace_range(cur - tok..cur, "");
+                self.prompt_cursor = cur - tok;
+            } else {
+                Self::delete_last_token(&mut input);
+            }
             self.screen = Screen::Prompt { label, input, kind };
             return;
         }
@@ -3786,7 +4095,15 @@ impl Calc {
             let alpha = self.alpha;
             self.shift = false; self.alpha = false;
             let text = self.prompt_key_text(code, shift, alpha);
-            Self::append_input_text(&mut input, text);
+            if matches!(kind, PromptKind::TableFunc(_)
+                | PromptKind::CalcVar(_)
+                | PromptKind::SolveVar(_) | PromptKind::SolveGuess) {
+                let cur = self.prompt_cursor.min(input.len());
+                input.insert_str(cur, text);
+                self.prompt_cursor = cur + text.len();
+            } else {
+                Self::append_input_text(&mut input, text);
+            }
             self.screen = Screen::Prompt { label, input, kind };
             return;
         }
@@ -3806,6 +4123,7 @@ impl Calc {
                         return;
                     }
                 }
+                self.prompt_cursor = usize::MAX;
                 if which == 'f' {
                     self.table_func = input;
                     if self.table_two {
@@ -3842,9 +4160,30 @@ impl Calc {
                     _ => self.build_table(),
                 }
             }
+            PromptKind::SolveVar(var) => {
+                // Empty = accepts the stored value shown on the
+                // prompt; a typed value replaces it.
+                if !input.is_empty() {
+                    let v = match self.evaluate(&input) { Ok(v) => v, Err(e) => { self.screen = Screen::Error(e); return; } };
+                    if let Some(idx) = "ABCDEFMXY".find(var) { self.vars[idx] = v; }
+                }
+                self.prompt_cursor = 0;
+                if !self.solve_queue.is_empty() {
+                    let next = self.solve_queue.remove(0);
+                    self.screen = Screen::Prompt { label: format!("{next}="), input: String::new(), kind: PromptKind::SolveVar(next) };
+                } else {
+                    self.screen = Screen::Prompt { label: "X=".into(), input: String::new(), kind: PromptKind::SolveGuess };
+                }
+            }
             PromptKind::SolveGuess => {
-                let guess = if input.is_empty() { 0.0 } else { match self.evaluate(&input) { Ok(v) => v.re, Err(e) => { self.screen = Screen::Error(e); return; } } };
+                // Empty = the stored X shown on the prompt is the
+                // initial value (recorded stored-X solve).
+                let guess = if input.is_empty() { self.vars[7].re } else { match self.evaluate(&input) { Ok(v) => v.re, Err(e) => { self.screen = Screen::Error(e); return; } } };
                 let expr = self.pending_solve.take().unwrap_or_default();
+                if !calc_variables(&expr).contains(&'X') {
+                    self.screen = Screen::Error("Variable ERROR".into());
+                    return;
+                }
                 self.solve_numeric(&expr, guess);
             }
             PromptKind::DistParam => {
@@ -3858,14 +4197,22 @@ impl Calc {
                     }
                 }
                 if self.dist_pos + 1 >= dist_labels(self.dist_kind).len() {
-                    self.compute_dist();
+                    if self.dist_list_mode {
+                        self.compute_dist_list();
+                    } else {
+                        self.compute_dist();
+                    }
                 } else {
                     self.open_dist_prompt(self.dist_pos + 1);
                 }
             }
             PromptKind::CalcVar(var) => {
-                let v = match self.evaluate(&input) { Ok(v) => v, Err(e) => { self.screen = Screen::Error(e); return; } };
-                if let Some(idx) = "ABCDEFMXY".find(var) { self.vars[idx] = v; }
+                // Empty = accepts the stored value shown on the prompt.
+                if !input.is_empty() {
+                    let v = match self.evaluate(&input) { Ok(v) => v, Err(e) => { self.screen = Screen::Error(e); return; } };
+                    if let Some(idx) = "ABCDEFMXY".find(var) { self.vars[idx] = v; }
+                }
+                self.prompt_cursor = 0;
                 if !self.calc_queue.is_empty() {
                     let next = self.calc_queue.remove(0);
                     self.screen = Screen::Prompt { label: format!("{}=", next), input: String::new(), kind: PromptKind::CalcVar(next) };
@@ -3907,6 +4254,113 @@ impl Calc {
             Err(e) => self.screen = Screen::Error(e),
         }
     }
+    /// List compute: the same distribution for every entered x,
+    /// results in the editor's Bpd/Bcd/Ppd/Pcd column. (The oracle
+    /// interrupts this compute with its AC Break screen, so the
+    /// result column layout is the editor layout with the values
+    /// filled in, not a recorded frame.)
+    fn compute_dist_list(&mut self) {
+        let v = self.dist_vals.clone();
+        let mut results = Vec::new();
+        for cell in &self.dist_list {
+            let Some(x) = cell else { results.push(None); continue };
+            let result = match self.dist_kind {
+                4 => binomial_pd(*x, v[1], v[2]),
+                5 => binomial_cd(*x, v[1], v[2]),
+                6 => poisson_pd(*x, v[1]),
+                _ => poisson_cd(*x, v[1]),
+            };
+            match result {
+                Ok(value) => results.push(Some(value)),
+                Err(e) => { self.screen = Screen::Error(e); return; }
+            }
+        }
+        if let Some(Some(last)) = results.iter().rev().find(|r| r.is_some()) {
+            self.pre_ans = self.ans;
+            self.ans = Cx::r(*last);
+            self.result = Some(Value::Scalar(Cx::r(*last)));
+            self.result_prefix = "Ans".into();
+            self.result_exact = None;
+            self.result_rat = None;
+            self.result_polar = None;
+            self.fact_text = None;
+            self.form = ResultForm::Decimal;
+        }
+        self.dist_list_results = results;
+        self.screen = Screen::DistListEditor;
+    }
+    /// DIST List editor keys, as recorded: typing shows on the
+    /// bottom entry line, = commits the x value and moves down,
+    /// = on the empty row after the values proceeds to the N/p
+    /// (or mu) prompts, AC leaves the editor unchanged.
+    fn dist_list_press(&mut self, code: u32) {
+        if code == 7 { self.shift = !self.shift; self.alpha = false; return; }
+        if code == 23 { self.alpha = !self.alpha; self.shift = false; return; }
+        let shift = self.shift;
+        let alpha = self.alpha;
+        self.shift = false; self.alpha = false;
+        match code {
+            66 => {}
+            71 => {
+                if shift { self.open_setup(); } else { self.open_mode_menu(); }
+            }
+            50 => {
+                if !shift {
+                    let mut input = std::mem::take(&mut self.dist_list_input);
+                    Self::delete_last_token(&mut input);
+                    self.dist_list_input = input;
+                }
+            }
+            39 => {
+                self.dist_list_pos = self.dist_list_pos.saturating_sub(1);
+                self.dist_list_scroll = self.dist_list_scroll.min(self.dist_list_pos);
+            }
+            54 => {
+                self.dist_list_pos += 1;
+                if self.dist_list_pos >= self.dist_list_scroll + 3 {
+                    self.dist_list_scroll = self.dist_list_pos - 2;
+                }
+            }
+            38 | 55 => {}
+            96 => {
+                if !self.dist_list_input.is_empty() {
+                    let input = std::mem::take(&mut self.dist_list_input);
+                    match self.evaluate(&input) {
+                        Ok(v) => {
+                            if self.dist_list.len() <= self.dist_list_pos {
+                                self.dist_list.resize(self.dist_list_pos + 1, None);
+                            }
+                            self.dist_list[self.dist_list_pos] = Some(v.re);
+                            if self.dist_list_results.len() > self.dist_list_pos {
+                                self.dist_list_results[self.dist_list_pos] = None;
+                            }
+                            self.dist_list_pos += 1;
+                            if self.dist_list_pos >= self.dist_list_scroll + 3 {
+                                self.dist_list_scroll = self.dist_list_pos - 2;
+                            }
+                        }
+                        Err(e) => { self.dist_list_input = input; self.screen = Screen::Error(e); }
+                    }
+                } else if self.dist_list.get(self.dist_list_pos).copied().flatten().is_some() {
+                    self.dist_list_pos += 1;
+                    if self.dist_list_pos >= self.dist_list_scroll + 3 {
+                        self.dist_list_scroll = self.dist_list_pos - 2;
+                    }
+                } else {
+                    // Empty row: on to the remaining parameters.
+                    self.open_dist_prompt(1);
+                }
+            }
+            _ => {
+                let text = self.prompt_key_text(code, shift, alpha);
+                if !text.is_empty() {
+                    let mut input = std::mem::take(&mut self.dist_list_input);
+                    Self::append_input_text(&mut input, text);
+                    self.dist_list_input = input;
+                }
+            }
+        }
+    }
     fn solve_numeric(&mut self, expr: &str, guess: f64) {
         let f = |x: f64| -> Option<f64> {
             let text = if let Some((l, r)) = expr.split_once('=') {
@@ -3932,7 +4386,11 @@ impl Calc {
                 self.result = Some(Value::Scalar(Cx::r(x)));
                 self.result_prefix = "Ans".into();
                 self.last_expr = expr.to_string();
-                self.screen = Screen::List { title: "X=".into(), lines: vec![self.format_cx(Cx::r(x)), format!("L-R={}", format_value(if res.abs() < 1e-12 { 0.0 } else { res }, None, None, false, 0))], scroll: 0 };
+                self.screen = Screen::Solve {
+                    expr: expr.to_string(),
+                    value: self.format_cx(Cx::r(x)),
+                    lr: format_value(if res.abs() < 1e-12 { 0.0 } else { res }, None, None, false, 0),
+                };
             }
             _ => self.screen = Screen::Error("Can't Solve".into()),
         }
@@ -4538,7 +4996,7 @@ impl Calc {
         // MODE/DIST page 2).
         if matches!(self.screen, Screen::Menu {
             kind: MenuKind::Mode2 | MenuKind::Setup2 | MenuKind::DistType2
-                | MenuKind::BaseOp, .. })
+                | MenuKind::BaseOp | MenuKind::MatrixDim2, .. })
         {
             screen[11] |= 0x80;
         }
@@ -4568,14 +5026,12 @@ impl Calc {
                 EditorKind::Vector => (1, self.vectors[self.vec_which].len()),
             };
             let pos = self.editor_pos(kind);
+            // The grid always shows the stored elements; typed
+            // cell input appears only on the line under the grid,
+            // left-aligned (recorded matrix/075, vector/020).
             let cells: Vec<Vec<String>> = (0..rows).map(|r| {
                 (0..cols).map(|c| {
-                    let i = r * cols + c;
-                    if i == pos && !self.editor_input.is_empty() {
-                        self.editor_input.clone()
-                    } else {
-                        cell_format6(self.editor_cell(kind, i))
-                    }
+                    cell_format6(self.editor_cell(kind, r * cols + c))
                 }).collect()
             }).collect();
             let label = &self.editor_name(kind)[3..];
@@ -4587,7 +5043,8 @@ impl Calc {
                 format_value(self.editor_cell(kind, pos.min(rows * cols - 1)),
                     self.fix, self.sci, self.norm2, 0)
             };
-            draw_grid(&mut screen, label, &cells, pos, &bottom);
+            draw_grid(&mut screen, label, &cells, pos, &bottom,
+                      !self.editor_input.is_empty());
             return screen;
         }
         if matches!(self.screen, Screen::Expr) {
@@ -4608,7 +5065,7 @@ impl Calc {
                     format_value(m[pos / cols][pos % cols],
                         self.fix, self.sci, self.norm2, 0)
                 };
-                draw_grid(&mut screen, "Ans", &cells, pos, &bottom);
+                draw_grid(&mut screen, "Ans", &cells, pos, &bottom, false);
                 return screen;
             }
         }
@@ -4625,6 +5082,10 @@ impl Calc {
         }
         if matches!(self.screen, Screen::IneqEditor) {
             self.render_ineq_editor(&mut screen);
+            return screen;
+        }
+        if matches!(self.screen, Screen::DistListEditor) {
+            self.render_dist_list_editor(&mut screen);
             return screen;
         }
         // DIST parameter prompt, as recorded: "<Type>:<Param>?"
@@ -4654,10 +5115,22 @@ impl Calc {
             return screen;
         }
         // DIST result, as recorded for Normal PD: "p=" at the top
-        // left (Inverse Normal answers x=), value bottom right.
+        // left (Inverse Normal answers xInv=), value bottom right.
         if self.mode == Mode::Dist {
             if let Screen::List { lines, .. } = &self.screen {
-                let label = if self.dist_kind == 3 { "x=" } else { "p=" };
+                let label = if self.dist_kind == 3 { "xInv=" } else { "p=" };
+                if let Some(value) = lines.first() {
+                    // MathIO result layout, so a scientific value
+                    // (the recorded Inverse Normal endpoint clamp
+                    // -9.99x10^99) draws its x10^ block as one
+                    // cell like an ordinary result.
+                    let mut probe = screen;
+                    if crate::mathio::try_render(
+                        &mut probe, label, None, &[], Some((value, false)),
+                    ) {
+                        return probe;
+                    }
+                }
                 draw_text9(&mut screen, 1, 2, label);
                 if let Some(value) = lines.first() {
                     let x0 = 97usize.saturating_sub(6 * value.chars().count()).max(1);
@@ -4720,11 +5193,13 @@ impl Calc {
         // screen. LineIO, menus, prompts and anything too tall for the
         // LCD keep the flat text rendering below.
         if self.math_io && matches!(self.screen, Screen::Expr) {
-            // STAT and BASE-N keep Ans on the result line while
-            // typing (recorded Reg/Distr token entry faces and
-            // BASE-N Not( entry still showing Dec 0).
+            // STAT, BASE-N and MATRIX/VECTOR keep Ans on the
+            // result line while typing (recorded Reg/Distr token
+            // entry faces, BASE-N Not( entry still showing Dec 0,
+            // and vector/023 Abs( entry still showing Ans 0).
             let stat_ans = if self.result.is_none()
-                && self.mode == Mode::Stat && !self.expr.is_empty()
+                && matches!(self.mode, Mode::Stat | Mode::Matrix | Mode::Vector)
+                && !self.expr.is_empty()
             {
                 Some((self.format_cx(self.ans), false))
             } else {
@@ -4758,6 +5233,10 @@ impl Calc {
                 &exited,
                 result.as_ref().map(|(t, e)| (t.as_str(), *e)),
                 self.recurring_truncated(),
+                // MATRIX/VECTOR entry is flat text: Abs( is a
+                // literal token there, not the COMP bar template
+                // (recorded vector/017, vector/023).
+                matches!(self.mode, Mode::Matrix | Mode::Vector),
             ) {
                 if self.mode == Mode::BaseN {
                     // Dec/Hex/Bin/Oct label above the result line.
@@ -4845,6 +5324,69 @@ impl Calc {
                 return screen;
             }
         }
+        // SOLVE result, as recorded: equation on the entry line,
+        // X= / root on the middle line, L-R= / residual on the
+        // bottom line, values right-aligned in the result face
+        // (scientific form included, via a scratch result band).
+        if let Screen::Solve { expr, value, lr } = &self.screen {
+            // A tall equation (superscript, radical, fraction)
+            // sits one row higher than a plain entry, its base
+            // rows 3..11, so the X= line keeps its band.
+            let mut eq = [0u8; 512];
+            if crate::mathio::try_render(&mut eq, expr, None, &[], None) {
+                let shift = if eq[12 * 16..13 * 16].iter().any(|b| *b != 0) {
+                    1
+                } else {
+                    0
+                };
+                for row in 1..13 {
+                    let src = row * 16;
+                    let dst = (row - shift) * 16;
+                    for i in 0..16 {
+                        screen[dst + i] |= eq[src + i];
+                    }
+                }
+            }
+            draw_text9(&mut screen, 1, 13, "X=");
+            draw_result_value(&mut screen, value, 13);
+            draw_text9(&mut screen, 1, 23, "L\u{2212}R=");
+            draw_result_value(&mut screen, lr, 23);
+            return screen;
+        }
+        // CALC/SOLVE prompts, as recorded: untyped, the label
+        // (`X=?`, `A=?`, `Solve for X`) on the entry line and the
+        // stored value bottom-right; typed, the input alone with
+        // its cursor, stored value still bottom-right.
+        if let Screen::Prompt { label, input, kind } = &self.screen {
+            let stored = match kind {
+                PromptKind::CalcVar(var) | PromptKind::SolveVar(var) => {
+                    "ABCDEFMXY".find(*var)
+                        .map(|i| self.format_cx(self.vars[i]))
+                }
+                PromptKind::SolveGuess => Some(self.format_cx(self.vars[7])),
+                _ => None,
+            };
+            if let Some(stored) = stored {
+                if input.is_empty() {
+                    let heading = match kind {
+                        PromptKind::SolveGuess => "Solve for X".to_string(),
+                        _ => format!("{}?", &label[..label.len() - 1]),
+                    };
+                    draw_text9(&mut screen, 1, 2, &heading);
+                    draw_result_value(&mut screen, &stored, 23);
+                } else if !crate::mathio::try_render_prompt(
+                    &mut screen,
+                    input,
+                    Some(self.prompt_cursor.min(input.len())),
+                    &[],
+                    Some((&stored, false)),
+                ) {
+                    draw_text9(&mut screen, 1, 2, input);
+                    draw_result_value(&mut screen, &stored, 23);
+                }
+                return screen;
+            }
+        }
         // TABLE prompts are entry-style, as the recorded frames
         // show: f(X)=/g(X)= label and typed function on the 9-row
         // entry line with a 2-wide cursor (no placeholder box);
@@ -4866,9 +5408,45 @@ impl Calc {
                 }
                 PromptKind::TableFunc(_) => {
                     let text = format!("{label}{input}");
-                    crate::mathio::try_render(
-                        &mut screen, &text, Some(text.len()), &[], None,
-                    )
+                    let cur = self.prompt_cursor.min(input.len());
+                    let cursor = label.len() + cur;
+                    let ok = crate::mathio::try_render(
+                        &mut screen, &text, Some(cursor), &[], None,
+                    );
+                    // Recorded cursor faces the generic inverted
+                    // cell misses: at the start of the function
+                    // the bar is solid over the label's `=`, and
+                    // in front of a ²/³ it does not show at all
+                    // (the small-slot blink-off phase). Simple
+                    // one-line functions only; taller templates
+                    // keep the generic cursor.
+                    let simple = !input.contains(['/', '√', '^', '(', '∫', 'Σ']);
+                    if ok && simple && cur == 0 {
+                        let y0 = if input.contains(['\u{b2}', '\u{b3}']) { 4 } else { 2 };
+                        for y in y0..y0 + 9 {
+                            for x in 30..32 {
+                                screen[y * 16 + x / 8] |= 0x80 >> (x % 8);
+                            }
+                        }
+                    } else if ok && simple
+                        && input[cur..].starts_with(['\u{b2}', '\u{b3}'])
+                    {
+                        let mut plain = [0u8; 512];
+                        if crate::mathio::try_render(&mut plain, &text, None, &[], None) {
+                            let x0 = 30 + input[..cur].chars().count() * 6;
+                            for y in 4..13 {
+                                for x in x0..x0 + 2 {
+                                    let bit = 0x80u8 >> (x % 8);
+                                    if plain[y * 16 + x / 8] & bit != 0 {
+                                        screen[y * 16 + x / 8] |= bit;
+                                    } else {
+                                        screen[y * 16 + x / 8] &= !bit;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ok
                 }
                 PromptKind::TableStart | PromptKind::TableEnd | PromptKind::TableStep => {
                     let v = match kind {
@@ -5001,11 +5579,12 @@ impl Calc {
             // Other menus: 6-row face, two columns, no title except
             // the Matrix/Vector pickers and dimension prompts
             // ("Matrix?", "MatA(m×n) m×n?"). The dimension menu
-            // shows items 1-6; 7-9 are under the scroll indicator.
+            // shows items 1-6; the 1-row dimensions are on the
+            // scrolled page, renumbered (recorded matrix/074).
             let title = match kind {
                 MenuKind::MatrixDimWhich | MenuKind::MatrixDataWhich
                 | MenuKind::VectorDimWhich | MenuKind::VectorDataWhich
-                | MenuKind::MatrixDim | MenuKind::VectorDim
+                | MenuKind::MatrixDim | MenuKind::MatrixDim2 | MenuKind::VectorDim
                 | MenuKind::SetupFix | MenuKind::SetupSci | MenuKind::SetupNorm
                 | MenuKind::SetupCmplx | MenuKind::SetupFreq | MenuKind::SetupTable
                 | MenuKind::SetupRdec | MenuKind::SetupDisp => Some(title.as_str()),
@@ -5334,6 +5913,67 @@ impl Calc {
             draw_text(screen, x0, 25, &value);
         }
     }
+    /// DIST List editor, dot-for-dot from the recorded frames:
+    /// vertical separators at x=10/38/66 (VRAM rows 1..=24), the
+    /// x header in the 3x5 editor face, Ans in the same face at
+    /// x=45, the Bpd/Bcd/Ppd/Pcd header in the 6-row menu face at
+    /// x=71, three data rows on a 6-row pitch from row 8 with row
+    /// numbers ending at x=8, values right-aligned ending at
+    /// x=35/63/91, the cursor cell a solid rectangle (x=12..=35)
+    /// with its stored x knocked out, and the typed value on the
+    /// bottom entry line.
+    fn render_dist_list_editor(&self, screen: &mut [u8; 512]) {
+        for i in 0..3 {
+            let x = 10 + 28 * i;
+            for y in 1..=24 {
+                set_dot(screen, x, y);
+            }
+        }
+        draw_editor_label(screen, 21, 2, "x");
+        draw_editor_label(screen, 45, 2, "Ans");
+        draw_text(screen, 71, 1, dist_list_label(self.dist_kind));
+        let cell_text = |v: Option<f64>| -> String {
+            v.map_or(String::new(), |v| {
+                fit_editor_cell(&cell_format6(v), 6, false).trim_start().to_string()
+            })
+        };
+        for r in 0..3 {
+            let row = self.dist_list_scroll + r;
+            let y = 8 + 6 * r;
+            draw_editor_text(screen, 8, y, &(row + 1).to_string(), false);
+            let x_text = cell_text(self.dist_list.get(row).copied().flatten());
+            if !x_text.is_empty() {
+                draw_editor_text(screen, 35, y, &x_text, false);
+            }
+            let r_text = cell_text(self.dist_list_results.get(row).copied().flatten());
+            if !r_text.is_empty() {
+                draw_editor_text(screen, 91, y, &r_text, false);
+            }
+        }
+        if self.dist_list_pos >= self.dist_list_scroll
+            && self.dist_list_pos < self.dist_list_scroll + 3
+        {
+            let r = self.dist_list_pos - self.dist_list_scroll;
+            for y in 7 + 6 * r..=12 + 6 * r {
+                for x in 12..=35 {
+                    set_dot(screen, x, y);
+                }
+            }
+            let text = cell_text(self.dist_list.get(self.dist_list_pos).copied().flatten());
+            if !text.is_empty() {
+                draw_editor_text(screen, 35, 8 + 6 * r, &text, true);
+            }
+        }
+        if !self.dist_list_input.is_empty() {
+            draw_text(screen, 1, 25, &self.dist_list_input);
+            let cx = self.dist_list_input.chars().count() * 6;
+            for y in 26..31 {
+                for x in cx..cx + 2 {
+                    set_dot(screen, x, y);
+                }
+            }
+        }
+    }
     /// One EQN solution page, as recorded: the label (`X=`) on the
     /// entry line and the value at the bottom right, with the
     /// scroll-down indicator lit while more solutions follow.
@@ -5495,9 +6135,48 @@ impl Calc {
                     ineq_formula(self.ineq_degree, Some(self.ineq_rel)),
                 ]
             }
+            Screen::DistListEditor => {
+                let mut lines = vec![format!("x Ans {}", dist_list_label(self.dist_kind))];
+                for (i, cell) in self.dist_list.iter().enumerate() {
+                    let x = cell.map_or(String::new(), |v| cell_format6(v).trim().to_string());
+                    let r = self.dist_list_results.get(i).copied().flatten()
+                        .map_or(String::new(), |v| format_value(v, self.fix, self.sci, self.norm2, 0));
+                    lines.push(format!("{} {} {}", i + 1, x, r).trim_end().to_string());
+                }
+                if !self.dist_list_input.is_empty() {
+                    lines.push(self.dist_list_input.clone());
+                }
+                lines
+            }
+            Screen::Solve { expr, value, lr } => vec![
+                display_expr(expr),
+                format!("X={value}"),
+                format!("L-R={lr}"),
+            ],
             Screen::Prompt { label, input, kind } => {
                 // Start?/End?/Step? show their default value until
-                // something is typed over it.
+                // something is typed over it. CALC/SOLVE prompts
+                // show the stored value on the bottom line.
+                let stored = match kind {
+                    PromptKind::CalcVar(var) | PromptKind::SolveVar(var) => {
+                        "ABCDEFMXY".find(*var)
+                            .map(|i| self.format_cx(self.vars[i]))
+                    }
+                    PromptKind::SolveGuess => Some(self.format_cx(self.vars[7])),
+                    _ => None,
+                };
+                if let Some(stored) = stored {
+                    let heading = match kind {
+                        PromptKind::SolveGuess => "Solve for X".to_string(),
+                        // Recorded CALC prompt face is `X?`, no `=`.
+                        _ => format!("{}?", &label[..label.len() - 1]),
+                    };
+                    return if input.is_empty() {
+                        vec![heading, stored]
+                    } else {
+                        vec![display_expr(input), stored]
+                    };
+                }
                 let shown = if input.is_empty() {
                     match kind {
                         PromptKind::TableStart => format_value(self.table_range[0], None, None, false, 0),
@@ -5851,6 +6530,15 @@ fn ineq_formula(degree: usize, rel: Option<Rel>) -> String {
         None => base.into(),
     }
 }
+/// Result-column header of the DIST List editor, as recorded.
+fn dist_list_label(kind: usize) -> &'static str {
+    match kind {
+        4 => "Bpd",
+        5 => "Bcd",
+        6 => "Ppd",
+        _ => "Pcd",
+    }
+}
 fn dist_title(kind: usize) -> &'static str {
     match kind {
         1 => "Normal PD",
@@ -6077,7 +6765,7 @@ fn truncate16(s: &str) -> String {
 /// ×10 block, and a negative exponent's minus sits over that
 /// block's second position, as recorded.
 fn draw_grid(screen: &mut [u8; 512], label: &str, cells: &[Vec<String>],
-             highlight: usize, bottom: &str) {
+             highlight: usize, bottom: &str, bottom_left: bool) {
     fn dot(screen: &mut [u8; 512], x: usize, y: usize) {
         if x < 96 && y < 32 {
             screen[y * 16 + x / 8] |= 0x80 >> (x % 8);
@@ -6157,7 +6845,10 @@ fn draw_grid(screen: &mut [u8; 512], label: &str, cells: &[Vec<String>],
     };
     let n = tail.chars().count();
     if n > 0 {
-        draw_text(screen, 97 - 6 * n, 25, &tail);
+        // Typed cell input sits at the left of the line under the
+        // grid; the highlighted element's value at the right.
+        let x = if bottom_left { 1 } else { 97 - 6 * n };
+        draw_text(screen, x, 25, &tail);
     }
 }
 /// Set one LCD dot; `y` is the VRAM row (0 = indicator strip,
@@ -6197,6 +6888,10 @@ fn glyph_editor(c: char) -> [u8; 5] {
         'b' => [4, 4, 7, 5, 6],
         'c' => [0, 3, 4, 4, 3],
         'd' => [1, 1, 7, 5, 3],
+        // Ans header of the DIST List editor, as recorded.
+        'A' => [2, 5, 7, 5, 5],
+        'n' => [0, 6, 5, 5, 5],
+        's' => [3, 4, 2, 1, 6],
         _ => glyph_small(c),
     }
 }
@@ -6235,6 +6930,26 @@ fn hex_glyph9(ch: char) -> [u8; 9] {
         'D' => [28, 26, 25, 25, 25, 25, 25, 26, 28],
         'E' => [31, 24, 24, 24, 30, 24, 24, 24, 31],
         _ => [31, 24, 24, 24, 30, 24, 24, 24, 24],
+    }
+}
+/// A result value right-aligned with its top at VRAM row `y0`,
+/// in the result face (small ×10 block, raised exponent): render
+/// it as a scratch result band and copy the band into place.
+fn draw_result_value(screen: &mut [u8; 512], text: &str, y0: usize) {
+    let mut scratch = [0u8; 512];
+    if crate::mathio::try_render(
+        &mut scratch, "", None, &[], Some((text, false)),
+    ) {
+        for row in 0..9 {
+            let src = (23 + row) * 16;
+            let dst = (y0 + row) * 16;
+            for i in 0..16 {
+                screen[dst + i] |= scratch[src + i];
+            }
+        }
+    } else {
+        let x0 = 97usize.saturating_sub(6 * text.chars().count()).max(1);
+        draw_text9(screen, x0, y0, text);
     }
 }
 fn draw_text9(screen: &mut [u8; 512], x0: usize, y0: usize, text: &str) {
@@ -6527,8 +7242,9 @@ mod ineq_dist_key_tests {
 
     #[test]
     fn dist_via_keys() {
-        // Binomial PD: MODE, down, 3:DIST, 4:Binomial PD, x=3, N=10, p=0.5
-        let c = keys(&[71, 54, 32, 1, 32, 96, 0, 100, 96, 100, 99, 17, 96]);
+        // Binomial PD: MODE, down, 3:DIST, 4:Binomial PD, 2:Var,
+        // x=3, N=10, p=0.5
+        let c = keys(&[71, 54, 32, 1, 16, 32, 96, 0, 100, 96, 100, 99, 17, 96]);
         assert_eq!(lines(&c), ["Binomial PD", "0.1171875"]);
         assert_eq!(c.result_text(), "0.1171875");
         // Normal CD: Lower=-1.96, Upper=1.96, sigma=1, mu=0
@@ -6537,9 +7253,24 @@ mod ineq_dist_key_tests {
         // Inverse Normal: Area=0.975, sigma=1, mu=0
         let c = keys(&[71, 54, 32, 32, 100, 99, 34, 2, 17, 96, 0, 96, 100, 96]);
         assert_eq!(lines(&c), ["Inverse Normal", "1.959963985"]);
-        // Poisson CD: DIST menu page 2, 3:Poisson CD, x=2, mu=3
-        let c = keys(&[71, 54, 32, 54, 32, 16, 96, 32, 96]);
+        // Poisson CD: DIST menu page 2, 3:Poisson CD, 2:Var, x=2, mu=3
+        let c = keys(&[71, 54, 32, 54, 32, 16, 16, 96, 32, 96]);
         assert_eq!(lines(&c), ["Poisson CD", "0.4231900811"]);
+    }
+
+    #[test]
+    fn dist_binomial_list_and_var() {
+        // Binomial PD asks List or Var first (recorded).
+        let c = keys(&[71, 54, 32, 1]);
+        assert_eq!(lines(&c), ["", "1:List 2:Var"]);
+        // List: x=1, x=2, empty = proceeds to N=2, p=0.5.
+        let c = keys(&[71, 54, 32, 1, 0, 0, 96, 16, 96, 96, 16, 96, 99, 17, 96]);
+        assert_eq!(lines(&c)[0], "x Ans Bpd");
+        assert_eq!(lines(&c)[1], "1 1 0.5");
+        assert_eq!(lines(&c)[2], "2 2 0.25");
+        // AC in the List/Var menu lands on the Var x prompt.
+        let c = keys(&[71, 54, 32, 1, 66]);
+        assert_eq!(lines(&c)[0], "x");
     }
 
     #[test]
@@ -7179,8 +7910,8 @@ mod editor_tests {
         assert_eq!(c.result_text(), "1/2");
 
         let mut c = Calc::new();
-        press(&mut c, &[d(1), FRAC, d(0), EQ, LEFT]); // Goto: start
-        assert_eq!(c.cursor, 0);
+        press(&mut c, &[d(1), FRAC, d(0), EQ, LEFT]); // Goto: end too
+        assert_eq!(c.cursor, 3);
     }
 
     #[test]
@@ -7759,7 +8490,12 @@ mod matvec_editor_key_tests {
         // Data on an undefined matrix falls through to Dim.
         press(&mut c, &[7, d(4), d(2), d(3)]); // SHIFT+4 from editor, Data MatC
         assert_eq!(lines(&c)[0], "MatC(m×n) m×n?");
-        press(&mut c, &[d(9)]); // 1×1
+        // 1-row dimensions are on the scrolled page, renumbered
+        // 1:1×3, 2:1×2, 3:1×1 (recorded matrix/074); 9 on page 1
+        // is eaten.
+        press(&mut c, &[d(9)]);
+        assert_eq!(lines(&c)[0], "MatC(m×n) m×n?");
+        press(&mut c, &[54, d(3)]); // ▼, 3:1×1
         assert_eq!(lines(&c), ["MatC", "[0]"]);
         press(&mut c, &[d(7), 96, 66]);
         assert_eq!(c.result_text(), "0");
@@ -7895,8 +8631,13 @@ mod matvec_editor_key_tests {
         assert!(lines(&c).iter().any(|l| l.contains("1:MatA")));
         press(&mut c, &[d(1), d(0)]); // MatA, 0 not a dimension
         assert_eq!(lines(&c), ["MatA(m×n) m×n?", "1:3×3 2:3×2",
-            "3:3×1 4:2×3", "5:2×2 6:2×1", "7:1×3 8:1×2", "9:1×1"],
+            "3:3×1 4:2×3", "5:2×2 6:2×1"],
             "dimension prompt, two columns");
+        // ▼ scrolls to the 1-row dimensions, renumbered
+        // (recorded matrix/074); ▲ returns.
+        press(&mut c, &[54]);
+        assert_eq!(lines(&c), ["MatA(m×n) m×n?", "1:1×3 2:1×2", "3:1×1"]);
+        press(&mut c, &[39]);
         press(&mut c, &[d(5)]); // 2×2 editor
         assert_eq!(lines(&c), ["MatA", "[0 0]", "[0 0]"]);
         // VECTOR menu is the manual's seven items: no Angle;

@@ -164,7 +164,10 @@ struct Parser {
     pos: usize,
     end: usize,
     sci_entry: bool,
+    flat_slash: bool,
     depth: usize,
+    /// MATRIX/VECTOR entry: `Abs(` is flat text, not bars.
+    flat_abs: bool,
     /// Inside a calculus template slot a comma separates slots
     /// instead of acting as the term operator it is elsewhere
     /// (`Pol(1,2)`); nested parentheses reset it.
@@ -221,7 +224,9 @@ impl Parser {
             pos: 0,
             end: s.len(),
             sci_entry: false,
+            flat_slash: false,
             depth: 0,
+            flat_abs: false,
             stop_comma: false,
             slot_separators: 0,
         }
@@ -368,6 +373,15 @@ impl Parser {
                     left = row(vec![
                         left,
                         Ast::Text(c.to_string(), (b, b + c.len_utf8())),
+                        right,
+                    ]);
+                }
+                Some('/') if self.flat_slash => {
+                    let (b, _) = self.bump().unwrap();
+                    let right = self.parse_implicit();
+                    left = row(vec![
+                        left,
+                        Ast::Text("/".into(), (b, b + 1)),
                         right,
                     ]);
                 }
@@ -969,8 +983,9 @@ impl Parser {
         } else {
             Ast::Text(name.clone(), (start, end))
         };
-        // `Abs(` is a bar template, not literal text.
-        if name == "Abs" && self.peek() == Some('(') {
+        // `Abs(` is a bar template in COMP, literal text in
+        // MATRIX/VECTOR entry (recorded vector/017).
+        if name == "Abs" && !self.flat_abs && self.peek() == Some('(') {
             let (open, _) = self.bump().unwrap();
             let body = self.parse_args_boxed(true);
             self.skip_spaces();
@@ -1023,8 +1038,22 @@ fn parse_expr(s: &str) -> Option<Ast> {
 
 /// Parse a typed entry expression (×10^ draws as the entry template).
 fn parse_expr_entry(s: &str) -> Option<Ast> {
+    parse_expr_entry_flat_abs(s, false)
+}
+
+fn parse_expr_entry_flat_abs(s: &str, flat_abs: bool) -> Option<Ast> {
     let mut parser = Parser::new(s);
     parser.sci_entry = true;
+    parser.flat_abs = flat_abs;
+    parser.parse_top()
+}
+
+/// CALC/SOLVE prompt input: MathIO templates, except the
+/// fraction key stays a flat slash (recorded prompt faces).
+fn parse_expr_prompt(s: &str) -> Option<Ast> {
+    let mut parser = Parser::new(s);
+    parser.sci_entry = true;
+    parser.flat_slash = true;
     parser.parse_top()
 }
 
@@ -1843,12 +1872,6 @@ type Rect = (i32, i32, i32, i32, bool); // x, y, w, h, solid (not inverted)
 fn claim_cursor(slot: &mut Option<Rect>, rect: (i32, i32, i32, i32)) {
     if slot.is_none() {
         *slot = Some((rect.0, rect.1, rect.2, rect.3, false));
-    }
-}
-
-fn claim_cursor_solid(slot: &mut Option<Rect>, rect: (i32, i32, i32, i32)) {
-    if slot.is_none() {
-        *slot = Some((rect.0, rect.1, rect.2, rect.3, true));
     }
 }
 
@@ -2957,7 +2980,18 @@ pub fn try_render(
     cursor_exited: &[(usize, usize)],
     result: Option<(&str, bool)>,
 ) -> bool {
-    try_render_recurring(screen, expr, cursor, cursor_exited, result, false)
+    try_render_recurring(screen, expr, cursor, cursor_exited, result, false, false)
+}
+
+/// CALC/SOLVE prompt input face: templates, flat slash.
+pub fn try_render_prompt(
+    screen: &mut [u8; 512],
+    expr: &str,
+    cursor: Option<usize>,
+    cursor_exited: &[(usize, usize)],
+    result: Option<(&str, bool)>,
+) -> bool {
+    try_render_inner(screen, expr, cursor, cursor_exited, result, false, true, false)
 }
 
 pub fn try_render_recurring(
@@ -2968,8 +3002,30 @@ pub fn try_render_recurring(
     cursor_exited: &[(usize, usize)],
     result: Option<(&str, bool)>, // (text, is_exact)
     recurring_truncated: bool,
+    flat_abs: bool,
 ) -> bool {
-    let Some(expr_ast) = parse_expr_entry(expr) else {
+    try_render_inner(
+        screen, expr, cursor, cursor_exited, result,
+        recurring_truncated, false, flat_abs,
+    )
+}
+
+fn try_render_inner(
+    screen: &mut [u8; 512],
+    expr: &str,
+    cursor: Option<usize>,
+    cursor_exited: &[(usize, usize)],
+    result: Option<(&str, bool)>,
+    recurring_truncated: bool,
+    prompt: bool,
+    flat_abs: bool,
+) -> bool {
+    let parsed = if prompt {
+        parse_expr_prompt(expr)
+    } else {
+        parse_expr_entry_flat_abs(expr, flat_abs)
+    };
+    let Some(expr_ast) = parsed else {
         return false;
     };
     let expr_lay = layout(&expr_ast, Size::Full, false);
@@ -3084,9 +3140,13 @@ pub fn try_render_recurring(
         // in its off phase and does not show (recorded cmplx/016
         // `1+i^2` and 10^□ / e^□ frames).
         if ch >= 9 {
+            // Solid, not inverted: recorded CALC-prompt and
+            // solve-result edit cursors overlap the next glyph
+            // without clearing its dots.
+            let _ = solid;
             for py in cy..cy + ch {
                 for px in cx..cx + cw {
-                    plot(screen, px, py, !solid);
+                    plot(screen, px, py, false);
                 }
             }
         }

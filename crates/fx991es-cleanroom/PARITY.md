@@ -1093,3 +1093,244 @@ wraps to the end, including after a result). Note: in the ROM
 harness a filled calculus template followed by `=` shows Syntax
 ERROR; the clean-room follows the manual and computes the
 numeric result, so result frames differ there by design.
+## Round 9 lane TABLE+EQN (2026-12-31)
+
+Black-box only: key presses + LCD reads through the oracle
+harness; no ROM/oracle code read, nothing committed but recorded
+frames and engine fixes. Corpus **535/535 exact, 0 dot diff ->
+570/570 exact, 0 dot diff** (table 13 -> 36, eqn 13 -> 25; every
+new frame recorded three times byte-identical and exact against
+the engine before appending). Manual corpus gained 3 cases
+(699 total).
+
+The steady-state TABLE generation rows/scroll and EQN solution
+pages (incl. No/Infinite Solution) still could not be recorded:
+the oracle interrupts every such computation with its AC Break
+screen and never completes it. Retried this lane with longer
+budgets (500M cycles after the final `=`, screen unchanged),
+simpler inputs (f(X)=X one row, f(X)=1, identity/quadratic/
+double-root EQN, a=0), short final-key holds, press-exact
+key-read holds, release/tick pokes, DOWN/SHIFT/=/DEL pokes during
+the break, and every ROM in the supplied ES PLUS zip (the ones
+that boot all break identically). AC/◀/▶ from the break return to
+the f(X)= prompt / coefficient editor, so `= AC` does not reveal
+a result here the way it does for VERIFY; those editor-return
+frames were not recorded as solution behaviour. What does settle
+is recorded instead: TABLE Math ERROR (Start>End, Step 0),
+Insufficient MEM, and the AC/cursor behaviour below. TABLE row
+layout/scroll and EQN pages past X= (Y=/Z=, X1=/X2=, X/Y-Value
+Minimum/Maximum, No/Infinite Solution message) remain modelled,
+not measured.
+
+Engine fixes the recordings exposed:
+
+- AC in the f(X)=/g(X)= prompt clears the typed function and
+  stays on the prompt (it used to drop to a blank expression);
+  AC in Start?/End?/Step? returns to f(X)= with the function
+  retained and the cursor at its start. AC-cancel from TABLE
+  generation and AC/◀/▶ from a TABLE Math ERROR / Insufficient
+  MEM screen land on that same cursor-at-start f(X)= face;
+  ◀/▶ Goto from AC Break lands at the end of the function.
+- AC in the EQN type menu opens the two-unknowns coefficient
+  editor with cleared coefficients, whatever type was used
+  before (like the recorded INEQ/DIST menu AC landings).
+- TABLE function prompts have a cursor: ◀/▶ move it a token
+  (▶ wraps end -> start, ◀ wraps start -> end), typing inserts
+  at it, DEL deletes before it — except a trailing ²/³, where
+  the first DEL only steps in front of it. Recorded cursor
+  faces: solid bar at the start of the function, no bar in
+  front of a ²/³ (small-slot blink-off phase).
+
+Residuals in this lane: deleting that ²/³ then leaves the empty
+exponent box (X^) whose cursor face still differs (44 dots),
+◀◀ into the start of X² shows no bar on the device but ours
+draws the solid start bar (14 dots), and typing in front of a
+²/³ differs (33 dots) — none recorded. The generation/solution
+screens above remain the main unpinned TABLE/EQN behaviour.
+
+## Round 9 lane INEQ+DIST (2026-12-31)
+
+30 newly recorded settled frames (modes/076-105), all exact:
+**565/565 recorded frames exact, 0 dot diff** (was 535/535).
+
+Findings, all black-box (key presses + LCD reads, settled after
+extended cycle budgets):
+
+- Binomial/Poisson PD/CD ask **List or Var** first on a fresh
+  device (`1:List 2:Var`); AC there lands on the Var x prompt.
+  Earlier corpus sequences for these types omitted the Var digit
+  (a retained Var choice), so modes/031-034 and 066-068/070
+  sequences gained the digit; their frames are unchanged.
+- The DIST List editor is the STAT-style grid with columns
+  `x | Ans | Bpd` (Bcd/Ppd/Pcd per type), separators at
+  x=10/38/66, x/Ans headers in the 3x5 editor face, the result
+  header in the 6-row menu face. Typing commits with `=`, an
+  empty-row `=` proceeds to the parameter prompts.
+- STAT Distr P/Q/R settle after a longer budget and are now
+  recorded: values carry five significant digits (P(1)=0.84134,
+  Q(1)=0.34134, R(1)=0.15866, P(5)=1) and Q is unsigned
+  (Q(-2)=0.47725). The device approximation differs in the last
+  digit for some arguments (Q(0.1), R(3) and beyond); the engine
+  rounds the true value to five significant digits.
+- Inverse Normal endpoints clamp instead of erroring: Area 0
+  gives xInv=-9.99x10^99, Area 1 gives xInv=9.99x10^99 (the
+  result label is `xInv=`, and scientific DIST values now render
+  through the MathIO result layout). Area outside [0,1] and
+  sigma<=0 remain Math ERROR.
+- DIST shortcut semantics recorded: Normal CD with equal bounds
+  gives p=0; Binomial/Poisson negative x gives p=0 (CD gives
+  p=1 above the range); Binomial N=0 and Poisson mu=0 are Math
+  ERROR (previously degenerate values).
+- INEQ editor frames: armed coefficients before the solving
+  `=`, cubic <= editor, negative-coefficient typing.
+
+Residuals: general INEQ solving and general DIST computes still
+cannot be recorded — the oracle interrupts every solve/compute
+tried (including trivial coefficients, 60M+ extra cycles,
+interrupt feeding, key holds) with its AC Break screen, and
+error computes with an error variant of it, so the INEQ solution
+layout, the general DIST result layout, and the DIST List
+result-column layout remain unpinned rather than recorded wrong.
+The engine keeps its existing layouts for those screens.
+
+## Round 9 lane SOLVE + integral/sum (2026-12-31)
+
+Black-box oracle recordings only (key presses + LCD reads, long
+settle budgets; no decompile/disassembly/ROM reading, no ROM or
+oracle committed). 38 steady frames appended as group `solveint`,
+taking the corpus 535 -> 573: **573/573 recorded frames exact,
+0 dot diff** (was 535/535). Coverage: CALC prompt untyped
+(`X?`/`A?`/`B?`, stored value bottom-right, first-appearance
+order, second prompt), typed prompt input (digits, negative,
+expression, sin(, pi), prompt cursor-left and DEL, CALC prompt
+AC, two-variable CALC result; SOLVE prompt (`Solve for X`,
+stored X bottom-right), typed guess, SOLVE results (linear,
+no `=` sign treated as =0, exact quadratic/cubic/sqrt roots,
+1/3 and 1/7 roots, close-guess sqrt2 root, big and scientific
+small roots, other-variable equation), SOLVE result `=` re-prompt
+/ AC / left / right editing, AC and arrows from the interrupted
+solve screen, and Variable ERROR (A/Y/constant equations).
+
+Engine fixes the recordings exposed:
+
+- SOLVE result is its own screen: equation on the entry line
+  (tall equations one row higher, base rows 3..11), `X=` with the
+  root right-aligned on the middle line, `L-R=` (full-width
+  hyphen) with the residual right-aligned on the bottom line,
+  scientific values in result face. `=` re-prompts `Solve for X`
+  with the root as stored X, AC blanks, left edits the equation
+  at its end, right at its start.
+- CALC/SOLVE prompts render as recorded: untyped label plus
+  stored value, typed input with a solid full-height cursor and
+  the stored value still bottom-right. The prompt fraction key
+  stays a flat slash while other templates (sin(, pi) render as
+  MathIO. Prompt input is editable (arrows, DEL, insert at
+  cursor); AC in a prompt blanks the entry instead of returning
+  to the expression. An empty CALC value keeps the stored
+  variable; an empty SOLVE guess is stored X, not 0.
+- SOLVE prompts for other variables in the equation, CALC-style,
+  before the guess; an equation with no X ends in Variable
+  ERROR after the guess. Error goto arrows both land at the
+  equation end. The full-height entry cursor is solid, not
+  inverted, where it overlaps the next glyph.
+
+Residuals, all oracle limits rather than recorded behaviour:
+
+- Integral, sum and derivative final results could not be
+  recorded: every evaluation path tried (comma entry and
+  template-navigation entry; `=`, M+, CALC, parenthesised and
+  +0 forms; holds of the final key from 300 cycles to 10M;
+  budgets to 30M cycles) ends on the AC Break screen, and a full
+  key scan at that screen found no continue key, only AC and
+  the goto arrows. The same interruption hits SOLVE when the
+  guess needs many iterations (X^2=2 from 1, X^2-4=0 from -1,
+  X^2+1=0 from 0 all show AC Break, not a root or Can't
+  Solve), so the true Can't Solve screen and any nonzero L-R
+  remain unrecorded; every recorded successful solve displays
+  L-R=0. Those interrupted frames were dropped, not recorded
+  as device behaviour; integral/sum/derivative numeric results
+  stay pinned by the manual corpus.
+- Integral/sum/derivative entry templates are tall MathIO boxes
+  on the device (upper/lower limit boxes, dx, x= lower box),
+  while the engine still renders the comma form inline; those
+  entry frames were recorded but not appended until the engine
+  reproduces them. Likewise CALC-prompt template inputs
+  (x^2, sqrt, power, fraction slash) sit in a compressed
+  9-row prompt band the engine does not yet reproduce, and a
+  fraction equation on the SOLVE result screen is compressed
+  the same way; those frames were dropped.
+- Prompt/result frames reached through a prior STO/result
+  sequence carry an extra retained result-indicator dot that
+  fresh sequences do not; that latch is not modelled yet, so
+  those frames were not appended.
+
+## Round 9 lane MATRIX/VECTOR computes (2026-12-31)
+
+Black-box oracle recordings only (key presses + LCD reads; no ROM
+or oracle binary committed). 27 steady-state frames appended,
+corpus 535 -> 562, ratchet **562/562 exact, 0 dot diff** (matrix
+group 60 -> 87). New coverage: matrix sub (self/AB/3x3), add
+(AB/3x3/nontrivial self), Abs(MatA) elementwise, Trn 3x3 and
+Trn(1x3), true 1x1/1x3/3x1 result layouts, vector cross 3-D and
+2-D, dot 3-D, sub/add 3-D, Abs(VctA) 2-D/3-D, vector and matrix
+editor typing, Abs( empty entry in VECTOR, the scrolled MATRIX
+dimension menu, and dim-menu digits 7/9 eaten on page 1.
+
+Engine fixes the recordings exposed:
+
+- MATRIX dimension menu page 1 offers only 3- and 2-row
+  dimensions (digits 7-9 eaten, recorded matrix/076-077); the
+  1-row dimensions live on the ▼-scrolled page renumbered
+  1:1×3, 2:1×2, 3:1×1 (matrix/074), ▲ returns. The engine
+  previously accepted 7/8/9 on page 1 as 1×3/1×2/1×1.
+- Grid-editor typing: the grid keeps showing the stored
+  elements and the typed cell input appears left-aligned on the
+  line under the grid (matrix/075, vector/020-021); the
+  highlighted element's value stays right-aligned there when
+  not typing. `=` with nothing typed is eaten and does not
+  advance the cursor cell.
+- MATRIX/VECTOR entry is flat text: `Abs(` is a literal token
+  there, not the COMP bar template (vector/017-018, vector/023),
+  and Ans stays on the result line while typing, as in STAT.
+
+Residuals: matrix inverse, square, scalar multiply, det and
+matrix×matrix multiply still cannot be recorded steady-state
+from this oracle: after any AC press in MATRIX mode those
+computes land on the AC Break screen within ~1M cycles and stay
+there, at every settle budget (100k-60M cycles/key), gap and
+hold tried, and for the simplest inputs (true 1x1 det/inverse/
+square/scalar/mul, identity, zero, diagonal). Add/sub/Trn/Abs
+and all vector computes above do settle. The previously
+recorded det (matrix/018) and mul (matrix/015) frames are not
+reproducible through this oracle press path either (AC Break,
+440/544 dot diff vs the recorded frames), so those computes
+remain pinned only by the older recordings and the manual
+corpus, not by new steady-state frames. Vector scalar multiply
+and matrix negation also AC-Break; 1/MatA and MatA^(-1) are
+Syntax/Math ERROR on the device.
+
+## Round 9 integrated (2026-12-31)
+
+Four black-box lanes (TABLE+EQN +35 frames, INEQ+DIST +30,
+SOLVE/integral +38, MATRIX/VECTOR +27) integrated on round 8's
+535: **665/665 recorded frames exact, 0 dot diff**, every group
+exact (arith 96, cmplx 26, const 46, conv 54, engine-gaps 16,
+eqn 25, matrix 87, misc 33, modes 148, shift 60, solveint 38,
+table 36). Manual corpus **707/707** on the lane base (727/727 after
+merging dev's calculus-template work, #1011); full crate tests
+green. WASM rebuilt and served under its content-hashed name
+(885,399 bytes, sha256 8e71164a4161…).
+Integration unions: TABLE prompt cursor and CALC/SOLVE prompt
+cursor share one prompt_cursor field (DEL/insert/arrows per
+prompt kind), DIST List/Var menu and EQN-type menu AC landings
+coexist, MathIO try_render_inner carries both the prompt
+flat-slash face and the MATRIX/VECTOR flat-Abs face, and the
+INEQ lane's re-sequenced modes/031-034, 066-068, 070 frames
+(Var digit added, frames unchanged) are the recorded ones.
+Residuals are the oracle-interrupted steady screens in the lane
+sections above, still unpinned rather than recorded wrong: TABLE
+generation rows/scroll, EQN solution pages, INEQ solving,
+general DIST computes and List result column, integral/sum/
+derivative results (and tall entry templates), and matrix
+inverse/det/multiply/scalar steady screens — every such
+computation ends on the oracle's AC Break screen.
