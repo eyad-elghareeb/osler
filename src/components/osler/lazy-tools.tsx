@@ -167,8 +167,8 @@ export const MarkdownPreview = withChunkBoundary(dynamic(
  * keeps the plugin off never downloads these chunks (and they are
  * deliberately absent from warmLazySurfaces).
  */
-export const NotionLibrarySection = withChunkBoundary(dynamic(
-  () => resilientImport(() => import("@plugins/notion-library/src/library-section").then((m) => ({ default: m.NotionLibrarySection }))),
+export const NotionLibraryPage = withChunkBoundary(dynamic(
+  () => resilientImport(() => import("@plugins/notion-library/src/library-section").then((m) => ({ default: m.NotionLibraryPage }))),
   { ssr: false, loading: nullFallback },
 ));
 

@@ -19,10 +19,11 @@ A private workspace link (`notion.so/…` while signed in, or a
 3. On the published page, click **Embed this page** and **Copy this
    code** — or just copy the published link
    (`https://your-workspace.notion.site/Page-Title-abc123…`).
-4. In Osler: Library → **Notion articles** → **Add a Notion page**,
+4. In Osler: Library → the **Notion (N) icon** next to the bookmarks
+   icon → the **+** icon,
    paste the link **or the whole embed code**, give it a title, save.
    Osler derives the embed URL (`…notion.site/ebd/<page-id>`) itself.
-5. The page now appears as an article card in the Library. Opening it
+5. The page now appears as an article row in the Library. Opening it
    reads the live Notion page in place; edits in Notion show up
    automatically. **Open in Notion** is always one tap away.
 
