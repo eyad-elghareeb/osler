@@ -309,8 +309,16 @@ pub fn normal_cd(lower: f64, upper: f64, sigma: f64, mu: f64) -> Result<f64, Str
 }
 
 /// Left-tail inverse normal: the x with P(X <= x) = area.
+/// Recorded device behaviour at the endpoints: Area 0 and 1 do not
+/// error, they clamp to -/+9.99x10^99 regardless of sigma/mu.
 pub fn inverse_normal(area: f64, sigma: f64, mu: f64) -> Result<f64, String> {
     check_sigma_mu(sigma, mu)?;
+    if area == 0.0 {
+        return Ok(-9.99e99);
+    }
+    if area == 1.0 {
+        return Ok(9.99e99);
+    }
     if !(area > 0.0 && area < 1.0) {
         return math_error();
     }
@@ -356,11 +364,19 @@ fn check_binomial(n: f64, p: f64) -> Result<i64, String> {
     if !(0.0..=1.0).contains(&p) {
         return math_error();
     }
+    // Recorded: N=0 is a Math ERROR, not a degenerate distribution.
+    if n == 0.0 {
+        return math_error();
+    }
     check_count(n, MAX_COUNT)
 }
 
 pub fn binomial_pd(x: f64, n: f64, p: f64) -> Result<f64, String> {
     let n = check_binomial(n, p)?;
+    // Recorded: a negative x is probability 0, not an error.
+    if x.is_finite() && x == x.trunc() && x < 0.0 {
+        return Ok(0.0);
+    }
     let x = check_count(x, MAX_COUNT)?;
     if x > n {
         return Ok(0.0);
@@ -415,7 +431,8 @@ pub fn binomial_cd(x: f64, n: f64, p: f64) -> Result<f64, String> {
 }
 
 fn check_poisson(mu: f64) -> Result<(), String> {
-    if mu.is_finite() && (0.0..=MAX_COUNT).contains(&mu) {
+    // Recorded: mu=0 is a Math ERROR, not a degenerate distribution.
+    if mu.is_finite() && mu > 0.0 && mu <= MAX_COUNT {
         Ok(())
     } else {
         math_error()
@@ -428,10 +445,11 @@ fn poisson_log_pmf(x: i64, mu: f64) -> f64 {
 
 pub fn poisson_pd(x: f64, mu: f64) -> Result<f64, String> {
     check_poisson(mu)?;
-    let x = check_count(x, MAX_COUNT)?;
-    if mu == 0.0 {
-        return Ok(if x == 0 { 1.0 } else { 0.0 });
+    // Recorded: a negative x is probability 0, not an error.
+    if x.is_finite() && x == x.trunc() && x < 0.0 {
+        return Ok(0.0);
     }
+    let x = check_count(x, MAX_COUNT)?;
     Ok(poisson_log_pmf(x, mu).exp())
 }
 
@@ -444,9 +462,6 @@ pub fn poisson_cd(x: f64, mu: f64) -> Result<f64, String> {
     }
     if x < 0.0 {
         return Ok(0.0);
-    }
-    if mu == 0.0 {
-        return Ok(1.0);
     }
     let x = x.min(2.0 * MAX_COUNT) as i64;
     let mode = (mu.floor() as i64).min(x.max(0));
@@ -565,8 +580,9 @@ mod tests {
         assert!(normal_pd(0.0, 0.0, 0.0).is_err());
         assert!(normal_pd(0.0, -1.0, 0.0).is_err());
         assert!(normal_cd(2.0, 1.0, 1.0, 0.0).is_err());
-        assert!(inverse_normal(0.0, 1.0, 0.0).is_err());
-        assert!(inverse_normal(1.0, 1.0, 0.0).is_err());
+        // Recorded endpoint clamps, independent of sigma/mu.
+        assert_eq!(inverse_normal(0.0, 1.0, 0.0).unwrap(), -9.99e99);
+        assert_eq!(inverse_normal(1.0, 2.0, 10.0).unwrap(), 9.99e99);
         assert!(inverse_normal(1.5, 1.0, 0.0).is_err());
     }
 
@@ -587,6 +603,10 @@ mod tests {
         assert!((0.5039..0.5041).contains(&median), "got {median}");
         let pmf = binomial_pd(5000.0, 10000.0, 0.5).unwrap();
         assert!((0.0079..0.0080).contains(&pmf), "got {pmf}");
+        // Recorded: N=0 errors; negative x is probability 0.
+        assert!(binomial_pd(0.0, 0.0, 0.0).is_err());
+        assert!(binomial_cd(0.0, 0.0, 0.0).is_err());
+        close(binomial_pd(-1.0, 2.0, 0.5).unwrap(), 0.0);
         assert!(binomial_pd(1.5, 10.0, 0.5).is_err());
         assert!(binomial_pd(1.0, 10.0, 1.5).is_err());
         assert!(binomial_pd(1.0, -10.0, 0.5).is_err());
@@ -599,8 +619,10 @@ mod tests {
         close(poisson_cd(2.0, 3.0).unwrap(), 0.4231900811268435);
         close(poisson_pd(0.0, 3.0).unwrap(), 0.049787068367863944);
         close(poisson_cd(0.0, 3.0).unwrap(), 0.049787068367863944);
-        close(poisson_pd(0.0, 0.0).unwrap(), 1.0);
-        close(poisson_pd(1.0, 0.0).unwrap(), 0.0);
+        // Recorded: mu=0 errors; negative x is probability 0.
+        assert!(poisson_pd(0.0, 0.0).is_err());
+        assert!(poisson_cd(0.0, 0.0).is_err());
+        close(poisson_pd(-1.0, 1.0).unwrap(), 0.0);
         close(poisson_cd(-1.0, 3.0).unwrap(), 0.0);
         // Large mean: e^-mu underflows, mode anchor must carry it.
         let median = poisson_cd(1000.0, 1000.0).unwrap();
