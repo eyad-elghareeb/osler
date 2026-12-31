@@ -720,6 +720,9 @@ impl<'a> P<'a> {
         let a = self.args()?;
         // Matrix/vector functions take a non-scalar argument.
         match name {
+            "det" | "Trn" | "Abs" if a.len() != 1 => {
+                return Err("Syntax ERROR".into());
+            }
             "det" => return match a.into_iter().next() {
                 Some(Value::Matrix(m)) => Ok(Value::Scalar(Cx::r(matrix_det(&m)?))),
                 _ => Err("Math ERROR".into()),
@@ -742,6 +745,33 @@ impl<'a> P<'a> {
                     m.iter().map(|r| r.iter().map(|x| x.abs()).collect()).collect())),
                 None => Err("Syntax ERROR".into()),
             },
+            // Angle(VctA,VctB): the angle between two vectors, in
+            // the current angle unit — the manual's
+            // cos^-1((a·b)/(Abs(a)Abs(b))) as one function.
+            // Mismatched dimensions are a Dimension ERROR; a zero
+            // vector (or a non-vector argument) is a Math ERROR.
+            "Angle" => {
+                if a.len() != 2 { return Err("Syntax ERROR".into()); }
+                let mut it = a.into_iter();
+                return match (it.next(), it.next()) {
+                    (Some(Value::Vector(u)), Some(Value::Vector(v))) => {
+                        if u.len() != v.len() {
+                            return Err("Dimension ERROR".into());
+                        }
+                        let dot: f64 = u.iter().zip(&v).map(|(x, y)| x * y).sum();
+                        let norms = u.iter().map(|x| x * x).sum::<f64>().sqrt()
+                            * v.iter().map(|x| x * x).sum::<f64>().sqrt();
+                        if norms == 0.0 { return Err("Math ERROR".into()); }
+                        // Snap parallel/antiparallel dust so
+                        // Angle(a,a) is exactly 0.
+                        let mut cos = (dot / norms).clamp(-1.0, 1.0);
+                        if (1.0 - cos).abs() < 1e-12 { cos = 1.0; }
+                        if (1.0 + cos).abs() < 1e-12 { cos = -1.0; }
+                        Ok(Value::Scalar(Cx::r(ang.from_rad(cos.acos()))))
+                    }
+                    _ => Err("Math ERROR".into()),
+                };
+            }
             _ => {}
         }
         let scalar_arg = |i: usize| -> Result<Cx, String> {

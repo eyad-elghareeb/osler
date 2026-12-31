@@ -7,7 +7,7 @@ or used as an oracle.
 
 ## Corpus status (round 4, 2026-12-31)
 
-- Manual key-sequence corpus: **496 cases** (was 175/175 at `e0099e70`, 474 after the corpus expansion; the Ran#/EQN/VERIFY/BASE-N workstream added 20 more).
+- Manual key-sequence corpus: **519 cases** (was 175/175 at `e0099e70`, 474 after the corpus expansion; Ran#/EQN/VERIFY/BASE-N, STAT-editor and MATRIX/VECTOR-editor workstreams added the rest, plus 2 promoted BCD cases).
 - Coverage now spans COMP (fractions/mixed/recurring/S⇔D, roots,
   logs, trig in Deg/Rad/Gra, hyperbolics, factorial/nPr/nCr,
   Pol/Rec, GCD/LCM, Int/Intg/Rnd, constants, conversions,
@@ -94,8 +94,13 @@ or used as an oracle.
     public and fitting them would need black-box sequence data
     from hardware. Ours is xorshift64* with our own seed.
 12. **STAT and MATRIX/VECTOR data editors.** Grid editors replace
-    prompt-only entry (see the editor workstreams merged in this
-    round); remaining editor residuals are listed below.
+    prompt-only entry: STAT x/y/FREQ columns with cursor editing,
+    line insert/delete and delete-all; MATRIX (up to 3×3) and
+    VECTOR (2/3-dim) grids with wrap-around cell entry, arrow
+    commit/move, DEL cell edit/clear, Data re-entry, and
+    det/Trn/Abs wrapping the displayed result. The VECTOR menu is
+    the manual's seven items (no Angle — see gap 12 below);
+    remaining editor residuals are listed below.
 
 ## Remaining known gaps, ranked
 
