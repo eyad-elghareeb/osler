@@ -5,6 +5,7 @@
 use std::sync::Mutex;
 
 mod eval;
+mod ineq_dist;
 mod font;
 mod mathio;
 mod state;

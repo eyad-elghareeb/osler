@@ -1,11 +1,13 @@
 use crate::eval::*;
+use crate::ineq_dist::{binomial_cd, binomial_pd, inverse_normal, normal_cd, normal_pd,
+    poisson_cd, poisson_pd, solve_inequality, Rel};
 use crate::font::glyph;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Mode { Comp, Cmplx, Stat, BaseN, Eqn, Matrix, Table, Vector, Verify }
+pub enum Mode { Comp, Cmplx, Stat, BaseN, Eqn, Matrix, Table, Vector, Verify, Ineq, Dist }
 impl Mode {
     fn name(self) -> &'static str {
-        match self { Mode::Comp=>"COMP", Mode::Cmplx=>"CMPLX", Mode::Stat=>"STAT", Mode::BaseN=>"BASE-N", Mode::Eqn=>"EQN", Mode::Matrix=>"MATRIX", Mode::Table=>"TABLE", Mode::Vector=>"VECTOR", Mode::Verify=>"VERIFY" }
+        match self { Mode::Comp=>"COMP", Mode::Cmplx=>"CMPLX", Mode::Stat=>"STAT", Mode::BaseN=>"BASE-N", Mode::Eqn=>"EQN", Mode::Matrix=>"MATRIX", Mode::Table=>"TABLE", Mode::Vector=>"VECTOR", Mode::Verify=>"VERIFY", Mode::Ineq=>"INEQ", Mode::Dist=>"DIST" }
     }
 }
 
@@ -18,12 +20,12 @@ enum Screen {
     Error(String),
 }
 #[derive(Clone, Debug, PartialEq)]
-enum MenuKind { Mode, Setup, SetupFix, SetupSci, SetupNorm, Clr, Const, Conv, StatType, EqnType, MatrixWhich, MatrixOp, VectorWhich, VectorOp, BaseWhich, Drg }
+enum MenuKind { Mode, Mode2, Setup, SetupFix, SetupSci, SetupNorm, Clr, Const, Conv, StatType, EqnType, MatrixWhich, MatrixOp, VectorWhich, VectorOp, BaseWhich, Drg, IneqDegree, IneqRel, DistType }
 #[derive(Clone, Debug)]
 enum PromptKind {
     StatData, EqnCoeff, MatrixEntry, VectorEntry,
     TableFunc, TableStart, TableEnd, TableStep,
-    SolveGuess, CalcVar(char),
+    SolveGuess, CalcVar(char), IneqCoeff, DistParam,
 }
 
 pub struct Calc {
@@ -66,6 +68,11 @@ pub struct Calc {
     table_func: String,
     table_vals: Vec<f64>,
     base: u32,
+    ineq_degree: usize,
+    ineq_rel: Rel,
+    ineq_coeffs: Vec<f64>,
+    dist_kind: usize,
+    dist_vals: Vec<f64>,
     pending_solve: Option<String>,
     pending_calc: Option<String>,
     verify: bool,
@@ -89,6 +96,8 @@ impl Calc {
             vectors: [vec![0.0; 3], vec![0.0; 3], vec![0.0; 3]],
             vec_which: 0, vec_pos: 0,
             table_func: String::new(), table_vals: Vec::new(),
+            ineq_degree: 2, ineq_rel: Rel::Gt, ineq_coeffs: Vec::new(),
+            dist_kind: 1, dist_vals: Vec::new(),
             base: 10, pending_solve: None, pending_calc: None, verify: false,
         }
     }
@@ -280,6 +289,7 @@ impl Calc {
             Screen::List { title, lines, scroll } => {
                 match code {
                     66 => { self.screen = Screen::Expr; }
+                    71 => { self.open_mode_menu(); }
                     39 => { let s = scroll.saturating_sub(1); self.screen = Screen::List { title, lines, scroll: s }; }
                     54 => { let s = (scroll + 1).min(lines.len().saturating_sub(1)); self.screen = Screen::List { title, lines, scroll: s }; }
                     _ => {}
@@ -431,8 +441,8 @@ impl Calc {
     }
     fn open_mode_menu(&mut self) {
         self.screen = Screen::Menu {
-            title: "MODE".into(),
-            items: vec!["1:COMP".into(),"2:CMPLX".into(),"3:STAT".into(),"4:BASE-N".into(),"5:EQN".into(),"6:MATRIX".into(),"7:TABLE".into(),"8:VECTOR".into(),"9:VERIFY".into()],
+            title: "MODE ▼".into(),
+            items: vec!["1:COMP".into(),"2:CMPLX".into(),"3:STAT".into(),"4:BASE-N".into(),"5:EQN".into(),"6:MATRIX".into(),"7:TABLE".into(),"8:VECTOR".into(),"9:VERIFY".into(),"▼:More".into()],
             kind: MenuKind::Mode,
         };
     }
@@ -441,6 +451,13 @@ impl Calc {
             title: "SETUP".into(),
             items: vec!["1:MthIO".into(),"2:LineIO".into(),"3:Deg".into(),"4:Rad".into(),"5:Gra".into(),"6:Fix".into(),"7:Sci".into(),"8:Norm".into(),"9:ab/c".into()],
             kind: MenuKind::Setup,
+        };
+    }
+    fn open_mode_menu2(&mut self) {
+        self.screen = Screen::Menu {
+            title: "MODE".into(),
+            items: vec!["1:INEQ".into(), "2:DIST".into()],
+            kind: MenuKind::Mode2,
         };
     }
     fn set_mode(&mut self, mode: Mode) {
@@ -466,11 +483,21 @@ impl Calc {
             Mode::BaseN => {
                 self.screen = Screen::Menu { title: "BASE-N".into(), items: vec!["1:DEC".into(),"2:HEX".into(),"3:OCT".into(),"4:BIN".into()], kind: MenuKind::BaseWhich };
             }
+            Mode::Ineq => {
+                self.screen = Screen::Menu { title: "INEQ".into(), items: vec!["1:aX²+bX+c".into(), "2:aX³+bX²+cX+d".into()], kind: MenuKind::IneqDegree };
+            }
+            Mode::Dist => {
+                self.screen = Screen::Menu { title: "DIST".into(), items: vec!["1:NrmPD".into(),"2:NrmCD".into(),"3:InvN".into(),"4:BinPD".into(),"5:BinCD".into(),"6:PoiPD".into(),"7:PoiCD".into()], kind: MenuKind::DistType };
+            }
             _ => {}
         }
     }
     fn menu_press(&mut self, kind: MenuKind, _count: usize, code: u32) {
         if code == 66 { self.screen = Screen::Expr; return; }
+        // MODE menu second page (INEQ/DIST) on the down/up keys, so the
+        // original 1-9 mode numbers keep their meaning.
+        if kind == MenuKind::Mode && code == 54 { self.open_mode_menu2(); return; }
+        if kind == MenuKind::Mode2 && code == 39 { self.open_mode_menu(); return; }
         let digit = match code { 0=>1,16=>2,32=>3,1=>4,17=>5,33=>6,2=>7,18=>8,34=>9,100=>0, _=>return };
         self.screen = Screen::Expr;
         match kind {
@@ -540,6 +567,32 @@ impl Calc {
             MenuKind::VectorOp => self.vector_op(digit),
             MenuKind::BaseWhich => {
                 self.base = match digit { 1=>10, 2=>16, 3=>8, _=>2 };
+            }
+            MenuKind::Mode2 => {
+                let mode = match digit { 1=>Mode::Ineq, 2=>Mode::Dist, _=>return };
+                self.set_mode(mode);
+            }
+            MenuKind::IneqDegree => {
+                if digit != 1 && digit != 2 { return; }
+                self.ineq_degree = digit as usize + 1;
+                let title = if self.ineq_degree == 2 { "aX²+bX+c" } else { "aX³+bX²+cX+d" };
+                self.screen = Screen::Menu { title: title.into(), items: vec!["1:>0".into(),"2:<0".into(),"3:≥0".into(),"4:≤0".into()], kind: MenuKind::IneqRel };
+            }
+            MenuKind::IneqRel => {
+                match Rel::from_digit(digit) {
+                    Some(rel) => {
+                        self.ineq_rel = rel;
+                        self.ineq_coeffs.clear();
+                        self.screen = Screen::Prompt { label: "a=".into(), input: String::new(), kind: PromptKind::IneqCoeff };
+                    }
+                    None => return,
+                }
+            }
+            MenuKind::DistType => {
+                if !(1..=7).contains(&digit) { return; }
+                self.dist_kind = digit as usize;
+                self.dist_vals.clear();
+                self.screen = Screen::Prompt { label: dist_labels(self.dist_kind)[0].into(), input: String::new(), kind: PromptKind::DistParam };
             }
         }
     }
@@ -627,6 +680,34 @@ impl Calc {
                 let expr = self.pending_solve.take().unwrap_or_default();
                 self.solve_numeric(&expr, guess);
             }
+            PromptKind::IneqCoeff => {
+                let v = if input.is_empty() { 0.0 } else { match self.evaluate(&input) { Ok(v) => v.re, Err(e) => { self.screen = Screen::Error(e); return; } } };
+                self.ineq_coeffs.push(v);
+                if self.ineq_coeffs.len() >= self.ineq_degree + 1 {
+                    let fmt = |x: f64| format_value(x, self.fix, self.sci, self.norm2, 0);
+                    let lines = solve_inequality(&self.ineq_coeffs, self.ineq_rel, &fmt);
+                    self.screen = Screen::List { title: "INEQ".into(), lines, scroll: 0 };
+                } else {
+                    let label = ["a=", "b=", "c=", "d="][self.ineq_coeffs.len()];
+                    self.screen = Screen::Prompt { label: label.into(), input: String::new(), kind: PromptKind::IneqCoeff };
+                }
+            }
+            PromptKind::DistParam => {
+                if input.is_empty() {
+                    // A distribution parameter has no sensible default:
+                    // stay on the prompt instead of inventing a value.
+                    self.screen = Screen::Prompt { label, input, kind };
+                    return;
+                }
+                let v = match self.evaluate(&input) { Ok(v) => v.re, Err(e) => { self.screen = Screen::Error(e); return; } };
+                self.dist_vals.push(v);
+                let labels = dist_labels(self.dist_kind);
+                if self.dist_vals.len() >= labels.len() {
+                    self.compute_dist();
+                } else {
+                    self.screen = Screen::Prompt { label: labels[self.dist_vals.len()].into(), input: String::new(), kind: PromptKind::DistParam };
+                }
+            }
             PromptKind::CalcVar(_) => {
                 let v = match self.evaluate(&input) { Ok(v) => v, Err(e) => { self.screen = Screen::Error(e); return; } };
                 self.vars[7] = v;
@@ -636,6 +717,30 @@ impl Calc {
                 self.screen = Screen::Expr;
                 self.equals(false);
             }
+        }
+    }
+    fn compute_dist(&mut self) {
+        let v = &self.dist_vals;
+        let result = match self.dist_kind {
+            1 => normal_pd(v[0], v[1], v[2]),
+            2 => normal_cd(v[0], v[1], v[2], v[3]),
+            3 => inverse_normal(v[0], v[1], v[2]),
+            4 => binomial_pd(v[0], v[1], v[2]),
+            5 => binomial_cd(v[0], v[1], v[2]),
+            6 => poisson_pd(v[0], v[1]),
+            _ => poisson_cd(v[0], v[1]),
+        };
+        match result {
+            Ok(value) => {
+                self.pre_ans = self.ans;
+                self.ans = Cx::r(value);
+                self.result = Some(Cx::r(value));
+                self.result_exact = None;
+                self.show_exact = false;
+                let line = format_value(value, self.fix, self.sci, self.norm2, 0);
+                self.screen = Screen::List { title: dist_title(self.dist_kind).into(), lines: vec![line], scroll: 0 };
+            }
+            Err(e) => self.screen = Screen::Error(e),
         }
     }
     fn solve_numeric(&mut self, expr: &str, guess: f64) {
@@ -860,6 +965,10 @@ impl Calc {
                     cur.push_str(item);
                 }
                 if !cur.is_empty() { lines.push(cur); }
+                // Exactly one line over: drop the title so every item
+                // fits (DIST/EQN menus). More than that keeps the title
+                // and truncates as before (MODE page 1).
+                if lines.len() == 5 { lines.remove(0); }
                 lines
             }
             Screen::Prompt { label, input, .. } => vec![label.clone(), format!("{}■", input)],
@@ -921,6 +1030,26 @@ fn eqn_label(kind: usize, i: usize) -> String {
         _ => &["a=","b=","c=","d="],
     };
     labels.get(i).unwrap_or(&"=").to_string()
+}
+fn dist_labels(kind: usize) -> &'static [&'static str] {
+    match kind {
+        1 => &["x=", "σ=", "μ="],
+        2 => &["Lower=", "Upper=", "σ=", "μ="],
+        3 => &["Area=", "σ=", "μ="],
+        4 | 5 => &["x=", "N=", "p="],
+        _ => &["x=", "μ="],
+    }
+}
+fn dist_title(kind: usize) -> &'static str {
+    match kind {
+        1 => "Normal PD",
+        2 => "Normal CD",
+        3 => "Inverse Normal",
+        4 => "Binomial PD",
+        5 => "Binomial CD",
+        6 => "Poisson PD",
+        _ => "Poisson CD",
+    }
 }
 fn matching_paren(s: &str, open: usize) -> Option<usize> {
     let mut depth = 0;
@@ -1008,3 +1137,77 @@ pub const CONVERSIONS: &[(&str, f64)] = &[
     ("kPa>lbf/in2", 0.1450377377), ("°C>°F", 1.8), ("°F>°C", 0.5555555556),
     ("J>cal", 0.2389029576), ("cal>J", 4.1858),
 ];
+
+#[cfg(test)]
+mod ineq_dist_key_tests {
+    use super::*;
+    // Key codes: MODE=71, down=54, up=39, AC=66, = is 96, minus=64,
+    // digits 1..9,0 = 0,16,32,1,17,33,2,18,34,100; '.' = 99.
+    fn keys(codes: &[u32]) -> Calc {
+        let mut c = Calc::new();
+        for &k in codes { c.press(k); }
+        c
+    }
+    fn lines(c: &Calc) -> Vec<String> { c.display_lines() }
+
+    #[test]
+    fn ineq_quadratic_via_keys() {
+        // MODE, down, 1:INEQ, 1:degree2, 1:>0, a=1, b=-3, c=2
+        let c = keys(&[71, 54, 0, 0, 0, 0, 96, 64, 32, 96, 16, 96]);
+        assert_eq!(lines(&c), ["INEQ", "x<1", "x>2"]);
+        // Same coefficients, <=0: 1<=x<=2
+        let c = keys(&[71, 54, 0, 0, 1, 0, 96, 64, 32, 96, 16, 96]);
+        assert_eq!(lines(&c), ["INEQ", "1≤x≤2"]);
+    }
+
+    #[test]
+    fn ineq_cubic_via_keys() {
+        // MODE, down, 1:INEQ, 2:degree3, 2:<0, a=1, b=-6, c=11, d=-6
+        let c = keys(&[71, 54, 0, 16, 16, 0, 96, 64, 33, 96, 0, 0, 96, 64, 33, 96]);
+        assert_eq!(lines(&c), ["INEQ", "x<1", "2<x<3"]);
+    }
+
+    #[test]
+    fn dist_via_keys() {
+        // Binomial PD: MODE, down, 2:DIST, 4:BinPD, x=3, N=10, p=0.5
+        let c = keys(&[71, 54, 16, 1, 32, 96, 0, 100, 96, 100, 99, 17, 96]);
+        assert_eq!(lines(&c), ["Binomial PD", "0.1171875"]);
+        assert_eq!(c.result_text(), "0.1171875");
+        // Normal CD: Lower=-1.96, Upper=1.96, sigma=1, mu=0
+        let c = keys(&[71, 54, 16, 16, 64, 0, 99, 34, 33, 96, 0, 99, 34, 33, 96, 0, 96, 100, 96]);
+        assert_eq!(lines(&c), ["Normal CD", "0.9500042097"]);
+        // Inverse Normal: Area=0.975, sigma=1, mu=0
+        let c = keys(&[71, 54, 16, 32, 100, 99, 34, 2, 17, 96, 0, 96, 100, 96]);
+        assert_eq!(lines(&c), ["Inverse Normal", "1.959963985"]);
+        // Poisson CD: x=2, mu=3
+        let c = keys(&[71, 54, 16, 2, 16, 96, 32, 96]);
+        assert_eq!(lines(&c), ["Poisson CD", "0.4231900811"]);
+    }
+
+    #[test]
+    fn dist_invalid_sigma_is_math_error() {
+        // Normal PD x=0, sigma=0, mu=0
+        let c = keys(&[71, 54, 16, 0, 100, 96, 100, 96, 100, 96]);
+        assert_eq!(lines(&c)[0], "Math ERROR");
+    }
+
+    #[test]
+    #[test]
+    fn dist_menu_shows_all_types_and_list_reopens_mode() {
+        // MODE, down, 2:DIST -> all seven types on the 4-line screen.
+        let c = keys(&[71, 54, 16]);
+        assert_eq!(lines(&c), ["1:NrmPD 2:NrmCD", "3:InvN 4:BinPD", "5:BinCD 6:PoiPD", "7:PoiCD"]);
+        // From an INEQ solution list, MODE reopens the mode menu.
+        let mut c = keys(&[71, 54, 0, 0, 0, 0, 96, 64, 32, 96, 16, 96]);
+        c.press(71);
+        assert_eq!(lines(&c)[0], "MODE ▼");
+    }
+
+    #[test]
+    fn mode_menu_page2_round_trip() {
+        // MODE, down to page 2, up back to page 1, 1:COMP still works.
+        let mut c = keys(&[71, 54, 39, 0]);
+        c.press(0); c.press(48); c.press(16); c.press(96); // 1+2=
+        assert_eq!(c.result_text(), "3");
+    }
+}
