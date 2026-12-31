@@ -36,6 +36,20 @@ quiz, after reveal and never in exam mode). It is not gated on AnkiConnect:
    `.apkg`** or open Anki yourself and press **try again**. The site cannot
    open the Desktop app for you.
 
+### Installing AnkiConnect (one time)
+
+The same steps are shown in Osler itself (Settings → Plugins → Anki
+export, and in the export dialog):
+
+1. Download AnkiConnect from its official AnkiWeb page:
+   <https://ankiweb.net/shared/info/2055492159>
+2. Or, in Anki Desktop, go to **Tools → Add-ons → Get Add-ons** and enter
+   the add-on code `2055492159`.
+3. Restart Anki Desktop after installing, and keep it open while you
+   export.
+4. Back in Osler, test the connection (or send to Anki Desktop) and allow
+   this exact Osler site when AnkiConnect asks.
+
 The companion **Osler Anki Setup** add-on (`anki-addon/` in this repo)
 eases setup inside Anki: it detects AnkiConnect, offers to install it from
 its official AnkiWeb Add-ons source (code `2055492159`) only after telling
