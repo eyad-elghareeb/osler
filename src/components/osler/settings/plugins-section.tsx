@@ -21,6 +21,8 @@ import { notes as notesStore, tracker as trackerStore } from "@/lib/osler/storag
 import { EXCALIDRAW_PLUGIN_ID } from "@plugins/excalidraw/src/scene";
 import { CALCULATOR_PLUGIN_ID, clearStoredFirmware } from "@plugins/calculator/src/calculator";
 import { CalculatorSettingsSection } from "@plugins/calculator/src/settings";
+import { UPSILON_PLUGIN_ID, clearStoredSimulator } from "@plugins/upsilon/src/upsilon";
+import { UpsilonSettingsSection } from "@plugins/upsilon/src/settings";
 import { AnkiConnectInstructions } from "@plugins/anki/src/connect-instructions";
 import {
   addPluginSource,
@@ -501,6 +503,8 @@ export function PluginsSettingsSection() {
               ? t("plugins.uninstallDrawingWarn", { n: drawingCount })
               : install.pluginId === CALCULATOR_PLUGIN_ID
                 ? t("sciCalc.uninstallWarn")
+                : install.pluginId === UPSILON_PLUGIN_ID
+                  ? t("graphCalc.uninstallWarn")
                 : undefined}
             onConfirmUninstall={() => setConfirmUninstall(install.pluginId)}
             onCancelUninstall={() => setConfirmUninstall(null)}
@@ -510,6 +514,8 @@ export function PluginsSettingsSection() {
               // The calculator firmware lives only in this browser;
               // uninstall deletes it here too.
               if (install.pluginId === CALCULATOR_PLUGIN_ID) await clearStoredFirmware();
+              // Same for the graphing calculator's simulator package.
+              if (install.pluginId === UPSILON_PLUGIN_ID) await clearStoredSimulator();
               if (install.pluginId === "osler.study-tracker") await trackerStore.purgeAll();
               setConfirmUninstall(null);
               closeModal(install.pluginId);
@@ -1187,6 +1193,9 @@ function InstalledPlugin(props: {
       {install.pluginId === CALCULATOR_PLUGIN_ID && install.effectiveEnabled
         ? <CalculatorSettingsSection hapticEnabled={install.settings.haptic !== false} />
         : null}
+      {install.pluginId === UPSILON_PLUGIN_ID && install.effectiveEnabled
+        ? <UpsilonSettingsSection hapticEnabled={install.settings.haptic !== false} />
+        : null}
 
       {(() => {
         // The settings modal runs only settings.sections actions for
@@ -1197,7 +1206,7 @@ function InstalledPlugin(props: {
           !DECLARED_ONLY_SLOTS.has(a.slot)
           && (a.slot === "settings.sections"
             || (manifest.trust === "first-party" && (a.kind === "widget" || a.kind === "anki-export")))
-          && !(install.pluginId === CALCULATOR_PLUGIN_ID && a.kind === "page"));
+          && !((install.pluginId === CALCULATOR_PLUGIN_ID || install.pluginId === UPSILON_PLUGIN_ID) && a.kind === "page"));
         if (!modalActions.length) return null;
         return (
         <div className="flex flex-wrap gap-2">
@@ -1244,7 +1253,7 @@ function InstalledPlugin(props: {
         );
       })()}
 
-      {manifest.contributes.pages.length && install.pluginId !== CALCULATOR_PLUGIN_ID ? (
+      {manifest.contributes.pages.length && install.pluginId !== CALCULATOR_PLUGIN_ID && install.pluginId !== UPSILON_PLUGIN_ID ? (
         <div className="space-y-2">
           <div className="text-sm font-semibold">{t("plugins.pages")}</div>
           <div className="flex flex-wrap gap-2">

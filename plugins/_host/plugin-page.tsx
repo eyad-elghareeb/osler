@@ -29,6 +29,12 @@ import { useCalculatorInstall } from "@plugins/calculator/src/install";
 import { openCalculatorWidget } from "@plugins/calculator/src/widget";
 import { CalculatorCoverReference } from "@plugins/calculator/src/cover-reference";
 import { setImmersiveMode } from "@/components/osler/immersive-mode";
+import {
+  UPSILON_PLUGIN_ID, type UpsilonSettings,
+} from "@plugins/upsilon/src/upsilon";
+import { UpsilonSurface } from "@plugins/upsilon/src/surface";
+import { useUpsilonInstall } from "@plugins/upsilon/src/install";
+import { openUpsilonWidget } from "@plugins/upsilon/src/widget";
 
 /**
  * Phone form factors (portrait phones and short landscape windows) get
@@ -244,8 +250,80 @@ function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
   );
 }
 
+/**
+ * The graphing calculator page: the body itself, fitted like the
+ * scientific calculator page (chrome band, safe areas, immersive on
+ * phones), with back + float pills in the margin. The simulator
+ * package inside the surface is student-supplied and sandboxed.
+ */
+function UpsilonPage({ settings }: { settings: UpsilonSettings }) {
+  const { t, rtl } = useI18n();
+  const { navigate } = useOslerRouter();
+  const immersive = useCalculatorImmersive();
+  return (
+    <div
+      className={cn(
+        "relative flex min-h-0 flex-1 items-stretch justify-center overflow-hidden px-2 pt-14",
+        "pb-[calc(0.5rem+var(--osler-bottom-inset,0px))]",
+        "ps-[calc(0.5rem+env(safe-area-inset-left,0px))] rtl:ps-[calc(0.5rem+env(safe-area-inset-right,0px))]",
+        "pe-[calc(0.5rem+env(safe-area-inset-right,0px))] rtl:pe-[calc(0.5rem+env(safe-area-inset-left,0px))]",
+        immersive && "md:pt-[calc(3.5rem+var(--osler-top-inset,0px))]",
+      )}
+    >
+      <div className="flex min-w-0 flex-1 items-center justify-center [container-type:size]">
+        <div className="osler-upsilon-page-body drop-shadow-[0_24px_40px_rgba(0,0,0,.45)]">
+          <UpsilonSurface settings={settings} autoFocus />
+        </div>
+      </div>
+      <div
+        className={cn(
+          "osler-titlebar-safe-x absolute top-2 z-20",
+          "start-[calc(0.5rem+env(safe-area-inset-left,0px))]",
+          "rtl:start-[calc(0.5rem+env(safe-area-inset-right,0px))]",
+          immersive && "md:top-[calc(0.5rem+var(--osler-top-inset,0px))]",
+        )}
+      >
+        <button
+          type="button"
+          aria-label={t("common.back")}
+          title={t("common.back")}
+          onClick={() => {
+            haptic("selection");
+            navigate("dashboard");
+          }}
+          className={CALCULATOR_PILL_BUTTON}
+        >
+          <ArrowLeft className={cn("size-4", rtl && "rtl-flip-x")} />
+        </button>
+      </div>
+      <div
+        className={cn(
+          "osler-titlebar-safe-x absolute top-2 z-20",
+          "end-[calc(0.5rem+env(safe-area-inset-right,0px))]",
+          "rtl:end-[calc(0.5rem+env(safe-area-inset-left,0px))]",
+          immersive && "md:top-[calc(0.5rem+var(--osler-top-inset,0px))]",
+        )}
+      >
+        <button
+          type="button"
+          aria-label={t("graphCalc.float")}
+          title={t("graphCalc.float")}
+          onClick={() => {
+            haptic("light");
+            openUpsilonWidget();
+          }}
+          className={CALCULATOR_PILL_BUTTON}
+        >
+          <CalculatorIcon className="size-4" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function PluginPageView() {
   const calculatorInstall = useCalculatorInstall();
+  const upsilonInstall = useUpsilonInstall();
   const params = useSearchParams();
   const pluginId = params.get("plugin") ?? "";
   const pageId = params.get("page") ?? "";
@@ -285,6 +363,9 @@ export function PluginPageView() {
   // only for its declared page id, never any page of that plugin.
   if (pluginId === CALCULATOR_PLUGIN_ID && pageId === "osler.calculator.page" && calculatorInstall) {
     return <CalculatorPage settings={calculatorInstall.settings} />;
+  }
+  if (pluginId === UPSILON_PLUGIN_ID && pageId === "osler.upsilon.page" && upsilonInstall) {
+    return <UpsilonPage settings={upsilonInstall.settings} />;
   }
 
   return (

@@ -67,12 +67,19 @@ a confirmed tap and the item hides under copy protection),
 fields; engine/WASM/model load lazily on first microphone tap, model
 cached after one download, audio never leaves the device) and
 `osler.spotlight` (floating Spotlight-style search bar over the global
-index + quick actions, lazy on open) — built
+index + quick actions, lazy on open) and `osler.upsilon` (graphing
+calculator running the student's own Upsilon simulator package —
+CC BY-NC-SA, so never bundled or uploaded; stored only in their
+browser and run in an opaque-origin sandboxed frame with no network
+access, deleted on uninstall) — built
 into the Worker
 (`osler://official-plugins`); there is no external official source.
 
 **Is not:** no plugin code runs on the Osler server, in the Osler page, or
-anywhere else Osler controls. There is no iframe/sandbox UI (Tier 2), no
+anywhere else Osler controls. There is no iframe/sandbox UI for
+community plugins (Tier 2); the one sandboxed frame is the official
+graphing calculator running a package the student supplied themselves,
+with an opaque origin and no network. There is no
 OAuth hosted app (Tier 3), no JS bundle, no server function, no proxy, no
 plugin token/API key, and no MCP access to plugin routes. A plugin cannot
 inject into or modify core pages, read other students' data, or act while

@@ -165,6 +165,7 @@ export function validateManifest(m) {
           "google-translate": ["context.menu", "settings.sections"],
           "voice-dictation": ["settings.sections"],
           spotlight: ["floating.widgets", "settings.sections"],
+          upsilon: ["floating.widgets", "context.menu", "settings.sections"],
         };
         if (!Object.prototype.hasOwnProperty.call(hostSlots, target)) {
           errors.push(`contributes.actions[${i}].target must name a host widget (${Object.keys(hostSlots).join(", ")})`);
