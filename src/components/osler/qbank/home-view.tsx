@@ -527,7 +527,7 @@ export function HomeView({
             padding and scroll so we don't double-apply horizontal padding.
             Keyed Motion.div gives an enter-only fade on tab switch — no exit
             animation, which blanked the pane between tabs. */}
-        <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+        <div className="osler-below-hub-chrome flex-1 min-h-0 overflow-hidden flex flex-col">
           {/* WEBKIT-FLEX-HEIGHT FIX: flex sizing (no `h-full` percentage chain)
               down to the tab content — older WebKit treats flexed heights as
               indefinite for percentage children, collapsing the pane. */}
@@ -559,7 +559,7 @@ export function HomeView({
                 </div>
               )}
               {activeTab === "create" && (
-                <div className="osler-page osler-page--below-hub-chrome flex-1 min-h-0" data-walkthrough="qbank-create">
+                <div className="osler-page flex-1 min-h-0" data-walkthrough="qbank-create">
                   <div className="osler-page__inner">
                     <CreateTestTab
                       data={data}
@@ -579,7 +579,7 @@ export function HomeView({
                 </div>
               )}
               {activeTab === "tracker" && (
-                <div className="osler-page osler-page--below-hub-chrome flex-1 min-h-0" data-walkthrough="qbank-tracker">
+                <div className="osler-page flex-1 min-h-0" data-walkthrough="qbank-tracker">
                   <div className="osler-page__inner">
                     <TrackerTab
                       data={data}

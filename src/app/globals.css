@@ -2135,10 +2135,15 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   .osler-vt-content .osler-page {
     padding-top: calc(var(--osler-mobile-header-h, 105px) + 0.5rem);
   }
-  /* A scroller nested below hub chrome that already reserved the floating
-   * header (QBank title + tab strip) must not reserve it a second time:
-   * that left a header-sized blank band above Custom's Source packs. */
-  .osler-vt-content .osler-page.osler-page--below-hub-chrome {
+  /* Root cause of the QBank blank band: the reserve above is for a page
+   * scroller that starts at the viewport top, but every QBank tab scroller
+   * (Content/Custom/Tracker/Review/Exams, incl. NavigationStack layers and
+   * skeleton/empty states) sits below hub chrome -- title + tab strip --
+   * that already reserved the floating header. Opting tabs out one by one
+   * left Content (and Exams) still reserving it a second time. The hub
+   * marks its whole content zone .osler-below-hub-chrome, so no scroller
+   * inside it can re-reserve, whichever tab renders it. */
+  .osler-vt-content .osler-below-hub-chrome .osler-page {
     padding-top: 0;
   }
   /* The two-row header is flat on the page colour (the chosen mockup has
