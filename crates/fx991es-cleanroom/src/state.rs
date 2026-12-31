@@ -89,11 +89,21 @@ pub struct Calc {
     /// need it — root/function/log boxes have typed delimiters the
     /// cursor can simply move past.
     exited: Vec<Slot>,
-    /// ▶ wrapped to the start of an expression that begins with
-    /// a fraction: the cursor is before the whole template, so a
-    /// digit typed there becomes its whole part (mixed fraction),
-    /// unlike a digit typed at the numerator's start.
-    before_fraction: bool,
+    /// The cursor is before a whole fraction template (its
+    /// numerator's byte index), a position distinct from the
+    /// numerator's start: ▶ wrapping to an expression that begins
+    /// with a fraction, or ▼ into a denominator that is itself a
+    /// fraction. Typing there inserts outside the template — a
+    /// digit is an implicit factor (`9` before `1/2` is `9×1/2`,
+    /// black-box verified), an operator precedes it, and the
+    /// fraction key captures it as the new denominator — unlike
+    /// typing at the numerator's start, which edits the numerator.
+    /// ▶ enters the numerator; ◀ wraps to the exited end.
+    before_fraction: Option<usize>,
+    /// ▲/▼ from before a leading fraction only moves the drawn
+    /// cursor to the denominator row; insertion stays before the
+    /// whole template (black-box verified).
+    before_fraction_den: bool,
     result: Option<Value>,
     /// Variable an operator key continues from after a result:
     /// Ans, MatAns or VctAns (MatA/VctA right after data entry).
@@ -259,7 +269,7 @@ impl Default for Calc { fn default() -> Self { Self::new() } }
 impl Calc {
     pub fn new() -> Self {
         Self {
-            mode: Mode::Comp, expr: String::new(), cursor: 0, overwrite: false, exited: Vec::new(), before_fraction: false,
+            mode: Mode::Comp, expr: String::new(), cursor: 0, overwrite: false, exited: Vec::new(), before_fraction: None, before_fraction_den: false,
             result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, result_polar: None, cmplx_polar: false, disp_comma: false, contrast: 5, menu_return: None, table_break: 0, prompt_cursor: usize::MAX, form: ResultForm::Decimal, rdec: true, fact_text: None, fact_blank: false, const_conv_first: None, decimal_only: false, last_expr: String::new(),
             shift: false, alpha: false, sto: false, rcl: false,
             angle: Angle::Deg, fix: None, sci: None, norm2: false, mixed: false, math_io: true,
@@ -993,19 +1003,45 @@ impl Calc {
     }
 
     fn insert(&mut self, text: &str) {
-        let before_fraction = std::mem::take(&mut self.before_fraction);
-        let whole_part;
-        let text = if before_fraction
-            && self.result.is_none()
-            && self.cursor == 0
-            && text.len() == 1
-            && text.chars().next().is_some_and(|c| c.is_ascii_digit())
-        {
-            whole_part = format!("{text}⌊");
-            &whole_part
-        } else {
-            text
-        };
+        // Before a whole fraction template, typed text inserts
+        // outside it. The fraction is grouped first so a factor
+        // typed there binds to the whole template (`9{1/2}` is
+        // implicit multiplication, drawn with no operator), and
+        // the cursor stays before the template, so a following
+        // fraction key still captures it as a denominator
+        // (`+` then frac before `1/2` is `+□/{1/2}`).
+        if let Some(outer_start) = self.before_fraction.take() {
+            self.before_fraction_den = false;
+            if self.result.is_none() && self.math_io {
+                if let Some(slot) = template_slots(&self.expr).into_iter().find(|s| {
+                    s.kind == SlotKind::FracNum && s.outer_start == outer_start
+                }) {
+                    self.pending_stmts.clear();
+                    let mut outer_start = outer_start;
+                    if outer_start == 0
+                        || !self.expr[..outer_start].ends_with(GROUP_OPEN)
+                    {
+                        self.wrap_range(slot.outer_start, slot.outer_end);
+                        outer_start += 1;
+                    }
+                    self.cursor = outer_start - 1; // before the group
+                    self.expr.insert_str(self.cursor, text);
+                    self.cursor += text.len();
+                    // A function/root/calculus template typed here
+                    // takes the cursor into its own box; anything
+                    // else leaves it before the fraction.
+                    let first = text.chars().next().unwrap_or(' ');
+                    if !(first.is_alphabetic()
+                        || matches!(first, '√' | '∛' | '∫' | 'Σ'))
+                    {
+                        self.before_fraction = Some(outer_start + text.len());
+                    }
+                    self.exited.clear();
+                    self.hist_pos = None;
+                    return;
+                }
+            }
+        }
         // A `)` typed inside a radical box is a literal glyph in
         // the box (Syntax ERROR on `=`), not the box's close; see
         // `mathio::LITERAL_CLOSE`. Only the innermost box counts:
@@ -1116,7 +1152,11 @@ impl Calc {
                 self.insert(&format!("{GROUP_OPEN}/{GROUP_CLOSE}"));
                 self.cursor -= 2;
             } else {
+                // Before a fraction, this captures it as the new
+                // denominator (`+□/{1/2}`); the cursor is then in
+                // the new numerator, no longer before a template.
                 self.insert("/");
+                self.before_fraction = None;
                 self.cursor -= 1;
             }
         } else {
@@ -1291,10 +1331,32 @@ impl Calc {
     }
 
     fn backspace(&mut self) {
+        // DEL before a leading fraction deletes the template
+        // itself, joining numerator and denominator with `+`
+        // (`1/2` before-template DEL is `1+2`, black-box verified).
         if self.cursor == 0 {
+            if let Some(outer_start) = self.before_fraction.take() {
+                self.before_fraction_den = false;
+                if outer_start == 0 {
+                    if let Some(slot) = template_slots(&self.expr).into_iter().find(|s| {
+                        s.kind == SlotKind::FracNum
+                            && s.outer_start == 0
+                            && s.outer_end == self.expr.len()
+                    }) {
+                        if let Some(op) = slot.op {
+                            self.expr.replace_range(op..op + 1, "+");
+                            self.exited.clear();
+                            self.hist_pos = None;
+                            return;
+                        }
+                    }
+                }
+            }
             self.exited.clear();
             return;
         }
+        self.before_fraction = None;
+        self.before_fraction_den = false;
         // DEL at the start of a non-empty denominator/exponent box
         // moves back into the numerator/base instead of deleting
         // the `/`/`^` and merging the two boxes' digits (`1/2` at
@@ -1343,7 +1405,15 @@ impl Calc {
     /// → log base end), or back into a template just exited. After
     /// a result, ◀ enters editing of the displayed expression.
     fn move_left(&mut self) {
-        self.before_fraction = false;
+        // ◀ before a fraction wraps to the end, outside the last
+        // template (a digit typed there multiplies it).
+        if self.before_fraction.take().is_some() && self.result.is_none() {
+            self.before_fraction_den = false;
+            self.cursor = self.expr.len();
+            self.exited = self.trailing_exited();
+            return;
+        }
+        self.before_fraction_den = false;
         if self.result.is_some() {
             // ◀ after a result enters editing at the end; the
             // next ◀ is the first step left.
@@ -1388,10 +1458,30 @@ impl Calc {
             });
             self.cursor -= len;
         } else if !self.expr.is_empty() {
-            // ◀ at the start wraps to the end (recorded device
-            // behaviour, MathIO and LineIO alike).
+            // ◀ at the start wraps to the end, outside the last
+            // template (recorded device behaviour, MathIO and
+            // LineIO alike).
             self.cursor = self.expr.len();
+            self.exited = self.trailing_exited();
         }
+    }
+
+    /// The fraction-denominator/exponent box ending at the end of
+    /// the expression, as an exited template: wrap landings at
+    /// the end are outside it, like a ▶ exit.
+    fn trailing_exited(&self) -> Vec<Slot> {
+        if !self.math_io {
+            return Vec::new();
+        }
+        template_slots(&self.expr)
+            .into_iter()
+            .filter(|s| {
+                matches!(s.kind, SlotKind::FracDen | SlotKind::Exponent)
+                    && s.end == self.expr.len()
+            })
+            .max_by_key(|s| s.outer_end - s.outer_start)
+            .into_iter()
+            .collect()
     }
 
     /// ▶: one token/character right, into the next box (numerator
@@ -1401,7 +1491,16 @@ impl Calc {
     /// exponent, recording the exit — see `exited`). After a
     /// result, ▶ enters editing from the start of the expression.
     fn move_right(&mut self) {
-        self.before_fraction = false;
+        // ▶ before a fraction enters its numerator at the start
+        // (a digit typed then edits the numerator: `91/2`).
+        if let Some(outer_start) = self.before_fraction.take() {
+            self.before_fraction_den = false;
+            if self.result.is_none() {
+                self.cursor = outer_start;
+                return;
+            }
+        }
+        self.before_fraction_den = false;
         if self.result.is_some() {
             // ▶ after a result enters editing at the start; the
             // next ▶ is the first step right.
@@ -1473,7 +1572,7 @@ impl Calc {
                         // ▶ at the end wraps to the start.
                         self.exited.clear();
                         self.cursor = 0;
-                        self.before_fraction = self.starts_with_fraction();
+                        self.before_fraction = self.leading_fraction();
                     }
                     return;
                 }
@@ -1492,6 +1591,29 @@ impl Calc {
                 }
             } else if let Some(slot) = self.slots_at_cursor().into_iter().next() {
                 match slot.kind {
+                    // A fraction nested in a denominator is one
+                    // cell at that level: ▶ from its numerator
+                    // start steps past the whole template, so a
+                    // digit typed then is a denominator factor
+                    // (black-box verified on `1/(3·1/2)`).
+                    SlotKind::FracNum
+                        if self.cursor == slot.start
+                            && template_slots(&self.expr).into_iter().any(|s| {
+                                s.kind == SlotKind::FracDen
+                                    && s.start <= slot.outer_start
+                                    && slot.outer_end <= s.end
+                                    && s.outer_start != slot.outer_start
+                            }) =>
+                    {
+                        self.cursor = slot.outer_end;
+                        if self.expr[self.cursor..].starts_with(GROUP_CLOSE) {
+                            self.cursor += 1;
+                        }
+                        if let Some(den) = self.slot_pair(&slot, SlotKind::FracDen) {
+                            self.exited.push(den);
+                        }
+                        return;
+                    }
                     SlotKind::FracNum if self.cursor == slot.end => {
                         if let Some(den) = self.slot_pair(&slot, SlotKind::FracDen) {
                             self.cursor = den.start;
@@ -1560,15 +1682,20 @@ impl Calc {
             // ▶ at the end wraps to the start.
             self.exited.clear();
             self.cursor = 0;
-            self.before_fraction = self.starts_with_fraction();
+            self.before_fraction = self.leading_fraction();
         }
     }
 
-    fn starts_with_fraction(&self) -> bool {
-        self.math_io
-            && template_slots(&self.expr).into_iter().any(|s| {
-                s.kind == SlotKind::FracNum && s.outer_start == 0 && s.start == 0
-            })
+    /// The numerator index when the expression begins with a
+    /// fraction template (the ▶ wrap landing is before it).
+    fn leading_fraction(&self) -> Option<usize> {
+        if !self.math_io {
+            return None;
+        }
+        template_slots(&self.expr)
+            .into_iter()
+            .find(|s| s.kind == SlotKind::FracNum && s.outer_start == 0 && s.start == 0)
+            .map(|s| s.outer_start)
     }
 
     /// ▶ at the end of an x-root radicand (`3√[27`) appends its `]`,
@@ -1626,7 +1753,28 @@ impl Calc {
     /// back into a template just exited. With a result showing, or
     /// no box above, ▲ recalls calculation history as before.
     fn move_up(&mut self) {
-        self.before_fraction = false;
+        if self.before_fraction.is_some() && self.result.is_none() && self.math_io {
+            if self.cursor == 0 {
+                // Before a leading fraction ▲/▼ only move the
+                // drawn cursor to the denominator row.
+                self.before_fraction_den = true;
+                return;
+            }
+            // Before a fraction nested in a denominator, ▲ goes
+            // to the outer numerator's end.
+            self.before_fraction = None;
+            self.before_fraction_den = false;
+            if let Some(slot) = self.slots_at_cursor().into_iter()
+                .find(|s| s.kind == SlotKind::FracDen)
+            {
+                if let Some(num) = self.slot_pair(&slot, SlotKind::FracNum) {
+                    self.cursor = num.end;
+                    return;
+                }
+            }
+        }
+        self.before_fraction = None;
+        self.before_fraction_den = false;
         if self.result.is_none() && self.math_io {
             if self.exited.pop().is_some() {
                 return;
@@ -1645,7 +1793,10 @@ impl Calc {
                 match slot.kind {
                     SlotKind::FracDen => {
                         if let Some(num) = self.slot_pair(&slot, SlotKind::FracNum) {
-                            self.cursor = column_cursor(&self.expr, &slot, &num, self.cursor);
+                            // ▲ lands at the numerator's end, the
+                            // boundary before the denominator in
+                            // reading order (black-box verified).
+                            self.cursor = num.end;
                             return;
                         }
                     }
@@ -1677,7 +1828,27 @@ impl Calc {
     /// argument/radicand → past its `)`. With a result showing, or
     /// no box below, ▼ recalls calculation history as before.
     fn move_down(&mut self) {
-        self.before_fraction = false;
+        if self.before_fraction.is_some() && self.result.is_none() && self.math_io {
+            if self.cursor == 0 {
+                self.before_fraction_den = true;
+                return;
+            }
+            // Before a fraction nested in a denominator, ▼ exits
+            // that denominator box.
+            self.before_fraction = None;
+            self.before_fraction_den = false;
+            if let Some(slot) = self.slots_at_cursor().into_iter()
+                .find(|s| s.kind == SlotKind::FracDen)
+            {
+                self.cursor = slot.end;
+                if !self.exited.contains(&slot) {
+                    self.exited.push(slot);
+                }
+                return;
+            }
+        }
+        self.before_fraction = None;
+        self.before_fraction_den = false;
         if self.result.is_none() && self.math_io {
             if let Some((kind, slots, index)) = self.calculus_slot() {
                 // ▼: integrand/argument or upper → lower (landing
@@ -1692,7 +1863,19 @@ impl Calc {
                 match slot.kind {
                     SlotKind::FracNum => {
                         if let Some(den) = self.slot_pair(&slot, SlotKind::FracDen) {
-                            self.cursor = column_cursor(&self.expr, &slot, &den, self.cursor);
+                            // ▼ lands at the denominator's start
+                            // (black-box verified: `1/23` ▼ then
+                            // `9` is `1/923`), and before the
+                            // whole template when the denominator
+                            // is itself a fraction.
+                            self.cursor = den.start;
+                            if template_slots(&self.expr).into_iter().any(|s| {
+                                s.kind == SlotKind::FracNum
+                                    && s.outer_start == den.start
+                                    && s.outer_start != slot.outer_start
+                            }) {
+                                self.before_fraction = Some(den.start);
+                            }
                             return;
                         }
                     }
@@ -5226,11 +5409,23 @@ impl Calc {
             let exited: Vec<(usize, usize)> = self.exited.iter()
                 .map(|s| (s.outer_start, s.outer_end))
                 .collect();
+            // Before a whole fraction: full-height cursor at the
+            // top level, small (canonical off phase) when the
+            // fraction is nested inside another template box.
+            let cursor_before = self.before_fraction.map(|outer_start| {
+                let nested = template_slots(&self.expr).into_iter().any(|s| {
+                    s.outer_start != outer_start
+                        && s.start <= outer_start
+                        && outer_start < s.end
+                });
+                (outer_start, if nested { 6 } else { 9 }, self.before_fraction_den)
+            });
             if crate::mathio::try_render_recurring(
                 &mut screen,
                 &self.expr,
                 cursor,
                 &exited,
+                cursor_before,
                 result.as_ref().map(|(t, e)| (t.as_str(), *e)),
                 self.recurring_truncated(),
                 // MATRIX/VECTOR entry is flat text: Abs( is a
@@ -6259,18 +6454,6 @@ impl Calc {
 
 /// Cursor position in box `to` at the same character column the
 /// cursor occupies in box `from`, clamped to the box.
-fn column_cursor(expr: &str, from: &Slot, to: &Slot, cursor: usize) -> usize {
-    let column = expr[from.start..cursor].chars().count();
-    let mut pos = to.start;
-    for (i, c) in expr[to.start..to.end].char_indices() {
-        if expr[to.start..to.start + i].chars().count() >= column {
-            break;
-        }
-        pos = to.start + i + c.len_utf8();
-    }
-    pos.min(to.end)
-}
-
 fn values_close(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Scalar(x), Value::Scalar(y)) =>
@@ -7690,8 +7873,8 @@ mod editor_tests {
         press(&mut c, &[UP]);
         assert_eq!(c.cursor, 1); // numerator end
         press(&mut c, &[DOWN]);
-        assert_eq!(c.cursor, 3); // back to denominator end
-        press(&mut c, &[RIGHT]); // exit the fraction
+        assert_eq!(c.cursor, 2); // denominator start (black-box: ▼ then 9 is 1/92)
+        press(&mut c, &[RIGHT, RIGHT]); // past the denominator, exit the fraction
         assert_eq!((c.cursor, c.exited.len()), (3, 1));
         press(&mut c, &[LEFT]); // re-enter the denominator
         assert_eq!((c.cursor, c.exited.len()), (3, 0));
@@ -7713,7 +7896,9 @@ mod editor_tests {
         assert_eq!(c.expr, "1/2+3");
         assert_eq!(c.result_text(), "7/2");
 
-        // Column-preserving numerator <-> denominator, ▶/◀ between boxes.
+        // Boundary numerator <-> denominator, ▶/◀ between boxes:
+        // ▲ lands at the numerator end, ▼ at the denominator
+        // start (black-box verified).
         let mut c = Calc::new();
         press(&mut c, &[d(1), d(2), FRAC, d(3), d(4)]); // 12/34
         press(&mut c, &[UP]);
@@ -7723,11 +7908,11 @@ mod editor_tests {
         press(&mut c, &[LEFT]);
         assert_eq!(c.cursor, 2); // numerator end again
         press(&mut c, &[DOWN]);
-        assert_eq!(c.cursor, 5); // denominator end, same column
-        press(&mut c, &[LEFT, LEFT, UP]);
-        assert_eq!(c.cursor, 0); // numerator start, same column
+        assert_eq!(c.cursor, 3); // denominator start
+        press(&mut c, &[LEFT, LEFT, LEFT]);
+        assert_eq!(c.cursor, 0); // numerator start
         press(&mut c, &[DOWN]);
-        assert_eq!(c.cursor, 3); // denominator start, same column
+        assert_eq!(c.cursor, 3); // denominator start again
     }
 
     #[test]
@@ -7831,7 +8016,9 @@ mod editor_tests {
         assert_eq!(c.expr, "1⌊1/2");
         press(&mut c, &[UP]);
         assert_eq!(c.cursor, 5); // numerator end (⌊ is 3 bytes)
-        press(&mut c, &[DOWN, RIGHT]);
+        press(&mut c, &[DOWN]);
+        assert_eq!(c.cursor, 6); // denominator start, as for a plain fraction
+        press(&mut c, &[RIGHT, RIGHT]);
         assert_eq!(c.exited.len(), 1);
 
         // Template first: SHIFT+fraction opens whole/numerator/
