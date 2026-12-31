@@ -74,5 +74,16 @@ for (const [file, label] of [
   check(`${label}: still owns the top inset`, read(file).includes("var(--osler-top-inset"));
 }
 
+// QBank's title already reserves the floating phone header and its tab
+// strip sits below it, so the nested Custom/Tracker scrollers must opt out
+// of the page-level reserve instead of adding a second header-sized band.
+const qbankHome = read("src/components/osler/qbank/home-view.tsx");
+const globals = read("src/app/globals.css");
+check(
+  "qbank custom/tracker: no second mobile-header reserve",
+  (qbankHome.match(/osler-page--below-hub-chrome/g) ?? []).length === 2 &&
+    globals.includes(".osler-page.osler-page--below-hub-chrome"),
+);
+
 console.log(failures ? `\n${failures} failed` : "\nall passed");
 process.exit(failures ? 1 : 0);

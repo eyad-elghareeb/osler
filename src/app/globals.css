@@ -2135,6 +2135,12 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   .osler-vt-content .osler-page {
     padding-top: calc(var(--osler-mobile-header-h, 105px) + 0.5rem);
   }
+  /* A scroller nested below hub chrome that already reserved the floating
+   * header (QBank title + tab strip) must not reserve it a second time:
+   * that left a header-sized blank band above Custom's Source packs. */
+  .osler-vt-content .osler-page.osler-page--below-hub-chrome {
+    padding-top: 0;
+  }
   /* The two-row header is flat on the page colour (the chosen mockup has
    * no card strip at the top), so its material is the page background
    * slightly translucent: at rest it is indistinguishable from the page,
