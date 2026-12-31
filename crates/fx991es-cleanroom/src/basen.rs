@@ -1,16 +1,32 @@
-//! BASE-N mode: DEC/HEX/BIN/OCT entry and logical operations on 32-bit
-//! two's-complement values, from public manual concepts only.
+//! BASE-N mode: DEC/HEX/BIN/OCT entry and logical operations, from
+//! public manual concepts only.
 //!
-//! - DEC displays the signed value (-2147483648..=2147483647); HEX/BIN/OCT
-//!   display the raw pattern (0..=FFFFFFFF / 32 ones / 0..=37777777777),
-//!   so DEC -1 is HEX FFFFFFFF.
-//! - A literal outside its base's range is an error, never a silent wrap.
-//! - A `d`/`h`/`b`/`o` prefix forces a literal's base (hFF, b1010, o17).
-//! - `and`/`or`/`xor`/`xnor` are infix, `Not(...)`/`Neg(...)` unary;
-//!   xnor is Not(xor), Neg is two's-complement negation (Not + 1).
+//! - Input/output ranges (manual): binary is 16-bit
+//!   (0000000000000000..0111111111111111 positive,
+//!   1000000000000000..1111111111111111 negative), the other bases
+//!   are 32-bit (DEC -2147483648..2147483647, HEX 00000000..FFFFFFFF,
+//!   OCT 00000000000..37777777777). A binary pattern is therefore
+//!   sign-extended from bit 15: BIN 1111111111111111 is DEC -1 and
+//!   HEX FFFFFFFF, and a value outside the 16-bit range cannot be
+//!   shown in BIN (Math ERROR, as the manual warns conversion may
+//!   not be possible).
+//! - Results display zero-padded to the base's width, as in the
+//!   manual examples: HEX 0000022B, BIN 0000001000101011,
+//!   OCT 00000001053. DEC is plain signed decimal.
+//! - A literal outside its base's range is an error, never a silent
+//!   wrap. Fractional input is not supported; a fractional result
+//!   is cut off (integer division truncates toward zero).
+//! - A `d`/`h`/`b`/`o` prefix forces a literal's base (hFF, b1010,
+//!   o17), whatever the current number mode.
+//! - `and`/`or`/`xor`/`xnor` are infix, `Not(...)`/`Neg(...)`
+//!   unary; xnor is Not(xor), Neg is two's-complement negation
+//!   (Not + 1). In BIN mode these operate on 16 bits (manual:
+//!   Not(1010) = 1111111111110101, Neg(101101) = 1111111111010011);
+//!   in the other modes on 32 bits.
 //! - Precedence: Not/Neg/parens, × ÷, + −, and, then or/xor/xnor
-//!   left-to-right. Arithmetic is checked 32-bit: overflow and division
-//!   by zero are Math ERROR, division truncates toward zero.
+//!   left-to-right. Arithmetic is checked: overflow of the current
+//!   mode's range (16-bit in BIN, 32-bit otherwise) and division by
+//!   zero are Math ERROR.
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Base { Dec, Hex, Bin, Oct }
@@ -30,7 +46,7 @@ impl Base {
     }
     /// Most digits a literal may carry (sign excluded).
     fn max_digits(self) -> usize {
-        match self { Base::Dec => 10, Base::Hex => 8, Base::Bin => 32, Base::Oct => 11 }
+        match self { Base::Dec => 10, Base::Hex => 8, Base::Bin => 16, Base::Oct => 11 }
     }
     /// Whether `c` may be typed as a digit in this base.
     pub fn accepts(self, c: char) -> bool { c.to_digit(self.radix()).is_some() }
@@ -84,37 +100,62 @@ fn parse_digits(digits: &str, base: Base) -> Result<u32, String> {
         value = value * base.radix() as u64 + d;
         if value > u32::MAX as u64 { return Err("Math ERROR".into()); }
     }
+    // Binary patterns are 16-bit two's complement, sign-extended.
+    if base == Base::Bin && value >= 0x8000 {
+        return Ok((value as u32) | 0xFFFF_0000);
+    }
     Ok(value as u32)
 }
 
-/// Display a 32-bit pattern as the calculator shows it in `base`:
-/// DEC signed, HEX uppercase, no leading zeros (zero is "0").
+/// Whether `bits` can be shown in `base` at all: BIN holds only
+/// the 16-bit signed range, the other bases the full 32 bits.
+pub fn fits(bits: u32, base: Base) -> bool {
+    base != Base::Bin || (-32768..=32767).contains(&(bits as i32))
+}
+
+/// Display a value's pattern as the calculator shows it in `base`:
+/// DEC signed, HEX/BIN/OCT zero-padded to 8/16/11 digits (BIN
+/// shows the low 16 bits; callers check [`fits`] first).
 pub fn format_value(bits: u32, base: Base) -> String {
     match base {
         Base::Dec => format!("{}", bits as i32),
-        Base::Hex => format!("{bits:X}"),
-        Base::Bin => format!("{bits:b}"),
-        Base::Oct => format!("{bits:o}"),
+        Base::Hex => format!("{bits:08X}"),
+        Base::Bin => format!("{:016b}", bits & 0xFFFF),
+        Base::Oct => format!("{bits:011o}"),
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LogicalOp { And, Or, Xor, Xnor }
 impl LogicalOp {
-    pub fn apply(self, a: u32, b: u32) -> u32 {
+    /// xnor complements only the current mode's width (16 bits in
+    /// BIN, 32 otherwise).
+    pub fn apply_in(self, a: u32, b: u32, base: Base) -> u32 {
         match self {
             LogicalOp::And => a & b,
             LogicalOp::Or => a | b,
             LogicalOp::Xor => a ^ b,
-            LogicalOp::Xnor => !(a ^ b),
+            LogicalOp::Xnor => not_in(a ^ b, base),
         }
     }
 }
 
-/// Bitwise complement over all 32 bits.
-pub fn not(a: u32) -> u32 { !a }
+/// Sign-extend a 16-bit pattern to 32 bits.
+fn sign_extend16(v: u32) -> u32 {
+    if v & 0x8000 != 0 { (v & 0xFFFF) | 0xFFFF_0000 } else { v & 0xFFFF }
+}
+
+/// Complement over the current mode's width.
+pub fn not_in(a: u32, base: Base) -> u32 {
+    if base == Base::Bin { sign_extend16(!a) } else { !a }
+}
 /// Two's-complement negation; Neg(-2147483648) wraps to itself.
 pub fn neg(a: u32) -> u32 { a.wrapping_neg() }
+/// Negation over the current mode's width; in BIN, Neg of the
+/// 16-bit minimum wraps to itself, as Neg(-2147483648) does in DEC.
+pub fn neg_in(a: u32, base: Base) -> u32 {
+    if base == Base::Bin { sign_extend16(a.wrapping_neg()) } else { a.wrapping_neg() }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 enum Tok {
@@ -189,7 +230,7 @@ fn num_token(literal: &str, base: Base) -> Result<Tok, String> {
     }
 }
 
-struct P { toks: Vec<Tok>, pos: usize, ans: u32 }
+struct P { toks: Vec<Tok>, pos: usize, ans: u32, base: Base }
 impl P {
     fn peek(&self) -> Option<&Tok> { self.toks.get(self.pos) }
     fn bump(&mut self) -> Option<Tok> {
@@ -204,7 +245,7 @@ impl P {
             self.peek().cloned()
         {
             self.bump();
-            v = op.apply(v, self.and()?);
+            v = op.apply_in(v, self.and()?, self.base);
         }
         Ok(v)
     }
@@ -212,7 +253,7 @@ impl P {
         let mut v = self.add()?;
         while matches!(self.peek(), Some(Tok::Op(LogicalOp::And))) {
             self.bump();
-            v = LogicalOp::And.apply(v, self.add()?);
+                v = LogicalOp::And.apply_in(v, self.add()?, self.base);
         }
         Ok(v)
     }
@@ -221,10 +262,10 @@ impl P {
         loop {
             if matches!(self.peek(), Some(Tok::Plus)) {
                 self.bump();
-                v = checked(v, self.mul()?, i32::checked_add)?;
+                let r = self.mul()?; v = checked(v, r, i32::checked_add, self.base)?;
             } else if matches!(self.peek(), Some(Tok::Minus)) {
                 self.bump();
-                v = checked(v, self.mul()?, i32::checked_sub)?;
+                let r = self.mul()?; v = checked(v, r, i32::checked_sub, self.base)?;
             } else { break; }
         }
         Ok(v)
@@ -234,20 +275,22 @@ impl P {
         loop {
             if matches!(self.peek(), Some(Tok::Mul)) {
                 self.bump();
-                v = checked(v, self.unary()?, i32::checked_mul)?;
+                let r = self.unary()?; v = checked(v, r, i32::checked_mul, self.base)?;
             } else if matches!(self.peek(), Some(Tok::Div)) {
                 self.bump();
                 let d = self.unary()? as i32;
                 if d == 0 { return Err("Math ERROR".into()); }
-                v = (v as i32).checked_div(d).ok_or("Math ERROR")? as u32;
+                let q = (v as i32).checked_div(d).ok_or("Math ERROR")? as u32;
+                if !fits(q, self.base) { return Err("Math ERROR".into()); }
+                v = q;
             } else { break; }
         }
         Ok(v)
     }
     fn unary(&mut self) -> Result<u32, String> {
         match self.bump() {
-            Some(Tok::Not) => Ok(not(self.call_operand()?)),
-            Some(Tok::Neg) => Ok(neg(self.call_operand()?)),
+            Some(Tok::Not) => Ok(not_in(self.call_operand()?, self.base)),
+            Some(Tok::Neg) => Ok(neg_in(self.call_operand()?, self.base)),
             Some(Tok::Minus) => {
                 // -2147483648: the flagged magnitude is legal only here.
                 if let Some(Tok::Num(v, true)) = self.peek().cloned() {
@@ -286,8 +329,13 @@ impl P {
     }
 }
 
-fn checked(a: u32, b: u32, op: fn(i32, i32) -> Option<i32>) -> Result<u32, String> {
-    op(a as i32, b as i32).map(|v| v as u32).ok_or_else(|| "Math ERROR".into())
+/// Checked arithmetic in the current mode's range: a BIN result
+/// outside -32768..=32767 is a Math ERROR, not a silent wrap.
+fn checked(a: u32, b: u32, op: fn(i32, i32) -> Option<i32>, base: Base)
+    -> Result<u32, String>
+{
+    let v = op(a as i32, b as i32).ok_or("Math ERROR")? as u32;
+    if fits(v, base) { Ok(v) } else { Err("Math ERROR".into()) }
 }
 
 /// Evaluate a BASE-N expression in `base`; `ans` is the previous
@@ -295,9 +343,12 @@ fn checked(a: u32, b: u32, op: fn(i32, i32) -> Option<i32>) -> Result<u32, Strin
 pub fn eval(expr: &str, base: Base, ans: u32) -> Result<u32, String> {
     let toks = tokenize(expr, base)?;
     if toks.is_empty() { return Err("Syntax ERROR".into()); }
-    let mut p = P { toks, pos: 0, ans };
+    let mut p = P { toks, pos: 0, ans, base };
     let v = p.expr()?;
     if p.pos != p.toks.len() { return Err("Syntax ERROR".into()); }
+    // A lone prefixed literal (hFFFFFFFF in BIN mode) or Ans can
+    // still land outside the current mode's display range.
+    if !fits(v, base) { return Err("Math ERROR".into()); }
     Ok(v)
 }
 
@@ -313,8 +364,10 @@ mod tests {
         assert_eq!(parse_literal("1FFFFFFFF", Base::Hex), Err("Math ERROR".into()));
         assert_eq!(parse_literal("FG", Base::Hex), Err("Syntax ERROR".into()));
         assert_eq!(parse_literal("1010", Base::Bin), Ok(10));
-        assert_eq!(parse_literal(&"1".repeat(32), Base::Bin), Ok(u32::MAX));
-        assert_eq!(parse_literal(&"1".repeat(33), Base::Bin), Err("Math ERROR".into()));
+        // Binary is 16-bit: all-ones is -1, sign-extended.
+        assert_eq!(parse_literal(&"1".repeat(16), Base::Bin), Ok(u32::MAX));
+        assert_eq!(parse_literal("1000000000000000", Base::Bin), Ok(0xFFFF_8000));
+        assert_eq!(parse_literal(&"1".repeat(17), Base::Bin), Err("Math ERROR".into()));
         assert_eq!(parse_literal("102", Base::Bin), Err("Syntax ERROR".into()));
         assert_eq!(parse_literal("37777777777", Base::Oct), Ok(u32::MAX));
         assert_eq!(parse_literal("40000000000", Base::Oct), Err("Math ERROR".into()));
@@ -329,10 +382,17 @@ mod tests {
         assert_eq!(parse_literal("-1", Base::Hex), Err("Syntax ERROR".into()));
         assert_eq!(format_value(u32::MAX, Base::Dec), "-1");
         assert_eq!(format_value(u32::MAX, Base::Hex), "FFFFFFFF");
-        assert_eq!(format_value(u32::MAX, Base::Bin), "1".repeat(32));
+        assert_eq!(format_value(u32::MAX, Base::Bin), "1".repeat(16));
         assert_eq!(format_value(u32::MAX, Base::Oct), "37777777777");
-        assert_eq!(format_value(0, Base::Hex), "0");
+        // Manual examples: zero-padded to the base's width.
+        assert_eq!(format_value(555, Base::Hex), "0000022B");
+        assert_eq!(format_value(555, Base::Bin), "0000001000101011");
+        assert_eq!(format_value(555, Base::Oct), "00000001053");
+        assert_eq!(format_value(0, Base::Hex), "00000000");
         assert_eq!(format_value(0xDEAD_BEEF, Base::Hex), "DEADBEEF");
+        assert!(fits(32767, Base::Bin) && fits(0xFFFF_8000, Base::Bin));
+        assert!(!fits(32768, Base::Bin) && !fits(0xFFFF_7FFF, Base::Bin));
+        assert!(fits(u32::MAX, Base::Hex));
     }
 
     #[test]
@@ -352,7 +412,24 @@ mod tests {
         assert_eq!(ev("FF or 0F", Base::Hex), Ok(0xFF));
         assert_eq!(ev("FF xor 0F", Base::Hex), Ok(0xF0));
         assert_eq!(ev("FF xnor FF", Base::Hex), Ok(u32::MAX));
+        // Manual BIN examples: 16-bit complement/negation/xnor.
         assert_eq!(ev("1010 and 1100", Base::Bin), Ok(0b1000));
+        assert_eq!(ev("1011 or 11010", Base::Bin), Ok(0b11011));
+        assert_eq!(ev("1010 xor 1100", Base::Bin), Ok(0b110));
+        assert_eq!(format_value(ev("1111 xnor 101", Base::Bin).unwrap(), Base::Bin),
+                   "1111111111110101");
+        assert_eq!(format_value(ev("Not(1010)", Base::Bin).unwrap(), Base::Bin),
+                   "1111111111110101");
+        assert_eq!(format_value(ev("Neg(101101)", Base::Bin).unwrap(), Base::Bin),
+                   "1111111111010011");
+        // ...and those are the negative values they look like.
+        assert_eq!(ev("Not(1010)", Base::Bin), Ok((-11i32) as u32));
+        assert_eq!(ev("Neg(101101)", Base::Bin), Ok((-45i32) as u32));
+        // BIN arithmetic overflow and unconvertible results error.
+        assert_eq!(ev("111111111111111+1", Base::Bin), Err("Math ERROR".into()));
+        assert_eq!(ev("hFFFFFFFF", Base::Bin), Ok(u32::MAX)); // -1 fits
+        assert_eq!(ev("h00010000", Base::Bin), Err("Math ERROR".into()));
+        assert_eq!(ev("11+1", Base::Bin), Ok(0b100));
         assert_eq!(ev("17 or 20", Base::Oct), Ok(0o37));
         assert_eq!(ev("Not(0)", Base::Hex), Ok(u32::MAX));
         assert_eq!(ev("Not(FF) and FF", Base::Hex), Ok(0));
@@ -360,7 +437,7 @@ mod tests {
         assert_eq!(ev("Neg(FFFFFFFF)", Base::Hex), Ok(1));
         assert_eq!(ev("Neg(Not(0))", Base::Dec), Ok(1));
         for x in [0, 1, 0x7FFF_FFFF, 0x8000_0000, u32::MAX, 0xDEAD_BEEF] {
-            assert_eq!(neg(x), not(x).wrapping_add(1));
+            assert_eq!(neg(x), not_in(x, Base::Dec).wrapping_add(1));
         }
     }
 
