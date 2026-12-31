@@ -85,7 +85,76 @@ Draw-and-hold snaps a freehand loop to a clean shape.
 
 | Plugins & Anki export | AI settings |
 |---|---|
-| <img alt="Settings: plugins and Anki export with download and AnkiConnect options" src="docs/assets/screenshots/desktop/settings-plugins-en-1280.webp" width="500"> | <img alt="Settings: AI assistant provider, model and grading options" src="docs/assets/screenshots/desktop/settings-ai-en-1280.webp" width="500"> |
+| <img alt="Settings: plugins marketplace with official plugin cards, sources and Anki export" src="docs/assets/screenshots/desktop/settings-plugins-en-1280.webp" width="500"> | <img alt="Settings: AI assistant provider, model and grading options" src="docs/assets/screenshots/desktop/settings-ai-en-1280.webp" width="500"> |
+
+### Plugins
+
+Plugins are per student: the super admin decides whether they are allowed
+at all, then each student installs only what they want from
+**Settings → Plugins**. The marketplace shows compact cards; tapping one
+opens its full details — description, every permission, declared network
+domains, trust, version and settings — before anything is installed.
+Off-by-default plugins load nothing until installed, updates that grow
+permissions ask again, and uninstalling deletes the plugin's data after a
+warning. Community plugins are declarative `manifest.json` packages (no
+plugin code runs in Osler or on the server), installed from a local ZIP by
+drag-and-drop or from a GitHub source; official plugins live in the same
+one-folder-per-plugin structure under [`plugins/`](plugins/README.md) and
+go through the same validator, consent and settings system.
+
+<img alt="Plugins marketplace in Settings: compact cards for the official plugins with installed state, off-by-default badges and permission counts" src="docs/assets/screenshots/desktop/plugins-marketplace-en-1280.webp" width="1024">
+
+| Plugin details & permissions | Scientific calculator |
+|---|---|
+| <img alt="Scientific calculator plugin detail modal listing its permissions, surfaces and settings" src="docs/assets/screenshots/desktop/plugin-detail-en-1280.webp" width="500"> | <img alt="Scientific calculator plugin page showing the clean-room fx-991ES PLUS body, ready to use with no firmware file" src="docs/assets/screenshots/desktop/plugin-calculator-en-1280.webp" width="500"> |
+
+| Pomodoro timer | Spotlight search |
+|---|---|
+| <img alt="Pomodoro focus timer floating over the dashboard at 25:00" src="docs/assets/screenshots/desktop/plugin-pomodoro-en-1280.webp" width="500"> | <img alt="Spotlight floating search bar with heart failure results from the Osler index" src="docs/assets/screenshots/desktop/plugin-spotlight-en-1280.webp" width="500"> |
+
+| Notion library | Drawing pages (Excalidraw) |
+|---|---|
+| <img alt="Notion articles listed in the library sidebar beside the bookmarks, with the article library alongside" src="docs/assets/screenshots/desktop/plugin-notion-library-en-1280.webp" width="500"> | <img alt="Excalidraw drawing page inside Notes with its toolbar and a drawn ellipse on the canvas" src="docs/assets/screenshots/desktop/plugin-excalidraw-en-1280.webp" width="500"> |
+
+| Google Translate | Voice dictation (tinyASR) |
+|---|---|
+| <img alt="Context menu over selected text offering Translate with Google beside Copy and the calculator" src="docs/assets/screenshots/desktop/plugin-google-translate-en-1280.webp" width="500"> | <img alt="Written-answer field with a Dictate by voice (on-device) button under the response box" src="docs/assets/screenshots/desktop/plugin-voice-dictation-en-1280.webp" width="500"> |
+
+| Anki export | Webhooks |
+|---|---|
+| <img alt="Anki setup plugin page explaining AnkiConnect on desktop and .apkg downloads on mobile" src="docs/assets/screenshots/desktop/plugin-anki-en-1280.webp" width="500"> | <img alt="Webhooks plugin page explaining HMAC-signed deliveries and replay from Settings" src="docs/assets/screenshots/desktop/plugin-webhooks-en-1280.webp" width="500"> |
+
+| Graphing calculator (Upsilon) | |
+|---|---|
+| <img alt="Graphing calculator plugin page in the Osler shell asking for your own Upsilon epsilon.js, which stays in your browser" src="docs/assets/screenshots/desktop/plugin-upsilon-en-1280.webp" width="500"> | |
+
+The two default-installed plugins are shown above: the **UrWorld player**
+(including its NBME theme, under Question bank) and the **Study tracker**
+(under Notes, study tracker and plan). Both can be disabled per student —
+sessions then fall back to the built-in Osler player, which always runs
+official exams.
+
+| Official plugin | Default | What it does |
+|---|---|---|
+| UrWorld player (`osler.urworld`) | Installed | Classic exam-style quiz player with its NBME theme, built on Osler's shared quiz core — the core records answers and results, the player only displays. Anyone can build an alternative player or quiz theme on the same core; the student picks in test settings. |
+| Study tracker (`osler.study-tracker`) | Installed | Boards and planning linked to the curriculum. Its data lives in the plugin; it reads study progress only with permission. Alternative trackers can be built on the same surfaces. |
+| Anki export (`osler.anki`) | Off | Send questions and flashcards to Anki Desktop through local AnkiConnect, or download an `.apkg` for mobile. Setup instructions, including the AnkiConnect download, are in Settings → Plugins and in the export dialog. |
+| Webhooks (`osler.webhooks`) | Off | Send signed Osler events (HMAC-SHA256 over `timestamp.rawBody`) to your own service — n8n, a bot you host, a script — with replay from Settings. |
+| Pomodoro timer (`osler.pomodoro`) | Off | Floating focus timer that stays with you while you study; durations are yours to set, separate from the study tracker. |
+| Drawing pages (`osler.excalidraw`) | Off | Sketch pages inside Notes, beside text notes in the same folders. Autosaves to your account (1 MiB total for all drawings, no images or embeds); uninstalling deletes the drawings. |
+| Scientific calculator (`osler.calculator`) | Off | fx-991ES PLUS as a page and a floating widget in QBank and Notes, including exams, with a cover-reference panel (constants, conversions, shortcuts). Clean-room reimplementation (Rust → WebAssembly) written from observable behaviour — no firmware file is needed, bundled, loaded or stored; see [`plugins/calculator/FIRMWARE.md`](plugins/calculator/FIRMWARE.md). |
+| Notion library (`osler.notion-library`) | Off | Link published Notion pages and read them as articles in the Library (and from QBank), beside your bookmarks. Only published pages work; links are stored in your account's plugin data. |
+| Google Translate (`osler.google-translate`) | Off | Translate selected text from the context menu. The selection is sent to Google only after you tap the item and confirm; it hides under paid-content copy protection. |
+| Voice dictation (`osler.voice-dictation`) | Off | Dictate written answers by voice, recognised on your device with tinyASR. Nothing loads until you install it and tap the microphone; the ~31 MB speech model downloads once and is cached, and audio never leaves the device. |
+| Spotlight search (`osler.spotlight`) | Off | Floating Spotlight-style search above everything (Ctrl/⌘+K): the full Osler index plus quick actions, loaded lazily only when opened. |
+| Graphing calculator (`osler.upsilon`) | Off | Full Upsilon graphing calculator as a page and floating widget. Osler provides the shell and body; you supply only your own `epsilon.js` once in the plugin settings (a `simulator.zip` works too) — Osler does not bundle or upload it, it stays in your browser, runs isolated from your account, and is deleted on uninstall; see [`plugins/upsilon/PACKAGE.md`](plugins/upsilon/PACKAGE.md). |
+
+Making your own: start with **[`docs/plugin-authoring.md`](docs/plugin-authoring.md)**
+(step-by-step, templates per surface — pages, navigation, search,
+context-menu actions, dashboard cards, quiz themes, settings, progress
+read/write, signed webhooks), the contract in
+[`docs/plugins.md`](docs/plugins.md), and the copyable example in
+[`plugins/sample/`](plugins/sample/).
 
 ### Admin: cohort workspace
 
@@ -128,7 +197,7 @@ More detail: [full capability list](docs/overview.md) ·
 - **Sync your way** — cloud accounts (password or Google) on a Worker, plus WebRTC peer-to-peer and file backups.
 - **Native-app feel** — offline content, haptics, slide transitions, safe-area layout, wake lock.
 - **Yours to brand** — one `osler.config.json` controls identity, engines, themes and defaults; the desktop app automates setup and updates.
-- **Plugins anyone can make** — a declarative `manifest.json` (no plugin code runs in Osler) can add pages, navigation, search entries, context-menu actions, a dashboard card, a quiz-player theme, settings, progress read/write and signed webhooks, per student with explicit consent. Install from a local ZIP by drag-and-drop or from a GitHub source. Start here: **[`docs/plugin-authoring.md`](docs/plugin-authoring.md)** (step-by-step, templates per surface); contract: [`docs/plugins.md`](docs/plugins.md).
+- **Plugins anyone can make** — a declarative `manifest.json` (no plugin code runs in Osler) can add pages, navigation, search entries, context-menu actions, a dashboard card, a quiz-player theme, settings, progress read/write and signed webhooks, per student with explicit consent. Install from a local ZIP by drag-and-drop or from a GitHub source. The official set (UrWorld player, study tracker, calculator, Pomodoro, Excalidraw, Notion library, Google Translate, voice dictation, Spotlight, Anki export, webhooks) is documented with screenshots in [Plugins](#plugins) above; start making your own at **[`docs/plugin-authoring.md`](docs/plugin-authoring.md)**.
 
 Full capability list: [`docs/overview.md`](docs/overview.md). Screenshots and showcase assets: [`docs/assets/`](docs/assets/README.md).
 
