@@ -262,6 +262,12 @@ pub struct Calc {
     /// Ran#/RanInt# sequence state. AC and mode changes leave it
     /// alone; `reset` (CLR All, a fresh calculator) reseeds it.
     rng: Cell<u64>,
+    /// Instructions since the last key press, for the text
+    /// cursor blink: the ROM toggles the cursor every 20k
+    /// instructions (black-box measured on the fraction
+    /// numerator cursor). A press restarts the canonical phase
+    /// the recorded frames were captured in.
+    blink_ticks: u64,
 }
 
 impl Default for Calc { fn default() -> Self { Self::new() } }
@@ -289,7 +295,7 @@ impl Calc {
             ineq_degree: 2, ineq_rel: Rel::Gt, ineq_coeffs: Vec::new(),
             ineq_pos: 0, ineq_input: String::new(), ineq_armed: false, ineq_return_editor: false,
             dist_kind: 1, dist_vals: dist_defaults(1), dist_pos: 0, dist_list_mode: false, dist_list: Vec::new(), dist_list_results: Vec::new(), dist_list_pos: 0, dist_list_scroll: 0, dist_list_input: String::new(),
-            base: 10, base_prefix: false, pending_solve: None, solve_queue: Vec::new(), pending_calc: None, calc_queue: Vec::new(), pending_stmts: Vec::new(), verify: false, rng: Cell::new(RNG_SEED),
+            base: 10, base_prefix: false, pending_solve: None, solve_queue: Vec::new(), pending_calc: None, calc_queue: Vec::new(), pending_stmts: Vec::new(), verify: false, rng: Cell::new(RNG_SEED), blink_ticks: 0,
         }
     }
     pub fn reset(&mut self) { *self = Self::new(); }
@@ -311,6 +317,7 @@ impl Calc {
     /// Advance emulated time (the host's fx_run). TABLE generation
     /// shows AC Break until enough ticks pass, then the table.
     pub fn run_ticks(&mut self, instructions: u32) {
+        self.blink_ticks = self.blink_ticks.wrapping_add(instructions as u64);
         if self.table_break > 0 {
             self.table_break = self.table_break.saturating_sub(instructions);
         }
@@ -2256,6 +2263,7 @@ impl Calc {
     }
 
     pub fn press(&mut self, code: u32) {
+        self.blink_ticks = 0;
         // ON / AC from anywhere
         if code == 255 { self.screen = Screen::Expr; self.expr.clear(); self.cursor = 0; self.overwrite = false; self.exited.clear(); self.clear_result(); self.const_conv_first = None; self.editor_input.clear(); self.return_editor = None; self.eqn_input.clear(); self.eqn_armed = false; self.eqn_return_editor = false; self.menu_return = None; self.table_break = 0; self.shift = false; self.alpha = false; return; }
         // hyp opens its menu (1:sinh 2:cosh 3:tanh 4:sinh⁻¹
@@ -5499,6 +5507,7 @@ impl Calc {
                 // literal token there, not the COMP bar template
                 // (recorded vector/017, vector/023).
                 matches!(self.mode, Mode::Matrix | Mode::Vector),
+                (self.blink_ticks / 20_000) % 2 == 1,
             ) {
                 if self.mode == Mode::BaseN {
                     // Dec/Hex/Bin/Oct label above the result line.

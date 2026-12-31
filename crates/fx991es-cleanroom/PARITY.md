@@ -1412,3 +1412,19 @@ ALPHA+digit in numerator 110 -> 5, derivative in numerator
 blink-phase/claim box at the capture instant. Frame corpus
 stays 665/665 exact. WASM rebuilt under its content-hashed
 name (sha256 aa5bd94ad593…).
+
+## Fraction text cursor blink (2026-12-31)
+
+The small (6-row) slot cursor — fraction numerator/denominator
+and exponent — was never drawn: only the canonical recorded
+phase existed, where it is off. Black-box ROM measurement: the
+cursor toggles every 20k instructions (numerator cursor after
+fraction+1 is the 2x6 bar at x=7..8, y=1..6). The clean-room
+now advances blink ticks in `fx_run`, a key press restarts the
+canonical phase (so the 665/665 recorded corpus is unchanged),
+and half a period later the phases swap: the fraction text
+cursor shows and the full-height cursor is off. Side-by-side
+against the ROM in both phases — empty numerator, numerator 1,
+empty denominator, denominator 2, 1/2, mixed, power, plain,
+empty root, integral — every frame exact, dot diff 0. WASM
+rebuilt under its content-hashed name (sha256 2269254fb4e7…).
