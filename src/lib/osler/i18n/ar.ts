@@ -3355,7 +3355,7 @@ export const ar = {
     "notionLib.remove": "شيل",
     "notionLib.openInNotion": "افتح في Notion",
     "notionLib.back": "ارجع للمكتبة",
-    "notionLib.loadFailed": "صفحة Notion دي ما حملتش. ممكن النشر اتلغى أو اللينك خاص. افتحها في Notion للتأكد.",
+    "notionLib.loading": "بنحمّل صفحة Notion…",
     "notionLib.settingsHint": "صفحاتك المرتبطة موجودة ورا أيقونة Notion جنب العلامات المرجعية في المكتبة. ضيف وشيل من هناك.",
     "gtranslate.title": "ترجمة Google",
     "gtranslate.menu": "ترجم بـ Google",

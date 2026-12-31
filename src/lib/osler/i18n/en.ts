@@ -3363,7 +3363,7 @@ export const en = {
     "notionLib.remove": "Remove",
     "notionLib.openInNotion": "Open in Notion",
     "notionLib.back": "Back to Library",
-    "notionLib.loadFailed": "This Notion page did not load. It may have been unpublished, or the link is private. Open it in Notion to check.",
+    "notionLib.loading": "Loading Notion page…",
     "notionLib.settingsHint": "Your linked pages live behind the Notion icon next to Bookmarks in the Library. Add and remove them there.",
     "gtranslate.title": "Google Translate",
     "gtranslate.menu": "Translate with Google",

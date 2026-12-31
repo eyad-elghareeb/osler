@@ -290,7 +290,16 @@ export function NotionLibraryPage({ variant, onOpenArticle, activeId, onCloseArt
 export function NotionReader({ link, onClose }: { link: NotionLink; onClose: () => void }) {
   const { t } = useI18n();
   const [frameLoaded, setFrameLoaded] = React.useState(false);
-  React.useEffect(() => { setFrameLoaded(false); }, [link.id]);
+  React.useEffect(() => {
+    setFrameLoaded(false);
+    // A cross-origin frame gives no reliable failure signal: its load
+    // event can be missed (cached/lazy frames) while the page is visibly
+    // rendered, and it also fires for many error pages. Never claim the
+    // page failed to load from that alone — show a brief loading hint,
+    // then get out of the way. "Open in Notion" stays in the header.
+    const timer = window.setTimeout(() => setFrameLoaded(true), 8000);
+    return () => window.clearTimeout(timer);
+  }, [link.id]);
   useEscapeLayer(true, () => { onClose(); return true; });
   return (
     <div className="flex h-full min-h-0 w-full flex-1 flex-col bg-background" aria-label={link.title}>
@@ -307,7 +316,10 @@ export function NotionReader({ link, onClose }: { link: NotionLink; onClose: () 
         </Button>
       </header>
       {!frameLoaded ? (
-        <p className="p-4 text-sm text-muted-foreground">{t("notionLib.loadFailed")}</p>
+        <p role="status" className="flex shrink-0 items-center gap-2 px-4 py-2 text-sm text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+          {t("notionLib.loading")}
+        </p>
       ) : null}
       {/* frame-sandbox-exempt: published Notion embed needs its own
           origin to render; URL is validated to *.notion.site/ebd/<id>,
