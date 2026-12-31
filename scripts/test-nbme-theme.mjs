@@ -94,6 +94,11 @@ check(
   "panel interface switch stays behind the exam lock",
   /locked\("interfaceMode"\)/.test(panel),
 );
+check(
+  "panel hides the whole Test interface section when no other player is enabled",
+  /hasAlternativeInterface =\s*pluginSurfaces\.enabledPluginIds === null \|\|\s*pluginSurfaces\.enabledPluginIds\.includes\("osler\.urworld"\) \|\|\s*pluginSurfaces\.quizThemes\.length > 0/.test(panel) &&
+    /\{!locked\("interfaceMode"\) && hasAlternativeInterface && \(/.test(panel),
+);
 
 // ── Exam lock + end flow ────────────────────────────────────────────────────
 const examSettings = read("src/lib/osler/exam-settings.ts");

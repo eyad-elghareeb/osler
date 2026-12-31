@@ -126,6 +126,15 @@ export function QuizSettingsPanel({
       : "bg-card text-foreground border-border";
 
   const isSplitMode = settings.explanationMode === "split";
+  // With no other player enabled (UrWorld off and no plugin quiz theme),
+  // the Test interface section would offer only Osler — the player the
+  // student is already in — so it disappears entirely. `null` means the
+  // plugin state has not loaded yet; keep the section then, matching the
+  // entries below, rather than flashing it in once the state lands.
+  const hasAlternativeInterface =
+    pluginSurfaces.enabledPluginIds === null ||
+    pluginSurfaces.enabledPluginIds.includes("osler.urworld") ||
+    pluginSurfaces.quizThemes.length > 0;
 
   const content = (
     <div className="flex flex-col h-full bg-card text-foreground">
@@ -213,7 +222,7 @@ export function QuizSettingsPanel({
         {/* Test interface: standard Osler view, the UrWorld runner, or the
             NBME theme inside that runner. Locked during a timed attempt:
             it swaps the mounted runner. */}
-        {!locked("interfaceMode") && (
+        {!locked("interfaceMode") && hasAlternativeInterface && (
         <div data-walkthrough="quiz-settings-interface">
           <Section
             icon={LayoutTemplate}
