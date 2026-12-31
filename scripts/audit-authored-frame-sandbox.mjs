@@ -9,7 +9,9 @@
  *
  *   1. the shared AUTHORED_FRAME_SANDBOX value never pairs the two tokens;
  *   2. no component hardcodes its own sandbox string;
- *   3. every `srcDoc` iframe carries that shared sandbox;
+ *   3. every `srcDoc` iframe carries that shared sandbox, unless exempt
+ *      with a stricter literal `sandbox="allow-scripts"` (student-supplied
+ *      simulator code: no popups/forms/modals either);
  *   4. every `src` iframe does too, unless a `frame-sandbox-exempt: <reason>`
  *      comment sits right above it (third-party players, the user's own PDF).
  */
@@ -63,7 +65,7 @@ for (const path of [...walk("src"), ...walk("plugins")]) {
     const isSrc = /\ssrc=/.test(body);
     if (!isSrcDoc && !isSrc) continue;
     const exempt = src.slice(Math.max(0, match.index - 40), match.index).includes("@@EXEMPT@@");
-    if (exempt && !isSrcDoc) continue;
+    if (exempt && (!isSrcDoc || body.includes('sandbox="allow-scripts"'))) continue;
     if (!body.includes("sandbox={AUTHORED_FRAME_SANDBOX}")) {
       const line = src.slice(0, match.index).split("\n").length;
       failures.push(`${path}:${line}: ${isSrcDoc ? "srcDoc" : "src"} iframe does not use AUTHORED_FRAME_SANDBOX`);
