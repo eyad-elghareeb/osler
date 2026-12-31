@@ -214,6 +214,31 @@ impl Decimal15 {
         Self { neg: false, ..self }
     }
 
+    /// Multiply by 10^delta exactly (exponent shift only, no
+    /// rounding): overflow past 10^99 is a Math ERROR, underflow
+    /// below 1×10^-99 flushes to zero. Used to scale complex
+    /// division / modulus operands into a safe range before
+    /// squaring them.
+    pub fn scaled_pow10(self, delta: i32) -> Result<Self, String> {
+        if self.is_zero() {
+            return Ok(Self::zero());
+        }
+        let exp = self.exp + delta;
+        if exp > MAX_EXP {
+            return Err(MATH_ERROR.into());
+        }
+        if exp < MIN_EXP {
+            return Ok(Self::zero());
+        }
+        Ok(Self { exp, ..self })
+    }
+
+    /// Whether the value is a whole number (no fractional part in
+    /// its 15 digits).
+    pub fn is_integer(&self) -> bool {
+        self.trunc_int() == *self
+    }
+
     /// Magnitude comparison: -1, 0 or 1 as |self| is below, equal
     /// to or above |other|.
     fn cmp_mag(&self, other: &Self) -> std::cmp::Ordering {

@@ -4,34 +4,196 @@ use std::collections::BTreeMap;
 use crate::decimal::Decimal15;
 
 /// A scalar value. `re`/`im` remain the working representation for
-/// complex and transcendental functions, while `dec` carries the
-/// exact 15-digit decimal value of a real scalar (literals, Ans and
-/// variables, and every real + - × ÷ result), so chained
-/// calculations keep all 15 internal digits instead of the binary
-/// float's approximation of them. `dec` is None for a genuinely
-/// complex value or one outside the ±99 exponent range.
+/// transcendental functions, while `dec`/`dec_im` carry the exact
+/// 15-digit decimal pair (real and imaginary components) of a
+/// scalar — literals, Ans and variables, and every + − × ÷ result,
+/// real or complex — so chained calculations (Ans above all) keep
+/// all 15 internal digits per component instead of the binary
+/// float's approximation of them. The pair is None only for a
+/// component outside the ±99 exponent range; a value that arrived
+/// through a transcendental function carries the 15-digit decimal
+/// nearest its float components, exactly as a real result does.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Cx { pub re: f64, pub im: f64, pub dec: Option<Decimal15> }
+pub struct Cx {
+    pub re: f64,
+    pub im: f64,
+    pub dec: Option<Decimal15>,
+    pub dec_im: Option<Decimal15>,
+}
 impl Cx {
-    pub fn r(re: f64) -> Self { Self { re, im: 0.0, dec: Decimal15::from_f64(re).ok() } }
+    pub fn r(re: f64) -> Self {
+        let dec = Decimal15::from_f64(re).ok();
+        Self { re, im: 0.0, dec, dec_im: dec.map(|_| Decimal15::zero()) }
+    }
+    /// A value from float components (transcendentals, EQN roots):
+    /// each component is rounded to its nearest 15-digit decimal,
+    /// and a component that is only float dust relative to the
+    /// other (sin(180°) ≈ 1.2×10^-16 next to −1) snaps to zero, as
+    /// the device's decimal trig returns exact zeros there. Values
+    /// typed or computed in decimal never pass through here, so a
+    /// genuine 1+10^-16i keeps its imaginary part.
     pub fn new(re: f64, im: f64) -> Self {
-        Self { re, im, dec: if im == 0.0 { Decimal15::from_f64(re).ok() } else { None } }
+        let mag = re.abs().max(im.abs());
+        let snap = |x: f64| if mag > 0.0 && x.abs() <= mag * 1e-15 { 0.0 } else { x };
+        let (re, im) = (snap(re), snap(im));
+        match (Decimal15::from_f64(re), Decimal15::from_f64(im)) {
+            (Ok(d), Ok(di)) => Self::from_decimals(d, di),
+            _ => Self { re, im, dec: None, dec_im: None },
+        }
     }
     pub fn from_decimal(dec: Decimal15) -> Self {
-        Self { re: dec.to_f64(), im: 0.0, dec: Some(dec) }
+        Self::from_decimals(dec, Decimal15::zero())
+    }
+    pub fn from_decimals(re: Decimal15, im: Decimal15) -> Self {
+        Self { re: re.to_f64(), im: im.to_f64(), dec: Some(re), dec_im: Some(im) }
     }
     /// The 15-digit decimal value of a real scalar, if it has one.
     pub fn decimal(self) -> Option<Decimal15> {
         if self.im != 0.0 { return None; }
         self.dec.or_else(|| Decimal15::from_f64(self.re).ok())
     }
+    /// The 15-digit decimal pair, if both components have one.
+    pub fn decimals(self) -> Option<(Decimal15, Decimal15)> {
+        match (self.dec, self.dec_im) {
+            (Some(re), Some(im)) => Some((re, im)),
+            _ => match (Decimal15::from_f64(self.re), Decimal15::from_f64(self.im)) {
+                (Ok(re), Ok(im)) => Some((re, im)),
+                _ => None,
+            },
+        }
+    }
+    pub fn is_complex(self) -> bool {
+        self.im != 0.0 || self.dec_im.map_or(false, |d| !d.is_zero())
+    }
     fn add(self, o: Self) -> Self { Self::new(self.re + o.re, self.im + o.im) }
     fn sub(self, o: Self) -> Self { Self::new(self.re - o.re, self.im - o.im) }
     fn mul(self, o: Self) -> Self { Self::new(self.re*o.re - self.im*o.im, self.re*o.im + self.im*o.re) }
     fn div(self, o: Self) -> Self { let d = o.re*o.re + o.im*o.im; Self::new((self.re*o.re + self.im*o.im)/d, (self.im*o.re - self.re*o.im)/d) }
+    /// Decimal-pair + − × ÷: each component operation rounds to
+    /// 15 digits in turn, as the device's BCD arithmetic does, so
+    /// (1+2i)(3+4i) is exactly −5+10i and a chained Ans keeps the
+    /// stored digits. Division scales both operands by a power of
+    /// ten first, so c²+d² cannot overflow (or underflow) when the
+    /// quotient itself is in range; an intermediate product past
+    /// the ±99 range is a Math ERROR, as on the device.
+    fn add_dec(self, o: Self) -> Result<Self, String> {
+        let (a, b) = self.decimals().ok_or("Math ERROR")?;
+        let (c, d) = o.decimals().ok_or("Math ERROR")?;
+        Ok(Self::from_decimals(a.add(c)?, b.add(d)?))
+    }
+    fn sub_dec(self, o: Self) -> Result<Self, String> {
+        let (a, b) = self.decimals().ok_or("Math ERROR")?;
+        let (c, d) = o.decimals().ok_or("Math ERROR")?;
+        Ok(Self::from_decimals(a.sub(c)?, b.sub(d)?))
+    }
+    fn mul_dec(self, o: Self) -> Result<Self, String> {
+        let (a, b) = self.decimals().ok_or("Math ERROR")?;
+        let (c, d) = o.decimals().ok_or("Math ERROR")?;
+        Ok(Self::from_decimals(
+            a.mul(c)?.sub(b.mul(d)?)?,
+            a.mul(d)?.add(b.mul(c)?)?,
+        ))
+    }
+    fn div_dec(self, o: Self) -> Result<Self, String> {
+        let (a, b) = self.decimals().ok_or("Math ERROR")?;
+        let (c, d) = o.decimals().ok_or("Math ERROR")?;
+        if c.is_zero() && d.is_zero() {
+            return Err("Math ERROR".into());
+        }
+        // Scale so the larger denominator component lies in [1, 10):
+        // c²+d² then lies in [1, 200) and never over/underflows.
+        let k = [c, d].iter().filter(|x| !x.is_zero())
+            .map(|x| x.exponent()).max().unwrap_or(0);
+        let (a, b) = (a.scaled_pow10(-k)?, b.scaled_pow10(-k)?);
+        let (c, d) = (c.scaled_pow10(-k)?, d.scaled_pow10(-k)?);
+        let denom = c.mul(c)?.add(d.mul(d)?)?;
+        Ok(Self::from_decimals(
+            a.mul(c)?.add(b.mul(d)?)?.div(denom)?,
+            b.mul(c)?.sub(a.mul(d)?)?.div(denom)?,
+        ))
+    }
+    /// Integer power by squaring in decimal pairs. A negative
+    /// exponent whose positive power overflows means the result
+    /// underflows to zero (as Decimal15::pow_int), not an error.
+    fn pow_int_dec(self, n: i64) -> Result<Self, String> {
+        if n == 0 {
+            if self.re == 0.0 && self.im == 0.0 {
+                return Err("Math ERROR".into());
+            }
+            return Ok(Self::r(1.0));
+        }
+        if self.re == 0.0 && self.im == 0.0 {
+            return if n < 0 { Err("Math ERROR".into()) } else { Ok(Self::r(0.0)) };
+        }
+        let mut result = Self::r(1.0);
+        let mut base = self;
+        let mut e = n.unsigned_abs();
+        while e > 0 {
+            if e & 1 == 1 {
+                match result.mul_dec(base) {
+                    Ok(v) => result = v,
+                    Err(_) if n < 0 => return Ok(Self::r(0.0)),
+                    Err(e) => return Err(e),
+                }
+            }
+            e >>= 1;
+            if e > 0 {
+                match base.mul_dec(base) {
+                    Ok(v) => base = v,
+                    Err(_) if n < 0 => return Ok(Self::r(0.0)),
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        if n < 0 {
+            Self::r(1.0).div_dec(result)
+        } else {
+            Ok(result)
+        }
+    }
+    /// |z| in decimal: √(a²+b²) with the components scaled into
+    /// [0, 10) first, so the squares cannot overflow when |z|
+    /// itself is in range. The square root is Decimal15's exact
+    /// integer root, so Abs(3+4i) is exactly 5 at 15 digits.
+    pub fn abs_decimal(self) -> Result<Decimal15, String> {
+        let (a, b) = self.decimals().ok_or("Math ERROR")?;
+        if a.is_zero() && b.is_zero() {
+            return Ok(Decimal15::zero());
+        }
+        let k = [a, b].iter().filter(|x| !x.is_zero())
+            .map(|x| x.exponent()).max().unwrap_or(0);
+        let (a, b) = (a.scaled_pow10(-k)?, b.scaled_pow10(-k)?);
+        a.mul(a)?.add(b.mul(b)?)?.sqrt()?.scaled_pow10(k)
+    }
+    /// Principal square root in decimal pairs:
+    /// √z = √((|z|+a)/2) + sign(b)·√((|z|−a)/2)i, with |z| and
+    /// both roots Decimal15 square roots, so √(3+4i) is exactly
+    /// 2+i and √(−4) is exactly 2i at 15 digits.
+    fn sqrt_dec(self) -> Result<Self, String> {
+        let (a, b) = self.decimals().ok_or("Math ERROR")?;
+        if b.is_zero() {
+            if !a.is_negative() {
+                return Ok(Self::from_decimal(a.sqrt()?));
+            }
+            return Ok(Self::from_decimals(
+                Decimal15::zero(), a.neg().sqrt()?));
+        }
+        let r = self.abs_decimal()?;
+        let two = Decimal15::from_i128(2)?;
+        let u = r.add(a)?.div(two)?.sqrt()?;
+        let v = r.sub(a)?.div(two)?.sqrt()?;
+        Ok(Self::from_decimals(u, if b.is_negative() { v.neg() } else { v }))
+    }
+    pub fn conj(self) -> Self {
+        match self.decimals() {
+            Some((re, im)) => Self::from_decimals(re, im.neg()),
+            None => Self { re: self.re, im: -self.im, dec: None, dec_im: None },
+        }
+    }
     fn neg(self) -> Self {
         Self { re: -self.re, im: if self.im == 0.0 { 0.0 } else { -self.im },
-               dec: self.dec.map(|d| d.neg()) }
+               dec: self.dec.map(|d| d.neg()),
+               dec_im: self.dec_im.map(|d| d.neg()) }
     }
     pub fn abs(self) -> f64 { self.re.hypot(self.im) }
     fn arg(self) -> f64 { if self.im == 0.0 && self.re < 0.0 { std::f64::consts::PI } else { self.im.atan2(self.re) } }
@@ -70,7 +232,7 @@ impl Value {
     }
     fn real_scalar(&self) -> Result<f64, String> {
         let v = self.scalar()?;
-        if v.im.abs() > 1e-12 { return Err("Math ERROR".into()); }
+        if v.is_complex() { return Err("Math ERROR".into()); }
         Ok(v.re)
     }
     fn neg(self) -> Self {
@@ -85,9 +247,10 @@ impl Value {
     fn add_sub(self, o: Self, sign: f64) -> Result<Self, String> {
         match (self, o) {
             (Value::Scalar(a), Value::Scalar(b)) => {
-                if let (Some(x), Some(y)) = (a.decimal(), b.decimal()) {
-                    let v = if sign > 0.0 { x.add(y)? } else { x.sub(y)? };
-                    return Ok(Value::Scalar(Cx::from_decimal(v)));
+                // Decimal-pair arithmetic, real and complex alike.
+                if a.decimals().is_some() && b.decimals().is_some() {
+                    let v = if sign > 0.0 { a.add_dec(b)? } else { a.sub_dec(b)? };
+                    return Ok(Value::Scalar(v));
                 }
                 Value::Scalar(if sign > 0.0 { a.add(b) } else { a.sub(b) }).check_range()
             }
@@ -126,8 +289,8 @@ impl Value {
     fn mul(self, o: Self) -> Result<Self, String> {
         match (&self, &o) {
             (Value::Scalar(a), Value::Scalar(b)) => {
-                if let (Some(x), Some(y)) = (a.decimal(), b.decimal()) {
-                    return Ok(Value::Scalar(Cx::from_decimal(x.mul(y)?)));
+                if a.decimals().is_some() && b.decimals().is_some() {
+                    return Ok(Value::Scalar(a.mul_dec(*b)?));
                 }
                 return Value::Scalar(a.mul(*b)).check_range();
             }
@@ -172,8 +335,8 @@ impl Value {
         match (&self, &o) {
             (Value::Scalar(a), Value::Scalar(b)) => {
                 if b.abs() == 0.0 { return Err("Math ERROR".into()); }
-                if let (Some(x), Some(y)) = (a.decimal(), b.decimal()) {
-                    return Ok(Value::Scalar(Cx::from_decimal(x.div(y)?)));
+                if a.decimals().is_some() && b.decimals().is_some() {
+                    return Ok(Value::Scalar(a.div_dec(*b)?));
                 }
                 Value::Scalar(a.div(*b)).check_range()
             }
@@ -208,14 +371,38 @@ impl Value {
         match self {
             Value::Scalar(a) => {
                 let e = o.scalar()?;
-                // Integer powers of a real base are decimal, so
-                // 10^100 overflows and 2^-1000 underflows to zero
-                // exactly as the exponent range dictates.
-                if let (Some(base), Some(exp)) = (a.decimal(), e.decimal()) {
-                    let n = exp.to_f64();
-                    if n == n.trunc() && n.abs() <= 1000.0 {
-                        return Ok(Value::Scalar(Cx::from_decimal(base.pow_int(n as i32)?)));
+                // CMPLX restrictions (manual): the CMPLX section
+                // documents arithmetic, x²/x⁻¹-style integer powers,
+                // Conjg, Abs and arg; the function input ranges for
+                // x^y, 10^x and e^x are real. A complex exponent
+                // (e^i, 2^i, i^i) is therefore a Math ERROR, and a
+                // complex or negative base takes only an integer
+                // exponent — plus ±1/2, the √ key's own operation
+                // (√(-4) = 2i, √(3+4i) = 2+i in CMPLX).
+                if e.is_complex() {
+                    return Err("Math ERROR".into());
+                }
+                let exp = e.decimal().ok_or("Math ERROR")?;
+                if exp.is_integer() && exp.to_f64().abs() <= 1e10 {
+                    // Integer powers are decimal-pair, so 10^100
+                    // overflows and 2^-1000 underflows to zero
+                    // exactly as the exponent range dictates, and
+                    // (1+i)^10 is exact at 15 digits per component.
+                    return Ok(Value::Scalar(a.pow_int_dec(exp.to_f64() as i64)?));
+                }
+                if a.is_complex() || a.re < 0.0 {
+                    let half = Decimal15::parse("0.5").unwrap();
+                    if exp == half {
+                        return Ok(Value::Scalar(a.sqrt_dec()?));
                     }
+                    if exp == half.neg() {
+                        return Ok(Value::Scalar(
+                            Cx::r(1.0).div_dec(a.sqrt_dec()?)?));
+                    }
+                    return Err("Math ERROR".into());
+                }
+                if a.re == 0.0 && exp.is_negative() {
+                    return Err("Math ERROR".into());
                 }
                 Value::Scalar(a.pow(e)).check_range()
             }
@@ -259,6 +446,35 @@ impl Value {
 /// The real value of a scalar, rejecting a genuinely complex one:
 /// real-only functions must not silently drop an imaginary part.
 fn real_scalar(v: &Value) -> Result<f64, String> { v.real_scalar() }
+
+/// Polar input `r∠θ` (and Rec) in decimal pairs: the components
+/// are r·cosθ and r·sinθ with cos/sin rounded to 15-digit decimal
+/// first (the transcendental step), then multiplied in decimal,
+/// so 2∠30 stores exactly 1.73205080756888+i and Ans chaining
+/// keeps those digits. Quadrant angles in Deg/Gra give exact
+/// 0/±1 trig values, so 2∠90 is exactly 2i and 2∠180 exactly −2.
+fn polar_dec(r: Cx, theta: Cx, angle: Angle) -> Result<Cx, String> {
+    let m = r.decimal().ok_or("Math ERROR")?;
+    let t = theta.decimal().ok_or("Math ERROR")?;
+    let quadrant = match angle {
+        Angle::Deg if t.is_integer() && (t.to_f64() / 90.0).fract() == 0.0 =>
+            Some(((t.to_f64() / 90.0) as i64).rem_euclid(4)),
+        Angle::Gra if t.is_integer() && (t.to_f64() / 100.0).fract() == 0.0 =>
+            Some(((t.to_f64() / 100.0) as i64).rem_euclid(4)),
+        _ => None,
+    };
+    let (cos, sin) = match quadrant {
+        Some(0) => (Decimal15::one(), Decimal15::zero()),
+        Some(1) => (Decimal15::zero(), Decimal15::one()),
+        Some(2) => (Decimal15::one().neg(), Decimal15::zero()),
+        Some(_) => (Decimal15::zero(), Decimal15::one().neg()),
+        None => {
+            let a = angle.to_rad(t.to_f64());
+            (Decimal15::from_f64(a.cos())?, Decimal15::from_f64(a.sin())?)
+        }
+    };
+    Ok(Cx::from_decimals(m.mul(cos)?, m.mul(sin)?))
+}
 
 /// `acc + x*y` in 15-digit decimal (matrix products), falling
 /// back to float only for elements outside the decimal range.
@@ -473,7 +689,7 @@ impl<'a> P<'a> {
     /// so sin(30°) is 0.5 in Deg, Rad and Gra alike.
     fn angle_suffix(&mut self, v: Value) -> Result<Value, String> {
         if self.eat_sym('°') {
-            let mut total = v.scalar()?.re;
+            let mut total = real_scalar(&v)?;
             let mut divisor = 60.0;
             loop {
                 let is_dms_part = matches!(self.peek(), Some(Tok::Num(..)))
@@ -496,7 +712,7 @@ impl<'a> P<'a> {
             let sym = match self.toks.get(self.pos - 1) {
                 Some(Tok::Sym(c)) => *c, _ => 'ʳ',
             };
-            let x = v.scalar()?.re;
+            let x = real_scalar(&v)?;
             let rad = if sym == 'ʳ' { x } else { x * std::f64::consts::PI / 200.0 };
             return Ok(Value::Scalar(Cx::r(self.ctx.angle.from_rad(rad))));
         }
@@ -531,9 +747,11 @@ impl<'a> P<'a> {
                 v = Value::Scalar(npr(n, r)?);
             }
             else if self.eat_sym('∠') {
-                let m = real_scalar(&v)?;
-                let a = self.ctx.angle.to_rad(real_scalar(&self.implicit()?)?);
-                v = Value::Scalar(Cx::new(m * a.cos(), m * a.sin()));
+                let m = v.scalar()?;
+                real_scalar(&v)?;
+                let theta = self.implicit()?;
+                real_scalar(&theta)?;
+                v = Value::Scalar(polar_dec(m, theta.scalar()?, self.ctx.angle)?);
             }
             else { break; }
         }
@@ -571,16 +789,27 @@ impl<'a> P<'a> {
             self.pos += 2;
             let radicand = self.expr()?;
             self.eat_sym(']');
-            let index = v.scalar()?.re;
+            let index = real_scalar(&v)?;
             if index == 0.0 { return Err("Math ERROR".into()); }
             let base = radicand.scalar()?;
-            if !self.ctx.complex && base.im == 0.0 && base.re < 0.0
-                && index != index.trunc()
-            {
-                // Odd integer roots of negatives are real (∛-8 = -2);
-                // an even/fractional index is a Math ERROR in COMP.
-                if (index as i64) % 2 == 0 { return Err("Math ERROR".into()); }
-                return Ok(Value::Scalar(Cx::r(-(-base.re).powf(1.0 / index))));
+            if base.is_complex() || base.re < 0.0 {
+                // Only the square root crosses into complex values
+                // (√z in CMPLX); other roots of a complex or
+                // negative radicand are a Math ERROR, except odd
+                // integer roots of a negative real, which are real
+                // (3√[-8] = -2) in either mode.
+                if index == 2.0 && self.ctx.complex {
+                    return Ok(Value::Scalar(base.sqrt_dec()?));
+                }
+                if !base.is_complex() && index == index.trunc()
+                    && (index as i64) % 2 != 0
+                {
+                    return Ok(Value::Scalar(Cx::r(-(-base.re).powf(1.0 / index))));
+                }
+                return Err("Math ERROR".into());
+            }
+            if index == 2.0 {
+                return Ok(Value::Scalar(base.sqrt_dec()?));
             }
             return Ok(Value::Scalar(base.pow(Cx::r(1.0 / index))));
         }
@@ -590,7 +819,7 @@ impl<'a> P<'a> {
                 if b.re == 0.0 && b.im == 0.0 && x.re == 0.0 && x.im == 0.0 {
                     return Err("Math ERROR".into()); // 0^0
                 }
-                if !self.ctx.complex && b.im == 0.0 && b.re < 0.0
+                if !self.ctx.complex && (b.is_complex() || b.re < 0.0)
                     && x.im == 0.0 && x.re != x.re.trunc()
                 {
                     return Err("Math ERROR".into());
@@ -606,8 +835,10 @@ impl<'a> P<'a> {
             if self.eat_sym('!') { v = Value::Scalar(factorial_dec(real_scalar(&v)?)?); }
             else if self.eat_sym('%') {
                 let c = v.scalar()?;
-                v = Value::Scalar(match c.decimal() {
-                    Some(d) => Cx::from_decimal(d.div(Decimal15::from_i128(100)?)?),
+                v = Value::Scalar(match c.decimals() {
+                    Some((re, im)) => Cx::from_decimals(
+                        re.div(Decimal15::from_i128(100)?)?,
+                        im.div(Decimal15::from_i128(100)?)?),
                     None => Cx::new(c.re / 100.0, c.im / 100.0),
                 });
             }
@@ -615,9 +846,9 @@ impl<'a> P<'a> {
             else if self.eat_sym('³') { v = v.clone().mul(v.clone())?.mul(v)?; }
             else if self.eat_sym('⌊') {
                 // Mixed fraction: 1⌊1/2 is 1 + 1/2 (sign on the whole).
-                let whole = v.scalar()?.re;
-                let num = self.unary()?.scalar()?.re;
-                let den = if self.eat_sym('/') { self.unary()?.scalar()?.re } else { 1.0 };
+                let whole = real_scalar(&v)?;
+                let num = real_scalar(&self.unary()?)?;
+                let den = if self.eat_sym('/') { real_scalar(&self.unary()?)? } else { 1.0 };
                 if den == 0.0 { return Err("Math ERROR".into()); }
                 let frac = num / den;
                 v = Value::Scalar(Cx::r(if whole < 0.0 { whole - frac } else { whole + frac }));
@@ -659,15 +890,21 @@ impl<'a> P<'a> {
             Some(Tok::Sym('√')) => {
                 let a = self.args()?;
                 let v = a[0].scalar()?;
-                if !self.ctx.complex && v.im == 0.0 && v.re < 0.0 {
+                if !self.ctx.complex && (v.is_complex() || v.re < 0.0) {
                     Err("Math ERROR".into())
-                } else if v.re >= 0.0 && v.decimal().is_some() {
-                    let d = v.decimal().unwrap();
-                    // Exact integer-root decimal sqrt for reals.
-                    Ok(Value::Scalar(Cx::from_decimal(d.sqrt()?)))
+                } else if v.decimals().is_some() {
+                    // Decimal-pair principal root: exact integer
+                    // root for reals, √(3+4i) = 2+i in CMPLX.
+                    Ok(Value::Scalar(v.sqrt_dec()?))
                 } else { Ok(Value::Scalar(v.sqrt())) }
             }
-            Some(Tok::Sym('∛')) => { let a = self.args()?; Ok(Value::Scalar(Cx::r(a[0].scalar()?.re.cbrt()))) }
+            Some(Tok::Sym('∛')) => {
+                let a = self.args()?;
+                // ∛ is real-only (manual input range is real);
+                // a complex argument is a Math ERROR, not its
+                // real part's cube root.
+                Ok(Value::Scalar(Cx::r(real_scalar(&a[0])?.cbrt())))
+            }
             Some(Tok::Ident(name)) => self.ident(&name),
             _ => Err("Syntax ERROR".into()),
         }
@@ -677,14 +914,10 @@ impl<'a> P<'a> {
         match name {
             // Constants carry their 15-digit decimal values, as
             // stored on the device, alongside the float value.
-            "π" => return Ok(Value::Scalar(Cx {
-                re: std::f64::consts::PI, im: 0.0,
-                dec: Decimal15::parse("3.14159265358980").ok(),
-            })),
-            "e" => return Ok(Value::Scalar(Cx {
-                re: std::f64::consts::E, im: 0.0,
-                dec: Decimal15::parse("2.71828182845904").ok(),
-            })),
+            "π" => return Ok(Value::Scalar(Cx::from_decimal(
+                Decimal15::parse("3.14159265358980").unwrap()))),
+            "e" => return Ok(Value::Scalar(Cx::from_decimal(
+                Decimal15::parse("2.71828182845904").unwrap()))),
             "i" => return Ok(Value::Scalar(Cx::new(0.0, 1.0))),
             "Ans" | "PreAns" | "A" | "B" | "C" | "D" | "E" | "F" | "M" | "X" | "Y" => {
                 return Ok(Value::Scalar((self.ctx.vars)(name)));
@@ -734,10 +967,10 @@ impl<'a> P<'a> {
                 _ => Err("Math ERROR".into()),
             },
             "Abs" => return match a.into_iter().next() {
-                Some(Value::Scalar(x)) => Ok(Value::Scalar(match x.decimal() {
-                    Some(d) => Cx::from_decimal(d.abs()),
-                    None => Cx::r(x.abs()),
-                })),
+                // Abs is complex-aware (manual CMPLX example):
+                // |a+bi| in decimal, Abs(3+4i) exactly 5.
+                Some(Value::Scalar(x)) => Ok(Value::Scalar(
+                    Cx::from_decimal(x.abs_decimal()?))),
                 // Abs(vector) is its magnitude; Abs(matrix) is elementwise.
                 Some(Value::Vector(v)) =>
                     Ok(Value::Scalar(Cx::r(v.iter().map(|x| x * x).sum::<f64>().sqrt()))),
@@ -777,15 +1010,25 @@ impl<'a> P<'a> {
         let scalar_arg = |i: usize| -> Result<Cx, String> {
             a.get(i).map(|v| v.scalar()).transpose().map(|v| v.unwrap_or(Cx::r(0.0)))
         };
-        // arg/Conjg are the complex-aware functions; everything else in
-        // this table is real-only and rejects a complex argument rather
-        // than silently using its real part.
+        // CMPLX function audit (manual): arg, Conjg and Abs are
+        // the complex-aware functions, with polar/rectangular
+        // conversion commands; the CMPLX section documents no
+        // other function of a complex argument, and every other
+        // function's manual input range is real (sin/cos/tan and
+        // inverses, sinh/cosh/tanh and inverses, log/ln, 10^x/e^x
+        // via ^, ∛, factorial, nPr/nCr, GCD/LCM, Int/Intg/Rnd,
+        // Pol/Rec arguments). Those reject a genuinely complex
+        // argument with Math ERROR rather than silently using its
+        // real part: sin(i), cos(1+i), log(i), ln(-1) in CMPLX
+        // are errors, while sin(30) inside a CMPLX expression is
+        // an ordinary real function of a real argument. √ is the
+        // one root that crosses over (√(-4) = 2i in CMPLX).
         match name {
             "arg" | "Conjg" => {
                 if a.len() != 1 { return Err("Syntax ERROR".into()); }
                 let x = scalar_arg(0)?;
                 if name == "Conjg" {
-                    return Ok(Value::Scalar(Cx::new(x.re, -x.im)));
+                    return Ok(Value::Scalar(x.conj()));
                 }
                 if x.abs() == 0.0 { return Err("Math ERROR".into()); }
                 return Ok(Value::Scalar(Cx::r(ang.from_rad(x.arg()))));
@@ -831,8 +1074,24 @@ impl<'a> P<'a> {
                 else if p == 0 || q == 0 { 0.0 }
                 else { (p / gcd(p, q) * q).abs() as f64 }
             }
-            "Pol" => { let (p, q) = (scalar_arg(0)?.re, scalar_arg(1)?.re); return Ok(Value::Scalar(Cx::new(p.hypot(q), ang.from_rad(q.atan2(p))))); }
-            "Rec" => { let t = ang.to_rad(scalar_arg(1)?.re); return Ok(Value::Scalar(Cx::new(scalar_arg(0)?.re * t.cos(), scalar_arg(0)?.re * t.sin()))); }
+            // Pol/Rec keep the (r, θ) / (x, y) pair in the scalar's
+            // two components (displayed a+bi-style; a known
+            // simplification). r and the Rec components are
+            // decimal; θ is atan2, a transcendental, rounded to
+            // 15-digit decimal like any function result.
+            "Pol" => {
+                let z = Cx::from_decimals(
+                    scalar_arg(0)?.decimal().ok_or("Math ERROR")?,
+                    scalar_arg(1)?.decimal().ok_or("Math ERROR")?);
+                let theta = Decimal15::from_f64(
+                    ang.from_rad(z.im.atan2(z.re)))?;
+                return Ok(Value::Scalar(Cx::from_decimals(
+                    z.abs_decimal()?, theta)));
+            }
+            "Rec" => {
+                return Ok(Value::Scalar(polar_dec(
+                    scalar_arg(0)?, scalar_arg(1)?, ang)?));
+            }
             "Ran" | "Ran#" => next_random(self.ctx.rng),
             "RanInt" | "RanInt#" => random_int(self.ctx.rng, scalar_arg(0)?.re, scalar_arg(1)?.re)?,
             _ => return Err("Syntax ERROR".into()),
@@ -1867,6 +2126,117 @@ mod tests {
         assert!(eval_cx("Conjg(1,2)").is_err());
         assert_eq!(eval_cx("Conjg(2-3i)").unwrap(), Cx::new(2.0, 3.0));
         assert!((eval_cx("arg(-i)").unwrap().re + 90.0).abs() < 1e-12);
+    }
+
+    fn dec_pair(text: &str) -> (String, String) {
+        let (re, im) = eval_cx(text).unwrap().decimals().unwrap();
+        (re.to_plain_string(), im.to_plain_string())
+    }
+
+    #[test]
+    fn cmplx_decimal_pair_arithmetic() {
+        // Exact decimal components, not float approximations:
+        // (1+2i)(3+4i) = -5+10i, division and conjugate alike.
+        assert_eq!(dec_pair("(1+2i)×(3+4i)"), ("-5".into(), "10".into()));
+        assert_eq!(dec_pair("(1+2i)÷(3+4i)"), ("0.44".into(), "0.08".into()));
+        assert_eq!(dec_pair("(2+6i)÷(2i)"), ("3".into(), "-1".into()));
+        assert_eq!(dec_pair("1÷(3+4i)"), ("0.12".into(), "-0.16".into()));
+        assert_eq!(dec_pair("Conjg(0.1+0.2i)"), ("0.1".into(), "-0.2".into()));
+        assert_eq!(dec_pair("(0.1+0.2i)+(0.2+0.1i)"), ("0.3".into(), "0.3".into()));
+        assert_eq!(dec_pair("(0.3+0.3i)-(0.1+0.2i)"), ("0.2".into(), "0.1".into()));
+        // 15 digits per component through a division.
+        assert_eq!(dec_pair("(1+i)÷3"),
+            ("0.333333333333333".into(), "0.333333333333333".into()));
+        // Scaled division: c²+d² would overflow unscaled, the
+        // quotient is in range and exact.
+        assert_eq!(dec_pair("(3E60+4E60i)÷(1E60)"), ("3".into(), "4".into()));
+        assert_eq!(dec_pair("1÷(3E-60+4E-60i)").0, format!("12{}", "0".repeat(58)));
+        assert!(eval_cx("1÷(0i)").is_err());
+        assert!(eval_cx("(1E99+1E99i)×10").is_err());
+        // A tiny component is kept, not thresholded away.
+        assert_eq!(dec_pair("1+1E-13i"), ("1".into(), "0.0000000000001".into()));
+    }
+
+    #[test]
+    fn cmplx_decimal_abs_arg_polar() {
+        // Abs is decimal-exact where the components allow it,
+        // including magnitudes whose squares would overflow.
+        let abs = |t: &str| eval_cx(t).unwrap().abs_decimal().unwrap().to_plain_string();
+        assert_eq!(abs("3+4i"), "5");
+        assert_eq!(abs("1+i"), "1.4142135623731");
+        assert_eq!(abs("3E60+4E60i"), format!("5{}", "0".repeat(60)));
+        assert_eq!(eval_cx("Abs(3+4i)").unwrap().decimal().unwrap().to_plain_string(), "5");
+        // arg is atan2 (transcendental), rounded to 15 digits.
+        assert_eq!(eval_cx("arg(3+4i)").unwrap().decimal().unwrap().to_plain_string(),
+            "53.130102354156");
+        assert_eq!(eval_cx("arg(-1)").unwrap().decimal().unwrap().to_plain_string(), "180");
+        // Polar input stores decimal components; quadrant angles
+        // are exact, and r∠θ round-trips back to a+bi.
+        assert_eq!(dec_pair("2∠90"), ("0".into(), "2".into()));
+        assert_eq!(dec_pair("2∠180"), ("-2".into(), "0".into()));
+        assert_eq!(dec_pair("2∠30"), ("1.73205080756888".into(), "1".into()));
+        assert_eq!(dec_pair("5∠53.130102354156"), ("3".into(), "4".into()));
+        assert_eq!(dec_pair("Rec(2,30)"), ("1.73205080756888".into(), "1".into()));
+        let pol = eval_cx("Pol(3,4)").unwrap().decimals().unwrap();
+        assert_eq!(pol.0.to_plain_string(), "5");
+        assert_eq!(pol.1.to_plain_string(), "53.130102354156");
+    }
+
+    #[test]
+    fn cmplx_integer_powers_and_sqrt_decimal() {
+        assert_eq!(dec_pair("(1+i)^10"), ("0".into(), "32".into()));
+        assert_eq!(dec_pair("(1+i)^-2"), ("0".into(), "-0.5".into()));
+        assert_eq!(dec_pair("(1-i)^-1"), ("0.5".into(), "0.5".into()));
+        assert_eq!(dec_pair("i^10000000000"), ("1".into(), "0".into()));
+        assert_eq!(dec_pair("(3+4i)^(1÷2)"), ("2".into(), "1".into()));
+        assert_eq!(dec_pair("√(3+4i)"), ("2".into(), "1".into()));
+        assert_eq!(dec_pair("√(-4)"), ("0".into(), "2".into()));
+        assert_eq!(dec_pair("√(2i)"), ("1".into(), "1".into()));
+        assert_eq!(dec_pair("2√[3+4i]"), ("2".into(), "1".into()));
+        assert!(eval_cx("0^-1").is_err());
+        assert!(eval_cx("(1E60+1E60i)^2").is_err());
+        // Negative exponent overflow of the positive power
+        // underflows to zero instead of erroring.
+        assert_eq!(dec_pair("(1E60+1E60i)^-2"), ("0".into(), "0".into()));
+    }
+
+    #[test]
+    fn cmplx_transcendental_restrictions() {
+        // Manual audit: no transcendental of a complex argument.
+        for text in [
+            "sin(i)", "cos(1+i)", "tan(i)", "sin⁻¹(i)", "sinh(i)",
+            "log(i)", "ln(1+i)", "ln(-1)", "log_[2](i)", "e^i",
+            "10^i", "2^i", "i^i", "(1+i)^(1÷3)", "(1+i)^0.3",
+            "∛(1+i)", "3√[1+i]", "Int(1+i)", "Rnd(1+i)",
+            "GCD(1+i,2)", "Pol(1+i,2)", "Rec(2,i)", "(1+i)!",
+            "2∠i", "(1+i)°",
+        ] {
+            assert!(eval_cx(text).is_err(), "{text} must be Math ERROR");
+        }
+        // Real functions of real arguments still work inside
+        // CMPLX expressions, and Abs/arg/Conjg/√ accept complex.
+        assert_eq!(dec_pair("sin(30)+cos(60)i"), ("0.5".into(), "0.5".into()));
+        assert_eq!(dec_pair("log(100)+i"), ("2".into(), "1".into()));
+    }
+
+    #[test]
+    fn cmplx_ans_chaining_precision() {
+        // Ans carries the stored 15-digit pair: ((1+i)/3)*3 is
+        // 0.999999999999999 per component, not the displayed 1,
+        // and subtracting 1+i exposes the stored digits exactly.
+        let ans = eval_cx("(1+i)÷3").unwrap();
+        let ctx_vars = |name: &str| if name == "Ans" { ans } else { Cx::r(0.0) };
+        let mats: [Vec<Vec<f64>>; 4] = Default::default();
+        let vecs: [Vec<f64>; 4] = Default::default();
+        let rng = Cell::new(RNG_SEED);
+        let ctx = Ctx { angle: Angle::Deg, vars: &ctx_vars, complex: true, fix: None, matrices: &mats, vectors: &vecs, rng: &rng };
+        let (re, im) = evaluate("Ans×3-(1+i)", &ctx).unwrap().decimals().unwrap();
+        assert_eq!(re.to_plain_string(), "-0.000000000000001");
+        assert_eq!(im.to_plain_string(), "-0.000000000000001");
+        // Conjugate chaining: z + Conjg(z) is exactly 2·Re(z).
+        let (re, im) = evaluate("Ans+Conjg(Ans)", &ctx).unwrap().decimals().unwrap();
+        assert_eq!(re.to_plain_string(), "0.666666666666666");
+        assert_eq!(im.to_plain_string(), "0");
     }
 
     #[test]

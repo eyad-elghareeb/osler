@@ -1,6 +1,7 @@
 use std::cell::Cell;
 
 use crate::basen::{self, Base};
+use crate::decimal::Decimal15;
 use crate::eval::*;
 use crate::ineq_dist::{binomial_cd, binomial_pd, inverse_normal, normal_cd, normal_pd,
     poisson_cd, poisson_pd, solve_inequality, Rel};
@@ -314,27 +315,56 @@ impl Calc {
         self.format_cx_form(v, polar)
     }
     fn format_cx_form(&self, v: Cx, polar: bool) -> String {
+        // Display rounds each stored 15-digit component to the
+        // 10-digit display, half-up: a+bi from the decimal pair
+        // directly, r∠θ with r = |z| in decimal and θ from atan2
+        // (the one transcendental step), rounded to 15 digits.
         if polar {
-            let r = v.abs();
+            let r = v.abs_decimal()
+                .map(|d| d.format_display(self.fix, self.sci, self.norm2, 0))
+                .unwrap_or_else(|_| format_value(v.abs(), self.fix, self.sci, self.norm2, 0));
             // θ in (-180, 180] degrees, converted to the angle unit.
-            let theta = if r < 1e-12 { 0.0 } else { self.angle.from_rad(v.im.atan2(v.re)) };
-            let theta = if theta == 0.0 { 0.0 } else { theta };
-            return format!("{}∠{}",
-                format_value(r, self.fix, self.sci, self.norm2, 0),
-                format_value(theta, self.fix, self.sci, self.norm2, 0));
+            let theta = if v.re == 0.0 && v.im == 0.0 {
+                0.0
+            } else {
+                self.angle.from_rad(v.im.atan2(v.re))
+            };
+            let theta = Decimal15::from_f64(theta)
+                .map(|d| d.format_display(self.fix, self.sci, self.norm2, 0))
+                .unwrap_or_else(|_| format_value(theta, self.fix, self.sci, self.norm2, 0));
+            return format!("{}∠{}", r, theta);
         }
-        if v.im.abs() < 1e-12 {
+        if let Some((re, im)) = v.decimals() {
+            if im.is_zero() {
+                return re.format_display(self.fix, self.sci, self.norm2, self.eng);
+            }
+            // A unit imaginary coefficient is written as plain `i`
+            // (2+i, -i), except under Fix/Sci where digits are explicit.
+            let unit = im.abs() == Decimal15::one()
+                && self.fix.is_none() && self.sci.is_none();
+            let im_text = if unit {
+                String::new()
+            } else {
+                im.abs().format_display(self.fix, self.sci, self.norm2, 0)
+            };
+            if re.is_zero() {
+                return if im.is_negative() {
+                    format!("-{}i", im_text)
+                } else {
+                    format!("{}i", im_text)
+                };
+            }
+            return format!("{}{}{}i",
+                re.format_display(self.fix, self.sci, self.norm2, 0),
+                if im.is_negative() { "-" } else { "+" },
+                im_text);
+        }
+        if v.im == 0.0 {
             return format_value(v.re, self.fix, self.sci, self.norm2, self.eng);
         }
         let re = format_value(v.re, self.fix, self.sci, self.norm2, 0);
-        // A unit imaginary coefficient is written as plain `i`
-        // (2+i, -i), except under Fix/Sci where digits are explicit.
-        let im = if (v.im.abs() - 1.0).abs() < 1e-12 && self.fix.is_none() && self.sci.is_none() {
-            String::new()
-        } else {
-            format_value(v.im.abs(), self.fix, self.sci, self.norm2, 0)
-        };
-        if v.re.abs() < 1e-12 {
+        let im = format_value(v.im.abs(), self.fix, self.sci, self.norm2, 0);
+        if v.re == 0.0 {
             return if v.im < 0.0 { format!("-{}i", im) } else { format!("{}i", im) };
         }
         format!("{}{}{}i", re, if v.im < 0.0 { "-" } else { "+" }, im)
@@ -1662,13 +1692,18 @@ impl Calc {
             83 if alpha => self.insert("M"),
             83 => { // M+ / M- (scalar results only)
                 let v = match self.result { Some(Value::Scalar(c)) => c, _ => self.ans };
-                // M+/M- keep the 15-digit decimal value for reals.
+                // M+/M- keep the 15-digit decimal pair, complex
+                // values included.
                 let mem = self.vars[6];
-                self.vars[6] = match (mem.decimal(), v.decimal()) {
-                    (Some(a), Some(b)) => {
-                        let total = if shift { a.sub(b) } else { a.add(b) };
+                self.vars[6] = match (mem.decimals(), v.decimals()) {
+                    (Some((a, b)), Some((c, d))) => {
+                        let total = if shift {
+                            a.sub(c).and_then(|re| b.sub(d).map(|im| (re, im)))
+                        } else {
+                            a.add(c).and_then(|re| b.add(d).map(|im| (re, im)))
+                        };
                         match total {
-                            Ok(total) => Cx::from_decimal(total),
+                            Ok((re, im)) => Cx::from_decimals(re, im),
                             Err(_) => mem,
                         }
                     }
@@ -3192,6 +3227,9 @@ impl Calc {
                     for r in &mut roots {
                         if r.im.abs() < 1e-9 { r.im = 0.0; }
                         if r.re.abs() < 1e-12 { r.re = 0.0; }
+                        // Rebuild so the decimal pair matches the
+                        // snapped float components.
+                        *r = Cx::new(r.re, r.im);
                     }
                     // Real roots first (ascending), then the complex
                     // pair with +im before -im: a stable order the
@@ -4852,6 +4890,22 @@ mod cmplx_key_tests {
         // arg still displays as a plain angle under polar format.
         let c = keys(&[7, 71, 54, 16, 16, 71, 16, 7, 16, 0, 0, 48, 19, 51, 96]);
         assert_eq!(c.result_text(), "45");
+    }
+
+    #[test]
+    fn decimal_pair_display_and_polar_roundtrip() {
+        let c = cmplx(&[]);
+        // a+bi display rounds the stored decimal pair, exactly:
+        // no float dust, and a 10^-13 component is not dropped.
+        assert_eq!(c.eval_text("(1+2i)×(3+4i)").unwrap(), "-5+10i");
+        assert_eq!(c.eval_text("(0.1+0.2i)+(0.2+0.1i)").unwrap(), "0.3+0.3i");
+        assert_eq!(c.eval_text("1+1E-13i").unwrap(), "1+1×10^-13i");
+        assert_eq!(c.eval_text("2∠90").unwrap(), "2i");
+        // r∠θ display and back: 3+4i -> 5∠53.13010235 -> 3+4i
+        // at display precision.
+        assert_eq!(c.eval_text("3+4i▶r∠θ").unwrap(), "5∠53.13010235");
+        assert_eq!(c.eval_text("5∠53.13010235").unwrap(), "3+4i");
+        assert_eq!(c.eval_text("sin(i)"), Err("Math ERROR".into()));
     }
 
     #[test]
