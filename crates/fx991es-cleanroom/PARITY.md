@@ -143,10 +143,26 @@ or used as an oracle.
 9. **Input limits and stack.** The 99-byte input limit (including
    VERIFY), nesting/stack limits (Stack ERROR), and argument-count
    errors are not modelled; very long expressions are accepted.
-10. **Display/indicators.** Screen indicators, expression
-    scrolling, result continuation markers, contrast adjustment,
-    and OFF behaviour are host/render concerns outside the corpus;
-    only result text is pinned.
+10. **Display/indicators.** Round 5 (rendering workstream) added:
+    ▼▲ (history/list/STAT-editor/menu overflow), Disp
+    (intermediate multi-statement result) and ENG status bits
+    beside the existing S/A/M/STO/RCL/STAT/CMPLX/MAT/VCT, D/R/G,
+    FIX/SCI and Math indicators; horizontal expression scrolling
+    following the cursor with ◀/▶ gutter markers in both MathIO
+    (pixel window) and LineIO (14-cell window), result/prompt
+    tail windows behind a ◀ marker; a blinking cursor (30 host
+    frames on/off via `fx_run`, key press restarts the phase) in
+    MathIO, LineIO, prompt, STAT and grid editors; and the
+    6-glyph matrix/vector cell format (truncate toward zero,
+    never round, fraction dropped when it no longer fits,
+    scientific past 10^6/10^5-signed and below 10^-4), with
+    3-column rows drawing in the small face. Pixel/text unit
+    tests pin these; the corpus still asserts result text only.
+    Remaining: contrast adjustment and OFF behaviour are
+    host/render concerns; BASE-N has no dedicated base indicator;
+    the exact device thresholds for the cell scientific switch
+    and the blink period are modelled from the documented
+    behaviour, not measured on hardware.
 11. **Editor/prompt residuals.** EQN coefficients restart entry
     from the first coefficient instead of editing in place;
     TABLE function re-entry and arrow-key editing inside prompts

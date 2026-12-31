@@ -228,13 +228,15 @@ export const CALCULATOR_KEYBOARD: Record<string, number> = {
   d: 0x36, u: 0x27, b: 0x26, B: 0x37, S: 0x07, A: 0x17, C: 0x42, M: 0x47,
 };
 
-/** Status-indicator row: [label, VRAM row-0 byte, mask]. ▼▲/Disp bits
- *  are not mapped yet, so they are not faked. */
+/** Status-indicator row: [label, VRAM row-0 byte, mask], painted in
+ *  list order. ▼▲ = history/list data beyond the window, Disp = an
+ *  intermediate multi-statement result, ENG = engineering display. */
 export const CALCULATOR_STATUS: ReadonlyArray<readonly [string, number, number]> = [
   ["S", 0, 0x10], ["A", 0, 0x04], ["M", 1, 0x10], ["STO", 1, 0x02],
   ["RCL", 2, 0x40], ["STAT", 3, 0x40], ["CMPLX", 4, 0x80], ["MAT", 5, 0x40],
-  ["VCT", 5, 0x01], ["D", 7, 0x20], ["R", 7, 0x02], ["G", 8, 0x10],
-  ["FIX", 8, 0x01], ["SCI", 9, 0x20], ["Math", 10, 0x40],
+  ["VCT", 5, 0x01], ["▼▲", 6, 0x40], ["D", 7, 0x20], ["R", 7, 0x02],
+  ["G", 8, 0x10], ["FIX", 8, 0x01], ["SCI", 9, 0x20], ["ENG", 9, 0x02],
+  ["Math", 10, 0x40], ["Disp", 11, 0x40],
 ];
 
 /* ── Engine (one per session) ────────────────────────────────────────── */
@@ -514,6 +516,14 @@ class CalculatorEngine {
       const dt = Math.min(now - this.last, 120);
       this.last = now;
       if (this.state !== "ready" || !this.ex) return;
+      // One fx_run per frame advances the engine's cursor blink
+      // phase (30 frames on, 30 off at 60 fps).
+      try {
+        this.ex.fx_run(1);
+      } catch {
+        this.trap();
+        return;
+      }
       this.stabilize(now);
       this.emit();
     };

@@ -4,7 +4,7 @@ use crate::basen::{self, Base};
 use crate::eval::*;
 use crate::ineq_dist::{binomial_cd, binomial_pd, inverse_normal, normal_cd, normal_pd,
     poisson_cd, poisson_pd, solve_inequality, Rel};
-use crate::font::glyph;
+use crate::font::{glyph, glyph_small};
 use crate::mathio::{template_slots, Slot, SlotKind};
 use crate::stat::{regress, summarize, StatRow, StatType};
 
@@ -164,6 +164,11 @@ pub struct Calc {
     /// Ran#/RanInt# sequence state. AC and mode changes leave it
     /// alone; `reset` (CLR All, a fresh calculator) reseeds it.
     rng: Cell<u64>,
+    /// Cursor blink phase, in host frames (`tick` calls). The host
+    /// pumps `fx_run` once per animation frame, so 30 ticks is the
+    /// half-period at 60 fps. Any key press restarts the phase in
+    /// the visible half, as on the device.
+    blink_ticks: u32,
 }
 
 impl Default for Calc { fn default() -> Self { Self::new() } }
@@ -190,10 +195,22 @@ impl Calc {
             table_func: String::new(), table_func_g: String::new(), table_two: false, table_range: [1.0, 5.0, 1.0],
             ineq_degree: 2, ineq_rel: Rel::Gt, ineq_coeffs: Vec::new(),
             dist_kind: 1, dist_vals: Vec::new(),
-            base: 10, base_prefix: false, pending_solve: None, pending_calc: None, calc_queue: Vec::new(), pending_stmts: Vec::new(), verify: false, rng: Cell::new(RNG_SEED),
+            base: 10, base_prefix: false, pending_solve: None, pending_calc: None, calc_queue: Vec::new(), pending_stmts: Vec::new(), verify: false, rng: Cell::new(RNG_SEED), blink_ticks: 0,
         }
     }
     pub fn reset(&mut self) { *self = Self::new(); }
+
+    /// Advance the cursor blink phase by `frames` host frames.
+    /// Called from `fx_run`, which the host pumps once per
+    /// animation frame; rendering itself never advances the phase,
+    /// so repeated renders of one state are identical.
+    pub fn tick(&mut self, frames: u32) {
+        self.blink_ticks = self.blink_ticks.wrapping_add(frames);
+    }
+    /// Visible half of the blink cycle (30 frames on, 30 off).
+    fn cursor_visible(&self) -> bool {
+        (self.blink_ticks / 30) % 2 == 0
+    }
 
     pub fn result_text(&self) -> String {
         // The displayed screen is the answer: an error reads as the
@@ -1417,6 +1434,7 @@ impl Calc {
     }
 
     pub fn press(&mut self, code: u32) {
+        self.blink_ticks = 0; // a key press shows the cursor at once
         // ON / AC from anywhere
         if code == 255 { self.screen = Screen::Expr; self.expr.clear(); self.cursor = 0; self.overwrite = false; self.exited.clear(); self.clear_result(); self.const_conv_first = None; self.editor_input.clear(); self.return_editor = None; return; }
         match self.screen.clone() {
@@ -2764,26 +2782,26 @@ impl Calc {
     /// Editor display: name line, then one bracketed row per grid
     /// row, columns aligned to a shared cell width. Returns the
     /// lines plus the cursor cell's (row, start char, width) so
-    /// `render` can highlight exactly that cell. A cell wider
-    /// than the LCD budget (3 columns: 4 chars, 2: 6, 1: 14) is
-    /// shortened for display only; the stored value and
-    /// `result_text` keep full precision. The cursor cell shows
-    /// the uncommitted input (its tail, so typing stays visible)
-    /// instead of the stored element.
+    /// `render` can highlight exactly that cell. Stored elements
+    /// use the 6-glyph cell format (`format_cell6`: truncated,
+    /// never rounded, scientific past its thresholds) whatever the
+    /// column count — a 3-column row is then up to 22 chars and
+    /// draws in the small face. The stored value and `result_text`
+    /// keep full precision. The cursor cell shows the uncommitted
+    /// input (its tail, so typing stays visible) instead of the
+    /// stored element.
     fn editor_layout(&self, kind: EditorKind) -> (Vec<String>, usize, usize, usize) {
         let (rows, cols) = self.editor_dims(kind);
         let pos = self.editor_pos(kind);
-        let fmt = |x: f64| format_value(x, self.fix, self.sci, self.norm2, 0);
         let mut cells: Vec<String> = (0..rows * cols)
             .map(|i| if i == pos && !self.editor_input.is_empty() {
                 self.editor_input.clone()
             } else {
-                fmt(self.editor_cell(kind, i))
+                format_cell6(self.editor_cell(kind, i))
             })
             .collect();
-        let budget = match cols { 3 => 4, 2 => 6, _ => 14 };
         let width = cells.iter().map(|c| c.chars().count()).max().unwrap_or(1)
-            .min(budget).max(1);
+            .min(6).max(1);
         for (i, cell) in cells.iter_mut().enumerate() {
             *cell = fit_editor_cell(cell, width, i == pos && !self.editor_input.is_empty());
         }
@@ -3376,7 +3394,22 @@ impl Calc {
         match self.angle { Angle::Deg => screen[7] |= 0x20, Angle::Rad => screen[7] |= 0x02, Angle::Gra => screen[8] |= 0x10 }
         if self.fix.is_some() { screen[8] |= 0x01; }
         if self.sci.is_some() { screen[9] |= 0x20; }
+        if self.eng != 0 { screen[9] |= 0x02; } // ENG display form
         if self.math_io { screen[10] |= 0x40; }
+        // ▼▲: data beyond the window — calculation history to
+        // recall, list rows or STAT editor lines off-screen, or a
+        // menu with more items than one screen holds.
+        let more = match &self.screen {
+            Screen::Expr => !self.history.is_empty(),
+            Screen::List { lines, scroll, .. } => *scroll > 0 || lines.len() > 3,
+            Screen::StatEditor => self.stat_scroll > 0 || self.stat_cells.len() > 3,
+            Screen::Menu { items, .. } => items.len() > 6,
+            _ => false,
+        };
+        if more { screen[6] |= 0x40; }
+        // Disp: an intermediate multi-statement result is showing
+        // and further statements are queued behind `=`.
+        if !self.pending_stmts.is_empty() { screen[11] |= 0x40; }
 
         // MathIO: stacked fraction/root/power templates on the Expr
         // screen. LineIO, menus, prompts and anything too tall for the
@@ -3398,17 +3431,27 @@ impl Calc {
                 cursor,
                 &exited,
                 result.as_ref().map(|(t, e)| (t.as_str(), *e)),
+                self.cursor_visible(),
             ) {
                 return screen;
             }
         }
         let lines = self.display_lines();
         for (row, line) in lines.iter().take(4).enumerate() {
-            draw_text(&mut screen, 0, row * 8, line);
+            // Lines wider than the 16-char grid (a 3-column matrix
+            // row of 6-glyph cells, a long TABLE row) use the small
+            // 3x5 face at 4px advance so every glyph lands on the
+            // 96px LCD instead of being clipped.
+            if line.chars().count() > 16 {
+                draw_text_small(&mut screen, 0, row * 8 + 1, line);
+            } else {
+                draw_text(&mut screen, 0, row * 8, line);
+            }
         }
         // STAT editor cursor: the whole cursor cell is inverted,
         // as on the device (the text grid also marks it with `>`).
-        if matches!(self.screen, Screen::StatEditor) {
+        // The inversion follows the blink phase.
+        if matches!(self.screen, Screen::StatEditor) && self.cursor_visible() {
             let widths = self.stat_column_widths();
             let x0: usize = widths[..self.stat_cursor.1].iter().sum::<usize>() * 6;
             let w = widths[self.stat_cursor.1] * 6;
@@ -3422,36 +3465,17 @@ impl Calc {
             }
         }
         // Grid editor cursor: invert the cursor cell's rectangle
-        // (its aligned column span on its grid row).
+        // (its aligned column span on its grid row), in the visible
+        // blink phase. Wide grids draw in the small face (4px
+        // advance), so the rectangle follows that geometry.
         if let Screen::Editor(kind) = self.screen {
-            let (_, row, col, width) = self.editor_layout(kind);
-            if row < 4 {
-                for dx in 0..width * 6 - 1 {
-                    let x = col * 6 + dx;
-                    if x >= 96 { break; }
-                    for y in row * 8..row * 8 + 7 {
-                        screen[(y + 1) * 16 + x / 8] ^= 0x80 >> (x % 8);
-                    }
-                }
-            }
-        }
-        // Flat (LineIO / MathIO fallback) cursor: an inverted cell
-        // in insert mode, an underline under the character that
-        // typing would replace in INS overwrite mode. No cursor is
-        // shown over a result.
-        if matches!(self.screen, Screen::Expr)
-            && self.result.is_none()
-            && !self.expr.is_empty()
-        {
-            let idx = self.expr[..self.cursor.min(self.expr.len())].chars().count();
-            let (row, col) = (idx / 16, idx % 16);
-            if row < 4 {
-                for dx in 0..5 {
-                    let x = col * 6 + dx;
-                    if self.overwrite {
-                        let y = row * 8 + 7;
-                        screen[(y + 1) * 16 + x / 8] |= 0x80 >> (x % 8);
-                    } else {
+            if self.cursor_visible() {
+                let (grid, row, col, width) = self.editor_layout(kind);
+                let advance = if grid.iter().any(|l| l.chars().count() > 16) { 4 } else { 6 };
+                if row < 4 {
+                    for dx in 0..width * advance - 1 {
+                        let x = col * advance + dx;
+                        if x >= 96 { break; }
                         for y in row * 8..row * 8 + 7 {
                             screen[(y + 1) * 16 + x / 8] ^= 0x80 >> (x % 8);
                         }
@@ -3459,7 +3483,82 @@ impl Calc {
                 }
             }
         }
+        // Flat (LineIO / MathIO fallback) cursor: an inverted cell
+        // in insert mode, an underline under the character that
+        // typing would replace in INS overwrite mode, positioned in
+        // the horizontally scrolled expression window (see
+        // `expr_window`). No cursor is shown over a result, and the
+        // cell follows the blink phase.
+        if matches!(self.screen, Screen::Expr) && self.result.is_none() {
+            if self.expr.is_empty() {
+                // The ■ placeholder is the cursor; hide it in the
+                // blink-off phase.
+                if !self.cursor_visible() {
+                    clear_cell(&mut screen, 0, 0);
+                }
+            } else if self.cursor_visible() {
+                let idx = self.expr[..self.cursor.min(self.expr.len())].chars().count();
+                let (_, start) = self.expr_window();
+                // +1 for the left marker gutter when scrolled.
+                let gutter = if self.expr.chars().count() > 16 { 1 } else { 0 };
+                let col = (gutter + idx.saturating_sub(start)).min(15);
+                for dx in 0..5 {
+                    let x = col * 6 + dx;
+                    if self.overwrite {
+                        let y = 7;
+                        screen[(y + 1) * 16 + x / 8] |= 0x80 >> (x % 8);
+                    } else {
+                        for y in 0..7 {
+                            screen[(y + 1) * 16 + x / 8] ^= 0x80 >> (x % 8);
+                        }
+                    }
+                }
+            }
+        }
+        // Prompt cursor: the trailing ■ blinks with the same phase.
+        if matches!(self.screen, Screen::Prompt { .. }) && !self.cursor_visible() {
+            if let Some(line) = lines.get(1) {
+                let col = line.chars().count().saturating_sub(1).min(15);
+                clear_cell(&mut screen, col * 6, 8);
+            }
+        }
         screen
+    }
+    /// The flat expression line: a window over the typed expression
+    /// that scrolls horizontally to follow the cursor. Overflow
+    /// reserves the first and last cells as marker gutters — ◀
+    /// while earlier input is hidden, ▶ while later input is
+    /// hidden — leaving 14 content cells between them, so a marker
+    /// never overwrites a character or the cursor cell. Over a
+    /// result (no cursor) the window shows the tail. Returns the
+    /// line and the char index the content window starts at, so
+    /// `render` can place the cursor cell inside it.
+    fn expr_window(&self) -> (String, usize) {
+        let chars: Vec<char> = self.expr.chars().collect();
+        if chars.len() <= 16 {
+            return (self.expr.clone(), 0);
+        }
+        let view = 14;
+        let start = if self.result.is_some() {
+            chars.len() - view
+        } else {
+            let idx = self.expr[..self.cursor.min(self.expr.len())].chars().count();
+            // The cursor cell may sit one past the last character;
+            // keep it inside the window.
+            idx.saturating_sub(view - 1).min(chars.len() + 1 - view)
+        };
+        let mut line = String::new();
+        line.push(if start > 0 { '◀' } else { ' ' });
+        line.extend(&chars[start..(start + view).min(chars.len())]);
+        if start + view < chars.len() {
+            line.push('▶');
+        }
+        // Pad to the full grid: at the tail the cursor cell and the
+        // empty right gutter are spaces.
+        while line.chars().count() < 16 {
+            line.push(' ');
+        }
+        (line, start)
     }
     /// Character widths of the editor columns on the 16-char LCD.
     fn stat_column_widths(&self) -> &'static [usize] {
@@ -3566,7 +3665,17 @@ impl Calc {
                 } else {
                     input.clone()
                 };
-                vec![label.clone(), format!("{}■", shown)]
+                // Long input scrolls: ◀ gutter, tail and the ■
+                // cursor stay visible.
+                let line = format!("{}■", shown);
+                let chars: Vec<char> = line.chars().collect();
+                let line = if chars.len() > 16 {
+                    let tail: String = chars[chars.len() - 15..].iter().collect();
+                    format!("◀{}", tail)
+                } else {
+                    line
+                };
+                vec![label.clone(), line]
             }
             Screen::List { title, lines, scroll } => {
                 let mut out = vec![title.clone()];
@@ -3574,31 +3683,44 @@ impl Calc {
                 out
             }
             Screen::Expr => {
-                let mut lines = Vec::new();
-                let shown = if self.expr.is_empty() { "■".to_string() } else { self.expr.clone() };
-                for chunk in wrap16(&shown) { lines.push(chunk); }
+                // One expression line, horizontally scrolled to the
+                // cursor with ◀/▶ markers (see `expr_window`); the
+                // result sits on the bottom line.
+                let shown = if self.expr.is_empty() {
+                    "■".to_string()
+                } else {
+                    self.expr_window().0
+                };
+                let mut lines = vec![shown];
                 if let Some(r) = &self.result {
                     match r {
                         Value::Scalar(_) => {
                             let text = self.result_display().unwrap_or_default();
                             while lines.len() < 3 { lines.push(String::new()); }
-                            lines.push(format!("{:>16}", truncate16(&text)));
+                            lines.push(result_window(&text));
                         }
-                        // MatAns screen: expression, then one row per line.
+                        // MatAns screen: expression, then one row
+                        // per line, cells in the 6-glyph editor
+                        // format aligned to a shared width. A
+                        // 3-column row exceeds 16 chars and draws
+                        // in the small face (see `render`).
                         Value::Matrix(m) => {
-                            lines.truncate(1);
-                            let fmt = |x: f64| format_value(x, self.fix, self.sci, self.norm2, 0);
-                            for row in m {
-                                lines.push(truncate16(&format!("[{}]",
-                                    row.iter().map(|x| fmt(*x)).collect::<Vec<_>>().join(" "))));
+                            let cells: Vec<Vec<String>> = m.iter()
+                                .map(|row| row.iter().map(|x| format_cell6(*x)).collect())
+                                .collect();
+                            let width = cells.iter().flatten()
+                                .map(|c| c.chars().count()).max().unwrap_or(1);
+                            for row in cells {
+                                let row: Vec<String> = row.iter()
+                                    .map(|c| format!("{:>width$}", c)).collect();
+                                lines.push(format!("[{}]", row.join(" ")));
                             }
                         }
-                        // VctAns screen: expression, then one component per line.
+                        // VctAns screen: expression, then one
+                        // component per line, 6-glyph format.
                         Value::Vector(v) => {
-                            lines.truncate(1);
-                            let fmt = |x: f64| format_value(x, self.fix, self.sci, self.norm2, 0);
                             for x in v {
-                                lines.push(format!("{:>16}", truncate16(&fmt(*x))));
+                                lines.push(format!("{:>16}", format_cell6(*x)));
                             }
                         }
                     }
@@ -3949,14 +4071,106 @@ fn fit_editor_cell(text: &str, width: usize, tail: bool) -> String {
     }
     chars[..width].iter().collect()
 }
-fn wrap16(s: &str) -> Vec<String> {
-    let chars: Vec<char> = s.chars().collect();
-    if chars.is_empty() { return vec![String::new()]; }
-    chars.chunks(16).map(|c| c.iter().collect()).collect()
+/// The flat result line: right-aligned in 16 cells; a wider result
+/// shows its tail behind a ◀ marker gutter, so the hidden head is
+/// indicated instead of silently truncated.
+fn result_window(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= 16 {
+        format!("{:>16}", text)
+    } else {
+        let tail: String = chars[chars.len() - 15..].iter().collect();
+        format!("◀{}", tail)
+    }
 }
-fn truncate16(s: &str) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    if chars.len() <= 16 { s.to_string() } else { chars[chars.len()-16..].iter().collect() }
+
+/// Matrix/vector editor cell format: at most 6 glyphs, truncated
+/// toward zero — never rounded — so the displayed cell never
+/// claims a digit the stored value does not have (999999.9 shows
+/// `999999`, not `1000000`; 1.234567 shows `1.2345`). A fraction
+/// that no longer fits is dropped whole (`99999.9` → `99999`,
+/// `-1234.5` → `-1234`). Past the plain thresholds — magnitude
+/// reaching 10^6 (10^5 with a sign to fit) or below 10^-4 — the
+/// cell switches to scientific form with the mantissa truncated
+/// to whatever glyphs the exponent leaves (`1.23E6`, `9.9E-5`,
+/// `1.2E99`). Display only: the stored element and `result_text`
+/// keep full precision, and Fix/Sci setup does not widen the cell.
+fn format_cell6(v: f64) -> String {
+    if v == 0.0 || !v.is_finite() {
+        return "0".into();
+    }
+    let sign = if v < 0.0 { "-" } else { "" };
+    let a = v.abs();
+    let plain_max = 10f64.powi(6 - sign.len() as i32);
+    if a >= plain_max || a < 1e-4 {
+        let exp = a.log10().floor() as i32;
+        let mant = a / 10f64.powi(exp);
+        let exp_part = format!("E{}", exp);
+        let budget = 6usize.saturating_sub(sign.len() + exp_part.len()).max(1);
+        let mant = truncate_decimal(mant, budget);
+        return format!("{}{}{}", sign, mant, exp_part);
+    }
+    // Shortest round-trip decimal: truncation, not formatting
+    // rounding, decides the last shown digit.
+    let plain = format!("{}", a);
+    format!("{}{}", sign, truncate_decimal_str(&plain, 6 - sign.len()))
+}
+
+/// `v` (≥ 0) as a decimal string of at most `budget` glyphs,
+/// truncated toward zero, trailing zeros and a bare dot dropped.
+fn truncate_decimal(v: f64, budget: usize) -> String {
+    truncate_decimal_str(&format!("{}", v), budget)
+}
+fn truncate_decimal_str(s: &str, budget: usize) -> String {
+    let cut: String = s.chars().take(budget).collect();
+    let cut = if cut.contains('.') {
+        cut.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        cut
+    };
+    if cut.is_empty() { "0".into() } else { cut }
+}
+
+/// Clear one 6x7 text cell (blink-off cursor placeholder).
+fn clear_cell(screen: &mut [u8; 512], x0: usize, y0: usize) {
+    for y in y0..(y0 + 7).min(31) {
+        for x in x0..(x0 + 6).min(96) {
+            screen[(y + 1) * 16 + x / 8] &= !(0x80 >> (x % 8));
+        }
+    }
+}
+
+/// Small-face (3x5, 4px advance) text for lines wider than the
+/// 16-char grid: up to 24 glyphs across the 96px LCD.
+fn draw_text_small(screen: &mut [u8; 512], x0: usize, y0: usize, text: &str) {
+    let chars: Vec<char> = text.chars().collect();
+    for (ci, ch) in chars.iter().enumerate() {
+        let ch = *ch;
+        if ch == RECURRING_MARK {
+            for (offset, next) in chars[ci + 1..].iter().enumerate() {
+                if !next.is_ascii_digit() { break; }
+                for col in 0..4 {
+                    let x = x0 + (ci + 1 + offset) * 4 + col;
+                    if x < 96 && y0 > 0 && y0 <= 31 {
+                        screen[y0 * 16 + x / 8] |= 0x80 >> (x % 8);
+                    }
+                }
+            }
+            continue;
+        }
+        let g = glyph_small(ch);
+        for (row, bits) in g.iter().enumerate() {
+            let y = y0 + row;
+            if y >= 31 { break; }
+            for col in 0..3 {
+                if bits & (1 << (2 - col)) != 0 {
+                    let x = x0 + ci * 4 + col;
+                    if x >= 96 { break; }
+                    screen[(y + 1) * 16 + x / 8] |= 0x80 >> (x % 8);
+                }
+            }
+        }
+    }
 }
 fn draw_text(screen: &mut [u8; 512], x0: usize, y0: usize, text: &str) {
     // Lines longer than the 16-char grid (the 17-char matrix
@@ -5373,5 +5587,205 @@ mod matvec_editor_key_tests {
         // AC in SETUP also returns to the editor.
         press(&mut c, &[7, d(4), d(2), d(1), 7, 71, 66]);
         assert_eq!(lines(&c), ["MatA", "[5 1]", "[1 1]"]);
+    }
+}
+
+#[cfg(test)]
+mod render_r5_tests {
+    use super::*;
+    fn press(c: &mut Calc, codes: &[u32]) {
+        for &k in codes { c.press(k); }
+    }
+    fn bit(c: &Calc, byte: usize, mask: u8) -> bool {
+        c.render()[byte] & mask != 0
+    }
+    fn px(s: &[u8; 512], x: usize, y: usize) -> bool {
+        s[(y + 1) * 16 + x / 8] & (0x80 >> (x % 8)) != 0
+    }
+
+    #[test]
+    fn status_indicators_per_state() {
+        // Fresh: Deg + Math only.
+        let c = Calc::new();
+        assert!(bit(&c, 7, 0x20) && bit(&c, 10, 0x40), "D + Math");
+        for (byte, mask) in [(0, 0x10), (0, 0x04), (1, 0x10), (1, 0x02),
+            (2, 0x40), (3, 0x40), (6, 0x40), (8, 0x01), (9, 0x20),
+            (9, 0x02), (11, 0x40)] {
+            assert!(!bit(&c, byte, mask), "byte {byte} mask {mask:#x} off");
+        }
+        // SHIFT / ALPHA latch indicators.
+        let mut c = Calc::new();
+        c.press(7);
+        assert!(bit(&c, 0, 0x10), "S");
+        let mut c = Calc::new();
+        c.press(23);
+        assert!(bit(&c, 0, 0x04), "A");
+        // M memory, STO/RCL pending, angle unit, Fix/Sci.
+        let mut c = Calc::new();
+        c.vars[6] = Cx::r(5.0);
+        c.sto = true;
+        assert!(bit(&c, 1, 0x10) && bit(&c, 1, 0x02), "M + STO");
+        c.sto = false;
+        c.rcl = true;
+        c.angle = Angle::Rad;
+        c.fix = Some(2);
+        assert!(bit(&c, 2, 0x40) && bit(&c, 7, 0x02) && bit(&c, 8, 0x01), "RCL + R + FIX");
+        assert!(!bit(&c, 7, 0x20), "D off in Rad");
+        c.angle = Angle::Gra;
+        c.fix = None;
+        c.sci = Some(3);
+        assert!(bit(&c, 8, 0x10) && bit(&c, 9, 0x20), "G + SCI");
+        // Mode indicators.
+        for (mode, byte, mask) in [(Mode::Stat, 3, 0x40), (Mode::Cmplx, 4, 0x80),
+            (Mode::Matrix, 5, 0x40), (Mode::Vector, 5, 0x01)] {
+            let mut c = Calc::new();
+            c.mode = mode;
+            assert!(bit(&c, byte, mask), "{mode:?} indicator");
+        }
+        // LineIO clears Math.
+        let mut c = Calc::new();
+        c.math_io = false;
+        assert!(!bit(&c, 10, 0x40), "Math off in LineIO");
+        // ENG display form.
+        let mut c = Calc::new();
+        press(&mut c, &[0, 16, 32, 1, 17, 96, 19]); // 12345= ENG
+        assert!(bit(&c, 9, 0x02), "ENG");
+        // ▼▲ once history exists to recall.
+        let mut c = Calc::new();
+        press(&mut c, &[0, 48, 16, 96]); // 1+2=
+        assert!(bit(&c, 6, 0x40), "▼▲ with history");
+        // Disp on an intermediate multi-statement result, cleared
+        // when the last statement executes.
+        let mut c = Calc::new();
+        press(&mut c, &[0, 48, 0, 23, 22, 16, 48, 16, 96]); // 1+1:2+2=
+        assert_eq!(c.result_text(), "2");
+        assert!(bit(&c, 11, 0x40), "Disp");
+        c.press(96);
+        assert_eq!(c.result_text(), "4");
+        assert!(!bit(&c, 11, 0x40), "Disp cleared");
+    }
+
+    #[test]
+    fn flat_expression_window_scrolls_with_markers() {
+        let mut c = Calc::new();
+        c.math_io = false;
+        c.expr = "12345678901234567890".into();
+        c.cursor = c.expr.len();
+        let line = c.display_lines()[0].clone();
+        assert_eq!(line.chars().count(), 16);
+        assert!(line.starts_with('◀') && line.trim_end().ends_with("7890"), "tail window: {line}");
+        c.cursor = 0;
+        let line = c.display_lines()[0].clone();
+        assert!(line.starts_with(" 1234") && line.ends_with('▶'), "head window: {line}");
+        c.cursor = 15;
+        let line = c.display_lines()[0].clone();
+        assert!(line.starts_with('◀') && line.ends_with('▶'), "both markers: {line}");
+        // The cursor character is inside the window.
+        let (_, start) = c.expr_window();
+        assert!(start <= 15 && 15 < start + 14, "cursor visible from {start}");
+        // Short expressions are untouched, no markers.
+        c.expr = "1+2".into();
+        c.cursor = 3;
+        assert_eq!(c.display_lines()[0], "1+2");
+        // Result window: right-aligned, ◀ gutter on overflow.
+        assert_eq!(result_window("42"), "              42");
+        let wide = result_window("12345678901234567890");
+        assert_eq!(wide.chars().count(), 16);
+        assert!(wide.starts_with('◀') && wide.ends_with("7890"), "{wide}");
+        // Prompt input scrolls the same way, ■ stays visible.
+        let mut c = Calc::new();
+        c.screen = Screen::Prompt {
+            label: "X=".into(),
+            input: "12345678901234567890".into(),
+            kind: PromptKind::SolveGuess,
+        };
+        let line = c.display_lines()[1].clone();
+        assert!(line.starts_with('◀') && line.ends_with('■'), "{line}");
+    }
+
+    #[test]
+    fn cursor_blinks_and_key_press_restarts_phase() {
+        let mut c = Calc::new();
+        c.math_io = false;
+        c.expr = "12".into();
+        c.cursor = 1;
+        let on = c.render();
+        c.tick(30);
+        let off = c.render();
+        assert_ne!(on, off, "blink-off hides the cursor cell");
+        c.tick(30);
+        assert_eq!(c.render(), on, "blink-on restores it");
+        // A key press mid-off-phase shows the cursor immediately.
+        c.tick(30);
+        assert_eq!(c.render(), off);
+        c.press(55); // ▶
+        assert_ne!(c.render(), off, "press restarts in visible phase");
+        // Empty-input ■ placeholder blinks too.
+        let mut c = Calc::new();
+        c.math_io = false;
+        assert!(px(&c.render(), 0, 1), "■ shown");
+        c.tick(30);
+        assert!(!px(&c.render(), 0, 1), "■ hidden in off phase");
+        // Rendering alone never advances the phase.
+        assert_eq!(c.render(), c.render());
+    }
+
+    #[test]
+    fn cell6_truncates_never_rounds() {
+        let cases = [
+            (0.0, "0"), (42.0, "42"), (-42.0, "-42"), (0.5, "0.5"),
+            (1.23456789, "1.2345"), (1234.5678, "1234.5"),
+            (0.123456, "0.1234"), (0.9999999, "0.9999"),
+            // Fraction dropped whole when it no longer fits.
+            (99999.9, "99999"), (-1234.5, "-1234"), (100000.5, "100000"),
+            // Never rounds up across a magnitude boundary.
+            (999999.9, "999999"), (999999.0, "999999"),
+            // Scientific past the thresholds, mantissa truncated
+            // to the glyphs the exponent leaves.
+            (1234567.0, "1.23E6"), (1000000.0, "1E6"),
+            (-100000.0, "-1E5"), (-99999.0, "-99999"),
+            (0.0001, "0.0001"), (0.00009999, "9.9E-5"),
+            (-0.00009999, "-9E-5"), (1.234e99, "1.2E99"),
+            (9.999e-99, "9E-99"),
+        ];
+        for (v, want) in cases {
+            let got = format_cell6(v);
+            assert_eq!(got, want, "cell6({v})");
+            assert!(got.chars().count() <= 6, "{got} exceeds 6 glyphs");
+        }
+    }
+
+    #[test]
+    fn matrix_editor_and_result_rows_use_cell6() {
+        let mut c = Calc::new();
+        c.set_matrix(0, vec![
+            vec![1.23456789, 999999.9, 1234567.0],
+            vec![0.5, -1234.5, 0.00009999],
+            vec![1.0, 2.0, 3.0],
+        ]);
+        c.screen = Screen::Editor(EditorKind::Matrix);
+        let lines = c.display_lines();
+        assert_eq!(lines[1], "[1.2345 999999 1.23E6]", "6-glyph cells");
+        assert_eq!(lines[2], "[   0.5  -1234 9.9E-5]", "aligned cells");
+        // Stored values / answer text keep full precision.
+        assert!(c.result_text().contains("1.23456789"), "{}", c.result_text());
+        // The 22-char row draws in the small face across the LCD:
+        // pixels reach the right edge instead of clipping at 16 chars.
+        let s = c.render();
+        assert!((84..96).any(|x| (8..16).any(|y| px(&s, x, y))), "row reaches right edge");
+        // Editor cursor inversion follows the blink phase.
+        let on = c.render();
+        c.tick(30);
+        assert_ne!(c.render(), on, "editor cursor blinks");
+        // MatAns result rows use the same cell format.
+        let mut c = Calc::new();
+        c.math_io = false;
+        c.expr = "MatA".into();
+        c.result = Some(Value::Matrix(vec![vec![1.23456789, 2.0]]));
+        assert_eq!(c.display_lines()[1], "[1.2345      2]");
+        // VctAns components too.
+        c.result = Some(Value::Vector(vec![1234567.0, 0.5]));
+        assert_eq!(c.display_lines()[1], "          1.23E6");
+        assert_eq!(c.display_lines()[2], "             0.5");
     }
 }

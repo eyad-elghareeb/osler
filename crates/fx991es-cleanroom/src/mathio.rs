@@ -1133,10 +1133,39 @@ fn draw_bracket(screen: &mut [u8; 512], x: i32, y: i32, h: i32, left: bool) {
 
 /* ── Entry point ─────────────────────────────────────────────────────── */
 
+/// Clear a rectangle, then paint a ◀/▶ scroll marker glyph in it.
+/// The marker sits in its own gutter cell at the edge of the LCD so
+/// it never overwrites expression pixels or the cursor cell.
+fn draw_marker(screen: &mut [u8; 512], x: i32, y: i32, marker: char) {
+    let y = y.clamp(0, LCD_H - 7);
+    for py in y..y + 7 {
+        for px in x..x + 6 {
+            if (0..LCD_W).contains(&px) {
+                let idx = (py as usize + 1) * 16 + px as usize / 8;
+                screen[idx] &= !(0x80u8 >> (px % 8));
+            }
+        }
+    }
+    for (r, bits) in glyph(marker).iter().enumerate() {
+        for col in 0..5 {
+            if bits & (1 << (4 - col)) != 0 {
+                plot(screen, x + col, y + r as i32, false);
+            }
+        }
+    }
+}
+
 /// Paint the expression (and result, when present) as MathIO templates.
 /// Returns `false` without touching `screen` when the caller should use
 /// the flat rendering instead: unparseable input, or a stacked height
 /// that cannot fit the LCD.
+///
+/// An expression wider than the LCD scrolls horizontally to keep the
+/// cursor visible (the tail, when there is no cursor), with a ◀
+/// marker in the left gutter while earlier input is hidden and a ▶
+/// marker in the right gutter while later input is hidden. A result
+/// wider than the LCD shows its tail with a ◀ marker. The cursor
+/// cell is inverted only in the visible blink phase.
 pub fn try_render(
     screen: &mut [u8; 512],
     expr: &str,
@@ -1144,6 +1173,7 @@ pub fn try_render(
     // Outer spans of templates exited at the cursor (see `draw`).
     cursor_exited: &[(usize, usize)],
     result: Option<(&str, bool)>, // (text, is_exact)
+    cursor_visible: bool,
 ) -> bool {
     let Some(expr_ast) = parse_expr(expr) else {
         return false;
@@ -1186,27 +1216,52 @@ pub fn try_render(
     let mut scratch = [0u8; 512];
     let mut cursor_rect = None;
     draw(&expr_lay, &mut scratch, 0, expr_y, cursor, cursor_exited, &mut cursor_rect);
-    let expr_x = if expr_lay.w <= LCD_W {
-        0
-    } else if let Some((cx, _, cw, _)) = cursor_rect {
-        // Keep the cursor cell on screen, preferring to show what
-        // precedes it; never scroll past either end.
-        let want = (cx + cw - LCD_W).max(0);
-        -want.min(expr_lay.w - LCD_W)
+    // Overflow reserves a 6px gutter at each edge for the scroll
+    // markers; the expression window between them follows the cursor.
+    let (expr_x, expr_left, expr_right) = if expr_lay.w <= LCD_W {
+        (0, false, false)
     } else {
-        LCD_W - expr_lay.w // result/history: show the tail
+        let view_w = LCD_W - 12;
+        // The cursor cell can sit just past the last glyph (end of
+        // input); count it so scrolling can bring it into the window.
+        let eff_w = cursor_rect.map_or(expr_lay.w, |(cx, _, cw, _)| {
+            expr_lay.w.max(cx + cw)
+        });
+        let scroll = if let Some((cx, _, cw, _)) = cursor_rect {
+            // Keep the cursor cell in the window, preferring to show
+            // what precedes it; never scroll past either end.
+            (cx + cw - view_w).clamp(0, eff_w - view_w)
+        } else {
+            expr_lay.w - view_w // result/history: show the tail
+        };
+        (6 - scroll, scroll > 0, scroll + view_w < expr_lay.w)
     };
 
     let mut cursor_rect = None;
     draw(&expr_lay, screen, expr_x, expr_y, cursor, cursor_exited, &mut cursor_rect);
+    if expr_left {
+        draw_marker(screen, 0, expr_y + expr_lay.axis - 3, '◀');
+    }
+    if expr_right {
+        draw_marker(screen, LCD_W - 6, expr_y + expr_lay.axis - 3, '▶');
+    }
     if let Some(r) = &result_lay {
         let mut none = None;
-        draw(r, screen, LCD_W - r.w, result_y, None, &[], &mut none);
+        if r.w <= LCD_W {
+            draw(r, screen, LCD_W - r.w, result_y, None, &[], &mut none);
+        } else {
+            // Result overflow: tail in the window right of a ◀ gutter.
+            let view_w = LCD_W - 6;
+            draw(r, screen, 6 - (r.w - view_w), result_y, None, &[], &mut none);
+            draw_marker(screen, 0, result_y + r.axis - 3, '◀');
+        }
     }
-    if let Some((cx, cy, cw, ch)) = cursor_rect {
-        for py in cy..cy + ch {
-            for px in cx..cx + cw {
-                plot(screen, px, py, true);
+    if cursor_visible {
+        if let Some((cx, cy, cw, ch)) = cursor_rect {
+            for py in cy..cy + ch {
+                for px in cx..cx + cw {
+                    plot(screen, px, py, true);
+                }
             }
         }
     }
@@ -1223,7 +1278,7 @@ mod tests {
     fn frame(expr: &str, cursor: Option<usize>, result: Option<(&str, bool)>) -> [u8; 512] {
         let mut screen = [0u8; 512];
         assert!(
-            try_render(&mut screen, expr, cursor, &[], result),
+            try_render(&mut screen, expr, cursor, &[], result, true),
             "render {expr}"
         );
         screen
@@ -1366,14 +1421,15 @@ mod tests {
             "1/(2/(3/4))",
             None,
             &[],
-            Some(("1/2", true))
+            Some(("1/2", true)),
+            true
         ));
         assert!(
             s.iter().all(|b| *b == 0),
             "fallback leaves screen untouched"
         );
         // Unparseable leftover.
-        assert!(!try_render(&mut s, "1+)", None, &[], None));
+        assert!(!try_render(&mut s, "1+)", None, &[], None, true));
     }
 
     #[test]
@@ -1382,6 +1438,48 @@ mod tests {
         let s = frame(expr, Some(expr.len()), None);
         // Denominator/cursor end is visible: pixels in the right half.
         assert!((48..LCD_W).any(|x| (0..LCD_H).any(|y| px(&s, x, y))));
+    }
+
+    #[test]
+    fn scroll_markers_follow_hidden_sides() {
+        // 24 digits: wider than the LCD. Flat row: expr_y=1, axis=3,
+        // so markers occupy y=1..7 in the edge gutters.
+        let expr = "123456789012345678901234";
+        // Cursor at the end: head hidden (◀), nothing hidden right.
+        let s = frame(expr, Some(expr.len()), None);
+        assert!(px(&s, 4, 1) && px(&s, 1, 4) && px(&s, 4, 4), "◀ marker:\n{}", dump(&s));
+        assert!(!px(&s, 90, 1), "no ▶ marker:\n{}", dump(&s));
+        // Cursor at the start: tail hidden (▶), nothing hidden left.
+        let s = frame(expr, Some(0), None);
+        assert!(px(&s, 90, 1) && px(&s, 90, 4) && px(&s, 92, 4), "▶ marker:\n{}", dump(&s));
+        assert!(!px(&s, 4, 1), "no ◀ marker:\n{}", dump(&s));
+        // Cursor in the middle of a longer expression: both hidden.
+        let expr = "1234567890123456789012345678901234567890";
+        let s = frame(expr, Some(20), None);
+        assert!(px(&s, 4, 1) && px(&s, 90, 1), "both markers:\n{}", dump(&s));
+        // An expression that fits shows neither marker.
+        let s = frame("123+456", Some(7), None);
+        assert!(!px(&s, 4, 1) && !px(&s, 90, 1), "no markers:\n{}", dump(&s));
+    }
+
+    #[test]
+    fn wide_result_shows_tail_with_left_marker() {
+        // Result row at the bottom: result_y=24, axis=3, marker y=24.
+        let s = frame("1", None, Some(("12345678901234567890", false)));
+        assert!(px(&s, 4, 24) && px(&s, 1, 27), "result ◀ marker:\n{}", dump(&s));
+        // Tail digit still reaches the right edge.
+        assert!((84..LCD_W).any(|x| (24..LCD_H).any(|y| px(&s, x, y))));
+        // A fitting result has no marker.
+        let s = frame("1", None, Some(("42", false)));
+        assert!(!px(&s, 4, 24), "no result marker:\n{}", dump(&s));
+    }
+
+    #[test]
+    fn cursor_blink_off_phase_draws_no_cursor() {
+        let mut off = [0u8; 512];
+        assert!(try_render(&mut off, "12", Some(1), &[], None, false));
+        assert_eq!(off, frame("12", None, None), "blink-off = no cursor cell");
+        assert_ne!(off, frame("12", Some(1), None), "blink-on inverts the cell");
     }
 
     /// Visual check: `MATHIO_DUMP=1 cargo test dump_samples -- --nocapture`
@@ -1427,7 +1525,7 @@ mod tests {
         // the right of the fraction instead.
         let inside = frame("1/2", Some(3), None);
         let mut screen = [0u8; 512];
-        assert!(try_render(&mut screen, "1/2", Some(3), &[(0, 3)], None));
+        assert!(try_render(&mut screen, "1/2", Some(3), &[(0, 3)], None, true));
         assert_ne!(inside, screen);
         // Fraction is 5px wide at x=0 (bar row y=6 in the frame);
         // the exited cursor cell starts just right of it.

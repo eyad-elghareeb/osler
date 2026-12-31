@@ -50,8 +50,11 @@ pub extern "C" fn fx_init() -> u32 {
 pub extern "C" fn fx_reset() { with_calc(|c| { c.reset(); publish(c); }); }
 #[no_mangle]
 pub extern "C" fn fx_press_code(code: u32) { with_calc(|c| { c.press(code); publish(c); }); }
+/// Host frame pump: each call advances the cursor blink phase by
+/// one frame and republishes the screen. The instruction count is
+/// accepted for ABI compatibility; there is no firmware to run.
 #[no_mangle]
-pub extern "C" fn fx_run(_instructions: u32) { with_calc(|c| publish(c)); }
+pub extern "C" fn fx_run(_instructions: u32) { with_calc(|c| { c.tick(1); publish(c); }); }
 #[no_mangle]
 pub extern "C" fn fx_screen_ptr() -> *const u8 { unsafe { SCREEN.as_ptr() } }
 #[no_mangle]
