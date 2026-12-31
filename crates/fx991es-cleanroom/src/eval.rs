@@ -40,7 +40,11 @@ pub struct Ctx<'a> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Tok { Num(f64), Ident(String), Sym(char) }
+enum Tok { Num(f64, Option<Rat>), Ident(String), Sym(char) }
+
+/// Marker inserted by ALPHA+√ before the period (repetend) of a
+/// recurring decimal, e.g. `0.‾90` is 0.909090… and `1.2‾3` is 1.2333….
+pub const RECURRING_MARK: char = '‾';
 
 fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
     let chars: Vec<char> = s.chars().collect();
@@ -48,17 +52,60 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
     while i < chars.len() {
         let c = chars[i];
         if c.is_whitespace() { i += 1; continue; }
-        if c.is_ascii_digit() || (c == '.' && chars.get(i+1).map_or(false, |d| d.is_ascii_digit())) {
+        if c.is_ascii_digit()
+            || (c == '.' && chars.get(i + 1).map_or(false, |d| d.is_ascii_digit() || *d == RECURRING_MARK))
+        {
             let start = i;
-            while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') { i += 1; }
-            // exponent marker ×10^ is generated as E
-            if i < chars.len() && chars[i] == 'E' {
+            while i < chars.len() && chars[i].is_ascii_digit() { i += 1; }
+            let int_part: String = chars[start..i].iter().collect();
+            let mut frac_part = String::new();
+            let mut period: Option<String> = None;
+            if i < chars.len() && chars[i] == '.' {
                 i += 1;
-                if i < chars.len() && (chars[i] == '-' || chars[i] == '+') { i += 1; }
+                let fstart = i;
                 while i < chars.len() && chars[i].is_ascii_digit() { i += 1; }
+                frac_part = chars[fstart..i].iter().collect();
+                if i < chars.len() && chars[i] == RECURRING_MARK {
+                    i += 1;
+                    let pstart = i;
+                    while i < chars.len() && chars[i].is_ascii_digit() { i += 1; }
+                    if pstart == i { return Err("Syntax ERROR".into()); }
+                    period = Some(chars[pstart..i].iter().collect());
+                }
             }
-            let text: String = chars[start..i].iter().collect();
-            out.push(Tok::Num(text.parse().map_err(|_| "Syntax ERROR".to_string())?));
+            // exponent marker ×10^ is generated as E (not after a period)
+            let mut exp: i32 = 0;
+            if period.is_none() && i < chars.len() && chars[i] == 'E' {
+                i += 1;
+                let mut sign = 1i32;
+                if i < chars.len() && (chars[i] == '-' || chars[i] == '+') {
+                    if chars[i] == '-' { sign = -1; }
+                    i += 1;
+                }
+                let estart = i;
+                while i < chars.len() && chars[i].is_ascii_digit() { i += 1; }
+                if estart == i { return Err("Syntax ERROR".into()); }
+                let mag: i32 = chars[estart..i].iter().collect::<String>()
+                    .parse().map_err(|_| "Syntax ERROR".to_string())?;
+                exp = sign * mag;
+            }
+            if i < chars.len() && chars[i] == '.' { return Err("Syntax ERROR".into()); }
+            let exact = decimal_rat(&int_part, &frac_part, period.as_deref(), exp);
+            let value = match (&period, exact) {
+                // A period of up to 14 digits is recurring; a longer one
+                // is treated as a terminating decimal (manual rule), so
+                // fall through to the plain decimal value below.
+                (Some(p), Some(r)) if p.len() <= 14 => r.n as f64 / r.d as f64,
+                _ => {
+                    let mut text = if int_part.is_empty() { "0".to_string() } else { int_part.clone() };
+                    text.push('.');
+                    text.push_str(&frac_part);
+                    if let Some(p) = &period { text.push_str(p); }
+                    if exp != 0 { text.push_str(&format!("E{}", exp)); }
+                    text.parse().map_err(|_| "Syntax ERROR".to_string())?
+                }
+            };
+            out.push(Tok::Num(value, exact));
             continue;
         }
         if c.is_alphabetic() || c == 'π' || c == 'θ' {
@@ -91,7 +138,7 @@ impl<'a> P<'a> {
         Ok(v)
     }
     fn starts_atom(t: Option<&Tok>) -> bool {
-        matches!(t, Some(Tok::Num(_)) | Some(Tok::Ident(_)) | Some(Tok::Sym('(')) | Some(Tok::Sym('√')) | Some(Tok::Sym('∛')) | Some(Tok::Sym('∫')) | Some(Tok::Sym('Σ')) | Some(Tok::Sym('∏')))
+        matches!(t, Some(Tok::Num(..)) | Some(Tok::Ident(_)) | Some(Tok::Sym('(')) | Some(Tok::Sym('√')) | Some(Tok::Sym('∛')) | Some(Tok::Sym('∫')) | Some(Tok::Sym('Σ')) | Some(Tok::Sym('∏')))
     }
     fn mul(&mut self) -> Result<Cx, String> {
         let mut v = self.implicit()?;
@@ -156,7 +203,7 @@ impl<'a> P<'a> {
     }
     fn atom(&mut self) -> Result<Cx, String> {
         match self.next() {
-            Some(Tok::Num(n)) => Ok(Cx::r(n)),
+            Some(Tok::Num(n, _)) => Ok(Cx::r(n)),
             Some(Tok::Sym('(')) => { let v = self.expr()?; self.eat_sym(')'); Ok(v) }
             Some(Tok::Sym('√')) => { let a = self.args()?; let v = a[0]; if !self.ctx.complex && v.im == 0.0 && v.re < 0.0 { Err("Math ERROR".into()) } else { Ok(v.sqrt()) } }
             Some(Tok::Sym('∛')) => { let a = self.args()?; Ok(Cx::r(a[0].re.cbrt())) }
@@ -270,6 +317,123 @@ impl Rat {
 }
 fn gcd128(mut a: i128, mut b: i128) -> i128 { a = a.abs(); b = b.abs(); while b != 0 { let t = b; b = a % b; a = t; } if a == 0 { 1 } else { a } }
 
+fn pow10(n: usize) -> Option<i128> { 10i128.checked_pow(n as u32) }
+
+/// Exact rational for a decimal literal. `period` is the repetend after
+/// the recurring marker; more than 14 period digits means the value is
+/// terminating, exactly as typed.
+fn decimal_rat(int_part: &str, frac_part: &str, period: Option<&str>, exp: i32) -> Option<Rat> {
+    let int_val: i128 = if int_part.is_empty() { 0 } else { int_part.parse().ok()? };
+    let frac_rat = match period {
+        Some(p) if p.len() <= 14 => {
+            let pre: i128 = if frac_part.is_empty() { 0 } else { frac_part.parse().ok()? };
+            let rep: i128 = p.parse().ok()?;
+            let cycle = pow10(p.len())? - 1;
+            Rat::new(
+                pre.checked_mul(cycle)?.checked_add(rep)?,
+                pow10(frac_part.len())?.checked_mul(cycle)?,
+            )?
+        }
+        Some(p) => {
+            let digits = format!("{}{}", frac_part, p);
+            Rat::new(digits.parse().ok()?, pow10(digits.len())?)?
+        }
+        None => {
+            if frac_part.is_empty() {
+                Rat { n: 0, d: 1 }
+            } else {
+                Rat::new(frac_part.parse().ok()?, pow10(frac_part.len())?)?
+            }
+        }
+    };
+    let mut value = Rat { n: int_val, d: 1 }.add(frac_rat)?;
+    if exp > 0 {
+        value = value.mul(Rat { n: pow10(exp as usize)?, d: 1 })?;
+    } else if exp < 0 {
+        value = value.mul(Rat::new(1, pow10((-exp) as usize)?)?)?;
+    }
+    Some(value)
+}
+
+/// Recurring-decimal form of a rational, e.g. 5/6 -> `0.8‾3`, or None
+/// when the decimal terminates (or would be unreasonably long).
+pub fn recurring_format(r: Rat) -> Option<String> {
+    if r.d == 1 || r.d > i128::MAX / 10 { return None; }
+    let mut rest = r.d;
+    while rest % 2 == 0 { rest /= 2; }
+    while rest % 5 == 0 { rest /= 5; }
+    if rest == 1 { return None; }
+    let sign = if r.n < 0 { "-" } else { "" };
+    let n = r.n.abs();
+    let int_part = n / r.d;
+    let mut rem = n % r.d;
+    let mut digits: Vec<u8> = Vec::new();
+    let mut seen: BTreeMap<i128, usize> = BTreeMap::new();
+    let period_start = loop {
+        if rem == 0 { return None; }
+        if let Some(&pos) = seen.get(&rem) { break pos; }
+        if digits.len() > 90 { return None; }
+        seen.insert(rem, digits.len());
+        rem *= 10;
+        digits.push((rem / r.d) as u8);
+        rem %= r.d;
+    };
+    let to_text = |ds: &[u8]| ds.iter().map(|d| (b'0' + d) as char).collect::<String>();
+    Some(format!(
+        "{}{}.{}{}{}",
+        sign,
+        int_part,
+        to_text(&digits[..period_start]),
+        RECURRING_MARK,
+        to_text(&digits[period_start..])
+    ))
+}
+
+/// Prime factorisation as displayed by FACT: prime factors up to three
+/// digits, exponents as superscripts, and any unfactored remainder
+/// (a prime factor over three digits) enclosed in parentheses, e.g.
+/// 4104676 -> `2²×(1026169)`.
+pub fn prime_factorisation(mut n: u64) -> String {
+    if n <= 1 { return n.to_string(); }
+    let mut factors: Vec<(u64, u32)> = Vec::new();
+    let mut p: u64 = 2;
+    while p <= 997 && p * p <= n {
+        if n % p == 0 {
+            let mut count = 0;
+            while n % p == 0 { n /= p; count += 1; }
+            factors.push((p, count));
+        }
+        p += if p == 2 { 1 } else { 2 };
+    }
+    let mut parts: Vec<String> = factors
+        .iter()
+        .map(|(prime, count)| {
+            if *count == 1 {
+                prime.to_string()
+            } else {
+                format!("{}{}", prime, superscript(*count))
+            }
+        })
+        .collect();
+    if n > 1 {
+        if n <= 997 {
+            parts.push(n.to_string());
+        } else {
+            parts.push(format!("({})", n));
+        }
+    }
+    parts.join("×")
+}
+
+fn superscript(mut n: u32) -> String {
+    const DIGITS: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
+    let mut out = String::new();
+    let mut buf = Vec::new();
+    while n > 0 { buf.push(DIGITS[(n % 10) as usize]); n /= 10; }
+    for c in buf.iter().rev() { out.push(*c); }
+    out
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Exact {
     /// squarefree radicand -> coefficient; radicand 1 is the rational part
@@ -278,6 +442,15 @@ pub struct Exact {
 }
 impl Exact {
     pub fn rat(r: Rat) -> Self { let mut t = BTreeMap::new(); if !r.is_zero() { t.insert(1, r); } Self { terms: t, pi: None } }
+    /// The plain rational value, when this exact form is one.
+    pub fn as_rat(&self) -> Option<Rat> {
+        if self.pi.is_some() { return None; }
+        match self.terms.len() {
+            0 => Some(Rat { n: 0, d: 1 }),
+            1 => self.terms.get(&1).copied(),
+            _ => None,
+        }
+    }
     fn add(self, o: Self) -> Option<Self> {
         if self.pi.is_some() || o.pi.is_some() {
             if self.terms.is_empty() && o.terms.is_empty() {
@@ -433,7 +606,7 @@ impl EP {
     }
     fn implicit(&mut self) -> Option<Exact> {
         let mut v = self.unary()?;
-        while matches!(self.peek(), Some(Tok::Num(_)) | Some(Tok::Ident(_)) | Some(Tok::Sym('(')) | Some(Tok::Sym('√'))) {
+        while matches!(self.peek(), Some(Tok::Num(..)) | Some(Tok::Ident(_)) | Some(Tok::Sym('(')) | Some(Tok::Sym('√'))) {
             v = v.mul(self.unary()?)?;
         }
         Some(v)
@@ -477,17 +650,10 @@ impl EP {
     }
     fn atom(&mut self) -> Option<Exact> {
         match self.toks.get(self.pos).cloned()? {
-            Tok::Num(n) => {
+            Tok::Num(_, exact) => {
                 self.pos += 1;
-                // decimal literal as exact rational
-                let s = format!("{}", n);
-                if let Some((a, b)) = s.split_once('.') {
-                    let den = 10i128.pow(b.len() as u32);
-                    let num: i128 = format!("{}{}", a, b).parse().ok()?;
-                    Some(Exact::rat(Rat::new(num, den)?))
-                } else {
-                    Some(Exact::rat(Rat { n: n as i128, d: 1 }))
-                }
+                // decimal / recurring-decimal literal as exact rational
+                Some(Exact::rat(exact?))
             }
             Tok::Sym('(') => { self.pos += 1; let v = self.expr()?; self.eat(')'); Some(v) }
             Tok::Sym('√') => {
@@ -602,4 +768,48 @@ pub fn trim_num(v: f64, sig: usize) -> String {
         if s.ends_with('.') { s.pop(); }
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recurring_literal_values() {
+        let ctx_vars = |_: char| Cx::r(0.0);
+        let ctx = Ctx { angle: Angle::Deg, vars: &ctx_vars, complex: false, fix: None };
+        assert!((evaluate("0.‾90", &ctx).unwrap().re - 10.0 / 11.0).abs() < 1e-15);
+        assert!((evaluate("12.‾312", &ctx).unwrap().re - (12.0 + 312.0 / 999.0)).abs() < 1e-12);
+        // period over 14 digits is terminating, exactly as typed
+        let v = evaluate("0.‾123456789012345", &ctx).unwrap().re;
+        assert!((v - 0.123456789012345).abs() < 1e-15);
+        assert!(evaluate("0.‾", &ctx).is_err());
+        assert!(evaluate("1.2.3", &ctx).is_err());
+        // exact form of a recurring literal
+        let exact = evaluate_exact("1.‾021+2.‾312", Angle::Deg).unwrap();
+        assert_eq!(exact.as_rat(), Rat::new(1020, 999).unwrap().add(Rat::new(2310, 999).unwrap()));
+    }
+
+    #[test]
+    fn recurring_format_cases() {
+        assert_eq!(recurring_format(Rat::new(1, 7).unwrap()).unwrap(), "0.‾142857");
+        assert_eq!(recurring_format(Rat::new(5, 6).unwrap()).unwrap(), "0.8‾3");
+        assert_eq!(recurring_format(Rat::new(22, 7).unwrap()).unwrap(), "3.‾142857");
+        assert_eq!(recurring_format(Rat::new(-1, 3).unwrap()).unwrap(), "-0.‾3");
+        assert_eq!(recurring_format(Rat::new(10, 11).unwrap()).unwrap(), "0.‾90");
+        assert_eq!(recurring_format(Rat::new(1, 2).unwrap()), None);
+        assert_eq!(recurring_format(Rat::new(3, 1).unwrap()), None);
+    }
+
+    #[test]
+    fn prime_factorisation_cases() {
+        assert_eq!(prime_factorisation(1014), "2×3×13²");
+        assert_eq!(prime_factorisation(4104676), "2²×(1026169)");
+        assert_eq!(prime_factorisation(360), "2³×3²×5");
+        assert_eq!(prime_factorisation(2u64.pow(33)), "2³³");
+        assert_eq!(prime_factorisation(997), "997");
+        assert_eq!(prime_factorisation(991 * 991), "991²");
+        assert_eq!(prime_factorisation(1013), "(1013)");
+        assert_eq!(prime_factorisation(1), "1");
+    }
 }

@@ -20,7 +20,11 @@ enum Screen {
     Error(String),
 }
 #[derive(Clone, Debug, PartialEq)]
-enum MenuKind { Mode, Mode2, Setup, SetupFix, SetupSci, SetupNorm, Clr, Const, Conv, StatType, EqnType, MatrixWhich, MatrixOp, VectorWhich, VectorOp, BaseWhich, Drg, IneqDegree, IneqRel, DistType }
+enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupFix, SetupSci, SetupNorm, Clr, Const, Conv, StatType, EqnType, MatrixWhich, MatrixOp, VectorWhich, VectorOp, BaseWhich, Drg, IneqDegree, IneqRel, DistType }
+/// Which form of the current result is on display; S⇔D cycles through
+/// the forms that exist for the value (exact, recurring, decimal).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ResultForm { Exact, Recurring, Decimal }
 #[derive(Clone, Debug)]
 enum PromptKind {
     StatData, EqnCoeff, MatrixEntry, VectorEntry,
@@ -34,7 +38,13 @@ pub struct Calc {
     cursor: usize, // byte index in expr
     result: Option<Cx>,
     result_exact: Option<String>,
-    show_exact: bool,
+    result_rat: Option<Rat>,
+    form: ResultForm,
+    rdec: bool,
+    fact_text: Option<String>,
+    const_conv_first: Option<i32>,
+    /// CONST/CONV results display decimal-only, never as a fraction.
+    decimal_only: bool,
     last_expr: String,
     shift: bool,
     alpha: bool,
@@ -84,7 +94,7 @@ impl Calc {
     pub fn new() -> Self {
         Self {
             mode: Mode::Comp, expr: String::new(), cursor: 0,
-            result: None, result_exact: None, show_exact: true, last_expr: String::new(),
+            result: None, result_exact: None, result_rat: None, form: ResultForm::Decimal, rdec: true, fact_text: None, const_conv_first: None, decimal_only: false, last_expr: String::new(),
             shift: false, alpha: false, sto: false, rcl: false,
             angle: Angle::Deg, fix: None, sci: None, norm2: false, mixed: false, math_io: true,
             eng: 0, ans: Cx::r(0.0), pre_ans: Cx::r(0.0), vars: [Cx::r(0.0); 9],
@@ -104,13 +114,44 @@ impl Calc {
     pub fn reset(&mut self) { *self = Self::new(); }
 
     pub fn result_text(&self) -> String {
-        if let Some(r) = self.result {
-            if self.show_exact {
-                if let Some(e) = &self.result_exact { return e.clone(); }
-            }
-            return self.format_cx(r);
-        }
+        if let Some(text) = self.result_display() { return text; }
         self.expr.clone()
+    }
+    /// Text of the displayed result in its current form, if any.
+    fn result_display(&self) -> Option<String> {
+        if let Some(fact) = &self.fact_text { return Some(fact.clone()); }
+        let r = self.result?;
+        Some(match self.form {
+            ResultForm::Exact => self.result_exact.clone().unwrap_or_else(|| self.format_cx(r)),
+            ResultForm::Recurring => self.recurring_text().unwrap_or_else(|| self.format_cx(r)),
+            ResultForm::Decimal => {
+                if self.mode == Mode::BaseN && r.im.abs() < 1e-12 {
+                    format_base(r.re as i64, self.base)
+                } else {
+                    self.format_cx(r)
+                }
+            }
+        })
+    }
+    fn recurring_text(&self) -> Option<String> {
+        if !self.rdec { return None; }
+        self.result_rat.and_then(recurring_format)
+    }
+    /// Forms S⇔D can cycle through for the current result, in order.
+    fn available_forms(&self) -> Vec<ResultForm> {
+        let mut forms = Vec::new();
+        if self.result_exact.is_some() { forms.push(ResultForm::Exact); }
+        if self.recurring_text().is_some() { forms.push(ResultForm::Recurring); }
+        forms.push(ResultForm::Decimal);
+        forms
+    }
+    fn clear_result(&mut self) {
+        self.result = None;
+        self.result_exact = None;
+        self.result_rat = None;
+        self.form = ResultForm::Decimal;
+        self.fact_text = None;
+        self.decimal_only = false;
     }
     pub fn eval_text(&self, text: &str) -> Result<String, String> {
         let v = self.evaluate(text)?;
@@ -206,7 +247,7 @@ impl Calc {
             let op_start = text.chars().next().map_or(false, |c| "+-×÷^!%²³".contains(c));
             self.expr = if op_start { "Ans".to_string() } else { String::new() };
             self.cursor = self.expr.len();
-            self.result = None; self.result_exact = None;
+            self.clear_result();
         }
         self.expr.insert_str(self.cursor, text);
         self.cursor += text.len();
@@ -260,12 +301,19 @@ impl Calc {
                 self.history.push((text.clone(), v));
                 if self.history.len() > 100 { self.history.remove(0); }
                 self.hist_pos = None;
-                self.result_exact = if approx || v.im.abs() > 1e-12 {
+                let exact = if self.decimal_only || v.im.abs() > 1e-12 {
                     None
                 } else {
-                    evaluate_exact(&text, self.angle).and_then(|e| e.display(self.mixed))
+                    evaluate_exact(&text, self.angle)
                 };
-                self.show_exact = self.result_exact.is_some() && self.math_io;
+                self.result_exact = exact.as_ref().and_then(|e| e.display(self.mixed));
+                self.result_rat = exact.as_ref().and_then(|e| e.as_rat());
+                self.fact_text = None;
+                self.form = if !approx && self.math_io && self.result_exact.is_some() {
+                    ResultForm::Exact
+                } else {
+                    ResultForm::Decimal
+                };
                 self.expr = text;
                 self.cursor = self.expr.len();
             }
@@ -275,7 +323,7 @@ impl Calc {
 
     pub fn press(&mut self, code: u32) {
         // ON / AC from anywhere
-        if code == 255 { self.screen = Screen::Expr; self.expr.clear(); self.cursor = 0; self.result = None; return; }
+        if code == 255 { self.screen = Screen::Expr; self.expr.clear(); self.cursor = 0; self.clear_result(); self.const_conv_first = None; return; }
         match self.screen.clone() {
             Screen::Error(_) => {
                 if code == 66 || code == 38 || code == 55 {
@@ -297,6 +345,11 @@ impl Calc {
                 return;
             }
             Screen::Expr => {}
+        }
+        // FACT display: = (or any other key) exits it; SHIFT+°′″ toggles.
+        if self.fact_text.is_some() && code != 7 && !(self.shift && code == 20) {
+            self.fact_text = None;
+            if code == 96 { self.shift = false; self.alpha = false; return; }
         }
         let shift = self.shift;
         let alpha = self.alpha;
@@ -331,8 +384,20 @@ impl Calc {
         if let Some(d) = digit {
             if shift {
                 match d {
-                    '7' => { self.screen = Screen::Menu { title: "CONST".into(), items: CONSTANTS.iter().enumerate().map(|(i,(n,_))| format!("{:02}:{}", i+1, n)).collect(), kind: MenuKind::Const }; return; }
-                    '8' => { self.screen = Screen::Menu { title: "CONV".into(), items: CONVERSIONS.iter().enumerate().map(|(i,(n,_))| format!("{:02}:{}", i+1, n)).collect(), kind: MenuKind::Conv }; return; }
+                    '7' => { // CONST: two-digit number 01-40 (not in BASE-N)
+                        if self.mode != Mode::BaseN {
+                            self.const_conv_first = None;
+                            self.screen = Screen::Menu { title: "CONST".into(), items: vec!["Number 01-40?".into()], kind: MenuKind::Const };
+                        }
+                        return;
+                    }
+                    '8' => { // CONV: two-digit number 01-40 (not BASE-N/TABLE)
+                        if self.mode != Mode::BaseN && self.mode != Mode::Table {
+                            self.const_conv_first = None;
+                            self.screen = Screen::Menu { title: "CONV".into(), items: vec!["Number 01-40?".into()], kind: MenuKind::Conv };
+                        }
+                        return;
+                    }
                     '4' => { self.screen = Screen::Menu { title: "MATRIX".into(), items: vec!["1:MatA".into(),"2:MatB".into(),"3:MatC".into(),"4:MatAns".into()], kind: MenuKind::MatrixWhich }; return; }
                     '5' => { self.screen = Screen::Menu { title: "VECTOR".into(), items: vec!["1:VctA".into(),"2:VctB".into(),"3:VctC".into(),"4:VctAns".into()], kind: MenuKind::VectorWhich }; return; }
                     '1' => { self.stat_results(); return; }
@@ -346,8 +411,7 @@ impl Calc {
 
         match code {
             66 => { // AC
-                if shift { self.expr.clear(); self.cursor = 0; self.result = None; }
-                else { self.expr.clear(); self.cursor = 0; self.result = None; self.result_exact = None; }
+                self.expr.clear(); self.cursor = 0; self.clear_result();
             }
             50 => { if shift { /* INS toggle: overwrite not modelled separately */ } else { self.backspace(); } }
             38 => self.move_cursor(-1),
@@ -361,8 +425,8 @@ impl Calc {
                 self.hist_pos = Some(pos);
                 self.expr = self.history[pos].0.clone();
                 self.cursor = self.expr.len();
+                self.clear_result();
                 self.result = Some(self.history[pos].1);
-                self.result_exact = None;
             }
             96 => self.equals(shift), // = / SHIFT+= approx
             48 => if shift { self.insert("Pol("); } else { self.insert("+"); },
@@ -375,13 +439,24 @@ impl Calc {
                   else if alpha { self.insert("PreAns"); } else { self.insert("Ans"); },
             35 => if shift { self.insert("%"); } else if alpha { self.insert("X"); } else { self.insert("("); },
             51 => if shift { self.insert(","); } else if alpha { self.insert("Y"); } else { self.insert(")"); },
-            67 => { // S<=>D
-                if shift { self.mixed = !self.mixed; if let Some(v) = self.result { self.result_exact = evaluate_exact(&self.last_expr, self.angle).and_then(|e| e.display(self.mixed)); } }
-                else if self.result.is_some() {
-                    if self.result_exact.is_none() {
-                        self.result_exact = evaluate_exact(&self.last_expr, self.angle).and_then(|e| e.display(self.mixed));
+            67 => { // S<=>D: cycle exact -> recurring (Rdec ON) -> decimal
+                if shift {
+                    self.mixed = !self.mixed;
+                    if self.result.is_some() {
+                        if !self.decimal_only {
+                            self.result_exact = evaluate_exact(&self.last_expr, self.angle).and_then(|e| e.display(self.mixed));
+                        }
+                        if self.result_exact.is_some() { self.form = ResultForm::Exact; }
                     }
-                    self.show_exact = !self.show_exact && self.result_exact.is_some();
+                } else if self.result.is_some() {
+                    if !self.decimal_only && self.result_exact.is_none() && self.result_rat.is_none() {
+                        let exact = evaluate_exact(&self.last_expr, self.angle);
+                        self.result_exact = exact.as_ref().and_then(|e| e.display(self.mixed));
+                        self.result_rat = exact.as_ref().and_then(|e| e.as_rat());
+                    }
+                    let forms = self.available_forms();
+                    let pos = forms.iter().position(|f| *f == self.form).unwrap_or(forms.len() - 1);
+                    self.form = forms[(pos + 1) % forms.len()];
                 }
             }
             83 => { // M+ / M-
@@ -410,13 +485,18 @@ impl Calc {
             70 => if shift { self.insert("!"); } else { self.insert("^-1"); },
             86 => if shift { self.insert("Σ("); } else { self.insert("log_["); },
             5 => if shift { self.insert("⌊"); } else { self.insert("/"); },
-            21 => if shift { self.insert("∛("); } else { self.insert("√("); },
+            21 => if alpha { // recurring-decimal marker before the period
+                      if self.math_io { self.insert(&RECURRING_MARK.to_string()); }
+                  } else if shift { self.insert("∛("); } else { self.insert("√("); },
             37 => if shift { self.insert("³"); } else { self.insert("²"); },
             53 => if shift { self.insert("^(1/"); } else { self.insert("^"); },
             69 => if shift { self.insert("10^"); } else { self.insert("log("); },
             85 => if shift { self.insert("e^"); } else { self.insert("ln("); },
             4 => if alpha { self.insert("A"); } else { self.insert("-"); },
-            20 => if alpha { self.insert("B"); } else if shift { self.dms_convert(); } else { self.insert("°"); },
+            20 => if alpha { self.insert("B"); }
+                  else if shift { self.prime_factorise(); } // FACT
+                  else if self.result.is_some() { self.dms_convert(); }
+                  else { self.insert("°"); },
             36 => if alpha { self.insert("C"); } else { self.insert("hyp"); },
             52 => if alpha { self.insert("D"); } else if shift { self.insert("sin⁻¹("); } else { self.insert("sin("); },
             68 => if alpha { self.insert("E"); } else if shift { self.insert("cos⁻¹("); } else { self.insert("cos("); },
@@ -430,6 +510,29 @@ impl Calc {
         if self.expr.contains("hypsin⁻¹(") { self.expr = self.expr.replace("hypsin⁻¹(", "asinh("); self.cursor = self.expr.len(); }
         if self.expr.contains("hypcos⁻¹(") { self.expr = self.expr.replace("hypcos⁻¹(", "acosh("); self.cursor = self.expr.len(); }
         if self.expr.contains("hyptan⁻¹(") { self.expr = self.expr.replace("hyptan⁻¹(", "atanh("); self.cursor = self.expr.len(); }
+    }
+    /// SHIFT+°′″ (FACT): prime factorisation of the displayed result.
+    /// COMP only, positive integer of at most 10 digits; a decimal,
+    /// fraction or negative result is a Math ERROR. Pressing FACT (or
+    /// =) again exits the factorisation display.
+    fn prime_factorise(&mut self) {
+        if self.mode != Mode::Comp { return; }
+        if self.fact_text.is_some() { self.fact_text = None; return; }
+        if self.result.is_none() {
+            if self.expr.is_empty() {
+                self.screen = Screen::Error("Math ERROR".into());
+                return;
+            }
+            self.equals(false);
+            if self.result.is_none() { return; } // equals set the error
+        }
+        let v = self.result.unwrap();
+        let n = v.re.round();
+        if v.im.abs() > 1e-12 || (v.re - n).abs() > 1e-9 || n < 1.0 || n > 9_999_999_999.0 {
+            self.screen = Screen::Error("Math ERROR".into());
+            return;
+        }
+        self.fact_text = Some(prime_factorisation(n as u64));
     }
     fn dms_convert(&mut self) {
         if let Some(v) = self.result {
@@ -462,7 +565,7 @@ impl Calc {
     }
     fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
-        self.expr.clear(); self.cursor = 0; self.result = None; self.result_exact = None;
+        self.expr.clear(); self.cursor = 0; self.clear_result();
         self.screen = Screen::Expr;
         match mode {
             Mode::Stat => {
@@ -492,13 +595,64 @@ impl Calc {
             _ => {}
         }
     }
+    /// One digit of a CONST/CONV two-digit selection (01-40). The first
+    /// digit only arms the prompt; an out-of-range pair is rejected and
+    /// the prompt stays open for another try.
+    fn const_conv_digit(&mut self, kind: MenuKind, digit: i32) {
+        let title = if kind == MenuKind::Const { "CONST" } else { "CONV" };
+        let first = match self.const_conv_first {
+            None => {
+                self.const_conv_first = Some(digit);
+                self.screen = Screen::Menu {
+                    title: title.into(),
+                    items: vec![format!("Number {}?", digit)],
+                    kind,
+                };
+                return;
+            }
+            Some(first) => first,
+        };
+        self.const_conv_first = None;
+        let number = first * 10 + digit;
+        if !(1..=40).contains(&number) {
+            self.screen = Screen::Menu { title: title.into(), items: vec!["Number 01-40?".into()], kind };
+            return;
+        }
+        self.screen = Screen::Expr;
+        let idx = (number - 1) as usize;
+        if kind == MenuKind::Const {
+            self.insert(&constant_text(CONSTANTS[idx].1));
+            self.decimal_only = true;
+        } else if self.result.is_some() || !self.expr.is_empty() {
+            // conversion command applies to the value already entered
+            self.insert(&conversion_suffix(idx, CONVERSIONS[idx].1));
+            self.decimal_only = true;
+        }
+    }
     fn menu_press(&mut self, kind: MenuKind, _count: usize, code: u32) {
-        if code == 66 { self.screen = Screen::Expr; return; }
+        if code == 66 { self.screen = Screen::Expr; self.const_conv_first = None; return; }
         // MODE menu second page (INEQ/DIST) on the down/up keys, so the
         // original 1-9 mode numbers keep their meaning.
         if kind == MenuKind::Mode && code == 54 { self.open_mode_menu2(); return; }
         if kind == MenuKind::Mode2 && code == 39 { self.open_mode_menu(); return; }
+        // SETUP second screen (Rdec) via ▼, back via ▲
+        if kind == MenuKind::Setup && code == 54 {
+            self.screen = Screen::Menu { title: "SETUP".into(), items: vec!["1:Rdec".into()], kind: MenuKind::Setup2 };
+            return;
+        }
+        if kind == MenuKind::Setup2 && code == 39 { self.open_setup(); return; }
+        // CONST/CONV: DEL clears a typed first digit, AC (above) cancels
+        if (kind == MenuKind::Const || kind == MenuKind::Conv) && code == 50 {
+            self.const_conv_first = None;
+            let title = if kind == MenuKind::Const { "CONST" } else { "CONV" };
+            self.screen = Screen::Menu { title: title.into(), items: vec!["Number 01-40?".into()], kind };
+            return;
+        }
         let digit = match code { 0=>1,16=>2,32=>3,1=>4,17=>5,33=>6,2=>7,18=>8,34=>9,100=>0, _=>return };
+        if kind == MenuKind::Const || kind == MenuKind::Conv {
+            self.const_conv_digit(kind, digit);
+            return;
+        }
         self.screen = Screen::Expr;
         match kind {
             MenuKind::Mode => {
@@ -522,23 +676,25 @@ impl Calc {
             MenuKind::SetupNorm => { self.fix = None; self.sci = None; self.norm2 = digit == 2; }
             MenuKind::Drg => { self.angle = match digit { 1=>Angle::Deg, 2=>Angle::Rad, _=>Angle::Gra }; }
             MenuKind::Clr => match digit {
-                1 => { self.angle = Angle::Deg; self.fix = None; self.sci = None; self.norm2 = false; self.math_io = true; self.mixed = false; }
+                1 => { self.angle = Angle::Deg; self.fix = None; self.sci = None; self.norm2 = false; self.math_io = true; self.mixed = false; self.rdec = true; }
                 2 => { self.vars = [Cx::r(0.0); 9]; self.ans = Cx::r(0.0); }
                 3 => { self.reset(); }
                 _ => {}
             },
-            MenuKind::Const => {
-                // two-digit selection: first digit stored via expr trick is
-                // complex; single digit picks first nine, others via list scroll
-                if digit >= 1 && (digit as usize) <= CONSTANTS.len() {
-                    self.insert(&format!("{}", CONSTANTS[digit as usize - 1].1));
+            MenuKind::Const | MenuKind::Conv => unreachable!("handled above"),
+            MenuKind::Setup2 => {
+                if digit == 1 {
+                    self.screen = Screen::Menu { title: "Rdec".into(), items: vec!["1:ON".into(), "2:OFF".into()], kind: MenuKind::SetupRdec };
                 }
             }
-            MenuKind::Conv => {
-                if digit >= 1 && (digit as usize) <= CONVERSIONS.len() {
-                    self.insert(&format!("×{}", CONVERSIONS[digit as usize - 1].1));
+            MenuKind::SetupRdec => match digit {
+                1 => self.rdec = true,
+                2 => {
+                    self.rdec = false;
+                    if self.form == ResultForm::Recurring { self.form = ResultForm::Decimal; }
                 }
-            }
+                _ => {}
+            },
             MenuKind::StatType => {
                 self.stat_data.clear();
                 self.screen = Screen::Prompt { label: "x1=".into(), input: String::new(), kind: PromptKind::StatData };
@@ -609,7 +765,9 @@ impl Calc {
                 _=>"",
             };
             if code == 35 && self.alpha { input.push('X'); }
+            else if code == 21 && self.alpha && self.math_io { input.push(RECURRING_MARK); }
             else { input.push_str(ch); }
+            if code != 23 { self.alpha = false; }
             if code == 23 { self.alpha = true; }
             self.screen = Screen::Prompt { label, input, kind };
             return;
@@ -736,7 +894,9 @@ impl Calc {
                 self.ans = Cx::r(value);
                 self.result = Some(Cx::r(value));
                 self.result_exact = None;
-                self.show_exact = false;
+                self.result_rat = None;
+                self.fact_text = None;
+                self.form = ResultForm::Decimal;
                 let line = format_value(value, self.fix, self.sci, self.norm2, 0);
                 self.screen = Screen::List { title: dist_title(self.dist_kind).into(), lines: vec![line], scroll: 0 };
             }
@@ -919,8 +1079,9 @@ impl Calc {
         // LCD keep the flat text rendering below.
         if self.math_io && matches!(self.screen, Screen::Expr) {
             let result = self.result.map(|_| {
-                let exact = self.show_exact && self.result_exact.is_some();
-                (self.result_display_text(), exact)
+                let exact = self.form == ResultForm::Exact
+                    && self.result_exact.is_some() && self.fact_text.is_none();
+                (self.result_display().unwrap_or_default(), exact)
             });
             let cursor = if self.result.is_none() { Some(self.cursor) } else { None };
             if crate::mathio::try_render(
@@ -937,18 +1098,6 @@ impl Calc {
             draw_text(&mut screen, 0, row * 8, line);
         }
         screen
-    }
-    /// Result line text: exact form when shown, base-N digits in
-    /// BASE-N, otherwise the formatted value.
-    fn result_display_text(&self) -> String {
-        let r = self.result.unwrap_or(self.ans);
-        if self.show_exact {
-            return self.result_exact.clone().unwrap_or_else(|| self.format_cx(r));
-        }
-        if self.mode == Mode::BaseN {
-            return format_base(r.re as i64, self.base);
-        }
-        self.format_cx(r)
     }
     fn display_lines(&self) -> Vec<String> {
         match &self.screen {
@@ -982,7 +1131,7 @@ impl Calc {
                 let shown = if self.expr.is_empty() { "■".to_string() } else { self.expr.clone() };
                 for chunk in wrap16(&shown) { lines.push(chunk); }
                 if self.result.is_some() {
-                    let text = self.result_display_text();
+                    let text = self.result_display().unwrap_or_default();
                     while lines.len() < 3 { lines.push(String::new()); }
                     lines.push(format!("{:>16}", truncate16(&text)));
                 }
@@ -1089,7 +1238,22 @@ fn format_base(v: i64, base: u32) -> String {
     format!("{}{}{}", if neg { "-" } else { "" }, prefix, body)
 }
 fn draw_text(screen: &mut [u8; 512], x0: usize, y0: usize, text: &str) {
-    for (ci, ch) in text.chars().take(16).enumerate() {
+    let chars: Vec<char> = text.chars().take(16).collect();
+    for (ci, ch) in chars.iter().enumerate() {
+        let ch = *ch;
+        if ch == RECURRING_MARK {
+            // bar over the period digits that follow, not its own cell
+            for (offset, next) in chars[ci + 1..].iter().enumerate() {
+                if !next.is_ascii_digit() { break; }
+                for col in 0..6 {
+                    let x = x0 + (ci + 1 + offset) * 6 + col;
+                    if x < 96 && y0 < 31 {
+                        screen[(y0 + 1) * 16 + x / 8] |= 0x80 >> (x % 8);
+                    }
+                }
+            }
+            continue;
+        }
         let g = glyph(ch);
         for (row, bits) in g.iter().enumerate() {
             let y = y0 + row;
@@ -1104,6 +1268,30 @@ fn draw_text(screen: &mut [u8; 512], x0: usize, y0: usize, text: &str) {
                 }
             }
         }
+    }
+}
+
+/// A scientific constant as an insertable, parenthesised value, in
+/// ×10^ form when the magnitude needs it, so it multiplies cleanly
+/// after a preceding value instead of merging digits with it.
+fn constant_text(v: f64) -> String {
+    if v != 0.0 && (v.abs() >= 1e10 || v.abs() < 0.01) {
+        let sci = format!("{:e}", v);
+        let (mantissa, exp) = sci.split_once('e').unwrap();
+        format!("({}×10^{})", mantissa, exp)
+    } else {
+        format!("({})", v)
+    }
+}
+
+/// Arithmetic suffix a conversion command appends to the entered
+/// value. Temperature conversions carry their offset; the rest are
+/// plain factors.
+fn conversion_suffix(idx: usize, factor: f64) -> String {
+    match idx {
+        36 => "×5÷9-160÷9".to_string(), // °F -> °C
+        37 => "×9÷5+32".to_string(),    // °C -> °F
+        _ => format!("×{}", factor),
     }
 }
 
@@ -1128,13 +1316,13 @@ pub const CONVERSIONS: &[(&str, f64)] = &[
     ("n mile>m", 1852.0), ("m>n mile", 0.0005399568035), ("acre>m2", 4046.856422),
     ("m2>acre", 0.0002471053815), ("gal(US)>L", 3.785411784), ("L>gal(US)", 0.2641720524),
     ("gal(UK)>L", 4.54609), ("L>gal(UK)", 0.2199692483), ("pc>km", 3.085677581e13),
-    ("km>pc", 3.240779289e-14), ("m/s>km/h", 3.6), ("km/h>m/s", 0.2777777778),
+    ("km>pc", 3.240779289e-14), ("km/h>m/s", 0.2777777778), ("m/s>km/h", 3.6),
     ("oz>g", 28.34952313), ("g>oz", 0.03527396195), ("lb>kg", 0.45359237),
     ("kg>lb", 2.204622622), ("atm>Pa", 101325.0), ("Pa>atm", 9.869232667e-6),
     ("mmHg>Pa", 133.3223874), ("Pa>mmHg", 0.007500616827), ("hp>kW", 0.745699872),
     ("kW>hp", 1.34102209), ("kgf/cm2>Pa", 98066.5), ("Pa>kgf/cm2", 1.019716213e-5),
     ("kgf·m>J", 9.80665), ("J>kgf·m", 0.1019716213), ("lbf/in2>kPa", 6.894757293),
-    ("kPa>lbf/in2", 0.1450377377), ("°C>°F", 1.8), ("°F>°C", 0.5555555556),
+    ("kPa>lbf/in2", 0.1450377377), ("°F>°C", 0.5555555556), ("°C>°F", 1.8),
     ("J>cal", 0.2389029576), ("cal>J", 4.1858),
 ];
 
@@ -1209,5 +1397,297 @@ mod ineq_dist_key_tests {
         let mut c = keys(&[71, 54, 39, 0]);
         c.press(0); c.press(48); c.press(16); c.press(96); // 1+2=
         assert_eq!(c.result_text(), "3");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHIFT: u32 = 7;
+    const ALPHA: u32 = 23;
+    const MODE: u32 = 71;
+    const AC: u32 = 66;
+    const DEL: u32 = 50;
+    const EQ: u32 = 96;
+    const SD: u32 = 67;
+    const SQRT: u32 = 21;
+    const DEG: u32 = 20;
+    const DOWN: u32 = 54;
+
+    fn digit_code(d: char) -> u32 {
+        match d {
+            '0' => 100, '1' => 0, '2' => 16, '3' => 32, '4' => 1,
+            '5' => 17, '6' => 33, '7' => 2, '8' => 18, '9' => 34,
+            _ => panic!("not a digit"),
+        }
+    }
+    fn press(c: &mut Calc, codes: &[u32]) {
+        for &code in codes { c.press(code); }
+    }
+    fn type_text(c: &mut Calc, text: &str) {
+        for ch in text.chars() {
+            match ch {
+                '0'..='9' => c.press(digit_code(ch)),
+                '.' => c.press(99),
+                '/' => c.press(5),
+                '+' => c.press(48),
+                '-' => c.press(4),
+                _ => panic!("unsupported test key {}", ch),
+            }
+        }
+    }
+    /// SHIFT+7 (CONST) or SHIFT+8 (CONV), then the two-digit number.
+    fn pick(c: &mut Calc, conv: bool, number: u32) {
+        press(c, &[SHIFT, if conv { digit_code('8') } else { digit_code('7') }]);
+        type_text(c, &format!("{:02}", number));
+    }
+
+    #[test]
+    fn const_two_digit_selection() {
+        let mut c = Calc::new();
+        pick(&mut c, false, 28); // c0
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "299792458");
+
+        let mut c = Calc::new();
+        pick(&mut c, false, 1); // mp, needs the leading zero
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "1.672621924×10^-27");
+
+        let mut c = Calc::new();
+        pick(&mut c, false, 40); // atm
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "101325");
+
+        // constant after a value multiplies instead of merging digits,
+        // and displays decimal-only (38:t is 273.15, not 5463/20)
+        let mut c = Calc::new();
+        type_text(&mut c, "2");
+        pick(&mut c, false, 35); // g
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "19.6133");
+        let mut c = Calc::new();
+        pick(&mut c, false, 38);
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "273.15");
+    }
+
+    #[test]
+    fn const_first_digit_only_arms_prompt() {
+        let mut c = Calc::new();
+        press(&mut c, &[SHIFT, digit_code('7'), digit_code('2')]);
+        // still waiting for the second digit; nothing inserted yet
+        assert_eq!(c.display_lines()[0], "CONST");
+        assert!(c.expr.is_empty());
+        press(&mut c, &[digit_code('8'), EQ]);
+        assert_eq!(c.result_text(), "299792458");
+    }
+
+    #[test]
+    fn const_conv_invalid_pair_stays_in_prompt() {
+        let mut c = Calc::new();
+        pick(&mut c, false, 41);
+        assert_eq!(c.display_lines()[0], "CONST");
+        assert!(c.expr.is_empty());
+        type_text(&mut c, "28");
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "299792458");
+
+        // 00 is invalid too; DEL clears a first digit, AC cancels
+        let mut c = Calc::new();
+        pick(&mut c, true, 0);
+        assert_eq!(c.display_lines()[0], "CONV");
+        press(&mut c, &[digit_code('0'), DEL, digit_code('0'), digit_code('2')]);
+        assert!(c.expr.is_empty()); // no value entered, conversion is a no-op
+        let mut c = Calc::new();
+        press(&mut c, &[SHIFT, digit_code('7'), digit_code('2'), AC]);
+        type_text(&mut c, "3");
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "3");
+    }
+
+    #[test]
+    fn conv_two_digit_selection() {
+        let mut c = Calc::new();
+        type_text(&mut c, "5");
+        pick(&mut c, true, 2); // cm -> in
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "1.968503937");
+
+        // 19 is km/h -> m/s, 20 is m/s -> km/h
+        let mut c = Calc::new();
+        type_text(&mut c, "36");
+        pick(&mut c, true, 19);
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "10");
+        let mut c = Calc::new();
+        type_text(&mut c, "10");
+        pick(&mut c, true, 20);
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "36");
+
+        // 40 is cal -> J, 39 is J -> cal
+        let mut c = Calc::new();
+        type_text(&mut c, "1");
+        pick(&mut c, true, 40);
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "4.1858");
+    }
+
+    #[test]
+    fn conv_temperature_carries_offset() {
+        // 37 is °F -> °C, 38 is °C -> °F; results stay decimal
+        let mut c = Calc::new();
+        type_text(&mut c, "100");
+        pick(&mut c, true, 37);
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "37.77777778");
+        press(&mut c, &[SD]);
+        assert_eq!(c.result_text(), "37.77777778");
+
+        let mut c = Calc::new();
+        type_text(&mut c, "-31");
+        pick(&mut c, true, 38);
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "-23.8");
+    }
+
+    #[test]
+    fn recurring_decimal_input() {
+        // 0.‾3 = 1/3, exact first, then S⇔D cycles recurring/decimal
+        let mut c = Calc::new();
+        type_text(&mut c, "0.");
+        press(&mut c, &[ALPHA, SQRT]);
+        type_text(&mut c, "3");
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "1/3");
+        press(&mut c, &[SD]);
+        assert_eq!(c.result_text(), "0.‾3");
+        press(&mut c, &[SD]);
+        assert_eq!(c.result_text(), "0.3333333333");
+        press(&mut c, &[SD]);
+        assert_eq!(c.result_text(), "1/3");
+
+        // 0.‾90 = 10/11
+        let mut c = Calc::new();
+        type_text(&mut c, "0.");
+        press(&mut c, &[ALPHA, SQRT]);
+        type_text(&mut c, "90");
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "10/11");
+
+        // non-repeating digit before the period: 1.2‾3 = 37/30
+        let mut c = Calc::new();
+        type_text(&mut c, "1.2");
+        press(&mut c, &[ALPHA, SQRT]);
+        type_text(&mut c, "3");
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "37/30");
+        press(&mut c, &[SD]);
+        assert_eq!(c.result_text(), "1.2‾3");
+
+        // recurring values calculate exactly together
+        let mut c = Calc::new();
+        type_text(&mut c, "0.");
+        press(&mut c, &[ALPHA, SQRT]);
+        type_text(&mut c, "3+0.");
+        press(&mut c, &[ALPHA, SQRT]);
+        type_text(&mut c, "6");
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "1");
+    }
+
+    #[test]
+    fn recurring_decimal_result_display() {
+        let mut c = Calc::new();
+        type_text(&mut c, "1/7");
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "1/7");
+        press(&mut c, &[SD]);
+        assert_eq!(c.result_text(), "0.‾142857");
+        press(&mut c, &[SD]);
+        assert_eq!(c.result_text(), "0.1428571429");
+
+        // non-repeating prefix before the period
+        let mut c = Calc::new();
+        type_text(&mut c, "5/6");
+        press(&mut c, &[EQ, SD]);
+        assert_eq!(c.result_text(), "0.8‾3");
+
+        // terminating decimals have no recurring form in the cycle
+        let mut c = Calc::new();
+        type_text(&mut c, "1/2");
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "1/2");
+        press(&mut c, &[SD]);
+        assert_eq!(c.result_text(), "0.5");
+        press(&mut c, &[SD]);
+        assert_eq!(c.result_text(), "1/2");
+    }
+
+    #[test]
+    fn rdec_setup_off_skips_recurring_form() {
+        let mut c = Calc::new();
+        // SHIFT MODE (SETUP) ▼ 1:Rdec 2:OFF
+        press(&mut c, &[SHIFT, MODE, DOWN, digit_code('1'), digit_code('2')]);
+        type_text(&mut c, "1/7");
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "1/7");
+        press(&mut c, &[SD]);
+        assert_eq!(c.result_text(), "0.1428571429");
+        press(&mut c, &[SD]);
+        assert_eq!(c.result_text(), "1/7");
+    }
+
+    #[test]
+    fn prime_factorisation_fact() {
+        let mut c = Calc::new();
+        type_text(&mut c, "1014");
+        press(&mut c, &[EQ, SHIFT, DEG]);
+        assert_eq!(c.result_text(), "2×3×13²");
+        // FACT again exits back to the number
+        press(&mut c, &[SHIFT, DEG]);
+        assert_eq!(c.result_text(), "1014");
+        // = also exits the factorisation display
+        press(&mut c, &[SHIFT, DEG]);
+        assert_eq!(c.result_text(), "2×3×13²");
+        press(&mut c, &[EQ]);
+        assert_eq!(c.result_text(), "1014");
+
+        // unfactored remainder over three digits is parenthesised whole
+        let mut c = Calc::new();
+        type_text(&mut c, "4104676");
+        press(&mut c, &[EQ, SHIFT, DEG]);
+        assert_eq!(c.result_text(), "2²×(1026169)");
+
+        // FACT straight after typing, without =
+        let mut c = Calc::new();
+        type_text(&mut c, "360");
+        press(&mut c, &[SHIFT, DEG]);
+        assert_eq!(c.result_text(), "2³×3²×5");
+
+        let mut c = Calc::new();
+        type_text(&mut c, "13");
+        press(&mut c, &[EQ, SHIFT, DEG]);
+        assert_eq!(c.result_text(), "13");
+        let mut c = Calc::new();
+        type_text(&mut c, "1013");
+        press(&mut c, &[EQ, SHIFT, DEG]);
+        assert_eq!(c.result_text(), "(1013)");
+        let mut c = Calc::new();
+        type_text(&mut c, "1");
+        press(&mut c, &[EQ, SHIFT, DEG]);
+        assert_eq!(c.result_text(), "1");
+    }
+
+    #[test]
+    fn prime_factorisation_errors() {
+        for expr in ["1/2", "-5", "10000000000", "0"] {
+            let mut c = Calc::new();
+            type_text(&mut c, expr);
+            press(&mut c, &[EQ, SHIFT, DEG]);
+            assert_eq!(c.display_lines()[0], "Math ERROR", "expr {}", expr);
+        }
     }
 }
