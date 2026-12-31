@@ -226,6 +226,27 @@ if (/joyroombd|https?:\/\//.test(coverReference)) {
   eq(blink.disp[100], 0, "slowly blinking dot not held");
   blink.reset();
   eq(blink.disp[100], 0, "reset clears the presented frame");
+  // Cursor render optimisation: unchanged presented frame reports no
+  // change so the clock/surface skip repainting; a real change does.
+  const opt = new C.CalculatorDisplayStabilizer();
+  eq(opt.update(frameA, 3000), true, "first frame is a change");
+  eq(opt.update(frameA, 3016), false, "identical frame is not a change");
+  eq(opt.update(frameB, 3032), true, "swapped frame is a change");
+}
+
+// Floating widget is clean (Eyad): no X/copy/insert buttons on the
+// body — SHIFT+AC plays the power-off fade and closes, SHIFT+= copies. The page pills (CalculatorActionButtons) stay.
+{
+  const surface = readFileSync("plugins/calculator/src/surface.tsx", "utf8");
+  if (surface.includes("sciCalc.close") || /\bX\b.*lucide|lucide.*\bX\b/.test(surface)) {
+    failures.push("floating calculator still carries an X close button");
+  }
+  if (!surface.includes("poweringOff") || !surface.includes("code === 66")) {
+    failures.push("SHIFT+AC power-off close is not hooked");
+  }
+  if (!surface.includes("shiftEqualsCopy") || !surface.includes("copyCalculatorResult")) {
+    failures.push("SHIFT+= copy is not hooked");
+  }
 }
 
 // Artwork corners: the LCD frame's rounded corners must sit on the
