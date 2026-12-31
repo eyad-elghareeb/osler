@@ -319,9 +319,13 @@ export const CALCULATOR_BLINK_HALF_PERIOD_MS = 500;
  * through a wall-clock blink gate instead: exactly
  * CALCULATOR_BLINK_HALF_PERIOD_MS on, the same off, anchored at the
  * last key press so the cursor is visible the moment a key lands.
- * Inside the on-phase the dot is held through its sampled raw
- * off-phases (HOLD_MS, refreshed whenever a sample catches it lit);
- * in the off-phase it is hidden however the samples fall. The blink
+ * The presented phase is the gate alone, never the sampled raw
+ * phase: at 30 fps the aliased samples can sit in the raw off-phase
+ * for a whole gate half-period, and requiring a lit sample (or a
+ * recent hold) delayed the on-phase and shortened it irregularly.
+ * The clock also samples VRAM between execution slices (below), so
+ * rapid toggling is observed inside every frame at any display
+ * rate instead of aliasing to a constant sampled phase. The blink
  * is therefore regular at every speed setting and frame rate.
  *
  * Every other dot is presented as-is in the same update, so a
@@ -335,7 +339,6 @@ export class CalculatorDisplayStabilizer {
   readonly disp = new Uint8Array(512);
 
   private readonly prevRaw = new Uint8Array(512);
-  private readonly holdUntil = new Float64Array(512 * 8);
   private readonly lastToggleAt = new Float64Array(512 * 8);
   private readonly toggleStreak = new Uint8Array(512 * 8);
   private blinkEpoch = 0;
@@ -343,7 +346,6 @@ export class CalculatorDisplayStabilizer {
   reset(): void {
     this.disp.fill(0);
     this.prevRaw.fill(0);
-    this.holdUntil.fill(0);
     this.lastToggleAt.fill(0);
     this.toggleStreak.fill(0);
     this.blinkEpoch = 0;
@@ -363,7 +365,6 @@ export class CalculatorDisplayStabilizer {
    * after each exact half-period boundary.
    */
   update(raw: Uint8Array, now: number): boolean {
-    const HOLD_MS = 140;
     const TOGGLE_WINDOW_MS = 200;
     // A dot that stopped toggling this long ago is steady content
     // again (a menu animation settling), not the cursor: the gate
@@ -384,12 +385,9 @@ export class CalculatorDisplayStabilizer {
               : 1;
           this.lastToggleAt[index] = now;
         }
-        if (rawOn) this.holdUntil[index] = now + HOLD_MS;
         const rapid =
           this.toggleStreak[index] >= 3 && now - this.lastToggleAt[index] <= RAPID_RECENCY_MS;
-        const presented = rapid
-          ? blinkOn && (rawOn || now <= this.holdUntil[index])
-          : rawOn;
+        const presented = rapid ? blinkOn : rawOn;
         if (presented !== ((this.disp[i] & mask) !== 0)) {
           if (presented) this.disp[i] |= mask;
           else this.disp[i] &= ~mask;
@@ -720,18 +718,30 @@ class CalculatorEngine {
         // Clean-room time still advances (TABLE AC Break counts
         // down in fx_run), at the same instruction rate as ROM.
         this.acc += (dt * BASE_IPS * this.speed) / 1000;
-        const budget = Math.floor(this.acc);
+        let budget = Math.floor(this.acc);
         this.acc -= budget;
-        if (budget > 0) {
+        // Run in slices and sample VRAM between them, like the ROM
+        // path: one fx_run per display frame advances the raw cursor
+        // by a near-constant number of blink toggles, so the sampled
+        // phase aliases (at 32x/60fps almost exactly 8 toggles per
+        // frame) and rapid toggling goes unobserved for stretches —
+        // the presented blink then follows the aliased samples and
+        // turns slow and irregular, worst at 30 fps. Slices of 10k
+        // instructions (half a raw blink toggle) make the toggling
+        // observable inside every frame.
+        while (budget > 0) {
+          const slice = Math.min(budget, 10000);
           try {
-            this.ex.fx_run(budget);
+            this.ex.fx_run(slice);
           } catch {
             this.trap();
             return;
           }
-          this.instructions += budget;
+          this.instructions += slice;
+          if (this.stabilize(now)) frameChanged = true;
+          budget -= slice;
         }
-        frameChanged = this.stabilize(now);
+        if (!frameChanged) frameChanged = this.stabilize(now);
       }
       // Only repaint when the presented frame actually changed: a
       // static screen (or a cursor in its held phase) costs no

@@ -257,6 +257,24 @@ if (/joyroombd|https?:\/\//.test(coverReference)) {
       failures.push(`no blink transition at ${boundary}ms boundary (got ${transitions.join(",")})`);
     }
   }
+  // Aliased samples: once rapid toggling is established, a sampled
+  // raw off-phase lasting the rest of the gate on-phase must not
+  // delay or shorten it (the 30 fps video case: presented phase is
+  // wall time alone, no lit sample or hold required).
+  const aliased = new C.CalculatorDisplayStabilizer();
+  aliased.noteKey(30000);
+  for (let i = 0; i < 8; i += 1) {
+    aliased.update(i % 2 ? frameB : cursorOn, 30000 + i * 16);
+  }
+  aliased.update(frameB, 30200); // raw sampled off, gate on-phase
+  eq(aliased.disp[100], 0x80, "aliased raw off does not hide cursor in on-phase");
+  aliased.update(frameB, 30516); // gate off-phase
+  eq(aliased.disp[100], 0, "gate off-phase hides cursor");
+  // The clean-room clock samples VRAM between execution slices so
+  // rapid toggling is observable inside every display frame.
+  if (!calcLogic.includes("Math.min(budget, 10000)")) {
+    failures.push("clean-room clock does not slice fx_run; cursor phase aliases per frame");
+  }
   // A key press restarts the blink in its on-phase.
   gate.noteKey(12700);
   gate.update(cursorOn, 12716);
