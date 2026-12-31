@@ -3,8 +3,9 @@
  * Guard for the official Upsilon graphing-calculator plugin.
  *
  * CLAIM: source: manifest is off-by-default with no network domains and
- * the calculator's surfaces; no simulator package, epsilon.js or body
- * artwork is bundled anywhere in the repo plugin folder; the surface
+ * the calculator's surfaces; no epsilon.js or upstream body artwork is
+ * bundled anywhere in the repo plugin folder (Osler draws its own
+ * shell/body in CSS and the student supplies only epsilon.js); the surface
  * runs the student-supplied package only in an opaque-origin
  * sandboxed frame (allow-scripts, never allow-same-origin) whose CSP
  * allows no connections; package validation refuses extra/missing/
@@ -69,11 +70,18 @@ assert.ok(!core.includes("connect-src 'self'") && !core.includes("https:"), "sim
 assert.ok(core.includes("default-src 'none'"), "simulator CSP defaults to none");
 assert.ok(!core.includes("allow-same-origin"));
 
-// Package validation shape.
-for (const marker of ["epsilon.js", "background.jpg", "SIMULATOR_ZIP_MAX_BYTES",
-  "parseZipCentralDirectory", "inflateZipEntryCapped", "_IonSimulatorKeyboardKeyDown"]) {
+// Validation shape: bare epsilon.js is the normal route; a legacy
+// simulator.zip is accepted but only its epsilon.js is kept, and the
+// body is Osler's own CSS shell — no student/upstream artwork is used.
+for (const marker of ["epsilon.js", "inspectEpsilonJs", "inspectSimulatorFile",
+  "SIMULATOR_ZIP_MAX_BYTES", "parseZipCentralDirectory",
+  "inflateZipEntryCapped", "_IonSimulatorKeyboardKeyDown", "LEGENDS"]) {
   assert.ok(core.includes(marker), `upsilon.ts checks ${marker}`);
 }
+assert.ok(!core.includes("pkg.background"), "shell never uses a supplied background image");
+assert.ok(!core.includes("data:image/jpeg"), "shell draws its body, no bundled/supplied artwork");
+assert.ok(core.includes('class="brand">OSLER'), "shell body is Osler-branded");
+assert.ok(upsilonSettings.includes('accept=".js,.zip'), "settings accept a bare epsilon.js");
 
 // Host wiring: worker catalog + slots, offline validator, page,
 // widget mount, settings section, uninstall + wipe deletion.
@@ -93,4 +101,4 @@ assert.ok(count("src/lib/osler/i18n/en.ts") > 0);
 assert.equal(count("src/lib/osler/i18n/en.ts"), count("src/lib/osler/i18n/ar.ts"),
   "graphCalc keys ship EN+AR together");
 
-console.log("upsilon guard ok: off-by-default, student-supplied package, sandboxed, nothing bundled");
+console.log("upsilon guard ok: off-by-default, Osler shell + student epsilon.js only, sandboxed, nothing bundled");
