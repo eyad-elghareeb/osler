@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use crate::decimal::Decimal15;
+use crate::mathio::{GROUP_CLOSE, GROUP_OPEN};
 
 /// A scalar value. `re`/`im` remain the working representation for
 /// transcendental functions, while `dec`/`dec_im` carry the exact
@@ -517,7 +518,14 @@ enum Tok { Num(f64, Option<Rat>, Decimal15), Ident(String), Sym(char) }
 pub const RECURRING_MARK: char = '‾';
 
 fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
-    let chars: Vec<char> = s.chars().collect();
+    // Structural template grouping (mathio::GROUP_OPEN/CLOSE) is a
+    // parenthesis for evaluation; only the renderer treats it
+    // differently from a typed bracket.
+    let chars: Vec<char> = s.chars().map(|c| match c {
+        GROUP_OPEN => '(',
+        GROUP_CLOSE => ')',
+        c => c,
+    }).collect();
     let mut i = 0; let mut out = Vec::new();
     while i < chars.len() {
         let c = chars[i];

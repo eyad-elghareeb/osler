@@ -26,6 +26,20 @@ use crate::font::{glyph6, glyph9};
 /// back to `)`.
 pub const LITERAL_CLOSE: char = '\u{E001}';
 
+/// Structural grouping the editor materialises to scope a template
+/// box in the flat expression string: a sum typed in a denominator
+/// (`1/2+1/3` is 1/(2+1/3), arith/021), a digit typed after exiting
+/// a fraction (`(1/2)3`), a fraction opened in an empty exponent.
+/// The device draws no glyph for it — the box itself is the
+/// grouping — so it must stay distinct from a typed parenthesis,
+/// which does draw (`1/(2+3)` typed with the `(` key shows the
+/// brackets in the denominator, recorded). One byte each, like the
+/// parentheses they replace, so cursor arithmetic is unchanged;
+/// display text maps them back to `(`/`)` and the evaluator
+/// tokenises them as parentheses.
+pub const GROUP_OPEN: char = '\u{1}';
+pub const GROUP_CLOSE: char = '\u{2}';
+
 pub const LCD_W: i32 = 96;
 pub const LCD_H: i32 = 31;
 
@@ -126,7 +140,7 @@ struct Parser {
 
 const FUNCTIONS: &[&str] = &[
     "sin", "cos", "tan", "sinh", "cosh", "tanh", "sinh⁻¹", "cosh⁻¹", "tanh⁻¹", "asinh", "acosh", "atanh", "log", "ln", "Abs",
-    "GCD", "LCM", "Pol", "Rec", "RanInt#", "Intg", "Int", "Rnd", "arg", "Conjg", "det", "Trn",
+    "GCD", "LCM", "Pol", "Rec", "RanInt#", "Intg", "Int", "Rnd", "arg", "Conjg", "det", "Trn", "Neg", "Not",
     "Angle",
 ];
 /// Longest-first names the editor can insert; anything else alphabetic is
@@ -144,6 +158,13 @@ const CONV_TOKENS: &[&str] = &[
     "J►cal", "cal►J",
 ];
 const NAMES: &[&str] = &[
+    // STAT value tokens and BASE-N Neg/Not: one entry unit each
+    // (Σx² is not a power template, x̄ is one cell, minX's i and
+    // med keep the plain text face), as recorded. Longest first
+    // so Σx² wins over Σx.
+    "Σx²y", "Σx³", "Σx⁴", "Σx²", "Σy²", "Σxy", "minX", "maxX", "minY", "maxY", "RegA", "RegB", "RegC",
+    "Σx", "Σy", "σx", "σy", "x\u{304}", "y\u{304}", "x\u{302}1", "x\u{302}2",
+    "x\u{302}", "ŷ", "sx", "sy", "med", "Q1", "Q3", "Neg", "Not",
     "PreAns", "MatAns", "VctAns", "RanInt#", "sin⁻¹", "cos⁻¹", "tan⁻¹", "asinh", "acosh",
     "atanh", "sinh⁻¹", "cosh⁻¹", "tanh⁻¹", "sinh", "cosh", "tanh", "Conjg", "Angle", "Intg", "MatA", "MatB", "MatC", "VctA",
     "VctB", "VctC", "sin", "cos", "tan", "log", "Abs", "GCD", "LCM", "Pol", "Rec", "Ran#", "det",
@@ -230,7 +251,7 @@ impl Parser {
         loop {
             self.skip_spaces();
             match self.peek() {
-                Some(c @ ('=' | '<' | '>')) => {
+                Some(c @ ('=' | '<' | '>' | '≠')) => {
                     let (b, _) = self.bump().unwrap();
                     items.push(Ast::Text(c.to_string(), (b, b + c.len_utf8())));
                     items.push(self.parse_sum());
@@ -365,7 +386,7 @@ impl Parser {
                 c.is_ascii_digit()
                     || c == '.'
                     || c == LITERAL_CLOSE
-                    || matches!(c, '(' | '√' | '∛' | '∫' | 'Σ' | '∏' | '²' | '³' | '‾')
+                    || matches!(c, '(' | GROUP_OPEN | '√' | '∛' | '∫' | 'Σ' | '∏' | '²' | '³' | '‾' | '▶')
                     || c.is_alphabetic()
                     || matches!(c, 'π' | 'θ' | 'Δ' | 'µ' | 'α' | 'λ' | 'γ' | 'ε' | 'Φ' | 'ħ' | 'σ' | '°' | 'ℓ')
             }
@@ -461,11 +482,14 @@ impl Parser {
 
     fn parse_exponent(&mut self) -> Ast {
         self.skip_spaces();
-        if self.peek() == Some('(') {
-            // `2^(1/3)`: the exponent box holds the fraction, no parens.
+        if self.peek() == Some(GROUP_OPEN) {
+            // `2^<1/3>`: the exponent box holds the fraction, no
+            // parens. A typed `(` in the exponent does draw its
+            // brackets (recorded), so only the structural group
+            // unwraps here.
             self.bump();
             let inner = self.parse_args();
-            self.eat(')');
+            self.eat(GROUP_CLOSE);
             return inner;
         }
         if self.peek().is_none()
@@ -554,6 +578,11 @@ impl Parser {
             let pos = self.byte_pos();
             return Ast::Text(String::new(), (pos, pos));
         };
+        // STAT Distr normalized-variate postfix `▶t`: one unit.
+        if self.rest_starts("▶t") {
+            self.bump(); self.bump();
+            return Ast::Text("▶t".into(), (b, self.byte_pos()));
+        }
         // Conversion command: one text unit, so the `/` in km/h►m/s
         // and the ² in acre►m² do not become templates.
         if let Some(token) = CONV_TOKENS.iter().find(|t| self.rest_starts(t)) {
@@ -623,6 +652,14 @@ impl Parser {
                 Ast::Text(")".into(), (b, b + c.len_utf8()))
             }
             '(' => self.parse_paren(),
+            GROUP_OPEN => {
+                // Structural grouping: the body alone, no glyphs.
+                self.bump();
+                let body = self.parse_args();
+                self.skip_spaces();
+                self.eat(GROUP_CLOSE);
+                body
+            }
             '√' | '∛' => {
                 self.bump();
                 if c == '√' && self.peek() == Some('[') {
@@ -677,7 +714,31 @@ impl Parser {
                 }
             }
             '∫' | 'Σ' | '∏' => {
+                // A STAT Σ token (Σx, Σx², Σxy, …) is one unit,
+                // not the Σ( template or a power (recorded
+                // stat-18/19 entry faces).
+                if c == 'Σ' {
+                    if let Some(token) = NAMES.iter().find(|n| {
+                        n.starts_with('Σ') && self.rest_starts(n)
+                    }) {
+                        for _ in token.chars() {
+                            self.bump();
+                        }
+                        return Ast::Text(token.to_string(), (b, self.byte_pos()));
+                    }
+                }
                 self.bump();
+                // STAT Sum tokens (Σx, Σxy, Σx²y, Σx³, Σx⁴, ...)
+                // are flat entry units, not the Σ( template.
+                if c == 'Σ' {
+                    if let Some(suffix) = ["x²y", "x³", "x⁴", "x²", "y²", "xy", "x", "y"]
+                        .iter().find(|t| self.rest_starts(t))
+                    {
+                        for _ in suffix.chars() { self.bump(); }
+                        return Ast::Text(
+                            format!("Σ{suffix}"), (b, self.byte_pos()));
+                    }
+                }
                 let sym = Ast::Text(c.to_string(), (b, b + c.len_utf8()));
                 self.skip_spaces();
                 if self.peek() == Some('(') {
@@ -1136,7 +1197,17 @@ enum LNode {
 fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
     match ast {
         Ast::Text(text, span) => {
-            let n = text.chars().count() as i32;
+            // x̄/ȳ/x̂/ŷ are one cell (letter + combining mark);
+            // x̂1/x̂2 add a subscript-digit cell.
+            let n = if matches!(text.as_str(),
+                "x\u{304}" | "y\u{304}" | "x\u{302}" | "ŷ" | "RegA" | "RegB" | "RegC")
+            {
+                1
+            } else if matches!(text.as_str(), "x\u{302}1" | "x\u{302}2") {
+                2
+            } else {
+                text.chars().count() as i32
+            };
             Layout {
                 w: if n == 0 { 0 } else { n * size.adv() - 1 },
                 h: size.h(),
@@ -1395,10 +1466,11 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             node: LNode::InvName { base: base.clone(), span: *span },
         },
         Ast::Abs { body, open, close } => {
-            let mut body = layout(body, size, sci_result);
-            body.w = body.w.max(6);
+            // Bars at both ends, body six dots in from the left
+            // edge of the template (recorded Abs(□) / Abs(2 faces).
+            let body = layout(body, size, sci_result);
             Layout {
-                w: body.w + 9,
+                w: body.w + 10,
                 h: 11,
                 axis: 6,
                 node: LNode::Abs { body: Box::new(body), open: *open, close: *close },
@@ -1505,6 +1577,185 @@ fn draw(
 ) {
     match &lay.node {
         LNode::Text(text, size, span) => {
+            // STAT mean/hat tokens are one cell: the small-face
+            // letter low in the entry band with its macron /
+            // circumflex above it (recorded stat-14/27/31).
+            // Σx²/Σy² keep the base on the entry line and raise
+            // only the small 2 (recorded stat-18).
+            let mean = match text.as_str() {
+                "x\u{304}" => Some(('x', true)),
+                "y\u{304}" => Some(('y', true)),
+                "x\u{302}" | "x\u{302}1" | "x\u{302}2" => Some(('x', false)),
+                "ŷ" => Some(('y', false)),
+                _ => None,
+            };
+            if let Some((letter, macron)) = mean {
+                let cell: [u8; 6] = match (letter, macron) {
+                    ('x', true) => [31, 0, 25, 6, 12, 19],
+                    ('y', true) => [31, 0, 17, 9, 4, 24],
+                    ('x', false) => [4, 10, 25, 6, 12, 19],
+                    _ => [4, 10, 17, 9, 4, 24],
+                };
+                match size {
+                    Size::Full => {
+                        // Macron sits one row into the band, the
+                        // letter's small face three rows in; a
+                        // circumflex takes the top two rows.
+                        let (mark, mark_y): (&[u8], i32) = if macron {
+                            (&[31], y + 1)
+                        } else {
+                            (&[4, 10, 17], y)
+                        };
+                        for (r, bits) in mark.iter().enumerate() {
+                            for col in 0..5 {
+                                if bits & (1 << (4 - col)) != 0 {
+                                    plot(screen, x + col, mark_y + r as i32, false);
+                                }
+                            }
+                        }
+                        for (r, bits) in glyph6(letter).iter().enumerate() {
+                            for col in 0..5 {
+                                if bits & (1 << (4 - col)) != 0 {
+                                    plot(screen, x + col, y + 3 + r as i32, false);
+                                }
+                            }
+                        }
+                        if let Some(digit) = text.chars().last().filter(|c| c.is_ascii_digit()) {
+                            for (r, bits) in glyph6(digit).iter().enumerate() {
+                                for col in 0..5 {
+                                    if bits & (1 << (4 - col)) != 0 {
+                                        plot(screen, x + 6 + col, y + 3 + r as i32, false);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Size::Small => {
+                        for (r, bits) in cell.iter().enumerate() {
+                            for col in 0..5 {
+                                if bits & (1 << (4 - col)) != 0 {
+                                    plot(screen, x + col, y + r as i32, false);
+                                }
+                            }
+                        }
+                        if let Some(digit) = text.chars().last().filter(|c| c.is_ascii_digit()) {
+                            for (r, bits) in glyph6(digit).iter().enumerate() {
+                                for col in 0..5 {
+                                    if bits & (1 << (4 - col)) != 0 {
+                                        plot(screen, x + 6 + col, y + r as i32, false);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(cur) = cursor {
+                    if cur >= span.0 && cur <= span.1 {
+                        let cx = if cur == span.0 { x - 1 } else { x + lay.w };
+                        claim_cursor(cursor_rect, (cx, y, 2, size.h()));
+                    }
+                }
+                return;
+            }
+            if matches!(text.as_str(), "Σx²" | "Σy²") {
+                let letter = text.chars().nth(1).unwrap();
+                match size {
+                    Size::Full => {
+                        for (i, c) in ['Σ', letter].iter().enumerate() {
+                            for (r, bits) in glyph9(*c).iter().enumerate() {
+                                for col in 0..5 {
+                                    if bits & (1 << (4 - col)) != 0 {
+                                        plot(screen, x + i as i32 * 6 + col, y + r as i32, false);
+                                    }
+                                }
+                            }
+                        }
+                        for (r, bits) in glyph6('2').iter().enumerate() {
+                            for col in 0..5 {
+                                if bits & (1 << (4 - col)) != 0 {
+                                    plot(screen, x + 12 + col, y + r as i32, false);
+                                }
+                            }
+                        }
+                    }
+                    Size::Small => {
+                        for (i, c) in ['Σ', letter, '²'].iter().enumerate() {
+                            for (r, bits) in glyph6(*c).iter().enumerate() {
+                                for col in 0..5 {
+                                    if bits & (1 << (4 - col)) != 0 {
+                                        plot(screen, x + i as i32 * 6 + col, y + r as i32, false);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(cur) = cursor {
+                    if cur >= span.0 && cur <= span.1 {
+                        let idx = text
+                            .char_indices()
+                            .take_while(|(i, _)| span.0 + i < cur)
+                            .count() as i32;
+                        claim_cursor(cursor_rect, (x + idx * size.adv() - 1, y, 2, size.h()));
+                    }
+                }
+                return;
+            }
+            // Reg A/B/C display as the single rounded letter low
+            // in the band (probed Reg entry faces), and the Distr
+            // normalized-variate token displays as ▶t.
+            if matches!(text.as_str(), "RegA" | "RegB" | "RegC") {
+                let cells: &[char] = match text.as_str() {
+                    "RegA" => &['\u{E003}'],
+                    "RegB" => &['\u{E004}'],
+                    _ => &['\u{E005}'],
+                };
+                for (i, c) in cells.iter().enumerate() {
+                    match size {
+                        Size::Full if cells.len() == 1 => {
+                            // Entry face: rounded letter with a
+                            // doubled stem row (probed Reg A/B).
+                            let entry: [u8; 6] = match c {
+                                '\u{E003}' => [14, 17, 17, 31, 17, 17],
+                                '\u{E004}' => [30, 17, 30, 17, 17, 30],
+                                _ => [14, 17, 16, 16, 17, 14],
+                            };
+                            for (r, bits) in entry.iter().enumerate() {
+                                for col in 0..5 {
+                                    if bits & (1 << (4 - col)) != 0 {
+                                        plot(screen, x + col, y + 3 + r as i32, false);
+                                    }
+                                }
+                            }
+                        }
+                        Size::Full => {
+                            for (r, bits) in glyph9(*c).iter().enumerate() {
+                                for col in 0..5 {
+                                    if bits & (1 << (4 - col)) != 0 {
+                                        plot(screen, x + i as i32 * 6 + col, y + r as i32, false);
+                                    }
+                                }
+                            }
+                        }
+                        Size::Small => {
+                            for (r, bits) in glyph6(*c).iter().enumerate() {
+                                for col in 0..5 {
+                                    if bits & (1 << (4 - col)) != 0 {
+                                        plot(screen, x + i as i32 * 6 + col, y + r as i32, false);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(cur) = cursor {
+                    if cur >= span.0 && cur <= span.1 {
+                        let cx = if cur == span.0 { x - 1 } else { x + lay.w };
+                        claim_cursor(cursor_rect, (cx, y, 2, size.h()));
+                    }
+                }
+                return;
+            }
             for (i, c) in text.chars().enumerate() {
                 let cx = x + i as i32 * size.adv();
                 match size {
@@ -1516,7 +1767,7 @@ fn draw(
                             [0, 0, 6, 9, 26, 28, 24, 25, 14]
                         } else if c == 'i'
                             && (matches!(text.as_str(), "sin" | "sinh" | "asin" | "asinh"
-                                | "sin⁻¹" | "Int" | "Intg" | "RanInt#")
+                                | "sin⁻¹" | "Int" | "Intg" | "RanInt#" | "minX" | "minY")
                                 || text.contains('►'))
                         {
                             [4, 0, 12, 4, 4, 4, 4, 4, 14]
@@ -1685,11 +1936,22 @@ fn draw(
             }
             // A postfix ²/³ is complete once typed: the cursor
             // sits on the baseline after it, not in the exponent
-            // slot (recorded TABLE function-typed frame).
-            if cursor == Some(span.1) && op.is_none() {
+            // slot (recorded TABLE function-typed frame). With no
+            // base typed (`³` alone) the cursor stays in the base
+            // placeholder box instead (recorded shift/040 frame).
+            let base_placeholder = match &base.node {
+                LNode::Placeholder(_, pos) => Some(*pos),
+                _ => None,
+            };
+            if cursor == Some(span.1) && op.is_none() && base_placeholder.is_none() {
                 claim_cursor(cursor_rect, (x + lay.w, y + shift, 2, 9));
             }
-            draw(base, screen, x, y + shift, cursor, cursor_exited, cursor_rect);
+            let base_cursor = if cursor == Some(span.1) {
+                base_placeholder.or(cursor)
+            } else {
+                cursor
+            };
+            draw(base, screen, x, y + shift, base_cursor, cursor_exited, cursor_rect);
             let exp_x = x + base.w + 1;
             let exp_y = y;
             draw(exp, screen, exp_x, exp_y, cursor, cursor_exited, cursor_rect);
@@ -1897,7 +2159,7 @@ fn draw(
                 plot(screen, x + 2, by, false);
                 plot(screen, x + lay.w - 1, by, false);
             }
-            draw(body, screen, x + 5, y + 1, cursor, cursor_exited, cursor_rect);
+            draw(body, screen, x + 6, y + 1, cursor, cursor_exited, cursor_rect);
             if let Some(cur) = cursor {
                 if cur == *open {
                     claim_cursor(cursor_rect, (x + 1, y, 2, 10));
@@ -2173,7 +2435,10 @@ fn draw(
             }
             plot(screen, x + 2, y + 2, false);
             plot(screen, x + 2, y + 6, false);
-            for dx in x + 6..=x + 10 {
+            // The numerator box's top/bottom edges stop one dot
+            // short of its right side: the corners are never lit
+            // in any blink phase (recorded shift/029 frame).
+            for dx in x + 6..=x + 9 {
                 plot(screen, dx, y, false);
                 plot(screen, dx, y + 4, false);
             }
@@ -2209,12 +2474,19 @@ fn draw(
                 plot(screen, x + lay.w - 1, by, false);
             }
             if cursor == Some(*pos) {
-                // The cursor in a template box is a solid bar over
-                // the box's left columns (recorded Abs/recurring
-                // frames), not an inverted cell left of the box.
-                for by in y..y + lay.h {
-                    plot(screen, x, by, false);
-                    plot(screen, x + 1, by, false);
+                if *size == Size::Small {
+                    // Canonical recorded phase: a cursor in a
+                    // small 6-row slot is caught in its off blink
+                    // phase, so only the placeholder box shows
+                    // (recorded 10^□ / e^□ / engine-gaps/002).
+                } else {
+                    // Full-height placeholder (Abs argument, `³`
+                    // base, radicand): solid bar straddling the
+                    // box's left edge, as recorded.
+                    for by in y..y + lay.h {
+                        plot(screen, x - 1, by, false);
+                        plot(screen, x, by, false);
+                    }
                 }
                 claim_cursor(cursor_rect, (x, y, 0, 0));
             }
@@ -2371,9 +2643,16 @@ pub fn try_render_recurring(
         }
     }
     if let Some((cx, cy, cw, ch, solid)) = cursor_rect {
-        for py in cy..cy + ch {
-            for px in cx..cx + cw {
-                plot(screen, px, py, !solid);
+        // Canonical blink phase of the recorded frames: a
+        // full-height (9-row) cursor is drawn, a cursor in a
+        // small 6-row slot (exponent, fraction slot) is caught
+        // in its off phase and does not show (recorded cmplx/016
+        // `1+i^2` and 10^□ / e^□ frames).
+        if ch >= 9 {
+            for py in cy..cy + ch {
+                for px in cx..cx + cw {
+                    plot(screen, px, py, !solid);
+                }
             }
         }
     }
@@ -2462,7 +2741,7 @@ mod tests {
         );
         assert_eq!(lay("X²").h, 11);
         assert_eq!(lay("2^-1").h, 11);
-        // Fraction inside the exponent box, parens dropped.
+        // Fraction inside the exponent box.
         assert!(lay("2^(1/3)").h > lay("2^3").h);
         // Scientific result form.
         assert_eq!(lay("1.5×10^-5").h, 9);
@@ -2511,6 +2790,33 @@ mod tests {
             dump(&s)
         );
         assert!(!px(&s, 8, 6), "placeholder centre hollow:\n{}", dump(&s));
+    }
+
+    #[test]
+    fn structural_group_draws_no_brackets() {
+        // arith/021: a sum captured by the denominator box is
+        // structural grouping — no bracket glyphs, the nested
+        // fraction alone. A typed parenthesis in the same slot
+        // does draw, so it is wider.
+        let grouped = format!("1/{GROUP_OPEN}2+1/3{GROUP_CLOSE}");
+        assert_eq!(lay(&grouped).w, 21);
+        assert!(lay("1/(2+1/3)").w > lay(&grouped).w + 10);
+        // Same in the exponent box: structural unwraps, typed draws.
+        let exp = format!("2^{GROUP_OPEN}3+4{GROUP_CLOSE}");
+        assert!(lay("2^(3+4)").w > lay(&exp).w);
+    }
+
+    #[test]
+    fn empty_small_slot_cursor_is_canonical_off_phase() {
+        // engine-gaps/002 canonical phase: `1+2^` placeholder box
+        // at x=19..23, y=1..6 (LCD); the small-slot cursor is in
+        // its off blink phase, so no bar left of the box.
+        let s = frame("1+2^", Some(4), None);
+        for y in 1..=6 {
+            assert!(!px(&s, 18, y), "no cursor bar y={y}:\n{}", dump(&s));
+            assert!(px(&s, 19, y) && px(&s, 23, y), "box edge y={y}");
+        }
+        assert!(!px(&s, 20, 3), "box interior hollow:\n{}", dump(&s));
     }
 
     #[test]

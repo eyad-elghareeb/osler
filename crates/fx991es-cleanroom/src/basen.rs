@@ -167,6 +167,23 @@ enum Tok {
     LParen, RParen, Plus, Minus, Mul, Div,
 }
 
+/// A word operator starting at `i` (and/or/xor/xnor/not/neg, as
+/// inserted from the BASE menu with no surrounding spaces, so
+/// `F0and0F` is F0 and 0F, not one hex literal).
+fn operator_len(chars: &[char], i: usize) -> Option<usize> {
+    ["xnor", "and", "xor", "not", "neg", "or"].iter()
+        .find(|w| {
+            chars.len() - i >= w.len()
+                && chars[i..i + w.len()].iter().collect::<String>()
+                    .eq_ignore_ascii_case(w)
+        })
+        .map(|w| w.len())
+}
+
+fn operator_at(chars: &[char], i: usize) -> bool {
+    operator_len(chars, i).is_some()
+}
+
 fn tokenize(expr: &str, base: Base) -> Result<Vec<Tok>, String> {
     let chars: Vec<char> = expr.chars().collect();
     let mut out = Vec::new();
@@ -185,7 +202,13 @@ fn tokenize(expr: &str, base: Base) -> Result<Vec<Tok>, String> {
                 // Operator/function words win over hex digits, so "and"
                 // is never a literal while "FF"/"dead" are.
                 let start = i;
-                while i < chars.len() && chars[i].is_ascii_alphabetic() { i += 1; }
+                if let Some(len) = operator_len(&chars, i) {
+                    i += len;
+                } else {
+                    while i < chars.len() && chars[i].is_ascii_alphabetic()
+                        && !(i > start && operator_at(&chars, i))
+                    { i += 1; }
+                }
                 let word: String = chars[start..i].iter().collect();
                 match word.to_ascii_lowercase().as_str() {
                     "and" => out.push(Tok::Op(LogicalOp::And)),
@@ -200,7 +223,9 @@ fn tokenize(expr: &str, base: Base) -> Result<Vec<Tok>, String> {
                         // of the alphanumeric run (hFF, b1010, 1F is
                         // handled by the digit arm).
                         let mut literal = word;
-                        while i < chars.len() && chars[i].is_ascii_alphanumeric() {
+                        while i < chars.len() && chars[i].is_ascii_alphanumeric()
+                            && !operator_at(&chars, i)
+                        {
                             literal.push(chars[i]); i += 1;
                         }
                         out.push(num_token(&literal, base)?);
@@ -209,7 +234,9 @@ fn tokenize(expr: &str, base: Base) -> Result<Vec<Tok>, String> {
             }
             _ if c.is_ascii_digit() => {
                 let start = i;
-                while i < chars.len() && chars[i].is_ascii_alphanumeric() { i += 1; }
+                while i < chars.len() && chars[i].is_ascii_alphanumeric()
+                    && !(i > start && operator_at(&chars, i))
+                { i += 1; }
                 let literal: String = chars[start..i].iter().collect();
                 out.push(num_token(&literal, base)?);
             }

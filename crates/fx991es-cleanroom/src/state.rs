@@ -5,7 +5,7 @@ use crate::eval::*;
 use crate::ineq_dist::{binomial_cd, binomial_pd, inverse_normal, normal_cd, normal_pd,
     poisson_cd, poisson_pd, solve_inequality, Rel};
 use crate::font::{glyph, glyph6, glyph9, glyph_box_digit, glyph_cell, glyph_menu7, glyph_small};
-use crate::mathio::{template_slots, Slot, SlotKind, LITERAL_CLOSE};
+use crate::mathio::{template_slots, Slot, SlotKind, GROUP_CLOSE, GROUP_OPEN, LITERAL_CLOSE};
 use crate::stat::{regress, summarize, StatRow, StatType};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -304,7 +304,7 @@ impl Calc {
         }
         if self.fact_blank { return String::new(); }
         if let Some(text) = self.result_display() { return text; }
-        self.expr.replace(LITERAL_CLOSE, ")")
+        display_expr(&self.expr)
     }
     /// Text of the displayed result in its current form, if any.
     fn result_display(&self) -> Option<String> {
@@ -392,7 +392,7 @@ impl Calc {
     fn polar_for_expr(&self, text: &str) -> bool {
         let (body, command) = split_conversion(text);
         if let Some(polar) = command { return polar; }
-        let body = body.trim_start_matches(['(', '-']);
+        let body = body.trim_start_matches(['(', GROUP_OPEN, '-']);
         if ["arg(", "Abs(", "Pol(", "Rec("].iter().any(|f| body.starts_with(f)) {
             return false;
         }
@@ -612,10 +612,10 @@ impl Calc {
     /// `20ŷ` is the estimated y at x=20, `21x̂` the estimated x at y=21.
     fn expand_stat(&self, text: &str) -> Result<String, String> {
         const POSTFIX: [&str; 8] = ["x\u{302}1", "x\u{302}2", "xhat1", "xhat2", "x\u{302}", "xhat", "ŷ", "yhat"];
-        const TOKENS: [&str; 20] = [
-            "Σx²", "Σy²", "Σxy", "Σx", "Σy", "minX", "maxX", "minY", "maxY",
+        const TOKENS: [&str; 23] = [
+            "Σx²y", "Σx³", "Σx⁴", "Σx²", "Σy²", "Σxy", "Σx", "Σy", "minX", "maxX", "minY", "maxY",
             "RegA", "RegB", "RegC", "σx", "σy", "x\u{304}", "y\u{304}", "sx",
-            "Q1", "Med", "Q3",
+            "Q1", "med", "Q3",
         ];
         let has_postfix = POSTFIX.iter().any(|t| text.contains(t));
         let has_token = TOKENS.iter().any(|t| text.contains(t))
@@ -657,7 +657,8 @@ impl Calc {
                     return Err("Math ERROR".into());
                 }
                 let value = (operand - summary.mean_x) / summary.sigma_x;
-                s.replace_range(start..pos + 1, &format!("({:.15E})", value));
+                let end = if s[pos..].starts_with("▶t") { pos + 4 } else { pos + 1 };
+                s.replace_range(start..end, &format!("({:.15E})", value));
             }
         }
         // Postfix estimates first: their operand may itself be a token.
@@ -694,7 +695,10 @@ impl Calc {
         };
         // Longest / most specific tokens first so Σx² wins over Σx and
         // sx wins over a bare s. `sy` is handled with the same table.
-        let values: [(&str, Result<f64, String>); 21] = [
+        let values: [(&str, Result<f64, String>); 24] = [
+            ("Σx²y", if paired { Ok(summary.sum_x2y) } else { Err("Math ERROR".into()) }),
+            ("Σx³", if paired { Ok(summary.sum_x3) } else { Err("Math ERROR".into()) }),
+            ("Σx⁴", if paired { Ok(summary.sum_x4) } else { Err("Math ERROR".into()) }),
             ("Σx²", Ok(summary.sum_x2)),
             ("Σy²", if paired { Ok(summary.sum_y2) } else { Err("Math ERROR".into()) }),
             ("Σxy", if paired { Ok(summary.sum_xy) } else { Err("Math ERROR".into()) }),
@@ -714,7 +718,7 @@ impl Calc {
             ("sx", summary.s_x.ok_or_else(|| "Math ERROR".to_string())),
             ("sy", if paired { summary.s_y.ok_or_else(|| "Math ERROR".to_string()) } else { Err("Math ERROR".into()) }),
             ("Q1", if paired { Err("Math ERROR".into()) } else { Ok(summary.q1) }),
-            ("Med", if paired { Err("Math ERROR".into()) } else { Ok(summary.med) }),
+            ("med", if paired { Err("Math ERROR".into()) } else { Ok(summary.med) }),
             ("Q3", if paired { Err("Math ERROR".into()) } else { Ok(summary.q3) }),
         ];
         for (token, value) in values {
@@ -819,9 +823,9 @@ impl Calc {
         "arg(", "Conjg(", "▶r∠θ", "▶a+bi", "d/dx(", "√(", "∛(", "∫(", "Σ(", "∏(",
         "×10^", "^(1/", "√[", "10^", "e^", "MatAns", "VctAns", "MatA",
         "MatB", "MatC", "VctA", "VctB", "VctC", "PreAns", "Ans",
-        "Ran#", "nPr", "nCr", "→", "M+", "M−", " and ", " or ", " xor ", " xnor ",
+        "Ran#", "nPr", "nCr", "→", "M+", "M−", "and", "or", "xor", "xnor",
         "Σx²", "Σy²", "Σxy", "Σx", "Σy", "minX", "maxX", "minY",
-        "maxY", "RegA", "RegB", "RegC", "σx", "σy", "x\u{304}",
+        "maxY", "med", "Q1", "Q3", "▶t", "RegA", "RegB", "RegC", "σx", "σy", "x\u{304}",
         "λ_cp", "λ_cn", "atm_", "m_p", "m_n", "m_e", "m_µ", "a_0", "µ_N",
         "µ_B", "r_e", "λ_c", "γ_p", "R_∞", "µ_p", "µ_e", "µ_n", "µ_µ",
         "N_A", "V_m", "c_0", "c_1", "c_2", "ε_0", "µ_0", "Φ_0", "G_0",
@@ -836,7 +840,8 @@ impl Calc {
         "ft►m", "m►ft", "yd►m", "m►yd", "pc►km", "km►pc", "oz►g",
         "g►oz", "lb►kg", "kg►lb", "hp►kW", "kW►hp", "°F►°C", "°C►°F",
         "J►cal", "cal►J",
-        "y\u{304}", "x\u{302}1", "x\u{302}2", "x\u{302}", "sx", "sy",
+        "y\u{304}", "x\u{302}1", "x\u{302}2", "x\u{302}", "ŷ", "sx", "sy",
+        "Q1", "med", "Q3", "▶t",
     ];
     /// DEL additionally removes a whole `^-1` (the x⁻¹ key) instead
     /// of leaving a dangling `^` behind.
@@ -867,6 +872,13 @@ impl Calc {
         slots.sort_by_key(|s| s.end - s.start);
         slots
     }
+    /// Whether an exponent slot's contents are already scoped by
+    /// brackets: a typed `2^(3+4)` or the structural group the
+    /// editor materialises for `2^3+4`.
+    fn exponent_scoped(&self, slot: &Slot) -> bool {
+        let before = &self.expr[..slot.start];
+        before.ends_with("^(") || before.ends_with("^\u{1}")
+    }
     fn slot_pair(&self, slot: &Slot, kind: SlotKind) -> Option<Slot> {
         template_slots(&self.expr).into_iter().find(|s| {
             s.kind == kind
@@ -874,13 +886,16 @@ impl Calc {
                 && s.outer_end == slot.outer_end
         })
     }
-    /// Parenthesise `start..end` in the expression, keeping the
-    /// cursor on the same logical character. This is how a flat
-    /// string records "this much is one template box" once typing
-    /// would otherwise be captured by, or escape from, the box.
+    /// Group `start..end` in the expression, keeping the cursor on
+    /// the same logical character. This is how a flat string
+    /// records "this much is one template box" once typing would
+    /// otherwise be captured by, or escape from, the box. The
+    /// markers are structural (mathio::GROUP_OPEN/CLOSE): the
+    /// device draws no brackets for box grouping, unlike a typed
+    /// parenthesis.
     fn wrap_range(&mut self, start: usize, end: usize) {
-        self.expr.insert(end, ')');
-        self.expr.insert(start, '(');
+        self.expr.insert(end, GROUP_CLOSE);
+        self.expr.insert(start, GROUP_OPEN);
         if self.cursor >= start {
             self.cursor += 1;
         }
@@ -914,9 +929,9 @@ impl Calc {
             // matrix/vector result) continues from Ans/MatAns/VctAns,
             // anything else starts a fresh expression.
             let op_start = text.chars().next().map_or(false, |c| "+-×÷^!%²³·∠".contains(c))
-                || [" and ", " or ", " xor ", " xnor "].iter().any(|op| text.starts_with(op))
+                || ["and", "or", "xor", "xnor"].iter().any(|op| text.starts_with(op))
                 || text.starts_with('ŷ') || text.starts_with("x\u{302}")
-                || text == "t";
+                || text == "▶t";
             // A blank expression with Ans on the result line (AC
             // out of the MATRIX/VECTOR editor) is not a result to
             // wrap: Abs( there is a plain insert, as recorded for
@@ -985,18 +1000,18 @@ impl Calc {
         let prev = self.expr[..self.cursor].chars().last();
         let template_first = self.result.is_some()
             || prev.is_none()
-            || matches!(prev, Some('+' | '-' | '×' | '÷' | '(' | ',' | '=' | ':' | '^' | '⌊' | '/'));
+            || matches!(prev, Some('+' | '-' | '×' | '÷' | '(' | GROUP_OPEN | ',' | '=' | ':' | '^' | '⌊' | '/'));
         if template_first {
             // An empty exponent box needs the fraction parenthesised
-            // to scope it (`2^(/)`); elsewhere the placeholder
+            // to scope it (`2^</>` structural group); elsewhere the placeholder
             // numerator parses as the template.
             let in_exponent = self.result.is_none()
                 && self.slots_at_cursor().into_iter().next().is_some_and(|s| {
                     s.kind == SlotKind::Exponent
-                        && !self.expr[..s.start].ends_with("^(")
+                        && !self.exponent_scoped(&s)
                 });
             if in_exponent {
-                self.insert("(/)");
+                self.insert(&format!("{GROUP_OPEN}/{GROUP_CLOSE}"));
                 self.cursor -= 2;
             } else {
                 self.insert("/");
@@ -1047,7 +1062,7 @@ impl Calc {
     fn materialise_for_insert(&mut self, text: &str) {
         let first = text.chars().next().unwrap_or(' ');
         let starts_factor = first.is_alphabetic()
-            || matches!(first, '(' | '√' | '∛' | '∫' | 'Σ' | '∏' | 'π');
+            || matches!(first, '(' | GROUP_OPEN | '√' | '∛' | '∫' | 'Σ' | '∏' | 'π');
         if !self.exited.is_empty() {
             // A conversion command binds to the whole exited
             // template without parentheses (`1/2▶in►cm`, recorded).
@@ -1087,10 +1102,8 @@ impl Calc {
         if slot.start == slot.end {
             return; // empty box: typed text simply fills it
         }
-        if slot.kind == SlotKind::Exponent
-            && self.expr[..slot.start].ends_with("^(")
-        {
-            return; // `2^(3+4`: the parentheses already scope it
+        if slot.kind == SlotKind::Exponent && self.exponent_scoped(&slot) {
+            return; // `2^(3+4`: the brackets already scope it
         }
         let escapes = match slot.kind {
             // A sum typed inside a numerator/denominator belongs to
@@ -1276,8 +1289,9 @@ impl Calc {
                             return;
                         }
                         SlotKind::Exponent
-                            if !(self.expr[..slot.start].ends_with("^(")
-                                && self.expr[self.cursor..].starts_with(')')) =>
+                            if !(self.exponent_scoped(&slot)
+                                && (self.expr[self.cursor..].starts_with(')')
+                                    || self.expr[self.cursor..].starts_with(GROUP_CLOSE))) =>
                         {
                             self.exited.push(slot);
                             return;
@@ -1325,8 +1339,9 @@ impl Calc {
                         // left by moving past its `)`, not by
                         // recording an exit inside it.
                         if slot.kind == SlotKind::Exponent
-                            && self.expr[..slot.start].ends_with("^(")
-                            && self.expr[self.cursor..].starts_with(')')
+                            && self.exponent_scoped(&slot)
+                            && (self.expr[self.cursor..].starts_with(')')
+                                || self.expr[self.cursor..].starts_with(GROUP_CLOSE))
                         {
                             self.cursor += 1;
                         } else {
@@ -1711,8 +1726,8 @@ impl Calc {
         let mut cur = String::new();
         for c in text.chars() {
             match c {
-                '(' | '[' => { depth += 1; cur.push(c); }
-                ')' | ']' => { depth -= 1; cur.push(c); }
+                '(' | '[' | GROUP_OPEN => { depth += 1; cur.push(c); }
+                ')' | ']' | GROUP_CLOSE => { depth -= 1; cur.push(c); }
                 '=' | '≠' | '<' | '>' | '≤' | '≥' if depth == 0 => {
                     parts.push(std::mem::take(&mut cur));
                     ops.push(c);
@@ -2052,7 +2067,7 @@ impl Calc {
                             self.screen = Screen::Menu {
                                 title: "CMPLX".into(),
                                 items: vec!["1:arg".into(), "2:Conjg".into(),
-                                            "3:▶r∠θ".into(), "4:▶a+bi".into()],
+                                            "3:▶r∠θ".into(), "4:▶a+b\u{E011}".into()],
                                 kind: MenuKind::CmplxMenu,
                             };
                         }
@@ -2072,7 +2087,7 @@ impl Calc {
                         // only; in VERIFY it is eaten (recorded:
                         // the relation menu is SHIFT+6 alone).
                         if self.mode == Mode::BaseN {
-                            self.screen = Screen::Menu { title: "BASE".into(), items: vec!["1:DEC".into(),"2:HEX".into(),"3:OCT".into(),"4:BIN".into()], kind: MenuKind::BaseWhich };
+                            self.screen = Screen::Menu { title: "BASE".into(), items: vec!["1:and".into(),"2:or".into(),"3:xor".into(),"4:xnor".into(),"5:Not".into(),"6:Neg".into()], kind: MenuKind::BaseWhich };
                         }
                         return;
                     }
@@ -2111,12 +2126,10 @@ impl Calc {
                 else if code == 4 && self.base_kind() == Base::Dec { self.insert("-"); }
                 return;
             }
-            if code == 86 { // log_[ key: BASE logical-operator menu
-                self.screen = Screen::Menu {
-                    title: "BASE".into(),
-                    items: vec!["1:and".into(),"2:or".into(),"3:xor".into(),"4:xnor".into(),"5:Not(".into(),"6:Neg(".into(),"7:d".into(),"8:h".into(),"9:b".into(),"0:o".into()],
-                    kind: MenuKind::BaseOp,
-                };
+            if code == 86 {
+                // The log_[ key does nothing in BASE-N (recorded):
+                // the logical operators and d/h/b/o prefixes live
+                // on the SHIFT+3 BASE menu pages.
                 return;
             }
         }
@@ -2413,10 +2426,11 @@ impl Calc {
     }
     /// SHIFT+1 on the STAT calculation screen (after AC leaves the
     /// editor), as recorded: 1-VAR shows Type/Data/Sum/Var/Distr/
-    /// MinMax; paired types insert Reg before Distr.
+    /// MinMax; paired types show Reg instead of Distr (6:MinMax,
+    /// 7 eaten), as probed on the paired calc menu.
     fn open_stat_menu(&mut self) {
         let items = if self.stat_kind.is_paired() {
-            vec!["1:Type".into(),"2:Data".into(),"3:Sum".into(),"4:Var".into(),"5:Reg".into(),"6:Distr".into(),"7:MinMax".into()]
+            vec!["1:Type".into(),"2:Data".into(),"3:Sum".into(),"4:Var".into(),"5:Reg".into(),"6:MinMax".into()]
         } else {
             vec!["1:Type".into(),"2:Data".into(),"3:Sum".into(),"4:Var".into(),"5:Distr".into(),"6:MinMax".into()]
         };
@@ -2434,7 +2448,7 @@ impl Calc {
         let (title, items, kind) = match which {
             "Sum" => {
                 let mut items = vec!["1:Σx²".into(), "2:Σx".into()];
-                if paired { items.extend(["3:Σy²".into(), "4:Σy".into(), "5:Σxy".into()]); }
+                if paired { items.extend(["3:Σy²".into(), "4:Σy".into(), "5:Σxy".into(), "6:Σx³".into(), "7:Σx²y".into(), "8:Σx⁴".into()]); }
                 ("Sum", items, MenuKind::StatSum)
             }
             "Var" => {
@@ -2444,14 +2458,14 @@ impl Calc {
             }
             "Reg" => {
                 let items = if self.stat_kind == StatType::Quadratic {
-                    vec!["1:A".into(), "2:B".into(), "3:C".into(), "4:x\u{302}1".into(), "5:x\u{302}2".into(), "6:ŷ".into()]
+                    vec!["1:\u{E003}".into(), "2:\u{E004}".into(), "3:\u{E005}".into(), "4:x\u{302}\u{E021}".into(), "5:x\u{302}\u{E022}".into(), "6:ŷ".into()]
                 } else {
-                    vec!["1:A".into(), "2:B".into(), "3:r".into(), "4:x\u{302}".into(), "5:ŷ".into()]
+                    vec!["1:\u{E003}".into(), "2:\u{E004}".into(), "3:r".into(), "4:x\u{302}".into(), "5:ŷ".into()]
                 };
                 ("Reg", items, MenuKind::StatReg)
             }
             "Distr" => {
-                let items = vec!["1:P(".into(), "2:Q(".into(), "3:R(".into(), "4:t".into()];
+                let items = vec!["1:P(".into(), "2:Q(".into(), "3:R(".into(), "4:▶t".into()];
                 ("Distr", items, MenuKind::StatDistr)
             }
             _ => {
@@ -2735,6 +2749,15 @@ impl Calc {
         // DIST type menu second page on down/up.
         if kind == MenuKind::DistType && code == 54 { self.open_dist_menu(true); return; }
         if kind == MenuKind::DistType2 && code == 39 { self.open_dist_menu(false); return; }
+        // BASE menu second page (d/h/b/o prefixes) on down/up.
+        if kind == MenuKind::BaseWhich && code == 54 {
+            self.screen = Screen::Menu { title: "BASE".into(), items: vec!["1:d".into(),"2:h".into(),"3:b".into(),"4:o".into()], kind: MenuKind::BaseOp };
+            return;
+        }
+        if kind == MenuKind::BaseOp && code == 39 {
+            self.screen = Screen::Menu { title: "BASE".into(), items: vec!["1:and".into(),"2:or".into(),"3:xor".into(),"4:xnor".into(),"5:Not".into(),"6:Neg".into()], kind: MenuKind::BaseWhich };
+            return;
+        }
         // SETUP second screen (Rdec/Freq) via ▼, back via ▲
         if kind == MenuKind::Setup && code == 54 { self.open_setup2(); return; }
         if kind == MenuKind::Setup2 && code == 39 { self.open_setup(); return; }
@@ -2759,9 +2782,19 @@ impl Calc {
             MenuKind::IneqDegree | MenuKind::SetupNorm | MenuKind::SetupRdec
             | MenuKind::SetupTable | MenuKind::SetupCmplx | MenuKind::SetupFreq
             | MenuKind::SetupDisp => (1..=2).contains(&digit),
-            MenuKind::VerifyOp | MenuKind::Hyp => (1..=6).contains(&digit),
+            MenuKind::VerifyOp | MenuKind::Hyp | MenuKind::BaseWhich => (1..=6).contains(&digit),
+            MenuKind::BaseOp => (1..=4).contains(&digit),
             MenuKind::CmplxMenu => (1..=4).contains(&digit),
             MenuKind::Clr | MenuKind::Drg => (1..=3).contains(&digit),
+            MenuKind::StatType => (1..=8).contains(&digit),
+            MenuKind::StatMenu => (1..=6).contains(&digit),
+            MenuKind::StatMenuEditor => (1..=3).contains(&digit),
+            MenuKind::StatEdit => (1..=2).contains(&digit),
+            MenuKind::StatSum => digit <= if self.stat_kind.is_paired() { 8 } else { 2 },
+            MenuKind::StatVar => digit <= if self.stat_kind.is_paired() { 7 } else { 4 },
+            MenuKind::StatReg => digit <= if self.stat_kind == StatType::Quadratic { 6 } else { 5 },
+            MenuKind::StatMinMax => digit <= if self.stat_kind.is_paired() { 4 } else { 5 },
+            MenuKind::StatDistr => (1..=4).contains(&digit),
             _ => true,
         };
         if !valid { return; }
@@ -2910,8 +2943,7 @@ impl Calc {
                     4 => self.open_stat_submenu("Var"),
                     5 if paired => self.open_stat_submenu("Reg"),
                     5 => self.open_stat_submenu("Distr"),
-                    6 if paired => self.open_stat_submenu("Distr"),
-                    6 | 7 => self.open_stat_submenu("MinMax"),
+                    6 => self.open_stat_submenu("MinMax"),
                     _ => {}
                 }
             }
@@ -2958,13 +2990,14 @@ impl Calc {
                 let token = match digit {
                     1 => "Σx²", 2 => "Σx",
                     3 => "Σy²", 4 => "Σy", 5 => "Σxy",
+                    6 => "Σx³", 7 => "Σx²y", 8 => "Σx⁴",
                     _ => return,
                 };
                 self.insert(token);
             }
             MenuKind::StatDistr => {
                 let token = match digit {
-                    1 => "P(", 2 => "Q(", 3 => "R(", 4 => "t",
+                    1 => "P(", 2 => "Q(", 3 => "R(", 4 => "▶t",
                     _ => return,
                 };
                 self.insert(token);
@@ -3004,7 +3037,7 @@ impl Calc {
                     }
                 } else {
                     match digit {
-                        1 => "minX", 2 => "maxX", 3 => "Q1", 4 => "Med", 5 => "Q3",
+                        1 => "minX", 2 => "maxX", 3 => "Q1", 4 => "med", 5 => "Q3",
                         _ => return,
                     }
                 };
@@ -3105,8 +3138,14 @@ impl Calc {
                 }
             }
             MenuKind::BaseWhich => {
-                let base = match digit { 1=>10, 2=>16, 3=>8, _=>2 };
-                self.switch_base(base);
+                // SHIFT+3 BASE menu page 1 (recorded): the logical
+                // operators. Base switching itself is the direct
+                // x²/x^/log/ln keys, not this menu.
+                let text = match digit {
+                    1 => "and", 2 => "or", 3 => "xor",
+                    4 => "xnor", 5 => "Not(", _ => "Neg(",
+                };
+                self.insert(text);
             }
             MenuKind::Mode2 => {
                 let mode = match digit { 1=>Mode::Ineq, 2=>Mode::Verify, _=>Mode::Dist };
@@ -3148,11 +3187,9 @@ impl Calc {
                 self.insert(text);
             }
             MenuKind::BaseOp => {
-                let text = match digit {
-                    1 => " and ", 2 => " or ", 3 => " xor ", 4 => " xnor ",
-                    5 => "Not(", 6 => "Neg(", 7 => "d", 8 => "h", 9 => "b", _ => "o",
-                };
-                if digit >= 7 || digit == 0 { self.base_prefix = true; }
+                // Second BASE page: d/h/b/o literal prefixes.
+                let text = match digit { 1 => "d", 2 => "h", 3 => "b", _ => "o" };
+                self.base_prefix = true;
                 self.insert(text);
             }
         }
@@ -4313,16 +4350,23 @@ impl Calc {
         }
         if matches!(self.screen, Screen::Menu {
             kind: MenuKind::Mode | MenuKind::Setup | MenuKind::MatrixDim
-                | MenuKind::DistType, .. })
+                | MenuKind::DistType | MenuKind::BaseWhich
+                | MenuKind::MatrixMenu, .. })
         {
             screen[10] |= 0x08;
         }
         // Second menu pages light scroll-up instead (recorded
         // MODE/DIST page 2).
         if matches!(self.screen, Screen::Menu {
-            kind: MenuKind::Mode2 | MenuKind::Setup2 | MenuKind::DistType2, .. })
+            kind: MenuKind::Mode2 | MenuKind::Setup2 | MenuKind::DistType2
+                | MenuKind::BaseOp, .. })
         {
             screen[11] |= 0x80;
+        }
+        // A multi-statement with statements still pending lights
+        // its own indicator (recorded arith/110).
+        if !self.pending_stmts.is_empty() {
+            screen[11] |= 0x10;
         }
         // Menu faces carry no mode/angle/MathIO indicators.
         if matches!(self.screen, Screen::Menu { .. } | Screen::Confirm { .. } | Screen::Contrast) {
@@ -4497,17 +4541,33 @@ impl Calc {
         // screen. LineIO, menus, prompts and anything too tall for the
         // LCD keep the flat text rendering below.
         if self.math_io && matches!(self.screen, Screen::Expr) {
-            let result = self.result.as_ref().map(|_| {
-                // Exact and recurring results parse through the
-                // exact-result renderer (stacked fraction, overline).
-                let exact = matches!(self.form, ResultForm::Exact | ResultForm::Recurring)
-                    && matches!(self.result, Some(Value::Scalar(_)))
-                    && self.result_exact.is_some() && self.fact_text.is_none();
-                (self.disp_text(&self.result_display().unwrap_or_default()), exact)
-            });
-            // BASE-N entry/AC shows the cursor beside the 0 result.
+            // STAT and BASE-N keep Ans on the result line while
+            // typing (recorded Reg/Distr token entry faces and
+            // BASE-N Not( entry still showing Dec 0).
+            let stat_ans = if self.result.is_none()
+                && self.mode == Mode::Stat && !self.expr.is_empty()
+            {
+                Some((self.format_cx(self.ans), false))
+            } else {
+                None
+            };
+            let result = if self.mode == Mode::BaseN && self.result.is_none() {
+                Some((basen::format_value(
+                    self.ans.re as i32 as u32, self.base_kind()), false))
+            } else {
+                stat_ans.or_else(|| self.result.as_ref().map(|_| {
+                    let exact = matches!(self.form, ResultForm::Exact | ResultForm::Recurring)
+                        && matches!(self.result, Some(Value::Scalar(_)))
+                        && self.result_exact.is_some() && self.fact_text.is_none();
+                    (self.disp_text(&self.result_display().unwrap_or_default()), exact)
+                }))
+            };
+            // BASE-N entry/AC and MATRIX/VECTOR AC out of the grid
+            // editor show the cursor beside the Ans result on the
+            // empty entry line (recorded matrix/008 frame).
             let cursor = if self.result.is_none()
-                || (self.mode == Mode::BaseN && self.expr.is_empty())
+                || (matches!(self.mode, Mode::BaseN | Mode::Matrix | Mode::Vector)
+                    && self.expr.is_empty())
             { Some(self.cursor) } else { None };
             let exited: Vec<(usize, usize)> = self.exited.iter()
                 .map(|s| (s.outer_start, s.outer_end))
@@ -4543,19 +4603,53 @@ impl Calc {
                             }
                         }
                     }
-                    // A hex result's A is not the variable-A shape:
-                    // redraw A-F result cells (A measured on the
-                    // recorded basen-hex frame).
+                    // Hex A-F are not the variable shapes: redraw
+                    // their entry and result cells with the measured
+                    // double-stem glyphs. The entry is flat text on
+                    // a 6-dot pitch from x=1 when it fits the LCD.
+                    {
+                        let chars: Vec<char> = self.expr.chars().collect();
+                        if chars.len() <= 16
+                            && chars.iter().all(|c| c.is_ascii_alphanumeric()
+                                || matches!(c, '+' | '-' | '×' | '÷' | '(' | ')' | ' '))
+                        {
+                            let mut cell = 0usize;
+                            for (i, ch) in chars.iter().enumerate() {
+                                // The space before and/or/xor/xnor
+                                // takes no entry cell on the device.
+                                if *ch == ' '
+                                    && chars[..i].iter().rev()
+                                        .find(|c| **c != ' ')
+                                        .map_or(false, |c| c.is_ascii_alphanumeric())
+                                    && chars[i + 1..].iter()
+                                        .find(|c| **c != ' ')
+                                        .map_or(false, |c| c.is_ascii_alphabetic())
+                                {
+                                    continue;
+                                }
+                                let this = cell;
+                                cell += 1;
+                                if !matches!(ch, 'A'..='F') { continue; }
+                                let g = hex_glyph9(*ch);
+                                for r in 0..9 {
+                                    for col in 0..5 {
+                                        let x = 1 + this * 6 + col;
+                                        if g[r] & (1 << (4 - col)) != 0 {
+                                            screen[(2 + r) * 16 + x / 8] |= 0x80 >> (x % 8);
+                                        } else {
+                                            screen[(2 + r) * 16 + x / 8] &= !(0x80 >> (x % 8));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if let Some((text, _)) = &result {
                         let chars: Vec<char> = text.chars().collect();
                         for (i, ch) in chars.iter().enumerate() {
                             if !matches!(ch, 'A'..='F') { continue; }
                             let x0 = 96 - (chars.len() - i) * 6 + 1;
-                            let g = if *ch == 'A' {
-                                [14,25,25,25,25,31,25,25,25]
-                            } else {
-                                glyph9(*ch)
-                            };
+                            let g = hex_glyph9(*ch);
                             for r in 0..9 {
                                 for col in 0..5 {
                                     let x = x0 + col;
@@ -5270,7 +5364,7 @@ impl Calc {
                 let shown = if self.expr.is_empty() {
                     "■".to_string()
                 } else {
-                    self.expr.replace(LITERAL_CLOSE, ")")
+                    display_expr(&self.expr)
                 };
                 for chunk in wrap16(&shown) { lines.push(chunk); }
                 if let Some(r) = &self.result {
@@ -5357,6 +5451,16 @@ impl CxExt for Cx {
     fn mul(self, o: Cx) -> Cx { Cx::new(self.re*o.re - self.im*o.im, self.re*o.im + self.im*o.re) }
     fn div(self, o: Cx) -> Cx { let d = o.re*o.re + o.im*o.im; Cx::new((self.re*o.re + self.im*o.im)/d, (self.im*o.re - self.re*o.im)/d) }
 }
+/// The expression as text surfaces show it: structural grouping
+/// markers read as the parentheses they scope, and a literal `)`
+/// typed in a radical reads as itself. The MathIO renderer is the
+/// only surface that distinguishes them.
+fn display_expr(expr: &str) -> String {
+    expr.replace(LITERAL_CLOSE, ")")
+        .replace(GROUP_OPEN, "(")
+        .replace(GROUP_CLOSE, ")")
+}
+
 /// Closers for templates left open at the end of `expr`, innermost
 /// first. A log base box closes as `](` (the argument follows); a
 /// root box as `]`; any other open paren as `)`.
@@ -5383,7 +5487,11 @@ fn open_closers(expr: &str) -> Vec<(&'static str, bool)> {
                 let is_log_base = i >= 4 && chars[i - 4..i] == ['l', 'o', 'g', '_'];
                 stack.push((if is_log_base { "](" } else { "]" }, false));
             }
+            // Structural grouping closes with its own marker and
+            // never shows on the entry line.
+            c if *c == GROUP_OPEN => { stack.push(("\u{2}", false)); }
             ')' | ']' => { stack.pop(); }
+            c if *c == GROUP_CLOSE => { stack.pop(); }
             _ => {}
         }
     }
@@ -5423,8 +5531,8 @@ fn split_statements(text: &str) -> Option<(String, Vec<String>)> {
     let mut cur = String::new();
     for c in text.chars() {
         match c {
-            '(' | '[' => { depth += 1; cur.push(c); }
-            ')' | ']' => { depth -= 1; cur.push(c); }
+            '(' | '[' | GROUP_OPEN => { depth += 1; cur.push(c); }
+            ')' | ']' | GROUP_CLOSE => { depth -= 1; cur.push(c); }
             ':' if depth == 0 => { parts.push(std::mem::take(&mut cur)); }
             _ => cur.push(c),
         }
@@ -5602,13 +5710,13 @@ fn replace_standalone(s: &str, token: &str, replacement: &str) -> String {
 fn postfix_operand_start(s: &str, end: usize) -> Option<usize> {
     let before = &s[..end];
     let last = before.chars().last()?;
-    let mut start = if last == ')' {
+    let mut start = if last == ')' || last == GROUP_CLOSE {
         let mut depth = 0i32;
         let mut found = None;
         for (i, c) in before.char_indices().rev() {
             match c {
-                ')' => depth += 1,
-                '(' => {
+                ')' | GROUP_CLOSE => depth += 1,
+                '(' | GROUP_OPEN => {
                     depth -= 1;
                     if depth == 0 { found = Some(i); break; }
                 }
@@ -5638,7 +5746,7 @@ fn postfix_operand_start(s: &str, end: usize) -> Option<usize> {
     };
     if start > 0 && s[..start].ends_with('-') {
         let minus = start - 1;
-        let unary = s[..minus].chars().last().map_or(true, |c| "+-×÷/(,".contains(c));
+        let unary = s[..minus].chars().last().map_or(true, |c| "+-×÷/(,".contains(c) || c == GROUP_OPEN);
         if unary { start = minus; }
     }
     Some(start)
@@ -5647,6 +5755,15 @@ fn postfix_operand_start(s: &str, end: usize) -> Option<usize> {
 /// directly after a value (digit, `.`, `)`, `²`, `³`) and not
 /// followed by a letter or `(` (so tan(, Int(, ... never match).
 fn find_t_postfix(s: &str) -> Option<usize> {
+    // The Distr menu inserts `▶t`; a bare typed `t` postfix is
+    // still accepted for text entered through the host API.
+    if let Some(i) = s.find("▶t") {
+        let before_ok = s[..i].chars().last()
+            .map_or(false, |p| p.is_ascii_digit() || matches!(p, '.' | ')' | GROUP_CLOSE | '²' | '³'));
+        let after_ok = s[i + 4..].chars().next()
+            .map_or(true, |n| !n.is_alphabetic() && n != '(' && n != GROUP_OPEN);
+        if before_ok && after_ok { return Some(i); }
+    }
     s.char_indices().find_map(|(i, c)| {
         if c != 't' {
             return None;
@@ -5654,11 +5771,11 @@ fn find_t_postfix(s: &str) -> Option<usize> {
         let before_ok = s[..i]
             .chars()
             .last()
-            .map_or(false, |p| p.is_ascii_digit() || matches!(p, '.' | ')' | '²' | '³'));
+            .map_or(false, |p| p.is_ascii_digit() || matches!(p, '.' | ')' | GROUP_CLOSE | '²' | '³'));
         let after_ok = s[i + 1..]
             .chars()
             .next()
-            .map_or(true, |n| !n.is_alphabetic() && n != '(');
+            .map_or(true, |n| !n.is_alphabetic() && n != '(' && n != GROUP_OPEN);
         (before_ok && after_ok).then_some(i)
     })
 }
@@ -5683,14 +5800,14 @@ fn norm_cdf(x: f64) -> f64 {
 fn matching_paren(s: &str, open: usize) -> Option<usize> {
     let mut depth = 0;
     for (i, c) in s.char_indices().skip_while(|(i, _)| *i < open) {
-        match c { '(' => depth += 1, ')' => { depth -= 1; if depth == 0 { return Some(i); } } _ => {} }
+        match c { '(' | GROUP_OPEN => depth += 1, ')' | GROUP_CLOSE => { depth -= 1; if depth == 0 { return Some(i); } } _ => {} }
     }
     None
 }
 fn split_top(s: &str) -> Vec<String> {
     let mut parts = Vec::new(); let mut depth = 0; let mut cur = String::new();
     for c in s.chars() {
-        match c { '(' => depth += 1, ')' => depth -= 1, ',' if depth == 0 => { parts.push(cur.clone()); cur.clear(); continue; } _ => {} }
+        match c { '(' | GROUP_OPEN => depth += 1, ')' | GROUP_CLOSE => depth -= 1, ',' if depth == 0 => { parts.push(cur.clone()); cur.clear(); continue; } _ => {} }
         cur.push(c);
     }
     parts.push(cur);
@@ -5928,6 +6045,18 @@ fn draw_editor_text(screen: &mut [u8; 512], x_end: usize, y: usize, text: &str, 
     }
 }
 /// 9-row entry/result face text at VRAM row `y0`, 6-dot advance.
+/// BASE-N hex letters A-F, measured from recorded frames: a
+/// double stem, unlike the variable-letter shapes in glyph9.
+fn hex_glyph9(ch: char) -> [u8; 9] {
+    match ch {
+        'A' => [14, 25, 25, 25, 25, 31, 25, 25, 25],
+        'B' => [30, 25, 25, 25, 30, 25, 25, 25, 30],
+        'C' => [14, 25, 24, 24, 24, 24, 24, 25, 14],
+        'D' => [28, 26, 25, 25, 25, 25, 25, 26, 28],
+        'E' => [31, 24, 24, 24, 30, 24, 24, 24, 31],
+        _ => [31, 24, 24, 24, 30, 24, 24, 24, 24],
+    }
+}
 fn draw_text9(screen: &mut [u8; 512], x0: usize, y0: usize, text: &str) {
     for (ci, ch) in text.chars().enumerate() {
         for (r, bits) in glyph9(ch).iter().enumerate() {
@@ -6020,6 +6149,10 @@ fn draw_text(screen: &mut [u8; 512], x0: usize, y0: usize, text: &str) {
             continue;
         }
         let g = match ch {
+            // Lowered subscript digit of the Reg menu's x̂1/x̂2,
+            // as probed on the quadratic Reg menu.
+            '1' if ci >= 2 && chars[ci - 1] == '\u{302}' => [0, 4, 12, 4, 4, 14],
+            '2' if ci >= 2 && chars[ci - 1] == '\u{302}' => [0, 12, 18, 4, 8, 30],
             'ŷ' => [4, 10, 17, 10, 4, 24],
             // Menu-only glyph variants, as recorded: the low
             // subscript n of anX, the pointed A of 1-VAR, and
@@ -6038,6 +6171,12 @@ fn draw_text(screen: &mut [u8; 512], x0: usize, y0: usize, text: &str) {
             // i of the CMPLX a+bi item.
             '\u{E010}' => [3, 1, 29, 1, 1, 0],
             '\u{E011}' => [12, 0, 28, 12, 12, 30],
+            // Subscript 1/2 of the quadratic Reg menu's x̂1/x̂2,
+            // and the m-shaped n of the Vct?(n) dimension title
+            // (the Mat?(m×n) title keeps the plain n).
+            '\u{E021}' => [0, 4, 12, 4, 4, 14],
+            '\u{E022}' => [0, 12, 18, 4, 8, 30],
+            'n' if text.starts_with("Vct") => [0, 26, 21, 21, 21, 21],
             'K' if text == "DARK" => [17, 18, 20, 28, 18, 17],
             _ => glyph6(ch),
         };
@@ -6646,7 +6785,10 @@ mod editor_tests {
         press(&mut c, &[LEFT]); // re-enter the denominator
         assert_eq!((c.cursor, c.exited.len()), (3, 0));
         press(&mut c, &[RIGHT, d(3), EQ]); // digit binds to the fraction
-        assert_eq!(c.expr, "(1/2)3");
+        // Structural grouping markers, not typed brackets: the
+        // device draws no parentheses around the exited fraction.
+        assert!(c.expr.contains(GROUP_OPEN));
+        assert_eq!(display_expr(&c.expr), "(1/2)3");
         assert_eq!(c.result_text(), "3/2");
 
         // The denominator captures a following sum: no ▶ means
@@ -6698,12 +6840,12 @@ mod editor_tests {
     fn power_navigation_and_exit() {
         let mut c = Calc::new();
         press(&mut c, &[d(2), POW, d(3), DOWN, d(4), EQ]); // 2^3 ▼ 4
-        assert_eq!(c.expr, "(2^3)4");
+        assert_eq!(display_expr(&c.expr), "(2^3)4");
         assert_eq!(c.result_text(), "32");
 
         let mut c = Calc::new();
         press(&mut c, &[d(2), POW, d(3), RIGHT, POW, d(2), EQ]);
-        assert_eq!(c.expr, "(2^3)^2");
+        assert_eq!(display_expr(&c.expr), "(2^3)^2");
         assert_eq!(c.result_text(), "64");
 
         // ▲ exponent -> base end, ▼ base end -> exponent start.
@@ -6716,13 +6858,13 @@ mod editor_tests {
         // A factor typed at the exponent end belongs to the exponent.
         let mut c = Calc::new();
         press(&mut c, &[d(2), POW, d(3), ALPHA, 51]); // 2^3X
-        assert_eq!(c.expr, "2^(3X)");
+        assert_eq!(display_expr(&c.expr), "2^(3X)");
 
         // Nested powers: exiting the inner exponent keeps typed
         // text inside the outer exponent.
         let mut c = Calc::new();
         press(&mut c, &[d(2), POW, d(3), POW, d(2), RIGHT, d(4)]);
-        assert_eq!(c.expr, "2^((3^2)4)");
+        assert_eq!(display_expr(&c.expr), "2^((3^2)4)");
 
         // DEL at the exponent start moves to the base.
         let mut c = Calc::new();
@@ -6762,12 +6904,12 @@ mod editor_tests {
         // Editing inside the denominator: + belongs to it.
         let mut c = Calc::new();
         press(&mut c, &[d(1), FRAC, d(2), d(3), LEFT, PLUS, EQ]);
-        assert_eq!(c.expr, "1/(2+3)");
+        assert_eq!(display_expr(&c.expr), "1/(2+3)");
         assert_eq!(c.result_text(), "1/5");
         // Editing inside the numerator likewise.
         let mut c = Calc::new();
         press(&mut c, &[d(1), d(2), FRAC, d(3), LEFT, LEFT, LEFT, PLUS, EQ]);
-        assert_eq!(c.expr, "(1+2)/3");
+        assert_eq!(display_expr(&c.expr), "(1+2)/3");
         assert_eq!(c.result_text(), "1");
     }
 
