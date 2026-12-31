@@ -3,9 +3,11 @@
 /**
  * Simulator-package section of the `osler.upsilon` plugin settings.
  * Declarative fields (language/haptic) render generically; a file
- * upload is not a field type, so package load/replace/remove is this
+ * upload is not a field type, so simulator load/replace/remove is this
  * hard-coded host section, like the calculator's firmware section.
- * The ZIP is validated in this browser and stored only in its
+ * Osler provides the shell/body; the student supplies only their
+ * epsilon.js (a legacy simulator.zip is accepted too, only its
+ * epsilon.js is kept). It is validated in this browser and stored only in its
  * IndexedDB — never uploaded (see PACKAGE.md for why Osler cannot
  * bundle it: CC BY-NC-SA).
  */
@@ -17,7 +19,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { haptic } from "@/lib/osler/native";
 import {
-  clearStoredSimulator, inspectSimulatorZip, loadSimulatorPackage,
+  clearStoredSimulator, inspectSimulatorFile, loadSimulatorPackage,
   storeSimulatorPackage,
 } from "@plugins/upsilon/src/upsilon";
 import {
@@ -44,7 +46,7 @@ export function UpsilonSettingsSection({ hapticEnabled = true }: { hapticEnabled
   const offer = async (file: File) => {
     setBusy(true);
     try {
-      const verdict = await inspectSimulatorZip(file);
+      const verdict = await inspectSimulatorFile(file);
       if (!verdict.ok) {
         toast({
           title: t(
@@ -174,7 +176,7 @@ export function UpsilonSettingsSection({ hapticEnabled = true }: { hapticEnabled
       <input
         ref={fileRef}
         type="file"
-        accept=".zip,application/zip"
+        accept=".js,.zip,text/javascript,application/zip"
         className="hidden"
         aria-label={t("graphCalc.packageLoad")}
         onChange={(e) => {

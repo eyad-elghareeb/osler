@@ -5,10 +5,14 @@ like the scientific calculator plugin (`osler.calculator`): a full
 page, a draggable/resizable floating widget, a context-menu entry and
 a search entry.
 
-## You supply the simulator package
+## Osler provides the shell, you supply epsilon.js
 
-Osler does **not** bundle, host or upload the Upsilon simulator. In
-the plugin settings you load your own `simulator.zip` once; it is
+Osler provides the shell: the calculator body, screen bezel and key
+legends are drawn by Osler's own CSS (modified background, Osler
+branding — no upstream artwork). Osler does **not** bundle, host or
+upload the Upsilon simulator itself. In the plugin settings you load
+only your own `epsilon.js` once (a legacy `simulator.zip` is accepted
+too, but only its `epsilon.js` is kept); it is
 stored only in this browser's IndexedDB, bound to your account on
 this device, never sent to the server, and deleted when you uninstall
 the plugin or reset local data.
@@ -29,13 +33,13 @@ or build a package legitimately and what the file must contain.
 The package you load is code, so it never runs in the Osler page. It
 runs in a sandboxed frame with an opaque origin (no access to your
 Osler account, cookies, storage or the network — its content
-security policy allows no connections at all). Only the calculator
+security policy allows no connections at all). Only Osler's drawn
 body, its screen and its keys live in that frame; the surrounding
 chrome (close, drag, settings) is Osler's.
 
 ## Settings
 
-- Simulator package: load / replace / remove, plus reset the
+- Simulator file (`epsilon.js`): load / replace / remove, plus reset the
   floating position.
 - Calculator language (the simulator's own languages; Arabic is not
   one of them, so English is the default).
