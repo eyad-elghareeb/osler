@@ -1075,3 +1075,21 @@ Manual corpus and full crate tests green. Residuals are the
 unrecorded steady-state screens listed in lane D above — the
 oracle interrupts those computations, so they remain unpinned
 rather than recorded wrong.
+
+## Calculus templates (2026-12-31)
+
+Integral, derivative and sigma keys are real MathIO templates
+(`∫(f,lower,upper)`, `d/dx(f,point)`, `Σ(f,lower,upper)` stored
+flat with comma slot separators): cursor starts in the first
+slot, ▼/▲ move between integrand/argument and the limits, ▶
+steps slot to slot and out of the template, and evaluation is
+numeric (Simpson integration, central-difference derivative,
+summation). Black-box dot diff against the ROM harness went to
+0 for the empty, filled and exited integral/derivative/sigma
+frames, the empty fraction template (now a stacked `□/□`;
+ALPHA+fraction keeps its distinct division-sign template), and
+cursor wrap (▶ at the end wraps to the start, ◀ at the start
+wraps to the end, including after a result). Note: in the ROM
+harness a filled calculus template followed by `=` shows Syntax
+ERROR; the clean-room follows the manual and computes the
+numeric result, so result frames differ there by design.

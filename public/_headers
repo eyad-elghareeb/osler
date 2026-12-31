@@ -44,6 +44,17 @@
   ! Cache-Control
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
+# ── Calculator cores/artwork — versioned filenames, immutable ──
+# Both WASM cores carry their SHA-256 prefix in the filename and the
+# body artwork is body-v2.png (test:calculator enforces the hashes),
+# so a changed file is always a new URL and the old one may be held
+# forever. The unversioned names these replaced sat in the day/week
+# SWR policy above (and the SW's own stale-while-revalidate cache),
+# so updated cores never reached devices that had cached the old URL.
+/assets/calculator/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
 # ── Local content packs — short cache, network-first via SW ──
 # When a ?v= content-version is present the URL is effectively immutable
 # (new publishes get a new stamp), so SW + CDN can hold it long. Without

@@ -538,6 +538,10 @@ export function PluginsSettingsSection() {
               ...prev,
               [install.pluginId]: { ...(prev[install.pluginId] ?? {}), [key]: value },
             }))}
+            onCalculatorEngineSelected={(engine) => setSettingValues((prev) => ({
+              ...prev,
+              [install.pluginId]: { ...(prev[install.pluginId] ?? {}), engine },
+            }))}
             onSaveSettings={() => {
               const staged = settingValues[install.pluginId] ?? {};
               const previousSettings = install.settings;
@@ -1063,6 +1067,7 @@ function InstalledPlugin(props: {
   onOpenPage: (pageId: string | null) => void;
   settingValues: Record<string, unknown>;
   onSettingChange: (key: string, value: unknown) => void;
+  onCalculatorEngineSelected: (engine: "rom" | "wasm") => void;
   onSaveSettings: () => void;
   webhookData: any;
   onLoadWebhooks: () => void;
@@ -1191,7 +1196,7 @@ function InstalledPlugin(props: {
       ) : null}
 
       {install.pluginId === CALCULATOR_PLUGIN_ID && install.effectiveEnabled
-        ? <CalculatorSettingsSection hapticEnabled={install.settings.haptic !== false} engineMode={install.settings.engine === "rom" ? "rom" : "wasm"} />
+        ? <CalculatorSettingsSection hapticEnabled={install.settings.haptic !== false} onEngineSelected={props.onCalculatorEngineSelected} />
         : null}
       {install.pluginId === UPSILON_PLUGIN_ID && install.effectiveEnabled
         ? <UpsilonSettingsSection hapticEnabled={install.settings.haptic !== false} />

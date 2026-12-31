@@ -8,13 +8,16 @@
  * return the values asserted below, and the display stabilizer swaps
  * frames directly (no old/new overlap) while holding a rapidly
  * toggling cursor; reads: the calculator surface source carries no
- * focus ring around the body and the body artwork has no grey wedges
- * outside the LCD frame corners.
+ * focus ring around the body, the body artwork has no grey wedges
+ * outside the LCD frame corners, both WASM cores carry their
+ * SHA-256 prefix in their filenames, and loading a ROM selects and
+ * persists the ROM engine with no accept filter on the file input.
  */
-const CLAIM = "runs: the bundled calculator settings, synthetic firmware inspection, key data, copy extraction and display frame stabilizer for the inputs asserted below; reads: the calculator surface source carries no focus ring around the body, the body artwork has no grey wedges outside the LCD frame corners, is served under a versioned URL so cached old artwork cannot persist, and a body-colour backing hides the frame corners, and the cover reference renders only on the full page with no bundled or hotlinked cover photo";
+const CLAIM = "runs: the bundled calculator settings, synthetic firmware inspection, key data, copy extraction and display frame stabilizer for the inputs asserted below; reads: the calculator surface source carries no focus ring around the body, the body artwork has no grey wedges outside the LCD frame corners, is served under a versioned URL so cached old artwork cannot persist, both WASM cores are served under content-hashed filenames matching their SHA-256 so cached old cores cannot persist and loading a ROM selects and persists the ROM engine with no iOS-hostile accept filter on the firmware input, and a body-colour backing hides the frame corners, and the cover reference renders only on the full page with no bundled or hotlinked cover photo";
 import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { PNG } from "pngjs";
 
 const OUT = "out/.calculator.cjs";
@@ -72,6 +75,54 @@ eq(C.calculatorCopyText({ resultText: () => "1/3" }, "result"), "1/3", "exact co
 eq(C.calculatorCopyText({ resultText: () => "" }, "result"), null, "no result, no copy");
 if (!C.CALCULATOR_WASM_URL.includes("cleanroom")) failures.push("calculator does not load the clean-room core");
 if (!C.CALCULATOR_ROM_WASM_URL.includes("fx991es-core")) failures.push("ROM engine core URL missing");
+// Both cores are served under content-hashed filenames: /assets/* is
+// day-fresh/week-stale in _headers and stale-while-revalidate in the
+// service worker, so an unversioned URL keeps serving the old core
+// to devices that cached it (stale MODE menu/fractions on device
+// while the server WASM was current). The hash in the name must be
+// the file's real SHA-256 prefix, so rebuilding a core without
+// renaming it (and its URL) fails here instead of on a student's
+// device. The old unversioned files must not come back either.
+for (const [url, label] of [
+  [C.CALCULATOR_WASM_URL, "clean-room"],
+  [C.CALCULATOR_ROM_WASM_URL, "ROM"],
+]) {
+  const match = /^\/assets\/calculator\/(fx991es-(?:cleanroom|core)-([0-9a-f]{12})\.wasm)$/.exec(url);
+  if (!match) {
+    failures.push(`${label} core URL is not content-hashed: ${url}`);
+    continue;
+  }
+  const path = `public/assets/calculator/${match[1]}`;
+  if (!existsSync(path)) {
+    failures.push(`${label} core file missing at ${path}`);
+    continue;
+  }
+  const digest = createHash("sha256").update(readFileSync(path)).digest("hex");
+  if (!digest.startsWith(match[2])) {
+    failures.push(`${label} core filename hash ${match[2]} != file SHA-256 ${digest.slice(0, 12)}; rename the artifact and its URL`);
+  }
+}
+for (const stale of ["fx991es-cleanroom.wasm", "fx991es-core.wasm"]) {
+  if (existsSync(`public/assets/calculator/${stale}`)) {
+    failures.push(`unversioned calculator core ${stale} is back; it would be cached stale for a week`);
+  }
+}
+// Loading a ROM selects + persists the ROM engine (the generic
+// settings select only stages until Save, so load-then-pick without
+// Save silently kept the clean-room engine), and the firmware file
+// input carries no accept filter for iOS Safari to grey the .bin out.
+const calcSettings = readFileSync("plugins/calculator/src/settings.tsx", "utf8");
+if (!calcSettings.includes('savePluginSettings(CALCULATOR_PLUGIN_ID, { engine: "rom" })') ||
+    !calcSettings.includes('calculatorEngine().setEngine("rom")')) {
+  failures.push("loading a ROM does not select and persist the ROM engine");
+}
+if (!calcSettings.includes('savePluginSettings(CALCULATOR_PLUGIN_ID, { engine: "wasm" })') ||
+    !calcSettings.includes('calculatorEngine().setEngine("wasm")')) {
+  failures.push("removing the ROM does not switch back to the clean-room engine");
+}
+if (/accept=/.test(calcSettings)) {
+  failures.push("firmware file input has an accept filter; iOS Safari greys out .bin files it does not recognise");
+}
 // One Open button in the settings modal: the host must not repeat the
 // calculator/Upsilon widget actions beside their own settings section.
 const pluginsSection = readFileSync("src/components/osler/settings/plugins-section.tsx", "utf8");
