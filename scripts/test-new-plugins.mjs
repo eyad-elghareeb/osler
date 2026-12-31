@@ -67,8 +67,13 @@ assert.ok(read("src/components/osler/library.tsx").includes('enabledPluginIds?.i
   const library = read("src/components/osler/library.tsx");
   assert.ok(library.includes('onTabChange("notion")'), "sidebar Notion icon next to bookmarks");
   assert.ok(library.includes('selectFilter("notion")'), "mobile Notion icon next to Bookmarked");
-  assert.ok(library.includes('<NotionLibraryPage variant="sidebar" />'));
-  assert.ok(library.includes('<NotionLibraryPage variant="mobile" />'));
+  assert.ok(library.includes('<NotionLibraryPage variant="sidebar" onOpenArticle={onOpenNotion}'));
+  assert.ok(library.includes('<NotionLibraryPage variant="mobile" onOpenArticle={onOpenNotion}'));
+  // A Notion article opens like a normal article: reader in the article
+  // pane beside the sidebar (desktop) / NavigationStack subpage
+  // (mobile), never a fixed full-screen overlay covering the sidebar.
+  assert.ok(library.includes("<NotionReader link={activeNotion}"), "reader in article pane");
+  assert.ok(!read("plugins/notion-library/src/library-section.tsx").includes("fixed inset-0"), "no full-screen Notion overlay");
   assert.ok(!library.includes("NotionLibrarySection"), "no inline Notion section");
   const page = read("plugins/notion-library/src/library-section.tsx");
   assert.ok(page.includes("<Dialog open={adding}"), "plus icon opens add-link modal");
