@@ -1371,8 +1371,19 @@ impl Calc {
             }
             83 => { // M+ / M- (scalar results only)
                 let v = match self.result { Some(Value::Scalar(c)) => c, _ => self.ans };
-                if shift { self.vars[6] = Cx { re: self.vars[6].re - v.re, im: self.vars[6].im - v.im }; }
-                else { self.vars[6] = Cx { re: self.vars[6].re + v.re, im: self.vars[6].im + v.im }; }
+                // M+/M- keep the 15-digit decimal value for reals.
+                let mem = self.vars[6];
+                self.vars[6] = match (mem.decimal(), v.decimal()) {
+                    (Some(a), Some(b)) => {
+                        let total = if shift { a.sub(b) } else { a.add(b) };
+                        match total {
+                            Ok(total) => Cx::from_decimal(total),
+                            Err(_) => mem,
+                        }
+                    }
+                    _ if shift => Cx::new(mem.re - v.re, mem.im - v.im),
+                    _ => Cx::new(mem.re + v.re, mem.im + v.im),
+                };
                 if matches!(self.result, Some(Value::Scalar(_))) || self.result.is_none() {
                     self.result = Some(Value::Scalar(v));
                 }
@@ -2390,8 +2401,8 @@ impl Calc {
                 if a == 0.0 { vec![format!("X={}", fmt(Cx::r(-cc / b)))] } else {
                     let disc = Cx::r(b * b - 4.0 * a * cc);
                     let sq = disc_pow_sqrt(disc);
-                    let x1 = Cx { re: (-b + sq.re) / (2.0 * a), im: sq.im / (2.0 * a) };
-                    let x2 = Cx { re: (-b - sq.re) / (2.0 * a), im: -sq.im / (2.0 * a) };
+                    let x1 = Cx::new((-b + sq.re) / (2.0 * a), sq.im / (2.0 * a));
+                    let x2 = Cx::new((-b - sq.re) / (2.0 * a), -sq.im / (2.0 * a));
                     vec![format!("X1={}", fmt(x1)), format!("X2={}", fmt(x2))]
                 }
             }
@@ -2660,12 +2671,12 @@ fn values_close(a: &Value, b: &Value) -> bool {
     }
 }
 fn disc_pow_sqrt(v: Cx) -> Cx {
-    if v.re >= 0.0 { Cx::r(v.re.sqrt()) } else { Cx { re: 0.0, im: (-v.re).sqrt() } }
+    if v.re >= 0.0 { Cx::r(v.re.sqrt()) } else { Cx::new(0.0, (-v.re).sqrt()) }
 }
 fn cubic_roots(a: f64, b: f64, c: f64, d: f64) -> Vec<Cx> {
     if a == 0.0 { return vec![Cx::r(0.0)]; }
     let (b, c, d) = (b / a, c / a, d / a);
-    let mut roots = vec![Cx { re: 0.4, im: 0.9 }, Cx { re: -0.8, im: 0.3 }, Cx { re: 0.2, im: -1.1 }];
+    let mut roots = vec![Cx::new(0.4, 0.9), Cx::new(-0.8, 0.3), Cx::new(0.2, -1.1)];
     for _ in 0..200 {
         for i in 0..3 {
             let x = roots[i];
@@ -2680,10 +2691,10 @@ fn cubic_roots(a: f64, b: f64, c: f64, d: f64) -> Vec<Cx> {
 }
 trait CxExt { fn add(self, o: Cx) -> Cx; fn sub(self, o: Cx) -> Cx; fn mul(self, o: Cx) -> Cx; fn div(self, o: Cx) -> Cx; }
 impl CxExt for Cx {
-    fn add(self, o: Cx) -> Cx { Cx { re: self.re + o.re, im: self.im + o.im } }
-    fn sub(self, o: Cx) -> Cx { Cx { re: self.re - o.re, im: self.im - o.im } }
-    fn mul(self, o: Cx) -> Cx { Cx { re: self.re*o.re - self.im*o.im, im: self.re*o.im + self.im*o.re } }
-    fn div(self, o: Cx) -> Cx { let d = o.re*o.re + o.im*o.im; Cx { re: (self.re*o.re + self.im*o.im)/d, im: (self.im*o.re - self.re*o.im)/d } }
+    fn add(self, o: Cx) -> Cx { Cx::new(self.re + o.re, self.im + o.im) }
+    fn sub(self, o: Cx) -> Cx { Cx::new(self.re - o.re, self.im - o.im) }
+    fn mul(self, o: Cx) -> Cx { Cx::new(self.re*o.re - self.im*o.im, self.re*o.im + self.im*o.re) }
+    fn div(self, o: Cx) -> Cx { let d = o.re*o.re + o.im*o.im; Cx::new((self.re*o.re + self.im*o.im)/d, (self.im*o.re - self.re*o.im)/d) }
 }
 /// Closers for templates left open at the end of `expr`, innermost
 /// first. A log base box closes as `](` (the argument follows); a

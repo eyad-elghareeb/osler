@@ -1,14 +1,37 @@
 use std::collections::BTreeMap;
 
+use crate::decimal::Decimal15;
+
+/// A scalar value. `re`/`im` remain the working representation for
+/// complex and transcendental functions, while `dec` carries the
+/// exact 15-digit decimal value of a real scalar (literals, Ans and
+/// variables, and every real + - × ÷ result), so chained
+/// calculations keep all 15 internal digits instead of the binary
+/// float's approximation of them. `dec` is None for a genuinely
+/// complex value or one outside the ±99 exponent range.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Cx { pub re: f64, pub im: f64 }
+pub struct Cx { pub re: f64, pub im: f64, pub dec: Option<Decimal15> }
 impl Cx {
-    pub fn r(re: f64) -> Self { Self { re, im: 0.0 } }
-    fn add(self, o: Self) -> Self { Self { re: self.re + o.re, im: self.im + o.im } }
-    fn sub(self, o: Self) -> Self { Self { re: self.re - o.re, im: self.im - o.im } }
-    fn mul(self, o: Self) -> Self { Self { re: self.re*o.re - self.im*o.im, im: self.re*o.im + self.im*o.re } }
-    fn div(self, o: Self) -> Self { let d = o.re*o.re + o.im*o.im; Self { re: (self.re*o.re + self.im*o.im)/d, im: (self.im*o.re - self.re*o.im)/d } }
-    fn neg(self) -> Self { Self { re: -self.re, im: if self.im == 0.0 { 0.0 } else { -self.im } } }
+    pub fn r(re: f64) -> Self { Self { re, im: 0.0, dec: Decimal15::from_f64(re).ok() } }
+    pub fn new(re: f64, im: f64) -> Self {
+        Self { re, im, dec: if im == 0.0 { Decimal15::from_f64(re).ok() } else { None } }
+    }
+    pub fn from_decimal(dec: Decimal15) -> Self {
+        Self { re: dec.to_f64(), im: 0.0, dec: Some(dec) }
+    }
+    /// The 15-digit decimal value of a real scalar, if it has one.
+    pub fn decimal(self) -> Option<Decimal15> {
+        if self.im != 0.0 { return None; }
+        self.dec.or_else(|| Decimal15::from_f64(self.re).ok())
+    }
+    fn add(self, o: Self) -> Self { Self::new(self.re + o.re, self.im + o.im) }
+    fn sub(self, o: Self) -> Self { Self::new(self.re - o.re, self.im - o.im) }
+    fn mul(self, o: Self) -> Self { Self::new(self.re*o.re - self.im*o.im, self.re*o.im + self.im*o.re) }
+    fn div(self, o: Self) -> Self { let d = o.re*o.re + o.im*o.im; Self::new((self.re*o.re + self.im*o.im)/d, (self.im*o.re - self.re*o.im)/d) }
+    fn neg(self) -> Self {
+        Self { re: -self.re, im: if self.im == 0.0 { 0.0 } else { -self.im },
+               dec: self.dec.map(|d| d.neg()) }
+    }
     pub fn abs(self) -> f64 { self.re.hypot(self.im) }
     fn arg(self) -> f64 { if self.im == 0.0 && self.re < 0.0 { std::f64::consts::PI } else { self.im.atan2(self.re) } }
     fn pow(self, o: Self) -> Self {
@@ -19,8 +42,8 @@ impl Cx {
         }
         if self.im == 0.0 && o.im == 0.0 && self.re >= 0.0 { return Cx::r(self.re.powf(o.re)); }
         let r = self.abs(); let t = self.arg();
-        let lr = Cx { re: r.ln(), im: t }.mul(o);
-        let m = lr.re.exp(); Cx { re: m * lr.im.cos(), im: m * lr.im.sin() }
+        let lr = Cx::new(r.ln(), t).mul(o);
+        let m = lr.re.exp(); Cx::new(m * lr.im.cos(), m * lr.im.sin())
     }
     fn sqrt(self) -> Self { self.pow(Cx::r(0.5)) }
 }
@@ -60,8 +83,13 @@ impl Value {
     fn sub(self, o: Self) -> Result<Self, String> { self.add_sub(o, -1.0) }
     fn add_sub(self, o: Self, sign: f64) -> Result<Self, String> {
         match (self, o) {
-            (Value::Scalar(a), Value::Scalar(b)) =>
-                Ok(Value::Scalar(if sign > 0.0 { a.add(b) } else { a.sub(b) })),
+            (Value::Scalar(a), Value::Scalar(b)) => {
+                if let (Some(x), Some(y)) = (a.decimal(), b.decimal()) {
+                    let v = if sign > 0.0 { x.add(y)? } else { x.sub(y)? };
+                    return Ok(Value::Scalar(Cx::from_decimal(v)));
+                }
+                Ok(Value::Scalar(if sign > 0.0 { a.add(b) } else { a.sub(b) }))
+            }
             (Value::Matrix(a), Value::Matrix(b)) => {
                 if a.len() != b.len() || a.iter().zip(&b).any(|(x, y)| x.len() != y.len()) {
                     return Err("Dimension ERROR".into());
@@ -76,28 +104,48 @@ impl Value {
             _ => Err("Math ERROR".into()),
         }
     }
-    fn scale(self, k: f64) -> Self {
+    /// Scale matrix/vector elements, in decimal when the factor
+    /// has a 15-digit value so elements round like scalar results.
+    fn scale(self, k: f64, dec: Option<Decimal15>) -> Result<Self, String> {
+        let mul = |x: f64| -> Result<f64, String> {
+            match (dec, Decimal15::from_f64(x)) {
+                (Some(k), Ok(x)) => Ok(k.mul(x)?.to_f64()),
+                _ => Ok(x * k),
+            }
+        };
         match self {
-            Value::Matrix(m) => Value::Matrix(m.iter().map(|r| r.iter().map(|x| x * k).collect()).collect()),
-            Value::Vector(v) => Value::Vector(v.iter().map(|x| x * k).collect()),
-            s => s,
+            Value::Matrix(m) => Ok(Value::Matrix(m.iter()
+                .map(|r| r.iter().map(|x| mul(*x)).collect::<Result<Vec<_>, _>>())
+                .collect::<Result<Vec<_>, _>>()?)),
+            Value::Vector(v) => Ok(Value::Vector(
+                v.iter().map(|x| mul(*x)).collect::<Result<Vec<_>, _>>()?)),
+            s => Ok(s),
         }
     }
     fn mul(self, o: Self) -> Result<Self, String> {
         match (&self, &o) {
-            (Value::Scalar(a), Value::Scalar(b)) => return Ok(Value::Scalar(a.mul(*b))),
+            (Value::Scalar(a), Value::Scalar(b)) => {
+                if let (Some(x), Some(y)) = (a.decimal(), b.decimal()) {
+                    return Ok(Value::Scalar(Cx::from_decimal(x.mul(y)?)));
+                }
+                return Ok(Value::Scalar(a.mul(*b)));
+            }
             (Value::Scalar(_), Value::Matrix(_)) | (Value::Scalar(_), Value::Vector(_)) => {
-                let k = self.real_scalar()?; return Ok(o.scale(k));
+                let k = self.real_scalar()?;
+                let dec = self.scalar()?.decimal();
+                return o.scale(k, dec);
             }
             (Value::Matrix(_), Value::Scalar(_)) | (Value::Vector(_), Value::Scalar(_)) => {
-                let k = o.real_scalar()?; return Ok(self.scale(k));
+                let k = o.real_scalar()?;
+                let dec = o.scalar()?.decimal();
+                return self.scale(k, dec);
             }
             (Value::Matrix(a), Value::Matrix(b)) => {
                 let (rows, inner, cols) = (a.len(), b.len(), b.first().map_or(0, |r| r.len()));
                 if a.first().map_or(0, |r| r.len()) != inner { return Err("Dimension ERROR".into()); }
                 let mut out = vec![vec![0.0; cols]; rows];
                 for i in 0..rows { for k in 0..inner { for j in 0..cols {
-                    out[i][j] += a[i][k] * b[k][j];
+                    out[i][j] = dec_add_mul(out[i][j], a[i][k], b[k][j])?;
                 } } }
                 return Ok(Value::Matrix(out));
             }
@@ -106,11 +154,11 @@ impl Value {
                 if a.len() != b.len() { return Err("Dimension ERROR".into()); }
                 return Ok(Value::Vector(match a.len() {
                     // 2-D vectors cross as if embedded in the xy-plane.
-                    2 => vec![0.0, 0.0, a[0] * b[1] - a[1] * b[0]],
+                    2 => vec![0.0, 0.0, dec_mul_sub(a[0], b[1], a[1], b[0])?],
                     3 => vec![
-                        a[1] * b[2] - a[2] * b[1],
-                        a[2] * b[0] - a[0] * b[2],
-                        a[0] * b[1] - a[1] * b[0],
+                        dec_mul_sub(a[1], b[2], a[2], b[1])?,
+                        dec_mul_sub(a[2], b[0], a[0], b[2])?,
+                        dec_mul_sub(a[0], b[1], a[1], b[0])?,
                     ],
                     _ => return Err("Dimension ERROR".into()),
                 }));
@@ -123,12 +171,17 @@ impl Value {
         match (&self, &o) {
             (Value::Scalar(a), Value::Scalar(b)) => {
                 if b.abs() == 0.0 { return Err("Math ERROR".into()); }
+                if let (Some(x), Some(y)) = (a.decimal(), b.decimal()) {
+                    return Ok(Value::Scalar(Cx::from_decimal(x.div(y)?)));
+                }
                 Ok(Value::Scalar(a.div(*b)))
             }
             (Value::Matrix(_), Value::Scalar(_)) | (Value::Vector(_), Value::Scalar(_)) => {
                 let k = o.real_scalar()?;
                 if k == 0.0 { return Err("Math ERROR".into()); }
-                Ok(self.scale(1.0 / k))
+                let dec = o.scalar()?.decimal()
+                    .and_then(|d| Decimal15::one().div(d).ok());
+                self.scale(1.0 / k, dec)
             }
             _ => Err("Math ERROR".into()),
         }
@@ -137,14 +190,34 @@ impl Value {
         match (self, o) {
             (Value::Vector(a), Value::Vector(b)) => {
                 if a.len() != b.len() { return Err("Dimension ERROR".into()); }
-                Ok(Value::Scalar(Cx::r(a.iter().zip(&b).map(|(x, y)| x * y).sum())))
+                let mut total = Decimal15::zero();
+                for (x, y) in a.iter().zip(&b) {
+                    match (Decimal15::from_f64(*x), Decimal15::from_f64(*y)) {
+                        (Ok(x), Ok(y)) => total = total.add(x.mul(y)?)?,
+                        _ => return Ok(Value::Scalar(Cx::r(
+                            a.iter().zip(&b).map(|(x, y)| x * y).sum()))),
+                    }
+                }
+                Ok(Value::Scalar(Cx::from_decimal(total)))
             }
             _ => Err("Math ERROR".into()),
         }
     }
     fn pow(self, o: Self) -> Result<Self, String> {
         match self {
-            Value::Scalar(a) => Ok(Value::Scalar(a.pow(o.scalar()?))),
+            Value::Scalar(a) => {
+                let e = o.scalar()?;
+                // Integer powers of a real base are decimal, so
+                // 10^100 overflows and 2^-1000 underflows to zero
+                // exactly as the exponent range dictates.
+                if let (Some(base), Some(exp)) = (a.decimal(), e.decimal()) {
+                    let n = exp.to_f64();
+                    if n == n.trunc() && n.abs() <= 1000.0 {
+                        return Ok(Value::Scalar(Cx::from_decimal(base.pow_int(n as i32)?)));
+                    }
+                }
+                Ok(Value::Scalar(a.pow(e)))
+            }
             Value::Matrix(m) => {
                 let e = o.real_scalar()?;
                 if e != e.trunc() || e.abs() > 10.0 { return Err("Math ERROR".into()); }
@@ -175,6 +248,24 @@ impl Value {
 /// The real value of a scalar, rejecting a genuinely complex one:
 /// real-only functions must not silently drop an imaginary part.
 fn real_scalar(v: &Value) -> Result<f64, String> { v.real_scalar() }
+
+/// `acc + x*y` in 15-digit decimal (matrix products), falling
+/// back to float only for elements outside the decimal range.
+fn dec_add_mul(acc: f64, x: f64, y: f64) -> Result<f64, String> {
+    match (Decimal15::from_f64(acc), Decimal15::from_f64(x), Decimal15::from_f64(y)) {
+        (Ok(a), Ok(x), Ok(y)) => Ok(a.add(x.mul(y)?)?.to_f64()),
+        _ => Ok(acc + x * y),
+    }
+}
+
+/// `a*b - c*d` in 15-digit decimal (cross products).
+fn dec_mul_sub(a: f64, b: f64, c: f64, d: f64) -> Result<f64, String> {
+    let vals = [a, b, c, d].map(Decimal15::from_f64);
+    match vals {
+        [Ok(a), Ok(b), Ok(c), Ok(d)] => Ok(a.mul(b)?.sub(c.mul(d)?)?.to_f64()),
+        _ => Ok(a * b - c * d),
+    }
+}
 
 /// Determinant by Gaussian elimination with partial pivoting.
 pub fn matrix_det(m: &[Vec<f64>]) -> Result<f64, String> {
@@ -236,7 +327,7 @@ pub struct Ctx<'a> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Tok { Num(f64, Option<Rat>), Ident(String), Sym(char) }
+enum Tok { Num(f64, Option<Rat>, Decimal15), Ident(String), Sym(char) }
 
 /// Marker inserted by ALPHA+√ before the period (repetend) of a
 /// recurring decimal, e.g. `0.‾90` is 0.909090… and `1.2‾3` is 1.2333….
@@ -301,7 +392,22 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
                     text.parse().map_err(|_| "Syntax ERROR".to_string())?
                 }
             };
-            out.push(Tok::Num(value, exact));
+            // The 15-digit decimal value of the literal itself:
+            // a recurring literal rounds its exact rational, any
+            // other literal rounds the digits as typed (overflow
+            // is a Math ERROR, underflow flushes to zero).
+            let dec = match (&period, exact) {
+                (Some(p), Some(r)) if p.len() <= 14 => Decimal15::from_rat(r.n, r.d)?,
+                _ => {
+                    let mut text = if int_part.is_empty() { "0".to_string() } else { int_part.clone() };
+                    text.push('.');
+                    text.push_str(&frac_part);
+                    if let Some(p) = &period { text.push_str(p); }
+                    if exp != 0 { text.push_str(&format!("E{}", exp)); }
+                    Decimal15::parse(&text)?
+                }
+            };
+            out.push(Tok::Num(value, exact, dec));
             continue;
         }
         if c == 'ʳ' || c == 'ᵍ' {
@@ -357,7 +463,7 @@ impl<'a> P<'a> {
                 let is_dms_part = matches!(self.peek(), Some(Tok::Num(..)))
                     && self.toks.get(self.pos + 1) == Some(&Tok::Sym('°'));
                 if !is_dms_part { break; }
-                if let Some(Tok::Num(n, _)) = self.next() {
+                if let Some(Tok::Num(n, _, _)) = self.next() {
                     total += if total < 0.0 { -n / divisor } else { n / divisor };
                 }
                 self.eat_sym('°');
@@ -401,17 +507,17 @@ impl<'a> P<'a> {
             if self.peek() == Some(&Tok::Ident("nCr".into())) {
                 self.pos += 1;
                 let (n, r) = (real_scalar(&v)?, real_scalar(&self.implicit()?)?);
-                v = Value::Scalar(Cx::r(ncr(n, r)?));
+                v = Value::Scalar(ncr(n, r)?);
             }
             else if self.peek() == Some(&Tok::Ident("nPr".into())) {
                 self.pos += 1;
                 let (n, r) = (real_scalar(&v)?, real_scalar(&self.implicit()?)?);
-                v = Value::Scalar(Cx::r(npr(n, r)?));
+                v = Value::Scalar(npr(n, r)?);
             }
             else if self.eat_sym('∠') {
                 let m = real_scalar(&v)?;
                 let a = self.ctx.angle.to_rad(real_scalar(&self.implicit()?)?);
-                v = Value::Scalar(Cx { re: m * a.cos(), im: m * a.sin() });
+                v = Value::Scalar(Cx::new(m * a.cos(), m * a.sin()));
             }
             else { break; }
         }
@@ -481,10 +587,13 @@ impl<'a> P<'a> {
     fn postfix(&mut self) -> Result<Value, String> {
         let mut v = self.atom()?;
         loop {
-            if self.eat_sym('!') { v = Value::Scalar(Cx::r(factorial(real_scalar(&v)?)?)); }
+            if self.eat_sym('!') { v = Value::Scalar(factorial_dec(real_scalar(&v)?)?); }
             else if self.eat_sym('%') {
                 let c = v.scalar()?;
-                v = Value::Scalar(Cx { re: c.re / 100.0, im: c.im / 100.0 });
+                v = Value::Scalar(match c.decimal() {
+                    Some(d) => Cx::from_decimal(d.div(Decimal15::from_i128(100)?)?),
+                    None => Cx::new(c.re / 100.0, c.im / 100.0),
+                });
             }
             else if self.eat_sym('²') { v = v.clone().mul(v)?; }
             else if self.eat_sym('³') { v = v.clone().mul(v.clone())?.mul(v)?; }
@@ -496,6 +605,20 @@ impl<'a> P<'a> {
                 if den == 0.0 { return Err("Math ERROR".into()); }
                 let frac = num / den;
                 v = Value::Scalar(Cx::r(if whole < 0.0 { whole - frac } else { whole + frac }));
+                // Decimal form of the same mixed fraction, so a
+                // chained Ans keeps 15 digits.
+                if let (Ok(w), Ok(n), Ok(d)) = (
+                    Decimal15::from_f64(whole),
+                    Decimal15::from_f64(num),
+                    Decimal15::from_f64(den),
+                ) {
+                    if let Ok(f) = n.div(d) {
+                        let total = if whole < 0.0 { w.sub(f) } else { w.add(f) };
+                        if let Ok(total) = total {
+                            v = Value::Scalar(Cx::from_decimal(total));
+                        }
+                    }
+                }
             }
             else { break; }
         }
@@ -515,13 +638,17 @@ impl<'a> P<'a> {
     }
     fn atom(&mut self) -> Result<Value, String> {
         match self.next() {
-            Some(Tok::Num(n, _)) => Ok(Value::Scalar(Cx::r(n))),
+            Some(Tok::Num(_, _, dec)) => Ok(Value::Scalar(Cx::from_decimal(dec))),
             Some(Tok::Sym('(')) => { let v = self.expr()?; self.eat_sym(')'); Ok(v) }
             Some(Tok::Sym('√')) => {
                 let a = self.args()?;
                 let v = a[0].scalar()?;
                 if !self.ctx.complex && v.im == 0.0 && v.re < 0.0 {
                     Err("Math ERROR".into())
+                } else if v.re >= 0.0 && v.decimal().is_some() {
+                    let d = v.decimal().unwrap();
+                    // Exact integer-root decimal sqrt for reals.
+                    Ok(Value::Scalar(Cx::from_decimal(d.sqrt()?)))
                 } else { Ok(Value::Scalar(v.sqrt())) }
             }
             Some(Tok::Sym('∛')) => { let a = self.args()?; Ok(Value::Scalar(Cx::r(a[0].scalar()?.re.cbrt()))) }
@@ -532,9 +659,17 @@ impl<'a> P<'a> {
     fn ident(&mut self, name: &str) -> Result<Value, String> {
         let ang = self.ctx.angle;
         match name {
-            "π" => return Ok(Value::Scalar(Cx::r(std::f64::consts::PI))),
-            "e" => return Ok(Value::Scalar(Cx::r(std::f64::consts::E))),
-            "i" => return Ok(Value::Scalar(Cx { re: 0.0, im: 1.0 })),
+            // Constants carry their 15-digit decimal values, as
+            // stored on the device, alongside the float value.
+            "π" => return Ok(Value::Scalar(Cx {
+                re: std::f64::consts::PI, im: 0.0,
+                dec: Decimal15::parse("3.14159265358980").ok(),
+            })),
+            "e" => return Ok(Value::Scalar(Cx {
+                re: std::f64::consts::E, im: 0.0,
+                dec: Decimal15::parse("2.71828182845904").ok(),
+            })),
+            "i" => return Ok(Value::Scalar(Cx::new(0.0, 1.0))),
             "Ans" | "PreAns" | "A" | "B" | "C" | "D" | "E" | "F" | "M" | "X" | "Y" => {
                 return Ok(Value::Scalar((self.ctx.vars)(name)));
             }
@@ -580,7 +715,10 @@ impl<'a> P<'a> {
                 _ => Err("Math ERROR".into()),
             },
             "Abs" => return match a.into_iter().next() {
-                Some(Value::Scalar(x)) => Ok(Value::Scalar(Cx::r(x.abs()))),
+                Some(Value::Scalar(x)) => Ok(Value::Scalar(match x.decimal() {
+                    Some(d) => Cx::from_decimal(d.abs()),
+                    None => Cx::r(x.abs()),
+                })),
                 // Abs(vector) is its magnitude; Abs(matrix) is elementwise.
                 Some(Value::Vector(v)) =>
                     Ok(Value::Scalar(Cx::r(v.iter().map(|x| x * x).sum::<f64>().sqrt()))),
@@ -601,7 +739,7 @@ impl<'a> P<'a> {
                 if a.len() != 1 { return Err("Syntax ERROR".into()); }
                 let x = scalar_arg(0)?;
                 if name == "Conjg" {
-                    return Ok(Value::Scalar(Cx { re: x.re, im: -x.im }));
+                    return Ok(Value::Scalar(Cx::new(x.re, -x.im)));
                 }
                 if x.abs() == 0.0 { return Err("Math ERROR".into()); }
                 return Ok(Value::Scalar(Cx::r(ang.from_rad(x.arg()))));
@@ -625,13 +763,21 @@ impl<'a> P<'a> {
             "asinh" => r.asinh(), "acosh" => r.acosh(), "atanh" => r.atanh(),
             "log" => { if r <= 0.0 { return Err("Math ERROR".into()); } r.log10() }
             "ln" => { if r <= 0.0 { return Err("Math ERROR".into()); } r.ln() }
-            "Int" => r.trunc(),
-            "Intg" => r.floor(),
-            "Rnd" => match self.ctx.fix { Some(f) => { let m = 10f64.powi(f); (r * m).round() / m } None => (r * 1e10).round() / 1e10 },
+            // Int/Intg/Rnd act on the 15-digit decimal value, so
+            // Rnd ties round half-up like the display does.
+            "Int" | "Intg" | "Rnd" => {
+                let d = x.decimal().ok_or("Math ERROR")?;
+                let v = match name {
+                    "Int" => d.trunc_int(),
+                    "Intg" => d.floor_int()?,
+                    _ => d.round_to_places(self.ctx.fix.unwrap_or(10)),
+                };
+                return Ok(Value::Scalar(Cx::from_decimal(v)));
+            }
             "GCD" => gcd(scalar_arg(0)?.re as i64, scalar_arg(1)?.re as i64) as f64,
             "LCM" => { let (p, q) = (scalar_arg(0)?.re as i64, scalar_arg(1)?.re as i64); (p / gcd(p, q) * q).abs() as f64 }
-            "Pol" => { let (p, q) = (scalar_arg(0)?.re, scalar_arg(1)?.re); return Ok(Value::Scalar(Cx { re: p.hypot(q), im: ang.from_rad(q.atan2(p)) })); }
-            "Rec" => { let t = ang.to_rad(scalar_arg(1)?.re); return Ok(Value::Scalar(Cx { re: scalar_arg(0)?.re * t.cos(), im: scalar_arg(0)?.re * t.sin() })); }
+            "Pol" => { let (p, q) = (scalar_arg(0)?.re, scalar_arg(1)?.re); return Ok(Value::Scalar(Cx::new(p.hypot(q), ang.from_rad(q.atan2(p))))); }
+            "Rec" => { let t = ang.to_rad(scalar_arg(1)?.re); return Ok(Value::Scalar(Cx::new(scalar_arg(0)?.re * t.cos(), scalar_arg(0)?.re * t.sin()))); }
             "Ran" | "Ran#" => pseudo_random(),
             "RanInt" => { let (lo, hi) = (scalar_arg(0)?.re as i64, scalar_arg(1)?.re as i64); (lo + (pseudo_random() * ((hi - lo + 1) as f64)) as i64) as f64 }
             _ => return Err("Syntax ERROR".into()),
@@ -653,13 +799,29 @@ pub fn factorial(n: f64) -> Result<f64, String> {
     if n < 0.0 || n != n.trunc() || n > 69.0 { return Err("Math ERROR".into()); }
     Ok((1..=n as u64).fold(1.0, |a, i| a * i as f64))
 }
-fn ncr(n: f64, r: f64) -> Result<f64, String> {
-    if r < 0.0 || r > n { return Err("Math ERROR".into()); }
-    Ok(factorial(n)? / (factorial(r)? * factorial(n - r)?))
+/// Factorial in 15-digit decimal: 69! is the largest that fits
+/// the exponent range, and its stored digits are the rounded
+/// decimal product, not the float approximation.
+fn factorial_dec(n: f64) -> Result<Cx, String> {
+    if n < 0.0 || n != n.trunc() || n > 69.0 { return Err("Math ERROR".into()); }
+    let mut acc = Decimal15::one();
+    for i in 2..=n as u64 {
+        acc = acc.mul(Decimal15::from_i128(i as i128)?)?;
+    }
+    Ok(Cx::from_decimal(acc))
 }
-fn npr(n: f64, r: f64) -> Result<f64, String> {
+fn ncr(n: f64, r: f64) -> Result<Cx, String> {
     if r < 0.0 || r > n { return Err("Math ERROR".into()); }
-    Ok(factorial(n)? / factorial(n - r)?)
+    let v = factorial_dec(n)?.decimal().unwrap()
+        .div(factorial_dec(r)?.decimal().unwrap()
+            .mul(factorial_dec(n - r)?.decimal().unwrap())?)?;
+    Ok(Cx::from_decimal(v))
+}
+fn npr(n: f64, r: f64) -> Result<Cx, String> {
+    if r < 0.0 || r > n { return Err("Math ERROR".into()); }
+    let v = factorial_dec(n)?.decimal().unwrap()
+        .div(factorial_dec(n - r)?.decimal().unwrap())?;
+    Ok(Cx::from_decimal(v))
 }
 pub fn gcd(mut a: i64, mut b: i64) -> i64 { a = a.abs(); b = b.abs(); while b != 0 { let t = b; b = a % b; a = t; } a }
 
@@ -680,13 +842,23 @@ pub fn evaluate_value(text: &str, ctx: &Ctx) -> Result<Value, String> {
     let toks = tokenize(text)?;
     if toks.is_empty() { return Err("Syntax ERROR".into()); }
     let mut p = P { toks, pos: 0, ctx };
-    let v = p.expr()?;
+    let mut v = p.expr()?;
     if p.pos != p.toks.len() { return Err("Syntax ERROR".into()); }
     if !v.is_finite() { return Err("Math ERROR".into()); }
+    // Exponent range for values that arrived via float functions:
+    // a component beyond ±9.999…×10^99 is a Math ERROR, and a
+    // real magnitude below 1×10^-99 underflows to zero.
+    if let Value::Scalar(c) = &mut v {
+        for part in [&mut c.re, &mut c.im] {
+            if part.abs() >= 1e100 { return Err("Math ERROR".into()); }
+        }
+        if c.im == 0.0 && c.re != 0.0 && c.re.abs() < 1e-99 {
+            *c = Cx::r(0.0);
+        }
+    }
     // Snap floating-point dust in matrix/vector elements (e.g. the
     // off-diagonal of MatA^-1×MatA) to exactly zero for display.
     let clean = |x: &mut f64| if x.abs() < 1e-12 { *x = 0.0; };
-    let mut v = v;
     match &mut v {
         Value::Matrix(m) => m.iter_mut().flatten().for_each(clean),
         Value::Vector(v) => v.iter_mut().for_each(clean),
@@ -1232,7 +1404,7 @@ impl EP {
     }
     fn atom(&mut self) -> Option<ExactCx> {
         match self.toks.get(self.pos).cloned()? {
-            Tok::Num(_, exact) => {
+            Tok::Num(_, exact, _) => {
                 self.pos += 1;
                 // decimal / recurring-decimal literal as exact rational
                 Some(ExactCx::real(Exact::rat(exact?)))
@@ -1347,7 +1519,16 @@ fn sin_exact_deg(k: i64) -> Option<Exact> {
 }
 
 /// Format like the calculator: 10 significant digits, Norm1/Norm2/Fix/Sci.
+/// Formatting rounds the 15-digit decimal value half-up; the float
+/// path below remains only for values outside the decimal range
+/// (which evaluation normally rejects before display).
 pub fn format_value(v: f64, fix: Option<i32>, sci: Option<i32>, norm2: bool, eng: i32) -> String {
+    match Decimal15::from_f64(v) {
+        Ok(d) => d.format_display(fix, sci, norm2, eng),
+        Err(_) => format_value_f64(v, fix, sci, norm2, eng),
+    }
+}
+fn format_value_f64(v: f64, fix: Option<i32>, sci: Option<i32>, norm2: bool, eng: i32) -> String {
     if v == 0.0 { return match fix { Some(f) => format!("{:.*}", f as usize, 0.0), None => "0".into() }; }
     if let Some(f) = fix {
         if v.abs() >= 1e10 { return sci_format(v, 9); }
@@ -1496,7 +1677,7 @@ mod tests {
         let v = eval_cx("1÷2∠30").unwrap();
         assert!((v.re - 0.4330127018922193).abs() < 1e-12 && (v.im + 0.25).abs() < 1e-12);
         // Conversion commands do not change the value, only the form.
-        assert_eq!(eval_cx("3+4i▶r∠θ").unwrap(), Cx { re: 3.0, im: 4.0 });
+        assert_eq!(eval_cx("3+4i▶r∠θ").unwrap(), Cx::new(3.0, 4.0));
         assert!(eval_cx("(3+4i)▶r∠θ+1").is_err());
         // arg(0) is undefined; real-only functions reject complex input
         // instead of silently dropping the imaginary part.
@@ -1505,8 +1686,32 @@ mod tests {
         assert!(eval_cx("log(1+i)").is_err());
         assert!(eval_cx("(1+i)!").is_err());
         assert!(eval_cx("Conjg(1,2)").is_err());
-        assert_eq!(eval_cx("Conjg(2-3i)").unwrap(), Cx { re: 2.0, im: 3.0 });
+        assert_eq!(eval_cx("Conjg(2-3i)").unwrap(), Cx::new(2.0, 3.0));
         assert!((eval_cx("arg(-i)").unwrap().re + 90.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn decimal15_precision_integration() {
+        // Display is 10 digits; the stored Ans value is 15.
+        let dec = |s: &str| eval_cx(s).unwrap().decimal().unwrap().to_plain_string();
+        assert_eq!(dec("0.1+0.2"), "0.3");
+        assert_eq!(dec("0.1+0.2-0.3"), "0");
+        assert_eq!(dec("1÷3"), "0.333333333333333");
+        assert_eq!(dec("2÷3"), "0.666666666666667");
+        assert_eq!(dec("123456789012345+1"), "123456789012346");
+        assert_eq!(dec("999999999999999+1"), "1000000000000000");
+        assert_eq!(dec("999999999999999×9"), "8999999999999990");
+        assert_eq!(dec("1E99×9"), "9" .to_string() + &"0".repeat(99));
+        assert_eq!(dec("1E-99÷10"), "0");
+        assert_eq!(dec("√(2)"), "1.4142135623731");
+        assert_eq!(dec("20!"), "2432902008176640000");
+        assert!(eval_cx("1E99×10").is_err());
+        assert!(eval_cx("1E100").is_err());
+        assert!(eval_cx("10^100").is_err());
+        assert_eq!(dec("2^-1000"), "0");
+        // Formatting rounds half-up from the 15-digit value.
+        assert_eq!(format_value(2.675, Some(2), None, false, 0), "2.68");
+        assert_eq!(format_value(0.666666666666667, None, None, false, 0), "0.6666666667");
     }
 
     #[test]
