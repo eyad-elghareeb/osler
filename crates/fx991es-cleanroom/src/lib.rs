@@ -4,6 +4,7 @@
 
 use std::sync::Mutex;
 
+mod basen;
 mod eval;
 mod ineq_dist;
 mod font;
@@ -137,6 +138,21 @@ mod parity_tests {
         let screen = p.render();
         let raised = (0..96).any(|x| screen[2*16 + x/8] & (0x80 >> (x%8)) != 0);
         assert!(raised, "exponent above base");
+    }
+    #[test] fn basen_hex_logical_keys() {
+        let keys = |codes: &[u32]| { let mut c = Calc::new(); for &k in codes { c.press(k); } c };
+        // MODE 4:BASE-N, 2:HEX, F F, BASE-menu 1:and, 0 F, =
+        let c = keys(&[71, 1, 16, 84, 84, 86, 0, 100, 84, 96]);
+        assert_eq!(c.result_text(), "F");
+    }
+    #[test] fn basen_dec_not_and_bin_digit_rejection() {
+        let keys = |codes: &[u32]| { let mut c = Calc::new(); for &k in codes { c.press(k); } c };
+        // MODE 4, 1:DEC, BASE-menu 5:Not(, 0, ), =
+        let c = keys(&[71, 1, 0, 86, 17, 100, 51, 96]);
+        assert_eq!(c.result_text(), "-1");
+        // MODE 4, 4:BIN, 1, 2 (rejected in BIN), 1, =
+        let c = keys(&[71, 1, 1, 0, 16, 0, 96]);
+        assert_eq!(c.result_text(), "11");
     }
     #[test] fn mode_menu_opens() {
         let mut c = Calc::new();

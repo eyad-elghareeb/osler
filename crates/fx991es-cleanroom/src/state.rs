@@ -1,3 +1,4 @@
+use crate::basen::{self, Base};
 use crate::eval::*;
 use crate::ineq_dist::{binomial_cd, binomial_pd, inverse_normal, normal_cd, normal_pd,
     poisson_cd, poisson_pd, solve_inequality, Rel};
@@ -20,7 +21,7 @@ enum Screen {
     Error(String),
 }
 #[derive(Clone, Debug, PartialEq)]
-enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupFix, SetupSci, SetupNorm, Clr, Const, Conv, StatType, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, Drg, IneqDegree, IneqRel, DistType }
+enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupFix, SetupSci, SetupNorm, Clr, Const, Conv, StatType, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType }
 /// Which form of the current result is on display; S⇔D cycles through
 /// the forms that exist for the value (exact, recurring, decimal).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -131,16 +132,13 @@ impl Calc {
             Value::Scalar(c) => *c,
             _ => return Some(self.format_value(r)),
         };
+        if self.mode == Mode::BaseN {
+            return Some(basen::format_value(c.re as i32 as u32, self.base_kind()));
+        }
         Some(match self.form {
             ResultForm::Exact => self.result_exact.clone().unwrap_or_else(|| self.format_cx(c)),
             ResultForm::Recurring => self.recurring_text().unwrap_or_else(|| self.format_cx(c)),
-            ResultForm::Decimal => {
-                if self.mode == Mode::BaseN && c.im.abs() < 1e-12 {
-                    format_base(c.re as i64, self.base)
-                } else {
-                    self.format_cx(c)
-                }
-            }
+            ResultForm::Decimal => self.format_cx(c),
         })
     }
     fn recurring_text(&self) -> Option<String> {
@@ -164,6 +162,10 @@ impl Calc {
         self.decimal_only = false;
     }
     pub fn eval_text(&self, text: &str) -> Result<String, String> {
+        if self.mode == Mode::BaseN {
+            let bits = basen::eval(text, self.base_kind(), self.ans.re as i32 as u32)?;
+            return Ok(basen::format_value(bits, self.base_kind()));
+        }
         let v = self.evaluate_value(text)?;
         Ok(self.format_value(&v))
     }
@@ -203,6 +205,7 @@ impl Calc {
         }
         format!("{}{}{}i", re, if v.im < 0.0 { "-" } else { "+" }, im)
     }
+    fn base_kind(&self) -> Base { Base::from_radix(self.base) }
     fn var(&self, c: char) -> Cx {
         match c {
             'A' => self.vars[0], 'B' => self.vars[1], 'C' => self.vars[2],
@@ -298,7 +301,8 @@ impl Calc {
             // Typing after a result: an operator (or det/Trn/Abs after a
             // matrix/vector result) continues from Ans/MatAns/VctAns,
             // anything else starts a fresh expression.
-            let op_start = text.chars().next().map_or(false, |c| "+-×÷^!%²³·".contains(c));
+            let op_start = text.chars().next().map_or(false, |c| "+-×÷^!%²³·".contains(c))
+                || [" and ", " or ", " xor ", " xnor "].iter().any(|op| text.starts_with(op));
             let wraps = matches!(text, "det(" | "Trn(" | "Abs(")
                 && !matches!(self.result, Some(Value::Scalar(_)));
             self.expr = if op_start {
@@ -320,7 +324,7 @@ impl Calc {
         let start = self.cursor - prev.len_utf8();
         // delete whole function name if it ends here
         let mut s = start;
-        for name in ["sin⁻¹(", "cos⁻¹(", "tan⁻¹(", "sinh(", "cosh(", "tanh(", "sin(", "cos(", "tan(", "log(", "ln(", "Abs(", "det(", "Trn(", "MatAns", "VctAns", "MatA", "MatB", "MatC", "VctA", "VctB", "VctC", "Ans", "PreAns", "√(", "∛(", "∫(", "Σ(", "∏(", "d/dx(", "GCD(", "LCM(", "Pol(", "Rec(", "RanInt#(", "Ran#", "Intg(", "Int(", "Rnd("] {
+        for name in ["sin⁻¹(", "cos⁻¹(", "tan⁻¹(", "sinh(", "cosh(", "tanh(", "sin(", "cos(", "tan(", "log(", "ln(", "Abs(", "det(", "Trn(", "MatAns", "VctAns", "MatA", "MatB", "MatC", "VctA", "VctB", "VctC", "Ans", "PreAns", "√(", "∛(", "∫(", "Σ(", "∏(", "d/dx(", "GCD(", "LCM(", "Pol(", "Rec(", "RanInt#(", "Ran#", "Intg(", "Int(", "Rnd(", "Not(", "Neg(", " and ", " or ", " xor ", " xnor "] {
             if self.expr[..self.cursor].ends_with(name) { s = self.cursor - name.len(); break; }
         }
         self.expr.replace_range(s..self.cursor, "");
@@ -341,6 +345,28 @@ impl Calc {
             return;
         }
         let text = self.expr.clone();
+        if self.mode == Mode::BaseN {
+            match basen::eval(&text, self.base_kind(), self.ans.re as i32 as u32) {
+                Ok(bits) => {
+                    self.pre_ans = self.ans;
+                    self.ans = Cx::r(bits as i32 as f64);
+                    self.result = Some(Value::Scalar(self.ans));
+                    self.result_prefix = "Ans".into();
+                    self.result_exact = None;
+                    self.result_rat = None;
+                    self.fact_text = None;
+                    self.form = ResultForm::Decimal;
+                    self.last_expr = text.clone();
+                    self.history.push((text.clone(), Value::Scalar(self.ans)));
+                    if self.history.len() > 100 { self.history.remove(0); }
+                    self.hist_pos = None;
+                    self.expr = text;
+                    self.cursor = self.expr.len();
+                }
+                Err(e) => { self.screen = Screen::Error(e); }
+            }
+            return;
+        }
         // VERIFY / equation with =
         if let Some((lhs, rhs)) = text.split_once('=') {
             match (self.evaluate_value(lhs), self.evaluate_value(rhs)) {
@@ -452,7 +478,8 @@ impl Calc {
         // digits
         let digit = match code { 100=>Some('0'),0=>Some('1'),16=>Some('2'),32=>Some('3'),1=>Some('4'),17=>Some('5'),33=>Some('6'),2=>Some('7'),18=>Some('8'),34=>Some('9'), _=>None };
         if let Some(d) = digit {
-            if shift {
+            if self.mode == Mode::BaseN && !self.base_kind().accepts(d) { return; }
+            if shift && self.mode != Mode::BaseN {
                 match d {
                     '7' => { // CONST: two-digit number 01-40 (not in BASE-N)
                         if self.mode != Mode::BaseN {
@@ -477,6 +504,25 @@ impl Calc {
             }
             self.insert(&d.to_string());
             return;
+        }
+
+        if self.mode == Mode::BaseN {
+            // A-F sit on the (-)/°/hyp/sin/cos/tan keys; in HEX they
+            // type the letter directly, in DEC (-) keeps its sign role.
+            let hex_letter = match code { 4=>Some('A'), 20=>Some('B'), 36=>Some('C'), 52=>Some('D'), 68=>Some('E'), 84=>Some('F'), _=>None };
+            if let Some(letter) = hex_letter {
+                if self.base_kind() == Base::Hex { self.insert(&letter.to_string()); }
+                else if code == 4 && self.base_kind() == Base::Dec { self.insert("-"); }
+                return;
+            }
+            if code == 86 { // log_[ key: BASE logical-operator menu
+                self.screen = Screen::Menu {
+                    title: "BASE".into(),
+                    items: vec!["1:and".into(),"2:or".into(),"3:xor".into(),"4:xnor".into(),"5:Not(".into(),"6:Neg(".into(),"7:d".into(),"8:h".into(),"9:b".into(),"0:o".into()],
+                    kind: MenuKind::BaseOp,
+                };
+                return;
+            }
         }
 
         match code {
@@ -908,6 +954,13 @@ impl Calc {
                 self.dist_kind = digit as usize;
                 self.dist_vals.clear();
                 self.screen = Screen::Prompt { label: dist_labels(self.dist_kind)[0].into(), input: String::new(), kind: PromptKind::DistParam };
+            }
+            MenuKind::BaseOp => {
+                let text = match digit {
+                    1 => " and ", 2 => " or ", 3 => " xor ", 4 => " xnor ",
+                    5 => "Not(", 6 => "Neg(", 7 => "d", 8 => "h", 9 => "b", _ => "o",
+                };
+                self.insert(text);
             }
         }
     }
@@ -1421,18 +1474,6 @@ fn wrap16(s: &str) -> Vec<String> {
 fn truncate16(s: &str) -> String {
     let chars: Vec<char> = s.chars().collect();
     if chars.len() <= 16 { s.to_string() } else { chars[chars.len()-16..].iter().collect() }
-}
-fn format_base(v: i64, base: u32) -> String {
-    if base == 10 { return v.to_string(); }
-    let neg = v < 0;
-    let mut n = v.unsigned_abs();
-    let digits = "0123456789ABCDEF";
-    let mut out = String::new();
-    if n == 0 { out.push('0'); }
-    while n > 0 { out.push(digits.chars().nth((n % base as u64) as usize).unwrap()); n /= base as u64; }
-    let body: String = out.chars().rev().collect();
-    let prefix = match base { 16=>"h", 8=>"o", _=>"b" };
-    format!("{}{}{}", if neg { "-" } else { "" }, prefix, body)
 }
 fn draw_text(screen: &mut [u8; 512], x0: usize, y0: usize, text: &str) {
     let chars: Vec<char> = text.chars().take(16).collect();
