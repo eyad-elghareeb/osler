@@ -20,7 +20,7 @@ enum Screen {
     Error(String),
 }
 #[derive(Clone, Debug, PartialEq)]
-enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupFix, SetupSci, SetupNorm, Clr, Const, Conv, StatType, EqnType, MatrixWhich, MatrixOp, VectorWhich, VectorOp, BaseWhich, Drg, IneqDegree, IneqRel, DistType }
+enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupFix, SetupSci, SetupNorm, Clr, Const, Conv, StatType, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, Drg, IneqDegree, IneqRel, DistType }
 /// Which form of the current result is on display; S⇔D cycles through
 /// the forms that exist for the value (exact, recurring, decimal).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,7 +36,10 @@ pub struct Calc {
     mode: Mode,
     expr: String,
     cursor: usize, // byte index in expr
-    result: Option<Cx>,
+    result: Option<Value>,
+    /// Variable an operator key continues from after a result:
+    /// Ans, MatAns or VctAns (MatA/VctA right after data entry).
+    result_prefix: String,
     result_exact: Option<String>,
     result_rat: Option<Rat>,
     form: ResultForm,
@@ -60,7 +63,7 @@ pub struct Calc {
     ans: Cx,
     pre_ans: Cx,
     vars: [Cx; 9], // A B C D E F M X Y
-    history: Vec<(String, Cx)>,
+    history: Vec<(String, Value)>,
     hist_pos: Option<usize>,
     screen: Screen,
     // mode data
@@ -69,10 +72,11 @@ pub struct Calc {
     eqn_kind: usize,
     eqn_coeffs: Vec<f64>,
     matrices: [Vec<Vec<f64>>; 3],
+    mat_ans: Vec<Vec<f64>>,
     mat_which: usize,
-    mat_dims: (usize, usize),
     mat_pos: usize,
     vectors: [Vec<f64>; 3],
+    vec_ans: Vec<f64>,
     vec_which: usize,
     vec_pos: usize,
     table_func: String,
@@ -94,16 +98,18 @@ impl Calc {
     pub fn new() -> Self {
         Self {
             mode: Mode::Comp, expr: String::new(), cursor: 0,
-            result: None, result_exact: None, result_rat: None, form: ResultForm::Decimal, rdec: true, fact_text: None, const_conv_first: None, decimal_only: false, last_expr: String::new(),
+            result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, form: ResultForm::Decimal, rdec: true, fact_text: None, const_conv_first: None, decimal_only: false, last_expr: String::new(),
             shift: false, alpha: false, sto: false, rcl: false,
             angle: Angle::Deg, fix: None, sci: None, norm2: false, mixed: false, math_io: true,
             eng: 0, ans: Cx::r(0.0), pre_ans: Cx::r(0.0), vars: [Cx::r(0.0); 9],
             history: Vec::new(), hist_pos: None, screen: Screen::Expr,
             stat_data: Vec::new(), stat_freq: false,
             eqn_kind: 0, eqn_coeffs: Vec::new(),
-            matrices: [vec![vec![0.0]], vec![vec![0.0]], vec![vec![0.0]]],
-            mat_which: 0, mat_dims: (2, 2), mat_pos: 0,
-            vectors: [vec![0.0; 3], vec![0.0; 3], vec![0.0; 3]],
+            matrices: [Vec::new(), Vec::new(), Vec::new()],
+            mat_ans: Vec::new(),
+            mat_which: 0, mat_pos: 0,
+            vectors: [Vec::new(), Vec::new(), Vec::new()],
+            vec_ans: Vec::new(),
             vec_which: 0, vec_pos: 0,
             table_func: String::new(), table_vals: Vec::new(),
             ineq_degree: 2, ineq_rel: Rel::Gt, ineq_coeffs: Vec::new(),
@@ -120,15 +126,19 @@ impl Calc {
     /// Text of the displayed result in its current form, if any.
     fn result_display(&self) -> Option<String> {
         if let Some(fact) = &self.fact_text { return Some(fact.clone()); }
-        let r = self.result?;
+        let r = self.result.as_ref()?;
+        let c = match r {
+            Value::Scalar(c) => *c,
+            _ => return Some(self.format_value(r)),
+        };
         Some(match self.form {
-            ResultForm::Exact => self.result_exact.clone().unwrap_or_else(|| self.format_cx(r)),
-            ResultForm::Recurring => self.recurring_text().unwrap_or_else(|| self.format_cx(r)),
+            ResultForm::Exact => self.result_exact.clone().unwrap_or_else(|| self.format_cx(c)),
+            ResultForm::Recurring => self.recurring_text().unwrap_or_else(|| self.format_cx(c)),
             ResultForm::Decimal => {
-                if self.mode == Mode::BaseN && r.im.abs() < 1e-12 {
-                    format_base(r.re as i64, self.base)
+                if self.mode == Mode::BaseN && c.im.abs() < 1e-12 {
+                    format_base(c.re as i64, self.base)
                 } else {
-                    self.format_cx(r)
+                    self.format_cx(c)
                 }
             }
         })
@@ -154,8 +164,33 @@ impl Calc {
         self.decimal_only = false;
     }
     pub fn eval_text(&self, text: &str) -> Result<String, String> {
-        let v = self.evaluate(text)?;
-        Ok(self.format_cx(v))
+        let v = self.evaluate_value(text)?;
+        Ok(self.format_value(&v))
+    }
+    /// Assign MatA/MatB/MatC (idx 0..2) directly, as the Matrix Editor
+    /// would. Dimensions are capped at the device's 3×3.
+    pub fn set_matrix(&mut self, idx: usize, m: Vec<Vec<f64>>) {
+        if idx < 3 && !m.is_empty() && m.len() <= 3
+            && m.iter().all(|r| !r.is_empty() && r.len() <= 3 && r.len() == m[0].len()) {
+            self.matrices[idx] = m;
+        }
+    }
+    /// Assign VctA/VctB/VctC (idx 0..2) directly; 2- or 3-dimensional.
+    pub fn set_vector(&mut self, idx: usize, v: Vec<f64>) {
+        if idx < 3 && (v.len() == 2 || v.len() == 3) {
+            self.vectors[idx] = v;
+        }
+    }
+    fn format_value(&self, v: &Value) -> String {
+        let fmt = |x: f64| format_value(x, self.fix, self.sci, self.norm2, 0);
+        match v {
+            Value::Scalar(c) => self.format_cx(*c),
+            Value::Matrix(m) => format!("[{}]", m.iter()
+                .map(|r| r.iter().map(|x| fmt(*x)).collect::<Vec<_>>().join(" "))
+                .collect::<Vec<_>>().join("; ")),
+            Value::Vector(v) => format!("({})",
+                v.iter().map(|x| fmt(*x)).collect::<Vec<_>>().join(", ")),
+        }
     }
     fn format_cx(&self, v: Cx) -> String {
         if v.im.abs() < 1e-12 {
@@ -176,11 +211,27 @@ impl Calc {
             _ => self.ans,
         }
     }
+    fn matrices4(&self) -> [Vec<Vec<f64>>; 4] {
+        [self.matrices[0].clone(), self.matrices[1].clone(),
+         self.matrices[2].clone(), self.mat_ans.clone()]
+    }
+    fn vectors4(&self) -> [Vec<f64>; 4] {
+        [self.vectors[0].clone(), self.vectors[1].clone(),
+         self.vectors[2].clone(), self.vec_ans.clone()]
+    }
     fn evaluate(&self, text: &str) -> Result<Cx, String> {
         let expanded = self.expand_calculus(text)?;
         let vars = |c: char| self.var(c);
-        let ctx = Ctx { angle: self.angle, vars: &vars, complex: self.mode == Mode::Cmplx, fix: self.fix };
+        let (mats, vecs) = (self.matrices4(), self.vectors4());
+        let ctx = Ctx { angle: self.angle, vars: &vars, complex: self.mode == Mode::Cmplx, fix: self.fix, matrices: &mats, vectors: &vecs };
         evaluate(&expanded, &ctx)
+    }
+    fn evaluate_value(&self, text: &str) -> Result<Value, String> {
+        let expanded = self.expand_calculus(text)?;
+        let vars = |c: char| self.var(c);
+        let (mats, vecs) = (self.matrices4(), self.vectors4());
+        let ctx = Ctx { angle: self.angle, vars: &vars, complex: self.mode == Mode::Cmplx, fix: self.fix, matrices: &mats, vectors: &vecs };
+        evaluate_value(&expanded, &ctx)
     }
     /// Expand ∫(f,a,b) / d/dx(f,x) / Σ(f,a,b) / ∏ templates numerically.
     fn expand_calculus(&self, text: &str) -> Result<String, String> {
@@ -237,17 +288,27 @@ impl Calc {
     }
     fn eval_with_x(&self, f: &str, x: f64) -> Result<f64, String> {
         let vars = |c: char| if c == 'X' { Cx::r(x) } else { self.var(c) };
-        let ctx = Ctx { angle: self.angle, vars: &vars, complex: false, fix: self.fix };
+        let (mats, vecs) = (self.matrices4(), self.vectors4());
+        let ctx = Ctx { angle: self.angle, vars: &vars, complex: false, fix: self.fix, matrices: &mats, vectors: &vecs };
         Ok(evaluate(&self.expand_calculus(f)?, &ctx)?.re)
     }
 
     fn insert(&mut self, text: &str) {
         if self.result.is_some() {
-            // typing after a result: operator continues from Ans, else fresh
-            let op_start = text.chars().next().map_or(false, |c| "+-×÷^!%²³".contains(c));
-            self.expr = if op_start { "Ans".to_string() } else { String::new() };
+            // Typing after a result: an operator (or det/Trn/Abs after a
+            // matrix/vector result) continues from Ans/MatAns/VctAns,
+            // anything else starts a fresh expression.
+            let op_start = text.chars().next().map_or(false, |c| "+-×÷^!%²³·".contains(c));
+            let wraps = matches!(text, "det(" | "Trn(" | "Abs(")
+                && !matches!(self.result, Some(Value::Scalar(_)));
+            self.expr = if op_start {
+                self.result_prefix.clone()
+            } else if wraps {
+                format!("{}{}", text, self.result_prefix)
+            } else { String::new() };
             self.cursor = self.expr.len();
             self.clear_result();
+            if wraps { return; } // prefix already includes the function
         }
         self.expr.insert_str(self.cursor, text);
         self.cursor += text.len();
@@ -259,7 +320,7 @@ impl Calc {
         let start = self.cursor - prev.len_utf8();
         // delete whole function name if it ends here
         let mut s = start;
-        for name in ["sin⁻¹(", "cos⁻¹(", "tan⁻¹(", "sinh(", "cosh(", "tanh(", "sin(", "cos(", "tan(", "log(", "ln(", "Abs(", "Ans", "PreAns", "√(", "∛(", "∫(", "Σ(", "∏(", "d/dx(", "GCD(", "LCM(", "Pol(", "Rec(", "RanInt#(", "Ran#", "Intg(", "Int(", "Rnd("] {
+        for name in ["sin⁻¹(", "cos⁻¹(", "tan⁻¹(", "sinh(", "cosh(", "tanh(", "sin(", "cos(", "tan(", "log(", "ln(", "Abs(", "det(", "Trn(", "MatAns", "VctAns", "MatA", "MatB", "MatC", "VctA", "VctB", "VctC", "Ans", "PreAns", "√(", "∛(", "∫(", "Σ(", "∏(", "d/dx(", "GCD(", "LCM(", "Pol(", "Rec(", "RanInt#(", "Ran#", "Intg(", "Int(", "Rnd("] {
             if self.expr[..self.cursor].ends_with(name) { s = self.cursor - name.len(); break; }
         }
         self.expr.replace_range(s..self.cursor, "");
@@ -276,15 +337,15 @@ impl Calc {
 
     fn equals(&mut self, approx: bool) {
         if self.expr.is_empty() {
-            if let Some(r) = self.result { self.ans = r; }
+            if let Some(Value::Scalar(r)) = self.result { self.ans = r; }
             return;
         }
         let text = self.expr.clone();
         // VERIFY / equation with =
         if let Some((lhs, rhs)) = text.split_once('=') {
-            match (self.evaluate(lhs), self.evaluate(rhs)) {
+            match (self.evaluate_value(lhs), self.evaluate_value(rhs)) {
                 (Ok(a), Ok(b)) => {
-                    let ok = (a.re - b.re).abs() < 1e-9 && (a.im - b.im).abs() < 1e-9;
+                    let ok = values_close(&a, &b);
                     self.screen = Screen::List { title: text.clone(), lines: vec![if ok { "True".into() } else { "False".into() }], scroll: 0 };
                     self.last_expr = text;
                 }
@@ -292,19 +353,19 @@ impl Calc {
             }
             return;
         }
-        match self.evaluate(&text) {
+        match self.evaluate_value(&text) {
             Ok(v) => {
-                self.pre_ans = self.ans;
-                self.ans = v;
-                self.result = Some(v);
-                self.last_expr = text.clone();
-                self.history.push((text.clone(), v));
-                if self.history.len() > 100 { self.history.remove(0); }
-                self.hist_pos = None;
-                let exact = if self.decimal_only || v.im.abs() > 1e-12 {
-                    None
-                } else {
-                    evaluate_exact(&text, self.angle)
+                // Each answer memory keeps its own kind: a matrix result
+                // lands in MatAns and leaves scalar Ans untouched.
+                self.result_prefix = match &v {
+                    Value::Scalar(c) => { self.pre_ans = self.ans; self.ans = *c; "Ans".into() }
+                    Value::Matrix(m) => { self.mat_ans = m.clone(); "MatAns".into() }
+                    Value::Vector(v) => { self.vec_ans = v.clone(); "VctAns".into() }
+                };
+                let exact = match &v {
+                    Value::Scalar(c) if !self.decimal_only && c.im.abs() <= 1e-12 =>
+                        evaluate_exact(&text, self.angle),
+                    _ => None,
                 };
                 self.result_exact = exact.as_ref().and_then(|e| e.display(self.mixed));
                 self.result_rat = exact.as_ref().and_then(|e| e.as_rat());
@@ -314,6 +375,11 @@ impl Calc {
                 } else {
                     ResultForm::Decimal
                 };
+                self.result = Some(v.clone());
+                self.last_expr = text.clone();
+                self.history.push((text.clone(), v));
+                if self.history.len() > 100 { self.history.remove(0); }
+                self.hist_pos = None;
                 self.expr = text;
                 self.cursor = self.expr.len();
             }
@@ -369,7 +435,11 @@ impl Calc {
         }
         if self.sto || self.rcl {
             if let Some(idx) = var_index(code) {
-                if self.sto { self.vars[idx] = self.result.unwrap_or(self.ans); }
+                if self.sto {
+                    self.vars[idx] = match self.result {
+                        Some(Value::Scalar(c)) => c, _ => self.ans,
+                    };
+                }
                 else { let names = ["A","B","C","D","E","F","M","X","Y"]; self.insert(names[idx]); }
                 self.sto = false; self.rcl = false;
                 return;
@@ -398,8 +468,8 @@ impl Calc {
                         }
                         return;
                     }
-                    '4' => { self.screen = Screen::Menu { title: "MATRIX".into(), items: vec!["1:MatA".into(),"2:MatB".into(),"3:MatC".into(),"4:MatAns".into()], kind: MenuKind::MatrixWhich }; return; }
-                    '5' => { self.screen = Screen::Menu { title: "VECTOR".into(), items: vec!["1:VctA".into(),"2:VctB".into(),"3:VctC".into(),"4:VctAns".into()], kind: MenuKind::VectorWhich }; return; }
+                    '4' => { self.screen = Screen::Menu { title: "MATRIX".into(), items: vec!["1:Dim".into(),"2:Data".into(),"3:MatA".into(),"4:MatB".into(),"5:MatC".into(),"6:MatAns".into(),"7:det".into(),"8:Trn".into()], kind: MenuKind::MatrixMenu }; return; }
+                    '5' => { self.screen = Screen::Menu { title: "VECTOR".into(), items: vec!["1:Dim".into(),"2:Data".into(),"3:VctA".into(),"4:VctB".into(),"5:VctC".into(),"6:VctAns".into(),"7:Dot".into()], kind: MenuKind::VectorMenu }; return; }
                     '1' => { self.stat_results(); return; }
                     '0' => { self.insert("Rnd("); return; }
                     _ => {}
@@ -426,7 +496,15 @@ impl Calc {
                 self.expr = self.history[pos].0.clone();
                 self.cursor = self.expr.len();
                 self.clear_result();
-                self.result = Some(self.history[pos].1);
+                // Recalling a result also restores its answer memory,
+                // so an operator key continues from the recalled value.
+                self.result_prefix = match &self.history[pos].1 {
+                    Value::Scalar(_) => "Ans".into(),
+                    Value::Matrix(m) => { self.mat_ans = m.clone(); "MatAns".into() }
+                    Value::Vector(v) => { self.vec_ans = v.clone(); "VctAns".into() }
+                };
+                self.result = Some(self.history[pos].1.clone());
+                self.result_exact = None;
             }
             96 => self.equals(shift), // = / SHIFT+= approx
             48 => if shift { self.insert("Pol("); } else { self.insert("+"); },
@@ -442,13 +520,13 @@ impl Calc {
             67 => { // S<=>D: cycle exact -> recurring (Rdec ON) -> decimal
                 if shift {
                     self.mixed = !self.mixed;
-                    if self.result.is_some() {
+                    if matches!(self.result, Some(Value::Scalar(_))) {
                         if !self.decimal_only {
                             self.result_exact = evaluate_exact(&self.last_expr, self.angle).and_then(|e| e.display(self.mixed));
                         }
                         if self.result_exact.is_some() { self.form = ResultForm::Exact; }
                     }
-                } else if self.result.is_some() {
+                } else if matches!(self.result, Some(Value::Scalar(_))) {
                     if !self.decimal_only && self.result_exact.is_none() && self.result_rat.is_none() {
                         let exact = evaluate_exact(&self.last_expr, self.angle);
                         self.result_exact = exact.as_ref().and_then(|e| e.display(self.mixed));
@@ -459,11 +537,13 @@ impl Calc {
                     self.form = forms[(pos + 1) % forms.len()];
                 }
             }
-            83 => { // M+ / M-
-                let v = self.result.unwrap_or(self.ans);
+            83 => { // M+ / M- (scalar results only)
+                let v = match self.result { Some(Value::Scalar(c)) => c, _ => self.ans };
                 if shift { self.vars[6] = Cx { re: self.vars[6].re - v.re, im: self.vars[6].im - v.im }; }
                 else { self.vars[6] = Cx { re: self.vars[6].re + v.re, im: self.vars[6].im + v.im }; }
-                self.result = Some(v);
+                if matches!(self.result, Some(Value::Scalar(_))) || self.result.is_none() {
+                    self.result = Some(Value::Scalar(v));
+                }
             }
             19 => { // ENG
                 self.eng = if shift { self.eng - 1 } else { self.eng + 1 };
@@ -497,7 +577,7 @@ impl Calc {
                   else if shift { self.prime_factorise(); } // FACT
                   else if self.result.is_some() { self.dms_convert(); }
                   else { self.insert("°"); },
-            36 => if alpha { self.insert("C"); } else { self.insert("hyp"); },
+            36 => if alpha { self.insert("C"); } else if shift { self.insert("Abs("); } else { self.insert("hyp"); },
             52 => if alpha { self.insert("D"); } else if shift { self.insert("sin⁻¹("); } else { self.insert("sin("); },
             68 => if alpha { self.insert("E"); } else if shift { self.insert("cos⁻¹("); } else { self.insert("cos("); },
             84 => if alpha { self.insert("F"); } else if shift { self.insert("tan⁻¹("); } else { self.insert("tan("); },
@@ -526,7 +606,10 @@ impl Calc {
             self.equals(false);
             if self.result.is_none() { return; } // equals set the error
         }
-        let v = self.result.unwrap();
+        let v = match self.result { Some(Value::Scalar(v)) => v, _ => {
+            self.screen = Screen::Error("Math ERROR".into());
+            return;
+        } };
         let n = v.re.round();
         if v.im.abs() > 1e-12 || (v.re - n).abs() > 1e-9 || n < 1.0 || n > 9_999_999_999.0 {
             self.screen = Screen::Error("Math ERROR".into());
@@ -535,7 +618,7 @@ impl Calc {
         self.fact_text = Some(prime_factorisation(n as u64));
     }
     fn dms_convert(&mut self) {
-        if let Some(v) = self.result {
+        if let Some(Value::Scalar(v)) = self.result {
             let d = v.re.trunc();
             let m = ((v.re - d).abs() * 60.0).trunc();
             let s = ((v.re - d).abs() * 3600.0 - m * 60.0).round();
@@ -575,10 +658,10 @@ impl Calc {
                 self.screen = Screen::Menu { title: "EQN".into(), items: vec!["1:anX+bnY=cn".into(),"2:anX+bnY+cnZ=dn".into(),"3:aX2+bX+c=0".into(),"4:aX3+bX2+cX+d=0".into()], kind: MenuKind::EqnType };
             }
             Mode::Matrix => {
-                self.screen = Screen::Menu { title: "MATRIX".into(), items: vec!["1:MatA".into(),"2:MatB".into(),"3:MatC".into()], kind: MenuKind::MatrixWhich };
+                self.screen = Screen::Menu { title: "MATRIX".into(), items: vec!["1:MatA".into(),"2:MatB".into(),"3:MatC".into()], kind: MenuKind::MatrixDimWhich };
             }
             Mode::Vector => {
-                self.screen = Screen::Menu { title: "VECTOR".into(), items: vec!["1:VctA".into(),"2:VctB".into(),"3:VctC".into()], kind: MenuKind::VectorWhich };
+                self.screen = Screen::Menu { title: "VECTOR".into(), items: vec!["1:VctA".into(),"2:VctB".into(),"3:VctC".into()], kind: MenuKind::VectorDimWhich };
             }
             Mode::Table => {
                 self.screen = Screen::Prompt { label: "f(X)=".into(), input: String::new(), kind: PromptKind::TableFunc };
@@ -677,7 +760,11 @@ impl Calc {
             MenuKind::Drg => { self.angle = match digit { 1=>Angle::Deg, 2=>Angle::Rad, _=>Angle::Gra }; }
             MenuKind::Clr => match digit {
                 1 => { self.angle = Angle::Deg; self.fix = None; self.sci = None; self.norm2 = false; self.math_io = true; self.mixed = false; self.rdec = true; }
-                2 => { self.vars = [Cx::r(0.0); 9]; self.ans = Cx::r(0.0); }
+                2 => {
+                    self.vars = [Cx::r(0.0); 9]; self.ans = Cx::r(0.0); self.pre_ans = Cx::r(0.0);
+                    self.matrices = [Vec::new(), Vec::new(), Vec::new()]; self.mat_ans = Vec::new();
+                    self.vectors = [Vec::new(), Vec::new(), Vec::new()]; self.vec_ans = Vec::new();
+                }
                 3 => { self.reset(); }
                 _ => {}
             },
@@ -704,23 +791,95 @@ impl Calc {
                 self.eqn_coeffs.clear();
                 self.screen = Screen::Prompt { label: eqn_label(self.eqn_kind, 0), input: String::new(), kind: PromptKind::EqnCoeff };
             }
-            MenuKind::MatrixWhich => {
-                if digit >= 1 && digit <= 3 {
+            MenuKind::MatrixMenu => match digit {
+                1 => self.screen = Screen::Menu { title: "MATRIX".into(), items: vec!["1:MatA".into(),"2:MatB".into(),"3:MatC".into()], kind: MenuKind::MatrixDimWhich },
+                2 => self.screen = Screen::Menu { title: "MATRIX".into(), items: vec!["1:MatA".into(),"2:MatB".into(),"3:MatC".into()], kind: MenuKind::MatrixDataWhich },
+                3 => self.insert("MatA"),
+                4 => self.insert("MatB"),
+                5 => self.insert("MatC"),
+                6 => self.insert("MatAns"),
+                7 => self.insert("det("),
+                8 => self.insert("Trn("),
+                _ => {}
+            },
+            MenuKind::MatrixDimWhich => {
+                if (1..=3).contains(&digit) {
                     self.mat_which = digit as usize - 1;
-                    self.mat_dims = (2, 2); self.mat_pos = 0;
-                    self.matrices[self.mat_which] = vec![vec![0.0; 2]; 2];
+                    self.screen = Screen::Menu {
+                        title: "Dimension".into(),
+                        items: vec!["1:3×3".into(),"2:3×2".into(),"3:3×1".into(),
+                                    "4:2×3".into(),"5:2×2".into(),"6:2×1".into(),
+                                    "7:1×3".into(),"8:1×2".into(),"9:1×1".into()],
+                        kind: MenuKind::MatrixDim,
+                    };
+                }
+            }
+            MenuKind::MatrixDim => {
+                let dims = [(3,3),(3,2),(3,1),(2,3),(2,2),(2,1),(1,3),(1,2),(1,1)];
+                if (1..=9).contains(&digit) {
+                    let (rows, cols) = dims[digit as usize - 1];
+                    // Re-dimensioning keeps the overlapping elements.
+                    let old = std::mem::take(&mut self.matrices[self.mat_which]);
+                    self.matrices[self.mat_which] = (0..rows).map(|r|
+                        (0..cols).map(|c| old.get(r).and_then(|row| row.get(c)).copied().unwrap_or(0.0)).collect()
+                    ).collect();
+                    self.mat_pos = 0;
                     self.screen = Screen::Prompt { label: "Mat[1,1]=".into(), input: String::new(), kind: PromptKind::MatrixEntry };
                 }
             }
-            MenuKind::MatrixOp => self.matrix_op(digit),
-            MenuKind::VectorWhich => {
-                if digit >= 1 && digit <= 3 {
-                    self.vec_which = digit as usize - 1;
-                    self.vec_pos = 0;
-                    self.screen = Screen::Prompt { label: "Vct[1]=".into(), input: String::new(), kind: PromptKind::VectorEntry };
+            MenuKind::MatrixDataWhich => {
+                if (1..=3).contains(&digit) {
+                    self.mat_which = digit as usize - 1;
+                    if self.matrices[self.mat_which].is_empty() {
+                        // No dimension yet: Data falls through to Dim.
+                        self.screen = Screen::Menu {
+                            title: "Dimension".into(),
+                            items: vec!["1:3×3".into(),"2:3×2".into(),"3:3×1".into(),
+                                        "4:2×3".into(),"5:2×2".into(),"6:2×1".into(),
+                                        "7:1×3".into(),"8:1×2".into(),"9:1×1".into()],
+                            kind: MenuKind::MatrixDim,
+                        };
+                    } else {
+                        self.mat_pos = 0;
+                        self.screen = Screen::Prompt { label: "Mat[1,1]=".into(), input: String::new(), kind: PromptKind::MatrixEntry };
+                    }
                 }
             }
-            MenuKind::VectorOp => self.vector_op(digit),
+            MenuKind::VectorMenu => match digit {
+                1 => self.screen = Screen::Menu { title: "VECTOR".into(), items: vec!["1:VctA".into(),"2:VctB".into(),"3:VctC".into()], kind: MenuKind::VectorDimWhich },
+                2 => self.screen = Screen::Menu { title: "VECTOR".into(), items: vec!["1:VctA".into(),"2:VctB".into(),"3:VctC".into()], kind: MenuKind::VectorDataWhich },
+                3 => self.insert("VctA"),
+                4 => self.insert("VctB"),
+                5 => self.insert("VctC"),
+                6 => self.insert("VctAns"),
+                7 => self.insert("·"),
+                _ => {}
+            },
+            MenuKind::VectorDimWhich => {
+                if (1..=3).contains(&digit) {
+                    self.vec_which = digit as usize - 1;
+                    self.screen = Screen::Menu { title: "Dimension".into(), items: vec!["1:3".into(),"2:2".into()], kind: MenuKind::VectorDim };
+                }
+            }
+            MenuKind::VectorDim => {
+                let dim = match digit { 1 => 3, 2 => 2, _ => return };
+                let old = std::mem::take(&mut self.vectors[self.vec_which]);
+                self.vectors[self.vec_which] = (0..dim)
+                    .map(|i| old.get(i).copied().unwrap_or(0.0)).collect();
+                self.vec_pos = 0;
+                self.screen = Screen::Prompt { label: "Vct[1]=".into(), input: String::new(), kind: PromptKind::VectorEntry };
+            }
+            MenuKind::VectorDataWhich => {
+                if (1..=3).contains(&digit) {
+                    self.vec_which = digit as usize - 1;
+                    if self.vectors[self.vec_which].is_empty() {
+                        self.screen = Screen::Menu { title: "Dimension".into(), items: vec!["1:3".into(),"2:2".into()], kind: MenuKind::VectorDim };
+                    } else {
+                        self.vec_pos = 0;
+                        self.screen = Screen::Prompt { label: "Vct[1]=".into(), input: String::new(), kind: PromptKind::VectorEntry };
+                    }
+                }
+            }
             MenuKind::BaseWhich => {
                 self.base = match digit { 1=>10, 2=>16, 3=>8, _=>2 };
             }
@@ -797,24 +956,56 @@ impl Calc {
                 }
             }
             PromptKind::MatrixEntry => {
-                let v = if input.is_empty() { 0.0 } else { match self.evaluate(&input) { Ok(v) => v.re, Err(e) => { self.screen = Screen::Error(e); return; } } };
-                let (rows, cols) = self.mat_dims;
-                let (r, c) = (self.mat_pos / cols, self.mat_pos % cols);
-                self.matrices[self.mat_which][r][c] = v;
+                let (rows, cols) = (self.matrices[self.mat_which].len(),
+                                    self.matrices[self.mat_which].first().map_or(0, |r| r.len()));
+                let (r, c) = (self.mat_pos / cols.max(1), self.mat_pos % cols.max(1));
+                // An empty entry keeps the element already there (Data edit).
+                if !input.is_empty() {
+                    match self.evaluate(&input) {
+                        Ok(v) => self.matrices[self.mat_which][r][c] = v.re,
+                        Err(e) => { self.screen = Screen::Error(e); return; }
+                    }
+                }
                 self.mat_pos += 1;
                 if self.mat_pos >= rows * cols {
-                    self.screen = Screen::Menu { title: "MATRIX".into(), items: vec!["1:det".into(),"2:Trn".into(),"3:Inverse".into(),"4:Show".into()], kind: MenuKind::MatrixOp };
+                    // Show the stored matrix; an operator key continues
+                    // from it, anything else starts a calculation.
+                    let name = ["MatA", "MatB", "MatC"][self.mat_which];
+                    self.expr = name.into();
+                    self.cursor = self.expr.len();
+                    self.result = Some(Value::Matrix(self.matrices[self.mat_which].clone()));
+                    self.result_prefix = name.into();
+                    self.result_exact = None;
+                    self.result_rat = None;
+                    self.fact_text = None;
+                    self.form = ResultForm::Decimal;
+                    self.last_expr = name.into();
+                    self.screen = Screen::Expr;
                 } else {
                     let (r, c) = (self.mat_pos / cols, self.mat_pos % cols);
                     self.screen = Screen::Prompt { label: format!("Mat[{},{}]=", r + 1, c + 1), input: String::new(), kind: PromptKind::MatrixEntry };
                 }
             }
             PromptKind::VectorEntry => {
-                let v = if input.is_empty() { 0.0 } else { match self.evaluate(&input) { Ok(v) => v.re, Err(e) => { self.screen = Screen::Error(e); return; } } };
-                self.vectors[self.vec_which][self.vec_pos] = v;
+                if !input.is_empty() {
+                    match self.evaluate(&input) {
+                        Ok(v) => self.vectors[self.vec_which][self.vec_pos] = v.re,
+                        Err(e) => { self.screen = Screen::Error(e); return; }
+                    }
+                }
                 self.vec_pos += 1;
-                if self.vec_pos >= 3 {
-                    self.screen = Screen::Menu { title: "VECTOR".into(), items: vec!["1:Abs".into(),"2:Dot A·B".into(),"3:Cross A×B".into(),"4:Show".into()], kind: MenuKind::VectorOp };
+                if self.vec_pos >= self.vectors[self.vec_which].len() {
+                    let name = ["VctA", "VctB", "VctC"][self.vec_which];
+                    self.expr = name.into();
+                    self.cursor = self.expr.len();
+                    self.result = Some(Value::Vector(self.vectors[self.vec_which].clone()));
+                    self.result_prefix = name.into();
+                    self.result_exact = None;
+                    self.result_rat = None;
+                    self.fact_text = None;
+                    self.form = ResultForm::Decimal;
+                    self.last_expr = name.into();
+                    self.screen = Screen::Expr;
                 } else {
                     self.screen = Screen::Prompt { label: format!("Vct[{}]=", self.vec_pos + 1), input: String::new(), kind: PromptKind::VectorEntry };
                 }
@@ -892,7 +1083,8 @@ impl Calc {
             Ok(value) => {
                 self.pre_ans = self.ans;
                 self.ans = Cx::r(value);
-                self.result = Some(Cx::r(value));
+                self.result = Some(Value::Scalar(Cx::r(value)));
+                self.result_prefix = "Ans".into();
                 self.result_exact = None;
                 self.result_rat = None;
                 self.fact_text = None;
@@ -925,7 +1117,8 @@ impl Calc {
             Some(res) if res.abs() < 1e-6 => {
                 self.vars[7] = Cx::r(x);
                 self.ans = Cx::r(x);
-                self.result = Some(Cx::r(x));
+                self.result = Some(Value::Scalar(Cx::r(x)));
+                self.result_prefix = "Ans".into();
                 self.last_expr = expr.to_string();
                 self.screen = Screen::List { title: "X=".into(), lines: vec![self.format_cx(Cx::r(x)), format!("L-R={}", format_value(res, None, None, false, 0))], scroll: 0 };
             }
@@ -1007,36 +1200,6 @@ impl Calc {
         };
         self.screen = Screen::List { title: "EQN".into(), lines, scroll: 0 };
     }
-    fn matrix_op(&mut self, digit: i32) {
-        let m = self.matrices[self.mat_which].clone();
-        let fmt = |v: f64| format_value(v, self.fix, self.sci, self.norm2, 0);
-        let lines = match digit {
-            1 => vec![format!("det={}", fmt(m[0][0] * m[1][1] - m[0][1] * m[1][0]))],
-            2 => vec![format!("[{} {}]", fmt(m[0][0]), fmt(m[1][0])), format!("[{} {}]", fmt(m[0][1]), fmt(m[1][1]))],
-            3 => {
-                let det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
-                if det == 0.0 { vec!["Math ERROR".into()] } else {
-                    vec![format!("[{} {}]", fmt(m[1][1] / det), fmt(-m[0][1] / det)),
-                         format!("[{} {}]", fmt(-m[1][0] / det), fmt(m[0][0] / det))]
-                }
-            }
-            _ => vec![format!("[{} {}]", fmt(m[0][0]), fmt(m[0][1])), format!("[{} {}]", fmt(m[1][0]), fmt(m[1][1]))],
-        };
-        self.screen = Screen::List { title: "MATRIX".into(), lines, scroll: 0 };
-    }
-    fn vector_op(&mut self, digit: i32) {
-        let a = self.vectors[0].clone();
-        let b = self.vectors[1].clone();
-        let v = self.vectors[self.vec_which].clone();
-        let fmt = |x: f64| format_value(x, self.fix, self.sci, self.norm2, 0);
-        let lines = match digit {
-            1 => vec![format!("Abs={}", fmt(v.iter().map(|x| x * x).sum::<f64>().sqrt()))],
-            2 => vec![format!("A·B={}", fmt(a.iter().zip(&b).map(|(x, y)| x * y).sum()))],
-            3 => vec![format!("({},{},{})", fmt(a[1]*b[2]-a[2]*b[1]), fmt(a[2]*b[0]-a[0]*b[2]), fmt(a[0]*b[1]-a[1]*b[0]))],
-            _ => vec![format!("({},{},{})", fmt(v[0]), fmt(v[1]), fmt(v[2]))],
-        };
-        self.screen = Screen::List { title: "VECTOR".into(), lines, scroll: 0 };
-    }
     fn build_table(&mut self) {
         let (start, end, step) = (self.table_vals[0], self.table_vals[1], self.table_vals[2]);
         if step == 0.0 { self.screen = Screen::Error("Math ERROR".into()); return; }
@@ -1078,8 +1241,9 @@ impl Calc {
         // screen. LineIO, menus, prompts and anything too tall for the
         // LCD keep the flat text rendering below.
         if self.math_io && matches!(self.screen, Screen::Expr) {
-            let result = self.result.map(|_| {
+            let result = self.result.as_ref().map(|_| {
                 let exact = self.form == ResultForm::Exact
+                    && matches!(self.result, Some(Value::Scalar(_)))
                     && self.result_exact.is_some() && self.fact_text.is_none();
                 (self.result_display().unwrap_or_default(), exact)
             });
@@ -1130,10 +1294,31 @@ impl Calc {
                 let mut lines = Vec::new();
                 let shown = if self.expr.is_empty() { "■".to_string() } else { self.expr.clone() };
                 for chunk in wrap16(&shown) { lines.push(chunk); }
-                if self.result.is_some() {
-                    let text = self.result_display().unwrap_or_default();
-                    while lines.len() < 3 { lines.push(String::new()); }
-                    lines.push(format!("{:>16}", truncate16(&text)));
+                if let Some(r) = &self.result {
+                    match r {
+                        Value::Scalar(c) => {
+                            let text = self.result_display().unwrap_or_default();
+                            while lines.len() < 3 { lines.push(String::new()); }
+                            lines.push(format!("{:>16}", truncate16(&text)));
+                        }
+                        // MatAns screen: expression, then one row per line.
+                        Value::Matrix(m) => {
+                            lines.truncate(1);
+                            let fmt = |x: f64| format_value(x, self.fix, self.sci, self.norm2, 0);
+                            for row in m {
+                                lines.push(truncate16(&format!("[{}]",
+                                    row.iter().map(|x| fmt(*x)).collect::<Vec<_>>().join(" "))));
+                            }
+                        }
+                        // VctAns screen: expression, then one component per line.
+                        Value::Vector(v) => {
+                            lines.truncate(1);
+                            let fmt = |x: f64| format_value(x, self.fix, self.sci, self.norm2, 0);
+                            for x in v {
+                                lines.push(format!("{:>16}", truncate16(&fmt(*x))));
+                            }
+                        }
+                    }
                 }
                 lines
             }
@@ -1141,6 +1326,18 @@ impl Calc {
     }
 }
 
+fn values_close(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Scalar(x), Value::Scalar(y)) =>
+            (x.re - y.re).abs() < 1e-9 && (x.im - y.im).abs() < 1e-9,
+        (Value::Matrix(x), Value::Matrix(y)) =>
+            x.len() == y.len() && x.iter().zip(y).all(|(r, s)|
+                r.len() == s.len() && r.iter().zip(s).all(|(p, q)| (p - q).abs() < 1e-9)),
+        (Value::Vector(x), Value::Vector(y)) =>
+            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| (p - q).abs() < 1e-9),
+        _ => false,
+    }
+}
 fn disc_pow_sqrt(v: Cx) -> Cx {
     if v.re >= 0.0 { Cx::r(v.re.sqrt()) } else { Cx { re: 0.0, im: (-v.re).sqrt() } }
 }

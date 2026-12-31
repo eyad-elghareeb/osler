@@ -32,11 +32,203 @@ impl Angle {
     pub fn from_rad(self, x: f64) -> f64 { match self { Angle::Deg => x * 180.0 / std::f64::consts::PI, Angle::Rad => x, Angle::Gra => x * 200.0 / std::f64::consts::PI } }
 }
 
+/// A value an expression can produce. Matrices/vectors hold real
+/// elements only, as on the device (up to 3×3 / 3-dimensional).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    Scalar(Cx),
+    Matrix(Vec<Vec<f64>>),
+    Vector(Vec<f64>),
+}
+impl Value {
+    pub fn scalar(&self) -> Result<Cx, String> {
+        match self { Value::Scalar(v) => Ok(*v), _ => Err("Math ERROR".into()) }
+    }
+    fn real_scalar(&self) -> Result<f64, String> {
+        let v = self.scalar()?;
+        if v.im.abs() > 1e-12 { return Err("Math ERROR".into()); }
+        Ok(v.re)
+    }
+    fn neg(self) -> Self {
+        match self {
+            Value::Scalar(v) => Value::Scalar(v.neg()),
+            Value::Matrix(m) => Value::Matrix(m.iter().map(|r| r.iter().map(|x| -x).collect()).collect()),
+            Value::Vector(v) => Value::Vector(v.iter().map(|x| -x).collect()),
+        }
+    }
+    fn add(self, o: Self) -> Result<Self, String> { self.add_sub(o, 1.0) }
+    fn sub(self, o: Self) -> Result<Self, String> { self.add_sub(o, -1.0) }
+    fn add_sub(self, o: Self, sign: f64) -> Result<Self, String> {
+        match (self, o) {
+            (Value::Scalar(a), Value::Scalar(b)) =>
+                Ok(Value::Scalar(if sign > 0.0 { a.add(b) } else { a.sub(b) })),
+            (Value::Matrix(a), Value::Matrix(b)) => {
+                if a.len() != b.len() || a.iter().zip(&b).any(|(x, y)| x.len() != y.len()) {
+                    return Err("Dimension ERROR".into());
+                }
+                Ok(Value::Matrix(a.iter().zip(&b)
+                    .map(|(x, y)| x.iter().zip(y).map(|(p, q)| p + sign * q).collect()).collect()))
+            }
+            (Value::Vector(a), Value::Vector(b)) => {
+                if a.len() != b.len() { return Err("Dimension ERROR".into()); }
+                Ok(Value::Vector(a.iter().zip(&b).map(|(p, q)| p + sign * q).collect()))
+            }
+            _ => Err("Math ERROR".into()),
+        }
+    }
+    fn scale(self, k: f64) -> Self {
+        match self {
+            Value::Matrix(m) => Value::Matrix(m.iter().map(|r| r.iter().map(|x| x * k).collect()).collect()),
+            Value::Vector(v) => Value::Vector(v.iter().map(|x| x * k).collect()),
+            s => s,
+        }
+    }
+    fn mul(self, o: Self) -> Result<Self, String> {
+        match (&self, &o) {
+            (Value::Scalar(a), Value::Scalar(b)) => return Ok(Value::Scalar(a.mul(*b))),
+            (Value::Scalar(_), Value::Matrix(_)) | (Value::Scalar(_), Value::Vector(_)) => {
+                let k = self.real_scalar()?; return Ok(o.scale(k));
+            }
+            (Value::Matrix(_), Value::Scalar(_)) | (Value::Vector(_), Value::Scalar(_)) => {
+                let k = o.real_scalar()?; return Ok(self.scale(k));
+            }
+            (Value::Matrix(a), Value::Matrix(b)) => {
+                let (rows, inner, cols) = (a.len(), b.len(), b.first().map_or(0, |r| r.len()));
+                if a.first().map_or(0, |r| r.len()) != inner { return Err("Dimension ERROR".into()); }
+                let mut out = vec![vec![0.0; cols]; rows];
+                for i in 0..rows { for k in 0..inner { for j in 0..cols {
+                    out[i][j] += a[i][k] * b[k][j];
+                } } }
+                return Ok(Value::Matrix(out));
+            }
+            (Value::Vector(a), Value::Vector(b)) => {
+                // × between vectors is the cross product.
+                if a.len() != b.len() { return Err("Dimension ERROR".into()); }
+                return Ok(Value::Vector(match a.len() {
+                    // 2-D vectors cross as if embedded in the xy-plane.
+                    2 => vec![0.0, 0.0, a[0] * b[1] - a[1] * b[0]],
+                    3 => vec![
+                        a[1] * b[2] - a[2] * b[1],
+                        a[2] * b[0] - a[0] * b[2],
+                        a[0] * b[1] - a[1] * b[0],
+                    ],
+                    _ => return Err("Dimension ERROR".into()),
+                }));
+            }
+            _ => {}
+        }
+        Err("Math ERROR".into())
+    }
+    fn div(self, o: Self) -> Result<Self, String> {
+        match (&self, &o) {
+            (Value::Scalar(a), Value::Scalar(b)) => {
+                if b.abs() == 0.0 { return Err("Math ERROR".into()); }
+                Ok(Value::Scalar(a.div(*b)))
+            }
+            (Value::Matrix(_), Value::Scalar(_)) | (Value::Vector(_), Value::Scalar(_)) => {
+                let k = o.real_scalar()?;
+                if k == 0.0 { return Err("Math ERROR".into()); }
+                Ok(self.scale(1.0 / k))
+            }
+            _ => Err("Math ERROR".into()),
+        }
+    }
+    fn dot(self, o: Self) -> Result<Self, String> {
+        match (self, o) {
+            (Value::Vector(a), Value::Vector(b)) => {
+                if a.len() != b.len() { return Err("Dimension ERROR".into()); }
+                Ok(Value::Scalar(Cx::r(a.iter().zip(&b).map(|(x, y)| x * y).sum())))
+            }
+            _ => Err("Math ERROR".into()),
+        }
+    }
+    fn pow(self, o: Self) -> Result<Self, String> {
+        match self {
+            Value::Scalar(a) => Ok(Value::Scalar(a.pow(o.scalar()?))),
+            Value::Matrix(m) => {
+                let e = o.real_scalar()?;
+                if e != e.trunc() || e.abs() > 10.0 { return Err("Math ERROR".into()); }
+                let n = e as i32;
+                if m.len() != m.first().map_or(0, |r| r.len()) { return Err("Dimension ERROR".into()); }
+                let base = if n < 0 { matrix_inverse(&m)? } else { m.clone() };
+                let mut acc: Vec<Vec<f64>> = (0..m.len())
+                    .map(|i| (0..m.len()).map(|j| if i == j { 1.0 } else { 0.0 }).collect()).collect();
+                for _ in 0..n.abs() {
+                    acc = match Value::Matrix(acc).mul(Value::Matrix(base.clone()))? {
+                        Value::Matrix(p) => p, _ => unreachable!(),
+                    };
+                }
+                Ok(Value::Matrix(acc))
+            }
+            Value::Vector(_) => Err("Math ERROR".into()),
+        }
+    }
+    fn is_finite(&self) -> bool {
+        match self {
+            Value::Scalar(v) => v.re.is_finite() && v.im.is_finite(),
+            Value::Matrix(m) => m.iter().flatten().all(|x| x.is_finite()),
+            Value::Vector(v) => v.iter().all(|x| x.is_finite()),
+        }
+    }
+}
+
+/// Determinant by Gaussian elimination with partial pivoting.
+pub fn matrix_det(m: &[Vec<f64>]) -> Result<f64, String> {
+    let n = m.len();
+    if n == 0 || m.iter().any(|r| r.len() != n) { return Err("Dimension ERROR".into()); }
+    let scale = m.iter().flatten().fold(0.0f64, |a, x| a.max(x.abs()));
+    let mut a = m.to_vec();
+    let mut det = 1.0;
+    for col in 0..n {
+        let piv = (col..n).max_by(|&x, &y| a[x][col].abs().partial_cmp(&a[y][col].abs()).unwrap()).unwrap();
+        if a[piv][col] == 0.0 { return Ok(0.0); }
+        if piv != col { a.swap(col, piv); det = -det; }
+        det *= a[col][col];
+        for row in col + 1..n {
+            let f = a[row][col] / a[col][col];
+            for k in col..n { a[row][k] -= f * a[col][k]; }
+        }
+    }
+    // Snap rounding dust on a singular matrix to exactly zero.
+    if det.abs() <= 1e-12 * scale.powi(n as i32) { return Ok(0.0); }
+    Ok(det)
+}
+
+/// Inverse by Gauss–Jordan with partial pivoting.
+pub fn matrix_inverse(m: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, String> {
+    let n = m.len();
+    if n == 0 || m.iter().any(|r| r.len() != n) { return Err("Dimension ERROR".into()); }
+    let scale = m.iter().flatten().fold(0.0f64, |a, x| a.max(x.abs()));
+    let mut a: Vec<Vec<f64>> = m.iter().enumerate().map(|(i, r)| {
+        let mut row = r.clone();
+        row.extend((0..n).map(|j| if i == j { 1.0 } else { 0.0 }));
+        row
+    }).collect();
+    for col in 0..n {
+        let piv = (col..n).max_by(|&x, &y| a[x][col].abs().partial_cmp(&a[y][col].abs()).unwrap()).unwrap();
+        if a[piv][col].abs() <= 1e-12 * scale { return Err("Math ERROR".into()); }
+        a.swap(col, piv);
+        let d = a[col][col];
+        for k in 0..2 * n { a[col][k] /= d; }
+        for row in 0..n {
+            if row != col && a[row][col] != 0.0 {
+                let f = a[row][col];
+                for k in 0..2 * n { a[row][k] -= f * a[col][k]; }
+            }
+        }
+    }
+    Ok(a.iter().map(|r| r[n..].to_vec()).collect())
+}
+
 pub struct Ctx<'a> {
     pub angle: Angle,
     pub vars: &'a dyn Fn(char) -> Cx,
     pub complex: bool,
     pub fix: Option<i32>,
+    /// MatA, MatB, MatC, MatAns; an empty matrix is undefined.
+    pub matrices: &'a [Vec<Vec<f64>>; 4],
+    /// VctA, VctB, VctC, VctAns; an empty vector is undefined.
+    pub vectors: &'a [Vec<f64>; 4],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -127,12 +319,12 @@ impl<'a> P<'a> {
     fn eat_sym(&mut self, c: char) -> bool { if self.peek() == Some(&Tok::Sym(c)) { self.pos += 1; true } else { false } }
     fn expect_sym(&mut self, c: char) -> Result<(), String> { if self.eat_sym(c) { Ok(()) } else { Err("Syntax ERROR".into()) } }
 
-    fn expr(&mut self) -> Result<Cx, String> { self.add() }
-    fn add(&mut self) -> Result<Cx, String> {
+    fn expr(&mut self) -> Result<Value, String> { self.add() }
+    fn add(&mut self) -> Result<Value, String> {
         let mut v = self.mul()?;
         loop {
-            if self.eat_sym('+') { v = v.add(self.mul()?); }
-            else if self.eat_sym('-') || self.eat_sym('−') { v = v.sub(self.mul()?); }
+            if self.eat_sym('+') { v = v.add(self.mul()?)?; }
+            else if self.eat_sym('-') || self.eat_sym('−') { v = v.sub(self.mul()?)?; }
             else { break; }
         }
         Ok(v)
@@ -140,56 +332,78 @@ impl<'a> P<'a> {
     fn starts_atom(t: Option<&Tok>) -> bool {
         matches!(t, Some(Tok::Num(..)) | Some(Tok::Ident(_)) | Some(Tok::Sym('(')) | Some(Tok::Sym('√')) | Some(Tok::Sym('∛')) | Some(Tok::Sym('∫')) | Some(Tok::Sym('Σ')) | Some(Tok::Sym('∏')))
     }
-    fn mul(&mut self) -> Result<Cx, String> {
+    fn mul(&mut self) -> Result<Value, String> {
         let mut v = self.implicit()?;
         loop {
-            if self.eat_sym('×') || self.eat_sym('*') { v = v.mul(self.implicit()?); }
-            else if self.eat_sym('÷') || self.eat_sym('/') { let d = self.implicit()?; if d.abs() == 0.0 { return Err("Math ERROR".into()); } v = v.div(d); }
-            else if self.peek() == Some(&Tok::Ident("nCr".into())) { self.pos += 1; v = Cx::r(ncr(v.re, self.implicit()?.re)?); }
-            else if self.peek() == Some(&Tok::Ident("nPr".into())) { self.pos += 1; v = Cx::r(npr(v.re, self.implicit()?.re)?); }
-            else if self.eat_sym('∠') { let a = self.ctx.angle.to_rad(self.implicit()?.re); v = Cx { re: v.re * a.cos(), im: v.re * a.sin() }; }
-            else { break; }
-        }
-        Ok(v)
-    }
-    fn implicit(&mut self) -> Result<Cx, String> {
-        let mut v = self.unary()?;
-        while Self::starts_atom(self.peek()) && self.peek() != Some(&Tok::Ident("nCr".into())) && self.peek() != Some(&Tok::Ident("nPr".into())) {
-            // implicit multiplication binds tighter than ÷ (Casio priority)
-            v = v.mul(self.unary()?);
-        }
-        Ok(v)
-    }
-    fn unary(&mut self) -> Result<Cx, String> {
-        if self.eat_sym('-') || self.eat_sym('−') { return Ok(self.unary()?.neg()); }
-        if self.eat_sym('+') { return self.unary(); }
-        self.power()
-    }
-    fn power(&mut self) -> Result<Cx, String> {
-        let mut v = self.postfix()?;
-        if self.eat_sym('^') {
-            let e = self.unary()?;
-            v = v.pow(e);
-        }
-        Ok(v)
-    }
-    fn postfix(&mut self) -> Result<Cx, String> {
-        let mut v = self.atom()?;
-        loop {
-            if self.eat_sym('!') { v = Cx::r(factorial(v.re)?); }
-            else if self.eat_sym('%') { v = Cx::r(v.re / 100.0); }
-            else if self.eat_sym('²') { v = v.mul(v); }
-            else if self.eat_sym('³') { v = v.mul(v).mul(v); }
-            else if self.eat_sym('°') {
-                // degrees, or DMS handled at entry level as a+b/60+c/3600
-                v = Cx::r(self.ctx.angle.from_rad(self.ctx.angle.to_rad(v.re)) );
-                // value stays in current angle unit; conversion is identity here
+            if self.eat_sym('×') || self.eat_sym('*') { v = v.mul(self.implicit()?)?; }
+            else if self.eat_sym('÷') || self.eat_sym('/') { v = v.div(self.implicit()?)?; }
+            else if self.peek() == Some(&Tok::Ident("nCr".into())) {
+                self.pos += 1;
+                let (n, r) = (v.scalar()?.re, self.implicit()?.scalar()?.re);
+                v = Value::Scalar(Cx::r(ncr(n, r)?));
+            }
+            else if self.peek() == Some(&Tok::Ident("nPr".into())) {
+                self.pos += 1;
+                let (n, r) = (v.scalar()?.re, self.implicit()?.scalar()?.re);
+                v = Value::Scalar(Cx::r(npr(n, r)?));
+            }
+            else if self.eat_sym('∠') {
+                let a = self.ctx.angle.to_rad(self.implicit()?.scalar()?.re);
+                let m = v.scalar()?.re;
+                v = Value::Scalar(Cx { re: m * a.cos(), im: m * a.sin() });
             }
             else { break; }
         }
         Ok(v)
     }
-    fn args(&mut self) -> Result<Vec<Cx>, String> {
+    fn implicit(&mut self) -> Result<Value, String> {
+        let mut v = self.unary()?;
+        loop {
+            // Dot binds tighter than ×/÷, so a·b×c reads as (a·b)×c.
+            if self.eat_sym('·') || self.eat_sym('•')
+                || self.peek() == Some(&Tok::Ident("Dot".into())) {
+                if self.peek() == Some(&Tok::Ident("Dot".into())) { self.pos += 1; }
+                v = v.dot(self.unary()?)?;
+            } else if Self::starts_atom(self.peek())
+                && self.peek() != Some(&Tok::Ident("nCr".into()))
+                && self.peek() != Some(&Tok::Ident("nPr".into())) {
+                // implicit multiplication binds tighter than ÷ (Casio priority);
+                // it also covers 2MatA, MatAMatB and 2VctA.
+                v = v.mul(self.unary()?)?;
+            } else { break; }
+        }
+        Ok(v)
+    }
+    fn unary(&mut self) -> Result<Value, String> {
+        if self.eat_sym('-') || self.eat_sym('−') { return Ok(self.unary()?.neg()); }
+        if self.eat_sym('+') { return self.unary(); }
+        self.power()
+    }
+    fn power(&mut self) -> Result<Value, String> {
+        let mut v = self.postfix()?;
+        if self.eat_sym('^') {
+            let e = self.unary()?;
+            v = v.pow(e)?;
+        }
+        Ok(v)
+    }
+    fn postfix(&mut self) -> Result<Value, String> {
+        let mut v = self.atom()?;
+        loop {
+            if self.eat_sym('!') { v = Value::Scalar(Cx::r(factorial(v.scalar()?.re)?)); }
+            else if self.eat_sym('%') { v = Value::Scalar(Cx::r(v.scalar()?.re / 100.0)); }
+            else if self.eat_sym('²') { v = v.clone().mul(v)?; }
+            else if self.eat_sym('³') { v = v.clone().mul(v.clone())?.mul(v)?; }
+            else if self.eat_sym('°') {
+                // degrees, or DMS handled at entry level as a+b/60+c/3600;
+                // the value stays in the current angle unit
+                let _ = v.scalar()?;
+            }
+            else { break; }
+        }
+        Ok(v)
+    }
+    fn args(&mut self) -> Result<Vec<Value>, String> {
         self.expect_sym('(')?;
         let mut out = Vec::new();
         if self.eat_sym(')') { return Ok(out); }
@@ -201,24 +415,42 @@ impl<'a> P<'a> {
         }
         Ok(out)
     }
-    fn atom(&mut self) -> Result<Cx, String> {
+    fn atom(&mut self) -> Result<Value, String> {
         match self.next() {
-            Some(Tok::Num(n, _)) => Ok(Cx::r(n)),
+            Some(Tok::Num(n, _)) => Ok(Value::Scalar(Cx::r(n))),
             Some(Tok::Sym('(')) => { let v = self.expr()?; self.eat_sym(')'); Ok(v) }
-            Some(Tok::Sym('√')) => { let a = self.args()?; let v = a[0]; if !self.ctx.complex && v.im == 0.0 && v.re < 0.0 { Err("Math ERROR".into()) } else { Ok(v.sqrt()) } }
-            Some(Tok::Sym('∛')) => { let a = self.args()?; Ok(Cx::r(a[0].re.cbrt())) }
+            Some(Tok::Sym('√')) => {
+                let a = self.args()?;
+                let v = a[0].scalar()?;
+                if !self.ctx.complex && v.im == 0.0 && v.re < 0.0 {
+                    Err("Math ERROR".into())
+                } else { Ok(Value::Scalar(v.sqrt())) }
+            }
+            Some(Tok::Sym('∛')) => { let a = self.args()?; Ok(Value::Scalar(Cx::r(a[0].scalar()?.re.cbrt()))) }
             Some(Tok::Ident(name)) => self.ident(&name),
             _ => Err("Syntax ERROR".into()),
         }
     }
-    fn ident(&mut self, name: &str) -> Result<Cx, String> {
+    fn ident(&mut self, name: &str) -> Result<Value, String> {
         let ang = self.ctx.angle;
         match name {
-            "π" => return Ok(Cx::r(std::f64::consts::PI)),
-            "e" => return Ok(Cx::r(std::f64::consts::E)),
-            "i" => return Ok(Cx { re: 0.0, im: 1.0 }),
+            "π" => return Ok(Value::Scalar(Cx::r(std::f64::consts::PI))),
+            "e" => return Ok(Value::Scalar(Cx::r(std::f64::consts::E))),
+            "i" => return Ok(Value::Scalar(Cx { re: 0.0, im: 1.0 })),
             "Ans" | "PreAns" | "A" | "B" | "C" | "D" | "E" | "F" | "M" | "X" | "Y" => {
-                return Ok((self.ctx.vars)(name.chars().next().unwrap()));
+                return Ok(Value::Scalar((self.ctx.vars)(name.chars().next().unwrap())));
+            }
+            "MatA" | "MatB" | "MatC" | "MatAns" => {
+                let idx = match name { "MatA" => 0, "MatB" => 1, "MatC" => 2, _ => 3 };
+                let m = &self.ctx.matrices[idx];
+                if m.is_empty() { return Err("Dimension ERROR".into()); }
+                return Ok(Value::Matrix(m.clone()));
+            }
+            "VctA" | "VctB" | "VctC" | "VctAns" => {
+                let idx = match name { "VctA" => 0, "VctB" => 1, "VctC" => 2, _ => 3 };
+                let v = &self.ctx.vectors[idx];
+                if v.is_empty() { return Err("Dimension ERROR".into()); }
+                return Ok(Value::Vector(v.clone()));
             }
             _ => {}
         }
@@ -226,13 +458,39 @@ impl<'a> P<'a> {
         if name == "log" && self.peek() == Some(&Tok::Sym('_')) {
             self.pos += 1;
             self.expect_sym('[')?;
-            let base = self.expr()?;
+            let base = self.expr()?.scalar()?;
             self.expect_sym(']')?;
             let a = self.args()?;
-            return Ok(Cx::r(a[0].re.ln() / base.re.ln()));
+            return Ok(Value::Scalar(Cx::r(a[0].scalar()?.re.ln() / base.re.ln())));
         }
         let a = self.args()?;
-        let x = a.get(0).copied().unwrap_or(Cx::r(0.0));
+        // Matrix/vector functions take a non-scalar argument.
+        match name {
+            "det" => return match a.into_iter().next() {
+                Some(Value::Matrix(m)) => Ok(Value::Scalar(Cx::r(matrix_det(&m)?))),
+                _ => Err("Math ERROR".into()),
+            },
+            "Trn" => return match a.into_iter().next() {
+                Some(Value::Matrix(m)) => Ok(Value::Matrix(
+                    (0..m.first().map_or(0, |r| r.len()))
+                        .map(|j| m.iter().map(|r| r[j]).collect()).collect())),
+                _ => Err("Math ERROR".into()),
+            },
+            "Abs" => return match a.into_iter().next() {
+                Some(Value::Scalar(x)) => Ok(Value::Scalar(Cx::r(x.abs()))),
+                // Abs(vector) is its magnitude; Abs(matrix) is elementwise.
+                Some(Value::Vector(v)) =>
+                    Ok(Value::Scalar(Cx::r(v.iter().map(|x| x * x).sum::<f64>().sqrt()))),
+                Some(Value::Matrix(m)) => Ok(Value::Matrix(
+                    m.iter().map(|r| r.iter().map(|x| x.abs()).collect()).collect())),
+                None => Err("Syntax ERROR".into()),
+            },
+            _ => {}
+        }
+        let scalar_arg = |i: usize| -> Result<Cx, String> {
+            a.get(i).map(|v| v.scalar()).transpose().map(|v| v.unwrap_or(Cx::r(0.0)))
+        };
+        let x = scalar_arg(0)?;
         let r = x.re;
         let v = match name {
             "sin" => (ang.to_rad(r)).sin(),
@@ -245,22 +503,21 @@ impl<'a> P<'a> {
             "asinh" => r.asinh(), "acosh" => r.acosh(), "atanh" => r.atanh(),
             "log" => { if r <= 0.0 { return Err("Math ERROR".into()); } r.log10() }
             "ln" => { if r <= 0.0 { return Err("Math ERROR".into()); } r.ln() }
-            "Abs" => x.abs(),
             "arg" => ang.from_rad(x.arg()),
-            "Conjg" => return Ok(Cx { re: x.re, im: -x.im }),
+            "Conjg" => return Ok(Value::Scalar(Cx { re: x.re, im: -x.im })),
             "Int" => r.trunc(),
             "Intg" => r.floor(),
             "Rnd" => match self.ctx.fix { Some(f) => { let m = 10f64.powi(f); (r * m).round() / m } None => (r * 1e10).round() / 1e10 },
-            "GCD" => gcd(a[0].re as i64, a[1].re as i64) as f64,
-            "LCM" => { let (p, q) = (a[0].re as i64, a[1].re as i64); (p / gcd(p, q) * q).abs() as f64 }
-            "Pol" => { let (p, q) = (a[0].re, a[1].re); return Ok(Cx { re: p.hypot(q), im: ang.from_rad(q.atan2(p)) }); }
-            "Rec" => { let t = ang.to_rad(a[1].re); return Ok(Cx { re: a[0].re * t.cos(), im: a[0].re * t.sin() }); }
+            "GCD" => gcd(scalar_arg(0)?.re as i64, scalar_arg(1)?.re as i64) as f64,
+            "LCM" => { let (p, q) = (scalar_arg(0)?.re as i64, scalar_arg(1)?.re as i64); (p / gcd(p, q) * q).abs() as f64 }
+            "Pol" => { let (p, q) = (scalar_arg(0)?.re, scalar_arg(1)?.re); return Ok(Value::Scalar(Cx { re: p.hypot(q), im: ang.from_rad(q.atan2(p)) })); }
+            "Rec" => { let t = ang.to_rad(scalar_arg(1)?.re); return Ok(Value::Scalar(Cx { re: scalar_arg(0)?.re * t.cos(), im: scalar_arg(0)?.re * t.sin() })); }
             "Ran" => pseudo_random(),
-            "RanInt" => { let (lo, hi) = (a[0].re as i64, a[1].re as i64); (lo + (pseudo_random() * ((hi - lo + 1) as f64)) as i64) as f64 }
+            "RanInt" => { let (lo, hi) = (scalar_arg(0)?.re as i64, scalar_arg(1)?.re as i64); (lo + (pseudo_random() * ((hi - lo + 1) as f64)) as i64) as f64 }
             _ => return Err("Syntax ERROR".into()),
         };
         if !v.is_finite() { return Err("Math ERROR".into()); }
-        Ok(Cx::r(v))
+        Ok(Value::Scalar(Cx::r(v)))
     }
 }
 
@@ -286,7 +543,7 @@ fn npr(n: f64, r: f64) -> Result<f64, String> {
 }
 pub fn gcd(mut a: i64, mut b: i64) -> i64 { a = a.abs(); b = b.abs(); while b != 0 { let t = b; b = a % b; a = t; } a }
 
-pub fn evaluate(text: &str, ctx: &Ctx) -> Result<Cx, String> {
+pub fn evaluate_value(text: &str, ctx: &Ctx) -> Result<Value, String> {
     // Calculus templates are expanded by the state layer into numeric
     // calls before reaching here; plain expressions parse directly.
     let toks = tokenize(text)?;
@@ -294,9 +551,23 @@ pub fn evaluate(text: &str, ctx: &Ctx) -> Result<Cx, String> {
     let mut p = P { toks, pos: 0, ctx };
     let v = p.expr()?;
     if p.pos != p.toks.len() { return Err("Syntax ERROR".into()); }
-    if !v.re.is_finite() || !v.im.is_finite() { return Err("Math ERROR".into()); }
-    if v.re.abs() >= 1e100 || (v.re != 0.0 && v.re.abs() < 1e-99) { /* underflow to 0 handled by display */ }
+    if !v.is_finite() { return Err("Math ERROR".into()); }
+    // Snap floating-point dust in matrix/vector elements (e.g. the
+    // off-diagonal of MatA^-1×MatA) to exactly zero for display.
+    let clean = |x: &mut f64| if x.abs() < 1e-12 { *x = 0.0; };
+    let mut v = v;
+    match &mut v {
+        Value::Matrix(m) => m.iter_mut().flatten().for_each(clean),
+        Value::Vector(v) => v.iter_mut().for_each(clean),
+        Value::Scalar(_) => {}
+    }
     Ok(v)
+}
+
+/// Scalar-only evaluation for contexts that need a number (prompts,
+/// calculus templates, SOLVE/CALC): a matrix/vector result is an error.
+pub fn evaluate(text: &str, ctx: &Ctx) -> Result<Cx, String> {
+    evaluate_value(text, ctx)?.scalar()
 }
 
 /* ── Exact rational / surd / pi forms ─────────────────────────────── */
@@ -777,7 +1048,9 @@ mod tests {
     #[test]
     fn recurring_literal_values() {
         let ctx_vars = |_: char| Cx::r(0.0);
-        let ctx = Ctx { angle: Angle::Deg, vars: &ctx_vars, complex: false, fix: None };
+        let mats: [Vec<Vec<f64>>; 4] = Default::default();
+        let vecs: [Vec<f64>; 4] = Default::default();
+        let ctx = Ctx { angle: Angle::Deg, vars: &ctx_vars, complex: false, fix: None, matrices: &mats, vectors: &vecs };
         assert!((evaluate("0.‾90", &ctx).unwrap().re - 10.0 / 11.0).abs() < 1e-15);
         assert!((evaluate("12.‾312", &ctx).unwrap().re - (12.0 + 312.0 / 999.0)).abs() < 1e-12);
         // period over 14 digits is terminating, exactly as typed

@@ -143,4 +143,137 @@ mod parity_tests {
         c.press(71);
         assert!(c.render().iter().any(|b| *b != 0));
     }
+    fn mat_calc() -> Calc {
+        let mut c = Calc::new();
+        c.set_matrix(0, vec![vec![2.0, 1.0], vec![1.0, 1.0]]); // MatA
+        c.set_matrix(1, vec![vec![2.0, 1.0], vec![1.0, 2.0]]); // MatB
+        c
+    }
+    #[test] fn matrix_expression_algebra() {
+        let c = mat_calc();
+        let ev = |s: &str| c.eval_text(s).unwrap();
+        assert_eq!(ev("MatA+MatB"), "[4 2; 2 3]");
+        assert_eq!(ev("MatA-MatB"), "[0 0; 0 -1]");
+        assert_eq!(ev("MatA×MatB"), "[5 4; 3 3]");
+        assert_eq!(ev("(MatA)(MatB)"), "[5 4; 3 3]");
+        assert_eq!(ev("3×MatA"), "[6 3; 3 3]");
+        assert_eq!(ev("MatA×3"), "[6 3; 3 3]");
+        assert_eq!(ev("2MatA"), "[4 2; 2 2]");
+        assert_eq!(ev("(1+2)×MatA"), "[6 3; 3 3]");
+        assert_eq!(ev("MatA÷2"), "[1 0.5; 0.5 0.5]");
+        assert_eq!(ev("-MatA"), "[-2 -1; -1 -1]");
+        assert_eq!(ev("det(MatA)"), "1");
+        assert_eq!(ev("det(MatA+MatB)"), "8");
+        assert_eq!(ev("2×det(MatB)+1"), "7");
+        assert_eq!(ev("MatA^-1"), "[1 -1; -1 2]");
+        assert_eq!(ev("det(MatA^-1)"), "1");
+        assert_eq!(ev("MatA^-1×MatB"), "[1 -1; 0 3]");
+        assert_eq!(ev("(MatA+MatB)^-1"), "[0.375 -0.25; -0.25 0.5]");
+        assert_eq!(ev("MatA²"), "[5 3; 3 2]");
+        assert_eq!(ev("MatA³"), "[13 8; 8 5]");
+        assert_eq!(ev("Trn(MatA)"), "[2 1; 1 1]");
+        assert_eq!(ev("Abs(-3)"), "3");
+    }
+    #[test] fn matrix_larger_and_rectangular_dims() {
+        let mut c = mat_calc();
+        // 3×3 determinant and inverse round-trip.
+        c.set_matrix(0, vec![vec![2.0, 1.0, 3.0], vec![1.0, 0.0, 2.0], vec![3.0, 2.0, 1.0]]);
+        assert_eq!(c.eval_text("det(MatA)").unwrap(), "3");
+        assert_eq!(c.eval_text("MatA^-1×MatA").unwrap(), "[1 0 0; 0 1 0; 0 0 1]");
+        assert_eq!(c.eval_text("MatA+MatA").unwrap(), "[4 2 6; 2 0 4; 6 4 2]");
+        // Rectangular: transpose, compatible product, elementwise Abs.
+        c.set_matrix(0, vec![vec![2.0, 1.0], vec![1.0, 1.0]]);
+        c.set_matrix(2, vec![vec![1.0, 2.0, 3.0], vec![4.0, 5.0, 6.0]]); // MatC 2×3
+        assert_eq!(c.eval_text("Trn(MatC)").unwrap(), "[1 4; 2 5; 3 6]");
+        assert_eq!(c.eval_text("MatA×MatC").unwrap(), "[6 9 12; 5 7 9]");
+        assert_eq!(c.eval_text("MatC×Trn(MatC)").unwrap(), "[14 32; 32 77]");
+        c.set_matrix(2, vec![vec![-1.0, 2.0], vec![-3.0, 4.0]]);
+        assert_eq!(c.eval_text("Abs(MatC)").unwrap(), "[1 2; 3 4]");
+        // Column vector as a 3×1 matrix: MatA^-1×MatB solves a system.
+        c.set_matrix(1, vec![vec![3.0], vec![2.0]]);
+        assert_eq!(c.eval_text("MatA^-1×MatB").unwrap(), "[1; 1]");
+    }
+    #[test] fn matrix_errors() {
+        let mut c = mat_calc();
+        assert_eq!(c.eval_text("MatC").unwrap_err(), "Dimension ERROR"); // undefined
+        assert_eq!(c.eval_text("MatAns").unwrap_err(), "Dimension ERROR");
+        c.set_matrix(2, vec![vec![1.0, 2.0, 3.0], vec![4.0, 5.0, 6.0]]);
+        assert_eq!(c.eval_text("MatA+MatC").unwrap_err(), "Dimension ERROR");
+        assert_eq!(c.eval_text("MatC×MatA").unwrap_err(), "Dimension ERROR");
+        assert_eq!(c.eval_text("det(MatC)").unwrap_err(), "Dimension ERROR");
+        assert_eq!(c.eval_text("MatC^-1").unwrap_err(), "Dimension ERROR");
+        assert_eq!(c.eval_text("MatA+1").unwrap_err(), "Math ERROR");
+        assert_eq!(c.eval_text("1÷MatA").unwrap_err(), "Math ERROR");
+        c.set_matrix(2, vec![vec![1.0, 2.0], vec![2.0, 4.0]]); // singular
+        assert_eq!(c.eval_text("det(MatC)").unwrap(), "0");
+        assert_eq!(c.eval_text("MatC^-1").unwrap_err(), "Math ERROR");
+    }
+    #[test] fn vector_expression_algebra() {
+        let mut c = Calc::new();
+        c.set_vector(0, vec![1.0, 2.0]); // VctA
+        c.set_vector(1, vec![3.0, 4.0]); // VctB
+        c.set_vector(2, vec![2.0, -1.0, 2.0]); // VctC
+        let ev = |s: &str| c.eval_text(s).unwrap();
+        assert_eq!(ev("VctA+VctB"), "(4, 6)");
+        assert_eq!(ev("3×VctA-VctB"), "(0, 2)");
+        assert_eq!(ev("2VctA"), "(2, 4)");
+        assert_eq!(ev("VctA÷2"), "(0.5, 1)");
+        assert_eq!(ev("-VctA"), "(-1, -2)");
+        assert_eq!(ev("VctA·VctB"), "11");
+        assert_eq!(ev("VctA Dot VctB"), "11");
+        assert_eq!(ev("(VctA·VctB)×2"), "22");
+        assert_eq!(ev("VctA×VctB"), "(0, 0, -2)");
+        assert_eq!(ev("Abs(VctC)"), "3");
+        assert_eq!(ev("Abs(VctA)"), "2.236067977");
+        // 3-dimensional dot/cross.
+        c.set_vector(0, vec![1.0, 2.0, 3.0]);
+        c.set_vector(1, vec![4.0, 5.0, 6.0]);
+        assert_eq!(c.eval_text("VctA·VctB").unwrap(), "32");
+        assert_eq!(c.eval_text("VctA×VctB").unwrap(), "(-3, 6, -3)");
+        assert_eq!(c.eval_text("VctA+VctC").unwrap(), "(3, 1, 5)");
+        // Errors.
+        c.set_vector(1, vec![3.0, 4.0]);
+        assert_eq!(c.eval_text("VctA·VctB").unwrap_err(), "Dimension ERROR");
+        assert_eq!(c.eval_text("VctA×VctB").unwrap_err(), "Dimension ERROR");
+        assert_eq!(c.eval_text("VctA+1").unwrap_err(), "Math ERROR");
+        assert_eq!(Calc::new().eval_text("VctA").unwrap_err(), "Dimension ERROR");
+    }
+    #[test] fn matrix_mode_key_flow() {
+        // MODE 6 (MATRIX), MatA, 2×2, elements; SHIFT+4 Data MatB 2×2;
+        // AC, MatA×MatB=, then +MatA continues from MatAns, det wraps it.
+        let mut c = Calc::new();
+        let press = |c: &mut Calc, codes: &[u32]| for &k in codes { c.press(k); };
+        press(&mut c, &[71, 33, 0, 17]); // MODE MATRIX, MatA, 2×2
+        press(&mut c, &[16, 96, 0, 96, 0, 96, 0, 96]); // 2=1=1=1=
+        assert_eq!(c.result_text(), "[2 1; 1 1]");
+        press(&mut c, &[7, 1, 16, 16, 17]); // SHIFT+4, Data, MatB, 2×2
+        press(&mut c, &[16, 96, 0, 96, 0, 96, 16, 96]); // 2=1=1=2=
+        press(&mut c, &[66]); // AC
+        press(&mut c, &[7, 1, 32, 49, 7, 1, 1, 96]); // MatA × MatB =
+        assert_eq!(c.result_text(), "[5 4; 3 3]");
+        press(&mut c, &[48, 7, 1, 32, 96]); // + MatA = (MatAns continuation)
+        assert_eq!(c.result_text(), "[7 5; 4 4]");
+        press(&mut c, &[7, 1, 2, 51, 96]); // SHIFT+4 det, ) = -> det(MatAns)
+        assert_eq!(c.result_text(), "8");
+        press(&mut c, &[7, 1, 32, 70, 96]); // MatA x^-1 =
+        assert_eq!(c.result_text(), "[1 -1; -1 2]");
+    }
+    #[test] fn vector_mode_key_flow() {
+        // MODE 8 (VECTOR), VctA 2-dim (1,2); SHIFT+5 Data VctB (3,4);
+        // AC, VctA+VctB=, Dot continuation VctAns·VctB=.
+        let mut c = Calc::new();
+        let press = |c: &mut Calc, codes: &[u32]| for &k in codes { c.press(k); };
+        press(&mut c, &[71, 18, 0, 16]); // MODE VECTOR, VctA, dim 2
+        press(&mut c, &[0, 96, 16, 96]); // 1=2=
+        assert_eq!(c.result_text(), "(1, 2)");
+        press(&mut c, &[7, 17, 16, 16, 16]); // SHIFT+5, Data, VctB, dim 2
+        press(&mut c, &[32, 96, 1, 96]); // 3=4=
+        press(&mut c, &[66]); // AC
+        press(&mut c, &[7, 17, 32, 48, 7, 17, 1, 96]); // VctA + VctB =
+        assert_eq!(c.result_text(), "(4, 6)");
+        press(&mut c, &[7, 17, 2, 7, 17, 1, 96]); // Dot VctB = (VctAns·VctB)
+        assert_eq!(c.result_text(), "36");
+        press(&mut c, &[7, 17, 32, 49, 7, 17, 1, 96]); // VctA × VctB =
+        assert_eq!(c.result_text(), "(0, 0, -2)");
+    }
 }
