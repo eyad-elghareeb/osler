@@ -16,6 +16,7 @@
 
 export const CALCULATOR_PLUGIN_ID = "osler.calculator";
 export const CALCULATOR_WASM_URL = "/assets/calculator/fx991es-cleanroom.wasm";
+export const CALCULATOR_ROM_WASM_URL = "/assets/calculator/fx991es-core.wasm";
 // Versioned filename: static assets are cached for a day (stale for a
 // week), so a same-URL artwork fix never reached devices that had the
 // old body cached — Eyad kept seeing the pre-fix corner wedges after
@@ -24,7 +25,11 @@ export const CALCULATOR_BODY_URL = "/assets/calculator/body-v2.png";
 
 export type CalculatorCopyFormat = "result" | "expression";
 
+export type CalculatorEngineMode = "wasm" | "rom";
+
 export interface CalculatorSettings {
+  /** Clean-room WASM by default; "rom" runs the student's own firmware. */
+  engine: CalculatorEngineMode;
   /** Emulation speed multiplier; 32 is the settled default. */
   speed: 1 | 4 | 8 | 32;
   haptic: boolean;
@@ -32,6 +37,7 @@ export interface CalculatorSettings {
 }
 
 export const CALCULATOR_DEFAULTS: CalculatorSettings = {
+  engine: "wasm",
   speed: 32,
   haptic: true,
   copyFormat: "result",
@@ -48,6 +54,7 @@ export function calculatorSettings(
     ? (speedNum as CalculatorSettings["speed"])
     : CALCULATOR_DEFAULTS.speed;
   return {
+    engine: src.engine === "rom" ? "rom" : "wasm",
     speed,
     haptic: src.haptic !== false,
     copyFormat: src.copyFormat === "expression" ? "expression" : "result",
@@ -126,6 +133,15 @@ async function firmwareTx<T>(
     });
   } finally {
     db.close();
+  }
+}
+
+export async function loadStoredFirmware(): Promise<Uint8Array | null> {
+  try {
+    const value = await firmwareTx<Uint8Array | undefined>("readonly", (s) => s.get(FIRMWARE_KEY));
+    return value instanceof Uint8Array ? value : null;
+  } catch {
+    return null;
   }
 }
 
@@ -241,14 +257,17 @@ export const CALCULATOR_STATUS: ReadonlyArray<readonly [string, number, number]>
 
 interface CoreExports {
   memory: WebAssembly.Memory;
+  fx_rom_ptr?: () => number;
   fx_init(): number;
   fx_run(instructions: number): void;
   fx_press_code(code: number): void;
   fx_reset(): void;
   fx_screen_ptr(): number;
   fx_screen_len(): number;
-  fx_result_ptr(): number;
-  fx_result_len(): number;
+  fx_result_ptr?: () => number;
+  fx_result_len?: () => number;
+  fx_ram_ptr?: () => number;
+  fx_ram_len?: () => number;
 }
 
 export type CalculatorEngineState = "idle" | "loading" | "ready" | "no-firmware" | "error";
@@ -330,6 +349,7 @@ export class CalculatorDisplayStabilizer {
 
 class CalculatorEngine {
   state: CalculatorEngineState = "idle";
+  mode: CalculatorEngineMode = "wasm";
   firmware: FirmwareInfo | null = null;
   speed: number = CALCULATOR_DEFAULTS.speed;
 
@@ -371,14 +391,39 @@ class CalculatorEngine {
     };
   }
 
+  /** Settings chose the engine; WASM is the default, ROM is opt-in. */
+  setEngine(mode: CalculatorEngineMode): void {
+    if (mode === this.mode && this.state !== "idle") return;
+    this.mode = mode;
+    this.generation += 1;
+    this.ex = null;
+    this.queue = [];
+    this.state = "idle";
+    this.stabilizer.reset();
+    if (this.surfaces > 0) void this.boot();
+    this.emit();
+  }
+
   private boot(): Promise<void> {
-    if (this.state === "ready" || this.state === "no-firmware") return Promise.resolve();
+    if (this.state === "ready") return Promise.resolve();
+    if (this.state === "no-firmware" && this.mode === "rom") return Promise.resolve();
     if (!this.booting) {
       const generation = this.generation;
       this.state = "loading";
       this.booting = (async () => {
         try {
-          await this.startCleanRoom(generation);
+          if (this.mode === "rom") {
+            const rom = await loadStoredFirmware();
+            if (generation !== this.generation) return;
+            const verdict = rom ? inspectFirmware(rom) : null;
+            if (!rom || !verdict?.ok) {
+              this.state = "no-firmware";
+              return;
+            }
+            await this.startWithRom(rom, verdict.info, generation);
+          } else {
+            await this.startCleanRoom(generation);
+          }
         } catch {
           if (generation === this.generation) this.state = "error";
         } finally {
@@ -401,7 +446,9 @@ class CalculatorEngine {
 
   private async instantiate(): Promise<CoreExports> {
     if (this.ex) return this.ex;
-    const response = await fetch(CALCULATOR_WASM_URL);
+    const response = await fetch(
+      this.mode === "rom" ? CALCULATOR_ROM_WASM_URL : CALCULATOR_WASM_URL,
+    );
     if (!response.ok) throw new Error(`calculator core ${response.status}`);
     const bytes = await response.arrayBuffer();
     const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), {});
@@ -420,22 +467,48 @@ class CalculatorEngine {
     this.state = "ready";
   }
 
-  /** Settings supplied a new firmware file: validate, boot, then store
-   *  only once the core accepts it. */
+  private async startWithRom(
+    rom: Uint8Array,
+    info: FirmwareInfo,
+    generation = this.generation,
+  ): Promise<void> {
+    const ex = await this.instantiate();
+    if (generation !== this.generation) return;
+    if (!ex.fx_rom_ptr) throw new Error("ROM core missing fx_rom_ptr");
+    new Uint8Array(ex.memory.buffer).set(rom, ex.fx_rom_ptr());
+    if (ex.fx_init() !== info.code) throw new Error("core rejected firmware");
+    this.firmware = info;
+    this.queue = [];
+    this.instructions = 0;
+    this.dispatchedAt = -KEY_GAP;
+    ex.fx_run(1000000);
+    this.instructions += 1000000;
+    this.stabilizer.reset();
+    this.stabilize(performance.now());
+    this.state = "ready";
+  }
+
+  /** Settings supplied a new firmware file: validate and store it in
+   *  this browser only. It runs only when the student selects the ROM
+   *  engine; the clean-room WASM stays the default. */
   async offerFirmware(bytes: Uint8Array): Promise<FirmwareVerdict> {
     const verdict = inspectFirmware(bytes);
     if (!verdict.ok) return verdict;
-    const generation = ++this.generation;
-    this.state = "loading";
-    this.emit();
     try {
-      await this.startCleanRoom(generation);
-      if (generation !== this.generation) return verdict;
       await storeFirmware(bytes);
     } catch {
-      if (generation === this.generation) this.state = "error";
-      this.emit();
       return { ok: false, reason: "stamp", stamp: verdict.info.stamp };
+    }
+    if (this.mode === "rom") {
+      const generation = ++this.generation;
+      this.ex = null;
+      this.state = "loading";
+      this.emit();
+      try {
+        await this.startWithRom(bytes, verdict.info, generation);
+      } catch {
+        if (generation === this.generation) this.state = "error";
+      }
     }
     this.emit();
     return verdict;
@@ -444,7 +517,8 @@ class CalculatorEngine {
   /** Firmware removed in settings / uninstall: back to no-firmware. */
   forget(): void {
     this.generation += 1;
-    this.state = "no-firmware";
+    this.ex = null;
+    this.state = this.mode === "rom" ? "no-firmware" : "idle";
     this.firmware = null;
     this.queue = [];
     this.stabilizer.reset();
@@ -453,6 +527,17 @@ class CalculatorEngine {
 
   press(code: number): void {
     if (this.state !== "ready" || !this.ex) return;
+    if (this.mode === "rom") {
+      if (code === 0xff) {
+        try { this.ex.fx_reset(); } catch { this.trap(); }
+        this.queue = [];
+        return;
+      }
+      if (this.queue.length > 32) return;
+      this.queue.push(code);
+      this.pump();
+      return;
+    }
     try {
       if (code === 0xff) this.ex.fx_reset();
       else this.ex.fx_press_code(code);
@@ -465,7 +550,7 @@ class CalculatorEngine {
   }
 
   resultText(): string {
-    if (!this.ex || this.state !== "ready") return "";
+    if (!this.ex?.fx_result_len || !this.ex.fx_result_ptr || this.state !== "ready") return "";
     const len = this.ex.fx_result_len();
     const bytes = new Uint8Array(this.ex.memory.buffer, this.ex.fx_result_ptr(), len);
     return new TextDecoder().decode(bytes);
@@ -514,7 +599,32 @@ class CalculatorEngine {
       const dt = Math.min(now - this.last, 120);
       this.last = now;
       if (this.state !== "ready" || !this.ex) return;
-      this.stabilize(now);
+      if (this.mode === "rom") {
+        this.acc += (dt * BASE_IPS * this.speed) / 1000;
+        let budget = Math.floor(this.acc);
+        this.acc -= budget;
+        const deadline = performance.now() + 12;
+        while (budget > 0) {
+          this.pump();
+          const slice = Math.min(budget, 7000);
+          try {
+            this.ex.fx_run(slice);
+          } catch {
+            this.trap();
+            return;
+          }
+          this.instructions += slice;
+          this.stabilize(now);
+          budget -= slice;
+          if (performance.now() > deadline) {
+            this.acc = 0;
+            break;
+          }
+        }
+        this.pump();
+      } else {
+        this.stabilize(now);
+      }
       this.emit();
     };
     this.raf = requestAnimationFrame(frame);
@@ -527,7 +637,10 @@ class CalculatorEngine {
   }
 
   /** Raw calculator RAM (Ans / variables), for copy-result extraction. */
-  ramView(): Uint8Array | null { return null; }
+  ramView(): Uint8Array | null {
+    if (this.mode !== "rom" || !this.ex?.fx_ram_ptr || !this.ex.fx_ram_len || this.state !== "ready") return null;
+    return new Uint8Array(this.ex.memory.buffer, this.ex.fx_ram_ptr(), this.ex.fx_ram_len());
+  }
 }
 
 let engine: CalculatorEngine | null = null;
