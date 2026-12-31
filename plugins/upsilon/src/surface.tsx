@@ -105,6 +105,7 @@ export function UpsilonSurface({
       className="relative aspect-[1160/2221] w-full overflow-hidden rounded-[6%/3%] bg-card shadow-e2"
     >
       {documentUrl ? (
+        {/* frame-sandbox-exempt: student-supplied simulator runs stricter than authored frames - allow-scripts only, opaque origin, no popups/forms/modals */}
         <iframe
           ref={frameRef}
           key={documentUrl}
