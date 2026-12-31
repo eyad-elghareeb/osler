@@ -22,18 +22,21 @@ enum Screen {
     Menu { title: String, items: Vec<String>, kind: MenuKind },
     Prompt { label: String, input: String, kind: PromptKind },
     List { title: String, lines: Vec<String>, scroll: usize },
+    /// The STAT data editor grid (x / y / FREQ columns). Cursor,
+    /// scroll and the uncommitted cell input live on `Calc` so the
+    /// editor can be re-entered with its data and place intact.
+    StatEditor,
     Error(String),
 }
 #[derive(Clone, Debug, PartialEq)]
-enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupTable, SetupFix, SetupSci, SetupNorm, SetupCmplx, CmplxMenu, Clr, Const, Conv, StatType, StatMenu, StatSum, StatVar, StatReg, StatMinMax, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType, VerifyRel, VerifyOp }
+enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupTable, SetupFix, SetupSci, SetupNorm, SetupCmplx, CmplxMenu, Clr, Const, Conv, StatType, StatMenu, StatMenuEditor, StatEdit, StatSum, StatVar, StatReg, StatMinMax, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType, VerifyRel, VerifyOp }
 /// Which form of the current result is on display; S⇔D cycles through
 /// the forms that exist for the value (exact, recurring, decimal).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ResultForm { Exact, Recurring, Decimal }
 #[derive(Clone, Debug)]
 enum PromptKind {
-    /// STAT data entry stage: 'x', 'y' or 'f' (frequency).
-    StatData(char), EqnCoeff, MatrixEntry, VectorEntry,
+    EqnCoeff, MatrixEntry, VectorEntry,
     /// TABLE function entry: 'f' or 'g'.
     TableFunc(char), TableStart, TableEnd, TableStep,
     SolveGuess, CalcVar(char), IneqCoeff, DistParam,
@@ -93,9 +96,23 @@ pub struct Calc {
     screen: Screen,
     // mode data
     stat_kind: StatType,
-    stat_rows: Vec<StatRow>,
-    /// (x, y) of the row currently being entered, before its frequency.
-    stat_pending: (f64, f64),
+    /// STAT editor grid, one `[x, y, freq]` triple per line. A cell
+    /// is `None` until entered; a line counts as data once any of
+    /// its cells is entered, with the manual's defaults for the
+    /// rest (x/y 0, FREQ 1). Lines past the end of this vec are the
+    /// editor's blank lines, up to the row limit.
+    stat_cells: Vec<[Option<f64>; 3]>,
+    /// Editor cursor: (line, column index into `stat_columns`).
+    stat_cursor: (usize, usize),
+    /// First visible editor line (the grid shows three).
+    stat_scroll: usize,
+    /// Expression typed into the cursor cell but not yet committed
+    /// with `=`; typing replaces the cell, it does not append to it.
+    stat_input: String,
+    /// A menu / setup / error screen was opened from the editor, so
+    /// cancelling it returns to the editor instead of the STAT
+    /// calculation screen.
+    stat_return_editor: bool,
     stat_freq: bool,
     eqn_kind: usize,
     eqn_coeffs: Vec<f64>,
@@ -148,7 +165,8 @@ impl Calc {
             angle: Angle::Deg, fix: None, sci: None, norm2: false, mixed: false, math_io: true,
             eng: 0, ans: Cx::r(0.0), pre_ans: Cx::r(0.0), vars: [Cx::r(0.0); 9],
             history: Vec::new(), hist_pos: None, screen: Screen::Expr,
-            stat_kind: StatType::OneVar, stat_rows: Vec::new(), stat_pending: (0.0, 0.0), stat_freq: false,
+            stat_kind: StatType::OneVar, stat_cells: Vec::new(), stat_cursor: (0, 0),
+            stat_scroll: 0, stat_input: String::new(), stat_return_editor: false, stat_freq: false,
             eqn_kind: 0, eqn_coeffs: Vec::new(),
             matrices: [Vec::new(), Vec::new(), Vec::new()],
             mat_ans: Vec::new(),
@@ -170,6 +188,8 @@ impl Calc {
         // its lines, not as the typed expression or nothing.
         match &self.screen {
             Screen::Error(e) => return e.clone(),
+            // The editor grid is the display while it is open.
+            Screen::StatEditor => return self.display_lines().join("\n"),
             Screen::List { lines, .. } => {
                 let joined = lines.join("\n");
                 // DIST stores its single line as the scalar result
@@ -391,6 +411,47 @@ impl Calc {
         let ctx = Ctx { angle: self.angle, vars: &vars, complex: self.mode == Mode::Cmplx, fix: self.fix, matrices: &mats, vectors: &vecs, rng: &self.rng };
         evaluate_value(&expanded, &ctx)
     }
+    /// Editor columns as `[x, y, freq]` cell indices, in display
+    /// order: x alone, x+FREQ for 1-VAR with the frequency column
+    /// on, x+y for paired types, x+y+FREQ for paired with FREQ on.
+    fn stat_columns(&self) -> &'static [usize] {
+        match (self.stat_kind.is_paired(), self.stat_freq) {
+            (false, false) => &[0],
+            (false, true) => &[0, 2],
+            (true, false) => &[0, 1],
+            (true, true) => &[0, 1, 2],
+        }
+    }
+    /// Editor lines the manual provides: 80 for an x column only,
+    /// 40 for x+FREQ or x+y, 26 for x+y+FREQ.
+    fn stat_limit(&self) -> usize {
+        match self.stat_columns().len() {
+            1 => 80,
+            2 => 40,
+            _ => 26,
+        }
+    }
+    /// The entered data as calculation rows. A line counts once any
+    /// of its cells was entered (or it was inserted as a line);
+    /// unentered cells take the defaults the editor shows for such
+    /// a line: y 0 while its x column is being filled, FREQ 1.
+    fn stat_data_rows(&self) -> Vec<StatRow> {
+        let paired = self.stat_kind.is_paired();
+        self.stat_cells.iter()
+            .filter(|cells| cells.iter().any(Option::is_some))
+            .map(|cells| StatRow::new(
+                cells[0].unwrap_or(0.0),
+                if paired { cells[1].unwrap_or(0.0) } else { 0.0 },
+                if self.stat_freq { cells[2].unwrap_or(1.0) } else { 1.0 },
+            ))
+            .collect()
+    }
+    fn stat_clear_data(&mut self) {
+        self.stat_cells.clear();
+        self.stat_cursor = (0, 0);
+        self.stat_scroll = 0;
+        self.stat_input.clear();
+    }
     /// Expand STAT tokens inserted from the SHIFT+1 menus into numbers.
     ///
     /// Sum/Var/MinMax/Reg tokens (Σx, x̄, σx, minX, RegA, r, n, ...)
@@ -413,6 +474,7 @@ impl Calc {
         if !has_postfix && !has_token {
             return Ok(text.to_string());
         }
+        let rows = self.stat_data_rows();
         let mut s = text.to_string();
         // Postfix estimates first: their operand may itself be a token.
         loop {
@@ -422,7 +484,7 @@ impl Calc {
             let Some((pos, token)) = found else { break };
             let start = postfix_operand_start(&s, pos).ok_or("Syntax ERROR")?;
             let operand = self.evaluate(&s[start..pos])?.re;
-            let reg = regress(self.stat_kind, &self.stat_rows)?;
+            let reg = regress(self.stat_kind, &rows)?;
             let value = if token.starts_with('ŷ') || token.starts_with("yhat") {
                 reg.estimate_y(operand)?
             } else if token.ends_with('2') {
@@ -436,9 +498,9 @@ impl Calc {
             && !standalone_token(&s, "n") && !standalone_token(&s, "r") {
             return Ok(s);
         }
-        let summary = summarize(self.stat_kind, &self.stat_rows)?;
+        let summary = summarize(self.stat_kind, &rows)?;
         let paired = self.stat_kind.is_paired();
-        let reg = if paired { Some(regress(self.stat_kind, &self.stat_rows)) } else { None };
+        let reg = if paired { Some(regress(self.stat_kind, &rows)) } else { None };
         let reg_value = |pick: &dyn Fn(&crate::stat::Regression) -> Option<f64>| -> Result<f64, String> {
             match &reg {
                 Some(Ok(r)) => pick(r).ok_or_else(|| "Math ERROR".to_string()),
@@ -1340,7 +1402,13 @@ impl Calc {
         match self.screen.clone() {
             Screen::Error(_) => {
                 if code == 66 || code == 38 || code == 55 {
-                    if code == 66 && self.mode == Mode::Table {
+                    if self.stat_return_editor && self.mode == Mode::Stat {
+                        // An editor error (a cell that does not
+                        // evaluate, inserting past the line limit)
+                        // returns to the grid, data intact.
+                        self.stat_return_editor = false;
+                        self.open_stat_editor();
+                    } else if code == 66 && self.mode == Mode::Table {
                         self.open_table_func();
                     } else {
                         self.screen = Screen::Expr;
@@ -1359,6 +1427,7 @@ impl Calc {
             }
             Screen::Menu { kind, items, .. } => { self.menu_press(kind, items.len(), code); return; }
             Screen::Prompt { label, input, kind } => { self.prompt_press(label, input, kind, code); return; }
+            Screen::StatEditor => { self.stat_editor_press(code); return; }
             Screen::List { title, lines, scroll } => {
                 match code {
                     // AC on the table screen returns to the f(X)=
@@ -1744,9 +1813,10 @@ impl Calc {
             kind: MenuKind::StatType,
         };
     }
-    /// SHIFT+1 in STAT mode. Paired types offer Reg; 1-VAR offers
-    /// MinMax in its place (the calculator's Distr submenu is a
-    /// separate feature and is not shown until it exists).
+    /// SHIFT+1 on the STAT calculation screen (after AC leaves the
+    /// editor). Paired types offer Reg; 1-VAR offers MinMax in its
+    /// place (the calculator's Distr submenu is a separate feature
+    /// and is not shown until it exists).
     fn open_stat_menu(&mut self) {
         let items = if self.stat_kind.is_paired() {
             vec!["1:Type".into(),"2:Data".into(),"3:Sum".into(),"4:Var".into(),"5:Reg".into(),"6:MinMax".into()]
@@ -1755,13 +1825,187 @@ impl Calc {
         };
         self.screen = Screen::Menu { title: "STAT".into(), items, kind: MenuKind::StatMenu };
     }
-    fn stat_data_prompt(&mut self, stage: char) {
-        let row = self.stat_rows.len() + 1;
-        self.screen = Screen::Prompt {
-            label: format!("{}{}=", stage, row),
-            input: String::new(),
-            kind: PromptKind::StatData(stage),
+    /// SHIFT+1 inside the editor: the same menu with 3:Edit (Ins /
+    /// Del-A) inserted, which shifts Sum/Var/MinMax/Reg up by one,
+    /// as in the manual's editor key operations.
+    fn open_stat_menu_editor(&mut self) {
+        let items = if self.stat_kind.is_paired() {
+            vec!["1:Type".into(),"2:Data".into(),"3:Edit".into(),"4:Sum".into(),"5:Var".into(),"6:MinMax".into(),"7:Reg".into()]
+        } else {
+            vec!["1:Type".into(),"2:Data".into(),"3:Edit".into(),"4:Sum".into(),"5:Var".into(),"6:MinMax".into()]
         };
+        self.screen = Screen::Menu { title: "STAT".into(), items, kind: MenuKind::StatMenuEditor };
+    }
+    fn open_stat_submenu(&mut self, which: &str) {
+        let paired = self.stat_kind.is_paired();
+        let (title, items, kind) = match which {
+            "Sum" => {
+                let mut items = vec!["1:Σx²".into(), "2:Σx".into(), "3:n".into()];
+                if paired { items.extend(["4:Σy²".into(), "5:Σy".into(), "6:Σxy".into()]); }
+                ("Sum", items, MenuKind::StatSum)
+            }
+            "Var" => {
+                let mut items = vec!["1:n".into(), "2:x\u{304}".into(), "3:σx".into(), "4:sx".into()];
+                if paired { items.extend(["5:y\u{304}".into(), "6:σy".into(), "7:sy".into()]); }
+                ("Var", items, MenuKind::StatVar)
+            }
+            "Reg" => {
+                let items = if self.stat_kind == StatType::Quadratic {
+                    vec!["1:A".into(), "2:B".into(), "3:C".into(), "4:x\u{302}1".into(), "5:x\u{302}2".into(), "6:ŷ".into()]
+                } else {
+                    vec!["1:A".into(), "2:B".into(), "3:r".into(), "4:x\u{302}".into(), "5:ŷ".into()]
+                };
+                ("Reg", items, MenuKind::StatReg)
+            }
+            _ => {
+                let mut items = vec!["1:minX".into(), "2:maxX".into()];
+                if paired { items.extend(["3:minY".into(), "4:maxY".into()]); }
+                ("MinMax", items, MenuKind::StatMinMax)
+            }
+        };
+        self.screen = Screen::Menu { title: title.into(), items, kind };
+    }
+    /// Last line the cursor can reach: one blank line below the
+    /// entered data, never past the manual's line limit.
+    fn stat_max_row(&self) -> usize {
+        self.stat_cells.len().min(self.stat_limit() - 1)
+    }
+    fn stat_clamp_cursor(&mut self) {
+        let max_row = self.stat_max_row();
+        let max_col = self.stat_columns().len() - 1;
+        self.stat_cursor.0 = self.stat_cursor.0.min(max_row);
+        self.stat_cursor.1 = self.stat_cursor.1.min(max_col);
+        // Keep the cursor line inside the three visible lines.
+        if self.stat_cursor.0 < self.stat_scroll {
+            self.stat_scroll = self.stat_cursor.0;
+        }
+        if self.stat_cursor.0 > self.stat_scroll + 2 {
+            self.stat_scroll = self.stat_cursor.0 - 2;
+        }
+        self.stat_scroll = self.stat_scroll.min(self.stat_limit().saturating_sub(3));
+    }
+    /// Display the editor with its data, cursor and scroll intact:
+    /// choosing a type, SHIFT+1 2:Data re-entry, and cancelling a
+    /// menu opened from the editor all land here.
+    fn open_stat_editor(&mut self) {
+        self.stat_input.clear();
+        self.stat_return_editor = false;
+        self.stat_clamp_cursor();
+        self.screen = Screen::StatEditor;
+    }
+    /// Commit the expression typed into the cursor cell. An empty
+    /// input commits nothing (the cell keeps its value / blank), so
+    /// `=` alone just moves down the column.
+    fn stat_commit_input(&mut self) -> Result<(), String> {
+        if self.stat_input.is_empty() {
+            return Ok(());
+        }
+        let value = self.evaluate(&self.stat_input.clone())?.re;
+        let (row, col) = self.stat_cursor;
+        let cell = self.stat_columns()[col];
+        while self.stat_cells.len() <= row {
+            self.stat_cells.push([None, None, None]);
+        }
+        self.stat_cells[row][cell] = Some(value);
+        self.stat_input.clear();
+        Ok(())
+    }
+    fn stat_commit_or_error(&mut self) -> bool {
+        match self.stat_commit_input() {
+            Ok(()) => true,
+            Err(e) => {
+                self.stat_input.clear();
+                self.stat_return_editor = true;
+                self.screen = Screen::Error(e);
+                false
+            }
+        }
+    }
+    /// One key on the STAT editor grid.
+    ///
+    /// Arrows move between cells (committing a typed value first);
+    /// typing replaces the cursor cell and `=` commits it and moves
+    /// down the same column, which is how the manual enters a whole
+    /// x column, then the y / FREQ column. DEL deletes a character
+    /// of an uncommitted input, otherwise the whole line. AC leaves
+    /// the editor for the STAT calculation screen with the data
+    /// retained, ready for SHIFT+1; deleting everything is
+    /// SHIFT+1 3:Edit 2:Del-A. M+, STO, Pol and Rec are not
+    /// supported in the editor, per the manual.
+    fn stat_editor_press(&mut self, code: u32) {
+        if code == 7 { self.shift = !self.shift; self.alpha = false; return; }
+        if code == 23 { self.alpha = !self.alpha; self.shift = false; return; }
+        let shift = self.shift;
+        let alpha = self.alpha;
+        self.shift = false;
+        self.alpha = false;
+        match code {
+            66 => { // AC: to the calculation screen, data retained
+                self.stat_input.clear();
+                self.stat_return_editor = false;
+                self.expr.clear();
+                self.cursor = 0;
+                self.exited.clear();
+                self.hist_pos = None;
+                self.clear_result();
+                self.screen = Screen::Expr;
+            }
+            71 => { // MODE / SHIFT+MODE (SETUP)
+                self.stat_input.clear();
+                self.stat_return_editor = true;
+                if shift { self.open_setup(); } else { self.open_mode_menu(); }
+            }
+            0 if shift => { // SHIFT+1: STAT menu, editor numbering
+                self.stat_input.clear();
+                self.stat_return_editor = true;
+                self.open_stat_menu_editor();
+            }
+            38 | 55 | 39 | 54 => { // ◀ ▶ ▲ ▼ between cells
+                if !self.stat_commit_or_error() { return; }
+                let (row, col) = self.stat_cursor;
+                self.stat_cursor = match code {
+                    38 => (row, col.saturating_sub(1)),
+                    55 => (row, (col + 1).min(self.stat_columns().len() - 1)),
+                    39 => (row.saturating_sub(1), col),
+                    _ => ((row + 1).min(self.stat_max_row()), col),
+                };
+                self.stat_clamp_cursor();
+            }
+            96 => { // =: commit, then down the same column
+                if !self.stat_commit_or_error() { return; }
+                let (row, col) = self.stat_cursor;
+                self.stat_cursor = ((row + 1).min(self.stat_max_row()), col);
+                self.stat_clamp_cursor();
+            }
+            50 => { // DEL
+                if shift {
+                    // SHIFT+DEL (INS) has no editor meaning; line
+                    // insertion is SHIFT+1 3:Edit 1:Ins.
+                } else if !self.stat_input.is_empty() {
+                    delete_last_token(&mut self.stat_input);
+                } else if self.stat_cursor.0 < self.stat_cells.len() {
+                    // Delete the whole line; lines below shift up.
+                    self.stat_cells.remove(self.stat_cursor.0);
+                    self.stat_clamp_cursor();
+                }
+            }
+            _ => {
+                // Cell input uses the expression vocabulary, minus
+                // Pol(/Rec( which the editor does not support.
+                if shift && matches!(code, 48 | 64) { return; }
+                let text = self.prompt_key_text(code, shift, alpha);
+                if !text.is_empty() {
+                    self.stat_input.push_str(text);
+                    for (from, to) in [("hypsin\u{207b}\u{b9}(", "asinh("), ("hypcos\u{207b}\u{b9}(", "acosh("),
+                                       ("hyptan\u{207b}\u{b9}(", "atanh("), ("hypsin(", "sinh("),
+                                       ("hypcos(", "cosh("), ("hyptan(", "tanh(")] {
+                        if self.stat_input.contains(from) {
+                            self.stat_input = self.stat_input.replace(from, to);
+                        }
+                    }
+                }
+            }
+        }
     }
     fn set_mode(&mut self, mode: Mode) {
         // Re-entering BASE-N from BASE-N is how a displayed result
@@ -1771,6 +2015,11 @@ impl Calc {
             self.screen = Screen::Menu { title: "BASE-N".into(), items: vec!["1:DEC".into(),"2:HEX".into(),"3:OCT".into(),"4:BIN".into()], kind: MenuKind::BaseWhich };
             return;
         }
+        // Leaving STAT deletes the editor data, per the manual.
+        if self.mode == Mode::Stat && mode != Mode::Stat {
+            self.stat_clear_data();
+        }
+        self.stat_return_editor = false;
         self.mode = mode;
         self.expr.clear(); self.cursor = 0; self.overwrite = false;
         self.exited.clear(); self.hist_pos = None; self.clear_result();
@@ -1836,7 +2085,13 @@ impl Calc {
     fn menu_press(&mut self, kind: MenuKind, _count: usize, code: u32) {
         if code == 66 {
             self.const_conv_first = None;
-            if self.mode == Mode::Table { self.open_table_func(); } else { self.screen = Screen::Expr; }
+            if matches!(kind, MenuKind::StatMenuEditor | MenuKind::StatEdit)
+                || (self.stat_return_editor && self.mode == Mode::Stat)
+            {
+                // Cancelling a menu opened from the editor (STAT,
+                // Edit, Type, MODE, SETUP) returns to the grid.
+                self.open_stat_editor();
+            } else if self.mode == Mode::Table { self.open_table_func(); } else { self.screen = Screen::Expr; }
             return;
         }
         // MODE menu second page (INEQ/DIST) on the down/up keys, so the
@@ -1881,8 +2136,10 @@ impl Calc {
             MenuKind::Setup2 => match digit {
                 1 => self.screen = Screen::Menu { title: "Rdec".into(), items: vec!["1:ON".into(), "2:OFF".into()], kind: MenuKind::SetupRdec },
                 2 => self.screen = Screen::Menu { title: "CMPLX".into(), items: vec!["1:a+bi".into(), "2:r∠θ".into()], kind: MenuKind::SetupCmplx },
-                3 => self.stat_freq = true,
-                4 => self.stat_freq = false,
+                // Changing the Stat Format (FREQ column on/off)
+                // deletes the editor data, per the manual.
+                3 => { if !self.stat_freq { self.stat_freq = true; self.stat_clear_data(); } }
+                4 => { if self.stat_freq { self.stat_freq = false; self.stat_clear_data(); } }
                 5 => self.mixed = true,
                 6 => self.mixed = false,
                 7 => self.screen = Screen::Menu { title: "TABLE".into(), items: vec!["1:f(x)".into(), "2:f(x),g(x)".into()], kind: MenuKind::SetupTable },
@@ -1902,7 +2159,7 @@ impl Calc {
                 self.insert(match digit { 1 => "°", 2 => "ʳ", _ => "ᵍ" });
             }
             MenuKind::Clr => match digit {
-                1 => { self.angle = Angle::Deg; self.fix = None; self.sci = None; self.norm2 = false; self.math_io = true; self.overwrite = false; self.exited.clear(); self.mixed = false; self.rdec = true; self.stat_freq = false; self.cmplx_polar = false; self.table_two = false; self.table_range = [1.0, 5.0, 1.0]; }
+                1 => { self.angle = Angle::Deg; self.fix = None; self.sci = None; self.norm2 = false; self.math_io = true; self.overwrite = false; self.exited.clear(); self.mixed = false; self.rdec = true; if self.stat_freq { self.stat_freq = false; self.stat_clear_data(); } self.cmplx_polar = false; self.table_two = false; self.table_range = [1.0, 5.0, 1.0]; }
                 2 => {
                     self.vars = [Cx::r(0.0); 9]; self.ans = Cx::r(0.0); self.pre_ans = Cx::r(0.0);
                     self.matrices = [Vec::new(), Vec::new(), Vec::new()]; self.mat_ans = Vec::new();
@@ -1943,59 +2200,79 @@ impl Calc {
             MenuKind::StatType => {
                 match StatType::from_digit(digit) {
                     Some(kind) => {
-                        // Changing the calculation type clears the
-                        // data, as on the calculator; re-choosing the
-                        // same type keeps it (Data re-enters from
-                        // scratch).
-                        if kind != self.stat_kind {
-                            self.stat_rows.clear();
+                        // Switching between single-variable and
+                        // paired-variable deletes the editor data;
+                        // switching between paired types (A+BX to
+                        // lnX, as in the manual's example) keeps it.
+                        if kind.is_paired() != self.stat_kind.is_paired() {
+                            self.stat_clear_data();
                         }
                         self.stat_kind = kind;
-                        self.stat_data_prompt('x');
+                        self.open_stat_editor();
                     }
                     None => self.open_stat_type_menu(),
                 }
             }
             MenuKind::StatMenu => {
+                // Calculation-screen numbering: 3:Sum 4:Var
+                // 5:Reg (paired) / 5:MinMax (1-VAR) 6:MinMax.
+                // 2:Data re-enters the editor with its data intact.
                 let paired = self.stat_kind.is_paired();
                 match digit {
                     1 => self.open_stat_type_menu(),
-                    2 => {
-                        self.stat_rows.clear();
-                        self.stat_data_prompt('x');
-                    }
-                    3 => {
-                        let mut items = vec!["1:Σx²".into(),"2:Σx".into(),"3:n".into()];
-                        if paired {
-                            items.extend(["4:Σy²".into(),"5:Σy".into(),"6:Σxy".into()]);
-                        }
-                        self.screen = Screen::Menu { title: "Sum".into(), items, kind: MenuKind::StatSum };
-                    }
-                    4 => {
-                        let mut items = vec!["1:n".into(),"2:x\u{304}".into(),"3:σx".into(),"4:sx".into()];
-                        if paired {
-                            items.extend(["5:y\u{304}".into(),"6:σy".into(),"7:sy".into()]);
-                        }
-                        self.screen = Screen::Menu { title: "Var".into(), items, kind: MenuKind::StatVar };
-                    }
-                    5 if paired => {
-                        let items = if self.stat_kind == StatType::Quadratic {
-                            vec!["1:A".into(),"2:B".into(),"3:C".into(),"4:x\u{302}1".into(),"5:x\u{302}2".into(),"6:ŷ".into()]
-                        } else {
-                            vec!["1:A".into(),"2:B".into(),"3:r".into(),"4:x\u{302}".into(),"5:ŷ".into()]
-                        };
-                        self.screen = Screen::Menu { title: "Reg".into(), items, kind: MenuKind::StatReg };
-                    }
-                    5 | 6 => {
-                        let mut items = vec!["1:minX".into(),"2:maxX".into()];
-                        if paired {
-                            items.extend(["3:minY".into(),"4:maxY".into()]);
-                        }
-                        self.screen = Screen::Menu { title: "MinMax".into(), items, kind: MenuKind::StatMinMax };
-                    }
+                    2 => self.open_stat_editor(),
+                    3 => self.open_stat_submenu("Sum"),
+                    4 => self.open_stat_submenu("Var"),
+                    5 if paired => self.open_stat_submenu("Reg"),
+                    5 | 6 => self.open_stat_submenu("MinMax"),
                     _ => {}
                 }
             }
+            MenuKind::StatMenuEditor => {
+                // Editor numbering: 3:Edit shifts the rest up one.
+                // Choosing a value submenu leaves the editor for
+                // the calculation screen, token inserted.
+                let paired = self.stat_kind.is_paired();
+                match digit {
+                    1 => self.open_stat_type_menu(),
+                    2 => self.open_stat_editor(),
+                    3 => {
+                        self.screen = Screen::Menu {
+                            title: "Edit".into(),
+                            items: vec!["1:Ins".into(), "2:Del-A".into()],
+                            kind: MenuKind::StatEdit,
+                        };
+                    }
+                    4 => { self.stat_return_editor = false; self.open_stat_submenu("Sum"); }
+                    5 => { self.stat_return_editor = false; self.open_stat_submenu("Var"); }
+                    6 => { self.stat_return_editor = false; self.open_stat_submenu("MinMax"); }
+                    7 if paired => { self.stat_return_editor = false; self.open_stat_submenu("Reg"); }
+                    _ => self.open_stat_editor(),
+                }
+            }
+            MenuKind::StatEdit => match digit {
+                1 => {
+                    // Ins: a new line at the cursor, lines below
+                    // shift down. At the line limit there is no
+                    // line to insert into.
+                    if self.stat_cells.len() >= self.stat_limit() {
+                        self.stat_return_editor = true;
+                        self.screen = Screen::Error("Insufficient MEM".into());
+                    } else {
+                        let row = self.stat_cursor.0.min(self.stat_cells.len());
+                        let line = [
+                            Some(0.0),
+                            if self.stat_kind.is_paired() { Some(0.0) } else { None },
+                            if self.stat_freq { Some(1.0) } else { None },
+                        ];
+                        self.stat_cells.insert(row, line);
+                        self.open_stat_editor();
+                    }
+                }
+                // Del-A: delete all editor contents.
+                2 => { self.stat_clear_data(); self.open_stat_editor(); }
+                _ => self.open_stat_editor(),
+            },
             MenuKind::StatSum => {
                 let token = match digit {
                     1 => "Σx²", 2 => "Σx", 3 => "n",
@@ -2202,8 +2479,60 @@ impl Calc {
         {
             self.open_table_func();
         }
+        // A SETUP choice made from the STAT editor returns to the
+        // grid (with its data, unless the FREQ format changed).
+        if self.stat_return_editor
+            && self.mode == Mode::Stat
+            && matches!(kind, MenuKind::Setup | MenuKind::Setup2 | MenuKind::SetupTable
+                | MenuKind::SetupRdec | MenuKind::SetupFix | MenuKind::SetupSci | MenuKind::SetupNorm
+                | MenuKind::SetupCmplx)
+            && matches!(self.screen, Screen::Expr)
+        {
+            self.open_stat_editor();
+        }
     }
 
+    /// Expression vocabulary for prompt and STAT-cell input: a TABLE
+    /// function may need X, a fraction, x³, π, Abs(, ...
+    /// Keys with no text here (arrows, AC, M+, ...) insert nothing.
+    fn prompt_key_text(&self, code: u32, shift: bool, alpha: bool) -> &'static str {
+        if alpha {
+            match code {
+                35 => "X", 51 => "Y", 4 => "A", 20 => "B", 36 => "C",
+                52 => "D", 68 => "E", 84 => "F", 98 => "e", 83 => "M",
+                49 => "GCD(", 65 => "LCM(", 48 => "Int(", 64 => "Intg(",
+                99 => "RanInt#(",
+                21 if self.math_io => "\u{203e}",
+                _ => "",
+            }
+        } else if shift {
+            match code {
+                100 => "0", 0 => "1", 16 => "2", 32 => "3", 1 => "4",
+                17 => "5", 33 => "6", 2 => "7", 18 => "8", 34 => "9",
+                99 => "Ran#", 98 => "\u{3c0}", 35 => "%", 51 => ",",
+                37 => "\u{b3}", 53 => "^(1/", 69 => "10^", 85 => "e^",
+                21 => "\u{221b}(", 36 => "Abs(", 52 => "sin\u{207b}\u{b9}(",
+                68 => "cos\u{207b}\u{b9}(", 84 => "tan\u{207b}\u{b9}(",
+                70 => "!", 86 => "\u{3a3}(", 22 => "d/dx(",
+                48 => "Pol(", 64 => "Rec(", 49 => "nPr", 65 => "nCr",
+                20 => "\u{b0}",
+                _ => "",
+            }
+        } else {
+            match code {
+                100 => "0", 0 => "1", 16 => "2", 32 => "3", 1 => "4",
+                17 => "5", 33 => "6", 2 => "7", 18 => "8", 34 => "9",
+                99 => ".", 64 | 4 => "-", 48 => "+", 49 => "\u{d7}",
+                65 => "\u{f7}", 35 => "(", 51 => ")", 97 => "Ans",
+                98 => "\u{d7}10^", 21 => "\u{221a}(", 69 => "log(",
+                85 => "ln(", 52 => "sin(", 68 => "cos(", 84 => "tan(",
+                37 => "\u{b2}", 53 => "^", 5 => "/", 70 => "^-1",
+                86 => "log_[", 36 => "hyp", 22 => "\u{222b}(",
+                20 => "\u{b0}",
+                _ => "",
+            }
+        }
+    }
     fn prompt_press(&mut self, label: String, mut input: String, kind: PromptKind, code: u32) {
         if code == 66 {
             self.shift = false; self.alpha = false;
@@ -2241,15 +2570,7 @@ impl Calc {
             return;
         }
         if code == 50 {
-            // DEL removes a whole typed token (`sin(`, `Ans`, `×10^`),
-            // not just its last character.
-            let cut = Self::MOVE_TOKENS.iter().chain(Self::DELETE_TOKENS)
-                .filter(|t| input.ends_with(**t))
-                .map(|t| t.len())
-                .max()
-                .unwrap_or_else(|| input.chars().last().map_or(0, |c| c.len_utf8()));
-            let keep = input.len().saturating_sub(cut);
-            input.truncate(keep);
+            delete_last_token(&mut input);
             self.shift = false; self.alpha = false;
             self.screen = Screen::Prompt { label, input, kind };
             return;
@@ -2260,41 +2581,7 @@ impl Calc {
             let shift = self.shift;
             let alpha = self.alpha;
             self.shift = false; self.alpha = false;
-            let text: &str = if alpha {
-                match code {
-                    35 => "X", 51 => "Y", 4 => "A", 20 => "B", 36 => "C",
-                    52 => "D", 68 => "E", 84 => "F", 98 => "e", 83 => "M",
-                    49 => "GCD(", 65 => "LCM(", 48 => "Int(", 64 => "Intg(",
-                    21 if self.math_io => "\u{203e}",
-                    _ => "",
-                }
-            } else if shift {
-                match code {
-                    100 => "0", 0 => "1", 16 => "2", 32 => "3", 1 => "4",
-                    17 => "5", 33 => "6", 2 => "7", 18 => "8", 34 => "9",
-                    99 => "Ran#", 98 => "\u{3c0}", 35 => "%", 51 => ",",
-                    37 => "\u{b3}", 53 => "^(1/", 69 => "10^", 85 => "e^",
-                    21 => "\u{221b}(", 36 => "Abs(", 52 => "sin\u{207b}\u{b9}(",
-                    68 => "cos\u{207b}\u{b9}(", 84 => "tan\u{207b}\u{b9}(",
-                    70 => "!", 86 => "\u{3a3}(", 22 => "d/dx(",
-                    48 => "Pol(", 64 => "Rec(", 49 => "nPr", 65 => "nCr",
-                    20 => "\u{b0}",
-                    _ => "",
-                }
-            } else {
-                match code {
-                    100 => "0", 0 => "1", 16 => "2", 32 => "3", 1 => "4",
-                    17 => "5", 33 => "6", 2 => "7", 18 => "8", 34 => "9",
-                    99 => ".", 64 | 4 => "-", 48 => "+", 49 => "\u{d7}",
-                    65 => "\u{f7}", 35 => "(", 51 => ")", 97 => "Ans",
-                    98 => "\u{d7}10^", 21 => "\u{221a}(", 69 => "log(",
-                    85 => "ln(", 52 => "sin(", 68 => "cos(", 84 => "tan(",
-                    37 => "\u{b2}", 53 => "^", 5 => "/", 70 => "^-1",
-                    86 => "log_[", 36 => "hyp", 22 => "\u{222b}(",
-                    20 => "\u{b0}",
-                    _ => "",
-                }
-            };
+            let text = self.prompt_key_text(code, shift, alpha);
             input.push_str(text);
             // hyp prefix rewrite, as on the expression screen
             for (from, to) in [("hypsin\u{207b}\u{b9}(", "asinh("), ("hypcos\u{207b}\u{b9}(", "acosh("),
@@ -2308,53 +2595,6 @@ impl Calc {
         self.shift = false; self.alpha = false;
         // equals: commit
         match kind {
-            PromptKind::StatData(stage) => {
-                // Empty x ends entry and shows the summary. Empty y
-                // counts as 0 and empty frequency as 1, matching the
-                // defaults in the calculator's data editor.
-                if stage == 'x' && input.is_empty() {
-                    self.stat_results();
-                    return;
-                }
-                let value = if input.is_empty() {
-                    if stage == 'f' { 1.0 } else { 0.0 }
-                } else {
-                    match self.evaluate(&input) {
-                        Ok(v) => v.re,
-                        Err(e) => {
-                            self.screen = Screen::Error(e);
-                            return;
-                        }
-                    }
-                };
-                match stage {
-                    'x' => {
-                        self.stat_pending.0 = value;
-                        if self.stat_kind.is_paired() {
-                            self.stat_data_prompt('y');
-                        } else if self.stat_freq {
-                            self.stat_data_prompt('f');
-                        } else {
-                            self.stat_rows.push(StatRow::new(value, 0.0, 1.0));
-                            self.stat_data_prompt('x');
-                        }
-                    }
-                    'y' => {
-                        self.stat_pending.1 = value;
-                        if self.stat_freq {
-                            self.stat_data_prompt('f');
-                        } else {
-                            self.stat_rows.push(StatRow::new(self.stat_pending.0, value, 1.0));
-                            self.stat_data_prompt('x');
-                        }
-                    }
-                    _ => {
-                        let y = if self.stat_kind.is_paired() { self.stat_pending.1 } else { 0.0 };
-                        self.stat_rows.push(StatRow::new(self.stat_pending.0, y, value));
-                        self.stat_data_prompt('x');
-                    }
-                }
-            }
             PromptKind::EqnCoeff => {
                 let v = if input.is_empty() { 0.0 } else { match self.evaluate(&input) { Ok(v) => v.re, Err(e) => { self.screen = Screen::Error(e); return; } } };
                 self.eqn_coeffs.push(v);
@@ -2581,12 +2821,13 @@ impl Calc {
     }
     fn stat_results(&mut self) {
         let title = format!("STAT {}", self.stat_kind.menu_label());
-        if self.stat_rows.is_empty() {
+        let rows = self.stat_data_rows();
+        if rows.is_empty() {
             self.screen = Screen::List { title, lines: vec!["No data".into()], scroll: 0 };
             return;
         }
         let fmt = |v: f64| format_value(v, self.fix, self.sci, self.norm2, 0);
-        let summary = match summarize(self.stat_kind, &self.stat_rows) {
+        let summary = match summarize(self.stat_kind, &rows) {
             Ok(s) => s,
             Err(e) => {
                 self.screen = Screen::Error(e);
@@ -2604,7 +2845,7 @@ impl Calc {
         ];
         if self.stat_kind.is_paired() {
             lines.push(format!("y\u{304}={}", fmt(summary.mean_y)));
-            match regress(self.stat_kind, &self.stat_rows) {
+            match regress(self.stat_kind, &rows) {
                 Ok(reg) => {
                     lines.push(format!("A={}", fmt(reg.a)));
                     lines.push(format!("B={}", fmt(reg.b)));
@@ -2924,6 +3165,21 @@ impl Calc {
         for (row, line) in lines.iter().take(4).enumerate() {
             draw_text(&mut screen, 0, row * 8, line);
         }
+        // STAT editor cursor: the whole cursor cell is inverted,
+        // as on the device (the text grid also marks it with `>`).
+        if matches!(self.screen, Screen::StatEditor) {
+            let widths = self.stat_column_widths();
+            let x0: usize = widths[..self.stat_cursor.1].iter().sum::<usize>() * 6;
+            let w = widths[self.stat_cursor.1] * 6;
+            let row = 1 + self.stat_cursor.0.saturating_sub(self.stat_scroll);
+            if row < 4 {
+                for y in row * 8..row * 8 + 7 {
+                    for x in x0..(x0 + w).min(96) {
+                        screen[(y + 1) * 16 + x / 8] ^= 0x80 >> (x % 8);
+                    }
+                }
+            }
+        }
         // Flat (LineIO / MathIO fallback) cursor: an inverted cell
         // in insert mode, an underline under the character that
         // typing would replace in INS overwrite mode. No cursor is
@@ -2950,8 +3206,71 @@ impl Calc {
         }
         screen
     }
+    /// Character widths of the editor columns on the 16-char LCD.
+    fn stat_column_widths(&self) -> &'static [usize] {
+        match self.stat_columns().len() {
+            1 => &[16],
+            2 => &[8, 8],
+            _ => &[6, 5, 5],
+        }
+    }
+    /// The editor grid: a column-header line (x / y / FREQ) and
+    /// three data lines from the scroll position. Values are
+    /// right-aligned in their column; the cursor cell is marked
+    /// with `>` (and inverted in the pixel rendering) and shows
+    /// the uncommitted input while typing. A line that has been
+    /// entered shows the defaults for its unentered cells (y 0,
+    /// FREQ 1); blank lines below the data show nothing.
+    fn stat_display_lines(&self) -> Vec<String> {
+        let columns = self.stat_columns();
+        let widths = self.stat_column_widths();
+        let labels = ["x", "y", "FREQ"];
+        let mut lines = vec![columns.iter().zip(widths)
+            .map(|(&cell, &w)| format!("{:>w$}", labels[cell]))
+            .collect::<String>().trim_end().to_string()];
+        for row in self.stat_scroll..self.stat_scroll + 3 {
+            if row >= self.stat_limit() {
+                lines.push(String::new());
+                continue;
+            }
+            let cells = self.stat_cells.get(row);
+            let entered = cells.map_or(false, |c| c.iter().any(Option::is_some));
+            let mut line = String::new();
+            for (col, (&cell, &w)) in columns.iter().zip(widths).enumerate() {
+                let cursor = (row, col) == self.stat_cursor;
+                let text = if cursor && !self.stat_input.is_empty() {
+                    self.stat_input.clone()
+                } else {
+                    match cells.and_then(|c| c[cell]) {
+                        Some(v) => format_value(v, None, None, false, 0),
+                        None if entered && cell == 2 => "1".into(),
+                        None if entered => "0".into(),
+                        None => String::new(),
+                    }
+                };
+                // Keep the tail of an over-wide value/input visible.
+                let room = if cursor { w - 1 } else { w };
+                let text: String = {
+                    let chars: Vec<char> = text.chars().collect();
+                    if chars.len() > room {
+                        chars[chars.len() - room..].iter().collect()
+                    } else {
+                        text
+                    }
+                };
+                if cursor {
+                    line.push_str(&format!(">{:>room$}", text));
+                } else {
+                    line.push_str(&format!("{:>w$}", text));
+                }
+            }
+            lines.push(line.trim_end().to_string());
+        }
+        lines
+    }
     fn display_lines(&self) -> Vec<String> {
         match &self.screen {
+            Screen::StatEditor => self.stat_display_lines(),
             Screen::Error(e) => vec![e.clone(), "[AC] :Cancel".into(), "[◀][▶]:Goto".into()],
             Screen::Menu { title, items, .. } => {
                 let mut lines = vec![title.clone()];
@@ -3344,6 +3663,17 @@ fn split_top(s: &str) -> Vec<String> {
     }
     parts.push(cur);
     parts
+}
+/// DEL on typed input removes a whole token (`sin(`, `Ans`, `×10^`),
+/// not just its last character. Shared by prompts and STAT cells.
+fn delete_last_token(input: &mut String) {
+    let cut = Calc::MOVE_TOKENS.iter().chain(Calc::DELETE_TOKENS)
+        .filter(|t| input.ends_with(**t))
+        .map(|t| t.len())
+        .max()
+        .unwrap_or_else(|| input.chars().last().map_or(0, |c| c.len_utf8()));
+    let keep = input.len().saturating_sub(cut);
+    input.truncate(keep);
 }
 fn wrap16(s: &str) -> Vec<String> {
     let chars: Vec<char> = s.chars().collect();
@@ -4139,12 +4469,15 @@ mod editor_tests {
 
     #[test]
     fn prompt_delete_removes_whole_token() {
+        // Typed into a STAT editor cell, DEL removes the whole
+        // `sin(` token from the uncommitted input (it deletes the
+        // line only when there is no input).
         let mut c = Calc::new();
-        press(&mut c, &[MODE, d(3), d(1)]); // STAT 1-VAR, x1= prompt
+        press(&mut c, &[MODE, d(3), d(1)]); // STAT 1-VAR editor
         press(&mut c, &[52]); // sin(
-        assert_eq!(c.display_lines()[1], "sin(■");
+        assert_eq!(c.display_lines()[1], ">           sin(");
         press(&mut c, &[DEL]);
-        assert_eq!(c.display_lines()[1], "■");
+        assert_eq!(c.display_lines()[1], ">");
     }
 }
 
