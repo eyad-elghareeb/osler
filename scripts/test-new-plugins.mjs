@@ -78,6 +78,13 @@ assert.ok(read("src/components/osler/library.tsx").includes('enabledPluginIds?.i
   const page = read("plugins/notion-library/src/library-section.tsx");
   assert.ok(page.includes("<Dialog open={adding}"), "plus icon opens add-link modal");
   assert.ok(page.includes('aria-label={t("notionLib.add")}'), "plus icon labelled");
+  // Notion articles are reachable from QBank like the normal library:
+  // the in-session article picker lists them (plugin enabled only) and
+  // opens the reader inside the dialog.
+  const picker = read("src/components/osler/qbank/article-picker.tsx");
+  assert.ok(picker.includes('enabledPluginIds?.includes("osler.notion-library")'), "picker gates Notion on enabled");
+  assert.ok(picker.includes("<NotionLibraryPage"), "picker lists Notion articles");
+  assert.ok(picker.includes("<NotionReader link={activeNotion}"), "picker opens Notion reader");
 }
 assert.ok(read("src/components/osler/qbank/written-engine.tsx").includes('enabledPluginIds?.includes("osler.voice-dictation")'));
 const shell = read("src/components/osler/app-shell.tsx");
