@@ -328,7 +328,7 @@ export function buildSimulatorDocument(pkg: SimulatorPackage, language: string):
   }).join("");
   const epsilon = pkg.epsilon.replace(/<\/script/gi, "<\\/script");
   return `<!DOCTYPE html><html lang="${language}"><head><meta charset="utf-8">`
-    + `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; media-src data: blob:; worker-src blob:; connect-src data:; font-src data:; base-uri 'none'; form-action 'none'">`
+    + `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; media-src data: blob:; worker-src blob:; connect-src data:; font-src data:; base-uri 'none'; form-action 'none'">`
     + `<meta name="viewport" content="width=device-width, initial-scale=1">`
     + `<style>html,body{margin:0;padding:0;height:100%;background:#c2c2c2;overflow:hidden}
 .calc{position:relative;width:100%;height:100%;container-type:size;background:#c2c2c2;font-family:"Nunito","Quicksand","Segoe UI",system-ui,sans-serif;color:#333}
@@ -364,6 +364,8 @@ export function buildSimulatorDocument(pkg: SimulatorPackage, language: string):
     + `<canvas tabindex="1" width="320" height="240"></canvas>${spans}</div>`
     + `<script>${epsilon}</script>`
     + `<script>(function(){`
+    + `window.addEventListener("error",function(){parent.postMessage({type:"osler-upsilon-error"},"*");});`
+    + `parent.postMessage({type:"osler-upsilon-started"},"*");`
     + `var canvas=document.querySelector("canvas");`
     + `var mod={canvas:canvas,arguments:["--language",${JSON.stringify(language)}],`
     + `onEpsilonIdle:function(){parent.postMessage({type:"osler-upsilon-ready"},"*");}};`
@@ -381,6 +383,5 @@ export function buildSimulatorDocument(pkg: SimulatorPackage, language: string):
     + `span.addEventListener("pointerleave",up);});`
     + `canvas.focus();}`
     + `if(ready&&ready.then)ready.then(bind);else bind();`
-    + `window.addEventListener("error",function(){parent.postMessage({type:"osler-upsilon-error"},"*");});`
     + `})();</script></body></html>`;
 }

@@ -56,28 +56,36 @@ export function UpsilonSurface({
     };
   }, [retrySeq]);
 
-  // The simulator document as a blob: frame-src already allows blob:,
-  // and the sandbox attribute makes its origin opaque. Revoked as
-  // soon as the package/language changes or the surface unmounts.
-  const documentUrl = React.useMemo(() => {
-    if (!pkg) return null;
-    const html = buildSimulatorDocument(pkg, settings.language);
-    return URL.createObjectURL(new Blob([html], { type: "text/html" }));
-  }, [pkg, settings.language]);
+  // srcDoc, not a blob: URL — Safari on iPad never runs a sandboxed
+  // blob: frame (it sat on "Starting…" forever), while srcDoc with
+  // the same sandbox attribute runs and stays opaque-origin.
+  const documentHtml = React.useMemo(
+    () => (pkg ? buildSimulatorDocument(pkg, settings.language) : null),
+    [pkg, settings.language],
+  );
   React.useEffect(() => {
-    if (!documentUrl) return;
+    if (!documentHtml) return;
     setState("starting");
     loadsRef.current = 0;
-    return () => URL.revokeObjectURL(documentUrl);
-  }, [documentUrl]);
+  }, [documentHtml]);
 
   React.useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       // Only this exact frame may report ready / key presses.
       if (!frameRef.current || event.source !== frameRef.current.contentWindow) return;
       const type = (event.data as { type?: unknown } | null)?.type;
-      if (type === "osler-upsilon-ready") {
-        setState((cur) => (cur === "starting" ? "ready" : cur));
+      if (type === "osler-upsilon-ready" || type === "osler-upsilon-started") {
+        // "started" means the simulator script is running; the canvas
+        // paints before idle, so never keep the spinner over a live
+        // calculator if the idle callback is missed (Safari).
+        if (type === "osler-upsilon-started") {
+          window.setTimeout(
+            () => setState((cur) => (cur === "starting" ? "ready" : cur)),
+            4000,
+          );
+        } else {
+          setState((cur) => (cur === "starting" ? "ready" : cur));
+        }
       } else if (type === "osler-upsilon-key") {
         if (settingsRef.current.haptic) haptic("light");
       } else if (type === "osler-upsilon-error") {
@@ -96,7 +104,7 @@ export function UpsilonSurface({
       setState((cur) => (cur === "starting" ? "error" : cur));
     }, 30_000);
     return () => window.clearTimeout(timer);
-  }, [state, documentUrl]);
+  }, [state, documentHtml]);
 
   return (
     <div
@@ -104,13 +112,13 @@ export function UpsilonSurface({
       aria-label={t("graphCalc.title")}
       className="relative aspect-[1160/2221] w-full overflow-hidden rounded-[6%/3%] bg-card shadow-e2"
     >
-      {documentUrl ? (
+      {documentHtml ? (
         <>
         {/* frame-sandbox-exempt: student-supplied simulator runs stricter than authored frames - allow-scripts only, opaque origin, no popups/forms/modals */}
         <iframe
           ref={frameRef}
-          key={documentUrl}
-          src={documentUrl}
+          key={pkg?.storedAt}
+          srcDoc={documentHtml}
           title={t("graphCalc.title")}
           sandbox="allow-scripts"
           allow=""

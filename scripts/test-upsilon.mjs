@@ -61,6 +61,8 @@ assert.ok(pkgDoc.includes("never uploaded"), "PACKAGE.md states the storage prom
 // Sandbox: opaque origin, no network, exact-frame postMessage only.
 const surface = read("plugins/upsilon/src/surface.tsx");
 assert.ok(surface.includes('sandbox="allow-scripts"'), "frame is sandboxed");
+assert.ok(surface.includes("srcDoc={documentHtml}") && !surface.includes("createObjectURL"),
+  "srcDoc frame, not blob: (Safari/iPad never runs a sandboxed blob frame)");
 assert.ok(!surface.includes("allow-same-origin"), "frame origin stays opaque");
 assert.ok(surface.includes("event.source !== frameRef.current.contentWindow"),
   "postMessage accepted only from the simulator frame");
