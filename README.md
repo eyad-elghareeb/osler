@@ -106,7 +106,7 @@ go through the same validator, consent and settings system.
 
 | Plugin details & permissions | Scientific calculator |
 |---|---|
-| <img alt="Scientific calculator plugin detail modal listing its permissions, surfaces and firmware setting" src="docs/assets/screenshots/desktop/plugin-detail-en-1280.webp" width="500"> | <img alt="Scientific calculator plugin page showing the calculator body and the load-your-own-firmware prompt" src="docs/assets/screenshots/desktop/plugin-calculator-en-1280.webp" width="500"> |
+| <img alt="Scientific calculator plugin detail modal listing its permissions, surfaces and settings" src="docs/assets/screenshots/desktop/plugin-detail-en-1280.webp" width="500"> | <img alt="Scientific calculator plugin page showing the clean-room fx-991ES PLUS body, ready to use with no firmware file" src="docs/assets/screenshots/desktop/plugin-calculator-en-1280.webp" width="500"> |
 
 | Pomodoro timer | Spotlight search |
 |---|---|
@@ -124,6 +124,10 @@ go through the same validator, consent and settings system.
 |---|---|
 | <img alt="Anki setup plugin page explaining AnkiConnect on desktop and .apkg downloads on mobile" src="docs/assets/screenshots/desktop/plugin-anki-en-1280.webp" width="500"> | <img alt="Webhooks plugin page explaining HMAC-signed deliveries and replay from Settings" src="docs/assets/screenshots/desktop/plugin-webhooks-en-1280.webp" width="500"> |
 
+| Graphing calculator (Upsilon) | |
+|---|---|
+| <img alt="Graphing calculator plugin page in the Osler shell asking for your own Upsilon epsilon.js, which stays in your browser" src="docs/assets/screenshots/desktop/plugin-upsilon-en-1280.webp" width="500"> | |
+
 The two default-installed plugins are shown above: the **UrWorld player**
 (including its NBME theme, under Question bank) and the **Study tracker**
 (under Notes, study tracker and plan). Both can be disabled per student —
@@ -138,11 +142,12 @@ official exams.
 | Webhooks (`osler.webhooks`) | Off | Send signed Osler events (HMAC-SHA256 over `timestamp.rawBody`) to your own service — n8n, a bot you host, a script — with replay from Settings. |
 | Pomodoro timer (`osler.pomodoro`) | Off | Floating focus timer that stays with you while you study; durations are yours to set, separate from the study tracker. |
 | Drawing pages (`osler.excalidraw`) | Off | Sketch pages inside Notes, beside text notes in the same folders. Autosaves to your account (1 MiB total for all drawings, no images or embeds); uninstalling deletes the drawings. |
-| Scientific calculator (`osler.calculator`) | Off | fx-991ES PLUS as a page and a floating widget in QBank and Notes, including exams, with a cover-reference panel (constants, conversions, shortcuts). You supply your own firmware file once in the plugin settings — it stays in your browser, never reaches the server, and is deleted on uninstall; see [`plugins/calculator/FIRMWARE.md`](plugins/calculator/FIRMWARE.md). |
+| Scientific calculator (`osler.calculator`) | Off | fx-991ES PLUS as a page and a floating widget in QBank and Notes, including exams, with a cover-reference panel (constants, conversions, shortcuts). Clean-room reimplementation (Rust → WebAssembly) written from observable behaviour — no firmware file is needed, bundled, loaded or stored; see [`plugins/calculator/FIRMWARE.md`](plugins/calculator/FIRMWARE.md). |
 | Notion library (`osler.notion-library`) | Off | Link published Notion pages and read them as articles in the Library (and from QBank), beside your bookmarks. Only published pages work; links are stored in your account's plugin data. |
 | Google Translate (`osler.google-translate`) | Off | Translate selected text from the context menu. The selection is sent to Google only after you tap the item and confirm; it hides under paid-content copy protection. |
 | Voice dictation (`osler.voice-dictation`) | Off | Dictate written answers by voice, recognised on your device with tinyASR. Nothing loads until you install it and tap the microphone; the ~31 MB speech model downloads once and is cached, and audio never leaves the device. |
 | Spotlight search (`osler.spotlight`) | Off | Floating Spotlight-style search above everything (Ctrl/⌘+K): the full Osler index plus quick actions, loaded lazily only when opened. |
+| Graphing calculator (`osler.upsilon`) | Off | Full Upsilon graphing calculator as a page and floating widget. Osler provides the shell and body; you supply only your own `epsilon.js` once in the plugin settings (a `simulator.zip` works too) — Osler does not bundle or upload it, it stays in your browser, runs isolated from your account, and is deleted on uninstall; see [`plugins/upsilon/PACKAGE.md`](plugins/upsilon/PACKAGE.md). |
 
 Making your own: start with **[`docs/plugin-authoring.md`](docs/plugin-authoring.md)**
 (step-by-step, templates per surface — pages, navigation, search,

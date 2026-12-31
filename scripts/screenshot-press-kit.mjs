@@ -504,7 +504,7 @@ async function seedProgress(context) {
 const OFFICIAL_PLUGIN_FOLDERS = [
   "anki", "webhooks", "pomodoro", "excalidraw", "calculator", "urworld",
   "study-tracker", "notion-library", "google-translate", "voice-dictation",
-  "spotlight",
+  "spotlight", "upsilon",
 ];
 const officialManifests = OFFICIAL_PLUGIN_FOLDERS
   .map((folder) => path.resolve("plugins", folder, "manifest.json"))
@@ -1266,6 +1266,8 @@ async function showcaseMain() {
       });
       await pluginShot("plugin-calculator", "plugin-calculator-en-1280.webp",
         "/plugins/?plugin=osler.calculator&page=osler.calculator.page");
+      await pluginShot("plugin-upsilon", "plugin-upsilon-en-1280.webp",
+        "/plugins/?plugin=osler.upsilon&page=osler.upsilon.page");
       await pluginShot("plugin-anki", "plugin-anki-en-1280.webp",
         "/plugins/?plugin=osler.anki&page=osler.anki.setup");
       await pluginShot("plugin-webhooks", "plugin-webhooks-en-1280.webp",

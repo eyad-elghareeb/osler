@@ -51,7 +51,10 @@ Example: `screenshots/mobile/library-ar-390.png`,
 Captured 2026-12-29 from the real running app at `e403fe96`, with the
 plugin set (marketplace, detail modal and every official plugin surface)
 refreshed 2026-12-31 at `9827ab01` via
-`--only=plugins-marketplace,plugin-detail,plugin-calculator,plugin-anki,plugin-webhooks,plugin-pomodoro,plugin-spotlight,plugin-notion,plugin-excalidraw,plugin-translate,plugin-voice`
+`--only=plugins-marketplace,plugin-detail,plugin-calculator,plugin-anki,plugin-webhooks,plugin-pomodoro,plugin-spotlight,plugin-notion,plugin-excalidraw,plugin-translate,plugin-voice`,
+with marketplace/detail/calculator/Upsilon refreshed again the same day
+on the clean-room calculator + Upsilon tree via
+`--only=plugins-marketplace,plugin-detail,plugin-calculator,plugin-upsilon`
 (the capture mocks the official catalog from the real
 `plugins/<name>/manifest.json` files, installed for the demo student).
 The original set was captured from the real running app (production
