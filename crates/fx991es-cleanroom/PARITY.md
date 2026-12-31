@@ -7,7 +7,7 @@ or used as an oracle.
 
 ## Corpus status (round 4, 2026-12-31)
 
-- Manual key-sequence corpus: **474/474** (was 175/175 at `e0099e70`).
+- Manual key-sequence corpus: **496 cases** (was 175/175 at `e0099e70`, 474 after the corpus expansion; the Ran#/EQN/VERIFY/BASE-N workstream added 20 more).
 - Coverage now spans COMP (fractions/mixed/recurring/S⇔D, roots,
   logs, trig in Deg/Rad/Gra, hyperbolics, factorial/nPr/nCr,
   Pol/Rec, GCD/LCM, Int/Intg/Rnd, constants, conversions,
@@ -31,12 +31,21 @@ or used as an oracle.
    Int (ALPHA+), Intg (ALPHA−), and the M variable (ALPHA M+) now
    insert; GCD/LCM reject non-integer/out-of-range arguments with
    Math ERROR instead of truncating.
-2. VERIFY only accepted `=`. SHIFT+3 now opens the relation menu
-   (=, ≠, >, <, ≥, ≤), chained relations verify, and Ans is set to
-   1 (True) / 0 (False) per the manual.
+2. VERIFY only accepted `=`. SHIFT+3 and SHIFT+6 both open the
+   relation menu (=, ≠, >, <, ≥, ≤), chained relations verify,
+   results display TRUE/FALSE, and Ans is set to 1 / 0 per the
+   manual. Syntax precautions (empty side, operator inside
+   parentheses, mixed directions, ≠ combined with another
+   operator, Pol/Rec/÷R, relational input outside VERIFY) are
+   Syntax ERROR; variables stand for their stored values.
 3. BASE-N base switching was missing: SHIFT+3 BASE menu and the
    direct SHIFT+x²/x^/log/ln (DEC/HEX/BIN/OCT) keys convert the
-   displayed result or typed literal.
+   displayed result or typed literal. Ranges are the manual's:
+   BIN 16-bit sign-extended, DEC/HEX/OCT 32-bit, zero-padded
+   display, and/or/xor/xnor/Not/Neg at the mode's width, overflow
+   and division by zero Math ERROR, division truncates toward
+   zero, d/h/b/o literal prefixes. Converting a result that does
+   not fit BIN's 16 bits is a Math ERROR and keeps the old base.
 4. CALC prompted only for X. It now prompts for every variable in
    the expression, in order of first appearance.
 5. Multi-statement expressions (`1+1:2+2`) were a Syntax ERROR;
@@ -51,72 +60,97 @@ or used as an oracle.
 8. °′″ on a DMS result did not toggle back to decimal.
 9. EQN singular systems always said "No Solution"; consistent
    dependent systems now say "Infinite Solutions" (2-var and 3-var).
+   Quadratic roots display in exact fraction/√ form in Natural
+   Display for integer coefficients, a double root shows one X=,
+   the X/Y-Value Minimum/Maximum follows, complex roots follow
+   the CMPLX a+bi / r∠θ setting, and a = 0 in a quadratic/cubic
+   is a Math ERROR. Cubic roots are ordered real-first, then the
+   complex pair (+im before −im). AC in the Coefficient Editor
+   clears coefficients and stays; AC/`=` on a solution returns to
+   the editor (entry restarts at the first coefficient — the
+   device keeps coefficients editable in place).
+10. **15-digit decimal core (BCD).** `Decimal15` carries the exact
+    15-significant-digit value (round-half-up, ±99 exponent range,
+    overflow Math ERROR, underflow below 1e-99 flushes to zero,
+    exact integer sqrt) for real + − × ÷, integer powers, percent,
+    factorial/nCr/nPr, √, Int/Intg/Rnd, literals, π/e, Ans/
+    variables and M+/M−; display rounds half-up from it (Fix 0 of
+    2.5 is `3`, Sci mantissa carry works). Matrix/vector scaling,
+    products, dot and cross products compute elementwise in
+    decimal. Complex arithmetic, transcendentals, statistics and
+    matrix determinant/inverse still seed from f64 and round to
+    15 digits — a residual last-digit risk, not full BCD there.
+11. **Ran# / RanInt#.** Ran# is a 3-digit pseudo-random fraction
+    0.000–0.999 (fraction display in Natural Display, S⇔D for the
+    decimal; `1000×Ran#` an integer 0–999; `=` again draws the
+    next). RanInt#(a, b) on ALPHA+`.` draws an integer in a..=b;
+    non-integer arguments are Argument ERROR, a > b or |a|, |b| or
+    b − a over 1×10^10 is Math ERROR. Both draw from one
+    per-calculator sequence: AC and mode changes do not reseed, a
+    full reset (CLR All / fresh calculator) restarts it, and the
+    result lands in Ans/PreAns like any other. **The sequence
+    itself will not match a real unit**: the manual documents only
+    the format/range contract; the ROM seed/algorithm are not
+    public and fitting them would need black-box sequence data
+    from hardware. Ours is xorshift64* with our own seed.
+12. **STAT and MATRIX/VECTOR data editors.** Grid editors replace
+    prompt-only entry (see the editor workstreams merged in this
+    round); remaining editor residuals are listed below.
 
 ## Remaining known gaps, ranked
 
-### Owned by other round-4 workstreams (do not fix here)
-
-1. **BCD / decimal rounding.** Display rounding is binary-float
-   based: Fix 0 of 2.5 shows `2` (manual: `3`, half-up), Sci 2 of
-   9999 shows `10×10^3` (manual: `1.00×10^4`, mantissa carry), and
-   10-significant-digit results can differ in the last digit from
-   the device's 15-digit BCD arithmetic. Corpus cases for these are
-   parked in `KNOWN_GAPS` in `tests/manual_corpus.rs`.
-2. **Ran# / RanInt#.** ALPHA+. (RanInt#) does not insert; Ran#
-   should be a 3-digit pseudo-random fraction in MathIO (displayed
-   as a fraction), with the device's sequence/reset behaviour.
-3. **STAT data editor.** Entry is prompt-based; the device's
-   spreadsheet editor (cursor editing of entered rows, row
-   insert/delete, FREQ column editing in place) is not reproduced.
-4. **MATRIX editor.** Same: prompt-based entry instead of the
-   device's element editor screen.
-
-### Unowned / next rounds
-
-5. **Exact-form coverage.** Negative fractional powers display
+1. **Ran# sequence.** Format/range/reset contract matches the
+   manual; the exact value sequence does not and cannot be fitted
+   clean-room without black-box data from a real unit (see 11).
+2. **Decimal core coverage.** Complex arithmetic, transcendentals,
+   statistics and matrix determinant/inverse seed from f64 and
+   round to 15 digits; last-digit differences from the device's
+   BCD arithmetic remain possible there.
+3. **Exact-form coverage.** Negative fractional powers display
    decimal (`8^(-2/3)` → `0.25`, manual exact `1/4`); expressions
    containing variables lose exact form (`A+sin(30)` with A=0 →
    `0.5`, not `1/2`); nested radicals, exact log forms beyond
    integer results, and π-form range limits (|x| < 10^5 per manual)
    are only partially modelled. Gra inverse-trig exact results can
    display as fractions (`100/3`) where the device shows a decimal.
-6. **Scientific constants vintage.** The CONST table uses current
+4. **Scientific constants vintage.** The CONST table uses current
    CODATA values (e.g. N_A = 6.02214076×10^23, exact SI), while the
    fx-991ES PLUS manual table carries older values (N_A =
    6.02214179×10^23). Several constants therefore differ in the
    last digits from the device. Needs an explicit decision:
    device-faithful table vs modern values. Corpus constant cases
    currently only pin values that agree with both.
-7. **CMPLX transcendentals.** sin/ln/e^ of a complex argument are
+5. **CMPLX transcendentals.** sin/ln/e^ of a complex argument are
    Math/Syntax ERROR here; the exact device behaviour for each
    function in CMPLX mode is unverified against the manual and
    needs a function-by-function audit.
-8. **Percent semantics.** Bare `100+10%` computes `100.1`
+6. **Percent semantics.** Bare `100+10%` computes `100.1`
    (10% = 0.1). Whether the device treats a trailing percent after
    +/− as a percentage of the left operand is unverified; the
    manual examples only cover the `200-200×10%` form, which works.
-9. **SOLVE fidelity.** Newton iteration from the guess only:
+7. **SOLVE fidelity.** Newton iteration from the guess only:
    root choice, "Can't Solve" conditions, L−R display precision,
    and the continue/restart prompt flow are approximations of the
    device's solver.
-10. **CALC prompt order** is order-of-first-appearance; the
-    device's exact prompt order for multi-variable expressions is
-    unverified. CALC/SOLVE availability per mode is not audited.
-11. **Input limits and stack.** The 99-byte input limit, nesting/
-    stack limits (Stack ERROR), and argument-count errors are not
-    modelled; very long expressions are accepted.
-12. **Underflow.** Nonzero results below 1e-99 display in
-    scientific form instead of flushing to 0 as the manual's
-    calculation range implies.
-13. **Display/indicators.** Screen indicators, expression
+8. **CALC prompt order** is order-of-first-appearance; the
+   device's exact prompt order for multi-variable expressions is
+   unverified. CALC/SOLVE availability per mode is not audited.
+9. **Input limits and stack.** The 99-byte input limit (including
+   VERIFY), nesting/stack limits (Stack ERROR), and argument-count
+   errors are not modelled; very long expressions are accepted.
+10. **Display/indicators.** Screen indicators, expression
     scrolling, result continuation markers, contrast adjustment,
     and OFF behaviour are host/render concerns outside the corpus;
     only result text is pinned.
-14. **TABLE/STAT/EQN prompt editing.** Re-entering a mode to edit
-    previous coefficients/functions, and arrow-key editing inside
-    prompts, are only partially reproduced (see also gaps 3–4).
-15. **VERIFY with variables / Ans in relations** and the 99-byte
-    VERIFY limit are untested against the manual.
+11. **Editor/prompt residuals.** EQN coefficients restart entry
+    from the first coefficient instead of editing in place;
+    TABLE function re-entry and arrow-key editing inside prompts
+    are only partially reproduced. STAT/MATRIX/VECTOR grid-editor
+    behaviour beyond the corpus key sequences (scrolling windows,
+    insert/delete edge cases) is not exhaustively pinned.
+12. **Angle( extension.** `Angle(` remains evaluable as a
+    documented extension; it is not on the VECTOR menu and the
+    manual has no such function.
 
 ## How to promote a gap
 

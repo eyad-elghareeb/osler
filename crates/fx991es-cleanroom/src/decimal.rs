@@ -488,7 +488,20 @@ impl Decimal15 {
     }
 
     fn sci_string(&self, sig: usize) -> String {
+        self.sci_string_trailing(sig, false)
+    }
+
+    /// Sci display keeps exactly `sig - 1` mantissa decimals
+    /// (Sci 2 of 9999 is 1.00×10^4, mantissa carry included);
+    /// Norm/Fix-overflow scientific form trims trailing zeros.
+    fn sci_string_trailing(&self, sig: usize, keep_trailing: bool) -> String {
         let rounded = self.round_to_sig(sig);
+        if keep_trailing && sig > 1 {
+            let sign = if rounded.neg { "-" } else { "" };
+            let frac: String = rounded.digits[1..sig]
+                .iter().map(|d| (b'0' + d) as char).collect();
+            return format!("{sign}{}.{}×10^{}", rounded.digits[0], frac, rounded.exp);
+        }
         // Mantissa is the rounded value with its exponent removed.
         let mantissa = Self { exp: 0, ..rounded };
         format!("{}×10^{}", mantissa.to_plain_string(), rounded.exp)
@@ -512,7 +525,7 @@ impl Decimal15 {
             return self.to_fixed_string(f.max(0) as usize);
         }
         if let Some(s) = sci {
-            return self.sci_string((s.max(0) + 1) as usize);
+            return self.sci_string_trailing((s.max(0) + 1) as usize, true);
         }
         if eng != 0 {
             // First ENG press shows the engineering form; each
@@ -730,6 +743,8 @@ mod tests {
         assert_eq!(d("2.675").format_display(Some(2), None, false, 0), "2.68");
         assert_eq!(d("2.5").format_display(Some(2), None, false, 0), "2.50");
         assert_eq!(d("12345").format_display(None, Some(2), false, 0), "1.23×10^4");
+        assert_eq!(d("9999").format_display(None, Some(2), false, 0), "1.00×10^4");
+        assert_eq!(d("10000").format_display(None, Some(2), false, 0), "1.00×10^4");
         assert_eq!(d("12345").format_display(None, None, false, 1), "12.345×10^3");
         assert_eq!(norm("-0.000000000000001"), "-1×10^-15");
         assert_eq!(norm("0"), "0");

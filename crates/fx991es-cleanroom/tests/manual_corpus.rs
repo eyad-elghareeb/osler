@@ -198,23 +198,23 @@ const CASES: &[(&str, &str, &str)] = &[
     ("cmplx polar", "MODE 2 2 S:ENG 3 0 =", "√3+i"),
     ("cmplx abs", "MODE 2 S:hyp 3 + 4 ENG ) =", "5"),
     // ── BASE-N ─────────────────────────────────────────────────
-    ("hex add", "MODE 4 2 hexF hexF + 1 =", "100"),
-    ("bin add", "MODE 4 4 1 0 1 + 1 =", "110"),
-    ("oct add", "MODE 4 3 1 0 + 1 0 =", "20"),
-    ("hex and", "MODE 4 2 hexF hexF logbase 1 0 hexF =", "F"),
-    ("hex or", "MODE 4 2 hexF 0 logbase 2 0 hexF =", "FF"),
+    ("hex add", "MODE 4 2 hexF hexF + 1 =", "00000100"),
+    ("bin add", "MODE 4 4 1 0 1 + 1 =", "0000000000000110"),
+    ("oct add", "MODE 4 3 1 0 + 1 0 =", "00000000020"),
+    ("hex and", "MODE 4 2 hexF hexF logbase 1 0 hexF =", "0000000F"),
+    ("hex or", "MODE 4 2 hexF 0 logbase 2 0 hexF =", "000000FF"),
     ("dec not", "MODE 4 1 logbase 5 0 ) =", "-1"),
     ("dec neg", "MODE 4 1 logbase 6 1 ) =", "-1"),
-    ("bin digit rejected", "MODE 4 4 1 2 1 =", "11"),
+    ("bin digit rejected", "MODE 4 4 1 2 1 =", "0000000000000011"),
     ("hex prefix in dec", "MODE 4 1 logbase 8 hexF hexF + 1 =", "256"),
-    ("dec prefix in bin", "MODE 4 4 logbase 7 1 0 + 1 =", "1011"),
+    ("dec prefix in bin", "MODE 4 4 logbase 7 1 0 + 1 =", "0000000000001011"),
     ("bin prefix in dec", "MODE 4 1 logbase 9 1 0 1 0 =", "10"),
     // ── STAT / EQN / TABLE / MATRIX / VECTOR / INEQ / DIST ────
     ("stat mean", "MODE 3 1 1 0 = 2 0 = = AC S:1 4 2 =", "15"),
     ("stat sigma", "MODE 3 1 1 0 = 2 0 = = AC S:1 4 3 =", "5"),
     ("stat reg A", "MODE 3 2 1 = 3 = 2 = 5 = = AC S:1 5 1 =", "1"),
     ("stat reg B", "MODE 3 2 1 = 3 = 2 = 5 = = AC S:1 5 2 =", "2"),
-    ("eqn quadratic", "MODE 5 3 1 = NEG 3 = 2 =", "X1=2\nX2=1"),
+    ("eqn quadratic", "MODE 5 3 1 = NEG 3 = 2 =", "X1=2\nX2=1\nX-Value Minimum=\n3/2\nY-Value Minimum=\n-1/4"),
     ("eqn linear", "MODE 5 1 1 = 1 = 3 = 1 = NEG 1 = 1 =", "X=2\nY=1"),
     ("table x2", "MODE 7 A:X sq = 1 = 3 = 1 =", "1  1\n2  4\n3  9"),
     ("matrix entry", "MODE 6 1 5 2 = 1 = 1 = 1 =", "[2 1; 1 1]"),
@@ -230,8 +230,31 @@ const CASES: &[(&str, &str, &str)] = &[
     ("dist binomial pd", "MODE down 2 4 3 = 1 0 = 0 . 5 =", "0.1171875"),
     ("dist poisson pd", "MODE down 2 6 2 = 3 =", "0.2240418077"),
     ("dist normal pd", "MODE down 2 1 0 = 1 = 0 =", "0.3989422804"),
-    ("verify true", "MODE 9 1 + 2 A:CALC 3 =", "True"),
-    ("verify false", "MODE 9 1 + 2 A:CALC 4 =", "False"),
+    ("verify true", "MODE 9 1 + 2 A:CALC 3 =", "TRUE"),
+    ("verify false", "MODE 9 1 + 2 A:CALC 4 =", "FALSE"),
+    ("verify chained lt", "MODE 9 1 S:6 4 2 S:6 4 3 =", "TRUE"),
+    ("verify chained eq", "MODE 9 5 sq A:CALC 2 5 A:CALC sqrt 6 2 5 ) =", "TRUE"),
+    ("verify neq", "MODE 9 1 S:6 2 2 =", "TRUE"),
+    ("verify mixed direction", "MODE 9 5 S:6 6 6 S:6 5 4 =", "Syntax ERROR"),
+    ("verify neq combined", "MODE 9 4 S:6 4 6 S:6 2 8 =", "Syntax ERROR"),
+    ("eqn no solution", "MODE 5 1 1 = 1 = 1 = 1 = 1 = 2 =", "No Solution"),
+    ("eqn infinite", "MODE 5 1 1 = 1 = 1 = 2 = 2 = 2 =", "Infinite Solutions"),
+    ("eqn quad exact radical", "MODE 5 3 2 = NEG 3 = NEG 6 =",
+     "X1=(3+√57)/4\nX2=(3-√57)/4\nX-Value Minimum=\n3/4\nY-Value Minimum=\n-57/8"),
+    ("eqn quad complex", "MODE 5 3 1 = NEG 2 = 2 =",
+     "X1=1+i\nX2=1-i\nX-Value Minimum=\n1\nY-Value Minimum=\n1"),
+    ("eqn quad double root", "MODE 5 3 1 = NEG 2 = 1 =",
+     "X=1\nX-Value Minimum=\n1\nY-Value Minimum=\n0"),
+    ("eqn quad a zero", "MODE 5 3 0 = 1 = 1 =", "Math ERROR"),
+    ("eqn cubic", "MODE 5 4 1 = NEG 6 = 1 1 = NEG 6 =", "X1=1\nX2=2\nX3=3"),
+    ("eqn cubic complex", "MODE 5 4 1 = 0 = 0 = 1 =", "X1=-1\nX2=0.5+0.8660254038i\nX3=0.5-0.8660254038i"),
+    ("basen bin not manual", "MODE 4 4 logbase 5 1 0 1 0 ) =", "1111111111110101"),
+    ("basen bin neg manual", "MODE 4 4 logbase 6 1 0 1 1 0 1 ) =", "1111111111010011"),
+    ("basen dec to hex convert", "MODE 4 1 1 5 * 3 7 = MODE 4 2", "0000022B"),
+    ("basen dec to bin convert", "MODE 4 1 1 5 * 3 7 = MODE 4 4", "0000001000101011"),
+    ("basen dec to oct convert", "MODE 4 1 1 5 * 3 7 = MODE 4 3", "00000001053"),
+    ("ranint argument error", "A:. 1 . 5 S:) 6 ) =", "Argument ERROR"),
+    ("ranint range error", "A:. 6 S:) 1 ) =", "Math ERROR"),
     // ── CONST / CONV / FACT ────────────────────────────────────
     ("const c", "S:7 2 8 =", "299792458"),
     ("const g", "S:7 3 5 =", "9.80665"),
@@ -402,7 +425,7 @@ const CASES: &[(&str, &str, &str)] = &[
     // COMP display formats
     ("fix9", "S:MODE 6 9 1 frac 3 =", "0.333333333"),
     ("sci0", "S:MODE 7 0 1 2 3 4 5 =", "1×10^4"),
-    ("sci5", "S:MODE 7 5 1 2 3 4 5 =", "1.2345×10^4"),
+    ("sci5", "S:MODE 7 5 1 2 3 4 5 =", "1.23450×10^4"),
     ("norm2 big", "S:MODE 8 2 1 EXP 1 0 =", "1×10^10"),
     ("norm2 tiny", "S:MODE 8 2 1 EXP NEG 9 =", "0.000000001"),
     ("eng cycle", "1 2 3 4 5 = ENG ENG ENG", "12345000×10^-3"),
@@ -481,37 +504,37 @@ const CASES: &[(&str, &str, &str)] = &[
     ("stat inv A", "MODE 3 8 1 = 7 = 2 = 4 = 3 = 3 = = AC S:1 5 1 =", "1"),
     ("stat inv B", "MODE 3 8 1 = 7 = 2 = 4 = 3 = 3 = = AC S:1 5 2 =", "6"),
     // BASE-N
-    ("basen hex sub", "MODE 4 2 1 0 0 - 1 =", "FF"),
-    ("basen hex mul", "MODE 4 2 hexA * hexB =", "6E"),
-    ("basen hex div", "MODE 4 2 hexF hexF / 1 0 =", "F"),
-    ("basen bin mul", "MODE 4 4 1 0 1 * 1 1 =", "1111"),
-    ("basen oct mul", "MODE 4 3 1 0 * 1 0 =", "100"),
-    ("basen xor", "MODE 4 2 hexF hexF logbase 3 0 hexF =", "F0"),
+    ("basen hex sub", "MODE 4 2 1 0 0 - 1 =", "000000FF"),
+    ("basen hex mul", "MODE 4 2 hexA * hexB =", "0000006E"),
+    ("basen hex div", "MODE 4 2 hexF hexF / 1 0 =", "0000000F"),
+    ("basen bin mul", "MODE 4 4 1 0 1 * 1 1 =", "0000000000001111"),
+    ("basen oct mul", "MODE 4 3 1 0 * 1 0 =", "00000000100"),
+    ("basen xor", "MODE 4 2 hexF hexF logbase 3 0 hexF =", "000000F0"),
     ("basen xnor", "MODE 4 2 hexF hexF logbase 4 0 hexF =", "FFFFFF0F"),
-    ("basen not bin", "MODE 4 4 logbase 5 0 ) =", "11111111111111111111111111111111"),
+    ("basen not bin", "MODE 4 4 logbase 5 0 ) =", "1111111111111111"),
     ("basen neg hex", "MODE 4 2 logbase 6 1 ) =", "FFFFFFFF"),
     ("basen oct prefix dec", "MODE 4 1 logbase 0 1 0 =", "8"),
     ("basen dec div trunc", "MODE 4 1 1 0 / 3 =", "3"),
     ("basen dec neg", "MODE 4 1 NEG 5 + 3 =", "-2"),
     ("basen overflow err", "MODE 4 1 2 1 4 7 4 8 3 6 4 7 + 1 =", "Math ERROR"),
     ("basen switch dec key", "MODE 4 2 hexF hexF = S:sq", "255"),
-    ("basen switch bin key", "MODE 4 1 1 0 = S:log", "1010"),
-    ("basen switch hex key", "MODE 4 1 2 5 5 = S:pow", "FF"),
-    ("basen switch oct key", "MODE 4 1 8 = S:ln", "10"),
-    ("basen shift3 menu hex", "MODE 4 1 2 5 5 = S:3 2", "FF"),
-    ("basen shift3 menu bin", "MODE 4 1 1 0 = S:3 4", "1010"),
+    ("basen switch bin key", "MODE 4 1 1 0 = S:log", "0000000000001010"),
+    ("basen switch hex key", "MODE 4 1 2 5 5 = S:pow", "000000FF"),
+    ("basen switch oct key", "MODE 4 1 8 = S:ln", "00000000010"),
+    ("basen shift3 menu hex", "MODE 4 1 2 5 5 = S:3 2", "000000FF"),
+    ("basen shift3 menu bin", "MODE 4 1 1 0 = S:3 4", "0000000000001010"),
     ("basen shift3 from bin", "MODE 4 4 1 0 1 0 = S:3 1", "10"),
     // EQN
-    ("eqn cubic", "MODE 5 4 1 = NEG 6 = 1 1 = NEG 6 =", "X1=2\nX2=3\nX3=1"),
+    ("eqn cubic", "MODE 5 4 1 = NEG 6 = 1 1 = NEG 6 =", "X1=1\nX2=2\nX3=3"),
     ("eqn cubic complex", "MODE 5 4 1 = 0 = 0 = NEG 1 =", "X1=1\nX2=-0.5+0.8660254038i\nX3=-0.5-0.8660254038i"),
-    ("eqn quad complex", "MODE 5 3 1 = 0 = 1 =", "X1=i\nX2=-i"),
-    ("eqn quad double", "MODE 5 3 1 = NEG 2 = 1 =", "X1=1\nX2=1"),
-    ("eqn quad frac roots", "MODE 5 3 2 = NEG 3 = 1 =", "X1=1\nX2=0.5"),
+    ("eqn quad complex", "MODE 5 3 1 = 0 = 1 =", "X1=i\nX2=-i\nX-Value Minimum=\n0\nY-Value Minimum=\n1"),
+    ("eqn quad double", "MODE 5 3 1 = NEG 2 = 1 =", "X=1\nX-Value Minimum=\n1\nY-Value Minimum=\n0"),
+    ("eqn quad frac roots", "MODE 5 3 2 = NEG 3 = 1 =", "X1=1\nX2=1/2\nX-Value Minimum=\n3/4\nY-Value Minimum=\n-1/8"),
     ("eqn linear3", "MODE 5 2 1 = 1 = 1 = 6 = 1 = NEG 1 = 0 = NEG 1 = 0 = 0 = 1 = 3 =", "X=1\nY=2\nZ=3"),
     ("eqn infinite", "MODE 5 1 1 = 1 = 2 = 2 = 2 = 4 =", "Infinite Solutions"),
     ("eqn no solution", "MODE 5 1 1 = 1 = 2 = 2 = 2 = 5 =", "No Solution"),
     ("eqn infinite3", "MODE 5 2 1 = 0 = 0 = 1 = 0 = 1 = 0 = 2 = 1 = 1 = 0 = 3 =", "Infinite Solutions"),
-    ("eqn coeff expr", "MODE 5 3 1 = NEG 3 = 1 + 1 =", "X1=2\nX2=1"),
+    ("eqn coeff expr", "MODE 5 3 1 = NEG 3 = 1 + 1 =", "X1=2\nX2=1\nX-Value Minimum=\n3/2\nY-Value Minimum=\n-1/4"),
     // MATRIX / VECTOR
     ("matrix det", "MODE 6 1 5 2 = 1 = 1 = 1 = AC S:4 7 S:4 3 ) =", "1"),
     ("matrix trn", "MODE 6 1 5 1 = 2 = 3 = 4 = AC S:4 8 S:4 3 ) =", "[1 3; 2 4]"),
@@ -543,14 +566,14 @@ const CASES: &[(&str, &str, &str)] = &[
     ("table start gt end", "MODE 7 A:X = 3 = 1 = 1 =", "Math ERROR"),
     ("table cap mem", "MODE 7 A:X = 1 = 1 0 0 = 1 =", "Insufficient MEM"),
     // VERIFY
-    ("verify sqrt", "MODE 9 4 sqrt 9 ) A:CALC 1 2 =", "True"),
-    ("verify neq", "MODE 9 1 S:3 2 2 =", "True"),
-    ("verify gt", "MODE 9 3 S:3 3 2 =", "True"),
-    ("verify lt false", "MODE 9 3 S:3 4 2 =", "False"),
-    ("verify ge", "MODE 9 2 S:3 5 2 =", "True"),
-    ("verify le", "MODE 9 2 S:3 6 3 =", "True"),
-    ("verify chain", "MODE 9 1 S:3 4 2 S:3 4 3 =", "True"),
-    ("verify chain eq", "MODE 9 2 + 2 S:3 1 4 S:3 4 6 =", "True"),
+    ("verify sqrt", "MODE 9 4 sqrt 9 ) A:CALC 1 2 =", "TRUE"),
+    ("verify neq", "MODE 9 1 S:3 2 2 =", "TRUE"),
+    ("verify gt", "MODE 9 3 S:3 3 2 =", "TRUE"),
+    ("verify lt false", "MODE 9 3 S:3 4 2 =", "FALSE"),
+    ("verify ge", "MODE 9 2 S:3 5 2 =", "TRUE"),
+    ("verify le", "MODE 9 2 S:3 6 3 =", "TRUE"),
+    ("verify chain", "MODE 9 1 S:3 4 2 S:3 4 3 =", "TRUE"),
+    ("verify chain eq", "MODE 9 2 + 2 S:3 1 4 S:3 4 6 =", "TRUE"),
     ("verify ans true", "MODE 9 1 + 2 A:CALC 3 = MODE 1 Ans =", "1"),
     ("verify ans false", "MODE 9 1 + 2 A:CALC 4 = MODE 1 Ans =", "0"),
     // INEQ
@@ -572,6 +595,9 @@ const CASES: &[(&str, &str, &str)] = &[
     ("dist poipd0", "MODE down 2 6 0 = 2 =", "0.1353352832"),
     ("dist invalid p", "MODE down 2 4 1 = 5 = 2 =", "Math ERROR"),
     ("dist expr param", "MODE down 2 4 1 + 2 = 1 0 = 0 . 5 =", "0.1171875"),
+    // BCD rounding (promoted from KNOWN_GAPS in round 4)
+    ("fix0 half up", "S:MODE 6 0 2 . 5 =", "3"),
+    ("sci mantissa carry", "S:MODE 7 2 9 9 9 9 =", "1.00×10^4"),
 ];
 
 /// Known parity gaps not yet in the corpus (see PARITY.md for the
@@ -579,9 +605,6 @@ const CASES: &[(&str, &str, &str)] = &[
 /// into CASES in the same commit: (name, keys, manual result, gap).
 #[allow(dead_code)]
 const KNOWN_GAPS: &[(&str, &str, &str, &str)] = &[
-    ("fix0 half up", "S:MODE 6 0 2 . 5 =", "3", "BCD rounding workstream"),
-    ("sci mantissa carry", "S:MODE 7 2 9 9 9 9 =", "1.00×10^4", "BCD rounding workstream"),
-    ("ranint alpha", "A:. 1 S:) 6 ) =", "integer in [1,6]", "Ran# workstream"),
     ("neg frac power exact", "8 pow NEG ( 2 frac 3 ) =", "1/4", "exact-form engine"),
     ("var exact form", "A:A + sin 3 0 ) =", "1/2", "exact-form engine"),
 ];
@@ -607,10 +630,36 @@ fn manual_corpus() {
 
 #[test]
 fn random_key_stays_in_range() {
-    // Ran# has no golden value; the manual contract is [0, 1).
+    // Ran# has no golden sequence (that would need black-box data
+    // from hardware); the manual contract is a 3-digit value
+    // 0.000..=0.999, shown as a fraction in Natural Display, with
+    // each further = drawing the next value. 1000xRan# is thus an
+    // integer 0..=999, as in the manual example.
+    let mut calc = Calc::new();
+    for token in "1 0 0 0 S:. =".split_whitespace() {
+        for code in key(token) { calc.press(code); }
+    }
+    let mut draws = Vec::new();
     for _ in 0..20 {
-        let text = run("S:. =");
-        let value: f64 = text.parse().unwrap_or_else(|_| panic!("Ran# gave {text:?}"));
-        assert!((0.0..1.0).contains(&value), "Ran# gave {value}");
+        let text = calc.result_text();
+        let value: f64 = text.parse().unwrap_or_else(|_| panic!("1000Ran# gave {text:?}"));
+        assert_eq!(value, value.trunc(), "1000Ran# not an integer: {value}");
+        assert!((0.0..=999.0).contains(&value), "1000Ran# gave {value}");
+        draws.push(value);
+        calc.press(96); // = again: next draw
+    }
+    assert!(draws.windows(2).any(|w| w[0] != w[1]), "sequence stuck: {draws:?}");
+    // Plain Ran# in MathIO is a fraction; S<=>D shows the decimal.
+    let text = run("S:. =");
+    assert!(text.contains('/'), "Ran# MathIO should be a fraction, got {text:?}");
+    let decimal = run("S:. = SD");
+    let value: f64 = decimal.parse().unwrap_or_else(|_| panic!("Ran# decimal {decimal:?}"));
+    assert!((0.0..=0.999).contains(&value));
+    assert_eq!(value, (value * 1000.0).round() / 1000.0);
+    // RanInt#(1,6) always lands in range.
+    for _ in 0..20 {
+        let text = run("A:. 1 S:) 6 ) =");
+        let value: f64 = text.parse().unwrap_or_else(|_| panic!("RanInt# gave {text:?}"));
+        assert!((1.0..=6.0).contains(&value) && value == value.trunc(), "{value}");
     }
 }
