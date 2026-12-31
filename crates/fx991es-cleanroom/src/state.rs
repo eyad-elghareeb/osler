@@ -1663,7 +1663,7 @@ impl Calc {
                 for chunk in wrap16(&shown) { lines.push(chunk); }
                 if let Some(r) = &self.result {
                     match r {
-                        Value::Scalar(c) => {
+                        Value::Scalar(_) => {
                             let text = self.result_display().unwrap_or_default();
                             while lines.len() < 3 { lines.push(String::new()); }
                             lines.push(format!("{:>16}", truncate16(&text)));
