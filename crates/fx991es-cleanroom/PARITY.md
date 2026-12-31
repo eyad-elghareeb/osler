@@ -1428,3 +1428,30 @@ against the ROM in both phases — empty numerator, numerator 1,
 empty denominator, denominator 2, 1/2, mixed, power, plain,
 empty root, integral — every frame exact, dot diff 0. WASM
 rebuilt under its content-hashed name (sha256 2269254fb4e7…).
+
+## Complicated / nested fractions (2026-12-31)
+
+Black-box side-by-side against the ROM for nested fractions:
+template in an empty numerator/denominator nests scoped
+(`{□/□}/□`, `1/{□/□}`), a typed numerator becomes the inner
+numerator, both-slots and triple/quadruple nesting build and
+compute, tall layouts scroll/clip vertically with a
+bottom-aligned window instead of falling back to flat text,
+and the result keeps that window. Root/function/`(` inside a
+slot are closed template boxes (`√2/√3`, `sin(30)/2` via `)`);
+`▶` out of a function argument leaves the whole fraction.
+Fraction after `×`/`÷`/`-`/`(` is group-scoped so the left
+operand is not captured; `)` inside a template fraction slot
+is literal (Syntax ERROR), while a typed-numerator slash
+fraction lets `)` close the enclosing group (`sin(π/2)`).
+Sign in an empty slot belongs to the slot (`{-1}/2`,
+`1/{-2}`); sign before the template stays at the axis.
+Mixed-numerator template nests; `◀`/`DEL` walks through
+nested slots match the device. Canonical sequences (nested
+numerator/denominator/both, triple, quadruple, navigation,
+editing, operators, mixed, negative) end at dot diff 0
+against the ROM; remaining known diffs are cursor blink
+phase, wide (>15 digit) horizontal scroll, exponent-fraction
+`=` and history replay editing. Frame corpus 665/665 exact,
+manual corpus 744/744. WASM rebuilt under its content-hashed
+name (sha256 63f25fcbfd2a…).
