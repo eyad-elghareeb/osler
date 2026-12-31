@@ -31,9 +31,16 @@ export function isPluginDashSection(id: string): id is `plugin:${string}` {
   return /^plugin:[a-z0-9][a-z0-9._-]{2,127}:[a-z0-9][a-z0-9._-]{2,127}$/.test(id);
 }
 
+/** Card width on the dashboard grid: S = third, M = half, L = full row.
+ *  Phones always render full width; the size only bites from `md` up, so
+ *  the same saved order reads the same on every device. */
+export type DashSize = "s" | "m" | "l";
+export const DASH_SIZES = ["s", "m", "l"] as const;
+
 export interface DashLayout {
   order: DashSection[];
   hidden: Set<DashSection>;
+  sizes: Partial<Record<DashSection, DashSize>>;
 }
 
 export function isDashExtraSection(id: DashSection): boolean {
@@ -41,7 +48,7 @@ export function isDashExtraSection(id: DashSection): boolean {
 }
 
 export function defaultDashLayout(): DashLayout {
-  return { order: [...DASH_SECTIONS], hidden: new Set<DashSection>(DASH_EXTRA_SECTIONS) };
+  return { order: [...DASH_SECTIONS], hidden: new Set<DashSection>(DASH_EXTRA_SECTIONS), sizes: {} };
 }
 
 /**
@@ -53,9 +60,9 @@ export function defaultDashLayout(): DashLayout {
 export function parseDashLayout(raw: string | null): DashLayout {
   const order: DashSection[] = [];
   const hidden = new Set<DashSection>();
-  let parsed: { order?: unknown; hidden?: unknown } | null = null;
+  let parsed: { order?: unknown; hidden?: unknown; sizes?: unknown } | null = null;
   try {
-    parsed = raw ? (JSON.parse(raw) as { order?: unknown; hidden?: unknown }) : null;
+    parsed = raw ? (JSON.parse(raw) as { order?: unknown; hidden?: unknown; sizes?: unknown }) : null;
   } catch { /* a corrupt layout falls back to the default order */ }
   if (Array.isArray(parsed?.order)) {
     for (const id of parsed.order) {
@@ -74,6 +81,15 @@ export function parseDashLayout(raw: string | null): DashLayout {
       }
     }
   }
+  const sizes: Partial<Record<DashSection, DashSize>> = {};
+  if (parsed?.sizes && typeof parsed.sizes === "object" && !Array.isArray(parsed.sizes)) {
+    for (const [id, size] of Object.entries(parsed.sizes as Record<string, unknown>)) {
+      if (((DASH_SECTIONS as readonly string[]).includes(id) || isPluginDashSection(id))
+        && (DASH_SIZES as readonly string[]).includes(size as string) && size !== "l") {
+        sizes[id as DashSection] = size as DashSize;
+      }
+    }
+  }
   for (const id of DASH_SECTIONS) {
     if (!order.includes(id)) {
       order.push(id);
@@ -83,9 +99,9 @@ export function parseDashLayout(raw: string | null): DashLayout {
       if (isDashExtraSection(id)) hidden.add(id);
     }
   }
-  return { order, hidden };
+  return { order, hidden, sizes };
 }
 
 export function serializeDashLayout(layout: DashLayout): string {
-  return JSON.stringify({ order: layout.order, hidden: [...layout.hidden] });
+  return JSON.stringify({ order: layout.order, hidden: [...layout.hidden], sizes: layout.sizes });
 }

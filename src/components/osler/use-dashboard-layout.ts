@@ -13,6 +13,7 @@ import * as React from "react";
 import { accountScopedKey, settings } from "@/lib/osler/storage";
 import {
   defaultDashLayout,
+  type DashSize,
   parseDashLayout,
   serializeDashLayout,
   type DashLayout,
@@ -43,7 +44,8 @@ export function useDashboardLayout() {
         setLayout((prev) =>
           JSON.stringify(prev.order) === JSON.stringify(next.order) &&
           prev.hidden.size === next.hidden.size &&
-          [...prev.hidden].every((id) => next.hidden.has(id))
+          [...prev.hidden].every((id) => next.hidden.has(id)) &&
+          JSON.stringify(prev.sizes) === JSON.stringify(next.sizes)
             ? prev
             : next,
         );
@@ -107,7 +109,7 @@ export function useDashboardLayout() {
       if (idx < 0 || swap < 0 || swap >= prev.order.length) return prev;
       const order = [...prev.order];
       [order[idx], order[swap]] = [order[swap], order[idx]];
-      const next = { order, hidden: prev.hidden };
+      const next = { ...prev, order };
       // Save outside the state updater would read a stale layout when taps
       // land faster than renders; queue it from the computed value instead.
       queueMicrotask(() => save(next));
@@ -123,7 +125,7 @@ export function useDashboardLayout() {
       // A plugin card the layout never named starts hidden; showing it
       // appends it to the order the student arranged, never inserts it.
       if (!inOrder || hidden.has(id)) hidden.delete(id); else hidden.add(id);
-      const next = { order: inOrder ? prev.order : [...prev.order, id], hidden };
+      const next = { ...prev, order: inOrder ? prev.order : [...prev.order, id], hidden };
       queueMicrotask(() => save(next));
       return next;
     });
@@ -134,6 +136,28 @@ export function useDashboardLayout() {
   // to the caller for an Undo toast — a mis-tap must not cost the student
   // the arrangement they built. Restoring goes through the same save path,
   // so the undo is account-scoped and synced like every other edit.
+  /** Drag-and-drop reorder from the dashboard edit mode: the whole visible
+   *  order arrives at once; hidden sections keep their saved slots after it. */
+  const reorderSections = React.useCallback((visibleOrder: DashSection[]) => {
+    setLayout((prev) => {
+      const rest = prev.order.filter((id) => !visibleOrder.includes(id));
+      const next = { ...prev, order: [...visibleOrder, ...rest] };
+      queueMicrotask(() => save(next));
+      return next;
+    });
+  }, [save]);
+
+  const setSectionSize = React.useCallback((id: DashSection, size: DashSize) => {
+    setLayout((prev) => {
+      const sizes = { ...prev.sizes };
+      if (size === "l") delete sizes[id]; else sizes[id] = size;
+      const next = { ...prev, sizes };
+      queueMicrotask(() => save(next));
+      return next;
+    });
+    haptic("selection");
+  }, [save]);
+
   const resetLayout = React.useCallback((): DashLayout => {
     haptic("selection");
     const previous = layout;
@@ -146,5 +170,5 @@ export function useDashboardLayout() {
     save(previous);
   }, [save]);
 
-  return { order: layout.order, hidden: layout.hidden, moveSection, toggleSection, resetLayout, restoreLayout };
+  return { order: layout.order, hidden: layout.hidden, sizes: layout.sizes, moveSection, toggleSection, reorderSections, setSectionSize, resetLayout, restoreLayout };
 }

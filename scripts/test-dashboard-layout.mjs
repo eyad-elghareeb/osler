@@ -27,19 +27,19 @@ const eq = (actual, expected, label) => {
 };
 const layout = (raw) => {
   const parsed = L.parseDashLayout(raw);
-  return { order: parsed.order, hidden: [...parsed.hidden].sort() };
+  return { order: parsed.order, hidden: [...parsed.hidden].sort(), sizes: parsed.sizes };
 };
 
 /* ── nothing saved: defaults visible, extras opt-in ─────────────────── */
 eq(layout(null), {
   order: ["stats", "streak", "insights", "quick", "recent", "due", "weak", "exams", "notes", "weekly"],
-  hidden: ["due", "exams", "notes", "weak", "weekly"],
+  hidden: ["due", "exams", "notes", "weak", "weekly"], sizes: {},
 }, "no saved layout shows the five default sections only");
 
 /* ── a layout saved before the extra cards existed ──────────────────── */
 eq(layout(JSON.stringify({ order: ["quick", "stats", "streak", "insights", "recent"], hidden: ["insights"] })), {
   order: ["quick", "stats", "streak", "insights", "recent", "due", "weak", "exams", "notes", "weekly"],
-  hidden: ["due", "exams", "insights", "notes", "weak", "weekly"],
+  hidden: ["due", "exams", "insights", "notes", "weak", "weekly"], sizes: {},
 }, "old layout keeps its order/hidden and the new cards stay hidden");
 
 /* ── an extra card the student turned on stays on ───────────────────── */
@@ -52,13 +52,17 @@ eq(layout(JSON.stringify({ order: ["due", "stats"], hidden: [] })).order.slice(0
 eq(layout("not json"), layout(null), "corrupt JSON falls back to the default layout");
 eq(layout(JSON.stringify({ order: ["stats", "stats", "nope", 42], hidden: ["nope", "stats"] })), {
   order: ["stats", "streak", "insights", "quick", "recent", "due", "weak", "exams", "notes", "weekly"],
-  hidden: ["due", "exams", "notes", "stats", "weak", "weekly"],
+  hidden: ["due", "exams", "notes", "stats", "weak", "weekly"], sizes: {},
 }, "unknown and duplicate ids are dropped, missing defaults appended visible");
 eq(layout(JSON.stringify({ order: "stats", hidden: "due" })), layout(null),
   "non-array order/hidden fall back to the default layout");
 
 /* ── round trip ─────────────────────────────────────────────────────── */
-const custom = { order: ["weekly", "stats", "due"], hidden: new Set(["stats"]) };
+const custom = { order: ["weekly", "stats", "due"], hidden: new Set(["stats"]), sizes: { weekly: "s", due: "m" } };
+eq(layout(L.serializeDashLayout(custom)).sizes, { weekly: "s", due: "m" },
+  "serialize/parse round-trips S/M sizes");
+eq(layout(JSON.stringify({ order: ["stats"], hidden: [], sizes: { stats: "xl", nope: "s", quick: "l", "plugin:osler.x:card-a": "m" } })).sizes,
+  { "plugin:osler.x:card-a": "m" }, "invalid sizes and ids are dropped, L is the implicit default");
 eq(layout(L.serializeDashLayout(custom)).order.slice(0, 3), ["weekly", "stats", "due"],
   "serialize/parse round-trips the order");
 
@@ -70,6 +74,16 @@ if (!section.includes('aria-live="polite"') || !section.includes("dash.movedSect
 if (section.includes("aria-pressed")) failures.push("show/hide toggle must not carry aria-pressed beside its Hide/Show action label");
 const cards = readFileSync("src/components/osler/dashboard-extra-cards.tsx", "utf8");
 if (!cards.includes("dash.extra.examsDisabled")) failures.push("exams card must say when the exam engine is off, not claim no exams");
+
+const dash = readFileSync("src/components/osler/dashboard.tsx", "utf8");
+for (const needle of ["data-dash-editable", "osler-dashboard-edit", "osler-dash-wiggle", "dash.editDone", "dash.editAdd", "reorderSections", "setSectionSize"]) {
+  if (!dash.includes(needle)) failures.push(`dashboard edit mode missing ${needle}`);
+}
+if (dash.includes("dash.resetLayout")) failures.push("edit mode must not offer reset (owner decision)");
+const menu = readFileSync("src/components/osler/content-context-menu.tsx", "utf8");
+if (!menu.includes("dash.editDashboard") || !menu.includes("data-dash-editable")) {
+  failures.push("context menu must offer Edit this dashboard on the dashboard");
+}
 
 if (failures.length) {
   console.error(`FAIL - ${failures.length} dashboard-layout problem(s):`);
