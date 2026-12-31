@@ -23,7 +23,7 @@ enum Screen {
     Error(String),
 }
 #[derive(Clone, Debug, PartialEq)]
-enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupTable, SetupFix, SetupSci, SetupNorm, SetupCmplx, CmplxMenu, Clr, Const, Conv, StatType, StatMenu, StatSum, StatVar, StatReg, StatMinMax, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType }
+enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupTable, SetupFix, SetupSci, SetupNorm, SetupCmplx, CmplxMenu, Clr, Const, Conv, StatType, StatMenu, StatSum, StatVar, StatReg, StatMinMax, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType, VerifyRel }
 /// Which form of the current result is on display; S⇔D cycles through
 /// the forms that exist for the value (exact, recurring, decimal).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -124,6 +124,11 @@ pub struct Calc {
     dist_vals: Vec<f64>,
     pending_solve: Option<String>,
     pending_calc: Option<String>,
+    /// Variables still to prompt for in a multi-variable CALC.
+    calc_queue: Vec<char>,
+    /// Remaining multi-statements (`1+1:2+2`) after the first `=`;
+    /// each further `=` executes the next one.
+    pending_stmts: Vec<String>,
     verify: bool,
 }
 
@@ -149,7 +154,7 @@ impl Calc {
             table_func: String::new(), table_func_g: String::new(), table_two: false, table_range: [1.0, 5.0, 1.0],
             ineq_degree: 2, ineq_rel: Rel::Gt, ineq_coeffs: Vec::new(),
             dist_kind: 1, dist_vals: Vec::new(),
-            base: 10, base_prefix: false, pending_solve: None, pending_calc: None, verify: false,
+            base: 10, base_prefix: false, pending_solve: None, pending_calc: None, calc_queue: Vec::new(), pending_stmts: Vec::new(), verify: false,
         }
     }
     pub fn reset(&mut self) { *self = Self::new(); }
@@ -584,6 +589,7 @@ impl Calc {
     }
 
     fn insert(&mut self, text: &str) {
+        self.pending_stmts.clear();
         if self.result.is_some() {
             // Typing after a result: an operator (or det/Trn/Abs after a
             // matrix/vector result) continues from Ans/MatAns/VctAns,
@@ -1114,7 +1120,28 @@ impl Calc {
             if let Some(Value::Scalar(r)) = self.result { self.ans = r; }
             return;
         }
+        // Multi-statement: `=` again executes the next statement,
+        // with Ans carrying over between them.
+        if !self.pending_stmts.is_empty() {
+            let next = self.pending_stmts.remove(0);
+            self.expr = next;
+            self.cursor = self.expr.len();
+            self.clear_result();
+            self.equals_once(approx);
+            return;
+        }
+        self.equals_once(approx);
+    }
+
+    fn equals_once(&mut self, approx: bool) {
         let text = auto_close(&self.expr);
+        if let Some((first, rest)) = split_statements(&text) {
+            self.pending_stmts = rest;
+            self.expr = first;
+            self.cursor = self.expr.len();
+            self.equals_once(approx);
+            return;
+        }
         if self.mode == Mode::BaseN {
             match basen::eval(&text, self.base_kind(), self.ans.re as i32 as u32) {
                 Ok(bits) => {
@@ -1138,15 +1165,30 @@ impl Calc {
             }
             return;
         }
-        // VERIFY / equation with =
-        if let Some((lhs, rhs)) = text.split_once('=') {
-            match (self.evaluate_value(lhs), self.evaluate_value(rhs)) {
-                (Ok(a), Ok(b)) => {
-                    let ok = values_close(&a, &b);
-                    self.screen = Screen::List { title: text.clone(), lines: vec![if ok { "True".into() } else { "False".into() }], scroll: 0 };
-                    self.last_expr = text;
+        // VERIFY / equation with a relational operator, chained
+        // relations included (`1<2<3`, `2+2=4<6`). Ans is 1 for
+        // True and 0 for False, as the manual specifies.
+        if let Some(parts) = split_relations(&text) {
+            let mut values = Vec::new();
+            let mut ok = true;
+            for (i, part) in parts.iter().enumerate() {
+                match self.evaluate_value(part) {
+                    Ok(v) => values.push(v),
+                    Err(_) => { ok = false; break; }
                 }
-                _ => self.screen = Screen::Error("Syntax ERROR".into()),
+                if i > 0 {
+                    // operator between part i-1 and part i
+                    let op = relation_ops(&text)[i - 1];
+                    if !relation_holds(op, &values[i - 1], &values[i]) { ok = false; }
+                }
+            }
+            if values.len() != parts.len() {
+                self.screen = Screen::Error("Syntax ERROR".into());
+            } else {
+                self.pre_ans = self.ans;
+                self.ans = Cx::r(if ok { 1.0 } else { 0.0 });
+                self.screen = Screen::List { title: text.clone(), lines: vec![if ok { "True".into() } else { "False".into() }], scroll: 0 };
+                self.last_expr = text;
             }
             return;
         }
@@ -1211,6 +1253,8 @@ impl Calc {
                     66 if self.mode == Mode::Table => { self.open_table_func(); }
                     66 => { self.screen = Screen::Expr; }
                     71 => { self.open_mode_menu(); }
+                    // °′″ on the DMS display toggles back to decimal.
+                    20 if title.is_empty() => { self.screen = Screen::Expr; }
                     39 => { let s = scroll.saturating_sub(1); self.screen = Screen::List { title, lines, scroll: s }; }
                     54 => { let s = (scroll + 1).min(lines.len().saturating_sub(1)); self.screen = Screen::List { title, lines, scroll: s }; }
                     _ => {}
@@ -1259,8 +1303,8 @@ impl Calc {
         // digits
         let digit = match code { 100=>Some('0'),0=>Some('1'),16=>Some('2'),32=>Some('3'),1=>Some('4'),17=>Some('5'),33=>Some('6'),2=>Some('7'),18=>Some('8'),34=>Some('9'), _=>None };
         if let Some(d) = digit {
-            if self.mode == Mode::BaseN && !self.base_prefix && !self.base_kind().accepts(d) { return; }
-            if shift && self.mode != Mode::BaseN {
+            if self.mode == Mode::BaseN && !self.base_prefix && !self.base_kind().accepts(d) && !(shift && d == '3') { return; }
+            if shift && (self.mode != Mode::BaseN || d == '3') {
                 match d {
                     '7' => { // CONST: two-digit number 01-40 (not in BASE-N)
                         if self.mode != Mode::BaseN {
@@ -1294,6 +1338,16 @@ impl Calc {
                         // SHIFT+1 is the STAT menu in STAT mode; elsewhere
                         // it keeps showing the last STAT summary.
                         if self.mode == Mode::Stat { self.open_stat_menu(); } else { self.stat_results(); }
+                        return;
+                    }
+                    '3' => {
+                        // SHIFT+3 is the BASE menu in BASE-N mode and
+                        // the VERIFY relation menu in VERIFY mode.
+                        if self.mode == Mode::BaseN {
+                            self.screen = Screen::Menu { title: "BASE".into(), items: vec!["1:DEC".into(),"2:HEX".into(),"3:OCT".into(),"4:BIN".into()], kind: MenuKind::BaseWhich };
+                        } else if self.mode == Mode::Verify {
+                            self.screen = Screen::Menu { title: "VERIFY".into(), items: vec!["1:=".into(),"2:≠".into(),"3:>".into(),"4:<".into(),"5:≥".into(),"6:≤".into()], kind: MenuKind::VerifyRel };
+                        }
                         return;
                     }
                     '0' => { self.insert("Rnd("); return; }
@@ -1343,10 +1397,10 @@ impl Calc {
             39 => self.move_up(),
             54 => self.move_down(),
             96 => self.equals(shift), // = / SHIFT+= approx
-            48 => if shift { self.insert("Pol("); } else { self.insert("+"); },
-            64 => if shift { self.insert("Rec("); } else { self.insert("-"); },
-            49 => if shift { self.insert("nPr"); } else { self.insert("×"); },
-            65 => if shift { self.insert("nCr"); } else { self.insert("÷"); },
+            48 => if shift { self.insert("Pol("); } else if alpha { self.insert("Int("); } else { self.insert("+"); },
+            64 => if shift { self.insert("Rec("); } else if alpha { self.insert("Intg("); } else { self.insert("-"); },
+            49 => if shift { self.insert("nPr"); } else if alpha { self.insert("GCD("); } else { self.insert("×"); },
+            65 => if shift { self.insert("nCr"); } else if alpha { self.insert("LCM("); } else { self.insert("÷"); },
             99 => if shift { self.insert("Ran#"); } else { self.insert("."); },
             98 => if shift { self.insert("π"); } else if alpha { self.insert("e"); } else { self.insert("×10^"); },
             97 => if shift { self.screen = Screen::Menu { title: "DRG".into(), items: vec!["1:Deg".into(),"2:Rad".into(),"3:Gra".into()], kind: MenuKind::Drg }; }
@@ -1369,6 +1423,7 @@ impl Calc {
                     self.form = forms[(pos + 1) % forms.len()];
                 }
             }
+            83 if alpha => self.insert("M"),
             83 => { // M+ / M- (scalar results only)
                 let v = match self.result { Some(Value::Scalar(c)) => c, _ => self.ans };
                 if shift { self.vars[6] = Cx { re: self.vars[6].re - v.re, im: self.vars[6].im - v.im }; }
@@ -1392,9 +1447,16 @@ impl Calc {
                 } else if alpha {
                     self.insert("=");
                 } else {
-                    // CALC: prompt for X then evaluate
-                    self.pending_calc = Some(self.expr.clone());
-                    self.screen = Screen::Prompt { label: "X=".into(), input: String::new(), kind: PromptKind::CalcVar('X') };
+                    // CALC: prompt for each variable in the expression
+                    // (in order of first appearance), then evaluate.
+                    let vars = calc_variables(&self.expr);
+                    if vars.is_empty() {
+                        self.equals(false);
+                    } else {
+                        self.pending_calc = Some(self.expr.clone());
+                        self.calc_queue = vars[1..].to_vec();
+                        self.screen = Screen::Prompt { label: format!("{}=", vars[0]), input: String::new(), kind: PromptKind::CalcVar(vars[0]) };
+                    }
                 }
             }
             22 => if shift { self.insert("d/dx("); } else if alpha { self.insert(":"); } else { self.insert("∫("); },
@@ -1404,10 +1466,10 @@ impl Calc {
             21 => if alpha { // recurring-decimal marker before the period
                       if self.math_io { self.insert(&RECURRING_MARK.to_string()); }
                   } else if shift { self.insert("∛("); } else { self.insert("√("); },
-            37 => if shift { self.insert("³"); } else { self.insert("²"); },
-            53 => if shift { self.insert("√["); } else { self.insert("^"); },
-            69 => if shift { self.insert("10^"); } else { self.insert("log("); },
-            85 => if shift { self.insert("e^"); } else { self.insert("ln("); },
+            37 => if shift && self.mode == Mode::BaseN { self.switch_base(10); } else if shift { self.insert("³"); } else { self.insert("²"); },
+            53 => if shift && self.mode == Mode::BaseN { self.switch_base(16); } else if shift { self.insert("√["); } else { self.insert("^"); },
+            69 => if shift && self.mode == Mode::BaseN { self.switch_base(2); } else if shift { self.insert("10^"); } else { self.insert("log("); },
+            85 => if shift && self.mode == Mode::BaseN { self.switch_base(8); } else if shift { self.insert("e^"); } else { self.insert("ln("); },
             4 => if alpha { self.insert("A"); }
                  else if shift { if self.mode == Mode::Cmplx { self.insert("∠"); } }
                  else { self.insert("-"); },
@@ -1472,6 +1534,18 @@ impl Calc {
             let s = ((v.re - d).abs() * 3600.0 - m * 60.0).round();
             self.screen = Screen::List { title: String::new(), lines: vec![format!("{}°{}'{}\"", d, m, s)], scroll: 0 };
         }
+    }
+    /// Switch the BASE-N base. A result on display converts with it
+    /// (result_text formats in the current base); a plain typed
+    /// literal is rewritten in the new base.
+    fn switch_base(&mut self, new_base: u32) {
+        if self.result.is_none() && !self.expr.is_empty() {
+            if let Ok(bits) = basen::parse_literal(&self.expr, self.base_kind()) {
+                self.expr = basen::format_value(bits, Base::from_radix(new_base));
+                self.cursor = self.expr.len();
+            }
+        }
+        self.base = new_base;
     }
     fn open_mode_menu(&mut self) {
         self.screen = Screen::Menu {
@@ -1903,7 +1977,12 @@ impl Calc {
                 }
             }
             MenuKind::BaseWhich => {
-                self.base = match digit { 1=>10, 2=>16, 3=>8, _=>2 };
+                let new_base = match digit { 1=>10, 2=>16, 3=>8, _=>2 };
+                self.switch_base(new_base);
+            }
+            MenuKind::VerifyRel => {
+                let op = match digit { 1=>"=", 2=>"≠", 3=>">", 4=>"<", 5=>"≥", 6=>"≤", _=>return };
+                self.insert(op);
             }
             MenuKind::Mode2 => {
                 let mode = match digit { 1=>Mode::Ineq, 2=>Mode::Dist, _=>return };
@@ -1997,7 +2076,8 @@ impl Calc {
             let text: &str = if alpha {
                 match code {
                     35 => "X", 51 => "Y", 4 => "A", 20 => "B", 36 => "C",
-                    52 => "D", 68 => "E", 84 => "F", 98 => "e",
+                    52 => "D", 68 => "E", 84 => "F", 98 => "e", 83 => "M",
+                    49 => "GCD(", 65 => "LCM(", 48 => "Int(", 64 => "Intg(",
                     21 if self.math_io => "\u{203e}",
                     _ => "",
                 }
@@ -2238,9 +2318,14 @@ impl Calc {
                     self.screen = Screen::Prompt { label: labels[self.dist_vals.len()].into(), input: String::new(), kind: PromptKind::DistParam };
                 }
             }
-            PromptKind::CalcVar(_) => {
+            PromptKind::CalcVar(var) => {
                 let v = match self.evaluate(&input) { Ok(v) => v, Err(e) => { self.screen = Screen::Error(e); return; } };
-                self.vars[7] = v;
+                if let Some(idx) = "ABCDEFMXY".find(var) { self.vars[idx] = v; }
+                if !self.calc_queue.is_empty() {
+                    let next = self.calc_queue.remove(0);
+                    self.screen = Screen::Prompt { label: format!("{}=", next), input: String::new(), kind: PromptKind::CalcVar(next) };
+                    return;
+                }
                 let expr = self.pending_calc.take().unwrap_or_default();
                 self.expr = expr;
                 self.cursor = self.expr.len();
@@ -2378,10 +2463,12 @@ impl Calc {
         let lines: Vec<String> = match self.eqn_kind {
             1 => { // a1x+b1y=c1, a2x+b2y=c2
                 if c.len() < 6 { vec!["Math ERROR".into()] } else {
-                    let det = c[0] * c[4] - c[3] * c[1];
-                    if det == 0.0 { vec!["No Solution".into()] } else {
-                        vec![format!("X={}", fmt(Cx::r((c[2] * c[4] - c[5] * c[1]) / det))),
-                             format!("Y={}", fmt(Cx::r((c[0] * c[5] - c[3] * c[2]) / det)))]
+                    match solve_linear(&[vec![c[0], c[1], c[2]], vec![c[3], c[4], c[5]]]) {
+                        LinearSolution::Unique(x) => vec![
+                            format!("X={}", fmt(Cx::r(x[0]))),
+                            format!("Y={}", fmt(Cx::r(x[1])))],
+                        LinearSolution::None => vec!["No Solution".into()],
+                        LinearSolution::Infinite => vec!["Infinite Solutions".into()],
                     }
                 }
             }
@@ -2399,26 +2486,20 @@ impl Calc {
                 let roots = cubic_roots(c[0], c[1], c[2], c[3]);
                 roots.iter().enumerate().map(|(i, r)| format!("X{}={}", i + 1, fmt(*r))).collect()
             }
-            _ => { // 3-var linear, Gaussian elimination
+            _ => { // 3-var linear
                 if c.len() < 12 { vec!["Math ERROR".into()] } else {
-                    let mut m = [[c[0], c[1], c[2], c[3]], [c[4], c[5], c[6], c[7]], [c[8], c[9], c[10], c[11]]];
-                    let mut ok = true;
-                    for col in 0..3 {
-                        let piv = (col..3).max_by(|&a, &b| m[a][col].abs().partial_cmp(&m[b][col].abs()).unwrap()).unwrap();
-                        if m[piv][col].abs() < 1e-12 { ok = false; break; }
-                        m.swap(col, piv);
-                        for row in 0..3 {
-                            if row != col {
-                                let f = m[row][col] / m[col][col];
-                                for k in col..4 { m[row][k] -= f * m[col][k]; }
-                            }
-                        }
+                    match solve_linear(&[
+                        vec![c[0], c[1], c[2], c[3]],
+                        vec![c[4], c[5], c[6], c[7]],
+                        vec![c[8], c[9], c[10], c[11]],
+                    ]) {
+                        LinearSolution::Unique(x) => vec![
+                            format!("X={}", fmt(Cx::r(x[0]))),
+                            format!("Y={}", fmt(Cx::r(x[1]))),
+                            format!("Z={}", fmt(Cx::r(x[2])))],
+                        LinearSolution::None => vec!["No Solution".into()],
+                        LinearSolution::Infinite => vec!["Infinite Solutions".into()],
                     }
-                    if ok {
-                        vec![format!("X={}", fmt(Cx::r(m[0][3] / m[0][0]))),
-                             format!("Y={}", fmt(Cx::r(m[1][3] / m[1][1]))),
-                             format!("Z={}", fmt(Cx::r(m[2][3] / m[2][2])))]
-                    } else { vec!["No Solution".into()] }
                 }
             }
         };
@@ -2716,6 +2797,140 @@ fn auto_close(expr: &str) -> String {
         if close == "](" { out.push(')'); }
     }
     out
+}
+/// Split a multi-statement (`1+1:2+2`) at top-level colons. Returns
+/// the first statement and the rest, or None for a single statement.
+fn split_statements(text: &str) -> Option<(String, Vec<String>)> {
+    let mut depth = 0i32;
+    let mut parts: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for c in text.chars() {
+        match c {
+            '(' | '[' => { depth += 1; cur.push(c); }
+            ')' | ']' => { depth -= 1; cur.push(c); }
+            ':' if depth == 0 => { parts.push(std::mem::take(&mut cur)); }
+            _ => cur.push(c),
+        }
+    }
+    if parts.is_empty() { return None; }
+    parts.push(cur);
+    let first = parts.remove(0);
+    Some((first, parts))
+}
+
+/// Relational operators in a VERIFY expression, in order. `=` only
+/// counts at the top level (a STAT/EQN prompt label never reaches
+/// here); `≠ > < ≥ ≤` likewise.
+fn relation_ops(text: &str) -> Vec<char> {
+    let mut depth = 0i32;
+    let mut ops = Vec::new();
+    for c in text.chars() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            '=' | '≠' | '>' | '<' | '≥' | '≤' if depth == 0 => ops.push(c),
+            _ => {}
+        }
+    }
+    ops
+}
+
+/// The sides of a (possibly chained) relation, or None when the
+/// expression has no top-level relational operator.
+fn split_relations(text: &str) -> Option<Vec<String>> {
+    if relation_ops(text).is_empty() { return None; }
+    let mut depth = 0i32;
+    let mut parts: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for c in text.chars() {
+        match c {
+            '(' | '[' => { depth += 1; cur.push(c); }
+            ')' | ']' => { depth -= 1; cur.push(c); }
+            '=' | '≠' | '>' | '<' | '≥' | '≤' if depth == 0 => {
+                parts.push(std::mem::take(&mut cur));
+            }
+            _ => cur.push(c),
+        }
+    }
+    parts.push(cur);
+    if parts.iter().any(|p| p.trim().is_empty()) { return None; }
+    Some(parts)
+}
+
+fn relation_holds(op: char, a: &Value, b: &Value) -> bool {
+    match op {
+        '=' => values_close(a, b),
+        '≠' => !values_close(a, b),
+        _ => match (a, b) {
+            (Value::Scalar(x), Value::Scalar(y)) if x.im.abs() < 1e-12 && y.im.abs() < 1e-12 => {
+                match op {
+                    '>' => x.re > y.re,
+                    '<' => x.re < y.re,
+                    '≥' => x.re >= y.re || values_close(a, b),
+                    '≤' => x.re <= y.re || values_close(a, b),
+                    _ => false,
+                }
+            }
+            _ => false,
+        },
+    }
+}
+
+/// Variables CALC prompts for: A-F, M, X, Y in order of first
+/// appearance, skipping letters inside function/matrix names.
+fn calc_variables(expr: &str) -> Vec<char> {
+    let chars: Vec<char> = expr.chars().collect();
+    let mut vars: Vec<char> = Vec::new();
+    for (i, c) in chars.iter().enumerate() {
+        if !"ABCDEFMXY".contains(*c) { continue; }
+        let prev_alpha = i > 0 && chars[i - 1].is_alphabetic();
+        let next_alpha = chars.get(i + 1).map_or(false, |n| n.is_alphabetic());
+        if prev_alpha || next_alpha { continue; }
+        if !vars.contains(c) { vars.push(*c); }
+    }
+    vars
+}
+enum LinearSolution { Unique(Vec<f64>), None, Infinite }
+
+/// Solve an n×(n+1) augmented system, distinguishing the manual's
+/// "No Solution" from "Infinite Solutions" for a singular system.
+fn solve_linear(rows: &[Vec<f64>]) -> LinearSolution {
+    let n = rows.len();
+    let mut m: Vec<Vec<f64>> = rows.to_vec();
+    let scale = m.iter().flatten().fold(0.0f64, |a, x| a.max(x.abs())).max(1.0);
+    let eps = 1e-10 * scale;
+    let mut rank = 0usize;
+    let mut pivot_col: Vec<Option<usize>> = vec![None; n];
+    for col in 0..n {
+        let piv = (rank..n).max_by(|&a, &b| {
+            m[a][col].abs().partial_cmp(&m[b][col].abs()).unwrap()
+        });
+        let Some(piv) = piv.filter(|&p| m[p][col].abs() > eps) else { continue };
+        m.swap(rank, piv);
+        let d = m[rank][col];
+        for k in col..=n { m[rank][k] /= d; }
+        for row in 0..n {
+            if row != rank && m[row][col].abs() > eps {
+                let f = m[row][col];
+                for k in col..=n { m[row][k] -= f * m[rank][k]; }
+            }
+        }
+        pivot_col[col] = Some(rank);
+        rank += 1;
+        if rank == n { break; }
+    }
+    // A zero coefficient row with a nonzero constant is inconsistent.
+    for row in &m {
+        if row[..n].iter().all(|x| x.abs() <= eps) && row[n].abs() > eps {
+            return LinearSolution::None;
+        }
+    }
+    if rank < n { return LinearSolution::Infinite; }
+    let mut x = vec![0.0; n];
+    for col in 0..n {
+        x[col] = m[pivot_col[col].unwrap()][n];
+    }
+    LinearSolution::Unique(x)
 }
 fn var_index(code: u32) -> Option<usize> {
     match code { 4=>Some(0), 20=>Some(1), 36=>Some(2), 52=>Some(3), 68=>Some(4), 84=>Some(5), 83=>Some(6), 35=>Some(7), 51=>Some(8), _=>None }
