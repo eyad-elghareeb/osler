@@ -5,13 +5,14 @@
  * navigation page and the floating widget both render this surface over
  * the one session engine (plugins/calculator/src/calculator.ts), so state
  * survives closing/reopening the floating widget. Settings and firmware
- * loading live in the plugin settings, not here; the only chrome is a
- * small copy / insert-into-note / close cluster, on the body for the
- * floating widget and in the page margin for the navigation page.
+ * loading live in the plugin settings, not here. The floating widget
+ * carries no chrome buttons at all (Eyad): SHIFT+AC plays the real
+ * power-off LCD fade and closes it, and a SHIFT+= copies the result. The navigation page keeps its copy/insert pills in the
+ * page margin.
  */
 
 import * as React from "react";
-import { Copy, NotebookPen, X } from "lucide-react";
+import { Copy, NotebookPen } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,26 @@ import { calculatorCopyText } from "@plugins/calculator/src/calculator-copy";
  * rendered from inside the surface). Renders nothing until the engine
  * is ready; insert only while a note editor is listening.
  */
+/** Copy the current result in the student's chosen format. */
+async function copyCalculatorResult(
+  settings: CalculatorSettings,
+  t: ReturnType<typeof useI18n>["t"],
+  toast: ReturnType<typeof useToast>["toast"],
+): Promise<void> {
+  const text = calculatorCopyText(calculatorEngine(), settings.copyFormat);
+  if (!text) {
+    toast({ title: t("sciCalc.copyFailed"), variant: "destructive" });
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    if (settings.haptic) haptic("success");
+    toast({ title: t("sciCalc.copied") });
+  } catch {
+    toast({ title: t("sciCalc.copyFailed"), variant: "destructive" });
+  }
+}
+
 export function CalculatorActionButtons({
   settings,
   buttonClassName,
@@ -56,20 +77,7 @@ export function CalculatorActionButtons({
 
   if (state !== "ready") return null;
 
-  const copy = async () => {
-    const text = calculatorCopyText(engine, settings.copyFormat);
-    if (!text) {
-      toast({ title: t("sciCalc.copyFailed"), variant: "destructive" });
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(text);
-      if (settings.haptic) haptic("success");
-      toast({ title: t("sciCalc.copied") });
-    } catch {
-      toast({ title: t("sciCalc.copyFailed"), variant: "destructive" });
-    }
-  };
+  const copy = () => copyCalculatorResult(settings, t, toast);
 
   const insert = () => {
     const text = calculatorCopyText(engine, settings.copyFormat);
@@ -120,26 +128,30 @@ export function CalculatorSurface({
   settings,
   onClose,
   autoFocus = false,
-  chrome = "overlay",
+  chrome: _chrome = "overlay",
 }: {
   settings: CalculatorSettings;
   onClose?: () => void;
   autoFocus?: boolean;
   /**
-   * "overlay" (floating widget): copy/insert/close cluster on the body.
-   * "none" (navigation page): the page renders its own floating pills
-   * in the margin, clear of the LCD at every body size.
+   * Kept for call-site clarity: "overlay" is the floating widget
+   * (clean body, no buttons — SHIFT+AC closes, SHIFT+= copies); "none" is the navigation page, which renders its own
+   * copy/insert pills in the margin.
    */
   chrome?: "overlay" | "none";
 }) {
+  void _chrome;
   const { t } = useI18n();
+  const { toast } = useToast();
   const { navigate } = useOslerRouter();
   const engine = calculatorEngine();
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const rootRef = React.useRef<HTMLDivElement>(null);
   const [state, setState] = React.useState(engine.state);
   const [downCode, setDownCode] = React.useState<number | null>(null);
+  const [poweringOff, setPoweringOff] = React.useState(false);
   const downTimer = React.useRef(0);
+  const shiftArmed = React.useRef(false);
 
   React.useEffect(() => {
     engine.speed = settings.speed;
@@ -150,8 +162,19 @@ export function CalculatorSurface({
   // VRAM on every frame it emits.
   React.useEffect(() => {
     const detach = engine.attach();
+    let lastPainted: Uint8Array | null = null;
+    let lastState = "";
     const paint = () => {
       setState(engine.state);
+      // Skip the repaint when the presented frame is byte-identical
+      // (cursor held phase, repeated press emits): comparing 512
+      // bytes is far cheaper than repainting ~3k LCD dots.
+      if (
+        engine.state === "ready" && lastState === "ready" && lastPainted
+        && lastPainted.every((byte, i) => byte === engine.disp[i])
+      ) return;
+      lastState = engine.state;
+      lastPainted = engine.state === "ready" ? Uint8Array.from(engine.disp) : null;
       const cvs = canvasRef.current;
       const ctx = cvs?.getContext("2d");
       if (!cvs || !ctx) return;
@@ -207,8 +230,32 @@ export function CalculatorSurface({
     setDownCode(code);
     window.clearTimeout(downTimer.current);
     downTimer.current = window.setTimeout(() => setDownCode(null), 140);
+    // SHIFT+AC is OFF on the real calculator: in the floating widget
+    // it plays the LCD power-off fade and closes the window (there is
+    // no X button). AC itself is not sent, and SHIFT is toggled back
+    // off before closing so reopening does not find it still armed.
+    if (code === 66 && shiftArmed.current && onClose) {
+      shiftArmed.current = false;
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      setPoweringOff(true);
+      window.setTimeout(() => {
+        engine.press(7);
+        onClose();
+      }, reduced ? 0 : 320);
+      return;
+    }
+    // SHIFT+= copies the result (no copy button on the floating
+    // body; the page pills still work). Equals is not sent, and
+    // SHIFT is toggled back off so it does not stay armed.
+    if (code === 96 && shiftArmed.current) {
+      shiftArmed.current = false;
+      engine.press(7);
+      void copyCalculatorResult(settings, t, toast);
+      return;
+    }
+    shiftArmed.current = code === 7 ? !shiftArmed.current : false;
     engine.press(code);
-  }, [engine, settings.haptic]);
+  }, [engine, onClose, settings, t, toast]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -321,13 +368,30 @@ export function CalculatorSurface({
             "linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,0) 18%)",
         }}
       />
+      {/* Power-off fade: the LCD paper washes over the digits the way
+          the real display dies on SHIFT+AC, then the widget closes. */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute z-10"
+        style={{
+          left: CALCULATOR_LCD.left,
+          top: CALCULATOR_LCD.top,
+          width: CALCULATOR_LCD.width,
+          height: CALCULATOR_LCD.height,
+          borderRadius: "0.9cqw",
+          background: CALCULATOR_LCD.paper,
+          opacity: poweringOff ? 1 : 0,
+          transition: "opacity 300ms ease-out",
+        }}
+      />
       {CALCULATOR_KEYS.map(([code, x, y, w, h, label]) => (
         <button
           key={label}
           type="button"
           tabIndex={-1}
           aria-label={label.replaceAll("_", " ")}
-          title={label.replaceAll("_", " ")}
+          title={label === "equals" ? t("sciCalc.shiftEqualsCopy") : label.replaceAll("_", " ")}
+          onContextMenu={(e) => e.preventDefault()}
           onPointerDown={(e) => {
             e.preventDefault();
             rootRef.current?.focus();
@@ -346,32 +410,6 @@ export function CalculatorSurface({
         />
       ))}
 
-      {chrome === "overlay" && (state === "ready" || onClose) ? (
-        // Bottom-start dead strip below the key rows: the top corners
-        // overlap the LCD paper (and its status row) at widget widths,
-        // and the bottom-end corner carries the resize handle. The
-        // strip is only 7.4% of the body height, so the cluster scales
-        // with the body (cqw) and drops its 44px touch halo under a
-        // 240px body — a fixed 28px cluster plus halo stole taps from
-        // the bottom key row at small widget widths.
-        <div className="absolute bottom-[min(0.25rem,1.5cqw)] start-[min(0.25rem,1.5cqw)] z-20 flex gap-1">
-          <CalculatorActionButtons
-            settings={settings}
-            buttonClassName="osler-touch-halo flex size-[min(1.75rem,10.5cqw)] items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition-colors hover:bg-black/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 @max-[15rem]:after:hidden"
-          />
-          {onClose ? (
-            <button
-              type="button"
-              aria-label={t("sciCalc.close")}
-              title={t("sciCalc.close")}
-              onClick={onClose}
-              className="osler-touch-halo flex size-[min(1.75rem,10.5cqw)] items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition-colors hover:bg-black/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 @max-[15rem]:after:hidden"
-            >
-              <X className="size-4" />
-            </button>
-          ) : null}
-        </div>
-      ) : null}
 
       {state === "loading" || state === "idle" ? (
         <div

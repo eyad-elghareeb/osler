@@ -518,6 +518,19 @@ enum Tok { Num(f64, Option<Rat>, Decimal15), Ident(String), Sym(char) }
 pub const RECURRING_MARK: char = '‾';
 
 fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
+    // A literal `)` immediately followed by a digit is a Syntax
+    // ERROR on the device (`sin(30)2`, `(1+2)3`, and a template
+    // opened at a fraction slot's start leaving `sin(30)1/2`);
+    // implicit multiplication needs a factor, not a digit, after
+    // a closed template. Structural grouping (GROUP_CLOSE) is
+    // not a literal `)`, so `(1/2)3` from an exited fraction
+    // stays valid. Black-box verified.
+    {
+        let chars: Vec<char> = s.chars().collect();
+        if chars.windows(2).any(|w| w[0] == ')' && w[1].is_ascii_digit()) {
+            return Err("Syntax ERROR".into());
+        }
+    }
     // Structural template grouping (mathio::GROUP_OPEN/CLOSE) is a
     // parenthesis for evaluation; only the renderer treats it
     // differently from a typed bracket.

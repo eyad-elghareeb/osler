@@ -533,12 +533,33 @@ const CASES: &[(&str, &str, &str)] = &[
     // device): a digit is an implicit factor, an operator
     // precedes it, the fraction key captures it as the new
     // denominator, ▶ enters the numerator, ◀ wraps to the
-    // exited end, and DEL deletes the template into a sum.
+    // exited end, and DEL deletes the template, joining the
+    // numerator and denominator (`12`).
     ("wrap fraction", "frac 1 down 2 right right 9 =", "9/2"),
     ("wrap fraction capture", "frac 1 down 2 right right + frac 1 down 3 right right =", "2/3"),
     ("wrap fraction right enters", "frac 1 down 2 right right right 9 =", "91/2"),
     ("wrap fraction left exits", "frac 1 down 2 right right left 9 =", "9/2"),
-    ("wrap fraction del", "frac 1 down 2 right right DEL =", "3"),
+    ("wrap fraction del", "frac 1 down 2 right right DEL =", "12"),
+    // DEL at the numerator start (one more ▶) deletes the
+    // template the same way.
+    ("numerator del", "frac 1 down 2 right right right DEL =", "12"),
+    // Before the whole fraction a root is an empty template
+    // factor and `^` an empty base with the fraction as
+    // exponent; a function captures the fraction as argument.
+    ("before fraction sqrt empty", "frac 1 down 2 right right sqrt =", "Syntax ERROR"),
+    ("before fraction sqrt filled", "frac 1 down 2 right right sqrt 9 =", "3/2"),
+    ("before fraction pow empty", "frac 1 down 2 right right pow =", "Syntax ERROR"),
+    ("before fraction pow filled", "frac 1 down 2 right right pow 9 =", "3"),
+    ("before fraction sin captures", "frac 1 down 2 right right sin =", "8.726535498×10^-3"),
+    // At the numerator start the same keys open empty templates
+    // inside the numerator; the existing numerator then follows
+    // a closed template, which is a Syntax ERROR on `=`.
+    ("numerator sqrt empty", "frac 1 down 2 right right right sqrt =", "Syntax ERROR"),
+    ("numerator sqrt filled", "frac 1 down 2 right right right sqrt 9 =", "Syntax ERROR"),
+    ("numerator sin filled", "frac 1 down 2 right right right sin 3 0 ) =", "Syntax ERROR"),
+    ("numerator paren filled", "frac 1 down 2 right right right ( 9 ) =", "Syntax ERROR"),
+    ("numerator pow filled", "frac 1 down 2 right right right pow 9 =", "9/2"),
+    ("closed template digit syntax", "sin 3 0 ) 2 =", "Syntax ERROR"),
     ("down denominator start", "1 frac 2 3 up down 9 =", "1/923"),
     ("empty fraction fill", "frac 1 down 2 =", "1/2"),
     ("fraction right denominator", "frac right 2 up 1 =", "1/2"),
