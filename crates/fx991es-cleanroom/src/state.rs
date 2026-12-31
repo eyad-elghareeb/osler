@@ -4,7 +4,7 @@ use crate::basen::{self, Base};
 use crate::eval::*;
 use crate::ineq_dist::{binomial_cd, binomial_pd, inverse_normal, normal_cd, normal_pd,
     poisson_cd, poisson_pd, solve_inequality, Rel};
-use crate::font::glyph;
+use crate::font::{glyph, glyph6, glyph9, glyph_small};
 use crate::mathio::{template_slots, Slot, SlotKind};
 use crate::stat::{regress, summarize, StatRow, StatType};
 
@@ -31,6 +31,10 @@ enum Screen {
     /// scroll and the uncommitted cell input live on `Calc` so the
     /// editor can be re-entered with its data and place intact.
     StatEditor,
+    /// EQN coefficient grid editor (a/b/c[/d] columns, one row per
+    /// equation or a single polynomial row). Cursor, uncommitted
+    /// input and the armed-solve flag live on `Calc`.
+    EqnEditor,
     Error(String),
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,7 +47,6 @@ enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupTable, SetupFix, Set
 enum ResultForm { Exact, Recurring, Decimal }
 #[derive(Clone, Debug)]
 enum PromptKind {
-    EqnCoeff,
     /// TABLE function entry: 'f' or 'g'.
     TableFunc(char), TableStart, TableEnd, TableStep,
     SolveGuess, CalcVar(char), IneqCoeff, DistParam,
@@ -122,7 +125,19 @@ pub struct Calc {
     stat_return_editor: bool,
     stat_freq: bool,
     eqn_kind: usize,
+    /// Coefficient grid, always `eqn_count(kind)` long once a type
+    /// is picked (zeros until entered), so cells can be revisited
+    /// and edited in place, including after a solution is shown.
     eqn_coeffs: Vec<f64>,
+    eqn_pos: usize,
+    eqn_input: String,
+    /// The last cell has been committed with `=`; the next `=`
+    /// runs the solve (measured grid behaviour: committing the
+    /// final coefficient only arms it). Any other key disarms.
+    eqn_armed: bool,
+    /// A menu / setup / error screen was opened from the EQN
+    /// editor, so cancelling it returns to the grid.
+    eqn_return_editor: bool,
     matrices: [Vec<Vec<f64>>; 3],
     mat_ans: Vec<Vec<f64>>,
     mat_which: usize,
@@ -179,7 +194,7 @@ impl Calc {
             history: Vec::new(), hist_pos: None, screen: Screen::Expr,
             stat_kind: StatType::OneVar, stat_cells: Vec::new(), stat_cursor: (0, 0),
             stat_scroll: 0, stat_input: String::new(), stat_return_editor: false, stat_freq: false,
-            eqn_kind: 0, eqn_coeffs: Vec::new(),
+            eqn_kind: 0, eqn_coeffs: Vec::new(), eqn_pos: 0, eqn_input: String::new(), eqn_armed: false, eqn_return_editor: false,
             matrices: [Vec::new(), Vec::new(), Vec::new()],
             mat_ans: Vec::new(),
             mat_which: 0, mat_pos: 0,
@@ -202,7 +217,7 @@ impl Calc {
         match &self.screen {
             Screen::Error(e) => return e.clone(),
             // The editor grid is the display while it is open.
-            Screen::StatEditor => return self.display_lines().join("\n"),
+            Screen::StatEditor | Screen::EqnEditor => return self.display_lines().join("\n"),
             // In the grid editor the stored matrix/vector is the
             // answer text (an uncommitted cell edit is not in it).
             Screen::Editor(kind) => {
@@ -314,25 +329,39 @@ impl Calc {
         self.format_cx_form(v, polar)
     }
     fn format_cx_form(&self, v: Cx, polar: bool) -> String {
+        // Format from the stored 15-digit decimal components when
+        // the value has them, so display rounding is half-up on
+        // the BCD value (2.675i under Fix2 is 2.68i) and never on
+        // the binary approximation of a component.
+        let fmt = |x: f64, dec: Option<crate::decimal::Decimal15>| match dec {
+            Some(d) => d.format_display(self.fix, self.sci, self.norm2, 0),
+            None => format_value(x, self.fix, self.sci, self.norm2, 0),
+        };
         if polar {
-            let r = v.abs();
-            // θ in (-180, 180] degrees, converted to the angle unit.
-            let theta = if r < 1e-12 { 0.0 } else { self.angle.from_rad(v.im.atan2(v.re)) };
+            // r is the decimal hypotenuse when available; \u{3b8} in
+            // (-180, 180] degrees, converted to the angle unit.
+            let r_text = match v.abs_decimal() {
+                Some(d) => d.format_display(self.fix, self.sci, self.norm2, 0),
+                None => format_value(v.abs(), self.fix, self.sci, self.norm2, 0),
+            };
+            let theta = if v.abs() < 1e-12 { 0.0 } else { self.angle.from_rad(v.im.atan2(v.re)) };
             let theta = if theta == 0.0 { 0.0 } else { theta };
-            return format!("{}∠{}",
-                format_value(r, self.fix, self.sci, self.norm2, 0),
+            return format!("{}\u{2220}{}", r_text,
                 format_value(theta, self.fix, self.sci, self.norm2, 0));
         }
         if v.im.abs() < 1e-12 {
-            return format_value(v.re, self.fix, self.sci, self.norm2, self.eng);
+            return match v.decimal() {
+                Some(d) => d.format_display(self.fix, self.sci, self.norm2, self.eng),
+                None => format_value(v.re, self.fix, self.sci, self.norm2, self.eng),
+            };
         }
-        let re = format_value(v.re, self.fix, self.sci, self.norm2, 0);
+        let re = fmt(v.re, v.dec);
         // A unit imaginary coefficient is written as plain `i`
         // (2+i, -i), except under Fix/Sci where digits are explicit.
         let im = if (v.im.abs() - 1.0).abs() < 1e-12 && self.fix.is_none() && self.sci.is_none() {
             String::new()
         } else {
-            format_value(v.im.abs(), self.fix, self.sci, self.norm2, 0)
+            fmt(v.im.abs(), v.dec_im.map(|d| d.abs()))
         };
         if v.re.abs() < 1e-12 {
             return if v.im < 0.0 { format!("-{}i", im) } else { format!("{}i", im) };
@@ -1231,6 +1260,17 @@ impl Calc {
         self.refresh_exact();
     }
 
+    /// Value M+/STO act on: the displayed result, else the typed
+    /// entry evaluated, else Ans.
+    fn current_value(&self) -> Cx {
+        match self.result {
+            Some(Value::Scalar(c)) => c,
+            _ if !self.expr.is_empty() => {
+                self.evaluate(&auto_close(&self.expr)).unwrap_or(self.ans)
+            }
+            _ => self.ans,
+        }
+    }
     fn equals(&mut self, approx: bool) {
         self.exited.clear();
         if self.expr.is_empty() {
@@ -1418,11 +1458,19 @@ impl Calc {
 
     pub fn press(&mut self, code: u32) {
         // ON / AC from anywhere
-        if code == 255 { self.screen = Screen::Expr; self.expr.clear(); self.cursor = 0; self.overwrite = false; self.exited.clear(); self.clear_result(); self.const_conv_first = None; self.editor_input.clear(); self.return_editor = None; return; }
+        if code == 255 { self.screen = Screen::Expr; self.expr.clear(); self.cursor = 0; self.overwrite = false; self.exited.clear(); self.clear_result(); self.const_conv_first = None; self.editor_input.clear(); self.return_editor = None; self.eqn_input.clear(); self.eqn_armed = false; self.eqn_return_editor = false; return; }
         match self.screen.clone() {
             Screen::Error(_) => {
                 if code == 66 || code == 38 || code == 55 {
-                    if self.stat_return_editor && self.mode == Mode::Stat {
+                    if self.eqn_return_editor && self.mode == Mode::Eqn {
+                        // A coefficient expression that failed:
+                        // [AC]:Cancel drops the typed input,
+                        // [◀][▶]:Goto keeps it for fixing; either
+                        // way the grid (and its cursor cell) returns.
+                        self.eqn_return_editor = false;
+                        if code == 66 { self.eqn_input.clear(); }
+                        self.screen = Screen::EqnEditor;
+                    } else if self.stat_return_editor && self.mode == Mode::Stat {
                         // An editor error (a cell that does not
                         // evaluate, inserting past the line limit)
                         // returns to the grid, data intact.
@@ -1456,6 +1504,7 @@ impl Calc {
             Screen::Menu { kind, items, .. } => { self.menu_press(kind, items.len(), code); return; }
             Screen::Prompt { label, input, kind } => { self.prompt_press(label, input, kind, code); return; }
             Screen::StatEditor => { self.stat_editor_press(code); return; }
+            Screen::EqnEditor => { self.eqn_editor_press(code); return; }
             Screen::Editor(kind) => { self.editor_press(kind, code); return; }
             Screen::List { title, lines, scroll } => {
                 match code {
@@ -1463,23 +1512,21 @@ impl Calc {
                     // function input screen, not a blank expression.
                     66 if self.mode == Mode::Table => { self.open_table_func(); }
                     // EQN: AC or = on a solution (or No/Infinite
-                    // message) returns to the Coefficient Editor.
-                    // Coefficients restart from zero here; the
-                    // device keeps them editable in place.
+                    // message) returns to the Coefficient Editor
+                    // with the coefficients kept editable in place,
+                    // cursor back on the first cell.
                     66 | 96 if self.mode == Mode::Eqn => {
-                        self.eqn_coeffs.clear();
-                        self.screen = Screen::Prompt {
-                            label: eqn_label(self.eqn_kind, 0),
-                            input: String::new(),
-                            kind: PromptKind::EqnCoeff,
-                        };
+                        self.eqn_pos = 0;
+                        self.eqn_input.clear();
+                        self.eqn_armed = false;
+                        self.screen = Screen::EqnEditor;
                     }
                     66 => { self.screen = Screen::Expr; }
                     71 => { self.open_mode_menu(); }
                     // °′″ on the DMS display toggles back to decimal.
                     20 if title.is_empty() => { self.screen = Screen::Expr; }
                     39 => { let s = scroll.saturating_sub(1); self.screen = Screen::List { title, lines, scroll: s }; }
-                    54 => { let s = (scroll + 1).min(lines.len().saturating_sub(1)); self.screen = Screen::List { title, lines, scroll: s }; }
+                    54 => { let s = (scroll + 1).min(lines.len().saturating_sub(3)); self.screen = Screen::List { title, lines, scroll: s }; }
                     _ => {}
                 }
                 return;
@@ -1510,9 +1557,7 @@ impl Calc {
         if self.sto || self.rcl {
             if let Some(idx) = var_index(code) {
                 if self.sto {
-                    self.vars[idx] = match self.result {
-                        Some(Value::Scalar(c)) => c, _ => self.ans,
-                    };
+                    self.vars[idx] = self.current_value();
                 }
                 else { let names = ["A","B","C","D","E","F","M","X","Y"]; self.insert(names[idx]); }
                 self.sto = false; self.rcl = false;
@@ -1641,10 +1686,11 @@ impl Calc {
             98 => if shift { self.insert("π"); } else if alpha { self.insert("e"); } else { self.insert("×10^"); },
             97 => if shift { self.screen = Screen::Menu { title: "DRG".into(), items: vec!["1:Deg".into(),"2:Rad".into(),"3:Gra".into()], kind: MenuKind::Drg }; }
                   else if alpha { self.insert("PreAns"); } else { self.insert("Ans"); },
-            35 => if shift { self.insert("%"); } else if alpha { self.insert("X"); } else { self.insert("("); },
-            51 => if shift { self.insert(","); } else if alpha { self.insert("Y"); } else { self.insert(")"); },
+            35 => if shift { self.insert("%"); } else if alpha { } else { self.insert("("); },
+            51 => if shift { self.insert(","); } else if alpha { self.insert("X"); } else { self.insert(")"); },
             67 => { // S<=>D: cycle exact -> recurring (Rdec ON) -> decimal
-                if shift {
+                if alpha { self.insert("Y"); }
+                else if shift {
                     self.mixed = !self.mixed;
                     if matches!(self.result, Some(Value::Scalar(_))) {
                         self.refresh_exact();
@@ -1661,7 +1707,7 @@ impl Calc {
             }
             83 if alpha => self.insert("M"),
             83 => { // M+ / M- (scalar results only)
-                let v = match self.result { Some(Value::Scalar(c)) => c, _ => self.ans };
+                let v = self.current_value();
                 // M+/M- keep the 15-digit decimal value for reals.
                 let mem = self.vars[6];
                 self.vars[6] = match (mem.decimal(), v.decimal()) {
@@ -1718,7 +1764,7 @@ impl Calc {
             69 => if shift && self.mode == Mode::BaseN { self.switch_base(2); } else if shift { self.insert("10^"); } else { self.insert("log("); },
             85 => if shift && self.mode == Mode::BaseN { self.switch_base(8); } else if shift { self.insert("e^"); } else { self.insert("ln("); },
             4 => if alpha { self.insert("A"); }
-                 else if shift { if self.mode == Mode::Cmplx { self.insert("∠"); } }
+                 else if shift { if self.mode == Mode::Cmplx { self.insert("∠"); } else { self.insert("-"); } }
                  else { self.insert("-"); },
             20 => if alpha { self.insert("B"); }
                   else if shift { self.prime_factorise(); } // FACT
@@ -2049,6 +2095,8 @@ impl Calc {
             self.stat_clear_data();
         }
         self.stat_return_editor = false;
+        self.eqn_return_editor = false;
+        self.eqn_armed = false;
         self.mode = mode;
         self.verify = mode == Mode::Verify;
         self.expr.clear(); self.cursor = 0; self.overwrite = false;
@@ -2111,7 +2159,10 @@ impl Calc {
     fn menu_press(&mut self, kind: MenuKind, _count: usize, code: u32) {
         if code == 66 {
             self.const_conv_first = None;
-            if matches!(kind, MenuKind::StatMenuEditor | MenuKind::StatEdit)
+            if self.eqn_return_editor && self.mode == Mode::Eqn {
+                self.eqn_return_editor = false;
+                self.screen = Screen::EqnEditor;
+            } else if matches!(kind, MenuKind::StatMenuEditor | MenuKind::StatEdit)
                 || (self.stat_return_editor && self.mode == Mode::Stat)
             {
                 // Cancelling a menu opened from the editor (STAT,
@@ -2345,8 +2396,12 @@ impl Calc {
             }
             MenuKind::EqnType => {
                 self.eqn_kind = digit as usize;
-                self.eqn_coeffs.clear();
-                self.screen = Screen::Prompt { label: eqn_label(self.eqn_kind, 0), input: String::new(), kind: PromptKind::EqnCoeff };
+                self.eqn_coeffs = vec![0.0; eqn_count(self.eqn_kind)];
+                self.eqn_pos = 0;
+                self.eqn_input.clear();
+                self.eqn_armed = false;
+                self.eqn_return_editor = false;
+                self.screen = Screen::EqnEditor;
             }
             // SHIFT+4 MATRIX menu. A digit the menu does not offer
             // leaves the menu open (as the STAT type menu does),
@@ -2511,7 +2566,10 @@ impl Calc {
                 | MenuKind::SetupCmplx)
             && matches!(self.screen, Screen::Expr)
         {
-            if self.stat_return_editor && self.mode == Mode::Stat {
+            if self.eqn_return_editor && self.mode == Mode::Eqn {
+                self.eqn_return_editor = false;
+                self.screen = Screen::EqnEditor;
+            } else if self.stat_return_editor && self.mode == Mode::Stat {
                 self.open_stat_editor();
             } else if let Some(editor) = self.return_editor.take() {
                 self.screen = Screen::Editor(editor);
@@ -2546,8 +2604,8 @@ impl Calc {
     // MatA/B/C (up to 3×3) or VctA/B/C (2- or 3-dimensional),
     // then the editor shows the whole grid with one highlighted
     // cursor cell. Typing an expression and pressing = registers
-    // it and moves to the next cell (wrapping from the last cell
-    // back to the first, staying in the editor); the arrow keys
+    // it and moves to the next cell (staying on the last cell,
+    // and in the editor, until AC); the arrow keys
     // move the cursor cell; AC exits to the calculation screen
     // showing the stored matrix/vector, from where an operator
     // (×, +, Dot, det(, Trn(, Abs(, x^-1, ...) continues.
@@ -2740,15 +2798,16 @@ impl Calc {
                 self.set_editor_pos(kind, next);
             }
             96 => {
-                // = registers the cell and moves to the next one,
-                // wrapping from the last cell to the first; the
-                // editor stays open until AC.
+                // = registers the cell and moves to the next one;
+                // on the last cell the selection stays there
+                // (measured grid behaviour), and the editor stays
+                // open until AC.
                 if !self.commit_editor(kind) { return; }
                 let (rows, cols) = self.editor_dims(kind);
                 let total = rows * cols;
                 if total > 0 {
                     let pos = self.editor_pos(kind);
-                    self.set_editor_pos(kind, (pos + 1) % total);
+                    self.set_editor_pos(kind, (pos + 1).min(total - 1));
                 }
             }
             _ => {
@@ -2764,35 +2823,47 @@ impl Calc {
     /// Editor display: name line, then one bracketed row per grid
     /// row, columns aligned to a shared cell width. Returns the
     /// lines plus the cursor cell's (row, start char, width) so
-    /// `render` can highlight exactly that cell. A cell wider
-    /// than the LCD budget (3 columns: 4 chars, 2: 6, 1: 14) is
-    /// shortened for display only; the stored value and
-    /// `result_text` keep full precision. The cursor cell shows
+    /// `render` can highlight exactly that cell. Stored elements
+    /// use the grid's six-glyph cell format (`cell_format6`);
+    /// `result_text` keeps full precision. The cursor cell shows
     /// the uncommitted input (its tail, so typing stays visible)
-    /// instead of the stored element.
+    /// instead of the stored element. A 3-column row of six-glyph
+    /// cells is wider than the 16-char text grid; `render` draws
+    /// grid rows in the 3x5 cell font so every glyph lands.
     fn editor_layout(&self, kind: EditorKind) -> (Vec<String>, usize, usize, usize) {
         let (rows, cols) = self.editor_dims(kind);
         let pos = self.editor_pos(kind);
-        let fmt = |x: f64| format_value(x, self.fix, self.sci, self.norm2, 0);
         let mut cells: Vec<String> = (0..rows * cols)
             .map(|i| if i == pos && !self.editor_input.is_empty() {
                 self.editor_input.clone()
             } else {
-                fmt(self.editor_cell(kind, i))
+                cell_format6(self.editor_cell(kind, i))
             })
             .collect();
-        let budget = match cols { 3 => 4, 2 => 6, _ => 14 };
-        let width = cells.iter().map(|c| c.chars().count()).max().unwrap_or(1)
-            .min(budget).max(1);
+        // Six glyph positions per cell; the scientific form's
+        // text spelling (1.2×10^6) is longer than its six
+        // positions, so the char budget leaves room for it.
+        let budget = 9;
+        // Each column is as wide as its widest cell (the device
+        // right-aligns in fixed columns; a shared width would pad
+        // every column to the widest element in the grid).
+        let widths: Vec<usize> = (0..cols).map(|col| {
+            (0..rows).map(|r| cells[r * cols + col].chars().count())
+                .max().unwrap_or(1).min(budget).max(1)
+        }).collect();
         for (i, cell) in cells.iter_mut().enumerate() {
-            *cell = fit_editor_cell(cell, width, i == pos && !self.editor_input.is_empty());
+            let w = widths[i % cols.max(1)];
+            *cell = fit_editor_cell(cell, w, i == pos && !self.editor_input.is_empty());
         }
         let mut lines = vec![self.editor_name(kind).to_string()];
         for r in 0..rows {
             lines.push(format!("[{}]", cells[r * cols..(r + 1) * cols].join(" ")));
         }
         let cursor_row = 1 + if cols == 0 { 0 } else { pos / cols };
-        let cursor_col = 1 + if cols == 0 { 0 } else { (pos % cols) * (width + 1) };
+        let (cursor_col, width) = if cols == 0 { (1, 1) } else {
+            let col = pos % cols;
+            (1 + widths[..col].iter().map(|w| w + 1).sum::<usize>(), widths[col])
+        };
         (lines, cursor_row, cursor_col, width)
     }
 
@@ -2802,7 +2873,7 @@ impl Calc {
     fn prompt_key_text(&self, code: u32, shift: bool, alpha: bool) -> &'static str {
         if alpha {
             match code {
-                35 => "X", 51 => "Y", 4 => "A", 20 => "B", 36 => "C",
+                51 => "X", 4 => "A", 20 => "B", 36 => "C",
                 52 => "D", 68 => "E", 84 => "F", 98 => "e", 83 => "M",
                 49 => "GCD(", 65 => "LCM(", 48 => "Int(", 64 => "Intg(",
                 99 => "RanInt#(",
@@ -2840,18 +2911,7 @@ impl Calc {
     fn prompt_press(&mut self, label: String, mut input: String, kind: PromptKind, code: u32) {
         if code == 66 {
             self.shift = false; self.alpha = false;
-            // EQN Coefficient Editor: AC clears all coefficients
-            // to zero and stays in the editor (manual).
-            if matches!(kind, PromptKind::EqnCoeff) {
-                self.eqn_coeffs.clear();
-                self.screen = Screen::Prompt {
-                    label: eqn_label(self.eqn_kind, 0),
-                    input: String::new(),
-                    kind: PromptKind::EqnCoeff,
-                };
-            } else {
-                self.screen = Screen::Expr;
-            }
+            self.screen = Screen::Expr;
             return;
         }
         // SHIFT / ALPHA arm the next key, as on the expression screen;
@@ -2893,17 +2953,6 @@ impl Calc {
         self.shift = false; self.alpha = false;
         // equals: commit
         match kind {
-            PromptKind::EqnCoeff => {
-                let v = if input.is_empty() { 0.0 } else { match self.evaluate(&input) { Ok(v) => v.re, Err(e) => { self.screen = Screen::Error(e); return; } } };
-                self.eqn_coeffs.push(v);
-                let need = eqn_count(self.eqn_kind);
-                if self.eqn_coeffs.len() >= need {
-                    self.solve_eqn();
-                } else {
-                    let label = eqn_label(self.eqn_kind, self.eqn_coeffs.len());
-                    self.screen = Screen::Prompt { label, input: String::new(), kind: PromptKind::EqnCoeff };
-                }
-            }
             PromptKind::TableFunc(which) => {
                 // An empty f(X)= has nothing to tabulate: stay on the
                 // prompt. An empty g(X)= means f(x) only.
@@ -3125,6 +3174,165 @@ impl Calc {
             ]);
         }
         self.screen = Screen::List { title, lines, scroll: 0 };
+    }
+
+    // ── EQN coefficient grid editor ───────────────────────────
+    // Grid behaviour (other-agent oracle measurements, behaviour
+    // only): a/b/c[/d] column headers over one row per equation
+    // (a single row for quadratic/cubic), every coefficient on
+    // screen at 0 until entered, the active cell highlighted and
+    // the value being typed also on the bottom entry line where
+    // the grid leaves room for it. `=` commits the cell (an
+    // expression is evaluated, not stored as text) and advances
+    // in reading order; committing the last cell only arms the
+    // solve, and the next `=` runs it. Arrows commit then move,
+    // clamped at the edges. DEL edits the typed input, then
+    // clears the cursor cell. AC clears every coefficient to
+    // zero and stays in the editor (manual).
+    fn eqn_dims(&self) -> (usize, usize) {
+        match self.eqn_kind { 1 => (2, 3), 2 => (3, 4), 3 => (1, 3), _ => (1, 4) }
+    }
+    /// Commit the typed expression into the cursor cell. Empty
+    /// input keeps the stored coefficient. False when an error
+    /// screen is up (input kept for Goto).
+    fn eqn_commit_input(&mut self) -> bool {
+        if self.eqn_input.is_empty() { return true; }
+        let input = self.eqn_input.clone();
+        match self.evaluate(&input) {
+            Ok(v) if v.im.abs() <= 1e-12 && v.re.is_finite() => {
+                if self.eqn_coeffs.len() < eqn_count(self.eqn_kind) {
+                    self.eqn_coeffs.resize(eqn_count(self.eqn_kind), 0.0);
+                }
+                self.eqn_coeffs[self.eqn_pos] = v.re;
+                self.eqn_input.clear();
+                true
+            }
+            Ok(_) => {
+                self.eqn_return_editor = true;
+                self.screen = Screen::Error("Math ERROR".into());
+                false
+            }
+            Err(e) => {
+                self.eqn_return_editor = true;
+                self.screen = Screen::Error(e);
+                false
+            }
+        }
+    }
+    fn eqn_editor_press(&mut self, code: u32) {
+        if code == 7 { self.shift = !self.shift; self.alpha = false; return; }
+        if code == 23 { self.alpha = !self.alpha; self.shift = false; return; }
+        let shift = self.shift;
+        let alpha = self.alpha;
+        self.shift = false; self.alpha = false;
+        match code {
+            66 => { // AC: clear all coefficients, stay in editor
+                self.eqn_coeffs = vec![0.0; eqn_count(self.eqn_kind)];
+                self.eqn_pos = 0;
+                self.eqn_input.clear();
+                self.eqn_armed = false;
+            }
+            71 => { // MODE / SHIFT+MODE (SETUP): cancel returns here
+                self.eqn_return_editor = true;
+                if shift { self.open_setup(); } else { self.open_mode_menu(); }
+            }
+            50 => { // DEL
+                self.eqn_armed = false;
+                if shift {
+                } else if !self.eqn_input.is_empty() {
+                    Self::delete_last_token(&mut self.eqn_input);
+                } else if self.eqn_pos < self.eqn_coeffs.len() {
+                    self.eqn_coeffs[self.eqn_pos] = 0.0;
+                }
+            }
+            38 | 55 | 39 | 54 => { // arrows commit, then move
+                self.eqn_armed = false;
+                if !self.eqn_commit_input() { return; }
+                let (rows, cols) = self.eqn_dims();
+                let total = rows * cols;
+                let pos = self.eqn_pos.min(total - 1);
+                self.eqn_pos = match code {
+                    38 => pos.saturating_sub(1),
+                    55 => (pos + 1).min(total - 1),
+                    39 => pos.saturating_sub(cols),
+                    _ => (pos + cols).min(total - 1),
+                };
+            }
+            96 => { // =: commit + advance; last cell arms, next = solves
+                if self.eqn_armed && self.eqn_input.is_empty() {
+                    self.eqn_armed = false;
+                    self.solve_eqn();
+                    return;
+                }
+                if !self.eqn_commit_input() { return; }
+                let (rows, cols) = self.eqn_dims();
+                if self.eqn_pos + 1 < rows * cols {
+                    self.eqn_pos += 1;
+                    self.eqn_armed = false;
+                } else {
+                    self.eqn_armed = true;
+                }
+            }
+            _ => {
+                let text = self.prompt_key_text(code, shift, alpha);
+                if !text.is_empty() {
+                    self.eqn_armed = false;
+                    let mut input = std::mem::take(&mut self.eqn_input);
+                    Self::append_input_text(&mut input, text);
+                    self.eqn_input = input;
+                }
+            }
+        }
+    }
+    /// Editor display: header line, one line per equation row
+    /// (row-numbered except the single polynomial row), and the
+    /// bottom entry line when the grid leaves a fourth line for
+    /// it (the 3-unknown grid fills the LCD; typing still shows
+    /// in the cursor cell there). Returns lines plus the cursor
+    /// cell's (row, start char, width) for `render` to highlight.
+    fn eqn_layout(&self) -> (Vec<String>, usize, usize, usize) {
+        let (rows, cols) = self.eqn_dims();
+        let labels = ["a", "b", "c", "d"];
+        let numbered = rows > 1;
+        let prefix = if numbered { 2 } else { 0 };
+        let budget = (16 - prefix - (cols - 1)) / cols;
+        let mut cells: Vec<String> = (0..rows * cols)
+            .map(|i| if i == self.eqn_pos && !self.eqn_input.is_empty() {
+                self.eqn_input.clone()
+            } else {
+                cell_format6(self.eqn_coeffs.get(i).copied().unwrap_or(0.0))
+            })
+            .collect();
+        let widths: Vec<usize> = (0..cols).map(|col| {
+            (0..rows).map(|r| cells[r * cols + col].chars().count())
+                .max().unwrap_or(1).min(budget).max(1)
+        }).collect();
+        for (i, cell) in cells.iter_mut().enumerate() {
+            *cell = fit_editor_cell(cell, widths[i % cols],
+                i == self.eqn_pos && !self.eqn_input.is_empty());
+        }
+        let mut lines = vec![format!("{}{}", " ".repeat(prefix),
+            labels[..cols].iter().zip(&widths)
+                .map(|(l, w)| format!("{:>w$}", l)).collect::<Vec<_>>().join(" "))
+            .trim_end().to_string()];
+        for r in 0..rows {
+            let row = cells[r * cols..(r + 1) * cols].join(" ");
+            lines.push(if numbered { format!("{} {}", r + 1, row) } else { row });
+        }
+        if lines.len() < 4 {
+            // Bottom entry line: the typed value, or the cursor
+            // cell's stored value right-aligned when not typing.
+            let entry = if !self.eqn_input.is_empty() {
+                self.eqn_input.clone()
+            } else {
+                cell_format6(self.eqn_coeffs.get(self.eqn_pos).copied().unwrap_or(0.0))
+            };
+            lines.push(format!("{:>16}", truncate16(&entry)));
+        }
+        let cursor_row = 1 + self.eqn_pos / cols;
+        let col = self.eqn_pos % cols;
+        let cursor_col = prefix + widths[..col].iter().map(|w| w + 1).sum::<usize>();
+        (lines, cursor_row, cursor_col, widths[col])
     }
     /// EQN solutions. Manual behaviour: simultaneous systems say
     /// "No Solution" or "Infinite Solutions" as appropriate;
@@ -3363,20 +3571,48 @@ impl Calc {
         // status indicators (row 0 byte layout the host already paints)
         if self.shift { screen[0] |= 0x10; }
         if self.alpha { screen[0] |= 0x04; }
-        if self.vars[6].re != 0.0 { screen[1] |= 0x10; }
+        if self.vars[6].re != 0.0 { screen[1] |= 0x20; }
         if self.sto { screen[1] |= 0x02; }
         if self.rcl { screen[2] |= 0x40; }
         match self.mode {
             Mode::Stat => screen[3] |= 0x40,
             Mode::Cmplx => screen[4] |= 0x80,
             Mode::Matrix => screen[5] |= 0x40,
-            Mode::Vector => screen[5] |= 0x01,
+            Mode::Vector => screen[5] |= 0x02,
             _ => {}
         }
-        match self.angle { Angle::Deg => screen[7] |= 0x20, Angle::Rad => screen[7] |= 0x02, Angle::Gra => screen[8] |= 0x10 }
-        if self.fix.is_some() { screen[8] |= 0x01; }
-        if self.sci.is_some() { screen[9] |= 0x20; }
-        if self.math_io { screen[10] |= 0x40; }
+        // Recorded frames: BASE-N and the MODE/SETUP/CLR faces show
+        // no angle indicator; STAT/MATRIX/VECTOR show no MathIO one.
+        let bare_face = matches!(self.screen, Screen::Menu { .. });
+        if self.mode != Mode::BaseN && !bare_face {
+            match self.angle { Angle::Deg => screen[7] |= 0x20, Angle::Rad => screen[7] |= 0x02, Angle::Gra => screen[8] |= 0x10 }
+            if self.fix.is_some() { screen[8] |= 0x01; }
+            if self.sci.is_some() { screen[9] |= 0x20; }
+            if self.math_io
+                && !matches!(self.mode, Mode::Stat | Mode::Matrix | Mode::Vector)
+            {
+                screen[10] |= 0x40;
+            }
+        }
+        // A displayed COMP/CMPLX result lights the rightmost
+        // indicator; the MODE/SETUP first pages light scroll-down.
+        if self.result.is_some() && matches!(self.screen, Screen::Expr)
+            && matches!(self.mode, Mode::Comp | Mode::Cmplx)
+        {
+            screen[11] |= 0x80;
+        }
+        if matches!(self.screen, Screen::Menu {
+            kind: MenuKind::Mode | MenuKind::Setup | MenuKind::MatrixDim
+                | MenuKind::VectorDim, .. })
+        {
+            screen[10] |= 0x08;
+        }
+        // Menu faces carry no mode/angle/MathIO indicators.
+        if matches!(self.screen, Screen::Menu { .. }) {
+            screen[3] &= !0x40;
+            screen[4] &= !0x80;
+            screen[5] &= !0x42;
+        }
 
         // MathIO: stacked fraction/root/power templates on the Expr
         // screen. LineIO, menus, prompts and anything too tall for the
@@ -3399,37 +3635,173 @@ impl Calc {
                 &exited,
                 result.as_ref().map(|(t, e)| (t.as_str(), *e)),
             ) {
+                if self.mode == Mode::BaseN {
+                    // Dec/Hex/Bin/Oct label above the result line.
+                    let label = match self.base_kind() {
+                        Base::Dec => "Dec", Base::Hex => "Hex",
+                        Base::Bin => "Bin", Base::Oct => "Oct",
+                    };
+                    for (i, ch) in label.chars().enumerate() {
+                        for (r, bits) in glyph9(ch).iter().enumerate() {
+                            for col in 0..5 {
+                                if bits & (1 << (4 - col)) != 0 {
+                                    let x = 79 + i * 6 + col;
+                                    screen[(13 + r) * 16 + x / 8] |= 0x80 >> (x % 8);
+                                }
+                            }
+                        }
+                    }
+                }
                 return screen;
             }
         }
+        // TABLE prompts are entry-style: label (and typed function)
+        // on the 9-row entry line, range value on the result line.
+        if let Screen::Prompt { label, input, kind } = &self.screen {
+            let rendered = match kind {
+                PromptKind::TableFunc(_) => {
+                    let text = format!("{label}{input}");
+                    crate::mathio::try_render(
+                        &mut screen, &text, Some(text.len()), &[], None,
+                    )
+                }
+                PromptKind::TableStart | PromptKind::TableEnd | PromptKind::TableStep => {
+                    let shown = if input.is_empty() {
+                        let v = match kind {
+                            PromptKind::TableStart => self.table_range[0],
+                            PromptKind::TableEnd => self.table_range[1],
+                            _ => self.table_range[2],
+                        };
+                        format_value(v, None, None, false, 0)
+                    } else {
+                        input.clone()
+                    };
+                    crate::mathio::try_render(
+                        &mut screen, label, None, &[], Some((&shown, false)),
+                    )
+                }
+                _ => false,
+            };
+            if rendered {
+                return screen;
+            }
+        }
+        if let Screen::Menu { items, kind, .. } = &self.screen {
+            if matches!(kind, MenuKind::Mode | MenuKind::Mode2) {
+                // 7-row face, inverted number boxes, two columns.
+                for (i, item) in items.iter().take(8).enumerate() {
+                    let (x0, y0) = ((i % 2) * 48, (i / 2) * 8);
+                    for y in y0..y0 + 7 {
+                        for x in x0..x0 + 7 {
+                            screen[(y + 1) * 16 + x / 8] ^= 0x80 >> (x % 8);
+                        }
+                    }
+                    let mut chars = item.chars();
+                    if let Some(d) = chars.next() {
+                        for (r, bits) in glyph(d).iter().enumerate() {
+                            for col in 0..5 {
+                                if bits & (1 << (4 - col)) != 0 {
+                                    let x = x0 + 1 + col;
+                                    screen[(y0 + r + 1) * 16 + x / 8] ^= 0x80 >> (x % 8);
+                                }
+                            }
+                        }
+                    }
+                    let text: String = chars.skip_while(|c| *c == ':').collect();
+                    for (ci, ch) in text.chars().enumerate() {
+                        for (r, bits) in glyph(ch).iter().enumerate() {
+                            for col in 0..5 {
+                                if bits & (1 << (4 - col)) != 0 {
+                                    let x = x0 + 10 + ci * 6 + col;
+                                    if x < 96 {
+                                        screen[(y0 + r + 1) * 16 + x / 8] |= 0x80 >> (x % 8);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                return screen;
+            }
+            // Other menus: 6-row face, two columns, no title except
+            // the Matrix/Vector operand pickers.
+            let title = match kind {
+                MenuKind::MatrixDimWhich | MenuKind::MatrixDataWhich => Some("Matrix"),
+                MenuKind::VectorDimWhich | MenuKind::VectorDataWhich => Some("Vector"),
+                _ => None,
+            };
+            let mut row = 0;
+            if let Some(title) = title {
+                draw_text(&mut screen, 1, 1, title);
+                row = 1;
+            }
+            for (i, item) in items.iter().enumerate() {
+                let (x0, y0) = (1 + (i % 2) * 48, (row + i / 2) * 8 + 1);
+                if y0 > 25 { break; }
+                draw_text(&mut screen, x0, y0, item);
+            }
+            return screen;
+        }
         let lines = self.display_lines();
+        if let Screen::Editor(kind) = self.screen {
+            // Name line in the normal font; grid rows in the 3x5
+            // cell font on a four-dot pitch, as on the device, so
+            // three six-glyph cells fit the 96-dot LCD.
+            if let Some(name) = lines.first() {
+                draw_text(&mut screen, 0, 0, name);
+            }
+            for (row, line) in lines.iter().enumerate().skip(1).take(3) {
+                for (ci, ch) in line.chars().enumerate() {
+                    let x0 = ci * 4;
+                    if x0 + 3 > 96 { break; }
+                    for (dy, bits) in glyph_small(ch).iter().enumerate() {
+                        let y = row * 8 + 1 + dy;
+                        if y >= 31 { break; }
+                        for dx in 0..3 {
+                            if bits & (1 << (2 - dx)) != 0 {
+                                let x = x0 + dx;
+                                screen[(y + 1) * 16 + x / 8] |= 0x80 >> (x % 8);
+                            }
+                        }
+                    }
+                }
+            }
+            let (_, row, col, width) = self.editor_layout(kind);
+            if row < 4 {
+                for x in col * 4..((col + width) * 4 - 1).min(96) {
+                    for y in row * 8..row * 8 + 7 {
+                        screen[(y + 1) * 16 + x / 8] ^= 0x80 >> (x % 8);
+                    }
+                }
+            }
+            return screen;
+        }
         for (row, line) in lines.iter().take(4).enumerate() {
-            draw_text(&mut screen, 0, row * 8, line);
+            draw_text(&mut screen, 1, row * 8 + 1, line);
         }
         // STAT editor cursor: the whole cursor cell is inverted,
         // as on the device (the text grid also marks it with `>`).
         if matches!(self.screen, Screen::StatEditor) {
             let widths = self.stat_column_widths();
-            let x0: usize = widths[..self.stat_cursor.1].iter().sum::<usize>() * 6;
+            let x0: usize = 12 + widths[..self.stat_cursor.1].iter().sum::<usize>() * 6;
             let w = widths[self.stat_cursor.1] * 6;
             let row = 1 + self.stat_cursor.0.saturating_sub(self.stat_scroll);
             if row < 4 {
-                for y in row * 8..row * 8 + 7 {
-                    for x in x0..(x0 + w).min(96) {
+                for y in row * 8 + 1..row * 8 + 7 {
+                    for x in x0 + 1..(x0 + w + 1).min(96) {
                         screen[(y + 1) * 16 + x / 8] ^= 0x80 >> (x % 8);
                     }
                 }
             }
         }
-        // Grid editor cursor: invert the cursor cell's rectangle
-        // (its aligned column span on its grid row).
-        if let Screen::Editor(kind) = self.screen {
-            let (_, row, col, width) = self.editor_layout(kind);
+        // EQN grid cursor: invert the cursor cell's rectangle.
+        if matches!(self.screen, Screen::EqnEditor) {
+            let (_, row, col, width) = self.eqn_layout();
             if row < 4 {
                 for dx in 0..width * 6 - 1 {
-                    let x = col * 6 + dx;
+                    let x = col * 6 + dx + 1;
                     if x >= 96 { break; }
-                    for y in row * 8..row * 8 + 7 {
+                    for y in row * 8 + 1..row * 8 + 7 {
                         screen[(y + 1) * 16 + x / 8] ^= 0x80 >> (x % 8);
                     }
                 }
@@ -3447,12 +3819,12 @@ impl Calc {
             let (row, col) = (idx / 16, idx % 16);
             if row < 4 {
                 for dx in 0..5 {
-                    let x = col * 6 + dx;
+                    let x = col * 6 + dx + 1;
                     if self.overwrite {
                         let y = row * 8 + 7;
                         screen[(y + 1) * 16 + x / 8] |= 0x80 >> (x % 8);
                     } else {
-                        for y in row * 8..row * 8 + 7 {
+                        for y in row * 8 + 1..row * 8 + 7 {
                             screen[(y + 1) * 16 + x / 8] ^= 0x80 >> (x % 8);
                         }
                     }
@@ -3463,14 +3835,16 @@ impl Calc {
     }
     /// Character widths of the editor columns on the 16-char LCD.
     fn stat_column_widths(&self) -> &'static [usize] {
+        // Two chars are the row-number margin, as on the device.
         match self.stat_columns().len() {
-            1 => &[16],
-            2 => &[8, 8],
-            _ => &[6, 5, 5],
+            1 => &[14],
+            2 => &[7, 7],
+            _ => &[5, 4, 5],
         }
     }
     /// The editor grid: a column-header line (x / y / FREQ) and
-    /// three data lines from the scroll position. Values are
+    /// three row-numbered data lines from the scroll position.
+    /// Values are
     /// right-aligned in their column; the cursor cell is marked
     /// with `>` (and inverted in the pixel rendering) and shows
     /// the uncommitted input while typing. A line that has been
@@ -3480,9 +3854,9 @@ impl Calc {
         let columns = self.stat_columns();
         let widths = self.stat_column_widths();
         let labels = ["x", "y", "FREQ"];
-        let mut lines = vec![columns.iter().zip(widths)
+        let mut lines = vec![format!("  {}", columns.iter().zip(widths)
             .map(|(&cell, &w)| format!("{:>w$}", labels[cell]))
-            .collect::<String>().trim_end().to_string()];
+            .collect::<String>()).trim_end().to_string()];
         for row in self.stat_scroll..self.stat_scroll + 3 {
             if row >= self.stat_limit() {
                 lines.push(String::new());
@@ -3490,7 +3864,7 @@ impl Calc {
             }
             let cells = self.stat_cells.get(row);
             let entered = cells.map_or(false, |c| c.iter().any(Option::is_some));
-            let mut line = String::new();
+            let mut line = format!("{:<2}", row + 1);
             for (col, (&cell, &w)) in columns.iter().zip(widths).enumerate() {
                 let cursor = (row, col) == self.stat_cursor;
                 let text = if cursor && !self.stat_input.is_empty() {
@@ -3526,7 +3900,7 @@ impl Calc {
     fn display_lines(&self) -> Vec<String> {
         match &self.screen {
             Screen::StatEditor => self.stat_display_lines(),
-            Screen::Error(e) => vec![e.clone(), "[AC] :Cancel".into(), "[◀][▶]:Goto".into()],
+            Screen::Error(e) => vec![e.clone(), String::new(), "[AC]  :Cancel".into(), "[◀][▶]:Goto".into()],
             Screen::Menu { title, items, kind } => {
                 if *kind == MenuKind::MatrixDim {
                     let mut lines = vec![title.clone()];
@@ -3553,6 +3927,7 @@ impl Calc {
                 lines
             }
             Screen::Editor(kind) => self.editor_layout(*kind).0,
+            Screen::EqnEditor => self.eqn_layout().0,
             Screen::Prompt { label, input, kind } => {
                 // Start?/End?/Step? show their default value until
                 // something is typed over it.
@@ -3728,7 +4103,7 @@ fn calc_variables(expr: &str) -> Vec<char> {
     vars
 }
 fn var_index(code: u32) -> Option<usize> {
-    match code { 4=>Some(0), 20=>Some(1), 36=>Some(2), 52=>Some(3), 68=>Some(4), 84=>Some(5), 83=>Some(6), 35=>Some(7), 51=>Some(8), _=>None }
+    match code { 4=>Some(0), 20=>Some(1), 36=>Some(2), 52=>Some(3), 68=>Some(4), 84=>Some(5), 83=>Some(6), 51=>Some(7), 67=>Some(8), _=>None }
 }
 /// Solve a small linear system (rows are coefficients + rhs).
 /// Err distinguishes the manual's two messages: inconsistent
@@ -3813,15 +4188,6 @@ fn squarefree(n: i128) -> (i128, i128) {
     (k, m)
 }
 fn eqn_count(kind: usize) -> usize { match kind { 1=>6, 2=>12, 3=>3, _=>4 } }
-fn eqn_label(kind: usize, i: usize) -> String {
-    let labels: &[&str] = match kind {
-        1 => &["a1=","b1=","c1=","a2=","b2=","c2="],
-        2 => &["a1=","b1=","c1=","d1=","a2=","b2=","c2=","d2=","a3=","b3=","c3=","d3="],
-        3 => &["a=","b=","c="],
-        _ => &["a=","b=","c=","d="],
-    };
-    labels.get(i).unwrap_or(&"=").to_string()
-}
 fn dist_labels(kind: usize) -> &'static [&'static str] {
     match kind {
         1 => &["x=", "σ=", "μ="],
@@ -3931,6 +4297,48 @@ fn split_top(s: &str) -> Vec<String> {
 /// right-aligned. `tail` (the cell being typed into) keeps the
 /// last characters so new keystrokes stay visible; a stored
 /// value keeps its head, preserving a ×10^ exponent tail.
+/// The grid cell number format (MATRIX/VECTOR/EQN editors),
+/// measured behaviour: a six-position field. Plain decimal
+/// truncated to six positions (never rounded; a trailing point
+/// is dropped, so 12345.678 reads `12345` and 0.012345678 reads
+/// `0.0123`) while |v| >= 0.01 and the integer part has at most
+/// six digits; otherwise scientific `d.d×10^n` with the mantissa
+/// truncated to the positions left after the ×10 block (two
+/// positions), the exponent digits, and a leading minus. A
+/// negative exponent's minus takes no position of its own.
+fn cell_format6(v: f64) -> String {
+    if v == 0.0 { return "0".into(); }
+    if !v.is_finite() { return "ERROR".into(); }
+    let neg = v < 0.0;
+    let a = v.abs();
+    let int_digits = if a < 1.0 { 0 } else { a.log10().floor() as i32 + 1 };
+    if a >= 0.01 && int_digits <= 6 {
+        // Enough decimals that truncation, not rounding, decides.
+        let raw = format!("{:.10}", v);
+        let raw = raw.trim_end_matches('0').trim_end_matches('.');
+        let mut t: String = raw.chars().take(6).collect();
+        if t.ends_with('.') { t.pop(); }
+        if t == "-0" { return "0".into(); }
+        return t;
+    }
+    let exp = a.log10().floor() as i32;
+    // Significant digits from the mantissa, truncated.
+    let mantissa = a / 10f64.powi(exp);
+    let digits_raw = format!("{:.10}", mantissa).replace('.', "");
+    let digits = digits_raw.trim_end_matches('0');
+    let digits = if digits.is_empty() { "1" } else { digits };
+    let room = 6 - 2 - exp.abs().to_string().len() as i32 - if neg { 1 } else { 0 };
+    let mut mant = String::new();
+    mant.push(digits.chars().next().unwrap());
+    if room >= 3 && digits.len() > 1 {
+        mant.push('.');
+        mant.extend(digits.chars().skip(1).take((room - 2) as usize));
+    }
+    while mant.ends_with('.') || (mant.contains('.') && mant.ends_with('0')) {
+        mant.pop();
+    }
+    format!("{}{}×10^{}", if neg { "-" } else { "" }, mant, exp)
+}
 fn fit_editor_cell(text: &str, width: usize, tail: bool) -> String {
     let chars: Vec<char> = text.chars().collect();
     if chars.len() <= width {
@@ -3980,7 +4388,7 @@ fn draw_text(screen: &mut [u8; 512], x0: usize, y0: usize, text: &str) {
             }
             continue;
         }
-        let g = glyph(ch);
+        let g = glyph6(ch);
         for (row, bits) in g.iter().enumerate() {
             let y = y0 + row;
             if y >= 31 { break; }
@@ -4563,7 +4971,7 @@ mod editor_tests {
 
         // A factor typed at the exponent end belongs to the exponent.
         let mut c = Calc::new();
-        press(&mut c, &[d(2), POW, d(3), ALPHA, 35]); // 2^3X
+        press(&mut c, &[d(2), POW, d(3), ALPHA, 51]); // 2^3X
         assert_eq!(c.expr, "2^(3X)");
 
         // Nested powers: exiting the inner exponent keeps typed
@@ -4754,9 +5162,9 @@ mod editor_tests {
         let mut c = Calc::new();
         press(&mut c, &[MODE, d(3), d(1)]); // STAT 1-VAR editor
         press(&mut c, &[52]); // sin(
-        assert_eq!(c.display_lines()[1], ">           sin(");
+        assert_eq!(c.display_lines()[1], "1 >         sin(");
         press(&mut c, &[DEL]);
-        assert_eq!(c.display_lines()[1], ">");
+        assert_eq!(c.display_lines()[1], "1 >");
     }
 }
 
@@ -4858,7 +5266,7 @@ mod cmplx_key_tests {
     fn eqn_complex_roots_follow_cmplx_format() {
         // Polar setup, MODE 5:EQN, 3:quadratic, a=1 b=0 c=1.
         let c = keys(&[7, 71, 54, 16, 16, 71, 17, 32,
-                       0, 96, 100, 96, 0, 96]);
+                       0, 96, 100, 96, 0, 96, 96]);
         let lines = c.display_lines();
         assert!(lines.iter().any(|l| l == "X1=1∠90"), "{:?}", lines);
         assert!(lines.iter().any(|l| l == "X2=1∠-90"), "{:?}", lines);
@@ -4917,14 +5325,21 @@ mod cmplx_key_tests {
 
     #[test]
     fn eqn_editor_ac_and_solution_return() {
-        // MODE 5 EQN, 3 quadratic, a=1, AC clears back to a=.
-        let mut c = keys(&[71, 17, 32, 0, 96, 66]);
-        assert_eq!(c.display_lines()[0], "a=");
-        // Solve x²-3x+2, then = on the solution returns to editor.
+        // MODE 5 EQN, 3 quadratic: the coefficient grid, a=1
+        // committed, AC clears every coefficient and stays.
+        let mut c = keys(&[71, 17, 32]);
+        assert_eq!(c.display_lines(), ["a b c", "0 0 0", "               0"]);
+        for k in [0, 96, 66] { c.press(k); }
+        assert_eq!(c.display_lines(), ["a b c", "0 0 0", "               0"]);
+        // Solve x²-3x+2: committing c only arms the solve, the
+        // next = runs it; = on the solution returns to the grid
+        // with the coefficients kept editable.
         for k in [0, 96, 4, 32, 96, 16, 96] { c.press(k); }
+        assert_eq!(c.display_lines()[1], "1 -3 2", "armed, not solved");
+        c.press(96);
         assert!(c.result_text().contains("X1=2"), "{}", c.result_text());
         c.press(96);
-        assert_eq!(c.display_lines()[0], "a=");
+        assert_eq!(c.display_lines()[1], "1 -3 2");
     }
 
     #[test]
@@ -4945,9 +5360,10 @@ mod cmplx_key_tests {
         // SHIFT+2 in COMP inserts nothing; 1+2 still computes.
         let c = keys(&[7, 16, 0, 48, 16, 96]);
         assert_eq!(c.result_text(), "3");
-        // SHIFT+(-) in COMP inserts nothing either.
+        // SHIFT+(-) in COMP inserts the minus sign (recorded frame
+        // shift/039), so this is 1-+2.
         let c = keys(&[0, 7, 4, 48, 16, 96]);
-        assert_eq!(c.result_text(), "3");
+        assert_eq!(c.result_text(), "-1");
     }
 
     #[test]
@@ -4965,7 +5381,7 @@ mod cmplx_key_tests {
 mod table_key_tests {
     use super::*;
     // MODE=71, SHIFT=7, ALPHA=23, AC=66, DEL=50, down=54, = is 96,
-    // '('=35 (ALPHA+( is X), ')'=51, '+'=48, '-'=64, (-)=4, '/'=5,
+    // '('=35 (ALPHA+) is X), ')'=51, '+'=48, '-'=64, (-)=4, '/'=5,
     // x\u{b2}=37, '.'=99; digits 1..9,0 = 0,16,32,1,17,33,2,18,34,100.
     fn keys(codes: &[u32]) -> Calc {
         let mut c = Calc::new();
@@ -4994,7 +5410,7 @@ mod table_key_tests {
         assert_eq!(lines(&c), ["f(X)=", "\u{25a0}"]);
         press(&mut c, &[96]); // empty f(X)= stays on the prompt
         assert_eq!(lines(&c), ["f(X)=", "\u{25a0}"]);
-        press(&mut c, &[23, 35, 37, 48, 0, 5, 16, 96]);
+        press(&mut c, &[23, 51, 37, 48, 0, 5, 16, 96]);
         assert_eq!(lines(&c), ["Start?", "1\u{25a0}"]);
         press(&mut c, &[96]);
         assert_eq!(lines(&c), ["End?", "5\u{25a0}"]);
@@ -5016,9 +5432,9 @@ mod table_key_tests {
         // Manual example: f(x)=x\u{b2}+1/2, g(x)=x\u{b2}-1/2, -1..1 step 0.5.
         let mut c = two_function_calc();
         assert_eq!(lines(&c), ["f(X)=", "\u{25a0}"]);
-        press(&mut c, &[23, 35, 37, 48, 0, 5, 16, 96]);
+        press(&mut c, &[23, 51, 37, 48, 0, 5, 16, 96]);
         assert_eq!(lines(&c), ["g(X)=", "\u{25a0}"]);
-        press(&mut c, &[23, 35, 37, 64, 0, 5, 16, 96]);
+        press(&mut c, &[23, 51, 37, 64, 0, 5, 16, 96]);
         assert_eq!(lines(&c), ["Start?", "1\u{25a0}"]);
         press(&mut c, &[4, 0, 96, 0, 96, 100, 99, 17, 96]); // -1, 1, 0.5
         assert_eq!(lines(&c)[0], "X  f(X)  g(X)");
@@ -5032,7 +5448,7 @@ mod table_key_tests {
     #[test]
     fn empty_g_is_f_only_but_keeps_20_row_limit() {
         let mut c = two_function_calc();
-        press(&mut c, &[23, 35, 96, 96]); // f(X)=X, g(X)= left empty
+        press(&mut c, &[23, 51, 96, 96]); // f(X)=X, g(X)= left empty
         assert_eq!(lines(&c), ["Start?", "1\u{25a0}"]);
         press(&mut c, &[96, 16, 0, 96, 96]); // Start 1, End 21, Step 1: 21 rows
         assert_eq!(lines(&c)[0], "Insufficient MEM");
@@ -5045,7 +5461,7 @@ mod table_key_tests {
 
     #[test]
     fn thirty_row_limit_single_function() {
-        let mut c = keys(&[71, 2, 23, 35, 96]); // f(X)=X
+        let mut c = keys(&[71, 2, 23, 51, 96]); // f(X)=X
         press(&mut c, &[96, 32, 0, 96, 96]); // 1..31 step 1: 31 rows
         assert_eq!(lines(&c)[0], "Insufficient MEM");
         press(&mut c, &[66, 96, 96, 32, 100, 96, 96]); // 1..30: 30 rows
@@ -5057,7 +5473,7 @@ mod table_key_tests {
     #[test]
     fn step_landing_exactly_on_end_is_counted() {
         // 0 to 0.3 in steps of 0.1 is four rows despite float drift.
-        let mut c = keys(&[71, 2, 23, 35, 96]);
+        let mut c = keys(&[71, 2, 23, 51, 96]);
         press(&mut c, &[100, 96, 100, 99, 32, 96, 100, 99, 0, 96]);
         assert_eq!(table_lines(&c), ["0  0", "0.1  0.1", "0.2  0.2", "0.3  0.3"]);
     }
@@ -5069,12 +5485,12 @@ mod table_key_tests {
             &[96, 96, 100, 96][..],          // Step 0
             &[96, 96, 4, 0, 96][..],         // Step -1
         ] {
-            let mut c = keys(&[71, 2, 23, 35, 96]);
+            let mut c = keys(&[71, 2, 23, 51, 96]);
             press(&mut c, range);
             assert_eq!(lines(&c)[0], "Math ERROR");
         }
         // End equal to Start is a single row.
-        let mut c = keys(&[71, 2, 23, 35, 96]);
+        let mut c = keys(&[71, 2, 23, 51, 96]);
         press(&mut c, &[32, 96, 32, 96, 96]);
         assert_eq!(table_lines(&c), ["3  3"]);
     }
@@ -5082,15 +5498,15 @@ mod table_key_tests {
     #[test]
     fn forbidden_and_undefined_functions() {
         // Pol( cannot be used in a TABLE function.
-        let mut c = keys(&[71, 2, 7, 48, 23, 35, 96]);
+        let mut c = keys(&[71, 2, 7, 48, 23, 51, 96]);
         assert_eq!(lines(&c)[0], "Syntax ERROR");
         press(&mut c, &[66]);
         assert_eq!(lines(&c), ["f(X)=", "\u{25a0}"]);
         // A trailing operator is a syntax error at commit time.
-        let mut c = keys(&[71, 2, 23, 35, 48, 96]);
+        let mut c = keys(&[71, 2, 23, 51, 48, 96]);
         assert_eq!(lines(&c)[0], "Syntax ERROR");
         // 1/X is fine as a function; the undefined row reads ERROR.
-        let mut c = keys(&[71, 2, 0, 5, 23, 35, 96]);
+        let mut c = keys(&[71, 2, 0, 5, 23, 51, 96]);
         press(&mut c, &[4, 0, 96, 0, 96, 96]);
         assert_eq!(table_lines(&c), ["-1  -1", "0  ERROR", "1  1"]);
     }
@@ -5100,7 +5516,7 @@ mod table_key_tests {
         let mut c = two_function_calc();
         // SHIFT+MODE, down, 7:TABLE, 1:f(x) from the f(X)= prompt.
         press(&mut c, &[7, 71, 54, 2, 0]);
-        press(&mut c, &[23, 35, 96]);
+        press(&mut c, &[23, 51, 96]);
         assert_eq!(lines(&c), ["Start?", "1\u{25a0}"]); // no g(X)= prompt
         press(&mut c, &[96, 96, 96, 66]); // generate, AC to f(X)=
         assert_eq!(lines(&c), ["f(X)=", "X\u{25a0}"]);
@@ -5114,7 +5530,7 @@ mod table_key_tests {
         let mut c = keys(&[71, 2, 52, 50]); // sin( then DEL
         assert_eq!(lines(&c), ["f(X)=", "\u{25a0}"]);
         // f(X)=Abs(X) over -1..1
-        press(&mut c, &[7, 36, 23, 35, 51, 96]);
+        press(&mut c, &[7, 36, 23, 51, 51, 96]);
         press(&mut c, &[4, 0, 96, 0, 96, 96]);
         assert_eq!(table_lines(&c), ["-1  1", "0  0", "1  1"]);
     }
@@ -5133,7 +5549,7 @@ mod matvec_editor_key_tests {
     }
     fn lines(c: &Calc) -> Vec<String> { c.display_lines() }
     /// MODE 6 MATRIX, 1:MatA, 5:2×2, elements 2,1,1,1 (cursor
-    /// wraps back to the first cell, editor still open).
+    /// stays on the last cell, editor still open).
     fn mat_a_2111() -> Calc {
         let mut c = Calc::new();
         press(&mut c, &[71, d(6), d(1), d(5)]);
@@ -5142,7 +5558,7 @@ mod matvec_editor_key_tests {
     }
 
     #[test]
-    fn matrix_editor_grid_type_commit_wrap() {
+    fn matrix_editor_grid_type_commit_stays_on_last() {
         let mut c = Calc::new();
         press(&mut c, &[71, d(6), d(1), d(5)]); // MODE MATRIX MatA 2×2
         assert_eq!(lines(&c), ["MatA", "[0 0]", "[0 0]"]);
@@ -5150,16 +5566,16 @@ mod matvec_editor_key_tests {
         press(&mut c, &[d(2)]);
         assert_eq!(lines(&c), ["MatA", "[2 0]", "[0 0]"]);
         assert_eq!(c.result_text(), "[0 0; 0 0]");
-        // = commits and moves right; last = wraps to first cell.
+        // = commits and moves right; on the last cell it stays.
         press(&mut c, &[96, d(1), 96, d(1), 96, d(1), 96]);
         assert_eq!(lines(&c), ["MatA", "[2 1]", "[1 1]"]);
         assert_eq!(c.result_text(), "[2 1; 1 1]");
         let (_, row, col, width) = c.editor_layout(EditorKind::Matrix);
-        assert_eq!((row, col, width), (1, 1, 1), "cursor back on first cell");
-        // Overwriting the first cell, then AC exits to the result.
+        assert_eq!((row, col, width), (2, 3, 1), "cursor on last cell");
+        // Overwriting the last cell, then AC exits to the result.
         press(&mut c, &[d(9), 96]);
-        assert_eq!(c.result_text(), "[9 1; 1 1]");
-        press(&mut c, &[38, d(2), 96, 66]); // ◀, restore 2, AC
+        assert_eq!(c.result_text(), "[2 1; 1 9]");
+        press(&mut c, &[d(1), 96, 38, 38, 38, 66]); // restore 1, ◀◀◀, AC
         assert_eq!(lines(&c), ["MatA", "[2 1]", "[1 1]"]);
         assert_eq!(c.result_text(), "[2 1; 1 1]");
     }
@@ -5190,17 +5606,18 @@ mod matvec_editor_key_tests {
     #[test]
     fn editor_del_edits_input_then_clears_cell() {
         let mut c = mat_a_2111();
-        // Typed input: DEL removes one character/token at a time.
+        // Cursor is on the last cell. Typed input: DEL removes
+        // one character/token at a time.
         press(&mut c, &[d(1), d(2), 50]);
-        assert_eq!(lines(&c), ["MatA", "[1 1]", "[1 1]"]);
+        assert_eq!(lines(&c), ["MatA", "[2 1]", "[1 1]"]);
         press(&mut c, &[50]);
         assert_eq!(lines(&c), ["MatA", "[2 1]", "[1 1]"], "stored value back");
         // DEL with nothing typed clears the cursor cell to 0.
         press(&mut c, &[50]);
-        assert_eq!(c.result_text(), "[0 1; 1 1]");
+        assert_eq!(c.result_text(), "[2 1; 1 0]");
         // AC discards an uncommitted edit and exits.
         press(&mut c, &[d(7), 66]);
-        assert_eq!(c.result_text(), "[0 1; 1 1]");
+        assert_eq!(c.result_text(), "[2 1; 1 0]");
     }
 
     #[test]
@@ -5239,14 +5656,14 @@ mod matvec_editor_key_tests {
         press(&mut c, &[d(1), 65, d(0), 96]); // 1÷0 =
         assert_eq!(lines(&c)[0], "Math ERROR");
         press(&mut c, &[55]);
-        assert_eq!(lines(&c), ["MatA", "[0.5   2]", "[1÷0   0]"], "columns aligned");
+        assert_eq!(lines(&c), ["MatA", "[0.5 2]", "[1÷0 0]"], "columns aligned");
         press(&mut c, &[50, 50, 50, d(3), 96, d(4), 96, 66]);
         assert_eq!(c.result_text(), "[0.5 2; 3 4]");
         // AC on the error cancels the typed input, back in editor.
         press(&mut c, &[7, d(4), d(2), d(1), d(1), 65, d(0), 96]);
         assert_eq!(lines(&c)[0], "Math ERROR");
         press(&mut c, &[66]);
-        assert_eq!(lines(&c), ["MatA", "[0.5   2]", "[  3   4]"]);
+        assert_eq!(lines(&c), ["MatA", "[0.5 2]", "[  3 4]"]);
         press(&mut c, &[66]);
         assert_eq!(c.result_text(), "[0.5 2; 3 4]");
     }
@@ -5284,7 +5701,7 @@ mod matvec_editor_key_tests {
         let mut c = Calc::new();
         press(&mut c, &[71, d(8), d(1), d(2)]); // MODE VECTOR VctA dim 2
         assert_eq!(lines(&c), ["VctA", "[0]", "[0]"]);
-        press(&mut c, &[d(1), 96, d(2), 96]); // (1,2), cursor wraps
+        press(&mut c, &[d(1), 96, d(2), 96]); // (1,2), cursor stays last
         assert_eq!(lines(&c), ["VctA", "[1]", "[2]"]);
         // SHIFT+5 from the editor: Data VctB dim 2 = (3,4).
         press(&mut c, &[7, d(5), d(2), d(2), d(2), d(3), 96, d(4), 96, 66]);
@@ -5365,13 +5782,151 @@ mod matvec_editor_key_tests {
     #[test]
     fn editor_setup_returns_to_editor() {
         let mut c = mat_a_2111();
-        press(&mut c, &[d(5)]); // uncommitted cell edit
+        press(&mut c, &[d(5)]); // uncommitted edit of the last cell
         press(&mut c, &[7, 71, d(3)]); // SHIFT+MODE SETUP, 3:Deg
-        assert_eq!(lines(&c), ["MatA", "[5 1]", "[1 1]"], "back in editor, input kept");
+        assert_eq!(lines(&c), ["MatA", "[2 1]", "[1 5]"], "back in editor, input kept");
         press(&mut c, &[96, 66]);
-        assert_eq!(c.result_text(), "[5 1; 1 1]");
+        assert_eq!(c.result_text(), "[2 1; 1 5]");
         // AC in SETUP also returns to the editor.
         press(&mut c, &[7, d(4), d(2), d(1), 7, 71, 66]);
-        assert_eq!(lines(&c), ["MatA", "[5 1]", "[1 1]"]);
+        assert_eq!(lines(&c), ["MatA", "[2 1]", "[1 5]"]);
+    }
+}
+
+#[cfg(test)]
+mod mode_editor_parity_tests {
+    use super::*;
+    fn d(n: u32) -> u32 {
+        match n { 0=>100, 1=>0, 2=>16, 3=>32, 4=>1, 5=>17, 6=>33, 7=>2, 8=>18, 9=>34, _=>panic!() }
+    }
+    fn press(c: &mut Calc, codes: &[u32]) { for &k in codes { c.press(k); } }
+    fn lines(c: &Calc) -> Vec<String> { c.display_lines() }
+
+    #[test]
+    fn eqn_grid_all_types_arrows_edit_and_armed_solve() {
+        // Type 1: 2 rows x a/b/c, row-numbered, entry line below.
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(5), d(1)]);
+        assert_eq!(lines(&c), ["  a b c", "1 0 0 0", "2 0 0 0", "               0"]);
+        // X+Y=3, X-Y=1; typing shows in the cell and entry line.
+        press(&mut c, &[d(1)]);
+        assert_eq!(lines(&c)[1], "1 1 0 0");
+        assert_eq!(lines(&c)[3], "               1");
+        press(&mut c, &[96, d(1), 96, d(3), 96, d(1), 96, 4, d(1), 96, d(1), 96]);
+        assert_eq!(lines(&c)[1], "1 1  1 3", "armed after last commit");
+        press(&mut c, &[96]);
+        assert_eq!(c.result_text(), "X=2\nY=1");
+        // AC returns to the grid with coefficients kept; arrows
+        // revisit and edit a cell in place, then re-solve.
+        press(&mut c, &[66, 55, 55, d(5), 96]); // to c1, c1=5, advance
+        assert_eq!(lines(&c)[1], "1 1  1 5");
+        press(&mut c, &[54, 54, 96, 96]); // clamp to last row, arm, solve
+        assert_eq!(c.result_text(), "X=3\nY=2");
+        // Type 2: 3 rows x a/b/c/d fills the LCD (no entry line).
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(5), d(2)]);
+        assert_eq!(lines(&c), ["  a b c d", "1 0 0 0 0", "2 0 0 0 0", "3 0 0 0 0"]);
+        // Type 4 cubic: one row, four coefficients.
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(5), d(4), d(1), 96, 4, d(6), 96, d(1), d(1), 96, 4, d(6), 96]);
+        assert_eq!(lines(&c)[1], "1 -6 11 -6");
+        press(&mut c, &[96]);
+        assert_eq!(c.result_text(), "X1=1\nX2=2\nX3=3");
+        // DEL edits typed input, then clears the cursor cell.
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(5), d(3), d(1), d(2), 50]);
+        assert_eq!(lines(&c)[1], "1 0 0");
+        press(&mut c, &[96, 38, 50]); // commit 1, back, DEL clears a
+        assert_eq!(lines(&c)[1], "0 0 0");
+        // A failing coefficient expression errors and Goto returns
+        // to the grid with the input kept.
+        press(&mut c, &[d(1), 65, d(0), 96]);
+        assert_eq!(lines(&c)[0], "Math ERROR");
+        press(&mut c, &[55]);
+        assert_eq!(lines(&c)[1], "1÷0 0 0");
+        assert_ne!(c.render(), Calc::new().render());
+    }
+
+    #[test]
+    fn cell_format6_measured_cases() {
+        // Plain / truncated / fraction-dropped boundaries.
+        assert_eq!(cell_format6(123456.0), "123456");
+        assert_eq!(cell_format6(999999.0), "999999");
+        assert_eq!(cell_format6(12345.678), "12345");
+        assert_eq!(cell_format6(123456.7), "123456");
+        assert_eq!(cell_format6(0.5), "0.5");
+        assert_eq!(cell_format6(0.012345678), "0.0123");
+        assert_eq!(cell_format6(0.01), "0.01");
+        assert_eq!(cell_format6(-123.0), "-123");
+        // Scientific: truncated mantissa, minus costs a position,
+        // two-digit exponents leave one mantissa digit.
+        assert_eq!(cell_format6(1234567.0), "1.2×10^6");
+        assert_eq!(cell_format6(1999999.0), "1.9×10^6");
+        assert_eq!(cell_format6(1000000.0), "1×10^6");
+        assert_eq!(cell_format6(9999999.0), "9.9×10^6");
+        assert_eq!(cell_format6(12345678901.0), "1×10^10");
+        assert_eq!(cell_format6(-1234567.0), "-1×10^6");
+        assert_eq!(cell_format6(0.0099), "9.9×10^-3");
+        assert_eq!(cell_format6(0.000123456), "1.2×10^-4");
+        assert_eq!(cell_format6(0.000001), "1×10^-6");
+        assert_eq!(cell_format6(1e-10), "1×10^-10");
+        assert_eq!(cell_format6(0.0), "0");
+    }
+
+    #[test]
+    fn matrix_grid_six_glyph_cells_and_render() {
+        // 3x3 MatA, first cell 1234567: six-glyph scientific form
+        // in the grid, full precision in result_text, and the
+        // small-font render differs from the empty grid.
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(6), d(1), d(1)]);
+        let empty = c.render();
+        press(&mut c, &[d(1), d(2), d(3), d(4), d(5), d(6), d(7), 96]);
+        assert_eq!(lines(&c)[1], "[1.2×10^6 0 0]");
+        assert!(c.result_text().starts_with("[1234567 0 0;"), "{}", c.result_text());
+        assert_ne!(c.render(), empty);
+        // = on the last cell stays there (vector, dim 2).
+        let mut v = Calc::new();
+        press(&mut v, &[71, d(8), d(1), d(2), d(5), 96, d(6), 96, d(7), 96]);
+        assert_eq!(v.result_text(), "(5, 7)");
+    }
+
+    #[test]
+    fn stat_grid_row_numbers_and_scroll() {
+        // 1-VAR: header, row-numbered lines, cursor marked >.
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(3), d(1)]);
+        assert_eq!(lines(&c)[0], "               x");
+        assert_eq!(lines(&c)[1], "1 >");
+        press(&mut c, &[d(1), 96, d(2), 96, d(3), 96, d(4), 96]);
+        // Past three rows the window scrolls: rows 3,4,5 visible.
+        assert!(lines(&c)[1].starts_with("3 "), "{:?}", lines(&c));
+        assert!(lines(&c)[2].starts_with("4 "), "{:?}", lines(&c));
+        assert!(lines(&c)[3].starts_with("5 >"), "{:?}", lines(&c));
+        assert_ne!(c.render(), Calc::new().render());
+        // 2-VAR: x and y columns, = steps down the x column first.
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(3), d(2), d(1), 96, d(2), 96]);
+        assert_eq!(lines(&c)[0], "        x      y");
+        assert!(lines(&c)[1].starts_with("1       1"), "{:?}", lines(&c));
+        assert!(lines(&c)[2].starts_with("2       2"), "{:?}", lines(&c));
+    }
+
+    #[test]
+    fn table_generated_rows_scroll_to_last_page() {
+        // f(X)=X, defaults Start 1 / End 5 / Step 1: five rows.
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(7), 23, 51, 96, 96, 96, 96]); // ALPHA X is on )
+        assert_eq!(lines(&c), ["TABLE  X  f(X)", "1  1", "2  2", "3  3"]);
+        assert_eq!(c.result_text(), "1  1\n2  2\n3  3\n4  4\n5  5");
+        // ▼ scrolls one row at a time and stops at the last full
+        // page instead of scrolling rows off into blank lines.
+        press(&mut c, &[54, 54, 54, 54, 54]);
+        assert_eq!(lines(&c), ["TABLE  X  f(X)", "3  3", "4  4", "5  5"]);
+        press(&mut c, &[39, 39, 39]);
+        assert_eq!(lines(&c), ["TABLE  X  f(X)", "1  1", "2  2", "3  3"]);
+        // AC returns to the retained f(X)= prompt.
+        press(&mut c, &[66]);
+        assert_eq!(lines(&c), ["f(X)=", "X■"]);
     }
 }

@@ -162,3 +162,54 @@ or used as an oracle.
 Add the key sequence to `CASES` in `tests/manual_corpus.rs` with
 the manual result, fix until green, and delete the gap entry here
 (and from `KNOWN_GAPS` if parked there) in the same commit.
+
+## Recorded-frame corpus (lane A, 2026-12-31)
+
+`tests/frame_corpus.txt` holds 264 recorded LCD final frames
+(96x31 dots in the 512-byte VRAM layout) with their key sequences,
+grouped arith/cmplx/engine-gaps/eqn/matrix/modes/shift/table.
+`tests/frame_corpus.rs` replays each sequence through
+`Calc::press`/`Calc::render` and ratchets exact matches and total
+dot diff (`FRAME_REPORT=1` prints per-group counts, `=2` per case).
+
+Measured on import (dev `cfe6392a`): **0/264 exact, 72,899 dot
+diff**. After this lane's rendering fixes (9-row entry/result face,
+6-row small/menu face, 2-wide cursor, full-cell parens, fraction
+gaps, root-sign shape, indicator positions, two-column menus,
+MODE-menu inverted boxes, TABLE prompts, BASE-N label, ALPHA
+X/Y key correction, M+/STO evaluating the typed entry):
+**79/264 exact, 46,392 dot diff**.
+
+| group | before exact | after exact | before diff | after diff |
+|---|---|---|---|---|
+| arith | 0/68 | 44/68 | 12,449 | 2,981 |
+| cmplx | 0/18 | 13/18 | 1,909 | 491 |
+| engine-gaps | 0/16 | 3/16 | 3,216 | 1,265 |
+| eqn | 0/6 | 0/6 | 2,269 | 1,841 |
+| matrix | 0/48 | 0/48 | 25,056 | 20,812 |
+| modes | 0/40 | 6/40 | 14,616 | 9,138 |
+| shift | 0/60 | 13/60 | 11,545 | 8,527 |
+| table | 0/8 | 0/8 | 1,839 | 1,337 |
+
+Remaining top diffs: matrix/vector and EQN/STAT grid editors
+(bracket + cell layout not yet device-shaped), STAT editor,
+MODE/SETUP menu glyph details, surd-result forms in engine-gaps,
+fraction-template cursor staying in the denominator
+(`1/2+1/3` entry), and blink-phase cursor snapshots (a few cases
+differ only by the 2-wide cursor bar).
+
+## Round 5 (2026-12-31, other-agent corpus integrated)
+
+- Imported 264 recorded LCD final frames (arith/cmplx/engine-gaps/
+  eqn/matrix/modes/shift/table) as `tests/frame_corpus.rs` ratchet.
+  Before: **0/264 exact, 72,899 dot diff**. After 9-row entry/result
+  face, 6-row menu face, indicator/menu/TABLE-prompt fixes:
+  **79/264 exact, 46,392 dot diff**. Not 100%: remaining diffs are
+  concentrated in matrix/modes/stat editor faces and MathIO layout.
+- Numeric core: complex components are 15-digit decimal end to end,
+  Ran#/RanInt# store exact decimals, matrix det/inverse and STAT
+  summaries are decimal. Ran# sequence is our seed, not proven to
+  match hardware draws.
+- Mode editors: EQN coefficient grid, six-glyph matrix cells, STAT
+  row numbers, TABLE scroll clamp.
+- Tests: 166 unit + frame corpus + 519-case manual corpus, green.

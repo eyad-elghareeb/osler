@@ -15,7 +15,7 @@
 //! the flat LineIO text rendering. LineIO mode never calls this module.
 //! `÷` stays an inline operator; only the fraction key's `/` stacks.
 
-use crate::font::{glyph, glyph_small};
+use crate::font::{glyph6, glyph9};
 
 pub const LCD_W: i32 = 96;
 pub const LCD_H: i32 = 31;
@@ -186,7 +186,9 @@ impl Parser {
             match self.peek() {
                 Some(c @ ('+' | '-' | '−')) => {
                     let (b, _) = self.bump().unwrap();
-                    items.push(Ast::Text(c.to_string(), (b, b + c.len_utf8())));
+                    // Binary minus draws wider than the unary sign.
+                    let c = if c == '-' { '−' } else { c };
+                    items.push(Ast::Text(c.to_string(), (b, b + 1)));
                     items.push(self.parse_term());
                 }
                 _ => break,
@@ -206,7 +208,7 @@ impl Parser {
         loop {
             self.skip_spaces();
             match self.peek() {
-                Some(c @ ('×' | '÷' | '*' | '∠' | ':')) => {
+                Some(c @ ('×' | '÷' | '*' | '∠' | ':' | ',' | ';')) => {
                     let (b, _) = self.bump().unwrap();
                     let right = self.parse_implicit();
                     left = row(vec![
@@ -682,27 +684,21 @@ enum Size {
 }
 impl Size {
     fn adv(self) -> i32 {
-        match self {
-            Size::Full => 6,
-            Size::Small => 4,
-        }
+        6
     }
     fn glyph_w(self) -> i32 {
-        match self {
-            Size::Full => 5,
-            Size::Small => 3,
-        }
+        5
     }
     fn h(self) -> i32 {
         match self {
-            Size::Full => 7,
-            Size::Small => 5,
+            Size::Full => 9,
+            Size::Small => 6,
         }
     }
     fn axis(self) -> i32 {
         match self {
-            Size::Full => 3,
-            Size::Small => 2,
+            Size::Full => 4,
+            Size::Small => 3,
         }
     }
 }
@@ -772,15 +768,7 @@ fn layout(ast: &Ast, size: Size) -> Layout {
             for (i, item) in items.iter().enumerate() {
                 let child = layout(item, size);
                 // Function name hugs its parenthesis: `sin(`, not `sin (`.
-                let gap = if i == 0 {
-                    0
-                } else if matches!(item, Ast::Paren { .. })
-                    && matches!(&items[i - 1], Ast::Text(t, _) if t.chars().last().is_some_and(|c| c.is_alphabetic()))
-                {
-                    0
-                } else {
-                    1
-                };
+                let gap = if i == 0 { 0 } else { 1 };
                 w += gap + child.w;
                 axis = axis.max(child.axis);
                 below = below.max(child.h - child.axis - 1);
@@ -798,8 +786,9 @@ fn layout(ast: &Ast, size: Size) -> Layout {
             let num = layout(num, Size::Small);
             let den = layout(den, Size::Small);
             let w = num.w.max(den.w) + 2;
-            let axis = num.h;
-            let h = num.h + 1 + den.h;
+            // Blank row between each slot and the bar.
+            let axis = num.h + 1;
+            let h = num.h + 3 + den.h;
             Layout {
                 w,
                 h,
@@ -832,12 +821,12 @@ fn layout(ast: &Ast, size: Size) -> Layout {
             let span = (ast_span(base).0, ast_span(exp).1);
             let base = layout(base, size);
             let exp = layout(exp, Size::Small);
-            // Exponent bottom sits on the base axis; the base shifts down
-            // just enough that the exponent clears the top.
-            let shift = (exp.h - 1 - base.axis).max(0);
+            // Exponent occupies the top rows; the base drops two rows
+            // below the plain entry line.
+            let shift = 2;
             Layout {
                 w: base.w + 1 + exp.w,
-                h: shift + base.h,
+                h: (shift + base.h).max(exp.h),
                 axis: shift + base.axis,
                 node: LNode::Sup {
                     base: Box::new(base),
@@ -864,7 +853,7 @@ fn layout(ast: &Ast, size: Size) -> Layout {
         Ast::Paren { body, open, close } => {
             let body = layout(body, size);
             Layout {
-                w: body.w + 3 + if close.is_some() { 3 } else { 0 },
+                w: body.w + 6 + if close.is_some() { 6 } else { 0 },
                 h: body.h,
                 axis: body.axis,
                 node: LNode::Paren {
@@ -950,7 +939,20 @@ fn draw(
                 let cx = x + i as i32 * size.adv();
                 match size {
                     Size::Full => {
-                        for (r, bits) in glyph(c).iter().enumerate() {
+                        // Function-name i is plain; the imaginary
+                        // unit is the italic shape in glyph9.
+                        let bits9 = if c == 'e' && text == "e" {
+                            // The constant e is italic; letter e is plain.
+                            [0, 0, 6, 9, 26, 28, 24, 25, 14]
+                        } else if c == 'i'
+                            && matches!(text.as_str(), "sin" | "sinh" | "asin" | "asinh"
+                                | "sin⁻¹" | "Int" | "Intg" | "RanInt#")
+                        {
+                            [4, 0, 12, 4, 4, 4, 4, 4, 14]
+                        } else {
+                            glyph9(c)
+                        };
+                        for (r, bits) in bits9.iter().enumerate() {
                             for col in 0..5 {
                                 if bits & (1 << (4 - col)) != 0 {
                                     plot(screen, cx + col, y + r as i32, false);
@@ -959,9 +961,9 @@ fn draw(
                         }
                     }
                     Size::Small => {
-                        for (r, bits) in glyph_small(c).iter().enumerate() {
-                            for col in 0..3 {
-                                if bits & (1 << (2 - col)) != 0 {
+                        for (r, bits) in glyph6(c).iter().enumerate() {
+                            for col in 0..5 {
+                                if bits & (1 << (4 - col)) != 0 {
                                     plot(screen, cx + col, y + r as i32, false);
                                 }
                             }
@@ -977,7 +979,7 @@ fn draw(
                         .count() as i32;
                     claim_cursor(
                         cursor_rect,
-                        (x + idx * size.adv(), y, size.glyph_w(), size.h()),
+                        (x + idx * size.adv() - 1, y, 2, size.h()),
                     );
                 }
             }
@@ -1000,7 +1002,7 @@ fn draw(
         }
         LNode::Frac { num, den, ops, span } => {
             if cursor == Some(span.1) && cursor_exited.contains(span) {
-                claim_cursor(cursor_rect, (x + lay.w + 1, y + lay.axis - 3, 5, 7));
+                claim_cursor(cursor_rect, (x + lay.w, y + lay.axis - 4, 2, 9));
             }
             let bar_y = y + lay.axis;
             for bx in x..x + lay.w {
@@ -1011,7 +1013,7 @@ fn draw(
                 den,
                 screen,
                 x + (lay.w - den.w) / 2,
-                bar_y + 1,
+                bar_y + 2,
                 cursor,
                 cursor_exited,
                 cursor_rect,
@@ -1030,15 +1032,16 @@ fn draw(
         } => {
             let bottom = y + lay.h - 1;
             let vertex_x = x + if index.is_some() { 3 } else { 2 };
-            let junction_x = x + sign_w - 1;
-            // Left tick down to the vertex, then the long diagonal up to
-            // the vinculum, which runs over the radicand with a hook.
-            line(screen, x, bottom - 3, vertex_x, bottom);
-            line(screen, vertex_x, bottom, junction_x, y);
+            let junction_x = x + sign_w - 3;
+            // Vinculum over the radicand, a short vertical drop, a
+            // diagonal to the vertex column, and the left tick.
             for bx in junction_x..x + lay.w {
                 plot(screen, bx, y, false);
             }
-            plot(screen, x + lay.w - 1, y + 1, false);
+            line(screen, junction_x, y, junction_x, y + 4);
+            line(screen, junction_x, y + 4, vertex_x, y + 6);
+            line(screen, vertex_x, y + 6, vertex_x, bottom);
+            line(screen, x, bottom - 2, vertex_x, bottom);
             if let Some(index) = index {
                 draw(index, screen, x, y, cursor, cursor_exited, cursor_rect);
             }
@@ -1057,11 +1060,11 @@ fn draw(
             span,
         } => {
             if cursor == Some(span.1) && cursor_exited.contains(span) {
-                claim_cursor(cursor_rect, (x + lay.w + 1, y + shift, 5, 7));
+                claim_cursor(cursor_rect, (x + lay.w, y + shift, 2, 9));
             }
             draw(base, screen, x, y + shift, cursor, cursor_exited, cursor_rect);
             let exp_x = x + base.w + 1;
-            let exp_y = y + shift + base.axis - exp.h + 1;
+            let exp_y = y;
             draw(exp, screen, exp_x, exp_y, cursor, cursor_exited, cursor_rect);
             if let (Some(cur), Some(op)) = (cursor, op) {
                 if cur == *op {
@@ -1087,16 +1090,36 @@ fn draw(
             open,
             close,
         } => {
-            draw_bracket(screen, x, y, lay.h, true);
-            draw(body, screen, x + 3, y, cursor, cursor_exited, cursor_rect);
+            if lay.h == 9 {
+                for (r, bits) in glyph9('(').iter().enumerate() {
+                    for col in 0..5 {
+                        if bits & (1 << (4 - col)) != 0 {
+                            plot(screen, x + col, y + r as i32, false);
+                        }
+                    }
+                }
+            } else {
+                draw_bracket(screen, x + 1, y, lay.h, true);
+            }
+            draw(body, screen, x + 6, y, cursor, cursor_exited, cursor_rect);
             if *closed {
-                draw_bracket(screen, x + 3 + body.w, y, lay.h, false);
+                if lay.h == 9 {
+                    for (r, bits) in glyph9(')').iter().enumerate() {
+                        for col in 0..5 {
+                            if bits & (1 << (4 - col)) != 0 {
+                                plot(screen, x + 7 + body.w + col, y + r as i32, false);
+                            }
+                        }
+                    }
+                } else {
+                    draw_bracket(screen, x + 7 + body.w + 1, y, lay.h, false);
+                }
             }
             if let Some(cur) = cursor {
                 if cur == *open {
-                    claim_cursor(cursor_rect, (x, y, 3, lay.h));
+                    claim_cursor(cursor_rect, (x - 1, y, 2, lay.h));
                 } else if *close == Some(cur) {
-                    claim_cursor(cursor_rect, (x + 3 + body.w, y, 3, lay.h));
+                    claim_cursor(cursor_rect, (x + 6 + body.w, y, 2, lay.h));
                 }
             }
         }
@@ -1110,7 +1133,7 @@ fn draw(
                 plot(screen, x + lay.w - 1, by, false);
             }
             if cursor == Some(*pos) {
-                claim_cursor(cursor_rect, (x, y, size.glyph_w(), size.h()));
+                claim_cursor(cursor_rect, (x - 1, y, 2, size.h()));
             }
         }
     }
@@ -1167,8 +1190,8 @@ pub fn try_render(
     let (expr_y, result_y) = match &result_lay {
         Some(r) => {
             let result_y = LCD_H - r.h;
-            let expr_y = if 1 + expr_lay.h + 1 <= result_y { 1 } else { 0 };
-            if expr_y + expr_lay.h + 1 > result_y {
+            let expr_y = if 1 + expr_lay.h <= result_y { 1 } else { 0 };
+            if expr_y + expr_lay.h > result_y {
                 return false;
             }
             (expr_y, result_y)
@@ -1186,8 +1209,8 @@ pub fn try_render(
     let mut scratch = [0u8; 512];
     let mut cursor_rect = None;
     draw(&expr_lay, &mut scratch, 0, expr_y, cursor, cursor_exited, &mut cursor_rect);
-    let expr_x = if expr_lay.w <= LCD_W {
-        0
+    let expr_x = if expr_lay.w <= LCD_W - 1 {
+        1
     } else if let Some((cx, _, cw, _)) = cursor_rect {
         // Keep the cursor cell on screen, preferring to show what
         // precedes it; never scroll past either end.
@@ -1198,7 +1221,14 @@ pub fn try_render(
     };
 
     let mut cursor_rect = None;
-    draw(&expr_lay, screen, expr_x, expr_y, cursor, cursor_exited, &mut cursor_rect);
+    if expr.is_empty() {
+        // Empty entry: just the insertion cursor, no placeholder box.
+        if cursor.is_some() {
+            cursor_rect = Some((0, expr_y, 2, 9));
+        }
+    } else {
+        draw(&expr_lay, screen, expr_x, expr_y, cursor, cursor_exited, &mut cursor_rect);
+    }
     if let Some(r) = &result_lay {
         let mut none = None;
         draw(r, screen, LCD_W - r.w, result_y, None, &[], &mut none);
@@ -1245,18 +1275,18 @@ mod tests {
     #[test]
     fn fraction_stacks_with_bar() {
         let l = lay("1/2");
-        assert_eq!((l.h, l.axis), (11, 5));
+        assert_eq!((l.h, l.axis), (15, 7));
         let s = frame("1/2+1/3", None, Some(("5/6", true)));
         // Fraction bars: contiguous horizontal runs on the axis rows.
         let bar = |y: i32| (0..LCD_W).filter(|&x| px(&s, x, y)).count();
-        assert!(bar(6) >= 10, "expr bars at y=6:\n{}", dump(&s));
-        assert!(bar(25) >= 4, "result bar at y=25:\n{}", dump(&s));
+        assert!(bar(8) >= 10, "expr bars at y=8:\n{}", dump(&s));
+        assert!(bar(23) >= 4, "result bar at y=23:\n{}", dump(&s));
     }
 
     #[test]
     fn division_sign_stays_inline() {
-        assert_eq!(lay("1÷2").h, 7);
-        assert_eq!(lay("1/2").h, 11);
+        assert_eq!(lay("1÷2").h, 9);
+        assert_eq!(lay("1/2").h, 15);
     }
 
     #[test]
@@ -1265,13 +1295,13 @@ mod tests {
         let l = lay("6/2(1+2)");
         assert!(l.w > lay("6/2").w + 10, "w={}", l.w);
         // …but an explicit × stays outside: (1/2)×3.
-        assert_eq!(lay("1/2×3").h, 11);
+        assert_eq!(lay("1/2×3").h, 15);
     }
 
     #[test]
     fn root_has_vinculum_over_radicand() {
         let l = lay("√(12)");
-        assert_eq!(l.h, 9);
+        assert_eq!(l.h, 11);
         let s = frame("√(12)", None, None);
         // Overline row y=1 (expr starts at y=1) spans the radicand.
         let run = (0..LCD_W).filter(|&x| px(&s, x, 1)).count();
@@ -1279,41 +1309,41 @@ mod tests {
         // Cube root carries its index and is wider.
         assert!(lay("∛(8)").w > lay("√(8)").w);
         // Exact form without parentheses.
-        assert_eq!(lay("2√3").h, 9);
+        assert_eq!(lay("2√3").h, 11);
     }
 
     #[test]
     fn power_raises_small_exponent() {
         let l = lay("2^10");
-        assert_eq!(l.h, 8);
+        assert_eq!(l.h, 11);
         let s = frame("2^10", None, None);
-        // Exponent pixels sit above the base's top row (base y=2..8).
+        // Exponent pixels sit above the base's top row.
         assert!(
             (0..LCD_W).any(|x| px(&s, x, 1)),
             "raised exponent:\n{}",
             dump(&s)
         );
-        assert_eq!(lay("X²").h, 8);
-        assert_eq!(lay("2^-1").h, 8);
+        assert_eq!(lay("X²").h, 11);
+        assert_eq!(lay("2^-1").h, 11);
         // Fraction inside the exponent box, parens dropped.
         assert!(lay("2^(1/3)").h > lay("2^3").h);
         // Scientific result form.
-        assert_eq!(lay("1.5×10^-5").h, 8);
+        assert_eq!(lay("1.5×10^-5").h, 11);
     }
 
     #[test]
     fn nesting_and_templates() {
         // Root of a fraction, fraction with a root numerator.
-        assert_eq!(lay("√(1/2)").h, 13);
-        assert_eq!(lay("√3/2").h, 13);
+        assert_eq!(lay("√(1/2)").h, 17);
+        assert_eq!(lay("√3/2").h, 17);
         // Tall parentheses around a fraction.
-        assert_eq!(lay("(1/2)").h, 11);
-        assert_eq!(lay("sin(1/2)").h, 11);
+        assert_eq!(lay("(1/2)").h, 15);
+        assert_eq!(lay("sin(1/2)").h, 15);
         // Mixed fraction template and log base subscript.
-        assert_eq!(lay("1⌊1/2").h, 11);
-        assert!(lay("log_[2](8)").h > 7);
+        assert_eq!(lay("1⌊1/2").h, 15);
+        assert!(lay("log_[2](8)").h > 9);
         // Inverse trig superscript.
-        assert_eq!(lay("sin⁻¹(1/2)").h, 11);
+        assert_eq!(lay("sin⁻¹(1/2)").h, 15);
     }
 
     #[test]
@@ -1321,11 +1351,11 @@ mod tests {
         let ast = parse_exact("1+√5/2").unwrap();
         let l = layout(&ast, Size::Full);
         // Whole `1+√5` is the numerator: taller and wider than 1+(√5/2).
-        assert_eq!(l.h, 13);
+        assert_eq!(l.h, 17);
         let mixed = layout(&parse_exact("1 1/2").unwrap(), Size::Full);
-        assert_eq!(mixed.h, 11);
+        assert_eq!(mixed.h, 15);
         let pi = layout(&parse_exact("2π/3").unwrap(), Size::Full);
-        assert_eq!(pi.h, 11);
+        assert_eq!(pi.h, 15);
     }
 
     #[test]
@@ -1339,11 +1369,11 @@ mod tests {
         // so check the no-cursor frame).
         let s = frame("√(", None, None);
         assert!(
-            px(&s, 6, 3) && px(&s, 10, 3),
+            px(&s, 7, 3) && px(&s, 11, 3),
             "placeholder top:\n{}",
             dump(&s)
         );
-        assert!(!px(&s, 8, 6), "placeholder centre hollow:\n{}", dump(&s));
+        assert!(!px(&s, 9, 6), "placeholder centre hollow:\n{}", dump(&s));
     }
 
     #[test]
@@ -1351,10 +1381,9 @@ mod tests {
         let with = frame("12", Some(1), None);
         let without = frame("12", None, None);
         assert_ne!(with, without);
-        // Cursor over the `2` (x=6..10) inverts its cell: empty corners
-        // fill in, glyph pixels clear.
-        assert!(px(&with, 6, 1) && !px(&with, 10, 7));
-        assert!(!px(&without, 6, 1) && px(&without, 10, 7));
+        // Cursor before the `2` is the 2-wide bar at x=6..7.
+        assert!(px(&with, 6, 1) && px(&with, 6, 9));
+        assert!(!px(&without, 6, 1) && !px(&without, 6, 9));
     }
 
     #[test]
@@ -1429,8 +1458,8 @@ mod tests {
         let mut screen = [0u8; 512];
         assert!(try_render(&mut screen, "1/2", Some(3), &[(0, 3)], None));
         assert_ne!(inside, screen);
-        // Fraction is 5px wide at x=0 (bar row y=6 in the frame);
-        // the exited cursor cell starts just right of it.
-        assert!(px(&screen, 6, 3), "baseline cursor:\n{}", dump(&screen));
+        // Fraction bar spans x=1..7; the exited cursor bar sits
+        // just right of it at baseline height.
+        assert!(px(&screen, 8, 4), "baseline cursor:\n{}", dump(&screen));
     }
 }
