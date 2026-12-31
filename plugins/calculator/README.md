@@ -1,19 +1,15 @@
 # Scientific calculator (`osler.calculator`, official)
 
-fx-991ES PLUS running its original firmware in the browser. The
-student supplies their own firmware file once in the plugin settings;
-it stays in that browser only and is deleted on uninstall. The
-firmware is never bundled in this folder or the ZIP.
-[`FIRMWARE.md`](FIRMWARE.md) explains, in Arabic and English, the
-legitimate ways to obtain that file (a dump of your own calculator,
-or extraction from a licensed official emulator where its licence
-and local law allow it) and what is not legitimate.
+fx-991ES PLUS as a clean-room reimplementation in the browser
+(`crates/fx991es-cleanroom`, Rust → WebAssembly), written from
+observable behaviour and public manual concepts. No firmware file
+is needed, bundled, loaded or stored. See [`FIRMWARE.md`](FIRMWARE.md).
 
 - `manifest.json` — the installable package root and single source of
   truth (see `../README.md`): widget/context-menu/settings actions,
   the navigation page, search item and speed/haptic/copy-format
   settings are declared there.
-- `src/calculator.ts` — emulator core wiring, firmware inspection,
+- `src/calculator.ts` — clean-room core wiring,
   settings, key data. `src/calculator-copy.ts` — result/expression
   copy extraction.
 - `src/cover-reference.tsx` — the reference data printed inside the
@@ -28,7 +24,7 @@ and local law allow it) and what is not legitimate.
   artwork.
 - `src/surface.tsx` — calculator page/floating surface;
   `src/widget.tsx` — floating button + window; `src/install.ts` —
-  install gate; `src/settings.tsx` — firmware section of the plugin
+  install gate; `src/settings.tsx` — clean-room section of the plugin
   settings. All first-party host code, not in the ZIP.
 
 Pack it like any plugin: `npm run plugin:pack -- plugins/calculator --zip calculator.zip`

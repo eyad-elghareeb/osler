@@ -15,7 +15,7 @@
  */
 
 export const CALCULATOR_PLUGIN_ID = "osler.calculator";
-export const CALCULATOR_WASM_URL = "/assets/calculator/fx991es-core.wasm";
+export const CALCULATOR_WASM_URL = "/assets/calculator/fx991es-cleanroom.wasm";
 // Versioned filename: static assets are cached for a day (stale for a
 // week), so a same-URL artwork fix never reached devices that had the
 // old body cached — Eyad kept seeing the pre-fix corner wedges after
@@ -126,15 +126,6 @@ async function firmwareTx<T>(
     });
   } finally {
     db.close();
-  }
-}
-
-export async function loadStoredFirmware(): Promise<Uint8Array | null> {
-  try {
-    const value = await firmwareTx<unknown>("readonly", (s) => s.get(FIRMWARE_KEY));
-    return value instanceof Uint8Array && value.length === FIRMWARE_SIZE ? value : null;
-  } catch {
-    return null;
   }
 }
 
@@ -250,15 +241,14 @@ export const CALCULATOR_STATUS: ReadonlyArray<readonly [string, number, number]>
 
 interface CoreExports {
   memory: WebAssembly.Memory;
-  fx_rom_ptr(): number;
   fx_init(): number;
   fx_run(instructions: number): void;
   fx_press_code(code: number): void;
   fx_reset(): void;
   fx_screen_ptr(): number;
   fx_screen_len(): number;
-  fx_ram_ptr(): number;
-  fx_ram_len(): number;
+  fx_result_ptr(): number;
+  fx_result_len(): number;
 }
 
 export type CalculatorEngineState = "idle" | "loading" | "ready" | "no-firmware" | "error";
@@ -388,18 +378,7 @@ class CalculatorEngine {
       this.state = "loading";
       this.booting = (async () => {
         try {
-          const rom = await loadStoredFirmware();
-          if (generation !== this.generation) return;
-          if (!rom) {
-            this.state = "no-firmware";
-            return;
-          }
-          const verdict = inspectFirmware(rom);
-          if (!verdict.ok) {
-            this.state = "no-firmware";
-            return;
-          }
-          await this.startWith(rom, verdict.info, generation);
+          await this.startCleanRoom(generation);
         } catch {
           if (generation === this.generation) this.state = "error";
         } finally {
@@ -430,21 +409,12 @@ class CalculatorEngine {
     return this.ex;
   }
 
-  private async startWith(
-    rom: Uint8Array,
-    info: FirmwareInfo,
-    generation = this.generation,
-  ): Promise<void> {
+  private async startCleanRoom(generation = this.generation): Promise<void> {
     const ex = await this.instantiate();
     if (generation !== this.generation) return;
-    new Uint8Array(ex.memory.buffer).set(rom, ex.fx_rom_ptr());
-    if (ex.fx_init() !== info.code) throw new Error("core rejected firmware");
-    this.firmware = info;
+    if (ex.fx_init() !== 3) throw new Error("clean-room core rejected init");
+    this.firmware = null;
     this.queue = [];
-    this.instructions = 0;
-    this.dispatchedAt = -KEY_GAP;
-    ex.fx_run(1000000);
-    this.instructions += 1000000;
     this.stabilizer.reset();
     this.stabilize(performance.now());
     this.state = "ready";
@@ -459,7 +429,7 @@ class CalculatorEngine {
     this.state = "loading";
     this.emit();
     try {
-      await this.startWith(bytes, verdict.info, generation);
+      await this.startCleanRoom(generation);
       if (generation !== this.generation) return verdict;
       await storeFirmware(bytes);
     } catch {
@@ -483,18 +453,22 @@ class CalculatorEngine {
 
   press(code: number): void {
     if (this.state !== "ready" || !this.ex) return;
-    if (code === 0xff) {
-      try {
-        this.ex.fx_reset();
-      } catch {
-        this.trap();
-      }
-      this.queue = [];
+    try {
+      if (code === 0xff) this.ex.fx_reset();
+      else this.ex.fx_press_code(code);
+    } catch {
+      this.trap();
       return;
     }
-    if (this.queue.length > 32) return;
-    this.queue.push(code);
-    this.pump(); // don't wait for the next frame to deliver a ready key
+    this.stabilize(performance.now());
+    this.emit();
+  }
+
+  resultText(): string {
+    if (!this.ex || this.state !== "ready") return "";
+    const len = this.ex.fx_result_len();
+    const bytes = new Uint8Array(this.ex.memory.buffer, this.ex.fx_result_ptr(), len);
+    return new TextDecoder().decode(bytes);
   }
 
   private pump(): void {
@@ -540,31 +514,7 @@ class CalculatorEngine {
       const dt = Math.min(now - this.last, 120);
       this.last = now;
       if (this.state !== "ready" || !this.ex) return;
-      this.acc += (dt * BASE_IPS * this.speed) / 1000;
-      let budget = Math.floor(this.acc);
-      this.acc -= budget;
-      const deadline = performance.now() + 12;
-      while (budget > 0) {
-        this.pump();
-        const slice = Math.min(budget, 7000);
-        try {
-          this.ex.fx_run(slice);
-        } catch {
-          this.trap();
-          return;
-        }
-        this.instructions += slice;
-        // Sample VRAM inside the frame, not just at its end: the cursor
-        // toggles about every 21k cycles, so end-of-frame sampling
-        // alone aliases and the persistence hold can still lapse.
-        this.stabilize(now);
-        budget -= slice;
-        if (performance.now() > deadline) {
-          this.acc = 0;
-          break;
-        }
-      }
-      this.pump();
+      this.stabilize(now);
       this.emit();
     };
     this.raf = requestAnimationFrame(frame);
@@ -577,10 +527,7 @@ class CalculatorEngine {
   }
 
   /** Raw calculator RAM (Ans / variables), for copy-result extraction. */
-  ramView(): Uint8Array | null {
-    if (!this.ex || this.state !== "ready") return null;
-    return new Uint8Array(this.ex.memory.buffer, this.ex.fx_ram_ptr(), this.ex.fx_ram_len());
-  }
+  ramView(): Uint8Array | null { return null; }
 }
 
 let engine: CalculatorEngine | null = null;
