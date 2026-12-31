@@ -3229,6 +3229,8 @@ export const ar = {
     "sciCalc.loading": "الآلة بتشتغل…",
     "sciCalc.retry": "حاول تاني",
     "sciCalc.loadFailed": "قلب الآلة مقدرش يتحمّل. شيّك على النت وافتحها تاني.",
+    "sciCalc.cleanRoom": "محرك نظيف",
+    "sciCalc.cleanRoomHelp": "الآلة دي إعادة تنفيذ clean-room. مش محتاجة ملف فيرموير — بتشتغل على طول ومن غير نت.",
     "sciCalc.firmware": "الفيرموير",
     "sciCalc.firmwareHelp": "حمّل ملف فيرموير fx-991ES PLUS بتاعك (.bin، بالظبط 131,072 بايت؛ الإصدار التاني v5.00.0022 أو Ver.4). بيتحفظ في متصفحك بس، ومبيترفعش أبدًا، وبيتمسح لما تلغي تثبيت الإضافة.",
     "sciCalc.firmwareLoaded": "المحمّل: {model} · {build}",

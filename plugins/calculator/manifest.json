@@ -7,7 +7,7 @@
     "ar": "آلة حاسبة علمية"
   },
   "description": {
-    "en": "Your fx-991ES PLUS calculator, running its original firmware in the browser. You supply your own firmware file once in the plugin settings; it stays in this browser only, never reaches the server, and is deleted when you uninstall. Opens as a page and as a floating widget in QBank and Notes, including during exams.",
+    "en": "Your fx-991ES PLUS calculator, as a clean-room reimplementation in the browser. No firmware file is needed. Opens as a page and as a floating widget in QBank and Notes, including during exams.",
     "ar": "آلتك fx-991ES PLUS شغالة بالفيرموير الأصلي في المتصفح. بتحط ملف الفيرموير بتاعك مرة واحدة من إعدادات الإضافة؛ بيقعد في متصفحك بس، ومبيوصلش للسيرفر أبدًا، وبيتمسح لما تلغي التثبيت. بتفتح كصفحة وكأداة عائمة في QBank والملاحظات، وحتى في الامتحان."
   },
   "author": "Osler",
@@ -78,7 +78,7 @@
           "ar": "آلة حاسبة علمية"
         },
         "description": {
-          "en": "fx-991ES PLUS C running its original firmware. Load your firmware file in the plugin settings first.",
+          "en": "fx-991ES PLUS C clean-room reimplementation. No firmware file needed.",
           "ar": "fx-991ES PLUS C شغالة بالفيرموير الأصلي. حمّل ملف الفيرموير بتاعك من إعدادات الإضافة الأول."
         },
         "navigation": true,

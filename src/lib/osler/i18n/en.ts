@@ -3237,6 +3237,8 @@ export const en = {
     "sciCalc.loading": "Starting calculator…",
     "sciCalc.retry": "Try again",
     "sciCalc.loadFailed": "The calculator core could not load. Check your connection and reopen it.",
+    "sciCalc.cleanRoom": "Clean-room engine",
+    "sciCalc.cleanRoomHelp": "This calculator is a clean-room reimplementation. No firmware file is needed — it works immediately and offline.",
     "sciCalc.firmware": "Firmware",
     "sciCalc.firmwareHelp": "Load your own fx-991ES PLUS firmware file (.bin, exactly 131,072 bytes; 2nd edition v5.00.0022 or Ver.4). It is stored only in this browser, never uploaded, and deleted when you uninstall the plugin.",
     "sciCalc.firmwareLoaded": "Loaded: {model} · {build}",

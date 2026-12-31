@@ -386,7 +386,7 @@ export function CalculatorSurface({
           {t("sciCalc.loading")}
         </div>
       ) : null}
-      {state === "no-firmware" || state === "error" ? (
+      {state === "error" ? (
         <div
           className="absolute inset-x-[8%] top-[7%] rounded-2xl bg-black/70 text-center text-white backdrop-blur-sm"
           style={{
@@ -395,7 +395,7 @@ export function CalculatorSurface({
           }}
         >
           <p className="font-semibold">
-            {t(state === "error" ? "sciCalc.loadFailed" : "sciCalc.noFirmwareTitle")}
+            {t("sciCalc.loadFailed")}
           </p>
           {state === "error" ? (
             <Button
@@ -408,27 +408,6 @@ export function CalculatorSurface({
             >
               {t("sciCalc.retry")}
             </Button>
-          ) : null}
-          {state === "no-firmware" ? (
-            <>
-              <p
-                className="mt-1 leading-relaxed text-white/80"
-                style={{ fontSize: "0.86em" }}
-              >
-                {t("sciCalc.noFirmwareBody")}
-              </p>
-              <Button
-                size="sm"
-                className="mt-3"
-                onClick={() => {
-                  haptic("light");
-                  onClose?.();
-                  navigate("settings", { section: "plugins" });
-                }}
-              >
-                {t("sciCalc.openSettings")}
-              </Button>
-            </>
           ) : null}
         </div>
       ) : null}
