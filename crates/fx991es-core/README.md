@@ -2,7 +2,7 @@
 
 Rust nX-U8/100 emulator core for the official `osler.calculator` plugin,
 compiled to WebAssembly with a dependency-free raw C ABI (`src/lib.rs`).
-The shipped artifact is `public/assets/calculator/fx991es-core.wasm`;
+The shipped artifact is `public/assets/calculator/fx991es-core-01f6b4adda1c.wasm`;
 this directory is its corresponding source.
 
 Rebuild it with:
@@ -11,9 +11,18 @@ Rebuild it with:
 rustup target add wasm32-unknown-unknown
 cargo build --release --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/release/fx991es_core.wasm \
-  ../../public/assets/calculator/fx991es-core.wasm
+  ../../public/assets/calculator/fx991es-core-01f6b4adda1c.wasm
 cargo test   # native unit tests; no ROM fixture is committed
 ```
+
+The shipped filename carries the first 12 hex chars of the artifact's
+SHA-256 (same for the clean-room core): `/assets/*` is cached a day
+fresh plus a week stale-while-revalidate, and the service worker
+serves it stale-while-revalidate too, so a same-URL rebuild would
+never reach devices holding the old core. After a rebuild, rename
+the artifact to its new hash and update `CALCULATOR_ROM_WASM_URL`
+(and this file) to match — `npm run test:calculator` recomputes the
+hash and fails until they agree.
 
 ## Provenance and licences
 

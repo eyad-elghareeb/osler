@@ -76,7 +76,7 @@ owners; the name is used nominatively for the integration.
 ## Scientific calculator emulator core
 
 The official `osler.calculator` plugin ships
-`public/assets/calculator/fx991es-core.wasm`, compiled from
+`public/assets/calculator/fx991es-core-01f6b4adda1c.wasm`, compiled from
 `crates/fx991es-core/` in this repository. That source is adapted from
 devilAPI/casio-emu-rs (GPL-3.0-or-later; full text in
 `crates/fx991es-core/LICENSE`, provenance in its README), which ports

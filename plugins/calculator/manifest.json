@@ -1,14 +1,14 @@
 {
   "id": "osler.calculator",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "apiVersion": 1,
   "name": {
     "en": "Scientific calculator",
     "ar": "آلة حاسبة علمية"
   },
   "description": {
-    "en": "Your fx-991ES PLUS calculator in the browser. The clean-room WASM engine is the default and needs no file; optionally load your own ROM in the plugin settings and select the ROM engine to run the original firmware. Opens as a page and as a floating widget in QBank and Notes, including during exams.",
-    "ar": "آلتك fx-991ES PLUS في المتصفح. محرك WASM النظيف هو الافتراضي ومش محتاج ملف؛ ولو عايز، حمّل الـ ROM بتاعك من إعدادات الإضافة واختار محرك ROM عشان تشغّل الفيرموير الأصلي. بتفتح كصفحة وكأداة عائمة في QBank والملاحظات، وحتى في الامتحان."
+    "en": "Your fx-991ES PLUS calculator in the browser. The clean-room WASM engine is the default and needs no file; optionally load your own ROM in the plugin settings to run the original firmware (loading it selects the ROM engine). Opens as a page and as a floating widget in QBank and Notes, including during exams.",
+    "ar": "آلتك fx-991ES PLUS في المتصفح. محرك WASM النظيف هو الافتراضي ومش محتاج ملف؛ ولو عايز، حمّل الـ ROM بتاعك من إعدادات الإضافة عشان تشغّل الفيرموير الأصلي (تحميله بيختار محرك ROM مكانك). بتفتح كصفحة وكأداة عائمة في QBank والملاحظات، وحتى في الامتحان."
   },
   "author": "Osler",
   "license": "AGPL-3.0",

@@ -6,7 +6,7 @@ observable behaviour and public manual concepts. That clean-room
 WASM engine is the default and needs no file. Optionally, a student
 may load their own ROM in the plugin settings and select the ROM
 engine to run the original firmware on the nX-U8/100 core
-(`public/assets/calculator/fx991es-core.wasm`); the ROM is validated
+(`public/assets/calculator/fx991es-core-01f6b4adda1c.wasm`); the ROM is validated
 by size + stamp, stored only in that browser's IndexedDB, never
 uploaded, and deleted on uninstall. No Casio firmware is bundled.
 See [`FIRMWARE.md`](FIRMWARE.md).

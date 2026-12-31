@@ -15,12 +15,22 @@
  */
 
 export const CALCULATOR_PLUGIN_ID = "osler.calculator";
-export const CALCULATOR_WASM_URL = "/assets/calculator/fx991es-cleanroom.wasm";
-export const CALCULATOR_ROM_WASM_URL = "/assets/calculator/fx991es-core.wasm";
-// Versioned filename: static assets are cached for a day (stale for a
-// week), so a same-URL artwork fix never reached devices that had the
-// old body cached — Eyad kept seeing the pre-fix corner wedges after
-// three deploys. Bump the suffix whenever the artwork changes.
+// Content-hashed filenames (first 12 hex of the file's SHA-256):
+// /assets/* is cached for a day fresh plus a week stale-while-
+// revalidate in _headers, and the service worker serves /assets/*
+// stale-while-revalidate from its own 30-day cache, so a same-URL
+// WASM update never reached devices that had the old core cached —
+// Eyad's clean-room showed a stale MODE menu/fractions after deploys
+// whose WASM was byte-identical on the server. A new hash is a new
+// URL, which misses every cache layer. `npm run test:calculator`
+// recomputes the hash and fails if a WASM changes without its
+// filename (and this URL) changing with it.
+export const CALCULATOR_WASM_URL = "/assets/calculator/fx991es-cleanroom-f6e2364f5a97.wasm";
+export const CALCULATOR_ROM_WASM_URL = "/assets/calculator/fx991es-core-01f6b4adda1c.wasm";
+// Versioned filename, same reason as above: a same-URL artwork fix
+// never reached devices that had the old body cached — Eyad kept
+// seeing the pre-fix corner wedges after three deploys. Bump the
+// suffix whenever the artwork changes.
 export const CALCULATOR_BODY_URL = "/assets/calculator/body-v2.png";
 
 export type CalculatorCopyFormat = "result" | "expression";
@@ -117,6 +127,9 @@ function openFirmwareDb(): Promise<IDBDatabase> {
     req.onupgradeneeded = () => req.result.createObjectStore(FIRMWARE_STORE);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
+    // Another tab holding the database (e.g. mid-uninstall delete)
+    // must not leave boot waiting on a promise that never settles.
+    req.onblocked = () => reject(new Error("firmware database blocked"));
   });
 }
 
@@ -360,6 +373,8 @@ class CalculatorEngine {
   }
 
   private ex: CoreExports | null = null;
+  /** Which engine `ex` belongs to; the two cores are not interchangeable. */
+  private exMode: CalculatorEngineMode | null = null;
   private queue: number[] = [];
   private dispatchedAt = 0;
   private instructions = 0;
@@ -380,6 +395,11 @@ class CalculatorEngine {
     for (const fn of this.listeners) fn();
   }
 
+  private clearEx(): void {
+    this.ex = null;
+    this.exMode = null;
+  }
+
   /** A surface mounted: boot if needed and run the clock while visible. */
   attach(): () => void {
     this.surfaces += 1;
@@ -396,7 +416,7 @@ class CalculatorEngine {
     if (mode === this.mode && this.state !== "idle") return;
     this.mode = mode;
     this.generation += 1;
-    this.ex = null;
+    this.clearEx();
     this.queue = [];
     this.state = "idle";
     this.stabilizer.reset();
@@ -409,10 +429,11 @@ class CalculatorEngine {
     if (this.state === "no-firmware" && this.mode === "rom") return Promise.resolve();
     if (!this.booting) {
       const generation = this.generation;
+      const mode = this.mode;
       this.state = "loading";
       this.booting = (async () => {
         try {
-          if (this.mode === "rom") {
+          if (mode === "rom") {
             const rom = await loadStoredFirmware();
             if (generation !== this.generation) return;
             const verdict = rom ? inspectFirmware(rom) : null;
@@ -429,6 +450,19 @@ class CalculatorEngine {
         } finally {
           this.booting = null;
           this.emit();
+          // The engine was switched (or a retry requested) while this
+          // boot was in flight: its boot() call saw `booting` set and
+          // returned this promise, so nothing ever booted the new
+          // engine — the surface sat at "idle"/loading forever, and
+          // the stale instance this boot fetched was left in `ex` for
+          // the next boot to misuse. Boot the current generation now.
+          if (
+            generation !== this.generation &&
+            this.state === "idle" &&
+            this.surfaces > 0
+          ) {
+            void this.boot();
+          }
         }
       })();
     }
@@ -438,26 +472,42 @@ class CalculatorEngine {
   /** Error-state retry: fresh instance, boot again from stored firmware. */
   retry(): void {
     this.generation += 1;
-    this.ex = null;
+    this.clearEx();
     this.state = "idle";
     void this.boot();
     this.emit();
   }
 
-  private async instantiate(): Promise<CoreExports> {
-    if (this.ex) return this.ex;
+  /**
+   * Fetch + instantiate one engine's core. The instance is adopted as
+   * `this.ex` only if this generation/mode is still current when the
+   * fetch lands: a switch mid-fetch used to leave the wrong core in
+   * `ex`, and the next boot reused it for the other engine (ROM boot
+   * on the clean-room core -> fx_init() !== model code -> "error",
+   * clean-room boot on the ROM core likewise). Callers re-check the
+   * generation before touching the returned instance.
+   */
+  private async instantiate(
+    mode: CalculatorEngineMode,
+    generation: number,
+  ): Promise<CoreExports> {
+    if (this.ex && this.exMode === mode) return this.ex;
     const response = await fetch(
-      this.mode === "rom" ? CALCULATOR_ROM_WASM_URL : CALCULATOR_WASM_URL,
+      mode === "rom" ? CALCULATOR_ROM_WASM_URL : CALCULATOR_WASM_URL,
     );
     if (!response.ok) throw new Error(`calculator core ${response.status}`);
     const bytes = await response.arrayBuffer();
     const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), {});
-    this.ex = instance.exports as unknown as CoreExports;
-    return this.ex;
+    const ex = instance.exports as unknown as CoreExports;
+    if (generation === this.generation && mode === this.mode) {
+      this.ex = ex;
+      this.exMode = mode;
+    }
+    return ex;
   }
 
   private async startCleanRoom(generation = this.generation): Promise<void> {
-    const ex = await this.instantiate();
+    const ex = await this.instantiate("wasm", generation);
     if (generation !== this.generation) return;
     if (ex.fx_init() !== 3) throw new Error("clean-room core rejected init");
     this.firmware = null;
@@ -472,7 +522,7 @@ class CalculatorEngine {
     info: FirmwareInfo,
     generation = this.generation,
   ): Promise<void> {
-    const ex = await this.instantiate();
+    const ex = await this.instantiate("rom", generation);
     if (generation !== this.generation) return;
     if (!ex.fx_rom_ptr) throw new Error("ROM core missing fx_rom_ptr");
     new Uint8Array(ex.memory.buffer).set(rom, ex.fx_rom_ptr());
@@ -501,7 +551,7 @@ class CalculatorEngine {
     }
     if (this.mode === "rom") {
       const generation = ++this.generation;
-      this.ex = null;
+      this.clearEx();
       this.state = "loading";
       this.emit();
       try {
@@ -517,7 +567,7 @@ class CalculatorEngine {
   /** Firmware removed in settings / uninstall: back to no-firmware. */
   forget(): void {
     this.generation += 1;
-    this.ex = null;
+    this.clearEx();
     this.state = this.mode === "rom" ? "no-firmware" : "idle";
     this.firmware = null;
     this.queue = [];
@@ -585,7 +635,7 @@ class CalculatorEngine {
   /** A WASM trap bricks the instance; surface error, retry rebuilds. */
   private trap(): void {
     this.generation += 1;
-    this.ex = null;
+    this.clearEx();
     this.queue = [];
     this.state = "error";
     this.emit();
