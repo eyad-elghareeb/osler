@@ -495,31 +495,31 @@ mod stat_key_tests {
         let mut c = Calc::new();
         press(&mut c, &[71, d(3), d(2)]); // A+BX editor, x / y columns
         // Header plus three lines; cursor on the first x cell.
-        assert_eq!(c.result_text(), "       x       y\n>\n\n");
+        assert_eq!(c.result_text(), "        x      y\n1 >\n2\n3");
         enter_column(&mut c, &[&[d(1), d(7), d(0)], &[d(1), d(7), d(3)]]);
         // Cursor moved down past the data; y cells default to 0.
         assert_eq!(
             c.result_text(),
-            "       x       y\n     170       0\n     173       0\n>"
+            "        x      y\n1     170      0\n2     173      0\n3 >"
         );
         // Right into the y column, up to its top, fill it.
         next_column_top(&mut c, 2);
-        assert_eq!(c.result_text().lines().nth(1), Some("     170>      0"));
+        assert_eq!(c.result_text().lines().nth(1), Some("1     170>     0"));
         enter_column(&mut c, &[&[d(6), d(6)], &[d(6), d(8)]]);
         assert_eq!(
             c.result_text(),
-            "       x       y\n     170      66\n     173      68\n        >"
+            "        x      y\n1     170     66\n2     173     68\n3        >"
         );
         // Left/up/down move between cells without changing data.
         press(&mut c, &[LEFT, UP, UP]);
-        assert_eq!(c.result_text().lines().nth(1), Some(">    170      66"));
+        assert_eq!(c.result_text().lines().nth(1), Some("1 >   170     66"));
         press(&mut c, &[DOWN]);
-        assert_eq!(c.result_text().lines().nth(2), Some(">    173      68"));
+        assert_eq!(c.result_text().lines().nth(2), Some("2 >   173     68"));
         // Typing replaces the cell; = commits and moves down.
         press(&mut c, &[d(9), d(9)]);
-        assert_eq!(c.result_text().lines().nth(2), Some(">     99      68"));
+        assert_eq!(c.result_text().lines().nth(2), Some("2 >    99     68"));
         c.press(96);
-        assert_eq!(c.result_text().lines().nth(2), Some("      99      68"));
+        assert_eq!(c.result_text().lines().nth(2), Some("2      99     68"));
         c.press(66);
         assert_eq!(stat_token(&mut c, &[3, 2]), "269"); // Σx = 170+99
     }
@@ -529,16 +529,16 @@ mod stat_key_tests {
         let mut c = Calc::new();
         press(&mut c, &[7, 71, DOWN, d(3)]); // FreqOn
         press(&mut c, &[71, d(3), d(1)]); // 1-VAR, x / FREQ
-        assert_eq!(c.result_text().lines().next(), Some("       x    FREQ"));
+        assert_eq!(c.result_text().lines().next(), Some("        x   FREQ"));
         enter_column(&mut c, &[&[d(1)], &[d(2)]]);
         // FREQ defaults to 1 on entered lines.
         assert_eq!(
             c.result_text(),
-            "       x    FREQ\n       1       1\n       2       1\n>"
+            "        x   FREQ\n1       1      1\n2       2      1\n3 >"
         );
         // Paired with FREQ shows all three columns.
         press(&mut c, &[66, 7, d(1), d(1), d(2)]); // Type A+BX (clears: single->paired)
-        assert_eq!(c.result_text().lines().next(), Some("     x    y FREQ"));
+        assert_eq!(c.result_text().lines().next(), Some("      x   y FREQ"));
     }
 
     #[test]
@@ -548,14 +548,14 @@ mod stat_key_tests {
         enter_column(&mut c, &[&[d(1), d(0)], &[d(2), d(0)], &[d(3), d(0)]]);
         // DEL with uncommitted input deletes a character, not a line.
         press(&mut c, &[d(9), d(9), 50]);
-        assert_eq!(c.result_text().lines().nth(3), Some(">              9"));
+        assert_eq!(c.result_text().lines().nth(3), Some("4 >            9"));
         press(&mut c, &[50]); // input now empty
         // DEL on a data line deletes the whole line, below shifts up.
         press(&mut c, &[UP, UP, 50]); // cursor to 20 line, delete it
         // The scroll window stays put: lines 2-4, 30 now on line 2.
         assert_eq!(
             c.result_text(),
-            "               x\n>             30\n\n"
+            "               x\n2 >           30\n3\n4"
         );
         c.press(66);
         assert_eq!(stat_token(&mut c, &[4, 2]), "20"); // mean of 10, 30
@@ -563,7 +563,7 @@ mod stat_key_tests {
         press(&mut c, &[66, 7, d(1), d(2), UP]);
         assert!(c.result_text().contains("10"));
         press(&mut c, &[7, d(1), d(3), d(2)]);
-        assert_eq!(c.result_text(), "               x\n>\n\n");
+        assert_eq!(c.result_text(), "               x\n1 >\n2\n3");
         c.press(66);
         assert_eq!(stat_token(&mut c, &[4, 2]), "Math ERROR");
     }
@@ -578,7 +578,7 @@ mod stat_key_tests {
         press(&mut c, &[7, d(1), d(3), d(1)]);
         assert_eq!(
             c.result_text(),
-            "               x\n              10\n>              0\n              30"
+            "               x\n1             10\n2 >            0\n3             30"
         );
         // Fill the inserted line, then AC and check the mean.
         press(&mut c, &[d(2), d(0), 96, 66]);
@@ -600,12 +600,12 @@ mod stat_key_tests {
         // scrolled so lines 5-7 are visible under the header.
         assert_eq!(
             c.result_text(),
-            "               x\n               5\n               6\n>"
+            "               x\n5              5\n6              6\n7 >"
         );
         // Up scrolls back; AC, then Data re-entry keeps the data
         // and an edited cell changes the statistics.
         press(&mut c, &[UP, UP, UP, UP, UP, UP]);
-        assert_eq!(c.result_text().lines().nth(1), Some(">              1"));
+        assert_eq!(c.result_text().lines().nth(1), Some("1 >            1"));
         press(&mut c, &[66, 7, d(1), d(2)]); // AC, SHIFT+1 Data
         assert!(c.result_text().contains("1"));
         press(&mut c, &[d(7), 96, 66]); // replace first cell with 7
@@ -673,7 +673,7 @@ mod stat_key_tests {
         // Empty = moves down a column without creating a line, and
         // an arrow commits a typed value before moving.
         press(&mut c, &[66, 7, d(1), d(2), UP, UP, 96, 96]);
-        assert!(c.result_text().lines().nth(3).unwrap().starts_with('>'));
+        assert!(c.result_text().lines().nth(3).unwrap().starts_with("3 >"));
         press(&mut c, &[d(9), UP]); // type 9, arrow commits it
         c.press(66);
         assert_eq!(stat_token(&mut c, &[3, 3]), "3");
@@ -689,13 +689,13 @@ mod stat_key_tests {
         // format change deletes the data and returns to the grid,
         // now with the FREQ column.
         press(&mut c, &[7, 71, DOWN, d(3)]);
-        assert_eq!(c.result_text(), "       x    FREQ\n>\n\n");
+        assert_eq!(c.result_text(), "        x   FREQ\n1 >\n2\n3");
         // The pixel rendering inverts the cursor cell: moving the
         // cursor right changes the frame.
         let before = c.render();
         c.press(RIGHT);
         assert_ne!(before, c.render());
-        assert_eq!(c.result_text().lines().nth(1), Some("        >"));
+        assert_eq!(c.result_text().lines().nth(1), Some("1        >"));
     }
 
     #[test]
