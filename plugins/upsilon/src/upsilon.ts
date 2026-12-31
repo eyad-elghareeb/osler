@@ -283,11 +283,11 @@ const KEYS: Array<[number, number, number, number, number]> = [
  * in `buildSimulatorDocument`, not taken from any upstream artwork.
  */
 const LEGENDS: Record<number, [string, string, string]> = {
-  0: ["◀", "", ""], 1: ["▲", "", ""], 2: ["▼", "", ""], 3: ["▶", "", ""],
+  0: ["◁", "", ""], 1: ["△", "", ""], 2: ["▽", "", ""], 3: ["▷", "", ""],
   4: ["OK", "", ""], 5: ["↩", "", ""], 6: ["⌂", "", ""], 7: ["⏻", "", ""],
   12: ["shift", "", ""], 13: ["alpha", "ALPHA", ""],
-  14: ["x,n,t", "cut", ":"], 15: ["var", "copy", ":"],
-  16: ["▭", "paste", ""], 17: ["⌫", "clear", "%"],
+  14: ["x,n,t", "cut", ":"], 15: ["var", "copy", ";"],
+  16: ["❏", "paste", '"'], 17: ["⌫", "clear", "%"],
   18: ["eˣ", "[", "A"], 19: ["ln", "]", "B"], 20: ["log", "{", "C"],
   21: ["i", "}", "D"], 22: [",", "−", "E"], 23: ["xʸ", "→", "F"],
   24: ["sin", "asin", "G"], 25: ["cos", "acos", "H"],
@@ -299,8 +299,8 @@ const LEGENDS: Record<number, [string, string, string]> = {
   39: ["×", "", "U"], 40: ["÷", "", "V"],
   42: ["1", "", "W"], 43: ["2", "", "X"], 44: ["3", "", "Y"],
   45: ["+", "", "Z"], 46: ["−", "", "␣"],
-  48: ["0", "", "?"], 49: [".", "", "!"], 50: ["×10ˣ", "", ""],
-  51: ["ANS", "", "°"], 52: ["EXE", "", ""],
+  48: ["0", "", "?"], 49: [".", "", "!"], 50: ["x10ˣ", "", "\\"],
+  51: ["ANS", "", "@"], 52: ["EXE", "", ""],
 };
 
 /**
@@ -315,7 +315,7 @@ const LEGENDS: Record<number, [string, string, string]> = {
 export function buildSimulatorDocument(pkg: SimulatorPackage, language: string): string {
   const spans = KEYS.map(([key, left, top, width, height]) => {
     const [main, shift, alpha] = LEGENDS[key] ?? ["", "", ""];
-    const cls = key <= 3 ? "key dpad" : key === 6 ? "key home" : key === 7 ? "key power"
+    const cls = key === 12 ? "key shiftkey" : key <= 3 ? "key dpad" : key === 6 ? "key home" : key === 7 ? "key power"
       : key <= 5 ? "key round" : key >= 30 ? "key big" : "key";
     return `<span data-key="${key}" class="${cls}" style="left:${left}%;top:${top}%;width:${width}%;height:${height}%">`
       + (shift ? `<i>${shift}</i>` : "")
@@ -326,33 +326,29 @@ export function buildSimulatorDocument(pkg: SimulatorPackage, language: string):
   return `<!DOCTYPE html><html lang="${language}"><head><meta charset="utf-8">`
     + `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; media-src data: blob:; worker-src blob:; connect-src data:; font-src data:; base-uri 'none'; form-action 'none'">`
     + `<meta name="viewport" content="width=device-width, initial-scale=1">`
-    + `<style>html,body{margin:0;padding:0;height:100%;background:transparent;overflow:hidden}`
-    + `.calc{position:relative;width:100%;height:100%;container-type:size;`
-    + `font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#1c2430;`
-    + `background:linear-gradient(160deg,#fdfdfe,#e8ebf0 55%,#d7dce4);`
-    + `border-radius:6cqw;box-shadow:inset 0 0 0 .45cqw #c3cad4,inset 0 1.2cqw 2.4cqw rgba(255,255,255,.9),inset 0 -1.6cqw 3cqw rgba(28,36,48,.14)}`
-    + `.brand{position:absolute;left:0;right:0;top:2.1%;text-align:center;font-size:5.2cqw;font-weight:700;letter-spacing:.14em;color:#2a3442}`
-    + `.bezel{position:absolute;left:12.6%;top:6.2%;width:74.8%;height:31.4%;border-radius:4.5cqw;`
-    + `background:linear-gradient(180deg,#eef1f5,#dde3ea);box-shadow:inset 0 0 0 .4cqw #c9d1db,inset 0 .8cqw 1.6cqw rgba(28,36,48,.12)}`
-    + `.calc canvas{position:absolute;left:16.55%;top:8.60%;width:66.90%;height:26.22%;outline:none;image-rendering:pixelated;`
-    + `background:#fff;box-shadow:0 0 0 .55cqw #39424f;border-radius:.6cqw}`
-    + `.calc .key{position:absolute;display:block;border-radius:999px;cursor:pointer;touch-action:none;`
-    + `-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;`
-    + `background:linear-gradient(180deg,#f4f6f9,#dde2e9);box-shadow:inset 0 0 0 .35cqw #c6ced9,0 .45cqw .9cqw rgba(28,36,48,.16)}`
-    + `.calc .key:active{background:linear-gradient(180deg,#d3dae3,#c2cad5)}`
-    + `.calc .key b{position:absolute;left:0;right:0;bottom:9%;text-align:center;font-size:3.5cqw;font-weight:600;line-height:1}`
-    + `.calc .key i{position:absolute;left:12%;top:10%;font-size:2.1cqw;font-style:normal;font-weight:600;color:#3d6fb4;line-height:1}`
-    + `.calc .key u{position:absolute;right:10%;top:10%;font-size:2.1cqw;text-decoration:none;color:#5a6575;line-height:1}`
-    + `.calc .dpad{background:linear-gradient(180deg,#eef1f5,#d8dee7);border-radius:3.2cqw}`
-    + `.calc .dpad b{bottom:auto;top:50%;transform:translateY(-50%);font-size:3cqw;color:#39424f}`
-    + `.calc .home{background:linear-gradient(180deg,#4a7fc4,#33619f);box-shadow:inset 0 0 0 .35cqw #2b5285,0 .45cqw .9cqw rgba(28,36,48,.22)}`
-    + `.calc .home b{bottom:auto;top:50%;transform:translateY(-50%);color:#fff;font-size:4.4cqw}`
-    + `.calc .power{background:linear-gradient(180deg,#2c333d,#14181f);box-shadow:inset 0 0 0 .35cqw #05070a,0 .45cqw .9cqw rgba(28,36,48,.28)}`
-    + `.calc .power b{bottom:auto;top:50%;transform:translateY(-50%);color:#fff;font-size:4.2cqw}`
-    + `.calc .round{border-radius:50%}.calc .round b{bottom:auto;top:50%;transform:translateY(-50%);font-size:3.9cqw}`
-    + `.calc .big b{font-size:4.7cqw;bottom:13%}`
-    + `</style></head><body>`
-    + `<div class="calc"><div class="brand">OSLER</div><div class="bezel"></div>`
+    + `<style>html,body{margin:0;padding:0;height:100%;background:transparent;overflow:hidden}
+.calc{position:relative;width:100%;height:100%;container-type:size;background:#fff;border-radius:3.6cqw;box-shadow:inset 0 0 0 .5cqw #c9c9c9;font-family:"Nunito","Quicksand","Segoe UI",system-ui,sans-serif;color:#333}
+.bezel{position:absolute;left:11.4%;top:5.85%;width:77.2%;height:31.95%;border-radius:4.2cqw;background:#e7e7e7}
+.calc canvas{position:absolute;left:16.55%;top:8.60%;width:66.90%;height:26.22%;outline:none;image-rendering:pixelated;background:#212121;box-shadow:0 0 0 .7cqw #212121;border-radius:.5cqw}
+.dpadbg{position:absolute;left:11.47%;top:39.91%;width:24.31%;height:12.62%;background:#e7e7e7;clip-path:polygon(34.7% 0,65.3% 0,65.3% 34.6%,100% 34.6%,100% 65.4%,65.3% 65.4%,65.3% 100%,34.7% 100%,34.7% 65.4%,0 65.4%,0 34.6%,34.7% 34.6%);filter:drop-shadow(0 0 .45cqw #cfcfcf)}
+.calc .key{position:absolute;display:block;border-radius:999px;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;background:#e7e7e7;box-shadow:inset 0 0 0 .55cqw #d6d6d6}
+.calc .key:active{background:#d9d9d9}
+.calc .key b{position:absolute;left:0;right:0;bottom:10%;text-align:center;font-size:3.55cqw;font-weight:700;line-height:1}
+.calc .key i{position:absolute;left:13%;top:11%;font-size:2.15cqw;font-style:normal;font-weight:700;color:#6f9fd0;line-height:1}
+.calc .key u{position:absolute;right:11%;top:11%;font-size:2.15cqw;font-weight:700;text-decoration:none;color:#8c8c8c;line-height:1}
+.calc .shiftkey b{color:#6f9fd0}
+.calc .dpad{background:transparent;box-shadow:none;border-radius:3cqw}
+.calc .dpad:active{background:rgba(0,0,0,.08)}
+.calc .dpad b{bottom:auto;top:50%;transform:translateY(-50%);font-size:3.4cqw;font-weight:800;color:#333}
+.calc .home{background:#7da2ce;box-shadow:inset 0 0 0 .6cqw #4a76b0}
+.calc .home b{bottom:auto;top:50%;transform:translateY(-50%);color:#fff;font-size:4.8cqw}
+.calc .power{background:#303030;box-shadow:inset 0 0 0 .6cqw #000}
+.calc .power b{bottom:auto;top:50%;transform:translateY(-50%);color:#fff;font-size:4.6cqw}
+.calc .round{border-radius:50%}
+.calc .round b{bottom:auto;top:50%;transform:translateY(-50%);font-size:4cqw}
+.calc .big b{font-size:5cqw;bottom:14%}
+</style></head><body>`
+    + `<div class="calc"><div class="bezel"></div><div class="dpadbg"></div>`
     + `<canvas tabindex="1" width="320" height="240"></canvas>${spans}</div>`
     + `<script>${epsilon}</script>`
     + `<script>(function(){`
