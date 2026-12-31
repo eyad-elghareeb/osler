@@ -47,6 +47,11 @@ enum PromptKind {
     /// TABLE function entry: 'f' or 'g'.
     TableFunc(char), TableStart, TableEnd, TableStep,
     SolveGuess, CalcVar(char), IneqCoeff, DistParam,
+    /// A non-solution variable SOLVE prompts for before the
+    /// initial guess (manual example Y=AX^2+B prompts Y, A, B).
+    SolveVar(char),
+    /// SOLVE convergence confirmation: "Continue: [=]".
+    SolveContinue,
 }
 
 pub struct Calc {
@@ -154,6 +159,15 @@ pub struct Calc {
     dist_kind: usize,
     dist_vals: Vec<f64>,
     pending_solve: Option<String>,
+    /// Variable SOLVE is solving for (X unless `equation, Y`).
+    solve_var: char,
+    /// Non-solution variables still to prompt for in SOLVE.
+    solve_queue: Vec<char>,
+    /// Newton iterate to resume from on the Continue screen.
+    solve_continue_x: Option<f64>,
+    /// Full SOLVE input, so `=`/CALC on the solution screen
+    /// re-prompts for the next set of values (manual y=3,7,13).
+    solve_restart: Option<String>,
     pending_calc: Option<String>,
     /// Variables still to prompt for in a multi-variable CALC.
     calc_queue: Vec<char>,
@@ -190,7 +204,7 @@ impl Calc {
             table_func: String::new(), table_func_g: String::new(), table_two: false, table_range: [1.0, 5.0, 1.0],
             ineq_degree: 2, ineq_rel: Rel::Gt, ineq_coeffs: Vec::new(),
             dist_kind: 1, dist_vals: Vec::new(),
-            base: 10, base_prefix: false, pending_solve: None, pending_calc: None, calc_queue: Vec::new(), pending_stmts: Vec::new(), verify: false, rng: Cell::new(RNG_SEED),
+            base: 10, base_prefix: false, pending_solve: None, solve_var: 'X', solve_queue: Vec::new(), solve_continue_x: None, solve_restart: None, pending_calc: None, calc_queue: Vec::new(), pending_stmts: Vec::new(), verify: false, rng: Cell::new(RNG_SEED),
         }
     }
     pub fn reset(&mut self) { *self = Self::new(); }
@@ -201,6 +215,7 @@ impl Calc {
         // its lines, not as the typed expression or nothing.
         match &self.screen {
             Screen::Error(e) => return e.clone(),
+            Screen::Prompt { label, kind: PromptKind::SolveContinue, .. } => return label.clone(),
             // The editor grid is the display while it is open.
             Screen::StatEditor => return self.display_lines().join("\n"),
             // In the grid editor the stored matrix/vector is the
@@ -703,7 +718,29 @@ impl Calc {
         }
     }
 
+    /// Insert with the manual's 99-byte input limit: "You can
+    /// input up to 99 bytes for a calculation." Input that would
+    /// exceed it simply does not happen (the cursor-shape change
+    /// at 10 bytes remaining is a host/render concern); it is not
+    /// an error. See `device_bytes` for the byte model.
     fn insert(&mut self, text: &str) {
+        let saved = (
+            self.expr.clone(), self.cursor, self.exited.clone(),
+            self.result.clone(), self.result_exact.clone(),
+            self.result_rat, self.result_polar, self.form,
+            self.fact_text.clone(), self.decimal_only,
+            self.pending_stmts.clone(), self.hist_pos,
+        );
+        self.insert_inner(text);
+        if device_bytes(&self.expr) > 99 {
+            (self.expr, self.cursor, self.exited, self.result,
+             self.result_exact, self.result_rat, self.result_polar,
+             self.form, self.fact_text, self.decimal_only,
+             self.pending_stmts, self.hist_pos) = saved;
+        }
+    }
+
+    fn insert_inner(&mut self, text: &str) {
         self.pending_stmts.clear();
         if self.result.is_some() {
             // Typing after a result: an operator (or det/Trn/Abs after a
@@ -1459,6 +1496,16 @@ impl Calc {
             Screen::Editor(kind) => { self.editor_press(kind, code); return; }
             Screen::List { title, lines, scroll } => {
                 match code {
+                    // SOLVE solution screen: `=` or CALC re-prompts
+                    // for the next set of values (manual example
+                    // solving y=x^2-x+1 for y=3, 7, 13).
+                    96 | 6 if self.mode == Mode::Comp && self.solve_restart.is_some() => {
+                        let input = self.solve_restart.clone().unwrap_or_default();
+                        self.expr = input;
+                        self.cursor = self.expr.len();
+                        self.clear_result();
+                        self.start_solve();
+                    }
                     // AC on the table screen returns to the f(X)=
                     // function input screen, not a blank expression.
                     66 if self.mode == Mode::Table => { self.open_table_func(); }
@@ -1474,7 +1521,7 @@ impl Calc {
                             kind: PromptKind::EqnCoeff,
                         };
                     }
-                    66 => { self.screen = Screen::Expr; }
+                    66 => { self.solve_restart = None; self.screen = Screen::Expr; }
                     71 => { self.open_mode_menu(); }
                     // °′″ on the DMS display toggles back to decimal.
                     20 if title.is_empty() => { self.screen = Screen::Expr; }
@@ -1689,21 +1736,11 @@ impl Calc {
             }
             6 => { // CALC / SOLVE
                 if shift {
-                    self.pending_solve = Some(self.expr.clone());
-                    self.screen = Screen::Prompt { label: "X=".into(), input: String::new(), kind: PromptKind::SolveGuess };
+                    self.start_solve();
                 } else if alpha {
                     self.insert("=");
                 } else {
-                    // CALC: prompt for each variable in the expression
-                    // (in order of first appearance), then evaluate.
-                    let vars = calc_variables(&self.expr);
-                    if vars.is_empty() {
-                        self.equals(false);
-                    } else {
-                        self.pending_calc = Some(self.expr.clone());
-                        self.calc_queue = vars[1..].to_vec();
-                        self.screen = Screen::Prompt { label: format!("{}=", vars[0]), input: String::new(), kind: PromptKind::CalcVar(vars[0]) };
-                    }
+                    self.start_calc();
                 }
             }
             22 => if shift { self.insert("d/dx("); } else if alpha { self.insert(":"); } else { self.insert("∫("); },
@@ -2023,7 +2060,7 @@ impl Calc {
                 // Pol(/Rec( which the editor does not support.
                 if shift && matches!(code, 48 | 64) { return; }
                 let text = self.prompt_key_text(code, shift, alpha);
-                if !text.is_empty() {
+                if !text.is_empty() && device_bytes(&self.stat_input) + device_bytes(text) <= 99 {
                     self.stat_input.push_str(text);
                     for (from, to) in [("hypsin\u{207b}\u{b9}(", "asinh("), ("hypcos\u{207b}\u{b9}(", "acosh("),
                                        ("hyptan\u{207b}\u{b9}(", "atanh("), ("hypsin(", "sinh("),
@@ -2534,6 +2571,8 @@ impl Calc {
     /// Append typed text to a prompt/editor input, applying the
     /// hyp-prefix rewrite as on the expression screen.
     fn append_input_text(input: &mut String, text: &str) {
+        // Prompt/editor input obeys the same 99-byte limit.
+        if device_bytes(input) + device_bytes(text) > 99 { return; }
         input.push_str(text);
         for (from, to) in [("hypsin\u{207b}\u{b9}(", "asinh("), ("hypcos\u{207b}\u{b9}(", "acosh("),
                            ("hyptan\u{207b}\u{b9}(", "atanh("), ("hypsin(", "sinh("),
@@ -2953,10 +2992,31 @@ impl Calc {
                     _ => self.build_table(),
                 }
             }
+            PromptKind::SolveVar(var) => {
+                // Empty input keeps the variable's current value,
+                // which the prompt displays.
+                if !input.is_empty() {
+                    let v = match self.evaluate(&input) { Ok(v) => v, Err(e) => { self.screen = Screen::Error(e); return; } };
+                    if let Some(idx) = "ABCDEFMXY".find(var) { self.vars[idx] = v; }
+                }
+                self.next_solve_prompt();
+            }
             PromptKind::SolveGuess => {
-                let guess = if input.is_empty() { 0.0 } else { match self.evaluate(&input) { Ok(v) => v.re, Err(e) => { self.screen = Screen::Error(e); return; } } };
-                let expr = self.pending_solve.take().unwrap_or_default();
+                // Empty input uses the solution variable's current
+                // value as the initial guess (the prompt shows it).
+                let current = "ABCDEFMXY".find(self.solve_var)
+                    .map(|idx| self.vars[idx].re).unwrap_or(0.0);
+                let guess = if input.is_empty() { current } else { match self.evaluate(&input) { Ok(v) => v.re, Err(e) => { self.screen = Screen::Error(e); return; } } };
+                let expr = self.pending_solve.clone().unwrap_or_default();
                 self.solve_numeric(&expr, guess);
+            }
+            PromptKind::SolveContinue => {
+                // `=` continues Newton iteration from the last
+                // iterate; AC (handled above) cancels to the
+                // expression screen.
+                let expr = self.pending_solve.clone().unwrap_or_default();
+                let x = self.solve_continue_x.take().unwrap_or(0.0);
+                self.solve_numeric(&expr, x);
             }
             PromptKind::IneqCoeff => {
                 let v = if input.is_empty() { 0.0 } else { match self.evaluate(&input) { Ok(v) => v.re, Err(e) => { self.screen = Screen::Error(e); return; } } };
@@ -2987,18 +3047,18 @@ impl Calc {
                 }
             }
             PromptKind::CalcVar(var) => {
-                let v = match self.evaluate(&input) { Ok(v) => v, Err(e) => { self.screen = Screen::Error(e); return; } };
-                if let Some(idx) = "ABCDEFMXY".find(var) { self.vars[idx] = v; }
+                // Empty input keeps the variable's current value,
+                // which the prompt displays.
+                if !input.is_empty() {
+                    let v = match self.evaluate(&input) { Ok(v) => v, Err(e) => { self.screen = Screen::Error(e); return; } };
+                    if let Some(idx) = "ABCDEFMXY".find(var) { self.vars[idx] = v; }
+                }
                 if !self.calc_queue.is_empty() {
                     let next = self.calc_queue.remove(0);
                     self.screen = Screen::Prompt { label: format!("{}=", next), input: String::new(), kind: PromptKind::CalcVar(next) };
                     return;
                 }
-                let expr = self.pending_calc.take().unwrap_or_default();
-                self.expr = expr;
-                self.cursor = self.expr.len();
-                self.screen = Screen::Expr;
-                self.equals(false);
+                self.finish_calc();
             }
         }
     }
@@ -3030,34 +3090,201 @@ impl Calc {
             Err(e) => self.screen = Screen::Error(e),
         }
     }
-    fn solve_numeric(&mut self, expr: &str, guess: f64) {
-        let f = |x: f64| -> Option<f64> {
-            let text = if let Some((l, r)) = expr.split_once('=') {
-                format!("({})-({})", l, r)
-            } else { expr.to_string() };
-            self.eval_with_x(&text, x).ok()
+    /// CALC (manual: COMP and CMPLX modes only). Prompts for each
+    /// variable in order of first appearance — the manual's SOLVE
+    /// example Y=AX^2+B prompts Y, then A, then B, which rules
+    /// out alphabetical order for these prompts — then evaluates.
+    /// The equality form A=B+C prompts for the right-hand
+    /// variables and assigns the result to A. Multi-statements
+    /// prompt once, then execute statement by statement on `=`.
+    fn start_calc(&mut self) {
+        if !matches!(self.mode, Mode::Comp | Mode::Cmplx) { return; }
+        let vars = match calc_equality(&self.expr) {
+            Some((_, rhs)) => calc_variables(&rhs),
+            None => calc_variables(&self.expr),
         };
+        if vars.is_empty() {
+            self.finish_calc();
+        } else {
+            self.pending_calc = Some(self.expr.clone());
+            self.calc_queue = vars[1..].to_vec();
+            self.screen = Screen::Prompt { label: format!("{}=", vars[0]), input: String::new(), kind: PromptKind::CalcVar(vars[0]) };
+        }
+    }
+
+    /// Evaluate the pending CALC expression (or the current
+    /// expression when nothing was prompted for), assigning the
+    /// equality form's left-hand variable.
+    fn finish_calc(&mut self) {
+        let expr = self.pending_calc.take().unwrap_or_else(|| self.expr.clone());
+        self.expr = expr.clone();
+        self.cursor = self.expr.len();
+        self.screen = Screen::Expr;
+        if let Some((var, rhs)) = calc_equality(&expr) {
+            match self.evaluate_value(&auto_close(&rhs)) {
+                Ok(v) => {
+                    if let (Some(idx), Value::Scalar(c)) = ("ABCDEFMXY".find(var), &v) {
+                        self.vars[idx] = *c;
+                    }
+                    self.result_prefix = match &v {
+                        Value::Scalar(c) => { self.pre_ans = self.ans; self.ans = *c; "Ans".into() }
+                        Value::Matrix(m) => { self.mat_ans = m.clone(); "MatAns".into() }
+                        Value::Vector(v) => { self.vec_ans = v.clone(); "VctAns".into() }
+                    };
+                    self.last_expr = expr;
+                    self.result = Some(v);
+                    self.refresh_exact();
+                    self.fact_text = None;
+                    self.form = if self.math_io && self.fix.is_none() && self.sci.is_none() && self.result_exact.is_some() {
+                        ResultForm::Exact
+                    } else {
+                        ResultForm::Decimal
+                    };
+                }
+                Err(e) => self.screen = Screen::Error(e),
+            }
+        } else {
+            self.equals(false);
+        }
+    }
+
+    /// SOLVE (SHIFT+CALC, manual: COMP mode only). Parses the
+    /// optional `, variable` solution-variable suffix, rejects
+    /// the functions the manual forbids in an equation, reports
+    /// Variable ERROR when there is no solution variable, then
+    /// prompts for the other variables in appearance order
+    /// before the initial guess.
+    fn start_solve(&mut self) {
+        if self.mode != Mode::Comp { return; }
+        let input = self.expr.clone();
+        let (equation, specified) = solve_input(&input);
+        if equation.contains("d/dx(") || equation.contains('\u{222b}')
+            || equation.contains("Pol(") || equation.contains("Rec(")
+            || equation.contains('\u{b0}')
+        {
+            self.screen = Screen::Error("Syntax ERROR".into());
+            return;
+        }
+        let vars = calc_variables(&equation);
+        let var = match specified {
+            Some(v) if vars.contains(&v) => v,
+            Some(_) => {
+                self.screen = Screen::Error("Variable ERROR".into());
+                return;
+            }
+            None if vars.contains(&'X') => 'X',
+            None => {
+                self.screen = Screen::Error("Variable ERROR".into());
+                return;
+            }
+        };
+        self.solve_var = var;
+        self.solve_restart = Some(input);
+        self.pending_solve = Some(equation);
+        self.solve_queue = vars.into_iter().filter(|v| *v != var).collect();
+        self.next_solve_prompt();
+    }
+
+    fn next_solve_prompt(&mut self) {
+        if !self.solve_queue.is_empty() {
+            let next = self.solve_queue.remove(0);
+            self.screen = Screen::Prompt { label: format!("{}=", next), input: String::new(), kind: PromptKind::SolveVar(next) };
+        } else {
+            self.screen = Screen::Prompt { label: format!("{}=", self.solve_var), input: String::new(), kind: PromptKind::SolveGuess };
+        }
+    }
+
+    fn eval_with_var(&self, f: &str, var: char, value: f64) -> Result<f64, String> {
+        let vars = |name: &str| {
+            if name.len() == 1 && name.chars().next() == Some(var) {
+                Cx::r(value)
+            } else {
+                self.var_name(name)
+            }
+        };
+        let (mats, vecs) = (self.matrices4(), self.vectors4());
+        let ctx = Ctx { angle: self.angle, vars: &vars, complex: false, fix: self.fix, matrices: &mats, vectors: &vecs, rng: &self.rng };
+        Ok(evaluate(&self.expand_stat(&self.expand_calculus(f)?)?, &ctx)?.re)
+    }
+
+    /// Newton iteration for SOLVE, in batches. The manual says
+    /// SOLVE "performs convergence a preset number of times" and
+    /// then shows a Continue: [=] confirmation screen if it has
+    /// not found a solution; the preset count is not published,
+    /// so a batch here is 20 iterations (documented approximation
+    /// in PARITY.md). `=` on the Continue screen runs another
+    /// batch from the last iterate, AC cancels. Can't Solve is
+    /// for a zero derivative / undefined function value, where
+    /// continuing cannot help. The solution screen shows the
+    /// solution in decimal and L-R, the (left side)-(right side)
+    /// value at the solution: closer to zero, higher accuracy.
+    fn solve_numeric(&mut self, expr: &str, guess: f64) {
+        let var = self.solve_var;
+        let text = if let Some((l, r)) = expr.split_once('=') {
+            format!("({})-({})", l, r)
+        } else { expr.to_string() };
+        let f = |x: f64| self.eval_with_var(&text, var, x).ok();
         let mut x = guess;
-        for _ in 0..100 {
-            let fx = match f(x) { Some(v) => v, None => break };
-            if fx.abs() < 1e-12 { break; }
+        let mut solved = false;
+        let mut failed = false;
+        for _ in 0..20 {
+            let fx = match f(x) { Some(v) if v.is_finite() => v, _ => { failed = true; break; } };
+            if fx.abs() < 1e-12 { solved = true; break; }
             let h = 1e-7 * (1.0 + x.abs());
-            let d = match (f(x + h), f(x - h)) { (Some(a), Some(b)) => (a - b) / (2.0 * h), _ => break };
-            if d == 0.0 { break; }
+            let d = match (f(x + h), f(x - h)) {
+                (Some(a), Some(b)) => (a - b) / (2.0 * h),
+                _ => { failed = true; break; }
+            };
+            if d == 0.0 || !d.is_finite() { failed = true; break; }
             let step = fx / d;
             x -= step;
-            if step.abs() < 1e-12 { break; }
-        }
-        match f(x) {
-            Some(res) if res.abs() < 1e-6 => {
-                self.vars[7] = Cx::r(x);
-                self.ans = Cx::r(x);
-                self.result = Some(Value::Scalar(Cx::r(x)));
-                self.result_prefix = "Ans".into();
-                self.last_expr = expr.to_string();
-                self.screen = Screen::List { title: "X=".into(), lines: vec![self.format_cx(Cx::r(x)), format!("L-R={}", format_value(if res.abs() < 1e-12 { 0.0 } else { res }, None, None, false, 0))], scroll: 0 };
+            if !x.is_finite() { failed = true; break; }
+            if step.abs() < 1e-12 * (1.0 + x.abs()) {
+                // Converged iterate; the residual decides below.
+                break;
             }
-            _ => self.screen = Screen::Error("Can't Solve".into()),
+        }
+        let residual = f(x);
+        if !failed {
+            if let Some(res) = residual {
+                if solved || res.abs() < 1e-6 {
+                    if let Some(idx) = "ABCDEFMXY".find(var) {
+                        self.vars[idx] = Cx::r(x);
+                    }
+                    self.pre_ans = self.ans;
+                    self.ans = Cx::r(x);
+                    self.result = Some(Value::Scalar(Cx::r(x)));
+                    self.result_prefix = "Ans".into();
+                    self.result_exact = None;
+                    self.result_rat = None;
+                    self.result_polar = None;
+                    self.fact_text = None;
+                    self.form = ResultForm::Decimal;
+                    self.last_expr = expr.to_string();
+                    let lr = if res.abs() < 1e-12 { 0.0 } else { res };
+                    self.screen = Screen::List {
+                        title: format!("{}=", var),
+                        lines: vec![
+                            format_value(x, None, None, false, 0),
+                            format!("L-R={}", format_value(lr, None, None, false, 0)),
+                        ],
+                        scroll: 0,
+                    };
+                    return;
+                }
+            } else {
+                failed = true;
+            }
+        }
+        if failed {
+            self.screen = Screen::Error("Can't Solve".into());
+        } else {
+            self.solve_continue_x = Some(x);
+            self.screen = Screen::Prompt {
+                label: "Continue: [=]".into(),
+                input: String::new(),
+                kind: PromptKind::SolveContinue,
+            };
         }
     }
     fn stat_results(&mut self) {
@@ -3561,6 +3788,18 @@ impl Calc {
                         PromptKind::TableStart => format_value(self.table_range[0], None, None, false, 0),
                         PromptKind::TableEnd => format_value(self.table_range[1], None, None, false, 0),
                         PromptKind::TableStep => format_value(self.table_range[2], None, None, false, 0),
+                        // CALC/SOLVE prompts show the variable's
+                        // current value; `=` with no input keeps it.
+                        PromptKind::CalcVar(var) | PromptKind::SolveVar(var) => {
+                            "ABCDEFMXY".find(*var)
+                                .map(|idx| self.format_cx(self.vars[idx]))
+                                .unwrap_or_default()
+                        }
+                        PromptKind::SolveGuess => {
+                            "ABCDEFMXY".find(self.solve_var)
+                                .map(|idx| self.format_cx(self.vars[idx]))
+                                .unwrap_or_default()
+                        }
                         _ => String::new(),
                     }
                 } else {
@@ -3713,17 +3952,157 @@ fn split_statements(text: &str) -> Option<(String, Vec<String>)> {
     Some((first, parts))
 }
 
+
+/// Input length in device bytes for the manual's 99-byte limit.
+/// "Each numeral, symbol, or function normally uses one byte.
+/// Some functions require three to 13 bytes." The exact per-
+/// function costs are not published, so this model counts every
+/// multi-character key token (sin(, Ans, MatA, x^-1, and/or, ...)
+/// as one byte and every other character as one byte; template
+/// functions (integral/sum/derivative) are therefore undercounted
+/// against a real unit. An inserted scientific constant is one
+/// symbol on the device but is stored here as parenthesised
+/// numeric text, and a conversion command as a long factor; both
+/// patterns count as the single command they came from (a hand-
+/// typed parenthesised long literal is undercounted the same
+/// way — a documented approximation, see PARITY.md).
+fn device_bytes(expr: &str) -> usize {
+    let mut bytes = 0usize;
+    let mut rest = expr;
+    while !rest.is_empty() {
+        if let Some(n) = inserted_command_len(rest) {
+            bytes += 1;
+            rest = &rest[n..];
+            continue;
+        }
+        let token = Calc::MOVE_TOKENS.iter().chain(Calc::DELETE_TOKENS)
+            .filter(|t| rest.starts_with(**t))
+            .map(|t| t.len())
+            .max();
+        if let Some(n) = token {
+            bytes += 1;
+            rest = &rest[n..];
+            continue;
+        }
+        let c = rest.chars().next().unwrap();
+        if !c.is_whitespace() { bytes += 1; }
+        rest = &rest[c.len_utf8()..];
+    }
+    bytes
+}
+
+/// Byte length of an inserted constant `(6.62606896x10^-34)` /
+/// `(9.80665)` or conversion factor `x0.3937007874` at the start
+/// of `s`, if that is what `s` starts with. (x is the multiply
+/// sign in the stored text.)
+fn inserted_command_len(s: &str) -> Option<usize> {
+    let chars: Vec<(usize, char)> = s.char_indices().collect();
+    let mut i = 0usize;
+    let parenthesised = chars.get(i).map(|c| c.1) == Some('(');
+    if parenthesised {
+        i += 1;
+        if chars.get(i).map(|c| c.1) == Some('-') { i += 1; }
+    } else if chars.get(i).map(|c| c.1) == Some('\u{d7}') {
+        i += 1;
+    } else {
+        return None;
+    }
+    let mut digits = 0usize;
+    let mut dot = false;
+    while let Some(&(_, c)) = chars.get(i) {
+        if c.is_ascii_digit() { digits += 1; i += 1; }
+        else if c == '.' && !dot { dot = true; i += 1; }
+        else { break; }
+    }
+    if digits < 5 { return None; }
+    // Optional x10^exp tail of a scientific-notation constant.
+    if s[chars.get(i).map(|c| c.0).unwrap_or(s.len())..].starts_with("\u{d7}10^") {
+        i += 4; // multiply sign, 1, 0, ^
+        if chars.get(i).map(|c| c.1) == Some('-') { i += 1; }
+        let start = i;
+        while chars.get(i).map(|c| c.1.is_ascii_digit()).unwrap_or(false) { i += 1; }
+        if i == start { return None; }
+    }
+    if parenthesised {
+        if chars.get(i).map(|c| c.1) != Some(')') { return None; }
+        i += 1;
+    } else if !dot {
+        return None; // a plain typed factor, not a conversion
+    }
+    Some(chars.get(i).map(|c| c.0).unwrap_or(s.len()))
+}
+
+/// CALC equality form `A=B+C`: a single variable on the left of a
+/// top-level `=`. Returns the variable and the right-hand side.
+fn calc_equality(expr: &str) -> Option<(char, String)> {
+    let mut depth = 0i32;
+    for (i, c) in expr.char_indices() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            '=' if depth == 0 => {
+                let left = expr[..i].trim();
+                let mut it = left.chars();
+                let var = it.next()?;
+                if it.next().is_some() || !"ABCDEFMXY".contains(var) {
+                    return None;
+                }
+                return Some((var, expr[i + 1..].to_string()));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Split SOLVE input `{equation}, {solution variable}` at a
+/// top-level comma whose tail is a single variable. Commas inside
+/// functions (Pol(1,2)) are not separators.
+fn solve_input(expr: &str) -> (String, Option<char>) {
+    let mut depth = 0i32;
+    let mut split = None;
+    for (i, c) in expr.char_indices() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            ',' if depth == 0 => split = Some(i),
+            _ => {}
+        }
+    }
+    if let Some(i) = split {
+        let tail = expr[i + 1..].trim();
+        let mut it = tail.chars();
+        if let (Some(var), None) = (it.next(), it.next()) {
+            if "ABCDEFMXY".contains(var) {
+                return (expr[..i].to_string(), Some(var));
+            }
+        }
+    }
+    (expr.to_string(), None)
+}
+
 /// Variables CALC prompts for: A-F, M, X, Y in order of first
 /// appearance, skipping letters inside function/matrix names.
 fn calc_variables(expr: &str) -> Vec<char> {
-    let chars: Vec<char> = expr.chars().collect();
+    // Token-aware scan: function/matrix/stat names are skipped as
+    // whole tokens, but adjacent variables (AX in Y=AX^2+B, the
+    // manual's SOLVE example) each count.
     let mut vars: Vec<char> = Vec::new();
-    for (i, c) in chars.iter().enumerate() {
-        if !"ABCDEFMXY".contains(*c) { continue; }
-        let prev_alpha = i > 0 && chars[i - 1].is_alphabetic();
-        let next_alpha = chars.get(i + 1).map_or(false, |n| n.is_alphabetic());
-        if prev_alpha || next_alpha { continue; }
-        if !vars.contains(c) { vars.push(*c); }
+    let mut rest = expr;
+    while !rest.is_empty() {
+        let token = Calc::MOVE_TOKENS.iter()
+            .filter(|t| rest.starts_with(**t))
+            .map(|t| t.len())
+            .max();
+        if let Some(n) = token {
+            rest = &rest[n..];
+            continue;
+        }
+        let c = rest.chars().next().unwrap();
+        if "ABCDEFMXY".contains(c) && !vars.contains(&c) {
+            vars.push(c);
+        }
+        rest = &rest[c.len_utf8()..];
     }
     vars
 }
@@ -4021,20 +4400,33 @@ fn conversion_suffix(idx: usize, factor: f64) -> String {
     }
 }
 
+/// Scientific constants 01-40, in the manual's order. Device
+/// parity wins over modern values: the fx-991ES PLUS manual states
+/// "The values are based on CODATA recommended values (March
+/// 2007)", i.e. the CODATA 2006 adjustment, so this table carries
+/// that vintage (N_A = 6.02214179e23, h = 6.62606896e-34,
+/// k = 1.3806504e-23, G = 6.67428e-11, ...) and intentionally not
+/// the exact-SI / current CODATA values. Do not "modernise" it.
+/// Vm is the CODATA molar volume of an ideal gas at 273.15 K and
+/// 101.325 kPa (22.413996e-3 m^3/mol), the definition in the
+/// March 2007 table; newer editions that quote 100 kPa differ.
+/// Stored digits are the public recommended values of that
+/// vintage; the device's internal digits are not published, so
+/// display (10 significant digits) is what the corpus pins.
 pub const CONSTANTS: &[(&str, f64)] = &[
-    ("mp", 1.67262192369e-27), ("mn", 1.67492749804e-27), ("me", 9.1093837015e-31),
-    ("mµ", 1.883531627e-28), ("a0", 5.29177210903e-11), ("h", 6.62607015e-34),
-    ("µN", 5.0507837461e-27), ("µB", 9.2740100783e-24), ("ħ", 1.054571817e-34),
-    ("α", 7.2973525693e-3), ("re", 2.8179403262e-15), ("λc", 2.42631023867e-12),
-    ("γp", 2.6752218744e8), ("λcp", 1.32140985539e-15), ("λcn", 1.31959090581e-15),
-    ("R∞", 10973731.568160), ("u", 1.66053906660e-27), ("µp", 1.41060679736e-26),
-    ("µe", -9.2847647043e-24), ("µn", -9.6623651e-27), ("µµ", -4.49044830e-26),
-    ("F", 96485.33212), ("e", 1.602176634e-19), ("NA", 6.02214076e23),
-    ("k", 1.380649e-23), ("Vm", 0.02241396954), ("R", 8.314462618),
-    ("c0", 299792458.0), ("c1", 3.741771852e-16), ("c2", 0.01438776877),
-    ("σ", 5.670374419e-8), ("ε0", 8.8541878128e-12), ("µ0", 1.25663706212e-6),
-    ("Φ0", 2.067833848e-15), ("g", 9.80665), ("G0", 7.748091729e-5),
-    ("Z0", 376.730313668), ("t", 273.15), ("G", 6.67430e-11), ("atm", 101325.0),
+    ("mp", 1.672621637e-27), ("mn", 1.674927211e-27), ("me", 9.10938215e-31),
+    ("mµ", 1.88353130e-28), ("a0", 5.2917720859e-11), ("h", 6.62606896e-34),
+    ("µN", 5.05078324e-27), ("µB", 9.27400915e-24), ("ħ", 1.054571628e-34),
+    ("α", 7.2973525376e-3), ("re", 2.8179402894e-15), ("λc", 2.4263102175e-12),
+    ("γp", 2.675222099e8), ("λcp", 1.3214098446e-15), ("λcn", 1.3195908951e-15),
+    ("R∞", 10973731.568528), ("u", 1.660538782e-27), ("µp", 1.410606662e-26),
+    ("µe", -9.28476377e-24), ("µn", -9.6623641e-27), ("µµ", -4.49044786e-26),
+    ("F", 96485.3399), ("e", 1.602176487e-19), ("NA", 6.02214179e23),
+    ("k", 1.3806504e-23), ("Vm", 0.022413996), ("R", 8.314472),
+    ("c0", 299792458.0), ("c1", 3.74177118e-16), ("c2", 0.014387752),
+    ("σ", 5.670400e-8), ("ε0", 8.854187817e-12), ("µ0", 1.256637061e-6),
+    ("Φ0", 2.067833668e-15), ("g", 9.80665), ("G0", 7.7480917004e-5),
+    ("Z0", 376.730313461771), ("t", 273.15), ("G", 6.67428e-11), ("atm", 101325.0),
 ];
 pub const CONVERSIONS: &[(&str, f64)] = &[
     ("in>cm", 2.54), ("cm>in", 0.3937007874), ("ft>m", 0.3048), ("m>ft", 3.280839895),
@@ -4179,7 +4571,8 @@ mod tests {
         let mut c = Calc::new();
         pick(&mut c, false, 1); // mp, needs the leading zero
         press(&mut c, &[EQ]);
-        assert_eq!(c.result_text(), "1.672621924×10^-27");
+        // March 2007 (CODATA 2006) manual vintage, not modern CODATA.
+        assert_eq!(c.result_text(), "1.672621637×10^-27");
 
         let mut c = Calc::new();
         pick(&mut c, false, 40); // atm
@@ -4197,6 +4590,74 @@ mod tests {
         pick(&mut c, false, 38);
         press(&mut c, &[EQ]);
         assert_eq!(c.result_text(), "273.15");
+    }
+
+    #[test]
+    fn device_byte_model() {
+        // One byte per numeral/symbol/function token.
+        assert_eq!(device_bytes("1+2"), 3);
+        assert_eq!(device_bytes("sin(30)"), 4);
+        assert_eq!(device_bytes("Ans+PreAns"), 3);
+        assert_eq!(device_bytes("2×10^3"), 3);
+        // An inserted constant / conversion is one command, not
+        // its stored numeric expansion.
+        assert_eq!(device_bytes("(6.62606896×10^-34)"), 1);
+        assert_eq!(device_bytes("2(9.80665)"), 2);
+        assert_eq!(device_bytes("5×0.3937007874"), 2);
+    }
+
+    #[test]
+    fn input_limit_99_bytes() {
+        // 99 digits fit; the 100th keypress is refused and the
+        // expression is unchanged (input stops, no error).
+        let mut c = Calc::new();
+        for _ in 0..99 { c.press(digit_code('1')); }
+        assert_eq!(device_bytes(&c.expr), 99);
+        c.press(digit_code('2'));
+        assert_eq!(device_bytes(&c.expr), 99);
+        assert!(!c.expr.contains('2'));
+        // A function token that would cross the limit is refused
+        // whole, not partially inserted.
+        press(&mut c, &[AC]);
+        for _ in 0..99 { c.press(digit_code('1')); }
+        c.press(52); // sin(
+        assert!(!c.expr.contains("sin"));
+        // VERIFY expressions obey the same limit.
+        let mut c = Calc::new();
+        press(&mut c, &[MODE, digit_code('9')]);
+        for _ in 0..120 { c.press(digit_code('1')); }
+        assert_eq!(device_bytes(&c.expr), 99);
+    }
+
+    #[test]
+    fn calc_solve_prompts_show_current_value() {
+        // A=5 stored; CALC prompt for A shows 5, empty = keeps it.
+        let mut c = Calc::new();
+        type_text(&mut c, "5");
+        press(&mut c, &[EQ, SHIFT, 3, 4, AC]); // STO A
+        press(&mut c, &[ALPHA, 4, 48]); // A+
+        type_text(&mut c, "1");
+        c.press(6); // CALC
+        assert_eq!(c.display_lines(), ["A=", "5■"]);
+        c.press(EQ);
+        assert_eq!(c.result_text(), "6");
+    }
+
+    #[test]
+    fn calc_solve_mode_availability() {
+        // SOLVE is COMP only: in CMPLX, SHIFT+CALC does nothing.
+        let mut c = Calc::new();
+        press(&mut c, &[MODE, digit_code('2')]); // CMPLX
+        press(&mut c, &[ALPHA, 35, 37]); // X^2 (37 = x^2 key... sq)
+        press(&mut c, &[SHIFT, 6]);
+        assert!(matches!(c.screen, Screen::Expr));
+        // CALC is COMP/CMPLX only: in STAT calculation screen it
+        // does not prompt. (STAT entry: MODE 3 1, AC to calc screen.)
+        let mut c = Calc::new();
+        press(&mut c, &[MODE, digit_code('3'), digit_code('1'), AC]);
+        press(&mut c, &[ALPHA, 35]); // X
+        c.press(6); // CALC
+        assert!(matches!(c.screen, Screen::Expr));
     }
 
     #[test]

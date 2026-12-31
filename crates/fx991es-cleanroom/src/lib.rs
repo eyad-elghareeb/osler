@@ -275,7 +275,7 @@ mod parity_tests {
         assert_eq!(c.eval_text("Angle(VctA,VctB)").unwrap_err(), "Dimension ERROR");
         c.set_vector(1, vec![0.0, 0.0, 0.0]);
         assert_eq!(c.eval_text("Angle(VctA,VctB)").unwrap_err(), "Math ERROR");
-        assert_eq!(c.eval_text("Angle(VctA)").unwrap_err(), "Syntax ERROR");
+        assert_eq!(c.eval_text("Angle(VctA)").unwrap_err(), "Argument ERROR");
         assert_eq!(c.eval_text("Angle(1,VctA)").unwrap_err(), "Math ERROR");
         c.set_vector(1, vec![3.0, 4.0]);
         assert_eq!(c.eval_text("VctA·VctB").unwrap_err(), "Dimension ERROR");

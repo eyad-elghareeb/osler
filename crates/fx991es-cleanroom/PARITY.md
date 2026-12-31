@@ -5,9 +5,9 @@ concepts, textbook results, and key-sequence golden tests in
 `tests/manual_corpus.rs`. No firmware was read, copied, decompiled,
 or used as an oracle.
 
-## Corpus status (round 4, 2026-12-31)
+## Corpus status (round 5, 2026-12-31)
 
-- Manual key-sequence corpus: **519 cases** (was 175/175 at `e0099e70`, 474 after the corpus expansion; Ran#/EQN/VERIFY/BASE-N, STAT-editor and MATRIX/VECTOR-editor workstreams added the rest, plus 2 promoted BCD cases).
+- Manual key-sequence corpus: **589 cases** (519 after round 4; round 5 added all 40 scientific constants, percent semantics, CALC/SOLVE prompt flow, and the 99-byte/stack limits).
 - Coverage now spans COMP (fractions/mixed/recurring/S⇔D, roots,
   logs, trig in Deg/Rad/Gra, hyperbolics, factorial/nPr/nCr,
   Pol/Rec, GCD/LCM, Int/Intg/Rnd, constants, conversions,
@@ -99,8 +99,65 @@ or used as an oracle.
     VECTOR (2/3-dim) grids with wrap-around cell entry, arrow
     commit/move, DEL cell edit/clear, Data re-entry, and
     det/Trn/Abs wrapping the displayed result. The VECTOR menu is
-    the manual's seven items (no Angle — see gap 12 below);
+    the manual's seven items (no Angle — see gap 9 below);
     remaining editor residuals are listed below.
+
+## Fixed in round 5 (constants / limits / semantics)
+
+1. **Scientific constants vintage — device parity wins.** The
+   manual states "The values are based on CODATA recommended
+   values (March 2007)", so the CONST table now carries that
+   vintage (CODATA 2006: N_A = 6.02214179×10^23,
+   h = 6.62606896×10^-34, k = 1.3806504×10^-23,
+   G = 6.67428×10^-11, ...) instead of current CODATA / exact-SI
+   values. Do not "modernise" it. All 40 displayed values are
+   pinned in the corpus. Vm is the March 2007 table's molar
+   volume of an ideal gas at 273.15 K, 101.325 kPa
+   (0.022413996 m^3/mol); newer editions quoting 100 kPa differ.
+   Stored digits are the public recommended values of that
+   vintage — the device's internal digits are not published, so
+   10-significant-digit display is what is pinned.
+2. **Percent semantics verified.** Bare percent is a postfix
+   divide-by-100 (manual priority 3, addition/subtraction 11th):
+   200+10% = 200.1, 200-10% = 199.9, 200×10% = 20,
+   660/880% = 75. It is not a percentage of the left operand —
+   the manual's increase/discount examples spell out
+   2500+2500×15% = 2875 and 3500-3500×25% = 2625 precisely
+   because the bare form does not do that.
+3. **99-byte input limit.** Input that would exceed 99 device
+   bytes is refused whole (input stops; it is not an error), in
+   the expression (including VERIFY), prompts, and editors. One
+   byte per numeral/symbol/function token; an inserted constant
+   or conversion counts as the single command it came from, not
+   its stored numeric expansion.
+4. **Stack ERROR.** Bracket/function nesting (and unary-minus
+   chains) deeper than 24 levels is a Stack ERROR at `=`; 24
+   levels still evaluates, and flat expressions are bounded by
+   the byte limit instead. Wrong argument counts (sin(),
+   sin(1,2), GCD(1), ...) are Argument ERROR.
+5. **CALC prompt order and forms.** Prompts follow order of
+   first appearance, not alphabetical (B-A prompts B first; the
+   manual's SOLVE example Y=AX²+B prompts Y, A, B, which rules
+   out alphabetical order for these prompts). Adjacent variables
+   (AX) are implicit multiplication and each prompts. The
+   equality form A=B+C prompts for the right-hand variables and
+   assigns A; multi-statements prompt once and execute per `=`;
+   prompts show the current value and empty `=` keeps it. CALC
+   is COMP/CMPLX only.
+6. **SOLVE fidelity.** COMP only. Non-solution variables prompt
+   in appearance order before the initial guess; empty guess
+   uses the solution variable's current value. The
+   `equation, Y` syntax solves for Y and assigns it; no X and
+   no specified variable (or a specified variable absent from
+   the equation) is Variable ERROR. The manual's forbidden
+   functions in an equation (degree sign, d/dx, integral, Pol,
+   Rec) are Syntax ERROR. Newton iteration runs in batches: a
+   cycling/non-converging equation shows the manual's
+   "Continue: [=]" screen (`=` continues from the last iterate,
+   AC cancels); Can't Solve is for zero derivative / undefined
+   values. The solution screen shows the decimal solution and
+   L-R = (left side)-(right side) at the solution, and `=`/CALC
+   on it re-prompts for the next set of values.
 
 ## Remaining known gaps, ranked
 
@@ -118,44 +175,42 @@ or used as an oracle.
    integer results, and π-form range limits (|x| < 10^5 per manual)
    are only partially modelled. Gra inverse-trig exact results can
    display as fractions (`100/3`) where the device shows a decimal.
-4. **Scientific constants vintage.** The CONST table uses current
-   CODATA values (e.g. N_A = 6.02214076×10^23, exact SI), while the
-   fx-991ES PLUS manual table carries older values (N_A =
-   6.02214179×10^23). Several constants therefore differ in the
-   last digits from the device. Needs an explicit decision:
-   device-faithful table vs modern values. Corpus constant cases
-   currently only pin values that agree with both.
-5. **CMPLX transcendentals.** sin/ln/e^ of a complex argument are
+4. **CMPLX transcendentals.** sin/ln/e^ of a complex argument are
    Math/Syntax ERROR here; the exact device behaviour for each
    function in CMPLX mode is unverified against the manual and
    needs a function-by-function audit.
-6. **Percent semantics.** Bare `100+10%` computes `100.1`
-   (10% = 0.1). Whether the device treats a trailing percent after
-   +/− as a percentage of the left operand is unverified; the
-   manual examples only cover the `200-200×10%` form, which works.
-7. **SOLVE fidelity.** Newton iteration from the guess only:
-   root choice, "Can't Solve" conditions, L−R display precision,
-   and the continue/restart prompt flow are approximations of the
-   device's solver.
-8. **CALC prompt order** is order-of-first-appearance; the
-   device's exact prompt order for multi-variable expressions is
-   unverified. CALC/SOLVE availability per mode is not audited.
-9. **Input limits and stack.** The 99-byte input limit (including
-   VERIFY), nesting/stack limits (Stack ERROR), and argument-count
-   errors are not modelled; very long expressions are accepted.
-10. **Display/indicators.** Screen indicators, expression
-    scrolling, result continuation markers, contrast adjustment,
-    and OFF behaviour are host/render concerns outside the corpus;
-    only result text is pinned.
-11. **Editor/prompt residuals.** EQN coefficients restart entry
-    from the first coefficient instead of editing in place;
-    TABLE function re-entry and arrow-key editing inside prompts
-    are only partially reproduced. STAT/MATRIX/VECTOR grid-editor
-    behaviour beyond the corpus key sequences (scrolling windows,
-    insert/delete edge cases) is not exhaustively pinned.
-12. **Angle( extension.** `Angle(` remains evaluable as a
-    documented extension; it is not on the VECTOR menu and the
-    manual has no such function.
+5. **SOLVE/CALC residuals.** The manual does not publish SOLVE's
+   preset convergence count, so the Continue batch (20 Newton
+   iterations) and the exact Can't Solve boundary are
+   approximations; the L-R zero threshold (1e-12) is likewise
+   ours. The solution screen shows variable, solution and L-R
+   but not the equation line the manual shows. CALC prompt
+   current-value display is modelled as value-plus-cursor; the
+   device's exact prompt layout is not pinned by the corpus.
+6. **Input-limit/stack residuals.** The manual does not publish
+   per-function byte costs ("some functions require three to 13
+   bytes") or this model's stack capacities, so template
+   functions (integral/sum/derivative) count as one byte here,
+   a hand-typed parenthesised long literal is undercounted like
+   an inserted constant, and the 24-level nesting limit is the
+   predecessor fx-991ES manual's command-stack size, not a
+   published fx-991ES PLUS figure. The numeric (10-level),
+   matrix (3) and vector (5) stacks are not simulated beyond
+   nesting depth. The cursor-shape change at 10 bytes remaining
+   is a host/render concern, not modelled in the engine.
+7. **Display/indicators.** Screen indicators, expression
+   scrolling, result continuation markers, contrast adjustment,
+   and OFF behaviour are host/render concerns outside the corpus;
+   only result text is pinned.
+8. **Editor/prompt residuals.** EQN coefficients restart entry
+   from the first coefficient instead of editing in place;
+   TABLE function re-entry and arrow-key editing inside prompts
+   are only partially reproduced. STAT/MATRIX/VECTOR grid-editor
+   behaviour beyond the corpus key sequences (scrolling windows,
+   insert/delete edge cases) is not exhaustively pinned.
+9. **Angle( extension.** `Angle(` remains evaluable as a
+   documented extension; it is not on the VECTOR menu and the
+   manual has no such function.
 
 ## How to promote a gap
 

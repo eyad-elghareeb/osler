@@ -440,7 +440,17 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
                 if chars.get(i) == Some(&'⁻') && chars.get(i + 1) == Some(&'¹') { i += 2; }
             }
             if start == i { i += 1; }
-            out.push(Tok::Ident(chars[start..i].iter().collect()));
+            let name: String = chars[start..i].iter().collect();
+            // Adjacent variables are implicit multiplication:
+            // AX in the manual's SOLVE example Y=AX^2+B is A x X,
+            // not a two-letter name.
+            if name.len() > 1 && name.chars().all(|c| "ABCDEFMXY".contains(c)) {
+                for c in name.chars() {
+                    out.push(Tok::Ident(c.to_string()));
+                }
+            } else {
+                out.push(Tok::Ident(name));
+            }
             continue;
         }
         out.push(Tok::Sym(c)); i += 1;
@@ -658,6 +668,7 @@ impl<'a> P<'a> {
             Some(Tok::Sym('(')) => { let v = self.expr()?; self.eat_sym(')'); Ok(v) }
             Some(Tok::Sym('√')) => {
                 let a = self.args()?;
+                if a.len() != 1 { return Err("Argument ERROR".into()); }
                 let v = a[0].scalar()?;
                 if !self.ctx.complex && v.im == 0.0 && v.re < 0.0 {
                     Err("Math ERROR".into())
@@ -667,7 +678,7 @@ impl<'a> P<'a> {
                     Ok(Value::Scalar(Cx::from_decimal(d.sqrt()?)))
                 } else { Ok(Value::Scalar(v.sqrt())) }
             }
-            Some(Tok::Sym('∛')) => { let a = self.args()?; Ok(Value::Scalar(Cx::r(a[0].scalar()?.re.cbrt()))) }
+            Some(Tok::Sym('∛')) => { let a = self.args()?; if a.len() != 1 { return Err("Argument ERROR".into()); } Ok(Value::Scalar(Cx::r(a[0].scalar()?.re.cbrt()))) }
             Some(Tok::Ident(name)) => self.ident(&name),
             _ => Err("Syntax ERROR".into()),
         }
@@ -710,6 +721,7 @@ impl<'a> P<'a> {
             let base = self.expr()?;
             self.expect_sym(']')?;
             let a = self.args()?;
+            if a.len() != 1 { return Err("Argument ERROR".into()); }
             let (base, x) = (real_scalar(&base)?, real_scalar(&a[0])?);
             if base <= 0.0 || base == 1.0 || x <= 0.0 { return Err("Math ERROR".into()); }
             return Ok(Value::Scalar(Cx::r(x.ln() / base.ln())));
@@ -721,7 +733,7 @@ impl<'a> P<'a> {
         // Matrix/vector functions take a non-scalar argument.
         match name {
             "det" | "Trn" | "Abs" if a.len() != 1 => {
-                return Err("Syntax ERROR".into());
+                return Err("Argument ERROR".into());
             }
             "det" => return match a.into_iter().next() {
                 Some(Value::Matrix(m)) => Ok(Value::Scalar(Cx::r(matrix_det(&m)?))),
@@ -751,7 +763,7 @@ impl<'a> P<'a> {
             // Mismatched dimensions are a Dimension ERROR; a zero
             // vector (or a non-vector argument) is a Math ERROR.
             "Angle" => {
-                if a.len() != 2 { return Err("Syntax ERROR".into()); }
+                if a.len() != 2 { return Err("Argument ERROR".into()); }
                 let mut it = a.into_iter();
                 return match (it.next(), it.next()) {
                     (Some(Value::Vector(u)), Some(Value::Vector(v))) => {
@@ -782,7 +794,7 @@ impl<'a> P<'a> {
         // than silently using its real part.
         match name {
             "arg" | "Conjg" => {
-                if a.len() != 1 { return Err("Syntax ERROR".into()); }
+                if a.len() != 1 { return Err("Argument ERROR".into()); }
                 let x = scalar_arg(0)?;
                 if name == "Conjg" {
                     return Ok(Value::Scalar(Cx::new(x.re, -x.im)));
@@ -791,8 +803,17 @@ impl<'a> P<'a> {
                 return Ok(Value::Scalar(Cx::r(ang.from_rad(x.arg()))));
             }
             "GCD" | "LCM" | "Pol" | "Rec" | "RanInt" | "RanInt#" => {
-                if a.len() != 2 { return Err("Syntax ERROR".into()); }
+                if a.len() != 2 { return Err("Argument ERROR".into()); }
                 for arg in &a { real_scalar(arg)?; }
+            }
+            // Every other named function takes exactly one argument;
+            // the manual reports a wrong argument count as an
+            // Argument ERROR (sin() / sin(1,2), GCD(1), ...).
+            "sin" | "cos" | "tan" | "asin" | "sin⁻¹" | "acos" | "cos⁻¹"
+            | "atan" | "tan⁻¹" | "sinh" | "cosh" | "tanh" | "asinh"
+            | "acosh" | "atanh" | "log" | "ln" | "Int" | "Intg" | "Rnd" => {
+                if a.len() != 1 { return Err("Argument ERROR".into()); }
+                real_scalar(&a[0])?;
             }
             _ => { if !a.is_empty() { real_scalar(&a[0])?; } }
         }
@@ -944,6 +965,28 @@ pub fn evaluate_value(text: &str, ctx: &Ctx) -> Result<Value, String> {
     let (text, _) = split_conversion(text);
     let toks = tokenize(text)?;
     if toks.is_empty() { return Err("Syntax ERROR".into()); }
+    // Stack capacity: the manual gives Stack ERROR when the
+    // numeric/command stack capacity is exceeded, without
+    // publishing the capacities for this model. The predecessor
+    // fx-991ES manual documents a 24-level command stack (10-level
+    // numeric stack); we model bracket/function nesting deeper
+    // than 24 levels, and unary-minus chains deeper than 24, as
+    // Stack ERROR. Flat expressions (1+1+1+...) do not nest and
+    // are bounded by the 99-byte input limit instead.
+    {
+        let mut depth = 0i32;
+        let mut max_depth = 0i32;
+        let mut unary_run = 0i32;
+        for tok in &toks {
+            match tok {
+                Tok::Sym('(') | Tok::Sym('[') => { depth += 1; max_depth = max_depth.max(depth); unary_run = 0; }
+                Tok::Sym(')') | Tok::Sym(']') => { depth -= 1; unary_run = 0; }
+                Tok::Sym('-') | Tok::Sym('−') => { unary_run += 1; if unary_run > 24 { return Err("Stack ERROR".into()); } }
+                _ => { unary_run = 0; }
+            }
+        }
+        if max_depth > 24 { return Err("Stack ERROR".into()); }
+    }
     let mut p = P { toks, pos: 0, ctx };
     let mut v = p.expr()?;
     if p.pos != p.toks.len() { return Err("Syntax ERROR".into()); }
