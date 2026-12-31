@@ -1697,12 +1697,19 @@ describe("plugin security hardening", () => {
 
   it("default-installed official plugins appear enabled and stay disabled once turned off", async () => {
     const state = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
-    for (const pluginId of ["osler.urworld", "osler.nbme", "osler.study-tracker"]) {
+    for (const pluginId of ["osler.urworld", "osler.study-tracker"]) {
       const install = state.body.installs.find((i: any) => i.pluginId === pluginId);
       expect(install?.effectiveEnabled).toBe(true);
     }
     await handlePluginRoutes(ctx("/v1/plugins/osler.urworld", { method: "PATCH", body: JSON.stringify({ enabled: false }) }));
+    // Legacy separate NBME install (pre-merge): reading state deletes it,
+    // and the one merged UrWorld plugin keeps its own disabled state.
+    await db().prepare(
+      `INSERT INTO plugin_installs (id, user_id, plugin_id, source_id, source_url, version, manifest_json, manifest_hash, permissions_json, settings_json, enabled, pending_json, installed_at, updated_at)
+       VALUES ('legacy-nbme', 'student-1', 'osler.nbme', 'official', 'osler://official-plugins', '1.0.0', '{}', 'x', '[]', '{}', 1, NULL, 0, 0)`,
+    ).run();
     const again = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins")));
     expect(again.body.installs.find((i: any) => i.pluginId === "osler.urworld").effectiveEnabled).toBe(false);
+    expect(again.body.installs.some((i: any) => i.pluginId === "osler.nbme")).toBe(false);
   });
 });

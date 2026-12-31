@@ -60,6 +60,10 @@ check(
   "router does not mount the standalone preview screen",
   !/NbmeScreen/.test(router),
 );
+check(
+  "NBME is not a separate plugin: no osler.nbme gate, no plugins/nbme folder",
+  !router.includes('"osler.nbme"') && !fs.existsSync("plugins/nbme"),
+);
 
 // ── Runner: theme prop, root class, in-player switch ───────────────────────
 const view = read("plugins/urworld/src/urworld-view.tsx");

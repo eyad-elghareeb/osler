@@ -75,8 +75,9 @@ export function UrWorldQuizRouter(props: Props) {
     ?? (settings.interfaceMode === "nbme" ? "nbme" : settings.interfaceMode);
   // Official exams always run the official (core) player.
   if (isExamAttempt) base = "osler";
+  // UrWorld and its NBME theme are ONE plugin (osler.urworld): disabling
+  // it falls back to the Osler player for both skins.
   else if ((base === "urworld" || base === "nbme") && !pluginOn("osler.urworld")) base = "osler";
-  else if (base === "nbme" && !pluginOn("osler.nbme")) base = "urworld";
   const runner = base === "urworld" || base === "nbme"
     ? <UrWorldQuizView {...props} theme={base} />
     : <QuizView {...props} />;

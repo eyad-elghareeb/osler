@@ -7,7 +7,7 @@ Settled with Eyad (2026-12-31):
   tutor/exam answer isolation, curriculum links) is the platform every
   player builds on. The core records; a player only renders.
 - **UrWorld is the first first-party player plugin** (`plugins/urworld/`),
-  **NBME is its theme in its own folder** (`plugins/nbme/`), and
+  **NBME is a theme inside that same plugin** (one plugin, not two), and
   **Study tracker is a plugin** (`plugins/study-tracker/`) whose data
   lives in the plugin and which reads student progress (`progress.read`).
 - **Curriculum + QBank stay core**, linking questions, videos, library
@@ -31,8 +31,9 @@ Settled with Eyad (2026-12-31):
 - `src/components/osler/qbank/urworld/*` → `plugins/urworld/src/`
 - `src/components/osler/study-tracker/*` + `src/lib/osler/tracker/*`
   → `plugins/study-tracker/src/` (+ `src/lib/`)
-- NBME theme identity → `plugins/nbme/` (rendering stays a theme of the
-  UrWorld runner, `interfaceMode: "nbme"`)
+- NBME rendering stays a theme of the UrWorld runner
+  (`interfaceMode: "nbme"`, same `osler.urworld` plugin; the legacy
+  `osler.nbme` install row is deleted on read)
 
 Host mount points import from `@plugins/<name>/src/...` only. The sync
 transport that carries tracker records stays core infrastructure (the
