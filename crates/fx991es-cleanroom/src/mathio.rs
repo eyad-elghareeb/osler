@@ -39,6 +39,8 @@ enum Ast {
         index: Option<Box<Ast>>,
         body: Box<Ast>,
         op: usize,
+        /// Byte position of the closing `)` when one was typed.
+        close: Option<usize>,
     },
     Sup {
         base: Box<Ast>,
@@ -48,6 +50,8 @@ enum Ast {
     Sub {
         base: Box<Ast>,
         sub: Box<Ast>,
+        /// Byte position of the closing `]` of a `log_[base]` slot.
+        close: Option<usize>,
     },
     Paren {
         body: Box<Ast>,
@@ -146,6 +150,15 @@ impl Parser {
 
     fn parse_equation(&mut self) -> Ast {
         let mut items = vec![self.parse_sum()];
+        // CMPLX conversion command at the end of a calculation.
+        for suffix in ["▶r∠θ", "▶a+bi"] {
+            if self.rest_starts(suffix) {
+                let start = self.byte_pos();
+                for _ in suffix.chars() { self.bump(); }
+                items.push(Ast::Text(suffix.into(), (start, start + suffix.len())));
+                break;
+            }
+        }
         loop {
             self.skip_spaces();
             match self.peek() {
@@ -422,11 +435,12 @@ impl Parser {
                 let index =
                     (c == '∛').then(|| Box::new(Ast::Text("3".into(), (b, b + c.len_utf8()))));
                 self.skip_spaces();
+                let mut close = None;
                 let body = if self.peek() == Some('(') {
                     self.bump();
                     let inner = self.parse_args();
                     self.skip_spaces();
-                    self.eat(')');
+                    close = self.eat(')');
                     inner
                 } else if self.starts_atom() {
                     // Exact-result form `√3` with no parentheses.
@@ -438,6 +452,7 @@ impl Parser {
                     index,
                     body: Box::new(body),
                     op: b,
+                    close,
                 }
             }
             '∫' | 'Σ' | '∏' => {
@@ -486,10 +501,11 @@ impl Parser {
             self.eat('[');
             let base = self.parse_args();
             self.skip_spaces();
-            self.eat(']');
+            let close = self.eat(']');
             let with_sub = Ast::Sub {
                 base: Box::new(base_ast),
                 sub: Box::new(base),
+                close,
             };
             self.skip_spaces();
             if self.peek() == Some('(') {
@@ -548,6 +564,115 @@ fn parse_exact(s: &str) -> Option<Ast> {
     }
 }
 
+/* ── Template slots (editor navigation) ──────────────────────────────── */
+
+/// One editable box of a MathIO template, as byte ranges in the flat
+/// expression string. `start..end` is the box contents (empty for a
+/// placeholder box); `outer_start..outer_end` is the whole template
+/// (`1/2`, `2^3`, `√(9`, `log_[2]`, `(1+2)`), which is what an
+/// exit-then-type grouping wrap has to parenthesise. `op` is the byte
+/// position of the `/` or `^` that formed the template, when there is
+/// one; `close` is the typed closing delimiter (`)` / `]`), if any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotKind {
+    FracNum,
+    FracDen,
+    Exponent,
+    LogBase,
+    RootBody,
+    Arg,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slot {
+    pub kind: SlotKind,
+    pub start: usize,
+    pub end: usize,
+    pub outer_start: usize,
+    pub outer_end: usize,
+    pub op: Option<usize>,
+    pub close: Option<usize>,
+}
+
+fn ast_span(ast: &Ast) -> Span {
+    match ast {
+        Ast::Text(_, span) => *span,
+        Ast::Row(items) => match (items.first(), items.last()) {
+            (Some(first), Some(last)) => (ast_span(first).0, ast_span(last).1),
+            _ => (0, 0),
+        },
+        Ast::Frac { num, den, .. } => (ast_span(num).0, ast_span(den).1),
+        Ast::Root { body, op, close, .. } => {
+            (*op, close.map_or(ast_span(body).1, |c| c + 1))
+        }
+        Ast::Sup { base, exp, .. } => (ast_span(base).0, ast_span(exp).1),
+        Ast::Sub { base, sub, close } => {
+            (ast_span(base).0, close.map_or(ast_span(sub).1, |c| c + 1))
+        }
+        Ast::Paren { body, open, close } => {
+            (*open, close.map_or(ast_span(body).1, |c| c + 1))
+        }
+        Ast::Placeholder(pos) => (*pos, *pos),
+    }
+}
+
+fn collect_slots(ast: &Ast, out: &mut Vec<Slot>) {
+    match ast {
+        Ast::Row(items) => items.iter().for_each(|item| collect_slots(item, out)),
+        Ast::Frac { num, den, ops } => {
+            let (outer_start, outer_end) = ast_span(ast);
+            let op = ops.last().copied();
+            let (start, end) = ast_span(num);
+            out.push(Slot { kind: SlotKind::FracNum, start, end, outer_start, outer_end, op, close: None });
+            let (start, end) = ast_span(den);
+            out.push(Slot { kind: SlotKind::FracDen, start, end, outer_start, outer_end, op, close: None });
+            collect_slots(num, out);
+            collect_slots(den, out);
+        }
+        Ast::Sup { base, exp, op } => {
+            // Only a typed `^` is an editable exponent box; `²`/`³`
+            // and the `-1` of `sin⁻¹` are fixed postfixes.
+            if op.is_some() {
+                let (outer_start, outer_end) = ast_span(ast);
+                let (start, end) = ast_span(exp);
+                out.push(Slot { kind: SlotKind::Exponent, start, end, outer_start, outer_end, op: *op, close: None });
+            }
+            collect_slots(base, out);
+            collect_slots(exp, out);
+        }
+        Ast::Sub { sub, close, .. } => {
+            let (outer_start, outer_end) = ast_span(ast);
+            let (start, end) = ast_span(sub);
+            out.push(Slot { kind: SlotKind::LogBase, start, end, outer_start, outer_end, op: None, close: *close });
+            collect_slots(sub, out);
+        }
+        Ast::Root { body, op, close, .. } => {
+            let (outer_start, outer_end) = ast_span(ast);
+            let (start, end) = ast_span(body);
+            out.push(Slot { kind: SlotKind::RootBody, start, end, outer_start, outer_end, op: Some(*op), close: *close });
+            collect_slots(body, out);
+        }
+        Ast::Paren { body, open, close } => {
+            let (outer_start, outer_end) = ast_span(ast);
+            let (start, end) = ast_span(body);
+            out.push(Slot { kind: SlotKind::Arg, start, end, outer_start, outer_end, op: Some(*open), close: *close });
+            collect_slots(body, out);
+        }
+        Ast::Text(..) | Ast::Placeholder(_) => {}
+    }
+}
+
+/// Every template box in a typed expression, outermost first. An
+/// expression that does not parse as templates has no boxes; the
+/// editor then falls back to plain character movement.
+pub fn template_slots(expr: &str) -> Vec<Slot> {
+    let mut out = Vec::new();
+    if let Some(ast) = parse_expr(expr) {
+        collect_slots(&ast, &mut out);
+    }
+    out
+}
+
 /* ── Layout ──────────────────────────────────────────────────────────── */
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -598,6 +723,8 @@ enum LNode {
         num: Box<Layout>,
         den: Box<Layout>,
         ops: Vec<usize>,
+        /// Byte span of the whole fraction, for an exited cursor.
+        span: Span,
     },
     Root {
         index: Option<Box<Layout>>,
@@ -610,6 +737,8 @@ enum LNode {
         exp: Box<Layout>,
         shift: i32,
         op: Option<usize>,
+        /// Byte span of the whole power, for an exited cursor.
+        span: Span,
     },
     Sub {
         base: Box<Layout>,
@@ -665,6 +794,7 @@ fn layout(ast: &Ast, size: Size) -> Layout {
             }
         }
         Ast::Frac { num, den, ops } => {
+            let span = (ast_span(num).0, ast_span(den).1);
             let num = layout(num, Size::Small);
             let den = layout(den, Size::Small);
             let w = num.w.max(den.w) + 2;
@@ -678,10 +808,11 @@ fn layout(ast: &Ast, size: Size) -> Layout {
                     num: Box::new(num),
                     den: Box::new(den),
                     ops: ops.clone(),
+                    span,
                 },
             }
         }
-        Ast::Root { index, body, op } => {
+        Ast::Root { index, body, op, .. } => {
             let body = layout(body, size);
             let index = index.as_ref().map(|i| Box::new(layout(i, Size::Small)));
             let sign_w = if index.is_some() { 8 } else { 6 };
@@ -698,6 +829,7 @@ fn layout(ast: &Ast, size: Size) -> Layout {
             }
         }
         Ast::Sup { base, exp, op } => {
+            let span = (ast_span(base).0, ast_span(exp).1);
             let base = layout(base, size);
             let exp = layout(exp, Size::Small);
             // Exponent bottom sits on the base axis; the base shifts down
@@ -712,10 +844,11 @@ fn layout(ast: &Ast, size: Size) -> Layout {
                     exp: Box::new(exp),
                     shift,
                     op: *op,
+                    span,
                 },
             }
         }
-        Ast::Sub { base, sub } => {
+        Ast::Sub { base, sub, .. } => {
             let base = layout(base, size);
             let sub = layout(sub, Size::Small);
             Layout {
@@ -804,6 +937,11 @@ fn draw(
     x: i32,
     y: i32,
     cursor: Option<usize>,
+    // Outer spans of templates the cursor has exited with ▶/▼ while
+    // staying at the same byte position. The outermost exited
+    // template claims the cursor at its baseline, after the box,
+    // instead of the innermost slot claiming it inside the box.
+    cursor_exited: &[(usize, usize)],
     cursor_rect: &mut Option<Rect>,
 ) {
     match &lay.node {
@@ -854,23 +992,28 @@ fn draw(
                     cx,
                     y + lay.axis - child.axis,
                     cursor,
+                    cursor_exited,
                     cursor_rect,
                 );
                 cx += child.w;
             }
         }
-        LNode::Frac { num, den, ops } => {
+        LNode::Frac { num, den, ops, span } => {
+            if cursor == Some(span.1) && cursor_exited.contains(span) {
+                claim_cursor(cursor_rect, (x + lay.w + 1, y + lay.axis - 3, 5, 7));
+            }
             let bar_y = y + lay.axis;
             for bx in x..x + lay.w {
                 plot(screen, bx, bar_y, false);
             }
-            draw(num, screen, x + (lay.w - num.w) / 2, y, cursor, cursor_rect);
+            draw(num, screen, x + (lay.w - num.w) / 2, y, cursor, cursor_exited, cursor_rect);
             draw(
                 den,
                 screen,
                 x + (lay.w - den.w) / 2,
                 bar_y + 1,
                 cursor,
+                cursor_exited,
                 cursor_rect,
             );
             if let Some(cur) = cursor {
@@ -897,9 +1040,9 @@ fn draw(
             }
             plot(screen, x + lay.w - 1, y + 1, false);
             if let Some(index) = index {
-                draw(index, screen, x, y, cursor, cursor_rect);
+                draw(index, screen, x, y, cursor, cursor_exited, cursor_rect);
             }
-            draw(body, screen, x + sign_w, y + 2, cursor, cursor_rect);
+            draw(body, screen, x + sign_w, y + 2, cursor, cursor_exited, cursor_rect);
             if let Some(cur) = cursor {
                 if cur == *op {
                     claim_cursor(cursor_rect, (x, y, *sign_w, lay.h));
@@ -911,11 +1054,15 @@ fn draw(
             exp,
             shift,
             op,
+            span,
         } => {
-            draw(base, screen, x, y + shift, cursor, cursor_rect);
+            if cursor == Some(span.1) && cursor_exited.contains(span) {
+                claim_cursor(cursor_rect, (x + lay.w + 1, y + shift, 5, 7));
+            }
+            draw(base, screen, x, y + shift, cursor, cursor_exited, cursor_rect);
             let exp_x = x + base.w + 1;
             let exp_y = y + shift + base.axis - exp.h + 1;
-            draw(exp, screen, exp_x, exp_y, cursor, cursor_rect);
+            draw(exp, screen, exp_x, exp_y, cursor, cursor_exited, cursor_rect);
             if let (Some(cur), Some(op)) = (cursor, op) {
                 if cur == *op {
                     claim_cursor(cursor_rect, (exp_x, exp_y, exp.w.max(3), exp.h));
@@ -923,13 +1070,14 @@ fn draw(
             }
         }
         LNode::Sub { base, sub } => {
-            draw(base, screen, x, y, cursor, cursor_rect);
+            draw(base, screen, x, y, cursor, cursor_exited, cursor_rect);
             draw(
                 sub,
                 screen,
                 x + base.w + 1,
                 y + base.axis + 1,
                 cursor,
+                cursor_exited,
                 cursor_rect,
             );
         }
@@ -940,7 +1088,7 @@ fn draw(
             close,
         } => {
             draw_bracket(screen, x, y, lay.h, true);
-            draw(body, screen, x + 3, y, cursor, cursor_rect);
+            draw(body, screen, x + 3, y, cursor, cursor_exited, cursor_rect);
             if *closed {
                 draw_bracket(screen, x + 3 + body.w, y, lay.h, false);
             }
@@ -993,6 +1141,8 @@ pub fn try_render(
     screen: &mut [u8; 512],
     expr: &str,
     cursor: Option<usize>,
+    // Outer spans of templates exited at the cursor (see `draw`).
+    cursor_exited: &[(usize, usize)],
     result: Option<(&str, bool)>, // (text, is_exact)
 ) -> bool {
     let Some(expr_ast) = parse_expr(expr) else {
@@ -1035,7 +1185,7 @@ pub fn try_render(
     // than-LCD expression scrolls to keep the cursor visible.
     let mut scratch = [0u8; 512];
     let mut cursor_rect = None;
-    draw(&expr_lay, &mut scratch, 0, expr_y, cursor, &mut cursor_rect);
+    draw(&expr_lay, &mut scratch, 0, expr_y, cursor, cursor_exited, &mut cursor_rect);
     let expr_x = if expr_lay.w <= LCD_W {
         0
     } else if let Some((cx, _, cw, _)) = cursor_rect {
@@ -1048,10 +1198,10 @@ pub fn try_render(
     };
 
     let mut cursor_rect = None;
-    draw(&expr_lay, screen, expr_x, expr_y, cursor, &mut cursor_rect);
+    draw(&expr_lay, screen, expr_x, expr_y, cursor, cursor_exited, &mut cursor_rect);
     if let Some(r) = &result_lay {
         let mut none = None;
-        draw(r, screen, LCD_W - r.w, result_y, None, &mut none);
+        draw(r, screen, LCD_W - r.w, result_y, None, &[], &mut none);
     }
     if let Some((cx, cy, cw, ch)) = cursor_rect {
         for py in cy..cy + ch {
@@ -1073,7 +1223,7 @@ mod tests {
     fn frame(expr: &str, cursor: Option<usize>, result: Option<(&str, bool)>) -> [u8; 512] {
         let mut screen = [0u8; 512];
         assert!(
-            try_render(&mut screen, expr, cursor, result),
+            try_render(&mut screen, expr, cursor, &[], result),
             "render {expr}"
         );
         screen
@@ -1215,6 +1365,7 @@ mod tests {
             &mut s,
             "1/(2/(3/4))",
             None,
+            &[],
             Some(("1/2", true))
         ));
         assert!(
@@ -1222,7 +1373,7 @@ mod tests {
             "fallback leaves screen untouched"
         );
         // Unparseable leftover.
-        assert!(!try_render(&mut s, "1+)", None, None));
+        assert!(!try_render(&mut s, "1+)", None, &[], None));
     }
 
     #[test]
@@ -1252,5 +1403,34 @@ mod tests {
             let s = frame(expr, Some(expr.len()), result);
             println!("== {expr} -> {result:?}\n{}", dump(&s));
         }
+    }
+    #[test]
+    fn template_slots_report_boxes() {
+        let slots = template_slots("1/2^3");
+        let den = slots.iter().find(|s| s.kind == SlotKind::FracDen).unwrap();
+        assert_eq!((den.start, den.end, den.outer_start, den.outer_end), (2, 5, 0, 5));
+        let exp = slots.iter().find(|s| s.kind == SlotKind::Exponent).unwrap();
+        assert_eq!((exp.start, exp.end, exp.outer_start, exp.outer_end, exp.op), (4, 5, 2, 5, Some(3)));
+        // Empty boxes are slots too; fixed postfixes are not.
+        let slots = template_slots("log_[");
+        assert_eq!(slots.len(), 1);
+        assert_eq!(slots[0].kind, SlotKind::LogBase);
+        assert_eq!((slots[0].start, slots[0].end), (5, 5));
+        assert!(template_slots("3²").is_empty());
+        assert!(template_slots("1+)").is_empty());
+    }
+
+    #[test]
+    fn exited_template_cursor_sits_at_baseline() {
+        // Cursor inside the denominator inverts the denominator cell;
+        // after exiting the fraction it inverts a baseline cell to
+        // the right of the fraction instead.
+        let inside = frame("1/2", Some(3), None);
+        let mut screen = [0u8; 512];
+        assert!(try_render(&mut screen, "1/2", Some(3), &[(0, 3)], None));
+        assert_ne!(inside, screen);
+        // Fraction is 5px wide at x=0 (bar row y=6 in the frame);
+        // the exited cursor cell starts just right of it.
+        assert!(px(&screen, 6, 3), "baseline cursor:\n{}", dump(&screen));
     }
 }

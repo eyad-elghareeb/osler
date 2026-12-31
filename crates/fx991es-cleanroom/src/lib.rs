@@ -406,7 +406,7 @@ mod stat_key_tests {
         assert_eq!(stat_token(&mut c, &[5, 1]), "1");
         // Changing to 1-VAR clears it: x̄ has no data to work on.
         press(&mut c, &[71, d(3), d(1), 96]);
-        assert_eq!(stat_token(&mut c, &[4, 2]), "x\u{304}");
+        assert_eq!(stat_token(&mut c, &[4, 2]), "Math ERROR"); // no data: error screen, not the token
     }
 
     #[test]
