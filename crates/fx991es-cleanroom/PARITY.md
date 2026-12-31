@@ -1361,3 +1361,36 @@ cursor-only intermediate diffs. Manual corpus gains the capture
 case and the wrap variants; frame corpus stays 665/665 exact.
 WASM rebuilt and served under its content-hashed name
 (sha256 21576fc39bf2…).
+
+## DEL / template / function before a fraction (2026-12-31)
+
+Side-by-side black-box trace (same keypresses, clean-room WASM
+left, ROM harness right) at the two distinct positions around a
+leading `1/2`: before the whole template (▶ wrap) and at its
+numerator start (one more ▶). Corrections to the section above:
+DEL at either position deletes the template and joins numerator
+and denominator (`12`, not `1+2`); the manual-corpus case now
+records `12`. Before the whole fraction, a root opens an empty
+template factor (`√□×1/2`; filled `√9×1/2 = 3/2`, empty is a
+Syntax ERROR) and `^` opens an empty base box with the fraction
+as exponent (`□^(1/2)`; `9` fills the base, `9^(1/2) = 3`),
+while a function or `(` captures the fraction as its argument
+(`sin(1/2)`). At the numerator start, root/function/`(` open
+empty templates inside the numerator (`√□1/2`, `sin(□)1/2`,
+drawn without the closing bracket until filled) and `^` opens
+an empty base there (`□^1/2`; `9` gives `9^1/2 = 9/2`); the
+existing numerator following a closed template is a Syntax
+ERROR on `=`, as is any literal `)` immediately followed by a
+digit (`sin(30)2`), while an exited fraction followed by a
+digit stays implicit multiplication. `)` pressed before the
+closing paren of the box the cursor is in exits that box
+instead of inserting a second `)`. Expanded side-by-side sheet:
+59 sequences (both positions × DEL/root/function/fraction/
+power/square/log/paren/integral/mixed/ALPHA-fraction/operator/
+digit, plus boot/mode/setup/fraction-add/template-add/root/
+power/STAT/EQN); semantic finals exact, remaining dot diffs
+are cursor blink/claim boxes and the known integral/ALPHA-
+fraction-in-a-slot rendering. Frame corpus stays 665/665
+exact; manual corpus gains the DEL/template/function cases.
+WASM rebuilt and served under its content-hashed name
+(sha256 3701318881bf…).

@@ -447,7 +447,7 @@ impl Parser {
                 c.is_ascii_digit()
                     || c == '.'
                     || c == LITERAL_CLOSE
-                    || matches!(c, '(' | GROUP_OPEN | '√' | '∛' | '∫' | 'Σ' | '∏' | '²' | '³' | '‾' | '▶' | ALPHA_FRAC)
+                    || matches!(c, '(' | GROUP_OPEN | '√' | '∛' | '∫' | 'Σ' | '∏' | '²' | '³' | '‾' | '▶' | '^' | ALPHA_FRAC)
                     || c.is_alphabetic()
                     || matches!(c, 'π' | 'θ' | 'Δ' | 'µ' | 'α' | 'λ' | 'γ' | 'ε' | 'Φ' | 'ħ' | 'σ' | '°' | 'ℓ')
             }
@@ -516,6 +516,20 @@ impl Parser {
     }
 
     fn parse_power(&mut self) -> Ast {
+        // `^` typed before existing content (before a whole
+        // fraction, or at a fraction slot's start) opens an
+        // empty base box whose exponent is what follows
+        // (`□^(1/2)`, `□^1/2`); the editor keeps the cursor
+        // before the `^` so a digit fills the base.
+        if self.peek() == Some('^') {
+            let (op, _) = self.bump().unwrap();
+            let exp = self.parse_exponent();
+            return Ast::Sup {
+                base: Box::new(Ast::Placeholder(op)),
+                exp: Box::new(exp),
+                op: Some(op),
+            };
+        }
         let base = self.parse_postfix();
         self.skip_spaces();
         // Index-first root template: `2√[8]` / `2√[8` — the typed
@@ -1613,11 +1627,14 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
                 }
             }
             let span = (ast_span(base).0, ast_span(exp).1);
+            let exp_is_frac = matches!(&**exp, Ast::Frac { .. });
             let base = layout(base, size, sci_result);
             let exp = layout(exp, Size::Small, sci_result);
             // Exponent occupies the top rows; the base drops two rows
-            // below the plain entry line.
-            let shift = 2;
+            // below the plain entry line. A fraction exponent is
+            // tall, so the base drops further (`□^(1/2)` typed
+            // before a whole fraction, black-box measured).
+            let shift = if exp_is_frac && size == Size::Full { 5 } else { 2 };
             Layout {
                 w: base.w + 2 + exp.w,
                 h: (shift + base.h).max(exp.h),
@@ -1645,14 +1662,19 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             }
         }
         Ast::Paren { body, open, close } => {
+            // An empty argument shows no closing bracket, only
+            // the cursor in the box (`sin(□)1/2` at a numerator
+            // start draws `sin(` then the following numerator);
+            // the bracket appears once the box is filled.
+            let empty = matches!(&**body, Ast::Text(t, _) if t.is_empty());
             let body = layout(body, size, sci_result);
             Layout {
-                w: body.w + 6 + if close.is_some() { 6 } else { 0 },
+                w: body.w + 6 + if close.is_some() && !empty { 6 } else { 0 },
                 h: body.h,
                 axis: body.axis,
                 node: LNode::Paren {
                     body: Box::new(body),
-                    closed: close.is_some(),
+                    closed: close.is_some() && !empty,
                     open: *open,
                     close: *close,
                 },

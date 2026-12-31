@@ -1025,21 +1025,88 @@ impl Calc {
                         outer_start += 1;
                     }
                     self.cursor = outer_start - 1; // before the group
-                    self.expr.insert_str(self.cursor, text);
-                    self.cursor += text.len();
+                    // A root typed before the whole fraction is an
+                    // empty template factor (`√□×1/2`, Syntax ERROR
+                    // until filled), not a radicand capturing the
+                    // fraction. A function/`(` does capture it as
+                    // its argument. `^` opens an empty base box
+                    // whose exponent is the fraction (`□^(1/2)`);
+                    // the cursor stays in that base box, before
+                    // the `^`, so a digit typed next fills it.
+                    let root = matches!(text, "√(" | "∛(");
+                    let inserted = if root {
+                        format!("{text})")
+                    } else {
+                        text.to_string()
+                    };
+                    self.expr.insert_str(self.cursor, &inserted);
+                    self.cursor += if root {
+                        text.len()
+                    } else if text == "^" {
+                        0
+                    } else {
+                        inserted.len()
+                    };
                     // A function/root/calculus template typed here
                     // takes the cursor into its own box; anything
                     // else leaves it before the fraction.
                     let first = text.chars().next().unwrap_or(' ');
                     if !(first.is_alphabetic()
-                        || matches!(first, '√' | '∛' | '∫' | 'Σ'))
+                        || matches!(first, '√' | '∛' | '∫' | 'Σ' | '(' | '^')
+                        || text == ALPHA_FRAC.to_string())
                     {
-                        self.before_fraction = Some(outer_start + text.len());
+                        self.before_fraction = Some(outer_start + inserted.len());
                     }
                     self.exited.clear();
                     self.hist_pos = None;
                     return;
                 }
+            }
+        }
+        // `)` with the cursor immediately before the closing
+        // paren of the box it is in exits that box instead of
+        // inserting a second `)` — the closed empty template
+        // opened at a fraction slot's start (`sin(□)1/2`, filled
+        // then `)` lands after it, as on the device).
+        if text == ")" && self.result.is_none() && self.math_io
+            && self.expr[self.cursor..].starts_with(')')
+            && self.slots_at_cursor().into_iter().next()
+                .is_some_and(|s| s.kind == SlotKind::Arg && s.end == self.cursor)
+        {
+            self.cursor += 1;
+            self.exited.clear();
+            self.hist_pos = None;
+            return;
+        }
+        // At the start of a fraction slot with content already
+        // there, a root/function/`(` opens its own empty template
+        // inside the slot (`√□1/2`, `sin(□)1/2`): it does not
+        // capture the slot content the way the same key does
+        // before the whole fraction (`sin(1/2`). `^` likewise
+        // opens an empty base box in the slot (`□^1/2`), cursor
+        // in the base so the next digit fills it. Black-box
+        // verified against the ROM harness, both positions.
+        if self.result.is_none() && self.math_io && self.exited.is_empty() {
+            let slot_start = self.slots_at_cursor().into_iter().next().is_some_and(|s| {
+                matches!(s.kind, SlotKind::FracNum | SlotKind::FracDen)
+                    && self.cursor == s.start
+                    && s.start < s.end
+            });
+            let root = matches!(text, "√(" | "∛(");
+            let function = text.ends_with('(')
+                && text.chars().next().is_some_and(|c| c.is_alphabetic());
+            if slot_start && (root || function || text == "(" || text == "^") {
+                self.pending_stmts.clear();
+                let inserted = if root || function || text == "(" {
+                    format!("{text})")
+                } else {
+                    text.to_string()
+                };
+                self.expr.insert_str(self.cursor, &inserted);
+                self.cursor += if text == "^" { 0 } else { text.len() };
+                self.exited.clear();
+                self.hist_pos = None;
+                return;
             }
         }
         // A `)` typed inside a radical box is a literal glyph in
@@ -1331,25 +1398,25 @@ impl Calc {
     }
 
     fn backspace(&mut self) {
-        // DEL before a leading fraction deletes the template
-        // itself, joining numerator and denominator with `+`
-        // (`1/2` before-template DEL is `1+2`, black-box verified).
+        // DEL at the start of a leading fraction — before the
+        // whole template or at its numerator start, the two
+        // positions ▶ wrap / ▶ enter land on — deletes the
+        // template itself, joining numerator and denominator
+        // (`1/2` DEL is `12`, black-box verified; an earlier
+        // `1+2` reading was wrong).
         if self.cursor == 0 {
-            if let Some(outer_start) = self.before_fraction.take() {
-                self.before_fraction_den = false;
-                if outer_start == 0 {
-                    if let Some(slot) = template_slots(&self.expr).into_iter().find(|s| {
-                        s.kind == SlotKind::FracNum
-                            && s.outer_start == 0
-                            && s.outer_end == self.expr.len()
-                    }) {
-                        if let Some(op) = slot.op {
-                            self.expr.replace_range(op..op + 1, "+");
-                            self.exited.clear();
-                            self.hist_pos = None;
-                            return;
-                        }
-                    }
+            self.before_fraction = None;
+            self.before_fraction_den = false;
+            if let Some(slot) = template_slots(&self.expr).into_iter().find(|s| {
+                s.kind == SlotKind::FracNum
+                    && s.outer_start == 0
+                    && s.outer_end == self.expr.len()
+            }) {
+                if let Some(op) = slot.op {
+                    self.expr.remove(op);
+                    self.exited.clear();
+                    self.hist_pos = None;
+                    return;
                 }
             }
             self.exited.clear();
@@ -5418,7 +5485,7 @@ impl Calc {
                         && s.start <= outer_start
                         && outer_start < s.end
                 });
-                (outer_start, if nested { 6 } else { 9 }, self.before_fraction_den)
+                (outer_start, if nested || outer_start > 0 { 6 } else { 9 }, self.before_fraction_den)
             });
             if crate::mathio::try_render_recurring(
                 &mut screen,
