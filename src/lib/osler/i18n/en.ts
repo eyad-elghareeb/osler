@@ -3227,6 +3227,7 @@ export const en = {
     "sciCalc.float": "Floating calculator",
     "sciCalc.close": "Close calculator",
     "sciCalc.copy": "Copy result",
+    "sciCalc.shiftEqualsCopy": "= — SHIFT+= copies the result",
     "sciCalc.copied": "Result copied",
     "sciCalc.copyFailed": "Nothing to copy yet — calculate something first",
     "sciCalc.insertNote": "Insert into note",

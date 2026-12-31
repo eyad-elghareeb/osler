@@ -322,9 +322,19 @@ export class CalculatorDisplayStabilizer {
     this.toggleStreak.fill(0);
   }
 
-  update(raw: Uint8Array, now: number): void {
-    const HOLD_MS = 70;
-    const TOGGLE_WINDOW_MS = 150;
+  /**
+   * Present one raw frame; returns whether the presented frame
+   * changed, so the clock can skip emitting (and the surfaces skip
+   * repainting the whole LCD) on the ~60fps ticks where only the
+   * cursor's raw phase moved. The cursor itself is held through its
+   * rapid off-phases for HOLD_MS — long enough to read as a steady
+   * cursor at 32x instead of strobing, short enough that a genuine
+   * erase still lands within a frame or two of the hold expiring.
+   */
+  update(raw: Uint8Array, now: number): boolean {
+    const HOLD_MS = 140;
+    const TOGGLE_WINDOW_MS = 200;
+    let changed = false;
     for (let i = 0; i < 512; i += 1) {
       if (raw[i] === this.prevRaw[i] && raw[i] === this.disp[i]) {
         if (raw[i]) {
@@ -346,6 +356,7 @@ export class CalculatorDisplayStabilizer {
           this.lastToggleAt[index] = now;
         }
         if (rawOn) {
+          if ((this.disp[i] & mask) === 0) changed = true;
           this.disp[i] |= mask;
           this.holdUntil[index] = now + HOLD_MS;
         } else if (
@@ -353,10 +364,12 @@ export class CalculatorDisplayStabilizer {
           !(this.toggleStreak[index] >= 3 && now <= this.holdUntil[index])
         ) {
           this.disp[i] &= ~mask;
+          changed = true;
         }
       }
     }
     this.prevRaw.set(raw.subarray(0, 512));
+    return changed;
   }
 }
 
@@ -627,9 +640,9 @@ class CalculatorEngine {
   // Present raw VRAM through the double buffer (see
   // CalculatorDisplayStabilizer): wholesale frame switches swap
   // directly, only the rapidly toggling cursor is held steady.
-  private stabilize(now: number): void {
-    if (!this.ex) return;
-    this.stabilizer.update(this.screenView(), now);
+  private stabilize(now: number): boolean {
+    if (!this.ex) return false;
+    return this.stabilizer.update(this.screenView(), now);
   }
 
   /** A WASM trap bricks the instance; surface error, retry rebuilds. */
@@ -649,6 +662,7 @@ class CalculatorEngine {
       const dt = Math.min(now - this.last, 120);
       this.last = now;
       if (this.state !== "ready" || !this.ex) return;
+      let frameChanged = false;
       if (this.mode === "rom") {
         this.acc += (dt * BASE_IPS * this.speed) / 1000;
         let budget = Math.floor(this.acc);
@@ -664,7 +678,7 @@ class CalculatorEngine {
             return;
           }
           this.instructions += slice;
-          this.stabilize(now);
+          if (this.stabilize(now)) frameChanged = true;
           budget -= slice;
           if (performance.now() > deadline) {
             this.acc = 0;
@@ -687,9 +701,12 @@ class CalculatorEngine {
           }
           this.instructions += budget;
         }
-        this.stabilize(now);
+        frameChanged = this.stabilize(now);
       }
-      this.emit();
+      // Only repaint when the presented frame actually changed: a
+      // static screen (or a cursor in its held phase) costs no
+      // canvas work at all instead of a full LCD repaint per rAF.
+      if (frameChanged) this.emit();
     };
     this.raf = requestAnimationFrame(frame);
   }
