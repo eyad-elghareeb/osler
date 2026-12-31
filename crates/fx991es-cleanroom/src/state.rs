@@ -314,25 +314,39 @@ impl Calc {
         self.format_cx_form(v, polar)
     }
     fn format_cx_form(&self, v: Cx, polar: bool) -> String {
+        // Format from the stored 15-digit decimal components when
+        // the value has them, so display rounding is half-up on
+        // the BCD value (2.675i under Fix2 is 2.68i) and never on
+        // the binary approximation of a component.
+        let fmt = |x: f64, dec: Option<crate::decimal::Decimal15>| match dec {
+            Some(d) => d.format_display(self.fix, self.sci, self.norm2, 0),
+            None => format_value(x, self.fix, self.sci, self.norm2, 0),
+        };
         if polar {
-            let r = v.abs();
-            // θ in (-180, 180] degrees, converted to the angle unit.
-            let theta = if r < 1e-12 { 0.0 } else { self.angle.from_rad(v.im.atan2(v.re)) };
+            // r is the decimal hypotenuse when available; \u{3b8} in
+            // (-180, 180] degrees, converted to the angle unit.
+            let r_text = match v.abs_decimal() {
+                Some(d) => d.format_display(self.fix, self.sci, self.norm2, 0),
+                None => format_value(v.abs(), self.fix, self.sci, self.norm2, 0),
+            };
+            let theta = if v.abs() < 1e-12 { 0.0 } else { self.angle.from_rad(v.im.atan2(v.re)) };
             let theta = if theta == 0.0 { 0.0 } else { theta };
-            return format!("{}∠{}",
-                format_value(r, self.fix, self.sci, self.norm2, 0),
+            return format!("{}\u{2220}{}", r_text,
                 format_value(theta, self.fix, self.sci, self.norm2, 0));
         }
         if v.im.abs() < 1e-12 {
-            return format_value(v.re, self.fix, self.sci, self.norm2, self.eng);
+            return match v.decimal() {
+                Some(d) => d.format_display(self.fix, self.sci, self.norm2, self.eng),
+                None => format_value(v.re, self.fix, self.sci, self.norm2, self.eng),
+            };
         }
-        let re = format_value(v.re, self.fix, self.sci, self.norm2, 0);
+        let re = fmt(v.re, v.dec);
         // A unit imaginary coefficient is written as plain `i`
         // (2+i, -i), except under Fix/Sci where digits are explicit.
         let im = if (v.im.abs() - 1.0).abs() < 1e-12 && self.fix.is_none() && self.sci.is_none() {
             String::new()
         } else {
-            format_value(v.im.abs(), self.fix, self.sci, self.norm2, 0)
+            fmt(v.im.abs(), v.dec_im.map(|d| d.abs()))
         };
         if v.re.abs() < 1e-12 {
             return if v.im < 0.0 { format!("-{}i", im) } else { format!("{}i", im) };

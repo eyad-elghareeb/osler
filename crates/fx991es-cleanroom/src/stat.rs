@@ -122,6 +122,77 @@ fn check_rows(rows: &[StatRow]) -> Result<(), String> {
 
 pub fn summarize(kind: StatType, rows: &[StatRow]) -> Result<Summary, String> {
     check_rows(rows)?;
+    // Decimal path: sums/means/deviations in 15-digit decimal, so
+    // \u{3a3}x of 0.1,0.2 is exactly 0.3 stored and large-offset data
+    // (x around 1e12 differing in the last digits) keeps its
+    // variance instead of cancelling in binary. Falls back to
+    // float only for values outside the decimal exponent range.
+    if let Some(summary) = summarize_decimal(kind, rows) {
+        return Ok(summary);
+    }
+    summarize_f64(kind, rows)
+}
+
+fn summarize_decimal(kind: StatType, rows: &[StatRow]) -> Option<Summary> {
+    use crate::decimal::Decimal15;
+    let dec = |x: f64| Decimal15::from_f64(x).ok();
+    let paired = kind.is_paired();
+    let (mut n, mut sum_x, mut sum_x2) = (Decimal15::zero(), Decimal15::zero(), Decimal15::zero());
+    let (mut sum_y, mut sum_y2, mut sum_xy) = (Decimal15::zero(), Decimal15::zero(), Decimal15::zero());
+    for r in rows {
+        let (x, y, f) = (dec(r.x)?, dec(r.y)?, dec(r.freq)?);
+        n = n.add(f).ok()?;
+        sum_x = sum_x.add(f.mul(x).ok()?).ok()?;
+        sum_x2 = sum_x2.add(f.mul(x).ok()?.mul(x).ok()?).ok()?;
+        if paired {
+            sum_y = sum_y.add(f.mul(y).ok()?).ok()?;
+            sum_y2 = sum_y2.add(f.mul(y).ok()?.mul(y).ok()?).ok()?;
+            sum_xy = sum_xy.add(f.mul(x).ok()?.mul(y).ok()?).ok()?;
+        }
+    }
+    let mean_x = sum_x.div(n).ok()?;
+    let mean_y = if paired { sum_y.div(n).ok()? } else { Decimal15::zero() };
+    let (mut ss_x, mut ss_y) = (Decimal15::zero(), Decimal15::zero());
+    for r in rows {
+        let (x, y, f) = (dec(r.x)?, dec(r.y)?, dec(r.freq)?);
+        let dx = x.sub(mean_x).ok()?;
+        ss_x = ss_x.add(f.mul(dx).ok()?.mul(dx).ok()?).ok()?;
+        if paired {
+            let dy = y.sub(mean_y).ok()?;
+            ss_y = ss_y.add(f.mul(dy).ok()?.mul(dy).ok()?).ok()?;
+        }
+    }
+    let sigma = |ss: Decimal15| ss.div(n).ok()?.sqrt().ok().map(|d| d.to_f64());
+    let sample = |ss: Decimal15| -> Option<Option<f64>> {
+        if n.to_f64() > 1.0 {
+            let denom = n.sub(Decimal15::one()).ok()?;
+            Some(ss.div(denom).ok()?.sqrt().ok().map(|d| d.to_f64()))
+        } else {
+            Some(None)
+        }
+    };
+    Some(Summary {
+        n: n.to_f64(),
+        sum_x: sum_x.to_f64(),
+        sum_x2: sum_x2.to_f64(),
+        mean_x: mean_x.to_f64(),
+        sigma_x: sigma(ss_x)?,
+        s_x: sample(ss_x)?,
+        min_x: rows.iter().map(|r| r.x).fold(f64::INFINITY, f64::min),
+        max_x: rows.iter().map(|r| r.x).fold(f64::NEG_INFINITY, f64::max),
+        sum_y: sum_y.to_f64(),
+        sum_y2: sum_y2.to_f64(),
+        sum_xy: sum_xy.to_f64(),
+        mean_y: mean_y.to_f64(),
+        sigma_y: if paired { sigma(ss_y)? } else { 0.0 },
+        s_y: if paired { sample(ss_y)? } else { None },
+        min_y: if paired { rows.iter().map(|r| r.y).fold(f64::INFINITY, f64::min) } else { 0.0 },
+        max_y: if paired { rows.iter().map(|r| r.y).fold(f64::NEG_INFINITY, f64::max) } else { 0.0 },
+    })
+}
+
+fn summarize_f64(kind: StatType, rows: &[StatRow]) -> Result<Summary, String> {
+    check_rows(rows)?;
     let paired = kind.is_paired();
     let n: f64 = rows.iter().map(|r| r.freq).sum();
     let sum_x: f64 = rows.iter().map(|r| r.freq * r.x).sum();
@@ -492,6 +563,21 @@ mod tests {
         close(s.s_x.unwrap(), (32.0f64 / 7.0).sqrt());
         close(s.min_x, 2.0);
         close(s.max_x, 9.0);
+    }
+
+    #[test]
+    fn summary_is_decimal15() {
+        // Σx of 0.1 and 0.2 is the stored decimal 0.3, and data
+        // with a large offset keeps its exact small variance.
+        let data = vec![StatRow::new(0.1, 0.0, 1.0), StatRow::new(0.2, 0.0, 1.0)];
+        let s = summarize(StatType::OneVar, &data).unwrap();
+        assert_eq!(crate::decimal::Decimal15::from_f64(s.sum_x).unwrap().to_plain_string(), "0.3");
+        assert_eq!(crate::decimal::Decimal15::from_f64(s.mean_x).unwrap().to_plain_string(), "0.15");
+        let data: Vec<StatRow> = [1_000_000_000_001.0, 1_000_000_000_002.0, 1_000_000_000_003.0]
+            .iter().map(|&x| StatRow::new(x, 0.0, 1.0)).collect();
+        let s = summarize(StatType::OneVar, &data).unwrap();
+        close(s.sigma_x, (2.0f64 / 3.0).sqrt());
+        assert_eq!(s.mean_x, 1_000_000_000_002.0);
     }
 
     #[test]

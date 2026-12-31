@@ -4,34 +4,123 @@ use std::collections::BTreeMap;
 use crate::decimal::Decimal15;
 
 /// A scalar value. `re`/`im` remain the working representation for
-/// complex and transcendental functions, while `dec` carries the
-/// exact 15-digit decimal value of a real scalar (literals, Ans and
-/// variables, and every real + - × ÷ result), so chained
+/// transcendental functions, while `dec`/`dec_im` carry the exact
+/// 15-digit decimal components (literals, Ans and variables, and
+/// every + - \u{d7} \u{f7} result, real or complex), so chained
 /// calculations keep all 15 internal digits instead of the binary
-/// float's approximation of them. `dec` is None for a genuinely
-/// complex value or one outside the ±99 exponent range.
+/// float's approximation of them. A component is None only outside
+/// the \u{b1}99 exponent range. Before this, a genuinely complex
+/// value dropped to f64 entirely: (0.1+0.2i)+(0.2-0.1i) stored
+/// 0.30000000000000004+0.1i and Ans chaining amplified the dust.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Cx { pub re: f64, pub im: f64, pub dec: Option<Decimal15> }
+pub struct Cx { pub re: f64, pub im: f64, pub dec: Option<Decimal15>, pub dec_im: Option<Decimal15> }
 impl Cx {
-    pub fn r(re: f64) -> Self { Self { re, im: 0.0, dec: Decimal15::from_f64(re).ok() } }
+    pub fn r(re: f64) -> Self {
+        let dec = Decimal15::from_f64(re).ok();
+        Self { re, im: 0.0, dec, dec_im: dec.map(|_| Decimal15::zero()) }
+    }
     pub fn new(re: f64, im: f64) -> Self {
-        Self { re, im, dec: if im == 0.0 { Decimal15::from_f64(re).ok() } else { None } }
+        Self { re, im,
+               dec: Decimal15::from_f64(re).ok(),
+               dec_im: Decimal15::from_f64(im).ok() }
     }
     pub fn from_decimal(dec: Decimal15) -> Self {
-        Self { re: dec.to_f64(), im: 0.0, dec: Some(dec) }
+        Self { re: dec.to_f64(), im: 0.0, dec: Some(dec), dec_im: Some(Decimal15::zero()) }
+    }
+    pub fn from_decimals(re: Decimal15, im: Decimal15) -> Self {
+        Self { re: re.to_f64(), im: im.to_f64(), dec: Some(re), dec_im: Some(im) }
     }
     /// The 15-digit decimal value of a real scalar, if it has one.
     pub fn decimal(self) -> Option<Decimal15> {
         if self.im != 0.0 { return None; }
         self.dec.or_else(|| Decimal15::from_f64(self.re).ok())
     }
+    /// Both 15-digit decimal components, if the value has them.
+    pub fn decimals(self) -> Option<(Decimal15, Decimal15)> {
+        match (self.dec, self.dec_im) {
+            (Some(re), Some(im)) => Some((re, im)),
+            _ => match (Decimal15::from_f64(self.re), Decimal15::from_f64(self.im)) {
+                (Ok(re), Ok(im)) => Some((re, im)),
+                _ => None,
+            },
+        }
+    }
     fn add(self, o: Self) -> Self { Self::new(self.re + o.re, self.im + o.im) }
     fn sub(self, o: Self) -> Self { Self::new(self.re - o.re, self.im - o.im) }
     fn mul(self, o: Self) -> Self { Self::new(self.re*o.re - self.im*o.im, self.re*o.im + self.im*o.re) }
     fn div(self, o: Self) -> Self { let d = o.re*o.re + o.im*o.im; Self::new((self.re*o.re + self.im*o.im)/d, (self.im*o.re - self.re*o.im)/d) }
+    /// Decimal complex arithmetic: each component rounds once to
+    /// 15 digits per operation, as the BCD device does. Overflow
+    /// of either component is a Math ERROR, not a float infinity.
+    fn try_add(self, o: Self) -> Result<Self, String> {
+        match (self.decimals(), o.decimals()) {
+            (Some((a, b)), Some((c, d))) =>
+                Ok(Self::from_decimals(a.add(c)?, b.add(d)?)),
+            _ => Ok(self.add(o)),
+        }
+    }
+    fn try_sub(self, o: Self) -> Result<Self, String> {
+        match (self.decimals(), o.decimals()) {
+            (Some((a, b)), Some((c, d))) =>
+                Ok(Self::from_decimals(a.sub(c)?, b.sub(d)?)),
+            _ => Ok(self.sub(o)),
+        }
+    }
+    fn try_mul(self, o: Self) -> Result<Self, String> {
+        match (self.decimals(), o.decimals()) {
+            (Some((a, b)), Some((c, d))) => Ok(Self::from_decimals(
+                a.mul(c)?.sub(b.mul(d)?)?,
+                a.mul(d)?.add(b.mul(c)?)?,
+            )),
+            _ => Ok(self.mul(o)),
+        }
+    }
+    fn try_div(self, o: Self) -> Result<Self, String> {
+        match (self.decimals(), o.decimals()) {
+            (Some((a, b)), Some((c, d))) => {
+                let denom = c.mul(c)?.add(d.mul(d)?)?;
+                if denom.is_zero() { return Err("Math ERROR".into()); }
+                Ok(Self::from_decimals(
+                    a.mul(c)?.add(b.mul(d)?)?.div(denom)?,
+                    b.mul(c)?.sub(a.mul(d)?)?.div(denom)?,
+                ))
+            }
+            _ => Ok(self.div(o)),
+        }
+    }
+    /// |z| in decimal: sqrt(re\u{b2}+im\u{b2}) with the exact integer
+    /// square root, so Abs(3+4i) is stored as exactly 5 and
+    /// Abs(1+i) as 1.4142135623731 (15 digits), not a float.
+    pub fn abs_decimal(self) -> Option<Decimal15> {
+        let (re, im) = self.decimals()?;
+        re.mul(re).ok()?.add(im.mul(im).ok()?).ok()?.sqrt().ok()
+    }
+    /// Principal square root in decimal components:
+    /// u=sqrt((|z|+re)/2), v=sign(im)\u{b7}sqrt((|z|-re)/2).
+    fn sqrt_decimal(self) -> Option<Self> {
+        let (re, im) = self.decimals()?;
+        if im.is_zero() {
+            return if re.is_negative() {
+                Some(Self::from_decimals(Decimal15::zero(), re.neg().sqrt().ok()?))
+            } else {
+                Some(Self::from_decimal(re.sqrt().ok()?))
+            };
+        }
+        let r = self.abs_decimal()?;
+        let two = Decimal15::from_i128(2).ok()?;
+        let u = r.add(re).ok()?.div(two).ok()?.sqrt().ok()?;
+        let v = r.sub(re).ok()?.div(two).ok()?.sqrt().ok()?;
+        let v = if im.is_negative() { v.neg() } else { v };
+        Some(Self::from_decimals(u, v))
+    }
     fn neg(self) -> Self {
         Self { re: -self.re, im: if self.im == 0.0 { 0.0 } else { -self.im },
-               dec: self.dec.map(|d| d.neg()) }
+               dec: self.dec.map(|d| d.neg()),
+               dec_im: self.dec_im.map(|d| d.neg()) }
+    }
+    pub fn conj(self) -> Self {
+        Self { re: self.re, im: if self.im == 0.0 { 0.0 } else { -self.im },
+               dec: self.dec, dec_im: self.dec_im.map(|d| d.neg()) }
     }
     pub fn abs(self) -> f64 { self.re.hypot(self.im) }
     fn arg(self) -> f64 { if self.im == 0.0 && self.re < 0.0 { std::f64::consts::PI } else { self.im.atan2(self.re) } }
@@ -46,7 +135,7 @@ impl Cx {
         let lr = Cx::new(r.ln(), t).mul(o);
         let m = lr.re.exp(); Cx::new(m * lr.im.cos(), m * lr.im.sin())
     }
-    fn sqrt(self) -> Self { self.pow(Cx::r(0.5)) }
+    fn sqrt(self) -> Self { self.sqrt_decimal().unwrap_or_else(|| self.pow(Cx::r(0.5))) }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -85,11 +174,8 @@ impl Value {
     fn add_sub(self, o: Self, sign: f64) -> Result<Self, String> {
         match (self, o) {
             (Value::Scalar(a), Value::Scalar(b)) => {
-                if let (Some(x), Some(y)) = (a.decimal(), b.decimal()) {
-                    let v = if sign > 0.0 { x.add(y)? } else { x.sub(y)? };
-                    return Ok(Value::Scalar(Cx::from_decimal(v)));
-                }
-                Value::Scalar(if sign > 0.0 { a.add(b) } else { a.sub(b) }).check_range()
+                Value::Scalar(if sign > 0.0 { a.try_add(b)? } else { a.try_sub(b)? })
+                    .check_range()
             }
             (Value::Matrix(a), Value::Matrix(b)) => {
                 if a.len() != b.len() || a.iter().zip(&b).any(|(x, y)| x.len() != y.len()) {
@@ -126,10 +212,7 @@ impl Value {
     fn mul(self, o: Self) -> Result<Self, String> {
         match (&self, &o) {
             (Value::Scalar(a), Value::Scalar(b)) => {
-                if let (Some(x), Some(y)) = (a.decimal(), b.decimal()) {
-                    return Ok(Value::Scalar(Cx::from_decimal(x.mul(y)?)));
-                }
-                return Value::Scalar(a.mul(*b)).check_range();
+                return Value::Scalar(a.try_mul(*b)?).check_range();
             }
             (Value::Scalar(_), Value::Matrix(_)) | (Value::Scalar(_), Value::Vector(_)) => {
                 let k = self.real_scalar()?;
@@ -172,10 +255,7 @@ impl Value {
         match (&self, &o) {
             (Value::Scalar(a), Value::Scalar(b)) => {
                 if b.abs() == 0.0 { return Err("Math ERROR".into()); }
-                if let (Some(x), Some(y)) = (a.decimal(), b.decimal()) {
-                    return Ok(Value::Scalar(Cx::from_decimal(x.div(y)?)));
-                }
-                Value::Scalar(a.div(*b)).check_range()
+                Value::Scalar(a.try_div(*b)?).check_range()
             }
             (Value::Matrix(_), Value::Scalar(_)) | (Value::Vector(_), Value::Scalar(_)) => {
                 let k = o.real_scalar()?;
@@ -216,6 +296,27 @@ impl Value {
                     if n == n.trunc() && n.abs() <= 1000.0 {
                         return Ok(Value::Scalar(Cx::from_decimal(base.pow_int(n as i32)?)));
                     }
+                }
+                // Integer powers of a complex base by squaring in
+                // decimal components, so (1+i)^10 is exactly 32i
+                // stored, not 32.00000000000001i dust.
+                if e.im == 0.0 && e.re == e.re.trunc() && e.re.abs() <= 1000.0
+                    && a.decimals().is_some() {
+                    let n = e.re as i32;
+                    if n == 0 {
+                        if a.abs() == 0.0 { return Err("Math ERROR".into()); }
+                        return Ok(Value::Scalar(Cx::r(1.0)));
+                    }
+                    let mut result = Cx::r(1.0);
+                    let mut base = a;
+                    let mut k = n.unsigned_abs();
+                    while k > 0 {
+                        if k & 1 == 1 { result = result.try_mul(base)?; }
+                        k >>= 1;
+                        if k > 0 { base = base.try_mul(base)?; }
+                    }
+                    if n < 0 { result = Cx::r(1.0).try_div(result)?; }
+                    return Ok(Value::Scalar(result)).and_then(|v| v.check_range());
                 }
                 Value::Scalar(a.pow(e)).check_range()
             }
@@ -278,11 +379,53 @@ fn dec_mul_sub(a: f64, b: f64, c: f64, d: f64) -> Result<f64, String> {
     }
 }
 
-/// Determinant by Gaussian elimination with partial pivoting.
+/// Elements as 15-digit decimals, when every element is in range.
+/// Matrix/vector storage is still f64 (see the audit note in the
+/// lane report), but from_f64 recovers the 15 significant digits
+/// the element was entered/stored with, so operations below round
+/// like the BCD device instead of accumulating binary dust.
+fn dec_matrix(m: &[Vec<f64>]) -> Option<Vec<Vec<Decimal15>>> {
+    m.iter().map(|r| r.iter().map(|x| Decimal15::from_f64(*x).ok()).collect()).collect()
+}
+
+/// Determinant of a decimal matrix up to 3x3 by cofactor expansion
+/// (the device's matrix size). Exact for integer elements within
+/// 15 digits: det of a singular matrix is exactly zero with no
+/// epsilon snap, and a legitimate tiny determinant such as
+/// diag(1,1,1e-13) = 1e-13 survives instead of being snapped to
+/// zero by the old 1e-12 relative threshold.
+fn dec_det(a: &[Vec<Decimal15>]) -> Result<Decimal15, String> {
+    let z = Decimal15::zero();
+    match a.len() {
+        1 => Ok(a[0][0]),
+        2 => a[0][0].mul(a[1][1])?.sub(a[0][1].mul(a[1][0])?),
+        3 => {
+            let minor = |r: usize, c: usize| -> Result<Decimal15, String> {
+                let rows: Vec<usize> = (0..3).filter(|&i| i != r).collect();
+                let cols: Vec<usize> = (0..3).filter(|&j| j != c).collect();
+                a[rows[0]][cols[0]].mul(a[rows[1]][cols[1]])?
+                    .sub(a[rows[0]][cols[1]].mul(a[rows[1]][cols[0]])?)
+            };
+            let mut total = z;
+            for c in 0..3 {
+                let term = a[0][c].mul(minor(0, c)?)?;
+                total = if c % 2 == 0 { total.add(term)? } else { total.sub(term)? };
+            }
+            Ok(total)
+        }
+        _ => Err("Dimension ERROR".into()),
+    }
+}
+
 pub fn matrix_det(m: &[Vec<f64>]) -> Result<f64, String> {
     let n = m.len();
     if n == 0 || m.iter().any(|r| r.len() != n) { return Err("Dimension ERROR".into()); }
-    let scale = m.iter().flatten().fold(0.0f64, |a, x| a.max(x.abs()));
+    if n <= 3 {
+        if let Some(a) = dec_matrix(m) {
+            return Ok(dec_det(&a)?.to_f64());
+        }
+    }
+    // Larger than the device ever builds: float elimination.
     let mut a = m.to_vec();
     let mut det = 1.0;
     for col in 0..n {
@@ -295,16 +438,40 @@ pub fn matrix_det(m: &[Vec<f64>]) -> Result<f64, String> {
             for k in col..n { a[row][k] -= f * a[col][k]; }
         }
     }
-    // Snap rounding dust on a singular matrix to exactly zero.
-    if det.abs() <= 1e-12 * scale.powi(n as i32) { return Ok(0.0); }
     Ok(det)
 }
 
-/// Inverse by Gauss–Jordan with partial pivoting.
+/// Inverse up to 3x3 as adjugate/determinant in decimal, so
+/// MatA^-1 elements are the correctly rounded 15-digit values
+/// and singularity is exact (det == 0), not an epsilon judgement
+/// that also rejected legitimately small pivots.
 pub fn matrix_inverse(m: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, String> {
     let n = m.len();
     if n == 0 || m.iter().any(|r| r.len() != n) { return Err("Dimension ERROR".into()); }
-    let scale = m.iter().flatten().fold(0.0f64, |a, x| a.max(x.abs()));
+    if n <= 3 {
+        if let Some(a) = dec_matrix(m) {
+            let det = dec_det(&a)?;
+            if det.is_zero() { return Err("Math ERROR".into()); }
+            let mut out = vec![vec![0.0; n]; n];
+            for i in 0..n {
+                for j in 0..n {
+                    // Cofactor of (j, i): the adjugate is transposed.
+                    let rows: Vec<usize> = (0..n).filter(|&r| r != j).collect();
+                    let cols: Vec<usize> = (0..n).filter(|&c| c != i).collect();
+                    let minor = match rows.len() {
+                        0 => Decimal15::one(),
+                        1 => a[rows[0]][cols[0]],
+                        _ => a[rows[0]][cols[0]].mul(a[rows[1]][cols[1]])?
+                            .sub(a[rows[0]][cols[1]].mul(a[rows[1]][cols[0]])?)?,
+                    };
+                    let cofactor = if (i + j) % 2 == 0 { minor } else { minor.neg() };
+                    out[i][j] = cofactor.div(det)?.to_f64();
+                }
+            }
+            return Ok(out);
+        }
+    }
+    // Larger than the device ever builds: float Gauss-Jordan.
     let mut a: Vec<Vec<f64>> = m.iter().enumerate().map(|(i, r)| {
         let mut row = r.clone();
         row.extend((0..n).map(|j| if i == j { 1.0 } else { 0.0 }));
@@ -312,7 +479,7 @@ pub fn matrix_inverse(m: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, String> {
     }).collect();
     for col in 0..n {
         let piv = (col..n).max_by(|&x, &y| a[x][col].abs().partial_cmp(&a[y][col].abs()).unwrap()).unwrap();
-        if a[piv][col].abs() <= 1e-12 * scale { return Err("Math ERROR".into()); }
+        if a[piv][col] == 0.0 { return Err("Math ERROR".into()); }
         a.swap(col, piv);
         let d = a[col][col];
         for k in 0..2 * n { a[col][k] /= d; }
@@ -533,7 +700,7 @@ impl<'a> P<'a> {
             else if self.eat_sym('∠') {
                 let m = real_scalar(&v)?;
                 let a = self.ctx.angle.to_rad(real_scalar(&self.implicit()?)?);
-                v = Value::Scalar(Cx::new(m * a.cos(), m * a.sin()));
+                v = Value::Scalar(snap_polar(m * a.cos(), m * a.sin(), m));
             }
             else { break; }
         }
@@ -606,8 +773,10 @@ impl<'a> P<'a> {
             if self.eat_sym('!') { v = Value::Scalar(factorial_dec(real_scalar(&v)?)?); }
             else if self.eat_sym('%') {
                 let c = v.scalar()?;
-                v = Value::Scalar(match c.decimal() {
-                    Some(d) => Cx::from_decimal(d.div(Decimal15::from_i128(100)?)?),
+                v = Value::Scalar(match c.decimals() {
+                    Some((re, im)) => Cx::from_decimals(
+                        re.div(Decimal15::from_i128(100)?)?,
+                        im.div(Decimal15::from_i128(100)?)?),
                     None => Cx::new(c.re / 100.0, c.im / 100.0),
                 });
             }
@@ -679,11 +848,11 @@ impl<'a> P<'a> {
             // stored on the device, alongside the float value.
             "π" => return Ok(Value::Scalar(Cx {
                 re: std::f64::consts::PI, im: 0.0,
-                dec: Decimal15::parse("3.14159265358980").ok(),
+                dec: Decimal15::parse("3.14159265358980").ok(), dec_im: Some(Decimal15::zero()),
             })),
             "e" => return Ok(Value::Scalar(Cx {
                 re: std::f64::consts::E, im: 0.0,
-                dec: Decimal15::parse("2.71828182845904").ok(),
+                dec: Decimal15::parse("2.71828182845904").ok(), dec_im: Some(Decimal15::zero()),
             })),
             "i" => return Ok(Value::Scalar(Cx::new(0.0, 1.0))),
             "Ans" | "PreAns" | "A" | "B" | "C" | "D" | "E" | "F" | "M" | "X" | "Y" => {
@@ -715,7 +884,7 @@ impl<'a> P<'a> {
             return Ok(Value::Scalar(Cx::r(x.ln() / base.ln())));
         }
         if name == "Ran#" || name == "Ran" {
-            return Ok(Value::Scalar(Cx::r(next_random(self.ctx.rng))));
+            return Ok(Value::Scalar(Cx::from_decimal(next_random_decimal(self.ctx.rng))));
         }
         let a = self.args()?;
         // Matrix/vector functions take a non-scalar argument.
@@ -734,13 +903,16 @@ impl<'a> P<'a> {
                 _ => Err("Math ERROR".into()),
             },
             "Abs" => return match a.into_iter().next() {
-                Some(Value::Scalar(x)) => Ok(Value::Scalar(match x.decimal() {
-                    Some(d) => Cx::from_decimal(d.abs()),
+                Some(Value::Scalar(x)) => Ok(Value::Scalar(match x.abs_decimal() {
+                    Some(d) => Cx::from_decimal(d),
                     None => Cx::r(x.abs()),
                 })),
                 // Abs(vector) is its magnitude; Abs(matrix) is elementwise.
-                Some(Value::Vector(v)) =>
-                    Ok(Value::Scalar(Cx::r(v.iter().map(|x| x * x).sum::<f64>().sqrt()))),
+                Some(Value::Vector(v)) => Ok(Value::Scalar(
+                    match vector_abs_decimal(&v) {
+                        Some(d) => Cx::from_decimal(d),
+                        None => Cx::r(v.iter().map(|x| x * x).sum::<f64>().sqrt()),
+                    })),
                 Some(Value::Matrix(m)) => Ok(Value::Matrix(
                     m.iter().map(|r| r.iter().map(|x| x.abs()).collect()).collect())),
                 None => Err("Syntax ERROR".into()),
@@ -785,7 +957,7 @@ impl<'a> P<'a> {
                 if a.len() != 1 { return Err("Syntax ERROR".into()); }
                 let x = scalar_arg(0)?;
                 if name == "Conjg" {
-                    return Ok(Value::Scalar(Cx::new(x.re, -x.im)));
+                    return Ok(Value::Scalar(x.conj()));
                 }
                 if x.abs() == 0.0 { return Err("Math ERROR".into()); }
                 return Ok(Value::Scalar(Cx::r(ang.from_rad(x.arg()))));
@@ -831,10 +1003,24 @@ impl<'a> P<'a> {
                 else if p == 0 || q == 0 { 0.0 }
                 else { (p / gcd(p, q) * q).abs() as f64 }
             }
-            "Pol" => { let (p, q) = (scalar_arg(0)?.re, scalar_arg(1)?.re); return Ok(Value::Scalar(Cx::new(p.hypot(q), ang.from_rad(q.atan2(p))))); }
-            "Rec" => { let t = ang.to_rad(scalar_arg(1)?.re); return Ok(Value::Scalar(Cx::new(scalar_arg(0)?.re * t.cos(), scalar_arg(0)?.re * t.sin()))); }
-            "Ran" | "Ran#" => next_random(self.ctx.rng),
-            "RanInt" | "RanInt#" => random_int(self.ctx.rng, scalar_arg(0)?.re, scalar_arg(1)?.re)?,
+            "Pol" => {
+                let (p, q) = (scalar_arg(0)?, scalar_arg(1)?);
+                // r is the decimal hypotenuse; \u{3b8} is transcendental.
+                let r = Cx::from_decimals(
+                    p.decimal().unwrap_or_else(|| Decimal15::from_f64(p.re).unwrap_or(Decimal15::zero())),
+                    q.decimal().unwrap_or_else(|| Decimal15::from_f64(q.re).unwrap_or(Decimal15::zero())),
+                ).abs_decimal().map(|d| d.to_f64()).unwrap_or_else(|| p.re.hypot(q.re));
+                let theta = if p.re == 0.0 && q.re == 0.0 { 0.0 } else { ang.from_rad(q.re.atan2(p.re)) };
+                return Ok(Value::Scalar(Cx::new(r, theta)));
+            }
+            "Rec" => { let t = ang.to_rad(scalar_arg(1)?.re); let m = scalar_arg(0)?.re; return Ok(Value::Scalar(snap_polar(m * t.cos(), m * t.sin(), m))); }
+            "Ran" | "Ran#" => return Ok(Value::Scalar(
+                Cx::from_decimal(next_random_decimal(self.ctx.rng)))),
+            "RanInt" | "RanInt#" => {
+                let v = random_int(self.ctx.rng, scalar_arg(0)?.re, scalar_arg(1)?.re)?;
+                return Ok(Value::Scalar(Cx::from_decimal(
+                    Decimal15::from_i128(v as i128)?)));
+            }
             _ => return Err("Syntax ERROR".into()),
         };
         if !v.is_finite() || v.abs() >= 1e100 { return Err("Math ERROR".into()); }
@@ -878,11 +1064,27 @@ fn next_u64(state: &Cell<u64>) -> u64 {
     x.wrapping_mul(0x2545_F491_4F6C_DD1D)
 }
 
-/// Next Ran# value: an exact multiple of 0.001 in 0.000..=0.999.
-pub fn next_random(state: &Cell<u64>) -> f64 {
+/// Next Ran# draw as thousandths, 0..=999. This integer is the
+/// whole observable value; everything else is formatting.
+pub fn next_random_thousandths(state: &Cell<u64>) -> u64 {
     // Multiply-shift keeps the 1000 outcomes near-uniform.
-    let thousandths = ((next_u64(state) as u128 * 1000) >> 64) as u64;
-    thousandths as f64 / 1000.0
+    ((next_u64(state) as u128 * 1000) >> 64) as u64
+}
+
+/// Next Ran# value: an exact multiple of 0.001 in 0.000..=0.999.
+#[allow(dead_code)] // f64 form kept for tests/hosts; the engine stores the decimal
+pub fn next_random(state: &Cell<u64>) -> f64 {
+    next_random_thousandths(state) as f64 / 1000.0
+}
+
+/// Next Ran# value as the exact 15-digit decimal stored in Ans,
+/// so 1000\u{d7}Ran# is an exact integer and Ran#+0.1 chains in
+/// decimal, never through the binary approximation of n/1000.
+pub fn next_random_decimal(state: &Cell<u64>) -> Decimal15 {
+    let t = next_random_thousandths(state) as i128;
+    Decimal15::from_i128(t).expect("thousandths in range")
+        .div(Decimal15::from_i128(1000).expect("in range"))
+        .expect("thousandths in range")
 }
 
 /// RanInt#(a, b) with the manual's argument/range errors.
@@ -927,6 +1129,27 @@ fn npr(n: f64, r: f64) -> Result<Cx, String> {
     Ok(Cx::from_decimal(v))
 }
 pub fn gcd(mut a: i64, mut b: i64) -> i64 { a = a.abs(); b = b.abs(); while b != 0 { let t = b; b = a % b; a = t; } a }
+
+/// Polar/Rec components: trig dust relative to the modulus
+/// (2\u{2220}90 giving re=1.2e-16) snaps to exact zero, so the
+/// stored Ans is 2i and (2\u{2220}90)-2i is exactly 0. A genuine
+/// component below 1e-12 of the modulus is indistinguishable
+/// from that dust at 15 digits anyway.
+fn snap_polar(re: f64, im: f64, modulus: f64) -> Cx {
+    let tol = modulus.abs() * 1e-12;
+    let clean = |x: f64| if x.abs() <= tol { 0.0 } else { x };
+    Cx::new(clean(re), clean(im))
+}
+
+/// Vector magnitude in decimal: sqrt of the decimal sum of squares.
+fn vector_abs_decimal(v: &[f64]) -> Option<Decimal15> {
+    let mut total = Decimal15::zero();
+    for x in v {
+        let d = Decimal15::from_f64(*x).ok()?;
+        total = total.add(d.mul(d).ok()?).ok()?;
+    }
+    total.sqrt().ok()
+}
 
 /// The CMPLX conversion commands ▶r∠θ / ▶a+bi may end a calculation;
 /// they choose the result display form and do not change its value.
@@ -1248,6 +1471,34 @@ impl Exact {
         }
         if self.terms.len() > 1 { Some(format!("({})/{}", numer, den)) } else { Some(format!("{}/{}", numer, den)) }
     }
+    /// Component display for CMPLX: the surd/fraction form above,
+    /// plus a plain-rational fallback at the measured ten-digit
+    /// fraction limit for denominators the surd form rejects
+    /// (den >= 100), so (1/123)+(2/123)i is a fraction form, not
+    /// a decimal. Terminating denominators (only 2/5 factors) are
+    /// excluded: a component entered as a decimal (0.001i) stays
+    /// decimal, matching the manual corpus; the exact evaluator
+    /// cannot tell 1/125 entered as a fraction from 0.008, so
+    /// that case remains decimal (named gap).
+    pub fn display_component(&self, mixed: bool) -> Option<String> {
+        if let Some(text) = self.display(mixed) { return Some(text); }
+        let r = self.as_rat()?;
+        if r.d <= 1 || r.n.abs() >= 10_000_000_000 || r.d >= 10_000_000_000 {
+            return None;
+        }
+        let mut rest = r.d;
+        while rest % 2 == 0 { rest /= 2; }
+        while rest % 5 == 0 { rest /= 5; }
+        if rest == 1 { return None; }
+        if mixed && r.n.abs() > r.d {
+            let whole = r.n / r.d;
+            let rem = (r.n % r.d).abs();
+            if whole != 0 && rem != 0 {
+                return Some(format!("{} {}/{}", whole, rem, r.d));
+            }
+        }
+        Some(format!("{}/{}", r.n, r.d))
+    }
 }
 /// An exact complex value: rectangular components, each an [`Exact`].
 /// This is what lets CMPLX results display as `5√3+5i` or `2∠45`
@@ -1327,14 +1578,14 @@ impl ExactCx {
         let coeff = if im_abs.is_one() {
             String::new()
         } else {
-            bracket(im_abs.display(mixed)?)
+            bracket(im_abs.display_component(mixed)?)
         };
         if self.re.is_zero() {
             let sign = if self.im.approx() < 0.0 { "-" } else { "" };
             return Some(format!("{}{}i", sign, coeff));
         }
         let sign = if self.im.approx() < 0.0 { "-" } else { "+" };
-        Some(format!("{}{}{}i", bracket(self.re.display(mixed)?), sign, coeff))
+        Some(format!("{}{}{}i", bracket(self.re.display_component(mixed)?), sign, coeff))
     }
     /// Polar exact display `r∠θ` in the current angle unit, e.g.
     /// `2∠45` (Deg), `2∠(π/4)` (Rad), `2∠50` (Gra). Only when both
@@ -1344,7 +1595,7 @@ impl ExactCx {
             if text.contains('/') || text.contains(' ') { format!("({})", text) } else { text }
         };
         if self.is_zero() { return Some("0∠0".into()); }
-        let r = bracket(self.abs_exact()?.display(mixed)?);
+        let r = bracket(self.abs_exact()?.display_component(mixed)?);
         let deg = self.arg_degrees()?;
         let theta = match angle {
             Angle::Deg => deg.to_string(),
@@ -1903,5 +2154,83 @@ mod tests {
         assert_eq!(prime_factorisation(991 * 991), "991²");
         assert_eq!(prime_factorisation(1013), "(1013)");
         assert_eq!(prime_factorisation(1), "1");
+    }
+    #[test]
+    fn complex_arithmetic_is_decimal15() {
+        // Stored components are 15-digit decimals, not f64 dust:
+        // each of these cancelled to a non-zero float residue
+        // before complex values carried decimal components.
+        let parts = |t: &str| {
+            let (re, im) = eval_cx(t).unwrap().decimals().unwrap();
+            (re.to_plain_string(), im.to_plain_string())
+        };
+        assert_eq!(parts("(0.1+0.2i)+(0.2-0.1i)"), ("0.3".into(), "0.1".into()));
+        assert_eq!(parts("(0.1+0.2i)+(0.2-0.1i)-0.3-0.1i"), ("0".into(), "0".into()));
+        assert_eq!(parts("(1+i)^10"), ("0".into(), "32".into()));
+        assert_eq!(parts("(1+i)^-1"), ("0.5".into(), "-0.5".into()));
+        assert_eq!(parts("1÷(3i)"), ("0".into(), "-0.333333333333333".into()));
+        assert_eq!(parts("(2+3i)%"), ("0.02".into(), "0.03".into()));
+        assert_eq!(parts("Conjg(0.1+0.2i)"), ("0.1".into(), "-0.2".into()));
+        assert_eq!(parts("√(-2)"), ("0".into(), "1.4142135623731".into()));
+        assert_eq!(parts("√(3+4i)"), ("2".into(), "1".into()));
+        // Polar dust snaps: stored Ans is exactly 2i.
+        assert_eq!(parts("2∠90"), ("0".into(), "2".into()));
+        assert_eq!(parts("2∠90-2i"), ("0".into(), "0".into()));
+        assert_eq!(parts("Rec(2,90)"), ("0".into(), "2".into()));
+        // Abs/Pol radius is the decimal hypotenuse.
+        assert_eq!(eval_cx("Abs(3+4i)").unwrap().decimal().unwrap().to_plain_string(), "5");
+        assert_eq!(eval_cx("Abs(1+i)").unwrap().decimal().unwrap().to_plain_string(),
+                   "1.4142135623731");
+        // Component overflow is a Math ERROR, not infinity.
+        assert!(eval_cx("1E99i×10").is_err());
+        assert!(eval_cx("(1E99+1E99i)×(10+10i)").is_err());
+    }
+
+    #[test]
+    fn cmplx_fraction_component_beyond_surd_limit() {
+        assert_eq!(exact_rect("(1÷123)+(2÷123)i").unwrap(), "(1/123)+(2/123)i");
+        assert_eq!(exact_rect("(1÷2)+(1÷3)i").unwrap(), "(1/2)+(1/3)i");
+        // Decimal-entered terminating components stay decimal.
+        assert_eq!(exact_rect("0.001+0.001i"), None);
+    }
+
+    #[test]
+    fn matrix_det_inverse_decimal() {
+        // Singular is exactly zero; a legitimate tiny determinant
+        // is not epsilon-snapped away.
+        assert_eq!(matrix_det(&vec![vec![1.0, 2.0], vec![2.0, 4.0]]).unwrap(), 0.0);
+        let tiny = vec![vec![1.0,0.0,0.0], vec![0.0,1.0,0.0], vec![0.0,0.0,1e-13]];
+        assert_eq!(matrix_det(&tiny).unwrap(), 1e-13);
+        assert!(matrix_inverse(&tiny).is_ok());
+        assert!(matrix_inverse(&vec![vec![1.0,2.0],vec![2.0,4.0]]).is_err());
+        // Decimal elements: 0.1*0.3-0.2*0.1 = 0.01 exactly stored.
+        let m = vec![vec![0.1, 0.2], vec![0.1, 0.3]];
+        assert_eq!(Decimal15::from_f64(matrix_det(&m).unwrap()).unwrap().to_plain_string(), "0.01");
+        let inv = matrix_inverse(&vec![vec![2.0,0.0],vec![0.0,4.0]]).unwrap();
+        assert_eq!(inv, vec![vec![0.5,0.0],vec![0.0,0.25]]);
+        let inv3 = matrix_inverse(&vec![
+            vec![1.0,2.0,3.0], vec![0.0,1.0,4.0], vec![5.0,6.0,0.0]]).unwrap();
+        assert_eq!(Decimal15::from_f64(inv3[0][0]).unwrap().to_plain_string(), "-24");
+        assert_eq!(Decimal15::from_f64(inv3[2][2]).unwrap().to_plain_string(), "1");
+    }
+
+    #[test]
+    fn ran_sequence_is_pinned_and_decimal() {
+        // Our seed/algorithm (not a claim about the ROM): pinning
+        // the sequence makes any accidental change a test failure,
+        // which is the determinism a reset/fresh calculator owes.
+        let state = Cell::new(RNG_SEED);
+        let draws: Vec<u64> = (0..10).map(|_| next_random_thousandths(&state)).collect();
+        assert_eq!(draws, vec![52, 331, 657, 489, 565, 616, 833, 403, 530, 824]);
+        // The stored value is the exact decimal thousandth.
+        let state = Cell::new(RNG_SEED);
+        assert_eq!(next_random_decimal(&state).to_plain_string(), "0.052");
+        assert_eq!(next_random_decimal(&state).to_plain_string(), "0.331");
+        // RanInt draws from the same sequence (one draw each).
+        let a = Cell::new(RNG_SEED);
+        let _ = next_random_thousandths(&a);
+        let b = Cell::new(RNG_SEED);
+        let _ = random_int(&b, 0.0, 999.0).unwrap();
+        assert_eq!(a.get(), b.get());
     }
 }
