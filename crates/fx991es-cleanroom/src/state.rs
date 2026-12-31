@@ -23,7 +23,7 @@ enum Screen {
     Error(String),
 }
 #[derive(Clone, Debug, PartialEq)]
-enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupFix, SetupSci, SetupNorm, Clr, Const, Conv, StatType, StatMenu, StatSum, StatVar, StatReg, StatMinMax, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType }
+enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupFix, SetupSci, SetupNorm, SetupCmplx, CmplxMenu, Clr, Const, Conv, StatType, StatMenu, StatSum, StatVar, StatReg, StatMinMax, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType }
 /// Which form of the current result is on display; S⇔D cycles through
 /// the forms that exist for the value (exact, recurring, decimal).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,6 +59,11 @@ pub struct Calc {
     result_prefix: String,
     result_exact: Option<String>,
     result_rat: Option<Rat>,
+    /// Display form forced by a ▶r∠θ / ▶a+bi command on the current
+    /// result (`Some(true)` polar); None follows the CMPLX setup.
+    result_polar: Option<bool>,
+    /// SETUP CMPLX format: false = a+bi, true = r∠θ.
+    cmplx_polar: bool,
     form: ResultForm,
     rdec: bool,
     fact_text: Option<String>,
@@ -118,7 +123,7 @@ impl Calc {
     pub fn new() -> Self {
         Self {
             mode: Mode::Comp, expr: String::new(), cursor: 0, overwrite: false, exited: Vec::new(),
-            result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, form: ResultForm::Decimal, rdec: true, fact_text: None, const_conv_first: None, decimal_only: false, last_expr: String::new(),
+            result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, result_polar: None, cmplx_polar: false, form: ResultForm::Decimal, rdec: true, fact_text: None, const_conv_first: None, decimal_only: false, last_expr: String::new(),
             shift: false, alpha: false, sto: false, rcl: false,
             angle: Angle::Deg, fix: None, sci: None, norm2: false, mixed: false, math_io: true,
             eng: 0, ans: Cx::r(0.0), pre_ans: Cx::r(0.0), vars: [Cx::r(0.0); 9],
@@ -176,6 +181,7 @@ impl Calc {
         self.result = None;
         self.result_exact = None;
         self.result_rat = None;
+        self.result_polar = None;
         self.form = ResultForm::Decimal;
         self.fact_text = None;
         self.decimal_only = false;
@@ -186,7 +192,10 @@ impl Calc {
             return Ok(basen::format_value(bits, self.base_kind()));
         }
         let v = self.evaluate_value(text)?;
-        Ok(self.format_value(&v))
+        Ok(match v {
+            Value::Scalar(c) => self.format_cx_form(c, self.polar_for_expr(text)),
+            _ => self.format_value(&v),
+        })
     }
     /// Assign MatA/MatB/MatC (idx 0..2) directly, as the Matrix Editor
     /// would. Dimensions are capped at the device's 3×3.
@@ -213,16 +222,70 @@ impl Calc {
                 v.iter().map(|x| fmt(*x)).collect::<Vec<_>>().join(", ")),
         }
     }
+    /// Whether a result of `text` displays in polar form: a trailing
+    /// ▶r∠θ / ▶a+bi command wins, then arg/Abs/Pol/Rec stay plain
+    /// real/rectangular, otherwise the CMPLX setup format applies in
+    /// CMPLX and EQN modes.
+    fn polar_for_expr(&self, text: &str) -> bool {
+        let (body, command) = split_conversion(text);
+        if let Some(polar) = command { return polar; }
+        let body = body.trim_start_matches(['(', '-']);
+        if ["arg(", "Abs(", "Pol(", "Rec("].iter().any(|f| body.starts_with(f)) {
+            return false;
+        }
+        self.cmplx_polar && matches!(self.mode, Mode::Cmplx | Mode::Eqn)
+    }
     fn format_cx(&self, v: Cx) -> String {
+        let polar = self.result_polar
+            .unwrap_or_else(|| self.cmplx_polar && matches!(self.mode, Mode::Cmplx | Mode::Eqn));
+        self.format_cx_form(v, polar)
+    }
+    fn format_cx_form(&self, v: Cx, polar: bool) -> String {
+        if polar {
+            let r = v.abs();
+            // θ in (-180, 180] degrees, converted to the angle unit.
+            let theta = if r < 1e-12 { 0.0 } else { self.angle.from_rad(v.im.atan2(v.re)) };
+            let theta = if theta == 0.0 { 0.0 } else { theta };
+            return format!("{}∠{}",
+                format_value(r, self.fix, self.sci, self.norm2, 0),
+                format_value(theta, self.fix, self.sci, self.norm2, 0));
+        }
         if v.im.abs() < 1e-12 {
             return format_value(v.re, self.fix, self.sci, self.norm2, self.eng);
         }
         let re = format_value(v.re, self.fix, self.sci, self.norm2, 0);
-        let im = format_value(v.im.abs(), self.fix, self.sci, self.norm2, 0);
+        // A unit imaginary coefficient is written as plain `i`
+        // (2+i, -i), except under Fix/Sci where digits are explicit.
+        let im = if (v.im.abs() - 1.0).abs() < 1e-12 && self.fix.is_none() && self.sci.is_none() {
+            String::new()
+        } else {
+            format_value(v.im.abs(), self.fix, self.sci, self.norm2, 0)
+        };
         if v.re.abs() < 1e-12 {
             return if v.im < 0.0 { format!("-{}i", im) } else { format!("{}i", im) };
         }
         format!("{}{}{}i", re, if v.im < 0.0 { "-" } else { "+" }, im)
+    }
+    /// Recompute the exact/recurring forms of the current result from
+    /// its expression, in the display form now in force. Used by =,
+    /// S⇔D, the mixed-fraction toggle, history recall and a CMPLX
+    /// format change.
+    fn refresh_exact(&mut self) {
+        self.result_exact = None;
+        self.result_rat = None;
+        if self.decimal_only || !matches!(self.result, Some(Value::Scalar(_))) {
+            return;
+        }
+        let Some(exact) = evaluate_exact_complex(&self.last_expr, self.angle) else { return };
+        let polar = self.result_polar.unwrap_or_else(|| self.polar_for_expr(&self.last_expr));
+        self.result_exact = if polar {
+            exact.display_polar(self.angle, self.mixed)
+        } else {
+            exact.display_rect(self.mixed)
+        };
+        if !polar && exact.im.is_zero() {
+            self.result_rat = exact.re.as_rat();
+        }
     }
     fn base_kind(&self) -> Base { Base::from_radix(self.base) }
     fn var(&self, c: char) -> Cx {
@@ -230,6 +293,7 @@ impl Calc {
             'A' => self.vars[0], 'B' => self.vars[1], 'C' => self.vars[2],
             'D' => self.vars[3], 'E' => self.vars[4], 'F' => self.vars[5],
             'M' => self.vars[6], 'X' => self.vars[7], 'Y' => self.vars[8],
+            '\u{2}' => self.pre_ans,
             _ => self.ans,
         }
     }
@@ -242,6 +306,7 @@ impl Calc {
          self.vectors[2].clone(), self.vec_ans.clone()]
     }
     fn evaluate(&self, text: &str) -> Result<Cx, String> {
+        let (text, _) = split_conversion(text);
         let expanded = self.expand_calculus(text)?;
         let expanded = self.expand_stat(&expanded)?;
         let vars = |c: char| self.var(c);
@@ -250,6 +315,7 @@ impl Calc {
         evaluate(&expanded, &ctx)
     }
     fn evaluate_value(&self, text: &str) -> Result<Value, String> {
+        let (text, _) = split_conversion(text);
         let expanded = self.expand_stat(&self.expand_calculus(text)?)?;
         let vars = |c: char| self.var(c);
         let (mats, vecs) = (self.matrices4(), self.vectors4());
@@ -423,7 +489,7 @@ impl Calc {
         "sinh(", "cosh(", "tanh(", "sin(", "cos(", "tan(", "log_[",
         "log(", "ln(", "Abs(", "det(", "Trn(", "GCD(", "LCM(", "Pol(",
         "Rec(", "RanInt#(", "Intg(", "Int(", "Rnd(", "Not(", "Neg(",
-        "arg(", "Conjg(", "d/dx(", "√(", "∛(", "∫(", "Σ(", "∏(",
+        "arg(", "Conjg(", "▶r∠θ", "▶a+bi", "d/dx(", "√(", "∛(", "∫(", "Σ(", "∏(",
         "×10^", "^(1/", "10^", "e^", "MatAns", "VctAns", "MatA",
         "MatB", "MatC", "VctA", "VctB", "VctC", "PreAns", "Ans",
         "Ran#", "nPr", "nCr", "hyp", " and ", " or ", " xor ", " xnor ",
@@ -487,11 +553,13 @@ impl Calc {
             // Typing after a result: an operator (or det/Trn/Abs after a
             // matrix/vector result) continues from Ans/MatAns/VctAns,
             // anything else starts a fresh expression.
-            let op_start = text.chars().next().map_or(false, |c| "+-×÷^!%²³·".contains(c))
+            let op_start = text.chars().next().map_or(false, |c| "+-×÷^!%²³·∠".contains(c))
                 || [" and ", " or ", " xor ", " xnor "].iter().any(|op| text.starts_with(op))
                 || text.starts_with('ŷ') || text.starts_with("x\u{302}");
-            let wraps = matches!(text, "det(" | "Trn(" | "Abs(")
-                && !matches!(self.result, Some(Value::Scalar(_)));
+            let wraps = (matches!(text, "det(" | "Trn(" | "Abs(")
+                    && !matches!(self.result, Some(Value::Scalar(_))))
+                || (matches!(text, "arg(" | "Conjg(" | "Abs(")
+                    && matches!(self.result, Some(Value::Scalar(_))));
             self.expr = if op_start {
                 self.result_prefix.clone()
             } else if wraps {
@@ -625,6 +693,24 @@ impl Calc {
                 self.cursor = slot.end + 1;
             }
         }
+    }
+
+    /// Append a ▶r∠θ / ▶a+bi command to the calculation in progress
+    /// (replacing a command already there). Right after a result the
+    /// command attaches to that calculation, so its exact form is
+    /// kept; on an empty expression it applies to Ans.
+    fn insert_conversion(&mut self, suffix: &str) {
+        let (body, _) = split_conversion(&self.expr);
+        let body = body.to_string();
+        self.expr = if body.is_empty() {
+            format!("Ans{}", suffix)
+        } else {
+            format!("{}{}", body, suffix)
+        };
+        self.cursor = self.expr.len();
+        self.exited.clear();
+        self.clear_result();
+        self.hist_pos = None;
     }
 
     fn backspace(&mut self) {
@@ -968,7 +1054,9 @@ impl Calc {
             }
         };
         self.result = Some(self.history[pos].1.clone());
-        self.result_exact = None;
+        self.last_expr = self.expr.clone();
+        self.result_polar = Some(self.polar_for_expr(&self.expr.clone()));
+        self.refresh_exact();
     }
 
     fn equals(&mut self, approx: bool) {
@@ -987,6 +1075,7 @@ impl Calc {
                     self.result_prefix = "Ans".into();
                     self.result_exact = None;
                     self.result_rat = None;
+                    self.result_polar = None;
                     self.fact_text = None;
                     self.form = ResultForm::Decimal;
                     self.last_expr = text.clone();
@@ -1021,21 +1110,16 @@ impl Calc {
                     Value::Matrix(m) => { self.mat_ans = m.clone(); "MatAns".into() }
                     Value::Vector(v) => { self.vec_ans = v.clone(); "VctAns".into() }
                 };
-                let exact = match &v {
-                    Value::Scalar(c) if !self.decimal_only && c.im.abs() <= 1e-12 =>
-                        evaluate_exact(&text, self.angle),
-                    _ => None,
-                };
-                self.result_exact = exact.as_ref().and_then(|e| e.display(self.mixed));
-                self.result_rat = exact.as_ref().and_then(|e| e.as_rat());
+                self.result_polar = Some(self.polar_for_expr(&text));
+                self.last_expr = text.clone();
+                self.result = Some(v.clone());
+                self.refresh_exact();
                 self.fact_text = None;
                 self.form = if !approx && self.math_io && self.result_exact.is_some() {
                     ResultForm::Exact
                 } else {
                     ResultForm::Decimal
                 };
-                self.result = Some(v.clone());
-                self.last_expr = text.clone();
                 self.history.push((text.clone(), v));
                 if self.history.len() > 100 { self.history.remove(0); }
                 self.hist_pos = None;
@@ -1138,6 +1222,18 @@ impl Calc {
                     }
                     '4' => { self.screen = Screen::Menu { title: "MATRIX".into(), items: vec!["1:Dim".into(),"2:Data".into(),"3:MatA".into(),"4:MatB".into(),"5:MatC".into(),"6:MatAns".into(),"7:det".into(),"8:Trn".into()], kind: MenuKind::MatrixMenu }; return; }
                     '5' => { self.screen = Screen::Menu { title: "VECTOR".into(), items: vec!["1:Dim".into(),"2:Data".into(),"3:VctA".into(),"4:VctB".into(),"5:VctC".into(),"6:VctAns".into(),"7:Dot".into()], kind: MenuKind::VectorMenu }; return; }
+                    '2' => {
+                        // SHIFT+2 is the CMPLX menu, CMPLX mode only.
+                        if self.mode == Mode::Cmplx {
+                            self.screen = Screen::Menu {
+                                title: "CMPLX".into(),
+                                items: vec!["1:arg".into(), "2:Conjg".into(),
+                                            "3:▶r∠θ".into(), "4:▶a+bi".into()],
+                                kind: MenuKind::CmplxMenu,
+                            };
+                        }
+                        return;
+                    }
                     '1' => {
                         // SHIFT+1 is the STAT menu in STAT mode; elsewhere
                         // it keeps showing the last STAT summary.
@@ -1204,16 +1300,12 @@ impl Calc {
                 if shift {
                     self.mixed = !self.mixed;
                     if matches!(self.result, Some(Value::Scalar(_))) {
-                        if !self.decimal_only {
-                            self.result_exact = evaluate_exact(&self.last_expr, self.angle).and_then(|e| e.display(self.mixed));
-                        }
+                        self.refresh_exact();
                         if self.result_exact.is_some() { self.form = ResultForm::Exact; }
                     }
                 } else if matches!(self.result, Some(Value::Scalar(_))) {
-                    if !self.decimal_only && self.result_exact.is_none() && self.result_rat.is_none() {
-                        let exact = evaluate_exact(&self.last_expr, self.angle);
-                        self.result_exact = exact.as_ref().and_then(|e| e.display(self.mixed));
-                        self.result_rat = exact.as_ref().and_then(|e| e.as_rat());
+                    if self.result_exact.is_none() && self.result_rat.is_none() {
+                        self.refresh_exact();
                     }
                     let forms = self.available_forms();
                     let pos = forms.iter().position(|f| *f == self.form).unwrap_or(forms.len() - 1);
@@ -1228,9 +1320,13 @@ impl Calc {
                     self.result = Some(Value::Scalar(v));
                 }
             }
-            19 => { // ENG
-                self.eng = if shift { self.eng - 1 } else { self.eng + 1 };
-                if self.eng.abs() > 4 { self.eng = 0; }
+            19 => { // ENG; in CMPLX mode this key inputs i
+                if self.mode == Mode::Cmplx && !shift && !alpha {
+                    self.insert("i");
+                } else {
+                    self.eng = if shift { self.eng - 1 } else { self.eng + 1 };
+                    if self.eng.abs() > 4 { self.eng = 0; }
+                }
             }
             6 => { // CALC / SOLVE
                 if shift {
@@ -1255,7 +1351,9 @@ impl Calc {
             53 => if shift { self.insert("^(1/"); } else { self.insert("^"); },
             69 => if shift { self.insert("10^"); } else { self.insert("log("); },
             85 => if shift { self.insert("e^"); } else { self.insert("ln("); },
-            4 => if alpha { self.insert("A"); } else { self.insert("-"); },
+            4 => if alpha { self.insert("A"); }
+                 else if shift { if self.mode == Mode::Cmplx { self.insert("∠"); } }
+                 else { self.insert("-"); },
             20 => if alpha { self.insert("B"); }
                   else if shift { self.prime_factorise(); } // FACT
                   else if self.result.is_some() { self.dms_convert(); }
@@ -1345,7 +1443,7 @@ impl Calc {
     fn open_setup2(&mut self) {
         self.screen = Screen::Menu {
             title: "SETUP".into(),
-            items: vec!["1:Rdec".into(),"3:FreqOn".into(),"4:FreqOff".into(),"5:ab/c".into(),"6:d/c".into()],
+            items: vec!["1:Rdec".into(),"2:CMPLX".into(),"3:FreqOn".into(),"4:FreqOff".into(),"5:ab/c".into(),"6:d/c".into()],
             kind: MenuKind::Setup2,
         };
     }
@@ -1481,6 +1579,7 @@ impl Calc {
             },
             MenuKind::Setup2 => match digit {
                 1 => self.screen = Screen::Menu { title: "Rdec".into(), items: vec!["1:ON".into(), "2:OFF".into()], kind: MenuKind::SetupRdec },
+                2 => self.screen = Screen::Menu { title: "CMPLX".into(), items: vec!["1:a+bi".into(), "2:r∠θ".into()], kind: MenuKind::SetupCmplx },
                 3 => self.stat_freq = true,
                 4 => self.stat_freq = false,
                 5 => self.mixed = true,
@@ -1492,7 +1591,7 @@ impl Calc {
             MenuKind::SetupNorm => { self.fix = None; self.sci = None; self.norm2 = digit == 2; }
             MenuKind::Drg => { self.angle = match digit { 1=>Angle::Deg, 2=>Angle::Rad, _=>Angle::Gra }; }
             MenuKind::Clr => match digit {
-                1 => { self.angle = Angle::Deg; self.fix = None; self.sci = None; self.norm2 = false; self.math_io = true; self.overwrite = false; self.exited.clear(); self.mixed = false; self.rdec = true; self.stat_freq = false; }
+                1 => { self.angle = Angle::Deg; self.fix = None; self.sci = None; self.norm2 = false; self.math_io = true; self.overwrite = false; self.exited.clear(); self.mixed = false; self.rdec = true; self.stat_freq = false; self.cmplx_polar = false; }
                 2 => {
                     self.vars = [Cx::r(0.0); 9]; self.ans = Cx::r(0.0); self.pre_ans = Cx::r(0.0);
                     self.matrices = [Vec::new(), Vec::new(), Vec::new()]; self.mat_ans = Vec::new();
@@ -1502,6 +1601,26 @@ impl Calc {
                 _ => {}
             },
             MenuKind::Const | MenuKind::Conv => unreachable!("handled above"),
+            MenuKind::SetupCmplx => {
+                match digit { 1 => self.cmplx_polar = false, 2 => self.cmplx_polar = true, _ => {} }
+                // A result already on display follows the new format
+                // unless a conversion command fixed its form.
+                if self.result.is_some()
+                    && split_conversion(&self.last_expr).1.is_none() {
+                    self.result_polar = Some(self.polar_for_expr(&self.last_expr.clone()));
+                    self.refresh_exact();
+                    if self.result_exact.is_some() && self.math_io {
+                        self.form = ResultForm::Exact;
+                    }
+                }
+            }
+            MenuKind::CmplxMenu => match digit {
+                1 => self.insert("arg("),
+                2 => self.insert("Conjg("),
+                3 => self.insert_conversion("▶r∠θ"),
+                4 => self.insert_conversion("▶a+bi"),
+                _ => {}
+            },
             MenuKind::SetupRdec => match digit {
                 1 => self.rdec = true,
                 2 => {
@@ -1853,6 +1972,7 @@ impl Calc {
                     self.result_prefix = name.into();
                     self.result_exact = None;
                     self.result_rat = None;
+                    self.result_polar = None;
                     self.fact_text = None;
                     self.form = ResultForm::Decimal;
                     self.last_expr = name.into();
@@ -1878,6 +1998,7 @@ impl Calc {
                     self.result_prefix = name.into();
                     self.result_exact = None;
                     self.result_rat = None;
+                    self.result_polar = None;
                     self.fact_text = None;
                     self.form = ResultForm::Decimal;
                     self.last_expr = name.into();
@@ -1963,6 +2084,7 @@ impl Calc {
                 self.result_prefix = "Ans".into();
                 self.result_exact = None;
                 self.result_rat = None;
+                self.result_polar = None;
                 self.fact_text = None;
                 self.form = ResultForm::Decimal;
                 let line = format_value(value, self.fix, self.sci, self.norm2, 0);
@@ -3242,5 +3364,130 @@ mod editor_tests {
         assert_eq!(c.display_lines()[1], "sin(■");
         press(&mut c, &[DEL]);
         assert_eq!(c.display_lines()[1], "■");
+    }
+}
+
+#[cfg(test)]
+mod cmplx_key_tests {
+    use super::*;
+    // Key codes: SHIFT=7, MODE=71, ENG/i=19, (-)/∠=4, +=48, -=64,
+    // ×=49, ÷=65, (=35, )=51, ==96, S⇔D=67, AC=66, down=54, up=39,
+    // digits 1..9,0 = 0,16,32,1,17,33,2,18,34,100.
+    fn keys(codes: &[u32]) -> Calc {
+        let mut c = Calc::new();
+        for &k in codes { c.press(k); }
+        c
+    }
+    fn cmplx(codes: &[u32]) -> Calc {
+        let mut all = vec![71, 16]; // MODE 2:CMPLX
+        all.extend_from_slice(codes);
+        keys(&all)
+    }
+
+    #[test]
+    fn eng_inputs_i_and_exact_rect_result() {
+        // (2+6i)÷(2i) =
+        let c = cmplx(&[35, 16, 48, 33, 19, 51, 65, 35, 16, 19, 51, 96]);
+        assert_eq!(c.result_text(), "3-i");
+    }
+
+    #[test]
+    fn polar_input_exact_then_decimal_via_sd() {
+        // 2∠45 =  (SHIFT+(-) is ∠)
+        let mut c = cmplx(&[16, 7, 4, 1, 17, 96]);
+        assert_eq!(c.result_text(), "√2+√2i");
+        c.press(67); // S⇔D
+        assert_eq!(c.result_text(), "1.414213562+1.414213562i");
+        c.press(67);
+        assert_eq!(c.result_text(), "√2+√2i");
+        // SHIFT+= is the approximate (decimal) result directly.
+        let c = cmplx(&[16, 7, 4, 1, 17, 7, 96]);
+        assert_eq!(c.result_text(), "1.414213562+1.414213562i");
+    }
+
+    #[test]
+    fn conversion_commands_via_cmplx_menu() {
+        // 3+4i SHIFT+2 3:▶r∠θ =
+        let mut c = cmplx(&[32, 48, 1, 19, 7, 16, 32, 96]);
+        assert_eq!(c.result_text(), "5∠53.13010235");
+        // After the result, SHIFT+2 4:▶a+bi = converts it back,
+        // keeping the exact rectangular form.
+        for k in [7, 16, 1, 96] { c.press(k); }
+        assert_eq!(c.result_text(), "3+4i");
+        // 10∠30▶a+bi = 5√3+5i exactly, decimal on S⇔D.
+        let mut c = cmplx(&[0, 100, 7, 4, 32, 100, 7, 16, 1, 96]);
+        assert_eq!(c.result_text(), "5√3+5i");
+        c.press(67);
+        assert_eq!(c.result_text(), "8.660254038+5i");
+    }
+
+    #[test]
+    fn arg_and_conjg_via_cmplx_menu() {
+        // SHIFT+2 1:arg ( 1+i ) =
+        let c = cmplx(&[7, 16, 0, 0, 48, 19, 51, 96]);
+        assert_eq!(c.result_text(), "45");
+        // SHIFT+2 2:Conjg ( 2+3i ) =
+        let c = cmplx(&[7, 16, 16, 16, 48, 32, 19, 51, 96]);
+        assert_eq!(c.result_text(), "2-3i");
+        // Conjg wraps a result already on display: 2+3i=, SHIFT+2 2, ), =
+        let mut c = cmplx(&[16, 48, 32, 19, 96]);
+        for k in [7, 16, 16, 51, 96] { c.press(k); }
+        assert_eq!(c.result_text(), "2-3i");
+        // arg(0) is a Math ERROR.
+        let c = cmplx(&[7, 16, 0, 100, 51, 96]);
+        assert_eq!(c.display_lines()[0], "Math ERROR");
+    }
+
+    #[test]
+    fn arg_exact_in_radians() {
+        // SHIFT+MODE 4:Rad, MODE 2:CMPLX, arg(1+i) =
+        let c = keys(&[7, 71, 1, 71, 16, 7, 16, 0, 0, 48, 19, 51, 96]);
+        assert_eq!(c.result_text(), "π/4");
+    }
+
+    #[test]
+    fn setup_cmplx_polar_format() {
+        // SHIFT+MODE, down, 2:CMPLX, 2:r∠θ; MODE 2; √(2)+√(2)i =
+        let mut c = keys(&[7, 71, 54, 16, 16, 71, 16,
+                           21, 16, 51, 48, 21, 16, 51, 19, 96]);
+        assert_eq!(c.result_text(), "2∠45");
+        c.press(67); // S⇔D: decimal polar, same digits here
+        assert_eq!(c.result_text(), "2∠45");
+        // A non-special angle falls back to decimal polar.
+        let c = keys(&[7, 71, 54, 16, 16, 71, 16, 32, 48, 1, 19, 96]);
+        assert_eq!(c.result_text(), "5∠53.13010235");
+        // arg still displays as a plain angle under polar format.
+        let c = keys(&[7, 71, 54, 16, 16, 71, 16, 7, 16, 0, 0, 48, 19, 51, 96]);
+        assert_eq!(c.result_text(), "45");
+    }
+
+    #[test]
+    fn eqn_complex_roots_follow_cmplx_format() {
+        // Polar setup, MODE 5:EQN, 3:quadratic, a=1 b=0 c=1.
+        let c = keys(&[7, 71, 54, 16, 16, 71, 17, 32,
+                       0, 96, 100, 96, 0, 96]);
+        let lines = c.display_lines();
+        assert!(lines.iter().any(|l| l == "X1=1∠90"), "{:?}", lines);
+        assert!(lines.iter().any(|l| l == "X2=1∠-90"), "{:?}", lines);
+    }
+
+    #[test]
+    fn cmplx_keys_are_inert_in_comp() {
+        // SHIFT+2 in COMP inserts nothing; 1+2 still computes.
+        let c = keys(&[7, 16, 0, 48, 16, 96]);
+        assert_eq!(c.result_text(), "3");
+        // SHIFT+(-) in COMP inserts nothing either.
+        let c = keys(&[0, 7, 4, 48, 16, 96]);
+        assert_eq!(c.result_text(), "3");
+    }
+
+    #[test]
+    fn history_recall_restores_exact_form() {
+        let mut c = cmplx(&[16, 7, 4, 1, 17, 96]); // 2∠45=
+        c.press(66); // AC
+        c.press(39); // recall
+        assert_eq!(c.result_text(), "1.414213562+1.414213562i");
+        c.press(67); // S⇔D back to exact
+        assert_eq!(c.result_text(), "√2+√2i");
     }
 }

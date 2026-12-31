@@ -150,6 +150,15 @@ impl Parser {
 
     fn parse_equation(&mut self) -> Ast {
         let mut items = vec![self.parse_sum()];
+        // CMPLX conversion command at the end of a calculation.
+        for suffix in ["▶r∠θ", "▶a+bi"] {
+            if self.rest_starts(suffix) {
+                let start = self.byte_pos();
+                for _ in suffix.chars() { self.bump(); }
+                items.push(Ast::Text(suffix.into(), (start, start + suffix.len())));
+                break;
+            }
+        }
         loop {
             self.skip_spaces();
             match self.peek() {
