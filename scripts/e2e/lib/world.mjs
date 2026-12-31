@@ -1320,6 +1320,31 @@ export function answer(route, url, world, role, overrides = {}) {
     enabled: true, effectiveEnabled: true, revoked: false, trustAllowed: true,
     pendingUpdate: null, installedAt: NOW, updatedAt: NOW,
   };
+  // Default-installed official plugins: the real Worker seeds these
+  // installs for every student (manifest defaultInstalled), so the fixture
+  // must too — without them UrWorld sessions fall back to the Osler player
+  // and /study-tracker renders its disabled notice, which is not the state
+  // a student (or these flows) ever sees.
+  const defaultInstall = (id, version, name, permissions) => {
+    const manifest = {
+      id, version, apiVersion: 1, name,
+      description: name, author: "Osler", license: "AGPL-3.0",
+      trust: "first-party", defaultInstalled: true, permissions,
+      networkDomains: [], offline: { mode: "cache" }, storageQuotaBytes: 0,
+      contributes: { actions: [], pages: [], exporters: [], settings: [], webhookEvents: [] },
+    };
+    return {
+      id: `install-${id}`, pluginId: id, sourceId: "official", sourceUrl: null,
+      version, manifest, manifestHash: `e2e-${id}-hash`,
+      permissions, settings: {}, secretSet: [],
+      enabled: true, effectiveEnabled: true, revoked: false, trustAllowed: true,
+      pendingUpdate: null, installedAt: NOW, updatedAt: NOW,
+    };
+  };
+  const defaultInstalls = [
+    defaultInstall("osler.urworld", "1.1.0", { en: "UrWorld player", ar: "مشغّل UrWorld" }, ["ui.quizTheme"]),
+    defaultInstall("osler.study-tracker", "1.0.0", { en: "Study tracker", ar: "متتبّع المذاكرة" }, ["plugin.data", "progress.read"]),
+  ];
   // Local-file install + surfaces: stateful from the posted manifest, so
   // the drop-zone -> consent -> install -> surfaces flow runs end to end.
   const pluginBody = () => {
@@ -1391,6 +1416,7 @@ export function answer(route, url, world, role, overrides = {}) {
       ok: true, enabled: true, allowedTrust: ["first-party", "reviewed", "community"], anki: ankiLimits,
       sources: [{ id: "official", url: "osler://official-plugins", name: "Osler", official: true }],
       installs: [
+        ...defaultInstalls,
         ...(world.ankiInstalled ? [ankiInstall] : []),
         ...(world.localInstall ? [world.localInstall] : []),
       ],

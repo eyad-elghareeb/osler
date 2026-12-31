@@ -35,6 +35,7 @@ import {
 import { validWebhookUrl } from "./webhook-url";
 import { pluginSettings } from "./worker-plan";
 import { rateLimitUser } from "./rate-limit";
+import { kindRowPredicate } from "./sync-orchestrator";
 import { applySyncPush, getDocument } from "./sync-store";
 
 export interface PluginRouteCtx {
@@ -1261,7 +1262,8 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     }
     if (pluginId === "osler.study-tracker") {
       // Tracker records sync as progress_documents kind 'tracker*'.
-      await env.DB.prepare("DELETE FROM progress_documents WHERE user_id = ? AND (kind = 'tracker' OR kind LIKE 'tracker:%')").bind(userId).run().catch(() => undefined);
+      const tracker = kindRowPredicate("tracker");
+      await env.DB.prepare(`DELETE FROM progress_documents WHERE user_id = ? AND ${tracker.sql}`).bind(userId, ...tracker.binds).run().catch(() => undefined);
     }
     await env.DB.batch([
       env.DB.prepare("DELETE FROM plugin_deliveries WHERE install_id = ? AND user_id = ?").bind(row.id, userId),

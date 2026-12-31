@@ -177,6 +177,9 @@ export const headerHeightSpec = {
         // attempt and left the flow looking for a button behind a dialog.
         await page.goto(`${BASE}/library/?article=${encodeURIComponent(ARTICLE)}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
         await page.getByRole("heading", { name: /Acute Coronary/i }).first().waitFor({ timeout: 60_000 });
+        // The heading also matches the library list, so wait for the
+        // reader's own bookmark control: only the open article has it.
+        await page.locator('[data-walkthrough="library-bookmark"]:visible').first().waitFor({ timeout: 60_000 });
         const reader = {};
         for (const width of [1280, 820]) {
           await page.setViewportSize({ width, height: width === 820 ? 1180 : 900 });
@@ -201,12 +204,15 @@ export const headerHeightSpec = {
                 icon: svg ? Math.round(svg.getBoundingClientRect().width) : null,
               };
             }
-            const app = [...document.querySelectorAll("header")].find((h) =>
-              String(h.className).includes("osler-titlebar-safe-x"),
-            );
+            // The reader bar itself, anchored by its bookmark control.
+            // (The app title bar used to be measured here via
+            // .osler-titlebar-safe-x, but that class moved to the inner
+            // row of the shell header, so no <header> carries it.)
+            const bookmark = document.querySelector('[data-walkthrough="library-bookmark"]');
+            const bar = bookmark?.closest("header");
             return {
-              kind: app ? "the app title bar the reader shows at this width (no back-arrow header here)" : "no bar found",
-              h: app ? Math.round(app.getBoundingClientRect().height) : null,
+              kind: bar ? "reader header (bookmark anchor, no back arrow at this width)" : "no bar found",
+              h: bar ? Math.round(bar.getBoundingClientRect().height) : null,
               icon: null,
             };
           });
