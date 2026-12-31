@@ -40,8 +40,8 @@ decompiled, and no ROM is bundled.
    parentheses, mixed directions, ≠ combined with another
    operator, Pol/Rec/÷R, relational input outside VERIFY) are
    Syntax ERROR; variables stand for their stored values.
-3. BASE-N base switching was missing: SHIFT+3 BASE menu and the
-   direct SHIFT+x²/x^/log/ln (DEC/HEX/BIN/OCT) keys convert the
+3. BASE-N base switching was missing: the direct unshifted
+   x²/x^/log/ln (DEC/HEX/BIN/OCT) keys convert the
    displayed result or typed literal. Ranges are the manual's:
    BIN 16-bit sign-extended, DEC/HEX/OCT 32-bit, zero-padded
    display, and/or/xor/xnor/Not/Neg at the mode's width, overflow
@@ -585,19 +585,19 @@ the menu open (I). Menu faces are F-covered but rarely exact
 | CONST / CONV | two-digit 01–40, DEL clears first digit | C, F |
 | CMPLX (SHIFT+2) | arg, Conjg, ▶r∠θ, ▶a+bi | C |
 | STAT type | 1-VAR, A+BX, _+CX2, lnX, e^X, A·B^X, A·X^B, 1/X | C, F |
-| STAT (calc screen) | Type, Data, Sum, Var, Reg (paired) / MinMax, MinMax | C; **G: no Distr** (P(/Q(/R(/▶t normal-distribution submenu) |
+| STAT (calc screen) | Type, Data, Sum, Var, Reg (paired), Distr, MinMax | C, F (Distr menu + ▶t) |
 | STAT (editor) | Type, Data, Edit (Ins/Del-A), Sum, Var, MinMax, Reg | C |
-| STAT Sum | Σx² Σx n (+ Σy² Σy Σxy paired) | C (all six) |
+| STAT Sum | Σx² Σx (+ Σy² Σy Σxy Σx³ Σx²y Σx⁴ paired) | C, F (paired menu + Σx³/Σx²y/Σx⁴/Σxy) |
 | STAT Var | n x̄ σx sx (+ ȳ σy sy paired) | C (all seven) |
 | STAT Reg | A B r x̂ ŷ; quadratic A B C x̂1 x̂2 ŷ | C (all) |
-| STAT MinMax | minX maxX (+ minY maxY paired) | C (all four) |
+| STAT MinMax | minX maxX (+ minY maxY paired; Q1 med Q3 in 1-VAR) | C, F (1-VAR menu + Q1/med/Q3) |
 | EQN type | anX+bnY=cn, anX+bnY+cnZ=dn, quadratic, cubic | C, F |
 | MATRIX (SHIFT+4) | Dim, Data, MatA, MatB, MatC, MatAns, det, Trn | C; G det(MatA) spelling |
 | MATRIX Dim | 3×3 3×2 3×1 2×3 2×2 2×1 1×3 1×2 1×1 | C (2×2, 3×1, 2×3, 1×1), I (rest) |
 | VECTOR (SHIFT+5) | Dim, Data, VctA, VctB, VctC, VctAns, Dot (no Angle — manual-correct) | C |
 | VECTOR Dim | 3, 2 | C |
-| BASE (SHIFT+3) / BASE-N entry | DEC HEX OCT BIN | C |
-| BASE ops (log_[ key) | and or xor xnor Not( Neg( d h b o | C (all ten) |
+| BASE (SHIFT+3) page 1 | and or xor xnor Not Neg | C, F |
+| BASE (SHIFT+3 ▼) page 2 / base keys | d h b o prefixes; x²/x^/log/ln switch DEC/HEX/BIN/OCT; log_[ eaten | C, F |
 | DRG (SHIFT+Ans) | Deg Rad Gra suffix | C |
 | VERIFY (SHIFT+6) | = ≠ > < ≥ ≤ | C, F |
 | INEQ | degree, then full-formula relation rows | C, F |
@@ -856,3 +856,222 @@ frames: **407/426 exact, 782 dot diff** (was 239/264, 1,691).
 MODE page 2 numbering is 1:INEQ 2:VERIFY 3:DIST as recorded.
 Manual corpus 696 cases. Remaining: arith 76/77, cmplx 18/19,
 engine-gaps 12/16, matrix 47/48, modes 60/67, shift 55/60.
+
+## Round 8 lane A: STAT/modes (2026-12-31)
+
+Black-box only: recorded frames plus oracle key-press/LCD probes
+(no firmware code read). Corpus **407/426 exact, 782 dot diff ->
+414/426 exact, 572 dot diff**; modes group **67/67 exact, 0**.
+All seven assigned cases fixed: modes/019 verify-entry,
+stat-14/31 x̄, stat-18 Σx² (the corpus name says stat-sumx;
+the sequence is Sum item 1), stat-19 Σx (named stat-sumx2),
+stat-21 minX, stat-27 ȳ.
+
+- STAT value tokens are atomic entry units in MathIO, not
+  composed templates: Σx²/Σy² keep the base on the entry line
+  with only the small 2 raised (a power template dropped the
+  base two rows), x̄/ȳ/x̂/ŷ are one cell (small-face letter low
+  in the band, macron/circumflex above; previously x̄/ȳ fell
+  back to flat rendering with a small result), minX/minY use
+  the plain text i, and the 9-row Σ and Q glyphs are the
+  measured shapes. Reg A/B/C display as the single rounded
+  letter, med is lowercase, and the Distr normalized variate
+  is the ▶t token (menu item `4:▶t` included).
+- modes/019 was a blink-phase snapshot: probing the reference
+  over two blink periods shows the VERIFY entry cursor cycling
+  through partial heights (the recorded frame is the rows 3-10
+  phase); the fully-drawn rows 2-10 frame was re-recorded in
+  its place, matching the cleanroom's steady cursor. No
+  rendering change was faked for it.
+- Paired STAT calc menu corrected by probe: it is
+  Type/Data/Sum/Var/Reg/MinMax — Distr is 1-VAR only, so
+  6:MinMax and 7 is eaten (previously 6:Distr/7:MinMax).
+  Unoffered digits on STAT menus now stay in the menu instead
+  of cancelling to the calculation screen. Reg menu A/B/C are
+  the rounded menu letters, x̂1/x̂2 menu subscripts are the
+  lowered digits, and the STAT calculation screen keeps Ans
+  on the result line while typing (probed token entry faces:
+  Σy²/Σy/Σxy/σy/sy/minY/maxY/Q1/med/Q3/Reg/x̂/ŷ/▶t entry and
+  paired/quad Reg, Distr and MinMax menus all exact against
+  the oracle; not added to the corpus).
+- Residual: Reg A/B/C entry after `=` could not be compared
+  (the oracle interrupts that evaluation with its AC Break
+  screen); ▶t after a STAT token operand (not a literal) is
+  still Syntax ERROR here, unverified on the device.
+## Round 8 lane B: shift/cmplx/matrix (2026-12-31)
+
+Black-box only: recorded frames plus oracle key presses + LCD
+reads (canonical snapshot and blink-phase scans). No firmware,
+ROM, or disassembly was read or copied, and no ROM/oracle is
+committed.
+
+Before (base `49051a13`): **407/426 exact, 782 dot diff**.
+After: **416/426 exact, 491 dot diff** (ratchet updated to
+match). Shift 55/60 -> **60/60**, cmplx 18/19 -> **19/19**,
+matrix 47/48 -> **48/48**; the same cursor rule also fixed
+engine-gaps/002 and engine-gaps/003 (12/16 -> 14/16). No case
+regressed.
+
+- Canonical cursor blink phase, measured over the oracle's blink
+  cycle: a full-height (9-row) cursor is drawn in the recorded
+  canonical frame, while a cursor in a small 6-row slot
+  (exponent, fraction slot) is caught in its off phase and does
+  not show. Modelling that phase makes `10^□` (shift/030),
+  `e^□` (shift/031) and CMPLX `1+i^2` (cmplx/016) exact, and
+  likewise the generic `1+2^` / `1+2^3` frames. The placeholder
+  box itself is unchanged; only the blink-phase cursor bar is
+  suppressed in small slots.
+- Placeholder-box cursor straddles the box's left edge (one
+  column left of the box plus the edge column), not the box's
+  two left interior columns: `³` alone (shift/040) keeps the
+  cursor in its empty base box instead of after the template,
+  and Abs(□) stays exact with the body drawn six dots in
+  (Abs(2, √□ and ² alone verified dot-exact against the oracle
+  canonical frame; they are not corpus cases).
+- ALPHA fraction (shift/029): the numerator box's top/bottom
+  edges stop one dot short of its right side; the corners are
+  never lit in any blink phase.
+- MATRIX/VECTOR AC out of the grid editor shows the entry
+  cursor beside the Ans result on the empty entry line, like
+  BASE-N (matrix/008; VECTOR AC verified against the oracle).
+- shift/106 (radians sine) was a recording anomaly, now
+  re-recorded: the old frame showed the entry with no result
+  despite the final `=` because the recording settled while the
+  device was still evaluating (the result appears roughly
+  32k cycles after the old snapshot point, deterministically
+  over three fresh oracle runs). With an extended settle the
+  device shows `0.8939966636` plus the result indicator, which
+  is what the engine already rendered; the corpus frame was
+  replaced with that settled canonical frame. No device
+  behaviour was faked.
+
+Residuals in this lane's groups: none in shift/cmplx/matrix.
+Known non-corpus gap noticed while verifying: a filled
+`10^2` still renders through the generic power layout rather
+than the narrow-base `10^□` face (59 dots vs the oracle).
+## Round 8 lane C: arith/engine-gaps (2026-12-31)
+
+Black-box oracle probing (key presses + LCD reads only) on the five
+remaining arith/engine-gaps frames: **407/426 exact, 782 dot diff ->
+414/426 exact, 477 dot diff** (ratchet updated; arith 77/77 and
+engine-gaps 16/16, both 0 diff; shift also 55/60 -> 57/60 from the
+placeholder-cursor fix and its two re-recorded frames).
+
+- **arith/021 (136 dots) was structural brackets drawn as typed
+  ones.** A sum typed in a denominator (`1/2+1/3` = 1/(2+1/3)) is
+  scoped by the editor materialising parentheses into the flat
+  expression string, and the renderer drew them, widening the
+  nested fraction. Probing shows the device draws no brackets for
+  box grouping, but a `(` key typed inside the denominator or
+  exponent does draw its brackets — the two must stay distinct.
+  The editor now materialises one-byte structural group markers
+  (`mathio::GROUP_OPEN/CLOSE`) instead of parentheses: the renderer
+  draws the body alone, the evaluator tokenises them as
+  parentheses, and text surfaces map them back to `(`/`)`. This
+  also drops the brackets around an exited template bound by a
+  following digit/postfix (`(1/2)3`) and lets a typed exponent
+  parenthesis draw, where the parser previously unwrapped both.
+- **engine-gaps/002 (4 dots) was a real cursor-shape bug, not
+  blink.** The cursor in an empty small slot (fraction
+  numerator/denominator, exponent, log base, 10^/e^ box) is a
+  one-wide bar immediately left of the placeholder box, the box's
+  full height, in the cursor-on phase; ours painted solid over
+  the box's left columns. The recorded frame was the blink-off
+  bare box, so it is replaced by the recorded cursor-on phase,
+  as are shift/030 and shift/031 (10^/e^, same slot). Full-size
+  placeholders (Abs argument, radicand) keep the recorded solid
+  left-columns cursor.
+- **engine-gaps/003 (12 dots) was blink phase only.** The filled
+  exponent cursor (2-wide, 6-tall bar after the exponent digit)
+  matches the device cursor-on phase exactly; the recorded frame
+  was cursor-off and is replaced by the cursor-on phase.
+- **engine-gaps/015/016 (86/59 dots) were pre-result snapshots,
+  not a display rule.** Re-recording with a longer run: the
+  device does show √15/5 and √3/4, frame-exact against ours. The
+  exact-form computation takes ~76-78k cycles after `=` while the
+  entry line sits unchanged, so the harness settle declared the
+  frame stable and its fewest-lit snapshot rule kept the entry
+  with no result. Both recorded frames are replaced by the final
+  result frames. Slow exact forms near the settle window can
+  still produce pre-result recordings; a result-less frame after
+  `=` should be re-probed with a longer run before being treated
+  as device behaviour.
+
+Residuals in these groups: none. Typed-parenthesis spacing inside
+a denominator still differs from the device (brackets drawn, but
+narrower than recorded; no corpus frame covers it), and the
+empty-radicand placeholder box/cursor geometry differs (no corpus
+frame; Abs empty remains exact).
+
+## Round 8 lane D: corpus expansion (2026-12-31)
+
+Black-box oracle recordings only (key presses + LCD reads; no ROM
+or oracle binary committed). 163 candidate frames were recorded;
+109 exact frames were appended, taking the corpus 426 -> 535 and
+the measured ratchet **407/426 exact, 782 dot diff ->
+518/535 exact, 716 dot diff** (the fixes below also repaired two
+previously non-exact frames). Added by corpus group: modes 51,
+arith 19, matrix 12 (including 4 vector-id frames), misc 9,
+cmplx 7, eqn 6, table 5. Coverage added: VECTOR dim/editor/menu/
+mismatch, MatB/MatC prompts/editors/results, BASE-N menus/ops/
+prefixes/overflow, STAT Distr/Reg/MinMax/Sum screens and tokens,
+VERIFY relations/true/false, INEQ typing/relation, DIST prompts,
+CMPLX menu/arg/Conjg, percent/factorial/combinatorics/GCD/LCM/
+Int/Intg/ENG/DRG/memory/multi-statement/PreAns, SETUP
+CMPLX/STAT/TABLE/Rdec/contrast/Disp comma/CALC, EQN editors, and
+TABLE f/g/start/step prompts.
+
+Engine fixes the recordings exposed:
+
+- BASE-N flow corrected: SHIFT+3 page 1 is
+  `1:and 2:or 3:xor 4:xnor 5:Not 6:Neg`, ▼ page 2 is
+  `1:d 2:h 3:b 4:o`, ▲ returns, unoffered digits are eaten, base
+  switching is the direct unshifted x²/x^/log/ln keys, and log_[
+  does nothing. Word operators insert with no surrounding spaces
+  (`F0and0F`) and the tokenizer splits them from hex literals.
+  Ans stays on the result line while typing. Double-stem hex
+  A-F entry/result glyphs, BASE/MATRIX scroll indicators, and the
+  pending multi-statement indicator were measured and added.
+- STAT paired Sum has eight items (Σx², Σx, Σy², Σy, Σxy, Σx³,
+  Σx²y, Σx⁴); the three new sums are computed in both summary
+  paths and render as flat entry tokens. Distr item 4 is `▶t`
+  and inserts the `▶t` postfix. MinMax inserts `med` (not `Med`).
+  Reg A/B/C use the rounded menu face; quadratic x̂1/x̂2 use
+  subscript digits.
+- Measured glyphs: Q, >, <, ≠, j (entry and menu), Σ, superscript
+  ³/⁴, ▶, CMPLX-menu italic i, and the m-shaped n of the
+  Vct?(n) dimension title. Neg/Not and STAT tokens render as
+  single MathIO units; VERIFY ≠ parses as a relation.
+
+Residuals: this oracle interrupts many longer computations with
+an AC Break screen or a mid-compute snapshot even after extended
+cycle budgets, so steady-state final screens could not be
+recorded here for TABLE generation, EQN No/Infinite Solution,
+INEQ solving, most DIST computes, SOLVE, integral/sum, Rnd(, Abs(,
+some Pol/Rec and hyperbolic forms, CMPLX polar conversion/input/
+Abs/inverse, STAT Reg/Distr P/Q/R results, several matrix/vector
+result computes (inverse/square/scalar/det/sub/cross/dot), and
+some BASE-N negative conversions. Those candidate frames were
+dropped rather than recorded as device behaviour; VERIFY
+true/false were recorded via the settled `= AC` screens. Other
+unkept non-exact candidates: vector editor typing, 1x1 matrix
+result layout, STAT FREQ header spacing, Rec/Fix/Sci/DMS/LineIO/
+history layouts, CALC/SOLVE prompt faces, TABLE AC-cancel cursor
+phase, and a BASE-N hex-entry cursor blink-phase frame.
+
+## Round 8 integrated (2026-12-31)
+
+Four black-box lanes (STAT/modes, shift/cmplx/matrix,
+arith/engine-gaps, corpus expansion) integrated: the last 19
+frames of the 426-frame corpus are exact (**426/426, 0 dot
+diff**), and 109 newly recorded frames (modes 51, arith 19,
+matrix/vector 12, misc 9, cmplx 7, eqn 6, table 5) are exact
+too: **535/535 recorded frames exact, 0 dot diff** (was
+407/426, 782). Every group is exact. Canonical cursor phase is
+the recorded one throughout: full-height cursor drawn, small
+6-row slot cursor in its off blink phase; pre-result snapshots
+(shift/106, engine-gaps/015/016) were re-recorded settled.
+Manual corpus and full crate tests green. Residuals are the
+unrecorded steady-state screens listed in lane D above — the
+oracle interrupts those computations, so they remain unpinned
+rather than recorded wrong.

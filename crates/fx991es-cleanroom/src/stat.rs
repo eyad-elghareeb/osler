@@ -105,6 +105,9 @@ pub struct Summary {
     pub sum_y: f64,
     pub sum_y2: f64,
     pub sum_xy: f64,
+    pub sum_x3: f64,
+    pub sum_x2y: f64,
+    pub sum_x4: f64,
     pub mean_y: f64,
     pub sigma_y: f64,
     pub s_y: Option<f64>,
@@ -184,6 +187,7 @@ fn summarize_decimal(kind: StatType, rows: &[StatRow]) -> Option<Summary> {
     let paired = kind.is_paired();
     let (mut n, mut sum_x, mut sum_x2) = (Decimal15::zero(), Decimal15::zero(), Decimal15::zero());
     let (mut sum_y, mut sum_y2, mut sum_xy) = (Decimal15::zero(), Decimal15::zero(), Decimal15::zero());
+    let (mut sum_x3, mut sum_x2y, mut sum_x4) = (Decimal15::zero(), Decimal15::zero(), Decimal15::zero());
     for r in rows {
         let (x, y, f) = (dec(r.x)?, dec(r.y)?, dec(r.freq)?);
         n = n.add(f).ok()?;
@@ -193,6 +197,9 @@ fn summarize_decimal(kind: StatType, rows: &[StatRow]) -> Option<Summary> {
             sum_y = sum_y.add(f.mul(y).ok()?).ok()?;
             sum_y2 = sum_y2.add(f.mul(y).ok()?.mul(y).ok()?).ok()?;
             sum_xy = sum_xy.add(f.mul(x).ok()?.mul(y).ok()?).ok()?;
+            sum_x3 = sum_x3.add(f.mul(x).ok()?.mul(x).ok()?.mul(x).ok()?).ok()?;
+            sum_x2y = sum_x2y.add(f.mul(x).ok()?.mul(x).ok()?.mul(y).ok()?).ok()?;
+            sum_x4 = sum_x4.add(f.mul(x).ok()?.mul(x).ok()?.mul(x).ok()?.mul(x).ok()?).ok()?;
         }
     }
     let mean_x = sum_x.div(n).ok()?;
@@ -231,6 +238,9 @@ fn summarize_decimal(kind: StatType, rows: &[StatRow]) -> Option<Summary> {
         sum_y: sum_y.to_f64(),
         sum_y2: sum_y2.to_f64(),
         sum_xy: sum_xy.to_f64(),
+        sum_x3: sum_x3.to_f64(),
+        sum_x2y: sum_x2y.to_f64(),
+        sum_x4: sum_x4.to_f64(),
         mean_y: mean_y.to_f64(),
         sigma_y: if paired { sigma(ss_y)? } else { 0.0 },
         s_y: if paired { sample(ss_y)? } else { None },
@@ -248,6 +258,9 @@ fn summarize_f64(kind: StatType, rows: &[StatRow]) -> Result<Summary, String> {
     let mean_x = sum_x / n;
     // Two-pass centred sums: Σx²-n·x̄² cancels badly for large x.
     let ss_x: f64 = rows.iter().map(|r| r.freq * (r.x - mean_x).powi(2)).sum();
+    let sum_x3: f64 = rows.iter().map(|r| r.freq * r.x.powi(3)).sum();
+    let sum_x2y: f64 = rows.iter().map(|r| r.freq * r.x * r.x * r.y).sum();
+    let sum_x4: f64 = rows.iter().map(|r| r.freq * r.x.powi(4)).sum();
     let (sum_y, sum_y2, sum_xy, mean_y, ss_y) = if paired {
         let sum_y: f64 = rows.iter().map(|r| r.freq * r.y).sum();
         let sum_y2: f64 = rows.iter().map(|r| r.freq * r.y * r.y).sum();
@@ -280,6 +293,9 @@ fn summarize_f64(kind: StatType, rows: &[StatRow]) -> Result<Summary, String> {
         sum_y,
         sum_y2,
         sum_xy,
+        sum_x3,
+        sum_x2y,
+        sum_x4,
         mean_y,
         sigma_y: (ss_y / n).sqrt(),
         s_y: if paired { sample(ss_y) } else { None },

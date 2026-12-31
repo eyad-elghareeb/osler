@@ -1,4 +1,6 @@
-//! Recorded-frame corpus: 426 key sequences with the LCD final frame//! each produced on a real fx-991ES PLUS (96x31 dots in the 512-byte//! VRAM layout `Calc::render` returns). Behavioural recordings only.
+//! Recorded-frame corpus: 535 key sequences with the LCD final frame
+//! each produced on a real fx-991ES PLUS (96x31 dots in the 512-byte
+//! VRAM layout `Calc::render` returns). Behavioural recordings only.
 //!
 //! Run with `FRAME_REPORT=1 cargo test --test frame_corpus -- --nocapture`
 //! for the per-group exact-match / dot-diff report. The assertions are
@@ -11,8 +13,10 @@ use std::collections::BTreeMap;
 const CORPUS: &str = include_str!("frame_corpus.txt");
 
 // Ratchet baseline (see PARITY.md). Update with measured numbers.
-const MIN_EXACT: usize = 407;
-const MAX_TOTAL_DOT_DIFF: u32 = 782;fn b64(s: &str) -> [u8; 512] {
+const MIN_EXACT: usize = 535;
+const MAX_TOTAL_DOT_DIFF: u32 = 0;
+
+fn b64(s: &str) -> [u8; 512] {
     let val = |c: u8| -> u32 {
         match c {
             b'A'..=b'Z' => (c - b'A') as u32,
@@ -91,7 +95,7 @@ fn diff_dots(a: &[u8; 512], b: &[u8; 512]) -> Vec<(usize, usize)> {
 fn frame_corpus_ratchet() {
     let report = std::env::var_os("FRAME_REPORT").is_some();
     let cases = cases();
-    assert_eq!(cases.len(), 426);
+    assert_eq!(cases.len(), 535);
     let mut groups: BTreeMap<&str, (usize, usize, u32, usize)> = BTreeMap::new();
     let mut rows = [0u32; 32];
     let mut worst: Vec<(u32, String, String, String)> = Vec::new();

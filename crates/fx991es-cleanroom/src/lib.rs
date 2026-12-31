@@ -162,14 +162,15 @@ mod parity_tests {
     }
     #[test] fn basen_hex_logical_keys() {
         let keys = |codes: &[u32]| { let mut c = Calc::new(); for &k in codes { c.press(k); } c };
-        // MODE 4:BASE-N (DEC), HEX key (x^), F F, BASE-menu 1:and, 0 F, =
-        let c = keys(&[71, 1, 53, 84, 84, 86, 0, 100, 84, 96]);
+        // MODE 4:BASE-N (DEC), HEX key (x^), F F, SHIFT+3 BASE
+        // menu 1:and, 0 F, =
+        let c = keys(&[71, 1, 53, 84, 84, 7, 32, 0, 100, 84, 96]);
         assert_eq!(c.result_text(), "0000000F"); // HEX pads to 8
     }
     #[test] fn basen_dec_not_and_bin_digit_rejection() {
         let keys = |codes: &[u32]| { let mut c = Calc::new(); for &k in codes { c.press(k); } c };
-        // MODE 4 (DEC), BASE-menu 5:Not(, 0, ), =
-        let c = keys(&[71, 1, 86, 17, 100, 51, 96]);
+        // MODE 4 (DEC), SHIFT+3 BASE menu 5:Not(, 0, ), =
+        let c = keys(&[71, 1, 7, 32, 17, 100, 51, 96]);
         assert_eq!(c.result_text(), "-1");
         // MODE 4, BIN key (log), 1, 2 (rejected in BIN), 1, =
         let c = keys(&[71, 1, 69, 0, 16, 0, 96]);
@@ -384,7 +385,7 @@ mod stat_key_tests {
         assert_eq!(stat_token(&mut c, &[3, 2]), "4"); // Σx = 1·2+2
         assert_eq!(stat_token(&mut c, &[4, 1]), "3"); // n = 2+1 (Var 1:n)
         assert_eq!(stat_token(&mut c, &[4, 2]), "1.333333333"); // x̄
-        assert_eq!(stat_token(&mut c, &[7, 3]), "3"); // minY (7:MinMax paired)
+        assert_eq!(stat_token(&mut c, &[6, 3]), "3"); // minY (6:MinMax paired)
         // Estimates: type the value, SHIFT+1 5:Reg, then ŷ / x̂.
         press(&mut c, &[66, d(1), d(0), 7, d(1), d(5), d(5), 96]);
         assert_eq!(c.result_text(), "21"); // 10ŷ
