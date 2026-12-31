@@ -86,6 +86,7 @@ assert.ok(core.includes("UPSILON_LEGEND_FONT_CSS"), "shell embeds its legend fon
 assert.ok(existsSync(join(ROOT, "plugins/upsilon/NUNITO-OFL.txt")), "Nunito OFL licence ships with the plugin");
 assert.ok(read("plugins/upsilon/src/font.ts").includes("Open Font License"), "font.ts names its licence");
 assert.ok(!core.includes("brand"), "shell carries no brand label");
+assert.ok(core.includes('data-icon="paste-clipboard"'), "paste key is a clipboard glyph, not a handled toolbox outline");
 assert.ok(upsilonSettings.includes('accept=".js,.zip'), "settings accept a bare epsilon.js");
 
 // Host wiring: worker catalog + slots, offline validator, page,
