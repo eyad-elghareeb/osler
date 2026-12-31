@@ -809,11 +809,41 @@ impl Calc {
         if self.sci.is_some() { screen[9] |= 0x20; }
         if self.math_io { screen[10] |= 0x40; }
 
+        // MathIO: stacked fraction/root/power templates on the Expr
+        // screen. LineIO, menus, prompts and anything too tall for the
+        // LCD keep the flat text rendering below.
+        if self.math_io && matches!(self.screen, Screen::Expr) {
+            let result = self.result.map(|_| {
+                let exact = self.show_exact && self.result_exact.is_some();
+                (self.result_display_text(), exact)
+            });
+            let cursor = if self.result.is_none() { Some(self.cursor) } else { None };
+            if crate::mathio::try_render(
+                &mut screen,
+                &self.expr,
+                cursor,
+                result.as_ref().map(|(t, e)| (t.as_str(), *e)),
+            ) {
+                return screen;
+            }
+        }
         let lines = self.display_lines();
         for (row, line) in lines.iter().take(4).enumerate() {
             draw_text(&mut screen, 0, row * 8, line);
         }
         screen
+    }
+    /// Result line text: exact form when shown, base-N digits in
+    /// BASE-N, otherwise the formatted value.
+    fn result_display_text(&self) -> String {
+        let r = self.result.unwrap_or(self.ans);
+        if self.show_exact {
+            return self.result_exact.clone().unwrap_or_else(|| self.format_cx(r));
+        }
+        if self.mode == Mode::BaseN {
+            return format_base(r.re as i64, self.base);
+        }
+        self.format_cx(r)
     }
     fn display_lines(&self) -> Vec<String> {
         match &self.screen {
@@ -842,14 +872,8 @@ impl Calc {
                 let mut lines = Vec::new();
                 let shown = if self.expr.is_empty() { "■".to_string() } else { self.expr.clone() };
                 for chunk in wrap16(&shown) { lines.push(chunk); }
-                if let Some(r) = self.result {
-                    let text = if self.show_exact {
-                        self.result_exact.clone().unwrap_or_else(|| self.format_cx(r))
-                    } else if self.mode == Mode::BaseN {
-                        format_base(r.re as i64, self.base)
-                    } else {
-                        self.format_cx(r)
-                    };
+                if self.result.is_some() {
+                    let text = self.result_display_text();
                     while lines.len() < 3 { lines.push(String::new()); }
                     lines.push(format!("{:>16}", truncate16(&text)));
                 }
