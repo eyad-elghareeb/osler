@@ -34,7 +34,7 @@
 import { useEscapeLayer } from "@/lib/osler/escape-stack";
 import * as React from "react";
 import { m as Motion, AnimatePresence } from "framer-motion";
-import { Copy, Link2, Share2, FileDown, Download, Blocks } from "lucide-react";
+import { Copy, Link2, Share2, FileDown, Download, Blocks, LayoutDashboard } from "lucide-react";
 import { useI18n } from "./i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { useContentCache } from "@/hooks/use-content-cache";
@@ -110,6 +110,8 @@ export function ContentContextMenu() {
   /** Pack/folder uid under the cursor (`data-ctx-export`) — "Export as PDF"
    *  opens the QBank pack export dialog for it via `osler-pack-export-request`. */
   const [exportUid, setExportUid] = React.useState<string | null>(null);
+  /** Right-click / long-press landed on the dashboard: offer its edit mode. */
+  const [onDashboard, setOnDashboard] = React.useState(false);
   /** Resolved pack/folder node for the offline "Download" item (branch nodes
    *  download every leaf pack underneath). Resolved async on open. */
   const [downloadNode, setDownloadNode] = React.useState<ContentTreeNode | null>(null);
@@ -163,6 +165,7 @@ export function ContentContextMenu() {
     setContentLink(resolveContentLink(target));
     const uid = (target as HTMLElement | null)?.closest?.("[data-ctx-export]")?.getAttribute("data-ctx-export") ?? null;
     setExportUid(uid);
+    setOnDashboard(!!(target as HTMLElement | null)?.closest?.("[data-dash-editable]"));
     // Resolve the pack/folder node for the offline Download item — cached
     // trees first (the hub under the cursor already loaded its own), then a
     // live manifest load per engine. Stale resolutions are dropped so a fast
@@ -533,6 +536,11 @@ export function ContentContextMenu() {
     })();
   };
 
+  const editDashboard = () =>
+    runAction(() => {
+      window.dispatchEvent(new CustomEvent("osler-dashboard-edit"));
+    });
+
   const items: Array<{
     key: string;
     label: string;
@@ -541,6 +549,7 @@ export function ContentContextMenu() {
     show: boolean;
     disabled?: boolean;
   }> = [
+    { key: "editDashboard", label: t("dash.editDashboard"), icon: LayoutDashboard, onSelect: editDashboard, show: onDashboard },
     { key: "copy", label: t("contextMenu.copy"), icon: Copy, onSelect: copySelection, show: hasSelection && !protection.copy },
     { key: "copyLink", label: t("contextMenu.copyLink"), icon: Link2, onSelect: copyLink, show: true },
     { key: "share", label: t("contextMenu.share"), icon: Share2, onSelect: share, show: canShare },

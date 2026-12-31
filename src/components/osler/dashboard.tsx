@@ -15,6 +15,10 @@ import {
   Flame,
   PlayCircle,
   RotateCcw,
+  Check,
+  EyeOff,
+  GripVertical,
+  Plus,
 } from "lucide-react";
 import {
   loadCategoryTree,
@@ -69,8 +73,8 @@ import {
   DashboardWeeklyCard,
 } from "./dashboard-extra-cards";
 import { useDashboardLayout } from "./use-dashboard-layout";
-import { isPluginDashSection, pluginDashSectionId, type DashSection } from "@/lib/osler/dashboard-layout";
-import { usePluginSurfaces } from "@plugins/_host/surfaces";
+import { DASH_SECTIONS, DASH_SIZES, isPluginDashSection, pluginDashSectionId, type DashSection, type DashSize } from "@/lib/osler/dashboard-layout";
+import { localizedText, usePluginSurfaces } from "@plugins/_host/surfaces";
 import { PluginDashboardCardView } from "@plugins/_host/plugin-dashboard-card";
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, routeForContentNode } from "@/lib/osler/deep-link";
@@ -233,8 +237,46 @@ export function Dashboard({
   // Dashboard layout: section order + hidden sections, edited in
   // Settings → Dashboard and saved on the account. The dashboard only
   // renders it — there is no Customize button here anymore.
-  const { order: dashOrder, hidden: dashHidden } = useDashboardLayout();
+  const {
+    order: dashOrder, hidden: dashHidden, sizes: dashSizes,
+    toggleSection, reorderSections, setSectionSize, moveSection,
+  } = useDashboardLayout();
   const pluginSurfaces = usePluginSurfaces();
+
+  // Interactive edit mode (right-click / long-press → "Edit this
+  // dashboard" in the app context menu): cards wiggle, drag to reorder
+  // with live reflow, S/M/L sizes, hide, and an add tray. Every change
+  // autosaves through useDashboardLayout — Done only exits the mode.
+  const [editingDash, setEditingDash] = React.useState(false);
+  const [dragDashId, setDragDashId] = React.useState<DashSection | null>(null);
+  const visibleDashOrderRef = React.useRef<DashSection[]>([]);
+  React.useEffect(() => {
+    const enter = () => { haptic("selection"); setEditingDash(true); };
+    window.addEventListener("osler-dashboard-edit", enter);
+    return () => window.removeEventListener("osler-dashboard-edit", enter);
+  }, []);
+  React.useEffect(() => {
+    if (!editingDash) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setEditingDash(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editingDash]);
+
+  const onDashDragMove = (e: React.PointerEvent) => {
+    if (!dragDashId) return;
+    const over = document.elementFromPoint(e.clientX, e.clientY)
+      ?.closest?.("[data-dash-section]")?.getAttribute("data-dash-section") as DashSection | null;
+    if (!over || over === dragDashId) return;
+    const order = visibleDashOrderRef.current;
+    const from = order.indexOf(dragDashId);
+    const to = order.indexOf(over);
+    if (from < 0 || to < 0) return;
+    const next = [...order];
+    next.splice(from, 1);
+    next.splice(to, 0, dragDashId);
+    visibleDashOrderRef.current = next;
+    reorderSections(next);
+  };
 
   React.useEffect(() => {
     const unsubHydrated = storage.onHydrated(() => setHydrated(true));
@@ -746,7 +788,7 @@ export function Dashboard({
     // INDEFINITE for resolving a child's percentage height on Safari <= 17.x,
     // so `h-full` collapses to 0. `flex-basis: 0%` wins over `height: 100%` for
     // a flex item, so the `h-full` is inert and this box is immune.
-    <div className="osler-page flex-1 min-h-0">
+    <div className="osler-page flex-1 min-h-0" data-dash-editable>
       <div className="osler-page__inner--wide flex flex-col">
         {/* Hero — uses shared FadeIn so the same rhythm as every other page header */}
         <FadeIn y={8} preset="slow" data-walkthrough="dash-header">
@@ -921,24 +963,153 @@ export function Dashboard({
           </Motion.div>
         )}
 
-        {dashOrder.map((id) => {
-          if (dashHidden.has(id)) return null;
-          if (isPluginDashSection(id)) {
-            const card = pluginSurfaces.dashboardCards.find(
-              (c) => c.pluginId && pluginDashSectionId(c.pluginId, c.id) === id,
-            );
-            if (!card) return null;
-            const action = pluginSurfaces.actions.find(
-              (a) => a.pluginId === card.pluginId && a.id === card.actionId,
-            );
-            return (
-              <div key={id}>
-                <PluginDashboardCardView card={card} action={action} />
+        {(() => {
+          const pluginCardFor = (id: DashSection) => isPluginDashSection(id)
+            ? pluginSurfaces.dashboardCards.find(
+                (c) => c.pluginId && pluginDashSectionId(c.pluginId, c.id) === id)
+            : undefined;
+          const sectionName = (id: DashSection) => {
+            const card = pluginCardFor(id);
+            return card ? localizedText(card.title, lang) : t(`dash.section.${id}` as never);
+          };
+          const nodeFor = (id: DashSection): React.ReactNode => {
+            if (isPluginDashSection(id)) {
+              const card = pluginCardFor(id);
+              if (!card) return null;
+              const action = pluginSurfaces.actions.find(
+                (a) => a.pluginId === card.pluginId && a.id === card.actionId,
+              );
+              return <PluginDashboardCardView card={card} action={action} />;
+            }
+            return dashSections[id] ?? null;
+          };
+          const visible = dashOrder.filter(
+            (id) => !dashHidden.has(id) && (nodeFor(id) !== null || editingDash),
+          );
+          visibleDashOrderRef.current = visible;
+          const spanClass: Record<DashSize, string> = {
+            s: "md:col-span-2", m: "md:col-span-3", l: "md:col-span-6",
+          };
+          const addable: DashSection[] = [
+            ...DASH_SECTIONS.filter((id) => dashHidden.has(id)),
+            ...pluginSurfaces.dashboardCards
+              .filter((c) => c.pluginId)
+              .map((c) => pluginDashSectionId(c.pluginId!, c.id))
+              .filter((id) => dashHidden.has(id) || !dashOrder.includes(id)),
+          ];
+          return (
+            <>
+              {editingDash ? (
+                <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-3">
+                  <p className="min-w-0 flex-1 text-sm text-muted-foreground">{t("dash.editHint")}</p>
+                  <Button size="sm" onClick={() => { haptic("selection"); setEditingDash(false); }}>
+                    <Check className="size-4" />
+                    {t("dash.editDone")}
+                  </Button>
+                </div>
+              ) : null}
+              <div className="grid grid-cols-1 gap-x-4 md:grid-cols-6">
+                {visible.map((id, idx) => {
+                  const size = dashSizes[id] ?? "l";
+                  const node = nodeFor(id);
+                  return (
+                    <Motion.div
+                      key={id}
+                      layout
+                      data-dash-section={id}
+                      className={cn("relative min-w-0", spanClass[size], dragDashId === id && "z-10 opacity-80")}
+                      style={editingDash ? { touchAction: "none" } : undefined}
+                      onPointerDown={editingDash ? (e) => {
+                        if ((e.target as HTMLElement).closest("[data-dash-control]")) return;
+                        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                        setDragDashId(id);
+                        haptic("light");
+                      } : undefined}
+                      onPointerMove={editingDash ? onDashDragMove : undefined}
+                      onPointerUp={editingDash ? () => setDragDashId(null) : undefined}
+                      onPointerCancel={editingDash ? () => setDragDashId(null) : undefined}
+                    >
+                      <div
+                        className={cn(editingDash && dragDashId !== id && "osler-dash-wiggle")}
+                        style={editingDash ? { animationDelay: `${(idx % 4) * 60}ms` } : undefined}
+                      >
+                        <div className={cn(editingDash && "pointer-events-none select-none")}>
+                          {node ?? (
+                            <div className="mb-6 rounded-xl border border-dashed border-border bg-card p-4 text-sm text-muted-foreground">
+                              {sectionName(id)}
+                            </div>
+                          )}
+                        </div>
+                        {editingDash ? (
+                          <div
+                            data-dash-control
+                            className="absolute -top-2 end-2 z-20 flex items-center gap-1 rounded-full border border-border bg-popover p-1 shadow-e2"
+                            onPointerDown={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              aria-label={t("dash.editDrag", { name: sectionName(id) })}
+                              className="flex size-8 cursor-grab items-center justify-center rounded-full text-muted-foreground hover:bg-muted"
+                              onKeyDown={(e) => {
+                                if (e.key === "ArrowUp") { e.preventDefault(); moveSection(id, -1); }
+                                if (e.key === "ArrowDown") { e.preventDefault(); moveSection(id, 1); }
+                              }}
+                            >
+                              <GripVertical className="size-4" />
+                            </button>
+                            <div role="group" aria-label={t("dash.editSize", { name: sectionName(id) })} className="flex items-center">
+                              {DASH_SIZES.map((s) => (
+                                <button
+                                  key={s}
+                                  type="button"
+                                  aria-pressed={size === s}
+                                  onClick={() => setSectionSize(id, s)}
+                                  className={cn(
+                                    "flex size-8 items-center justify-center rounded-full text-xs font-semibold uppercase",
+                                    size === s ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted",
+                                  )}
+                                >
+                                  {s}
+                                </button>
+                              ))}
+                            </div>
+                            <button
+                              type="button"
+                              aria-label={t("dash.hideSection", { name: sectionName(id) })}
+                              onClick={() => toggleSection(id)}
+                              className="flex size-8 items-center justify-center rounded-full text-muted-foreground hover:bg-muted"
+                            >
+                              <EyeOff className="size-4" />
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
+                    </Motion.div>
+                  );
+                })}
               </div>
-            );
-          }
-          return <div key={id}>{dashSections[id]}</div>;
-        })}
+              {editingDash && addable.length > 0 ? (
+                <div className="mb-8 rounded-xl border border-dashed border-border bg-card/60 p-3">
+                  <SectionHeading>{t("dash.editAdd")}</SectionHeading>
+                  <div className="flex flex-wrap gap-2">
+                    {addable.map((id) => (
+                      <Button
+                        key={id}
+                        size="sm"
+                        variant="outline"
+                        aria-label={t("dash.editAddCard", { name: sectionName(id) })}
+                        onClick={() => toggleSection(id)}
+                      >
+                        <Plus className="size-4" />
+                        {sectionName(id)}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </>
+          );
+        })()}
       </div>
 
     </div>

@@ -533,6 +533,20 @@
   .osler-fade-in { animation: none; }
 }
 
+/* Dashboard edit mode: cards jiggle like an Android home screen while the
+ * student drags, resizes, hides or adds them. */
+@keyframes osler-dash-wiggle {
+  from { transform: rotate(-0.5deg); }
+  to { transform: rotate(0.5deg); }
+}
+.osler-dash-wiggle {
+  animation: osler-dash-wiggle 0.22s ease-in-out infinite alternate;
+}
+@media (prefers-reduced-motion: reduce) {
+  .osler-dash-wiggle { animation: none; }
+}
+[data-animations="off"] .osler-dash-wiggle { animation: none; }
+
 /* ─── Shimmer skeleton (21st.dev-inspired) ─────────────────────────────
  * A premium loading placeholder that sweeps a soft highlight across the
  * surface, reading as "content arriving" rather than a flat pulse.
