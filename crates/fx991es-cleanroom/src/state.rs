@@ -114,6 +114,9 @@ pub struct Calc {
     /// (initially 1 / 5 / 1, as on the calculator).
     table_range: [f64; 3],
     base: u32,
+    /// A d/h/b/o prefix was just chosen from the BASE menu, so the
+    /// following literal may use digits/letters outside the current base.
+    base_prefix: bool,
     ineq_degree: usize,
     ineq_rel: Rel,
     ineq_coeffs: Vec<f64>,
@@ -146,12 +149,27 @@ impl Calc {
             table_func: String::new(), table_func_g: String::new(), table_two: false, table_range: [1.0, 5.0, 1.0],
             ineq_degree: 2, ineq_rel: Rel::Gt, ineq_coeffs: Vec::new(),
             dist_kind: 1, dist_vals: Vec::new(),
-            base: 10, pending_solve: None, pending_calc: None, verify: false,
+            base: 10, base_prefix: false, pending_solve: None, pending_calc: None, verify: false,
         }
     }
     pub fn reset(&mut self) { *self = Self::new(); }
 
     pub fn result_text(&self) -> String {
+        // The displayed screen is the answer: an error reads as the
+        // error, a result list (EQN/TABLE/INEQ/VERIFY/DMS/STAT) as
+        // its lines, not as the typed expression or nothing.
+        match &self.screen {
+            Screen::Error(e) => return e.clone(),
+            Screen::List { lines, .. } => {
+                let joined = lines.join("\n");
+                // DIST stores its single line as the scalar result
+                // too; every other list is the display itself.
+                if self.result_display().as_deref() != Some(joined.as_str()) {
+                    return joined;
+                }
+            }
+            _ => {}
+        }
         if let Some(text) = self.result_display() { return text; }
         self.expr.clone()
     }
@@ -295,12 +313,16 @@ impl Calc {
         }
     }
     fn base_kind(&self) -> Base { Base::from_radix(self.base) }
-    fn var(&self, c: char) -> Cx {
-        match c {
+    fn var_name(&self, name: &str) -> Cx {
+        match name {
+            "Ans" => return self.ans,
+            "PreAns" => return self.pre_ans,
+            _ => {}
+        }
+        match name.chars().next().unwrap_or(' ') {
             'A' => self.vars[0], 'B' => self.vars[1], 'C' => self.vars[2],
             'D' => self.vars[3], 'E' => self.vars[4], 'F' => self.vars[5],
             'M' => self.vars[6], 'X' => self.vars[7], 'Y' => self.vars[8],
-            '\u{2}' => self.pre_ans,
             _ => self.ans,
         }
     }
@@ -316,7 +338,7 @@ impl Calc {
         let (text, _) = split_conversion(text);
         let expanded = self.expand_calculus(text)?;
         let expanded = self.expand_stat(&expanded)?;
-        let vars = |c: char| self.var(c);
+        let vars = |name: &str| self.var_name(name);
         let (mats, vecs) = (self.matrices4(), self.vectors4());
         let ctx = Ctx { angle: self.angle, vars: &vars, complex: self.mode == Mode::Cmplx, fix: self.fix, matrices: &mats, vectors: &vecs };
         evaluate(&expanded, &ctx)
@@ -324,7 +346,7 @@ impl Calc {
     fn evaluate_value(&self, text: &str) -> Result<Value, String> {
         let (text, _) = split_conversion(text);
         let expanded = self.expand_stat(&self.expand_calculus(text)?)?;
-        let vars = |c: char| self.var(c);
+        let vars = |name: &str| self.var_name(name);
         let (mats, vecs) = (self.matrices4(), self.vectors4());
         let ctx = Ctx { angle: self.angle, vars: &vars, complex: self.mode == Mode::Cmplx, fix: self.fix, matrices: &mats, vectors: &vecs };
         evaluate_value(&expanded, &ctx)
@@ -438,11 +460,17 @@ impl Calc {
                 let f = parts[0].clone();
                 let val = match marker {
                     "d/dx(" => {
+                        // Central difference with Richardson
+                        // extrapolation, so d/dx(X³,2) displays 12,
+                        // not 12.00000001.
                         let x0 = self.evaluate(&parts[1])?.re;
-                        let h = 1e-4;
-                        let fp = self.eval_with_x(&f, x0 + h)?;
-                        let fm = self.eval_with_x(&f, x0 - h)?;
-                        (fp - fm) / (2.0 * h)
+                        let deriv = |h: f64| -> Result<f64, String> {
+                            Ok((self.eval_with_x(&f, x0 + h)?
+                                - self.eval_with_x(&f, x0 - h)?) / (2.0 * h))
+                        };
+                        let coarse = deriv(1e-3)?;
+                        let fine = deriv(5e-4)?;
+                        fine + (fine - coarse) / 3.0
                     }
                     "∫(" => {
                         if parts.len() < 3 { return Err("Syntax ERROR".into()); }
@@ -479,7 +507,7 @@ impl Calc {
         Ok(s)
     }
     fn eval_with_x(&self, f: &str, x: f64) -> Result<f64, String> {
-        let vars = |c: char| if c == 'X' { Cx::r(x) } else { self.var(c) };
+        let vars = |name: &str| if name == "X" { Cx::r(x) } else { self.var_name(name) };
         let (mats, vecs) = (self.matrices4(), self.vectors4());
         let ctx = Ctx { angle: self.angle, vars: &vars, complex: false, fix: self.fix, matrices: &mats, vectors: &vecs };
         Ok(evaluate(&self.expand_stat(&self.expand_calculus(f)?)?, &ctx)?.re)
@@ -497,7 +525,7 @@ impl Calc {
         "log(", "ln(", "Abs(", "det(", "Trn(", "GCD(", "LCM(", "Pol(",
         "Rec(", "RanInt#(", "Intg(", "Int(", "Rnd(", "Not(", "Neg(",
         "arg(", "Conjg(", "▶r∠θ", "▶a+bi", "d/dx(", "√(", "∛(", "∫(", "Σ(", "∏(",
-        "×10^", "^(1/", "10^", "e^", "MatAns", "VctAns", "MatA",
+        "×10^", "^(1/", "√[", "10^", "e^", "MatAns", "VctAns", "MatA",
         "MatB", "MatC", "VctA", "VctB", "VctC", "PreAns", "Ans",
         "Ran#", "nPr", "nCr", "hyp", " and ", " or ", " xor ", " xnor ",
         "Σx²", "Σy²", "Σxy", "Σx", "Σy", "minX", "maxX", "minY",
@@ -852,6 +880,7 @@ impl Calc {
                     }
                 }
                 if self.cursor >= self.expr.len() {
+                    self.exit_root_box();
                     return;
                 }
                 self.exited.clear();
@@ -898,6 +927,19 @@ impl Calc {
                 self.expr[self.cursor..].chars().next().unwrap().len_utf8()
             });
             self.cursor += len;
+        } else if self.math_io {
+            self.exit_root_box();
+        }
+    }
+
+    /// ▶ at the end of an x-root radicand (`3√[27`) appends its `]`,
+    /// so following input binds outside the root. Other open
+    /// templates are editor slots and exit through move_right proper.
+    fn exit_root_box(&mut self) {
+        if self.cursor == self.expr.len() && template_close(&self.expr) == Some("]") {
+            self.expr.push(']');
+            self.cursor = self.expr.len();
+            self.exited.clear();
         }
     }
 
@@ -1072,7 +1114,7 @@ impl Calc {
             if let Some(Value::Scalar(r)) = self.result { self.ans = r; }
             return;
         }
-        let text = self.expr.clone();
+        let text = auto_close(&self.expr);
         if self.mode == Mode::BaseN {
             match basen::eval(&text, self.base_kind(), self.ans.re as i32 as u32) {
                 Ok(bits) => {
@@ -1122,7 +1164,7 @@ impl Calc {
                 self.result = Some(v.clone());
                 self.refresh_exact();
                 self.fact_text = None;
-                self.form = if !approx && self.math_io && self.result_exact.is_some() {
+                self.form = if !approx && self.math_io && self.fix.is_none() && self.sci.is_none() && self.result_exact.is_some() {
                     ResultForm::Exact
                 } else {
                     ResultForm::Decimal
@@ -1217,7 +1259,7 @@ impl Calc {
         // digits
         let digit = match code { 100=>Some('0'),0=>Some('1'),16=>Some('2'),32=>Some('3'),1=>Some('4'),17=>Some('5'),33=>Some('6'),2=>Some('7'),18=>Some('8'),34=>Some('9'), _=>None };
         if let Some(d) = digit {
-            if self.mode == Mode::BaseN && !self.base_kind().accepts(d) { return; }
+            if self.mode == Mode::BaseN && !self.base_prefix && !self.base_kind().accepts(d) { return; }
             if shift && self.mode != Mode::BaseN {
                 match d {
                     '7' => { // CONST: two-digit number 01-40 (not in BASE-N)
@@ -1267,7 +1309,7 @@ impl Calc {
             // type the letter directly, in DEC (-) keeps its sign role.
             let hex_letter = match code { 4=>Some('A'), 20=>Some('B'), 36=>Some('C'), 52=>Some('D'), 68=>Some('E'), 84=>Some('F'), _=>None };
             if let Some(letter) = hex_letter {
-                if self.base_kind() == Base::Hex { self.insert(&letter.to_string()); }
+                if self.base_kind() == Base::Hex || self.base_prefix { self.insert(&letter.to_string()); }
                 else if code == 4 && self.base_kind() == Base::Dec { self.insert("-"); }
                 return;
             }
@@ -1281,6 +1323,7 @@ impl Calc {
             }
         }
 
+        if matches!(code, 48 | 64 | 49 | 65 | 66 | 96) { self.base_prefix = false; }
         match code {
             66 => { // AC: also returns INS overwrite to insert
                 self.expr.clear(); self.cursor = 0; self.overwrite = false;
@@ -1334,9 +1377,9 @@ impl Calc {
                     self.result = Some(Value::Scalar(v));
                 }
             }
-            19 => { // ENG; in CMPLX mode this key inputs i
-                if self.mode == Mode::Cmplx && !shift && !alpha {
-                    self.insert("i");
+            19 => { // ENG; in CMPLX this key is i, SHIFT+ENG is ∠
+                if self.mode == Mode::Cmplx && !alpha {
+                    if shift { self.insert("∠"); } else { self.insert("i"); }
                 } else {
                     self.eng = if shift { self.eng - 1 } else { self.eng + 1 };
                     if self.eng.abs() > 4 { self.eng = 0; }
@@ -1362,7 +1405,7 @@ impl Calc {
                       if self.math_io { self.insert(&RECURRING_MARK.to_string()); }
                   } else if shift { self.insert("∛("); } else { self.insert("√("); },
             37 => if shift { self.insert("³"); } else { self.insert("²"); },
-            53 => if shift { self.insert("^(1/"); } else { self.insert("^"); },
+            53 => if shift { self.insert("√["); } else { self.insert("^"); },
             69 => if shift { self.insert("10^"); } else { self.insert("log("); },
             85 => if shift { self.insert("e^"); } else { self.insert("ln("); },
             4 => if alpha { self.insert("A"); }
@@ -1623,7 +1666,11 @@ impl Calc {
             MenuKind::SetupFix => { self.fix = Some(digit); self.sci = None; }
             MenuKind::SetupSci => { self.sci = Some(digit); self.fix = None; }
             MenuKind::SetupNorm => { self.fix = None; self.sci = None; self.norm2 = digit == 2; }
-            MenuKind::Drg => { self.angle = match digit { 1=>Angle::Deg, 2=>Angle::Rad, _=>Angle::Gra }; }
+            MenuKind::Drg => {
+                // SHIFT+Ans is a conversion suffix on the value just
+                // entered, not a change of the angle unit setting.
+                self.insert(match digit { 1 => "°", 2 => "ʳ", _ => "ᵍ" });
+            }
             MenuKind::Clr => match digit {
                 1 => { self.angle = Angle::Deg; self.fix = None; self.sci = None; self.norm2 = false; self.math_io = true; self.overwrite = false; self.exited.clear(); self.mixed = false; self.rdec = true; self.stat_freq = false; self.cmplx_polar = false; self.table_two = false; self.table_range = [1.0, 5.0, 1.0]; }
                 2 => {
@@ -1889,6 +1936,7 @@ impl Calc {
                     1 => " and ", 2 => " or ", 3 => " xor ", 4 => " xnor ",
                     5 => "Not(", 6 => "Neg(", 7 => "d", 8 => "h", 9 => "b", _ => "o",
                 };
+                if digit >= 7 || digit == 0 { self.base_prefix = true; }
                 self.insert(text);
             }
         }
@@ -2254,7 +2302,7 @@ impl Calc {
                 self.result = Some(Value::Scalar(Cx::r(x)));
                 self.result_prefix = "Ans".into();
                 self.last_expr = expr.to_string();
-                self.screen = Screen::List { title: "X=".into(), lines: vec![self.format_cx(Cx::r(x)), format!("L-R={}", format_value(res, None, None, false, 0))], scroll: 0 };
+                self.screen = Screen::List { title: "X=".into(), lines: vec![self.format_cx(Cx::r(x)), format!("L-R={}", format_value(if res.abs() < 1e-12 { 0.0 } else { res }, None, None, false, 0))], scroll: 0 };
             }
             _ => self.screen = Screen::Error("Can't Solve".into()),
         }
@@ -2636,6 +2684,38 @@ impl CxExt for Cx {
     fn sub(self, o: Cx) -> Cx { Cx { re: self.re - o.re, im: self.im - o.im } }
     fn mul(self, o: Cx) -> Cx { Cx { re: self.re*o.re - self.im*o.im, im: self.re*o.im + self.im*o.re } }
     fn div(self, o: Cx) -> Cx { let d = o.re*o.re + o.im*o.im; Cx { re: (self.re*o.re + self.im*o.im)/d, im: (self.im*o.re - self.re*o.im)/d } }
+}
+/// Closers for templates left open at the end of `expr`, innermost
+/// first. A log base box closes as `](` (the argument follows); a
+/// root box as `]`; any other open paren as `)`.
+fn open_template_closers(expr: &str) -> Vec<&'static str> {
+    let mut stack: Vec<&'static str> = Vec::new();
+    let chars: Vec<char> = expr.chars().collect();
+    for (i, c) in chars.iter().enumerate() {
+        match c {
+            '(' => stack.push(")"),
+            '[' => {
+                let is_log_base = i >= 4 && chars[i - 4..i] == ['l', 'o', 'g', '_'];
+                stack.push(if is_log_base { "](" } else { "]" });
+            }
+            ')' | ']' => { stack.pop(); }
+            _ => {}
+        }
+    }
+    stack
+}
+fn template_close(expr: &str) -> Option<&'static str> {
+    open_template_closers(expr).last().copied()
+}
+/// `=` auto-closes open templates: sin(30, (1+2, log_[2](8 and
+/// 3√[27 all evaluate without the closing key, as on the device.
+fn auto_close(expr: &str) -> String {
+    let mut out = expr.to_string();
+    for close in open_template_closers(expr).into_iter().rev() {
+        out.push_str(close);
+        if close == "](" { out.push(')'); }
+    }
+    out
 }
 fn var_index(code: u32) -> Option<usize> {
     match code { 4=>Some(0), 20=>Some(1), 36=>Some(2), 52=>Some(3), 68=>Some(4), 84=>Some(5), 83=>Some(6), 35=>Some(7), 51=>Some(8), _=>None }

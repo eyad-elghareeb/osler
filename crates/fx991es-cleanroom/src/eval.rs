@@ -8,9 +8,9 @@ impl Cx {
     fn sub(self, o: Self) -> Self { Self { re: self.re - o.re, im: self.im - o.im } }
     fn mul(self, o: Self) -> Self { Self { re: self.re*o.re - self.im*o.im, im: self.re*o.im + self.im*o.re } }
     fn div(self, o: Self) -> Self { let d = o.re*o.re + o.im*o.im; Self { re: (self.re*o.re + self.im*o.im)/d, im: (self.im*o.re - self.re*o.im)/d } }
-    fn neg(self) -> Self { Self { re: -self.re, im: -self.im } }
+    fn neg(self) -> Self { Self { re: -self.re, im: if self.im == 0.0 { 0.0 } else { -self.im } } }
     pub fn abs(self) -> f64 { self.re.hypot(self.im) }
-    fn arg(self) -> f64 { self.im.atan2(self.re) }
+    fn arg(self) -> f64 { if self.im == 0.0 && self.re < 0.0 { std::f64::consts::PI } else { self.im.atan2(self.re) } }
     fn pow(self, o: Self) -> Self {
         if o.im == 0.0 && o.re == o.re.trunc() && o.re.abs() <= 1000.0 {
             let n = o.re as i32;
@@ -226,7 +226,7 @@ pub fn matrix_inverse(m: &[Vec<f64>]) -> Result<Vec<Vec<f64>>, String> {
 
 pub struct Ctx<'a> {
     pub angle: Angle,
-    pub vars: &'a dyn Fn(char) -> Cx,
+    pub vars: &'a dyn Fn(&str) -> Cx,
     pub complex: bool,
     pub fix: Option<i32>,
     /// MatA, MatB, MatC, MatAns; an empty matrix is undefined.
@@ -304,9 +304,19 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
             out.push(Tok::Num(value, exact));
             continue;
         }
+        if c == 'ʳ' || c == 'ᵍ' {
+            out.push(Tok::Sym(c)); i += 1; continue;
+        }
         if c.is_alphabetic() || c == 'π' || c == 'θ' {
             let start = i;
             while i < chars.len() && (chars[i].is_alphabetic() || chars[i] == '#') { i += 1; }
+            // Inverse trig names carry a superscript suffix: sin⁻¹(
+            if chars[start..i].iter().collect::<String>().ends_with("sin")
+                || chars[start..i].iter().collect::<String>().ends_with("cos")
+                || chars[start..i].iter().collect::<String>().ends_with("tan")
+            {
+                if chars.get(i) == Some(&'⁻') && chars.get(i + 1) == Some(&'¹') { i += 2; }
+            }
             if start == i { i += 1; }
             out.push(Tok::Ident(chars[start..i].iter().collect()));
             continue;
@@ -325,11 +335,48 @@ impl<'a> P<'a> {
 
     fn expr(&mut self) -> Result<Value, String> { self.add() }
     fn add(&mut self) -> Result<Value, String> {
-        let mut v = self.mul()?;
+        let first = self.mul()?;
+        let mut v = self.angle_suffix(first)?;
         loop {
-            if self.eat_sym('+') { v = v.add(self.mul()?)?; }
-            else if self.eat_sym('-') || self.eat_sym('−') { v = v.sub(self.mul()?)?; }
+            if self.eat_sym('+') { let t = self.mul()?; let t = self.angle_suffix(t)?; v = v.add(t)?; }
+            else if self.eat_sym('-') || self.eat_sym('−') { let t = self.mul()?; let t = self.angle_suffix(t)?; v = v.sub(t)?; }
             else { break; }
+        }
+        Ok(v)
+    }
+    /// Angle suffixes bind to the whole preceding term, so π/2ʳ and
+    /// 2×30° convert the full value: ° is sexagesimal input
+    /// (2°30°15° = 2 + 30/60 + 15/3600 degrees), ʳ/ᵍ are the DRG
+    /// conversion suffixes. All convert into the current angle unit,
+    /// so sin(30°) is 0.5 in Deg, Rad and Gra alike.
+    fn angle_suffix(&mut self, v: Value) -> Result<Value, String> {
+        if self.eat_sym('°') {
+            let mut total = v.scalar()?.re;
+            let mut divisor = 60.0;
+            loop {
+                let is_dms_part = matches!(self.peek(), Some(Tok::Num(..)))
+                    && self.toks.get(self.pos + 1) == Some(&Tok::Sym('°'));
+                if !is_dms_part { break; }
+                if let Some(Tok::Num(n, _)) = self.next() {
+                    total += if total < 0.0 { -n / divisor } else { n / divisor };
+                }
+                self.eat_sym('°');
+                divisor *= 60.0;
+            }
+            let converted = match self.ctx.angle {
+                Angle::Deg => total,
+                Angle::Rad => total * std::f64::consts::PI / 180.0,
+                Angle::Gra => total * 200.0 / 180.0,
+            };
+            return Ok(Value::Scalar(Cx::r(converted)));
+        }
+        if self.eat_sym('ʳ') || self.eat_sym('ᵍ') {
+            let sym = match self.toks.get(self.pos - 1) {
+                Some(Tok::Sym(c)) => *c, _ => 'ʳ',
+            };
+            let x = v.scalar()?.re;
+            let rad = if sym == 'ʳ' { x } else { x * std::f64::consts::PI / 200.0 };
+            return Ok(Value::Scalar(Cx::r(self.ctx.angle.from_rad(rad))));
         }
         Ok(v)
     }
@@ -395,8 +442,38 @@ impl<'a> P<'a> {
     }
     fn power(&mut self) -> Result<Value, String> {
         let mut v = self.postfix()?;
+        // Index-first root template: 3√[27] is the cube root of 27.
+        if self.peek() == Some(&Tok::Sym('√'))
+            && self.toks.get(self.pos + 1) == Some(&Tok::Sym('['))
+        {
+            self.pos += 2;
+            let radicand = self.expr()?;
+            self.eat_sym(']');
+            let index = v.scalar()?.re;
+            if index == 0.0 { return Err("Math ERROR".into()); }
+            let base = radicand.scalar()?;
+            if !self.ctx.complex && base.im == 0.0 && base.re < 0.0
+                && index != index.trunc()
+            {
+                // Odd integer roots of negatives are real (∛-8 = -2);
+                // an even/fractional index is a Math ERROR in COMP.
+                if (index as i64) % 2 == 0 { return Err("Math ERROR".into()); }
+                return Ok(Value::Scalar(Cx::r(-(-base.re).powf(1.0 / index))));
+            }
+            return Ok(Value::Scalar(base.pow(Cx::r(1.0 / index))));
+        }
         if self.eat_sym('^') {
             let e = self.unary()?;
+            if let (Value::Scalar(b), Value::Scalar(x)) = (&v, &e) {
+                if b.re == 0.0 && b.im == 0.0 && x.re == 0.0 && x.im == 0.0 {
+                    return Err("Math ERROR".into()); // 0^0
+                }
+                if !self.ctx.complex && b.im == 0.0 && b.re < 0.0
+                    && x.im == 0.0 && x.re != x.re.trunc()
+                {
+                    return Err("Math ERROR".into());
+                }
+            }
             v = v.pow(e)?;
         }
         Ok(v)
@@ -411,10 +488,14 @@ impl<'a> P<'a> {
             }
             else if self.eat_sym('²') { v = v.clone().mul(v)?; }
             else if self.eat_sym('³') { v = v.clone().mul(v.clone())?.mul(v)?; }
-            else if self.eat_sym('°') {
-                // degrees, or DMS handled at entry level as a+b/60+c/3600;
-                // the value stays in the current angle unit
-                let _ = real_scalar(&v)?;
+            else if self.eat_sym('⌊') {
+                // Mixed fraction: 1⌊1/2 is 1 + 1/2 (sign on the whole).
+                let whole = v.scalar()?.re;
+                let num = self.unary()?.scalar()?.re;
+                let den = if self.eat_sym('/') { self.unary()?.scalar()?.re } else { 1.0 };
+                if den == 0.0 { return Err("Math ERROR".into()); }
+                let frac = num / den;
+                v = Value::Scalar(Cx::r(if whole < 0.0 { whole - frac } else { whole + frac }));
             }
             else { break; }
         }
@@ -454,12 +535,8 @@ impl<'a> P<'a> {
             "π" => return Ok(Value::Scalar(Cx::r(std::f64::consts::PI))),
             "e" => return Ok(Value::Scalar(Cx::r(std::f64::consts::E))),
             "i" => return Ok(Value::Scalar(Cx { re: 0.0, im: 1.0 })),
-            // Ans/PreAns use private keys so they cannot be confused
-            // with variables A..Y (Ans is not variable A).
-            "Ans" => return Ok(Value::Scalar((self.ctx.vars)('\u{1}'))),
-            "PreAns" => return Ok(Value::Scalar((self.ctx.vars)('\u{2}'))),
-            "A" | "B" | "C" | "D" | "E" | "F" | "M" | "X" | "Y" => {
-                return Ok(Value::Scalar((self.ctx.vars)(name.chars().next().unwrap())));
+            "Ans" | "PreAns" | "A" | "B" | "C" | "D" | "E" | "F" | "M" | "X" | "Y" => {
+                return Ok(Value::Scalar((self.ctx.vars)(name)));
             }
             "MatA" | "MatB" | "MatC" | "MatAns" => {
                 let idx = match name { "MatA" => 0, "MatB" => 1, "MatC" => 2, _ => 3 };
@@ -485,6 +562,9 @@ impl<'a> P<'a> {
             let (base, x) = (real_scalar(&base)?, real_scalar(&a[0])?);
             if base <= 0.0 || base == 1.0 || x <= 0.0 { return Err("Math ERROR".into()); }
             return Ok(Value::Scalar(Cx::r(x.ln() / base.ln())));
+        }
+        if name == "Ran#" || name == "Ran" {
+            return Ok(Value::Scalar(Cx::r(pseudo_random())));
         }
         let a = self.args()?;
         // Matrix/vector functions take a non-scalar argument.
@@ -537,7 +617,7 @@ impl<'a> P<'a> {
         let v = match name {
             "sin" => (ang.to_rad(r)).sin(),
             "cos" => (ang.to_rad(r)).cos(),
-            "tan" => (ang.to_rad(r)).tan(),
+            "tan" => { let t = (ang.to_rad(r)).tan(); if t.abs() > 1e15 { return Err("Math ERROR".into()); } t }
             "asin" | "sin⁻¹" => ang.from_rad(r.asin()),
             "acos" | "cos⁻¹" => ang.from_rad(r.acos()),
             "atan" | "tan⁻¹" => ang.from_rad(r.atan()),
@@ -552,7 +632,7 @@ impl<'a> P<'a> {
             "LCM" => { let (p, q) = (scalar_arg(0)?.re as i64, scalar_arg(1)?.re as i64); (p / gcd(p, q) * q).abs() as f64 }
             "Pol" => { let (p, q) = (scalar_arg(0)?.re, scalar_arg(1)?.re); return Ok(Value::Scalar(Cx { re: p.hypot(q), im: ang.from_rad(q.atan2(p)) })); }
             "Rec" => { let t = ang.to_rad(scalar_arg(1)?.re); return Ok(Value::Scalar(Cx { re: scalar_arg(0)?.re * t.cos(), im: scalar_arg(0)?.re * t.sin() })); }
-            "Ran" => pseudo_random(),
+            "Ran" | "Ran#" => pseudo_random(),
             "RanInt" => { let (lo, hi) = (scalar_arg(0)?.re as i64, scalar_arg(1)?.re as i64); (lo + (pseudo_random() * ((hi - lo + 1) as f64)) as i64) as f64 }
             _ => return Err("Syntax ERROR".into()),
         };
@@ -891,7 +971,7 @@ impl Exact {
                 return Some(format!("{} {}/{}", whole, rem, r.d));
             }
         }
-        Some(format!("{}/{}", numer, den))
+        if self.terms.len() > 1 { Some(format!("({})/{}", numer, den)) } else { Some(format!("{}/{}", numer, den)) }
     }
 }
 /// An exact complex value: rectangular components, each an [`Exact`].
@@ -1042,13 +1122,33 @@ impl EP {
     fn peek(&self) -> Option<&Tok> { self.toks.get(self.pos) }
     fn eat(&mut self, c: char) -> bool { if self.peek() == Some(&Tok::Sym(c)) { self.pos += 1; true } else { false } }
     fn expr(&mut self) -> Option<ExactCx> {
-        let mut v = self.mul()?;
+        let first = self.mul()?;
+        let mut v = self.angle_suffix(first)?;
         loop {
-            if self.eat('+') { v = v.add(self.mul()?)?; }
-            else if self.eat('-') || self.eat('−') { v = v.sub(self.mul()?)?; }
+            if self.eat('+') { let t = self.mul()?; let t = self.angle_suffix(t)?; v = v.add(t)?; }
+            else if self.eat('-') || self.eat('−') { let t = self.mul()?; let t = self.angle_suffix(t)?; v = v.sub(t)?; }
             else { break; }
         }
         Some(v)
+    }
+    /// DMS suffix on an exact term (`2°30°` = 5/2), degrees only;
+    /// other angle units fall back to the decimal result.
+    fn angle_suffix(&mut self, v: ExactCx) -> Option<ExactCx> {
+        if !self.eat('°') { return Some(v); }
+        if self.angle != Angle::Deg { return None; }
+        let mut total = real_exact_part(v)?;
+        let mut divisor: i128 = 60;
+        loop {
+            let is_part = matches!(self.peek(), Some(Tok::Num(..)))
+                && self.toks.get(self.pos + 1) == Some(&Tok::Sym('°'));
+            if !is_part { break; }
+            let part = real_exact_part(self.atom()?)?;
+            self.eat('°');
+            let sign = if total.terms.get(&1).map_or(false, |r| r.n < 0) { -1 } else { 1 };
+            total = total.add(part.mul(Exact::rat(Rat::new(sign, divisor)?))?)?;
+            divisor *= 60;
+        }
+        Some(ExactCx::real(total))
     }
     fn mul(&mut self) -> Option<ExactCx> {
         let mut v = self.polar()?;
@@ -1113,6 +1213,13 @@ impl EP {
                 v = ExactCx::real(Exact::rat(Rat { n: factorial(r.n as f64).ok()? as i128, d: 1 }));
             } else if self.eat('%') {
                 v = v.div(ExactCx::real(Exact::rat(Rat { n: 100, d: 1 })))?;
+            } else if self.eat('⌊') {
+                // Mixed fraction: 1⌊1/2 is 1 + 1/2 (sign on the whole).
+                let num = real_exact_part(self.unary()?)?;
+                let den = if self.eat('/') { real_exact_part(self.unary()?)? } else { Exact::rat(Rat { n: 1, d: 1 }) };
+                let frac = num.div(den)?;
+                let neg = v.re.terms.get(&1).map_or(false, |r| r.n < 0);
+                v = if neg { v.sub(ExactCx::real(frac))? } else { v.add(ExactCx::real(frac))? };
             } else { break; }
         }
         Some(v)
@@ -1250,7 +1357,12 @@ pub fn format_value(v: f64, fix: Option<i32>, sci: Option<i32>, norm2: bool, eng
         return sci_format(v, s as usize);
     }
     if eng != 0 {
-        let exp = (v.abs().log10().floor() as i32 / 3 + eng) * 3;
+        // First ENG press shows the engineering form (12.345×10^3);
+        // each further press drops the exponent by 3, SHIFT+ENG
+        // raises it by 3 from that form.
+        let q = (v.abs().log10().floor() as i32).div_euclid(3);
+        let steps = if eng > 0 { eng - 1 } else { eng };
+        let exp = (q - steps) * 3;
         let mant = v / 10f64.powi(exp);
         return format!("{}×10^{}", trim_num(mant, 9), exp);
     }
@@ -1284,7 +1396,7 @@ mod tests {
 
     #[test]
     fn recurring_literal_values() {
-        let ctx_vars = |_: char| Cx::r(0.0);
+        let ctx_vars = |_: &str| Cx::r(0.0);
         let mats: [Vec<Vec<f64>>; 4] = Default::default();
         let vecs: [Vec<f64>; 4] = Default::default();
         let ctx = Ctx { angle: Angle::Deg, vars: &ctx_vars, complex: false, fix: None, matrices: &mats, vectors: &vecs };
@@ -1312,7 +1424,7 @@ mod tests {
     }
 
     fn eval_cx(text: &str) -> Result<Cx, String> {
-        let ctx_vars = |_: char| Cx::r(0.0);
+        let ctx_vars = |_: &str| Cx::r(0.0);
         let mats: [Vec<Vec<f64>>; 4] = Default::default();
         let vecs: [Vec<f64>; 4] = Default::default();
         let ctx = Ctx { angle: Angle::Deg, vars: &ctx_vars, complex: true, fix: None, matrices: &mats, vectors: &vecs };
