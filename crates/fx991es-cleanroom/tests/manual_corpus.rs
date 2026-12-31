@@ -528,7 +528,18 @@ const CASES: &[(&str, &str, &str)] = &[
     ("sigma up down", "S:logbase A:X up 1 0 down 1 =", "55"),
     ("wrap right", "1 + 2 right 9 =", "93"),
     ("wrap left", "1 + 2 left left left left 9 =", "30"),
-    ("wrap fraction", "frac 1 down 2 right right 9 =", "19/2"),
+    // ▶ wrapping to before a leading fraction is a position
+    // outside the template (black-box verified against the
+    // device): a digit is an implicit factor, an operator
+    // precedes it, the fraction key captures it as the new
+    // denominator, ▶ enters the numerator, ◀ wraps to the
+    // exited end, and DEL deletes the template into a sum.
+    ("wrap fraction", "frac 1 down 2 right right 9 =", "9/2"),
+    ("wrap fraction capture", "frac 1 down 2 right right + frac 1 down 3 right right =", "2/3"),
+    ("wrap fraction right enters", "frac 1 down 2 right right right 9 =", "91/2"),
+    ("wrap fraction left exits", "frac 1 down 2 right right left 9 =", "9/2"),
+    ("wrap fraction del", "frac 1 down 2 right right DEL =", "3"),
+    ("down denominator start", "1 frac 2 3 up down 9 =", "1/923"),
     ("empty fraction fill", "frac 1 down 2 =", "1/2"),
     ("fraction right denominator", "frac right 2 up 1 =", "1/2"),
     ("alpha fraction syntax", "A:frac 1 down 2 =", "Syntax ERROR"),

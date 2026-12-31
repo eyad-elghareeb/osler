@@ -1334,3 +1334,30 @@ general DIST computes and List result column, integral/sum/
 derivative results (and tall entry templates), and matrix
 inverse/det/multiply/scalar steady screens — every such
 computation ends on the oracle's AC Break screen.
+
+## Fraction wrap exactness (2026-12-31)
+
+Black-box trace of `frac 1 ▼ 2 ▶ ▶ + frac 1 ▼ 3 ▶ ▶ =`: ▶
+wrapping to a leading fraction lands before the whole template,
+a distinct position from the numerator start. Typing there
+inserts outside it — a digit is an implicit factor (`9` before
+`1/2` is `9/2`, not the mixed `19/2` previously recorded), an
+operator precedes it, and the fraction key captures the whole
+template as the new denominator (`+□/{1/2}`, then ▼ before the
+nested fraction and `3` as its implicit factor: `+1/(3·1/2) =
+2/3`). ▶ from before enters the numerator (`91/2`), ◀ wraps to
+the exited end (digit multiplies), DEL deletes the template
+into a sum (`1+2`), ▲/▼ from before only move the drawn cursor
+to the denominator row, ▼ lands at the denominator start
+(`1/23` ▼ `9` is `1/923`) and ▲ at the numerator end. Step dot
+diffs against the ROM harness went from
+`0,12,5,6,2,15,42,42,42,47,85,98,82,122` to
+`0,12,5,6,2,2,9,0,0,11,11,10,6,0`; every residual is confined
+to a ≤2-column cursor box (blink phase: canonical full-height
+on / small-slot off vs the harness capture instant), and the
+final frame is exact. Simple wrap (`1+2 ▶ 9 =` → 93) and
+left-wrap (`1+2 ◀◀◀◀ 9 =` → 30) finals are exact with
+cursor-only intermediate diffs. Manual corpus gains the capture
+case and the wrap variants; frame corpus stays 665/665 exact.
+WASM rebuilt and served under its content-hashed name
+(sha256 21576fc39bf2…).
