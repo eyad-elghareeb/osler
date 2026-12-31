@@ -5,7 +5,7 @@ use crate::eval::*;
 use crate::ineq_dist::{binomial_cd, binomial_pd, inverse_normal, normal_cd, normal_pd,
     poisson_cd, poisson_pd, solve_inequality, Rel};
 use crate::font::{glyph, glyph6, glyph9, glyph_box_digit, glyph_cell, glyph_menu7, glyph_small};
-use crate::mathio::{template_slots, Slot, SlotKind, GROUP_CLOSE, GROUP_OPEN, LITERAL_CLOSE};
+use crate::mathio::{template_slots, Slot, SlotKind, ALPHA_FRAC, GROUP_CLOSE, GROUP_OPEN, LITERAL_CLOSE};
 use crate::stat::{regress, summarize, StatRow, StatType};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -81,6 +81,11 @@ pub struct Calc {
     /// need it — root/function/log boxes have typed delimiters the
     /// cursor can simply move past.
     exited: Vec<Slot>,
+    /// ▶ wrapped to the start of an expression that begins with
+    /// a fraction: the cursor is before the whole template, so a
+    /// digit typed there becomes its whole part (mixed fraction),
+    /// unlike a digit typed at the numerator's start.
+    before_fraction: bool,
     result: Option<Value>,
     /// Variable an operator key continues from after a result:
     /// Ans, MatAns or VctAns (MatA/VctA right after data entry).
@@ -228,7 +233,7 @@ impl Default for Calc { fn default() -> Self { Self::new() } }
 impl Calc {
     pub fn new() -> Self {
         Self {
-            mode: Mode::Comp, expr: String::new(), cursor: 0, overwrite: false, exited: Vec::new(),
+            mode: Mode::Comp, expr: String::new(), cursor: 0, overwrite: false, exited: Vec::new(), before_fraction: false,
             result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, result_polar: None, cmplx_polar: false, disp_comma: false, contrast: 5, menu_return: None, table_break: 0, form: ResultForm::Decimal, rdec: true, fact_text: None, fact_blank: false, const_conv_first: None, decimal_only: false, last_expr: String::new(),
             shift: false, alpha: false, sto: false, rcl: false,
             angle: Angle::Deg, fix: None, sci: None, norm2: false, mixed: false, math_io: true,
@@ -742,6 +747,9 @@ impl Calc {
     }
     /// Expand ∫(f,a,b) / d/dx(f,x) / Σ(f,a,b) / ∏ templates numerically.
     fn expand_calculus(&self, text: &str) -> Result<String, String> {
+        if text.contains(ALPHA_FRAC) {
+            return Err("Syntax ERROR".into());
+        }
         // Scientific-constant symbols expand to their values for
         // evaluation; the entry line keeps the symbol (m_p, N_A).
         let mut s = expand_convs(&expand_consts(text));
@@ -752,7 +760,12 @@ impl Calc {
                 let close = matching_paren(&s, open).ok_or("Syntax ERROR")?;
                 let inner = &s[open + 1..close];
                 let parts = split_top(inner);
-                if parts.len() < 2 { return Err("Syntax ERROR".into()); }
+                let expected = if marker == "d/dx(" { 2 } else { 3 };
+                if parts.len() != expected
+                    || parts.iter().any(|part| part.trim().is_empty())
+                {
+                    return Err("Syntax ERROR".into());
+                }
                 let f = parts[0].clone();
                 let val = match marker {
                     "d/dx(" => {
@@ -769,7 +782,6 @@ impl Calc {
                         fine + (fine - coarse) / 3.0
                     }
                     "∫(" => {
-                        if parts.len() < 3 { return Err("Syntax ERROR".into()); }
                         let a = self.evaluate(&parts[1])?.re;
                         let b = self.evaluate(&parts[2])?.re;
                         // Simpson with 2000 panels
@@ -783,7 +795,6 @@ impl Calc {
                         sum * h / 3.0
                     }
                     _ => {
-                        if parts.len() < 3 { return Err("Syntax ERROR".into()); }
                         let a = self.evaluate(&parts[1])?.re as i64;
                         let b = self.evaluate(&parts[2])?.re as i64;
                         if (b - a).abs() > 100000 { return Err("Math ERROR".into()); }
@@ -886,6 +897,39 @@ impl Calc {
                 && s.outer_end == slot.outer_end
         })
     }
+    /// The calculus template slot the cursor is in, when the
+    /// innermost box is one: template kind (`∫`, `Σ` or `d` for
+    /// the derivative), its slots in order, and the index of the
+    /// current slot. A fraction or exponent inside a slot is the
+    /// innermost box instead, so navigation stays with it.
+    fn calculus_slot(&self) -> Option<(char, Vec<Slot>, usize)> {
+        let slot = self.slots_at_cursor().into_iter().next()?;
+        if slot.kind != SlotKind::Arg {
+            return None;
+        }
+        let rest = &self.expr[slot.outer_start..];
+        let kind = if rest.starts_with("∫(") {
+            '∫'
+        } else if rest.starts_with("Σ(") {
+            'Σ'
+        } else if rest.starts_with("d/dx(") {
+            'd'
+        } else {
+            return None;
+        };
+        let mut slots: Vec<Slot> = template_slots(&self.expr)
+            .into_iter()
+            .filter(|s| {
+                s.kind == SlotKind::Arg
+                    && s.outer_start == slot.outer_start
+                    && s.outer_end == slot.outer_end
+            })
+            .collect();
+        slots.sort_by_key(|s| s.start);
+        let index = slots.iter().position(|s| *s == slot)?;
+        Some((kind, slots, index))
+    }
+
     /// Group `start..end` in the expression, keeping the cursor on
     /// the same logical character. This is how a flat string
     /// records "this much is one template box" once typing would
@@ -905,6 +949,19 @@ impl Calc {
     }
 
     fn insert(&mut self, text: &str) {
+        let before_fraction = std::mem::take(&mut self.before_fraction);
+        let whole_part;
+        let text = if before_fraction
+            && self.result.is_none()
+            && self.cursor == 0
+            && text.len() == 1
+            && text.chars().next().is_some_and(|c| c.is_ascii_digit())
+        {
+            whole_part = format!("{text}⌊");
+            &whole_part
+        } else {
+            text
+        };
         // A `)` typed inside a radical box is a literal glyph in
         // the box (Syntax ERROR on `=`), not the box's close; see
         // `mathio::LITERAL_CLOSE`. Only the innermost box counts:
@@ -915,8 +972,9 @@ impl Calc {
             && self.result.is_none()
             && self.math_io
             && self.exited.is_empty()
-            && self.slots_at_cursor().first().map_or(false, |s| s.kind == SlotKind::RootBody
+            && (self.slots_at_cursor().first().map_or(false, |s| s.kind == SlotKind::RootBody
                 || (s.kind == SlotKind::Arg && self.expr[..s.start].ends_with("](")))
+                || self.calculus_slot().map_or(false, |(_, _, index)| index == 0))
         {
             literal_close = LITERAL_CLOSE.to_string();
             &literal_close
@@ -1019,6 +1077,29 @@ impl Calc {
             }
         } else {
             self.insert("/");
+        }
+    }
+
+    /// Integral / derivative / sigma key: in MathIO a real
+    /// template with comma-separated slots, cursor in the first
+    /// slot; in LineIO the linear `∫(` form the device shows.
+    fn insert_calculus(&mut self, template: &str, linear: &str, cursor_back: usize) {
+        if self.math_io {
+            self.insert(template);
+            self.cursor -= cursor_back;
+        } else {
+            self.insert(linear);
+        }
+    }
+
+    /// ALPHA+fraction: the division-sign template, distinct from
+    /// the fraction key (see mathio::ALPHA_FRAC). LineIO keeps the
+    /// plain fraction behaviour.
+    fn insert_alpha_fraction(&mut self) {
+        if self.math_io {
+            self.insert(&ALPHA_FRAC.to_string());
+        } else {
+            self.insert_fraction();
         }
     }
 
@@ -1218,11 +1299,15 @@ impl Calc {
     /// → log base end), or back into a template just exited. After
     /// a result, ◀ enters editing of the displayed expression.
     fn move_left(&mut self) {
+        self.before_fraction = false;
         if self.result.is_some() {
+            // ◀ after a result enters editing at the end; the
+            // next ◀ is the first step left.
             self.clear_result();
             self.hist_pos = None;
             self.exited.clear();
             self.cursor = self.expr.len();
+            return;
         }
         if self.exited.pop().is_some() {
             return; // re-enter the box just exited
@@ -1258,6 +1343,10 @@ impl Calc {
                 self.expr[..self.cursor].chars().last().unwrap().len_utf8()
             });
             self.cursor -= len;
+        } else if !self.expr.is_empty() {
+            // ◀ at the start wraps to the end (recorded device
+            // behaviour, MathIO and LineIO alike).
+            self.cursor = self.expr.len();
         }
     }
 
@@ -1268,11 +1357,15 @@ impl Calc {
     /// exponent, recording the exit — see `exited`). After a
     /// result, ▶ enters editing from the start of the expression.
     fn move_right(&mut self) {
+        self.before_fraction = false;
         if self.result.is_some() {
+            // ▶ after a result enters editing at the start; the
+            // next ▶ is the first step right.
             self.clear_result();
             self.hist_pos = None;
             self.exited.clear();
             self.cursor = 0;
+            return;
         }
         if self.math_io {
             if !self.exited.is_empty() {
@@ -1280,6 +1373,26 @@ impl Calc {
                 // (`sin(1/2` ▶ ▶ leaves the fraction, then the
                 // argument, appending its `)`); otherwise move
                 // past whatever follows.
+                // Out of a box inside a calculus slot (a fraction
+                // or exponent in the integrand), ▶ steps to the
+                // next slot (or out of the template), never
+                // inserting a `)` before the slot separator.
+                let calculus_end = template_slots(&self.expr).into_iter().any(|s| {
+                    s.kind == SlotKind::Arg
+                        && s.end == self.cursor
+                        && (self.expr[s.outer_start..].starts_with("∫(")
+                            || self.expr[s.outer_start..].starts_with("Σ(")
+                            || self.expr[s.outer_start..].starts_with("d/dx("))
+                });
+                if calculus_end {
+                    self.exited.clear();
+                    if self.expr[self.cursor..].starts_with(',')
+                        || self.expr[self.cursor..].starts_with(')')
+                    {
+                        self.cursor += 1;
+                    }
+                    return;
+                }
                 if let Some(slot) = self.slots_at_cursor().into_iter().find(|s| {
                     s.end == self.cursor && !self.exited.contains(s)
                 }) {
@@ -1310,10 +1423,29 @@ impl Calc {
                     }
                 }
                 if self.cursor >= self.expr.len() {
-                    self.exit_root_box();
+                    if template_close(&self.expr) == Some("]") {
+                        self.exit_root_box();
+                    } else if !self.expr.is_empty() {
+                        // ▶ at the end wraps to the start.
+                        self.exited.clear();
+                        self.cursor = 0;
+                        self.before_fraction = self.starts_with_fraction();
+                    }
                     return;
                 }
                 self.exited.clear();
+            } else if let Some((_, slots, index)) = self.calculus_slot() {
+                if self.cursor == slots[index].end {
+                    if self.expr[self.cursor..].starts_with(',')
+                        || self.expr[self.cursor..].starts_with(')')
+                    {
+                        self.cursor += 1;
+                    } else if self.cursor >= self.expr.len() {
+                        self.expr.push(')');
+                        self.cursor += 1;
+                    }
+                    return;
+                }
             } else if let Some(slot) = self.slots_at_cursor().into_iter().next() {
                 match slot.kind {
                     SlotKind::FracNum if self.cursor == slot.end => {
@@ -1352,7 +1484,21 @@ impl Calc {
                     SlotKind::Arg | SlotKind::RootBody
                         if self.cursor == slot.end =>
                     {
-                        self.exit_delimited_box(&slot);
+                        if slot.kind == SlotKind::Arg
+                            && slot.close.is_none()
+                            && self.expr[self.cursor..].starts_with(',')
+                            && template_slots(&self.expr).into_iter().any(|s| {
+                                s.kind == SlotKind::Arg
+                                    && s.end == self.cursor
+                                    && (self.expr[s.outer_start..].starts_with("∫(")
+                                        || self.expr[s.outer_start..].starts_with("Σ(")
+                                        || self.expr[s.outer_start..].starts_with("d/dx("))
+                            })
+                        {
+                            self.cursor += 1;
+                        } else {
+                            self.exit_delimited_box(&slot);
+                        }
                         return;
                     }
                     _ => {}
@@ -1364,9 +1510,21 @@ impl Calc {
                 self.expr[self.cursor..].chars().next().unwrap().len_utf8()
             });
             self.cursor += len;
-        } else if self.math_io {
+        } else if self.math_io && template_close(&self.expr) == Some("]") {
             self.exit_root_box();
+        } else if !self.expr.is_empty() {
+            // ▶ at the end wraps to the start.
+            self.exited.clear();
+            self.cursor = 0;
+            self.before_fraction = self.starts_with_fraction();
         }
+    }
+
+    fn starts_with_fraction(&self) -> bool {
+        self.math_io
+            && template_slots(&self.expr).into_iter().any(|s| {
+                s.kind == SlotKind::FracNum && s.outer_start == 0 && s.start == 0
+            })
     }
 
     /// ▶ at the end of an x-root radicand (`3√[27`) appends its `]`,
@@ -1424,8 +1582,19 @@ impl Calc {
     /// back into a template just exited. With a result showing, or
     /// no box above, ▲ recalls calculation history as before.
     fn move_up(&mut self) {
+        self.before_fraction = false;
         if self.result.is_none() && self.math_io {
             if self.exited.pop().is_some() {
+                return;
+            }
+            if let Some((kind, slots, index)) = self.calculus_slot() {
+                // ▲: integrand/argument or lower → upper (landing
+                // at its start); in the upper slot, and anywhere
+                // in the derivative template, ▲ stays put instead
+                // of recalling history.
+                if kind != 'd' && index < 2 {
+                    self.cursor = slots[2].start;
+                }
                 return;
             }
             if let Some(slot) = self.slots_at_cursor().into_iter().next() {
@@ -1464,7 +1633,17 @@ impl Calc {
     /// argument/radicand → past its `)`. With a result showing, or
     /// no box below, ▼ recalls calculation history as before.
     fn move_down(&mut self) {
+        self.before_fraction = false;
         if self.result.is_none() && self.math_io {
+            if let Some((kind, slots, index)) = self.calculus_slot() {
+                // ▼: integrand/argument or upper → lower (landing
+                // at its end); in the lower slot, and anywhere in
+                // the derivative template, ▼ stays put.
+                if kind != 'd' && index != 1 {
+                    self.cursor = slots[1].end;
+                }
+                return;
+            }
             if let Some(slot) = self.slots_at_cursor().into_iter().next() {
                 match slot.kind {
                     SlotKind::FracNum => {
@@ -2266,10 +2445,10 @@ impl Calc {
                     }
                 }
             }
-            22 => if shift { self.insert("d/dx("); } else if alpha { self.insert(":"); } else { self.insert("∫("); },
+            22 => if shift { self.insert_calculus("d/dx(,)", "d/dx(", 2); } else if alpha { self.insert(":"); } else { self.insert_calculus("∫(,,)", "∫(", 3); },
             70 => if shift { self.insert("!"); } else { self.insert("^-1"); },
-            86 => if shift { self.insert("Σ("); } else { self.insert("log_["); },
-            5 => if shift { self.insert_mixed(); } else { self.insert_fraction(); },
+            86 => if shift { self.insert_calculus("Σ(,,)", "Σ(", 3); } else { self.insert("log_["); },
+            5 => if shift { self.insert_mixed(); } else if alpha { self.insert_alpha_fraction(); } else { self.insert_fraction(); },
             21 => if alpha { // recurring-decimal marker before the period
                       if self.math_io { self.insert(&RECURRING_MARK.to_string()); }
                   } else if shift { self.insert("∛("); } else { self.insert("√("); },
@@ -5457,6 +5636,7 @@ impl CxExt for Cx {
 /// only surface that distinguishes them.
 fn display_expr(expr: &str) -> String {
     expr.replace(LITERAL_CLOSE, ")")
+        .replace(ALPHA_FRAC, "/")
         .replace(GROUP_OPEN, "(")
         .replace(GROUP_CLOSE, ")")
 }
@@ -6963,17 +7143,17 @@ mod editor_tests {
         press(&mut c, &[d(1), PLUS, d(2), EQ]);
         assert_eq!(c.result_text(), "3");
         press(&mut c, &[LEFT]);
-        assert_eq!(c.cursor, 2);
+        assert_eq!(c.cursor, 3);
         press(&mut c, &[d(9), EQ]);
-        assert_eq!(c.expr, "1+92");
-        assert_eq!(c.result_text(), "93");
+        assert_eq!(c.expr, "1+29");
+        assert_eq!(c.result_text(), "30");
 
         // ▶ after = edits from its start.
         let mut c = Calc::new();
         press(&mut c, &[d(1), d(2), PLUS, d(3), EQ, RIGHT]);
-        assert_eq!(c.cursor, 1);
+        assert_eq!(c.cursor, 0);
         press(&mut c, &[d(9)]);
-        assert_eq!(c.expr, "192+3");
+        assert_eq!(c.expr, "912+3");
 
         // ▲/▼ with a result showing still recall history, and ◀
         // then edits the recalled expression.
@@ -6985,7 +7165,7 @@ mod editor_tests {
         press(&mut c, &[DOWN]);
         assert_eq!(c.expr, "3+4");
         press(&mut c, &[LEFT, d(9), EQ]);
-        assert_eq!(c.result_text(), "97");
+        assert_eq!(c.result_text(), "52");
     }
 
     #[test]
@@ -7044,7 +7224,9 @@ mod editor_tests {
         lineio(&mut c);
         press(&mut c, &[d(1), FRAC, d(2), RIGHT, d(3)]);
         assert_eq!(c.exited.len(), 0);
-        assert_eq!(c.expr, "1/23"); // flat: digit extends the denominator
+        // No template exit in LineIO: ▶ at the end wraps to the
+        // start, so the digit lands before the fraction.
+        assert_eq!(c.expr, "31/2");
     }
 
 

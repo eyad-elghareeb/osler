@@ -40,6 +40,15 @@ pub const LITERAL_CLOSE: char = '\u{E001}';
 pub const GROUP_OPEN: char = '\u{1}';
 pub const GROUP_CLOSE: char = '\u{2}';
 
+/// ALPHA+fraction key. On the device this is not the fraction
+/// template: it opens a division-sign template with two small
+/// stacked boxes (recorded shift/029 frame) and anything typed
+/// after it appends linearly, evaluating to Syntax ERROR. The
+/// editor stores this marker so it stays distinct from the plain
+/// fraction key's `/`, whose empty template is a stacked pair of
+/// placeholder boxes. Display text maps it back to `/`.
+pub const ALPHA_FRAC: char = '\u{E030}';
+
 pub const LCD_W: i32 = 96;
 pub const LCD_H: i32 = 31;
 
@@ -116,8 +125,28 @@ enum Ast {
     PermComb { letter: char, span: Span, between: bool },
     /// Tall Σ / log-base template with limit and argument boxes.
     SigmaBox { log: bool, span: Span },
-    /// Tall d/dx template with argument and point boxes.
-    DerivBox { span: Span },
+    /// Calculus templates, stored flat as `∫(f,lower,upper)`,
+    /// `Σ(f,lower,upper)` and `d/dx(f,point)`: the commas are the
+    /// slot separators the editor navigates, never drawn.
+    Integral {
+        integrand: Box<Ast>,
+        lower: Box<Ast>,
+        upper: Box<Ast>,
+        span: Span,
+    },
+    Sigma {
+        arg: Box<Ast>,
+        lower: Box<Ast>,
+        upper: Box<Ast>,
+        span: Span,
+    },
+    Deriv {
+        func: Box<Ast>,
+        point: Box<Ast>,
+        span: Span,
+    },
+    /// ALPHA+fraction template (see `ALPHA_FRAC`).
+    AlphaFrac { span: Span },
 }
 
 fn row(mut items: Vec<Ast>) -> Ast {
@@ -136,6 +165,15 @@ struct Parser {
     end: usize,
     sci_entry: bool,
     depth: usize,
+    /// Inside a calculus template slot a comma separates slots
+    /// instead of acting as the term operator it is elsewhere
+    /// (`Pol(1,2)`); nested parentheses reset it.
+    stop_comma: bool,
+    /// Slot separators the enclosing calculus template still
+    /// needs, so a comma inside an unclosed nested paren in a
+    /// slot (`d/dx(√(X,4)`) is read as the slot separator, while
+    /// a real nested argument comma (`∫(Pol(1,2),0,1)`) is not.
+    slot_separators: usize,
 }
 
 const FUNCTIONS: &[&str] = &[
@@ -184,6 +222,8 @@ impl Parser {
             end: s.len(),
             sci_entry: false,
             depth: 0,
+            stop_comma: false,
+            slot_separators: 0,
         }
     }
     fn peek(&self) -> Option<char> {
@@ -321,6 +361,7 @@ impl Parser {
                         op: b,
                     };
                 }
+                Some(',') if self.stop_comma => break,
                 Some(c @ ('×' | '÷' | '*' | '∠' | ':' | ',' | ';' | '·' | '→')) => {
                     let (b, _) = self.bump().unwrap();
                     let right = self.parse_implicit();
@@ -333,8 +374,14 @@ impl Parser {
                 Some('/') => {
                     let (b, _) = self.bump().unwrap();
                     let den = self.parse_implicit_boxed(true);
+                    // Fraction key first: the empty numerator is a
+                    // placeholder box, like the denominator.
+                    let num = match left {
+                        Ast::Text(t, span) if t.is_empty() => Ast::Placeholder(span.0),
+                        other => other,
+                    };
                     left = Ast::Frac {
-                        num: Box::new(left),
+                        num: Box::new(num),
                         den: Box::new(den),
                         ops: vec![b],
                     };
@@ -386,7 +433,7 @@ impl Parser {
                 c.is_ascii_digit()
                     || c == '.'
                     || c == LITERAL_CLOSE
-                    || matches!(c, '(' | GROUP_OPEN | '√' | '∛' | '∫' | 'Σ' | '∏' | '²' | '³' | '‾' | '▶')
+                    || matches!(c, '(' | GROUP_OPEN | '√' | '∛' | '∫' | 'Σ' | '∏' | '²' | '³' | '‾' | '▶' | ALPHA_FRAC)
                     || c.is_alphabetic()
                     || matches!(c, 'π' | 'θ' | 'Δ' | 'µ' | 'α' | 'λ' | 'γ' | 'ε' | 'Φ' | 'ħ' | 'σ' | '°' | 'ℓ')
             }
@@ -401,6 +448,16 @@ impl Parser {
     /// slot where the device draws the hollow box.
     fn parse_implicit_boxed(&mut self, boxed: bool) -> Ast {
         self.skip_spaces();
+        if self.peek() == Some(',') && self.stop_comma {
+            // The comma separates calculus slots; an empty box
+            // before it is a placeholder, not comma text.
+            return if boxed {
+                self.placeholder()
+            } else {
+                let pos = self.byte_pos();
+                Ast::Text(String::new(), (pos, pos))
+            };
+        }
         if matches!(self.peek(), Some('%' | ',' | ':' | '=')) {
             // A leading operator glyph (typed alone) is just text.
             let (b, c) = self.bump().unwrap();
@@ -534,6 +591,44 @@ impl Parser {
     /// Comma-separated arguments inside `( … )`; the caller owns the
     /// closing paren so an unclosed template still renders.
     fn parse_args(&mut self) -> Ast { self.parse_args_boxed(true) }
+    /// The comma at the cursor, inside a nested paren in a
+    /// calculus slot: it belongs to the nested paren only when
+    /// enough slot separators remain after that paren closes.
+    fn comma_is_nested(&self) -> bool {
+        let mut depth = 0i32;
+        let mut i = self.pos + 1;
+        let close = loop {
+            match self.chars.get(i).map(|(_, c)| *c) {
+                None => return false,
+                Some('(') => depth += 1,
+                Some(')') => {
+                    if depth == 0 {
+                        break i;
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+            i += 1;
+        };
+        let mut separators = 0usize;
+        depth = 0;
+        for (_, c) in &self.chars[close + 1..] {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    if depth == 0 {
+                        break;
+                    }
+                    depth -= 1;
+                }
+                ',' if depth == 0 => separators += 1,
+                _ => {}
+            }
+        }
+        separators >= self.slot_separators
+    }
+
     fn parse_args_boxed(&mut self, boxed: bool) -> Ast {
         self.skip_spaces();
         if matches!(self.peek(), None | Some(')')) {
@@ -550,6 +645,9 @@ impl Parser {
         let mut items = vec![self.parse_equation()];
         loop {
             self.skip_spaces();
+            if self.peek() == Some(',') && self.stop_comma && !self.comma_is_nested() {
+                break;
+            }
             if let Some(b) = self.eat(',') {
                 items.push(Ast::Text(",".into(), (b, b + 1)));
                 items.push(self.parse_equation());
@@ -569,6 +667,92 @@ impl Parser {
             body: Box::new(body),
             open,
             close,
+        }
+    }
+
+    /// Slot arguments of a calculus template: the caller has
+    /// consumed the opening `(`. Empty slots are placeholders at
+    /// the comma/paren that ends them; a missing closing paren is
+    /// tolerated like every other template. Returns the slots and
+    /// the comma byte positions between them.
+    fn parse_template_args(&mut self, slots: usize) -> (Vec<Ast>, Vec<usize>) {
+        let outer_stop_comma = std::mem::replace(&mut self.stop_comma, true);
+        let outer_separators = self.slot_separators;
+        let mut args = Vec::new();
+        let mut commas = Vec::new();
+        loop {
+            self.skip_spaces();
+            self.slot_separators = (slots - 1).saturating_sub(commas.len());
+            if matches!(self.peek(), None | Some(',') | Some(')')) {
+                args.push(self.placeholder());
+            } else {
+                args.push(self.parse_equation());
+            }
+            self.skip_spaces();
+            match self.eat(',') {
+                Some(b) => commas.push(b),
+                None => break,
+            }
+        }
+        self.skip_spaces();
+        self.eat(')');
+        self.stop_comma = outer_stop_comma;
+        self.slot_separators = outer_separators;
+        (args, commas)
+    }
+
+    /// Build a calculus template node from its slots, padding
+    /// missing slots with placeholders (`∫(` alone is the empty
+    /// template). Too many slots — a comma typed inside a slot —
+    /// falls back to the linear row so the extra text stays
+    /// visible; evaluation reports Syntax ERROR for it.
+    fn calculus_template(
+        &mut self,
+        kind: char,
+        start: usize,
+        prefix: &str,
+        slots: usize,
+    ) -> Ast {
+        let (mut args, commas) = self.parse_template_args(slots);
+        let span = (start, self.byte_pos());
+        if args.len() > slots {
+            let mut items = vec![Ast::Text(
+                prefix.to_string(),
+                (start, start + prefix.len()),
+            )];
+            for (i, arg) in args.into_iter().enumerate() {
+                if i > 0 {
+                    let b = commas[i - 1];
+                    items.push(Ast::Text(",".into(), (b, b + 1)));
+                }
+                items.push(arg);
+            }
+            return row(items);
+        }
+        while args.len() < slots {
+            args.push(Ast::Placeholder(span.1));
+        }
+        let mut args = args.into_iter();
+        let first = Box::new(args.next().unwrap());
+        let second = Box::new(args.next().unwrap());
+        match kind {
+            '∫' => Ast::Integral {
+                integrand: first,
+                lower: second,
+                upper: Box::new(args.next().unwrap()),
+                span,
+            },
+            'Σ' => Ast::Sigma {
+                arg: first,
+                lower: second,
+                upper: Box::new(args.next().unwrap()),
+                span,
+            },
+            _ => Ast::Deriv {
+                func: first,
+                point: second,
+                span,
+            },
         }
     }
 
@@ -594,16 +778,14 @@ impl Parser {
         // Calculus derivative template: keep `d/dx` together instead of
         // reading it as the fraction d/(dx(…)).
         if self.rest_starts("d/dx(") {
-            for _ in 0..4 {
+            for _ in 0..5 {
                 self.bump();
             }
-            let paren = self.parse_paren();
-            if let Ast::Paren { body, .. } = &paren {
-                if matches!(&**body, Ast::Text(t, _) if t.is_empty()) {
-                    return Ast::DerivBox { span: (b, self.byte_pos()) };
-                }
-            }
-            return row(vec![Ast::Text("d/dx".into(), (b, b + 4)), paren]);
+            return self.calculus_template('d', b, "d/dx(", 2);
+        }
+        if c == ALPHA_FRAC {
+            self.bump();
+            return Ast::AlphaFrac { span: (b, self.byte_pos()) };
         }
         match c {
             '‾' => {
@@ -741,16 +923,12 @@ impl Parser {
                 }
                 let sym = Ast::Text(c.to_string(), (b, b + c.len_utf8()));
                 self.skip_spaces();
-                if self.peek() == Some('(') {
-                    let paren = self.parse_paren();
-                    if c == 'Σ' {
-                        if let Ast::Paren { body, .. } = &paren {
-                            if matches!(&**body, Ast::Text(t, _) if t.is_empty()) {
-                                return Ast::SigmaBox { log: false, span: (b, self.byte_pos()) };
-                            }
-                        }
-                    }
-                    row(vec![sym, paren])
+                if self.peek() == Some('(') && c != '∏' {
+                    self.bump();
+                    let prefix = if c == '∫' { "∫(" } else { "Σ(" };
+                    self.calculus_template(c, b, prefix, 3)
+                } else if self.peek() == Some('(') {
+                    row(vec![sym, self.parse_paren()])
                 } else {
                     sym
                 }
@@ -979,7 +1157,9 @@ fn ast_span(ast: &Ast) -> Span {
         Ast::Abs { body, open, close } => {
             (*open, close.map_or(ast_span(body).1, |c| c + 1))
         }
-        Ast::Recur { span } | Ast::PermComb { span, .. } | Ast::SigmaBox { span, .. } | Ast::DerivBox { span } => *span,
+        Ast::Recur { span } | Ast::PermComb { span, .. } | Ast::SigmaBox { span, .. }
+        | Ast::Integral { span, .. } | Ast::Sigma { span, .. }
+        | Ast::Deriv { span, .. } | Ast::AlphaFrac { span } => *span,
     }
 }
 
@@ -1058,17 +1238,52 @@ fn collect_slots(ast: &Ast, out: &mut Vec<Slot>) {
                 close: None,
             });
         }
-        Ast::DerivBox { span } => {
-            out.push(Slot {
-                kind: SlotKind::Arg,
-                start: span.1,
-                end: span.1,
-                outer_start: span.0,
-                outer_end: span.1,
-                op: None,
-                close: None,
-            });
+        Ast::Integral { integrand, lower, upper, span } => {
+            for arg in [integrand, lower, upper] {
+                let (start, end) = ast_span(arg);
+                out.push(Slot {
+                    kind: SlotKind::Arg,
+                    start,
+                    end,
+                    outer_start: span.0,
+                    outer_end: span.1,
+                    op: None,
+                    close: None,
+                });
+                collect_slots(arg, out);
+            }
         }
+        Ast::Sigma { arg, lower, upper, span } => {
+            for arg in [arg, lower, upper] {
+                let (start, end) = ast_span(arg);
+                out.push(Slot {
+                    kind: SlotKind::Arg,
+                    start,
+                    end,
+                    outer_start: span.0,
+                    outer_end: span.1,
+                    op: None,
+                    close: None,
+                });
+                collect_slots(arg, out);
+            }
+        }
+        Ast::Deriv { func, point, span } => {
+            for arg in [func, point] {
+                let (start, end) = ast_span(arg);
+                out.push(Slot {
+                    kind: SlotKind::Arg,
+                    start,
+                    end,
+                    outer_start: span.0,
+                    outer_end: span.1,
+                    op: None,
+                    close: None,
+                });
+                collect_slots(arg, out);
+            }
+        }
+        Ast::AlphaFrac { .. } => {}
         Ast::Abs { body, open, close } => {
             let (outer_start, outer_end) = ast_span(ast);
             let (start, end) = ast_span(body);
@@ -1181,8 +1396,28 @@ enum LNode {
     PowBox { base: String, exp: Box<Layout> },
     RootBox { index_text: Option<String> },
     SigmaBox { log: bool },
-    DerivBox,
-    FracBox,
+    Integral {
+        integrand: Box<Layout>,
+        lower: Box<Layout>,
+        upper: Box<Layout>,
+        span: Span,
+        limit_w: i32,
+    },
+    Sigma {
+        arg: Box<Layout>,
+        lower: Box<Layout>,
+        upper: Box<Layout>,
+        span: Span,
+        left_w: i32,
+        sigma_x: i32,
+        upper_x: i32,
+    },
+    Deriv {
+        func: Box<Layout>,
+        point: Box<Layout>,
+        span: Span,
+    },
+    FracBox { span: Span },
     Sci {
         mantissa: Box<Layout>,
         exp: Box<Layout>,
@@ -1237,12 +1472,6 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             }
         }
         Ast::Frac { num, den, ops } => {
-            if (matches!(&**num, Ast::Placeholder(_))
-                || matches!(&**num, Ast::Text(t, _) if t.is_empty()))
-                && matches!(&**den, Ast::Placeholder(_))
-            {
-                return Layout { w: 13, h: 9, axis: 4, node: LNode::FracBox };
-            }
             let span = (ast_span(num).0, ast_span(den).1);
             let num = layout(num, Size::Small, sci_result);
             let den = layout(den, Size::Small, sci_result);
@@ -1494,11 +1723,72 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             axis: 11,
             node: LNode::SigmaBox { log: *log },
         },
-        Ast::DerivBox { .. } => Layout {
-            w: 46,
-            h: 15,
-            axis: 7,
-            node: LNode::DerivBox,
+        Ast::Integral { integrand, lower, upper, span } => {
+            let integrand = layout(integrand, Size::Full, sci_result);
+            let lower = layout(lower, Size::Small, sci_result);
+            let upper = layout(upper, Size::Small, sci_result);
+            let limit_w = upper.w.max(lower.w).max(5);
+            let axis = 10.max(integrand.axis + 3);
+            let integrand_x = 6 + limit_w + 2;
+            let dx_x = integrand_x + integrand.w + 1;
+            Layout {
+                w: dx_x + 11,
+                h: (axis + 9).max(axis + integrand.h - integrand.axis),
+                axis,
+                node: LNode::Integral {
+                    integrand: Box::new(integrand),
+                    lower: Box::new(lower),
+                    upper: Box::new(upper),
+                    span: *span,
+                    limit_w,
+                },
+            }
+        }
+        Ast::Sigma { arg, lower, upper, span } => {
+            let arg = layout(arg, Size::Full, sci_result);
+            let lower = layout(lower, Size::Small, sci_result);
+            let upper = layout(upper, Size::Small, sci_result);
+            let left_w = 17.max(12 + lower.w);
+            let sigma_x = 4 + (left_w - 17) / 2;
+            let upper_x = sigma_x + 2 - (upper.w - 5) / 2;
+            let arg_x = left_w + 6;
+            let axis = 11.max(arg.axis + 4);
+            Layout {
+                w: arg_x + arg.w + 5,
+                h: (axis + 12).max(axis + arg.h - arg.axis),
+                axis,
+                node: LNode::Sigma {
+                    arg: Box::new(arg),
+                    lower: Box::new(lower),
+                    upper: Box::new(upper),
+                    span: *span,
+                    left_w,
+                    sigma_x,
+                    upper_x,
+                },
+            }
+        }
+        Ast::Deriv { func, point, span } => {
+            let func = layout(func, Size::Full, sci_result);
+            let point = layout(point, Size::Small, sci_result);
+            let bar_x = 20 + func.w + 6;
+            let point_x = bar_x + 16;
+            Layout {
+                w: point_x + point.w.max(5) + 1,
+                h: 15.max(7 + func.h - func.axis),
+                axis: 7,
+                node: LNode::Deriv {
+                    func: Box::new(func),
+                    point: Box::new(point),
+                    span: *span,
+                },
+            }
+        }
+        Ast::AlphaFrac { span } => Layout {
+            w: 13,
+            h: 9,
+            axis: 4,
+            node: LNode::FracBox { span: *span },
         },
         Ast::Placeholder(pos) => Layout {
             w: size.glyph_w(),
@@ -2362,7 +2652,124 @@ fn draw(
             }
             box_at(screen, x + 12, y + 17, 5, 6);
         }
-        LNode::DerivBox => {
+        LNode::Integral { integrand, lower, upper, span, limit_w } => {
+            let axis = lay.axis;
+            if cursor == Some(span.0) {
+                claim_cursor(cursor_rect, (x - 1, y + axis - 4, 2, 9));
+            }
+            if cursor == Some(span.1) {
+                claim_cursor(cursor_rect, (x + lay.w, y + axis - 4, 2, 9));
+            }
+            // Integral sign: hooks top and bottom, straight stem.
+            plot(screen, x + 3, y + axis - 10, false);
+            plot(screen, x + 2, y + axis - 9, false);
+            plot(screen, x + 4, y + axis - 9, false);
+            for dy in axis - 8..=axis + 7 {
+                plot(screen, x + 2, y + dy, false);
+            }
+            plot(screen, x, y + axis + 7, false);
+            plot(screen, x + 1, y + axis + 8, false);
+            draw(upper, screen, x + 6, y + axis - 9, cursor, cursor_exited, cursor_rect);
+            draw(lower, screen, x + 6, y + axis + 3, cursor, cursor_exited, cursor_rect);
+            let integrand_x = 6 + limit_w + 2;
+            draw(
+                integrand,
+                screen,
+                x + integrand_x,
+                y + axis - integrand.axis,
+                cursor,
+                cursor_exited,
+                cursor_rect,
+            );
+            // A cursor at the integrand's end is a solid bar over
+            // the dx, not an inversion of it (recorded frame).
+            if let Some(rect) = cursor_rect.as_mut() {
+                if rect.0 == x + integrand_x + integrand.w && rect.3 >= 9 {
+                    rect.4 = true;
+                }
+            }
+            // Trailing dx at the baseline: full-height d, small x.
+            let dx_x = x + integrand_x + integrand.w + 1;
+            for (r, bits) in [1, 1, 13, 19, 17, 17, 17, 19, 13].iter().enumerate() {
+                for col in 0..5 {
+                    if bits & (1 << (4 - col)) != 0 {
+                        plot(screen, dx_x + col, y + axis - 4 + r as i32, false);
+                    }
+                }
+            }
+            for (r, bits) in [17, 17, 10, 4, 10, 17, 17].iter().enumerate() {
+                for col in 0..5 {
+                    if bits & (1 << (4 - col)) != 0 {
+                        plot(screen, dx_x + 6 + col, y + axis - 2 + r as i32, false);
+                    }
+                }
+            }
+        }
+        LNode::Sigma { arg, lower, upper, span, left_w, sigma_x, upper_x } => {
+            let axis = lay.axis;
+            if cursor == Some(span.0) {
+                claim_cursor(cursor_rect, (x - 1, y + axis - 4, 2, 9));
+            }
+            if cursor == Some(span.1) {
+                claim_cursor(cursor_rect, (x + lay.w, y + axis - 4, 2, 9));
+            }
+            draw(upper, screen, x + upper_x, y + axis - 11, cursor, cursor_exited, cursor_rect);
+            for dx in x + sigma_x..=x + sigma_x + 7 {
+                plot(screen, dx, y + axis - 4, false);
+                plot(screen, dx, y + axis + 4, false);
+            }
+            for (dx, dy) in [(1, -3), (7, -3), (2, -2), (3, -1), (4, 0), (3, 1), (2, 2), (1, 3), (7, 3)] {
+                plot(screen, x + sigma_x + dx, y + axis + dy, false);
+            }
+            // Bottom x=lower, fixed at the left.
+            for (dx, dy) in [(0, 7), (1, 7), (4, 7), (2, 8), (3, 8), (2, 9), (1, 10), (2, 10), (0, 11), (3, 11), (4, 11)] {
+                plot(screen, x + dx, y + axis + dy, false);
+            }
+            for dx in x + 6..=x + 10 {
+                plot(screen, dx, y + axis + 8, false);
+                plot(screen, dx, y + axis + 10, false);
+            }
+            draw(lower, screen, x + 12, y + axis + 6, cursor, cursor_exited, cursor_rect);
+            // (argument)
+            let paren_y = y + axis - 4;
+            for (dx, dy) in [(2, 0), (1, 1), (0, 2), (0, 3), (0, 4), (0, 5), (0, 6), (1, 7), (2, 8)] {
+                plot(screen, x + left_w + 1 + dx, paren_y + dy, false);
+            }
+            let arg_x = left_w + 6;
+            if let LNode::Placeholder(_, pos) = arg.node {
+                // Empty argument: box only, no solid cursor bar
+                // (recorded empty Σ frame).
+                for dx in x + arg_x..x + arg_x + 5 {
+                    plot(screen, dx, paren_y, false);
+                    plot(screen, dx, paren_y + 8, false);
+                }
+                for dy in paren_y..=paren_y + 8 {
+                    plot(screen, x + arg_x, dy, false);
+                    plot(screen, x + arg_x + 4, dy, false);
+                }
+                if cursor == Some(pos) {
+                    claim_cursor(cursor_rect, (x + arg_x, paren_y, 0, 0));
+                }
+            } else {
+                draw(arg, screen, x + arg_x, y + axis - arg.axis, cursor, cursor_exited, cursor_rect);
+                if let Some(rect) = cursor_rect.as_mut() {
+                    if rect.0 == x + arg_x + arg.w && rect.3 >= 9 {
+                        rect.4 = true;
+                    }
+                }
+            }
+            let close_x = arg_x + arg.w + 2;
+            for (dx, dy) in [(0, 0), (1, 1), (2, 2), (2, 3), (2, 4), (2, 5), (2, 6), (1, 7), (0, 8)] {
+                plot(screen, x + close_x + dx, paren_y + dy, false);
+            }
+        }
+        LNode::Deriv { func, point, span } => {
+            if cursor == Some(span.0) {
+                claim_cursor(cursor_rect, (x - 1, y + 3, 2, 9));
+            }
+            if cursor == Some(span.1) {
+                claim_cursor(cursor_rect, (x + lay.w, y + 3, 2, 9));
+            }
             // d over dx, fraction bar between (measured faces).
             for (r, bits) in [1, 13, 19, 17, 17, 15].iter().enumerate() {
                 for col in 0..5 {
@@ -2384,51 +2791,76 @@ fn draw(
                     }
                 }
             }
-            // (□, x=□) argument area
-            for (dx, dy) in [(17, 3), (16, 4), (15, 5), (15, 6), (15, 7), (15, 8), (15, 9), (16, 10), (17, 11),
-                             (27, 3), (28, 4), (29, 5), (29, 6), (29, 7), (29, 8), (29, 9), (28, 10), (27, 11)] {
-                plot(screen, x + dx, y + dy, false);
+            let paren_top = 7 - func.axis;
+            for dy in 0..func.h {
+                let inset = if dy == 0 || dy == func.h - 1 {
+                    2
+                } else if dy == 1 || dy == func.h - 2 {
+                    1
+                } else {
+                    0
+                };
+                plot(screen, x + 15 + inset, y + paren_top + dy, false);
             }
-            for dx in x + 19..=x + 24 {
-                plot(screen, dx, y + 3, false);
-                plot(screen, dx, y + 11, false);
-            }
-            for dy in y + 3..=y + 11 {
-                plot(screen, x + 19, dy, false);
-                plot(screen, x + 24, dy, false);
-            }
-            if cursor.is_some() {
+            let effective_w = match func.node {
+                LNode::Sup { .. } | LNode::Frac { .. } | LNode::Root { .. } => func.w + 1,
+                _ => func.w + 2,
+            };
+            if let LNode::Placeholder(_, pos) = func.node {
+                for dx in x + 19..=x + 24 {
+                    plot(screen, dx, y + 3, false);
+                    plot(screen, dx, y + 11, false);
+                }
                 for dy in y + 3..=y + 11 {
                     plot(screen, x + 19, dy, false);
-                    plot(screen, x + 20, dy, false);
+                    plot(screen, x + 24, dy, false);
                 }
-                claim_cursor(cursor_rect, (x + 19, y + 3, 0, 0));
+                if cursor == Some(pos) {
+                    for dy in y + 3..=y + 11 {
+                        plot(screen, x + 19, dy, false);
+                        plot(screen, x + 20, dy, false);
+                    }
+                    claim_cursor(cursor_rect, (x + 19, y + 3, 0, 0));
+                }
+            } else {
+                draw(func, screen, x + 20, y + 7 - func.axis, cursor, cursor_exited, cursor_rect);
+                // Solid bar over the closing paren, as recorded.
+                if let Some(rect) = cursor_rect.as_mut() {
+                    if rect.0 == x + 20 + func.w && rect.3 >= 9 {
+                        rect.4 = true;
+                    }
+                }
             }
+            let close_x = 20 + effective_w;
+            for dy in 0..func.h {
+                let inset = if dy == 0 || dy == func.h - 1 {
+                    0
+                } else if dy == 1 || dy == func.h - 2 {
+                    1
+                } else {
+                    2
+                };
+                plot(screen, x + close_x + inset, y + paren_top + dy, false);
+            }
+            let bar_x = 20 + func.w + 6;
             for dy in y + 3..=y + 14 {
-                plot(screen, x + 31, dy, false);
-            }
-            for dx in x + 47..=x + 51 {
-                plot(screen, dx, y + 9, false);
-                plot(screen, dx, y + 14, false);
-            }
-            for dy in y + 9..=y + 14 {
-                plot(screen, x + 47, dy, false);
-                plot(screen, x + 51, dy, false);
+                plot(screen, x + bar_x, dy, false);
             }
             for (r, bits) in [25, 6, 4, 12, 19].iter().enumerate() {
                 for col in 0..5 {
                     if bits & (1 << (4 - col)) != 0 {
-                        plot(screen, x + 35 + col, y + 10 + r as i32, false);
+                        plot(screen, x + bar_x + 4 + col, y + 10 + r as i32, false);
                     }
                 }
             }
-            for dx in x + 41..=x + 45 {
+            for dx in x + bar_x + 10..=x + bar_x + 14 {
                 plot(screen, dx, y + 11, false);
                 plot(screen, dx, y + 13, false);
             }
+            draw(point, screen, x + bar_x + 16, y + 9, cursor, cursor_exited, cursor_rect);
         }
-        LNode::FracBox => {
-            // Fraction key alone (recorded ALPHA fraction frame):
+        LNode::FracBox { span } => {
+            // ALPHA+fraction template (recorded shift/029 frame):
             // division sign, stacked boxes, cursor after.
             for dx in x..=x + 4 {
                 plot(screen, dx, y + 4, false);
@@ -2451,7 +2883,10 @@ fn draw(
             plot(screen, x + 8, y + 5, false);
             plot(screen, x + 9, y + 6, false);
             plot(screen, x + 9, y + 7, false);
-            if cursor.is_some() {
+            if cursor == Some(span.0) {
+                claim_cursor(cursor_rect, (x - 1, y, 2, 9));
+            }
+            if cursor == Some(span.1) {
                 claim_cursor(cursor_rect, (x + 11, y, 2, 9));
             }
         }
