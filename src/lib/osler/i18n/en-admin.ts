@@ -3711,7 +3711,6 @@ export const enAdmin = {
     "admin.ai.feature.promptPlaceholder": "Leave empty to use the app's built-in prompt",
     "admin.ai.feature.promptNote": "Replaces the built-in prompt for this feature: it goes first in every request the feature makes.",
     "admin.ai.feature.decisions": "Decisions grading",
-    "admin.ai.feature.translate": "Selection translation",
     "admin.ai.feature.decisionsNote": "Grades written answers through the Decisions endpoint, so only decision models can be picked here. A student's own key is tried first, then the instance key.",
     "admin.ai.feature.modelNotInCatalog": "This model is not in the catalog the server sent, so calls to it may be refused. Pick a listed model.",
     "admin.ai.catalog.unavailable": "Could not reach the AI service for its model catalog, so this list is the built-in one and may be out of date.",

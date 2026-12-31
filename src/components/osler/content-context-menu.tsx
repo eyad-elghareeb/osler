@@ -28,15 +28,13 @@
  *     `article-view-registry.ts` — so it appears only when a reader that
  *     supports it is open.
  *   • The menu renders at z-[110], above every app overlay (dialogs z-50,
- *     article modal z-[60], mermaid viewer z-[80]) and above the
- *     translation panel (z-[100], later in the DOM — at equal z it
- *     covered a menu opened over it).
+ *     article modal z-[60], mermaid viewer z-[80]).
  */
 
 import { useEscapeLayer } from "@/lib/osler/escape-stack";
 import * as React from "react";
 import { m as Motion, AnimatePresence } from "framer-motion";
-import { Copy, Link2, Share2, FileDown, Download, Languages, X, Loader2, Blocks } from "lucide-react";
+import { Copy, Link2, Share2, FileDown, Download, Blocks } from "lucide-react";
 import { useI18n } from "./i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { useContentCache } from "@/hooks/use-content-cache";
@@ -51,8 +49,6 @@ import { findNodeByUid, flattenTree, getCachedCategoryTree, loadCategoryTree, no
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { getPaidState, usePaidProtection } from "@/lib/osler/paid-protection";
-import { streamInstanceChat } from "@/lib/osler/ai-instance";
-import { TRANSLATE_MAX_CHARS, translateMessages, translateTargetFor, type TranslateTarget } from "@/lib/osler/translate-selection";
 import { localizedText, runSurfaceAction, usePluginSurfaces } from "@plugins/_host/surfaces";
 import { useOslerRouter } from "@/lib/osler/navigation";
 
@@ -123,18 +119,6 @@ export function ContentContextMenu() {
   const selectionTextRef = React.useRef("");
   const openRef = React.useRef(false);
   const { protection } = usePaidProtection();
-  /** Translation result panel (selection -> Arabic/English via the
-   *  instance AI `translate` feature). Null when closed. */
-  const [translation, setTranslation] = React.useState<{
-    target: TranslateTarget; text: string; loading: boolean; error: boolean;
-  } | null>(null);
-  const translateAbortRef = React.useRef<AbortController | null>(null);
-  const closeTranslation = React.useCallback(() => {
-    translateAbortRef.current?.abort();
-    translateAbortRef.current = null;
-    setTranslation(null);
-  }, []);
-  useEscapeLayer(!!translation, () => { closeTranslation(); return true; });
   const { precache, swReady } = useContentCache();
   const menuRef = React.useRef<HTMLDivElement | null>(null);
   /** Focused element before the menu opened, so closing can hand focus back. */
@@ -153,16 +137,11 @@ export function ContentContextMenu() {
     if (protection.menu && openRef.current) close();
   }, [protection.menu, close]);
 
-  // Copy protection arriving while a translation is open (or still
-  // streaming) takes the panel down too: the selection it shows was
-  // sent to the AI provider, and its copy button would hand the
-  // protected text back out.
+  // A pending plugin-selection confirm shows the selection preview:
+  // copy protection takes that down too.
   React.useEffect(() => {
-    if (protection.copy) closeTranslation();
-    // A pending plugin-selection confirm shows the selection preview:
-    // copy protection takes that down too.
     if (protection.copy) setConfirmSelection(null);
-  }, [protection.copy, closeTranslation]);
+  }, [protection.copy]);
 
   const openAt = React.useCallback((clientX: number, clientY: number, target: EventTarget | null) => {
     // Paid protection: the server asked for no context menu on this
@@ -414,46 +393,6 @@ export function ContentContextMenu() {
     }, "contextMenu.copied");
   };
 
-  const translateSelection = () => {
-    // Same re-check as Copy: translating sends the selection to the
-    // AI provider, so protection arriving mid-menu stops it too.
-    if (getPaidState().protection.copy) { close(); return; }
-    const text = selectionTextRef.current.trim();
-    close();
-    if (!text) return;
-    if (text.length > TRANSLATE_MAX_CHARS) {
-      toast({ title: t("contextMenu.translationTooLong"), variant: "destructive" });
-      return;
-    }
-    const target = translateTargetFor(text);
-    // A second translation supersedes the first: abort it, and guard
-    // every state write by controller identity so a late delta from
-    // the old stream cannot append into the new panel.
-    translateAbortRef.current?.abort();
-    const controller = new AbortController();
-    translateAbortRef.current = controller;
-    const current = () => translateAbortRef.current === controller;
-    setTranslation({ target, text: "", loading: true, error: false });
-    void (async () => {
-      try {
-        await streamInstanceChat({
-          feature: "translate",
-          messages: translateMessages(text, target),
-          signal: controller.signal,
-          onDelta: (delta) => { if (current()) setTranslation((cur) => (cur ? { ...cur, text: cur.text + delta } : cur)); },
-        });
-        // An empty stream is a failure, not a spinner that never ends.
-        if (current()) {
-          setTranslation((cur) => (cur ? { ...cur, loading: false, error: !cur.text.trim() } : cur));
-        }
-      } catch (err) {
-        if (controller.signal.aborted || !current()) return;
-        console.error("[osler/context-menu] translation failed:", err);
-        setTranslation((cur) => (cur ? { ...cur, loading: false, error: true } : cur));
-      }
-    })();
-  };
-
   const copyLink = () =>
     runAction(async () => {
       await navigator.clipboard.writeText(currentLink());
@@ -509,7 +448,7 @@ export function ContentContextMenu() {
   // consented to ui.contextMenu and whose context-menu surface the
   // student left on. Fair cap: round-robin per plugin, 3 total, so one
   // plugin cannot crowd the others out. Under copy protection with a
-  // selection, non-widget plugin items hide exactly like Copy/Translate
+  // selection, non-widget plugin items hide exactly like Copy
   // — they would receive the protected text.
   // Most host widgets only open a surface (calculator) and never see
   // the selection. The Google Translate widget SENDS the selection to
@@ -603,15 +542,6 @@ export function ContentContextMenu() {
     disabled?: boolean;
   }> = [
     { key: "copy", label: t("contextMenu.copy"), icon: Copy, onSelect: copySelection, show: hasSelection && !protection.copy },
-    {
-      key: "translate",
-      label: t(translateTargetFor(selectionTextRef.current) === "ar" ? "contextMenu.translateToArabic" : "contextMenu.translateToEnglish"),
-      icon: Languages,
-      onSelect: translateSelection,
-      // Translating a protected selection sends it to the AI provider:
-      // the copy switch governs it exactly like Copy itself.
-      show: hasSelection && !protection.copy,
-    },
     { key: "copyLink", label: t("contextMenu.copyLink"), icon: Link2, onSelect: copyLink, show: true },
     { key: "share", label: t("contextMenu.share"), icon: Share2, onSelect: share, show: canShare },
     { key: "exportPdf", label: t("contextMenu.exportPdf"), icon: FileDown, onSelect: exportPdf, show: canExportPdf && !protection.print },
@@ -625,12 +555,6 @@ export function ContentContextMenu() {
     },
   ];
   const visibleItems = items.filter((item) => item.show);
-  // Panel clamp: a fixed innerHeight-260 top with a viewport-tall
-  // max-height painted the panel's lower half off-screen on short
-  // viewports. Top and max-height now agree.
-  const panelTop = typeof window === "undefined"
-    ? 8
-    : Math.max(8, Math.min(pos.y, window.innerHeight - 280));
 
   return (
     <>
@@ -731,69 +655,6 @@ export function ContentContextMenu() {
               })}
             </>
           ) : null}
-        </Motion.div>
-      )}
-    </AnimatePresence>
-    <AnimatePresence>
-      {translation && (
-        <Motion.div
-          initial={{ opacity: 0, scale: 0.96 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.96 }}
-          transition={MOTION_TRANSITION.fast}
-          className="fixed z-[100] w-[min(420px,calc(100vw-1rem))] overflow-y-auto rounded-xl border border-border bg-popover text-popover-foreground shadow-e4 p-3"
-          style={{
-            left: Math.max(8, Math.min(pos.x, window.innerWidth - 428)),
-            top: panelTop,
-            maxHeight: `calc(100dvh - ${panelTop + 8}px)`,
-            transformOrigin: rtl ? "top right" : "top left",
-          }}
-          role="dialog"
-          aria-modal="false"
-          aria-label={t("contextMenu.translate")}
-          onContextMenu={(e) => e.preventDefault()}
-        >
-          <div className="mb-2 flex items-center gap-2">
-            <Languages className="size-4 text-muted-foreground" />
-            <span className="flex-1 text-sm font-medium">
-              {t(translation.target === "ar" ? "contextMenu.translateToArabic" : "contextMenu.translateToEnglish")}
-            </span>
-            {translation.text && !translation.error && (
-              <button
-                type="button"
-                aria-label={t("contextMenu.copyTranslation")}
-                title={t("contextMenu.copyTranslation")}
-                onClick={() => {
-                  haptic("light");
-                  void navigator.clipboard.writeText(translation.text)
-                    .then(() => toast({ title: t("contextMenu.copied") }))
-                    .catch(() => toast({ title: t("contextMenu.actionFailed"), variant: "destructive" }));
-                }}
-                className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target"
-              >
-                <Copy className="size-4" />
-              </button>
-            )}
-            <button
-              type="button"
-              aria-label={t("common.close")}
-              onClick={closeTranslation}
-              className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target"
-            >
-              <X className="size-4" />
-            </button>
-          </div>
-          {translation.error ? (
-            <p className="text-sm text-destructive">{t("contextMenu.translationFailed")}</p>
-          ) : translation.text ? (
-            <p dir="auto" aria-live="polite" className="max-h-[40vh] overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed">
-              {translation.text}
-            </p>
-          ) : (
-            <p className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" /> {t("contextMenu.translating")}
-            </p>
-          )}
         </Motion.div>
       )}
     </AnimatePresence>

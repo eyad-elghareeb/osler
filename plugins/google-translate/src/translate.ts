@@ -2,7 +2,7 @@
  * Google Translate (official `osler.google-translate`, off by default).
  * Uses Google Translate's free web endpoint — no API key, no account.
  * Unofficial: it may rate-limit or change, so callers show an honest
- * error and Osler's built-in AI translation stays available.
+ * error.
  */
 
 export const GOOGLE_TRANSLATE_PLUGIN_ID = "osler.google-translate";
@@ -10,8 +10,7 @@ export const GOOGLE_TRANSLATE_MAX_CHARS = 2000;
 
 export type GoogleTranslateTarget = "ar" | "en";
 
-/** Arabic-majority text → English, otherwise Arabic (mirrors the
- *  built-in selection translation's direction rule). */
+/** Arabic-majority text → English, otherwise Arabic. */
 export function googleTargetFor(text: string): GoogleTranslateTarget {
   const arabic = (text.match(/[\u0600-\u06FF]/g) ?? []).length;
   const latin = (text.match(/[A-Za-z]/g) ?? []).length;
