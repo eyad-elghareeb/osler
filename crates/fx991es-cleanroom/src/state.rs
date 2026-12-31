@@ -23,7 +23,7 @@ enum Screen {
     Error(String),
 }
 #[derive(Clone, Debug, PartialEq)]
-enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupFix, SetupSci, SetupNorm, SetupCmplx, CmplxMenu, Clr, Const, Conv, StatType, StatMenu, StatSum, StatVar, StatReg, StatMinMax, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType }
+enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupTable, SetupFix, SetupSci, SetupNorm, SetupCmplx, CmplxMenu, Clr, Const, Conv, StatType, StatMenu, StatSum, StatVar, StatReg, StatMinMax, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType }
 /// Which form of the current result is on display; S⇔D cycles through
 /// the forms that exist for the value (exact, recurring, decimal).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,7 +32,8 @@ enum ResultForm { Exact, Recurring, Decimal }
 enum PromptKind {
     /// STAT data entry stage: 'x', 'y' or 'f' (frequency).
     StatData(char), EqnCoeff, MatrixEntry, VectorEntry,
-    TableFunc, TableStart, TableEnd, TableStep,
+    /// TABLE function entry: 'f' or 'g'.
+    TableFunc(char), TableStart, TableEnd, TableStep,
     SolveGuess, CalcVar(char), IneqCoeff, DistParam,
 }
 
@@ -105,7 +106,13 @@ pub struct Calc {
     vec_which: usize,
     vec_pos: usize,
     table_func: String,
-    table_vals: Vec<f64>,
+    table_func_g: String,
+    /// SETUP TABLE setting: false = f(x) only (30 rows),
+    /// true = f(x),g(x) (20 rows, g may be left empty).
+    table_two: bool,
+    /// Last Start/End/Step, shown as the prompt defaults
+    /// (initially 1 / 5 / 1, as on the calculator).
+    table_range: [f64; 3],
     base: u32,
     ineq_degree: usize,
     ineq_rel: Rel,
@@ -136,7 +143,7 @@ impl Calc {
             vectors: [Vec::new(), Vec::new(), Vec::new()],
             vec_ans: Vec::new(),
             vec_which: 0, vec_pos: 0,
-            table_func: String::new(), table_vals: Vec::new(),
+            table_func: String::new(), table_func_g: String::new(), table_two: false, table_range: [1.0, 5.0, 1.0],
             ineq_degree: 2, ineq_rel: Rel::Gt, ineq_coeffs: Vec::new(),
             dist_kind: 1, dist_vals: Vec::new(),
             base: 10, pending_solve: None, pending_calc: None, verify: false,
@@ -1136,16 +1143,20 @@ impl Calc {
         match self.screen.clone() {
             Screen::Error(_) => {
                 if code == 66 || code == 38 || code == 55 {
-                    self.screen = Screen::Expr;
-                    self.clear_result();
-                    self.exited.clear();
-                    self.hist_pos = None;
-                    // [AC]:Cancel clears; [◀][▶]:Goto returns to the
-                    // expression for editing, ◀ at its start and ▶
-                    // at its end.
-                    if code == 66 { self.expr.clear(); self.cursor = 0; }
-                    else if code == 38 { self.cursor = 0; }
-                    else { self.cursor = self.expr.len(); }
+                    if code == 66 && self.mode == Mode::Table {
+                        self.open_table_func();
+                    } else {
+                        self.screen = Screen::Expr;
+                        self.clear_result();
+                        self.exited.clear();
+                        self.hist_pos = None;
+                        // [AC]:Cancel clears; [◀][▶]:Goto returns to the
+                        // expression for editing, ◀ at its start and ▶
+                        // at its end.
+                        if code == 66 { self.expr.clear(); self.cursor = 0; }
+                        else if code == 38 { self.cursor = 0; }
+                        else { self.cursor = self.expr.len(); }
+                    }
                 }
                 return;
             }
@@ -1153,6 +1164,9 @@ impl Calc {
             Screen::Prompt { label, input, kind } => { self.prompt_press(label, input, kind, code); return; }
             Screen::List { title, lines, scroll } => {
                 match code {
+                    // AC on the table screen returns to the f(X)=
+                    // function input screen, not a blank expression.
+                    66 if self.mode == Mode::Table => { self.open_table_func(); }
                     66 => { self.screen = Screen::Expr; }
                     71 => { self.open_mode_menu(); }
                     39 => { let s = scroll.saturating_sub(1); self.screen = Screen::List { title, lines, scroll: s }; }
@@ -1438,13 +1452,23 @@ impl Calc {
         };
     }
     /// Second SETUP page (down arrow): Rdec (recurring decimal) plus
-    /// the STAT frequency-column switch 3:FreqOn / 4:FreqOff and the
-    /// fraction form 5:ab/c / 6:d/c.
+    /// the STAT frequency-column switch 3:FreqOn / 4:FreqOff, the
+    /// fraction form 5:ab/c / 6:d/c and 7:TABLE (f(x) or f(x),g(x)).
+    /// This page's numbering is the one already established here;
+    /// TABLE takes the free 7 rather than renumbering the rest.
     fn open_setup2(&mut self) {
         self.screen = Screen::Menu {
             title: "SETUP".into(),
-            items: vec!["1:Rdec".into(),"2:CMPLX".into(),"3:FreqOn".into(),"4:FreqOff".into(),"5:ab/c".into(),"6:d/c".into()],
+            items: vec!["1:Rdec".into(),"2:CMPLX".into(),"3:FreqOn".into(),"4:FreqOff".into(),"5:ab/c".into(),"6:d/c".into(),"7:TABLE".into()],
             kind: MenuKind::Setup2,
+        };
+    }
+    /// TABLE f(X)= prompt, retaining the last function for editing.
+    fn open_table_func(&mut self) {
+        self.screen = Screen::Prompt {
+            label: "f(X)=".into(),
+            input: self.table_func.clone(),
+            kind: PromptKind::TableFunc('f'),
         };
     }
     fn open_stat_type_menu(&mut self) {
@@ -1489,9 +1513,7 @@ impl Calc {
             Mode::Vector => {
                 self.screen = Screen::Menu { title: "VECTOR".into(), items: vec!["1:VctA".into(),"2:VctB".into(),"3:VctC".into()], kind: MenuKind::VectorDimWhich };
             }
-            Mode::Table => {
-                self.screen = Screen::Prompt { label: "f(X)=".into(), input: String::new(), kind: PromptKind::TableFunc };
-            }
+            Mode::Table => self.open_table_func(),
             Mode::BaseN => {
                 self.screen = Screen::Menu { title: "BASE-N".into(), items: vec!["1:DEC".into(),"2:HEX".into(),"3:OCT".into(),"4:BIN".into()], kind: MenuKind::BaseWhich };
             }
@@ -1539,7 +1561,11 @@ impl Calc {
         }
     }
     fn menu_press(&mut self, kind: MenuKind, _count: usize, code: u32) {
-        if code == 66 { self.screen = Screen::Expr; self.const_conv_first = None; return; }
+        if code == 66 {
+            self.const_conv_first = None;
+            if self.mode == Mode::Table { self.open_table_func(); } else { self.screen = Screen::Expr; }
+            return;
+        }
         // MODE menu second page (INEQ/DIST) on the down/up keys, so the
         // original 1-9 mode numbers keep their meaning.
         if kind == MenuKind::Mode && code == 54 { self.open_mode_menu2(); return; }
@@ -1566,8 +1592,10 @@ impl Calc {
                 self.set_mode(mode);
             }
             MenuKind::Setup => match digit {
-                1 => { self.math_io = true; self.overwrite = false; }
-                2 => { self.math_io = false; self.exited.clear(); }
+                // Switching Natural/Linear display in TABLE mode
+                // deletes the entered table function(s).
+                1 => { if self.mode == Mode::Table && !self.math_io { self.table_func.clear(); self.table_func_g.clear(); } self.math_io = true; self.overwrite = false; }
+                2 => { if self.mode == Mode::Table && self.math_io { self.table_func.clear(); self.table_func_g.clear(); } self.math_io = false; self.exited.clear(); }
                 3 => self.angle = Angle::Deg,
                 4 => self.angle = Angle::Rad,
                 5 => self.angle = Angle::Gra,
@@ -1584,6 +1612,12 @@ impl Calc {
                 4 => self.stat_freq = false,
                 5 => self.mixed = true,
                 6 => self.mixed = false,
+                7 => self.screen = Screen::Menu { title: "TABLE".into(), items: vec!["1:f(x)".into(), "2:f(x),g(x)".into()], kind: MenuKind::SetupTable },
+                _ => {}
+            },
+            MenuKind::SetupTable => match digit {
+                1 => self.table_two = false,
+                2 => self.table_two = true,
                 _ => {}
             },
             MenuKind::SetupFix => { self.fix = Some(digit); self.sci = None; }
@@ -1591,7 +1625,7 @@ impl Calc {
             MenuKind::SetupNorm => { self.fix = None; self.sci = None; self.norm2 = digit == 2; }
             MenuKind::Drg => { self.angle = match digit { 1=>Angle::Deg, 2=>Angle::Rad, _=>Angle::Gra }; }
             MenuKind::Clr => match digit {
-                1 => { self.angle = Angle::Deg; self.fix = None; self.sci = None; self.norm2 = false; self.math_io = true; self.overwrite = false; self.exited.clear(); self.mixed = false; self.rdec = true; self.stat_freq = false; self.cmplx_polar = false; }
+                1 => { self.angle = Angle::Deg; self.fix = None; self.sci = None; self.norm2 = false; self.math_io = true; self.overwrite = false; self.exited.clear(); self.mixed = false; self.rdec = true; self.stat_freq = false; self.cmplx_polar = false; self.table_two = false; self.table_range = [1.0, 5.0, 1.0]; }
                 2 => {
                     self.vars = [Cx::r(0.0); 9]; self.ans = Cx::r(0.0); self.pre_ans = Cx::r(0.0);
                     self.matrices = [Vec::new(), Vec::new(), Vec::new()]; self.mat_ans = Vec::new();
@@ -1858,38 +1892,105 @@ impl Calc {
                 self.insert(text);
             }
         }
+        // A SETUP choice made from TABLE mode (the manual's
+        // MODE 7, SHIFT+MODE, TABLE, f(x),g(x) sequence) returns to
+        // the f(X)= prompt instead of a blank expression.
+        if self.mode == Mode::Table
+            && matches!(kind, MenuKind::Setup | MenuKind::Setup2 | MenuKind::SetupTable
+                | MenuKind::SetupRdec | MenuKind::SetupFix | MenuKind::SetupSci | MenuKind::SetupNorm
+                | MenuKind::SetupCmplx)
+            && matches!(self.screen, Screen::Expr)
+        {
+            self.open_table_func();
+        }
     }
 
     fn prompt_press(&mut self, label: String, mut input: String, kind: PromptKind, code: u32) {
-        if code == 66 { self.screen = Screen::Expr; return; }
+        if code == 66 { self.shift = false; self.alpha = false; self.screen = Screen::Expr; return; }
+        // SHIFT / ALPHA arm the next key, as on the expression screen;
+        // SHIFT+MODE opens SETUP from a prompt (needed for the TABLE
+        // f(x),g(x) setting) and MODE opens the mode menu.
+        if code == 7 {
+            self.shift = !self.shift; self.alpha = false;
+            self.screen = Screen::Prompt { label, input, kind };
+            return;
+        }
+        if code == 23 {
+            self.alpha = !self.alpha; self.shift = false;
+            self.screen = Screen::Prompt { label, input, kind };
+            return;
+        }
+        if code == 71 {
+            let setup = self.shift;
+            self.shift = false; self.alpha = false;
+            if setup { self.open_setup(); } else { self.open_mode_menu(); }
+            return;
+        }
         if code == 50 {
             // DEL removes a whole typed token (`sin(`, `Ans`, `×10^`),
             // not just its last character.
-            let len = Self::MOVE_TOKENS.iter().chain(Self::DELETE_TOKENS)
+            let cut = Self::MOVE_TOKENS.iter().chain(Self::DELETE_TOKENS)
                 .filter(|t| input.ends_with(**t))
                 .map(|t| t.len())
                 .max()
                 .unwrap_or_else(|| input.chars().last().map_or(0, |c| c.len_utf8()));
-            input.truncate(input.len() - len);
+            let keep = input.len().saturating_sub(cut);
+            input.truncate(keep);
+            self.shift = false; self.alpha = false;
             self.screen = Screen::Prompt { label, input, kind };
             return;
         }
         if code != 96 {
-            // reuse expr insertion vocabulary for prompts
-            let ch = match code {
-                100=>"0",0=>"1",16=>"2",32=>"3",1=>"4",17=>"5",33=>"6",2=>"7",18=>"8",34=>"9",
-                99=>".",64=>"-",48=>"+",49=>"×",65=>"÷",35=>"(",51=>")",97=>"Ans",98=>"×10^",
-                21=>"√(",69=>"log(",85=>"ln(",52=>"sin(",68=>"cos(",84=>"tan(",37=>"²",53=>"^",
-                _=>"",
+            // Prompt input uses the expression vocabulary: a TABLE
+            // function may need X, a fraction, x\u{b3}, \u{3c0}, Abs(, ...
+            let shift = self.shift;
+            let alpha = self.alpha;
+            self.shift = false; self.alpha = false;
+            let text: &str = if alpha {
+                match code {
+                    35 => "X", 51 => "Y", 4 => "A", 20 => "B", 36 => "C",
+                    52 => "D", 68 => "E", 84 => "F", 98 => "e",
+                    21 if self.math_io => "\u{203e}",
+                    _ => "",
+                }
+            } else if shift {
+                match code {
+                    100 => "0", 0 => "1", 16 => "2", 32 => "3", 1 => "4",
+                    17 => "5", 33 => "6", 2 => "7", 18 => "8", 34 => "9",
+                    99 => "Ran#", 98 => "\u{3c0}", 35 => "%", 51 => ",",
+                    37 => "\u{b3}", 53 => "^(1/", 69 => "10^", 85 => "e^",
+                    21 => "\u{221b}(", 36 => "Abs(", 52 => "sin\u{207b}\u{b9}(",
+                    68 => "cos\u{207b}\u{b9}(", 84 => "tan\u{207b}\u{b9}(",
+                    70 => "!", 86 => "\u{3a3}(", 22 => "d/dx(",
+                    48 => "Pol(", 64 => "Rec(", 49 => "nPr", 65 => "nCr",
+                    20 => "\u{b0}",
+                    _ => "",
+                }
+            } else {
+                match code {
+                    100 => "0", 0 => "1", 16 => "2", 32 => "3", 1 => "4",
+                    17 => "5", 33 => "6", 2 => "7", 18 => "8", 34 => "9",
+                    99 => ".", 64 | 4 => "-", 48 => "+", 49 => "\u{d7}",
+                    65 => "\u{f7}", 35 => "(", 51 => ")", 97 => "Ans",
+                    98 => "\u{d7}10^", 21 => "\u{221a}(", 69 => "log(",
+                    85 => "ln(", 52 => "sin(", 68 => "cos(", 84 => "tan(",
+                    37 => "\u{b2}", 53 => "^", 5 => "/", 70 => "^-1",
+                    86 => "log_[", 36 => "hyp", 22 => "\u{222b}(",
+                    20 => "\u{b0}",
+                    _ => "",
+                }
             };
-            if code == 35 && self.alpha { input.push('X'); }
-            else if code == 21 && self.alpha && self.math_io { input.push(RECURRING_MARK); }
-            else { input.push_str(ch); }
-            if code != 23 { self.alpha = false; }
-            if code == 23 { self.alpha = true; }
+            input.push_str(text);
+            // hyp prefix rewrite, as on the expression screen
+            for (from, to) in [("hypsin\u{207b}\u{b9}(", "asinh("), ("hypcos\u{207b}\u{b9}(", "acosh("),
+                               ("hyptan\u{207b}\u{b9}(", "atanh("), ("hypsin(", "sinh("),
+                               ("hypcos(", "cosh("), ("hyptan(", "tanh(")] {
+                if input.contains(from) { input = input.replace(from, to); }
+            }
             self.screen = Screen::Prompt { label, input, kind };
             return;
         }
+        self.shift = false; self.alpha = false;
         // equals: commit
         match kind {
             PromptKind::StatData(stage) => {
@@ -2007,14 +2108,49 @@ impl Calc {
                     self.screen = Screen::Prompt { label: format!("Vct[{}]=", self.vec_pos + 1), input: String::new(), kind: PromptKind::VectorEntry };
                 }
             }
-            PromptKind::TableFunc => {
-                self.table_func = input;
-                self.table_vals.clear();
+            PromptKind::TableFunc(which) => {
+                // An empty f(X)= has nothing to tabulate: stay on the
+                // prompt. An empty g(X)= means f(x) only.
+                if which == 'f' && input.is_empty() {
+                    self.screen = Screen::Prompt { label, input, kind };
+                    return;
+                }
+                if !input.is_empty() {
+                    if let Err(e) = self.check_table_func(&input) {
+                        self.screen = Screen::Error(e);
+                        return;
+                    }
+                }
+                if which == 'f' {
+                    self.table_func = input;
+                    if self.table_two {
+                        self.screen = Screen::Prompt {
+                            label: "g(X)=".into(),
+                            input: self.table_func_g.clone(),
+                            kind: PromptKind::TableFunc('g'),
+                        };
+                        return;
+                    }
+                } else {
+                    self.table_func_g = input;
+                }
                 self.screen = Screen::Prompt { label: "Start?".into(), input: String::new(), kind: PromptKind::TableStart };
             }
             PromptKind::TableStart | PromptKind::TableEnd | PromptKind::TableStep => {
-                let v = match self.evaluate(&input) { Ok(v) => v.re, Err(e) => { self.screen = Screen::Error(e); return; } };
-                self.table_vals.push(v);
+                // Empty accepts the displayed default (the last value
+                // used, initially Start 1 / End 5 / Step 1); a value
+                // or expression replaces it and becomes the default.
+                let slot = match kind {
+                    PromptKind::TableStart => 0,
+                    PromptKind::TableEnd => 1,
+                    _ => 2,
+                };
+                if !input.is_empty() {
+                    match self.evaluate(&input) {
+                        Ok(v) => self.table_range[slot] = v.re,
+                        Err(e) => { self.screen = Screen::Error(e); return; }
+                    }
+                }
                 match kind {
                     PromptKind::TableStart => self.screen = Screen::Prompt { label: "End?".into(), input: String::new(), kind: PromptKind::TableEnd },
                     PromptKind::TableEnd => self.screen = Screen::Prompt { label: "Step?".into(), input: String::new(), kind: PromptKind::TableStep },
@@ -2240,21 +2376,62 @@ impl Calc {
         };
         self.screen = Screen::List { title: "EQN".into(), lines, scroll: 0 };
     }
-    fn build_table(&mut self) {
-        let (start, end, step) = (self.table_vals[0], self.table_vals[1], self.table_vals[2]);
-        if step == 0.0 { self.screen = Screen::Error("Math ERROR".into()); return; }
-        let mut lines = Vec::new();
-        let mut x = start;
-        let mut guard = 0;
-        while (step > 0.0 && x <= end + 1e-12) || (step < 0.0 && x >= end - 1e-12) {
-            match self.eval_with_x(&self.table_func, x) {
-                Ok(y) => lines.push(format!("{}  {}", format_value(x, None, None, false, 0), format_value(y, self.fix, self.sci, self.norm2, 0))),
-                Err(_) => lines.push(format!("{}  ERROR", format_value(x, None, None, false, 0))),
-            }
-            x += step; guard += 1;
-            if guard > 200 { break; }
+    /// Pol, Rec, \u{222b}, d/dx, \u{3a3} and \u{220f} cannot be used in a TABLE
+    /// function. A syntax error is reported when the function is
+    /// committed; a math error at the probe point is not, since the
+    /// function may still be defined over the table range (1/X).
+    fn check_table_func(&self, f: &str) -> Result<(), String> {
+        if ["Pol(", "Rec(", "\u{222b}(", "d/dx(", "\u{3a3}(", "\u{220f}("]
+            .iter().any(|t| f.contains(t))
+        {
+            return Err("Syntax ERROR".into());
         }
-        self.screen = Screen::List { title: "TABLE  X  f(X)".into(), lines, scroll: 0 };
+        match self.eval_with_x(f, 1.0) {
+            Err(e) if e.contains("Syntax") => Err(e),
+            _ => Ok(()),
+        }
+    }
+    fn build_table(&mut self) {
+        let (start, end, step) = (self.table_range[0], self.table_range[1], self.table_range[2]);
+        if !start.is_finite() || !end.is_finite() || !step.is_finite()
+            || step <= 0.0 || end < start
+        {
+            self.screen = Screen::Error("Math ERROR".into());
+            return;
+        }
+        // Row limit depends on the SETUP TABLE setting: 30 rows for
+        // f(x), 20 for f(x),g(x) (even if g was left empty). More
+        // rows than that is an Insufficient MEM error, not a
+        // silently truncated table. The epsilon keeps an exact
+        // landing on End (0 to 0.3 in steps of 0.1) counted.
+        let limit = if self.table_two { 20.0 } else { 30.0 };
+        let rows = ((end - start) / step + 1e-9).floor() + 1.0;
+        if rows > limit {
+            self.screen = Screen::Error("Insufficient MEM".into());
+            return;
+        }
+        let two = self.table_two && !self.table_func_g.is_empty();
+        let fmt = |v: f64| format_value(v, self.fix, self.sci, self.norm2, 0);
+        let cell = |r: Result<f64, String>| match r {
+            Ok(y) => fmt(y),
+            Err(_) => "ERROR".into(),
+        };
+        let mut lines = Vec::new();
+        for i in 0..rows as usize {
+            let x = start + step * i as f64;
+            // Generating the table changes variable X; it is left
+            // holding the last row's value.
+            self.vars[7] = Cx::r(x);
+            let fx = cell(self.eval_with_x(&self.table_func, x));
+            if two {
+                let gx = cell(self.eval_with_x(&self.table_func_g, x));
+                lines.push(format!("{}  {}  {}", format_value(x, None, None, false, 0), fx, gx));
+            } else {
+                lines.push(format!("{}  {}", format_value(x, None, None, false, 0), fx));
+            }
+        }
+        let title = if two { "X  f(X)  g(X)" } else { "TABLE  X  f(X)" };
+        self.screen = Screen::List { title: title.into(), lines, scroll: 0 };
     }
 
     pub fn render(&self) -> [u8; 512] {
@@ -2352,7 +2529,21 @@ impl Calc {
                 if lines.len() == 5 { lines.remove(0); }
                 lines
             }
-            Screen::Prompt { label, input, .. } => vec![label.clone(), format!("{}■", input)],
+            Screen::Prompt { label, input, kind } => {
+                // Start?/End?/Step? show their default value until
+                // something is typed over it.
+                let shown = if input.is_empty() {
+                    match kind {
+                        PromptKind::TableStart => format_value(self.table_range[0], None, None, false, 0),
+                        PromptKind::TableEnd => format_value(self.table_range[1], None, None, false, 0),
+                        PromptKind::TableStep => format_value(self.table_range[2], None, None, false, 0),
+                        _ => String::new(),
+                    }
+                } else {
+                    input.clone()
+                };
+                vec![label.clone(), format!("{}■", shown)]
+            }
             Screen::List { title, lines, scroll } => {
                 let mut out = vec![title.clone()];
                 out.extend(lines.iter().skip(*scroll).take(3).cloned());
@@ -3489,5 +3680,164 @@ mod cmplx_key_tests {
         assert_eq!(c.result_text(), "1.414213562+1.414213562i");
         c.press(67); // S⇔D back to exact
         assert_eq!(c.result_text(), "√2+√2i");
+    }
+}
+
+#[cfg(test)]
+mod table_key_tests {
+    use super::*;
+    // MODE=71, SHIFT=7, ALPHA=23, AC=66, DEL=50, down=54, = is 96,
+    // '('=35 (ALPHA+( is X), ')'=51, '+'=48, '-'=64, (-)=4, '/'=5,
+    // x\u{b2}=37, '.'=99; digits 1..9,0 = 0,16,32,1,17,33,2,18,34,100.
+    fn keys(codes: &[u32]) -> Calc {
+        let mut c = Calc::new();
+        for &k in codes { c.press(k); }
+        c
+    }
+    fn press(c: &mut Calc, codes: &[u32]) {
+        for &k in codes { c.press(k); }
+    }
+    fn lines(c: &Calc) -> Vec<String> { c.display_lines() }
+    fn table_lines(c: &Calc) -> Vec<String> {
+        match &c.screen {
+            Screen::List { lines, .. } => lines.clone(),
+            _ => panic!("not a table screen: {:?}", c.display_lines()),
+        }
+    }
+    /// MODE 7 (TABLE), then SHIFT+MODE, down, 7:TABLE, 2:f(x),g(x).
+    fn two_function_calc() -> Calc {
+        keys(&[71, 2, 7, 71, 54, 2, 16])
+    }
+
+    #[test]
+    fn single_function_defaults_and_ac_returns_to_f() {
+        // f(X)=X\u{b2}+1/2, then Start/End/Step all default (1/5/1).
+        let mut c = keys(&[71, 2]);
+        assert_eq!(lines(&c), ["f(X)=", "\u{25a0}"]);
+        press(&mut c, &[96]); // empty f(X)= stays on the prompt
+        assert_eq!(lines(&c), ["f(X)=", "\u{25a0}"]);
+        press(&mut c, &[23, 35, 37, 48, 0, 5, 16, 96]);
+        assert_eq!(lines(&c), ["Start?", "1\u{25a0}"]);
+        press(&mut c, &[96]);
+        assert_eq!(lines(&c), ["End?", "5\u{25a0}"]);
+        press(&mut c, &[96]);
+        assert_eq!(lines(&c), ["Step?", "1\u{25a0}"]);
+        press(&mut c, &[96]);
+        assert_eq!(lines(&c), ["TABLE  X  f(X)", "1  1.5", "2  4.5", "3  9.5"]);
+        assert_eq!(table_lines(&c).len(), 5);
+        assert_eq!(table_lines(&c)[4], "5  25.5");
+        // Generating the table leaves the last X in variable X.
+        assert_eq!(c.vars[7].re, 5.0);
+        // AC returns to the retained f(X)= input, ready to edit.
+        press(&mut c, &[66]);
+        assert_eq!(lines(&c), ["f(X)=", "X\u{b2}+1/2\u{25a0}"]);
+    }
+
+    #[test]
+    fn two_functions_via_setup() {
+        // Manual example: f(x)=x\u{b2}+1/2, g(x)=x\u{b2}-1/2, -1..1 step 0.5.
+        let mut c = two_function_calc();
+        assert_eq!(lines(&c), ["f(X)=", "\u{25a0}"]);
+        press(&mut c, &[23, 35, 37, 48, 0, 5, 16, 96]);
+        assert_eq!(lines(&c), ["g(X)=", "\u{25a0}"]);
+        press(&mut c, &[23, 35, 37, 64, 0, 5, 16, 96]);
+        assert_eq!(lines(&c), ["Start?", "1\u{25a0}"]);
+        press(&mut c, &[4, 0, 96, 0, 96, 100, 99, 17, 96]); // -1, 1, 0.5
+        assert_eq!(lines(&c)[0], "X  f(X)  g(X)");
+        assert_eq!(table_lines(&c), [
+            "-1  1.5  0.5", "-0.5  0.75  -0.25", "0  0.5  -0.5",
+            "0.5  0.75  -0.25", "1  1.5  0.5",
+        ]);
+        assert_eq!(c.vars[7].re, 1.0);
+    }
+
+    #[test]
+    fn empty_g_is_f_only_but_keeps_20_row_limit() {
+        let mut c = two_function_calc();
+        press(&mut c, &[23, 35, 96, 96]); // f(X)=X, g(X)= left empty
+        assert_eq!(lines(&c), ["Start?", "1\u{25a0}"]);
+        press(&mut c, &[96, 16, 0, 96, 96]); // Start 1, End 21, Step 1: 21 rows
+        assert_eq!(lines(&c)[0], "Insufficient MEM");
+        // AC back to f(X)=, run it again with End 20: exactly 20 rows.
+        press(&mut c, &[66, 96, 96, 96, 16, 100, 96, 96]);
+        assert_eq!(lines(&c)[0], "TABLE  X  f(X)");
+        assert_eq!(table_lines(&c).len(), 20);
+        assert_eq!(table_lines(&c)[19], "20  20");
+    }
+
+    #[test]
+    fn thirty_row_limit_single_function() {
+        let mut c = keys(&[71, 2, 23, 35, 96]); // f(X)=X
+        press(&mut c, &[96, 32, 0, 96, 96]); // 1..31 step 1: 31 rows
+        assert_eq!(lines(&c)[0], "Insufficient MEM");
+        press(&mut c, &[66, 96, 96, 32, 100, 96, 96]); // 1..30: 30 rows
+        assert_eq!(table_lines(&c).len(), 30);
+        assert_eq!(table_lines(&c)[29], "30  30");
+        assert_eq!(c.vars[7].re, 30.0);
+    }
+
+    #[test]
+    fn step_landing_exactly_on_end_is_counted() {
+        // 0 to 0.3 in steps of 0.1 is four rows despite float drift.
+        let mut c = keys(&[71, 2, 23, 35, 96]);
+        press(&mut c, &[100, 96, 100, 99, 32, 96, 100, 99, 0, 96]);
+        assert_eq!(table_lines(&c), ["0  0", "0.1  0.1", "0.2  0.2", "0.3  0.3"]);
+    }
+
+    #[test]
+    fn invalid_range_or_step_is_math_error() {
+        for range in [
+            &[17, 96, 0, 96, 96][..],       // Start 5, End 1
+            &[96, 96, 100, 96][..],          // Step 0
+            &[96, 96, 4, 0, 96][..],         // Step -1
+        ] {
+            let mut c = keys(&[71, 2, 23, 35, 96]);
+            press(&mut c, range);
+            assert_eq!(lines(&c)[0], "Math ERROR");
+        }
+        // End equal to Start is a single row.
+        let mut c = keys(&[71, 2, 23, 35, 96]);
+        press(&mut c, &[32, 96, 32, 96, 96]);
+        assert_eq!(table_lines(&c), ["3  3"]);
+    }
+
+    #[test]
+    fn forbidden_and_undefined_functions() {
+        // Pol( cannot be used in a TABLE function.
+        let mut c = keys(&[71, 2, 7, 48, 23, 35, 96]);
+        assert_eq!(lines(&c)[0], "Syntax ERROR");
+        press(&mut c, &[66]);
+        assert_eq!(lines(&c), ["f(X)=", "\u{25a0}"]);
+        // A trailing operator is a syntax error at commit time.
+        let mut c = keys(&[71, 2, 23, 35, 48, 96]);
+        assert_eq!(lines(&c)[0], "Syntax ERROR");
+        // 1/X is fine as a function; the undefined row reads ERROR.
+        let mut c = keys(&[71, 2, 0, 5, 23, 35, 96]);
+        press(&mut c, &[4, 0, 96, 0, 96, 96]);
+        assert_eq!(table_lines(&c), ["-1  -1", "0  ERROR", "1  1"]);
+    }
+
+    #[test]
+    fn setup_back_to_single_and_display_switch_clears_function() {
+        let mut c = two_function_calc();
+        // SHIFT+MODE, down, 7:TABLE, 1:f(x) from the f(X)= prompt.
+        press(&mut c, &[7, 71, 54, 2, 0]);
+        press(&mut c, &[23, 35, 96]);
+        assert_eq!(lines(&c), ["Start?", "1\u{25a0}"]); // no g(X)= prompt
+        press(&mut c, &[96, 96, 96, 66]); // generate, AC to f(X)=
+        assert_eq!(lines(&c), ["f(X)=", "X\u{25a0}"]);
+        // Switching to LineIO in TABLE mode deletes the function.
+        press(&mut c, &[7, 71, 16]);
+        assert_eq!(lines(&c), ["f(X)=", "\u{25a0}"]);
+    }
+
+    #[test]
+    fn prompt_vocabulary_and_del_whole_name() {
+        let mut c = keys(&[71, 2, 52, 50]); // sin( then DEL
+        assert_eq!(lines(&c), ["f(X)=", "\u{25a0}"]);
+        // f(X)=Abs(X) over -1..1
+        press(&mut c, &[7, 36, 23, 35, 51, 96]);
+        press(&mut c, &[4, 0, 96, 0, 96, 96]);
+        assert_eq!(table_lines(&c), ["-1  1", "0  0", "1  1"]);
     }
 }
