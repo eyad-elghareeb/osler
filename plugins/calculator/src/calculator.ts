@@ -129,15 +129,6 @@ async function firmwareTx<T>(
   }
 }
 
-export async function loadStoredFirmware(): Promise<Uint8Array | null> {
-  try {
-    const value = await firmwareTx<unknown>("readonly", (s) => s.get(FIRMWARE_KEY));
-    return value instanceof Uint8Array && value.length === FIRMWARE_SIZE ? value : null;
-  } catch {
-    return null;
-  }
-}
-
 export async function storeFirmware(bytes: Uint8Array): Promise<void> {
   await firmwareTx("readwrite", (s) => s.put(bytes, FIRMWARE_KEY));
 }
