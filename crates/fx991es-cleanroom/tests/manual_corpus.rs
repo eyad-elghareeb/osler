@@ -210,10 +210,28 @@ const CASES: &[(&str, &str, &str)] = &[
     ("dec prefix in bin", "MODE 4 4 logbase 7 1 0 + 1 =", "1011"),
     ("bin prefix in dec", "MODE 4 1 logbase 9 1 0 1 0 =", "10"),
     // ── STAT / EQN / TABLE / MATRIX / VECTOR / INEQ / DIST ────
-    ("stat mean", "MODE 3 1 1 0 = 2 0 = = AC S:1 4 2 =", "15"),
-    ("stat sigma", "MODE 3 1 1 0 = 2 0 = = AC S:1 4 3 =", "5"),
-    ("stat reg A", "MODE 3 2 1 = 3 = 2 = 5 = = AC S:1 5 1 =", "1"),
-    ("stat reg B", "MODE 3 2 1 = 3 = 2 = 5 = = AC S:1 5 2 =", "2"),
+    // STAT editor: a whole column is entered with = after each
+    // value (cursor moves down), arrows move to the next column,
+    // AC leaves the editor for the calculation screen.
+    ("stat mean", "MODE 3 1 1 0 = 2 0 = AC S:1 4 2 =", "15"),
+    ("stat sigma", "MODE 3 1 1 0 = 2 0 = AC S:1 4 3 =", "5"),
+    ("stat reg A", "MODE 3 2 1 = 2 = right up up 3 = 5 = AC S:1 5 1 =", "1"),
+    ("stat reg B", "MODE 3 2 1 = 2 = right up up 3 = 5 = AC S:1 5 2 =", "2"),
+    ("stat reg r", "MODE 3 2 1 = 2 = right up up 3 = 5 = AC S:1 5 3 =", "1"),
+    // Manual 1-VAR FREQ example: x={1,2,3,4,5}, freq={1,2,3,2,1},
+    // mean 3, population deviation 1.154700538.
+    ("stat freq mean",
+     "S:MODE down 3 MODE 3 1 1 = 2 = 3 = 4 = 5 = right up up up up up 1 = 2 = 3 = 2 = 1 = AC S:1 4 2 =",
+     "3"),
+    ("stat freq sigma",
+     "S:MODE down 3 MODE 3 1 1 = 2 = 3 = 4 = 5 = right up up up up up 1 = 2 = 3 = 2 = 1 = AC S:1 4 3 =",
+     "1.154700538"),
+    // Editor editing: DEL deletes a line, Edit Ins inserts one,
+    // Data re-enters and typing replaces a cell.
+    ("stat delete line", "MODE 3 1 1 0 = 2 0 = 3 0 = up up DEL AC S:1 4 2 =", "20"),
+    ("stat insert line", "MODE 3 1 1 0 = 3 0 = up S:1 3 1 2 0 = AC S:1 4 2 =", "20"),
+    ("stat edit cell", "MODE 3 1 1 0 = 2 0 = AC S:1 2 up up 4 0 = AC S:1 4 2 =", "30"),
+    ("stat delete all", "MODE 3 1 1 0 = 2 0 = S:1 3 2 AC S:1 4 2 =", "Math ERROR"),
     ("eqn quadratic", "MODE 5 3 1 = NEG 3 = 2 =", "X1=2\nX2=1"),
     ("eqn linear", "MODE 5 1 1 = 1 = 3 = 1 = NEG 1 = 1 =", "X=2\nY=1"),
     ("table x2", "MODE 7 A:X sq = 1 = 3 = 1 =", "1  1\n2  4\n3  9"),

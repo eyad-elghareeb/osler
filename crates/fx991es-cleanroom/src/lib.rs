@@ -298,7 +298,12 @@ mod parity_tests {
 #[cfg(test)]
 mod stat_key_tests {
     use super::*;
-    // Key codes: SHIFT=7 MODE=71 AC=66 ==96 down=54, digits below.
+    // Key codes: SHIFT=7 MODE=71 AC=66 DEL=50 ==96, arrows
+    // left=38 right=55 up=39 down=54, digits below.
+    const LEFT: u32 = 38;
+    const RIGHT: u32 = 55;
+    const UP: u32 = 39;
+    const DOWN: u32 = 54;
     fn d(n: u32) -> u32 {
         match n { 0=>100, 1=>0, 2=>16, 3=>32, 4=>1, 5=>17, 6=>33, 7=>2, 8=>18, 9=>34, _=>panic!() }
     }
@@ -306,24 +311,42 @@ mod stat_key_tests {
         for &k in codes { c.press(k); }
     }
     /// AC, then SHIFT+1, then the given menu digits, then =.
+    /// (Calculation-screen numbering: 3:Sum 4:Var 5:Reg/MinMax.)
     fn stat_token(c: &mut Calc, menu: &[u32]) -> String {
         press(c, &[66, 7, d(1)]);
         for &m in menu { c.press(d(m)); }
         c.press(96);
         c.result_text()
     }
+    /// Enter one editor column top-down: values with = after each,
+    /// as the manual enters the x column, then y / FREQ.
+    fn enter_column(c: &mut Calc, values: &[&[u32]]) {
+        for v in values {
+            press(c, v);
+            c.press(96);
+        }
+    }
+    /// Move to the top of the next column after entering `rows`
+    /// values down the current one.
+    fn next_column_top(c: &mut Calc, rows: usize) {
+        c.press(RIGHT);
+        for _ in 0..rows { c.press(UP); }
+    }
 
     #[test]
     fn linear_with_frequency_and_estimates() {
         let mut c = Calc::new();
         // SHIFT MODE, down to SETUP page 2, 3:FreqOn
-        press(&mut c, &[7, 71, 54, d(3)]);
-        // MODE 3:STAT 2:A+BX; rows (x,y,f) = (1,3,2), (2,5,1); empty x ends
+        press(&mut c, &[7, 71, DOWN, d(3)]);
+        // MODE 3:STAT 2:A+BX editor, columns x / y / FREQ.
+        // Rows (x,y,f) = (1,3,2), (2,5,1), entered column by column.
         press(&mut c, &[71, d(3), d(2)]);
-        press(&mut c, &[d(1), 96, d(3), 96, d(2), 96]);
-        press(&mut c, &[d(2), 96, d(5), 96, d(1), 96]);
-        press(&mut c, &[96]);
-        assert!(c.render().iter().any(|b| *b != 0));
+        enter_column(&mut c, &[&[d(1)], &[d(2)]]);
+        next_column_top(&mut c, 2);
+        enter_column(&mut c, &[&[d(3)], &[d(5)]]);
+        next_column_top(&mut c, 2);
+        enter_column(&mut c, &[&[d(2)], &[d(1)]]);
+        c.press(66); // AC to the calculation screen, data retained
         // Fit is y = 1 + 2x (frequency-weighted), r = 1.
         assert_eq!(stat_token(&mut c, &[5, 1]), "1"); // Reg A
         assert_eq!(stat_token(&mut c, &[5, 2]), "2"); // Reg B
@@ -343,8 +366,9 @@ mod stat_key_tests {
     #[test]
     fn one_var_summary_tokens() {
         let mut c = Calc::new();
-        press(&mut c, &[71, d(3), d(1)]); // MODE STAT 1-VAR
-        press(&mut c, &[d(1), d(0), 96, d(2), d(0), 96, 96]);
+        press(&mut c, &[71, d(3), d(1)]); // MODE STAT 1-VAR editor
+        enter_column(&mut c, &[&[d(1), d(0)], &[d(2), d(0)]]);
+        c.press(66); // AC
         assert_eq!(stat_token(&mut c, &[4, 2]), "15"); // x̄
         assert_eq!(stat_token(&mut c, &[4, 3]), "5"); // σx
         assert_eq!(stat_token(&mut c, &[4, 4]), "7.071067812"); // sx
@@ -355,10 +379,13 @@ mod stat_key_tests {
     #[test]
     fn one_var_frequency_column() {
         let mut c = Calc::new();
-        press(&mut c, &[7, 71, 54, d(3)]); // FreqOn
-        press(&mut c, &[71, d(3), d(1)]);
-        // (x,f) = (10,3), (20,1)
-        press(&mut c, &[d(1), d(0), 96, d(3), 96, d(2), d(0), 96, d(1), 96, 96]);
+        press(&mut c, &[7, 71, DOWN, d(3)]); // FreqOn
+        press(&mut c, &[71, d(3), d(1)]); // 1-VAR, columns x / FREQ
+        // (x,f) = (10,3), (20,1), entered column by column.
+        enter_column(&mut c, &[&[d(1), d(0)], &[d(2), d(0)]]);
+        next_column_top(&mut c, 2);
+        enter_column(&mut c, &[&[d(3)], &[d(1)]]);
+        c.press(66);
         assert_eq!(stat_token(&mut c, &[3, 3]), "4"); // n
         assert_eq!(stat_token(&mut c, &[4, 2]), "12.5"); // x̄
     }
@@ -368,7 +395,10 @@ mod stat_key_tests {
         let mut c = Calc::new();
         press(&mut c, &[71, d(3), d(3)]); // MODE STAT _+CX2
         // y = 1 - 2x + 3x² through (0,1), (1,2), (2,9)
-        press(&mut c, &[d(0), 96, d(1), 96, d(1), 96, d(2), 96, d(2), 96, d(9), 96, 96]);
+        enter_column(&mut c, &[&[d(0)], &[d(1)], &[d(2)]]);
+        next_column_top(&mut c, 3);
+        enter_column(&mut c, &[&[d(1)], &[d(2)], &[d(9)]]);
+        c.press(66);
         assert_eq!(stat_token(&mut c, &[5, 3]), "3"); // C
         press(&mut c, &[66, d(9), 7, d(1), d(5), d(4), 96]);
         assert_eq!(c.result_text(), "2"); // 9x̂1
@@ -382,7 +412,10 @@ mod stat_key_tests {
     fn inverse_type_via_keys() {
         let mut c = Calc::new();
         press(&mut c, &[71, d(3), d(8)]); // MODE STAT 1/X, y = 1 + 6/x
-        press(&mut c, &[d(1), 96, d(7), 96, d(2), 96, d(4), 96, d(3), 96, d(3), 96, 96]);
+        enter_column(&mut c, &[&[d(1)], &[d(2)], &[d(3)]]);
+        next_column_top(&mut c, 3);
+        enter_column(&mut c, &[&[d(7)], &[d(4)], &[d(3)]]);
+        c.press(66);
         press(&mut c, &[66, d(6), 7, d(1), d(5), d(5), 96]);
         assert_eq!(c.result_text(), "2"); // 6ŷ
     }
@@ -392,21 +425,33 @@ mod stat_key_tests {
         let mut c = Calc::new();
         // 9 is not a STAT type; the menu must still accept 1 afterwards.
         press(&mut c, &[71, d(3), d(9), d(1)]);
-        press(&mut c, &[d(5), 96, 96]);
+        enter_column(&mut c, &[&[d(5)]]);
+        c.press(66);
         assert_eq!(stat_token(&mut c, &[4, 2]), "5");
     }
 
     #[test]
-    fn same_type_keeps_data_changing_type_clears_it() {
+    fn paired_type_switch_keeps_data_single_switch_and_exit_clear_it() {
         let mut c = Calc::new();
         press(&mut c, &[71, d(3), d(2)]); // STAT A+BX, y = 1 + 2x
-        press(&mut c, &[d(1), 96, d(3), 96, d(2), 96, d(5), 96, 96]);
-        // Leave to COMP and come back choosing A+BX again: data kept.
-        press(&mut c, &[71, d(1), 71, d(3), d(2), 66]);
+        enter_column(&mut c, &[&[d(1)], &[d(2)]]);
+        next_column_top(&mut c, 2);
+        enter_column(&mut c, &[&[d(3)], &[d(5)]]);
+        c.press(66);
+        // Switching to another paired type (lnX) keeps the data;
+        // switching back, the fit is still there.
+        press(&mut c, &[7, d(1), d(1), d(4), 66]); // SHIFT+1 Type lnX, AC
+        press(&mut c, &[7, d(1), d(1), d(2), 66]); // SHIFT+1 Type A+BX, AC
         assert_eq!(stat_token(&mut c, &[5, 1]), "1");
-        // Changing to 1-VAR clears it: x̄ has no data to work on.
-        press(&mut c, &[71, d(3), d(1), 96]);
-        assert_eq!(stat_token(&mut c, &[4, 2]), "Math ERROR"); // no data: error screen, not the token
+        // Switching to single-variable deletes it.
+        press(&mut c, &[66, 7, d(1), d(1), d(1), 66]); // Type 1-VAR, AC
+        assert_eq!(stat_token(&mut c, &[4, 2]), "Math ERROR");
+        // Leaving STAT mode deletes it too.
+        press(&mut c, &[66, 7, d(1), d(2)]); // SHIFT+1 Data (editor)
+        enter_column(&mut c, &[&[d(7)]]);
+        press(&mut c, &[66, 71, d(1)]); // AC, MODE COMP
+        press(&mut c, &[71, d(3), d(1), 66]); // MODE STAT 1-VAR, AC
+        assert_eq!(stat_token(&mut c, &[4, 2]), "Math ERROR");
     }
 
     #[test]
@@ -416,5 +461,230 @@ mod stat_key_tests {
         assert!(c.eval_text("10ŷ").is_err());
         // ...while ordinary expressions containing n/r still work.
         assert_eq!(c.eval_text("sin(30)").unwrap(), "0.5");
+    }
+
+    #[test]
+    fn editor_grid_display_and_cursor_navigation() {
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(3), d(2)]); // A+BX editor, x / y columns
+        // Header plus three lines; cursor on the first x cell.
+        assert_eq!(c.result_text(), "       x       y\n>\n\n");
+        enter_column(&mut c, &[&[d(1), d(7), d(0)], &[d(1), d(7), d(3)]]);
+        // Cursor moved down past the data; y cells default to 0.
+        assert_eq!(
+            c.result_text(),
+            "       x       y\n     170       0\n     173       0\n>"
+        );
+        // Right into the y column, up to its top, fill it.
+        next_column_top(&mut c, 2);
+        assert_eq!(c.result_text().lines().nth(1), Some("     170>      0"));
+        enter_column(&mut c, &[&[d(6), d(6)], &[d(6), d(8)]]);
+        assert_eq!(
+            c.result_text(),
+            "       x       y\n     170      66\n     173      68\n        >"
+        );
+        // Left/up/down move between cells without changing data.
+        press(&mut c, &[LEFT, UP, UP]);
+        assert_eq!(c.result_text().lines().nth(1), Some(">    170      66"));
+        press(&mut c, &[DOWN]);
+        assert_eq!(c.result_text().lines().nth(2), Some(">    173      68"));
+        // Typing replaces the cell; = commits and moves down.
+        press(&mut c, &[d(9), d(9)]);
+        assert_eq!(c.result_text().lines().nth(2), Some(">     99      68"));
+        c.press(96);
+        assert_eq!(c.result_text().lines().nth(2), Some("      99      68"));
+        c.press(66);
+        assert_eq!(stat_token(&mut c, &[3, 2]), "269"); // Σx = 170+99
+    }
+
+    #[test]
+    fn editor_freq_column_display_and_defaults() {
+        let mut c = Calc::new();
+        press(&mut c, &[7, 71, DOWN, d(3)]); // FreqOn
+        press(&mut c, &[71, d(3), d(1)]); // 1-VAR, x / FREQ
+        assert_eq!(c.result_text().lines().next(), Some("       x    FREQ"));
+        enter_column(&mut c, &[&[d(1)], &[d(2)]]);
+        // FREQ defaults to 1 on entered lines.
+        assert_eq!(
+            c.result_text(),
+            "       x    FREQ\n       1       1\n       2       1\n>"
+        );
+        // Paired with FREQ shows all three columns.
+        press(&mut c, &[66, 7, d(1), d(1), d(2)]); // Type A+BX (clears: single->paired)
+        assert_eq!(c.result_text().lines().next(), Some("     x    y FREQ"));
+    }
+
+    #[test]
+    fn editor_delete_line_and_delete_all() {
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(3), d(1)]);
+        enter_column(&mut c, &[&[d(1), d(0)], &[d(2), d(0)], &[d(3), d(0)]]);
+        // DEL with uncommitted input deletes a character, not a line.
+        press(&mut c, &[d(9), d(9), 50]);
+        assert_eq!(c.result_text().lines().nth(3), Some(">              9"));
+        press(&mut c, &[50]); // input now empty
+        // DEL on a data line deletes the whole line, below shifts up.
+        press(&mut c, &[UP, UP, 50]); // cursor to 20 line, delete it
+        // The scroll window stays put: lines 2-4, 30 now on line 2.
+        assert_eq!(
+            c.result_text(),
+            "               x\n>             30\n\n"
+        );
+        c.press(66);
+        assert_eq!(stat_token(&mut c, &[4, 2]), "20"); // mean of 10, 30
+        // SHIFT+1 2:Data re-enters with data; 3:Edit 2:Del-A clears all.
+        press(&mut c, &[66, 7, d(1), d(2), UP]);
+        assert!(c.result_text().contains("10"));
+        press(&mut c, &[7, d(1), d(3), d(2)]);
+        assert_eq!(c.result_text(), "               x\n>\n\n");
+        c.press(66);
+        assert_eq!(stat_token(&mut c, &[4, 2]), "Math ERROR");
+    }
+
+    #[test]
+    fn editor_insert_line_via_edit_menu() {
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(3), d(1)]);
+        enter_column(&mut c, &[&[d(1), d(0)], &[d(3), d(0)]]);
+        press(&mut c, &[UP]); // cursor on the 30 line
+        // SHIFT+1 (editor menu) 3:Edit 1:Ins inserts a line there.
+        press(&mut c, &[7, d(1), d(3), d(1)]);
+        assert_eq!(
+            c.result_text(),
+            "               x\n              10\n>              0\n              30"
+        );
+        // Fill the inserted line, then AC and check the mean.
+        press(&mut c, &[d(2), d(0), 96, 66]);
+        assert_eq!(stat_token(&mut c, &[4, 2]), "20");
+        // The editor menu's value submenus are shifted by Edit:
+        // SHIFT+1 5:Var 2:x̄ from inside the editor.
+        press(&mut c, &[66, 7, d(1), d(2), 7, d(1), d(5), d(2), 96]);
+        assert_eq!(c.result_text(), "20");
+    }
+
+    #[test]
+    fn editor_scrolling_and_reentry_edit() {
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(3), d(1)]);
+        for v in 1..=6u32 {
+            press(&mut c, &[d(v), 96]);
+        }
+        // Six lines entered, cursor on the blank seventh: the grid
+        // scrolled so lines 5-7 are visible under the header.
+        assert_eq!(
+            c.result_text(),
+            "               x\n               5\n               6\n>"
+        );
+        // Up scrolls back; AC, then Data re-entry keeps the data
+        // and an edited cell changes the statistics.
+        press(&mut c, &[UP, UP, UP, UP, UP, UP]);
+        assert_eq!(c.result_text().lines().nth(1), Some(">              1"));
+        press(&mut c, &[66, 7, d(1), d(2)]); // AC, SHIFT+1 Data
+        assert!(c.result_text().contains("1"));
+        press(&mut c, &[d(7), 96, 66]); // replace first cell with 7
+        assert_eq!(stat_token(&mut c, &[3, 2]), "27"); // 7+2+3+4+5+6
+    }
+
+    #[test]
+    fn editor_row_limits() {
+        // 1-VAR, FREQ off: 80 lines. The 81st value replaces the
+        // last line instead of extending past the limit.
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(3), d(1)]);
+        for _ in 0..80 {
+            press(&mut c, &[d(1), 96]);
+        }
+        press(&mut c, &[d(9), 96]);
+        c.press(66);
+        assert_eq!(stat_token(&mut c, &[3, 3]), "80"); // n
+        assert_eq!(stat_token(&mut c, &[3, 2]), "88"); // 79·1 + 9
+
+        // Paired, FREQ off: 40 lines.
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(3), d(2)]);
+        for _ in 0..40 {
+            press(&mut c, &[d(1), 96]);
+        }
+        press(&mut c, &[d(9), 96, 66]);
+        assert_eq!(stat_token(&mut c, &[3, 3]), "40");
+        assert_eq!(stat_token(&mut c, &[3, 2]), "48"); // 39·1 + 9
+
+        // Paired with FREQ: 26 lines; inserting at the limit is
+        // refused with Insufficient MEM and returns to the editor.
+        let mut c = Calc::new();
+        press(&mut c, &[7, 71, DOWN, d(3)]); // FreqOn
+        press(&mut c, &[71, d(3), d(2)]);
+        for _ in 0..26 {
+            press(&mut c, &[d(1), 96]);
+        }
+        press(&mut c, &[7, d(1), d(3), d(1)]); // Edit Ins at the limit
+        assert_eq!(c.result_text(), "Insufficient MEM");
+        c.press(66); // back to the editor, data intact
+        assert!(c.result_text().contains("FREQ"));
+        c.press(66); // AC to calculation screen
+        assert_eq!(stat_token(&mut c, &[3, 3]), "26");
+    }
+
+    #[test]
+    fn editor_cell_expressions_negatives_and_errors() {
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(3), d(1)]);
+        // A cell takes an expression; (-5) and 1/2 commit as values.
+        press(&mut c, &[4, d(5), 96]); // (-)5 =
+        press(&mut c, &[d(1), 5, d(2), 96]); // 1/2 = (fraction key)
+        c.press(66);
+        assert_eq!(stat_token(&mut c, &[3, 2]), "-4.5"); // Σx
+        // A cell that does not evaluate errors and returns to the
+        // grid on AC with the entered data unchanged.
+        press(&mut c, &[66, 7, d(1), d(2), DOWN, DOWN]);
+        press(&mut c, &[d(1), 65, d(0), 96]); // 1÷0 =
+        assert_eq!(c.result_text(), "Math ERROR");
+        c.press(66);
+        assert!(c.result_text().contains("-5"));
+        c.press(66);
+        assert_eq!(stat_token(&mut c, &[3, 3]), "2"); // n unchanged
+        // Empty = moves down a column without creating a line, and
+        // an arrow commits a typed value before moving.
+        press(&mut c, &[66, 7, d(1), d(2), UP, UP, 96, 96]);
+        assert!(c.result_text().lines().nth(3).unwrap().starts_with('>'));
+        press(&mut c, &[d(9), UP]); // type 9, arrow commits it
+        c.press(66);
+        assert_eq!(stat_token(&mut c, &[3, 3]), "3");
+        assert_eq!(stat_token(&mut c, &[3, 2]), "4.5");
+    }
+
+    #[test]
+    fn editor_freq_format_change_clears_and_returns() {
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(3), d(1)]);
+        enter_column(&mut c, &[&[d(1), d(0)]]);
+        // SHIFT+MODE, down, 3:FreqOn from inside the editor: the
+        // format change deletes the data and returns to the grid,
+        // now with the FREQ column.
+        press(&mut c, &[7, 71, DOWN, d(3)]);
+        assert_eq!(c.result_text(), "       x    FREQ\n>\n\n");
+        // The pixel rendering inverts the cursor cell: moving the
+        // cursor right changes the frame.
+        let before = c.render();
+        c.press(RIGHT);
+        assert_ne!(before, c.render());
+        assert_eq!(c.result_text().lines().nth(1), Some("        >"));
+    }
+
+    #[test]
+    fn editor_ac_retains_data_and_menu_cancel_returns() {
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(3), d(1)]);
+        enter_column(&mut c, &[&[d(4)], &[d(8)]]);
+        // SHIFT+1 in the editor, AC cancels back to the grid.
+        press(&mut c, &[7, d(1), 66]);
+        assert!(c.result_text().contains('x'));
+        assert!(c.result_text().contains('4'));
+        // MODE menu opened from the editor also cancels back.
+        press(&mut c, &[71, 66]);
+        assert!(c.result_text().contains('8'));
+        // AC leaves for the calculation screen; SHIFT+1 works there.
+        c.press(66);
+        assert_eq!(stat_token(&mut c, &[4, 2]), "6");
     }
 }
