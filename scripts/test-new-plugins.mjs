@@ -60,6 +60,20 @@ for (const chunk of ["notion-library", "google-translate", "voice-dictation", "s
   assert.ok(!warmer.includes(chunk), `${chunk} not warmed`);
 }
 assert.ok(read("src/components/osler/library.tsx").includes('enabledPluginIds?.includes("osler.notion-library")'));
+// Notion entry point: small icon next to bookmarks (sidebar + mobile),
+// opening a bookmarks-like page whose plus icon opens the add modal —
+// not an inline section in the Library list.
+{
+  const library = read("src/components/osler/library.tsx");
+  assert.ok(library.includes('onTabChange("notion")'), "sidebar Notion icon next to bookmarks");
+  assert.ok(library.includes('selectFilter("notion")'), "mobile Notion icon next to Bookmarked");
+  assert.ok(library.includes('<NotionLibraryPage variant="sidebar" />'));
+  assert.ok(library.includes('<NotionLibraryPage variant="mobile" />'));
+  assert.ok(!library.includes("NotionLibrarySection"), "no inline Notion section");
+  const page = read("plugins/notion-library/src/library-section.tsx");
+  assert.ok(page.includes("<Dialog open={adding}"), "plus icon opens add-link modal");
+  assert.ok(page.includes('aria-label={t("notionLib.add")}'), "plus icon labelled");
+}
 assert.ok(read("src/components/osler/qbank/written-engine.tsx").includes('enabledPluginIds?.includes("osler.voice-dictation")'));
 const shell = read("src/components/osler/app-shell.tsx");
 assert.ok(shell.includes('enabledPluginIds?.includes("osler.spotlight")'));
