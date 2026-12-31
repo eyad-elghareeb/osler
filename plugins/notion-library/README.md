@@ -26,6 +26,11 @@ A private workspace link (`notion.so/…` while signed in, or a
 5. The page now appears as an article row in the Library. Opening it
    reads the live Notion page in place; edits in Notion show up
    automatically. **Open in Notion** is always one tap away.
+6. The same articles are reachable from a QBank session, exactly like
+   the normal library: open the article picker and the Notion articles
+   are listed there (you can also add one with the **+** there).
+   Opening one reads it inside the picker dialog; back returns to the
+   list. Exam mode hides it, same as the normal library.
 
 ## Privacy / data
 

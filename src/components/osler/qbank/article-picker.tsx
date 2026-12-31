@@ -10,6 +10,9 @@ import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LoadingState } from "@/components/osler/ui-primitives";
+import { NotionLibraryPage, NotionReader } from "@/components/osler/lazy-tools";
+import { usePluginSurfaces } from "@plugins/_host/surfaces";
+import type { NotionLink } from "@plugins/notion-library/src/notion";
 
 /**
  * The in-session library picker.
@@ -107,10 +110,20 @@ export function ArticlePickerDialog({
 }) {
   const { t } = useI18n();
   const [stack, setStack] = React.useState<ContentTreeNode[]>([]);
+  // Notion articles are library articles too: when the (off-by-default)
+  // plugin is enabled they sit in this picker beside the normal library
+  // and open in the reader inside the dialog, back returning to the list.
+  // Exam mode never reaches this picker, same as the normal library.
+  const pluginSurfaces = usePluginSurfaces();
+  const notionEnabled = pluginSurfaces.enabledPluginIds?.includes("osler.notion-library") === true;
+  const [activeNotion, setActiveNotion] = React.useState<NotionLink | null>(null);
 
   React.useEffect(() => {
-    if (open) setStack([]);
+    if (open) { setStack([]); setActiveNotion(null); }
   }, [open]);
+  React.useEffect(() => {
+    if (!notionEnabled) setActiveNotion(null);
+  }, [notionEnabled]);
 
   const current = stack[stack.length - 1];
   const nodes = current ? current.items ?? [] : tree;
@@ -130,6 +143,10 @@ export function ArticlePickerDialog({
           which squeezed the two-column card grid into ~235px cards and
           truncated every title to a few characters. */}
       <DialogContent className="flex h-[min(38rem,88dvh)] flex-col overflow-hidden p-0 sm:max-w-3xl">
+        {activeNotion ? (
+          <NotionReader link={activeNotion} onClose={() => setActiveNotion(null)} />
+        ) : (
+        <>
         {/* Design padding only: the dialog is centred, so folding the
             status-bar inset in left dead space above the title on inset
             tablets. pe-12 reserves the floating close button's column. */}
@@ -148,9 +165,9 @@ export function ArticlePickerDialog({
         </DialogHeader>
 
         <div className="min-h-0 flex-1 overflow-y-auto osler-scroll px-4 py-3">
-          {loading && tree.length === 0 ? (
+          {loading && tree.length === 0 && !notionEnabled ? (
             <LoadingState label={t("qbank.session.loadingArticles")} />
-          ) : tree.length === 0 ? (
+          ) : tree.length === 0 && !notionEnabled ? (
             <p className="py-8 text-center text-sm text-muted-foreground">{t("qbank.session.noArticles")}</p>
           ) : (
             <>
@@ -168,6 +185,20 @@ export function ArticlePickerDialog({
                 </section>
               )}
 
+              {notionEnabled && stack.length === 0 && (
+                <div className="mb-4">
+                  <NotionLibraryPage
+                    variant="mobile"
+                    onOpenArticle={setActiveNotion}
+                    activeId={null}
+                    onCloseArticle={() => setActiveNotion(null)}
+                  />
+                </div>
+              )}
+
+              {tree.length === 0 ? (
+                <p className="py-6 text-center text-sm text-muted-foreground">{t("qbank.session.noArticles")}</p>
+              ) : (
               <section aria-label={t("qbank.session.browseLibrary")}>
                 <div className="mb-2 flex flex-wrap items-center gap-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
                   <button
@@ -227,9 +258,12 @@ export function ArticlePickerDialog({
                   <p className="py-6 text-center text-sm text-muted-foreground">{t("qbank.session.noArticles")}</p>
                 ) : null}
               </section>
+              )}
             </>
           )}
         </div>
+        </>
+        )}
       </DialogContent>
     </Dialog>
   );
