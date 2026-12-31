@@ -1315,6 +1315,9 @@ impl ExactCx {
         let v = if self.im.approx() < 0.0 { v.neg() } else { v };
         Some(Self { re: u, im: v })
     }
+    /// Floating-point value, for checking an exact form against
+    /// the numeric result it claims to display.
+    pub fn approx(&self) -> (f64, f64) { (self.re.approx(), self.im.approx()) }
     /// Rectangular exact display, e.g. `5√3+5i`, `√2+√2i`, `2-i`,
     /// `(1/2)+(1/3)i` (a component with a fraction bar is bracketed
     /// so the text stays unambiguous).
@@ -1350,7 +1353,13 @@ impl ExactCx {
             Angle::Deg => deg.to_string(),
             Angle::Rad => Exact { terms: BTreeMap::new(), pi: Some(Rat::new(deg as i128, 180)?) }
                 .display(mixed)?,
-            Angle::Gra => Exact::rat(Rat::new(deg as i128 * 10, 9)?).display(mixed)?,
+            // Grad angles that are not whole grads (30° = 100/3)
+            // display as decimals on the device, not fractions.
+            Angle::Gra => {
+                let gra = Rat::new(deg as i128 * 10, 9)?;
+                if gra.d != 1 { return None; }
+                gra.n.to_string()
+            }
         };
         Some(format!("{}∠{}", r, bracket(theta)))
     }
@@ -1374,6 +1383,7 @@ fn squarefree_part(mut n: i128) -> (i128, i128) {
 }
 
 /// Try an exact evaluation of a plain expression (rational/surd/pi subset).
+#[allow(dead_code)] // exercised by unit tests; the state layer uses the vars form
 pub fn evaluate_exact(text: &str, angle: Angle) -> Option<Exact> {
     let v = evaluate_exact_complex(text, angle)?;
     if v.im.is_zero() { Some(v.re) } else { None }
@@ -1382,18 +1392,37 @@ pub fn evaluate_exact(text: &str, angle: Angle) -> Option<Exact> {
 /// Exact evaluation allowing complex values: `i`, polar input `r∠θ`,
 /// `arg(`, `Conjg(`, `Abs(` and the ▶r∠θ / ▶a+bi commands (which do
 /// not change the value). Anything outside the exact subset — a
-/// variable, a transcendental of a non-special angle, a nested root —
-/// returns None and the caller falls back to the decimal result.
+/// transcendental of a non-special angle, a nested root — returns
+/// None and the caller falls back to the decimal result.
+#[allow(dead_code)] // exercised by unit tests; the state layer uses the vars form
 pub fn evaluate_exact_complex(text: &str, angle: Angle) -> Option<ExactCx> {
+    evaluate_exact_complex_vars(text, angle, &|_| None)
+}
+
+/// Exact evaluation with variable substitution: `vars` supplies an
+/// exact value for Ans/PreAns/A–F/M/X/Y when the stored value is
+/// exactly rational (the caller decides; a stored decimal that is
+/// merely close to a fraction must not be promoted). Without it,
+/// `A+sin(30)` with A = 0 lost its exact form and showed `0.5`.
+pub fn evaluate_exact_complex_vars(
+    text: &str,
+    angle: Angle,
+    vars: &dyn Fn(&str) -> Option<ExactCx>,
+) -> Option<ExactCx> {
     let (text, _) = split_conversion(text);
     let toks = tokenize(text).ok()?;
-    let mut p = EP { toks, pos: 0, angle };
+    let mut p = EP { toks, pos: 0, angle, vars };
     let v = p.expr()?;
     if p.pos != p.toks.len() { return None; }
     Some(v)
 }
-struct EP { toks: Vec<Tok>, pos: usize, angle: Angle }
-impl EP {
+struct EP<'a> {
+    toks: Vec<Tok>,
+    pos: usize,
+    angle: Angle,
+    vars: &'a dyn Fn(&str) -> Option<ExactCx>,
+}
+impl EP<'_> {
     fn peek(&self) -> Option<&Tok> { self.toks.get(self.pos) }
     fn eat(&mut self, c: char) -> bool { if self.peek() == Some(&Tok::Sym(c)) { self.pos += 1; true } else { false } }
     fn expr(&mut self) -> Option<ExactCx> {
@@ -1446,7 +1475,7 @@ impl EP {
     }
     fn implicit(&mut self) -> Option<ExactCx> {
         let mut v = self.unary()?;
-        while matches!(self.peek(), Some(Tok::Num(..)) | Some(Tok::Ident(_)) | Some(Tok::Sym('(')) | Some(Tok::Sym('√'))) {
+        while matches!(self.peek(), Some(Tok::Num(..)) | Some(Tok::Ident(_)) | Some(Tok::Sym('(')) | Some(Tok::Sym('√')) | Some(Tok::Sym('∛'))) {
             v = v.mul(self.unary()?)?;
         }
         Some(v)
@@ -1457,23 +1486,22 @@ impl EP {
         self.power()
     }
     fn power(&mut self) -> Option<ExactCx> {
-        let mut v = self.postfix()?;
+        let v = self.postfix()?;
+        // Index-first root template: 3√[27] is 27^(1/3).
+        if self.peek() == Some(&Tok::Sym('√'))
+            && self.toks.get(self.pos + 1) == Some(&Tok::Sym('['))
+        {
+            let index = real_exact_part(v)?.as_rat()?;
+            if index.n == 0 { return None; }
+            self.pos += 2;
+            let radicand = self.expr()?;
+            self.eat(']');
+            return exact_pow(radicand, Rat::new(index.d, index.n)?);
+        }
         if self.eat('^') {
-            let e = self.unary()?;
-            let e = real_exact_part(e)?;
-            if e.pi.is_some() || e.terms.len() > 1 { return None; }
-            let r = e.as_rat()?;
-            if r.d == 1 && r.n.abs() <= 12 {
-                let mut acc = ExactCx::real(Exact::rat(Rat { n: 1, d: 1 }));
-                for _ in 0..r.n.abs() { acc = acc.mul(v.clone())?; }
-                v = if r.n < 0 {
-                    ExactCx::real(Exact::rat(Rat { n: 1, d: 1 })).div(acc)?
-                } else { acc };
-            } else if r.n == 1 && r.d == 2 {
-                v = v.sqrt_exact()?;
-            } else if r.n == -1 && r.d == 2 {
-                v = ExactCx::real(Exact::rat(Rat { n: 1, d: 1 })).div(v.sqrt_exact()?)?;
-            } else { return None; }
+            let e = real_exact_part(self.unary()?)?;
+            if e.pi.is_some() { return None; }
+            return exact_pow(v, e.as_rat()?);
         }
         Some(v)
     }
@@ -1517,6 +1545,11 @@ impl EP {
                 self.pos += 1;
                 self.arg_expr()?.sqrt_exact()
             }
+            Tok::Sym('∛') => {
+                self.pos += 1;
+                let arg = real_exact_part(self.arg_expr()?)?;
+                rat_nth_root(arg.as_rat()?, 3)
+            }
             Tok::Ident(name) => {
                 self.pos += 1;
                 match name.as_str() {
@@ -1533,6 +1566,8 @@ impl EP {
                         let arg = real_exact_part(self.arg_expr()?)?;
                         Some(ExactCx::real(exact_inverse_trig(&name, arg, self.angle)?))
                     }
+                    "Ans" | "PreAns" | "A" | "B" | "C" | "D" | "E" | "F"
+                    | "M" | "X" | "Y" => (self.vars)(&name),
                     "Conjg" => Some(self.arg_expr()?.conj()),
                     "Abs" => Some(ExactCx::real(self.arg_expr()?.abs_exact()?)),
                     "arg" => {
@@ -1543,7 +1578,12 @@ impl EP {
                                 terms: BTreeMap::new(),
                                 pi: Some(Rat::new(deg as i128, 180)?),
                             },
-                            Angle::Gra => Exact::rat(Rat::new(deg as i128 * 10, 9)?),
+                            // Non-whole grads display decimal.
+                            Angle::Gra => {
+                                let gra = Rat::new(deg as i128 * 10, 9)?;
+                                if gra.d != 1 { return None; }
+                                Exact::rat(gra)
+                            }
                         };
                         Some(ExactCx::real(value))
                     }
@@ -1576,6 +1616,118 @@ fn polar_exact(magnitude: Exact, theta: Exact, angle: Angle) -> Option<ExactCx> 
         im: magnitude.mul(sin_exact_deg(k)?)?,
     })
 }
+/// Integer power of an exact value, by repeated multiplication;
+/// a negative exponent reciprocates. Overflow in the rational
+/// coefficients (checked) falls back to the decimal result.
+fn exact_pow_int(v: ExactCx, n: i128) -> Option<ExactCx> {
+    if n.abs() > 64 { return None; }
+    let mut acc = ExactCx::real(Exact::rat(Rat { n: 1, d: 1 }));
+    for _ in 0..n.abs() { acc = acc.mul(v.clone())?; }
+    if n < 0 {
+        ExactCx::real(Exact::rat(Rat { n: 1, d: 1 })).div(acc)
+    } else {
+        Some(acc)
+    }
+}
+
+/// Exact integer q-th root of n ≥ 0, when n is a perfect q-th
+/// power. Binary search with checked powers, so a huge radicand
+/// cannot overflow or loop.
+fn int_nth_root(n: i128, q: u32) -> Option<i128> {
+    if n < 0 || q == 0 { return None; }
+    if n <= 1 || q == 1 { return Some(n); }
+    // 2^(128/q + 1) bounds the root of any i128.
+    let mut hi: i128 = 1i128.checked_shl(128 / q + 1).unwrap_or(i128::MAX).min(n);
+    let mut lo: i128 = 1;
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2;
+        match mid.checked_pow(q) {
+            Some(p) if p == n => return Some(mid),
+            Some(p) if p < n => lo = mid + 1,
+            _ => hi = mid - 1,
+        }
+    }
+    None
+}
+
+/// The q-th root of a rational, in exact form when it is one:
+/// a perfect q-th power gives a rational (∛(27/8) = 3/2,
+/// 8^(-2/3) via the cube root of 8), q = 2 gives the rationalised
+/// surd (√(1/2) = √2/2, √(8/9) = 2√2/3), and an even q whose
+/// radicand is a perfect square reduces (4^(1/4) = √2). Anything
+/// else — ∛2, 2^(1/4), nested radicals — is None and displays
+/// decimal, as on the device.
+fn rat_nth_root(q_rat: Rat, q: i128) -> Option<ExactCx> {
+    if q < 1 { return None; }
+    if q == 1 { return Some(ExactCx::real(Exact::rat(q_rat))); }
+    if q_rat.n == 0 {
+        return Some(ExactCx::real(Exact::rat(Rat { n: 0, d: 1 })));
+    }
+    if q_rat.n < 0 {
+        // Odd roots of negatives are real; even roots are complex
+        // (only the square root is a surd form here).
+        if q % 2 == 1 {
+            return Some(rat_nth_root(Rat { n: -q_rat.n, d: q_rat.d }, q)?.neg());
+        }
+        if q == 2 {
+            let im = sqrt_rat(Rat { n: -q_rat.n, d: q_rat.d })?;
+            return Some(ExactCx { re: Exact::rat(Rat { n: 0, d: 1 }), im });
+        }
+        return None;
+    }
+    let q_u32 = u32::try_from(q).ok()?;
+    if let (Some(num), Some(den)) = (int_nth_root(q_rat.n, q_u32), int_nth_root(q_rat.d, q_u32)) {
+        return Some(ExactCx::real(Exact::rat(Rat::new(num, den)?)));
+    }
+    if q == 2 {
+        return Some(ExactCx::real(sqrt_rat(q_rat)?));
+    }
+    if q % 2 == 0 {
+        // (a/b)^(1/q) = ((a/b)^(1/2))^(2/q) when a/b is a square.
+        if let (Some(num), Some(den)) = (int_nth_root(q_rat.n, 2), int_nth_root(q_rat.d, 2)) {
+            return rat_nth_root(Rat::new(num, den)?, q / 2);
+        }
+    }
+    None
+}
+
+/// `v^r` for a rational exponent r, exactly when the result is a
+/// rational or surd form: integer powers, fractional powers of a
+/// rational base (8^(-2/3) = 1/4, (8/9)^(1/2) = 2√2/3,
+/// 27^(2/3) = 9), and half-integer powers of a surd/complex base
+/// ((√2)^3 via 2^(3/2), (1+i)^(3/2) = √2+√2i). The exponent is
+/// already reduced (Rat normalises), so the root is taken first
+/// and then raised to the numerator.
+fn exact_pow(v: ExactCx, r: Rat) -> Option<ExactCx> {
+    if r.n == 0 {
+        // 0^0 is a Math ERROR numerically; never claim an exact 1.
+        if v.is_zero() { return None; }
+        return Some(ExactCx::real(Exact::rat(Rat { n: 1, d: 1 })));
+    }
+    if r.d == 1 {
+        return exact_pow_int(v, r.n);
+    }
+    if v.im.is_zero() {
+        if let Some(base) = v.re.as_rat() {
+            if base.n == 0 {
+                return if r.n > 0 {
+                    Some(ExactCx::real(Exact::rat(Rat { n: 0, d: 1 })))
+                } else {
+                    None
+                };
+            }
+            let root = rat_nth_root(base, r.d)?;
+            return exact_pow_int(root, r.n);
+        }
+    }
+    if r.d == 2 {
+        // v^(k/2) with k odd: √v · v^((k-1)/2).
+        let root = v.clone().sqrt_exact()?;
+        return root.mul(exact_pow_int(v, (r.n - 1) / 2)?);
+    }
+    None
+}
+
 fn sqrt_rat(q: Rat) -> Option<Exact> {
     if q.n < 0 { return None; }
     // sqrt(n/d) = sqrt(n*d)/d
@@ -1603,7 +1755,7 @@ fn exact_trig(name: &str, arg: Exact, angle: Angle) -> Option<Exact> {
     }
 }
 /// Inverse trig of a special value, in the current angle unit:
-/// asin(1/2) is 30 / pi/6 / 100/3, atan(√3) is 60 / pi/3 / 200/3.
+/// asin(1/2) is 30 / pi/6 (decimal in grads), atan(√3) is 60 / pi/3.
 /// Recognised by testing each multiple of 15° exactly.
 fn exact_inverse_trig(name: &str, arg: Exact, angle: Angle) -> Option<Exact> {
     let (lo, hi) = match name {
@@ -1621,14 +1773,20 @@ fn exact_inverse_trig(name: &str, arg: Exact, angle: Angle) -> Option<Exact> {
         };
         if value == arg {
             let deg = Rat { n: k as i128 * 15, d: 1 };
-            return Some(match angle {
-                Angle::Deg => Exact::rat(deg),
-                Angle::Gra => Exact::rat(deg.mul(Rat::new(10, 9)?)?),
-                Angle::Rad => Exact {
+            return match angle {
+                Angle::Deg => Some(Exact::rat(deg)),
+                // asin(1/2) in grads is 100/3: the device shows
+                // the decimal, not the fraction, so only whole
+                // grads (0, ±100, 200) keep an exact form.
+                Angle::Gra => {
+                    let gra = deg.mul(Rat::new(10, 9)?)?;
+                    if gra.d == 1 { Some(Exact::rat(gra)) } else { None }
+                }
+                Angle::Rad => Some(Exact {
                     terms: BTreeMap::new(),
                     pi: Some(Rat::new(deg.n, 180)?),
-                },
-            });
+                }),
+            };
         }
     }
     None
@@ -1846,6 +2004,82 @@ mod tests {
                 .and_then(|v| v.display_rect(false)).unwrap(),
             "√2+√2i"
         );
+    }
+
+    #[test]
+    fn fractional_power_and_root_exact_forms() {
+        // Negative and positive fractional powers of rationals.
+        assert_eq!(exact_rect("8^(-2/3)").unwrap(), "1/4");
+        assert_eq!(exact_rect("8^(2/3)").unwrap(), "4");
+        assert_eq!(exact_rect("27^(-1/3)").unwrap(), "1/3");
+        assert_eq!(exact_rect("(27/8)^(2/3)").unwrap(), "9/4");
+        assert_eq!(exact_rect("16^(-3/4)").unwrap(), "1/8");
+        assert_eq!(exact_rect("32^(2/5)").unwrap(), "4");
+        assert_eq!(exact_rect("2^(-1/2)").unwrap(), "√2/2");
+        assert_eq!(exact_rect("2^(3/2)").unwrap(), "2√2");
+        assert_eq!(exact_rect("4^(1/4)").unwrap(), "√2");
+        assert_eq!(exact_rect("16^0.25").unwrap(), "2");
+        assert_eq!(exact_rect("(-8)^(1/3)").unwrap(), "-2");
+        assert_eq!(exact_rect("(-8)^(2/3)").unwrap(), "4");
+        // Surd rationalisation / reduction.
+        assert_eq!(exact_rect("√(1/2)").unwrap(), "√2/2");
+        assert_eq!(exact_rect("√(8/9)").unwrap(), "2√2/3");
+        assert_eq!(exact_rect("(1/2)^(1/2)").unwrap(), "√2/2");
+        assert_eq!(exact_rect("(8/9)^(1/2)").unwrap(), "2√2/3");
+        assert_eq!(exact_rect("√(2/9)").unwrap(), "√2/3");
+        assert_eq!(exact_rect("1/√(2)").unwrap(), "√2/2");
+        // Cube root and nth-root templates of perfect powers.
+        assert_eq!(exact_rect("∛(27)").unwrap(), "3");
+        assert_eq!(exact_rect("∛(27/8)").unwrap(), "3/2");
+        assert_eq!(exact_rect("∛(-8)").unwrap(), "-2");
+        assert_eq!(exact_rect("3√[27]").unwrap(), "3");
+        assert_eq!(exact_rect("4√[16]").unwrap(), "2");
+        assert_eq!(exact_rect("5√[32]").unwrap(), "2");
+        // No exact form: decimal fallback, never a wrong claim.
+        assert_eq!(exact_rect("∛(2)"), None);
+        assert_eq!(exact_rect("2^(1/3)"), None);
+        assert_eq!(exact_rect("2^(1/4)"), None);
+        assert_eq!(exact_rect("3√[2]"), None);
+        assert_eq!(exact_rect("0^(-1/2)"), None);
+    }
+
+    #[test]
+    fn gra_inverse_trig_exact_only_whole_grads() {
+        let rect = |text: &str, angle: Angle| {
+            evaluate_exact_complex(text, angle).and_then(|v| v.display_rect(false))
+        };
+        // Whole grads keep the exact form; 100/3 etc. are decimal.
+        assert_eq!(rect("sin⁻¹(1)", Angle::Gra).unwrap(), "100");
+        assert_eq!(rect("tan⁻¹(1)", Angle::Gra).unwrap(), "50");
+        assert_eq!(rect("cos⁻¹(0)", Angle::Gra).unwrap(), "100");
+        assert_eq!(rect("sin⁻¹(0.5)", Angle::Gra), None);
+        assert_eq!(rect("tan⁻¹(√(3))", Angle::Gra), None);
+        assert_eq!(rect("arg(1+√(3)i)", Angle::Gra), None);
+        assert_eq!(rect("arg(1+i)", Angle::Gra).unwrap(), "50");
+        assert_eq!(exact_polar("1+√(3)i", Angle::Gra), None);
+        assert_eq!(exact_polar("1+i", Angle::Gra).unwrap(), "√2∠50");
+        // Deg/Rad inverse forms are unchanged.
+        assert_eq!(rect("sin⁻¹(0.5)", Angle::Deg).unwrap(), "30");
+        assert_eq!(rect("sin⁻¹(0.5)", Angle::Rad).unwrap(), "π/6");
+    }
+
+    #[test]
+    fn variable_exact_substitution() {
+        let vars = |name: &str| match name {
+            "A" => Some(ExactCx::real(Exact::rat(Rat { n: 0, d: 1 }))),
+            "B" => Some(ExactCx::real(Exact::rat(Rat::new(1, 3).unwrap()))),
+            _ => None,
+        };
+        let rect = |text: &str| {
+            evaluate_exact_complex_vars(text, Angle::Deg, &vars)
+                .and_then(|v| v.display_rect(false))
+        };
+        assert_eq!(rect("A+sin(30)").unwrap(), "1/2");
+        assert_eq!(rect("B+1/6").unwrap(), "1/2");
+        assert_eq!(rect("2A+√(2)").unwrap(), "√2");
+        // A variable with no exact value keeps the decimal fallback.
+        assert_eq!(rect("C+sin(30)"), None);
+        assert_eq!(exact_rect("A+sin(30)"), None);
     }
 
     #[test]

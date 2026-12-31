@@ -5,9 +5,9 @@ concepts, textbook results, and key-sequence golden tests in
 `tests/manual_corpus.rs`. No firmware was read, copied, decompiled,
 or used as an oracle.
 
-## Corpus status (round 4, 2026-12-31)
+## Corpus status (round 5, 2026-12-31)
 
-- Manual key-sequence corpus: **519 cases** (was 175/175 at `e0099e70`, 474 after the corpus expansion; Ran#/EQN/VERIFY/BASE-N, STAT-editor and MATRIX/VECTOR-editor workstreams added the rest, plus 2 promoted BCD cases).
+- Manual key-sequence corpus: **543 cases** (519 at the end of round 4; the EQN-editor/exact-forms workstream added 24, including both remaining `KNOWN_GAPS` entries, which is now empty).
 - Coverage now spans COMP (fractions/mixed/recurring/S⇔D, roots,
   logs, trig in Deg/Rad/Gra, hyperbolics, factorial/nPr/nCr,
   Pol/Rec, GCD/LCM, Int/Intg/Rnd, constants, conversions,
@@ -67,8 +67,7 @@ or used as an oracle.
    is a Math ERROR. Cubic roots are ordered real-first, then the
    complex pair (+im before −im). AC in the Coefficient Editor
    clears coefficients and stays; AC/`=` on a solution returns to
-   the editor (entry restarts at the first coefficient — the
-   device keeps coefficients editable in place).
+   the editor (in-place re-editing landed in round 5, item 13).
 10. **15-digit decimal core (BCD).** `Decimal15` carries the exact
     15-significant-digit value (round-half-up, ±99 exponent range,
     overflow Math ERROR, underflow below 1e-99 flushes to zero,
@@ -101,6 +100,27 @@ or used as an oracle.
     det/Trn/Abs wrapping the displayed result. The VECTOR menu is
     the manual's seven items (no Angle — see gap 12 below);
     remaining editor residuals are listed below.
+13. **EQN Coefficient Editor + exact forms (round 5).** EQN entry
+    is a grid editor like STAT/MATRIX: all coefficients on screen
+    (a1 b1 c1 / a2 b2 c2, a b c, ...), arrows move the cursor
+    cell (committing a typed expression first), typing replaces
+    the cell, `=` advances and solves from the last coefficient,
+    DEL edits the typed cell then clears it to 0, AC inside the
+    editor clears all coefficients to zero and stays, and AC/`=`
+    on a solution returns to the grid with coefficients intact
+    for in-place re-editing (traverse to the last cell and press
+    `=` to solve again). Exact forms now cover fractional powers
+    of rationals (`8^(-2/3)` → `1/4`, `27^(-1/3)` → `1/3`,
+    `(27/8)^(2/3)` → `9/4`, `4^(1/4)` → `√2`), surd
+    rationalisation (`√(1/2)` → `√2/2`, `√(8/9)` → `2√2/3`),
+    ∛/nth-root templates of perfect powers, and variables/Ans
+    holding an exact rational (`A+sin(30)` with A = 0 → `1/2`;
+    a typed decimal merely close to a fraction is not promoted,
+    and the exact form is checked against the numeric result so
+    a changed variable cannot rewrite a recalled result). Gra
+    inverse trig / arg / polar angles display exact only for
+    whole grads; `asin(0.5)` in Gra is the decimal `33.33333333`,
+    not `100/3`.
 
 ## Remaining known gaps, ranked
 
@@ -111,13 +131,16 @@ or used as an oracle.
    statistics and matrix determinant/inverse seed from f64 and
    round to 15 digits; last-digit differences from the device's
    BCD arithmetic remain possible there.
-3. **Exact-form coverage.** Negative fractional powers display
-   decimal (`8^(-2/3)` → `0.25`, manual exact `1/4`); expressions
-   containing variables lose exact form (`A+sin(30)` with A=0 →
-   `0.5`, not `1/2`); nested radicals, exact log forms beyond
-   integer results, and π-form range limits (|x| < 10^5 per manual)
-   are only partially modelled. Gra inverse-trig exact results can
-   display as fractions (`100/3`) where the device shows a decimal.
+3. **Exact-form coverage.** Fractional powers, surd
+   rationalisation, variable/Ans substitution and Gra inverse
+   forms landed in round 5 (item 13). Still decimal-only: nested
+   radicals (`2^(1/4)`, `√(2+√3)`), cube roots that are not
+   perfect powers (`∛2`), fractional powers of a surd/complex
+   base beyond half-integers, a variable holding a surd (Ans
+   after `√2=` has no exact provenance, only rational stored
+   values substitute), exact log forms beyond integer results,
+   and π-form range limits (|x| < 10^5 per manual), which are
+   only partially modelled.
 4. **Scientific constants vintage.** The CONST table uses current
    CODATA values (e.g. N_A = 6.02214076×10^23, exact SI), while the
    fx-991ES PLUS manual table carries older values (N_A =
@@ -147,12 +170,15 @@ or used as an oracle.
     scrolling, result continuation markers, contrast adjustment,
     and OFF behaviour are host/render concerns outside the corpus;
     only result text is pinned.
-11. **Editor/prompt residuals.** EQN coefficients restart entry
-    from the first coefficient instead of editing in place;
-    TABLE function re-entry and arrow-key editing inside prompts
-    are only partially reproduced. STAT/MATRIX/VECTOR grid-editor
-    behaviour beyond the corpus key sequences (scrolling windows,
-    insert/delete edge cases) is not exhaustively pinned.
+11. **Editor/prompt residuals.** The EQN Coefficient Editor is a
+    grid with in-place re-editing since round 5 (item 13); its
+    scrolling/wide-coefficient display beyond the corpus key
+    sequences is not exhaustively pinned, and INEQ coefficients
+    still use sequential prompts. TABLE function re-entry and
+    arrow-key editing inside prompts are only partially
+    reproduced. STAT/MATRIX/VECTOR grid-editor behaviour beyond
+    the corpus key sequences (scrolling windows, insert/delete
+    edge cases) is not exhaustively pinned.
 12. **Angle( extension.** `Angle(` remains evaluable as a
     documented extension; it is not on the VECTOR menu and the
     manual has no such function.

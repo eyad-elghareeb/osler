@@ -31,6 +31,13 @@ enum Screen {
     /// scroll and the uncommitted cell input live on `Calc` so the
     /// editor can be re-entered with its data and place intact.
     StatEditor,
+    /// The EQN Coefficient Editor grid: every coefficient on
+    /// screen at once (a1 b1 c1 / a2 b2 c2, a b c, ...), one
+    /// highlighted cursor cell. Coefficients, cursor and the
+    /// uncommitted cell input live on `Calc`, so returning from
+    /// a solution re-enters with the coefficients intact for
+    /// in-place re-editing.
+    EqnEditor,
     Error(String),
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,7 +50,6 @@ enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupTable, SetupFix, Set
 enum ResultForm { Exact, Recurring, Decimal }
 #[derive(Clone, Debug)]
 enum PromptKind {
-    EqnCoeff,
     /// TABLE function entry: 'f' or 'g'.
     TableFunc(char), TableStart, TableEnd, TableStep,
     SolveGuess, CalcVar(char), IneqCoeff, DistParam,
@@ -72,6 +78,12 @@ pub struct Calc {
     result_prefix: String,
     result_exact: Option<String>,
     result_rat: Option<Rat>,
+    /// Exact values of Ans/PreAns/A–F/M/X/Y captured when the
+    /// current result was computed, so `Ans+1/2` keeps its exact
+    /// form after Ans itself becomes the result, and a later STO
+    /// does not rewrite the displayed result's exact form on
+    /// S⇔D. Empty means "use the current values" (history recall).
+    exact_vars: Vec<Option<ExactCx>>,
     /// Display form forced by a ▶r∠θ / ▶a+bi command on the current
     /// result (`Some(true)` polar); None follows the CMPLX setup.
     result_polar: Option<bool>,
@@ -122,7 +134,17 @@ pub struct Calc {
     stat_return_editor: bool,
     stat_freq: bool,
     eqn_kind: usize,
+    /// Coefficient Editor grid values, row-major, always
+    /// `eqn_count(eqn_kind)` long once a type is chosen.
     eqn_coeffs: Vec<f64>,
+    /// Cursor cell (row-major index) in the Coefficient Editor.
+    eqn_pos: usize,
+    /// Expression typed into the cursor cell but not yet
+    /// committed; typing replaces the cell, never appends to it.
+    eqn_input: String,
+    /// A menu / setup / error screen was opened from the
+    /// Coefficient Editor, so cancelling it returns there.
+    eqn_return: bool,
     matrices: [Vec<Vec<f64>>; 3],
     mat_ans: Vec<Vec<f64>>,
     mat_which: usize,
@@ -172,14 +194,15 @@ impl Calc {
     pub fn new() -> Self {
         Self {
             mode: Mode::Comp, expr: String::new(), cursor: 0, overwrite: false, exited: Vec::new(),
-            result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, result_polar: None, cmplx_polar: false, form: ResultForm::Decimal, rdec: true, fact_text: None, const_conv_first: None, decimal_only: false, last_expr: String::new(),
+            result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, exact_vars: Vec::new(), result_polar: None, cmplx_polar: false, form: ResultForm::Decimal, rdec: true, fact_text: None, const_conv_first: None, decimal_only: false, last_expr: String::new(),
             shift: false, alpha: false, sto: false, rcl: false,
             angle: Angle::Deg, fix: None, sci: None, norm2: false, mixed: false, math_io: true,
             eng: 0, ans: Cx::r(0.0), pre_ans: Cx::r(0.0), vars: [Cx::r(0.0); 9],
             history: Vec::new(), hist_pos: None, screen: Screen::Expr,
             stat_kind: StatType::OneVar, stat_cells: Vec::new(), stat_cursor: (0, 0),
             stat_scroll: 0, stat_input: String::new(), stat_return_editor: false, stat_freq: false,
-            eqn_kind: 0, eqn_coeffs: Vec::new(),
+            eqn_kind: 0, eqn_coeffs: Vec::new(), eqn_pos: 0,
+            eqn_input: String::new(), eqn_return: false,
             matrices: [Vec::new(), Vec::new(), Vec::new()],
             mat_ans: Vec::new(),
             mat_which: 0, mat_pos: 0,
@@ -203,6 +226,8 @@ impl Calc {
             Screen::Error(e) => return e.clone(),
             // The editor grid is the display while it is open.
             Screen::StatEditor => return self.display_lines().join("\n"),
+            // The Coefficient Editor grid is the display while open.
+            Screen::EqnEditor => return self.display_lines().join("\n"),
             // In the grid editor the stored matrix/vector is the
             // answer text (an uncommitted cell edit is not in it).
             Screen::Editor(kind) => {
@@ -254,6 +279,7 @@ impl Calc {
         self.result = None;
         self.result_exact = None;
         self.result_rat = None;
+        self.exact_vars.clear();
         self.result_polar = None;
         self.form = ResultForm::Decimal;
         self.fact_text = None;
@@ -343,41 +369,66 @@ impl Calc {
     /// its expression, in the display form now in force. Used by =,
     /// S⇔D, the mixed-fraction toggle, history recall and a CMPLX
     /// format change.
+    /// Exact values of Ans/PreAns/A–F/M/X/Y as they stand now:
+    /// a stored value counts only when it is exactly a rational
+    /// (see `rat_exact_f64`), so A = 0 or 1/3 keeps `A+sin(30)`
+    /// exact while A = 0.3333333333 does not become 1/3.
+    fn current_exact_vars(&self) -> Vec<Option<ExactCx>> {
+        let mut values = vec![exact_of_cx(self.ans), exact_of_cx(self.pre_ans)];
+        values.extend(self.vars.iter().map(|v| exact_of_cx(*v)));
+        values
+    }
     fn refresh_exact(&mut self) {
         self.result_exact = None;
         self.result_rat = None;
         if self.decimal_only || !matches!(self.result, Some(Value::Scalar(_))) {
             return;
         }
-        let Some(exact) = evaluate_exact_complex(&self.last_expr, self.angle) else {
-            // Ran# has no exact expression form, but the manual
-            // shows its 3-digit value as a fraction in Natural
-            // Display (0.459 as 459/1000, reduced). The stored
-            // result is that exact thousandth, so rebuild it.
-            let recall = matches!(self.last_expr.trim(),
-                "Ran#" | "Ans" | "PreAns" | "A" | "B" | "C" | "D" | "E" | "F" | "M" | "X" | "Y");
-            if recall {
-                if let Some(Value::Scalar(c)) = self.result {
-                    let rat = if self.last_expr.trim() == "Ran#" {
-                        let thousandths = (c.re * 1000.0).round() as i128;
-                        if c.im == 0.0 && (0..=999).contains(&thousandths) {
-                            Rat::new(thousandths, 1000)
-                        } else { None }
-                    } else if c.im == 0.0 {
-                        rat_approx(c.re)
-                    } else { None };
-                    if let Some(rat) = rat {
-                            self.result_exact = Some(if rat.d == 1 {
-                                format!("{}", rat.n)
-                            } else if self.mixed && rat.n > rat.d {
-                                format!("{} {}/{}", rat.n / rat.d, rat.n % rat.d, rat.d)
-                            } else {
-                                format!("{}/{}", rat.n, rat.d)
-                            });
-                            self.result_rat = Some(rat);
-                    }
+        let snapshot = if self.exact_vars.len() == 11 {
+            self.exact_vars.clone()
+        } else {
+            self.current_exact_vars()
+        };
+        let vars = |name: &str| {
+            let idx = match name {
+                "Ans" => 0,
+                "PreAns" => 1,
+                _ => 2 + "ABCDEFMXY".find(name)?,
+            };
+            snapshot.get(idx).cloned().flatten()
+        };
+        // The exact form must agree with the numeric result: a
+        // variable changed since the expression ran (history
+        // recall), or a principal-value root the exact engine
+        // reads differently ((-8)^(1/3) in CMPLX), falls back to
+        // the decimal display instead of claiming a wrong form.
+        let exact = evaluate_exact_complex_vars(&self.last_expr, self.angle, &vars)
+            .filter(|exact| match self.result {
+                Some(Value::Scalar(c)) => {
+                    let (re, im) = exact.approx();
+                    // With a variable/Ans substituted, the bound is
+                    // relative with no absolute floor: Ans×3-1 with
+                    // Ans = 1/3 stored to 15 digits is -1×10^-15,
+                    // and an exact 0 must not swallow that. A
+                    // deterministic expression keeps a loose bound
+                    // so exact-zero trig (sin 180, float residue
+                    // ~10^-16) still displays 0.
+                    let substituted = !calc_variables(&self.last_expr).is_empty()
+                        || self.last_expr.contains("Ans");
+                    let bound = |exact: f64, value: f64| {
+                        if substituted {
+                            1e-12 * exact.abs().max(value.abs())
+                        } else {
+                            1e-9 * exact.abs().max(value.abs()).max(1.0)
+                        }
+                    };
+                    (re - c.re).abs() <= bound(re, c.re)
+                        && (im - c.im).abs() <= bound(im, c.im)
                 }
-            }
+                _ => false,
+            });
+        let Some(exact) = exact else {
+            self.recall_exact_fallback();
             return;
         };
         let polar = self.result_polar.unwrap_or_else(|| self.polar_for_expr(&self.last_expr));
@@ -388,6 +439,42 @@ impl Calc {
         };
         if !polar && exact.im.is_zero() {
             self.result_rat = exact.re.as_rat();
+        }
+        if self.result_exact.is_none() {
+            // A bare Ans/variable recall whose fraction is past
+            // the exact display's denominator limit (a Ran#
+            // thousandth, 13/250) still displays as that fraction.
+            self.recall_exact_fallback();
+        }
+    }
+    /// Ran# has no exact expression form, but the manual shows
+    /// its 3-digit value as a fraction in Natural Display (0.459
+    /// as 459/1000, reduced); a bare Ans/PreAns/variable recall
+    /// likewise shows the stored value's fraction. The stored
+    /// result is that exact value, so rebuild it from there.
+    fn recall_exact_fallback(&mut self) {
+        let recall = matches!(self.last_expr.trim(),
+            "Ran#" | "Ans" | "PreAns" | "A" | "B" | "C" | "D" | "E" | "F" | "M" | "X" | "Y");
+        if !recall { return; }
+        if let Some(Value::Scalar(c)) = self.result {
+            let rat = if self.last_expr.trim() == "Ran#" {
+                let thousandths = (c.re * 1000.0).round() as i128;
+                if c.im == 0.0 && (0..=999).contains(&thousandths) {
+                    Rat::new(thousandths, 1000)
+                } else { None }
+            } else if c.im == 0.0 {
+                rat_approx(c.re)
+            } else { None };
+            if let Some(rat) = rat {
+                self.result_exact = Some(if rat.d == 1 {
+                    format!("{}", rat.n)
+                } else if self.mixed && rat.n > rat.d {
+                    format!("{} {}/{}", rat.n / rat.d, rat.n % rat.d, rat.d)
+                } else {
+                    format!("{}/{}", rat.n, rat.d)
+                });
+                self.result_rat = Some(rat);
+            }
         }
     }
     fn base_kind(&self) -> Base { Base::from_radix(self.base) }
@@ -1316,6 +1403,9 @@ impl Calc {
         }
         match self.evaluate_value(&text) {
             Ok(v) => {
+                // Capture Ans/variables before Ans becomes this
+                // result, for the exact-form recomputation.
+                self.exact_vars = self.current_exact_vars();
                 // Each answer memory keeps its own kind: a matrix result
                 // lands in MatAns and leaves scalar Ans untouched.
                 self.result_prefix = match &v {
@@ -1418,7 +1508,7 @@ impl Calc {
 
     pub fn press(&mut self, code: u32) {
         // ON / AC from anywhere
-        if code == 255 { self.screen = Screen::Expr; self.expr.clear(); self.cursor = 0; self.overwrite = false; self.exited.clear(); self.clear_result(); self.const_conv_first = None; self.editor_input.clear(); self.return_editor = None; return; }
+        if code == 255 { self.screen = Screen::Expr; self.expr.clear(); self.cursor = 0; self.overwrite = false; self.exited.clear(); self.clear_result(); self.const_conv_first = None; self.editor_input.clear(); self.return_editor = None; self.eqn_input.clear(); self.eqn_return = false; return; }
         match self.screen.clone() {
             Screen::Error(_) => {
                 if code == 66 || code == 38 || code == 55 {
@@ -1436,6 +1526,12 @@ impl Calc {
                         // cell) is where the user lands.
                         if code == 66 { self.editor_input.clear(); }
                         self.screen = Screen::Editor(kind);
+                    } else if self.eqn_return && self.mode == Mode::Eqn {
+                        // Same contract for a coefficient cell that
+                        // does not evaluate.
+                        self.eqn_return = false;
+                        if code == 66 { self.eqn_input.clear(); }
+                        self.screen = Screen::EqnEditor;
                     } else if code == 66 && self.mode == Mode::Table {
                         self.open_table_func();
                     } else {
@@ -1456,6 +1552,7 @@ impl Calc {
             Screen::Menu { kind, items, .. } => { self.menu_press(kind, items.len(), code); return; }
             Screen::Prompt { label, input, kind } => { self.prompt_press(label, input, kind, code); return; }
             Screen::StatEditor => { self.stat_editor_press(code); return; }
+            Screen::EqnEditor => { self.eqn_editor_press(code); return; }
             Screen::Editor(kind) => { self.editor_press(kind, code); return; }
             Screen::List { title, lines, scroll } => {
                 match code {
@@ -1463,16 +1560,12 @@ impl Calc {
                     // function input screen, not a blank expression.
                     66 if self.mode == Mode::Table => { self.open_table_func(); }
                     // EQN: AC or = on a solution (or No/Infinite
-                    // message) returns to the Coefficient Editor.
-                    // Coefficients restart from zero here; the
-                    // device keeps them editable in place.
+                    // message) returns to the Coefficient Editor
+                    // with the coefficients intact, cursor on the
+                    // first cell, ready for in-place re-editing.
+                    // AC *inside* the editor is what clears them.
                     66 | 96 if self.mode == Mode::Eqn => {
-                        self.eqn_coeffs.clear();
-                        self.screen = Screen::Prompt {
-                            label: eqn_label(self.eqn_kind, 0),
-                            input: String::new(),
-                            kind: PromptKind::EqnCoeff,
-                        };
+                        self.open_eqn_editor(false);
                     }
                     66 => { self.screen = Screen::Expr; }
                     71 => { self.open_mode_menu(); }
@@ -2049,6 +2142,7 @@ impl Calc {
             self.stat_clear_data();
         }
         self.stat_return_editor = false;
+        self.eqn_return = false;
         self.mode = mode;
         self.verify = mode == Mode::Verify;
         self.expr.clear(); self.cursor = 0; self.overwrite = false;
@@ -2119,6 +2213,11 @@ impl Calc {
                 self.open_stat_editor();
             } else if let Some(editor) = self.return_editor.take() {
                 self.screen = Screen::Editor(editor);
+            } else if self.eqn_return && self.mode == Mode::Eqn {
+                // Cancelling MODE/SETUP opened from the
+                // Coefficient Editor returns to the grid.
+                self.eqn_return = false;
+                self.screen = Screen::EqnEditor;
             } else if self.mode == Mode::Table { self.open_table_func(); } else { self.screen = Screen::Expr; }
             return;
         }
@@ -2344,9 +2443,13 @@ impl Calc {
                 self.insert(token);
             }
             MenuKind::EqnType => {
-                self.eqn_kind = digit as usize;
-                self.eqn_coeffs.clear();
-                self.screen = Screen::Prompt { label: eqn_label(self.eqn_kind, 0), input: String::new(), kind: PromptKind::EqnCoeff };
+                if (1..=4).contains(&digit) {
+                    self.eqn_kind = digit as usize;
+                    self.open_eqn_editor(true);
+                } else {
+                    // A digit the menu does not offer leaves it open.
+                    self.screen = Screen::Menu { title: "EQN".into(), items: vec!["1:anX+bnY=cn".into(),"2:anX+bnY+cnZ=dn".into(),"3:aX2+bX+c=0".into(),"4:aX3+bX2+cX+d=0".into()], kind: MenuKind::EqnType };
+                }
             }
             // SHIFT+4 MATRIX menu. A digit the menu does not offer
             // leaves the menu open (as the STAT type menu does),
@@ -2515,6 +2618,9 @@ impl Calc {
                 self.open_stat_editor();
             } else if let Some(editor) = self.return_editor.take() {
                 self.screen = Screen::Editor(editor);
+            } else if self.eqn_return && self.mode == Mode::Eqn {
+                self.eqn_return = false;
+                self.screen = Screen::EqnEditor;
             }
         }
     }
@@ -2796,6 +2902,173 @@ impl Calc {
         (lines, cursor_row, cursor_col, width)
     }
 
+    // ── EQN Coefficient Editor ─────────────────────────────────
+    // Manual flow: MODE 5 selects the equation type, then the
+    // Coefficient Editor shows every coefficient at once with
+    // one highlighted cursor cell. Typing an expression and
+    // pressing = registers it and moves to the next coefficient;
+    // = on the last coefficient displays the solutions. The
+    // arrow keys move the cursor cell, so any coefficient can be
+    // re-edited in place: typing replaces the cell, = registers
+    // it and advances (traverse to the last cell and press = to
+    // solve again). AC in the editor clears all coefficients to
+    // zero and stays; AC or = on a solution returns here with
+    // the coefficients intact.
+    fn eqn_dims(&self) -> (usize, usize) {
+        match self.eqn_kind { 1 => (2, 3), 2 => (3, 4), 3 => (1, 3), _ => (1, 4) }
+    }
+    /// Enter the editor at the first coefficient. `reset` zeroes
+    /// the grid (a fresh type selection); otherwise the existing
+    /// coefficients are kept (returning from a solution).
+    fn open_eqn_editor(&mut self, reset: bool) {
+        let need = eqn_count(self.eqn_kind);
+        if reset || self.eqn_coeffs.len() != need {
+            self.eqn_coeffs = vec![0.0; need];
+        }
+        self.eqn_pos = 0;
+        self.eqn_input.clear();
+        self.eqn_return = false;
+        self.screen = Screen::EqnEditor;
+    }
+    /// Register the typed cell expression. An empty input keeps
+    /// the coefficient already there. Coefficients are real only:
+    /// a complex or non-finite result is a Math ERROR, shown on
+    /// the error screen with a return path into this editor.
+    /// Returns false when the error screen is up (input kept for
+    /// Goto, dropped by AC, as in the MATRIX/VECTOR editor).
+    fn commit_eqn(&mut self) -> bool {
+        if self.eqn_input.is_empty() { return true; }
+        let input = self.eqn_input.clone();
+        match self.evaluate(&input) {
+            Ok(v) if v.im.abs() <= 1e-12 && v.re.is_finite() => {
+                let pos = self.eqn_pos.min(self.eqn_coeffs.len().saturating_sub(1));
+                if let Some(cell) = self.eqn_coeffs.get_mut(pos) { *cell = v.re; }
+                self.eqn_input.clear();
+                true
+            }
+            Ok(_) => {
+                self.eqn_return = true;
+                self.screen = Screen::Error("Math ERROR".into());
+                false
+            }
+            Err(e) => {
+                self.eqn_return = true;
+                self.screen = Screen::Error(e);
+                false
+            }
+        }
+    }
+    fn eqn_editor_press(&mut self, code: u32) {
+        // SHIFT / ALPHA arm the next key, as elsewhere.
+        if code == 7 { self.shift = !self.shift; self.alpha = false; return; }
+        if code == 23 { self.alpha = !self.alpha; self.shift = false; return; }
+        let shift = self.shift;
+        let alpha = self.alpha;
+        self.shift = false; self.alpha = false;
+        let (rows, cols) = self.eqn_dims();
+        let total = rows * cols;
+        match code {
+            66 => {
+                // AC clears all coefficients to zero and stays in
+                // the editor (manual), cursor back to the first.
+                self.eqn_coeffs = vec![0.0; total];
+                self.eqn_pos = 0;
+                self.eqn_input.clear();
+            }
+            71 => {
+                // MODE / SHIFT+MODE leave for the menus; cancelling
+                // (AC) or finishing SETUP returns to the grid.
+                self.eqn_return = true;
+                if shift { self.open_setup(); } else { self.open_mode_menu(); }
+            }
+            50 => {
+                // DEL edits the typed cell input; with nothing
+                // typed it clears the cursor coefficient to 0.
+                if shift {
+                    // SHIFT+DEL (INS) has no editor meaning.
+                } else if !self.eqn_input.is_empty() {
+                    Self::delete_last_token(&mut self.eqn_input);
+                } else if let Some(cell) = self.eqn_coeffs.get_mut(self.eqn_pos) {
+                    *cell = 0.0;
+                }
+            }
+            38 | 55 | 39 | 54 => {
+                // Arrows commit any typed cell first, then move:
+                // ◀/▶ in reading order (wrapping across rows),
+                // ▲/▼ in the same column, clamped at the edges.
+                if !self.commit_eqn() { return; }
+                let pos = self.eqn_pos.min(total - 1);
+                self.eqn_pos = match code {
+                    38 => pos.saturating_sub(1),
+                    55 => (pos + 1).min(total - 1),
+                    39 => pos.saturating_sub(cols),
+                    _ => (pos + cols).min(total - 1),
+                };
+            }
+            96 => {
+                // = registers the cell and advances; on the last
+                // coefficient it displays the solutions.
+                if !self.commit_eqn() { return; }
+                if self.eqn_pos + 1 >= total {
+                    self.solve_eqn();
+                } else {
+                    self.eqn_pos += 1;
+                }
+            }
+            _ => {
+                let text = self.prompt_key_text(code, shift, alpha);
+                if !text.is_empty() {
+                    let mut input = std::mem::take(&mut self.eqn_input);
+                    Self::append_input_text(&mut input, text);
+                    self.eqn_input = input;
+                }
+            }
+        }
+    }
+    /// Editor display: a label header row (a1 b1 c1 / a b c ...)
+    /// over one aligned row per equation, columns sharing a cell
+    /// width. Returns the lines plus the cursor cell's (row,
+    /// start char, width) so `render` can highlight exactly that
+    /// cell. A cell wider than the LCD budget (4 columns: 3
+    /// chars, 3: 4) is shortened for display only; the stored
+    /// coefficient keeps full precision. The cursor cell shows
+    /// the uncommitted input (its tail, so typing stays visible)
+    /// instead of the stored coefficient.
+    fn eqn_layout(&self) -> (Vec<String>, usize, usize, usize) {
+        let (rows, cols) = self.eqn_dims();
+        let pos = self.eqn_pos.min(rows * cols - 1);
+        let fmt = |x: f64| format_value(x, self.fix, self.sci, self.norm2, 0);
+        let labels: Vec<String> = (0..rows * cols)
+            .map(|i| eqn_label(self.eqn_kind, i).trim_end_matches('=').to_string())
+            .collect();
+        let mut cells: Vec<String> = (0..rows * cols)
+            .map(|i| if i == pos && !self.eqn_input.is_empty() {
+                self.eqn_input.clone()
+            } else {
+                fmt(self.eqn_coeffs.get(i).copied().unwrap_or(0.0))
+            })
+            .collect();
+        let budget = if cols == 4 { 3 } else { 4 };
+        // At least 3 wide so the grid does not shift as values
+        // gain a sign or a second digit.
+        let width = cells.iter().chain(&labels)
+            .map(|c| c.chars().count()).max().unwrap_or(1)
+            .clamp(3, budget);
+        let header = labels[..cols].iter()
+            .map(|label| fit_editor_cell(label, width, false))
+            .collect::<Vec<_>>().join(" ");
+        for (i, cell) in cells.iter_mut().enumerate() {
+            *cell = fit_editor_cell(cell, width, i == pos && !self.eqn_input.is_empty());
+        }
+        let mut lines = vec![header.trim_end().to_string()];
+        for r in 0..rows {
+            lines.push(cells[r * cols..(r + 1) * cols].join(" ").trim_end().to_string());
+        }
+        let cursor_row = 1 + pos / cols;
+        let cursor_col = (pos % cols) * (width + 1);
+        (lines, cursor_row, cursor_col, width)
+    }
+
     /// Expression vocabulary for prompt and STAT-cell input: a TABLE
     /// function may need X, a fraction, x³, π, Abs(, ...
     /// Keys with no text here (arrows, AC, M+, ...) insert nothing.
@@ -2840,18 +3113,7 @@ impl Calc {
     fn prompt_press(&mut self, label: String, mut input: String, kind: PromptKind, code: u32) {
         if code == 66 {
             self.shift = false; self.alpha = false;
-            // EQN Coefficient Editor: AC clears all coefficients
-            // to zero and stays in the editor (manual).
-            if matches!(kind, PromptKind::EqnCoeff) {
-                self.eqn_coeffs.clear();
-                self.screen = Screen::Prompt {
-                    label: eqn_label(self.eqn_kind, 0),
-                    input: String::new(),
-                    kind: PromptKind::EqnCoeff,
-                };
-            } else {
-                self.screen = Screen::Expr;
-            }
+            self.screen = Screen::Expr;
             return;
         }
         // SHIFT / ALPHA arm the next key, as on the expression screen;
@@ -2893,17 +3155,6 @@ impl Calc {
         self.shift = false; self.alpha = false;
         // equals: commit
         match kind {
-            PromptKind::EqnCoeff => {
-                let v = if input.is_empty() { 0.0 } else { match self.evaluate(&input) { Ok(v) => v.re, Err(e) => { self.screen = Screen::Error(e); return; } } };
-                self.eqn_coeffs.push(v);
-                let need = eqn_count(self.eqn_kind);
-                if self.eqn_coeffs.len() >= need {
-                    self.solve_eqn();
-                } else {
-                    let label = eqn_label(self.eqn_kind, self.eqn_coeffs.len());
-                    self.screen = Screen::Prompt { label, input: String::new(), kind: PromptKind::EqnCoeff };
-                }
-            }
             PromptKind::TableFunc(which) => {
                 // An empty f(X)= has nothing to tabulate: stay on the
                 // prompt. An empty g(X)= means f(x) only.
@@ -3421,6 +3672,19 @@ impl Calc {
                 }
             }
         }
+        // Coefficient Editor cursor: invert the cursor cell.
+        if matches!(self.screen, Screen::EqnEditor) {
+            let (_, row, col, width) = self.eqn_layout();
+            if row < 4 {
+                for dx in 0..width * 6 - 1 {
+                    let x = col * 6 + dx;
+                    if x >= 96 { break; }
+                    for y in row * 8..row * 8 + 7 {
+                        screen[(y + 1) * 16 + x / 8] ^= 0x80 >> (x % 8);
+                    }
+                }
+            }
+        }
         // Grid editor cursor: invert the cursor cell's rectangle
         // (its aligned column span on its grid row).
         if let Screen::Editor(kind) = self.screen {
@@ -3553,6 +3817,7 @@ impl Calc {
                 lines
             }
             Screen::Editor(kind) => self.editor_layout(*kind).0,
+            Screen::EqnEditor => self.eqn_layout().0,
             Screen::Prompt { label, input, kind } => {
                 // Start?/End?/Step? show their default value until
                 // something is typed over it.
@@ -3796,6 +4061,27 @@ fn rat_approx(x: f64) -> Option<Rat> {
         v = 1.0 / frac;
     }
     None
+}
+/// The rational a stored value *is*, as opposed to one it is
+/// merely close to. Stored values carry 15 decimal digits, so
+/// 1/3 stored from a fraction result sits within that rounding
+/// of 1/3 and qualifies; 0.3333333333 typed as a decimal is
+/// 3×10^-11 away and does not, and neither does √2 or π (their
+/// convergents are far outside the bound at any denominator the
+/// exact display could show).
+fn rat_exact_f64(x: f64) -> Option<Rat> {
+    if !x.is_finite() { return None; }
+    if x == 0.0 { return Some(Rat { n: 0, d: 1 }); }
+    let rat = rat_approx(x)?;
+    if rat.d > 10_000 { return None; }
+    let diff = (rat.n as f64 / rat.d as f64 - x).abs();
+    if diff <= 1e-12 * x.abs().max(1.0) { Some(rat) } else { None }
+}
+fn exact_of_cx(c: Cx) -> Option<ExactCx> {
+    Some(ExactCx {
+        re: Exact::rat(rat_exact_f64(c.re)?),
+        im: Exact::rat(rat_exact_f64(c.im)?),
+    })
 }
 fn rat_text(r: Rat) -> String {
     if r.d == 1 { format!("{}", r.n) } else { format!("{}/{}", r.n, r.d) }
@@ -4917,14 +5203,68 @@ mod cmplx_key_tests {
 
     #[test]
     fn eqn_editor_ac_and_solution_return() {
-        // MODE 5 EQN, 3 quadratic, a=1, AC clears back to a=.
-        let mut c = keys(&[71, 17, 32, 0, 96, 66]);
-        assert_eq!(c.display_lines()[0], "a=");
-        // Solve x²-3x+2, then = on the solution returns to editor.
+        // MODE 5 EQN, 3 quadratic: the Coefficient Editor grid
+        // shows a b c over the coefficient row, all zero.
+        let mut c = keys(&[71, 17, 32]);
+        assert_eq!(c.display_lines(), ["  a   b   c", "  0   0   0"]);
+        // a=1, then AC inside the editor clears all coefficients
+        // to zero and stays in the editor.
+        for k in [0, 96, 66] { c.press(k); }
+        assert_eq!(c.display_lines(), ["  a   b   c", "  0   0   0"]);
+        assert_eq!(c.eqn_pos, 0);
+        // Solve x²-3x+2, then = on the solution returns to the
+        // editor with the coefficients intact for re-editing.
         for k in [0, 96, 4, 32, 96, 16, 96] { c.press(k); }
         assert!(c.result_text().contains("X1=2"), "{}", c.result_text());
         c.press(96);
-        assert_eq!(c.display_lines()[0], "a=");
+        assert_eq!(c.display_lines(), ["  a   b   c", "  1  -3   2"]);
+        assert_eq!(c.eqn_pos, 0);
+        // AC on a solution also returns with coefficients intact;
+        // only AC inside the editor clears them.
+        for k in [96, 96, 96] { c.press(k); } // traverse and re-solve
+        assert!(c.result_text().contains("X1=2"), "{}", c.result_text());
+        c.press(66);
+        assert_eq!(c.display_lines(), ["  a   b   c", "  1  -3   2"]);
+        c.press(66);
+        assert_eq!(c.display_lines(), ["  a   b   c", "  0   0   0"]);
+    }
+
+    #[test]
+    fn eqn_editor_arrows_type_replaces_and_resolves() {
+        // x²-3x+2, back to the editor, arrow to b, type -5
+        // (replaces -3, does not append), = advances to c,
+        // = solves x²-5x+2.
+        let mut c = keys(&[71, 17, 32, 0, 96, 4, 32, 96, 16, 96, 96]);
+        for k in [55, 4, 17] { c.press(k); } // right, (-), 5
+        assert_eq!(c.display_lines()[1], "  1  -5   2");
+        for k in [96, 96] { c.press(k); }
+        assert!(c.result_text().contains("X1=(5+√17)/2"), "{}", c.result_text());
+        // Arrows commit a typed cell and clamp at the grid edges:
+        // 2-var system, type a1=2, down to a2, left clamps in
+        // reading order, up returns to a1 with the value kept.
+        let mut c = keys(&[71, 17, 0, 16, 54]);
+        assert_eq!(c.eqn_coeffs[0], 2.0);
+        assert_eq!(c.eqn_pos, 3);
+        for k in [38, 38, 38, 38] { c.press(k); }
+        assert_eq!(c.eqn_pos, 0);
+        for k in [39, 54] { c.press(k); }
+        assert_eq!(c.eqn_pos, 3);
+        // DEL with nothing typed clears the cursor coefficient.
+        for k in [39, 50] { c.press(k); }
+        assert_eq!(c.eqn_coeffs[0], 0.0);
+    }
+
+    #[test]
+    fn eqn_editor_error_returns_to_grid() {
+        // A coefficient that does not evaluate: error screen,
+        // Goto keeps the typed input, AC cancels it; either way
+        // the grid and its coefficients survive.
+        let mut c = keys(&[71, 17, 32, 0, 65, 100, 96]); // a = 1/0
+        assert_eq!(c.result_text(), "Math ERROR");
+        c.press(38); // Goto
+        assert_eq!(c.display_lines()[1], "1÷0   0   0");
+        for k in [50, 50, 50, 0, 96, 4, 32, 96, 16, 96] { c.press(k); }
+        assert!(c.result_text().contains("X1=2"), "{}", c.result_text());
     }
 
     #[test]

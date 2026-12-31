@@ -657,6 +657,54 @@ const CASES: &[(&str, &str, &str)] = &[
     // BCD rounding (promoted from KNOWN_GAPS in round 4)
     ("fix0 half up", "S:MODE 6 0 2 . 5 =", "3"),
     ("sci mantissa carry", "S:MODE 7 2 9 9 9 9 =", "1.00×10^4"),
+    // ── Round 5: EQN Coefficient Editor + exact forms ─────────
+    // Exact: fractional powers of rationals (promoted from
+    // KNOWN_GAPS), surd rationalisation, cube/nth roots.
+    ("neg frac power exact", "8 pow NEG ( 2 frac 3 ) =", "1/4"),
+    ("frac power exact", "8 pow ( 2 frac 3 ) =", "4"),
+    ("neg cube root power", "2 7 pow NEG ( 1 frac 3 ) =", "1/3"),
+    ("frac base frac power", "( 2 7 frac 8 ) pow ( 2 frac 3 ) =", "9/4"),
+    ("sqrt half rationalised", "sqrt 1 frac 2 ) =", "√2/2"),
+    ("sqrt 8/9 rationalised", "sqrt 8 frac 9 ) =", "2√2/3"),
+    ("half power half", "( 1 frac 2 ) pow ( 1 frac 2 ) =", "√2/2"),
+    ("half power 8/9", "( 8 frac 9 ) pow ( 1 frac 2 ) =", "2√2/3"),
+    ("cbrt fraction", "S:sqrt 2 7 frac 8 ) =", "3/2"),
+    ("4th root16", "4 S:pow 1 6 =", "2"),
+    ("frac power decimal fallback", "2 pow ( 1 frac 3 ) =", "1.25992105"),
+    // Exact: variables/Ans that hold an exact rational keep the
+    // exact form (promoted from KNOWN_GAPS); a typed decimal
+    // close to a fraction is not promoted to one.
+    ("var exact form", "A:A + sin 3 0 ) =", "1/2"),
+    ("stored frac var exact", "1 frac 3 = S:RCL A AC A:A + 1 frac 6 =", "1/2"),
+    ("ans exact form", "1 frac 2 = AC Ans + 1 frac 3 =", "5/6"),
+    ("decimal var not promoted",
+     "0 . 3 3 3 3 3 3 3 3 3 3 = S:RCL A AC A:A + sin 3 0 ) =",
+     "0.8333333333"),
+    // Exact: Gra inverse trig is decimal unless whole grads.
+    ("gra asin half decimal", "S:MODE 5 S:sin 0 . 5 ) =", "33.33333333"),
+    ("gra atan1 exact", "S:MODE 5 S:tan 1 ) =", "50"),
+    ("gra atan sqrt3 decimal", "S:MODE 5 S:tan sqrt 3 ) ) =", "66.66666667"),
+    // EQN editor: AC/= on a solution returns to the grid with
+    // coefficients intact; arrows move, typing replaces, =
+    // advances and solves from the last coefficient.
+    ("eqn reedit b after solution",
+     "MODE 5 3 1 = NEG 3 = 2 = = right NEG 5 = =",
+     "X1=(5+√17)/2\nX2=(5-√17)/2\nX-Value Minimum=\n5/2\nY-Value Minimum=\n-17/4"),
+    ("eqn reedit c after ac",
+     "MODE 5 3 1 = NEG 3 = 2 = AC right right 0 =",
+     "X1=3\nX2=0\nX-Value Minimum=\n3/2\nY-Value Minimum=\n-9/4"),
+    ("eqn reedit linear down arrow",
+     "MODE 5 1 1 = 1 = 3 = 1 = NEG 1 = 1 = = down 2 = = =",
+     "X=4/3\nY=5/3"),
+    ("eqn editor ac clears",
+     "MODE 5 3 1 = NEG 3 = AC 1 = NEG 2 = 1 =",
+     "X=1\nX-Value Minimum=\n1\nY-Value Minimum=\n0"),
+    ("eqn type replaces cell",
+     "MODE 5 3 1 = NEG 3 = 2 = = right NEG 4 = =",
+     "X1=2+√2\nX2=2-√2\nX-Value Minimum=\n2\nY-Value Minimum=\n-2"),
+    ("eqn editor empty equals keeps",
+     "MODE 5 3 1 = NEG 3 = 2 = = = = =",
+     "X1=2\nX2=1\nX-Value Minimum=\n3/2\nY-Value Minimum=\n-1/4"),
 ];
 
 /// Known parity gaps not yet in the corpus (see PARITY.md for the
@@ -664,8 +712,8 @@ const CASES: &[(&str, &str, &str)] = &[
 /// into CASES in the same commit: (name, keys, manual result, gap).
 #[allow(dead_code)]
 const KNOWN_GAPS: &[(&str, &str, &str, &str)] = &[
-    ("neg frac power exact", "8 pow NEG ( 2 frac 3 ) =", "1/4", "exact-form engine"),
-    ("var exact form", "A:A + sin 3 0 ) =", "1/2", "exact-form engine"),
+    // Both round-4 entries (negative fractional powers, variable
+    // exact form) were promoted into CASES in round 5.
 ];
 
 #[test]
