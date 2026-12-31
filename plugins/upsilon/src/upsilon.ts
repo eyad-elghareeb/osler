@@ -283,11 +283,15 @@ const KEYS: Array<[number, number, number, number, number]> = [
  * in `buildSimulatorDocument`, not taken from any upstream artwork.
  */
 const LEGENDS: Record<number, [string, string, string]> = {
-  0: ["◁", "", ""], 1: ["△", "", ""], 2: ["▽", "", ""], 3: ["▷", "", ""],
-  4: ["OK", "", ""], 5: ["↩", "", ""], 6: ["⌂", "", ""], 7: ["⏻", "", ""],
+  0: ['<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5 L8 12 L15 19 Z"/></svg>', "", ""], 1: ['<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 16 L12 8 L19 16 Z"/></svg>', "", ""],
+  2: ['<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8 L12 16 L19 8 Z"/></svg>', "", ""], 3: ['<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5 L16 12 L9 19 Z"/></svg>', "", ""],
+  4: ["OK", "", ""], 5: ['<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6 L4 11 L9 16"/><path d="M4 11 H15 a5 5 0 0 1 0 10 h-3"/></svg>', "", ""],
+  6: ['<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11 L12 4 L20 11"/><path d="M6.5 9.5 V20 H17.5 V9.5"/><path d="M10 20 v-5 h4 v5"/></svg>', "", ""],
+  7: ['<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 v8"/><path d="M6.3 6.5 a8 8 0 1 0 11.4 0"/></svg>', "", ""],
   12: ["shift", "", ""], 13: ["alpha", "ALPHA", ""],
   14: ["x,n,t", "cut", ":"], 15: ["var", "copy", ";"],
-  16: ["❏", "paste", '"'], 17: ["⌫", "clear", "%"],
+  16: ['<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9 5 a3 3 0 0 1 6 0"/></svg>', "paste", '"'],
+  17: ['<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5 H20 a1 1 0 0 1 1 1 v12 a1 1 0 0 1 -1 1 H9 L3 12 Z"/><path d="m12 9 6 6 M18 9 l-6 6"/></svg>', "clear", "%"],
   18: ["eˣ", "[", "A"], 19: ["ln", "]", "B"], 20: ["log", "{", "C"],
   21: ["i", "}", "D"], 22: [",", "−", "E"], 23: ["xʸ", "→", "F"],
   24: ["sin", "asin", "G"], 25: ["cos", "acos", "H"],
@@ -315,8 +319,8 @@ const LEGENDS: Record<number, [string, string, string]> = {
 export function buildSimulatorDocument(pkg: SimulatorPackage, language: string): string {
   const spans = KEYS.map(([key, left, top, width, height]) => {
     const [main, shift, alpha] = LEGENDS[key] ?? ["", "", ""];
-    const cls = key === 12 ? "key shiftkey" : key <= 3 ? "key dpad" : key === 6 ? "key home" : key === 7 ? "key power"
-      : key <= 5 ? "key round" : key >= 30 ? "key big" : "key";
+    const cls = key === 12 ? "key shiftkey" : key === 13 ? "key alphakey" : key <= 3 ? "key dpad" : key === 6 ? "key home" : key === 7 ? "key power"
+      : key <= 5 ? "key round" : key >= 50 ? "key big wide" : key >= 30 ? "key big" : "key";
     return `<span data-key="${key}" class="${cls}" style="left:${left}%;top:${top}%;width:${width}%;height:${height}%">`
       + (shift ? `<i>${shift}</i>` : "")
       + (alpha ? `<u>${alpha}</u>` : "")
@@ -326,29 +330,37 @@ export function buildSimulatorDocument(pkg: SimulatorPackage, language: string):
   return `<!DOCTYPE html><html lang="${language}"><head><meta charset="utf-8">`
     + `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; media-src data: blob:; worker-src blob:; connect-src data:; font-src data:; base-uri 'none'; form-action 'none'">`
     + `<meta name="viewport" content="width=device-width, initial-scale=1">`
-    + `<style>html,body{margin:0;padding:0;height:100%;background:transparent;overflow:hidden}
-.calc{position:relative;width:100%;height:100%;container-type:size;background:#fff;border-radius:3.6cqw;box-shadow:inset 0 0 0 .5cqw #c9c9c9;font-family:"Nunito","Quicksand","Segoe UI",system-ui,sans-serif;color:#333}
-.bezel{position:absolute;left:11.4%;top:5.85%;width:77.2%;height:31.95%;border-radius:4.2cqw;background:#e7e7e7}
-.calc canvas{position:absolute;left:16.55%;top:8.60%;width:66.90%;height:26.22%;outline:none;image-rendering:pixelated;background:#212121;box-shadow:0 0 0 .7cqw #212121;border-radius:.5cqw}
-.dpadbg{position:absolute;left:11.47%;top:39.91%;width:24.31%;height:12.62%;background:#e7e7e7;clip-path:polygon(34.7% 0,65.3% 0,65.3% 34.6%,100% 34.6%,100% 65.4%,65.3% 65.4%,65.3% 100%,34.7% 100%,34.7% 65.4%,0 65.4%,0 34.6%,34.7% 34.6%);filter:drop-shadow(0 0 .45cqw #cfcfcf)}
-.calc .key{position:absolute;display:block;border-radius:999px;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;background:#e7e7e7;box-shadow:inset 0 0 0 .55cqw #d6d6d6}
-.calc .key:active{background:#d9d9d9}
-.calc .key b{position:absolute;left:0;right:0;bottom:10%;text-align:center;font-size:3.55cqw;font-weight:700;line-height:1}
-.calc .key i{position:absolute;left:13%;top:11%;font-size:2.15cqw;font-style:normal;font-weight:700;color:#6f9fd0;line-height:1}
-.calc .key u{position:absolute;right:11%;top:11%;font-size:2.15cqw;font-weight:700;text-decoration:none;color:#8c8c8c;line-height:1}
-.calc .shiftkey b{color:#6f9fd0}
-.calc .dpad{background:transparent;box-shadow:none;border-radius:3cqw}
+    + `<style>html,body{margin:0;padding:0;height:100%;background:#c2c2c2;overflow:hidden}
+.calc{position:relative;width:100%;height:100%;container-type:size;background:#c2c2c2;font-family:"Nunito","Quicksand","Segoe UI",system-ui,sans-serif;color:#333}
+.body{position:absolute;left:3.3%;right:3.3%;top:.65%;bottom:.65%;background:#fff;border-radius:4.6cqw;box-shadow:inset 0 0 0 .38cqw #b9b9b9,0 .4cqw 1.2cqw rgba(0,0,0,.18)}
+.bezel{position:absolute;left:11.3%;top:5.8%;width:77.4%;height:32%;border-radius:5cqw;background:#e9e9e9}
+.calc canvas{position:absolute;left:16.55%;top:8.60%;width:66.90%;height:26.22%;outline:none;image-rendering:pixelated;background:#212121;box-shadow:0 0 0 .48cqw #2b2b2b;border-radius:.9cqw}
+.dpadbg{position:absolute;left:11.47%;top:39.91%;width:24.31%;height:12.62%}
+.calc .key{position:absolute;display:block;border-radius:999px;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;background:#e2e2e2;box-shadow:inset 0 0 0 .62cqw #d1d1d1}
+.calc .key:active{background:#d3d3d3}
+.calc .key b{position:absolute;left:0;right:0;bottom:9%;text-align:center;font-size:3.85cqw;font-weight:800;line-height:1}
+.calc .key b svg{height:4.6cqw;width:auto;vertical-align:top}
+.calc .key i{position:absolute;left:12%;top:10%;font-size:2.45cqw;font-style:normal;font-weight:800;color:#6b9bd1;line-height:1}
+.calc .key u{position:absolute;right:10%;top:10%;font-size:2.45cqw;font-weight:800;text-decoration:none;color:#8a8a8a;line-height:1}
+.calc .shiftkey b{color:#6b9bd1;font-size:3.9cqw}
+.calc .alphakey i{left:50%;transform:translateX(-50%);font-size:2.1cqw}
+.calc .dpad{background:transparent;box-shadow:none;border-radius:3cqw;color:#333}
 .calc .dpad:active{background:rgba(0,0,0,.08)}
-.calc .dpad b{bottom:auto;top:50%;transform:translateY(-50%);font-size:3.4cqw;font-weight:800;color:#333}
-.calc .home{background:#7da2ce;box-shadow:inset 0 0 0 .6cqw #4a76b0}
-.calc .home b{bottom:auto;top:50%;transform:translateY(-50%);color:#fff;font-size:4.8cqw}
-.calc .power{background:#303030;box-shadow:inset 0 0 0 .6cqw #000}
-.calc .power b{bottom:auto;top:50%;transform:translateY(-50%);color:#fff;font-size:4.6cqw}
+.calc .dpad b{bottom:auto;top:50%;transform:translateY(-50%)}
+.calc .dpad b svg{height:4.4cqw}
+.calc .home{background:#7da2ce;box-shadow:inset 0 0 0 .78cqw #4172aa;color:#fff}
+.calc .home b,.calc .power b{bottom:auto;top:50%;transform:translateY(-50%)}
+.calc .home b svg{height:6.2cqw}
+.calc .power{background:#303030;box-shadow:inset 0 0 0 .78cqw #000;color:#fff}
+.calc .power b svg{height:5.8cqw}
 .calc .round{border-radius:50%}
-.calc .round b{bottom:auto;top:50%;transform:translateY(-50%);font-size:4cqw}
-.calc .big b{font-size:5cqw;bottom:14%}
+.calc .round b{bottom:auto;top:50%;transform:translateY(-50%);font-size:4.5cqw}
+.calc .round b svg{height:5.4cqw}
+.calc .big b{font-size:6cqw;bottom:11%}
+.calc .big.wide b{font-size:5.1cqw;bottom:16%}
 </style></head><body>`
-    + `<div class="calc"><div class="bezel"></div><div class="dpadbg"></div>`
+    + `<div class="calc"><div class="body"></div><div class="bezel"></div>`
+    + `<svg class="dpadbg" viewBox="0 0 282 280"><rect x="98" y="4" width="86" height="272" rx="43" fill="#e2e2e2" stroke="#d1d1d1" stroke-width="7"/><rect x="4" y="97" width="274" height="86" rx="43" fill="#e2e2e2" stroke="#d1d1d1" stroke-width="7"/><rect x="102" y="8" width="78" height="264" rx="39" fill="#e2e2e2"/><rect x="8" y="101" width="266" height="78" rx="39" fill="#e2e2e2"/></svg>`
     + `<canvas tabindex="1" width="320" height="240"></canvas>${spans}</div>`
     + `<script>${epsilon}</script>`
     + `<script>(function(){`
