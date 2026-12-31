@@ -6,7 +6,9 @@ use crate::ineq_dist::{binomial_cd, binomial_pd, inverse_normal, normal_cd, norm
     poisson_cd, poisson_pd, solve_inequality, Rel};
 use crate::font::glyph;
 use crate::mathio::{template_slots, Slot, SlotKind};
-use crate::stat::{regress, summarize, StatRow, StatType};
+use crate::stat::{
+    normal_p, normal_q, normal_r, normalized_variate, regress, summarize, StatRow, StatType,
+};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode { Comp, Cmplx, Stat, BaseN, Eqn, Matrix, Table, Vector, Verify, Ineq, Dist }
@@ -36,7 +38,7 @@ enum Screen {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum EditorKind { Matrix, Vector }
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupTable, SetupFix, SetupSci, SetupNorm, SetupCmplx, CmplxMenu, Clr, Const, Conv, StatType, StatMenu, StatMenuEditor, StatEdit, StatSum, StatVar, StatReg, StatMinMax, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType, VerifyRel, VerifyOp }
+enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupTable, SetupFix, SetupSci, SetupNorm, SetupCmplx, CmplxMenu, Clr, Const, Conv, StatType, StatMenu, StatMenuEditor, StatEdit, StatSum, StatVar, StatReg, StatMinMax, StatDistr, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType, VerifyRel, VerifyOp }
 /// Which form of the current result is on display; S⇔D cycles through
 /// the forms that exist for the value (exact, recurring, decimal).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -472,43 +474,96 @@ impl Calc {
     }
     /// Expand STAT tokens inserted from the SHIFT+1 menus into numbers.
     ///
-    /// Sum/Var/MinMax/Reg tokens (Σx, x̄, σx, minX, RegA, r, n, ...)
-    /// stand for the corresponding statistic of the entered data.
-    /// RegA/RegB/RegC are spelled out internally so they cannot be
-    /// confused with variables A/B/C, which the calculator also keeps
-    /// distinct. ŷ and x̂ (x̂1/x̂2 for quadratic) are postfix estimates:
-    /// `20ŷ` is the estimated y at x=20, `21x̂` the estimated x at y=21.
+    /// Sum/Var/MinMax/Reg tokens (Σx, x̄, σx, minX, Q1, med, RegA,
+    /// r, n, ...) stand for the corresponding statistic of the
+    /// entered data. RegA/RegB/RegC are spelled out internally so
+    /// they cannot be confused with variables A/B/C, which the
+    /// calculator also keeps distinct. ŷ and x̂ (x̂1/x̂2 for
+    /// quadratic) are postfix estimates: `20ŷ` is the estimated y
+    /// at x=20, `21x̂` the estimated x at y=21. The 1-VAR Distr
+    /// items are P(/Q(/R( (standard-normal probabilities of their
+    /// argument) and the postfix ▶t (`3▶t` is the normalised
+    /// variate of x=3); they exist only while 1-VAR is selected.
     fn expand_stat(&self, text: &str) -> Result<String, String> {
-        const POSTFIX: [&str; 8] = ["x\u{302}1", "x\u{302}2", "xhat1", "xhat2", "x\u{302}", "xhat", "ŷ", "yhat"];
-        const TOKENS: [&str; 17] = [
-            "Σx²", "Σy²", "Σxy", "Σx", "Σy", "minX", "maxX", "minY", "maxY",
-            "RegA", "RegB", "RegC", "σx", "σy", "x\u{304}", "y\u{304}", "sx",
+        const POSTFIX: [&str; 9] = [
+            "x\u{302}1", "x\u{302}2", "xhat1", "xhat2", "x\u{302}", "xhat",
+            "ŷ", "yhat", "▶t",
         ];
+        const TOKENS: [&str; 23] = [
+            "Σx²y", "Σx²", "Σx³", "Σx⁴", "Σy²", "Σxy", "Σx", "Σy", "minX",
+            "maxX", "minY", "maxY", "RegA", "RegB", "RegC", "σx", "σy",
+            "x\u{304}", "y\u{304}", "sx", "Q1", "med", "Q3",
+        ];
+        const DISTR: [&str; 3] = ["P(", "Q(", "R("];
+        let distr_at = |s: &str| -> Option<(usize, &'static str)> {
+            DISTR
+                .iter()
+                .filter_map(|t| {
+                    s.match_indices(t)
+                        .find(|(i, _)| {
+                            // Not the tail of a longer name (Pol(, ...).
+                            *i == 0
+                                || !s[..*i].chars().last().unwrap().is_alphabetic()
+                        })
+                        .map(|(i, _)| (i, *t))
+                })
+                .min_by_key(|(i, _)| *i)
+        };
         let has_postfix = POSTFIX.iter().any(|t| text.contains(t));
         let has_token = TOKENS.iter().any(|t| text.contains(t))
             || text.contains("sy")
+            || distr_at(text).is_some()
             || standalone_token(text, "n")
             || standalone_token(text, "r");
         if !has_postfix && !has_token {
             return Ok(text.to_string());
         }
         let rows = self.stat_data_rows();
+        let paired = self.stat_kind.is_paired();
         let mut s = text.to_string();
-        // Postfix estimates first: their operand may itself be a token.
+        // Distr functions first: their argument may itself hold a
+        // token, a ▶t, or Ans (the manual's P(Ans) example), all of
+        // which the recursive evaluate expands.
+        while let Some((pos, token)) = distr_at(&s) {
+            if paired || self.mode != Mode::Stat {
+                return Err("Syntax ERROR".into());
+            }
+            let open = pos + token.len() - 1;
+            let close = matching_paren(&s, open).ok_or("Syntax ERROR")?;
+            let arg = self.evaluate(&s[open + 1..close])?.re;
+            if !arg.is_finite() {
+                return Err("Math ERROR".into());
+            }
+            let value = match token {
+                "P(" => normal_p(arg),
+                "Q(" => normal_q(arg),
+                _ => normal_r(arg),
+            };
+            s.replace_range(pos..=close, &format!("({:.15E})", value));
+        }
+        // Postfix estimates / ▶t next: their operand may be a token.
         loop {
-            let found = POSTFIX.iter()
+            let found = POSTFIX
+                .iter()
                 .filter_map(|t| s.find(t).map(|i| (i, *t)))
                 .min_by_key(|(i, t)| (*i, std::cmp::Reverse(t.len())));
             let Some((pos, token)) = found else { break };
             let start = postfix_operand_start(&s, pos).ok_or("Syntax ERROR")?;
             let operand = self.evaluate(&s[start..pos])?.re;
-            let reg = regress(self.stat_kind, &rows)?;
-            let value = if token.starts_with('ŷ') || token.starts_with("yhat") {
-                reg.estimate_y(operand)?
-            } else if token.ends_with('2') {
-                reg.estimate_x(operand)?.1
+            let value = if token == "▶t" {
+                if self.mode != Mode::Stat {
+                    return Err("Syntax ERROR".into());
+                }
+                normalized_variate(self.stat_kind, &rows, operand)?
             } else {
-                reg.estimate_x(operand)?.0
+                let reg = regress(self.stat_kind, &rows)?;
+                if token.starts_with('ŷ') || token.starts_with("yhat") {
+                    reg.estimate_y(operand)?
+                } else if token.ends_with('2') {
+                    reg.estimate_x(operand)?.1
+                } else {
+                    reg.estimate_x(operand)?.0
+                }
             };
             s.replace_range(start..pos + token.len(), &format!("({:.15E})", value));
         }
@@ -517,7 +572,6 @@ impl Calc {
             return Ok(s);
         }
         let summary = summarize(self.stat_kind, &rows)?;
-        let paired = self.stat_kind.is_paired();
         let reg = if paired { Some(regress(self.stat_kind, &rows)) } else { None };
         let reg_value = |pick: &dyn Fn(&crate::stat::Regression) -> Option<f64>| -> Result<f64, String> {
             match &reg {
@@ -526,25 +580,47 @@ impl Calc {
                 None => Err("Math ERROR".into()),
             }
         };
-        // Longest / most specific tokens first so Σx² wins over Σx and
-        // sx wins over a bare s. `sy` is handled with the same table.
-        let values: [(&str, Result<f64, String>); 18] = [
+        let paired_only = |v: f64| {
+            if paired && v.is_finite() {
+                Ok(v)
+            } else {
+                Err("Math ERROR".to_string())
+            }
+        };
+        let one_var_only = |v: Option<f64>| {
+            if paired {
+                Err("Math ERROR".to_string())
+            } else {
+                v.ok_or_else(|| "Math ERROR".to_string())
+            }
+        };
+        // Longest / most specific tokens first so Σx²y wins over Σx²,
+        // Σx² over Σx, and sx over a bare s. `sy` shares the table.
+        // Σx³/Σx²y/Σx⁴ and the y-figures are paired-only Sum items;
+        // Q1/med/Q3 are 1-VAR-only MinMax items (manual asterisks).
+        let values: [(&str, Result<f64, String>); 24] = [
+            ("Σx²y", paired_only(summary.sum_x2y)),
             ("Σx²", Ok(summary.sum_x2)),
-            ("Σy²", if paired { Ok(summary.sum_y2) } else { Err("Math ERROR".into()) }),
-            ("Σxy", if paired { Ok(summary.sum_xy) } else { Err("Math ERROR".into()) }),
+            ("Σx³", paired_only(summary.sum_x3)),
+            ("Σx⁴", paired_only(summary.sum_x4)),
+            ("Σy²", paired_only(summary.sum_y2)),
+            ("Σxy", paired_only(summary.sum_xy)),
             ("Σx", Ok(summary.sum_x)),
-            ("Σy", if paired { Ok(summary.sum_y) } else { Err("Math ERROR".into()) }),
+            ("Σy", paired_only(summary.sum_y)),
             ("minX", Ok(summary.min_x)),
             ("maxX", Ok(summary.max_x)),
-            ("minY", if paired { Ok(summary.min_y) } else { Err("Math ERROR".into()) }),
-            ("maxY", if paired { Ok(summary.max_y) } else { Err("Math ERROR".into()) }),
+            ("minY", paired_only(summary.min_y)),
+            ("maxY", paired_only(summary.max_y)),
+            ("Q1", one_var_only(summary.q1)),
+            ("med", one_var_only(summary.med)),
+            ("Q3", one_var_only(summary.q3)),
             ("RegA", reg_value(&|r| Some(r.a))),
             ("RegB", reg_value(&|r| Some(r.b))),
             ("RegC", reg_value(&|r| r.c)),
             ("σx", Ok(summary.sigma_x)),
-            ("σy", if paired { Ok(summary.sigma_y) } else { Err("Math ERROR".into()) }),
+            ("σy", paired_only(summary.sigma_y)),
             ("x\u{304}", Ok(summary.mean_x)),
-            ("y\u{304}", if paired { Ok(summary.mean_y) } else { Err("Math ERROR".into()) }),
+            ("y\u{304}", paired_only(summary.mean_y)),
             ("sx", summary.s_x.ok_or_else(|| "Math ERROR".to_string())),
             ("sy", if paired { summary.s_y.ok_or_else(|| "Math ERROR".to_string()) } else { Err("Math ERROR".into()) }),
         ];
@@ -648,9 +724,10 @@ impl Calc {
         "×10^", "^(1/", "√[", "10^", "e^", "MatAns", "VctAns", "MatA",
         "MatB", "MatC", "VctA", "VctB", "VctC", "PreAns", "Ans",
         "Ran#", "nPr", "nCr", "hyp", " and ", " or ", " xor ", " xnor ",
-        "Σx²", "Σy²", "Σxy", "Σx", "Σy", "minX", "maxX", "minY",
-        "maxY", "RegA", "RegB", "RegC", "σx", "σy", "x\u{304}",
-        "y\u{304}", "x\u{302}1", "x\u{302}2", "x\u{302}", "sx", "sy",
+        "Σx²y", "Σx²", "Σx³", "Σx⁴", "Σy²", "Σxy", "Σx", "Σy", "minX",
+        "maxX", "minY", "maxY", "RegA", "RegB", "RegC", "σx", "σy",
+        "x\u{304}", "y\u{304}", "x\u{302}1", "x\u{302}2", "x\u{302}",
+        "sx", "sy", "Q1", "med", "Q3", "P(", "Q(", "R(", "▶t",
     ];
     /// DEL additionally removes a whole `^-1` (the x⁻¹ key) instead
     /// of leaving a dangling `^` behind.
@@ -711,7 +788,8 @@ impl Calc {
             // anything else starts a fresh expression.
             let op_start = text.chars().next().map_or(false, |c| "+-×÷^!%²³·∠".contains(c))
                 || [" and ", " or ", " xor ", " xnor "].iter().any(|op| text.starts_with(op))
-                || text.starts_with('ŷ') || text.starts_with("x\u{302}");
+                || text.starts_with('ŷ') || text.starts_with("x\u{302}")
+                || text.starts_with("▶t");
             let wraps = (matches!(text, "det(" | "Trn(" | "Abs(")
                     && !matches!(self.result, Some(Value::Scalar(_))))
                 || (text == "Angle("
@@ -1843,25 +1921,25 @@ impl Calc {
         };
     }
     /// SHIFT+1 on the STAT calculation screen (after AC leaves the
-    /// editor). Paired types offer Reg; 1-VAR offers MinMax in its
-    /// place (the calculator's Distr submenu is a separate feature
-    /// and is not shown until it exists).
+    /// editor), manual numbering: 1:Type 2:Data 3:Sum 4:Var, then
+    /// 5:Reg for paired types or 5:Distr (normal distribution) for
+    /// 1-VAR, and 6:MinMax for both.
     fn open_stat_menu(&mut self) {
         let items = if self.stat_kind.is_paired() {
             vec!["1:Type".into(),"2:Data".into(),"3:Sum".into(),"4:Var".into(),"5:Reg".into(),"6:MinMax".into()]
         } else {
-            vec!["1:Type".into(),"2:Data".into(),"3:Sum".into(),"4:Var".into(),"5:MinMax".into()]
+            vec!["1:Type".into(),"2:Data".into(),"3:Sum".into(),"4:Var".into(),"5:Distr".into(),"6:MinMax".into()]
         };
         self.screen = Screen::Menu { title: "STAT".into(), items, kind: MenuKind::StatMenu };
     }
     /// SHIFT+1 inside the editor: the same menu with 3:Edit (Ins /
-    /// Del-A) inserted, which shifts Sum/Var/MinMax/Reg up by one,
-    /// as in the manual's editor key operations.
+    /// Del-A) inserted, which shifts Sum/Var/MinMax and Reg/Distr
+    /// up by one, as in the manual's editor key operations.
     fn open_stat_menu_editor(&mut self) {
         let items = if self.stat_kind.is_paired() {
             vec!["1:Type".into(),"2:Data".into(),"3:Edit".into(),"4:Sum".into(),"5:Var".into(),"6:MinMax".into(),"7:Reg".into()]
         } else {
-            vec!["1:Type".into(),"2:Data".into(),"3:Edit".into(),"4:Sum".into(),"5:Var".into(),"6:MinMax".into()]
+            vec!["1:Type".into(),"2:Data".into(),"3:Edit".into(),"4:Sum".into(),"5:Var".into(),"6:MinMax".into(),"7:Distr".into()]
         };
         self.screen = Screen::Menu { title: "STAT".into(), items, kind: MenuKind::StatMenuEditor };
     }
@@ -1869,9 +1947,23 @@ impl Calc {
         let paired = self.stat_kind.is_paired();
         let (title, items, kind) = match which {
             "Sum" => {
-                let mut items = vec!["1:Σx²".into(), "2:Σx".into(), "3:n".into()];
-                if paired { items.extend(["4:Σy²".into(), "5:Σy".into(), "6:Σxy".into()]); }
+                // Manual Sum menu: Σx², Σx, then paired-only Σy²,
+                // Σy, Σxy, Σx³, Σx²y, Σx⁴. (n lives in Var, not
+                // Sum.) 1-VAR offers only the two x sums.
+                let mut items = vec!["1:Σx²".into(), "2:Σx".into()];
+                if paired {
+                    items.extend([
+                        "3:Σy²".into(), "4:Σy".into(), "5:Σxy".into(),
+                        "6:Σx³".into(), "7:Σx²y".into(), "8:Σx⁴".into(),
+                    ]);
+                }
                 ("Sum", items, MenuKind::StatSum)
+            }
+            "Distr" => {
+                let items = vec![
+                    "1:P(".into(), "2:Q(".into(), "3:R(".into(), "4:▶t".into(),
+                ];
+                ("Distr", items, MenuKind::StatDistr)
             }
             "Var" => {
                 let mut items = vec!["1:n".into(), "2:x\u{304}".into(), "3:σx".into(), "4:sx".into()];
@@ -1887,8 +1979,14 @@ impl Calc {
                 ("Reg", items, MenuKind::StatReg)
             }
             _ => {
+                // MinMax: minX, maxX, then paired minY/maxY or the
+                // 1-VAR quartiles Q1/med/Q3.
                 let mut items = vec!["1:minX".into(), "2:maxX".into()];
-                if paired { items.extend(["3:minY".into(), "4:maxY".into()]); }
+                if paired {
+                    items.extend(["3:minY".into(), "4:maxY".into()]);
+                } else {
+                    items.extend(["3:Q1".into(), "4:med".into(), "5:Q3".into()]);
+                }
                 ("MinMax", items, MenuKind::StatMinMax)
             }
         };
@@ -2243,7 +2341,7 @@ impl Calc {
             }
             MenuKind::StatMenu => {
                 // Calculation-screen numbering: 3:Sum 4:Var
-                // 5:Reg (paired) / 5:MinMax (1-VAR) 6:MinMax.
+                // 5:Reg (paired) / 5:Distr (1-VAR) 6:MinMax.
                 // 2:Data re-enters the editor with its data intact.
                 let paired = self.stat_kind.is_paired();
                 match digit {
@@ -2252,8 +2350,9 @@ impl Calc {
                     3 => self.open_stat_submenu("Sum"),
                     4 => self.open_stat_submenu("Var"),
                     5 if paired => self.open_stat_submenu("Reg"),
-                    5 | 6 => self.open_stat_submenu("MinMax"),
-                    _ => {}
+                    5 => self.open_stat_submenu("Distr"),
+                    6 => self.open_stat_submenu("MinMax"),
+                    _ => self.open_stat_menu(),
                 }
             }
             MenuKind::StatMenuEditor => {
@@ -2275,6 +2374,7 @@ impl Calc {
                     5 => { self.stat_return_editor = false; self.open_stat_submenu("Var"); }
                     6 => { self.stat_return_editor = false; self.open_stat_submenu("MinMax"); }
                     7 if paired => { self.stat_return_editor = false; self.open_stat_submenu("Reg"); }
+                    7 => { self.stat_return_editor = false; self.open_stat_submenu("Distr"); }
                     _ => self.open_stat_editor(),
                 }
             }
@@ -2302,18 +2402,35 @@ impl Calc {
                 _ => self.open_stat_editor(),
             },
             MenuKind::StatSum => {
+                // 1:Σx² 2:Σx; paired adds 3:Σy² 4:Σy 5:Σxy
+                // 6:Σx³ 7:Σx²y 8:Σx⁴. A digit the menu does not
+                // offer (3-8 in 1-VAR) leaves the menu open.
+                let paired = self.stat_kind.is_paired();
                 let token = match digit {
-                    1 => "Σx²", 2 => "Σx", 3 => "n",
-                    4 => "Σy²", 5 => "Σy", 6 => "Σxy",
-                    _ => return,
+                    1 => "Σx²", 2 => "Σx",
+                    3 if paired => "Σy²", 4 if paired => "Σy",
+                    5 if paired => "Σxy", 6 if paired => "Σx³",
+                    7 if paired => "Σx²y", 8 if paired => "Σx⁴",
+                    _ => { self.open_stat_submenu("Sum"); return; }
                 };
                 self.insert(token);
             }
             MenuKind::StatVar => {
+                let paired = self.stat_kind.is_paired();
                 let token = match digit {
                     1 => "n", 2 => "x\u{304}", 3 => "σx", 4 => "sx",
-                    5 => "y\u{304}", 6 => "σy", 7 => "sy",
-                    _ => return,
+                    5 if paired => "y\u{304}", 6 if paired => "σy",
+                    7 if paired => "sy",
+                    _ => { self.open_stat_submenu("Var"); return; }
+                };
+                self.insert(token);
+            }
+            MenuKind::StatDistr => {
+                // 1:P( 2:Q( 3:R( take an argument; 4:▶t is a
+                // postfix command on the value already typed.
+                let token = match digit {
+                    1 => "P(", 2 => "Q(", 3 => "R(", 4 => "▶t",
+                    _ => { self.open_stat_submenu("Distr"); return; }
                 };
                 self.insert(token);
             }
@@ -2325,21 +2442,25 @@ impl Calc {
                     match digit {
                         1 => "RegA", 2 => "RegB", 3 => "RegC",
                         4 => "x\u{302}1", 5 => "x\u{302}2", 6 => "ŷ",
-                        _ => return,
+                        _ => { self.open_stat_submenu("Reg"); return; }
                     }
                 } else {
                     match digit {
                         1 => "RegA", 2 => "RegB", 3 => "r",
                         4 => "x\u{302}", 5 => "ŷ",
-                        _ => return,
+                        _ => { self.open_stat_submenu("Reg"); return; }
                     }
                 };
                 self.insert(token);
             }
             MenuKind::StatMinMax => {
+                let paired = self.stat_kind.is_paired();
                 let token = match digit {
-                    1 => "minX", 2 => "maxX", 3 => "minY", 4 => "maxY",
-                    _ => return,
+                    1 => "minX", 2 => "maxX",
+                    3 if paired => "minY", 4 if paired => "maxY",
+                    3 if !paired => "Q1", 4 if !paired => "med",
+                    5 if !paired => "Q3",
+                    _ => { self.open_stat_submenu("MinMax"); return; }
                 };
                 self.insert(token);
             }
@@ -3111,6 +3232,9 @@ impl Calc {
                 format!("Σx={}", fmt(summary.sum_x)),
                 format!("Σy={}", fmt(summary.sum_y)),
                 format!("Σxy={}", fmt(summary.sum_xy)),
+                format!("Σx³={}", fmt(summary.sum_x3)),
+                format!("Σx²y={}", fmt(summary.sum_x2y)),
+                format!("Σx⁴={}", fmt(summary.sum_x4)),
                 format!("minX={}", fmt(summary.min_x)),
                 format!("maxX={}", fmt(summary.max_x)),
                 format!("minY={}", fmt(summary.min_y)),
@@ -3121,6 +3245,9 @@ impl Calc {
                 format!("Σx={}", fmt(summary.sum_x)),
                 format!("Σx²={}", fmt(summary.sum_x2)),
                 format!("minX={}", fmt(summary.min_x)),
+                format!("Q1={}", opt(summary.q1)),
+                format!("med={}", opt(summary.med)),
+                format!("Q3={}", opt(summary.q3)),
                 format!("maxX={}", fmt(summary.max_x)),
             ]);
         }

@@ -21,6 +21,57 @@
 //! Every row carries a frequency (1 when the FREQ column is off).
 //! Frequencies weight all sums, means, deviations and the regression
 //! fit, exactly as if the row had been entered that many times.
+//!
+//! Accumulation is decimal: entered values are taken at 15
+//! significant digits and every sum, mean, centred second moment,
+//! regression normal equation and square root is carried in
+//! `Decimal15`, rounding to 15 digits at each operation the way the
+//! device's BCD arithmetic does. Only the transcendental
+//! linearisations (ln / exp for the lnX, e^X, A·B^X and A·X^B fits)
+//! and the standard-normal probabilities seed from f64, because
+//! those functions have no exact decimal form; their inputs and
+//! the accumulation around them are still decimal.
+//!
+//! SHIFT+1 sub-menus (calculation screen; the editor menu inserts
+//! 3:Edit and shifts the rest up by one):
+//!   3:Sum    1:Σx² 2:Σx [paired: 3:Σy² 4:Σy 5:Σxy 6:Σx³ 7:Σx²y 8:Σx⁴]
+//!   4:Var    1:n 2:x̄ 3:σx 4:sx [paired: 5:ȳ 6:σy 7:sy]
+//!   5:Reg    paired only: A, B, r (or C), x̂, ŷ
+//!   5:Distr  1-VAR only: 1:P( 2:Q( 3:R( 4:▶t
+//!   6:MinMax 1:minX 2:maxX, then paired 3:minY 4:maxY or
+//!            1-VAR 3:Q1 4:med 5:Q3
+
+use crate::decimal::Decimal15;
+use crate::ineq_dist::normal_cdf_z;
+
+type Dec = Decimal15;
+
+fn dec(v: f64) -> Result<Dec, String> {
+    Decimal15::from_f64(v)
+}
+
+/// Decimal accumulation that saturates to `None` on range overflow
+/// instead of failing the whole summary: a Σx⁴ outside the
+/// calculation range must not hide a perfectly good mean. The
+/// saturated sum surfaces as ±∞ and recalling it is a Math ERROR.
+#[derive(Clone, Copy)]
+struct Acc(Option<Dec>);
+
+impl Acc {
+    fn new() -> Self { Acc(Some(Dec::zero())) }
+    fn add_term(&mut self, term: Result<Dec, String>) {
+        self.0 = match (self.0, term) {
+            (Some(total), Ok(t)) => total.add(t).ok(),
+            _ => None,
+        };
+    }
+    fn value(self, sign_hint: f64) -> f64 {
+        match self.0 {
+            Some(d) => d.to_f64(),
+            None => if sign_hint < 0.0 { f64::NEG_INFINITY } else { f64::INFINITY },
+        }
+    }
+}
 
 /// The eight STAT calculation types, in calculator menu order.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -92,15 +143,29 @@ pub struct Summary {
     pub n: f64,
     pub sum_x: f64,
     pub sum_x2: f64,
+    /// Σx³ / Σx⁴: paired Sum-menu items (6 and 8). Computed for
+    /// 1-VAR too, but not recallable there (the manual marks only
+    /// Σx² and Σx as single-variable Sum items).
+    pub sum_x3: f64,
+    pub sum_x4: f64,
     pub mean_x: f64,
     pub sigma_x: f64,
     pub s_x: Option<f64>,
     pub min_x: f64,
     pub max_x: f64,
+    /// First quartile / median / third quartile (1-VAR MinMax
+    /// items 3-5); `None` for paired types. Quartiles are the
+    /// medians of the lower/upper halves of the sorted data, the
+    /// median itself excluded from both halves when n is odd
+    /// (and Q1 = med = Q3 for a single value).
+    pub q1: Option<f64>,
+    pub med: Option<f64>,
+    pub q3: Option<f64>,
     // Paired-variable figures; all zero for 1-VAR.
     pub sum_y: f64,
     pub sum_y2: f64,
     pub sum_xy: f64,
+    pub sum_x2y: f64,
     pub mean_y: f64,
     pub sigma_y: f64,
     pub s_y: Option<f64>,
@@ -120,47 +185,159 @@ fn check_rows(rows: &[StatRow]) -> Result<(), String> {
     Ok(())
 }
 
+/// Sorted (value, frequency) pairs plus the value at a 0-based
+/// position in the frequency-expanded data, without expanding:
+/// frequencies can be large even though the editor has few lines.
+fn sorted_x(rows: &[StatRow]) -> Vec<(f64, f64)> {
+    let mut v: Vec<(f64, f64)> = rows.iter().map(|r| (r.x, r.freq)).collect();
+    v.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    v
+}
+
+fn kth(sorted: &[(f64, f64)], mut k: f64) -> f64 {
+    for &(value, freq) in sorted {
+        if k < freq {
+            return value;
+        }
+        k -= freq;
+    }
+    sorted.last().map(|&(v, _)| v).unwrap_or(0.0)
+}
+
+/// Median of the expanded positions `start .. start + count`
+/// (count >= 1), averaged in decimal when the count is even.
+fn median_of(sorted: &[(f64, f64)], start: f64, count: f64) -> Result<f64, String> {
+    if count % 2.0 == 1.0 {
+        Ok(kth(sorted, start + (count - 1.0) / 2.0))
+    } else {
+        let a = dec(kth(sorted, start + count / 2.0 - 1.0))?;
+        let b = dec(kth(sorted, start + count / 2.0))?;
+        Ok(a.add(b)?.div(dec(2.0)?)?.to_f64())
+    }
+}
+
+/// Q1 / med / Q3 for 1-VAR data. With an integer total frequency
+/// the data is treated as expanded and the quartiles are the
+/// medians of the two halves (median excluded when n is odd).
+/// A fractional frequency cannot be expanded, so the cumulative-
+/// frequency-ratio rule is used instead: the first value whose
+/// cumulative ratio passes the quartile point, averaged with the
+/// next value when the ratio lands exactly on it.
+fn quartiles(rows: &[StatRow]) -> Result<(f64, f64, f64), String> {
+    let sorted = sorted_x(rows);
+    let n: f64 = sorted.iter().map(|&(_, f)| f).sum();
+    if n.fract() == 0.0 && sorted.iter().all(|&(_, f)| f.fract() == 0.0) {
+        if n <= 1.0 {
+            let v = sorted[0].0;
+            return Ok((v, v, v));
+        }
+        let half = (n / 2.0).floor();
+        let med = median_of(&sorted, 0.0, n)?;
+        let q1 = median_of(&sorted, 0.0, half)?;
+        let q3 = median_of(&sorted, n - half, half)?;
+        return Ok((q1, med, q3));
+    }
+    let at_ratio = |ratio: f64| -> Result<f64, String> {
+        let mut cumulative = 0.0;
+        for (i, &(value, freq)) in sorted.iter().enumerate() {
+            cumulative += freq;
+            let r = cumulative / n;
+            if r > ratio {
+                return Ok(value);
+            }
+            if r == ratio {
+                return match sorted.get(i + 1) {
+                    Some(&(next, _)) => {
+                        Ok(dec(value)?.add(dec(next)?)?.div(dec(2.0)?)?.to_f64())
+                    }
+                    None => Ok(value),
+                };
+            }
+        }
+        Ok(sorted.last().unwrap().0)
+    };
+    Ok((at_ratio(0.25)?, at_ratio(0.5)?, at_ratio(0.75)?))
+}
+
 pub fn summarize(kind: StatType, rows: &[StatRow]) -> Result<Summary, String> {
     check_rows(rows)?;
     let paired = kind.is_paired();
-    let n: f64 = rows.iter().map(|r| r.freq).sum();
-    let sum_x: f64 = rows.iter().map(|r| r.freq * r.x).sum();
-    let sum_x2: f64 = rows.iter().map(|r| r.freq * r.x * r.x).sum();
-    let mean_x = sum_x / n;
-    // Two-pass centred sums: Σx²-n·x̄² cancels badly for large x.
-    let ss_x: f64 = rows.iter().map(|r| r.freq * (r.x - mean_x).powi(2)).sum();
-    let (sum_y, sum_y2, sum_xy, mean_y, ss_y) = if paired {
-        let sum_y: f64 = rows.iter().map(|r| r.freq * r.y).sum();
-        let sum_y2: f64 = rows.iter().map(|r| r.freq * r.y * r.y).sum();
-        let sum_xy: f64 = rows.iter().map(|r| r.freq * r.x * r.y).sum();
-        let mean_y = sum_y / n;
-        let ss_y: f64 = rows.iter().map(|r| r.freq * (r.y - mean_y).powi(2)).sum();
-        (sum_y, sum_y2, sum_xy, mean_y, ss_y)
-    } else {
-        (0.0, 0.0, 0.0, 0.0, 0.0)
-    };
-    let sample = |ss: f64| {
-        if n > 1.0 {
-            Some((ss / (n - 1.0)).sqrt())
+    // Decimal triples: every entered value at 15 significant digits.
+    let mut data: Vec<(Dec, Dec, Dec)> = Vec::with_capacity(rows.len());
+    for r in rows {
+        data.push((dec(r.x)?, dec(r.y)?, dec(r.freq)?));
+    }
+    let mut n = Dec::zero();
+    let (mut sum_x, mut sum_x2) = (Dec::zero(), Dec::zero());
+    let (mut sum_x3, mut sum_x4) = (Acc::new(), Acc::new());
+    let (mut sum_y, mut sum_y2, mut sum_xy) = (Dec::zero(), Dec::zero(), Dec::zero());
+    let mut sum_x2y = Acc::new();
+    for &(x, y, f) in &data {
+        n = n.add(f)?;
+        sum_x = sum_x.add(f.mul(x)?)?;
+        let x2 = x.mul(x)?;
+        sum_x2 = sum_x2.add(f.mul(x2)?)?;
+        sum_x3.add_term(x2.mul(x).and_then(|x3| f.mul(x3)));
+        sum_x4.add_term(x2.mul(x2).and_then(|x4| f.mul(x4)));
+        if paired {
+            sum_y = sum_y.add(f.mul(y)?)?;
+            sum_y2 = sum_y2.add(f.mul(y.mul(y)?)?)?;
+            sum_xy = sum_xy.add(f.mul(x.mul(y)?)?)?;
+            sum_x2y.add_term(x2.mul(y).and_then(|t| f.mul(t)));
+        }
+    }
+    let mean_x = sum_x.div(n)?;
+    let mean_y = if paired { sum_y.div(n)? } else { Dec::zero() };
+    // Two-pass centred sums in decimal: Σx²-n·x̄² cancels badly
+    // for large x, and the centred form is what the device's
+    // 15-digit arithmetic can carry without losing the deviation.
+    let (mut ss_x, mut ss_y) = (Dec::zero(), Dec::zero());
+    for &(x, y, f) in &data {
+        let dx = x.sub(mean_x)?;
+        ss_x = ss_x.add(f.mul(dx.mul(dx)?)?)?;
+        if paired {
+            let dy = y.sub(mean_y)?;
+            ss_y = ss_y.add(f.mul(dy.mul(dy)?)?)?;
+        }
+    }
+    let sigma = |ss: Dec| -> Result<f64, String> { Ok(ss.div(n)?.sqrt()?.to_f64()) };
+    let sample = |ss: Dec| -> Result<Option<f64>, String> {
+        if n.to_f64() > 1.0 {
+            Ok(Some(ss.div(n.sub(Dec::one())?)?.sqrt()?.to_f64()))
         } else {
-            None
+            Ok(None)
         }
     };
+    let (q1, med, q3) = if paired {
+        (None, None, None)
+    } else {
+        let (a, b, c) = quartiles(rows)?;
+        (Some(a), Some(b), Some(c))
+    };
+    // Sign hints only matter if a higher sum saturated to ±∞.
+    let x3_hint: f64 = rows.iter().map(|r| r.freq * r.x.powi(3)).sum();
+    let x2y_hint: f64 = rows.iter().map(|r| r.freq * r.x * r.x * r.y).sum();
     Ok(Summary {
-        n,
-        sum_x,
-        sum_x2,
-        mean_x,
-        sigma_x: (ss_x / n).sqrt(),
-        s_x: sample(ss_x),
+        n: n.to_f64(),
+        sum_x: sum_x.to_f64(),
+        sum_x2: sum_x2.to_f64(),
+        sum_x3: sum_x3.value(x3_hint),
+        sum_x4: sum_x4.value(1.0),
+        mean_x: mean_x.to_f64(),
+        sigma_x: sigma(ss_x)?,
+        s_x: sample(ss_x)?,
         min_x: rows.iter().map(|r| r.x).fold(f64::INFINITY, f64::min),
         max_x: rows.iter().map(|r| r.x).fold(f64::NEG_INFINITY, f64::max),
-        sum_y,
-        sum_y2,
-        sum_xy,
-        mean_y,
-        sigma_y: (ss_y / n).sqrt(),
-        s_y: if paired { sample(ss_y) } else { None },
+        q1,
+        med,
+        q3,
+        sum_y: sum_y.to_f64(),
+        sum_y2: sum_y2.to_f64(),
+        sum_xy: sum_xy.to_f64(),
+        sum_x2y: sum_x2y.value(x2y_hint),
+        mean_y: mean_y.to_f64(),
+        sigma_y: if paired { sigma(ss_y)? } else { 0.0 },
+        s_y: if paired { sample(ss_y)? } else { None },
         min_y: if paired {
             rows.iter().map(|r| r.y).fold(f64::INFINITY, f64::min)
         } else {
@@ -172,6 +349,44 @@ pub fn summarize(kind: StatType, rows: &[StatRow]) -> Result<Summary, String> {
             0.0
         },
     })
+}
+
+/// Standard-normal probabilities of the 1-VAR Distr sub-menu.
+/// P(t) is the left tail, Q(t) the signed area from the mean to
+/// t, and R(t) the right tail, so P(t) = 1/2 + Q(t) and
+/// R(t) = 1/2 − Q(t) for every t, negative included.
+pub fn normal_p(t: f64) -> f64 {
+    normal_cdf_z(t)
+}
+pub fn normal_q(t: f64) -> f64 {
+    normal_cdf_z(t) - 0.5
+}
+pub fn normal_r(t: f64) -> f64 {
+    normal_cdf_z(-t)
+}
+
+/// ▶t: the normalised variate (x − x̄) / σx of the 1-VAR data,
+/// with the population deviation σx. A constant data set has
+/// σx = 0 and is a Math ERROR, as is any paired type (the Distr
+/// sub-menu exists only while 1-VAR is selected).
+pub fn normalized_variate(kind: StatType, rows: &[StatRow], x: f64) -> Result<f64, String> {
+    if kind.is_paired() || !x.is_finite() {
+        return Err("Math ERROR".into());
+    }
+    let summary = summarize(kind, rows)?;
+    if summary.sigma_x == 0.0 {
+        return Err("Math ERROR".into());
+    }
+    // Decimal quotient of the decimal mean/deviation.
+    let t = dec(x)?
+        .sub(dec(summary.mean_x)?)?
+        .div(dec(summary.sigma_x)?)?
+        .to_f64();
+    if t.is_finite() {
+        Ok(t)
+    } else {
+        Err("Math ERROR".into())
+    }
 }
 
 /// A fitted regression. `c` is only set for quadratic; `r` (correlation
@@ -186,85 +401,113 @@ pub struct Regression {
     pub r: Option<f64>,
 }
 
-/// Weighted straight-line fit of v on u; returns (intercept, slope, r).
-fn fit_line(points: &[(f64, f64, f64)]) -> Result<(f64, f64, f64), String> {
-    let n: f64 = points.iter().map(|p| p.2).sum();
-    let mean_u: f64 = points.iter().map(|p| p.2 * p.0).sum::<f64>() / n;
-    let mean_v: f64 = points.iter().map(|p| p.2 * p.1).sum::<f64>() / n;
-    let mut s_uu = 0.0;
-    let mut s_uv = 0.0;
-    let mut s_vv = 0.0;
+/// Weighted straight-line fit of v on u in decimal; returns
+/// (intercept, slope, r). The points arrive already linearised:
+/// for lnX / e^X / A·B^X / A·X^B the ln/exp transform itself is
+/// f64-seeded, but every accumulation below is Decimal15.
+fn fit_line(points: &[(Dec, Dec, Dec)]) -> Result<(Dec, Dec, Dec), String> {
+    let mut n = Dec::zero();
+    let (mut sum_u, mut sum_v) = (Dec::zero(), Dec::zero());
     for &(u, v, w) in points {
-        s_uu += w * (u - mean_u).powi(2);
-        s_uv += w * (u - mean_u) * (v - mean_v);
-        s_vv += w * (v - mean_v).powi(2);
+        n = n.add(w)?;
+        sum_u = sum_u.add(w.mul(u)?)?;
+        sum_v = sum_v.add(w.mul(v)?)?;
     }
-    if s_uu == 0.0 {
+    let mean_u = sum_u.div(n)?;
+    let mean_v = sum_v.div(n)?;
+    let (mut s_uu, mut s_uv, mut s_vv) = (Dec::zero(), Dec::zero(), Dec::zero());
+    for &(u, v, w) in points {
+        let du = u.sub(mean_u)?;
+        let dv = v.sub(mean_v)?;
+        s_uu = s_uu.add(w.mul(du.mul(du)?)?)?;
+        s_uv = s_uv.add(w.mul(du.mul(dv)?)?)?;
+        s_vv = s_vv.add(w.mul(dv.mul(dv)?)?)?;
+    }
+    if s_uu.is_zero() {
         // All (transformed) x identical: slope undefined.
         return Err("Math ERROR".into());
     }
-    let slope = s_uv / s_uu;
-    let intercept = mean_v - slope * mean_u;
-    let r = if s_vv == 0.0 {
-        // Constant y: a perfect horizontal fit; calculator shows r=1
-        // is not meaningful, but the fit itself is exact. Report 1
-        // only when the slope is also 0, else this cannot happen
-        // (s_vv=0 forces s_uv=0).
-        1.0
+    let slope = s_uv.div(s_uu)?;
+    let intercept = mean_v.sub(slope.mul(mean_u)?)?;
+    let r = if s_vv.is_zero() {
+        // Constant y: a perfect horizontal fit; the fit itself is
+        // exact. Report r = 1 (s_vv = 0 forces s_uv = 0).
+        Dec::one()
     } else {
-        (s_uv / (s_uu.sqrt() * s_vv.sqrt())).clamp(-1.0, 1.0)
+        let denom = s_uu.sqrt()?.mul(s_vv.sqrt()?)?;
+        let r = s_uv.div(denom)?.to_f64().clamp(-1.0, 1.0);
+        dec(r)?
     };
-    if !intercept.is_finite() || !slope.is_finite() {
-        return Err("Math ERROR".into());
-    }
     Ok((intercept, slope, r))
 }
 
-/// Weighted quadratic fit y = A + B·x + C·x². Solved in the shifted
-/// variable u = x - x̄ for conditioning, then converted back.
-fn fit_quadratic(rows: &[StatRow]) -> Result<(f64, f64, f64), String> {
-    let n: f64 = rows.iter().map(|r| r.freq).sum();
-    let mean_x: f64 = rows.iter().map(|r| r.freq * r.x).sum::<f64>() / n;
-    // Normal equations for y = α + β·u + γ·u².
-    let mut m = [[0.0f64; 4]; 3];
+/// Weighted quadratic fit y = A + B·x + C·x², normal equations
+/// accumulated and solved in decimal. Solved in the shifted
+/// variable u = x − x̄ for conditioning, then converted back.
+fn fit_quadratic(rows: &[StatRow]) -> Result<(Dec, Dec, Dec), String> {
+    // Fewer than three distinct x values cannot determine a
+    // quadratic; checked exactly, because decimal elimination
+    // leaves a rounding-residue pivot instead of an exact zero.
+    let mut xs: Vec<f64> = rows.iter().map(|r| r.x).collect();
+    xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    xs.dedup();
+    if xs.len() < 3 {
+        return Err("Math ERROR".into());
+    }
+    let mut data: Vec<(Dec, Dec, Dec)> = Vec::with_capacity(rows.len());
     for r in rows {
-        let u = r.x - mean_x;
-        let powers = [1.0, u, u * u];
+        data.push((dec(r.x)?, dec(r.y)?, dec(r.freq)?));
+    }
+    let mut n = Dec::zero();
+    let mut sum_x = Dec::zero();
+    for &(x, _, f) in &data {
+        n = n.add(f)?;
+        sum_x = sum_x.add(f.mul(x)?)?;
+    }
+    let mean_x = sum_x.div(n)?;
+    // Normal equations for y = α + β·u + γ·u².
+    let mut m = [[Dec::zero(); 4]; 3];
+    for &(x, y, f) in &data {
+        let u = x.sub(mean_x)?;
+        let powers = [Dec::one(), u, u.mul(u)?];
         for i in 0..3 {
             for j in 0..3 {
-                m[i][j] += r.freq * powers[i] * powers[j];
+                m[i][j] = m[i][j].add(f.mul(powers[i].mul(powers[j])?)?)?;
             }
-            m[i][3] += r.freq * powers[i] * r.y;
+            m[i][3] = m[i][3].add(f.mul(powers[i].mul(y)?)?)?;
         }
     }
-    // Gaussian elimination with partial pivoting.
+    // Gaussian elimination with partial pivoting (pivot choice by
+    // magnitude; the arithmetic itself stays decimal).
     for col in 0..3 {
         let piv = (col..3)
-            .max_by(|&a, &b| m[a][col].abs().partial_cmp(&m[b][col].abs()).unwrap())
+            .max_by(|&a, &b| {
+                m[a][col].to_f64().abs().partial_cmp(&m[b][col].to_f64().abs()).unwrap()
+            })
             .unwrap();
-        if m[piv][col].abs() < 1e-12 {
+        if m[piv][col].is_zero() {
             // Fewer than three distinct x values.
             return Err("Math ERROR".into());
         }
         m.swap(col, piv);
         for row in 0..3 {
             if row != col {
-                let f = m[row][col] / m[col][col];
+                let f = m[row][col].div(m[col][col])?;
                 for k in col..4 {
-                    m[row][k] -= f * m[col][k];
+                    m[row][k] = m[row][k].sub(f.mul(m[col][k])?)?;
                 }
             }
         }
     }
-    let alpha = m[0][3] / m[0][0];
-    let beta = m[1][3] / m[1][1];
-    let gamma = m[2][3] / m[2][2];
+    let alpha = m[0][3].div(m[0][0])?;
+    let beta = m[1][3].div(m[1][1])?;
+    let gamma = m[2][3].div(m[2][2])?;
+    let two = dec(2.0)?;
     let c = gamma;
-    let b = beta - 2.0 * gamma * mean_x;
-    let a = alpha - beta * mean_x + gamma * mean_x * mean_x;
-    if !a.is_finite() || !b.is_finite() || !c.is_finite() {
-        return Err("Math ERROR".into());
-    }
+    let b = beta.sub(two.mul(gamma)?.mul(mean_x)?)?;
+    let a = alpha
+        .sub(beta.mul(mean_x)?)?
+        .add(gamma.mul(mean_x)?.mul(mean_x)?)?;
     Ok((a, b, c))
 }
 
@@ -277,52 +520,55 @@ pub fn regress(kind: StatType, rows: &[StatRow]) -> Result<Regression, String> {
         let (a, b, c) = fit_quadratic(rows)?;
         return Ok(Regression {
             kind,
-            a,
-            b,
-            c: Some(c),
+            a: a.to_f64(),
+            b: b.to_f64(),
+            c: Some(c.to_f64()),
             r: None,
         });
     }
     // Linearise: fit v = p + q·u, then map (p, q) back to (A, B).
-    let mut points: Vec<(f64, f64, f64)> = Vec::with_capacity(rows.len());
+    // Linear and Inverse points are exact decimal transforms;
+    // the ln transforms seed from f64 (see module docs).
+    let mut points: Vec<(Dec, Dec, Dec)> = Vec::with_capacity(rows.len());
     for r in rows {
         let (u, v) = match kind {
-            StatType::Linear => (r.x, r.y),
+            StatType::Linear => (dec(r.x)?, dec(r.y)?),
             StatType::Ln => {
                 if r.x <= 0.0 {
                     return Err("Math ERROR".into());
                 }
-                (r.x.ln(), r.y)
+                (dec(r.x.ln())?, dec(r.y)?)
             }
             StatType::ExpE | StatType::ExpAB => {
                 if r.y <= 0.0 {
                     return Err("Math ERROR".into());
                 }
-                (r.x, r.y.ln())
+                (dec(r.x)?, dec(r.y.ln())?)
             }
             StatType::Power => {
                 if r.x <= 0.0 || r.y <= 0.0 {
                     return Err("Math ERROR".into());
                 }
-                (r.x.ln(), r.y.ln())
+                (dec(r.x.ln())?, dec(r.y.ln())?)
             }
             StatType::Inverse => {
                 if r.x == 0.0 {
                     return Err("Math ERROR".into());
                 }
-                (1.0 / r.x, r.y)
+                (Dec::one().div(dec(r.x)?)?, dec(r.y)?)
             }
             StatType::OneVar | StatType::Quadratic => unreachable!(),
         };
-        points.push((u, v, r.freq));
+        points.push((u, v, dec(r.freq)?));
     }
     let (p, q, r) = fit_line(&points)?;
     let (a, b) = match kind {
-        StatType::Linear | StatType::Ln | StatType::Inverse => (p, q),
-        StatType::ExpE | StatType::Power => (p.exp(), q),
-        StatType::ExpAB => (p.exp(), q.exp()),
+        StatType::Linear | StatType::Ln | StatType::Inverse => (p.to_f64(), q.to_f64()),
+        StatType::ExpE | StatType::Power => (p.to_f64().exp(), q.to_f64()),
+        StatType::ExpAB => (p.to_f64().exp(), q.to_f64().exp()),
         StatType::OneVar | StatType::Quadratic => unreachable!(),
     };
+    let r = r.to_f64();
     if !a.is_finite() || !b.is_finite() {
         return Err("Math ERROR".into());
     }
@@ -725,5 +971,136 @@ mod tests {
         close(s.max_y, 7.0);
         close(s.sigma_y, (8.0f64 / 3.0).sqrt());
         close(s.s_y.unwrap(), 2.0);
+    }
+
+    #[test]
+    fn higher_sums_for_paired_sum_menu() {
+        // (1,3),(2,5),(3,7): Σx³=1+8+27, Σx⁴=1+16+81,
+        // Σx²y=3+20+63.
+        let s = summarize(
+            StatType::Linear,
+            &rows(&[(1.0, 3.0), (2.0, 5.0), (3.0, 7.0)]),
+        )
+        .unwrap();
+        close(s.sum_x3, 36.0);
+        close(s.sum_x4, 98.0);
+        close(s.sum_x2y, 86.0);
+        // Frequency-weighted: (2,3) twice counts twice.
+        let s = summarize(StatType::Linear, &[StatRow::new(2.0, 3.0, 2.0)]).unwrap();
+        close(s.sum_x3, 16.0);
+        close(s.sum_x4, 32.0);
+        close(s.sum_x2y, 24.0);
+    }
+
+    #[test]
+    fn quartiles_median_of_halves() {
+        let one = |xs: &[f64]| {
+            let data: Vec<StatRow> =
+                xs.iter().map(|&x| StatRow::new(x, 0.0, 1.0)).collect();
+            summarize(StatType::OneVar, &data).unwrap()
+        };
+        // Odd n: median excluded from both halves.
+        let s = one(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
+        close(s.q1.unwrap(), 2.0);
+        close(s.med.unwrap(), 4.0);
+        close(s.q3.unwrap(), 6.0);
+        // Even n: halves are the bottom/top n/2, medians averaged.
+        let s = one(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
+        close(s.q1.unwrap(), 2.5);
+        close(s.med.unwrap(), 4.5);
+        close(s.q3.unwrap(), 6.5);
+        // Unsorted input and the single-value case.
+        let s = one(&[9.0, 1.0, 5.0]);
+        close(s.q1.unwrap(), 1.0);
+        close(s.med.unwrap(), 5.0);
+        close(s.q3.unwrap(), 9.0);
+        let s = one(&[7.0]);
+        close(s.q1.unwrap(), 7.0);
+        close(s.med.unwrap(), 7.0);
+        close(s.q3.unwrap(), 7.0);
+        // Frequencies expand: {1;1, 2;2, 3;3, 4;2, 5;1} is
+        // 1,2,2,3,3,3,4,4,5 (the manual's FREQ example).
+        let data = vec![
+            StatRow::new(1.0, 0.0, 1.0),
+            StatRow::new(2.0, 0.0, 2.0),
+            StatRow::new(3.0, 0.0, 3.0),
+            StatRow::new(4.0, 0.0, 2.0),
+            StatRow::new(5.0, 0.0, 1.0),
+        ];
+        let s = summarize(StatType::OneVar, &data).unwrap();
+        close(s.q1.unwrap(), 2.0);
+        close(s.med.unwrap(), 3.0);
+        close(s.q3.unwrap(), 4.0);
+        // Paired types have no quartiles.
+        let s = summarize(StatType::Linear, &rows(&[(1.0, 2.0), (3.0, 4.0)])).unwrap();
+        assert_eq!(s.q1, None);
+        assert_eq!(s.med, None);
+        assert_eq!(s.q3, None);
+    }
+
+    #[test]
+    fn normal_distr_functions() {
+        // Known standard-normal values at t = 1 and t = 0.
+        close(normal_p(1.0), 0.8413447460685429);
+        close(normal_q(1.0), 0.3413447460685429);
+        close(normal_r(1.0), 0.15865525393145707);
+        close(normal_p(0.0), 0.5);
+        close(normal_q(0.0), 0.0);
+        close(normal_r(0.0), 0.5);
+        // Signed Q and the P = 1/2+Q, R = 1/2-Q identities hold
+        // for negative t too.
+        close(normal_q(-1.0), -0.3413447460685429);
+        close(normal_p(-1.0), 0.15865525393145707);
+        close(normal_r(-1.0), 0.8413447460685429);
+        for t in [-3.0, -0.762, 0.5, 2.5] {
+            close(normal_p(t) + normal_r(t), 1.0);
+            close(normal_p(t) - normal_q(t), 0.5);
+        }
+    }
+
+    #[test]
+    fn normalized_variate_manual_example() {
+        // Manual example (Fix 3): {x;freq} = {0;1, 1;2, 2;1, 3;2,
+        // 4;2, 5;2, 6;3, 7;4, 9;2, 10;1}; at x = 3 the normalised
+        // variate is -0.762 and P(t) there is 0.223.
+        let data: Vec<StatRow> = [
+            (0.0, 1.0), (1.0, 2.0), (2.0, 1.0), (3.0, 2.0), (4.0, 2.0),
+            (5.0, 2.0), (6.0, 3.0), (7.0, 4.0), (9.0, 2.0), (10.0, 1.0),
+        ]
+        .iter()
+        .map(|&(x, f)| StatRow::new(x, 0.0, f))
+        .collect();
+        let t = normalized_variate(StatType::OneVar, &data, 3.0).unwrap();
+        assert!((t - -0.762).abs() < 5e-4, "t = {t}");
+        assert!((normal_p(t) - 0.223).abs() < 5e-4);
+        // Constant data (σx = 0) and paired types are Math ERROR.
+        let flat = vec![StatRow::new(5.0, 0.0, 3.0)];
+        assert!(normalized_variate(StatType::OneVar, &flat, 5.0).is_err());
+        assert!(normalized_variate(StatType::Linear, &data, 3.0).is_err());
+    }
+
+    #[test]
+    fn decimal_accumulation_is_exact_where_f64_is_not() {
+        // 0.1 + 0.2 in binary floating point is 0.30000000000000004;
+        // decimal accumulation of the entered values is exactly 0.3.
+        let data = vec![StatRow::new(0.1, 0.0, 1.0), StatRow::new(0.2, 0.0, 1.0)];
+        let s = summarize(StatType::OneVar, &data).unwrap();
+        assert_eq!(s.sum_x, 0.3);
+        assert_eq!(s.mean_x, 0.15);
+        // Ten 0.1 rows: Σx = 1 exactly, σx = 0 exactly.
+        let data: Vec<StatRow> = (0..10).map(|_| StatRow::new(0.1, 0.0, 1.0)).collect();
+        let s = summarize(StatType::OneVar, &data).unwrap();
+        assert_eq!(s.sum_x, 1.0);
+        assert_eq!(s.sigma_x, 0.0);
+        // Large-offset data: the centred decimal second moment
+        // keeps σx = 1 for 10^12+1, 10^12+2, 10^12+3.
+        let base = 1e12;
+        let data: Vec<StatRow> = [1.0, 2.0, 3.0]
+            .iter()
+            .map(|&d| StatRow::new(base + d, 0.0, 1.0))
+            .collect();
+        let s = summarize(StatType::OneVar, &data).unwrap();
+        close(s.sigma_x, (2.0f64 / 3.0).sqrt());
+        assert_eq!(s.sum_x, 3.0 * base + 6.0);
     }
 }

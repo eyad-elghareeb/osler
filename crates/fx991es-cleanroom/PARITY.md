@@ -5,9 +5,9 @@ concepts, textbook results, and key-sequence golden tests in
 `tests/manual_corpus.rs`. No firmware was read, copied, decompiled,
 or used as an oracle.
 
-## Corpus status (round 4, 2026-12-31)
+## Corpus status (round 5 STAT, 2026-12-31)
 
-- Manual key-sequence corpus: **519 cases** (was 175/175 at `e0099e70`, 474 after the corpus expansion; Ran#/EQN/VERIFY/BASE-N, STAT-editor and MATRIX/VECTOR-editor workstreams added the rest, plus 2 promoted BCD cases).
+- Manual key-sequence corpus: **532 cases** (was 519 at round 4; the STAT completion workstream added 13: Distr P/Q/R/▶t including the manual's Fix-3 normalised-variate example, MinMax Q1/med/Q3, and the paired Sum items Σy²/Σy/Σx³/Σx²y/Σx⁴).
 - Coverage now spans COMP (fractions/mixed/recurring/S⇔D, roots,
   logs, trig in Deg/Rad/Gra, hyperbolics, factorial/nPr/nCr,
   Pol/Rec, GCD/LCM, Int/Intg/Rnd, constants, conversions,
@@ -15,7 +15,8 @@ or used as an oracle.
   templates, memory/history/editing, errors/range), CMPLX
   (arg/Conjg/polar conversion and setup, exact forms), STAT (all
   eight types: 1-VAR, A+BX, _+CX2, lnX, e^X, A·B^X, A·X^B, 1/X,
-  plus Sum/Var/MinMax/Reg tokens, x̂/ŷ, frequency column), BASE-N
+  plus Sum/Var/MinMax/Reg/Distr tokens, x̂/ŷ, Q1/med/Q3,
+  P(t)/Q(t)/R(t)/▶t, frequency column), BASE-N
   (all bases, logical ops, prefixes, base switching), EQN (2-var,
   3-var, quadratic, cubic, singular systems), MATRIX, VECTOR,
   TABLE (f(x) and f(x),g(x)), VERIFY (all six relations, chains),
@@ -102,15 +103,41 @@ or used as an oracle.
     the manual's seven items (no Angle — see gap 12 below);
     remaining editor residuals are listed below.
 
+13. **STAT completion (round 5).** The SHIFT+1 menu is the
+    manual's: 1:Type 2:Data 3:Sum 4:Var 5:Reg (paired) /
+    5:Distr (1-VAR) 6:MinMax on the calculation screen, with
+    3:Edit inserted in the editor (shifting the rest up one).
+    Distr offers 1:P( 2:Q( 3:R( 4:▶t — left tail, signed
+    mean-to-t area, right tail, and the normalised variate
+    (x−x̄)/σx — verified against the manual's Fix-3 example
+    (▶t = −0.762, P(Ans) = 0.223). The Sum menu is the manual's
+    eight items (Σx², Σx, Σy², Σy, Σxy, Σx³, Σx²y, Σx⁴; n is a
+    Var item, not Sum — earlier numbering here was wrong and the
+    corpus sequences were corrected), 1-VAR offering only Σx²/Σx.
+    MinMax gained the 1-VAR quartiles Q1/med/Q3 (medians of the
+    halves, median excluded when n is odd, frequencies expanded).
+    Statistics now accumulate in Decimal15: sums (including
+    Σx³/Σx²y/Σx⁴, saturating to a Math ERROR on range overflow
+    rather than hiding the mean), means, centred second moments,
+    σ/s square roots, quartile averaging, ▶t, and the regression
+    normal equations / linearised fit (Linear and Inverse points
+    are exact decimal transforms; ln/exp linearisations still
+    seed from f64). Data cells themselves are still stored as
+    f64 and taken at 15 significant digits on entry to the sums.
+
 ## Remaining known gaps, ranked
 
 1. **Ran# sequence.** Format/range/reset contract matches the
    manual; the exact value sequence does not and cannot be fitted
    clean-room without black-box data from a real unit (see 11).
-2. **Decimal core coverage.** Complex arithmetic, transcendentals,
-   statistics and matrix determinant/inverse seed from f64 and
-   round to 15 digits; last-digit differences from the device's
-   BCD arithmetic remain possible there.
+2. **Decimal core coverage.** Complex arithmetic, transcendentals
+   and matrix determinant/inverse seed from f64 and round to 15
+   digits; last-digit differences from the device's BCD
+   arithmetic remain possible there. Statistics accumulate in
+   decimal (round 5), but entered data cells are stored as f64
+   (taken at 15 digits), the ln/exp regression linearisations
+   seed from f64, and P/Q/R probabilities are f64 normal-CDF
+   values rounded to 15 digits.
 3. **Exact-form coverage.** Negative fractional powers display
    decimal (`8^(-2/3)` → `0.25`, manual exact `1/4`); expressions
    containing variables lose exact form (`A+sin(30)` with A=0 →
@@ -153,7 +180,15 @@ or used as an oracle.
     are only partially reproduced. STAT/MATRIX/VECTOR grid-editor
     behaviour beyond the corpus key sequences (scrolling windows,
     insert/delete edge cases) is not exhaustively pinned.
-12. **Angle( extension.** `Angle(` remains evaluable as a
+12. **STAT editor menu numbering.** The calculation-screen
+    numbering (5:Reg/Distr, 6:MinMax) and the editor's 3:Edit are
+    manual-documented; whether the editor menu orders MinMax
+    before Reg/Distr (6:MinMax 7:Reg/Distr, as implemented) or
+    mirrors the calculation screen shifted by Edit
+    (6:Reg/Distr 7:MinMax) is unverified. Quartiles with a
+    fractional frequency use the cumulative-frequency-ratio rule;
+    the device's exact behaviour there is unverified.
+13. **Angle( extension.** `Angle(` remains evaluable as a
     documented extension; it is not on the VECTOR menu and the
     manual has no such function.
 

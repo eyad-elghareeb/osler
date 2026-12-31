@@ -532,17 +532,43 @@ const CASES: &[(&str, &str, &str)] = &[
     // STAT all eight types
     ("stat 1var sumx", "MODE 3 1 1 0 = 2 0 = 3 0 = AC S:1 3 2 =", "60"),
     ("stat 1var sumx2", "MODE 3 1 1 0 = 2 0 = 3 0 = AC S:1 3 1 =", "1400"),
-    ("stat 1var n", "MODE 3 1 1 0 = 2 0 = 3 0 = AC S:1 3 3 =", "3"),
+    ("stat 1var n", "MODE 3 1 1 0 = 2 0 = 3 0 = AC S:1 4 1 =", "3"),
     ("stat 1var sx", "MODE 3 1 1 0 = 2 0 = 3 0 = AC S:1 4 4 =", "10"),
-    ("stat 1var min", "MODE 3 1 1 0 = 2 0 = 3 0 = AC S:1 5 1 =", "10"),
-    ("stat 1var max", "MODE 3 1 1 0 = 2 0 = 3 0 = AC S:1 5 2 =", "30"),
+    ("stat 1var min", "MODE 3 1 1 0 = 2 0 = 3 0 = AC S:1 6 1 =", "10"),
+    ("stat 1var max", "MODE 3 1 1 0 = 2 0 = 3 0 = AC S:1 6 2 =", "30"),
+    // MinMax quartiles (1-VAR items 3-5): data 1..7, halves'
+    // medians around the excluded median 4.
+    ("stat 1var q1", "MODE 3 1 1 = 2 = 3 = 4 = 5 = 6 = 7 = AC S:1 6 3 =", "2"),
+    ("stat 1var med", "MODE 3 1 1 = 2 = 3 = 4 = 5 = 6 = 7 = AC S:1 6 4 =", "4"),
+    ("stat 1var q3", "MODE 3 1 1 = 2 = 3 = 4 = 5 = 6 = 7 = AC S:1 6 5 =", "6"),
+    // Distr (1-VAR SHIFT+1 5): P/Q/R of the standard normal.
+    ("stat distr p1", "MODE 3 1 1 = 2 = AC S:1 5 1 1 ) =", "0.8413447461"),
+    ("stat distr q1", "MODE 3 1 1 = 2 = AC S:1 5 2 1 ) =", "0.3413447461"),
+    ("stat distr r1", "MODE 3 1 1 = 2 = AC S:1 5 3 1 ) =", "0.1586552539"),
+    ("stat distr q neg", "MODE 3 1 1 = 2 = AC S:1 5 2 NEG 1 ) =", "-0.3413447461"),
+    // Manual normal-distribution example, Fix 3 + FREQ on:
+    // {0;1,1;2,2;1,3;2,4;2,5;2,6;3,7;4,9;2,10;1}, x=3 gives
+    // normalised variate -0.762, then P(Ans) = 0.223.
+    ("stat distr t manual",
+     "S:MODE 6 3 S:MODE down 3 MODE 3 1 0 = 1 = 2 = 3 = 4 = 5 = 6 = 7 = 9 = 1 0 = right up up up up up up up up up up 1 = 2 = 1 = 2 = 2 = 2 = 3 = 4 = 2 = 1 = AC 3 S:1 5 4 =",
+     "-0.762"),
+    ("stat distr p ans manual",
+     "S:MODE 6 3 S:MODE down 3 MODE 3 1 0 = 1 = 2 = 3 = 4 = 5 = 6 = 7 = 9 = 1 0 = right up up up up up up up up up up 1 = 2 = 1 = 2 = 2 = 2 = 3 = 4 = 2 = 1 = AC 3 S:1 5 4 = AC S:1 5 1 Ans ) =",
+     "0.223"),
     ("stat 1var freq mean", "S:MODE down 3 MODE 3 1 1 0 = 2 0 = right up up 3 = 1 = AC S:1 4 2 =", "12.5"),
     ("stat sx n1 err", "MODE 3 1 5 = AC S:1 4 4 =", "Math ERROR"),
     ("stat data expr", "MODE 3 1 1 + 1 = 2 + 2 = AC S:1 4 2 =", "3"),
     ("stat lin r", "MODE 3 2 1 = 2 = 3 = right up up up 3 = 5 = 7 = AC S:1 5 3 =", "1"),
     ("stat lin yhat", "MODE 3 2 1 = 2 = right up up 3 = 5 = AC 1 0 S:1 5 5 =", "21"),
     ("stat lin xhat", "MODE 3 2 1 = 2 = right up up 3 = 5 = AC 2 1 S:1 5 4 =", "10"),
-    ("stat lin sumxy", "MODE 3 2 1 = 2 = right up up 3 = 5 = AC S:1 3 6 =", "13"),
+    ("stat lin sumxy", "MODE 3 2 1 = 2 = right up up 3 = 5 = AC S:1 3 5 =", "13"),
+    // Sum items 6-8 (paired): (1,3),(2,5) gives Σx³=9,
+    // Σx²y=3+20=23, Σx⁴=17.
+    ("stat lin sumx3", "MODE 3 2 1 = 2 = right up up 3 = 5 = AC S:1 3 6 =", "9"),
+    ("stat lin sumx2y", "MODE 3 2 1 = 2 = right up up 3 = 5 = AC S:1 3 7 =", "23"),
+    ("stat lin sumx4", "MODE 3 2 1 = 2 = right up up 3 = 5 = AC S:1 3 8 =", "17"),
+    ("stat lin sumy2", "MODE 3 2 1 = 2 = right up up 3 = 5 = AC S:1 3 3 =", "34"),
+    ("stat lin sumy", "MODE 3 2 1 = 2 = right up up 3 = 5 = AC S:1 3 4 =", "8"),
     ("stat lin meany", "MODE 3 2 1 = 2 = right up up 3 = 5 = AC S:1 4 5 =", "4"),
     ("stat reg imperfect A", "MODE 3 2 1 = 2 = 3 = right up up up 2 = 3 = 5 = AC S:1 5 1 =", "0.3333333333"),
     ("stat reg imperfect B", "MODE 3 2 1 = 2 = 3 = right up up up 2 = 3 = 5 = AC S:1 5 2 =", "1.5"),

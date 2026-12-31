@@ -15,7 +15,10 @@ mod stat;
 
 pub use decimal::Decimal15;
 pub use state::Calc;
-pub use stat::{regress, summarize, Regression, StatRow, StatType, Summary};
+pub use stat::{
+    normal_p, normal_q, normal_r, normalized_variate, regress, summarize, Regression,
+    StatRow, StatType, Summary,
+};
 
 static CALC: Mutex<Option<Calc>> = Mutex::new(None);
 static mut SCREEN: [u8; 512] = [0; 512];
@@ -338,7 +341,7 @@ mod stat_key_tests {
         for &k in codes { c.press(k); }
     }
     /// AC, then SHIFT+1, then the given menu digits, then =.
-    /// (Calculation-screen numbering: 3:Sum 4:Var 5:Reg/MinMax.)
+    /// (Calculation-screen numbering: 3:Sum 4:Var 5:Reg/Distr 6:MinMax.)
     fn stat_token(c: &mut Calc, menu: &[u32]) -> String {
         press(c, &[66, 7, d(1)]);
         for &m in menu { c.press(d(m)); }
@@ -380,7 +383,7 @@ mod stat_key_tests {
         assert_eq!(stat_token(&mut c, &[5, 3]), "1"); // r
         // Sum / Var / MinMax tokens honour the frequency column.
         assert_eq!(stat_token(&mut c, &[3, 2]), "4"); // Σx = 1·2+2
-        assert_eq!(stat_token(&mut c, &[3, 3]), "3"); // n = 2+1
+        assert_eq!(stat_token(&mut c, &[4, 1]), "3"); // n = 2+1 (Var menu)
         assert_eq!(stat_token(&mut c, &[4, 2]), "1.333333333"); // x̄
         assert_eq!(stat_token(&mut c, &[6, 3]), "3"); // minY
         // Estimates: type the value, SHIFT+1 5:Reg, then ŷ / x̂.
@@ -399,8 +402,8 @@ mod stat_key_tests {
         assert_eq!(stat_token(&mut c, &[4, 2]), "15"); // x̄
         assert_eq!(stat_token(&mut c, &[4, 3]), "5"); // σx
         assert_eq!(stat_token(&mut c, &[4, 4]), "7.071067812"); // sx
-        assert_eq!(stat_token(&mut c, &[5, 1]), "10"); // minX (5:MinMax in 1-VAR)
-        assert_eq!(stat_token(&mut c, &[5, 2]), "20"); // maxX
+        assert_eq!(stat_token(&mut c, &[6, 1]), "10"); // minX (6:MinMax; 5 is Distr in 1-VAR)
+        assert_eq!(stat_token(&mut c, &[6, 2]), "20"); // maxX
     }
 
     #[test]
@@ -413,7 +416,7 @@ mod stat_key_tests {
         next_column_top(&mut c, 2);
         enter_column(&mut c, &[&[d(3)], &[d(1)]]);
         c.press(66);
-        assert_eq!(stat_token(&mut c, &[3, 3]), "4"); // n
+        assert_eq!(stat_token(&mut c, &[4, 1]), "4"); // n
         assert_eq!(stat_token(&mut c, &[4, 2]), "12.5"); // x̄
     }
 
@@ -623,7 +626,7 @@ mod stat_key_tests {
         }
         press(&mut c, &[d(9), 96]);
         c.press(66);
-        assert_eq!(stat_token(&mut c, &[3, 3]), "80"); // n
+        assert_eq!(stat_token(&mut c, &[4, 1]), "80"); // n
         assert_eq!(stat_token(&mut c, &[3, 2]), "88"); // 79·1 + 9
 
         // Paired, FREQ off: 40 lines.
@@ -633,7 +636,7 @@ mod stat_key_tests {
             press(&mut c, &[d(1), 96]);
         }
         press(&mut c, &[d(9), 96, 66]);
-        assert_eq!(stat_token(&mut c, &[3, 3]), "40");
+        assert_eq!(stat_token(&mut c, &[4, 1]), "40");
         assert_eq!(stat_token(&mut c, &[3, 2]), "48"); // 39·1 + 9
 
         // Paired with FREQ: 26 lines; inserting at the limit is
@@ -649,7 +652,7 @@ mod stat_key_tests {
         c.press(66); // back to the editor, data intact
         assert!(c.result_text().contains("FREQ"));
         c.press(66); // AC to calculation screen
-        assert_eq!(stat_token(&mut c, &[3, 3]), "26");
+        assert_eq!(stat_token(&mut c, &[4, 1]), "26");
     }
 
     #[test]
@@ -669,14 +672,14 @@ mod stat_key_tests {
         c.press(66);
         assert!(c.result_text().contains("-5"));
         c.press(66);
-        assert_eq!(stat_token(&mut c, &[3, 3]), "2"); // n unchanged
+        assert_eq!(stat_token(&mut c, &[4, 1]), "2"); // n unchanged
         // Empty = moves down a column without creating a line, and
         // an arrow commits a typed value before moving.
         press(&mut c, &[66, 7, d(1), d(2), UP, UP, 96, 96]);
         assert!(c.result_text().lines().nth(3).unwrap().starts_with('>'));
         press(&mut c, &[d(9), UP]); // type 9, arrow commits it
         c.press(66);
-        assert_eq!(stat_token(&mut c, &[3, 3]), "3");
+        assert_eq!(stat_token(&mut c, &[4, 1]), "3");
         assert_eq!(stat_token(&mut c, &[3, 2]), "4.5");
     }
 
@@ -713,5 +716,76 @@ mod stat_key_tests {
         // AC leaves for the calculation screen; SHIFT+1 works there.
         c.press(66);
         assert_eq!(stat_token(&mut c, &[4, 2]), "6");
+    }
+
+    #[test]
+    fn distr_menu_and_higher_sums() {
+        // 1-VAR data 10, 20: mean 15, sigma 5.
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(3), d(1)]);
+        enter_column(&mut c, &[&[d(1), d(0)], &[d(2), d(0)]]);
+        c.press(66);
+        // 20▶t = (20-15)/5 = 1 (SHIFT+1 5:Distr 4).
+        press(&mut c, &[66, d(2), d(0), 7, d(1), d(5), d(4), 96]);
+        assert_eq!(c.result_text(), "1");
+        // P(Ans) then chains off that result.
+        press(&mut c, &[66, 7, d(1), d(5), d(1), 97, 51, 96]); // P(Ans)
+        assert_eq!(c.result_text(), "0.8413447461");
+        // Q(0) = 0, R(0) = 1/2.
+        press(&mut c, &[66, 7, d(1), d(5), d(2), d(0), 51, 96]);
+        assert_eq!(c.result_text(), "0");
+        press(&mut c, &[66, 7, d(1), d(5), d(3), d(0), 51, 96]);
+        assert_eq!(c.result_text(), "0.5");
+        // Quartiles of {10, 20}: Q1 = 10, med = 15, Q3 = 20.
+        assert_eq!(stat_token(&mut c, &[6, 3]), "10");
+        assert_eq!(stat_token(&mut c, &[6, 4]), "15");
+        assert_eq!(stat_token(&mut c, &[6, 5]), "20");
+        // Sum in 1-VAR offers only Σx²/Σx: pressing 6 (Σx³, a
+        // paired-only item) leaves the Sum menu open, then 2 works.
+        press(&mut c, &[66, 7, d(1), d(3), d(6), d(2), 96]);
+        assert_eq!(c.result_text(), "30");
+
+        // Paired: Sum 6/7/8 are Σx³/Σx²y/Σx⁴, and 5 is Reg, so
+        // there is no Distr menu to open.
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(3), d(2)]); // A+BX (1,3),(2,5)
+        enter_column(&mut c, &[&[d(1)], &[d(2)]]);
+        next_column_top(&mut c, 2);
+        enter_column(&mut c, &[&[d(3)], &[d(5)]]);
+        c.press(66);
+        assert_eq!(stat_token(&mut c, &[3, 6]), "9"); // Σx³
+        assert_eq!(stat_token(&mut c, &[3, 7]), "23"); // Σx²y
+        assert_eq!(stat_token(&mut c, &[3, 8]), "17"); // Σx⁴
+        assert_eq!(stat_token(&mut c, &[3, 3]), "34"); // Σy²
+        assert_eq!(stat_token(&mut c, &[3, 4]), "8"); // Σy
+        assert_eq!(stat_token(&mut c, &[3, 5]), "13"); // Σxy
+        // MinMax paired has no quartile items: 5 leaves it open.
+        press(&mut c, &[66, 7, d(1), d(6), d(5), d(4), 96]);
+        assert_eq!(c.result_text(), "5"); // maxY
+    }
+
+    #[test]
+    fn distr_from_editor_and_constant_data_error() {
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(3), d(1)]);
+        enter_column(&mut c, &[&[d(5)], &[d(5)]]); // constant: sigma 0
+        // Editor menu: SHIFT+1 7:Distr 1:P( leaves the editor for
+        // the calculation screen with P( inserted.
+        press(&mut c, &[7, d(1), d(7), d(1), d(0), 51, 96]);
+        assert_eq!(c.result_text(), "0.5");
+        // ▶t on constant data (sigma 0) is a Math ERROR.
+        press(&mut c, &[66, d(5), 7, d(1), d(5), d(4), 96]);
+        assert_eq!(c.result_text(), "Math ERROR");
+    }
+
+    #[test]
+    fn stat_decimal_accumulation_display() {
+        // 0.1 and 0.2: Σx displays 0.3, not the f64 sum's tail.
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(3), d(1)]);
+        enter_column(&mut c, &[&[d(0), 99, d(1)], &[d(0), 99, d(2)]]);
+        c.press(66);
+        assert_eq!(stat_token(&mut c, &[3, 2]), "0.3");
+        assert_eq!(stat_token(&mut c, &[4, 2]), "0.15");
     }
 }
