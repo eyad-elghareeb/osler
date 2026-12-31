@@ -559,7 +559,7 @@ export function HomeView({
                 </div>
               )}
               {activeTab === "create" && (
-                <div className="osler-page flex-1 min-h-0" data-walkthrough="qbank-create">
+                <div className="osler-page osler-page--below-hub-chrome flex-1 min-h-0" data-walkthrough="qbank-create">
                   <div className="osler-page__inner">
                     <CreateTestTab
                       data={data}
@@ -579,7 +579,7 @@ export function HomeView({
                 </div>
               )}
               {activeTab === "tracker" && (
-                <div className="osler-page flex-1 min-h-0" data-walkthrough="qbank-tracker">
+                <div className="osler-page osler-page--below-hub-chrome flex-1 min-h-0" data-walkthrough="qbank-tracker">
                   <div className="osler-page__inner">
                     <TrackerTab
                       data={data}
