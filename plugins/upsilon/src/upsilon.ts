@@ -291,7 +291,9 @@ const LEGENDS: Record<number, [string, string, string]> = {
   7: ['<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 v8"/><path d="M6.3 6.5 a8 8 0 1 0 11.4 0"/></svg>', "", ""],
   12: ["shift", "", ""], 13: ["alpha", "ALPHA", ""],
   14: ["x,n,t", "cut", ":"], 15: ["var", "copy", ";"],
-  16: ['<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9 5 a3 3 0 0 1 6 0"/></svg>', "paste", '"'],
+  // Paste is a wide clipboard (board, clip tab on top, centre dash),
+  // matching the original key glyph — not a handled bag/toolbox outline.
+  16: ['<svg data-icon="paste-clipboard" viewBox="0 0 26 16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6.5" width="21" height="8" rx="2"/><rect x="8.5" y="2" width="9" height="5.5" rx="2" fill="#e2e2e2"/><path d="M10.5 10.5 H15.5" stroke-width="2.6"/></svg>', "paste", '"'],
   17: ['<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5 H20 a1 1 0 0 1 1 1 v12 a1 1 0 0 1 -1 1 H9 L3 12 Z"/><path d="m12 9 6 6 M18 9 l-6 6"/></svg>', "clear", "%"],
   18: ["eˣ", "[", "A"], 19: ["ln", "]", "B"], 20: ["log", "{", "C"],
   21: ["i", "}", "D"], 22: [",", "−", "E"], 23: ["xʸ", "→", "F"],
