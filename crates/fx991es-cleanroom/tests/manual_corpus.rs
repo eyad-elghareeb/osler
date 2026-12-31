@@ -43,7 +43,7 @@ fn key(token: &str) -> Vec<u32> {
         // ALPHA letters sit on these keys; in BASE-N HEX they are A-F.
         "A" | "hexA" => 4, "B" | "hexB" => 20, "C" | "hexC" => 36,
         "D" | "hexD" => 52, "E" | "hexE" => 68, "F" | "hexF" => 84,
-        "X" => 35, "Y" => 51, "e" => 98,
+        "X" => 51, "Y" => 67, "e" => 98,
         other => panic!("unknown key token {other}"),
     };
     vec![code]

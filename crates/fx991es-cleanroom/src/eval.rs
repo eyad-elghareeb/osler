@@ -827,7 +827,7 @@ impl<'a> P<'a> {
             Some(Tok::Sym('(')) => { let v = self.expr()?; self.eat_sym(')'); Ok(v) }
             Some(Tok::Sym('√')) => {
                 let a = self.args()?;
-                let v = a[0].scalar()?;
+                let v = a.first().ok_or("Syntax ERROR")?.scalar()?;
                 if !self.ctx.complex && v.im == 0.0 && v.re < 0.0 {
                     Err("Math ERROR".into())
                 } else if v.re >= 0.0 && v.decimal().is_some() {
@@ -836,7 +836,7 @@ impl<'a> P<'a> {
                     Ok(Value::Scalar(Cx::from_decimal(d.sqrt()?)))
                 } else { Ok(Value::Scalar(v.sqrt())) }
             }
-            Some(Tok::Sym('∛')) => { let a = self.args()?; Ok(Value::Scalar(Cx::r(a[0].scalar()?.re.cbrt()))) }
+            Some(Tok::Sym('∛')) => { let a = self.args()?; Ok(Value::Scalar(Cx::r(a.first().ok_or("Syntax ERROR")?.scalar()?.re.cbrt()))) }
             Some(Tok::Ident(name)) => self.ident(&name),
             _ => Err("Syntax ERROR".into()),
         }

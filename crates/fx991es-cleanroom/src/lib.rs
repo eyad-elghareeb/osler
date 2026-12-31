@@ -129,8 +129,8 @@ mod parity_tests {
         for k in [0,5,16,48,0,5,32,96] { c.press(k); }
         let screen = c.render();
         let row_px = |y: usize| (0..96).filter(|x| screen[(y+1)*16 + x/8] & (0x80 >> (x%8)) != 0).count();
-        assert!(row_px(6) >= 10, "expression fraction bars");
-        assert!(row_px(25) >= 4, "result fraction bar");
+        assert!(row_px(8) >= 10, "expression fraction bars");
+        assert!(row_px(23) >= 4, "result fraction bar");
     }
     #[test] fn lineio_stays_flat() {
         // SHIFT+MODE, 2:LineIO, then 3/4 — no stacked bar row.
@@ -141,9 +141,9 @@ mod parity_tests {
         for k in [32,5,1] { m.press(k); }
         assert_ne!(flat, m.render());
         let px = |s: &[u8;512], x: usize, y: usize| s[(y+1)*16 + x/8] & (0x80 >> (x%8)) != 0;
-        // Fraction bar ends at (0,6)/(4,6); flat `3/4` bottom row is clear there.
-        assert!(px(&m.render(), 0, 6) && px(&m.render(), 4, 6), "mathio bar");
-        assert!(!px(&flat, 0, 6) && !px(&flat, 4, 6), "lineio has no bar");
+        // Fraction bar ends at (1,8)/(7,8); flat `3/4` is clear there.
+        assert!(px(&m.render(), 1, 8) && px(&m.render(), 7, 8), "mathio bar");
+        assert!(!px(&flat, 1, 8) && !px(&flat, 7, 8), "lineio has no bar");
     }
     #[test] fn mathio_root_and_power_keys() {
         // √(12) shows a vinculum; 2^10 a raised exponent.
