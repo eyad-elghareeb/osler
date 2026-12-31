@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 const CORPUS: &str = include_str!("frame_corpus.txt");
 
 // Ratchet baseline (see PARITY.md). Update with measured numbers.
-const MIN_EXACT: usize = 79;
-const MAX_TOTAL_DOT_DIFF: u32 = 46_392;
+const MIN_EXACT: usize = 239;
+const MAX_TOTAL_DOT_DIFF: u32 = 1_691;
 
 fn b64(s: &str) -> [u8; 512] {
     let val = |c: u8| -> u32 {

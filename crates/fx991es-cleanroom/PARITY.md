@@ -7,7 +7,7 @@ or used as an oracle.
 
 ## Corpus status (round 4, 2026-12-31)
 
-- Manual key-sequence corpus: **519 cases** (was 175/175 at `e0099e70`, 474 after the corpus expansion; Ran#/EQN/VERIFY/BASE-N, STAT-editor and MATRIX/VECTOR-editor workstreams added the rest, plus 2 promoted BCD cases).
+- Manual key-sequence corpus: **570 cases** (519 at round 5; round 6 catalogue pins added 51: memory/Ans/history/menu-cancel, DMS, display thresholds, CMPLX Fix/polar, STAT paired tokens + quadratic x̂, BASE-N/MATRIX/VECTOR/TABLE/EQN/VERIFY/INEQ/DIST leftovers). Was 175/175 at `e0099e70`, 474 after the corpus expansion; Ran#/EQN/VERIFY/BASE-N, STAT-editor and MATRIX/VECTOR-editor workstreams added the rest, plus 2 promoted BCD cases.
 - Coverage now spans COMP (fractions/mixed/recurring/S⇔D, roots,
   logs, trig in Deg/Rad/Gra, hyperbolics, factorial/nPr/nCr,
   Pol/Rec, GCD/LCM, Int/Intg/Rnd, constants, conversions,
@@ -213,3 +213,479 @@ differ only by the 2-wide cursor bar).
 - Mode editors: EQN coefficient grid, six-glyph matrix cells, STAT
   row numbers, TABLE scroll clamp.
 - Tests: 166 unit + frame corpus + 519-case manual corpus, green.
+
+## Round 6 MATRIX lane (2026-12-31)
+
+- MATRIX/VECTOR recorded frames: **0/48 exact, 19,233 dot diff**
+  -> **48/48 exact, 0 dot diff**; total corpus 79/264 -> 127/264
+  exact, 44,992 -> 25,719 dot diff (ratchet updated).
+- Pickers read `Matrix?`/`Vector?`; the dimension prompt is
+  `MatA(m×n) m×n?` with items 1-6 shown and 7-9 under the scroll
+  indicator (vector: `VctA(n) n?`, items 1:3/2:2, unrecorded).
+- Editor and Ans result share the device grid: small letter/`Ans`
+  label, bracketed six-position cells (28-dot column pitch,
+  scientific cells spend two positions on the tiny ×10 block, a
+  negative exponent's minus over it), highlighted element
+  inverted, its full value (or typed input) on the entry line.
+  A vector is one horizontal row. Arrows move the Ans highlight.
+- AC out of the editor is a blank expression with cursor and Ans
+  untouched on the result line; det/Trn/Abs take the name inside
+  (`det(MatA)`), they do not wrap an implicit operand there.
+  Manual-corpus sequences updated to the recorded key flow.
+- Remaining matrix gaps are unrecorded behaviour: MatB/MatC and
+  VctB/VctC label glyphs, the vector dimension title, typing
+  (uncommitted) cell/entry-line scrolling, 1-column grids,
+  LineIO matrix results, and AC/operator continuation from the
+  Ans grid.
+
+## Round 6 STAT/EQN lane (2026-12-31)
+
+Black-box only, from the recorded frames and manual behaviour.
+Before this lane: **79/264 exact, 46,392 dot diff** (eqn 0/6,
+2,061; STAT editor frames stat-03..08/23/24 at 415–825 each).
+After: **106/264 exact, 36,499 dot diff** (eqn **6/6 exact, 0**;
+modes 6/40 → 24/40, 9,138 → 2,679; arith 44/68 → 47/68 as a
+side effect of the menu-face glyph fixes; no group regressed).
+
+- **STAT data editor** is now the recorded grid, not text lines:
+  vertical separators x=10/38/66/94, headers and row numbers in
+  the 3x5 editor face, three rows on a 6-row pitch, values
+  right-aligned ending x=35/63/91, cursor cell a solid inverted
+  rectangle with the stored value knocked out, typed input on
+  the bottom entry line. All eight recorded editor frames exact.
+- **EQN type menu** is a single column of formula items
+  (anX+bnY=cn with subscript n, aX²+bX+c=0, aX³+bX²+cX+d=0);
+  menus with items wider than a half-LCD column stack likewise.
+- **EQN coefficient editor** is the recorded grid: a/b/c headers,
+  row numbers for simultaneous systems, left/right frame
+  verticals with corner ticks, inverted cursor cell, bottom
+  entry line (typed value left, cursor value right).
+- **EQN solutions page one at a time**: label on the entry line,
+  value bottom-right, scroll-down indicator while more follow;
+  `=`/▼ advances and returns to the editor after the last page,
+  AC returns at once, ▲ goes back. Recorded X=2 page exact.
+- **STAT menus corrected to the recorded numbering**: type menu
+  (`3:_+CX²`, `4:ln X`, italic e in e^X, pointed A in 1-VAR,
+  rounded A/B/C), editor menu is only Type/Data/Edit, calc menu
+  Type/Data/Sum/Var/(Reg)/Distr/MinMax, Sum has no `n` (Var 1:n),
+  1-VAR MinMax carries Q1/med/Q3, and the Distr submenu
+  (P(/Q(/R(/t) exists. Q1/Med/Q3 compute (Tukey hinges over the
+  frequency-expanded x data) and P/Q/R/t evaluate (standard
+  normal probabilities; t = (value − x̄)/σx). All recorded STAT
+  menu frames exact; the STAT calculation screen shows Ans
+  bottom-right when nothing is typed, as recorded.
+- Menu-face glyphs measured from the frames: s/y/p/Z/Σ/σ/²/³ in
+  the 6-row face, x̄/ȳ merged into one cell in draw_text, and
+  private-use placeholders for the menu-only variants (subscript
+  n, pointed/rounded A/B/C, italic e, full-width hyphen) so the
+  flat face keeps its own shapes.
+
+Remaining STAT/EQN gaps, ranked:
+
+1. STAT token entry screens (x̄/ȳ/σx/Σx/minX typed on the
+   calculation screen) still differ 8–58 dots: the MathIO entry
+   layout for combining-macron and Σ/σ tokens, not the editor.
+2. Four-column EQN grids (3 unknowns, cubic) and the FREQ column
+   header have no recorded frame; column pitch/header position
+   are inferred (20-dot pitch, centred FREQ), unverified.
+3. Solution pages beyond the first (X1=/X2= subscripts, X/Y-Value
+   Minimum/Maximum labels, fraction/radical values) and the
+   No/Infinite Solution message screen are unrecorded; paging
+   behaviour is manual-based, label shapes inferred.
+4. Quartile convention (Tukey hinges) and Distr P/Q/R/t
+   definitions are manual-based, not pinned by a recorded frame
+   or a manual worked example in the corpus.
+5. Editor cells in scientific form (×10^ exponent layout),
+   two-digit row numbers, and values wider than six editor
+   glyphs are inferred from the matrix-editor cell format, not
+   recorded for STAT/EQN.
+## Round 6 modes/table lane (2026-12-31)
+
+Black-box only, from the recorded frames and manual concepts.
+Before this lane: **79/264 exact, 46,392 dot diff** (modes 6/40,
+9,097; table 0/8, 1,337). After: **101/264 exact, 39,286 dot
+diff** (modes 13/40, 6,679 — all of it STAT editor/menu cases,
+the non-STAT mode screens are exact; table 7/8, 428).
+
+- MODE menu is dot-exact: 7-row menu face, names 9 dots in from
+  the column edge, digit cut out of the inverted box's five
+  middle rows (1-8 shown; 9:VERIFY below the fold).
+- BASE-N entry has no DEC/HEX/OCT/BIN picker: MODE 4 lands on
+  the DEC calculation screen (cursor, Dec label, 0 result), and
+  x²/x^/log/ln unshifted are the DEC/HEX/BIN/OCT keys (their
+  SHIFT functions stay available). This supersedes the round-4
+  SHIFT+key description; manual-corpus BASE-N sequences were
+  rewritten to the recorded key flow. Hex result A and Bin's
+  plain i are their measured shapes; BIN conversion refusal
+  (16-bit) now applies to the direct keys too.
+- TABLE defaults to f(x),g(x): g(X)= is prompted (empty = f
+  only, 20-row cap), including after CLR Setup. Prompt faces
+  are exact: f/g label + typed function with 2-wide cursor (no
+  placeholder box, postfix ² cursor back on the baseline),
+  Start?/End?/Step? label with the default on the result line,
+  typing replaces the label while the default stays.
+- EQN type menu is one item per row with subscript n and raised
+  ²/³; Matrix?/Vector? picker titles; SHIFT+1/4/5 are eaten
+  outside STAT/MATRIX/VECTOR (recorded frames).
+- Remaining in this lane: table/008 is the "AC Break" generation
+  screen captured mid-generation — a timing snapshot; the
+  steady-state table screen has no recorded frame yet, so its
+  column layout/scroll face is still modelled, not measured.
+  STAT editor/menu diffs (6,679) are the other lane's.
+## Round 6 SHIFT/ALPHA/CONST lane (2026-12-31)
+
+Black-box only: manual concepts and the recorded frames. No
+firmware, ROM, oracle, or disassembly was used.
+
+Before (base `ed133e93`): **79/264 exact, 46,392 dot diff**;
+shift group **13/60 exact, 8,527 dot diff**.
+After: **139/264 exact, 34,861 dot diff**;
+shift group **54/60 exact, 457 dot diff**.
+
+After, by group (shift before: 13/60 exact, 8,527 diff):
+
+| group | exact | dot diff |
+|---|---|---|
+| arith | 58/68 | 1,947 |
+| cmplx | 16/18 | 467 |
+| engine-gaps | 3/16 | 1,257 |
+| eqn | 0/6 | 2,061 |
+| matrix | 0/48 | 19,218 |
+| modes | 7/40 | 8,153 |
+| shift | 54/60 | 457 |
+| table | 1/8 | 1,301 |
+
+Implemented from the recorded frames:
+
+- CONST inserts the constant symbol (`m_p`, `h`, `N_A`, `µ0`, `α`,
+  …) with a subscript, not a parenthesised literal; evaluation
+  expands the symbol boundary-aware. Four device values are
+  frame-proven and used: m_p `1.672621898e-27`, h
+  `6.62607004e-34`, α `7.2973525664e-3`, N_A `6.022140857e23`
+  (an older CODATA vintage than current SI values; the other
+  constants still carry current CODATA values and may differ in
+  the last digits — not frame-proven).
+- Scientific notation entry/result layout: small `×10` mark,
+  full-size entry exponent, 6-row top-aligned result exponent,
+  negative result exponent as a bar over the `×10`.
+- MODE/ALPHA+MODE menu exact (inverted 5x5 number faces, menu
+  letter glyphs); CLR/CONSTANT/CONVERSION list faces with title
+  row and CONST/CONV two-digit slots; DRG menu `1:° 2:ʳ 3:ᵍ`.
+- Mode-gated SHIFT menus: SHIFT+1/4/5 in COMP do nothing (STAT /
+  MATRIX / VECTOR menus only in their modes); ALPHA+digit does
+  nothing; STO/RCL eat a following non-variable key.
+- Reset All asks first (`Reset All? [=]:Yes [AC]:Cancel`), then
+  shows `Reset All / Press [AC] Key`; AC backs out.
+- Empty parenthesis arguments show no placeholder box; template
+  slots (fraction/root/exponent/log base) do, with a solid cursor
+  bar in the box. Entry line stays as typed after `=`.
+- Measured templates: inverse-trig superscript `-1`, `Abs(□)`
+  bars, recurring-mark overlined box, `nPr`/`nCr` alone,
+  `10^□`/`e^□`, `∛(`/`√[` root boxes, fraction-key-alone boxes,
+  tall `Σ(`/log-base limit+argument boxes, tall `d/dx(□,x=□)`.
+- Glyph/near-miss fixes: binary vs unary minus width, M indicator
+  position, `#`, `r`, `G`, `d`, `L`, `m`, `h`, `N`, `µ`, `α`,
+  menu-face `? p P R K s ~ ° ʳ ᵍ`, leading `% , : =` as text.
+
+Remaining shift diffs (457 total):
+
+- `shift/203` CONST 33 `µ0` (218) and `shift/106` radians sine
+  (208): recorded frames show the entry with no result despite a
+  final `=`; treated as recording anomalies, not device behaviour
+  to imitate without more evidence.
+- `shift/040` `³` alone (21): placeholder-base box/cursor shape.
+- `shift/030`/`031` `10^`/`e^` (4 each) and `shift/029`
+  fraction alone (2): cursor blink-phase dots.
+
+Tests: 166 unit + frame corpus ratchet (139 exact / 34,861 diff)
++ 519-case manual corpus, green. Not 100%: matrix/vector, EQN
+and STAT editors remain the largest gaps, outside this lane.
+## Round 6, arith lane (2026-12-31)
+
+Recorded frames, arith group: **44/68 exact, 2,981 dot diff →
+68/68 exact, 0 dot diff**. Whole corpus on this branch:
+79/264, 44,992 → **112/264, 39,414** (cmplx 16/18, engine-gaps
+7/16, shift 15/60 also improved; matrix +2 dots and the shift
+CONST cases +~90 dots from the scientific layout, whose entry
+still shows the numeric text instead of the constant symbol —
+a shift-lane gap).
+
+Template-box semantics now match the recordings: a denominator
+or exponent captures operators typed at its end (`1/2+1/3` is
+1/(2+1/3), `2^3+4` is 2^(3+4); ▶ exits), fraction and mixed
+templates open empty with ▶ stepping whole→numerator→
+denominator, `)` inside a radical is a literal (Syntax ERROR),
+and manual-corpus sequences were corrected to the physical
+▶-exit form. Rendering: binary minus full width vs narrow sign,
+`y` in the 6-row face, small ×/÷, root body one column left,
+mixed whole part small, compact ×10^ (full-face entry exponent,
+small result exponent), recurring-decimal overline, tall entry
+beside its result, wide entry head-truncated with a scroll
+triangle, unclosed plain paren stays unclosed. Keys: ALPHA+digit
+and SHIFT+4/5 outside MATRIX/VECTOR are eaten, a non-variable
+key after STO/RCL is eaten, M indicator one dot right.
+## Round 6 lane CMPLX/ENGINE-GAPS (2026-12-31)
+
+Black-box frame work on the cmplx and engine-gaps groups only.
+Before: cmplx **13/18 exact, 491 dot diff**; engine-gaps
+**3/16 exact, 1,265 dot diff**; total 79/264, 46,392.
+After: cmplx **17/18 exact, 12 dot diff**; engine-gaps
+**13/16 exact, 157 dot diff**; total **103/264, 42,818**
+(ratchet updated to match).
+
+- Binary minus draws five dots wide; the unary sign stays three
+  (the wide glyph arm was unreachable). Fixes the `(1+i)(1-i)`
+  entry and the `3-4i` entry/result.
+- The radicand sits one dot left, under the vinculum, in both the
+  entry and the result, and the small (fraction-slot) root sign's
+  junction drop is four rows with the vertex column running to
+  the bottom. Surd results `2√2`, `√2`, `√2/2`, `√6/3`,
+  `2√2/3`, `√10/5`, `√2/4` are now frame-exact.
+- The cursor after a closing paren is claimed in the gap after
+  its cell (`(1+i)` entry exact), and the cursor in an empty
+  template slot is the slot's left edge drawn solid, so the
+  empty-exponent power template (`1+2^`) is exact; text beside
+  the template already sat on the base row.
+- A `)` key inside a radical box is a literal glyph the
+  vinculum grows to cover, not the box's close, and `=` then
+  reports Syntax ERROR (the recorded cmplx/011 and
+  engine-gaps/008 frames are the Syntax screen plus the CMPLX
+  indicator, not Math ERROR as first labelled). The editor
+  stores a marker distinct from the ▶-exit close; manual-corpus
+  key sequences now exit radicals with ▶ as on the device.
+  The 6-row `y` glyph is corrected to the recorded Syntax
+  screen shape.
+- Remaining in these groups: cmplx/016 and engine-gaps/003
+  differ only by the 2-wide cursor bar (blink-phase snapshot,
+  12 dots each), and engine-gaps/015/016 recorded frames show
+  no result and no result indicator after `=` (86/59 dots,
+  all of it our √15/5 / √3/4 result) — no display rule
+  distinguishes them from the exact √10/5 frame, so they are
+  left as recorded-frame gaps rather than blanking a result.
+  Literal-`)` handling covers the main expression editor;
+  prompt/editor sub-inputs (TABLE f(x), grid cells) still store
+  a plain `)`.
+## Capability catalogue (round 6, 2026-12-31)
+
+Audit of `src/state.rs` key handling against the manual corpus and
+the recorded-frame corpus. Status marks, per capability:
+
+- **C** corpus-pinned: a `tests/manual_corpus.rs` case asserts the
+  display text (570 cases, all passing).
+- **F** frame-covered: a sequence exists in `tests/frame_corpus.txt`
+  (264 frames, **79/264 exact** at `ed133e93`; measured dot diff
+  44,992 — the round-5 table above says 46,392 and is stale).
+  F does **not** mean pixel-exact; per-group exact counts are in
+  the table above (arith 44/68, cmplx 13/18, shift 13/60,
+  modes 6/40, engine-gaps 3/16, eqn/matrix/table 0).
+- **I** implemented (code/unit tests) but pinned by neither corpus.
+- **G** gap: missing, wrong, or unverified against the manual.
+
+### Modes (MODE menu, ▼ for page 2)
+
+| mode | entry | capabilities | status |
+|---|---|---|---|
+| COMP | MODE 1 | full expression engine (below) | C, F arith |
+| CMPLX | MODE 2 | a+bi / r∠θ, i on ENG key, ∠ SHIFT+ENG and SHIFT+(-), arg/Conjg/▶r∠θ/▶a+bi (SHIFT+2), exact forms, CALC | C, F cmplx; G function domains (below) |
+| STAT | MODE 3 | 8 types, grid editor, SHIFT+1 menus | C, F modes/stat; G Distr |
+| BASE-N | MODE 4 | DEC/HEX/OCT/BIN, and/or/xor/xnor/Not/Neg, d/h/b/o prefixes, base switching | C, F modes (partial) |
+| EQN | MODE 5 | 2-/3-unknown, quadratic, cubic, coefficient grid | C, F eqn 0/6 |
+| MATRIX | MODE 6 | MatA/B/C to 3×3, det/Trn/Abs, inverse, MatAns | C, F matrix 0/48; G det(MatA) spelling |
+| TABLE | MODE 7 | f(x) / f(x),g(x), Start/End/Step prompts, defaults 1/5/1 | C, F table 0/8 |
+| VECTOR | MODE 8 | VctA/B/C 2–3 dim, Dot, cross (×), Abs, VctAns | C, F matrix (3 vector frames) |
+| VERIFY | MODE 9 | = ≠ > < ≥ ≤, chains, TRUE/FALSE, Ans 1/0 | C |
+| INEQ | MODE ▼ 1 | quadratic/cubic, 4 relations, coefficient prompts | C |
+| DIST | MODE ▼ 2 | NrmPD/NrmCD/InvN/BinPD/BinCD/PoiPD/PoiCD, parameter prompts | C |
+
+COMP engine: + − × ÷, implicit multiplication and its priority,
+powers (right-assoc), ²/³/^-1, √/∛/nth-root templates, fraction and
+mixed templates, recurring-decimal input (ALPHA+√) and display
+(Rdec), exact form (fractions, surds, π, exact trig) with S⇔D
+cycling exact → recurring → decimal and SHIFT+= approximate,
+log/ln/log_[ ]/10^/e^, trig + inverse + hyperbolics (hyp prefix) in
+Deg/Rad/Gra, °′″ DMS input/conversion/toggle, DRG suffixes
+(SHIFT+Ans), % , !, nPr/nCr, Pol/Rec, Abs, GCD/LCM, Int/Intg/Rnd,
+Ran#/RanInt#, ∫, d/dx, Σ templates, CONST 01–40, CONV 01–40,
+FACT prime factorisation (SHIFT+°′″), CALC (multi-variable),
+SOLVE (Newton), multi-statement `:`, Ans/PreAns, variables
+A–F/M/X/Y, STO/RCL, M+/M−, history ▲▼ recall+edit, ENG/¬ENG
+exponent steps, Fix/Sci/Norm display. All C except: Pol/Rec X/Y
+assignment G, exact-form edges G (gap 3), percent-after-+/− G
+(gap 6), CONST vintage G (gap 4), Ran# sequence G (gap 1).
+
+### SHIFT layer (every key)
+
+| key | function | status |
+|---|---|---|
+| MODE | SETUP menu | C, F |
+| 9 | CLR menu (Setup/Memory/All) | C, F (face differs) |
+| 7 / 8 | CONST / CONV number 01–40 prompt | C, F (values: gap 4) |
+| 4 / 5 | MATRIX / VECTOR menu | C, F |
+| 2 | CMPLX menu (CMPLX only; inert elsewhere) | C |
+| 1 | STAT menu (STAT) / last STAT summary (elsewhere) | C, F |
+| 3 | BASE menu (BASE-N) / VERIFY relation menu (VERIFY); inert elsewhere | C |
+| 6 | VERIFY relation menu (VERIFY only) | C |
+| 0 | Rnd( | C (expression screen); G in prompts/editors |
+| DEL | INS overwrite toggle (LineIO only) | I (unit) |
+| = | approximate (decimal) result | C |
+| + / − | Pol( / Rec( | C; G X/Y assignment |
+| × / ÷ | nPr / nCr | C |
+| . | Ran# | C (format only; sequence G) |
+| EXP | π | C, F |
+| Ans | DRG menu (° / ʳ / ᵍ suffix) | C |
+| ( | % | C |
+| ) | comma (argument separator) | C |
+| S⇔D | mixed ↔ improper toggle | C |
+| M+ | M− | C |
+| ENG | ENG exponent −3 (CMPLX: ∠) | C |
+| CALC | SOLVE | C; G fidelity (gap 7), mode availability unverified |
+| ∫ | d/dx( | C, F |
+| x^-1 | ! | C, F |
+| log_[ | Σ( | C, F |
+| frac | mixed-number template ⌊ | C only as `whole SHIFT+frac num frac den`; G whole-first template entry (frame arith/022, 060–061 Syntax ERROR) |
+| √ | ∛( | C |
+| x² / x^ / log / ln | ³ / nth-root √[ / 10^ / e^; in BASE-N: DEC/HEX/BIN/OCT switch | C |
+| (-) | ∠ in CMPLX, minus sign in COMP | C, F |
+| °′″ | FACT | C |
+| hyp | Abs( | C |
+| sin/cos/tan | inverse trig (hyp prefix: inverse hyperbolic) | C |
+| RCL | STO | C |
+| AC | OFF (ON revives, expression cleared) | C (off/on sequence) |
+| arrows, SHIFT | cursor move; SHIFT cancels SHIFT, ALPHA cancels SHIFT | I |
+
+### ALPHA layer (every key)
+
+| key | function | status |
+|---|---|---|
+| (-) °′″ hyp sin cos tan | variables A B C D E F | C (A, B), I (C–F recall/store paths) |
+| ) / S⇔D / M+ | X / Y / M | C |
+| EXP | e | C, F |
+| Ans | PreAns | C, F |
+| CALC | = (equation / VERIFY relation) | C |
+| ∫ | : multi-statement separator | C |
+| + / − | Int( / Intg( | C |
+| × / ÷ | GCD( / LCM( (two arguments; a third is Syntax ERROR) | C |
+| . | RanInt#( | C |
+| √ | recurring-decimal marker (MathIO only) | C |
+| ( | nothing inserted | I, unverified vs device |
+| ENG | ENG cycle even in CMPLX (no i) | I, unverified vs device |
+| digits, DEL, AC, MODE, arrows | no ALPHA function (digit inserts) | I |
+
+### Menus
+
+All menus: AC cancels back to the invoking screen (C for
+MODE/SETUP/CONST; I elsewhere), an unoffered digit mostly keeps
+the menu open (I). Menu faces are F-covered but rarely exact
+(modes 6/40, shift 13/60).
+
+| menu | items | status |
+|---|---|---|
+| MODE / MODE ▼ | COMP CMPLX STAT BASE-N EQN MATRIX TABLE VECTOR VERIFY / INEQ DIST | C, F |
+| SETUP / SETUP ▼ | see SETUP below | C (choices), G (page-2 numbering) |
+| CLR | 1:Setup 2:Memory 3:All | C, F |
+| CONST / CONV | two-digit 01–40, DEL clears first digit | C, F |
+| CMPLX (SHIFT+2) | arg, Conjg, ▶r∠θ, ▶a+bi | C |
+| STAT type | 1-VAR, A+BX, _+CX2, lnX, e^X, A·B^X, A·X^B, 1/X | C, F |
+| STAT (calc screen) | Type, Data, Sum, Var, Reg (paired) / MinMax, MinMax | C; **G: no Distr** (P(/Q(/R(/▶t normal-distribution submenu) |
+| STAT (editor) | Type, Data, Edit (Ins/Del-A), Sum, Var, MinMax, Reg | C |
+| STAT Sum | Σx² Σx n (+ Σy² Σy Σxy paired) | C (all six) |
+| STAT Var | n x̄ σx sx (+ ȳ σy sy paired) | C (all seven) |
+| STAT Reg | A B r x̂ ŷ; quadratic A B C x̂1 x̂2 ŷ | C (all) |
+| STAT MinMax | minX maxX (+ minY maxY paired) | C (all four) |
+| EQN type | anX+bnY=cn, anX+bnY+cnZ=dn, quadratic, cubic | C, F |
+| MATRIX (SHIFT+4) | Dim, Data, MatA, MatB, MatC, MatAns, det, Trn | C; G det(MatA) spelling |
+| MATRIX Dim | 3×3 3×2 3×1 2×3 2×2 2×1 1×3 1×2 1×1 | C (2×2, 3×1, 2×3, 1×1), I (rest) |
+| VECTOR (SHIFT+5) | Dim, Data, VctA, VctB, VctC, VctAns, Dot (no Angle — manual-correct) | C |
+| VECTOR Dim | 3, 2 | C |
+| BASE (SHIFT+3) / BASE-N entry | DEC HEX OCT BIN | C |
+| BASE ops (log_[ key) | and or xor xnor Not( Neg( d h b o | C (all ten) |
+| DRG (SHIFT+Ans) | Deg Rad Gra suffix | C |
+| VERIFY (SHIFT+3 / SHIFT+6) | = ≠ > < ≥ ≤ | C |
+| INEQ | degree, then >0 <0 ≥0 ≤0 | C |
+| DIST | 7 types above | C |
+
+### SETUP (SHIFT+MODE)
+
+Page 1: 1:MthIO 2:LineIO 3:Deg 4:Rad 5:Gra 6:Fix 0–9 7:Sci 0–9
+8:Norm (Norm1/Norm2) 9:ab/c toggle — choices C, face F.
+Page 2 (▼): 1:Rdec ON/OFF, 2:CMPLX a+bi/r∠θ, 3:FreqOn, 4:FreqOff,
+5:ab/c, 6:d/c, 7:TABLE f(x)/f(x),g(x) — choices C, **but the
+page-2 numbering is internally established, not verified against
+the manual** (see the `open_setup2` comment; TABLE took a free
+slot rather than renumbering), and ab/c appears on both pages.
+**G:** no third page — Disp (Dot/Comma decimal point) and Contrast
+adjustment are absent; ▼ on page 2 does nothing. CLR Setup resets
+angle/Fix/Sci/Norm/MathIO/mixed/Rdec/Freq/CMPLX-format/TABLE
+setting+range (C for angle; I for the rest).
+
+### Editors and prompts
+
+| surface | behaviour | status |
+|---|---|---|
+| STAT grid | x/y/FREQ columns, = commits + down, arrows commit+move, DEL deletes char or whole line, Ins/Del-A, AC to calc screen, type switch paired↔1-VAR clears, Freq toggle clears, line limit | C, F (editor faces 0 exact); G Distr, scrolling windows unpinned |
+| MATRIX/VECTOR grid | wrap-around = entry, arrow commit/move, DEL edit/clear cell, Dim/Data re-entry, AC exits showing value, operator continuation, SHIFT+4/5 from editor | C, F 0/48; G det(MatA)/Trn(MatA) spelled out |
+| EQN coefficient grid | commit+advance, last cell arms, next = solves, AC clears + stays, arrows edit in place, AC/= on solution returns to grid | C, F 0/6 |
+| TABLE prompts | f(X)= [g(X)=], Start/End/Step with retained defaults, AC returns to f(X)=, row caps 30/20, ERROR row for undefined x | C, F 0/8; G prompt vocabulary |
+| INEQ/DIST prompts | coefficient/parameter prompts in order, expressions allowed | C |
+| CALC prompt | per-variable prompts, first-appearance order | C; G empty = should accept stored value (Syntax ERROR today), prompt order unverified (gap 8) |
+| SOLVE prompt | X= guess prompt, L−R display, Can't Solve | C; G fidelity (gap 7) |
+| CONST/CONV prompt | two digits, invalid first digit re-prompts | C |
+| prompt/editor key vocabulary | `prompt_key_text`: no Rnd(, PreAns, Y, CONST/CONV, STAT/CMPLX/BASE menus, DRG, mixed toggle, SOLVE; SHIFT+digit inserts the digit (e.g. SHIFT+7 in STAT editor types 7) | **G** (parked: table Rnd function) |
+
+### Errors and messages
+
+Implemented and C-pinned: Math ERROR, Syntax ERROR, Dimension
+ERROR (matrix/vector mismatch), Argument ERROR (RanInt#),
+Insufficient MEM (TABLE cap, STAT insert at limit — I for STAT),
+Can't Solve, No Solution, Infinite Solutions, All Real Numbers,
+TRUE/FALSE, TABLE `ERROR` row. Error screen: AC cancels/clears,
+◀/▶ Goto returns to the expression (I; editor Goto/Cancel I).
+**G:** Stack ERROR and the 99-byte input limit are not modelled
+(gap 9); argument-count errors are Syntax ERROR where the device
+may differ (unverified).
+
+### Extensions (not on the device)
+
+`Angle(` evaluable but on no menu (gap 12); `∏(` recognised by the
+TABLE ban list with no key; `÷R` recognised only to reject it in
+VERIFY. These must not grow keys/menus.
+
+### Round-6 gap finds, ranked (above the older list where noted)
+
+1. **CMPLX √ of a negative**: recorded frame cmplx/011 shows
+   Math ERROR; ours returns i, and the manual-corpus case
+   "cmplx sqrt neg" pins the wrong answer. Fix the domain audit
+   (gap 5) function by function; parked in KNOWN_GAPS.
+2. **det(MatA) / Trn(MatA) spelled out** (frame matrix/018–019)
+   is Syntax ERROR; only Ans-continuation `det( )` works.
+   Menu-insert inside an open function is broken generally.
+3. **Pol/Rec do not assign X/Y** (manual: Pol r→X, θ→Y;
+   Rec x→X, y→Y). Parked in KNOWN_GAPS.
+4. **STAT Distr submenu missing** (P(/Q(/R(/▶t).
+5. **SETUP page 2 numbering unverified** + no Disp/Contrast page.
+6. **Mixed-number template whole-first entry** (frame
+   arith/022, 060–061) is Syntax ERROR. Parked in KNOWN_GAPS.
+7. **Prompt/editor key vocabulary** holes (Rnd(, PreAns, Y,
+   menus inside prompts/editors; SHIFT+digit types the digit).
+8. **CALC prompt default**: empty = Syntax ERROR instead of
+   accepting the stored value. Parked in KNOWN_GAPS.
+9. SOLVE availability per mode unverified (SOLVE currently runs
+   in CMPLX); CALC in BASE-N/STAT/EQN/TABLE likewise (gap 8).
+
+Older ranked gaps 1–12 above still stand; new finds 1–2 outrank
+all but the Ran# sequence and decimal-core items for a student
+following the manual.
+
+
+## Round 6 integrated (2026-12-31)
+
+Seven parallel black-box lanes (matrix, modes/TABLE, SHIFT/ALPHA/
+CONST, STAT/EQN, arith, CMPLX/engine-gaps, capability catalogue)
+merged. Recorded-frame corpus: **79/264 exact, 44,992 dot diff ->
+239/264 exact, 1,691 dot diff**. Per group: arith 66/68 (240),
+cmplx 17/18 (12), engine-gaps 12/16 (161), eqn 5/6 (98),
+matrix 47/48 (18), modes 31/40 (271), shift 54/60 (463),
+table 7/8 (428). Manual corpus 579 cases. Not 100%: remaining
+diff is concentrated in TABLE generation snapshot, recorded
+anomalies (entry with no result after `=`), blink-phase cursor
+dots, STAT token-entry layout, and unrecorded editor geometry.

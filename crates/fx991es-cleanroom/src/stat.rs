@@ -97,6 +97,10 @@ pub struct Summary {
     pub s_x: Option<f64>,
     pub min_x: f64,
     pub max_x: f64,
+    /// 1-VAR MinMax quartiles (Q1 / Med / Q3 of the x data).
+    pub q1: f64,
+    pub med: f64,
+    pub q3: f64,
     // Paired-variable figures; all zero for 1-VAR.
     pub sum_y: f64,
     pub sum_y2: f64,
@@ -118,6 +122,47 @@ fn check_rows(rows: &[StatRow]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Q1 / Med / Q3 of the x column, frequencies counting as repeats.
+/// Med is the middle value (mean of the two middles for an even
+/// count); Q1 and Q3 are the medians of the lower and upper halves
+/// (Tukey hinges). The exact quartile convention of the device is
+/// not pinned by a recorded frame yet; see PARITY.md.
+fn quartiles(rows: &[StatRow]) -> (f64, f64, f64) {
+    let mut sorted: Vec<&StatRow> = rows.iter().collect();
+    sorted.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
+    // Value at a 0-based position in the frequency-expanded list.
+    let at = |pos: f64| -> f64 {
+        let mut seen = 0.0;
+        for r in &sorted {
+            seen += r.freq;
+            if pos < seen {
+                return r.x;
+            }
+        }
+        sorted.last().map_or(0.0, |r| r.x)
+    };
+    let n: f64 = rows.iter().map(|r| r.freq).sum();
+    if n <= 1.0 {
+        let v = sorted.first().map_or(0.0, |r| r.x);
+        return (v, v, v);
+    }
+    let median_of = |start: f64, count: f64| -> f64 {
+        if count <= 1.0 {
+            at(start)
+        } else if (count as i64) % 2 == 1 {
+            at(start + (count - 1.0) / 2.0)
+        } else {
+            (at(start + count / 2.0 - 1.0) + at(start + count / 2.0)) / 2.0
+        }
+    };
+    let half = (n / 2.0).floor();
+    (
+        median_of(0.0, half),
+        median_of(0.0, n),
+        median_of(n - half, half),
+    )
 }
 
 pub fn summarize(kind: StatType, rows: &[StatRow]) -> Result<Summary, String> {
@@ -180,6 +225,9 @@ fn summarize_decimal(kind: StatType, rows: &[StatRow]) -> Option<Summary> {
         s_x: sample(ss_x)?,
         min_x: rows.iter().map(|r| r.x).fold(f64::INFINITY, f64::min),
         max_x: rows.iter().map(|r| r.x).fold(f64::NEG_INFINITY, f64::max),
+        q1: quartiles(rows).0,
+        med: quartiles(rows).1,
+        q3: quartiles(rows).2,
         sum_y: sum_y.to_f64(),
         sum_y2: sum_y2.to_f64(),
         sum_xy: sum_xy.to_f64(),
@@ -226,6 +274,9 @@ fn summarize_f64(kind: StatType, rows: &[StatRow]) -> Result<Summary, String> {
         s_x: sample(ss_x),
         min_x: rows.iter().map(|r| r.x).fold(f64::INFINITY, f64::min),
         max_x: rows.iter().map(|r| r.x).fold(f64::NEG_INFINITY, f64::max),
+        q1: quartiles(rows).0,
+        med: quartiles(rows).1,
+        q3: quartiles(rows).2,
         sum_y,
         sum_y2,
         sum_xy,

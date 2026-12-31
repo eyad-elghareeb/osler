@@ -120,13 +120,13 @@ mod parity_tests {
     }
     #[test] fn exact_forms() {
         let mut c = Calc::new();
-        for k in [0,5,16,48,0,5,32,96] { c.press(k); } // 1/2+1/3=
+        for k in [0,5,16,55,48,0,5,32,96] { c.press(k); } // 1/2 ▶+1/3=
         assert_eq!(c.result_text(), "5/6");
     }
     #[test] fn mathio_stacks_fraction_and_result() {
-        // 1/2+1/3= renders numerator/bar/denominator, exact 5/6 stacked.
+        // 1/2 ▶+1/3= renders numerator/bar/denominator, exact 5/6 stacked.
         let mut c = Calc::new();
-        for k in [0,5,16,48,0,5,32,96] { c.press(k); }
+        for k in [0,5,16,55,48,0,5,32,96] { c.press(k); }
         let screen = c.render();
         let row_px = |y: usize| (0..96).filter(|x| screen[(y+1)*16 + x/8] & (0x80 >> (x%8)) != 0).count();
         assert!(row_px(8) >= 10, "expression fraction bars");
@@ -160,17 +160,17 @@ mod parity_tests {
     }
     #[test] fn basen_hex_logical_keys() {
         let keys = |codes: &[u32]| { let mut c = Calc::new(); for &k in codes { c.press(k); } c };
-        // MODE 4:BASE-N, 2:HEX, F F, BASE-menu 1:and, 0 F, =
-        let c = keys(&[71, 1, 16, 84, 84, 86, 0, 100, 84, 96]);
+        // MODE 4:BASE-N (DEC), HEX key (x^), F F, BASE-menu 1:and, 0 F, =
+        let c = keys(&[71, 1, 53, 84, 84, 86, 0, 100, 84, 96]);
         assert_eq!(c.result_text(), "0000000F"); // HEX pads to 8
     }
     #[test] fn basen_dec_not_and_bin_digit_rejection() {
         let keys = |codes: &[u32]| { let mut c = Calc::new(); for &k in codes { c.press(k); } c };
-        // MODE 4, 1:DEC, BASE-menu 5:Not(, 0, ), =
-        let c = keys(&[71, 1, 0, 86, 17, 100, 51, 96]);
+        // MODE 4 (DEC), BASE-menu 5:Not(, 0, ), =
+        let c = keys(&[71, 1, 86, 17, 100, 51, 96]);
         assert_eq!(c.result_text(), "-1");
-        // MODE 4, 4:BIN, 1, 2 (rejected in BIN), 1, =
-        let c = keys(&[71, 1, 1, 0, 16, 0, 96]);
+        // MODE 4, BIN key (log), 1, 2 (rejected in BIN), 1, =
+        let c = keys(&[71, 1, 69, 0, 16, 0, 96]);
         assert_eq!(c.result_text(), "0000000000000011"); // BIN pads to 16
     }
     #[test] fn mode_menu_opens() {
@@ -380,9 +380,9 @@ mod stat_key_tests {
         assert_eq!(stat_token(&mut c, &[5, 3]), "1"); // r
         // Sum / Var / MinMax tokens honour the frequency column.
         assert_eq!(stat_token(&mut c, &[3, 2]), "4"); // Σx = 1·2+2
-        assert_eq!(stat_token(&mut c, &[3, 3]), "3"); // n = 2+1
+        assert_eq!(stat_token(&mut c, &[4, 1]), "3"); // n = 2+1 (Var 1:n)
         assert_eq!(stat_token(&mut c, &[4, 2]), "1.333333333"); // x̄
-        assert_eq!(stat_token(&mut c, &[6, 3]), "3"); // minY
+        assert_eq!(stat_token(&mut c, &[7, 3]), "3"); // minY (7:MinMax paired)
         // Estimates: type the value, SHIFT+1 5:Reg, then ŷ / x̂.
         press(&mut c, &[66, d(1), d(0), 7, d(1), d(5), d(5), 96]);
         assert_eq!(c.result_text(), "21"); // 10ŷ
@@ -399,8 +399,8 @@ mod stat_key_tests {
         assert_eq!(stat_token(&mut c, &[4, 2]), "15"); // x̄
         assert_eq!(stat_token(&mut c, &[4, 3]), "5"); // σx
         assert_eq!(stat_token(&mut c, &[4, 4]), "7.071067812"); // sx
-        assert_eq!(stat_token(&mut c, &[5, 1]), "10"); // minX (5:MinMax in 1-VAR)
-        assert_eq!(stat_token(&mut c, &[5, 2]), "20"); // maxX
+        assert_eq!(stat_token(&mut c, &[6, 1]), "10"); // minX (6:MinMax in 1-VAR)
+        assert_eq!(stat_token(&mut c, &[6, 2]), "20"); // maxX
     }
 
     #[test]
@@ -413,7 +413,7 @@ mod stat_key_tests {
         next_column_top(&mut c, 2);
         enter_column(&mut c, &[&[d(3)], &[d(1)]]);
         c.press(66);
-        assert_eq!(stat_token(&mut c, &[3, 3]), "4"); // n
+        assert_eq!(stat_token(&mut c, &[4, 1]), "4"); // n
         assert_eq!(stat_token(&mut c, &[4, 2]), "12.5"); // x̄
     }
 
@@ -583,9 +583,10 @@ mod stat_key_tests {
         // Fill the inserted line, then AC and check the mean.
         press(&mut c, &[d(2), d(0), 96, 66]);
         assert_eq!(stat_token(&mut c, &[4, 2]), "20");
-        // The editor menu's value submenus are shifted by Edit:
-        // SHIFT+1 5:Var 2:x̄ from inside the editor.
-        press(&mut c, &[66, 7, d(1), d(2), 7, d(1), d(5), d(2), 96]);
+        // The editor menu is only Type/Data/Edit (recorded frame
+        // stat-10): value tokens come from the calculation screen,
+        // AC then SHIFT+1 4:Var 2:x̄.
+        press(&mut c, &[66, 7, d(1), d(2), 66, 7, d(1), d(4), d(2), 96]);
         assert_eq!(c.result_text(), "20");
     }
 
@@ -623,7 +624,7 @@ mod stat_key_tests {
         }
         press(&mut c, &[d(9), 96]);
         c.press(66);
-        assert_eq!(stat_token(&mut c, &[3, 3]), "80"); // n
+        assert_eq!(stat_token(&mut c, &[4, 1]), "80"); // n
         assert_eq!(stat_token(&mut c, &[3, 2]), "88"); // 79·1 + 9
 
         // Paired, FREQ off: 40 lines.
@@ -633,7 +634,7 @@ mod stat_key_tests {
             press(&mut c, &[d(1), 96]);
         }
         press(&mut c, &[d(9), 96, 66]);
-        assert_eq!(stat_token(&mut c, &[3, 3]), "40");
+        assert_eq!(stat_token(&mut c, &[4, 1]), "40");
         assert_eq!(stat_token(&mut c, &[3, 2]), "48"); // 39·1 + 9
 
         // Paired with FREQ: 26 lines; inserting at the limit is
@@ -649,7 +650,7 @@ mod stat_key_tests {
         c.press(66); // back to the editor, data intact
         assert!(c.result_text().contains("FREQ"));
         c.press(66); // AC to calculation screen
-        assert_eq!(stat_token(&mut c, &[3, 3]), "26");
+        assert_eq!(stat_token(&mut c, &[4, 1]), "26");
     }
 
     #[test]
@@ -669,14 +670,14 @@ mod stat_key_tests {
         c.press(66);
         assert!(c.result_text().contains("-5"));
         c.press(66);
-        assert_eq!(stat_token(&mut c, &[3, 3]), "2"); // n unchanged
+        assert_eq!(stat_token(&mut c, &[4, 1]), "2"); // n unchanged
         // Empty = moves down a column without creating a line, and
         // an arrow commits a typed value before moving.
         press(&mut c, &[66, 7, d(1), d(2), UP, UP, 96, 96]);
         assert!(c.result_text().lines().nth(3).unwrap().starts_with("3 >"));
         press(&mut c, &[d(9), UP]); // type 9, arrow commits it
         c.press(66);
-        assert_eq!(stat_token(&mut c, &[3, 3]), "3");
+        assert_eq!(stat_token(&mut c, &[4, 1]), "3");
         assert_eq!(stat_token(&mut c, &[3, 2]), "4.5");
     }
 
