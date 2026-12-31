@@ -298,22 +298,37 @@ export type CalculatorEngineState = "idle" | "loading" | "ready" | "no-firmware"
 const KEY_GAP = 40000; // instructions between mailbox deliveries (20k verified, 2× margin)
 const BASE_IPS = 300000; // instruction budget per wall second at 1×
 
+/** Cursor blink half-period: the device toggles at 2 Hz. */
+export const CALCULATOR_BLINK_HALF_PERIOD_MS = 500;
+
 /**
  * Double-buffered LCD frame: the surfaces paint `disp`, never raw VRAM.
  *
- * At speed the firmware toggles the text cursor far faster than a 60 Hz
- * frame can sample, so raw VRAM strobes. The first version held every
- * lit dot for 70 ms after it was last seen lit — which also held the
- * whole previous screen while the next one drew, so a wholesale switch
- * (SHIFT+9's clear menu) showed both frames overlapping for a moment.
+ * The raw cursor phase cannot be presented as sampled. The clean-room
+ * toggles it every 20k instructions and the clock runs
+ * BASE_IPS * speed instructions per wall second, so at the default
+ * 32x the raw cursor toggles ~480 times a second; a 60 Hz frame
+ * samples that at an effectively random phase each tick (frame-time
+ * jitter decides which phase lands), and holding lit dots through
+ * the sampled off-phases made the presented blink slow and irregular
+ * — mostly on, off for random stretches. The ROM engine aliases the
+ * same way at speed.
  *
- * A dot is now held only while it is toggling rapidly (the cursor):
- * three or more raw transitions within 150 ms of each other. A steady
- * dot that turns off is a genuine erase and clears in the same update
- * that brings the new frame in, so the presented frame swaps directly
- * — old and new are never composited together. A slowly blinking
- * indicator (transitions further apart than the window) blinks as the
- * firmware intends instead of being held.
+ * So a rapidly toggling dot (the text cursor: three or more raw
+ * transitions close together, still toggling recently) is presented
+ * through a wall-clock blink gate instead: exactly
+ * CALCULATOR_BLINK_HALF_PERIOD_MS on, the same off, anchored at the
+ * last key press so the cursor is visible the moment a key lands.
+ * Inside the on-phase the dot is held through its sampled raw
+ * off-phases (HOLD_MS, refreshed whenever a sample catches it lit);
+ * in the off-phase it is hidden however the samples fall. The blink
+ * is therefore regular at every speed setting and frame rate.
+ *
+ * Every other dot is presented as-is in the same update, so a
+ * wholesale switch (SHIFT+9's clear menu) swaps directly — old and
+ * new are never composited together — and a slowly blinking
+ * indicator (transitions further apart than the window) blinks as
+ * the firmware intends instead of being gated.
  */
 export class CalculatorDisplayStabilizer {
   /** Presented VRAM (512 bytes) the surfaces paint from. */
@@ -323,6 +338,7 @@ export class CalculatorDisplayStabilizer {
   private readonly holdUntil = new Float64Array(512 * 8);
   private readonly lastToggleAt = new Float64Array(512 * 8);
   private readonly toggleStreak = new Uint8Array(512 * 8);
+  private blinkEpoch = 0;
 
   reset(): void {
     this.disp.fill(0);
@@ -330,30 +346,33 @@ export class CalculatorDisplayStabilizer {
     this.holdUntil.fill(0);
     this.lastToggleAt.fill(0);
     this.toggleStreak.fill(0);
+    this.blinkEpoch = 0;
+  }
+
+  /** A key landed: restart the blink in its on-phase, like the device. */
+  noteKey(now: number): void {
+    this.blinkEpoch = now;
   }
 
   /**
    * Present one raw frame; returns whether the presented frame
    * changed, so the clock can skip emitting (and the surfaces skip
-   * repainting the whole LCD) on the ~60fps ticks where only the
-   * cursor's raw phase moved. The cursor itself is held through its
-   * rapid off-phases for HOLD_MS — long enough to read as a steady
-   * cursor at 32x instead of strobing, short enough that a genuine
-   * erase still lands within a frame or two of the hold expiring.
+   * repainting the whole LCD) on the ~60fps ticks where nothing
+   * presented moved. The blink gate flipping is a change, so the
+   * cursor's on/off transitions repaint on the first tick at or
+   * after each exact half-period boundary.
    */
   update(raw: Uint8Array, now: number): boolean {
     const HOLD_MS = 140;
     const TOGGLE_WINDOW_MS = 200;
+    // A dot that stopped toggling this long ago is steady content
+    // again (a menu animation settling), not the cursor: the gate
+    // must not keep blinking it.
+    const RAPID_RECENCY_MS = 250;
+    const phase = Math.floor((now - this.blinkEpoch) / CALCULATOR_BLINK_HALF_PERIOD_MS);
+    const blinkOn = ((phase % 2) + 2) % 2 === 0;
     let changed = false;
     for (let i = 0; i < 512; i += 1) {
-      if (raw[i] === this.prevRaw[i] && raw[i] === this.disp[i]) {
-        if (raw[i]) {
-          for (let bit = 0; bit < 8; bit += 1) {
-            if (raw[i] & (0x80 >> bit)) this.holdUntil[i * 8 + bit] = now + HOLD_MS;
-          }
-        }
-        continue;
-      }
       for (let bit = 0; bit < 8; bit += 1) {
         const mask = 0x80 >> bit;
         const index = i * 8 + bit;
@@ -365,15 +384,15 @@ export class CalculatorDisplayStabilizer {
               : 1;
           this.lastToggleAt[index] = now;
         }
-        if (rawOn) {
-          if ((this.disp[i] & mask) === 0) changed = true;
-          this.disp[i] |= mask;
-          this.holdUntil[index] = now + HOLD_MS;
-        } else if (
-          (this.disp[i] & mask) !== 0 &&
-          !(this.toggleStreak[index] >= 3 && now <= this.holdUntil[index])
-        ) {
-          this.disp[i] &= ~mask;
+        if (rawOn) this.holdUntil[index] = now + HOLD_MS;
+        const rapid =
+          this.toggleStreak[index] >= 3 && now - this.lastToggleAt[index] <= RAPID_RECENCY_MS;
+        const presented = rapid
+          ? blinkOn && (rawOn || now <= this.holdUntil[index])
+          : rawOn;
+        if (presented !== ((this.disp[i] & mask) !== 0)) {
+          if (presented) this.disp[i] |= mask;
+          else this.disp[i] &= ~mask;
           changed = true;
         }
       }
@@ -600,6 +619,7 @@ class CalculatorEngine {
 
   press(code: number): void {
     if (this.state !== "ready" || !this.ex) return;
+    this.stabilizer.noteKey(performance.now());
     if (this.mode === "rom") {
       if (code === 0xff) {
         try { this.ex.fx_reset(); } catch { this.trap(); }
