@@ -16,8 +16,7 @@ plugins/
   pomodoro/            official: osler.pomodoro
   excalidraw/          official: osler.excalidraw
   calculator/          official: osler.calculator
-  urworld/             official: osler.urworld (default-installed player)
-  nbme/                official: osler.nbme (default-installed theme)
+  urworld/             official: osler.urworld (default-installed player, incl. NBME theme)
   study-tracker/       official: osler.study-tracker (default-installed)
   notion-library/      official: osler.notion-library (off by default)
   google-translate/    official: osler.google-translate (off by default)

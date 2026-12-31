@@ -245,7 +245,7 @@ export function QuizSettingsPanel({
                 label={t("qbank.settings.interfaceMode.urworld")}
                 description={t("qbank.settings.interfaceMode.urworld.desc")}
               />)}
-              {(pluginSurfaces.enabledPluginIds === null || (pluginSurfaces.enabledPluginIds.includes("osler.urworld") && pluginSurfaces.enabledPluginIds.includes("osler.nbme"))) && (
+              {(pluginSurfaces.enabledPluginIds === null || pluginSurfaces.enabledPluginIds.includes("osler.urworld")) && (
               <LayoutOption
                 active={settings.interfaceMode === "nbme" && !settings.pluginQuizTheme}
                 onClick={() => { haptic("selection"); update({ interfaceMode: "nbme", pluginQuizTheme: null }); }}

@@ -17,7 +17,6 @@ import pomodoroManifest from "../../../plugins/pomodoro/manifest.json";
 import excalidrawManifest from "../../../plugins/excalidraw/manifest.json";
 import calculatorManifest from "../../../plugins/calculator/manifest.json";
 import urworldManifest from "../../../plugins/urworld/manifest.json";
-import nbmeManifest from "../../../plugins/nbme/manifest.json";
 import studyTrackerManifest from "../../../plugins/study-tracker/manifest.json";
 import notionLibraryManifest from "../../../plugins/notion-library/manifest.json";
 import googleTranslateManifest from "../../../plugins/google-translate/manifest.json";
@@ -1362,7 +1361,6 @@ const OFFICIAL_MANIFESTS_RAW = [
   excalidrawManifest,
   calculatorManifest,
   urworldManifest,
-  nbmeManifest,
   studyTrackerManifest,
   notionLibraryManifest,
   googleTranslateManifest,

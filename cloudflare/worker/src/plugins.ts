@@ -342,12 +342,21 @@ function installView(row: InstallRow, settings: PluginPlatformSettings, sourceMi
 }
 
 
-/** Default-installed official plugins (UrWorld, NBME, Study tracker):
+/** Default-installed official plugins (UrWorld incl. its NBME theme,
+ *  Study tracker):
  *  created enabled on first read, disableable like any install. A
  *  disabled row is never re-enabled here; uninstall keeps a disabled
  *  row (below) so the default does not resurrect. Governance still
  *  wins: disabled instance / revoked / trust not allowed = no install. */
 async function ensureDefaultInstalls(env: Env, userId: string, settings: PluginPlatformSettings): Promise<void> {
+  // NBME used to be its own plugin (osler.nbme); it is now a theme inside
+  // the one UrWorld plugin. Drop the legacy install row so it stops
+  // showing as a second plugin — the merged plugin keeps UrWorld's own
+  // enabled/disabled state, and a saved interfaceMode:"nbme" choice
+  // keeps working through it. The legacy plugin had no settings or data.
+  await env.DB.prepare(
+    "DELETE FROM plugin_installs WHERE user_id = ? AND plugin_id = 'osler.nbme'",
+  ).bind(userId).run();
   if (!settings.enabled) return;
   for (const manifest of OFFICIAL_PLUGINS) {
     if (!manifest.defaultInstalled || settings.revoked.includes(manifest.id)) continue;
