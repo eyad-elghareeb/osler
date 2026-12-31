@@ -4,15 +4,18 @@
  * Notion articles inside the Library — the host-rendered surface of
  * the official `osler.notion-library` plugin (off by default). The host
  * puts a small Notion icon next to the bookmarks icon; this is the page
- * behind it, shaped like the bookmarks page: article rows, a plus icon
- * that opens the add-link modal, and the reader. Renders nothing
+ * behind it, shaped like the bookmarks page: article rows and a plus
+ * icon that opens the add-link modal. Opening a row hands the link to
+ * the host, which renders NotionReader in the same article pane as a
+ * normal article (sidebar stays visible on desktop/iPad; a subpage on
+ * mobile) — never a full-screen overlay. Renders nothing
  * unless the student installed + enabled it. Links live in the
  * account's plugin data; the article itself is the live published
  * Notion page in an embed frame (Osler's server never fetches it).
  */
 
 import * as React from "react";
-import { ArrowLeft, ChevronRight, ExternalLink, Loader2, Plus, Trash2, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, ExternalLink, Loader2, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { Button } from "@/components/ui/button";
 import {
@@ -39,7 +42,13 @@ export function NotionMark({ className }: { className?: string }) {
   );
 }
 
-export function NotionLibraryPage({ variant }: { variant: "sidebar" | "mobile" }) {
+export function NotionLibraryPage({ variant, onOpenArticle, activeId, onCloseArticle }: {
+  variant: "sidebar" | "mobile";
+  /** Host renders the reader in the normal article pane. */
+  onOpenArticle: (link: NotionLink) => void;
+  activeId?: string | null;
+  onCloseArticle?: () => void;
+}) {
   const { t } = useI18n();
   const { toast } = useToast();
   const surfaces = usePluginSurfaces();
@@ -50,8 +59,6 @@ export function NotionLibraryPage({ variant }: { variant: "sidebar" | "mobile" }
   const [draftTitle, setDraftTitle] = React.useState("");
   const [invalid, setInvalid] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
-  const [open, setOpen] = React.useState<NotionLink | null>(null);
-  const [frameLoaded, setFrameLoaded] = React.useState(false);
 
   React.useEffect(() => {
     if (!enabled) { setLinks(null); return; }
@@ -61,8 +68,6 @@ export function NotionLibraryPage({ variant }: { variant: "sidebar" | "mobile" }
       .catch(() => { if (alive) setLinks([]); });
     return () => { alive = false; };
   }, [enabled]);
-
-  useEscapeLayer(!!open, () => { setOpen(null); return true; });
 
   if (!enabled) return null;
 
@@ -106,13 +111,16 @@ export function NotionLibraryPage({ variant }: { variant: "sidebar" | "mobile" }
   const remove = (link: NotionLink) => {
     if (!links) return;
     void save(links.filter((l) => l.id !== link.id))
-      .then((ok) => { if (ok) toast({ title: t("notionLib.removed") }); });
+      .then((ok) => {
+        if (!ok) return;
+        toast({ title: t("notionLib.removed") });
+        if (link.id === activeId) onCloseArticle?.();
+      });
   };
 
   const openLink = (link: NotionLink) => {
     haptic("selection");
-    setFrameLoaded(false);
-    setOpen(link);
+    onOpenArticle(link);
   };
 
   return (
@@ -157,14 +165,14 @@ export function NotionLibraryPage({ variant }: { variant: "sidebar" | "mobile" }
         /* Same rows as the bookmarks sidebar list. */
         <div className="space-y-0.5">
           {links.map((link) => (
-            <div key={link.id} className="group flex items-center rounded-lg hover:bg-muted/60 active:bg-muted/80">
+            <div key={link.id} className={cn("group flex items-center rounded-lg hover:bg-muted/60 active:bg-muted/80", link.id === activeId && "bg-primary/10")}>
               <button
                 type="button"
                 onClick={() => openLink(link)}
                 className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-start text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-lg"
               >
                 <NotionMark className="shrink-0 text-xs text-muted-foreground" />
-                <span dir="auto" className="flex-1 truncate" title={link.title}>{link.title}</span>
+                <span dir="auto" className={cn("flex-1 truncate", link.id === activeId && "font-medium")} title={link.title}>{link.title}</span>
               </button>
               <Button
                 size="iconSm" variant="ghost" aria-label={`${t("notionLib.remove")}: ${link.title}`}
@@ -269,39 +277,51 @@ export function NotionLibraryPage({ variant }: { variant: "sidebar" | "mobile" }
         </DialogContent>
       </Dialog>
 
-      {open ? (
-        <div className="fixed inset-0 z-[95] flex flex-col bg-background safe-pt" role="dialog" aria-modal="true" aria-label={open.title}>
-          <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-card/60 px-3 backdrop-blur-md sm:px-4">
-            <Button size="iconSm" variant="ghost" aria-label={t("notionLib.back")} onClick={() => setOpen(null)}>
-              <ArrowLeft className="size-4 rtl:-scale-x-100" />
-            </Button>
-            <span dir="auto" className="min-w-0 flex-1 truncate text-sm font-semibold">{open.title}</span>
-            <Button size="sm" variant="outline" asChild>
-              <a href={open.url} target="_blank" rel="noreferrer">
-                <ExternalLink className="size-4" /> {t("notionLib.openInNotion")}
-              </a>
-            </Button>
-            <Button size="iconSm" variant="ghost" aria-label={t("gtranslate.close")} onClick={() => setOpen(null)}>
-              <X className="size-4" />
-            </Button>
-          </div>
-          {!frameLoaded ? (
-            <p className="p-4 text-sm text-muted-foreground">{t("notionLib.loadFailed")}</p>
-          ) : null}
-          {/* frame-sandbox-exempt: published Notion embed needs its own
-              origin to render; URL is validated to *.notion.site/ebd/<id>,
-              CSP frame-src admits only that pattern, and the cross-origin
-              frame cannot reach the app origin. */}
-          <iframe
-            src={open.embedUrl}
-            title={open.title}
-            className="min-h-0 w-full flex-1 border-0 bg-background"
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            onLoad={() => setFrameLoaded(true)}
-          />
-        </div>
-      ) : null}
     </section>
+  );
+}
+
+/**
+ * The Notion article reader. The host mounts this in the Library's
+ * normal article pane — beside the sidebar on desktop/iPad, as the
+ * NavigationStack subpage on mobile — exactly like a normal article.
+ * It must never become a fixed full-screen overlay again.
+ */
+export function NotionReader({ link, onClose }: { link: NotionLink; onClose: () => void }) {
+  const { t } = useI18n();
+  const [frameLoaded, setFrameLoaded] = React.useState(false);
+  React.useEffect(() => { setFrameLoaded(false); }, [link.id]);
+  useEscapeLayer(true, () => { onClose(); return true; });
+  return (
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col bg-background" aria-label={link.title}>
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-card/60 px-3 backdrop-blur-md sm:px-4">
+        <Button size="iconSm" variant="ghost" aria-label={t("notionLib.back")} onClick={onClose}>
+          <ArrowLeft className="size-4 rtl:-scale-x-100" />
+        </Button>
+        <NotionMark className="shrink-0 text-sm text-muted-foreground" />
+        <span dir="auto" className="min-w-0 flex-1 truncate text-sm font-semibold">{link.title}</span>
+        <Button size="sm" variant="outline" asChild>
+          <a href={link.url} target="_blank" rel="noreferrer">
+            <ExternalLink className="size-4" /> {t("notionLib.openInNotion")}
+          </a>
+        </Button>
+      </header>
+      {!frameLoaded ? (
+        <p className="p-4 text-sm text-muted-foreground">{t("notionLib.loadFailed")}</p>
+      ) : null}
+      {/* frame-sandbox-exempt: published Notion embed needs its own
+          origin to render; URL is validated to *.notion.site/ebd/<id>,
+          CSP frame-src admits only that pattern, and the cross-origin
+          frame cannot reach the app origin. */}
+      <iframe
+        key={link.id}
+        src={link.embedUrl}
+        title={link.title}
+        className="min-h-0 w-full flex-1 border-0 bg-background"
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onLoad={() => setFrameLoaded(true)}
+      />
+    </div>
   );
 }

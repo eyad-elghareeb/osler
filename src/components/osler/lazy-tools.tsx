@@ -172,6 +172,11 @@ export const NotionLibraryPage = withChunkBoundary(dynamic(
   { ssr: false, loading: nullFallback },
 ));
 
+export const NotionReader = withChunkBoundary(dynamic(
+  () => resilientImport(() => import("@plugins/notion-library/src/library-section").then((m) => ({ default: m.NotionReader }))),
+  { ssr: false, loading: nullFallback },
+));
+
 export const GoogleTranslatePanel = withChunkBoundary(dynamic(
   () => resilientImport(() => import("@plugins/google-translate/src/panel").then((m) => ({ default: m.GoogleTranslatePanel }))),
   { ssr: false, loading: nullFallback },

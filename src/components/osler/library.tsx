@@ -30,7 +30,8 @@ import {
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { resilientImport } from "@/lib/osler/dynamic-import";
-import { withChunkBoundary, NotionLibraryPage } from "@/components/osler/lazy-tools";
+import { withChunkBoundary, NotionLibraryPage, NotionReader } from "@/components/osler/lazy-tools";
+import type { NotionLink } from "@plugins/notion-library/src/notion";
 import { usePluginSurfaces } from "@plugins/_host/surfaces";
 import {
   clearArticlesCache,
@@ -177,6 +178,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     initialArticleId ?? null
   );
   const [activeArticle, setActiveArticle] = React.useState<Article | null>(null);
+  const [activeNotion, setActiveNotion] = React.useState<NotionLink | null>(null);
   // A failed article load used to collapse to `activeArticle = null`, which
   // renders the hub's empty pane with no message and no way to retry.
   const [articleError, setArticleError] = React.useState(false);
@@ -290,20 +292,20 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     onDismiss: () => onNavigateBack?.(),
     direction: "horizontal",
     rtl,
-    disabled: (isMobile ? !!activeFile : false) || hlCtrl.tool !== null || pdfToolArmed,
+    disabled: (isMobile ? !!(activeFile || activeNotion) : false) || hlCtrl.tool !== null || pdfToolArmed,
   });
 
   React.useEffect(() => {
-    if (isMobile && !activeFile) setSidebarOpen(true);
-  }, [isMobile, activeFile]);
+    if (isMobile && !activeFile && !activeNotion) setSidebarOpen(true);
+  }, [isMobile, activeFile, activeNotion]);
 
   // Immersive mode: hide mobile tab bar when reading an article
   React.useEffect(() => {
     if (isMobile) {
-      setImmersiveMode(!!activeFile);
+      setImmersiveMode(!!(activeFile || activeNotion));
       return () => setImmersiveMode(false);
     }
-  }, [isMobile, activeFile]);
+  }, [isMobile, activeFile, activeNotion]);
 
   const [loading, setLoading] = React.useState(false);
   const [sidebarTab, setSidebarTab] = React.useState<SidebarTab>("toc");
@@ -426,6 +428,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
       forwardPdfToShelf(initialArticleId, "article");
       return;
     }
+    setActiveNotion(null);
     setActiveFile(initialArticleId);
     setSidebarOpen(false);
   }, [initialArticleId, forwardPdfToShelf]);
@@ -444,11 +447,13 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
       return;
     }
     if (!file) return;
+    setActiveNotion(null);
     setActiveFile(`${node.path}${file}`);
     setSidebarOpen(false);
   }, [initialPackUid, tree, forwardPdfToShelf]);
 
   const openArticleByFile = React.useCallback((filePath: string) => {
+    setActiveNotion(null);
     setActiveFile(filePath);
     setSidebarOpen(false);
     // The address bar is the share target: a reload must reopen the same
@@ -461,6 +466,23 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     setActiveArticle(null);
     syncUrlParam("article", null);
   }, []);
+
+  // A Notion article is an article like any other: it opens in the
+  // same reader pane (sidebar visible on desktop/iPad, NavigationStack
+  // subpage on mobile), never as a full-screen overlay.
+  const openNotionArticle = React.useCallback((link: NotionLink) => {
+    setActiveNotion(link);
+    setActiveFile(null);
+    setActiveArticle(null);
+    setSidebarOpen(false);
+    syncUrlParam("article", null);
+    syncUrlParam("uid", null);
+  }, []);
+  const closeNotionArticle = React.useCallback(() => setActiveNotion(null), []);
+  const closeReader = React.useCallback(() => {
+    closeArticle();
+    setActiveNotion(null);
+  }, [closeArticle]);
 
   const toggleBookmark = (filePath: string) => {
     // Deletion is a first-class LWW tombstone (storage layer), so an
@@ -901,6 +923,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
   const notionEnabled = pluginSurfaces.enabledPluginIds?.includes("osler.notion-library") === true;
   React.useEffect(() => {
     if (!notionEnabled && sidebarTab === "notion") setSidebarTab("toc");
+    if (!notionEnabled) setActiveNotion(null);
   }, [notionEnabled, sidebarTab]);
   const notesPanel = (
     <NotesPanel open={notesOpen} boundaryOpen={notesOpen} onClose={() => setNotesOpen(false)} variant="sidebar" />
@@ -939,11 +962,16 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
           onToggleBookmark={toggleBookmark}
           resumeStrip={resumeStrip}
           notionEnabled={notionEnabled}
+          onOpenNotion={openNotionArticle}
+          activeNotionId={activeNotion?.id ?? null}
+          onCloseNotion={closeNotionArticle}
           staleBanner={staleBanner}
         />
       }
       subpage={
-        activeFile && articleError && !activeArticle ? (
+        activeNotion ? (
+          <NotionReader link={activeNotion} onClose={closeNotionArticle} />
+        ) : activeFile && articleError && !activeArticle ? (
           <ContentUnavailableState onRetry={() => setArticleAttempt((n) => n + 1)} />
         ) : activeFile && activeArticle ? (
           <MobileReader
@@ -980,7 +1008,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
           />
         ) : null
       }
-      onBack={closeArticle}
+      onBack={closeReader}
       swipeDisabled={hlCtrl.tool !== null || pdfToolArmed}
     />
   ) : null;
@@ -1072,7 +1100,10 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
                 onTabChange={setSidebarTab}
                 bookmarkedArticles={bookmarkedArticles}
                 notionEnabled={notionEnabled}
-                fullScreen={!activeFile}
+                onOpenNotion={openNotionArticle}
+                activeNotionId={activeNotion?.id ?? null}
+                onCloseNotion={closeNotionArticle}
+                fullScreen={!activeFile && !activeNotion}
                 onClose={activeFile ? () => setSidebarOpen(false) : undefined}
                 treeError={treeError}
                 onRetry={() => loadLibraryData()}
@@ -1095,6 +1126,9 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
           onTabChange={setSidebarTab}
           bookmarkedArticles={bookmarkedArticles}
           notionEnabled={notionEnabled}
+          onOpenNotion={openNotionArticle}
+          activeNotionId={activeNotion?.id ?? null}
+          onCloseNotion={closeNotionArticle}
           treeError={treeError}
           onRetry={() => loadLibraryData()}
         />
@@ -1106,7 +1140,9 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
             <div className="mx-auto w-full max-w-3xl">{staleBanner}</div>
           </div>
         ) : null}
-        {activeArticle ? (
+        {activeNotion ? (
+          <NotionReader link={activeNotion} onClose={closeNotionArticle} />
+        ) : activeArticle ? (
           <>
             <ArticleHeader
               article={activeArticle}
@@ -1277,6 +1313,9 @@ function MobileHub({
   onToggleBookmark,
   resumeStrip,
   notionEnabled,
+  onOpenNotion,
+  activeNotionId,
+  onCloseNotion,
   staleBanner,
 }: {
   tree: ContentTreeNode[];
@@ -1293,6 +1332,9 @@ function MobileHub({
   resumeStrip?: React.ReactNode;
   /** Notion plugin installed + enabled: show its icon next to Bookmarked. */
   notionEnabled?: boolean;
+  onOpenNotion: (link: NotionLink) => void;
+  activeNotionId: string | null;
+  onCloseNotion: () => void;
   /** Stale-list notice built by the host, rendered above the catalogue. */
   staleBanner?: React.ReactNode;
 }) {
@@ -1379,7 +1421,7 @@ function MobileHub({
         {staleBanner ? <div className="mb-3">{staleBanner}</div> : null}
         {filter === "all" && resumeStrip && <div className="mb-4">{resumeStrip}</div>}
         {filter === "notion" && notionEnabled ? (
-          <NotionLibraryPage variant="mobile" />
+          <NotionLibraryPage variant="mobile" onOpenArticle={onOpenNotion} activeId={activeNotionId} onCloseArticle={onCloseNotion} />
         ) : filter === "bookmarked" ? (
           bookmarkedArticles.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center">
@@ -1982,6 +2024,9 @@ function SidebarContent({
   onTabChange,
   bookmarkedArticles,
   notionEnabled,
+  onOpenNotion,
+  activeNotionId,
+  onCloseNotion,
   fullScreen,
   onClose,
   treeError,
@@ -1999,6 +2044,9 @@ function SidebarContent({
   bookmarkedArticles: ArticleMeta[];
   /** Notion plugin installed + enabled: icon next to the bookmarks icon. */
   notionEnabled?: boolean;
+  onOpenNotion: (link: NotionLink) => void;
+  activeNotionId: string | null;
+  onCloseNotion: () => void;
   fullScreen?: boolean;
   onClose?: () => void;
   treeError: boolean;
@@ -2096,7 +2144,7 @@ function SidebarContent({
           </div>
         )}
         {sidebarTab === "notion" && notionEnabled ? (
-          <NotionLibraryPage variant="sidebar" />
+          <NotionLibraryPage variant="sidebar" onOpenArticle={onOpenNotion} activeId={activeNotionId} onCloseArticle={onCloseNotion} />
         ) : sidebarTab === "bookmarks" && bookmarkedArticles.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-10 text-center">
             <BookmarkX className="size-8 text-muted-foreground/40 mb-2" />
