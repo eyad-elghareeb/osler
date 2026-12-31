@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { resilientImport } from "@/lib/osler/dynamic-import";
-import { withChunkBoundary, NotionLibrarySection } from "@/components/osler/lazy-tools";
+import { withChunkBoundary, NotionLibraryPage } from "@/components/osler/lazy-tools";
 import { usePluginSurfaces } from "@plugins/_host/surfaces";
 import {
   clearArticlesCache,
@@ -145,7 +145,7 @@ interface LibraryProps {
   onNavigateBack?: () => void;
 }
 
-type SidebarTab = "toc" | "bookmarks";
+type SidebarTab = "toc" | "bookmarks" | "notion";
 
 
 /* ── Reader display preferences ──────────────────────────────────── */
@@ -894,12 +894,11 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
       ))}
     </section>
   ) : null;
-  // Notion articles (official plugin, off by default): the section
-  // chunk loads only for students who installed + enabled it.
+  // Notion articles (official plugin, off by default): a small Notion
+  // icon next to the bookmarks icon opens its page (like the bookmarks
+  // page); the chunk loads only for students who installed + enabled it.
   const pluginSurfaces = usePluginSurfaces();
-  const notionSection = pluginSurfaces.enabledPluginIds?.includes("osler.notion-library")
-    ? <NotionLibrarySection />
-    : null;
+  const notionEnabled = pluginSurfaces.enabledPluginIds?.includes("osler.notion-library") === true;
   const notesPanel = (
     <NotesPanel open={notesOpen} boundaryOpen={notesOpen} onClose={() => setNotesOpen(false)} variant="sidebar" />
   );
@@ -936,7 +935,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
           onOpenArticle={openArticleByFile}
           onToggleBookmark={toggleBookmark}
           resumeStrip={resumeStrip}
-          notionSection={notionSection}
+          notionEnabled={notionEnabled}
           staleBanner={staleBanner}
         />
       }
@@ -1069,6 +1068,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
                 sidebarTab={sidebarTab}
                 onTabChange={setSidebarTab}
                 bookmarkedArticles={bookmarkedArticles}
+                notionEnabled={notionEnabled}
                 fullScreen={!activeFile}
                 onClose={activeFile ? () => setSidebarOpen(false) : undefined}
                 treeError={treeError}
@@ -1091,6 +1091,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
           sidebarTab={sidebarTab}
           onTabChange={setSidebarTab}
           bookmarkedArticles={bookmarkedArticles}
+          notionEnabled={notionEnabled}
           treeError={treeError}
           onRetry={() => loadLibraryData()}
         />
@@ -1221,11 +1222,10 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
           />
         ) : (
           <>
-            {(resumeStrip || notionSection) && (
+            {resumeStrip && (
               <div className="shrink-0 space-y-4 px-4 pt-4 md:px-6">
                 <div className="mx-auto w-full max-w-3xl space-y-4">
                   {resumeStrip}
-                  {notionSection}
                 </div>
               </div>
             )}
@@ -1273,7 +1273,7 @@ function MobileHub({
   onOpenArticle,
   onToggleBookmark,
   resumeStrip,
-  notionSection,
+  notionEnabled,
   staleBanner,
 }: {
   tree: ContentTreeNode[];
@@ -1288,13 +1288,13 @@ function MobileHub({
   /** Next-action strip for the last-read book, built by the host (it owns
    *  the positions join); rendered last, under the catalogue, on All. */
   resumeStrip?: React.ReactNode;
-  /** Notion articles section (plugin-gated by the host), under Continue. */
-  notionSection?: React.ReactNode;
+  /** Notion plugin installed + enabled: show its icon next to Bookmarked. */
+  notionEnabled?: boolean;
   /** Stale-list notice built by the host, rendered above the catalogue. */
   staleBanner?: React.ReactNode;
 }) {
   const { t } = useI18n();
-  const [filter, setFilter] = React.useState<"all" | "bookmarked">("all");
+  const [filter, setFilter] = React.useState<"all" | "bookmarked" | "notion">("all");
   // Folders start collapsed — expanding is opt-in per folder, so the hub
   // opens as a compact scan of section names instead of an endless list.
   const [expanded, setExpanded] = React.useState<Set<string>>(new Set());
@@ -1314,7 +1314,7 @@ function MobileHub({
     });
   }, []);
 
-  const selectFilter = React.useCallback((f: "all" | "bookmarked") => {
+  const selectFilter = React.useCallback((f: "all" | "bookmarked" | "notion") => {
     haptic("selection");
     setFilter(f);
   }, []);
@@ -1349,6 +1349,22 @@ function MobileHub({
             <BookmarkCheck className="size-3 inline me-1 -mt-0.5" />
             {t("library.bookmarked")} ({bookmarkedArticles.length})
           </button>
+          {notionEnabled && (
+            <button
+              onClick={() => selectFilter("notion")}
+              aria-pressed={filter === "notion"}
+              aria-label={t("notionLib.title")}
+              title={t("notionLib.title")}
+              className={cn(
+                "size-9 shrink-0 rounded-full font-serif text-sm font-bold leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target",
+                filter === "notion"
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-muted/60 text-muted-foreground hover:text-foreground active:bg-muted"
+              )}
+            >
+              <span aria-hidden="true">N</span>
+            </button>
+          )}
           <div className="flex-1" />
         </div>
       </div>
@@ -1356,8 +1372,9 @@ function MobileHub({
       <div className="px-4 pt-3 pb-4" data-walkthrough="library-tree">
         {staleBanner ? <div className="mb-3">{staleBanner}</div> : null}
         {filter === "all" && resumeStrip && <div className="mb-4">{resumeStrip}</div>}
-        {filter === "all" && notionSection && <div className="mb-4">{notionSection}</div>}
-        {filter === "bookmarked" ? (
+        {filter === "notion" && notionEnabled ? (
+          <NotionLibraryPage variant="mobile" />
+        ) : filter === "bookmarked" ? (
           bookmarkedArticles.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center">
               <BookOpen className="size-10 text-muted-foreground/30 mb-3" />
@@ -1958,6 +1975,7 @@ function SidebarContent({
   sidebarTab,
   onTabChange,
   bookmarkedArticles,
+  notionEnabled,
   fullScreen,
   onClose,
   treeError,
@@ -1973,6 +1991,8 @@ function SidebarContent({
   sidebarTab: SidebarTab;
   onTabChange: (t: SidebarTab) => void;
   bookmarkedArticles: ArticleMeta[];
+  /** Notion plugin installed + enabled: icon next to the bookmarks icon. */
+  notionEnabled?: boolean;
   fullScreen?: boolean;
   onClose?: () => void;
   treeError: boolean;
@@ -2034,6 +2054,22 @@ function SidebarContent({
             >
               <Bookmark className="size-3.5" />
             </button>
+            {notionEnabled && (
+              <button
+                onClick={() => onTabChange("notion")}
+                className={cn(
+                  "size-7 rounded-md flex items-center justify-center font-serif text-xs font-bold leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                  sidebarTab === "notion"
+                    ? "bg-primary/15 text-primary-bright"
+                    : "text-muted-foreground hover:bg-muted/60 active:bg-muted/80"
+                )}
+                title={t("notionLib.title")}
+                aria-label={t("notionLib.title")}
+                aria-pressed={sidebarTab === "notion"}
+              >
+                <span aria-hidden="true">N</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -2053,7 +2089,9 @@ function SidebarContent({
             </Button>
           </div>
         )}
-        {sidebarTab === "bookmarks" && bookmarkedArticles.length === 0 ? (
+        {sidebarTab === "notion" && notionEnabled ? (
+          <NotionLibraryPage variant="sidebar" />
+        ) : sidebarTab === "bookmarks" && bookmarkedArticles.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-10 text-center">
             <BookmarkX className="size-8 text-muted-foreground/40 mb-2" />
             <p className="text-xs text-muted-foreground">{t("library.noBookmarksYet")}</p>

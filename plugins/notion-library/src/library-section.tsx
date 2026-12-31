@@ -2,21 +2,27 @@
 
 /**
  * Notion articles inside the Library — the host-rendered surface of
- * the official `osler.notion-library` plugin (off by default). Renders
- * nothing unless the student installed + enabled it. Links live in the
+ * the official `osler.notion-library` plugin (off by default). The host
+ * puts a small Notion icon next to the bookmarks icon; this is the page
+ * behind it, shaped like the bookmarks page: article rows, a plus icon
+ * that opens the add-link modal, and the reader. Renders nothing
+ * unless the student installed + enabled it. Links live in the
  * account's plugin data; the article itself is the live published
  * Notion page in an embed frame (Osler's server never fetches it).
  */
 
 import * as React from "react";
-import { ArrowLeft, ExternalLink, Link2, Plus, Trash2, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, ExternalLink, Plus, Trash2, X } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { SectionHeading } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { useEscapeLayer } from "@/lib/osler/escape-stack";
+import { cn } from "@/lib/utils";
 import { getPluginData, putPluginData } from "@plugins/_host/api";
 import { usePluginSurfaces } from "@plugins/_host/surfaces";
 import {
@@ -24,7 +30,16 @@ import {
   sanitizeNotionLinks, type NotionLink,
 } from "@plugins/notion-library/src/notion";
 
-export function NotionLibrarySection() {
+/** The Notion "N" mark as text — no brand asset, reads at icon size. */
+export function NotionMark({ className }: { className?: string }) {
+  return (
+    <span aria-hidden="true" className={cn("font-serif font-bold leading-none", className)}>
+      N
+    </span>
+  );
+}
+
+export function NotionLibraryPage({ variant }: { variant: "sidebar" | "mobile" }) {
   const { t } = useI18n();
   const { toast } = useToast();
   const surfaces = usePluginSurfaces();
@@ -88,94 +103,163 @@ export function NotionLibrarySection() {
     }
   };
 
+  const remove = (link: NotionLink) => {
+    void save(links.filter((l) => l.id !== link.id))
+      .then((ok) => { if (ok) toast({ title: t("notionLib.removed") }); });
+  };
+
+  const openLink = (link: NotionLink) => {
+    haptic("selection");
+    setFrameLoaded(false);
+    setOpen(link);
+  };
+
   return (
-    <section aria-label={t("notionLib.title")} className="space-y-2">
-      <SectionHeading
-        icon={Link2}
-        actions={(
-          <Button size="sm" variant="outline" onClick={() => { haptic("light"); setAdding((v) => !v); }}>
-            <Plus className="size-4" /> {t("notionLib.add")}
-          </Button>
-        )}
-      >
-        {t("notionLib.title")}
-      </SectionHeading>
+    <section aria-label={t("notionLib.title")}>
+      {/* Page header, like the bookmarks page: title + plus to add. */}
+      <div className={cn(
+        "flex items-center justify-between gap-2",
+        variant === "sidebar" ? "px-3 pt-2 pb-1" : "pb-2",
+      )}>
+        <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          <NotionMark className="text-sm normal-case" />
+          {t("notionLib.title")}
+          {links.length > 0 ? <span className="tabular-nums">({links.length})</span> : null}
+        </h2>
+        <Button
+          size="iconSm" variant="ghost"
+          aria-label={t("notionLib.add")} title={t("notionLib.add")}
+          onClick={() => { haptic("light"); setAdding(true); }}
+        >
+          <Plus className="size-4" />
+        </Button>
+      </div>
 
-      {adding ? (
-        <div className="space-y-3 rounded-xl border border-border bg-card p-4">
-          <p className="text-sm text-muted-foreground">{t("notionLib.addHint")}</p>
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-muted-foreground">{t("notionLib.linkLabel")}</span>
-            <Input
-              value={draftUrl}
-              onChange={(e) => { setDraftUrl(e.target.value); setInvalid(false); }}
-              placeholder="https://your-workspace.notion.site/…"
-              dir="ltr"
-              aria-invalid={invalid}
-            />
-          </label>
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-muted-foreground">{t("notionLib.titleLabel")}</span>
-            <Input
-              value={draftTitle}
-              onChange={(e) => setDraftTitle(e.target.value)}
-              placeholder={t("notionLib.titlePlaceholder")}
-            />
-          </label>
-          {invalid ? (
-            <p role="alert" className="rounded-lg bg-destructive-soft p-3 text-sm text-destructive">
-              {t("notionLib.invalid")}
-            </p>
-          ) : null}
-          <details className="rounded-lg bg-muted/40 p-3 text-sm">
-            <summary className="cursor-pointer font-medium">{t("notionLib.howTitle")}</summary>
-            <ol className="mt-2 space-y-1.5 text-muted-foreground">
-              <li>{t("notionLib.how1")}</li>
-              <li>{t("notionLib.how2")}</li>
-              <li>{t("notionLib.how3")}</li>
-              <li>{t("notionLib.how4")}</li>
-            </ol>
-          </details>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" loading={busy} disabled={!draftUrl.trim()} onClick={() => void add()}>
-              {t("notionLib.save")}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setAdding(false)}>
-              {t("notionLib.cancel")}
-            </Button>
-          </div>
+      {links.length === 0 ? (
+        <div className={cn(
+          "flex flex-col items-center justify-center text-center",
+          variant === "sidebar" ? "py-10 px-3" : "py-16",
+        )}>
+          <NotionMark className="mb-2 text-3xl text-muted-foreground/40" />
+          <p className={cn("text-muted-foreground", variant === "sidebar" ? "text-xs" : "text-sm")}>
+            {t("notionLib.empty")}
+          </p>
         </div>
-      ) : null}
-
-      {!links.length && !adding ? (
-        <p className="text-sm text-muted-foreground">{t("notionLib.empty")}</p>
-      ) : (
-        <div className="grid gap-2 sm:grid-cols-2">
+      ) : variant === "sidebar" ? (
+        /* Same rows as the bookmarks sidebar list. */
+        <div className="space-y-0.5 px-2">
           {links.map((link) => (
-            <div
-              key={link.id}
-              className="flex items-center gap-2 rounded-xl border border-border bg-card p-3 transition-colors hover:border-primary/40 hover:shadow-e2"
-            >
+            <div key={link.id} className="group flex items-center rounded-lg hover:bg-muted/60 active:bg-muted/80">
               <button
                 type="button"
-                className="min-w-0 flex-1 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-lg"
-                onClick={() => { haptic("selection"); setFrameLoaded(false); setOpen(link); }}
+                onClick={() => openLink(link)}
+                className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-start text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-lg"
               >
-                <span dir="auto" className="block truncate text-sm font-semibold">{link.title}</span>
-                <span dir="ltr" className="block truncate text-xs text-muted-foreground">{link.url}</span>
+                <NotionMark className="shrink-0 text-xs text-muted-foreground" />
+                <span dir="auto" className="flex-1 truncate" title={link.title}>{link.title}</span>
               </button>
               <Button
                 size="iconSm" variant="ghost" aria-label={t("notionLib.remove")}
+                className="me-1 shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
                 disabled={busy}
-                onClick={() => void save(links.filter((l) => l.id !== link.id))
-                  .then((ok) => { if (ok) toast({ title: t("notionLib.removed") }); })}
+                onClick={() => remove(link)}
               >
-                <Trash2 className="size-4" />
+                <Trash2 className="size-3.5" />
               </Button>
             </div>
           ))}
         </div>
+      ) : (
+        /* Same article rows as the mobile Library list. */
+        <div className="space-y-2">
+          {links.map((link) => (
+            <div
+              key={link.id}
+              className="relative flex w-full items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-2 text-start transition-colors hover:border-primary/30 hover:bg-primary/[0.02] active:bg-muted/60 active:border-primary/40"
+            >
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary-bright">
+                <NotionMark className="text-base" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <button
+                  type="button"
+                  dir="auto"
+                  onClick={() => openLink(link)}
+                  className="osler-stretched-link block w-full truncate text-start text-sm font-medium after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-primary/40"
+                  title={link.title}
+                >
+                  {link.title}
+                </button>
+                <div dir="ltr" className="mt-0.5 truncate text-2xs text-muted-foreground">
+                  {link.url}
+                </div>
+              </div>
+              <Button
+                size="iconSm" variant="ghost" aria-label={t("notionLib.remove")}
+                className="relative z-10 shrink-0"
+                disabled={busy}
+                onClick={() => remove(link)}
+              >
+                <Trash2 className="size-4" />
+              </Button>
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground/30 rtl-flip-x" />
+            </div>
+          ))}
+        </div>
       )}
+
+      {/* Add-link modal, opened by the plus icon. */}
+      <Dialog open={adding} onOpenChange={(next) => { if (!busy) setAdding(next); }}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{t("notionLib.add")}</DialogTitle>
+            <DialogDescription>{t("notionLib.addHint")}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-muted-foreground">{t("notionLib.linkLabel")}</span>
+              <Input
+                value={draftUrl}
+                onChange={(e) => { setDraftUrl(e.target.value); setInvalid(false); }}
+                placeholder="https://your-workspace.notion.site/…"
+                dir="ltr"
+                aria-invalid={invalid}
+                autoFocus
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-muted-foreground">{t("notionLib.titleLabel")}</span>
+              <Input
+                value={draftTitle}
+                onChange={(e) => setDraftTitle(e.target.value)}
+                placeholder={t("notionLib.titlePlaceholder")}
+              />
+            </label>
+            {invalid ? (
+              <p role="alert" className="rounded-lg bg-destructive-soft p-3 text-sm text-destructive">
+                {t("notionLib.invalid")}
+              </p>
+            ) : null}
+            <details className="rounded-lg bg-muted/40 p-3 text-sm">
+              <summary className="cursor-pointer font-medium">{t("notionLib.howTitle")}</summary>
+              <ol className="mt-2 space-y-1.5 text-muted-foreground">
+                <li>{t("notionLib.how1")}</li>
+                <li>{t("notionLib.how2")}</li>
+                <li>{t("notionLib.how3")}</li>
+                <li>{t("notionLib.how4")}</li>
+              </ol>
+            </details>
+          </div>
+          <DialogFooter>
+            <Button size="sm" variant="ghost" onClick={() => setAdding(false)}>
+              {t("notionLib.cancel")}
+            </Button>
+            <Button size="sm" loading={busy} disabled={!draftUrl.trim()} onClick={() => void add()}>
+              {t("notionLib.save")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {open ? (
         <div className="fixed inset-0 z-[95] flex flex-col bg-background safe-pt" role="dialog" aria-modal="true" aria-label={open.title}>
