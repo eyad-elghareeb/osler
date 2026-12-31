@@ -75,14 +75,17 @@ for (const [file, label] of [
 }
 
 // QBank's title already reserves the floating phone header and its tab
-// strip sits below it, so the nested Custom/Tracker scrollers must opt out
-// of the page-level reserve instead of adding a second header-sized band.
+// strip sits below it, so NO tab scroller may reserve it again. The opt-out
+// is owned by the hub content zone as a whole (every tab, NavigationStack
+// layer, skeleton and empty state inside it), never per-tab: the per-tab
+// version fixed Custom/Tracker and left Content/Exams with the blank band.
 const qbankHome = read("src/components/osler/qbank/home-view.tsx");
 const globals = read("src/app/globals.css");
 check(
-  "qbank custom/tracker: no second mobile-header reserve",
-  (qbankHome.match(/osler-page--below-hub-chrome/g) ?? []).length === 2 &&
-    globals.includes(".osler-page.osler-page--below-hub-chrome"),
+  "qbank: hub content zone owns the no-second-reserve rule",
+  (qbankHome.match(/osler-below-hub-chrome/g) ?? []).length === 1 &&
+    !qbankHome.includes("osler-page--below-hub-chrome") &&
+    globals.includes(".osler-below-hub-chrome .osler-page"),
 );
 
 console.log(failures ? `\n${failures} failed` : "\nall passed");
