@@ -3219,6 +3219,7 @@ export const ar = {
     "sciCalc.float": "آلة حاسبة عائمة",
     "sciCalc.close": "اقفل الآلة الحاسبة",
     "sciCalc.copy": "انسخ النتيجة",
+    "sciCalc.shiftEqualsCopy": "= — SHIFT+= بينسخ النتيجة",
     "sciCalc.copied": "النتيجة اتنسخت",
     "sciCalc.copyFailed": "مفيش حاجة تتنسخ لسه — احسب حاجة الأول",
     "sciCalc.insertNote": "حطّها في النوت",
