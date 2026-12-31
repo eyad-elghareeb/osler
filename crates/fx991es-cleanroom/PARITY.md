@@ -1,13 +1,14 @@
 # fx-991ES PLUS clean-room parity audit
 
-Black-box only: every claim below comes from the public manual
-concepts, textbook results, and key-sequence golden tests in
-`tests/manual_corpus.rs`. No firmware was read, copied, decompiled,
-or used as an oracle.
+Black-box only: claims below come from public manual concepts,
+textbook results, key-sequence golden tests in
+`tests/manual_corpus.rs`, and recorded LCD final frames observed
+through key sequences. No firmware code was read, copied, or
+decompiled, and no ROM is bundled.
 
 ## Corpus status (round 4, 2026-12-31)
 
-- Manual key-sequence corpus: **570 cases** (519 at round 5; round 6 catalogue pins added 51: memory/Ans/history/menu-cancel, DMS, display thresholds, CMPLX Fix/polar, STAT paired tokens + quadratic x̂, BASE-N/MATRIX/VECTOR/TABLE/EQN/VERIFY/INEQ/DIST leftovers). Was 175/175 at `e0099e70`, 474 after the corpus expansion; Ran#/EQN/VERIFY/BASE-N, STAT-editor and MATRIX/VECTOR-editor workstreams added the rest, plus 2 promoted BCD cases.
+- Manual key-sequence corpus: **668 cases** after round 7 lane C (570 before it) (519 at round 5; round 6 catalogue pins added 51: memory/Ans/history/menu-cancel, DMS, display thresholds, CMPLX Fix/polar, STAT paired tokens + quadratic x̂, BASE-N/MATRIX/VECTOR/TABLE/EQN/VERIFY/INEQ/DIST leftovers). Was 175/175 at `e0099e70`, 474 after the corpus expansion; Ran#/EQN/VERIFY/BASE-N, STAT-editor and MATRIX/VECTOR-editor workstreams added the rest, plus 2 promoted BCD cases.
 - Coverage now spans COMP (fractions/mixed/recurring/S⇔D, roots,
   logs, trig in Deg/Rad/Gra, hyperbolics, factorial/nPr/nCr,
   Pol/Rec, GCD/LCM, Int/Intg/Rnd, constants, conversions,
@@ -31,7 +32,8 @@ or used as an oracle.
    Int (ALPHA+), Intg (ALPHA−), and the M variable (ALPHA M+) now
    insert; GCD/LCM reject non-integer/out-of-range arguments with
    Math ERROR instead of truncating.
-2. VERIFY only accepted `=`. SHIFT+3 and SHIFT+6 both open the
+2. VERIFY only accepted `=`. SHIFT+6 opens the (round 7 recorded:
+   SHIFT+3 is eaten in VERIFY)
    relation menu (=, ≠, >, <, ≥, ≤), chained relations verify,
    results display TRUE/FALSE, and Ans is set to 1 / 0 per the
    manual. Syntax precautions (empty side, operator inside
@@ -118,13 +120,10 @@ or used as an oracle.
    integer results, and π-form range limits (|x| < 10^5 per manual)
    are only partially modelled. Gra inverse-trig exact results can
    display as fractions (`100/3`) where the device shows a decimal.
-4. **Scientific constants vintage.** The CONST table uses current
-   CODATA values (e.g. N_A = 6.02214076×10^23, exact SI), while the
-   fx-991ES PLUS manual table carries older values (N_A =
-   6.02214179×10^23). Several constants therefore differ in the
-   last digits from the device. Needs an explicit decision:
-   device-faithful table vs modern values. Corpus constant cases
-   currently only pin values that agree with both.
+4. **Scientific constants vintage — resolved in round 7 lane C.**
+   The CONST table now carries the device's own values, measured
+   black-box from the displayed results plus residual probes for
+   digits past the 10-digit display (see the round-7 section).
 5. **CMPLX transcendentals.** sin/ln/e^ of a complex argument are
    Math/Syntax ERROR here; the exact device behaviour for each
    function in CMPLX mode is unverified against the manual and
@@ -493,9 +492,9 @@ the recorded-frame corpus. Status marks, per capability:
 | MATRIX | MODE 6 | MatA/B/C to 3×3, det/Trn/Abs, inverse, MatAns | C, F matrix 0/48; G det(MatA) spelling |
 | TABLE | MODE 7 | f(x) / f(x),g(x), Start/End/Step prompts, defaults 1/5/1 | C, F table 0/8 |
 | VECTOR | MODE 8 | VctA/B/C 2–3 dim, Dot, cross (×), Abs, VctAns | C, F matrix (3 vector frames) |
-| VERIFY | MODE 9 | = ≠ > < ≥ ≤, chains, TRUE/FALSE, Ans 1/0 | C |
-| INEQ | MODE ▼ 1 | quadratic/cubic, 4 relations, coefficient prompts | C |
-| DIST | MODE ▼ 2 | NrmPD/NrmCD/InvN/BinPD/BinCD/PoiPD/PoiCD, parameter prompts | C |
+| VERIFY | MODE ▼ 2 | = ≠ > < ≥ ≤, chains, TRUE/FALSE, Ans 1/0 | C |
+| INEQ | MODE ▼ 1 | quadratic/cubic, 4 relations, coefficient grid editor | C, F |
+| DIST | MODE ▼ 3 | Normal PD/CD, Inverse Normal, Binomial PD/CD, Poisson PD/CD (two menu pages), parameter prompts with retained defaults | C, F |
 
 COMP engine: + − × ÷, implicit multiplication and its priority,
 powers (right-assoc), ²/³/^-1, √/∛/nth-root templates, fraction and
@@ -511,7 +510,7 @@ SOLVE (Newton), multi-statement `:`, Ans/PreAns, variables
 A–F/M/X/Y, STO/RCL, M+/M−, history ▲▼ recall+edit, ENG/¬ENG
 exponent steps, Fix/Sci/Norm display. All C except: Pol/Rec X/Y
 assignment G, exact-form edges G (gap 3), percent-after-+/− G
-(gap 6), CONST vintage G (gap 4), Ran# sequence G (gap 1).
+(gap 6), Ran# sequence G (gap 1).
 
 ### SHIFT layer (every key)
 
@@ -519,11 +518,11 @@ assignment G, exact-form edges G (gap 3), percent-after-+/− G
 |---|---|---|
 | MODE | SETUP menu | C, F |
 | 9 | CLR menu (Setup/Memory/All) | C, F (face differs) |
-| 7 / 8 | CONST / CONV number 01–40 prompt | C, F (values: gap 4) |
+| 7 / 8 | CONST / CONV number 01–40 prompt | C, F |
 | 4 / 5 | MATRIX / VECTOR menu | C, F |
 | 2 | CMPLX menu (CMPLX only; inert elsewhere) | C |
 | 1 | STAT menu (STAT) / last STAT summary (elsewhere) | C, F |
-| 3 | BASE menu (BASE-N) / VERIFY relation menu (VERIFY); inert elsewhere | C |
+| 3 | BASE menu (BASE-N only); inert elsewhere, VERIFY included | C |
 | 6 | VERIFY relation menu (VERIFY only) | C |
 | 0 | Rnd( | C (expression screen); G in prompts/editors |
 | DEL | INS overwrite toggle (LineIO only) | I (unit) |
@@ -580,7 +579,7 @@ the menu open (I). Menu faces are F-covered but rarely exact
 
 | menu | items | status |
 |---|---|---|
-| MODE / MODE ▼ | COMP CMPLX STAT BASE-N EQN MATRIX TABLE VECTOR VERIFY / INEQ DIST | C, F |
+| MODE / MODE ▼ | COMP CMPLX STAT BASE-N EQN MATRIX TABLE VECTOR / INEQ VERIF DIST (9 eaten on page 1) | C, F |
 | SETUP / SETUP ▼ | see SETUP below | C (choices), G (page-2 numbering) |
 | CLR | 1:Setup 2:Memory 3:All | C, F |
 | CONST / CONV | two-digit 01–40, DEL clears first digit | C, F |
@@ -600,9 +599,9 @@ the menu open (I). Menu faces are F-covered but rarely exact
 | BASE (SHIFT+3) / BASE-N entry | DEC HEX OCT BIN | C |
 | BASE ops (log_[ key) | and or xor xnor Not( Neg( d h b o | C (all ten) |
 | DRG (SHIFT+Ans) | Deg Rad Gra suffix | C |
-| VERIFY (SHIFT+3 / SHIFT+6) | = ≠ > < ≥ ≤ | C |
-| INEQ | degree, then >0 <0 ≥0 ≤0 | C |
-| DIST | 7 types above | C |
+| VERIFY (SHIFT+6) | = ≠ > < ≥ ≤ | C, F |
+| INEQ | degree, then full-formula relation rows | C, F |
+| DIST | 7 types above, two pages (4 + 3 renumbered) | C, F |
 
 ### SETUP (SHIFT+MODE)
 
@@ -626,10 +625,10 @@ setting+range (C for angle; I for the rest).
 | MATRIX/VECTOR grid | wrap-around = entry, arrow commit/move, DEL edit/clear cell, Dim/Data re-entry, AC exits showing value, operator continuation, SHIFT+4/5 from editor | C, F 0/48; G det(MatA)/Trn(MatA) spelled out |
 | EQN coefficient grid | commit+advance, last cell arms, next = solves, AC clears + stays, arrows edit in place, AC/= on solution returns to grid | C, F 0/6 |
 | TABLE prompts | f(X)= [g(X)=], Start/End/Step with retained defaults, AC returns to f(X)=, row caps 30/20, ERROR row for undefined x | C, F 0/8; G prompt vocabulary |
-| INEQ/DIST prompts | coefficient/parameter prompts in order, expressions allowed | C |
+| INEQ editor / DIST prompts | coefficient grid (arm-then-solve) / `<Type>:<Param>?` prompts, retained defaults, expressions allowed | C, F |
 | CALC prompt | per-variable prompts, first-appearance order | C; G empty = should accept stored value (Syntax ERROR today), prompt order unverified (gap 8) |
 | SOLVE prompt | X= guess prompt, L−R display, Can't Solve | C; G fidelity (gap 7) |
-| CONST/CONV prompt | two digits, invalid first digit re-prompts | C |
+| CONST/CONV prompt | two digits; invalid second digit rejected, first digit stays in its slot | C, F |
 | prompt/editor key vocabulary | `prompt_key_text`: no Rnd(, PreAns, Y, CONST/CONV, STAT/CMPLX/BASE menus, DRG, mixed toggle, SOLVE; SHIFT+digit inserts the digit (e.g. SHIFT+7 in STAT editor types 7) | **G** (parked: table Rnd function) |
 
 ### Errors and messages
@@ -662,7 +661,7 @@ VERIFY. These must not grow keys/menus.
 3. **Pol/Rec do not assign X/Y** (manual: Pol r→X, θ→Y;
    Rec x→X, y→Y). Parked in KNOWN_GAPS.
 4. **STAT Distr submenu missing** (P(/Q(/R(/▶t).
-5. **SETUP page 2 numbering unverified** + no Disp/Contrast page.
+5. ~~SETUP page 2 numbering unverified + no Disp/Contrast page.~~ Fixed round 7 lane D (see below); host LCD contrast still not applied.
 6. **Mixed-number template whole-first entry** (frame
    arith/022, 060–061) is Syntax ERROR. Parked in KNOWN_GAPS.
 7. **Prompt/editor key vocabulary** holes (Rnd(, PreAns, Y,
@@ -689,3 +688,171 @@ table 7/8 (428). Manual corpus 579 cases. Not 100%: remaining
 diff is concentrated in TABLE generation snapshot, recorded
 anomalies (entry with no result after `=`), blink-phase cursor
 dots, STAT token-entry layout, and unrecorded editor geometry.
+
+## Round 7 lane A: INEQ/VERIFY/DIST + MODE page 2 (2026-12-31)
+
+Black-box oracle probing corrected the mode map: MODE page 1 is
+1-8 only (9 is eaten, menu stays), page 2 is 1:INEQ 2:VERIF
+(truncated on the device) 3:DIST. INEQ relation rows repeat the
+full formula; coefficients go in a grid editor (three visible
+columns, cubic scrolls to d, committing the last cell arms the
+solve). VERIFY entry shows TRUE/FALSE bottom-right; SHIFT+3 is
+eaten there, SHIFT+6 alone opens the relation menu. DIST types
+span two one-column pages (Normal PD/CD, Inverse Normal,
+Binomial PD / Binomial CD, Poisson PD/CD renumbered 1-3);
+prompts are `<Type>:<Param>?` (InvrNorm for Inverse Normal) with
+retained defaults (σ 1, rest 0), empty `=` accepts, result is
+`p=` (Inverse `x=`) plus value bottom-right, `=` on the result
+restarts with values retained, AC restarts with initial defaults.
+27 recorded frames added (modes/009-035): corpus **239/264 exact,
+1,691 dot diff -> 268/291 exact, 1,630 dot diff** (modes 60/67;
+the one non-exact new frame is verify-entry cursor blink, diff 2).
+Manual corpus entry sequences corrected to the recorded paths
+(VERIFY MODE ▼ 2, DIST MODE ▼ 3, INEQ arm-then-solve) plus 6 cases.
+Gaps: the oracle interrupts VERIFY evaluation, INEQ solving and
+DIST computes other than Normal PD with its AC Break screen, so
+those result layouts are inferred from the entry/prompt layout,
+not recorded; Poisson CD is reachable (page 2 item 3) and kept.
+SETUP page 1 likewise has no item 9 on the device (observed, not
+fixed in this lane).## Round 7 lane B: EQN menu boxes, cursor blink phase (2026-12-31)
+
+- **EQN type menu (MODE 5) fixed, 98 -> 0 dots.** The subscript-n
+  placeholder (`\u{E000}` in `a_nX+b_nY=c_n`) had a measured glyph
+  in `draw_text` but the EQN menu renderer draws through `glyph6`,
+  where it fell through to the unknown-char box — hence boxes
+  around every subscript in items 1/2. `glyph6` now carries the
+  subscript-n glyph `[0,0,22,25,17,17]`; eqn group 6/6 exact.
+- **Boot / CMPLX entry (MODE 2) / BASE-N entry (MODE 4) / TABLE
+  f(x)= prompt (MODE 7) cursor diffs are blink phase, not shape.**
+  Probing the reference at many instruction budgets: the 2-wide,
+  9-tall cursor bar (VRAM rows 2-10) cycles with a ~42k-instruction
+  period — full bar, partial-height rewrite, absent, partial,
+  full. At a fixed 200k/key snapshot the diff vs cleanroom reads
+  4-18 dots depending on phase (boot 18, CMPLX 18, BASE-N 10,
+  TABLE 4 in this lane's probe; other budgets give the 6/12/18
+  figures seen earlier). Sampled every 5k over 2M extra
+  instructions, the cleanroom frame is **exact** against the
+  reference in ~23% of samples (the full-bar phase) and differs
+  by the full 18-dot bar in ~23% (absent phase) for boot, AC,
+  CMPLX, BASE-N and TABLE alike. The cleanroom's steady full bar
+  is therefore the correct on-phase rendering and matches the
+  recorded corpus frames (cmplx/001, modes/003, table/001); no
+  rendering change. The host stabilizer already holds the ROM
+  engine's toggling cursor steady, and cleanroom mode does not
+  tick `fx_run`, so a blink timer would be invisible in product.
+- **Corpus:** four ROM-recorded frames added at the cursor-on
+  phase (modes/009 boot-AC blank cursor, cmplx/019 CMPLX-AC,
+  modes/010 BASE-N-AC, eqn/007 coefficient editor after AC), all
+  exact. Corpus 239/264 exact, 1,691 dot diff -> **244/268
+  exact, 1,593 dot diff** (eqn 7/7).
+- **Ran# (SHIFT . =) unchanged, 56 dots:** the value sequence
+  differs from the reference unit's, as documented in gap 1
+  above. Format/range match; the sequence is not fitted.
+- Spotted while probing, not fixed here: AC inside the TABLE
+  f(x)= prompt and inside the EQN type menu diverges from the
+  reference (74 and 291 dots at best phase) — AC there does not
+  do what the cleanroom does. Needs its own lane.## Round 7 lane C: CONST + CONVERSION (2026-12-31)
+
+Black-box key-sequence/LCD observation only; no firmware code was
+read, copied, or decompiled, and no ROM is bundled.
+
+- Flows: CONST is SHIFT+7, two digits, `=`; CONVERSION is the
+  value, SHIFT+8, two digits, `=`. Both menus keep the
+  `CONSTANT`/`CONVERSION` title and `Number 01~40?` prompt; a typed
+  first digit appears full-size in the left bottom slot and its
+  underline disappears. An invalid second digit is rejected with
+  the first digit left in place (4,1,0 selects 40); DEL clears the
+  first digit and AC cancels.
+- All 40 constant values are now the device's. Displayed values
+  were read from the result line, then residual probes
+  (constant scaled minus the displayed mantissa) recovered digits
+  past the 10-digit display: a₀, α, rₑ, λc, λcp, λcn, R∞, µp, e,
+  µ₀ and Z₀ carry an extra digit; the rest are exact as displayed.
+  Notable device values: V_m = 0.022710947 (not current CODATA),
+  γ_p = 267522190, N_A = 6.022140857×10^23, t = 273.15 exactly.
+- Conversions are exact arithmetic suffixes appended as one token
+  (`1in►cm`, `1gal(US)►ℓ`, `1kgf/cm²►Pa`): each pair shares one
+  short exact factor, forward multiplies and reverse divides by
+  the same factor, so 1cm►in = 50/127 and 1m²►acre = 125/505857.
+  Device factors include acre►m² ×4046.856, gal(US)►ℓ ×3.785412,
+  pc►km ×3.085678×10^13, oz►g ×28.34952, lb►kg ×0.4535924,
+  mmHg►Pa ×133.3224, hp►kW ×0.7457, lbf/in²►kPa ×6.894757 and
+  cal►J ×4.1858; temperature is affine (°F►°C = ×5÷9−160÷9).
+  A conversion with no input, or after an operator, is Syntax
+  ERROR; right after a result it attaches to Ans; DEL removes the
+  whole token. Typed inside a fraction denominator it converts the
+  denominator (1/(2in►cm) = 25/127); after an exited fraction it
+  binds to the whole fraction without parentheses.
+- CONST/CONV results are exact like typed decimals (t = 5463/20,
+  1in►cm = 127/50), not decimal-only. A plain rational displays as
+  a fraction iff its mixed-form digit budget fits (whole +
+  remainder + denominator ≤ 8 digits, or ≤ 9 for a proper
+  fraction); CMPLX components keep their narrower limit. ENG on a
+  result forces engineering/decimal form.
+- Long recurring S⇔D faces truncate to the LCD width with the
+  overline running to the right edge and a filled scroll-right
+  triangle clipping the last shown digit (50/127, 1/17, 1/31,
+  −1/17 recorded exact); an exact-fit period (1/53) right-aligns.
+- Corpus: 110 recorded frames added (all 40 CONST and all 40 CONV
+  input-1 final frames, menus/invalid pairs, Ans/precedence/
+  fraction-input/temperature probes, recurring faces) and the
+  result-less `shift/203` recording replaced by the same sequence's
+  final frame. Frame corpus is now **354/374 exact, 1,306 dot
+  diff** (const 47/47 and conv 54/54 exact, 0 diff; base
+  239/264 exact, 1,691 diff). Manual corpus is **668 cases**,
+  including all 40 constants and all 40 conversions at input 1.
+- Remaining gaps from this lane: DMS results with a seconds part
+  still display decimal here instead of the device's DMS form
+  (S⇔D cycles DMS → fraction → decimal there), and entry-before-`=`
+  cursor frames differ by blink phase only (14/16/4 dots on the
+  recorded CONST/CONV entry faces), so they are not in the corpus.
+## Round 7 lane D (misc menus/functions, 2026-12-31)
+
+Black-box oracle comparison against the recorded-frame corpus:
+**239/264 exact, 1,691 dot diff -> 264/288 exact, 1,162 dot diff**
+(24 new `misc` frames recorded; 23 exact, MODE page 2 off by 3
+dots: the DIST box-digit `2` shape there differs from the same
+digit on MODE page 1, left as a documented residual). On the
+original 264 frames alone: 241/264 exact, 1,159 dot diff.
+Manual corpus 611 cases.
+
+Fixed: `hyp` is a numbered menu (1:sinh 2:cosh 3:tanh
+4:sinh⁻¹ 5:cosh⁻¹ 6:tanh⁻¹), not a prefix; non-digit keys are
+ignored, so `hyp sin 1)=` is Syntax ERROR and empty function
+arguments are Syntax ERROR generally. SETUP page 2 real
+numbering (1:ab/c 2:d/c 3:CMPLX 4:STAT 5:TABLE 6:Rdec 7:Disp
+8:◀CONT▶) with titled submenus, Disp Dot/Comma (comma in the
+result only; entry keeps the dot), and a contrast screen
+(level tracked internally; host LCD contrast not applied).
+MODE page 2 is 1:INEQ 9:VERIFY 2:DIST; invalid menu digits
+leave menus open. CLR asks `[=]:Yes / [AC]:Cancel` then shows
+Complete!/Reset All. FACT acts only on a displayed result:
+blank on empty entry, no-op on a typed entry, Math ERROR for
+1. S⇔D recurring overline width, nCr/nPr between-operands
+letters, x-root/cube-root template, superscript gap (CALC),
+log-base argument closing paren on `=` and literal `)` inside
+the argument, STO/RCL/M+/M− entry+result display with Ans
+continuation, EQN 4-column grids as a 3-column scrolling
+window at 28-dot pitch, and TABLE generation shows AC Break
+until `fx_run` ticks elapse (~600k ticks; AC/◀/▶ cancel to the
+f(X)= prompt).
+
+Integration warning: TABLE AC Break needs the rebuilt
+clean-room WASM and the host ticking change in
+`plugins/calculator/src/calculator.ts` to land together; new
+WASM with an old host would stick on AC Break.
+
+
+## Round 7 integrated (2026-12-31)
+
+Four black-box lanes against the Cy847 oracle (key presses + LCD
+reads only; the other 12 ES PLUS ROMs in the supplied zip are
+rejected by the existing core, init=0, so only Cy847/Cy847B --
+byte-identical -- could be compared): INEQ/VERIFY/DIST menus and
+flows, EQN subscript glyph + cursor blink-phase proof, device
+CONST/CONVERSION values (46/46 and 54/54 frames exact), hyp/DRG/
+SETUP page 2/CLR/TABLE AC Break. Corpus grew 264 -> 426 recorded
+frames: **407/426 exact, 782 dot diff** (was 239/264, 1,691).
+MODE page 2 numbering is 1:INEQ 2:VERIFY 3:DIST as recorded.
+Manual corpus 696 cases. Remaining: arith 76/77, cmplx 18/19,
+engine-gaps 12/16, matrix 47/48, modes 60/67, shift 55/60.

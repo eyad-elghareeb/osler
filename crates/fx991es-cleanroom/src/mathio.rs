@@ -75,7 +75,7 @@ enum Ast {
         open: usize,
         close: Option<usize>,
     },
-    Overline(Box<Ast>),
+    Overline(Box<Ast>, bool),
     /// `mantissa×10^exp` scientific notation: the ×10 mark is small,
     /// the exponent digits are full size (recorded CONST frames).
     Sci {
@@ -97,8 +97,9 @@ enum Ast {
     Abs { body: Box<Ast>, open: usize, close: Option<usize> },
     /// Recurring-decimal mark alone: overlined placeholder box.
     Recur { span: Span },
-    /// `nPr`/`nCr` with no left operand yet.
-    PermComb { letter: char, span: Span },
+    /// `nPr`/`nCr`; `between` when a left operand precedes it
+    /// (small raised letter), else the empty left slot form.
+    PermComb { letter: char, span: Span, between: bool },
     /// Tall Σ / log-base template with limit and argument boxes.
     SigmaBox { log: bool, span: Span },
     /// Tall d/dx template with argument and point boxes.
@@ -124,17 +125,29 @@ struct Parser {
 }
 
 const FUNCTIONS: &[&str] = &[
-    "sin", "cos", "tan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "log", "ln", "Abs",
+    "sin", "cos", "tan", "sinh", "cosh", "tanh", "sinh⁻¹", "cosh⁻¹", "tanh⁻¹", "asinh", "acosh", "atanh", "log", "ln", "Abs",
     "GCD", "LCM", "Pol", "Rec", "RanInt#", "Intg", "Int", "Rnd", "arg", "Conjg", "det", "Trn",
     "Angle",
 ];
 /// Longest-first names the editor can insert; anything else alphabetic is
 /// a single-letter variable, so `XY` stays two variables.
+/// Conversion-command tokens, drawn as one entry-line unit
+/// (`1in►cm`, `1gal(US)►ℓ`, `1°F►°C`).
+const CONV_TOKENS: &[&str] = &[
+    "lbf/in²►kPa", "kPa►lbf/in²", "kgf/cm²►Pa", "Pa►kgf/cm²",
+    "gal(US)►ℓ", "ℓ►gal(US)", "gal(UK)►ℓ", "ℓ►gal(UK)",
+    "km/h►m/s", "m/s►km/h", "kgf·m►J", "J►kgf·m", "m►n mile",
+    "n mile►m", "acre►m²", "m²►acre", "mile►km", "km►mile",
+    "mmHg►Pa", "Pa►mmHg", "atm►Pa", "Pa►atm", "in►cm", "cm►in",
+    "ft►m", "m►ft", "yd►m", "m►yd", "pc►km", "km►pc", "oz►g",
+    "g►oz", "lb►kg", "kg►lb", "hp►kW", "kW►hp", "°F►°C", "°C►°F",
+    "J►cal", "cal►J",
+];
 const NAMES: &[&str] = &[
     "PreAns", "MatAns", "VctAns", "RanInt#", "sin⁻¹", "cos⁻¹", "tan⁻¹", "asinh", "acosh",
-    "atanh", "sinh", "cosh", "tanh", "Conjg", "Angle", "Intg", "MatA", "MatB", "MatC", "VctA",
+    "atanh", "sinh⁻¹", "cosh⁻¹", "tanh⁻¹", "sinh", "cosh", "tanh", "Conjg", "Angle", "Intg", "MatA", "MatB", "MatC", "VctA",
     "VctB", "VctC", "sin", "cos", "tan", "log", "Abs", "GCD", "LCM", "Pol", "Rec", "Ran#", "det",
-    "Trn", "Int", "Rnd", "Ans", "nCr", "nPr", "hyp", "arg", "ln",
+    "Trn", "Int", "Rnd", "Ans", "nCr", "nPr", "arg", "ln",
     // Scientific-constant symbols (base_subscript; trailing _ = none).
     "λ_cp", "λ_cn", "atm_", "m_p", "m_n", "m_e", "m_µ", "a_0", "µ_N", "µ_B", "r_e",
     "λ_c", "γ_p", "R_∞", "µ_p", "µ_e", "µ_n", "µ_µ", "N_A", "V_m", "c_0", "c_1",
@@ -262,6 +275,20 @@ impl Parser {
         };
         loop {
             self.skip_spaces();
+            // A conversion command is a postfix on the whole term
+            // (`1/2in►cm` converts the fraction, recorded), not an
+            // implicit factor inside the denominator.
+            if let Some(token) = CONV_TOKENS.iter().find(|t| self.rest_starts(t)) {
+                let start = self.byte_pos();
+                for _ in token.chars() {
+                    self.bump();
+                }
+                left = row(vec![
+                    left,
+                    Ast::Text(token.to_string(), (start, self.byte_pos())),
+                ]);
+                continue;
+            }
             match self.peek() {
                 Some('×') if self.rest_starts("×10^") => {
                     let (b, _) = self.bump().unwrap();
@@ -273,7 +300,7 @@ impl Parser {
                         op: b,
                     };
                 }
-                Some(c @ ('×' | '÷' | '*' | '∠' | ':' | ',' | ';' | '·')) => {
+                Some(c @ ('×' | '÷' | '*' | '∠' | ':' | ',' | ';' | '·' | '→')) => {
                     let (b, _) = self.bump().unwrap();
                     let right = self.parse_implicit();
                     left = row(vec![
@@ -300,15 +327,11 @@ impl Parser {
                     for _ in 0..3 {
                         self.bump();
                     }
-                    let name = if self.chars[self.pos - 2].1 == 'C' {
-                        "nCr"
-                    } else {
-                        "nPr"
-                    };
+                    let letter = if self.chars[self.pos - 2].1 == 'C' { 'C' } else { 'P' };
                     let right = self.parse_implicit();
                     left = row(vec![
                         left,
-                        Ast::Text(name.into(), (start, start + 3)),
+                        Ast::PermComb { letter, span: (start, start + 3), between: true },
                         right,
                     ]);
                 }
@@ -344,7 +367,7 @@ impl Parser {
                     || c == LITERAL_CLOSE
                     || matches!(c, '(' | '√' | '∛' | '∫' | 'Σ' | '∏' | '²' | '³' | '‾')
                     || c.is_alphabetic()
-                    || matches!(c, 'π' | 'θ' | 'Δ' | 'µ' | 'α' | 'λ' | 'γ' | 'ε' | 'Φ' | 'ħ' | 'σ')
+                    || matches!(c, 'π' | 'θ' | 'Δ' | 'µ' | 'α' | 'λ' | 'γ' | 'ε' | 'Φ' | 'ħ' | 'σ' | '°' | 'ℓ')
             }
             None => false,
         }
@@ -368,7 +391,7 @@ impl Parser {
             for _ in 0..3 {
                 self.bump();
             }
-            return Ast::PermComb { letter, span: (start, start + 3) };
+            return Ast::PermComb { letter, span: (start, start + 3), between: false };
         }
         if !self.starts_atom() {
             if boxed {
@@ -380,7 +403,9 @@ impl Parser {
         let mut items = vec![self.parse_unary()];
         loop {
             self.skip_spaces();
-            if !self.starts_atom() || self.at_name("nCr") || self.at_name("nPr") {
+            if !self.starts_atom() || self.at_name("nCr") || self.at_name("nPr")
+                || CONV_TOKENS.iter().any(|t| self.rest_starts(t))
+            {
                 break;
             }
             items.push(self.parse_unary());
@@ -401,6 +426,28 @@ impl Parser {
     fn parse_power(&mut self) -> Ast {
         let base = self.parse_postfix();
         self.skip_spaces();
+        // Index-first root template: `2√[8]` / `2√[8` — the typed
+        // index precedes the root sign, the radicand follows `[`.
+        if self.peek() == Some('√')
+            && self.chars.get(self.pos + 1).map(|&(_, c)| c) == Some('[')
+        {
+            let (op, _) = self.bump().unwrap();
+            self.bump(); // '['
+            self.skip_spaces();
+            let body = if matches!(self.peek(), None | Some(']')) {
+                self.placeholder()
+            } else {
+                self.parse_equation()
+            };
+            self.skip_spaces();
+            let close = self.eat(']');
+            return Ast::Root {
+                index: Some(Box::new(base)),
+                body: Box::new(body),
+                op,
+                close,
+            };
+        }
         if let Some(op) = self.eat('^') {
             let exp = self.parse_exponent();
             return Ast::Sup {
@@ -436,7 +483,12 @@ impl Parser {
         let mut v = self.parse_atom();
         loop {
             match self.peek() {
-                Some(c @ ('!' | '%' | '°' | '\'' | '"')) => {
+                Some(c @ ('!' | '%' | '\'' | '"')) => {
+                    let (b, _) = self.bump().unwrap();
+                    v = row(vec![v, Ast::Text(c.to_string(), (b, b + c.len_utf8()))]);
+                }
+                Some('°') if !self.rest_starts("°F►") && !self.rest_starts("°C►") => {
+                    let c = '°';
                     let (b, _) = self.bump().unwrap();
                     v = row(vec![v, Ast::Text(c.to_string(), (b, b + c.len_utf8()))]);
                 }
@@ -502,6 +554,14 @@ impl Parser {
             let pos = self.byte_pos();
             return Ast::Text(String::new(), (pos, pos));
         };
+        // Conversion command: one text unit, so the `/` in km/h►m/s
+        // and the ² in acre►m² do not become templates.
+        if let Some(token) = CONV_TOKENS.iter().find(|t| self.rest_starts(t)) {
+            for _ in token.chars() {
+                self.bump();
+            }
+            return Ast::Text(token.to_string(), (b, self.byte_pos()));
+        }
         // Calculus derivative template: keep `d/dx` together instead of
         // reading it as the fraction d/(dx(…)).
         if self.rest_starts("d/dx(") {
@@ -519,7 +579,14 @@ impl Parser {
         match c {
             '‾' => {
                 self.bump();
-                Ast::Recur { span: (b, b + c.len_utf8()) }
+                // `0.‾3`: the mark takes no cell; the overline
+                // covers the period digits that follow. Alone at
+                // the end it is the entry template placeholder.
+                if self.peek().is_some_and(|d| d.is_ascii_digit()) {
+                    Ast::Overline(Box::new(self.parse_atom()), false)
+                } else {
+                    Ast::Recur { span: (b, b + c.len_utf8()) }
+                }
             }
             '²' | '³' => {
                 self.bump();
@@ -532,12 +599,12 @@ impl Parser {
                     op: None,
                 }
             }
-            c if c.is_ascii_digit() || c == '.' => {
+            c if c.is_ascii_digit() || c == '.' || c == '\u{E020}' => {
                 let start = b;
                 let mut text = String::new();
                 let mut end = b;
                 while let Some((bb, d)) = self.chars.get(self.pos).copied() {
-                    if d.is_ascii_digit() || d == '.' {
+                    if d.is_ascii_digit() || d == '.' || d == '\u{E020}' {
                         text.push(d);
                         end = bb + 1;
                         self.pos += 1;
@@ -549,7 +616,7 @@ impl Parser {
             }
             '‾' => {
                 self.bump();
-                Ast::Overline(Box::new(self.parse_atom()))
+                Ast::Overline(Box::new(self.parse_atom()), false)
             }
             LITERAL_CLOSE => {
                 self.bump();
@@ -559,13 +626,22 @@ impl Parser {
             '√' | '∛' => {
                 self.bump();
                 if c == '√' && self.peek() == Some('[') {
-                    // `√[` nth-root template: index box + body box.
+                    // `√[` nth-root template with no index typed
+                    // yet: index box + body box.
                     self.bump();
+                    self.skip_spaces();
+                    let body = if matches!(self.peek(), None | Some(']')) {
+                        self.placeholder()
+                    } else {
+                        self.parse_equation()
+                    };
+                    self.skip_spaces();
+                    let close = self.eat(']');
                     return Ast::Root {
                         index: Some(Box::new(self.placeholder())),
-                        body: Box::new(self.placeholder()),
+                        body: Box::new(body),
                         op: b,
-                        close: None,
+                        close,
                     };
                 }
                 let index =
@@ -618,7 +694,7 @@ impl Parser {
                     sym
                 }
             }
-            c if c.is_alphabetic() || matches!(c, 'π' | 'θ' | 'Δ' | 'µ' | 'α' | 'λ' | 'γ' | 'ε' | 'Φ' | 'ħ' | 'σ') => self.parse_ident(),
+            c if c.is_alphabetic() || matches!(c, 'π' | 'θ' | 'Δ' | 'µ' | 'α' | 'λ' | 'γ' | 'ε' | 'Φ' | 'ħ' | 'σ' | '°' | 'ℓ') => self.parse_ident(),
             _ => {
                 self.bump();
                 Ast::Text(c.to_string(), (b, b + c.len_utf8()))
@@ -677,7 +753,14 @@ impl Parser {
             };
             self.skip_spaces();
             if self.peek() == Some('(') {
-                return row(vec![with_sub, self.parse_paren()]);
+                let paren = self.parse_paren();
+                // A literal `)` typed in the log argument box
+                // (Syntax ERROR on `=`), as in a radical.
+                if self.peek() == Some(')') {
+                    let (pb, _) = self.bump().unwrap();
+                    return row(vec![with_sub, paren, Ast::Text(")".into(), (pb, pb + 1))]);
+                }
+                return row(vec![with_sub, paren]);
             }
             if base_empty {
                 return Ast::SigmaBox { log: true, span: (start, self.byte_pos()) };
@@ -711,6 +794,34 @@ fn parse_expr_entry(s: &str) -> Option<Ast> {
 /// number, so split at the last top-level `/` (and the mixed space)
 /// before handing the pieces to the expression parser.
 fn parse_exact(s: &str) -> Option<Ast> {
+    parse_exact_recurring(s, false)
+}
+
+fn parse_exact_recurring(s: &str, recurring_truncated: bool) -> Option<Ast> {
+    // Recurring result `0.‾3937…`: the overline runs over the
+    // whole repeating part (recorded 50/127 S⇔D face).
+    if let Some((prefix, period)) = s.split_once('‾') {
+        let mut items = Vec::new();
+        if !prefix.is_empty() {
+            items.push(Ast::Text(prefix.into(), (0, prefix.len())));
+        }
+        items.push(Ast::Overline(
+            Box::new(Ast::Text(period.into(), (prefix.len(), s.len()))),
+            recurring_truncated,
+        ));
+        return Some(row(items));
+    }
+    // A negative fraction/mixed result draws its minus outside
+    // the bar, at bar height (recorded -155/9 face), not in the
+    // numerator.
+    if let Some(rest) = s.strip_prefix('-') {
+        if rest.contains('/') {
+            return Some(row(vec![
+                Ast::Text("-".into(), (0, 1)),
+                parse_exact(rest)?,
+            ]));
+        }
+    }
     if let Some((whole, rest)) = s.split_once(' ') {
         let whole = parse_expr(whole)?;
         return match parse_exact(rest)? {
@@ -799,7 +910,7 @@ fn ast_span(ast: &Ast) -> Span {
         Ast::Paren { body, open, close } => {
             (*open, close.map_or(ast_span(body).1, |c| c + 1))
         }
-        Ast::Overline(inner) => ast_span(inner),
+        Ast::Overline(inner, _) => ast_span(inner),
         Ast::Sci { mantissa, exp, .. } => (ast_span(mantissa).0, ast_span(exp).1),
         Ast::Subscript { span, .. } => *span,
         Ast::Placeholder(pos) => (*pos, *pos),
@@ -866,7 +977,7 @@ fn collect_slots(ast: &Ast, out: &mut Vec<Slot>) {
             out.push(Slot { kind: SlotKind::Arg, start, end, outer_start, outer_end, op: Some(*open), close: *close });
             collect_slots(body, out);
         }
-        Ast::Overline(inner) => collect_slots(inner, out),
+        Ast::Overline(inner, _) => collect_slots(inner, out),
         Ast::Sci { mantissa, exp, op } => {
             let (outer_start, outer_end) = ast_span(ast);
             let (start, end) = ast_span(exp);
@@ -1005,7 +1116,7 @@ enum LNode {
     InvName { base: String, span: Span },
     Abs { body: Box<Layout>, open: usize, close: Option<usize> },
     Recur { span: Span },
-    PermComb { letter: char, span: Span },
+    PermComb { letter: char, span: Span, between: bool },
     PowBox { base: String, exp: Box<Layout> },
     RootBox { index_text: Option<String> },
     SigmaBox { log: bool },
@@ -1128,7 +1239,22 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             }
             let body = layout(body, size, sci_result);
             let index = index.as_ref().map(|i| Box::new(layout(i, Size::Small, sci_result)));
-            let sign_w = if index.is_some() { 8 } else { 6 };
+            if index.is_some() {
+                // Filled indexed root: index top-left, vinculum
+                // two rows down, radicand four rows down.
+                return Layout {
+                    w: 11 + body.w,
+                    h: body.h + 4,
+                    axis: body.axis + 4,
+                    node: LNode::Root {
+                        index,
+                        body: Box::new(body),
+                        sign_w: 10,
+                        op: *op,
+                    },
+                };
+            }
+            let sign_w = 6;
             Layout {
                 w: sign_w + body.w + 1,
                 h: body.h + 2,
@@ -1164,7 +1290,7 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             // below the plain entry line.
             let shift = 2;
             Layout {
-                w: base.w + 1 + exp.w,
+                w: base.w + 2 + exp.w,
                 h: (shift + base.h).max(exp.h),
                 axis: shift + base.axis,
                 node: LNode::Sup {
@@ -1203,10 +1329,14 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
                 },
             }
         }
-        Ast::Overline(inner) => {
+        Ast::Overline(inner, truncated) => {
             let inner = layout(inner, size, sci_result);
             Layout {
-                w: inner.w + 2,
+                // A cut period's overline runs four dots past the
+                // last shown digit to the LCD edge (recorded
+                // 50/127 face); the wider layout then anchors the
+                // whole result at x=1 under normal right alignment.
+                w: inner.w + if *truncated { 6 } else { 2 },
                 h: inner.h + 2,
                 axis: inner.axis + 2,
                 node: LNode::Overline(Box::new(inner)),
@@ -1280,11 +1410,11 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             axis: 6,
             node: LNode::Recur { span: *span },
         },
-        Ast::PermComb { letter, span } => Layout {
-            w: if *letter == 'P' { 5 } else { 7 },
+        Ast::PermComb { letter, span, between } => Layout {
+            w: if *between { 5 } else if *letter == 'P' { 5 } else { 7 },
             h: 9,
             axis: 4,
-            node: LNode::PermComb { letter: *letter, span: *span },
+            node: LNode::PermComb { letter: *letter, span: *span, between: *between },
         },
         Ast::SigmaBox { log, .. } => Layout {
             w: 33,
@@ -1381,12 +1511,13 @@ fn draw(
                     Size::Full => {
                         // Function-name i is plain; the imaginary
                         // unit is the italic shape in glyph9.
-                        let bits9 = if c == 'e' && text == "e" {
+                        let bits9 = if c == 'e' && text == "e" && span.1 - span.0 == 1 {
                             // The constant e is italic; letter e is plain.
                             [0, 0, 6, 9, 26, 28, 24, 25, 14]
                         } else if c == 'i'
-                            && matches!(text.as_str(), "sin" | "sinh" | "asin" | "asinh"
+                            && (matches!(text.as_str(), "sin" | "sinh" | "asin" | "asinh"
                                 | "sin⁻¹" | "Int" | "Intg" | "RanInt#")
+                                || text.contains('►'))
                         {
                             [4, 0, 12, 4, 4, 4, 4, 4, 14]
                         } else {
@@ -1493,8 +1624,30 @@ fn draw(
             sign_w,
             op,
         } => {
+            if index.is_some() {
+                for bx in x + 7..x + lay.w {
+                    plot(screen, bx, y + 2, false);
+                }
+                for dy in 2..=6 {
+                    plot(screen, x + 7, y + dy, false);
+                }
+                for dy in 7..=12 {
+                    plot(screen, x + 6, y + dy, false);
+                }
+                plot(screen, x + 4, y + 10, false);
+                plot(screen, x + 5, y + 11, false);
+                if let Some(index) = index {
+                    draw(index, screen, x + 1, y, cursor, cursor_exited, cursor_rect);
+                }
+                draw(body, screen, x + 9, y + 4, cursor, cursor_exited, cursor_rect);
+                if let Some(cur) = cursor {
+                    if cur == *op {
+                        claim_cursor(cursor_rect, (x, y, *sign_w, lay.h));
+                    }
+                }
+            } else {
             let bottom = y + lay.h - 1;
-            let vertex_x = x + if index.is_some() { 3 } else { 2 };
+            let vertex_x = x + 2;
             let junction_x = x + sign_w - 3;
             // Vinculum over the radicand, a short vertical drop, a
             // diagonal to the vertex column, and the left tick.
@@ -1518,6 +1671,7 @@ fn draw(
                     claim_cursor(cursor_rect, (x, y, *sign_w, lay.h));
                 }
             }
+            }
         }
         LNode::Sup {
             base,
@@ -1533,7 +1687,7 @@ fn draw(
             // sits on the baseline after it, not in the exponent
             // slot (recorded TABLE function-typed frame).
             if cursor == Some(span.1) && op.is_none() {
-                claim_cursor(cursor_rect, (x + lay.w + 1, y + shift, 2, 9));
+                claim_cursor(cursor_rect, (x + lay.w, y + shift, 2, 9));
             }
             draw(base, screen, x, y + shift, cursor, cursor_exited, cursor_rect);
             let exp_x = x + base.w + 1;
@@ -1630,8 +1784,29 @@ fn draw(
             let sub_y = y + if *size == Size::Full { 3 } else { 1 };
             for (i, c) in sub.chars().enumerate() {
                 let cx = sub_x + i as i32 * size.adv();
-                // Subscript capitals use a small-cap face (A measured).
-                let face = match c { 'A' => [14, 17, 17, 31, 17, 17], 'p' => [30, 17, 17, 30, 16, 16], _ => glyph6(c) };
+                // The device's constant symbols mix faces (recorded
+                // CONST entry faces): e/c/m subscripts and any
+                // second subscript letter (λcp, λcn) are full-size,
+                // while p/n/µ/digits/capitals/∞ use the small face
+                // dropped three rows.
+                if *size == Size::Full && (i > 0 || matches!(c, 'e' | 'c' | 'm')) {
+                    for (r, bits) in glyph9(c).iter().enumerate() {
+                        for col in 0..5 {
+                            if bits & (1 << (4 - col)) != 0 {
+                                plot(screen, cx + col, y + r as i32, false);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                let face = match c {
+                    'A' => [14, 17, 17, 31, 17, 17],
+                    'p' => [30, 17, 17, 30, 16, 16],
+                    'n' => [22, 25, 17, 17, 17, 17],
+                    'µ' => [0, 10, 10, 10, 21, 16],
+                    '∞' => [10, 21, 21, 10, 0, 0],
+                    _ => glyph6(c),
+                };
                 for (r, bits) in face.iter().enumerate() {
                     for col in 0..5 {
                         if bits & (1 << (4 - col)) != 0 {
@@ -1753,7 +1928,27 @@ fn draw(
                 }
             }
         }
-        LNode::PermComb { letter, span } => {
+        LNode::PermComb { letter, span, between } => {
+            if *between {
+                // Small raised C/P between operands (5C2 / 5P2).
+                let face: [u8; 9] = if *letter == 'P' {
+                    [30, 25, 25, 25, 30, 24, 24, 24, 24]
+                } else {
+                    [14, 25, 24, 24, 24, 24, 24, 25, 14]
+                };
+                for (r, bits) in face.iter().enumerate() {
+                    for col in 0..5 {
+                        if bits & (1 << (4 - col)) != 0 {
+                            plot(screen, x + col, y + r as i32, false);
+                        }
+                    }
+                }
+                if let Some(cur) = cursor {
+                    if cur >= span.0 && cur <= span.1 {
+                        claim_cursor(cursor_rect, (x + 5, y, 2, 9));
+                    }
+                }
+            } else
             if *letter == 'P' {
                 // Cursor in the left slot, small raised P.
                 for (r, bits) in [6, 1, 1, 1, 6].iter().enumerate() {
@@ -1996,6 +2191,9 @@ fn draw(
             }
         }
         LNode::Overline(inner) => {
+            // Overline spans the period digits plus two dots to
+            // its left (the recurring mark's cell, measured on
+            // the 0.3 recurring result).
             for bx in x..x + lay.w {
                 plot(screen, bx, y, false);
             }
@@ -2049,9 +2247,20 @@ pub fn try_render(
     screen: &mut [u8; 512],
     expr: &str,
     cursor: Option<usize>,
+    cursor_exited: &[(usize, usize)],
+    result: Option<(&str, bool)>,
+) -> bool {
+    try_render_recurring(screen, expr, cursor, cursor_exited, result, false)
+}
+
+pub fn try_render_recurring(
+    screen: &mut [u8; 512],
+    expr: &str,
+    cursor: Option<usize>,
     // Outer spans of templates exited at the cursor (see `draw`).
     cursor_exited: &[(usize, usize)],
     result: Option<(&str, bool)>, // (text, is_exact)
+    recurring_truncated: bool,
 ) -> bool {
     let Some(expr_ast) = parse_expr_entry(expr) else {
         return false;
@@ -2060,7 +2269,7 @@ pub fn try_render(
     let result_lay = match result {
         Some((text, exact)) => {
             let ast = if exact {
-                parse_exact(text)
+                parse_exact_recurring(text, recurring_truncated)
             } else {
                 parse_expr(text)
             };
@@ -2136,7 +2345,30 @@ pub fn try_render(
     }
     if let Some(r) = &result_lay {
         let mut none = None;
-        draw(r, screen, LCD_W - r.w, result_y, None, &[], &mut none);
+        // Right alignment covers every recorded recurring face:
+        // short and exact-fit periods end at the right edge, and a
+        // truncated period's extended overline makes its layout
+        // 95 dots wide, anchoring it at x=1 (50/127 face).
+        let result_x = LCD_W - r.w;
+        draw(r, screen, result_x, result_y, None, &[], &mut none);
+        if recurring_truncated {
+            // The cut period ends in a filled scroll-right
+            // triangle, not a partial digit: columns 90..95 of
+            // the digit rows clear (clipping the last shown
+            // digit's right column), then the triangle draws at
+            // x=92..95 (recorded 50/127, 1/17, 1/31 faces).
+            for py in result_y + 2..=result_y + 9 {
+                for px in 90..LCD_W {
+                    screen[(py as usize + 1) * 16 + px as usize / 8] &=
+                        !(0x80u8 >> (px % 8));
+                }
+            }
+            for (i, reach) in [0, 1, 2, 3, 2, 1, 0].iter().enumerate() {
+                for px in 92..=92 + reach {
+                    plot(screen, px, result_y + 3 + i as i32, false);
+                }
+            }
+        }
     }
     if let Some((cx, cy, cw, ch, solid)) = cursor_rect {
         for py in cy..cy + ch {

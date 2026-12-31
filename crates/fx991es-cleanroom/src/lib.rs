@@ -51,7 +51,9 @@ pub extern "C" fn fx_reset() { with_calc(|c| { c.reset(); publish(c); }); }
 #[no_mangle]
 pub extern "C" fn fx_press_code(code: u32) { with_calc(|c| { c.press(code); publish(c); }); }
 #[no_mangle]
-pub extern "C" fn fx_run(_instructions: u32) { with_calc(|c| publish(c)); }
+pub extern "C" fn fx_run(instructions: u32) {
+    with_calc(|c| { c.run_ticks(instructions); publish(c); });
+}
 #[no_mangle]
 pub extern "C" fn fx_screen_ptr() -> *const u8 { unsafe { SCREEN.as_ptr() } }
 #[no_mangle]
@@ -363,8 +365,8 @@ mod stat_key_tests {
     #[test]
     fn linear_with_frequency_and_estimates() {
         let mut c = Calc::new();
-        // SHIFT MODE, down to SETUP page 2, 3:FreqOn
-        press(&mut c, &[7, 71, DOWN, d(3)]);
+        // SHIFT MODE, down to SETUP page 2, 4:STAT, 1:ON (FreqOn)
+        press(&mut c, &[7, 71, DOWN, d(4), d(1)]);
         // MODE 3:STAT 2:A+BX editor, columns x / y / FREQ.
         // Rows (x,y,f) = (1,3,2), (2,5,1), entered column by column.
         press(&mut c, &[71, d(3), d(2)]);
@@ -406,7 +408,7 @@ mod stat_key_tests {
     #[test]
     fn one_var_frequency_column() {
         let mut c = Calc::new();
-        press(&mut c, &[7, 71, DOWN, d(3)]); // FreqOn
+        press(&mut c, &[7, 71, DOWN, d(4), d(1)]); // FreqOn
         press(&mut c, &[71, d(3), d(1)]); // 1-VAR, columns x / FREQ
         // (x,f) = (10,3), (20,1), entered column by column.
         enter_column(&mut c, &[&[d(1), d(0)], &[d(2), d(0)]]);
@@ -527,7 +529,7 @@ mod stat_key_tests {
     #[test]
     fn editor_freq_column_display_and_defaults() {
         let mut c = Calc::new();
-        press(&mut c, &[7, 71, DOWN, d(3)]); // FreqOn
+        press(&mut c, &[7, 71, DOWN, d(4), d(1)]); // FreqOn
         press(&mut c, &[71, d(3), d(1)]); // 1-VAR, x / FREQ
         assert_eq!(c.result_text().lines().next(), Some("        x   FREQ"));
         enter_column(&mut c, &[&[d(1)], &[d(2)]]);
@@ -640,7 +642,7 @@ mod stat_key_tests {
         // Paired with FREQ: 26 lines; inserting at the limit is
         // refused with Insufficient MEM and returns to the editor.
         let mut c = Calc::new();
-        press(&mut c, &[7, 71, DOWN, d(3)]); // FreqOn
+        press(&mut c, &[7, 71, DOWN, d(4), d(1)]); // FreqOn
         press(&mut c, &[71, d(3), d(2)]);
         for _ in 0..26 {
             press(&mut c, &[d(1), 96]);
@@ -686,10 +688,10 @@ mod stat_key_tests {
         let mut c = Calc::new();
         press(&mut c, &[71, d(3), d(1)]);
         enter_column(&mut c, &[&[d(1), d(0)]]);
-        // SHIFT+MODE, down, 3:FreqOn from inside the editor: the
+        // SHIFT+MODE, down, 4:STAT, 1:ON from inside the editor: the
         // format change deletes the data and returns to the grid,
         // now with the FREQ column.
-        press(&mut c, &[7, 71, DOWN, d(3)]);
+        press(&mut c, &[7, 71, DOWN, d(4), d(1)]);
         assert_eq!(c.result_text(), "        x   FREQ\n1 >\n2\n3");
         // The pixel rendering inverts the cursor cell: moving the
         // cursor right changes the frame.
