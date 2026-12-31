@@ -497,6 +497,77 @@ async function seedProgress(context) {
   }
 }
 
+// Official plugin catalog for the marketplace/plugin-surface captures: the
+// real manifests from plugins/<name>/manifest.json (catalog order matches
+// the Worker's OFFICIAL_PLUGINS), installed + enabled for the demo student
+// so every host surface renders. No plugin data leaves the mock.
+const OFFICIAL_PLUGIN_FOLDERS = [
+  "anki", "webhooks", "pomodoro", "excalidraw", "calculator", "urworld",
+  "study-tracker", "notion-library", "google-translate", "voice-dictation",
+  "spotlight",
+];
+const officialManifests = OFFICIAL_PLUGIN_FOLDERS
+  .map((folder) => path.resolve("plugins", folder, "manifest.json"))
+  .filter((file) => existsSync(file))
+  .map((file) => JSON.parse(readFileSync(file, "utf8")));
+const pluginSurfacesOn = { search: true, contextMenu: true, dashboard: true, navigation: true, quizTheme: true };
+const officialInstalls = officialManifests.map((manifest, i) => ({
+  id: `install-demo-${i}`,
+  pluginId: manifest.id,
+  sourceId: "official",
+  sourceUrl: "osler://official-plugins",
+  version: manifest.version,
+  manifest,
+  manifestHash: `demo-hash-${manifest.id}`,
+  permissions: manifest.permissions ?? [],
+  settings: Object.fromEntries((manifest.contributes?.settings ?? [])
+    .filter((field) => field.default !== undefined)
+    .map((field) => [field.key, field.default])),
+  secretSet: [],
+  enabled: true,
+  effectiveEnabled: true,
+  revoked: false,
+  trustAllowed: true,
+  pendingUpdate: null,
+  surfaces: pluginSurfacesOn,
+  localFileName: null,
+  installedAt: now - 30 * day,
+  updatedAt: now - day,
+}));
+const officialActions = officialInstalls.flatMap((install) =>
+  (install.manifest.contributes?.actions ?? [])
+    .filter((action) => ["settings.sections", "floating.widgets", "notes.actions", "context.menu"].includes(action.slot)
+      || (install.manifest.contributes?.searchItems ?? []).some((item) => item.actionId === action.id))
+    .map((action) => ({ pluginId: install.pluginId, ...action })));
+const officialPages = officialInstalls.flatMap((install) =>
+  (install.manifest.contributes?.pages ?? []).map((page) => ({ pluginId: install.pluginId, ...page })));
+const officialSearchItems = officialInstalls.flatMap((install) =>
+  (install.manifest.contributes?.searchItems ?? [])
+    .map((item) => ({ pluginId: install.pluginId, pluginName: install.manifest.name, ...item })));
+const officialNavigationPages = officialInstalls.flatMap((install) =>
+  (install.manifest.contributes?.pages ?? [])
+    .filter((page) => page.navigation)
+    .map((page) => ({
+      pluginId: install.pluginId, pluginName: install.manifest.name, pageId: page.id,
+      label: page.label, description: page.description,
+    }))).slice(0, 3);
+// Fictional published-Notion links for the Notion library capture; the
+// reader iframe is never opened in a capture, so nothing external loads.
+const demoNotionLinks = [
+  {
+    id: "notion-demo-1", title: "Cardiology revision — heart failure",
+    url: "https://demo-student.notion.site/Cardiology-revision-heart-failure-00000000000000000000000000000001",
+    embedUrl: "https://demo-student.notion.site/ebd/00000000000000000000000000000001",
+    addedAt: now - 2 * day,
+  },
+  {
+    id: "notion-demo-2", title: "ECG patterns cheat sheet",
+    url: "https://demo-student.notion.site/ECG-patterns-cheat-sheet-00000000000000000000000000000002",
+    embedUrl: "https://demo-student.notion.site/ebd/00000000000000000000000000000002",
+    addedAt: now - 5 * day,
+  },
+];
+
 async function mockWorkerApi(route) {
   const req = route.request();
   const url = new URL(req.url());
@@ -505,6 +576,9 @@ async function mockWorkerApi(route) {
   const m = req.method();
 
   if (p === "/v1/health") return route.fulfill(json({ ok: true, googleEnabled: false }));
+  if (p === "/v1/search") return route.fulfill(json({
+    items: [], total: 0, built: true, stale: false, indexedAt: now, corrected: [],
+  }));
   if (p === "/v1/admin/me") return route.fulfill(json(adminIdentity));
   if (p === "/v1/admin/stats") return route.fulfill(json(adminStats));
   if (p === "/v1/admin/pending") return route.fulfill(json({ items: contentObjects.filter((c) => c.status === "pending") }));
@@ -534,13 +608,30 @@ async function mockWorkerApi(route) {
   if (p === "/v1/admin/staff-grants") return route.fulfill(json({ grants: [], scope: adminCohorts.scope }));
   if (p === "/v1/me/plan") return route.fulfill(json({ plan: "free", paid: false, entitlements: [] }));
   if (p === "/v1/plugins") return route.fulfill(json({
-    ok: true, enabled: true, allowedTrust: ["official"],
+    ok: true, enabled: true, allowedTrust: ["first-party", "reviewed", "community"],
     anki: { enabled: true, timezone: "Africa/Cairo", freeDaily: 50, freeBatch: 50, paidDaily: 500, paidBatch: 500, batchBytes: 52428800, imageBytes: 5242880, imagesPerCard: 4, cardTextBytes: 65536 },
-    sources: [{ id: "official", url: null, name: "Official" }],
-    installs: [], actions: [], pages: [], extensionPoints: [], permissions: [], events: [],
+    sources: [{ id: "official", url: "osler://official-plugins", name: "Osler official", official: true }],
+    installs: officialInstalls, actions: officialActions, pages: officialPages,
+    searchItems: officialSearchItems, dashboardCards: [], navigationPages: officialNavigationPages,
+    quizThemes: [], extensionPoints: [], permissions: [], events: [],
   }));
-  if (p === "/v1/plugins/catalog") return route.fulfill(json({ plugins: [] }));
-  if (p === "/v1/plugins/webhooks") return route.fulfill(json({ webhooks: [] }));
+  if (p === "/v1/plugins/catalog") return route.fulfill(json({
+    plugins: officialManifests.map((manifest) => ({
+      pluginId: manifest.id, version: manifest.version, sourceId: "official",
+      trust: manifest.trust, manifest, manifestHash: `demo-hash-${manifest.id}`,
+      trustAllowed: true, revoked: false,
+      existingInstall: {
+        sourceId: "official", sourceUrl: "osler://official-plugins",
+        version: manifest.version, enabled: true, sameSource: true,
+      },
+    })),
+  }));
+  if (p === "/v1/plugins/osler.notion-library/data/links")
+    return route.fulfill(json({ key: "links", value: demoNotionLinks }));
+  if (/^\/v1\/plugins\/[^/]+\/data\/[^/]+$/.test(p))
+    return route.fulfill(json({ key: p.split("/").pop(), value: null }));
+  if (/^\/v1\/plugins\/[^/]+\/webhooks$/.test(p) || p === "/v1/plugins/webhooks")
+    return route.fulfill(json({ webhooks: [] }));
   if (p === "/v1/account/gemini-key") return route.fulfill(json({ apiKey: null, model: null, maxWait: null, hasKey: false }));
   // Everything else (analytics beacons, mutations, account endpoints): ack.
   return route.fulfill(json({ ok: true }));
@@ -780,7 +871,7 @@ function showcaseSeed(interfaceMode) {
     : [];
   // Achievements the seeded activity has genuinely earned, unlocked days
   // ago — otherwise every first page load pops an "unlocked" toast.
-  const achievements = ["first-steps", "sharp-shooter", "on-fire", "streak-3", "streak-7"]
+  const achievements = ["first-steps", "sharp-shooter", "on-fire", "streak-3", "streak-7", "note-taker"]
     .map((id, i) => ({ key: id, value: { id, unlockedAt: now - (6 - i) * DAY_MS } }));
   return { progress, sessions, notes, folders, trackerRecords, settings, achievements };
 }
@@ -1141,6 +1232,107 @@ async function showcaseMain() {
       await page.waitForTimeout(2200);
       await showcaseStill(page, "desktop", "qbank-urworld-en-1280.webp", 1024);
       await page.close();
+      await context.close();
+    }
+    // ── Desktop English, official plugins (README plugins section) ──
+    {
+      const context = await showcaseContext(browser, { lang: "en", form: "desktop" });
+      const pluginShot = async (name, file, urlPath, act) => {
+        if (!onlyWanted(name)) return;
+        const page = await showcasePage(context, urlPath);
+        if (act) await act(page).catch((err) =>
+          console.warn(`[plugin-shot] ${name}: ${err.message.split("\n")[0]}`));
+        await page.waitForTimeout(1400);
+        await showcaseStill(page, "desktop", file, 1024);
+        await page.close();
+      };
+      // Marketplace: compact cards for every official plugin. The same
+      // capture refreshes the older settings-plugins still the READMEs link.
+      if (onlyWanted("plugins-marketplace") || onlyWanted("settings-plugins")) {
+        const page = await showcasePage(context, "/settings/?section=plugins");
+        await page.getByText("Marketplace", { exact: true }).first()
+          .evaluate((el) => el.scrollIntoView({ block: "start" })).catch(() => {});
+        await page.waitForTimeout(900);
+        await showcaseStill(page, "desktop", "plugins-marketplace-en-1280.webp", 1024);
+        await showcaseStill(page, "desktop", "settings-plugins-en-1280.webp", 1024);
+        await page.close();
+      }
+      // Detail modal: description, permissions, domains and settings.
+      await pluginShot("plugin-detail", "plugin-detail-en-1280.webp", "/settings/?section=plugins", async (page) => {
+        await page.getByText("Marketplace", { exact: true }).first()
+          .evaluate((el) => el.scrollIntoView({ block: "start" }));
+        await page.waitForTimeout(700);
+        await page.getByText("Scientific calculator", { exact: true }).first().click({ timeout: 8000 });
+      });
+      await pluginShot("plugin-calculator", "plugin-calculator-en-1280.webp",
+        "/plugins/?plugin=osler.calculator&page=osler.calculator.page");
+      await pluginShot("plugin-anki", "plugin-anki-en-1280.webp",
+        "/plugins/?plugin=osler.anki&page=osler.anki.setup");
+      await pluginShot("plugin-webhooks", "plugin-webhooks-en-1280.webp",
+        "/plugins/?plugin=osler.webhooks&page=osler.webhooks.page");
+      // Pomodoro floating widget over the dashboard.
+      await pluginShot("plugin-pomodoro", "plugin-pomodoro-en-1280.webp", "/", async (page) => {
+        await page.getByRole("button", { name: /pomodoro/i }).first().click({ timeout: 8000 });
+      });
+      // Spotlight floating search (Ctrl/⌘+K) over the dashboard.
+      await pluginShot("plugin-spotlight", "plugin-spotlight-en-1280.webp", "/", async (page) => {
+        await page.keyboard.press("Control+k");
+        await page.waitForTimeout(900);
+        await page.keyboard.type("heart failure");
+      });
+      // Notion library page beside the bookmarks, seeded demo links.
+      await pluginShot("plugin-notion", "plugin-notion-library-en-1280.webp", "/library/", async (page) => {
+        await page.getByRole("button", { name: /notion/i }).first().click({ timeout: 8000 });
+      });
+      // Excalidraw drawing page created from Notes.
+      await pluginShot("plugin-excalidraw", "plugin-excalidraw-en-1280.webp", "/notes/", async (page) => {
+        await page.getByRole("button", { name: "Choose note type" }).first().click({ timeout: 8000 });
+        await page.waitForTimeout(700);
+        await page.getByText("Drawing page", { exact: true }).first().click({ timeout: 8000 });
+        await page.waitForTimeout(3200);
+        // Draw a real rectangle + ellipse so the canvas is not empty.
+        await page.keyboard.press("2");
+        await page.mouse.move(420, 300);
+        await page.mouse.down();
+        await page.mouse.move(760, 470, { steps: 12 });
+        await page.mouse.up();
+        await page.keyboard.press("4");
+        await page.mouse.move(520, 340);
+        await page.mouse.down();
+        await page.mouse.move(660, 430, { steps: 12 });
+        await page.mouse.up();
+        await page.keyboard.press("v");
+        await page.mouse.click(640, 560);
+      });
+      // Voice dictation microphone in a written-answer field.
+      await pluginShot("plugin-voice", "plugin-voice-dictation-en-1280.webp",
+        "/qbank/?uid=written-clinical-written", async (page) => {
+          await clickText("Start session")(page).catch(() => {});
+          await clickText("Start quiz")(page).catch(() => {});
+          await page.waitForTimeout(1800);
+        });
+      // Google Translate in the selection context menu (selected text).
+      await pluginShot("plugin-translate", "plugin-google-translate-en-1280.webp",
+        "/",
+        async (page) => {
+          const para = page.getByText(/Pick up a session/).first();
+          await para.waitFor({ timeout: 8000 });
+          // Select the paragraph text and open Osler's context menu over
+          // it without a real right-click collapsing the selection first.
+          await para.evaluate((el) => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            const rect = el.getBoundingClientRect();
+            el.dispatchEvent(new MouseEvent("contextmenu", {
+              bubbles: true, cancelable: true,
+              clientX: rect.x + 140, clientY: rect.y + 12,
+            }));
+          });
+          await page.waitForTimeout(900);
+        });
       await context.close();
     }
     // ── Desktop Arabic ──

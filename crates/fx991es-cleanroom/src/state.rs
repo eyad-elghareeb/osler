@@ -3,6 +3,7 @@ use crate::eval::*;
 use crate::ineq_dist::{binomial_cd, binomial_pd, inverse_normal, normal_cd, normal_pd,
     poisson_cd, poisson_pd, solve_inequality, Rel};
 use crate::font::glyph;
+use crate::mathio::{template_slots, Slot, SlotKind};
 use crate::stat::{regress, summarize, StatRow, StatType};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -22,7 +23,7 @@ enum Screen {
     Error(String),
 }
 #[derive(Clone, Debug, PartialEq)]
-enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupFix, SetupSci, SetupNorm, Clr, Const, Conv, StatType, StatMenu, StatSum, StatVar, StatReg, StatMinMax, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType }
+enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupTable, SetupFix, SetupSci, SetupNorm, SetupCmplx, CmplxMenu, Clr, Const, Conv, StatType, StatMenu, StatSum, StatVar, StatReg, StatMinMax, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType }
 /// Which form of the current result is on display; S⇔D cycles through
 /// the forms that exist for the value (exact, recurring, decimal).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,7 +32,8 @@ enum ResultForm { Exact, Recurring, Decimal }
 enum PromptKind {
     /// STAT data entry stage: 'x', 'y' or 'f' (frequency).
     StatData(char), EqnCoeff, MatrixEntry, VectorEntry,
-    TableFunc, TableStart, TableEnd, TableStep,
+    /// TABLE function entry: 'f' or 'g'.
+    TableFunc(char), TableStart, TableEnd, TableStep,
     SolveGuess, CalcVar(char), IneqCoeff, DistParam,
 }
 
@@ -39,12 +41,30 @@ pub struct Calc {
     mode: Mode,
     expr: String,
     cursor: usize, // byte index in expr
+    /// SHIFT+DEL (INS) overwrite mode. LineIO only: MathIO input is
+    /// always insert, so the toggle does nothing there.
+    overwrite: bool,
+    /// MathIO templates the cursor has exited with ▶/▼ while staying
+    /// at the same byte position (innermost last), e.g. after `1/2`
+    /// ▶ the cursor is still at the end of the string but outside
+    /// the fraction, so a typed digit multiplies the fraction
+    /// instead of extending the denominator. Any edit, or moving
+    /// past the template, clears this; ◀/▲ pops one template back
+    /// into its box. Only fraction-denominator and exponent boxes
+    /// need it — root/function/log boxes have typed delimiters the
+    /// cursor can simply move past.
+    exited: Vec<Slot>,
     result: Option<Value>,
     /// Variable an operator key continues from after a result:
     /// Ans, MatAns or VctAns (MatA/VctA right after data entry).
     result_prefix: String,
     result_exact: Option<String>,
     result_rat: Option<Rat>,
+    /// Display form forced by a ▶r∠θ / ▶a+bi command on the current
+    /// result (`Some(true)` polar); None follows the CMPLX setup.
+    result_polar: Option<bool>,
+    /// SETUP CMPLX format: false = a+bi, true = r∠θ.
+    cmplx_polar: bool,
     form: ResultForm,
     rdec: bool,
     fact_text: Option<String>,
@@ -86,8 +106,17 @@ pub struct Calc {
     vec_which: usize,
     vec_pos: usize,
     table_func: String,
-    table_vals: Vec<f64>,
+    table_func_g: String,
+    /// SETUP TABLE setting: false = f(x) only (30 rows),
+    /// true = f(x),g(x) (20 rows, g may be left empty).
+    table_two: bool,
+    /// Last Start/End/Step, shown as the prompt defaults
+    /// (initially 1 / 5 / 1, as on the calculator).
+    table_range: [f64; 3],
     base: u32,
+    /// A d/h/b/o prefix was just chosen from the BASE menu, so the
+    /// following literal may use digits/letters outside the current base.
+    base_prefix: bool,
     ineq_degree: usize,
     ineq_rel: Rel,
     ineq_coeffs: Vec<f64>,
@@ -103,8 +132,8 @@ impl Default for Calc { fn default() -> Self { Self::new() } }
 impl Calc {
     pub fn new() -> Self {
         Self {
-            mode: Mode::Comp, expr: String::new(), cursor: 0,
-            result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, form: ResultForm::Decimal, rdec: true, fact_text: None, const_conv_first: None, decimal_only: false, last_expr: String::new(),
+            mode: Mode::Comp, expr: String::new(), cursor: 0, overwrite: false, exited: Vec::new(),
+            result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, result_polar: None, cmplx_polar: false, form: ResultForm::Decimal, rdec: true, fact_text: None, const_conv_first: None, decimal_only: false, last_expr: String::new(),
             shift: false, alpha: false, sto: false, rcl: false,
             angle: Angle::Deg, fix: None, sci: None, norm2: false, mixed: false, math_io: true,
             eng: 0, ans: Cx::r(0.0), pre_ans: Cx::r(0.0), vars: [Cx::r(0.0); 9],
@@ -117,15 +146,30 @@ impl Calc {
             vectors: [Vec::new(), Vec::new(), Vec::new()],
             vec_ans: Vec::new(),
             vec_which: 0, vec_pos: 0,
-            table_func: String::new(), table_vals: Vec::new(),
+            table_func: String::new(), table_func_g: String::new(), table_two: false, table_range: [1.0, 5.0, 1.0],
             ineq_degree: 2, ineq_rel: Rel::Gt, ineq_coeffs: Vec::new(),
             dist_kind: 1, dist_vals: Vec::new(),
-            base: 10, pending_solve: None, pending_calc: None, verify: false,
+            base: 10, base_prefix: false, pending_solve: None, pending_calc: None, verify: false,
         }
     }
     pub fn reset(&mut self) { *self = Self::new(); }
 
     pub fn result_text(&self) -> String {
+        // The displayed screen is the answer: an error reads as the
+        // error, a result list (EQN/TABLE/INEQ/VERIFY/DMS/STAT) as
+        // its lines, not as the typed expression or nothing.
+        match &self.screen {
+            Screen::Error(e) => return e.clone(),
+            Screen::List { lines, .. } => {
+                let joined = lines.join("\n");
+                // DIST stores its single line as the scalar result
+                // too; every other list is the display itself.
+                if self.result_display().as_deref() != Some(joined.as_str()) {
+                    return joined;
+                }
+            }
+            _ => {}
+        }
         if let Some(text) = self.result_display() { return text; }
         self.expr.clone()
     }
@@ -162,6 +206,7 @@ impl Calc {
         self.result = None;
         self.result_exact = None;
         self.result_rat = None;
+        self.result_polar = None;
         self.form = ResultForm::Decimal;
         self.fact_text = None;
         self.decimal_only = false;
@@ -172,7 +217,10 @@ impl Calc {
             return Ok(basen::format_value(bits, self.base_kind()));
         }
         let v = self.evaluate_value(text)?;
-        Ok(self.format_value(&v))
+        Ok(match v {
+            Value::Scalar(c) => self.format_cx_form(c, self.polar_for_expr(text)),
+            _ => self.format_value(&v),
+        })
     }
     /// Assign MatA/MatB/MatC (idx 0..2) directly, as the Matrix Editor
     /// would. Dimensions are capped at the device's 3×3.
@@ -199,20 +247,79 @@ impl Calc {
                 v.iter().map(|x| fmt(*x)).collect::<Vec<_>>().join(", ")),
         }
     }
+    /// Whether a result of `text` displays in polar form: a trailing
+    /// ▶r∠θ / ▶a+bi command wins, then arg/Abs/Pol/Rec stay plain
+    /// real/rectangular, otherwise the CMPLX setup format applies in
+    /// CMPLX and EQN modes.
+    fn polar_for_expr(&self, text: &str) -> bool {
+        let (body, command) = split_conversion(text);
+        if let Some(polar) = command { return polar; }
+        let body = body.trim_start_matches(['(', '-']);
+        if ["arg(", "Abs(", "Pol(", "Rec("].iter().any(|f| body.starts_with(f)) {
+            return false;
+        }
+        self.cmplx_polar && matches!(self.mode, Mode::Cmplx | Mode::Eqn)
+    }
     fn format_cx(&self, v: Cx) -> String {
+        let polar = self.result_polar
+            .unwrap_or_else(|| self.cmplx_polar && matches!(self.mode, Mode::Cmplx | Mode::Eqn));
+        self.format_cx_form(v, polar)
+    }
+    fn format_cx_form(&self, v: Cx, polar: bool) -> String {
+        if polar {
+            let r = v.abs();
+            // θ in (-180, 180] degrees, converted to the angle unit.
+            let theta = if r < 1e-12 { 0.0 } else { self.angle.from_rad(v.im.atan2(v.re)) };
+            let theta = if theta == 0.0 { 0.0 } else { theta };
+            return format!("{}∠{}",
+                format_value(r, self.fix, self.sci, self.norm2, 0),
+                format_value(theta, self.fix, self.sci, self.norm2, 0));
+        }
         if v.im.abs() < 1e-12 {
             return format_value(v.re, self.fix, self.sci, self.norm2, self.eng);
         }
         let re = format_value(v.re, self.fix, self.sci, self.norm2, 0);
-        let im = format_value(v.im.abs(), self.fix, self.sci, self.norm2, 0);
+        // A unit imaginary coefficient is written as plain `i`
+        // (2+i, -i), except under Fix/Sci where digits are explicit.
+        let im = if (v.im.abs() - 1.0).abs() < 1e-12 && self.fix.is_none() && self.sci.is_none() {
+            String::new()
+        } else {
+            format_value(v.im.abs(), self.fix, self.sci, self.norm2, 0)
+        };
         if v.re.abs() < 1e-12 {
             return if v.im < 0.0 { format!("-{}i", im) } else { format!("{}i", im) };
         }
         format!("{}{}{}i", re, if v.im < 0.0 { "-" } else { "+" }, im)
     }
+    /// Recompute the exact/recurring forms of the current result from
+    /// its expression, in the display form now in force. Used by =,
+    /// S⇔D, the mixed-fraction toggle, history recall and a CMPLX
+    /// format change.
+    fn refresh_exact(&mut self) {
+        self.result_exact = None;
+        self.result_rat = None;
+        if self.decimal_only || !matches!(self.result, Some(Value::Scalar(_))) {
+            return;
+        }
+        let Some(exact) = evaluate_exact_complex(&self.last_expr, self.angle) else { return };
+        let polar = self.result_polar.unwrap_or_else(|| self.polar_for_expr(&self.last_expr));
+        self.result_exact = if polar {
+            exact.display_polar(self.angle, self.mixed)
+        } else {
+            exact.display_rect(self.mixed)
+        };
+        if !polar && exact.im.is_zero() {
+            self.result_rat = exact.re.as_rat();
+        }
+    }
     fn base_kind(&self) -> Base { Base::from_radix(self.base) }
-    fn var(&self, c: char) -> Cx {
-        match c {
+    fn var_name(&self, name: &str) -> Cx {
+        match name {
+            "Ans" => return self.ans,
+            "PreAns" => return self.pre_ans,
+            _ => {}
+        }
+        match name.chars().next().unwrap_or(' ') {
             'A' => self.vars[0], 'B' => self.vars[1], 'C' => self.vars[2],
             'D' => self.vars[3], 'E' => self.vars[4], 'F' => self.vars[5],
             'M' => self.vars[6], 'X' => self.vars[7], 'Y' => self.vars[8],
@@ -228,16 +335,18 @@ impl Calc {
          self.vectors[2].clone(), self.vec_ans.clone()]
     }
     fn evaluate(&self, text: &str) -> Result<Cx, String> {
+        let (text, _) = split_conversion(text);
         let expanded = self.expand_calculus(text)?;
         let expanded = self.expand_stat(&expanded)?;
-        let vars = |c: char| self.var(c);
+        let vars = |name: &str| self.var_name(name);
         let (mats, vecs) = (self.matrices4(), self.vectors4());
         let ctx = Ctx { angle: self.angle, vars: &vars, complex: self.mode == Mode::Cmplx, fix: self.fix, matrices: &mats, vectors: &vecs };
         evaluate(&expanded, &ctx)
     }
     fn evaluate_value(&self, text: &str) -> Result<Value, String> {
+        let (text, _) = split_conversion(text);
         let expanded = self.expand_stat(&self.expand_calculus(text)?)?;
-        let vars = |c: char| self.var(c);
+        let vars = |name: &str| self.var_name(name);
         let (mats, vecs) = (self.matrices4(), self.vectors4());
         let ctx = Ctx { angle: self.angle, vars: &vars, complex: self.mode == Mode::Cmplx, fix: self.fix, matrices: &mats, vectors: &vecs };
         evaluate_value(&expanded, &ctx)
@@ -351,11 +460,17 @@ impl Calc {
                 let f = parts[0].clone();
                 let val = match marker {
                     "d/dx(" => {
+                        // Central difference with Richardson
+                        // extrapolation, so d/dx(X³,2) displays 12,
+                        // not 12.00000001.
                         let x0 = self.evaluate(&parts[1])?.re;
-                        let h = 1e-4;
-                        let fp = self.eval_with_x(&f, x0 + h)?;
-                        let fm = self.eval_with_x(&f, x0 - h)?;
-                        (fp - fm) / (2.0 * h)
+                        let deriv = |h: f64| -> Result<f64, String> {
+                            Ok((self.eval_with_x(&f, x0 + h)?
+                                - self.eval_with_x(&f, x0 - h)?) / (2.0 * h))
+                        };
+                        let coarse = deriv(1e-3)?;
+                        let fine = deriv(5e-4)?;
+                        fine + (fine - coarse) / 3.0
                     }
                     "∫(" => {
                         if parts.len() < 3 { return Err("Syntax ERROR".into()); }
@@ -392,10 +507,80 @@ impl Calc {
         Ok(s)
     }
     fn eval_with_x(&self, f: &str, x: f64) -> Result<f64, String> {
-        let vars = |c: char| if c == 'X' { Cx::r(x) } else { self.var(c) };
+        let vars = |name: &str| if name == "X" { Cx::r(x) } else { self.var_name(name) };
         let (mats, vecs) = (self.matrices4(), self.vectors4());
         let ctx = Ctx { angle: self.angle, vars: &vars, complex: false, fix: self.fix, matrices: &mats, vectors: &vecs };
         Ok(evaluate(&self.expand_stat(&self.expand_calculus(f)?)?, &ctx)?.re)
+    }
+
+    /// Multi-character keys the cursor jumps over as one cell and DEL
+    /// removes as one cell: function names with their `(`, answer and
+    /// matrix/vector names, STAT tokens, and the template keys whose
+    /// box follows the token (`√(`, `log_[`, `×10^`, `^(1/`).
+    /// Longest match wins, so `PreAns` and `asinh(` are not clipped
+    /// to `Ans` / `sinh(`.
+    const MOVE_TOKENS: &[&str] = &[
+        "sin⁻¹(", "cos⁻¹(", "tan⁻¹(", "asinh(", "acosh(", "atanh(",
+        "sinh(", "cosh(", "tanh(", "sin(", "cos(", "tan(", "log_[",
+        "log(", "ln(", "Abs(", "det(", "Trn(", "GCD(", "LCM(", "Pol(",
+        "Rec(", "RanInt#(", "Intg(", "Int(", "Rnd(", "Not(", "Neg(",
+        "arg(", "Conjg(", "▶r∠θ", "▶a+bi", "d/dx(", "√(", "∛(", "∫(", "Σ(", "∏(",
+        "×10^", "^(1/", "√[", "10^", "e^", "MatAns", "VctAns", "MatA",
+        "MatB", "MatC", "VctA", "VctB", "VctC", "PreAns", "Ans",
+        "Ran#", "nPr", "nCr", "hyp", " and ", " or ", " xor ", " xnor ",
+        "Σx²", "Σy²", "Σxy", "Σx", "Σy", "minX", "maxX", "minY",
+        "maxY", "RegA", "RegB", "RegC", "σx", "σy", "x\u{304}",
+        "y\u{304}", "x\u{302}1", "x\u{302}2", "x\u{302}", "sx", "sy",
+    ];
+    /// DEL additionally removes a whole `^-1` (the x⁻¹ key) instead
+    /// of leaving a dangling `^` behind.
+    const DELETE_TOKENS: &[&str] = &["^-1"];
+
+    fn token_before(&self, pos: usize) -> Option<usize> {
+        Self::MOVE_TOKENS.iter().chain(Self::DELETE_TOKENS)
+            .filter(|t| self.expr[..pos].ends_with(**t))
+            .map(|t| t.len())
+            .max()
+    }
+    fn token_at(&self, pos: usize) -> Option<usize> {
+        Self::MOVE_TOKENS.iter()
+            .filter(|t| self.expr[pos..].starts_with(**t))
+            .map(|t| t.len())
+            .max()
+    }
+    /// Template boxes containing the cursor, innermost first. Empty
+    /// in LineIO, where there are no boxes to navigate.
+    fn slots_at_cursor(&self) -> Vec<Slot> {
+        if !self.math_io {
+            return Vec::new();
+        }
+        let mut slots: Vec<Slot> = template_slots(&self.expr)
+            .into_iter()
+            .filter(|s| s.start <= self.cursor && self.cursor <= s.end)
+            .collect();
+        slots.sort_by_key(|s| s.end - s.start);
+        slots
+    }
+    fn slot_pair(&self, slot: &Slot, kind: SlotKind) -> Option<Slot> {
+        template_slots(&self.expr).into_iter().find(|s| {
+            s.kind == kind
+                && s.outer_start == slot.outer_start
+                && s.outer_end == slot.outer_end
+        })
+    }
+    /// Parenthesise `start..end` in the expression, keeping the
+    /// cursor on the same logical character. This is how a flat
+    /// string records "this much is one template box" once typing
+    /// would otherwise be captured by, or escape from, the box.
+    fn wrap_range(&mut self, start: usize, end: usize) {
+        self.expr.insert(end, ')');
+        self.expr.insert(start, '(');
+        if self.cursor >= start {
+            self.cursor += 1;
+        }
+        if self.cursor > end + 1 {
+            self.cursor += 1;
+        }
     }
 
     fn insert(&mut self, text: &str) {
@@ -403,51 +588,533 @@ impl Calc {
             // Typing after a result: an operator (or det/Trn/Abs after a
             // matrix/vector result) continues from Ans/MatAns/VctAns,
             // anything else starts a fresh expression.
-            let op_start = text.chars().next().map_or(false, |c| "+-×÷^!%²³·".contains(c))
+            let op_start = text.chars().next().map_or(false, |c| "+-×÷^!%²³·∠".contains(c))
                 || [" and ", " or ", " xor ", " xnor "].iter().any(|op| text.starts_with(op))
                 || text.starts_with('ŷ') || text.starts_with("x\u{302}");
-            let wraps = matches!(text, "det(" | "Trn(" | "Abs(")
-                && !matches!(self.result, Some(Value::Scalar(_)));
+            let wraps = (matches!(text, "det(" | "Trn(" | "Abs(")
+                    && !matches!(self.result, Some(Value::Scalar(_))))
+                || (matches!(text, "arg(" | "Conjg(" | "Abs(")
+                    && matches!(self.result, Some(Value::Scalar(_))));
             self.expr = if op_start {
                 self.result_prefix.clone()
             } else if wraps {
                 format!("{}{}", text, self.result_prefix)
             } else { String::new() };
             self.cursor = self.expr.len();
+            self.exited.clear();
             self.clear_result();
             if wraps { return; } // prefix already includes the function
+        } else if self.overwrite && !self.math_io {
+            // INS overwrite (LineIO): the typed key replaces the
+            // token/character under the cursor; at the end it appends.
+            self.exited.clear();
+            if self.cursor < self.expr.len() {
+                let len = self.token_at(self.cursor).unwrap_or_else(|| {
+                    self.expr[self.cursor..].chars().next().unwrap().len_utf8()
+                });
+                self.expr.replace_range(self.cursor..self.cursor + len, text);
+            } else {
+                self.expr.insert_str(self.cursor, text);
+            }
+            self.cursor += text.len();
+            self.hist_pos = None;
+            return;
+        } else if self.math_io {
+            self.materialise_for_insert(text);
         }
         self.expr.insert_str(self.cursor, text);
         self.cursor += text.len();
+        self.exited.clear();
         self.hist_pos = None;
     }
-    fn backspace(&mut self) {
-        if self.cursor == 0 { return; }
-        let prev = self.expr[..self.cursor].chars().last().unwrap();
-        let start = self.cursor - prev.len_utf8();
-        // delete whole function name if it ends here
-        let mut s = start;
-        for name in ["sin⁻¹(", "cos⁻¹(", "tan⁻¹(", "sinh(", "cosh(", "tanh(", "sin(", "cos(", "tan(", "log(", "ln(", "Abs(", "det(", "Trn(", "MatAns", "VctAns", "MatA", "MatB", "MatC", "VctA", "VctB", "VctC", "Ans", "PreAns", "√(", "∛(", "∫(", "Σ(", "∏(", "d/dx(", "GCD(", "LCM(", "Pol(", "Rec(", "RanInt#(", "Ran#", "Intg(", "Int(", "Rnd(", "Not(", "Neg(", " and ", " or ", " xor ", " xnor ", "Σx²", "Σy²", "Σxy", "Σx", "Σy", "minX", "maxX", "minY", "maxY", "RegA", "RegB", "RegC", "σx", "σy", "x\u{304}", "y\u{304}", "x\u{302}1", "x\u{302}2", "x\u{302}", "sx", "sy"] {
-            if self.expr[..self.cursor].ends_with(name) { s = self.cursor - name.len(); break; }
+
+    /// Keep typed text in the template box the cursor is in — or out
+    /// of the box it has exited — by parenthesising where the flat
+    /// string would otherwise capture or release it.
+    ///
+    /// The established entry model is flat at a box's end: typing
+    /// `1/2+1/3` without ▶ still means 1/2 + 1/3, and a digit at
+    /// the end of a denominator/exponent extends that box. ▶/▼
+    /// exit is what changes the binding: after exiting, a digit,
+    /// postfix, `^`, or (for a fraction) a following factor binds
+    /// to the whole template, so the template is parenthesised
+    /// first. Editing *inside* a box (cursor not at its end) keeps
+    /// an operator in the box: `1/(2+3)` from `1/23` with the
+    /// cursor between 2 and 3, likewise an exponent factor typed
+    /// at the exponent's end (`2^(3X)`).
+    fn materialise_for_insert(&mut self, text: &str) {
+        let first = text.chars().next().unwrap_or(' ');
+        let starts_factor = first.is_alphabetic()
+            || matches!(first, '(' | '√' | '∛' | '∫' | 'Σ' | '∏' | 'π');
+        if !self.exited.is_empty() {
+            let captures = first.is_ascii_digit()
+                || first == '.'
+                || matches!(text, "^" | "^-1" | "!" | "%" | "²" | "³" | "°" | "⌊" | "nPr" | "nCr" | "ŷ")
+                || text.starts_with("x\u{302}")
+                || (starts_factor
+                    && self.exited.iter().any(|s| s.kind == SlotKind::FracDen));
+            if captures {
+                // Wrap the outermost exited template; if an outer
+                // exponent box still contains the cursor, wrap that
+                // too, or the typed text would land outside it
+                // (`2^((3^2)4)`, not `(2^(3^2))4`).
+                let outer = *self.exited.iter()
+                    .max_by_key(|s| s.outer_end - s.outer_start)
+                    .unwrap();
+                let remaining_exp = self.slots_at_cursor().into_iter().find(|s| {
+                    s.kind == SlotKind::Exponent && !self.exited.contains(s)
+                });
+                self.wrap_range(outer.outer_start, outer.outer_end);
+                self.cursor = outer.outer_end + 2; // just past `)`
+                if let Some(exp) = remaining_exp {
+                    // The inner wrap shifted the exponent box by the
+                    // two parentheses now inside it.
+                    self.wrap_range(exp.start, exp.end + 2);
+                    // wrap_range leaves the cursor inside this wrap,
+                    // just past the inner template's `)`.
+                }
+            }
+            return;
         }
-        self.expr.replace_range(s..self.cursor, "");
-        self.cursor = s;
-        self.result = None;
-    }
-    fn move_cursor(&mut self, dir: i32) {
-        if dir < 0 && self.cursor > 0 {
-            self.cursor -= self.expr[..self.cursor].chars().last().unwrap().len_utf8();
-        } else if dir > 0 && self.cursor < self.expr.len() {
-            self.cursor += self.expr[self.cursor..].chars().next().unwrap().len_utf8();
+        let Some(slot) = self.slots_at_cursor().into_iter().next() else {
+            return;
+        };
+        if slot.start == slot.end {
+            return; // empty box: typed text simply fills it
+        }
+        if slot.kind == SlotKind::Exponent
+            && self.expr[..slot.start].ends_with("^(")
+        {
+            return; // `2^(3+4`: the parentheses already scope it
+        }
+        let escapes = match slot.kind {
+            // A sum typed inside a numerator/denominator belongs to
+            // that box; at the numerator's end it would otherwise
+            // be stranded before the `/`.
+            SlotKind::FracNum => {
+                (matches!(first, '+' | '-' | '=' | ':') && self.cursor < slot.end)
+                    || (matches!(first, '+' | '-') && self.cursor == slot.end)
+            }
+            SlotKind::FracDen => {
+                matches!(first, '+' | '-' | '×' | '÷' | '/' | '⌊' | '·' | '=' | ':')
+                    || matches!(text, "nPr" | "nCr")
+            }
+            // An exponent is a unary box: operators and following
+            // factors typed inside it belong to it. A digit at its
+            // end extends the exponent number instead.
+            SlotKind::Exponent => {
+                matches!(first, '+' | '-' | '×' | '÷' | '/' | '⌊' | '·')
+                    || matches!(text, "nPr" | "nCr")
+                    || starts_factor
+                    || ((first.is_ascii_digit() || first == '.')
+                        && !self.expr[..self.cursor]
+                            .chars().last()
+                            .map_or(false, |c| c.is_ascii_digit() || c == '.'))
+            }
+            // Delimiter boxes (argument, radicand, log base) already
+            // scope typed text by their brackets.
+            SlotKind::LogBase | SlotKind::RootBody | SlotKind::Arg => false,
+        };
+        // At a denominator/exponent end an operator continues the
+        // flat expression (see above); only inside the box, at a
+        // numerator end, or for an exponent factor does it wrap.
+        let at_end_continuation = self.cursor == slot.end
+            && !(slot.kind == SlotKind::FracNum && matches!(first, '+' | '-'))
+            && !(slot.kind == SlotKind::Exponent && starts_factor);
+        if escapes && !at_end_continuation {
+            self.wrap_range(slot.start, slot.end);
+            // Cursor was inside the box; it is now inside the wrap.
+            if self.cursor > slot.end + 1 {
+                self.cursor = slot.end + 1;
+            }
         }
     }
 
+    /// Append a ▶r∠θ / ▶a+bi command to the calculation in progress
+    /// (replacing a command already there). Right after a result the
+    /// command attaches to that calculation, so its exact form is
+    /// kept; on an empty expression it applies to Ans.
+    fn insert_conversion(&mut self, suffix: &str) {
+        let (body, _) = split_conversion(&self.expr);
+        let body = body.to_string();
+        self.expr = if body.is_empty() {
+            format!("Ans{}", suffix)
+        } else {
+            format!("{}{}", body, suffix)
+        };
+        self.cursor = self.expr.len();
+        self.exited.clear();
+        self.clear_result();
+        self.hist_pos = None;
+    }
+
+    fn backspace(&mut self) {
+        if self.cursor == 0 {
+            self.exited.clear();
+            return;
+        }
+        // DEL at the start of a non-empty denominator/exponent box
+        // moves back into the numerator/base instead of deleting
+        // the `/`/`^` and merging the two boxes' digits (`1/2` at
+        // the 2, DEL, then 3 edits the numerator: `13/2`). An empty
+        // box (`1/`, `2^`) deletes its operator as before.
+        if self.math_io && self.exited.is_empty() && self.result.is_none() {
+            if let Some(slot) = self.slots_at_cursor().into_iter().next() {
+                if self.cursor == slot.start && slot.start < slot.end {
+                    match slot.kind {
+                        SlotKind::FracDen => {
+                            if let Some(num) = self.slot_pair(&slot, SlotKind::FracNum) {
+                                self.cursor = num.end;
+                                return;
+                            }
+                        }
+                        SlotKind::Exponent => {
+                            if let Some(op) = slot.op {
+                                self.cursor = op;
+                                return;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        self.exited.clear();
+        let len = self.token_before(self.cursor).unwrap_or_else(|| {
+            self.expr[..self.cursor].chars().last().unwrap().len_utf8()
+        });
+        let start = self.cursor - len;
+        self.expr.replace_range(start..self.cursor, "");
+        self.cursor = start;
+        self.clear_result();
+        self.hist_pos = None;
+    }
+
+    /// ◀: one token/character left, out of a box to its left
+    /// neighbour (denominator start → numerator end, argument start
+    /// → log base end), or back into a template just exited. After
+    /// a result, ◀ enters editing of the displayed expression.
+    fn move_left(&mut self) {
+        if self.result.is_some() {
+            self.clear_result();
+            self.hist_pos = None;
+            self.exited.clear();
+            self.cursor = self.expr.len();
+        }
+        if self.exited.pop().is_some() {
+            return; // re-enter the box just exited
+        }
+        if self.math_io {
+            if let Some(slot) = self.slots_at_cursor().into_iter().next() {
+                if self.cursor == slot.start {
+                    match slot.kind {
+                        SlotKind::FracDen => {
+                            if let Some(num) = self.slot_pair(&slot, SlotKind::FracNum) {
+                                self.cursor = num.end;
+                                return;
+                            }
+                        }
+                        SlotKind::Arg if self.expr[..self.cursor].ends_with("](") => {
+                            // Back into the log base box.
+                            self.cursor -= 2;
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if self.cursor > 0 {
+            let len = self.token_before(self.cursor).unwrap_or_else(|| {
+                self.expr[..self.cursor].chars().last().unwrap().len_utf8()
+            });
+            self.cursor -= len;
+        }
+    }
+
+    /// ▶: one token/character right, into the next box (numerator
+    /// end → denominator, log base end → argument, materialising
+    /// the `](` the template implies), or out of the current box
+    /// (past its `)`, appending one if unclosed; for a fraction /
+    /// exponent, recording the exit — see `exited`). After a
+    /// result, ▶ enters editing from the start of the expression.
+    fn move_right(&mut self) {
+        if self.result.is_some() {
+            self.clear_result();
+            self.hist_pos = None;
+            self.exited.clear();
+            self.cursor = 0;
+        }
+        if self.math_io {
+            if !self.exited.is_empty() {
+                // Exit the next outer box ending here, if any
+                // (`sin(1/2` ▶ ▶ leaves the fraction, then the
+                // argument, appending its `)`); otherwise move
+                // past whatever follows.
+                if let Some(slot) = self.slots_at_cursor().into_iter().find(|s| {
+                    s.end == self.cursor && !self.exited.contains(s)
+                }) {
+                    match slot.kind {
+                        SlotKind::FracDen => {
+                            self.exited.push(slot);
+                            return;
+                        }
+                        SlotKind::Exponent
+                            if !(self.expr[..slot.start].ends_with("^(")
+                                && self.expr[self.cursor..].starts_with(')')) =>
+                        {
+                            self.exited.push(slot);
+                            return;
+                        }
+                        SlotKind::Arg | SlotKind::RootBody => {
+                            self.exited.clear();
+                            self.exit_delimited_box(&slot);
+                            return;
+                        }
+                        SlotKind::LogBase => {
+                            self.exited.clear();
+                            self.enter_log_argument();
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+                if self.cursor >= self.expr.len() {
+                    self.exit_root_box();
+                    return;
+                }
+                self.exited.clear();
+            } else if let Some(slot) = self.slots_at_cursor().into_iter().next() {
+                match slot.kind {
+                    SlotKind::FracNum if self.cursor == slot.end => {
+                        if let Some(den) = self.slot_pair(&slot, SlotKind::FracDen) {
+                            self.cursor = den.start;
+                            return;
+                        }
+                    }
+                    SlotKind::LogBase if self.cursor == slot.end => {
+                        self.enter_log_argument();
+                        return;
+                    }
+                    SlotKind::FracDen | SlotKind::Exponent
+                        if self.cursor == slot.end =>
+                    {
+                        // A parenthesised exponent (`2^(3)`) is
+                        // left by moving past its `)`, not by
+                        // recording an exit inside it.
+                        if slot.kind == SlotKind::Exponent
+                            && self.expr[..slot.start].ends_with("^(")
+                            && self.expr[self.cursor..].starts_with(')')
+                        {
+                            self.cursor += 1;
+                        } else {
+                            self.exited.push(slot);
+                        }
+                        return;
+                    }
+                    SlotKind::Arg | SlotKind::RootBody
+                        if self.cursor == slot.end =>
+                    {
+                        self.exit_delimited_box(&slot);
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if self.cursor < self.expr.len() {
+            let len = self.token_at(self.cursor).unwrap_or_else(|| {
+                self.expr[self.cursor..].chars().next().unwrap().len_utf8()
+            });
+            self.cursor += len;
+        } else if self.math_io {
+            self.exit_root_box();
+        }
+    }
+
+    /// ▶ at the end of an x-root radicand (`3√[27`) appends its `]`,
+    /// so following input binds outside the root. Other open
+    /// templates are editor slots and exit through move_right proper.
+    fn exit_root_box(&mut self) {
+        if self.cursor == self.expr.len() && template_close(&self.expr) == Some("]") {
+            self.expr.push(']');
+            self.cursor = self.expr.len();
+            self.exited.clear();
+        }
+    }
+
+    /// From a log base box into its argument box, typing the `](`
+    /// the template implies when it is not there yet (`log_[2` ▶
+    /// gives `log_[2](` with the cursor in the argument).
+    fn enter_log_argument(&mut self) {
+        let rest = &self.expr[self.cursor..];
+        if rest.starts_with("](") {
+            self.cursor += 2;
+        } else if rest.starts_with(']') {
+            self.expr.insert(self.cursor + 1, '(');
+            self.cursor += 2;
+        } else {
+            self.expr.insert_str(self.cursor, "](");
+            self.cursor += 2;
+        }
+    }
+
+    /// Out of an argument/radicand box: past its `)`, appending the
+    /// closing paren the template implies when unclosed (`sin(30`
+    /// ▶ gives `sin(30)` with the cursor after it, so a following
+    /// `+5` is outside the function).
+    fn exit_delimited_box(&mut self, slot: &Slot) {
+        if slot.close == Some(self.cursor) {
+            self.cursor += 1;
+        } else if self.expr[self.cursor..].starts_with(')') {
+            self.cursor += 1;
+        } else {
+            self.expr.insert(self.cursor, ')');
+            self.cursor += 1;
+        }
+    }
+
+    /// ▲: denominator → numerator (same column), argument → log
+    /// base, exponent → base end, radicand → before the root, or
+    /// back into a template just exited. With a result showing, or
+    /// no box above, ▲ recalls calculation history as before.
+    fn move_up(&mut self) {
+        if self.result.is_none() && self.math_io {
+            if self.exited.pop().is_some() {
+                return;
+            }
+            if let Some(slot) = self.slots_at_cursor().into_iter().next() {
+                match slot.kind {
+                    SlotKind::FracDen => {
+                        if let Some(num) = self.slot_pair(&slot, SlotKind::FracNum) {
+                            self.cursor = column_cursor(&self.expr, &slot, &num, self.cursor);
+                            return;
+                        }
+                    }
+                    SlotKind::Arg if self.expr[..slot.start].ends_with("](") => {
+                        self.cursor = slot.start - 2;
+                        return;
+                    }
+                    SlotKind::Exponent => {
+                        if let Some(op) = slot.op {
+                            self.cursor = op;
+                            return;
+                        }
+                    }
+                    SlotKind::RootBody => {
+                        if let Some(op) = slot.op {
+                            self.cursor = op;
+                            return;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.history_move(-1);
+    }
+
+    /// ▼: numerator → denominator (same column), log base →
+    /// argument, exponent/denominator → out of the template,
+    /// argument/radicand → past its `)`. With a result showing, or
+    /// no box below, ▼ recalls calculation history as before.
+    fn move_down(&mut self) {
+        if self.result.is_none() && self.math_io {
+            if let Some(slot) = self.slots_at_cursor().into_iter().next() {
+                match slot.kind {
+                    SlotKind::FracNum => {
+                        if let Some(den) = self.slot_pair(&slot, SlotKind::FracDen) {
+                            self.cursor = column_cursor(&self.expr, &slot, &den, self.cursor);
+                            return;
+                        }
+                    }
+                    SlotKind::LogBase => {
+                        self.cursor = slot.end;
+                        self.enter_log_argument();
+                        return;
+                    }
+                    SlotKind::FracDen | SlotKind::Exponent => {
+                        if self.cursor == slot.end && !self.exited.contains(&slot) {
+                            self.exited.push(slot);
+                        } else {
+                            self.cursor = slot.end;
+                            if !self.exited.contains(&slot) {
+                                self.exited.push(slot);
+                            }
+                        }
+                        return;
+                    }
+                    SlotKind::Arg | SlotKind::RootBody => {
+                        self.cursor = slot.end;
+                        self.exit_delimited_box(&slot);
+                        self.exited.clear();
+                        return;
+                    }
+                }
+            }
+            // Cursor at a base end, just before `^`: ▼ drops into
+            // the exponent box.
+            if let Some(slot) = template_slots(&self.expr).into_iter().find(|s| {
+                s.kind == SlotKind::Exponent && s.op == Some(self.cursor)
+            }) {
+                self.cursor = slot.start;
+                return;
+            }
+        }
+        self.history_move(1);
+    }
+
+    fn history_move(&mut self, dir: i32) {
+        if self.history.is_empty() {
+            return;
+        }
+        let pos = match self.hist_pos {
+            None => {
+                if dir < 0 {
+                    self.history.len() - 1
+                } else {
+                    return;
+                }
+            }
+            Some(p) => {
+                if dir < 0 {
+                    p.saturating_sub(1)
+                } else {
+                    (p + 1).min(self.history.len() - 1)
+                }
+            }
+        };
+        self.hist_pos = Some(pos);
+        self.expr = self.history[pos].0.clone();
+        self.cursor = self.expr.len();
+        self.exited.clear();
+        self.clear_result();
+        // Recalling a result also restores its answer memory,
+        // so an operator key continues from the recalled value.
+        self.result_prefix = match &self.history[pos].1 {
+            Value::Scalar(_) => "Ans".into(),
+            Value::Matrix(m) => {
+                self.mat_ans = m.clone();
+                "MatAns".into()
+            }
+            Value::Vector(v) => {
+                self.vec_ans = v.clone();
+                "VctAns".into()
+            }
+        };
+        self.result = Some(self.history[pos].1.clone());
+        self.last_expr = self.expr.clone();
+        self.result_polar = Some(self.polar_for_expr(&self.expr.clone()));
+        self.refresh_exact();
+    }
+
     fn equals(&mut self, approx: bool) {
+        self.exited.clear();
         if self.expr.is_empty() {
             if let Some(Value::Scalar(r)) = self.result { self.ans = r; }
             return;
         }
-        let text = self.expr.clone();
+        let text = auto_close(&self.expr);
         if self.mode == Mode::BaseN {
             match basen::eval(&text, self.base_kind(), self.ans.re as i32 as u32) {
                 Ok(bits) => {
@@ -457,6 +1124,7 @@ impl Calc {
                     self.result_prefix = "Ans".into();
                     self.result_exact = None;
                     self.result_rat = None;
+                    self.result_polar = None;
                     self.fact_text = None;
                     self.form = ResultForm::Decimal;
                     self.last_expr = text.clone();
@@ -491,21 +1159,16 @@ impl Calc {
                     Value::Matrix(m) => { self.mat_ans = m.clone(); "MatAns".into() }
                     Value::Vector(v) => { self.vec_ans = v.clone(); "VctAns".into() }
                 };
-                let exact = match &v {
-                    Value::Scalar(c) if !self.decimal_only && c.im.abs() <= 1e-12 =>
-                        evaluate_exact(&text, self.angle),
-                    _ => None,
-                };
-                self.result_exact = exact.as_ref().and_then(|e| e.display(self.mixed));
-                self.result_rat = exact.as_ref().and_then(|e| e.as_rat());
+                self.result_polar = Some(self.polar_for_expr(&text));
+                self.last_expr = text.clone();
+                self.result = Some(v.clone());
+                self.refresh_exact();
                 self.fact_text = None;
-                self.form = if !approx && self.math_io && self.result_exact.is_some() {
+                self.form = if !approx && self.math_io && self.fix.is_none() && self.sci.is_none() && self.result_exact.is_some() {
                     ResultForm::Exact
                 } else {
                     ResultForm::Decimal
                 };
-                self.result = Some(v.clone());
-                self.last_expr = text.clone();
                 self.history.push((text.clone(), v));
                 if self.history.len() > 100 { self.history.remove(0); }
                 self.hist_pos = None;
@@ -518,12 +1181,24 @@ impl Calc {
 
     pub fn press(&mut self, code: u32) {
         // ON / AC from anywhere
-        if code == 255 { self.screen = Screen::Expr; self.expr.clear(); self.cursor = 0; self.clear_result(); self.const_conv_first = None; return; }
+        if code == 255 { self.screen = Screen::Expr; self.expr.clear(); self.cursor = 0; self.overwrite = false; self.exited.clear(); self.clear_result(); self.const_conv_first = None; return; }
         match self.screen.clone() {
             Screen::Error(_) => {
                 if code == 66 || code == 38 || code == 55 {
-                    self.screen = Screen::Expr;
-                    if code == 66 { self.expr.clear(); self.cursor = 0; }
+                    if code == 66 && self.mode == Mode::Table {
+                        self.open_table_func();
+                    } else {
+                        self.screen = Screen::Expr;
+                        self.clear_result();
+                        self.exited.clear();
+                        self.hist_pos = None;
+                        // [AC]:Cancel clears; [◀][▶]:Goto returns to the
+                        // expression for editing, ◀ at its start and ▶
+                        // at its end.
+                        if code == 66 { self.expr.clear(); self.cursor = 0; }
+                        else if code == 38 { self.cursor = 0; }
+                        else { self.cursor = self.expr.len(); }
+                    }
                 }
                 return;
             }
@@ -531,6 +1206,9 @@ impl Calc {
             Screen::Prompt { label, input, kind } => { self.prompt_press(label, input, kind, code); return; }
             Screen::List { title, lines, scroll } => {
                 match code {
+                    // AC on the table screen returns to the f(X)=
+                    // function input screen, not a blank expression.
+                    66 if self.mode == Mode::Table => { self.open_table_func(); }
                     66 => { self.screen = Screen::Expr; }
                     71 => { self.open_mode_menu(); }
                     39 => { let s = scroll.saturating_sub(1); self.screen = Screen::List { title, lines, scroll: s }; }
@@ -581,7 +1259,7 @@ impl Calc {
         // digits
         let digit = match code { 100=>Some('0'),0=>Some('1'),16=>Some('2'),32=>Some('3'),1=>Some('4'),17=>Some('5'),33=>Some('6'),2=>Some('7'),18=>Some('8'),34=>Some('9'), _=>None };
         if let Some(d) = digit {
-            if self.mode == Mode::BaseN && !self.base_kind().accepts(d) { return; }
+            if self.mode == Mode::BaseN && !self.base_prefix && !self.base_kind().accepts(d) { return; }
             if shift && self.mode != Mode::BaseN {
                 match d {
                     '7' => { // CONST: two-digit number 01-40 (not in BASE-N)
@@ -600,6 +1278,18 @@ impl Calc {
                     }
                     '4' => { self.screen = Screen::Menu { title: "MATRIX".into(), items: vec!["1:Dim".into(),"2:Data".into(),"3:MatA".into(),"4:MatB".into(),"5:MatC".into(),"6:MatAns".into(),"7:det".into(),"8:Trn".into()], kind: MenuKind::MatrixMenu }; return; }
                     '5' => { self.screen = Screen::Menu { title: "VECTOR".into(), items: vec!["1:Dim".into(),"2:Data".into(),"3:VctA".into(),"4:VctB".into(),"5:VctC".into(),"6:VctAns".into(),"7:Dot".into()], kind: MenuKind::VectorMenu }; return; }
+                    '2' => {
+                        // SHIFT+2 is the CMPLX menu, CMPLX mode only.
+                        if self.mode == Mode::Cmplx {
+                            self.screen = Screen::Menu {
+                                title: "CMPLX".into(),
+                                items: vec!["1:arg".into(), "2:Conjg".into(),
+                                            "3:▶r∠θ".into(), "4:▶a+bi".into()],
+                                kind: MenuKind::CmplxMenu,
+                            };
+                        }
+                        return;
+                    }
                     '1' => {
                         // SHIFT+1 is the STAT menu in STAT mode; elsewhere
                         // it keeps showing the last STAT summary.
@@ -619,7 +1309,7 @@ impl Calc {
             // type the letter directly, in DEC (-) keeps its sign role.
             let hex_letter = match code { 4=>Some('A'), 20=>Some('B'), 36=>Some('C'), 52=>Some('D'), 68=>Some('E'), 84=>Some('F'), _=>None };
             if let Some(letter) = hex_letter {
-                if self.base_kind() == Base::Hex { self.insert(&letter.to_string()); }
+                if self.base_kind() == Base::Hex || self.base_prefix { self.insert(&letter.to_string()); }
                 else if code == 4 && self.base_kind() == Base::Dec { self.insert("-"); }
                 return;
             }
@@ -633,33 +1323,25 @@ impl Calc {
             }
         }
 
+        if matches!(code, 48 | 64 | 49 | 65 | 66 | 96) { self.base_prefix = false; }
         match code {
-            66 => { // AC
-                self.expr.clear(); self.cursor = 0; self.clear_result();
+            66 => { // AC: also returns INS overwrite to insert
+                self.expr.clear(); self.cursor = 0; self.overwrite = false;
+                self.exited.clear(); self.hist_pos = None; self.clear_result();
             }
-            50 => { if shift { /* INS toggle: overwrite not modelled separately */ } else { self.backspace(); } }
-            38 => self.move_cursor(-1),
-            55 => self.move_cursor(1),
-            39 | 54 => {
-                if self.history.is_empty() { return; }
-                let pos = match self.hist_pos {
-                    None => if code == 39 { self.history.len() - 1 } else { return; },
-                    Some(p) => if code == 39 { p.saturating_sub(1) } else { (p + 1).min(self.history.len() - 1) },
-                };
-                self.hist_pos = Some(pos);
-                self.expr = self.history[pos].0.clone();
-                self.cursor = self.expr.len();
-                self.clear_result();
-                // Recalling a result also restores its answer memory,
-                // so an operator key continues from the recalled value.
-                self.result_prefix = match &self.history[pos].1 {
-                    Value::Scalar(_) => "Ans".into(),
-                    Value::Matrix(m) => { self.mat_ans = m.clone(); "MatAns".into() }
-                    Value::Vector(v) => { self.vec_ans = v.clone(); "VctAns".into() }
-                };
-                self.result = Some(self.history[pos].1.clone());
-                self.result_exact = None;
+            50 => { // DEL / SHIFT+DEL (INS)
+                if shift {
+                    // MathIO input is always insert; overwrite is a
+                    // LineIO mode, toggled by SHIFT+DEL there.
+                    if !self.math_io { self.overwrite = !self.overwrite; }
+                } else {
+                    self.backspace();
+                }
             }
+            38 => self.move_left(),
+            55 => self.move_right(),
+            39 => self.move_up(),
+            54 => self.move_down(),
             96 => self.equals(shift), // = / SHIFT+= approx
             48 => if shift { self.insert("Pol("); } else { self.insert("+"); },
             64 => if shift { self.insert("Rec("); } else { self.insert("-"); },
@@ -675,16 +1357,12 @@ impl Calc {
                 if shift {
                     self.mixed = !self.mixed;
                     if matches!(self.result, Some(Value::Scalar(_))) {
-                        if !self.decimal_only {
-                            self.result_exact = evaluate_exact(&self.last_expr, self.angle).and_then(|e| e.display(self.mixed));
-                        }
+                        self.refresh_exact();
                         if self.result_exact.is_some() { self.form = ResultForm::Exact; }
                     }
                 } else if matches!(self.result, Some(Value::Scalar(_))) {
-                    if !self.decimal_only && self.result_exact.is_none() && self.result_rat.is_none() {
-                        let exact = evaluate_exact(&self.last_expr, self.angle);
-                        self.result_exact = exact.as_ref().and_then(|e| e.display(self.mixed));
-                        self.result_rat = exact.as_ref().and_then(|e| e.as_rat());
+                    if self.result_exact.is_none() && self.result_rat.is_none() {
+                        self.refresh_exact();
                     }
                     let forms = self.available_forms();
                     let pos = forms.iter().position(|f| *f == self.form).unwrap_or(forms.len() - 1);
@@ -699,9 +1377,13 @@ impl Calc {
                     self.result = Some(Value::Scalar(v));
                 }
             }
-            19 => { // ENG
-                self.eng = if shift { self.eng - 1 } else { self.eng + 1 };
-                if self.eng.abs() > 4 { self.eng = 0; }
+            19 => { // ENG; in CMPLX this key is i, SHIFT+ENG is ∠
+                if self.mode == Mode::Cmplx && !alpha {
+                    if shift { self.insert("∠"); } else { self.insert("i"); }
+                } else {
+                    self.eng = if shift { self.eng - 1 } else { self.eng + 1 };
+                    if self.eng.abs() > 4 { self.eng = 0; }
+                }
             }
             6 => { // CALC / SOLVE
                 if shift {
@@ -723,10 +1405,12 @@ impl Calc {
                       if self.math_io { self.insert(&RECURRING_MARK.to_string()); }
                   } else if shift { self.insert("∛("); } else { self.insert("√("); },
             37 => if shift { self.insert("³"); } else { self.insert("²"); },
-            53 => if shift { self.insert("^(1/"); } else { self.insert("^"); },
+            53 => if shift { self.insert("√["); } else { self.insert("^"); },
             69 => if shift { self.insert("10^"); } else { self.insert("log("); },
             85 => if shift { self.insert("e^"); } else { self.insert("ln("); },
-            4 => if alpha { self.insert("A"); } else { self.insert("-"); },
+            4 => if alpha { self.insert("A"); }
+                 else if shift { if self.mode == Mode::Cmplx { self.insert("∠"); } }
+                 else { self.insert("-"); },
             20 => if alpha { self.insert("B"); }
                   else if shift { self.prime_factorise(); } // FACT
                   else if self.result.is_some() { self.dms_convert(); }
@@ -737,13 +1421,23 @@ impl Calc {
             84 => if alpha { self.insert("F"); } else if shift { self.insert("tan⁻¹("); } else { self.insert("tan("); },
             _ => {}
         }
-        // hyp prefix rewrite: hyp sin( -> sinh(
-        if self.expr.contains("hypsin(") { self.expr = self.expr.replace("hypsin(", "sinh("); self.cursor = self.expr.len(); }
-        if self.expr.contains("hypcos(") { self.expr = self.expr.replace("hypcos(", "cosh("); self.cursor = self.expr.len(); }
-        if self.expr.contains("hyptan(") { self.expr = self.expr.replace("hyptan(", "tanh("); self.cursor = self.expr.len(); }
-        if self.expr.contains("hypsin⁻¹(") { self.expr = self.expr.replace("hypsin⁻¹(", "asinh("); self.cursor = self.expr.len(); }
-        if self.expr.contains("hypcos⁻¹(") { self.expr = self.expr.replace("hypcos⁻¹(", "acosh("); self.cursor = self.expr.len(); }
-        if self.expr.contains("hyptan⁻¹(") { self.expr = self.expr.replace("hyptan⁻¹(", "atanh("); self.cursor = self.expr.len(); }
+        // hyp prefix rewrite: hyp sin( -> sinh(, keeping the cursor
+        // on the same logical character when editing mid-expression.
+        for (from, to) in [
+            ("hypsin⁻¹(", "asinh("), ("hypcos⁻¹(", "acosh("),
+            ("hyptan⁻¹(", "atanh("), ("hypsin(", "sinh("),
+            ("hypcos(", "cosh("), ("hyptan(", "tanh("),
+        ] {
+            if let Some(pos) = self.expr.find(from) {
+                self.expr.replace_range(pos..pos + from.len(), to);
+                if self.cursor > pos {
+                    self.cursor = self.cursor
+                        .saturating_sub(from.len() - to.len())
+                        .max(pos + to.len());
+                }
+                self.exited.clear();
+            }
+        }
     }
     /// SHIFT+°′″ (FACT): prime factorisation of the displayed result.
     /// COMP only, positive integer of at most 10 digits; a decimal,
@@ -801,13 +1495,23 @@ impl Calc {
         };
     }
     /// Second SETUP page (down arrow): Rdec (recurring decimal) plus
-    /// the STAT frequency-column switch 3:FreqOn / 4:FreqOff and the
-    /// fraction form 5:ab/c / 6:d/c.
+    /// the STAT frequency-column switch 3:FreqOn / 4:FreqOff, the
+    /// fraction form 5:ab/c / 6:d/c and 7:TABLE (f(x) or f(x),g(x)).
+    /// This page's numbering is the one already established here;
+    /// TABLE takes the free 7 rather than renumbering the rest.
     fn open_setup2(&mut self) {
         self.screen = Screen::Menu {
             title: "SETUP".into(),
-            items: vec!["1:Rdec".into(),"3:FreqOn".into(),"4:FreqOff".into(),"5:ab/c".into(),"6:d/c".into()],
+            items: vec!["1:Rdec".into(),"2:CMPLX".into(),"3:FreqOn".into(),"4:FreqOff".into(),"5:ab/c".into(),"6:d/c".into(),"7:TABLE".into()],
             kind: MenuKind::Setup2,
+        };
+    }
+    /// TABLE f(X)= prompt, retaining the last function for editing.
+    fn open_table_func(&mut self) {
+        self.screen = Screen::Prompt {
+            label: "f(X)=".into(),
+            input: self.table_func.clone(),
+            kind: PromptKind::TableFunc('f'),
         };
     }
     fn open_stat_type_menu(&mut self) {
@@ -838,7 +1542,8 @@ impl Calc {
     }
     fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
-        self.expr.clear(); self.cursor = 0; self.clear_result();
+        self.expr.clear(); self.cursor = 0; self.overwrite = false;
+        self.exited.clear(); self.hist_pos = None; self.clear_result();
         self.screen = Screen::Expr;
         match mode {
             Mode::Stat => self.open_stat_type_menu(),
@@ -851,9 +1556,7 @@ impl Calc {
             Mode::Vector => {
                 self.screen = Screen::Menu { title: "VECTOR".into(), items: vec!["1:VctA".into(),"2:VctB".into(),"3:VctC".into()], kind: MenuKind::VectorDimWhich };
             }
-            Mode::Table => {
-                self.screen = Screen::Prompt { label: "f(X)=".into(), input: String::new(), kind: PromptKind::TableFunc };
-            }
+            Mode::Table => self.open_table_func(),
             Mode::BaseN => {
                 self.screen = Screen::Menu { title: "BASE-N".into(), items: vec!["1:DEC".into(),"2:HEX".into(),"3:OCT".into(),"4:BIN".into()], kind: MenuKind::BaseWhich };
             }
@@ -901,7 +1604,11 @@ impl Calc {
         }
     }
     fn menu_press(&mut self, kind: MenuKind, _count: usize, code: u32) {
-        if code == 66 { self.screen = Screen::Expr; self.const_conv_first = None; return; }
+        if code == 66 {
+            self.const_conv_first = None;
+            if self.mode == Mode::Table { self.open_table_func(); } else { self.screen = Screen::Expr; }
+            return;
+        }
         // MODE menu second page (INEQ/DIST) on the down/up keys, so the
         // original 1-9 mode numbers keep their meaning.
         if kind == MenuKind::Mode && code == 54 { self.open_mode_menu2(); return; }
@@ -928,8 +1635,10 @@ impl Calc {
                 self.set_mode(mode);
             }
             MenuKind::Setup => match digit {
-                1 => self.math_io = true,
-                2 => self.math_io = false,
+                // Switching Natural/Linear display in TABLE mode
+                // deletes the entered table function(s).
+                1 => { if self.mode == Mode::Table && !self.math_io { self.table_func.clear(); self.table_func_g.clear(); } self.math_io = true; self.overwrite = false; }
+                2 => { if self.mode == Mode::Table && self.math_io { self.table_func.clear(); self.table_func_g.clear(); } self.math_io = false; self.exited.clear(); }
                 3 => self.angle = Angle::Deg,
                 4 => self.angle = Angle::Rad,
                 5 => self.angle = Angle::Gra,
@@ -941,18 +1650,29 @@ impl Calc {
             },
             MenuKind::Setup2 => match digit {
                 1 => self.screen = Screen::Menu { title: "Rdec".into(), items: vec!["1:ON".into(), "2:OFF".into()], kind: MenuKind::SetupRdec },
+                2 => self.screen = Screen::Menu { title: "CMPLX".into(), items: vec!["1:a+bi".into(), "2:r∠θ".into()], kind: MenuKind::SetupCmplx },
                 3 => self.stat_freq = true,
                 4 => self.stat_freq = false,
                 5 => self.mixed = true,
                 6 => self.mixed = false,
+                7 => self.screen = Screen::Menu { title: "TABLE".into(), items: vec!["1:f(x)".into(), "2:f(x),g(x)".into()], kind: MenuKind::SetupTable },
+                _ => {}
+            },
+            MenuKind::SetupTable => match digit {
+                1 => self.table_two = false,
+                2 => self.table_two = true,
                 _ => {}
             },
             MenuKind::SetupFix => { self.fix = Some(digit); self.sci = None; }
             MenuKind::SetupSci => { self.sci = Some(digit); self.fix = None; }
             MenuKind::SetupNorm => { self.fix = None; self.sci = None; self.norm2 = digit == 2; }
-            MenuKind::Drg => { self.angle = match digit { 1=>Angle::Deg, 2=>Angle::Rad, _=>Angle::Gra }; }
+            MenuKind::Drg => {
+                // SHIFT+Ans is a conversion suffix on the value just
+                // entered, not a change of the angle unit setting.
+                self.insert(match digit { 1 => "°", 2 => "ʳ", _ => "ᵍ" });
+            }
             MenuKind::Clr => match digit {
-                1 => { self.angle = Angle::Deg; self.fix = None; self.sci = None; self.norm2 = false; self.math_io = true; self.mixed = false; self.rdec = true; self.stat_freq = false; }
+                1 => { self.angle = Angle::Deg; self.fix = None; self.sci = None; self.norm2 = false; self.math_io = true; self.overwrite = false; self.exited.clear(); self.mixed = false; self.rdec = true; self.stat_freq = false; self.cmplx_polar = false; self.table_two = false; self.table_range = [1.0, 5.0, 1.0]; }
                 2 => {
                     self.vars = [Cx::r(0.0); 9]; self.ans = Cx::r(0.0); self.pre_ans = Cx::r(0.0);
                     self.matrices = [Vec::new(), Vec::new(), Vec::new()]; self.mat_ans = Vec::new();
@@ -962,6 +1682,26 @@ impl Calc {
                 _ => {}
             },
             MenuKind::Const | MenuKind::Conv => unreachable!("handled above"),
+            MenuKind::SetupCmplx => {
+                match digit { 1 => self.cmplx_polar = false, 2 => self.cmplx_polar = true, _ => {} }
+                // A result already on display follows the new format
+                // unless a conversion command fixed its form.
+                if self.result.is_some()
+                    && split_conversion(&self.last_expr).1.is_none() {
+                    self.result_polar = Some(self.polar_for_expr(&self.last_expr.clone()));
+                    self.refresh_exact();
+                    if self.result_exact.is_some() && self.math_io {
+                        self.form = ResultForm::Exact;
+                    }
+                }
+            }
+            MenuKind::CmplxMenu => match digit {
+                1 => self.insert("arg("),
+                2 => self.insert("Conjg("),
+                3 => self.insert_conversion("▶r∠θ"),
+                4 => self.insert_conversion("▶a+bi"),
+                _ => {}
+            },
             MenuKind::SetupRdec => match digit {
                 1 => self.rdec = true,
                 2 => {
@@ -1196,30 +1936,109 @@ impl Calc {
                     1 => " and ", 2 => " or ", 3 => " xor ", 4 => " xnor ",
                     5 => "Not(", 6 => "Neg(", 7 => "d", 8 => "h", 9 => "b", _ => "o",
                 };
+                if digit >= 7 || digit == 0 { self.base_prefix = true; }
                 self.insert(text);
             }
+        }
+        // A SETUP choice made from TABLE mode (the manual's
+        // MODE 7, SHIFT+MODE, TABLE, f(x),g(x) sequence) returns to
+        // the f(X)= prompt instead of a blank expression.
+        if self.mode == Mode::Table
+            && matches!(kind, MenuKind::Setup | MenuKind::Setup2 | MenuKind::SetupTable
+                | MenuKind::SetupRdec | MenuKind::SetupFix | MenuKind::SetupSci | MenuKind::SetupNorm
+                | MenuKind::SetupCmplx)
+            && matches!(self.screen, Screen::Expr)
+        {
+            self.open_table_func();
         }
     }
 
     fn prompt_press(&mut self, label: String, mut input: String, kind: PromptKind, code: u32) {
-        if code == 66 { self.screen = Screen::Expr; return; }
-        if code == 50 { input.pop(); self.screen = Screen::Prompt { label, input, kind }; return; }
-        if code != 96 {
-            // reuse expr insertion vocabulary for prompts
-            let ch = match code {
-                100=>"0",0=>"1",16=>"2",32=>"3",1=>"4",17=>"5",33=>"6",2=>"7",18=>"8",34=>"9",
-                99=>".",64=>"-",48=>"+",49=>"×",65=>"÷",35=>"(",51=>")",97=>"Ans",98=>"×10^",
-                21=>"√(",69=>"log(",85=>"ln(",52=>"sin(",68=>"cos(",84=>"tan(",37=>"²",53=>"^",
-                _=>"",
-            };
-            if code == 35 && self.alpha { input.push('X'); }
-            else if code == 21 && self.alpha && self.math_io { input.push(RECURRING_MARK); }
-            else { input.push_str(ch); }
-            if code != 23 { self.alpha = false; }
-            if code == 23 { self.alpha = true; }
+        if code == 66 { self.shift = false; self.alpha = false; self.screen = Screen::Expr; return; }
+        // SHIFT / ALPHA arm the next key, as on the expression screen;
+        // SHIFT+MODE opens SETUP from a prompt (needed for the TABLE
+        // f(x),g(x) setting) and MODE opens the mode menu.
+        if code == 7 {
+            self.shift = !self.shift; self.alpha = false;
             self.screen = Screen::Prompt { label, input, kind };
             return;
         }
+        if code == 23 {
+            self.alpha = !self.alpha; self.shift = false;
+            self.screen = Screen::Prompt { label, input, kind };
+            return;
+        }
+        if code == 71 {
+            let setup = self.shift;
+            self.shift = false; self.alpha = false;
+            if setup { self.open_setup(); } else { self.open_mode_menu(); }
+            return;
+        }
+        if code == 50 {
+            // DEL removes a whole typed token (`sin(`, `Ans`, `×10^`),
+            // not just its last character.
+            let cut = Self::MOVE_TOKENS.iter().chain(Self::DELETE_TOKENS)
+                .filter(|t| input.ends_with(**t))
+                .map(|t| t.len())
+                .max()
+                .unwrap_or_else(|| input.chars().last().map_or(0, |c| c.len_utf8()));
+            let keep = input.len().saturating_sub(cut);
+            input.truncate(keep);
+            self.shift = false; self.alpha = false;
+            self.screen = Screen::Prompt { label, input, kind };
+            return;
+        }
+        if code != 96 {
+            // Prompt input uses the expression vocabulary: a TABLE
+            // function may need X, a fraction, x\u{b3}, \u{3c0}, Abs(, ...
+            let shift = self.shift;
+            let alpha = self.alpha;
+            self.shift = false; self.alpha = false;
+            let text: &str = if alpha {
+                match code {
+                    35 => "X", 51 => "Y", 4 => "A", 20 => "B", 36 => "C",
+                    52 => "D", 68 => "E", 84 => "F", 98 => "e",
+                    21 if self.math_io => "\u{203e}",
+                    _ => "",
+                }
+            } else if shift {
+                match code {
+                    100 => "0", 0 => "1", 16 => "2", 32 => "3", 1 => "4",
+                    17 => "5", 33 => "6", 2 => "7", 18 => "8", 34 => "9",
+                    99 => "Ran#", 98 => "\u{3c0}", 35 => "%", 51 => ",",
+                    37 => "\u{b3}", 53 => "^(1/", 69 => "10^", 85 => "e^",
+                    21 => "\u{221b}(", 36 => "Abs(", 52 => "sin\u{207b}\u{b9}(",
+                    68 => "cos\u{207b}\u{b9}(", 84 => "tan\u{207b}\u{b9}(",
+                    70 => "!", 86 => "\u{3a3}(", 22 => "d/dx(",
+                    48 => "Pol(", 64 => "Rec(", 49 => "nPr", 65 => "nCr",
+                    20 => "\u{b0}",
+                    _ => "",
+                }
+            } else {
+                match code {
+                    100 => "0", 0 => "1", 16 => "2", 32 => "3", 1 => "4",
+                    17 => "5", 33 => "6", 2 => "7", 18 => "8", 34 => "9",
+                    99 => ".", 64 | 4 => "-", 48 => "+", 49 => "\u{d7}",
+                    65 => "\u{f7}", 35 => "(", 51 => ")", 97 => "Ans",
+                    98 => "\u{d7}10^", 21 => "\u{221a}(", 69 => "log(",
+                    85 => "ln(", 52 => "sin(", 68 => "cos(", 84 => "tan(",
+                    37 => "\u{b2}", 53 => "^", 5 => "/", 70 => "^-1",
+                    86 => "log_[", 36 => "hyp", 22 => "\u{222b}(",
+                    20 => "\u{b0}",
+                    _ => "",
+                }
+            };
+            input.push_str(text);
+            // hyp prefix rewrite, as on the expression screen
+            for (from, to) in [("hypsin\u{207b}\u{b9}(", "asinh("), ("hypcos\u{207b}\u{b9}(", "acosh("),
+                               ("hyptan\u{207b}\u{b9}(", "atanh("), ("hypsin(", "sinh("),
+                               ("hypcos(", "cosh("), ("hyptan(", "tanh(")] {
+                if input.contains(from) { input = input.replace(from, to); }
+            }
+            self.screen = Screen::Prompt { label, input, kind };
+            return;
+        }
+        self.shift = false; self.alpha = false;
         // equals: commit
         match kind {
             PromptKind::StatData(stage) => {
@@ -1302,6 +2121,7 @@ impl Calc {
                     self.result_prefix = name.into();
                     self.result_exact = None;
                     self.result_rat = None;
+                    self.result_polar = None;
                     self.fact_text = None;
                     self.form = ResultForm::Decimal;
                     self.last_expr = name.into();
@@ -1327,6 +2147,7 @@ impl Calc {
                     self.result_prefix = name.into();
                     self.result_exact = None;
                     self.result_rat = None;
+                    self.result_polar = None;
                     self.fact_text = None;
                     self.form = ResultForm::Decimal;
                     self.last_expr = name.into();
@@ -1335,14 +2156,49 @@ impl Calc {
                     self.screen = Screen::Prompt { label: format!("Vct[{}]=", self.vec_pos + 1), input: String::new(), kind: PromptKind::VectorEntry };
                 }
             }
-            PromptKind::TableFunc => {
-                self.table_func = input;
-                self.table_vals.clear();
+            PromptKind::TableFunc(which) => {
+                // An empty f(X)= has nothing to tabulate: stay on the
+                // prompt. An empty g(X)= means f(x) only.
+                if which == 'f' && input.is_empty() {
+                    self.screen = Screen::Prompt { label, input, kind };
+                    return;
+                }
+                if !input.is_empty() {
+                    if let Err(e) = self.check_table_func(&input) {
+                        self.screen = Screen::Error(e);
+                        return;
+                    }
+                }
+                if which == 'f' {
+                    self.table_func = input;
+                    if self.table_two {
+                        self.screen = Screen::Prompt {
+                            label: "g(X)=".into(),
+                            input: self.table_func_g.clone(),
+                            kind: PromptKind::TableFunc('g'),
+                        };
+                        return;
+                    }
+                } else {
+                    self.table_func_g = input;
+                }
                 self.screen = Screen::Prompt { label: "Start?".into(), input: String::new(), kind: PromptKind::TableStart };
             }
             PromptKind::TableStart | PromptKind::TableEnd | PromptKind::TableStep => {
-                let v = match self.evaluate(&input) { Ok(v) => v.re, Err(e) => { self.screen = Screen::Error(e); return; } };
-                self.table_vals.push(v);
+                // Empty accepts the displayed default (the last value
+                // used, initially Start 1 / End 5 / Step 1); a value
+                // or expression replaces it and becomes the default.
+                let slot = match kind {
+                    PromptKind::TableStart => 0,
+                    PromptKind::TableEnd => 1,
+                    _ => 2,
+                };
+                if !input.is_empty() {
+                    match self.evaluate(&input) {
+                        Ok(v) => self.table_range[slot] = v.re,
+                        Err(e) => { self.screen = Screen::Error(e); return; }
+                    }
+                }
                 match kind {
                     PromptKind::TableStart => self.screen = Screen::Prompt { label: "End?".into(), input: String::new(), kind: PromptKind::TableEnd },
                     PromptKind::TableEnd => self.screen = Screen::Prompt { label: "Step?".into(), input: String::new(), kind: PromptKind::TableStep },
@@ -1412,6 +2268,7 @@ impl Calc {
                 self.result_prefix = "Ans".into();
                 self.result_exact = None;
                 self.result_rat = None;
+                self.result_polar = None;
                 self.fact_text = None;
                 self.form = ResultForm::Decimal;
                 let line = format_value(value, self.fix, self.sci, self.norm2, 0);
@@ -1445,7 +2302,7 @@ impl Calc {
                 self.result = Some(Value::Scalar(Cx::r(x)));
                 self.result_prefix = "Ans".into();
                 self.last_expr = expr.to_string();
-                self.screen = Screen::List { title: "X=".into(), lines: vec![self.format_cx(Cx::r(x)), format!("L-R={}", format_value(res, None, None, false, 0))], scroll: 0 };
+                self.screen = Screen::List { title: "X=".into(), lines: vec![self.format_cx(Cx::r(x)), format!("L-R={}", format_value(if res.abs() < 1e-12 { 0.0 } else { res }, None, None, false, 0))], scroll: 0 };
             }
             _ => self.screen = Screen::Error("Can't Solve".into()),
         }
@@ -1567,21 +2424,62 @@ impl Calc {
         };
         self.screen = Screen::List { title: "EQN".into(), lines, scroll: 0 };
     }
-    fn build_table(&mut self) {
-        let (start, end, step) = (self.table_vals[0], self.table_vals[1], self.table_vals[2]);
-        if step == 0.0 { self.screen = Screen::Error("Math ERROR".into()); return; }
-        let mut lines = Vec::new();
-        let mut x = start;
-        let mut guard = 0;
-        while (step > 0.0 && x <= end + 1e-12) || (step < 0.0 && x >= end - 1e-12) {
-            match self.eval_with_x(&self.table_func, x) {
-                Ok(y) => lines.push(format!("{}  {}", format_value(x, None, None, false, 0), format_value(y, self.fix, self.sci, self.norm2, 0))),
-                Err(_) => lines.push(format!("{}  ERROR", format_value(x, None, None, false, 0))),
-            }
-            x += step; guard += 1;
-            if guard > 200 { break; }
+    /// Pol, Rec, \u{222b}, d/dx, \u{3a3} and \u{220f} cannot be used in a TABLE
+    /// function. A syntax error is reported when the function is
+    /// committed; a math error at the probe point is not, since the
+    /// function may still be defined over the table range (1/X).
+    fn check_table_func(&self, f: &str) -> Result<(), String> {
+        if ["Pol(", "Rec(", "\u{222b}(", "d/dx(", "\u{3a3}(", "\u{220f}("]
+            .iter().any(|t| f.contains(t))
+        {
+            return Err("Syntax ERROR".into());
         }
-        self.screen = Screen::List { title: "TABLE  X  f(X)".into(), lines, scroll: 0 };
+        match self.eval_with_x(f, 1.0) {
+            Err(e) if e.contains("Syntax") => Err(e),
+            _ => Ok(()),
+        }
+    }
+    fn build_table(&mut self) {
+        let (start, end, step) = (self.table_range[0], self.table_range[1], self.table_range[2]);
+        if !start.is_finite() || !end.is_finite() || !step.is_finite()
+            || step <= 0.0 || end < start
+        {
+            self.screen = Screen::Error("Math ERROR".into());
+            return;
+        }
+        // Row limit depends on the SETUP TABLE setting: 30 rows for
+        // f(x), 20 for f(x),g(x) (even if g was left empty). More
+        // rows than that is an Insufficient MEM error, not a
+        // silently truncated table. The epsilon keeps an exact
+        // landing on End (0 to 0.3 in steps of 0.1) counted.
+        let limit = if self.table_two { 20.0 } else { 30.0 };
+        let rows = ((end - start) / step + 1e-9).floor() + 1.0;
+        if rows > limit {
+            self.screen = Screen::Error("Insufficient MEM".into());
+            return;
+        }
+        let two = self.table_two && !self.table_func_g.is_empty();
+        let fmt = |v: f64| format_value(v, self.fix, self.sci, self.norm2, 0);
+        let cell = |r: Result<f64, String>| match r {
+            Ok(y) => fmt(y),
+            Err(_) => "ERROR".into(),
+        };
+        let mut lines = Vec::new();
+        for i in 0..rows as usize {
+            let x = start + step * i as f64;
+            // Generating the table changes variable X; it is left
+            // holding the last row's value.
+            self.vars[7] = Cx::r(x);
+            let fx = cell(self.eval_with_x(&self.table_func, x));
+            if two {
+                let gx = cell(self.eval_with_x(&self.table_func_g, x));
+                lines.push(format!("{}  {}  {}", format_value(x, None, None, false, 0), fx, gx));
+            } else {
+                lines.push(format!("{}  {}", format_value(x, None, None, false, 0), fx));
+            }
+        }
+        let title = if two { "X  f(X)  g(X)" } else { "TABLE  X  f(X)" };
+        self.screen = Screen::List { title: title.into(), lines, scroll: 0 };
     }
 
     pub fn render(&self) -> [u8; 512] {
@@ -1615,10 +2513,14 @@ impl Calc {
                 (self.result_display().unwrap_or_default(), exact)
             });
             let cursor = if self.result.is_none() { Some(self.cursor) } else { None };
+            let exited: Vec<(usize, usize)> = self.exited.iter()
+                .map(|s| (s.outer_start, s.outer_end))
+                .collect();
             if crate::mathio::try_render(
                 &mut screen,
                 &self.expr,
                 cursor,
+                &exited,
                 result.as_ref().map(|(t, e)| (t.as_str(), *e)),
             ) {
                 return screen;
@@ -1627,6 +2529,30 @@ impl Calc {
         let lines = self.display_lines();
         for (row, line) in lines.iter().take(4).enumerate() {
             draw_text(&mut screen, 0, row * 8, line);
+        }
+        // Flat (LineIO / MathIO fallback) cursor: an inverted cell
+        // in insert mode, an underline under the character that
+        // typing would replace in INS overwrite mode. No cursor is
+        // shown over a result.
+        if matches!(self.screen, Screen::Expr)
+            && self.result.is_none()
+            && !self.expr.is_empty()
+        {
+            let idx = self.expr[..self.cursor.min(self.expr.len())].chars().count();
+            let (row, col) = (idx / 16, idx % 16);
+            if row < 4 {
+                for dx in 0..5 {
+                    let x = col * 6 + dx;
+                    if self.overwrite {
+                        let y = row * 8 + 7;
+                        screen[(y + 1) * 16 + x / 8] |= 0x80 >> (x % 8);
+                    } else {
+                        for y in row * 8..row * 8 + 7 {
+                            screen[(y + 1) * 16 + x / 8] ^= 0x80 >> (x % 8);
+                        }
+                    }
+                }
+            }
         }
         screen
     }
@@ -1651,7 +2577,21 @@ impl Calc {
                 if lines.len() == 5 { lines.remove(0); }
                 lines
             }
-            Screen::Prompt { label, input, .. } => vec![label.clone(), format!("{}■", input)],
+            Screen::Prompt { label, input, kind } => {
+                // Start?/End?/Step? show their default value until
+                // something is typed over it.
+                let shown = if input.is_empty() {
+                    match kind {
+                        PromptKind::TableStart => format_value(self.table_range[0], None, None, false, 0),
+                        PromptKind::TableEnd => format_value(self.table_range[1], None, None, false, 0),
+                        PromptKind::TableStep => format_value(self.table_range[2], None, None, false, 0),
+                        _ => String::new(),
+                    }
+                } else {
+                    input.clone()
+                };
+                vec![label.clone(), format!("{}■", shown)]
+            }
             Screen::List { title, lines, scroll } => {
                 let mut out = vec![title.clone()];
                 out.extend(lines.iter().skip(*scroll).take(3).cloned());
@@ -1693,6 +2633,20 @@ impl Calc {
     }
 }
 
+/// Cursor position in box `to` at the same character column the
+/// cursor occupies in box `from`, clamped to the box.
+fn column_cursor(expr: &str, from: &Slot, to: &Slot, cursor: usize) -> usize {
+    let column = expr[from.start..cursor].chars().count();
+    let mut pos = to.start;
+    for (i, c) in expr[to.start..to.end].char_indices() {
+        if expr[to.start..to.start + i].chars().count() >= column {
+            break;
+        }
+        pos = to.start + i + c.len_utf8();
+    }
+    pos.min(to.end)
+}
+
 fn values_close(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Scalar(x), Value::Scalar(y)) =>
@@ -1730,6 +2684,38 @@ impl CxExt for Cx {
     fn sub(self, o: Cx) -> Cx { Cx { re: self.re - o.re, im: self.im - o.im } }
     fn mul(self, o: Cx) -> Cx { Cx { re: self.re*o.re - self.im*o.im, im: self.re*o.im + self.im*o.re } }
     fn div(self, o: Cx) -> Cx { let d = o.re*o.re + o.im*o.im; Cx { re: (self.re*o.re + self.im*o.im)/d, im: (self.im*o.re - self.re*o.im)/d } }
+}
+/// Closers for templates left open at the end of `expr`, innermost
+/// first. A log base box closes as `](` (the argument follows); a
+/// root box as `]`; any other open paren as `)`.
+fn open_template_closers(expr: &str) -> Vec<&'static str> {
+    let mut stack: Vec<&'static str> = Vec::new();
+    let chars: Vec<char> = expr.chars().collect();
+    for (i, c) in chars.iter().enumerate() {
+        match c {
+            '(' => stack.push(")"),
+            '[' => {
+                let is_log_base = i >= 4 && chars[i - 4..i] == ['l', 'o', 'g', '_'];
+                stack.push(if is_log_base { "](" } else { "]" });
+            }
+            ')' | ']' => { stack.pop(); }
+            _ => {}
+        }
+    }
+    stack
+}
+fn template_close(expr: &str) -> Option<&'static str> {
+    open_template_closers(expr).last().copied()
+}
+/// `=` auto-closes open templates: sin(30, (1+2, log_[2](8 and
+/// 3√[27 all evaluate without the closing key, as on the device.
+fn auto_close(expr: &str) -> String {
+    let mut out = expr.to_string();
+    for close in open_template_closers(expr).into_iter().rev() {
+        out.push_str(close);
+        if close == "](" { out.push(')'); }
+    }
+    out
 }
 fn var_index(code: u32) -> Option<usize> {
     match code { 4=>Some(0), 20=>Some(1), 36=>Some(2), 52=>Some(3), 68=>Some(4), 84=>Some(5), 83=>Some(6), 35=>Some(7), 51=>Some(8), _=>None }
@@ -2310,5 +3296,628 @@ mod tests {
             press(&mut c, &[EQ, SHIFT, DEG]);
             assert_eq!(c.display_lines()[0], "Math ERROR", "expr {}", expr);
         }
+    }
+}
+
+#[cfg(test)]
+mod editor_tests {
+    use super::*;
+    // Key codes: SHIFT=7 ALPHA=23 MODE=71 AC=66 DEL=50 ==96,
+    // ◀=38 ▶=55 ▲=39 ▼=54, fraction=5, x^=53, √=21, sin=52,
+    // log_[=86, +=48, hyp=36, Ans=97, ×10^=98, (=35.
+    const SHIFT: u32 = 7;
+    const ALPHA: u32 = 23;
+    const MODE: u32 = 71;
+    const AC: u32 = 66;
+    const DEL: u32 = 50;
+    const EQ: u32 = 96;
+    const LEFT: u32 = 38;
+    const RIGHT: u32 = 55;
+    const UP: u32 = 39;
+    const DOWN: u32 = 54;
+    const FRAC: u32 = 5;
+    const POW: u32 = 53;
+    const PLUS: u32 = 48;
+
+    fn d(n: u32) -> u32 {
+        match n {
+            0 => 100, 1 => 0, 2 => 16, 3 => 32, 4 => 1, 5 => 17,
+            6 => 33, 7 => 2, 8 => 18, 9 => 34, _ => panic!(),
+        }
+    }
+    fn press(c: &mut Calc, codes: &[u32]) {
+        for &k in codes { c.press(k); }
+    }
+    fn lineio(c: &mut Calc) {
+        press(c, &[SHIFT, MODE, d(2)]); // SHIFT+MODE, 2:LineIO
+    }
+
+    #[test]
+    fn token_cursor_jumps_and_delete() {
+        let mut c = Calc::new();
+        press(&mut c, &[52, d(3), d(0)]); // sin(30
+        assert_eq!((c.expr.as_str(), c.cursor), ("sin(30", 6));
+        press(&mut c, &[LEFT, LEFT]);
+        assert_eq!(c.cursor, 4); // argument start
+        press(&mut c, &[LEFT]);
+        assert_eq!(c.cursor, 0); // whole `sin(` token, not one letter
+        press(&mut c, &[RIGHT]);
+        assert_eq!(c.cursor, 4);
+
+        press(&mut c, &[AC, 97]); // Ans
+        press(&mut c, &[LEFT]);
+        assert_eq!(c.cursor, 0);
+        press(&mut c, &[RIGHT, DEL]);
+        assert_eq!(c.expr, "");
+
+        // Longest token wins: PreAns / asinh( / log_[ / ×10^ delete whole.
+        press(&mut c, &[ALPHA, 97, DEL]);
+        assert_eq!(c.expr, "");
+        press(&mut c, &[36, SHIFT, 52]); // hyp SHIFT sin -> asinh(
+        assert_eq!(c.expr, "asinh(");
+        press(&mut c, &[DEL]);
+        assert_eq!(c.expr, "");
+        press(&mut c, &[86, DEL]); // log_[
+        assert_eq!(c.expr, "");
+        press(&mut c, &[98, DEL]); // ×10^
+        assert_eq!(c.expr, "");
+    }
+
+    #[test]
+    fn fraction_navigation_and_exit() {
+        let mut c = Calc::new();
+        press(&mut c, &[d(1), FRAC, d(2)]); // 1/2, cursor in denominator
+        press(&mut c, &[UP]);
+        assert_eq!(c.cursor, 1); // numerator end
+        press(&mut c, &[DOWN]);
+        assert_eq!(c.cursor, 3); // back to denominator end
+        press(&mut c, &[RIGHT]); // exit the fraction
+        assert_eq!((c.cursor, c.exited.len()), (3, 1));
+        press(&mut c, &[LEFT]); // re-enter the denominator
+        assert_eq!((c.cursor, c.exited.len()), (3, 0));
+        press(&mut c, &[RIGHT, d(3), EQ]); // digit binds to the fraction
+        assert_eq!(c.expr, "(1/2)3");
+        assert_eq!(c.result_text(), "3/2");
+
+        // Flat entry at a box end is unchanged: no ▶, no capture.
+        let mut c = Calc::new();
+        press(&mut c, &[d(1), FRAC, d(2), PLUS, d(1), FRAC, d(3), EQ]);
+        assert_eq!(c.result_text(), "5/6");
+        // Exiting then typing an operator needs no grouping either.
+        let mut c = Calc::new();
+        press(&mut c, &[d(1), FRAC, d(2), RIGHT, PLUS, d(3), EQ]);
+        assert_eq!(c.expr, "1/2+3");
+        assert_eq!(c.result_text(), "7/2");
+
+        // Column-preserving numerator <-> denominator, ▶/◀ between boxes.
+        let mut c = Calc::new();
+        press(&mut c, &[d(1), d(2), FRAC, d(3), d(4)]); // 12/34
+        press(&mut c, &[UP]);
+        assert_eq!(c.cursor, 2); // numerator end, same column
+        press(&mut c, &[RIGHT]);
+        assert_eq!(c.cursor, 3); // denominator start
+        press(&mut c, &[LEFT]);
+        assert_eq!(c.cursor, 2); // numerator end again
+        press(&mut c, &[DOWN]);
+        assert_eq!(c.cursor, 5); // denominator end, same column
+        press(&mut c, &[LEFT, LEFT, UP]);
+        assert_eq!(c.cursor, 0); // numerator start, same column
+        press(&mut c, &[DOWN]);
+        assert_eq!(c.cursor, 3); // denominator start, same column
+    }
+
+    #[test]
+    fn fraction_delete_at_box_start() {
+        // DEL at the denominator start moves to the numerator
+        // instead of deleting `/` and merging the digits.
+        let mut c = Calc::new();
+        press(&mut c, &[d(1), FRAC, d(2), LEFT]);
+        assert_eq!(c.cursor, 2);
+        press(&mut c, &[DEL]);
+        assert_eq!((c.expr.as_str(), c.cursor), ("1/2", 1));
+        press(&mut c, &[d(3)]);
+        assert_eq!(c.expr, "13/2");
+        // An empty denominator deletes its operator.
+        let mut c = Calc::new();
+        press(&mut c, &[d(1), FRAC, DEL]);
+        assert_eq!(c.expr, "1");
+    }
+
+    #[test]
+    fn power_navigation_and_exit() {
+        let mut c = Calc::new();
+        press(&mut c, &[d(2), POW, d(3), DOWN, d(4), EQ]); // 2^3 ▼ 4
+        assert_eq!(c.expr, "(2^3)4");
+        assert_eq!(c.result_text(), "32");
+
+        let mut c = Calc::new();
+        press(&mut c, &[d(2), POW, d(3), RIGHT, POW, d(2), EQ]);
+        assert_eq!(c.expr, "(2^3)^2");
+        assert_eq!(c.result_text(), "64");
+
+        // ▲ exponent -> base end, ▼ base end -> exponent start.
+        let mut c = Calc::new();
+        press(&mut c, &[d(2), POW, d(3), UP]);
+        assert_eq!(c.cursor, 1);
+        press(&mut c, &[DOWN]);
+        assert_eq!(c.cursor, 2);
+
+        // A factor typed at the exponent end belongs to the exponent.
+        let mut c = Calc::new();
+        press(&mut c, &[d(2), POW, d(3), ALPHA, 35]); // 2^3X
+        assert_eq!(c.expr, "2^(3X)");
+
+        // Nested powers: exiting the inner exponent keeps typed
+        // text inside the outer exponent.
+        let mut c = Calc::new();
+        press(&mut c, &[d(2), POW, d(3), POW, d(2), RIGHT, d(4)]);
+        assert_eq!(c.expr, "2^((3^2)4)");
+
+        // DEL at the exponent start moves to the base.
+        let mut c = Calc::new();
+        press(&mut c, &[d(2), POW, d(3), LEFT, DEL]);
+        assert_eq!((c.expr.as_str(), c.cursor), ("2^3", 1));
+        press(&mut c, &[d(5)]);
+        assert_eq!(c.expr, "25^3");
+    }
+
+    #[test]
+    fn root_function_and_log_box_exit() {
+        let mut c = Calc::new();
+        press(&mut c, &[21, d(9), RIGHT]); // √(9 ▶
+        assert_eq!(c.expr, "√(9)");
+        press(&mut c, &[PLUS, d(7), EQ]);
+        assert_eq!(c.result_text(), "10");
+
+        let mut c = Calc::new();
+        press(&mut c, &[52, d(3), d(0), RIGHT]); // sin(30 ▶
+        assert_eq!(c.expr, "sin(30)");
+
+        // log base box -> argument box materialises `](`.
+        let mut c = Calc::new();
+        press(&mut c, &[86, d(2), RIGHT]);
+        assert_eq!((c.expr.as_str(), c.cursor), ("log_[2](", 8));
+        press(&mut c, &[d(8), UP]); // argument -> log base end
+        assert_eq!(c.cursor, 6);
+        press(&mut c, &[DOWN]); // base -> argument start
+        assert_eq!(c.cursor, 8);
+        press(&mut c, &[RIGHT, RIGHT, EQ]); // past 8, out of the box
+        assert_eq!(c.expr, "log_[2](8)");
+        assert_eq!(c.result_text(), "3");
+    }
+
+    #[test]
+    fn operator_inside_a_box_stays_in_the_box() {
+        // Editing inside the denominator: + belongs to it.
+        let mut c = Calc::new();
+        press(&mut c, &[d(1), FRAC, d(2), d(3), LEFT, PLUS, EQ]);
+        assert_eq!(c.expr, "1/(2+3)");
+        assert_eq!(c.result_text(), "1/5");
+        // Editing inside the numerator likewise.
+        let mut c = Calc::new();
+        press(&mut c, &[d(1), d(2), FRAC, d(3), LEFT, LEFT, LEFT, PLUS, EQ]);
+        assert_eq!(c.expr, "(1+2)/3");
+        assert_eq!(c.result_text(), "1");
+    }
+
+    #[test]
+    fn mixed_fraction_boxes_navigate() {
+        let mut c = Calc::new();
+        press(&mut c, &[d(1), SHIFT, FRAC, d(1), FRAC, d(2)]); // 1⌊1/2
+        assert_eq!(c.expr, "1⌊1/2");
+        press(&mut c, &[UP]);
+        assert_eq!(c.cursor, 5); // numerator end (⌊ is 3 bytes)
+        press(&mut c, &[DOWN, RIGHT]);
+        assert_eq!(c.exited.len(), 1);
+    }
+
+    #[test]
+    fn result_editing_and_history() {
+        // ◀ after = edits the expression from its end.
+        let mut c = Calc::new();
+        press(&mut c, &[d(1), PLUS, d(2), EQ]);
+        assert_eq!(c.result_text(), "3");
+        press(&mut c, &[LEFT]);
+        assert_eq!(c.cursor, 2);
+        press(&mut c, &[d(9), EQ]);
+        assert_eq!(c.expr, "1+92");
+        assert_eq!(c.result_text(), "93");
+
+        // ▶ after = edits from its start.
+        let mut c = Calc::new();
+        press(&mut c, &[d(1), d(2), PLUS, d(3), EQ, RIGHT]);
+        assert_eq!(c.cursor, 1);
+        press(&mut c, &[d(9)]);
+        assert_eq!(c.expr, "192+3");
+
+        // ▲/▼ with a result showing still recall history, and ◀
+        // then edits the recalled expression.
+        let mut c = Calc::new();
+        press(&mut c, &[d(1), PLUS, d(2), EQ, d(3), PLUS, d(4), EQ, UP]);
+        assert_eq!((c.expr.as_str(), c.result_text().as_str()), ("3+4", "7"));
+        press(&mut c, &[UP]);
+        assert_eq!(c.expr, "1+2");
+        press(&mut c, &[DOWN]);
+        assert_eq!(c.expr, "3+4");
+        press(&mut c, &[LEFT, d(9), EQ]);
+        assert_eq!(c.result_text(), "97");
+    }
+
+    #[test]
+    fn error_goto_returns_to_expression() {
+        let mut c = Calc::new();
+        press(&mut c, &[d(1), FRAC, d(0), EQ]);
+        assert_eq!(c.display_lines()[0], "Math ERROR");
+        press(&mut c, &[RIGHT]); // Goto: end of the expression
+        assert_eq!(c.cursor, 3);
+        press(&mut c, &[DEL, d(2), EQ]);
+        assert_eq!(c.result_text(), "1/2");
+
+        let mut c = Calc::new();
+        press(&mut c, &[d(1), FRAC, d(0), EQ, LEFT]); // Goto: start
+        assert_eq!(c.cursor, 0);
+    }
+
+    #[test]
+    fn ins_overwrite_is_lineio_only() {
+        let mut c = Calc::new();
+        lineio(&mut c);
+        press(&mut c, &[d(1), d(2), d(3), LEFT, LEFT]);
+        assert_eq!(c.cursor, 1);
+        press(&mut c, &[SHIFT, DEL]); // INS on
+        assert!(c.overwrite);
+        press(&mut c, &[d(9)]);
+        assert_eq!((c.expr.as_str(), c.cursor), ("193", 2));
+        press(&mut c, &[d(8), d(7)]); // replace, then append at the end
+        assert_eq!(c.expr, "1987");
+        press(&mut c, &[SHIFT, DEL, LEFT, d(6)]); // INS off: insert again
+        assert!(!c.overwrite);
+        assert_eq!(c.expr, "19867");
+        // AC returns to insert mode.
+        press(&mut c, &[SHIFT, DEL, AC]);
+        assert!(!c.overwrite);
+
+        // Overwrite replaces a whole token under the cursor.
+        let mut c = Calc::new();
+        lineio(&mut c);
+        press(&mut c, &[d(1), d(2), LEFT, SHIFT, DEL, 52]); // sin( over 2
+        assert_eq!(c.expr, "1sin(");
+        press(&mut c, &[DEL]);
+        assert_eq!(c.expr, "1");
+
+        // MathIO is always insert: SHIFT+DEL does not toggle.
+        let mut c = Calc::new();
+        press(&mut c, &[SHIFT, DEL]);
+        assert!(!c.overwrite);
+        press(&mut c, &[d(1), d(2), LEFT, d(9)]);
+        assert_eq!(c.expr, "192");
+    }
+
+    #[test]
+    fn lineio_has_no_template_exit() {
+        let mut c = Calc::new();
+        lineio(&mut c);
+        press(&mut c, &[d(1), FRAC, d(2), RIGHT, d(3)]);
+        assert_eq!(c.exited.len(), 0);
+        assert_eq!(c.expr, "1/23"); // flat: digit extends the denominator
+    }
+
+
+    #[test]
+    fn nested_box_exit_leaves_outer_box_next() {
+        // sin(1/2: ▶ exits the fraction, ▶ again leaves the
+        // argument and appends its `)`.
+        let mut c = Calc::new();
+        press(&mut c, &[52, d(1), FRAC, d(2), RIGHT]);
+        assert_eq!(c.exited.len(), 1);
+        press(&mut c, &[RIGHT]);
+        assert_eq!((c.expr.as_str(), c.exited.len()), ("sin(1/2)", 0));
+        // √(1/2 likewise; log_[1/2 ▶ ▶ enters the argument box.
+        let mut c = Calc::new();
+        press(&mut c, &[21, d(1), FRAC, d(2), RIGHT, RIGHT]);
+        assert_eq!(c.expr, "√(1/2)");
+        let mut c = Calc::new();
+        press(&mut c, &[86, d(1), FRAC, d(2), RIGHT, RIGHT]);
+        assert_eq!(c.expr, "log_[1/2](");
+        // A parenthesised exponent is left past its `)`.
+        let mut c = Calc::new();
+        press(&mut c, &[d(2), POW, 35, d(1), FRAC, d(3), 51, LEFT]);
+        assert_eq!(c.cursor, 6); // denominator end, before `)`
+        press(&mut c, &[RIGHT, RIGHT]);
+        assert_eq!((c.cursor, c.exited.len()), (7, 0));
+    }
+
+    #[test]
+    fn prompt_delete_removes_whole_token() {
+        let mut c = Calc::new();
+        press(&mut c, &[MODE, d(3), d(1)]); // STAT 1-VAR, x1= prompt
+        press(&mut c, &[52]); // sin(
+        assert_eq!(c.display_lines()[1], "sin(■");
+        press(&mut c, &[DEL]);
+        assert_eq!(c.display_lines()[1], "■");
+    }
+}
+
+#[cfg(test)]
+mod cmplx_key_tests {
+    use super::*;
+    // Key codes: SHIFT=7, MODE=71, ENG/i=19, (-)/∠=4, +=48, -=64,
+    // ×=49, ÷=65, (=35, )=51, ==96, S⇔D=67, AC=66, down=54, up=39,
+    // digits 1..9,0 = 0,16,32,1,17,33,2,18,34,100.
+    fn keys(codes: &[u32]) -> Calc {
+        let mut c = Calc::new();
+        for &k in codes { c.press(k); }
+        c
+    }
+    fn cmplx(codes: &[u32]) -> Calc {
+        let mut all = vec![71, 16]; // MODE 2:CMPLX
+        all.extend_from_slice(codes);
+        keys(&all)
+    }
+
+    #[test]
+    fn eng_inputs_i_and_exact_rect_result() {
+        // (2+6i)÷(2i) =
+        let c = cmplx(&[35, 16, 48, 33, 19, 51, 65, 35, 16, 19, 51, 96]);
+        assert_eq!(c.result_text(), "3-i");
+    }
+
+    #[test]
+    fn polar_input_exact_then_decimal_via_sd() {
+        // 2∠45 =  (SHIFT+(-) is ∠)
+        let mut c = cmplx(&[16, 7, 4, 1, 17, 96]);
+        assert_eq!(c.result_text(), "√2+√2i");
+        c.press(67); // S⇔D
+        assert_eq!(c.result_text(), "1.414213562+1.414213562i");
+        c.press(67);
+        assert_eq!(c.result_text(), "√2+√2i");
+        // SHIFT+= is the approximate (decimal) result directly.
+        let c = cmplx(&[16, 7, 4, 1, 17, 7, 96]);
+        assert_eq!(c.result_text(), "1.414213562+1.414213562i");
+    }
+
+    #[test]
+    fn conversion_commands_via_cmplx_menu() {
+        // 3+4i SHIFT+2 3:▶r∠θ =
+        let mut c = cmplx(&[32, 48, 1, 19, 7, 16, 32, 96]);
+        assert_eq!(c.result_text(), "5∠53.13010235");
+        // After the result, SHIFT+2 4:▶a+bi = converts it back,
+        // keeping the exact rectangular form.
+        for k in [7, 16, 1, 96] { c.press(k); }
+        assert_eq!(c.result_text(), "3+4i");
+        // 10∠30▶a+bi = 5√3+5i exactly, decimal on S⇔D.
+        let mut c = cmplx(&[0, 100, 7, 4, 32, 100, 7, 16, 1, 96]);
+        assert_eq!(c.result_text(), "5√3+5i");
+        c.press(67);
+        assert_eq!(c.result_text(), "8.660254038+5i");
+    }
+
+    #[test]
+    fn arg_and_conjg_via_cmplx_menu() {
+        // SHIFT+2 1:arg ( 1+i ) =
+        let c = cmplx(&[7, 16, 0, 0, 48, 19, 51, 96]);
+        assert_eq!(c.result_text(), "45");
+        // SHIFT+2 2:Conjg ( 2+3i ) =
+        let c = cmplx(&[7, 16, 16, 16, 48, 32, 19, 51, 96]);
+        assert_eq!(c.result_text(), "2-3i");
+        // Conjg wraps a result already on display: 2+3i=, SHIFT+2 2, ), =
+        let mut c = cmplx(&[16, 48, 32, 19, 96]);
+        for k in [7, 16, 16, 51, 96] { c.press(k); }
+        assert_eq!(c.result_text(), "2-3i");
+        // arg(0) is a Math ERROR.
+        let c = cmplx(&[7, 16, 0, 100, 51, 96]);
+        assert_eq!(c.display_lines()[0], "Math ERROR");
+    }
+
+    #[test]
+    fn arg_exact_in_radians() {
+        // SHIFT+MODE 4:Rad, MODE 2:CMPLX, arg(1+i) =
+        let c = keys(&[7, 71, 1, 71, 16, 7, 16, 0, 0, 48, 19, 51, 96]);
+        assert_eq!(c.result_text(), "π/4");
+    }
+
+    #[test]
+    fn setup_cmplx_polar_format() {
+        // SHIFT+MODE, down, 2:CMPLX, 2:r∠θ; MODE 2; √(2)+√(2)i =
+        let mut c = keys(&[7, 71, 54, 16, 16, 71, 16,
+                           21, 16, 51, 48, 21, 16, 51, 19, 96]);
+        assert_eq!(c.result_text(), "2∠45");
+        c.press(67); // S⇔D: decimal polar, same digits here
+        assert_eq!(c.result_text(), "2∠45");
+        // A non-special angle falls back to decimal polar.
+        let c = keys(&[7, 71, 54, 16, 16, 71, 16, 32, 48, 1, 19, 96]);
+        assert_eq!(c.result_text(), "5∠53.13010235");
+        // arg still displays as a plain angle under polar format.
+        let c = keys(&[7, 71, 54, 16, 16, 71, 16, 7, 16, 0, 0, 48, 19, 51, 96]);
+        assert_eq!(c.result_text(), "45");
+    }
+
+    #[test]
+    fn eqn_complex_roots_follow_cmplx_format() {
+        // Polar setup, MODE 5:EQN, 3:quadratic, a=1 b=0 c=1.
+        let c = keys(&[7, 71, 54, 16, 16, 71, 17, 32,
+                       0, 96, 100, 96, 0, 96]);
+        let lines = c.display_lines();
+        assert!(lines.iter().any(|l| l == "X1=1∠90"), "{:?}", lines);
+        assert!(lines.iter().any(|l| l == "X2=1∠-90"), "{:?}", lines);
+    }
+
+    #[test]
+    fn cmplx_keys_are_inert_in_comp() {
+        // SHIFT+2 in COMP inserts nothing; 1+2 still computes.
+        let c = keys(&[7, 16, 0, 48, 16, 96]);
+        assert_eq!(c.result_text(), "3");
+        // SHIFT+(-) in COMP inserts nothing either.
+        let c = keys(&[0, 7, 4, 48, 16, 96]);
+        assert_eq!(c.result_text(), "3");
+    }
+
+    #[test]
+    fn history_recall_restores_exact_form() {
+        let mut c = cmplx(&[16, 7, 4, 1, 17, 96]); // 2∠45=
+        c.press(66); // AC
+        c.press(39); // recall
+        assert_eq!(c.result_text(), "1.414213562+1.414213562i");
+        c.press(67); // S⇔D back to exact
+        assert_eq!(c.result_text(), "√2+√2i");
+    }
+}
+
+#[cfg(test)]
+mod table_key_tests {
+    use super::*;
+    // MODE=71, SHIFT=7, ALPHA=23, AC=66, DEL=50, down=54, = is 96,
+    // '('=35 (ALPHA+( is X), ')'=51, '+'=48, '-'=64, (-)=4, '/'=5,
+    // x\u{b2}=37, '.'=99; digits 1..9,0 = 0,16,32,1,17,33,2,18,34,100.
+    fn keys(codes: &[u32]) -> Calc {
+        let mut c = Calc::new();
+        for &k in codes { c.press(k); }
+        c
+    }
+    fn press(c: &mut Calc, codes: &[u32]) {
+        for &k in codes { c.press(k); }
+    }
+    fn lines(c: &Calc) -> Vec<String> { c.display_lines() }
+    fn table_lines(c: &Calc) -> Vec<String> {
+        match &c.screen {
+            Screen::List { lines, .. } => lines.clone(),
+            _ => panic!("not a table screen: {:?}", c.display_lines()),
+        }
+    }
+    /// MODE 7 (TABLE), then SHIFT+MODE, down, 7:TABLE, 2:f(x),g(x).
+    fn two_function_calc() -> Calc {
+        keys(&[71, 2, 7, 71, 54, 2, 16])
+    }
+
+    #[test]
+    fn single_function_defaults_and_ac_returns_to_f() {
+        // f(X)=X\u{b2}+1/2, then Start/End/Step all default (1/5/1).
+        let mut c = keys(&[71, 2]);
+        assert_eq!(lines(&c), ["f(X)=", "\u{25a0}"]);
+        press(&mut c, &[96]); // empty f(X)= stays on the prompt
+        assert_eq!(lines(&c), ["f(X)=", "\u{25a0}"]);
+        press(&mut c, &[23, 35, 37, 48, 0, 5, 16, 96]);
+        assert_eq!(lines(&c), ["Start?", "1\u{25a0}"]);
+        press(&mut c, &[96]);
+        assert_eq!(lines(&c), ["End?", "5\u{25a0}"]);
+        press(&mut c, &[96]);
+        assert_eq!(lines(&c), ["Step?", "1\u{25a0}"]);
+        press(&mut c, &[96]);
+        assert_eq!(lines(&c), ["TABLE  X  f(X)", "1  1.5", "2  4.5", "3  9.5"]);
+        assert_eq!(table_lines(&c).len(), 5);
+        assert_eq!(table_lines(&c)[4], "5  25.5");
+        // Generating the table leaves the last X in variable X.
+        assert_eq!(c.vars[7].re, 5.0);
+        // AC returns to the retained f(X)= input, ready to edit.
+        press(&mut c, &[66]);
+        assert_eq!(lines(&c), ["f(X)=", "X\u{b2}+1/2\u{25a0}"]);
+    }
+
+    #[test]
+    fn two_functions_via_setup() {
+        // Manual example: f(x)=x\u{b2}+1/2, g(x)=x\u{b2}-1/2, -1..1 step 0.5.
+        let mut c = two_function_calc();
+        assert_eq!(lines(&c), ["f(X)=", "\u{25a0}"]);
+        press(&mut c, &[23, 35, 37, 48, 0, 5, 16, 96]);
+        assert_eq!(lines(&c), ["g(X)=", "\u{25a0}"]);
+        press(&mut c, &[23, 35, 37, 64, 0, 5, 16, 96]);
+        assert_eq!(lines(&c), ["Start?", "1\u{25a0}"]);
+        press(&mut c, &[4, 0, 96, 0, 96, 100, 99, 17, 96]); // -1, 1, 0.5
+        assert_eq!(lines(&c)[0], "X  f(X)  g(X)");
+        assert_eq!(table_lines(&c), [
+            "-1  1.5  0.5", "-0.5  0.75  -0.25", "0  0.5  -0.5",
+            "0.5  0.75  -0.25", "1  1.5  0.5",
+        ]);
+        assert_eq!(c.vars[7].re, 1.0);
+    }
+
+    #[test]
+    fn empty_g_is_f_only_but_keeps_20_row_limit() {
+        let mut c = two_function_calc();
+        press(&mut c, &[23, 35, 96, 96]); // f(X)=X, g(X)= left empty
+        assert_eq!(lines(&c), ["Start?", "1\u{25a0}"]);
+        press(&mut c, &[96, 16, 0, 96, 96]); // Start 1, End 21, Step 1: 21 rows
+        assert_eq!(lines(&c)[0], "Insufficient MEM");
+        // AC back to f(X)=, run it again with End 20: exactly 20 rows.
+        press(&mut c, &[66, 96, 96, 96, 16, 100, 96, 96]);
+        assert_eq!(lines(&c)[0], "TABLE  X  f(X)");
+        assert_eq!(table_lines(&c).len(), 20);
+        assert_eq!(table_lines(&c)[19], "20  20");
+    }
+
+    #[test]
+    fn thirty_row_limit_single_function() {
+        let mut c = keys(&[71, 2, 23, 35, 96]); // f(X)=X
+        press(&mut c, &[96, 32, 0, 96, 96]); // 1..31 step 1: 31 rows
+        assert_eq!(lines(&c)[0], "Insufficient MEM");
+        press(&mut c, &[66, 96, 96, 32, 100, 96, 96]); // 1..30: 30 rows
+        assert_eq!(table_lines(&c).len(), 30);
+        assert_eq!(table_lines(&c)[29], "30  30");
+        assert_eq!(c.vars[7].re, 30.0);
+    }
+
+    #[test]
+    fn step_landing_exactly_on_end_is_counted() {
+        // 0 to 0.3 in steps of 0.1 is four rows despite float drift.
+        let mut c = keys(&[71, 2, 23, 35, 96]);
+        press(&mut c, &[100, 96, 100, 99, 32, 96, 100, 99, 0, 96]);
+        assert_eq!(table_lines(&c), ["0  0", "0.1  0.1", "0.2  0.2", "0.3  0.3"]);
+    }
+
+    #[test]
+    fn invalid_range_or_step_is_math_error() {
+        for range in [
+            &[17, 96, 0, 96, 96][..],       // Start 5, End 1
+            &[96, 96, 100, 96][..],          // Step 0
+            &[96, 96, 4, 0, 96][..],         // Step -1
+        ] {
+            let mut c = keys(&[71, 2, 23, 35, 96]);
+            press(&mut c, range);
+            assert_eq!(lines(&c)[0], "Math ERROR");
+        }
+        // End equal to Start is a single row.
+        let mut c = keys(&[71, 2, 23, 35, 96]);
+        press(&mut c, &[32, 96, 32, 96, 96]);
+        assert_eq!(table_lines(&c), ["3  3"]);
+    }
+
+    #[test]
+    fn forbidden_and_undefined_functions() {
+        // Pol( cannot be used in a TABLE function.
+        let mut c = keys(&[71, 2, 7, 48, 23, 35, 96]);
+        assert_eq!(lines(&c)[0], "Syntax ERROR");
+        press(&mut c, &[66]);
+        assert_eq!(lines(&c), ["f(X)=", "\u{25a0}"]);
+        // A trailing operator is a syntax error at commit time.
+        let mut c = keys(&[71, 2, 23, 35, 48, 96]);
+        assert_eq!(lines(&c)[0], "Syntax ERROR");
+        // 1/X is fine as a function; the undefined row reads ERROR.
+        let mut c = keys(&[71, 2, 0, 5, 23, 35, 96]);
+        press(&mut c, &[4, 0, 96, 0, 96, 96]);
+        assert_eq!(table_lines(&c), ["-1  -1", "0  ERROR", "1  1"]);
+    }
+
+    #[test]
+    fn setup_back_to_single_and_display_switch_clears_function() {
+        let mut c = two_function_calc();
+        // SHIFT+MODE, down, 7:TABLE, 1:f(x) from the f(X)= prompt.
+        press(&mut c, &[7, 71, 54, 2, 0]);
+        press(&mut c, &[23, 35, 96]);
+        assert_eq!(lines(&c), ["Start?", "1\u{25a0}"]); // no g(X)= prompt
+        press(&mut c, &[96, 96, 96, 66]); // generate, AC to f(X)=
+        assert_eq!(lines(&c), ["f(X)=", "X\u{25a0}"]);
+        // Switching to LineIO in TABLE mode deletes the function.
+        press(&mut c, &[7, 71, 16]);
+        assert_eq!(lines(&c), ["f(X)=", "\u{25a0}"]);
+    }
+
+    #[test]
+    fn prompt_vocabulary_and_del_whole_name() {
+        let mut c = keys(&[71, 2, 52, 50]); // sin( then DEL
+        assert_eq!(lines(&c), ["f(X)=", "\u{25a0}"]);
+        // f(X)=Abs(X) over -1..1
+        press(&mut c, &[7, 36, 23, 35, 51, 96]);
+        press(&mut c, &[4, 0, 96, 0, 96, 96]);
+        assert_eq!(table_lines(&c), ["-1  1", "0  0", "1  1"]);
     }
 }
