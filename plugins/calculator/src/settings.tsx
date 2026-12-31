@@ -5,9 +5,14 @@
  * clean-room WASM engine is the default and needs no file. Loading a
  * ROM is optional: the student's own firmware file is validated by
  * size + stamp and stored only in this browser's IndexedDB, never
- * uploaded, and runs only when the student selects the ROM engine in
- * the plugin settings below. One Open button lives here; the host
- * modal must not repeat the widget actions beside it.
+ * uploaded. Loading one also selects (and saves) the ROM engine —
+ * the generic settings form below only stages its select until its
+ * Save button is pressed, so "load ROM, pick ROM engine" without
+ * that extra press silently kept running the clean-room engine and
+ * loading a ROM looked broken. Switching back to clean-room WASM
+ * stays a deliberate choice in the select below. One Open button
+ * lives here; the host modal must not repeat the widget actions
+ * beside it.
  */
 
 import * as React from "react";
@@ -16,10 +21,11 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { haptic } from "@/lib/osler/native";
+import { savePluginSettings } from "@plugins/_host/api";
 import {
-  CALCULATOR_BODY_URL, CALCULATOR_ROM_WASM_URL, FIRMWARE_SIZE,
-  calculatorEngine, clearStoredFirmware, inspectFirmware, loadStoredFirmware,
-  type CalculatorEngineMode, type FirmwareInfo,
+  CALCULATOR_BODY_URL, CALCULATOR_PLUGIN_ID, CALCULATOR_ROM_WASM_URL,
+  FIRMWARE_SIZE, calculatorEngine, clearStoredFirmware, inspectFirmware,
+  loadStoredFirmware, type FirmwareInfo,
 } from "@plugins/calculator/src/calculator";
 import {
   openCalculatorWidget, resetCalculatorPosition,
@@ -27,10 +33,12 @@ import {
 
 export function CalculatorSettingsSection({
   hapticEnabled = true,
-  engineMode = "wasm",
+  onEngineSelected,
 }: {
   hapticEnabled?: boolean;
-  engineMode?: CalculatorEngineMode;
+  /** Sync the host form's staged engine select after a ROM load /
+   *  removal auto-selects an engine, so a later Save cannot undo it. */
+  onEngineSelected?: (engine: "rom" | "wasm") => void;
 }) {
   const { t } = useI18n();
   const { toast } = useToast();
@@ -58,7 +66,6 @@ export function CalculatorSettingsSection({
     setBusy(true);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      calculatorEngine().setEngine(engineMode);
       const verdict = await calculatorEngine().offerFirmware(bytes);
       if (!verdict.ok) {
         toast({
@@ -73,10 +80,27 @@ export function CalculatorSettingsSection({
         return;
       }
       setFirmware(verdict.info);
+      // Loading a ROM is the opt-in: run it now and persist the
+      // engine choice, instead of leaving the student to also find
+      // the staged select + Save button below (see header comment).
+      // If the engine was already ROM, offerFirmware restarted it
+      // with the new file and setEngine early-returns.
+      calculatorEngine().setEngine("rom");
+      onEngineSelected?.("rom");
+      let engineSaved = true;
+      try {
+        await savePluginSettings(CALCULATOR_PLUGIN_ID, { engine: "rom" });
+      } catch {
+        engineSaved = false;
+      }
       void fetch(CALCULATOR_ROM_WASM_URL).catch(() => undefined);
       void fetch(CALCULATOR_BODY_URL).catch(() => undefined);
       if (hapticEnabled) haptic("success");
-      toast({ title: t("sciCalc.firmwareSaved") });
+      toast({
+        title: t(engineSaved
+          ? "sciCalc.firmwareSaved"
+          : "sciCalc.firmwareSavedSessionOnly"),
+      });
     } finally {
       setBusy(false);
     }
@@ -87,6 +111,16 @@ export function CalculatorSettingsSection({
     try {
       const deleted = await clearStoredFirmware();
       setFirmware(null);
+      // Mirror of the load path: with no ROM left, fall back to the
+      // clean-room engine (persisted) instead of leaving the engine
+      // set to ROM and the calculator stuck on "no firmware".
+      calculatorEngine().setEngine("wasm");
+      onEngineSelected?.("wasm");
+      try {
+        await savePluginSettings(CALCULATOR_PLUGIN_ID, { engine: "wasm" });
+      } catch {
+        // Session already switched; the select below can re-save it.
+      }
       if (hapticEnabled) haptic("light");
       toast(deleted
         ? { title: t("sciCalc.firmwareRemoved") }
@@ -154,10 +188,13 @@ export function CalculatorSettingsSection({
           {t("sciCalc.resetPosition")}
         </Button>
       </div>
+      {/* No accept filter: iOS Safari greys out .bin files in the
+          Files picker when the extension/MIME pair is not a type it
+          recognises, which made the firmware unselectable on iPad.
+          Size + stamp validation above is the real gate. */}
       <input
         ref={fileRef}
         type="file"
-        accept=".bin,application/octet-stream"
         className="hidden"
         aria-label={t("sciCalc.firmwareLoad")}
         onChange={(e) => {
