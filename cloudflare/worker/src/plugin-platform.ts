@@ -19,6 +19,10 @@ import calculatorManifest from "../../../plugins/calculator/manifest.json";
 import urworldManifest from "../../../plugins/urworld/manifest.json";
 import nbmeManifest from "../../../plugins/nbme/manifest.json";
 import studyTrackerManifest from "../../../plugins/study-tracker/manifest.json";
+import notionLibraryManifest from "../../../plugins/notion-library/manifest.json";
+import googleTranslateManifest from "../../../plugins/google-translate/manifest.json";
+import voiceDictationManifest from "../../../plugins/voice-dictation/manifest.json";
+import spotlightManifest from "../../../plugins/spotlight/manifest.json";
 
 export const PLUGIN_API_VERSION = 1;
 export const OFFICIAL_PLUGIN_SOURCE_ID = "official";
@@ -77,6 +81,14 @@ export const HOST_WIDGET_SLOTS = {
   // menu and its settings card — all the same host surface.
   calculator: ["floating.widgets", "context.menu", "settings.sections"],
   urworld: ["question.actions"],
+  // Off-by-default official plugins (install from the marketplace):
+  // Notion articles live in the Library, Google Translate in the
+  // context menu, voice dictation in written fields, Spotlight as the
+  // floating search bar. Their settings cards open the same surface.
+  "notion-library": ["settings.sections"],
+  "google-translate": ["context.menu", "settings.sections"],
+  "voice-dictation": ["settings.sections"],
+  spotlight: ["floating.widgets", "settings.sections"],
 } as const;
 export type HostWidgetTarget = keyof typeof HOST_WIDGET_SLOTS;
 export type PluginSlot = (typeof PLUGIN_SLOTS)[number];
@@ -1352,6 +1364,10 @@ const OFFICIAL_MANIFESTS_RAW = [
   urworldManifest,
   nbmeManifest,
   studyTrackerManifest,
+  notionLibraryManifest,
+  googleTranslateManifest,
+  voiceDictationManifest,
+  spotlightManifest,
 ] as unknown as PluginManifest[];
 
 /**

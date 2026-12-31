@@ -511,13 +511,20 @@ export function ContentContextMenu() {
   // plugin cannot crowd the others out. Under copy protection with a
   // selection, non-widget plugin items hide exactly like Copy/Translate
   // — they would receive the protected text.
+  // Most host widgets only open a surface (calculator) and never see
+  // the selection. The Google Translate widget SENDS the selection to
+  // Google, so it is treated like every other selection-sending item:
+  // hidden under copy protection, explicit confirm showing the host.
+  const sendsSelection = (action: (typeof pluginSurfaces.actions)[number]) =>
+    action.kind !== "widget" || action.target === "google-translate";
   const pluginItems = (() => {
     const eligible = pluginSurfaces.actions.filter((action) =>
       action.slot === "context.menu" && action.pluginId
       && action.kind !== "anki-export"
       && (action.pluginPermissions?.includes("ui.contextMenu") ?? false)
       && action.pluginSurfaces?.contextMenu !== false
-      && !(protection.copy && hasSelection && action.kind !== "widget"));
+      && !(protection.copy && hasSelection && sendsSelection(action))
+      && !(action.target === "google-translate" && !hasSelection));
     const byPlugin = new Map<string, typeof eligible>();
     for (const action of eligible) {
       const list = byPlugin.get(action.pluginId!) ?? [];
@@ -539,7 +546,7 @@ export function ContentContextMenu() {
     if (action.kind === "link" && action.target) {
       try { return new URL(action.target).host; } catch { return null; }
     }
-    if (action.kind === "webhook") {
+    if (action.kind === "webhook" || action.target === "google-translate") {
       return action.networkDomains?.length ? action.networkDomains.join(", ") : null;
     }
     return null;
@@ -549,14 +556,14 @@ export function ContentContextMenu() {
     const key = `${action.pluginId}:${action.id}`;
     // Re-check at action time, like Copy: protection arriving while
     // the menu is open must not let the selection out.
-    if (getPaidState().protection.copy && selection && action.kind !== "widget") {
+    if (getPaidState().protection.copy && selection && sendsSelection(action)) {
       close();
       return;
     }
     // Anything that sends data out, writes progress, opens an external
     // link, or is destructive needs the explicit confirm row first —
     // confirm is never derived from action.destructive itself.
-    const needsConfirm = action.kind !== "widget" && action.kind !== "page";
+    const needsConfirm = sendsSelection(action) && action.kind !== "page";
     if (needsConfirm && !confirmed) {
       setConfirmSelection(key);
       return;
@@ -673,7 +680,7 @@ export function ContentContextMenu() {
                   return (
                     <div key={key} role="menuitem" className="max-w-[320px] space-y-2 rounded-lg px-3 py-2 text-sm">
                       <p dir="auto" className="break-words font-medium">
-                        {selection && action.kind !== "widget"
+                        {selection && sendsSelection(action)
                           ? t("plugins.selectionConfirm", { name: pluginName })
                           : t("plugins.actionConfirm", { action: localizedText(action.label, lang), name: pluginName })}
                       </p>
@@ -682,7 +689,7 @@ export function ContentContextMenu() {
                           {t("plugins.actionDestination", { host })}
                         </p>
                       ) : null}
-                      {selection && action.kind !== "widget" ? (
+                      {selection && sendsSelection(action) ? (
                         <p dir="auto" className="max-h-20 overflow-hidden break-words rounded-md bg-muted/60 p-2 text-xs text-muted-foreground">
                           {selection.length > 160 ? `${selection.slice(0, 160)}…` : selection}
                         </p>

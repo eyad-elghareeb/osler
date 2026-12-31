@@ -4,7 +4,8 @@ import * as React from "react";
 import { m as Motion, AnimatePresence } from "framer-motion";
 import { Check, X, ListChecks, Loader2, Sparkles, CheckCircle2, Circle, Camera, RefreshCw, Expand } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
-import { MilkdownEditor } from "@/components/osler/lazy-tools";
+import { MilkdownEditor, DictationButton } from "@/components/osler/lazy-tools";
+import { usePluginSurfaces } from "@plugins/_host/surfaces";
 import { MarkdownPreview } from "@/components/osler/lazy-tools";
 import { ThinkingOrb } from "thinking-orbs";
 import { ThinkingStatus } from "@/components/osler/thinking-status";
@@ -827,6 +828,12 @@ export function WrittenEngineView({
         : null;
   const children = question.children ?? [];
 
+  // Voice dictation (official plugin, off by default): the button chunk
+  // loads only for students who installed + enabled it, and never in
+  // timed exams or admin preview (same gate as the photo helper).
+  const pluginSurfaces = usePluginSurfaces();
+  const dictationOn = !examMode && !hideAIGrading
+    && pluginSurfaces.enabledPluginIds?.includes("osler.voice-dictation") === true;
   const [cameraOpen, setCameraOpen] = React.useState(false);
   const [transcribing, setTranscribing] = React.useState(false);
 
@@ -888,6 +895,11 @@ export function WrittenEngineView({
             <div className="flex items-center gap-2 text-xs text-muted-foreground bg-muted/30 rounded-lg px-3 py-2 mt-2">
               <Loader2 className="size-3.5 animate-spin" />
               {t("qbank.written.transcribingPhoto")}
+            </div>
+          )}
+          {dictationOn && (
+            <div className="mt-2">
+              <DictationButton value={draft.text} onChange={onTextChange} />
             </div>
           )}
           {photos.length > 0 && (
@@ -981,6 +993,12 @@ export function WrittenEngineView({
                     enableImageUpload={false}
                     showCounters={false}
                   />
+                  {dictationOn && (
+                    <DictationButton
+                      value={childAns}
+                      onChange={(v) => onChildTextChange?.(ci, v)}
+                    />
+                  )}
                   {!examMode && (
                     <div className="flex gap-2">
                       <button

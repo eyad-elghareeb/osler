@@ -62,6 +62,7 @@ import { ContentContextMenu } from "./content-context-menu";
 import { PomodoroWidget } from "@plugins/pomodoro/src/widget";
 import { CalculatorWidget } from "@plugins/calculator/src/widget";
 import { localizedText, usePluginSurfaces } from "@plugins/_host/surfaces";
+import { GoogleTranslatePanel, SpotlightBar } from "@/components/osler/lazy-tools";
 import { ShortcutCheatsheet } from "@/components/osler/shortcut-cheatsheet";
 import { SwipeableSheetContent } from "./ui-primitives";
 import type { SearchResult } from "@/lib/osler/search";
@@ -260,6 +261,10 @@ export function AppShell({ children }: AppShellProps) {
   }, []);
 
   const [searchOpen, setSearchOpen] = React.useState(false);
+  // Spotlight (official plugin, off by default) replaces the search
+  // popover/sheet with a floating bar; its chunk loads only on open.
+  const spotlightOn = pluginSurfaces.enabledPluginIds?.includes("osler.spotlight") === true;
+  const googleTranslateOn = pluginSurfaces.enabledPluginIds?.includes("osler.google-translate") === true;
   // Keystrokes typed between opening search and the panel input taking
   // focus. The panel is a lazy chunk, so on a cold open that gap is real:
   // characters used to land on the page behind the popover — letters lost,
@@ -746,7 +751,7 @@ export function AppShell({ children }: AppShellProps) {
 
           {/* Center section: search pill (flex-1 centers it between left + right) */}
           <div className="flex-1 flex justify-center px-2 min-w-0">
-            <Popover open={searchOpen && !isMobile} onOpenChange={(o) => setSearchOpen(o)}>
+            <Popover open={searchOpen && !isMobile && !spotlightOn} onOpenChange={(o) => setSearchOpen(o)}>
               <PopoverTrigger asChild>
                 <button className="flex items-center gap-2 h-8 px-3 w-full min-w-28 max-w-88 rounded-md border border-border bg-muted/40 hover:bg-muted/60 transition-colors text-sm text-muted-foreground">
                   <Search className="size-4 shrink-0" />
@@ -803,7 +808,7 @@ export function AppShell({ children }: AppShellProps) {
           interfere with the desktop flex layout. Slides up from the bottom
           so the keyboard has room and the result list is comfortably
           reachable with one thumb. */}
-      <Sheet open={searchOpen && isMobile} onOpenChange={setSearchOpen}>
+      <Sheet open={searchOpen && isMobile && !spotlightOn} onOpenChange={setSearchOpen}>
         {/* Focus returns to the mobile search button on close. The sheet
             primitive's return-focus capture (ui/return-focus) covers a tap
             on that button, but a Ctrl+K open has no opener to capture —
@@ -913,6 +918,15 @@ export function AppShell({ children }: AppShellProps) {
         {/* Floating scientific calculator: self-gates on the official
             plugin install; opens from QBank/Notes/context menu only. */}
         <CalculatorWidget />
+        {googleTranslateOn ? <GoogleTranslatePanel /> : null}
+        {spotlightOn && searchOpen ? (
+          <SpotlightBar
+            view={view}
+            seedQuery={searchSeed}
+            onSelect={handleSearchSelect}
+            onClose={() => setSearchOpen(false)}
+          />
+        ) : null}
       </main>
 
       {/* Mobile tab bar — 4 tabs: Dashboard, Q-Bank, Learn, Profile.

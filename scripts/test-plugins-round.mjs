@@ -164,7 +164,10 @@ assert.doesNotMatch(dialog, /installPlugin\("official", entry\);/);
 // confirm derived from destructive), round-robin cap.
 const ctxMenu = read("src/components/osler/content-context-menu.tsx");
 assert.match(ctxMenu, /ui\.contextMenu/);
-assert.match(ctxMenu, /protection\.copy && hasSelection && action\.kind !== "widget"/);
+// Selection-sending items hide under copy protection — including the
+// Google Translate widget, which sends the selection to Google.
+assert.match(ctxMenu, /protection\.copy && hasSelection && sendsSelection\(action\)/);
+assert.match(ctxMenu, /action\.target === "google-translate"/);
 assert.match(ctxMenu, /getPaidState\(\)\.protection\.copy && selection/);
 assert.doesNotMatch(ctxMenu, /confirm: action\.destructive/);
 assert.match(ctxMenu, /runPluginItem\(action, true\)/);

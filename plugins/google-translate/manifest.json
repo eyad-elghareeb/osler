@@ -1,0 +1,94 @@
+{
+  "apiVersion": 1,
+  "author": "Osler",
+  "contributes": {
+    "actions": [
+      {
+        "id": "osler.google-translate.selection",
+        "kind": "widget",
+        "label": {
+          "ar": "ترجم بـ Google",
+          "en": "Translate with Google"
+        },
+        "slot": "context.menu",
+        "target": "google-translate"
+      },
+      {
+        "id": "osler.google-translate.open",
+        "kind": "widget",
+        "label": {
+          "ar": "ترجمة Google",
+          "en": "Google Translate"
+        },
+        "slot": "settings.sections",
+        "target": "google-translate"
+      }
+    ],
+    "dashboardCards": [],
+    "exporters": [],
+    "pages": [],
+    "quizThemes": [],
+    "searchItems": [],
+    "settings": [
+      {
+        "default": "auto",
+        "key": "target",
+        "label": {
+          "ar": "الترجمة إلى",
+          "en": "Translate into"
+        },
+        "options": [
+          {
+            "label": {
+              "ar": "عربي ↔ إنجليزي (حسب النص)",
+              "en": "Arabic ↔ English (by text)"
+            },
+            "value": "auto"
+          },
+          {
+            "label": {
+              "ar": "العربية",
+              "en": "Arabic"
+            },
+            "value": "ar"
+          },
+          {
+            "label": {
+              "ar": "الإنجليزية",
+              "en": "English"
+            },
+            "value": "en"
+          }
+        ],
+        "type": "select"
+      }
+    ],
+    "webhookEvents": []
+  },
+  "description": {
+    "ar": "ترجم النص المحدد بـ Google Translate من قائمة السياق. النص بيتبعت لـ Google بس لما تدوس على الاختيار. مقفولة لحد ما تثبّتها.",
+    "en": "Translate selected text with Google Translate from the context menu. The selection is sent to Google only when you tap the item. Off until you install it."
+  },
+  "id": "osler.google-translate",
+  "license": "AGPL-3.0",
+  "name": {
+    "ar": "ترجمة Google",
+    "en": "Google Translate"
+  },
+  "networkDomains": [
+    "translate.googleapis.com"
+  ],
+  "offline": {
+    "mode": "online-only"
+  },
+  "permissions": [
+    "ui.action",
+    "ui.contextMenu",
+    "ui.contextSelection",
+    "plugin.settings",
+    "network.declared"
+  ],
+  "storageQuotaBytes": 0,
+  "trust": "first-party",
+  "version": "1.0.0"
+}

@@ -1,0 +1,82 @@
+{
+  "apiVersion": 1,
+  "author": "Osler",
+  "contributes": {
+    "actions": [
+      {
+        "id": "osler.voice-dictation.open",
+        "kind": "widget",
+        "label": {
+          "ar": "الإملاء الصوتي",
+          "en": "Voice dictation"
+        },
+        "slot": "settings.sections",
+        "target": "voice-dictation"
+      }
+    ],
+    "dashboardCards": [],
+    "exporters": [],
+    "pages": [],
+    "quizThemes": [],
+    "searchItems": [],
+    "settings": [
+      {
+        "default": "ar-EG",
+        "key": "language",
+        "label": {
+          "ar": "لغة الإملاء",
+          "en": "Dictation language"
+        },
+        "options": [
+          {
+            "label": {
+              "ar": "العربية (مصري)",
+              "en": "Arabic (Egyptian)"
+            },
+            "value": "ar-EG"
+          },
+          {
+            "label": {
+              "ar": "العربية (فصحى)",
+              "en": "Arabic (standard)"
+            },
+            "value": "ar"
+          },
+          {
+            "label": {
+              "ar": "الإنجليزية",
+              "en": "English"
+            },
+            "value": "en"
+          }
+        ],
+        "type": "select"
+      }
+    ],
+    "webhookEvents": []
+  },
+  "description": {
+    "ar": "املي إجاباتك المكتوبة بصوتك، والتعرف بيحصل على جهازك بـ tinyASR. مفيش حاجة بتتحمل لحد ما تثبّتها وتدوس الميكروفون؛ نموذج الكلام (حوالي 31 ميجا) بينزل مرة واحدة أول استخدام وبيتخزن. الصوت ما بيطلعش من جهازك أبدًا.",
+    "en": "Dictate written answers by voice, recognised on your device with tinyASR. Nothing loads until you install it and tap the microphone; the speech model (about 31 MB) downloads once on first use and is cached. Audio never leaves your device."
+  },
+  "id": "osler.voice-dictation",
+  "license": "AGPL-3.0",
+  "name": {
+    "ar": "الإملاء الصوتي (tinyASR)",
+    "en": "Voice dictation (tinyASR)"
+  },
+  "networkDomains": [
+    "dkaraush.github.io"
+  ],
+  "offline": {
+    "mode": "cache"
+  },
+  "permissions": [
+    "ui.action",
+    "plugin.settings",
+    "network.declared"
+  ],
+  "storageQuotaBytes": 0,
+  "trust": "first-party",
+  "version": "1.0.0"
+}
