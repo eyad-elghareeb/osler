@@ -22,6 +22,7 @@ import notionLibraryManifest from "../../../plugins/notion-library/manifest.json
 import googleTranslateManifest from "../../../plugins/google-translate/manifest.json";
 import voiceDictationManifest from "../../../plugins/voice-dictation/manifest.json";
 import spotlightManifest from "../../../plugins/spotlight/manifest.json";
+import upsilonManifest from "../../../plugins/upsilon/manifest.json";
 
 export const PLUGIN_API_VERSION = 1;
 export const OFFICIAL_PLUGIN_SOURCE_ID = "official";
@@ -88,6 +89,9 @@ export const HOST_WIDGET_SLOTS = {
   "google-translate": ["context.menu", "settings.sections"],
   "voice-dictation": ["settings.sections"],
   spotlight: ["floating.widgets", "settings.sections"],
+  // The graphing calculator opens from its floating widget, the
+  // content context menu and its settings card — same host surface.
+  upsilon: ["floating.widgets", "context.menu", "settings.sections"],
 } as const;
 export type HostWidgetTarget = keyof typeof HOST_WIDGET_SLOTS;
 export type PluginSlot = (typeof PLUGIN_SLOTS)[number];
@@ -1366,6 +1370,7 @@ const OFFICIAL_MANIFESTS_RAW = [
   googleTranslateManifest,
   voiceDictationManifest,
   spotlightManifest,
+  upsilonManifest,
 ] as unknown as PluginManifest[];
 
 /**

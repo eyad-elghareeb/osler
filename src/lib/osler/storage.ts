@@ -612,6 +612,12 @@ async function deleteEntireDatabase(): Promise<void> {
   // The calculator firmware lives in its own database (never synced);
   // a full local reset deletes it too.
   await new Promise<void>((resolve) => {
+    const req = indexedDB.deleteDatabase("osler-upsilon-simulator");
+    req.onsuccess = () => resolve();
+    req.onerror = () => resolve();
+    req.onblocked = () => resolve();
+  });
+  await new Promise<void>((resolve) => {
     const req = indexedDB.deleteDatabase("osler-calculator-firmware");
     req.onsuccess = () => resolve();
     req.onerror = () => resolve();

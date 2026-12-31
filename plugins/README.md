@@ -22,6 +22,7 @@ plugins/
   google-translate/    official: osler.google-translate (off by default)
   voice-dictation/     official: osler.voice-dictation (off by default)
   spotlight/           official: osler.spotlight (off by default)
+  upsilon/             official: osler.upsilon (off by default, student-supplied simulator)
   sample/              copyable community example (every surface)
   <your-plugin>/       yours: `npm run plugin:init -- <your-plugin>`
 ```
@@ -115,14 +116,14 @@ bypass:
 - `osler.*` ids are reserved: external sources and local ZIPs cannot
   claim them, and their trust is forced to `community`.
 - Host widgets (`kind: "widget"` — pomodoro, excalidraw, calculator,
-  urworld, notion-library, google-translate, voice-dictation, spotlight)
+  urworld, notion-library, google-translate, voice-dictation, spotlight, upsilon)
   are Osler's own UI, so only `osler.*` manifests may declare them,
   each in its fixed slot (`HOST_WIDGET_SLOTS`). A community plugin
   gets every declarative surface instead (pages, actions, search,
   context menu, dashboard, navigation, quiz theme, progress,
   webhooks, settings, data).
 - A few host endpoints/UI sections exist for a specific official
-  surface (Anki content export, calculator firmware settings,
+  surface (Anki content export, calculator firmware settings, upsilon simulator settings,
   excalidraw drawing data) and are gated on that plugin being
   installed + effective-enabled, like any permission check.
 

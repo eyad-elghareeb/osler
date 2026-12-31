@@ -46,6 +46,7 @@ import { PageHeader, StaleTreeBanner } from "./ui-primitives";
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { localizedText, usePluginSurfaces } from "@plugins/_host/surfaces";
 import { CALCULATOR_PLUGIN_ID } from "@plugins/calculator/src/calculator";
+import { UPSILON_PLUGIN_ID } from "@plugins/upsilon/src/upsilon";
 import { haptic } from "@/lib/osler/native";
 
 interface LearnProps {
@@ -335,7 +336,7 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
           {pluginSurfaces.navigationPages.map((page) => {
             // Official plugins with a host surface get their own icon;
             // declarative community pages keep the generic Blocks.
-            const PageIcon = page.pluginId === CALCULATOR_PLUGIN_ID ? Calculator : Blocks;
+            const PageIcon = page.pluginId === CALCULATOR_PLUGIN_ID || page.pluginId === UPSILON_PLUGIN_ID ? Calculator : Blocks;
             return (
               <Motion.button
                 key={`${page.pluginId}:${page.pageId}`}
