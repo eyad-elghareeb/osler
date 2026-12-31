@@ -1178,7 +1178,7 @@ export const storage = {
    * show an empty screen now and put the progress back on the next reload,
    * with the user already told it was gone.
    */
-  async purgeAll(): Promise<void> {
+  async clearAll(): Promise<void> {
     const targetKeys: string[] = [];
     for (const [k, v] of memoryCache) {
       if (k.startsWith("progress:") && !(v as QuestionRecord).deletedAt) {
@@ -2646,7 +2646,7 @@ export const flashcardReview = {
     dispatchChange("osler-flashcard-changed");
   },
 
-  async purgeAll() {
+  async clearAll() {
     // Tombstone every record (same semantics as clearDeck) so a full reset
     // propagates to every synced device instead of being resurrected by pulls.
     // Each tombstone steps past its own card (see stampPast).
