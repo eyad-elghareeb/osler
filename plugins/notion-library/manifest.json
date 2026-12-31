@@ -1,0 +1,50 @@
+{
+  "apiVersion": 1,
+  "author": "Osler",
+  "contributes": {
+    "actions": [
+      {
+        "id": "osler.notion-library.open",
+        "kind": "widget",
+        "label": {
+          "ar": "مكتبة Notion",
+          "en": "Notion library"
+        },
+        "slot": "settings.sections",
+        "target": "notion-library"
+      }
+    ],
+    "dashboardCards": [],
+    "exporters": [],
+    "pages": [],
+    "quizThemes": [],
+    "searchItems": [],
+    "settings": [],
+    "webhookEvents": []
+  },
+  "description": {
+    "ar": "اربط صفحات Notion المنشورة بتاعتك واقرأها كمقالات جوه المكتبة. مقفولة لحد ما تثبّتها، ولينكاتك بتتخزن بس في بيانات الـ plugin بتاعة حسابك.",
+    "en": "Link your published Notion pages and read them as articles inside the Library. Off until you install it; your links are stored only in your account's plugin data."
+  },
+  "id": "osler.notion-library",
+  "license": "AGPL-3.0",
+  "name": {
+    "ar": "مكتبة Notion",
+    "en": "Notion library"
+  },
+  "networkDomains": [
+    "notion.so"
+  ],
+  "offline": {
+    "mode": "online-only"
+  },
+  "permissions": [
+    "ui.action",
+    "plugin.data",
+    "plugin.settings",
+    "network.declared"
+  ],
+  "storageQuotaBytes": 262144,
+  "trust": "first-party",
+  "version": "1.0.0"
+}

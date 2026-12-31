@@ -56,7 +56,18 @@ focus timer), `osler.excalidraw` (drawing pages in Notes) and
 `osler.calculator` (scientific calculator running the student's own
 fx-991ES PLUS firmware in a same-origin WASM emulator core; the firmware
 file is supplied by the student, stored only in their browser's
-IndexedDB, never uploaded, and deleted on uninstall), built
+IndexedDB, never uploaded, and deleted on uninstall), plus four
+off-by-default official plugins a student installs from the Settings
+marketplace only if wanted — `osler.notion-library` (published Notion
+pages read as Library articles; links in plugin data, article framed
+from `*.notion.site`), `osler.google-translate` (context-menu
+translation via Google's free endpoint; the selection is sent only on
+a confirmed tap and the item hides under copy protection),
+`osler.voice-dictation` (on-device tinyASR dictation in written-answer
+fields; engine/WASM/model load lazily on first microphone tap, model
+cached after one download, audio never leaves the device) and
+`osler.spotlight` (floating Spotlight-style search bar over the global
+index + quick actions, lazy on open) — built
 into the Worker
 (`osler://official-plugins`); there is no external official source.
 

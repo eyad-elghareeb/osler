@@ -68,7 +68,7 @@ interface GlobalSearchPanelProps {
   /** Optional: autofocus the input on mount. */
   autoFocus?: boolean;
   /** Optional: render with extra padding (used inside mobile sheet). */
-  variant?: "popover" | "sheet";
+  variant?: "popover" | "sheet" | "spotlight";
   /** Keystrokes typed while the panel chunk was still loading (AppShell
    *  buffers them); they seed — and keep seeding until the input takes
    *  focus — so opening search and typing immediately loses nothing. */
@@ -431,8 +431,9 @@ export function GlobalSearchPanel({
   );
 
   const placeholderKey = (VIEW_PLACEHOLDER_KEY[view ?? "dashboard"] ?? "search.globalPlaceholder") as StringKey;
-  const placeholder = t(placeholderKey);
   const isSheet = variant === "sheet";
+  const isSpotlight = variant === "spotlight";
+  const placeholder = isSpotlight ? t("spotlight.placeholder") : t(placeholderKey);
   const padCls = isSheet ? "p-4" : "p-3";
 
   let runningIdx = -1; // flat index as we render groups
@@ -469,7 +470,7 @@ export function GlobalSearchPanel({
             spellCheck={false}
             className={cn(
               "flex-1 bg-transparent outline-none placeholder:text-muted-foreground min-w-0",
-              isSheet ? "text-base" : "text-base lg:text-sm",
+              isSpotlight ? "text-lg py-2" : isSheet ? "text-base" : "text-base lg:text-sm",
             )}
           />
           {query || kindFilter ? (
@@ -545,7 +546,7 @@ export function GlobalSearchPanel({
             {/* The keyboard shortcut is a desktop affordance; the phone
                 sheet is opened by tapping the search pill, so the Ctrl+K
                 tip there only teaches a gesture the device cannot make. */}
-            {!isSheet && (
+            {!isSheet && !isSpotlight && (
               <p className="text-xs text-muted-foreground px-2">{t("search.globalHint")}</p>
             )}
             {recent.length > 0 && (
@@ -600,6 +601,28 @@ export function GlobalSearchPanel({
                       </div>
                     );
                   })}
+                </div>
+              </div>
+            )}
+            {isSpotlight && index && (
+              <div>
+                <div className="text-2xs uppercase tracking-wider text-muted-foreground font-medium px-2 mb-2">
+                  {t("spotlight.quickActions")}
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {index.filter((r) => r.kind === "nav").map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => { haptic("selection"); handleSelect(r); }}
+                      className="flex items-center gap-2.5 px-3 py-3 rounded-xl border border-border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors text-sm font-medium"
+                    >
+                      <span className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                        <ArrowRight className="size-4 rtl:-scale-x-100" />
+                      </span>
+                      <span className="truncate">{localiseResultTitle(r, t, lang)}</span>
+                    </button>
+                  ))}
                 </div>
               </div>
             )}

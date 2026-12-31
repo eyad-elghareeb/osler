@@ -161,9 +161,13 @@ export function validateManifest(m) {
           excalidraw: ["notes.actions"],
           calculator: ["floating.widgets", "context.menu", "settings.sections"],
           urworld: ["question.actions"],
+          "notion-library": ["settings.sections"],
+          "google-translate": ["context.menu", "settings.sections"],
+          "voice-dictation": ["settings.sections"],
+          spotlight: ["floating.widgets", "settings.sections"],
         };
         if (!Object.prototype.hasOwnProperty.call(hostSlots, target)) {
-          errors.push(`contributes.actions[${i}].target must name a host widget (pomodoro, excalidraw, calculator, urworld)`);
+          errors.push(`contributes.actions[${i}].target must name a host widget (${Object.keys(hostSlots).join(", ")})`);
         } else if (!hostSlots[target].includes(entry.slot)) {
           errors.push(`contributes.actions[${i}] is the ${target} host widget and must use the ${hostSlots[target].join(" or ")} slot`);
         }

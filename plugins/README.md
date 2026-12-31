@@ -19,6 +19,10 @@ plugins/
   urworld/             official: osler.urworld (default-installed player)
   nbme/                official: osler.nbme (default-installed theme)
   study-tracker/       official: osler.study-tracker (default-installed)
+  notion-library/      official: osler.notion-library (off by default)
+  google-translate/    official: osler.google-translate (off by default)
+  voice-dictation/     official: osler.voice-dictation (off by default)
+  spotlight/           official: osler.spotlight (off by default)
   sample/              copyable community example (every surface)
   <your-plugin>/       yours: `npm run plugin:init -- <your-plugin>`
 ```
@@ -111,7 +115,8 @@ bypass:
 
 - `osler.*` ids are reserved: external sources and local ZIPs cannot
   claim them, and their trust is forced to `community`.
-- Host widgets (`kind: "widget"` — pomodoro, excalidraw, calculator)
+- Host widgets (`kind: "widget"` — pomodoro, excalidraw, calculator,
+  urworld, notion-library, google-translate, voice-dictation, spotlight)
   are Osler's own UI, so only `osler.*` manifests may declare them,
   each in its fixed slot (`HOST_WIDGET_SLOTS`). A community plugin
   gets every declarative surface instead (pages, actions, search,

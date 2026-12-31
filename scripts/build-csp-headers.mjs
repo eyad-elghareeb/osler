@@ -78,6 +78,10 @@ export function buildCspPolicy({ apiUrl = "", invidiousHost = "", imageHosts = [
     "https://www.youtube.com",
     "https://www.youtube-nocookie.com",
     "https://challenges.cloudflare.com",
+    // Published Notion pages embedded as Library articles (official
+    // Notion plugin, off by default). Embed URLs only; the student's
+    // own workspace subdomain.
+    "https://*.notion.site",
     ...(invidious ? [invidious] : []),
   ];
 
@@ -98,10 +102,20 @@ export function buildCspPolicy({ apiUrl = "", invidiousHost = "", imageHosts = [
       // AnkiConnect on the student's own device (official Anki plugin).
       // Exactly this loopback origin+port — no other local service.
       "http://127.0.0.1:8765",
+      // Google Translate plugin (off by default): the selection is sent
+      // only on an explicit, confirmed menu tap.
+      "https://translate.googleapis.com",
+      // Voice-dictation plugin (off by default): the tinyASR speech
+      // model downloads once from the project site, then is cached;
+      // recognition itself is on-device.
+      "https://dkaraush.github.io",
     ].join(" ")}`,
     `media-src 'self' blob: ${workerAssets.join(" ")}`,
     `frame-src ${frame.join(" ")}`,
-    "worker-src 'self'",
+    // The dictation engine runs its recognition worker from a Blob URL
+    // (created only after install + microphone tap); no remote worker
+    // script is ever loaded.
+    "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -128,7 +142,8 @@ const EXPLAINER = `# ── Content-Security-Policy (generated; see scripts/buil
 #
 # Why the allowances are what they are:
 #  · script-src has NO 'unsafe-eval'. 'wasm-unsafe-eval' is there for the
-#    official scientific calculator's emulator core; the keyword is not
+#    official scientific calculator's emulator core and the voice-
+#    dictation plugin's tinyASR core; the keyword is not
 #    origin-scoped, but it enables no eval or remote JS. The search
 #    kernel runs in the Worker and the PDF reader is pdf.js. Nothing in src/ builds a function from a
 #    string; several dependencies ship the Function("return this") globalThis

@@ -136,6 +136,7 @@ export function PluginsSettingsSection() {
   const [localError, setLocalError] = React.useState<string | null>(null);
   const [localBusy, setLocalBusy] = React.useState(false);
   const [modalPluginId, setModalPluginId] = React.useState<string | null>(null);
+  const [detailEntry, setDetailEntry] = React.useState<CatalogEntry | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // Release-to-review, never release-to-install: parse locally, preview on
@@ -354,11 +355,19 @@ export function PluginsSettingsSection() {
         <p className="text-xs text-muted-foreground">{t("plugins.disableHint")}</p>
         {!state?.installs.length ? (
           <p className="text-sm text-muted-foreground">{t("plugins.noInstalled")}</p>
-        ) : state.installs.map((install) => (
+        ) : (
+        <div className="grid gap-2 sm:grid-cols-2">
+        {state.installs.map((install) => (
           <React.Fragment key={install.id}>
-          <Card className="flex flex-row items-center gap-3 p-3">
+          <Card
+            className="flex cursor-pointer flex-row items-center gap-3 p-3 transition-colors hover:border-primary/40 hover:shadow-e2"
+            onClick={() => { haptic("light"); setModalPluginId(install.pluginId); }}
+          >
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <Blocks className="size-4" />
+            </span>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-semibold">
+              <div dir="auto" className="truncate text-sm font-semibold">
                 {install.manifest ? localized(install.manifest.name, lang) : install.pluginId}
               </div>
               <div className="truncate text-xs text-muted-foreground">
@@ -368,13 +377,19 @@ export function PluginsSettingsSection() {
                 {install.revoked ? ` · ${t("plugins.revoked")}` : ""}
               </div>
             </div>
-            <Switch
-              checked={install.enabled}
-              aria-label={t("plugins.enable")}
-              onCheckedChange={(enabled) => void act(`toggle-${install.pluginId}`, () => setPluginEnabled(install.pluginId, enabled))}
-            />
-            <Button size="sm" variant="outline" className="shrink-0" onClick={() => { haptic("light"); setModalPluginId(install.pluginId); }}>
-              <Settings2 className="size-4" /> {t("plugins.openSettings")}
+            <span onClick={(event) => event.stopPropagation()}>
+              <Switch
+                checked={install.enabled}
+                aria-label={t("plugins.enable")}
+                onCheckedChange={(enabled) => void act(`toggle-${install.pluginId}`, () => setPluginEnabled(install.pluginId, enabled))}
+              />
+            </span>
+            <Button
+              size="iconSm" variant="ghost" className="shrink-0"
+              aria-label={t("plugins.openSettings")}
+              onClick={(event) => { event.stopPropagation(); haptic("light"); setModalPluginId(install.pluginId); }}
+            >
+              <Settings2 className="size-4" />
             </Button>
           </Card>
           <Dialog open={modalPluginId === install.pluginId}
@@ -520,12 +535,15 @@ export function PluginsSettingsSection() {
           </Dialog>
           </React.Fragment>
         ))}
+        </div>
+        )}
       </section>
 
       {/* Sources + catalog */}
       {state?.enabled ? (
         <section className="space-y-3">
-          <SectionHeading icon={Download}>{t("plugins.available")}</SectionHeading>
+          <SectionHeading icon={Download}>{t("plugins.marketplace")}</SectionHeading>
+          <p className="text-xs text-muted-foreground">{t("plugins.marketplaceHint")}</p>
           <Card className="space-y-3 p-4">
             <div className="text-sm font-semibold">{t("plugins.sources")}</div>
             <div className="flex flex-wrap gap-2">
@@ -580,35 +598,150 @@ export function PluginsSettingsSection() {
 
           {!catalog.length ? (
             <p className="text-sm text-muted-foreground">{t("plugins.noAvailable")}</p>
-          ) : catalog.map((entry) => (
-            <Card key={`${entry.sourceId}:${entry.pluginId}`} className="space-y-2 p-4">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <div className="font-semibold">{localized(entry.manifest.name, lang)}</div>
-                  <div className="text-sm text-muted-foreground">{localized(entry.manifest.description, lang)}</div>
-                  <div className="mt-1 text-xs text-muted-foreground">
-                    {t("plugins.version", { version: entry.version })} · {t("plugins.by", { author: entry.manifest.author })} · {t("plugins.trust")}: {t(`plugins.trust.${entry.manifest.trust}` as never)} · {t("plugins.license")}: {entry.manifest.license}
-                  </div>
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2">
+              {catalog.map((entry) => {
+                const isInstalled = installedIds.has(entry.pluginId)
+                  && (state?.installs.find((i) => i.pluginId === entry.pluginId)?.sourceId ?? entry.sourceId) === entry.sourceId;
+                return (
+                  <Card
+                    key={`${entry.sourceId}:${entry.pluginId}`}
+                    className="flex cursor-pointer flex-col gap-2 p-3 transition-colors hover:border-primary/40 hover:shadow-e2"
+                    onClick={() => { haptic("light"); setDetailEntry(entry); }}
+                  >
+                    <div className="flex items-start gap-3">
+                      <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                        <Blocks className="size-4" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div dir="auto" className="truncate text-sm font-semibold">
+                          {localized(entry.manifest.name, lang)}
+                        </div>
+                        <div className="truncate text-xs text-muted-foreground">
+                          {t("plugins.version", { version: entry.version })} · {t(`plugins.trust.${entry.manifest.trust}` as never)}
+                        </div>
+                      </div>
+                      {isInstalled ? (
+                        <Badge variant="secondary"><CheckCircle2 className="size-3" /> {t("plugins.installedBadge")}</Badge>
+                      ) : (
+                        <Button
+                          size="sm" className="shrink-0"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            haptic("light"); setCarryoverOk(false); setProgressWriteOk(false);
+                            void previewPlugin(entry.sourceId, entry.pluginId)
+                              .then((fresh) => setConsent(fresh))
+                              .catch(() => setConsent(entry));
+                          }}
+                        >
+                          {installedIds.has(entry.pluginId) ? t("plugins.reinstall") : t("plugins.install")}
+                        </Button>
+                      )}
+                    </div>
+                    <p dir="auto" className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                      {localized(entry.manifest.description, lang)}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Badge variant="outline">
+                        {entry.manifest.defaultInstalled ? t("plugins.defaultOn") : t("plugins.offByDefault")}
+                      </Badge>
+                      <Badge variant="outline">
+                        {t("plugins.permissions")}: {entry.manifest.permissions.length}
+                      </Badge>
+                      {entry.manifest.networkDomains.length ? (
+                        <Badge variant="outline" dir="ltr">{entry.manifest.networkDomains.join(", ")}</Badge>
+                      ) : null}
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      <Dialog open={!!detailEntry} onOpenChange={(open) => { if (!open) setDetailEntry(null); }}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+          {detailEntry ? (
+            <>
+              <DialogHeader>
+                <DialogTitle dir="auto">{localized(detailEntry.manifest.name, lang)}</DialogTitle>
+                <DialogDescription>
+                  {t("plugins.version", { version: detailEntry.version })} · {t("plugins.by", { author: detailEntry.manifest.author })} · {t(`plugins.trust.${detailEntry.manifest.trust}` as never)}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-4 text-sm">
+                <p dir="auto" className="leading-relaxed text-muted-foreground">
+                  {localized(detailEntry.manifest.description, lang)}
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  <Badge variant="outline">
+                    {detailEntry.manifest.defaultInstalled ? t("plugins.defaultOn") : t("plugins.offByDefault")}
+                  </Badge>
+                  <Badge variant="outline">{t("plugins.license")}: {detailEntry.manifest.license}</Badge>
+                  <Badge variant="outline">{t("plugins.offline")}: {detailEntry.manifest.offline.mode}</Badge>
                 </div>
-                {installedIds.has(entry.pluginId)
-                  && (state?.installs.find((i) => i.pluginId === entry.pluginId)?.sourceId ?? entry.sourceId) === entry.sourceId ? (
-                  <Badge variant="secondary"><CheckCircle2 className="size-3" /> {t("plugins.installedBadge")}</Badge>
+                <div>
+                  <div className="font-semibold">{t("plugins.permissions")}</div>
+                  <PermissionList permissions={detailEntry.manifest.permissions} t={t as never} />
+                </div>
+                <div>
+                  <div className="font-semibold">{t("plugins.networkDomains")}</div>
+                  <p className="mt-1 text-muted-foreground" dir="ltr">
+                    {detailEntry.manifest.networkDomains.length
+                      ? detailEntry.manifest.networkDomains.join(", ")
+                      : t("plugins.noNetwork")}
+                  </p>
+                </div>
+                {detailEntry.manifest.contributes.actions.length ? (
+                  <div>
+                    <div className="font-semibold">{t("plugins.actions")}</div>
+                    <ul className="mt-1 space-y-1">
+                      {detailEntry.manifest.contributes.actions.map((a) => (
+                        <li key={a.id} className="flex flex-wrap items-center gap-1.5">
+                          <span dir="auto">{localized(a.label, lang)}</span>
+                          <Badge variant="outline">{a.slot}</Badge>
+                          {DECLARED_ONLY_SLOTS.has(a.slot) ? (
+                            <Badge variant="secondary">{t("plugins.declaredOnly")}</Badge>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {detailEntry.manifest.contributes.settings.length ? (
+                  <div>
+                    <span className="font-semibold">{t("plugins.settings")}: </span>
+                    <span className="text-muted-foreground">
+                      {detailEntry.manifest.contributes.settings.map((f) => localized(f.label, lang)).join(", ")}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+              <DialogFooter>
+                <Button variant="ghost" onClick={() => setDetailEntry(null)}>{t("plugins.cancel")}</Button>
+                {installedIds.has(detailEntry.pluginId)
+                  && (state?.installs.find((i) => i.pluginId === detailEntry.pluginId)?.sourceId ?? detailEntry.sourceId) === detailEntry.sourceId ? (
+                  <Button onClick={() => { setDetailEntry(null); setModalPluginId(detailEntry.pluginId); }}>
+                    {t("plugins.openSettings")}
+                  </Button>
                 ) : (
-                  <Button size="sm" onClick={() => {
+                  <Button onClick={() => {
+                    const entry = detailEntry;
+                    setDetailEntry(null);
                     haptic("light"); setCarryoverOk(false); setProgressWriteOk(false);
                     void previewPlugin(entry.sourceId, entry.pluginId)
                       .then((fresh) => setConsent(fresh))
                       .catch(() => setConsent(entry));
                   }}>
-                    {installedIds.has(entry.pluginId) ? t("plugins.reinstall") : t("plugins.install")}
+                    {installedIds.has(detailEntry.pluginId) ? t("plugins.reinstall") : t("plugins.install")}
                   </Button>
                 )}
-              </div>
-              <PermissionList permissions={entry.manifest.permissions} t={t as never} />
-            </Card>
-          ))}
-        </section>
-      ) : null}
+              </DialogFooter>
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!consent} onOpenChange={(open) => { if (!open) setConsent(null); }}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
@@ -852,6 +985,25 @@ function InstalledPlugin(props: {
         <Switch checked={install.enabled} onCheckedChange={props.onToggle} aria-label={t("plugins.enable")} />
       </div>
       <PermissionList permissions={install.permissions} t={t as never} />
+      {install.pluginId === "osler.notion-library" ? (
+        <div className="space-y-2 rounded-lg bg-muted/40 p-3 text-sm">
+          <p className="text-muted-foreground">{t("notionLib.settingsHint")}</p>
+          <details>
+            <summary className="cursor-pointer font-medium">{t("notionLib.howTitle")}</summary>
+            <ol className="mt-2 space-y-1.5 text-muted-foreground">
+              <li>{t("notionLib.how1")}</li>
+              <li>{t("notionLib.how2")}</li>
+              <li>{t("notionLib.how3")}</li>
+              <li>{t("notionLib.how4")}</li>
+            </ol>
+          </details>
+        </div>
+      ) : null}
+      {install.pluginId === "osler.voice-dictation" ? (
+        <p className="rounded-lg bg-muted/40 p-3 text-sm text-muted-foreground">
+          {t("dictation.settingsHint")}
+        </p>
+      ) : null}
 
       {surfaceRows.length ? (
         <div className="space-y-2">

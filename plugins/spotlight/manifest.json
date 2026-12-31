@@ -1,0 +1,56 @@
+{
+  "apiVersion": 1,
+  "author": "Osler",
+  "contributes": {
+    "actions": [
+      {
+        "id": "osler.spotlight.open",
+        "kind": "widget",
+        "label": {
+          "ar": "بحث Spotlight",
+          "en": "Spotlight search"
+        },
+        "slot": "floating.widgets",
+        "target": "spotlight"
+      },
+      {
+        "id": "osler.spotlight.settings",
+        "kind": "widget",
+        "label": {
+          "ar": "بحث Spotlight",
+          "en": "Spotlight search"
+        },
+        "slot": "settings.sections",
+        "target": "spotlight"
+      }
+    ],
+    "dashboardCards": [],
+    "exporters": [],
+    "pages": [],
+    "quizThemes": [],
+    "searchItems": [],
+    "settings": [],
+    "webhookEvents": []
+  },
+  "description": {
+    "ar": "شريط بحث عائم بشكل Spotlight فوق كل حاجة: فهرس Osler كله مع إجراءات سريعة، بيفتح بـ Ctrl/⌘+K. مقفول لحد ما تثبّته، وبيتحمل بس لما يفتح.",
+    "en": "A floating Spotlight-style search bar above everything: the full Osler index plus quick actions, opened with Ctrl/⌘+K. Off until you install it; it loads lazily only when opened."
+  },
+  "id": "osler.spotlight",
+  "license": "AGPL-3.0",
+  "name": {
+    "ar": "بحث Spotlight",
+    "en": "Spotlight search"
+  },
+  "networkDomains": [],
+  "offline": {
+    "mode": "cache"
+  },
+  "permissions": [
+    "ui.action",
+    "plugin.settings"
+  ],
+  "storageQuotaBytes": 0,
+  "trust": "first-party",
+  "version": "1.0.0"
+}

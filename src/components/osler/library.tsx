@@ -30,7 +30,8 @@ import {
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { resilientImport } from "@/lib/osler/dynamic-import";
-import { withChunkBoundary } from "@/components/osler/lazy-tools";
+import { withChunkBoundary, NotionLibrarySection } from "@/components/osler/lazy-tools";
+import { usePluginSurfaces } from "@plugins/_host/surfaces";
 import {
   clearArticlesCache,
   loadArticleTree,
@@ -893,6 +894,12 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
       ))}
     </section>
   ) : null;
+  // Notion articles (official plugin, off by default): the section
+  // chunk loads only for students who installed + enabled it.
+  const pluginSurfaces = usePluginSurfaces();
+  const notionSection = pluginSurfaces.enabledPluginIds?.includes("osler.notion-library")
+    ? <NotionLibrarySection />
+    : null;
   const notesPanel = (
     <NotesPanel open={notesOpen} boundaryOpen={notesOpen} onClose={() => setNotesOpen(false)} variant="sidebar" />
   );
@@ -929,6 +936,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
           onOpenArticle={openArticleByFile}
           onToggleBookmark={toggleBookmark}
           resumeStrip={resumeStrip}
+          notionSection={notionSection}
           staleBanner={staleBanner}
         />
       }
@@ -1213,9 +1221,12 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
           />
         ) : (
           <>
-            {resumeStrip && (
-              <div className="shrink-0 px-4 pt-4 md:px-6">
-                <div className="mx-auto w-full max-w-3xl">{resumeStrip}</div>
+            {(resumeStrip || notionSection) && (
+              <div className="shrink-0 space-y-4 px-4 pt-4 md:px-6">
+                <div className="mx-auto w-full max-w-3xl space-y-4">
+                  {resumeStrip}
+                  {notionSection}
+                </div>
               </div>
             )}
             <EmptyState
@@ -1262,6 +1273,7 @@ function MobileHub({
   onOpenArticle,
   onToggleBookmark,
   resumeStrip,
+  notionSection,
   staleBanner,
 }: {
   tree: ContentTreeNode[];
@@ -1276,6 +1288,8 @@ function MobileHub({
   /** Next-action strip for the last-read book, built by the host (it owns
    *  the positions join); rendered last, under the catalogue, on All. */
   resumeStrip?: React.ReactNode;
+  /** Notion articles section (plugin-gated by the host), under Continue. */
+  notionSection?: React.ReactNode;
   /** Stale-list notice built by the host, rendered above the catalogue. */
   staleBanner?: React.ReactNode;
 }) {
@@ -1342,6 +1356,7 @@ function MobileHub({
       <div className="px-4 pt-3 pb-4" data-walkthrough="library-tree">
         {staleBanner ? <div className="mb-3">{staleBanner}</div> : null}
         {filter === "all" && resumeStrip && <div className="mb-4">{resumeStrip}</div>}
+        {filter === "all" && notionSection && <div className="mb-4">{notionSection}</div>}
         {filter === "bookmarked" ? (
           bookmarkedArticles.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center">

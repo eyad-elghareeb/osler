@@ -213,7 +213,11 @@ export async function runSurfaceAction(
   }, confirm);
   if (result?.kind === "widget" && typeof result.target === "string") {
     if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent(HOST_WIDGET_OPEN_EVENT, { detail: result.target }));
+      window.dispatchEvent(new CustomEvent(HOST_WIDGET_OPEN_EVENT, {
+        detail: options.selection
+          ? { target: result.target, selection: options.selection }
+          : result.target,
+      }));
     }
     return { kind: "widget", target: result.target };
   }
