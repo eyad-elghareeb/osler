@@ -287,7 +287,7 @@ export function GlobalSearchPanel({
     // A browse chip is an explicit kind choice — sub-view filters would drop
     // that kind on pages like Library and make the chip appear broken.
     return kindFilter ? scoped : filterByView(scoped, view);
-  }, [index, query, view, kindFilter, remote, localHits, pluginSurfaces.searchItems, lang]);
+  }, [index, query, view, kindFilter, remote, localHits, pluginSurfaces, lang]);
 
   const grouped = React.useMemo(() => groupResults(results), [results]);
   // Browse collects only the first page; count the rest so the overflow

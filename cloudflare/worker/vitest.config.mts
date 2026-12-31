@@ -34,7 +34,10 @@ export default defineConfig({
     }),
   ],
   resolve: {
-    alias: { "@": resolve(here, "../../src") },
+    alias: [
+      { find: /^@plugins\//, replacement: `${resolve(here, "../../plugins")}/` },
+      { find: /^@\//, replacement: `${resolve(here, "../../src")}/` },
+    ],
   },
   test: {
     include: ["src/__tests__/**/*.test.ts"],
