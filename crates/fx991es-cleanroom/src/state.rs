@@ -1288,7 +1288,7 @@ impl Calc {
         // Syntax ERROR (in COMP, = belongs to a SOLVE equation,
         // which SHIFT+CALC starts, not the = key).
         if text.chars().any(|c| "=≠<>≤≥".contains(c)) {
-            if self.mode != Mode::Verify {
+            if !self.verify {
                 self.screen = Screen::Error("Syntax ERROR".into());
                 return;
             }
@@ -1309,7 +1309,7 @@ impl Calc {
             }
             return;
         }
-        if self.mode == Mode::Verify {
+        if self.verify {
             // Nothing to verify without a relational operator.
             self.screen = Screen::Error("Syntax ERROR".into());
             return;
@@ -2050,6 +2050,7 @@ impl Calc {
         }
         self.stat_return_editor = false;
         self.mode = mode;
+        self.verify = mode == Mode::Verify;
         self.expr.clear(); self.cursor = 0; self.overwrite = false;
         self.exited.clear(); self.hist_pos = None; self.clear_result();
         self.screen = Screen::Expr;
