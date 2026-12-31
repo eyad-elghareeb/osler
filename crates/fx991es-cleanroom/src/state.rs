@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use crate::basen::{self, Base};
 use crate::eval::*;
 use crate::ineq_dist::{binomial_cd, binomial_pd, inverse_normal, normal_cd, normal_pd,
@@ -23,7 +25,7 @@ enum Screen {
     Error(String),
 }
 #[derive(Clone, Debug, PartialEq)]
-enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupTable, SetupFix, SetupSci, SetupNorm, SetupCmplx, CmplxMenu, Clr, Const, Conv, StatType, StatMenu, StatSum, StatVar, StatReg, StatMinMax, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType }
+enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupTable, SetupFix, SetupSci, SetupNorm, SetupCmplx, CmplxMenu, Clr, Const, Conv, StatType, StatMenu, StatSum, StatVar, StatReg, StatMinMax, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType, VerifyOp }
 /// Which form of the current result is on display; S⇔D cycles through
 /// the forms that exist for the value (exact, recurring, decimal).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -124,7 +126,9 @@ pub struct Calc {
     dist_vals: Vec<f64>,
     pending_solve: Option<String>,
     pending_calc: Option<String>,
-    verify: bool,
+    /// Ran#/RanInt# sequence state. AC and mode changes leave it
+    /// alone; `reset` (CLR All, a fresh calculator) reseeds it.
+    rng: Cell<u64>,
 }
 
 impl Default for Calc { fn default() -> Self { Self::new() } }
@@ -149,7 +153,7 @@ impl Calc {
             table_func: String::new(), table_func_g: String::new(), table_two: false, table_range: [1.0, 5.0, 1.0],
             ineq_degree: 2, ineq_rel: Rel::Gt, ineq_coeffs: Vec::new(),
             dist_kind: 1, dist_vals: Vec::new(),
-            base: 10, base_prefix: false, pending_solve: None, pending_calc: None, verify: false,
+            base: 10, base_prefix: false, pending_solve: None, pending_calc: None, rng: Cell::new(RNG_SEED),
         }
     }
     pub fn reset(&mut self) { *self = Self::new(); }
@@ -301,7 +305,37 @@ impl Calc {
         if self.decimal_only || !matches!(self.result, Some(Value::Scalar(_))) {
             return;
         }
-        let Some(exact) = evaluate_exact_complex(&self.last_expr, self.angle) else { return };
+        let Some(exact) = evaluate_exact_complex(&self.last_expr, self.angle) else {
+            // Ran# has no exact expression form, but the manual
+            // shows its 3-digit value as a fraction in Natural
+            // Display (0.459 as 459/1000, reduced). The stored
+            // result is that exact thousandth, so rebuild it.
+            let recall = matches!(self.last_expr.trim(),
+                "Ran#" | "Ans" | "PreAns" | "A" | "B" | "C" | "D" | "E" | "F" | "M" | "X" | "Y");
+            if recall {
+                if let Some(Value::Scalar(c)) = self.result {
+                    let rat = if self.last_expr.trim() == "Ran#" {
+                        let thousandths = (c.re * 1000.0).round() as i128;
+                        if c.im == 0.0 && (0..=999).contains(&thousandths) {
+                            Rat::new(thousandths, 1000)
+                        } else { None }
+                    } else if c.im == 0.0 {
+                        rat_approx(c.re)
+                    } else { None };
+                    if let Some(rat) = rat {
+                            self.result_exact = Some(if rat.d == 1 {
+                                format!("{}", rat.n)
+                            } else if self.mixed && rat.n > rat.d {
+                                format!("{} {}/{}", rat.n / rat.d, rat.n % rat.d, rat.d)
+                            } else {
+                                format!("{}/{}", rat.n, rat.d)
+                            });
+                            self.result_rat = Some(rat);
+                    }
+                }
+            }
+            return;
+        };
         let polar = self.result_polar.unwrap_or_else(|| self.polar_for_expr(&self.last_expr));
         self.result_exact = if polar {
             exact.display_polar(self.angle, self.mixed)
@@ -340,7 +374,7 @@ impl Calc {
         let expanded = self.expand_stat(&expanded)?;
         let vars = |name: &str| self.var_name(name);
         let (mats, vecs) = (self.matrices4(), self.vectors4());
-        let ctx = Ctx { angle: self.angle, vars: &vars, complex: self.mode == Mode::Cmplx, fix: self.fix, matrices: &mats, vectors: &vecs };
+        let ctx = Ctx { angle: self.angle, vars: &vars, complex: self.mode == Mode::Cmplx, fix: self.fix, matrices: &mats, vectors: &vecs, rng: &self.rng };
         evaluate(&expanded, &ctx)
     }
     fn evaluate_value(&self, text: &str) -> Result<Value, String> {
@@ -348,7 +382,7 @@ impl Calc {
         let expanded = self.expand_stat(&self.expand_calculus(text)?)?;
         let vars = |name: &str| self.var_name(name);
         let (mats, vecs) = (self.matrices4(), self.vectors4());
-        let ctx = Ctx { angle: self.angle, vars: &vars, complex: self.mode == Mode::Cmplx, fix: self.fix, matrices: &mats, vectors: &vecs };
+        let ctx = Ctx { angle: self.angle, vars: &vars, complex: self.mode == Mode::Cmplx, fix: self.fix, matrices: &mats, vectors: &vecs, rng: &self.rng };
         evaluate_value(&expanded, &ctx)
     }
     /// Expand STAT tokens inserted from the SHIFT+1 menus into numbers.
@@ -509,7 +543,7 @@ impl Calc {
     fn eval_with_x(&self, f: &str, x: f64) -> Result<f64, String> {
         let vars = |name: &str| if name == "X" { Cx::r(x) } else { self.var_name(name) };
         let (mats, vecs) = (self.matrices4(), self.vectors4());
-        let ctx = Ctx { angle: self.angle, vars: &vars, complex: false, fix: self.fix, matrices: &mats, vectors: &vecs };
+        let ctx = Ctx { angle: self.angle, vars: &vars, complex: false, fix: self.fix, matrices: &mats, vectors: &vecs, rng: &self.rng };
         Ok(evaluate(&self.expand_stat(&self.expand_calculus(f)?)?, &ctx)?.re)
     }
 
@@ -1138,16 +1172,36 @@ impl Calc {
             }
             return;
         }
-        // VERIFY / equation with =
-        if let Some((lhs, rhs)) = text.split_once('=') {
-            match (self.evaluate_value(lhs), self.evaluate_value(rhs)) {
-                (Ok(a), Ok(b)) => {
-                    let ok = values_close(&a, &b);
-                    self.screen = Screen::List { title: text.clone(), lines: vec![if ok { "True".into() } else { "False".into() }], scroll: 0 };
+        // VERIFY mode: an equality/inequality, possibly chained
+        // (1<2<3, 5²=25=√625), displays TRUE/FALSE and assigns
+        // 1/0 to Ans. Relational operators elsewhere are a
+        // Syntax ERROR (in COMP, = belongs to a SOLVE equation,
+        // which SHIFT+CALC starts, not the = key).
+        if text.chars().any(|c| "=≠<>≤≥".contains(c)) {
+            if self.mode != Mode::Verify {
+                self.screen = Screen::Error("Syntax ERROR".into());
+                return;
+            }
+            match self.verify_expr(&text) {
+                Ok(ok) => {
+                    self.pre_ans = self.ans;
+                    self.ans = Cx::r(if ok { 1.0 } else { 0.0 });
+                    self.result = Some(Value::Scalar(self.ans));
+                    self.result_prefix = "Ans".into();
+                    self.screen = Screen::List {
+                        title: text.clone(),
+                        lines: vec![if ok { "TRUE".into() } else { "FALSE".into() }],
+                        scroll: 0,
+                    };
                     self.last_expr = text;
                 }
-                _ => self.screen = Screen::Error("Syntax ERROR".into()),
+                Err(e) => self.screen = Screen::Error(e),
             }
+            return;
+        }
+        if self.mode == Mode::Verify {
+            // Nothing to verify without a relational operator.
+            self.screen = Screen::Error("Syntax ERROR".into());
             return;
         }
         match self.evaluate_value(&text) {
@@ -1177,6 +1231,79 @@ impl Calc {
             }
             Err(e) => { self.screen = Screen::Error(e); }
         }
+    }
+
+    /// Evaluate a VERIFY expression. Manual precautions, all
+    /// Syntax ERROR: an empty side, a relational operator inside
+    /// parentheses/a function, consecutive operators, operators
+    /// not oriented in the same direction (5≤6≥4), and ≠ combined
+    /// with any other operator (4<6≠8). ÷R, Pol and Rec cannot be
+    /// used. Variables stand for their stored values.
+    fn verify_expr(&self, text: &str) -> Result<bool, String> {
+        if text.contains("Pol(") || text.contains("Rec(") || text.contains("÷R") {
+            return Err("Syntax ERROR".into());
+        }
+        // Split at top-level relational operators only.
+        let mut parts: Vec<String> = Vec::new();
+        let mut ops: Vec<char> = Vec::new();
+        let mut depth = 0i32;
+        let mut cur = String::new();
+        for c in text.chars() {
+            match c {
+                '(' | '[' => { depth += 1; cur.push(c); }
+                ')' | ']' => { depth -= 1; cur.push(c); }
+                '=' | '≠' | '<' | '>' | '≤' | '≥' if depth == 0 => {
+                    parts.push(std::mem::take(&mut cur));
+                    ops.push(c);
+                }
+                '=' | '≠' | '<' | '>' | '≤' | '≥' => {
+                    return Err("Syntax ERROR".into());
+                }
+                _ => cur.push(c),
+            }
+        }
+        parts.push(cur);
+        if ops.is_empty() || parts.iter().any(|p| p.trim().is_empty()) {
+            return Err("Syntax ERROR".into());
+        }
+        let has_lt = ops.iter().any(|o| matches!(o, '<' | '≤'));
+        let has_gt = ops.iter().any(|o| matches!(o, '>' | '≥'));
+        if has_lt && has_gt { return Err("Syntax ERROR".into()); }
+        if ops.contains(&'≠') && ops.len() > 1 {
+            return Err("Syntax ERROR".into());
+        }
+        let mut values = Vec::new();
+        for part in &parts {
+            values.push(self.evaluate_value(part)?);
+        }
+        // Compare with a tolerance scaled to the magnitudes, so
+        // 0.1+0.2=0.3 verifies TRUE (the device works to 15
+        // digits) while 1000000000=1000000001 stays FALSE.
+        let rel = |a: &Value, b: &Value, op: char| -> bool {
+            match (a, b) {
+                (Value::Scalar(x), Value::Scalar(y)) => {
+                    if x.im.abs() > 1e-12 || y.im.abs() > 1e-12 {
+                        return op == '≠' && !values_close(a, b);
+                    }
+                    let tol = 1e-12 * x.re.abs().max(y.re.abs()).max(1.0);
+                    let d = x.re - y.re;
+                    match op {
+                        '=' => d.abs() <= tol,
+                        '≠' => d.abs() > tol,
+                        '<' => d < -tol,
+                        '>' => d > tol,
+                        '≤' => d <= tol,
+                        _ => d >= -tol, // ≥
+                    }
+                }
+                _ => match op {
+                    '=' => values_close(a, b),
+                    '≠' => !values_close(a, b),
+                    _ => false,
+                },
+            }
+        };
+        Ok(ops.iter().enumerate().all(|(i, op)| rel(&values[i], &values[i + 1], *op)))
     }
 
     pub fn press(&mut self, code: u32) {
@@ -1209,6 +1336,18 @@ impl Calc {
                     // AC on the table screen returns to the f(X)=
                     // function input screen, not a blank expression.
                     66 if self.mode == Mode::Table => { self.open_table_func(); }
+                    // EQN: AC or = on a solution (or No/Infinite
+                    // message) returns to the Coefficient Editor.
+                    // Coefficients restart from zero here; the
+                    // device keeps them editable in place.
+                    66 | 96 if self.mode == Mode::Eqn => {
+                        self.eqn_coeffs.clear();
+                        self.screen = Screen::Prompt {
+                            label: eqn_label(self.eqn_kind, 0),
+                            input: String::new(),
+                            kind: PromptKind::EqnCoeff,
+                        };
+                    }
                     66 => { self.screen = Screen::Expr; }
                     71 => { self.open_mode_menu(); }
                     39 => { let s = scroll.saturating_sub(1); self.screen = Screen::List { title, lines, scroll: s }; }
@@ -1296,6 +1435,19 @@ impl Calc {
                         if self.mode == Mode::Stat { self.open_stat_menu(); } else { self.stat_results(); }
                         return;
                     }
+                    '6' => {
+                        // SHIFT+6 is the VERIFY relational-operator
+                        // menu, VERIFY mode only.
+                        if self.mode == Mode::Verify {
+                            self.screen = Screen::Menu {
+                                title: "VERIFY".into(),
+                                items: vec!["1:=".into(), "2:≠".into(), "3:>".into(),
+                                            "4:<".into(), "5:≥".into(), "6:≤".into()],
+                                kind: MenuKind::VerifyOp,
+                            };
+                        }
+                        return;
+                    }
                     '0' => { self.insert("Rnd("); return; }
                     _ => {}
                 }
@@ -1347,7 +1499,7 @@ impl Calc {
             64 => if shift { self.insert("Rec("); } else { self.insert("-"); },
             49 => if shift { self.insert("nPr"); } else { self.insert("×"); },
             65 => if shift { self.insert("nCr"); } else { self.insert("÷"); },
-            99 => if shift { self.insert("Ran#"); } else { self.insert("."); },
+            99 => if shift { self.insert("Ran#"); } else if alpha { self.insert("RanInt#("); } else { self.insert("."); },
             98 => if shift { self.insert("π"); } else if alpha { self.insert("e"); } else { self.insert("×10^"); },
             97 => if shift { self.screen = Screen::Menu { title: "DRG".into(), items: vec!["1:Deg".into(),"2:Rad".into(),"3:Gra".into()], kind: MenuKind::Drg }; }
                   else if alpha { self.insert("PreAns"); } else { self.insert("Ans"); },
@@ -1541,6 +1693,13 @@ impl Calc {
         };
     }
     fn set_mode(&mut self, mode: Mode) {
+        // Re-entering BASE-N from BASE-N is how a displayed result
+        // is converted to another base: keep it (and the
+        // expression) and just offer the base menu again.
+        if mode == Mode::BaseN && self.mode == Mode::BaseN {
+            self.screen = Screen::Menu { title: "BASE-N".into(), items: vec!["1:DEC".into(),"2:HEX".into(),"3:OCT".into(),"4:BIN".into()], kind: MenuKind::BaseWhich };
+            return;
+        }
         self.mode = mode;
         self.expr.clear(); self.cursor = 0; self.overwrite = false;
         self.exited.clear(); self.hist_pos = None; self.clear_result();
@@ -1903,7 +2062,17 @@ impl Calc {
                 }
             }
             MenuKind::BaseWhich => {
-                self.base = match digit { 1=>10, 2=>16, 3=>8, _=>2 };
+                let base = match digit { 1=>10, 2=>16, 3=>8, _=>2 };
+                // Converting a result that does not fit the new
+                // base (only BIN can refuse, at 16 bits) is a
+                // Math ERROR and keeps the old base.
+                if let Some(Value::Scalar(c)) = self.result {
+                    if !basen::fits(c.re as i32 as u32, Base::from_radix(base)) {
+                        self.screen = Screen::Error("Math ERROR".into());
+                        return;
+                    }
+                }
+                self.base = base;
             }
             MenuKind::Mode2 => {
                 let mode = match digit { 1=>Mode::Ineq, 2=>Mode::Dist, _=>return };
@@ -1931,6 +2100,13 @@ impl Calc {
                 self.dist_vals.clear();
                 self.screen = Screen::Prompt { label: dist_labels(self.dist_kind)[0].into(), input: String::new(), kind: PromptKind::DistParam };
             }
+            MenuKind::VerifyOp => {
+                let text = match digit {
+                    1 => "=", 2 => "≠", 3 => ">", 4 => "<", 5 => "≥", 6 => "≤",
+                    _ => return,
+                };
+                self.insert(text);
+            }
             MenuKind::BaseOp => {
                 let text = match digit {
                     1 => " and ", 2 => " or ", 3 => " xor ", 4 => " xnor ",
@@ -1954,7 +2130,22 @@ impl Calc {
     }
 
     fn prompt_press(&mut self, label: String, mut input: String, kind: PromptKind, code: u32) {
-        if code == 66 { self.shift = false; self.alpha = false; self.screen = Screen::Expr; return; }
+        if code == 66 {
+            self.shift = false; self.alpha = false;
+            // EQN Coefficient Editor: AC clears all coefficients
+            // to zero and stays in the editor (manual).
+            if matches!(kind, PromptKind::EqnCoeff) {
+                self.eqn_coeffs.clear();
+                self.screen = Screen::Prompt {
+                    label: eqn_label(self.eqn_kind, 0),
+                    input: String::new(),
+                    kind: PromptKind::EqnCoeff,
+                };
+            } else {
+                self.screen = Screen::Expr;
+            }
+            return;
+        }
         // SHIFT / ALPHA arm the next key, as on the expression screen;
         // SHIFT+MODE opens SETUP from a prompt (needed for the TABLE
         // f(x),g(x) setting) and MODE opens the mode menu.
@@ -2372,57 +2563,178 @@ impl Calc {
         }
         self.screen = Screen::List { title, lines, scroll: 0 };
     }
+    /// EQN solutions. Manual behaviour: simultaneous systems say
+    /// "No Solution" or "Infinite Solutions" as appropriate;
+    /// quadratic roots display in exact fraction/√ form in
+    /// Natural Display (simultaneous solutions never use √),
+    /// followed by the X/Y-Value Minimum (a > 0) or Maximum
+    /// (a < 0) of y = aX²+bX+c; a double root shows one X=;
+    /// complex roots follow the CMPLX a+bi / r∠θ setting.
+    /// a = 0 in a quadratic/cubic is a Math ERROR.
     fn solve_eqn(&mut self) {
-        let c = &self.eqn_coeffs;
-        let fmt = |v: Cx| self.format_cx(v);
+        let c = self.eqn_coeffs.clone();
         let lines: Vec<String> = match self.eqn_kind {
-            1 => { // a1x+b1y=c1, a2x+b2y=c2
-                if c.len() < 6 { vec!["Math ERROR".into()] } else {
-                    let det = c[0] * c[4] - c[3] * c[1];
-                    if det == 0.0 { vec!["No Solution".into()] } else {
-                        vec![format!("X={}", fmt(Cx::r((c[2] * c[4] - c[5] * c[1]) / det))),
-                             format!("Y={}", fmt(Cx::r((c[0] * c[5] - c[3] * c[2]) / det)))]
-                    }
+            1 | 2 => {
+                let n = if self.eqn_kind == 1 { 2 } else { 3 };
+                let rows: Vec<Vec<f64>> = (0..n)
+                    .map(|r| c[r * (n + 1)..(r + 1) * (n + 1)].to_vec())
+                    .collect();
+                match solve_linear(&rows) {
+                    Ok(xs) => ["X", "Y", "Z"][..n].iter().zip(&xs)
+                        .map(|(name, x)| format!("{name}={}", self.fmt_eqn_real(*x)))
+                        .collect(),
+                    Err(msg) => vec![msg.into()],
                 }
             }
-            3 => { // quadratic
+            3 => {
                 let (a, b, cc) = (c[0], c[1], c[2]);
-                if a == 0.0 { vec![format!("X={}", fmt(Cx::r(-cc / b)))] } else {
-                    let disc = Cx::r(b * b - 4.0 * a * cc);
-                    let sq = disc_pow_sqrt(disc);
-                    let x1 = Cx { re: (-b + sq.re) / (2.0 * a), im: sq.im / (2.0 * a) };
-                    let x2 = Cx { re: (-b - sq.re) / (2.0 * a), im: -sq.im / (2.0 * a) };
-                    vec![format!("X1={}", fmt(x1)), format!("X2={}", fmt(x2))]
-                }
-            }
-            4 => { // cubic numeric roots via Durand-Kerner
-                let roots = cubic_roots(c[0], c[1], c[2], c[3]);
-                roots.iter().enumerate().map(|(i, r)| format!("X{}={}", i + 1, fmt(*r))).collect()
-            }
-            _ => { // 3-var linear, Gaussian elimination
-                if c.len() < 12 { vec!["Math ERROR".into()] } else {
-                    let mut m = [[c[0], c[1], c[2], c[3]], [c[4], c[5], c[6], c[7]], [c[8], c[9], c[10], c[11]]];
-                    let mut ok = true;
-                    for col in 0..3 {
-                        let piv = (col..3).max_by(|&a, &b| m[a][col].abs().partial_cmp(&m[b][col].abs()).unwrap()).unwrap();
-                        if m[piv][col].abs() < 1e-12 { ok = false; break; }
-                        m.swap(col, piv);
-                        for row in 0..3 {
-                            if row != col {
-                                let f = m[row][col] / m[col][col];
-                                for k in col..4 { m[row][k] -= f * m[col][k]; }
-                            }
+                if a == 0.0 {
+                    vec!["Math ERROR".into()]
+                } else {
+                    let disc = b * b - 4.0 * a * cc;
+                    let exact = self.eqn_exact_quadratic(a, b, cc);
+                    let mut lines = Vec::new();
+                    if disc == 0.0 {
+                        let root = exact.as_ref().map(|e| e[0].clone())
+                            .unwrap_or_else(|| self.fmt_eqn_real(-b / (2.0 * a)));
+                        lines.push(format!("X={root}"));
+                    } else {
+                        for i in 0..2 {
+                            let text = exact.as_ref().map(|e| e[i].clone())
+                                .unwrap_or_else(|| {
+                                    let sq = disc_pow_sqrt(Cx::r(disc));
+                                    let sign = if i == 0 { 1.0 } else { -1.0 };
+                                    self.format_cx(Cx {
+                                        re: (-b + sign * sq.re) / (2.0 * a),
+                                        im: sign * sq.im / (2.0 * a),
+                                    })
+                                });
+                            lines.push(format!("X{}={text}", i + 1));
                         }
                     }
-                    if ok {
-                        vec![format!("X={}", fmt(Cx::r(m[0][3] / m[0][0]))),
-                             format!("Y={}", fmt(Cx::r(m[1][3] / m[1][1]))),
-                             format!("Z={}", fmt(Cx::r(m[2][3] / m[2][2])))]
-                    } else { vec!["No Solution".into()] }
+                    let kind = if a > 0.0 { "Minimum" } else { "Maximum" };
+                    lines.push(format!("X-Value {kind}="));
+                    lines.push(self.fmt_eqn_real(-b / (2.0 * a)));
+                    lines.push(format!("Y-Value {kind}="));
+                    lines.push(self.fmt_eqn_real(cc - b * b / (4.0 * a)));
+                    lines
+                }
+            }
+            _ => {
+                if c[0] == 0.0 {
+                    vec!["Math ERROR".into()]
+                } else {
+                    let mut roots = cubic_roots(c[0], c[1], c[2], c[3]);
+                    for r in &mut roots {
+                        if r.im.abs() < 1e-9 { r.im = 0.0; }
+                        if r.re.abs() < 1e-12 { r.re = 0.0; }
+                    }
+                    // Real roots first (ascending), then the complex
+                    // pair with +im before -im: a stable order the
+                    // iterative solver alone does not guarantee.
+                    roots.sort_by(|x, y| {
+                        let key = |r: &Cx| (r.im != 0.0, r.re, -r.im);
+                        key(x).partial_cmp(&key(y)).unwrap()
+                    });
+                    roots.iter().enumerate().map(|(i, r)| {
+                        let text = if r.im == 0.0 && !self.cmplx_polar {
+                            self.fmt_eqn_real(r.re)
+                        } else {
+                            self.format_cx(*r)
+                        };
+                        format!("X{}={text}", i + 1)
+                    }).collect()
                 }
             }
         };
         self.screen = Screen::List { title: "EQN".into(), lines, scroll: 0 };
+    }
+    /// An EQN real value: exact fraction in Natural Display when
+    /// the value is a simple rational, decimal otherwise (and
+    /// always decimal in Linear Display / Fix / Sci).
+    fn fmt_eqn_real(&self, x: f64) -> String {
+        if self.math_io && self.fix.is_none() && self.sci.is_none() {
+            if let Some(rat) = rat_approx(x) {
+                if rat.d != 1 {
+                    return format!("{}/{}", rat.n, rat.d);
+                }
+            }
+        }
+        format_value(x, self.fix, self.sci, self.norm2, 0)
+    }
+    /// Exact quadratic roots for integer coefficients, in the
+    /// device's Natural Display forms: (3+√57)/4, -3/2, 1+i.
+    /// None for non-integer coefficients or polar display.
+    fn eqn_exact_quadratic(&self, a: f64, b: f64, c: f64) -> Option<Vec<String>> {
+        if !self.math_io || self.fix.is_some() || self.sci.is_some() || self.cmplx_polar {
+            return None;
+        }
+        let int = |v: f64| -> Option<i128> {
+            if v == v.trunc() && v.abs() <= 1e6 { Some(v as i128) } else { None }
+        };
+        let (a, b, c) = (int(a)?, int(b)?, int(c)?);
+        let disc = b * b - 4 * a * c;
+        if disc == 0 {
+            let r = Rat::new(-b, 2 * a)?;
+            return Some(vec![rat_text(r), rat_text(r)]);
+        }
+        if disc > 0 {
+            let (k, m) = squarefree(disc);
+            if m == 1 {
+                return Some(vec![
+                    rat_text(Rat::new(-b + k, 2 * a)?),
+                    rat_text(Rat::new(-b - k, 2 * a)?),
+                ]);
+            }
+            // (-b ± k√m) / 2a, reduced by the common factor.
+            let g = gcd128(gcd128(b, k), 2 * a);
+            let (nb, k, den) = (-b / g, k / g, 2 * a / g);
+            let radical = if k == 1 { format!("√{m}") } else { format!("{k}√{m}") };
+            let root = |sign: &str| -> String {
+                let num = if nb == 0 {
+                    if sign == "-" { format!("-{radical}") } else { radical.clone() }
+                } else {
+                    format!("{nb}{sign}{radical}")
+                };
+                if den == 1 { num }
+                else if den == -1 { format!("-({num})") }
+                else { format!("({num})/{den}") }
+            };
+            // Keep X1 the +√ branch even when a < 0 flips the sign.
+            return Some(if a > 0 {
+                vec![root("+"), root("-")]
+            } else {
+                vec![root("-"), root("+")]
+            });
+        }
+        // Complex pair: re = -b/2a, im = k√m/|2a|.
+        let (k, m) = squarefree(-disc);
+        let re = Rat::new(-b, 2 * a)?;
+        let im_text = if m == 1 {
+            let im = Rat::new(k, (2 * a).abs())?;
+            if im.n == 1 && im.d == 1 { String::new() }
+            else if im.d == 1 { format!("{}", im.n) }
+            else { format!("({})", rat_text(im)) }
+        } else {
+            let g = gcd128(k, 2 * a);
+            let (k, den) = (k / g, (2 * a).abs() / g);
+            let radical = if k == 1 { format!("√{m}") } else { format!("{k}√{m}") };
+            if den == 1 { radical } else { format!("({radical}/{den})") }
+        };
+        let root = |sign: &str| -> String {
+            if re.n == 0 {
+                if im_text.is_empty() {
+                    if sign == "-" { "-i".into() } else { "i".into() }
+                } else {
+                    format!("{}{im_text}i", if sign == "-" { "-" } else { "" })
+                }
+            } else if im_text.is_empty() {
+                format!("{}{sign}i", rat_text(re))
+            } else {
+                format!("{}{sign}{im_text}i", rat_text(re))
+            }
+        };
+        Some(vec![root("+"), root("-")])
     }
     /// Pol, Rec, \u{222b}, d/dx, \u{3a3} and \u{220f} cannot be used in a TABLE
     /// function. A syntax error is reported when the function is
@@ -2719,6 +3031,88 @@ fn auto_close(expr: &str) -> String {
 }
 fn var_index(code: u32) -> Option<usize> {
     match code { 4=>Some(0), 20=>Some(1), 36=>Some(2), 52=>Some(3), 68=>Some(4), 84=>Some(5), 83=>Some(6), 35=>Some(7), 51=>Some(8), _=>None }
+}
+/// Solve a small linear system (rows are coefficients + rhs).
+/// Err distinguishes the manual's two messages: inconsistent
+/// systems have "No Solution", dependent consistent ones have
+/// "Infinite Solutions".
+fn solve_linear(rows: &[Vec<f64>]) -> Result<Vec<f64>, &'static str> {
+    let n = rows.len();
+    let mut m: Vec<Vec<f64>> = rows.to_vec();
+    let scale = m.iter().flatten().fold(0.0f64, |acc, v| acc.max(v.abs()));
+    let tol = 1e-12 * scale.max(1.0);
+    let mut rank = 0;
+    let mut pivot_col = vec![usize::MAX; n];
+    for col in 0..n {
+        let piv = (rank..n).max_by(|&x, &y| {
+            m[x][col].abs().partial_cmp(&m[y][col].abs()).unwrap()
+        }).unwrap();
+        if m[piv][col].abs() <= tol { continue; }
+        m.swap(rank, piv);
+        pivot_col[rank] = col;
+        let d = m[rank][col];
+        for k in col..=n { m[rank][k] /= d; }
+        for row in 0..n {
+            if row != rank && m[row][col] != 0.0 {
+                let f = m[row][col];
+                for k in col..=n { m[row][k] -= f * m[rank][k]; }
+            }
+        }
+        rank += 1;
+        if rank == n { break; }
+    }
+    for row in &m {
+        if row[..n].iter().all(|v| v.abs() <= tol) && row[n].abs() > tol {
+            return Err("No Solution");
+        }
+    }
+    if rank < n { return Err("Infinite Solutions"); }
+    let mut xs = vec![0.0; n];
+    for (row, &col) in pivot_col.iter().enumerate() {
+        xs[col] = m[row][n];
+    }
+    Ok(xs)
+}
+/// Simple rational for a value, if one matches to display
+/// precision with a modest denominator.
+fn rat_approx(x: f64) -> Option<Rat> {
+    if !x.is_finite() { return None; }
+    // Continued-fraction convergents.
+    let (mut n0, mut n1) = (0i128, 1i128);
+    let (mut d0, mut d1) = (1i128, 0i128);
+    let mut v = x;
+    for _ in 0..32 {
+        let a = v.floor();
+        if a.abs() > 1e12 { return None; }
+        let a = a as i128;
+        let (n, d) = (a.checked_mul(n1)?.checked_add(n0)?,
+                      a.checked_mul(d1)?.checked_add(d0)?);
+        if d > 100_000 { return None; }
+        (n0, n1) = (n1, n);
+        (d0, d1) = (d1, d);
+        if (x - n as f64 / d as f64).abs() <= 1e-10 * x.abs().max(1.0) {
+            return Rat::new(n, d);
+        }
+        let frac = v - v.floor();
+        if frac.abs() < 1e-15 { break; }
+        v = 1.0 / frac;
+    }
+    None
+}
+fn rat_text(r: Rat) -> String {
+    if r.d == 1 { format!("{}", r.n) } else { format!("{}/{}", r.n, r.d) }
+}
+/// n = k²·m with m squarefree (n > 0).
+fn squarefree(n: i128) -> (i128, i128) {
+    let (mut k, mut m, mut f) = (1i128, n, 2i128);
+    while f * f <= m {
+        while m % (f * f) == 0 {
+            m /= f * f;
+            k *= f;
+        }
+        f += if f == 2 { 1 } else { 2 };
+    }
+    (k, m)
 }
 fn eqn_count(kind: usize) -> usize { match kind { 1=>6, 2=>12, 3=>3, _=>4 } }
 fn eqn_label(kind: usize, i: usize) -> String {
@@ -3740,6 +4134,82 @@ mod cmplx_key_tests {
         let lines = c.display_lines();
         assert!(lines.iter().any(|l| l == "X1=1∠90"), "{:?}", lines);
         assert!(lines.iter().any(|l| l == "X2=1∠-90"), "{:?}", lines);
+    }
+
+    #[test]
+    fn ran_sequence_ac_reset_and_ans() {
+        // SHIFT+. = Ran#, = draws; AC does not reseed, reset does.
+        let draw = |c: &mut Calc| -> String {
+            for k in [7, 99, 96] { c.press(k); }
+            c.result_text()
+        };
+        let mut a = Calc::new();
+        let first = draw(&mut a);
+        a.press(66); // AC
+        let second = draw(&mut a);
+        // A fresh calculator repeats from the first draw...
+        let mut b = Calc::new();
+        assert_eq!(draw(&mut b), first);
+        // ...and its second draw matches a's post-AC draw, so AC
+        // advanced nothing and reseeded nothing.
+        b.press(66);
+        assert_eq!(draw(&mut b), second);
+        // Reset (CLR All path) reseeds.
+        a.reset();
+        assert_eq!(draw(&mut a), first);
+        // The draw lands in Ans: Ans = recalls it, STO A stores it.
+        let mut c = Calc::new();
+        let drawn = draw(&mut c);
+        for k in [66, 97, 96] { c.press(k); } // AC Ans =
+        assert_eq!(c.result_text(), drawn);
+        for k in [7, 3, 4] { c.press(k); } // SHIFT STO A
+        for k in [66, 23, 4, 96] { c.press(k); } // AC ALPHA A =
+        assert_eq!(c.result_text(), drawn);
+    }
+
+    #[test]
+    fn verify_assigns_ans_and_rejects_outside_mode() {
+        // MODE 9 VERIFY, 1<2 via SHIFT+6 menu, = -> TRUE, Ans=1.
+        let mut c = keys(&[71, 34, 0, 7, 33, 1, 16, 96]);
+        assert_eq!(c.result_text(), "TRUE");
+        for k in [66, 71, 0, 97, 96] { c.press(k); } // AC MODE 1 Ans =
+        assert_eq!(c.result_text(), "1");
+        // FALSE assigns 0.
+        let mut c = keys(&[71, 34, 16, 7, 33, 1, 0, 96]);
+        assert_eq!(c.result_text(), "FALSE");
+        for k in [66, 71, 0, 97, 96] { c.press(k); }
+        assert_eq!(c.result_text(), "0");
+        // No relational operator: Syntax ERROR, not a plain result.
+        let c = keys(&[71, 34, 0, 48, 16, 96]);
+        assert_eq!(c.result_text(), "Syntax ERROR");
+        // Relational input in COMP is a Syntax ERROR too.
+        let c = keys(&[0, 23, 6, 0, 96]); // 1 ALPHA+CALC(=) 1 =
+        assert_eq!(c.result_text(), "Syntax ERROR");
+    }
+
+    #[test]
+    fn eqn_editor_ac_and_solution_return() {
+        // MODE 5 EQN, 3 quadratic, a=1, AC clears back to a=.
+        let mut c = keys(&[71, 17, 32, 0, 96, 66]);
+        assert_eq!(c.display_lines()[0], "a=");
+        // Solve x²-3x+2, then = on the solution returns to editor.
+        for k in [0, 96, 4, 32, 96, 16, 96] { c.press(k); }
+        assert!(c.result_text().contains("X1=2"), "{}", c.result_text());
+        c.press(96);
+        assert_eq!(c.display_lines()[0], "a=");
+    }
+
+    #[test]
+    fn basen_bin_conversion_refusal() {
+        // DEC 40000 does not fit 16-bit BIN: Math ERROR, base kept.
+        let mut c = keys(&[71, 1, 0, 1, 100, 100, 100, 100, 96]);
+        assert_eq!(c.result_text(), "40000");
+        for k in [71, 1, 1] { c.press(k); } // MODE 4, 4:BIN
+        assert_eq!(c.result_text(), "Math ERROR");
+        for k in [38, 96] { c.press(k); } // Goto, = recomputes in DEC
+        assert_eq!(c.result_text(), "40000");
+        for k in [71, 1, 16] { c.press(k); } // MODE 4, 2:HEX converts
+        assert_eq!(c.result_text(), "00009C40");
     }
 
     #[test]

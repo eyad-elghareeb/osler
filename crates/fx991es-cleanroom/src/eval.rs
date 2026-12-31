@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -233,6 +234,11 @@ pub struct Ctx<'a> {
     pub matrices: &'a [Vec<Vec<f64>>; 4],
     /// VctA, VctB, VctC, VctAns; an empty vector is undefined.
     pub vectors: &'a [Vec<f64>; 4],
+    /// Ran#/RanInt# generator state, owned by the calculator so a
+    /// fresh/reset calculator restarts the sequence while AC, mode
+    /// changes and ordinary evaluations advance it. See
+    /// [`next_random`].
+    pub rng: &'a Cell<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -564,7 +570,7 @@ impl<'a> P<'a> {
             return Ok(Value::Scalar(Cx::r(x.ln() / base.ln())));
         }
         if name == "Ran#" || name == "Ran" {
-            return Ok(Value::Scalar(Cx::r(pseudo_random())));
+            return Ok(Value::Scalar(Cx::r(next_random(self.ctx.rng))));
         }
         let a = self.args()?;
         // Matrix/vector functions take a non-scalar argument.
@@ -606,7 +612,7 @@ impl<'a> P<'a> {
                 if x.abs() == 0.0 { return Err("Math ERROR".into()); }
                 return Ok(Value::Scalar(Cx::r(ang.from_rad(x.arg()))));
             }
-            "GCD" | "LCM" | "Pol" | "Rec" | "RanInt" => {
+            "GCD" | "LCM" | "Pol" | "Rec" | "RanInt" | "RanInt#" => {
                 if a.len() != 2 { return Err("Syntax ERROR".into()); }
                 for arg in &a { real_scalar(arg)?; }
             }
@@ -632,8 +638,8 @@ impl<'a> P<'a> {
             "LCM" => { let (p, q) = (scalar_arg(0)?.re as i64, scalar_arg(1)?.re as i64); (p / gcd(p, q) * q).abs() as f64 }
             "Pol" => { let (p, q) = (scalar_arg(0)?.re, scalar_arg(1)?.re); return Ok(Value::Scalar(Cx { re: p.hypot(q), im: ang.from_rad(q.atan2(p)) })); }
             "Rec" => { let t = ang.to_rad(scalar_arg(1)?.re); return Ok(Value::Scalar(Cx { re: scalar_arg(0)?.re * t.cos(), im: scalar_arg(0)?.re * t.sin() })); }
-            "Ran" | "Ran#" => pseudo_random(),
-            "RanInt" => { let (lo, hi) = (scalar_arg(0)?.re as i64, scalar_arg(1)?.re as i64); (lo + (pseudo_random() * ((hi - lo + 1) as f64)) as i64) as f64 }
+            "Ran" | "Ran#" => next_random(self.ctx.rng),
+            "RanInt" | "RanInt#" => random_int(self.ctx.rng, scalar_arg(0)?.re, scalar_arg(1)?.re)?,
             _ => return Err("Syntax ERROR".into()),
         };
         if !v.is_finite() { return Err("Math ERROR".into()); }
@@ -641,13 +647,61 @@ impl<'a> P<'a> {
     }
 }
 
-fn pseudo_random() -> f64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SEED: AtomicU64 = AtomicU64::new(0x9E3779B97F4A7C15);
-    let mut x = SEED.load(Ordering::Relaxed);
-    x ^= x << 13; x ^= x >> 7; x ^= x << 17;
-    SEED.store(x, Ordering::Relaxed);
-    ((x >> 11) as f64) / ((1u64 << 53) as f64)
+/// Seed a fresh/reset calculator starts its Ran#/RanInt# sequence
+/// from. The value is ours, not the device's: the manual documents
+/// only the observable contract below, and the ROM seed/algorithm
+/// cannot be recovered clean-room without black-box sequence data
+/// from a real unit (a long recorded sequence after a known reset,
+/// from which a generator could be fitted and verified). Until such
+/// data exists the *sequence* will differ from hardware even though
+/// the format, range and state semantics match.
+///
+/// Manual contract implemented here:
+/// - Ran# is a 3-digit pseudo-random number, 0.000 to 0.999 in
+///   steps of 0.001 (shown as a fraction in Natural Display; the
+///   state layer handles that display). 1000xRan# is therefore an
+///   integer 0..=999, and pressing = again draws the next value.
+/// - RanInt#(a, b) is a random integer in a..=b. Non-integer
+///   arguments are an Argument ERROR; a > b, |a| or |b| over 1e10,
+///   or b - a over 1e10 is a Math ERROR (the manual's input range
+///   is a <= b, |a|, |b| <= 1e10, b - a <= 1e10).
+/// - Both draw from the one per-calculator sequence: AC and mode
+///   changes do not reseed, a full reset (CLR All / new calculator)
+///   does. The result lands in Ans like any other, so it can be
+///   stored with STO or continued from with an operator key.
+pub const RNG_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
+
+fn next_u64(state: &Cell<u64>) -> u64 {
+    // xorshift64* — a small, well-distributed generator chosen for
+    // this clean-room implementation; not a claim about the ROM.
+    let mut x = state.get();
+    if x == 0 { x = RNG_SEED; }
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    state.set(x);
+    x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+}
+
+/// Next Ran# value: an exact multiple of 0.001 in 0.000..=0.999.
+pub fn next_random(state: &Cell<u64>) -> f64 {
+    // Multiply-shift keeps the 1000 outcomes near-uniform.
+    let thousandths = ((next_u64(state) as u128 * 1000) >> 64) as u64;
+    thousandths as f64 / 1000.0
+}
+
+/// RanInt#(a, b) with the manual's argument/range errors.
+pub fn random_int(state: &Cell<u64>, a: f64, b: f64) -> Result<f64, String> {
+    if a != a.trunc() || b != b.trunc() || !a.is_finite() || !b.is_finite() {
+        return Err("Argument ERROR".into());
+    }
+    if a > b || a.abs() > 1e10 || b.abs() > 1e10 || b - a > 1e10 {
+        return Err("Math ERROR".into());
+    }
+    let (lo, hi) = (a as i64, b as i64);
+    let span = (hi - lo + 1) as u128;
+    let draw = ((next_u64(state) as u128 * span) >> 64) as i64;
+    Ok((lo + draw) as f64)
 }
 pub fn factorial(n: f64) -> Result<f64, String> {
     if n < 0.0 || n != n.trunc() || n > 69.0 { return Err("Math ERROR".into()); }
@@ -717,7 +771,7 @@ impl Rat {
     fn neg(self) -> Self { Self { n: -self.n, d: self.d } }
     fn is_zero(self) -> bool { self.n == 0 }
 }
-fn gcd128(mut a: i128, mut b: i128) -> i128 { a = a.abs(); b = b.abs(); while b != 0 { let t = b; b = a % b; a = t; } if a == 0 { 1 } else { a } }
+pub fn gcd128(mut a: i128, mut b: i128) -> i128 { a = a.abs(); b = b.abs(); while b != 0 { let t = b; b = a % b; a = t; } if a == 0 { 1 } else { a } }
 
 fn pow10(n: usize) -> Option<i128> { 10i128.checked_pow(n as u32) }
 
@@ -1399,7 +1453,8 @@ mod tests {
         let ctx_vars = |_: &str| Cx::r(0.0);
         let mats: [Vec<Vec<f64>>; 4] = Default::default();
         let vecs: [Vec<f64>; 4] = Default::default();
-        let ctx = Ctx { angle: Angle::Deg, vars: &ctx_vars, complex: false, fix: None, matrices: &mats, vectors: &vecs };
+        let rng = Cell::new(RNG_SEED);
+        let ctx = Ctx { angle: Angle::Deg, vars: &ctx_vars, complex: false, fix: None, matrices: &mats, vectors: &vecs, rng: &rng };
         assert!((evaluate("0.‾90", &ctx).unwrap().re - 10.0 / 11.0).abs() < 1e-15);
         assert!((evaluate("12.‾312", &ctx).unwrap().re - (12.0 + 312.0 / 999.0)).abs() < 1e-12);
         // period over 14 digits is terminating, exactly as typed
@@ -1427,7 +1482,8 @@ mod tests {
         let ctx_vars = |_: &str| Cx::r(0.0);
         let mats: [Vec<Vec<f64>>; 4] = Default::default();
         let vecs: [Vec<f64>; 4] = Default::default();
-        let ctx = Ctx { angle: Angle::Deg, vars: &ctx_vars, complex: true, fix: None, matrices: &mats, vectors: &vecs };
+        let rng = Cell::new(RNG_SEED);
+        let ctx = Ctx { angle: Angle::Deg, vars: &ctx_vars, complex: true, fix: None, matrices: &mats, vectors: &vecs, rng: &rng };
         evaluate(text, &ctx)
     }
     fn exact_rect(text: &str) -> Option<String> {
@@ -1435,6 +1491,43 @@ mod tests {
     }
     fn exact_polar(text: &str, angle: Angle) -> Option<String> {
         evaluate_exact_complex(text, angle).and_then(|v| v.display_polar(angle, false))
+    }
+
+    #[test]
+    fn ran_is_three_digit_thousandths() {
+        let state = Cell::new(RNG_SEED);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..2000 {
+            let v = next_random(&state);
+            assert!((0.0..=0.999).contains(&v), "{v}");
+            assert_eq!(v, (v * 1000.0).round() / 1000.0, "not a thousandth: {v}");
+            seen.insert((v * 1000.0).round() as i64);
+        }
+        // Near-uniform over the 1000 outcomes, not a short cycle.
+        assert!(seen.len() > 800, "only {} distinct", seen.len());
+        // A fresh state repeats the sequence exactly (reset semantics).
+        let a = Cell::new(RNG_SEED);
+        let b = Cell::new(RNG_SEED);
+        for _ in 0..50 { assert_eq!(next_random(&a), next_random(&b)); }
+    }
+
+    #[test]
+    fn ranint_range_and_errors() {
+        let state = Cell::new(RNG_SEED);
+        for _ in 0..500 {
+            let v = random_int(&state, 1.0, 6.0).unwrap();
+            assert!((1.0..=6.0).contains(&v) && v == v.trunc(), "{v}");
+            let w = random_int(&state, -3.0, -1.0).unwrap();
+            assert!((-3.0..=-1.0).contains(&w), "{w}");
+        }
+        assert_eq!(random_int(&state, 5.0, 5.0), Ok(5.0));
+        assert_eq!(random_int(&state, 1.5, 6.0), Err("Argument ERROR".into()));
+        assert_eq!(random_int(&state, 1.0, 6.5), Err("Argument ERROR".into()));
+        assert_eq!(random_int(&state, 6.0, 1.0), Err("Math ERROR".into()));
+        assert_eq!(random_int(&state, 0.0, 1e10 + 1.0), Err("Math ERROR".into()));
+        assert_eq!(random_int(&state, -1e10, 1.0), Err("Math ERROR".into())); // span
+        assert!(random_int(&state, -1e10, 0.0).is_ok());
+        assert!(random_int(&state, 0.0, 1e10).is_ok());
     }
 
     #[test]
