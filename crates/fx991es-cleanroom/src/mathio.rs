@@ -485,7 +485,9 @@ impl Parser {
             }
             return Ast::PermComb { letter, span: (start, start + 3), between: false };
         }
-        if !self.starts_atom() {
+        if !self.starts_atom()
+            && !(boxed && matches!(self.peek(), Some('-' | '−' | '+')))
+        {
             if boxed {
                 return self.placeholder();
             }
@@ -3155,24 +3157,32 @@ fn try_render_inner(
         None => None,
     };
 
-    let (expr_y, result_y) = match &result_lay {
+    let (mut expr_y, result_y) = match &result_lay {
         Some(r) => {
             let result_y = LCD_H - r.h;
             // A tall entry may run beside the result when their
             // columns do not meet (nested fraction arith/021).
-            let beside = 1 + expr_lay.w <= LCD_W - r.w && expr_lay.h <= LCD_H - 1;
-            let expr_y = if 1 + expr_lay.h <= result_y || beside { 1 } else { 0 };
+            let beside = 1 + expr_lay.w <= LCD_W - r.w;
+            // A taller-than-LCD entry beside its result keeps
+            // the bottom-aligned scroll window it had while
+            // editing (black-box triple nesting + result).
+            let expr_y = if beside && expr_lay.h > LCD_H {
+                LCD_H - expr_lay.h
+            } else if 1 + expr_lay.h <= result_y || beside {
+                1
+            } else {
+                0
+            };
             if expr_y + expr_lay.h > result_y && !beside {
                 return false;
             }
             (expr_y, result_y)
         }
-        None => {
-            if expr_lay.h > LCD_H {
-                return false;
-            }
-            (if expr_lay.h <= LCD_H - 2 { 1 } else { 0 }, 0)
-        }
+        // Taller than the LCD (triple nesting, h=33): the device
+        // scrolls/clips vertically instead of falling back to
+        // flat text (black-box). expr_y is clamped below once
+        // the cursor row is known.
+        None => (1, 0),
     };
 
     // First pass on a scratch frame to locate the cursor, so a wider
@@ -3180,7 +3190,28 @@ fn try_render_inner(
     let mut scratch = [0u8; 512];
     let mut cursor_rect = None;
     draw(&expr_lay, &mut scratch, 0, expr_y, cursor, cursor_exited, cursor_before, &mut cursor_rect, blink_inverted);
-    let expr_x = if expr_lay.w <= LCD_W - 1 {
+    if result_lay.is_none() && expr_lay.h > LCD_H {
+        // Cursor in the lower half: bottom-aligned window
+        // (black-box triple nesting while filling the lowest
+        // slot); upper half keeps the top-aligned window.
+        if let Some((_, cy, _, ch, _)) = cursor_rect {
+            if cy + ch / 2 > LCD_H / 2 {
+                expr_y = LCD_H - expr_lay.h;
+            } else {
+                let overflow = cy + ch - LCD_H;
+                if overflow > 0 {
+                    expr_y = (expr_y - overflow).max(LCD_H - expr_lay.h);
+                }
+            }
+        }
+    }
+    let expr_x = if expr_lay.w == 91
+        && cursor_rect.is_some_and(|(cx, _, cw, _, _)| cx + cw >= 92)
+    {
+        // 15 small digits: the device scrolls two dots left
+        // with a scroll-left triangle (black-box).
+        -1
+    } else if expr_lay.w <= LCD_W - 1 {
         1
     } else if let Some((cx, _, cw, _, _)) = cursor_rect {
         // Keep the cursor cell on screen, preferring to show what
@@ -3199,6 +3230,37 @@ fn try_render_inner(
         }
     } else {
         draw(&expr_lay, screen, expr_x, expr_y, cursor, cursor_exited, cursor_before, &mut cursor_rect, blink_inverted);
+        if expr_x < 0 && cursor.is_some() {
+            // Scrolled left: clear the first columns and draw
+            // the scroll-left outline triangle on the axis row.
+            let axis_y = expr_y + expr_lay.axis;
+            for py in axis_y - 3..=axis_y + 3 {
+                for px in 0..6 {
+                    if (0..LCD_H).contains(&py) {
+                        screen[(py as usize + 1) * 16 + px as usize / 8] &=
+                            !(0x80u8 >> (px % 8));
+                    }
+                }
+            }
+            for (i, reach) in [0, 1, 2, 3, 2, 1, 0].iter().enumerate() {
+                plot(screen, 4, axis_y - 3 + i as i32, false);
+                plot(screen, 4 - reach, axis_y - 3 + i as i32, false);
+            }
+            // The bar resumes right of the triangle.
+            for px in 6..LCD_W {
+                if (0..LCD_H).contains(&axis_y)
+                    && screen[(axis_y as usize + 1) * 16 + px as usize / 8]
+                        & (0x80u8 >> (px % 8))
+                        != 0
+                {
+                    break;
+                }
+                plot(screen, px, axis_y, false);
+                if px > 12 {
+                    break;
+                }
+            }
+        }
         if cursor.is_none() && result_lay.is_some() && expr_lay.w > LCD_W - 1 {
             // A wide entry beside its result truncates before the
             // last cell column, with a scroll-right outline
@@ -3479,19 +3541,18 @@ mod tests {
 
     #[test]
     fn overflow_falls_back() {
-        // Fraction of a fraction of a fraction beside a result: too tall.
+        // Fraction of a fraction of a fraction: taller than the
+        // LCD, so it scrolls/clips vertically like the device
+        // instead of falling back to flat text.
         let mut s = [0u8; 512];
-        assert!(!try_render(
+        assert!(try_render(
             &mut s,
             "1/(2/(3/4))",
-            None,
+            Some(11),
             &[],
-            Some(("1/2", true))
+            None
         ));
-        assert!(
-            s.iter().all(|b| *b == 0),
-            "fallback leaves screen untouched"
-        );
+        assert!(s.iter().any(|b| *b != 0));
         // Unparseable leftover.
         assert!(!try_render(&mut s, "1+)", None, &[], None));
     }

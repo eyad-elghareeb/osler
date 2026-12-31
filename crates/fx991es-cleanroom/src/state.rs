@@ -1077,8 +1077,8 @@ impl Calc {
         // then `)` lands after it, as on the device).
         if text == ")" && self.result.is_none() && self.math_io
             && self.expr[self.cursor..].starts_with(')')
-            && self.slots_at_cursor().into_iter().next()
-                .is_some_and(|s| s.kind == SlotKind::Arg && s.end == self.cursor)
+            && self.slots_at_cursor().into_iter()
+                .any(|s| s.kind == SlotKind::Arg && s.end == self.cursor)
         {
             self.cursor += 1;
             self.exited.clear();
@@ -1094,6 +1094,15 @@ impl Calc {
         // in the base so the next digit fills it. Black-box
         // verified against the ROM harness, both positions.
         if self.result.is_none() && self.math_io && self.exited.is_empty() {
+            // A root/function/`(` anywhere inside a fraction
+            // slot is its own closed template box: it must not
+            // capture the rest of the slot or the denominator
+            // (black-box `√2/√3`, `sin(30)/2` with `)` closing
+            // the function in the numerator). At a slot start
+            // with content, `^` keeps the empty-base behaviour.
+            let in_frac_slot = self.slots_at_cursor().into_iter().next().is_some_and(|s| {
+                matches!(s.kind, SlotKind::FracNum | SlotKind::FracDen)
+            });
             let slot_start = self.slots_at_cursor().into_iter().next().is_some_and(|s| {
                 matches!(s.kind, SlotKind::FracNum | SlotKind::FracDen)
                     && self.cursor == s.start
@@ -1102,7 +1111,9 @@ impl Calc {
             let root = matches!(text, "√(" | "∛(");
             let function = text.ends_with('(')
                 && text.chars().next().is_some_and(|c| c.is_alphabetic());
-            if slot_start && (root || function || text == "(" || text == "^") {
+            if (in_frac_slot && (root || function || text == "("))
+                || (slot_start && text == "^")
+            {
                 self.pending_stmts.clear();
                 let inserted = if root || function || text == "(" {
                     format!("{text})")
@@ -1116,17 +1127,78 @@ impl Calc {
                 return;
             }
         }
-        // A `)` typed inside a radical box is a literal glyph in
-        // the box (Syntax ERROR on `=`), not the box's close; see
-        // `mathio::LITERAL_CLOSE`. Only the innermost box counts:
-        // inside a parenthesised group in the radicand, `)` still
-        // closes that group.
+        // `)` after exiting a grouped template fraction inside
+        // a group (`sin({30/2}` ▶ `)`) closes the enclosing
+        // group, past the structural marker.
+        if text == ")"
+            && self.result.is_none()
+            && self.math_io
+            && self.expr[self.cursor..].starts_with(GROUP_CLOSE)
+        {
+            self.cursor += 1;
+            if self.expr[self.cursor..].starts_with(')') {
+                self.cursor += 1;
+                self.exited.clear();
+                self.hist_pos = None;
+                return;
+            }
+            self.exited.clear();
+        }
+        // A sign typed in an empty fraction slot belongs to
+        // that slot (`{-1}/2`, `1/{-2}` drawn with the sign in
+        // the slot and a wider bar), unlike a sign before the
+        // whole fraction (`-{1/2}` at the axis). Group-scope it
+        // so the flat string keeps the distinction.
+        if text == "-"
+            && self.result.is_none()
+            && self.math_io
+            && self.exited.is_empty()
+            && self.slots_at_cursor().into_iter().next().is_some_and(|s| {
+                matches!(s.kind, SlotKind::FracNum | SlotKind::FracDen)
+                    && s.start == s.end
+                    && self.cursor == s.start
+            })
+        {
+            self.pending_stmts.clear();
+            self.expr.insert_str(
+                self.cursor,
+                &format!("{GROUP_OPEN}-{GROUP_CLOSE}"),
+            );
+            self.cursor += 2;
+            self.exited.clear();
+            self.hist_pos = None;
+            return;
+        }
+        // A `)` typed inside a radical box or a fraction slot
+        // is a literal glyph in the box (Syntax ERROR on `=`),
+        // not the enclosing group's close (black-box `(1/2)`);
+        // see `mathio::LITERAL_CLOSE`. Only the innermost box
+        // counts: inside a parenthesised group in the radicand
+        // or slot, `)` still closes that group.
         let literal_close;
         let text = if text == ")"
             && self.result.is_none()
             && self.math_io
             && self.exited.is_empty()
             && (self.slots_at_cursor().first().map_or(false, |s| s.kind == SlotKind::RootBody
+                || (matches!(s.kind, SlotKind::FracNum | SlotKind::FracDen)
+                    // Only a template fraction (group-scoped)
+                    // traps `)`; a typed-numerator slash
+                    // fraction (`sin(π/2)`, `(2/3)²`) lets it
+                    // close the enclosing group (manual corpus).
+                    && self.expr[..s.outer_start].ends_with(GROUP_OPEN)
+                    // An unclosed `(` inside the slot itself
+                    // (`sin(30` in a numerator) is what `)`
+                    // closes; only a close with nothing to
+                    // close in the slot is literal.
+                    && self.expr[s.start..self.cursor].matches('(').count()
+                        <= self.expr[s.start..self.cursor].matches(')').count()
+                    // A parenthesised exponent (`2^(1/3)`) is
+                    // the exception: `)` closes it.
+                    && !self.slots_at_cursor().into_iter().any(|a| {
+                        a.kind == SlotKind::Arg
+                            && self.expr[..a.start].ends_with("^(")
+                    }))
                 || (s.kind == SlotKind::Arg && self.expr[..s.start].ends_with("](")))
                 || self.calculus_slot().map_or(false, |(_, _, index)| index == 0))
         {
@@ -1188,23 +1260,78 @@ impl Calc {
         self.hist_pos = None;
     }
 
-    /// Fraction key. With a numerator typed it moves to the
-    /// denominator; pressed first (or after an operator) it opens
+    /// Fraction key. Pressed first (or after an operator) it opens
     /// an empty template with the cursor in the numerator, and
-    /// ▶ steps to the denominator. In a numerator whose `/` is
-    /// already there (mixed template), it steps to the denominator.
+    /// ▶/▼ steps to the denominator. Inside a fraction slot it
+    /// nests: in an empty numerator/denominator it opens a scoped
+    /// inner template (`{□/□}/□`, `1/{□/□}`), and at the end of a
+    /// typed numerator the numerator becomes the inner numerator
+    /// with the cursor in the inner denominator (`{1/□}/□`,
+    /// black-box). Only a mixed template's numerator steps to its
+    /// denominator, whose `/` is already there.
     fn insert_fraction(&mut self) {
         if !self.math_io {
             self.insert("/");
             return;
         }
         if self.result.is_none() {
-            if let Some(slot) = self.slots_at_cursor().into_iter().next() {
+            // The empty outer slot wins over an exited inner
+            // template at the same cursor (`{1/2}/` ▼ then frac
+            // nests in the outer denominator).
+            let slot = self.slots_at_cursor().into_iter().find(|s| {
+                matches!(s.kind, SlotKind::FracNum | SlotKind::FracDen)
+                    && s.start == s.end
+                    && self.cursor == s.start
+            }).or_else(|| self.slots_at_cursor().into_iter().next());
+            if let Some(slot) = slot {
                 if slot.kind == SlotKind::FracNum
                     && self.cursor == slot.end
                     && self.expr[self.cursor..].starts_with('/')
                 {
-                    self.move_right();
+                    let mixed = self.expr[..slot.start].ends_with('⌊')
+                        && slot.start < slot.end;
+                    if mixed {
+                        self.move_right();
+                        return;
+                    }
+                    if slot.start < slot.end {
+                        // Typed numerator becomes the inner
+                        // numerator: group it with a fresh inner
+                        // denominator slot, cursor inside it.
+                        self.pending_stmts.clear();
+                        self.expr.insert(slot.end, GROUP_CLOSE);
+                        self.expr.insert(slot.end, '/');
+                        self.expr.insert(slot.start, GROUP_OPEN);
+                        self.cursor = slot.end + 2;
+                        self.exited.clear();
+                        self.hist_pos = None;
+                        return;
+                    }
+                    // Empty numerator: scoped inner template.
+                    self.pending_stmts.clear();
+                    self.expr.insert_str(
+                        self.cursor,
+                        &format!("{GROUP_OPEN}/{GROUP_CLOSE}"),
+                    );
+                    self.cursor += 1;
+                    self.exited.clear();
+                    self.hist_pos = None;
+                    return;
+                }
+                if slot.kind == SlotKind::FracDen
+                    && slot.start == slot.end
+                    && self.cursor == slot.start
+                {
+                    // Empty denominator: scoped inner template,
+                    // cursor in its numerator.
+                    self.pending_stmts.clear();
+                    self.expr.insert_str(
+                        self.cursor,
+                        &format!("{GROUP_OPEN}/{GROUP_CLOSE}"),
+                    );
+                    self.cursor += 1;
+                    self.exited.clear();
+                    self.hist_pos = None;
                     return;
                 }
             }
@@ -1214,15 +1341,19 @@ impl Calc {
             || prev.is_none()
             || matches!(prev, Some('+' | '-' | '×' | '÷' | '(' | GROUP_OPEN | ',' | '=' | ':' | '^' | '⌊' | '/'));
         if template_first {
-            // An empty exponent box needs the fraction parenthesised
-            // to scope it (`2^</>` structural group); elsewhere the placeholder
-            // numerator parses as the template.
-            let in_exponent = self.result.is_none()
-                && self.slots_at_cursor().into_iter().next().is_some_and(|s| {
-                    s.kind == SlotKind::Exponent
-                        && !self.exponent_scoped(&s)
-                });
-            if in_exponent {
+            // An empty exponent box, and a template after ×/÷,
+            // need the fraction scoped by a structural group
+            // (`2^</>`, `(1/2)÷</>` — unscoped, the flat string
+            // would capture the left operand as numerator);
+            // elsewhere the placeholder numerator parses as the
+            // template.
+            let scoped = self.result.is_none()
+                && (matches!(prev, Some('×' | '÷' | '-' | '('))
+                    || self.slots_at_cursor().into_iter().next().is_some_and(|s| {
+                        s.kind == SlotKind::Exponent
+                            && !self.exponent_scoped(&s)
+                    }));
+            if scoped {
                 self.insert(&format!("{GROUP_OPEN}/{GROUP_CLOSE}"));
                 self.cursor -= 2;
             } else {
@@ -1438,7 +1569,14 @@ impl Calc {
         // box (`1/`, `2^`) deletes its operator as before.
         if self.math_io && self.exited.is_empty() && self.result.is_none() {
             if let Some(slot) = self.slots_at_cursor().into_iter().next() {
-                if self.cursor == slot.start && slot.start < slot.end {
+                if self.cursor == slot.start
+                    && (slot.start < slot.end
+                        // Empty denominator of a nested fraction:
+                        // DEL steps back to the numerator, the
+                        // template stays (black-box); only a
+                        // plain leading `1/` deletes its `/`.
+                        || (slot.kind == SlotKind::FracDen && slot.outer_start > 0))
+                {
                     match slot.kind {
                         SlotKind::FracDen => {
                             if let Some(num) = self.slot_pair(&slot, SlotKind::FracNum) {
@@ -1506,7 +1644,14 @@ impl Calc {
                     match slot.kind {
                         SlotKind::FracDen => {
                             if let Some(num) = self.slot_pair(&slot, SlotKind::FracNum) {
-                                self.cursor = num.end;
+                                // Numerator is a grouped inner
+                                // fraction: ◀ lands after it, at
+                                // the outer numerator's end
+                                // (black-box editing walk).
+                                self.cursor = num.end
+                                    + usize::from(
+                                        self.expr[num.end..].starts_with(GROUP_CLOSE),
+                                    );
                                 return;
                             }
                         }
@@ -1610,10 +1755,27 @@ impl Calc {
                     }
                     return;
                 }
+                // Exited a grouped inner fraction in a numerator:
+                // ▶ steps straight to the outer denominator
+                // (`{1/2}/` ▶ ▶ is in the outer denominator).
+                if self.expr[self.cursor..].starts_with(GROUP_CLOSE)
+                    && self.expr[self.cursor + 1..].starts_with('/')
+                {
+                    self.cursor += 2;
+                    self.exited.clear();
+                    return;
+                }
                 if let Some(slot) = self.slots_at_cursor().into_iter().find(|s| {
                     s.end == self.cursor && !self.exited.contains(s)
                 }) {
                     match slot.kind {
+                        SlotKind::FracNum => {
+                            if let Some(den) = self.slot_pair(&slot, SlotKind::FracDen) {
+                                self.cursor = den.start;
+                                self.exited.clear();
+                                return;
+                            }
+                        }
                         SlotKind::FracDen => {
                             self.exited.push(slot);
                             return;
@@ -1724,6 +1886,26 @@ impl Calc {
                     SlotKind::Arg | SlotKind::RootBody
                         if self.cursor == slot.end =>
                     {
+                        // ▶ out of a function argument inside a
+                        // fraction slot leaves the whole fraction
+                        // (black-box `sin(30` ▶ ▼ `2` is Syntax
+                        // ERROR); `)` is the key that closes the
+                        // function inside the slot.
+                        if slot.kind == SlotKind::Arg {
+                            if let Some(frac) = self.slots_at_cursor().into_iter().find(|s| {
+                                matches!(s.kind, SlotKind::FracNum | SlotKind::FracDen)
+                            }) {
+                                self.cursor = frac.outer_end;
+                                if self.expr[self.cursor..].starts_with(GROUP_CLOSE) {
+                                    self.cursor += 1;
+                                }
+                                if let Some(den) = self.slot_pair(&frac, SlotKind::FracDen) {
+                                    self.exited.clear();
+                                    self.exited.push(den);
+                                }
+                                return;
+                            }
+                        }
                         if slot.kind == SlotKind::Arg
                             && slot.close.is_none()
                             && self.expr[self.cursor..].starts_with(',')
@@ -1874,6 +2056,21 @@ impl Calc {
                             return;
                         }
                     }
+                    SlotKind::FracNum => {
+                        // Inner numerator inside an outer
+                        // denominator: ▲ rises to the outer
+                        // numerator's end.
+                        if let Some(outer) = self.slots_at_cursor().into_iter().find(|s| {
+                            s.kind == SlotKind::FracDen
+                                && !(s.outer_start == slot.outer_start && s.outer_end == slot.outer_end)
+                        }) {
+                            if let Some(num) = self.slot_pair(&outer, SlotKind::FracNum) {
+                                self.cursor = num.end;
+                                self.exited.clear();
+                                return;
+                            }
+                        }
+                    }
                     SlotKind::Arg if self.expr[..slot.start].ends_with("](") => {
                         self.cursor = slot.start - 2;
                         return;
@@ -1933,6 +2130,23 @@ impl Calc {
                 }
                 return;
             }
+            // Exited an inner template inside a numerator
+            // (inner fraction, exponent): ▼ drops to the outer
+            // denominator, not out of the inner box again.
+            if !self.exited.is_empty() {
+                if let Some(slot) = self.slots_at_cursor().into_iter().find(|s| {
+                    s.kind == SlotKind::FracNum
+                        && !self.exited.iter().any(|e| {
+                            e.outer_start == s.outer_start && e.outer_end == s.outer_end
+                        })
+                }) {
+                    if let Some(den) = self.slot_pair(&slot, SlotKind::FracDen) {
+                        self.cursor = den.start;
+                        self.exited.clear();
+                        return;
+                    }
+                }
+            }
             if let Some(slot) = self.slots_at_cursor().into_iter().next() {
                 match slot.kind {
                     SlotKind::FracNum => {
@@ -1958,7 +2172,37 @@ impl Calc {
                         self.enter_log_argument();
                         return;
                     }
-                    SlotKind::FracDen | SlotKind::Exponent => {
+                    SlotKind::FracDen => {
+                        // Inner denominator inside an outer
+                        // numerator: ▼ drops to the outer
+                        // denominator (`{1/2}/` ▼).
+                        if let Some(outer) = self.slots_at_cursor().into_iter().find(|s| {
+                            s.kind == SlotKind::FracNum
+                                && !(s.outer_start == slot.outer_start && s.outer_end == slot.outer_end)
+                        }) {
+                            if let Some(den) = self.slot_pair(&outer, SlotKind::FracDen) {
+                                self.cursor = den.start;
+                                self.exited.clear();
+                                return;
+                            }
+                        }
+                        // ▼ at a denominator's start stays in
+                        // it (black-box: outer denominator reached
+                        // by ▶▶, then ▼, then a digit fills it).
+                        if self.cursor == slot.start {
+                            return;
+                        }
+                        if self.cursor == slot.end && !self.exited.contains(&slot) {
+                            self.exited.push(slot);
+                        } else {
+                            self.cursor = slot.end;
+                            if !self.exited.contains(&slot) {
+                                self.exited.push(slot);
+                            }
+                        }
+                        return;
+                    }
+                    SlotKind::Exponent => {
                         if self.cursor == slot.end && !self.exited.contains(&slot) {
                             self.exited.push(slot);
                         } else {
@@ -7989,6 +8233,68 @@ mod editor_tests {
         assert_eq!(c.cursor, 0); // numerator start
         press(&mut c, &[DOWN]);
         assert_eq!(c.cursor, 3); // denominator start again
+    }
+
+    #[test]
+    fn nested_fractions() {
+        // Template in an empty numerator nests; ▶ exits the
+        // inner fraction, ▼ drops to the outer denominator.
+        let mut c = Calc::new();
+        press(&mut c, &[FRAC, FRAC, d(1), DOWN, d(2), RIGHT, DOWN, d(3), EQ]);
+        assert_eq!(display_expr(&c.expr), "(1/2)/3");
+        assert_eq!(c.result_text(), "1/6");
+        // Typed numerator becomes the inner numerator.
+        let mut c = Calc::new();
+        press(&mut c, &[FRAC, d(1), FRAC, d(2), DOWN, d(3), EQ]);
+        assert_eq!(c.result_text(), "1/6", "expr {}", display_expr(&c.expr));
+        // Template in an empty denominator nests there.
+        let mut c = Calc::new();
+        press(&mut c, &[d(1), FRAC, FRAC, d(2), DOWN, d(3), EQ]);
+        assert_eq!(c.result_text(), "3/2");
+        // Both slots nested.
+        let mut c = Calc::new();
+        press(&mut c, &[FRAC, FRAC, d(1), DOWN, d(2), RIGHT, DOWN, FRAC, d(3), DOWN, d(4), EQ]);
+        assert_eq!(c.result_text(), "2/3");
+        // Root in a numerator is its own box; ▼ reaches the
+        // denominator after ▶ exits the radicand.
+        let mut c = Calc::new();
+        press(&mut c, &[FRAC, 21, d(2), RIGHT, DOWN, 21, d(3), RIGHT, EQ]);
+        assert_eq!(c.result_text(), "√6/3");
+        // Power in a numerator likewise.
+        let mut c = Calc::new();
+        press(&mut c, &[FRAC, d(2), POW, d(3), RIGHT, DOWN, d(4), EQ]);
+        assert_eq!(c.result_text(), "2");
+        // Function in a numerator needs `)` before ▼.
+        let mut c = Calc::new();
+        press(&mut c, &[FRAC, 52, d(3), d(0), 51, DOWN, d(2), EQ]);
+        assert_eq!(c.result_text(), "1/4", "expr {}", display_expr(&c.expr));
+        // `)` inside a fraction slot is literal, not a close.
+        let mut c = Calc::new();
+        press(&mut c, &[35, FRAC, d(1), DOWN, d(2), 51, EQ]);
+        assert_eq!(c.result_text(), "Syntax ERROR");
+        // Sign in an empty slot belongs to the slot; sign
+        // before the template belongs outside it.
+        let mut c = Calc::new();
+        press(&mut c, &[FRAC, d(1), DOWN, 4, d(2), EQ]);
+        assert_eq!(c.result_text(), "-1/2");
+        assert!(c.expr.contains(GROUP_OPEN));
+        let mut c = Calc::new();
+        press(&mut c, &[FRAC, 4, d(1), DOWN, d(2), EQ]);
+        assert_eq!(c.result_text(), "-1/2");
+        // Fraction template in a mixed numerator nests there.
+        let mut c = Calc::new();
+        press(&mut c, &[SHIFT, FRAC, d(1), RIGHT, FRAC, d(2), DOWN, d(3), RIGHT, DOWN, d(4), EQ]);
+        assert_eq!(c.result_text(), "7/6");
+        // ◀ walk from the outer denominator: outer numerator
+        // end, then inner denominator end.
+        let mut c = Calc::new();
+        press(&mut c, &[FRAC, FRAC, d(1), DOWN, d(2), RIGHT, DOWN, d(3), LEFT, LEFT, LEFT, d(9), EQ]);
+        assert_eq!(c.result_text(), "1/87");
+        // DEL in an empty nested denominator steps back, the
+        // template stays.
+        let mut c = Calc::new();
+        press(&mut c, &[FRAC, FRAC, d(1), DOWN, d(2), RIGHT, DOWN, d(3), DEL, DEL]);
+        assert_eq!(display_expr(&c.expr), "(1/2)/");
     }
 
     #[test]
