@@ -99,6 +99,34 @@ function PermissionList({ permissions, t }: { permissions: string[]; t: (key: ne
   );
 }
 
+/**
+ * A switch that answers the tap immediately: the thumb moves from the
+ * optimistic state while the request is in flight, a spinner sits
+ * beside it, and it cannot be tapped again until the server settles
+ * (success keeps the new state, failure rolls back in act()).
+ */
+function PendingSwitch(props: {
+  checked: boolean;
+  pending: boolean;
+  pendingLabel: string;
+  ariaLabel: string;
+  onCheckedChange: (checked: boolean) => void;
+}) {
+  return (
+    <span className="inline-flex items-center gap-1.5" aria-busy={props.pending || undefined}>
+      {props.pending ? (
+        <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-label={props.pendingLabel} />
+      ) : null}
+      <Switch
+        checked={props.checked}
+        disabled={props.pending}
+        aria-label={props.ariaLabel}
+        onCheckedChange={props.onCheckedChange}
+      />
+    </span>
+  );
+}
+
 export function PluginsSettingsSection() {
   const router = useRouter();
   const { t, lang } = useI18n();
@@ -109,7 +137,8 @@ export function PluginsSettingsSection() {
   const [ankiStatus, setAnkiStatus] = React.useState<AnkiStatus | null>(null);
   const [link, setLink] = React.useState<AnkiLinkState>(() => readAnkiLink());
   const [loading, setLoading] = React.useState(true);
-  const [busy, setBusy] = React.useState<string | null>(null);
+  const [busyKeys, setBusyKeys] = React.useState<ReadonlySet<string>>(new Set());
+  const isBusy = (key: string) => busyKeys.has(key);
   const [error, setError] = React.useState<string | null>(null);
   const [consent, setConsent] = React.useState<CatalogEntry | null>(null);
   const [sourceUrl, setSourceUrl] = React.useState("");
@@ -196,20 +225,68 @@ export function PluginsSettingsSection() {
 
   React.useEffect(() => { void refresh(); }, [refresh]);
 
-  const act = async (key: string, work: () => Promise<unknown>, success?: string) => {
+  // Patch one install in local state (optimistic update, or the
+  // server's returned install view) without a full refresh: a toggle
+  // used to wait for the mutation AND state+catalog+Anki reloads
+  // before the switch moved, so the tap looked ignored.
+  const patchInstall = React.useCallback((pluginId: string, patch: Partial<PluginInstall>) => {
+    setState((prev) => prev ? {
+      ...prev,
+      installs: prev.installs.map((install) =>
+        install.pluginId === pluginId ? { ...install, ...patch } : install),
+    } : prev);
+  }, []);
+
+  const act = async (
+    key: string,
+    work: () => Promise<unknown>,
+    success?: string,
+    options?: {
+      optimistic?: () => void;
+      rollback?: () => void;
+      /** Skip the full state+catalog+Anki refresh; the optimistic
+       *  patch plus the returned install view are the truth. */
+      skipRefresh?: boolean;
+    },
+  ) => {
     haptic("light");
-    setBusy(key);
+    setBusyKeys((prev) => new Set(prev).add(key));
     setError(null);
+    options?.optimistic?.();
     try {
-      await work();
+      const result = await work() as { install?: PluginInstall | null } | null;
+      if (result?.install?.pluginId) patchInstall(result.install.pluginId, result.install);
       if (success) toast({ title: success });
-      await refresh();
+      if (!options?.skipRefresh) await refresh();
     } catch (err: any) {
+      options?.rollback?.();
       setError(err?.message || t("plugins.failed"));
       haptic("error");
     } finally {
-      setBusy(null);
+      setBusyKeys((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
     }
+  };
+
+  const togglePlugin = (install: PluginInstall, enabled: boolean) => {
+    const previous = { enabled: install.enabled, effectiveEnabled: install.effectiveEnabled };
+    void act(
+      `toggle-${install.pluginId}`,
+      () => setPluginEnabled(install.pluginId, enabled),
+      undefined,
+      {
+        optimistic: () => patchInstall(install.pluginId, {
+          enabled,
+          effectiveEnabled: enabled && !install.revoked && install.trustAllowed
+            && (state?.enabled ?? false),
+        }),
+        rollback: () => patchInstall(install.pluginId, previous),
+        skipRefresh: true,
+      },
+    );
   };
 
   // Closing a plugin's settings (or uninstalling it) drops staged
@@ -318,8 +395,8 @@ export function PluginsSettingsSection() {
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
-                disabled={busy === "anki-test"}
-                loading={busy === "anki-test"}
+                disabled={isBusy("anki-test")}
+                loading={isBusy("anki-test")}
                 onClick={() => void act("anki-test", async () => {
                   try {
                     await testAnkiConnect();
@@ -382,10 +459,12 @@ export function PluginsSettingsSection() {
               </div>
             </div>
             <span onClick={(event) => event.stopPropagation()}>
-              <Switch
+              <PendingSwitch
                 checked={install.enabled}
-                aria-label={t("plugins.enable")}
-                onCheckedChange={(enabled) => void act(`toggle-${install.pluginId}`, () => setPluginEnabled(install.pluginId, enabled))}
+                pending={isBusy(`toggle-${install.pluginId}`)}
+                pendingLabel={t("plugins.saving")}
+                ariaLabel={t("plugins.enable")}
+                onCheckedChange={(enabled) => togglePlugin(install, enabled)}
               />
             </span>
             <Button
@@ -416,7 +495,7 @@ export function PluginsSettingsSection() {
             key={install.id}
             install={install}
             lang={lang}
-            busy={busy}
+            busyKeys={busyKeys}
             confirmUninstall={confirmUninstall === install.pluginId}
             uninstallWarning={install.pluginId === EXCALIDRAW_PLUGIN_ID && drawingCount !== null
               ? t("plugins.uninstallDrawingWarn", { n: drawingCount })
@@ -425,7 +504,7 @@ export function PluginsSettingsSection() {
                 : undefined}
             onConfirmUninstall={() => setConfirmUninstall(install.pluginId)}
             onCancelUninstall={() => setConfirmUninstall(null)}
-            onToggle={(enabled) => void act(`toggle-${install.pluginId}`, () => setPluginEnabled(install.pluginId, enabled))}
+            onToggle={(enabled) => togglePlugin(install, enabled)}
             onUninstall={() => void act(`uninstall-${install.pluginId}`, async () => {
               await uninstallPlugin(install.pluginId);
               // The calculator firmware lives only in this browser;
@@ -453,16 +532,34 @@ export function PluginsSettingsSection() {
               ...prev,
               [install.pluginId]: { ...(prev[install.pluginId] ?? {}), [key]: value },
             }))}
-            onSaveSettings={() => void act(`settings-${install.pluginId}`, async () => {
-              await savePluginSettings(install.pluginId, settingValues[install.pluginId] ?? {});
-              // Staged values (a typed secret included) clear once
-              // saved; the fields then read the stored values back.
-              setSettingValues((prev) => {
-                const next = { ...prev };
-                delete next[install.pluginId];
-                return next;
+            onSaveSettings={() => {
+              const staged = settingValues[install.pluginId] ?? {};
+              const previousSettings = install.settings;
+              // Optimistic: non-secret staged values show as saved at
+              // once (null clears back to the manifest default);
+              // secrets never enter local settings state.
+              const optimisticSettings = { ...install.settings };
+              for (const field of install.manifest?.contributes.settings ?? []) {
+                if (!(field.key in staged) || field.type === "secret") continue;
+                if (staged[field.key] === null) delete optimisticSettings[field.key];
+                else optimisticSettings[field.key] = staged[field.key];
+              }
+              void act(`settings-${install.pluginId}`, async () => {
+                const result = await savePluginSettings(install.pluginId, staged);
+                // Staged values (a typed secret included) clear once
+                // saved; the fields then read the stored values back.
+                setSettingValues((prev) => {
+                  const next = { ...prev };
+                  delete next[install.pluginId];
+                  return next;
+                });
+                return result;
+              }, t("plugins.saved"), {
+                optimistic: () => patchInstall(install.pluginId, { settings: optimisticSettings }),
+                rollback: () => patchInstall(install.pluginId, { settings: previousSettings }),
+                skipRefresh: true,
               });
-            }, t("plugins.saved"))}
+            }}
             webhookData={webhookData[install.pluginId]}
             onLoadWebhooks={() => void act(`webhooks-${install.pluginId}`, async () => {
               const data = await listPluginWebhooks(install.pluginId);
@@ -525,10 +622,21 @@ export function PluginsSettingsSection() {
                 }
               });
             }}
-            onSurfaceToggle={(surface, enabled) => void act(
-              `surface-${install.pluginId}-${surface}`,
-              () => setPluginSurfaces(install.pluginId, { [surface]: enabled }),
-            )}
+            onSurfaceToggle={(surface, enabled) => {
+              const previous = install.surfaces;
+              void act(
+                `surface-${install.pluginId}-${surface}`,
+                () => setPluginSurfaces(install.pluginId, { [surface]: enabled }),
+                undefined,
+                {
+                  optimistic: () => patchInstall(install.pluginId, {
+                    surfaces: { ...previous, [surface]: enabled },
+                  }),
+                  rollback: () => patchInstall(install.pluginId, { surfaces: previous }),
+                  skipRefresh: true,
+                },
+              );
+            }}
             onUndoProgress={() => void act(
               `undo-progress-${install.pluginId}`,
               () => undoPluginProgress(install.pluginId),
@@ -585,8 +693,8 @@ export function PluginsSettingsSection() {
                 dir="ltr"
               />
               <Button
-                disabled={!sourceUrl.trim() || busy === "add-source"}
-                loading={busy === "add-source"}
+                disabled={!sourceUrl.trim() || isBusy("add-source")}
+                loading={isBusy("add-source")}
                 onClick={() => void act("add-source", async () => {
                   const result = await addPluginSource(sourceUrl.trim());
                   chooseSource(result.source.id);
@@ -887,7 +995,7 @@ export function PluginsSettingsSection() {
                   disabled={(!!consent.existingInstall
                       && (consent.sourceKind === "local" || !consent.existingInstall.sameSource) && !carryoverOk)
                     || (consent.manifest.permissions.includes("progress.write") && !progressWriteOk)}
-                  loading={busy === `install-${consent.pluginId}`}
+                  loading={isBusy(`install-${consent.pluginId}`)}
                   onClick={() => void act(`install-${consent.pluginId}`, async () => {
                     if (consent.sourceKind === "local") {
                       await installLocalPlugin(consent, {
@@ -933,7 +1041,7 @@ export function PluginsSettingsSection() {
 function InstalledPlugin(props: {
   install: PluginInstall;
   lang: string;
-  busy: string | null;
+  busyKeys: ReadonlySet<string>;
   confirmUninstall: boolean;
   uninstallWarning?: string;
   onConfirmUninstall: () => void;
@@ -986,7 +1094,13 @@ function InstalledPlugin(props: {
             {!install.trustAllowed ? ` · ${t("plugins.trustNotAllowed")}` : ""}
           </div>
         </div>
-        <Switch checked={install.enabled} onCheckedChange={props.onToggle} aria-label={t("plugins.enable")} />
+        <PendingSwitch
+          checked={install.enabled}
+          pending={props.busyKeys.has(`toggle-${install.pluginId}`)}
+          pendingLabel={t("plugins.saving")}
+          ariaLabel={t("plugins.enable")}
+          onCheckedChange={props.onToggle}
+        />
       </div>
       <PermissionList permissions={install.permissions} t={t as never} />
       {install.pluginId === "osler.notion-library" ? (
@@ -1016,9 +1130,11 @@ function InstalledPlugin(props: {
           {surfaceRows.map(([surface]) => (
             <div key={surface} className="flex items-center justify-between gap-3 text-sm">
               <span>{t(`plugins.surface.${surface}` as never)}</span>
-              <Switch
+              <PendingSwitch
                 checked={install.surfaces[surface]}
-                aria-label={t(`plugins.surface.${surface}` as never)}
+                pending={props.busyKeys.has(`surface-${install.pluginId}-${surface}`)}
+                pendingLabel={t("plugins.saving")}
+                ariaLabel={t(`plugins.surface.${surface}` as never)}
                 onCheckedChange={(enabled) => props.onSurfaceToggle(surface, enabled)}
               />
             </div>
@@ -1229,7 +1345,13 @@ function InstalledPlugin(props: {
               </label>
             );
           })}
-          <Button size="sm" variant="outline" onClick={props.onSaveSettings}>{t("plugins.saveSettings")}</Button>
+          <Button
+            size="sm" variant="outline" onClick={props.onSaveSettings}
+            loading={props.busyKeys.has(`settings-${install.pluginId}`)}
+          >
+            {props.busyKeys.has(`settings-${install.pluginId}`)
+              ? t("plugins.saving") : t("plugins.saveSettings")}
+          </Button>
         </div>
       ) : null}
 

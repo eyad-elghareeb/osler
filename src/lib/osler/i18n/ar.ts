@@ -3367,6 +3367,7 @@ export const ar = {
     "plugins.settings": "إعدادات الإضافة",
     "plugins.saveSettings": "احفظ الإعدادات",
     "plugins.saved": "اتحفظ",
+    "plugins.saving": "بيتحفظ…",
     "plugins.failed": "العملية مكملتش. حاول تاني.",
     "plugins.pages": "الصفحات",
     "plugins.openPage": "افتح",

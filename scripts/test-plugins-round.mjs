@@ -258,3 +258,20 @@ for (const key of ["plugins.nothingQueued", "plugins.actionConfirm", "anki.disab
   );
   console.log("OK  - local ZIP capped inflation + multiple-manifest refusal");
 }
+
+// Toggle/settings feedback: a tap must move the switch at once
+// (optimistic patch + spinner + rollback), never wait for the
+// mutation plus a full state+catalog+Anki refresh before moving.
+assert.match(settings, /function PendingSwitch/);
+assert.match(settings, /animate-spin/);
+assert.match(settings, /disabled=\{props\.pending\}/);
+assert.match(settings, /optimistic: \(\) => patchInstall\(install\.pluginId, \{\s*enabled,/);
+assert.match(settings, /rollback: \(\) => patchInstall\(install\.pluginId, previous\)/);
+assert.match(settings, /skipRefresh: true/);
+assert.doesNotMatch(
+  settings,
+  /onCheckedChange=\{\(enabled\) => void act\(`toggle-/,
+);
+assert.match(en, /"plugins\.saving":/);
+assert.match(ar, /"plugins\.saving":/);
+console.log("OK  - plugin toggles/settings optimistic with pending spinner");

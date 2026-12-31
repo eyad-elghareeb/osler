@@ -3375,6 +3375,7 @@ export const en = {
     "plugins.settings": "Plugin settings",
     "plugins.saveSettings": "Save settings",
     "plugins.saved": "Saved",
+    "plugins.saving": "Saving…",
     "plugins.failed": "That did not go through. Try again.",
     "plugins.pages": "Pages",
     "plugins.openPage": "Open",
