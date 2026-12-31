@@ -24,7 +24,7 @@ import {
 } from "@/lib/osler/note-insert";
 import {
   CALCULATOR_BODY, CALCULATOR_BODY_URL, CALCULATOR_KEYBOARD, CALCULATOR_KEYS,
-  CALCULATOR_LCD, CALCULATOR_STATUS, calculatorEngine,
+  CALCULATOR_LCD, CALCULATOR_LCD_COLORS, CALCULATOR_STATUS, calculatorEngine,
   type CalculatorSettings,
 } from "@plugins/calculator/src/calculator";
 import { calculatorCopyText } from "@plugins/calculator/src/calculator-copy";
@@ -178,12 +178,13 @@ export function CalculatorSurface({
       const cvs = canvasRef.current;
       const ctx = cvs?.getContext("2d");
       if (!cvs || !ctx) return;
-      const { canvasWidth: W, canvasHeight: H, dot, originY, paper } = CALCULATOR_LCD;
-      ctx.fillStyle = paper;
+      const { canvasWidth: W, canvasHeight: H, dot, originY } = CALCULATOR_LCD;
+      const colors = settings.darkMode ? CALCULATOR_LCD_COLORS.dark : CALCULATOR_LCD_COLORS.light;
+      ctx.fillStyle = colors.paper;
       ctx.fillRect(0, 0, W, H);
       if (engine.state !== "ready") return;
       const b = engine.disp;
-      ctx.fillStyle = "#1d2620";
+      ctx.fillStyle = colors.ink;
       ctx.font = '700 22px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
       ctx.textBaseline = "middle";
       const slot = (W - 24) / CALCULATOR_STATUS.length;
@@ -193,7 +194,7 @@ export function CalculatorSurface({
         const x = 12 + i * slot + (slot - w) / 2;
         ctx.fillText(label, x, 17);
         if (label === "D" || label === "R" || label === "G") {
-          ctx.strokeStyle = "#1d2620";
+          ctx.strokeStyle = colors.ink;
           ctx.lineWidth = 2;
           ctx.strokeRect(x - 3, 3, w + 6, 28);
         }
@@ -219,7 +220,7 @@ export function CalculatorSurface({
       unsubscribe();
       detach();
     };
-  }, [engine]);
+  }, [engine, settings.darkMode]);
 
   React.useEffect(() => {
     if (autoFocus) rootRef.current?.focus();
@@ -379,7 +380,7 @@ export function CalculatorSurface({
           width: CALCULATOR_LCD.width,
           height: CALCULATOR_LCD.height,
           borderRadius: "0.9cqw",
-          background: CALCULATOR_LCD.paper,
+          background: settings.darkMode ? CALCULATOR_LCD_COLORS.dark.paper : CALCULATOR_LCD_COLORS.light.paper,
           opacity: poweringOff ? 1 : 0,
           transition: "opacity 300ms ease-out",
         }}

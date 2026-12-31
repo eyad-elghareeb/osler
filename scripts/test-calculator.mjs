@@ -47,6 +47,10 @@ eq(C.calculatorSettings({ copyFormat: "x" }).copyFormat, "result", "copy format 
 eq(C.calculatorSettings({}).engine, "wasm", "WASM engine is the default");
 eq(C.calculatorSettings({ engine: "rom" }).engine, "rom", "ROM engine opt-in");
 eq(C.calculatorSettings({ engine: "x" }).engine, "wasm", "unknown engine falls back to WASM");
+eq(C.calculatorSettings({}).darkMode, false, "dark mode off by default");
+eq(C.calculatorSettings({ darkMode: true }).darkMode, true, "dark mode opt-in");
+eq(C.calculatorSettings({ darkMode: "yes" }).darkMode, false, "dark mode garbage falls back");
+if (C.CALCULATOR_LCD_COLORS.dark.paper === C.CALCULATOR_LCD_COLORS.light.paper || C.CALCULATOR_LCD_COLORS.dark.ink === C.CALCULATOR_LCD_COLORS.light.ink) failures.push("dark LCD palette is not reversed");
 
 // Firmware inspection on synthetic images.
 const synthetic = (stamp) => {

@@ -43,6 +43,8 @@ export interface CalculatorSettings {
   /** Emulation speed multiplier; 32 is the settled default. */
   speed: 1 | 4 | 8 | 32;
   haptic: boolean;
+  /** Reversed LCD colours (dark paper, light dots). */
+  darkMode: boolean;
   copyFormat: CalculatorCopyFormat;
 }
 
@@ -50,6 +52,7 @@ export const CALCULATOR_DEFAULTS: CalculatorSettings = {
   engine: "wasm",
   speed: 32,
   haptic: true,
+  darkMode: false,
   copyFormat: "result",
 };
 
@@ -67,6 +70,7 @@ export function calculatorSettings(
     engine: src.engine === "rom" ? "rom" : "wasm",
     speed,
     haptic: src.haptic !== false,
+    darkMode: src.darkMode === true,
     copyFormat: src.copyFormat === "expression" ? "expression" : "result",
   };
 }
@@ -188,6 +192,12 @@ export const CALCULATOR_LCD = {
   dot: 8.5353,
   originY: 36,
   paper: "#d6e3d6",
+} as const;
+
+/** LCD palettes: normal paper/ink and the reversed dark-mode pair. */
+export const CALCULATOR_LCD_COLORS = {
+  light: { paper: CALCULATOR_LCD.paper, ink: "#1d2620" },
+  dark: { paper: "#141a16", ink: "#cfe3cf" },
 } as const;
 
 export const CALCULATOR_KEYS: ReadonlyArray<

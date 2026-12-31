@@ -13,7 +13,7 @@ See [`FIRMWARE.md`](FIRMWARE.md).
 
 - `manifest.json` — the installable package root and single source of
   truth (see `../README.md`): widget/context-menu/settings actions,
-  the navigation page, search item and engine/speed/haptic/copy-format
+  the navigation page, search item and engine/speed/haptic/dark-mode/copy-format
   settings are declared there.
 - `src/calculator.ts` — dual-engine (clean-room WASM default, optional student ROM) wiring,
   settings, key data. `src/calculator-copy.ts` — result/expression
