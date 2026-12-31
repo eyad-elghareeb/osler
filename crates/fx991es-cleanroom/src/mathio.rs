@@ -1445,6 +1445,7 @@ enum LNode {
         upper: Box<Layout>,
         span: Span,
         limit_w: i32,
+        small: bool,
     },
     Sigma {
         arg: Box<Layout>,
@@ -1460,7 +1461,7 @@ enum LNode {
         point: Box<Layout>,
         span: Span,
     },
-    FracBox { span: Span },
+    FracBox { span: Span, small: bool },
     Sci {
         mantissa: Box<Layout>,
         exp: Box<Layout>,
@@ -1775,7 +1776,7 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             node: LNode::SigmaBox { log: *log },
         },
         Ast::Integral { integrand, lower, upper, span } => {
-            let integrand = layout(integrand, Size::Full, sci_result);
+            let integrand = layout(integrand, size, sci_result);
             let lower = layout(lower, Size::Small, sci_result);
             let upper = layout(upper, Size::Small, sci_result);
             let limit_w = upper.w.max(lower.w).max(5);
@@ -1792,6 +1793,7 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
                     upper: Box::new(upper),
                     span: *span,
                     limit_w,
+                    small: size == Size::Small,
                 },
             }
         }
@@ -1820,7 +1822,7 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             }
         }
         Ast::Deriv { func, point, span } => {
-            let func = layout(func, Size::Full, sci_result);
+            let func = layout(func, size, sci_result);
             let point = layout(point, Size::Small, sci_result);
             let bar_x = 20 + func.w + 6;
             let point_x = bar_x + 16;
@@ -1836,10 +1838,15 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             }
         }
         Ast::AlphaFrac { span } => Layout {
-            w: 13,
-            h: 9,
-            axis: 4,
-            node: LNode::FracBox { span: *span },
+            // Advance is 11, not 13: a following digit/fraction
+            // starts two dots earlier than the old width put it
+            // (black-box alpha-digit / alpha-before-fraction).
+            // In a small slot (fraction numerator) the template
+            // compresses to 6 rows on axis 3.
+            w: 11,
+            h: if size == Size::Small { 6 } else { 9 },
+            axis: if size == Size::Small { 3 } else { 4 },
+            node: LNode::FracBox { span: *span, small: size == Size::Small },
         },
         Ast::Placeholder(pos) => Layout {
             w: size.glyph_w(),
@@ -2717,7 +2724,7 @@ fn draw(
             }
             box_at(screen, x + 12, y + 17, 5, 6);
         }
-        LNode::Integral { integrand, lower, upper, span, limit_w } => {
+        LNode::Integral { integrand, lower, upper, span, limit_w, small } => {
             let axis = lay.axis;
             if cursor == Some(span.0) {
                 claim_cursor(cursor_rect, (x - 1, y + axis - 4, 2, 9));
@@ -2754,19 +2761,38 @@ fn draw(
                     rect.4 = true;
                 }
             }
-            // Trailing dx at the baseline: full-height d, small x.
+            // Trailing dx at the baseline: full-height d, small
+            // x. Inside a small slot both shrink to the 6-row
+            // face (black-box integral in a fraction numerator).
             let dx_x = x + integrand_x + integrand.w + 1;
-            for (r, bits) in [1, 1, 13, 19, 17, 17, 17, 19, 13].iter().enumerate() {
-                for col in 0..5 {
-                    if bits & (1 << (4 - col)) != 0 {
-                        plot(screen, dx_x + col, y + axis - 4 + r as i32, false);
+            if *small {
+                for (r, bits) in glyph6('d').iter().enumerate() {
+                    for col in 0..5 {
+                        if bits & (1 << (4 - col)) != 0 {
+                            plot(screen, dx_x + col, y + axis - 3 + r as i32, false);
+                        }
                     }
                 }
-            }
-            for (r, bits) in [17, 17, 10, 4, 10, 17, 17].iter().enumerate() {
-                for col in 0..5 {
-                    if bits & (1 << (4 - col)) != 0 {
-                        plot(screen, dx_x + 6 + col, y + axis - 2 + r as i32, false);
+                for (r, bits) in glyph6('x').iter().enumerate() {
+                    for col in 0..5 {
+                        if bits & (1 << (4 - col)) != 0 {
+                            plot(screen, dx_x + 6 + col, y + axis - 3 + r as i32, false);
+                        }
+                    }
+                }
+            } else {
+                for (r, bits) in [1, 1, 13, 19, 17, 17, 17, 19, 13].iter().enumerate() {
+                    for col in 0..5 {
+                        if bits & (1 << (4 - col)) != 0 {
+                            plot(screen, dx_x + col, y + axis - 4 + r as i32, false);
+                        }
+                    }
+                }
+                for (r, bits) in [17, 17, 10, 4, 10, 17, 17].iter().enumerate() {
+                    for col in 0..5 {
+                        if bits & (1 << (4 - col)) != 0 {
+                            plot(screen, dx_x + 6 + col, y + axis - 2 + r as i32, false);
+                        }
                     }
                 }
             }
@@ -2873,20 +2899,30 @@ fn draw(
                 _ => func.w + 2,
             };
             if let LNode::Placeholder(_, pos) = func.node {
-                for dx in x + 19..=x + 24 {
-                    plot(screen, dx, y + 3, false);
-                    plot(screen, dx, y + 11, false);
+                // Empty func box follows the slot size: full
+                // 6x9 at top level, 5x6 inside a fraction
+                // numerator (black-box deriv-in-numerator).
+                let (bx, by, bw, bh) = if func.h <= 6 {
+                    (x + 20, y + 4, 5, 6)
+                } else {
+                    (x + 19, y + 3, 6, 9)
+                };
+                for dx in bx..bx + bw {
+                    plot(screen, dx, by, false);
+                    plot(screen, dx, by + bh - 1, false);
                 }
-                for dy in y + 3..=y + 11 {
-                    plot(screen, x + 19, dy, false);
-                    plot(screen, x + 24, dy, false);
+                for dy in by..by + bh {
+                    plot(screen, bx, dy, false);
+                    plot(screen, bx + bw - 1, dy, false);
                 }
                 if cursor == Some(pos) {
-                    for dy in y + 3..=y + 11 {
-                        plot(screen, x + 19, dy, false);
-                        plot(screen, x + 20, dy, false);
+                    if func.h > 6 {
+                        for dy in by..by + bh {
+                            plot(screen, bx, dy, false);
+                            plot(screen, bx + 1, dy, false);
+                        }
                     }
-                    claim_cursor(cursor_rect, (x + 19, y + 3, 0, 0));
+                    claim_cursor(cursor_rect, (bx, by, 0, 0));
                 }
             } else {
                 draw(func, screen, x + 20, y + 7 - func.axis, cursor, cursor_exited, cursor_before, cursor_rect);
@@ -2925,35 +2961,48 @@ fn draw(
             }
             draw(point, screen, x + bar_x + 16, y + 9, cursor, cursor_exited, cursor_before, cursor_rect);
         }
-        LNode::FracBox { span } => {
+        LNode::FracBox { span, small } => {
             // ALPHA+fraction template (recorded shift/029 frame):
-            // division sign, stacked boxes, cursor after.
+            // division sign, stacked boxes, cursor after. In a
+            // small slot it compresses to 6 rows (black-box
+            // alpha-fraction in a fraction numerator): bar on
+            // the axis row, dots two rows either side, box
+            // edges at the top and axis rows.
+            let (bar, dot, diag) = if *small { (3, 2, 1) } else { (4, 2, 1) };
             for dx in x..=x + 4 {
-                plot(screen, dx, y + 4, false);
+                plot(screen, dx, y + bar, false);
             }
-            plot(screen, x + 2, y + 2, false);
-            plot(screen, x + 2, y + 6, false);
+            plot(screen, x + 2, y + bar - dot, false);
+            plot(screen, x + 2, y + bar + dot, false);
             // The numerator box's top/bottom edges stop one dot
             // short of its right side: the corners are never lit
             // in any blink phase (recorded shift/029 frame).
             for dx in x + 6..=x + 9 {
                 plot(screen, dx, y, false);
-                plot(screen, dx, y + 4, false);
+                plot(screen, dx, y + bar, false);
             }
-            for dy in y..=y + 8 {
+            for dy in y..y + lay.h {
                 plot(screen, x + 6, dy, false);
             }
-            for dy in [y + 1, y + 2, y + 3, y + 8] {
-                plot(screen, x + 10, dy, false);
+            if *small {
+                for dy in y + 1..y + lay.h {
+                    plot(screen, x + 10, dy, false);
+                }
+                plot(screen, x + 8, y + bar + diag, false);
+                plot(screen, x + 9, y + bar + diag + 1, false);
+            } else {
+                for dy in [y + 1, y + 2, y + 3, y + 8] {
+                    plot(screen, x + 10, dy, false);
+                }
+                plot(screen, x + 8, y + 5, false);
+                plot(screen, x + 9, y + 6, false);
+                plot(screen, x + 9, y + 7, false);
             }
-            plot(screen, x + 8, y + 5, false);
-            plot(screen, x + 9, y + 6, false);
-            plot(screen, x + 9, y + 7, false);
             if cursor == Some(span.0) {
-                claim_cursor(cursor_rect, (x - 1, y, 2, 9));
+                claim_cursor(cursor_rect, (x - 1, y, 2, lay.h));
             }
             if cursor == Some(span.1) {
-                claim_cursor(cursor_rect, (x + 11, y, 2, 9));
+                claim_cursor(cursor_rect, (x + 11, y, 2, lay.h));
             }
         }
         LNode::Overline(inner) => {
@@ -3347,6 +3396,20 @@ mod tests {
         // Same in the exponent box: structural unwraps, typed draws.
         let exp = format!("2^{GROUP_OPEN}3+4{GROUP_CLOSE}");
         assert!(lay("2^(3+4)").w > lay(&exp).w);
+    }
+
+    #[test]
+    fn slot_templates_shrink_and_alpha_advances_eleven() {
+        // Black-box: ALPHA-fraction advance is 11 (a following
+        // digit starts two dots earlier than the old 13 width),
+        // and in a fraction numerator it compresses to 6 rows,
+        // so the whole fraction is 6+3+6 tall, not 9+3+6.
+        assert_eq!(lay(&format!("{ALPHA_FRAC}1")).w, 17);
+        assert_eq!(lay(&format!("{ALPHA_FRAC}/")).h, 15);
+        // Integral/derivative arguments follow the slot size:
+        // a filled integrand in a numerator is the 6-row face.
+        let num = lay("∫(1,,)/");
+        assert_eq!(num.h, 28);
     }
 
     #[test]
