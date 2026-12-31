@@ -14,11 +14,14 @@ this device, never sent to the server, and deleted when you uninstall
 the plugin or reset local data.
 
 Why student-supplied? Upsilon (a fork of Omega, itself a fork of
-NumWorks' Epsilon) is released under **CC BY-NC-SA** — non-commercial
+NumWorks' Epsilon) is released under **CC BY-NC-SA 4.0** — non-commercial
 and share-alike — which does not allow Osler (AGPL, with paid plans)
 to redistribute the compiled simulator inside the plugin. Loading
 your own copy locally is the same route the scientific calculator
-uses for firmware. See `PACKAGE.md` in this folder for how to obtain
+uses for firmware. The official repository is
+https://github.com/UpsilonNumworks/Upsilon — open source, but the
+NC term is why Osler links to it instead of bundling/hosting the
+simulator. See `PACKAGE.md` in this folder for how to obtain
 or build a package legitimately and what the file must contain.
 
 ## Isolation

@@ -11,7 +11,7 @@
  */
 
 import * as React from "react";
-import { Trash2, Upload } from "lucide-react";
+import { ExternalLink, Trash2, Upload } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -98,6 +98,28 @@ export function UpsilonSettingsSection({ hapticEnabled = true }: { hapticEnabled
       </p>
       <p className="text-xs leading-relaxed text-muted-foreground">
         {t("graphCalc.attribution")}
+      </p>
+      <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+        <a
+          href="https://github.com/UpsilonNumworks/Upsilon"
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() => haptic("light")}
+          className="inline-flex items-center gap-1 font-medium text-primary-bright underline underline-offset-2"
+        >
+          {t("graphCalc.officialRepo")}
+          <ExternalLink className="size-3.5" aria-hidden />
+        </a>
+        <a
+          href="https://creativecommons.org/licenses/by-nc-sa/4.0/"
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() => haptic("light")}
+          className="inline-flex items-center gap-1 font-medium text-primary-bright underline underline-offset-2"
+        >
+          {t("graphCalc.licence")}
+          <ExternalLink className="size-3.5" aria-hidden />
+        </a>
       </p>
       <p className="text-xs text-muted-foreground" dir="auto">
         {fileName
