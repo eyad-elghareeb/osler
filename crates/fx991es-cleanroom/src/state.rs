@@ -5916,7 +5916,7 @@ mod mode_editor_parity_tests {
     fn table_generated_rows_scroll_to_last_page() {
         // f(X)=X, defaults Start 1 / End 5 / Step 1: five rows.
         let mut c = Calc::new();
-        press(&mut c, &[71, d(7), 23, 35, 96, 96, 96, 96]);
+        press(&mut c, &[71, d(7), 23, 51, 96, 96, 96, 96]); // ALPHA X is on )
         assert_eq!(lines(&c), ["TABLE  X  f(X)", "1  1", "2  2", "3  3"]);
         assert_eq!(c.result_text(), "1  1\n2  2\n3  3\n4  4\n5  5");
         // ▼ scrolls one row at a time and stops at the last full

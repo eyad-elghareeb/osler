@@ -197,3 +197,19 @@ MODE/SETUP menu glyph details, surd-result forms in engine-gaps,
 fraction-template cursor staying in the denominator
 (`1/2+1/3` entry), and blink-phase cursor snapshots (a few cases
 differ only by the 2-wide cursor bar).
+
+## Round 5 (2026-12-31, other-agent corpus integrated)
+
+- Imported 264 recorded LCD final frames (arith/cmplx/engine-gaps/
+  eqn/matrix/modes/shift/table) as `tests/frame_corpus.rs` ratchet.
+  Before: **0/264 exact, 72,899 dot diff**. After 9-row entry/result
+  face, 6-row menu face, indicator/menu/TABLE-prompt fixes:
+  **79/264 exact, 46,392 dot diff**. Not 100%: remaining diffs are
+  concentrated in matrix/modes/stat editor faces and MathIO layout.
+- Numeric core: complex components are 15-digit decimal end to end,
+  Ran#/RanInt# store exact decimals, matrix det/inverse and STAT
+  summaries are decimal. Ran# sequence is our seed, not proven to
+  match hardware draws.
+- Mode editors: EQN coefficient grid, six-glyph matrix cells, STAT
+  row numbers, TABLE scroll clamp.
+- Tests: 166 unit + frame corpus + 519-case manual corpus, green.
