@@ -61,7 +61,7 @@ impl Value {
     fn add_sub(self, o: Self, sign: f64) -> Result<Self, String> {
         match (self, o) {
             (Value::Scalar(a), Value::Scalar(b)) =>
-                Ok(Value::Scalar(if sign > 0.0 { a.add(b) } else { a.sub(b) })),
+                Value::Scalar(if sign > 0.0 { a.add(b) } else { a.sub(b) }).check_range(),
             (Value::Matrix(a), Value::Matrix(b)) => {
                 if a.len() != b.len() || a.iter().zip(&b).any(|(x, y)| x.len() != y.len()) {
                     return Err("Dimension ERROR".into());
@@ -85,7 +85,7 @@ impl Value {
     }
     fn mul(self, o: Self) -> Result<Self, String> {
         match (&self, &o) {
-            (Value::Scalar(a), Value::Scalar(b)) => return Ok(Value::Scalar(a.mul(*b))),
+            (Value::Scalar(a), Value::Scalar(b)) => return Value::Scalar(a.mul(*b)).check_range(),
             (Value::Scalar(_), Value::Matrix(_)) | (Value::Scalar(_), Value::Vector(_)) => {
                 let k = self.real_scalar()?; return Ok(o.scale(k));
             }
@@ -123,7 +123,7 @@ impl Value {
         match (&self, &o) {
             (Value::Scalar(a), Value::Scalar(b)) => {
                 if b.abs() == 0.0 { return Err("Math ERROR".into()); }
-                Ok(Value::Scalar(a.div(*b)))
+                Value::Scalar(a.div(*b)).check_range()
             }
             (Value::Matrix(_), Value::Scalar(_)) | (Value::Vector(_), Value::Scalar(_)) => {
                 let k = o.real_scalar()?;
@@ -144,7 +144,7 @@ impl Value {
     }
     fn pow(self, o: Self) -> Result<Self, String> {
         match self {
-            Value::Scalar(a) => Ok(Value::Scalar(a.pow(o.scalar()?))),
+            Value::Scalar(a) => Value::Scalar(a.pow(o.scalar()?)).check_range(),
             Value::Matrix(m) => {
                 let e = o.real_scalar()?;
                 if e != e.trunc() || e.abs() > 10.0 { return Err("Math ERROR".into()); }
@@ -162,6 +162,16 @@ impl Value {
             }
             Value::Vector(_) => Err("Math ERROR".into()),
         }
+    }
+    /// Device calculation range: a scalar result of magnitude
+    /// >= 1e100 is a Math ERROR (manual calculation range).
+    fn check_range(self) -> Result<Self, String> {
+        if let Value::Scalar(v) = &self {
+            if v.re.abs() >= 1e100 || v.im.abs() >= 1e100 {
+                return Err("Math ERROR".into());
+            }
+        }
+        Ok(self)
     }
     fn is_finite(&self) -> bool {
         match self {
@@ -628,15 +638,27 @@ impl<'a> P<'a> {
             "Int" => r.trunc(),
             "Intg" => r.floor(),
             "Rnd" => match self.ctx.fix { Some(f) => { let m = 10f64.powi(f); (r * m).round() / m } None => (r * 1e10).round() / 1e10 },
-            "GCD" => gcd(scalar_arg(0)?.re as i64, scalar_arg(1)?.re as i64) as f64,
-            "LCM" => { let (p, q) = (scalar_arg(0)?.re as i64, scalar_arg(1)?.re as i64); (p / gcd(p, q) * q).abs() as f64 }
+            "GCD" | "LCM" => {
+                let (p, q) = (scalar_arg(0)?.re, scalar_arg(1)?.re);
+                // Manual: integer arguments, |a|,|b| < 1e10; LCM also
+                // requires 0 <= a, b. Anything else is a Math ERROR,
+                // never a silent truncation.
+                if p != p.trunc() || q != q.trunc() || p.abs() >= 1e10 || q.abs() >= 1e10
+                    || (name == "LCM" && (p < 0.0 || q < 0.0)) {
+                    return Err("Math ERROR".into());
+                }
+                let (p, q) = (p as i64, q as i64);
+                if name == "GCD" { gcd(p, q) as f64 }
+                else if p == 0 || q == 0 { 0.0 }
+                else { (p / gcd(p, q) * q).abs() as f64 }
+            }
             "Pol" => { let (p, q) = (scalar_arg(0)?.re, scalar_arg(1)?.re); return Ok(Value::Scalar(Cx { re: p.hypot(q), im: ang.from_rad(q.atan2(p)) })); }
             "Rec" => { let t = ang.to_rad(scalar_arg(1)?.re); return Ok(Value::Scalar(Cx { re: scalar_arg(0)?.re * t.cos(), im: scalar_arg(0)?.re * t.sin() })); }
             "Ran" | "Ran#" => pseudo_random(),
             "RanInt" => { let (lo, hi) = (scalar_arg(0)?.re as i64, scalar_arg(1)?.re as i64); (lo + (pseudo_random() * ((hi - lo + 1) as f64)) as i64) as f64 }
             _ => return Err("Syntax ERROR".into()),
         };
-        if !v.is_finite() { return Err("Math ERROR".into()); }
+        if !v.is_finite() || v.abs() >= 1e100 { return Err("Math ERROR".into()); }
         Ok(Value::Scalar(Cx::r(v)))
     }
 }
@@ -683,6 +705,7 @@ pub fn evaluate_value(text: &str, ctx: &Ctx) -> Result<Value, String> {
     let v = p.expr()?;
     if p.pos != p.toks.len() { return Err("Syntax ERROR".into()); }
     if !v.is_finite() { return Err("Math ERROR".into()); }
+    let v = v.check_range()?;
     // Snap floating-point dust in matrix/vector elements (e.g. the
     // off-diagonal of MatA^-1×MatA) to exactly zero for display.
     let clean = |x: &mut f64| if x.abs() < 1e-12 { *x = 0.0; };
@@ -1254,6 +1277,10 @@ impl EP {
                         let arg = real_exact_part(self.arg_expr()?)?;
                         Some(ExactCx::real(exact_trig(&name, arg, self.angle)?))
                     }
+                    "sin⁻¹" | "cos⁻¹" | "tan⁻¹" => {
+                        let arg = real_exact_part(self.arg_expr()?)?;
+                        Some(ExactCx::real(exact_inverse_trig(&name, arg, self.angle)?))
+                    }
                     "Conjg" => Some(self.arg_expr()?.conj()),
                     "Abs" => Some(ExactCx::real(self.arg_expr()?.abs_exact()?)),
                     "arg" => {
@@ -1306,20 +1333,53 @@ fn sqrt_rat(q: Rat) -> Option<Exact> {
     Some(Exact { terms: t, pi: None })
 }
 fn exact_trig(name: &str, arg: Exact, angle: Angle) -> Option<Exact> {
-    // multiples of 15 degrees (or pi/12)
-    let deg: f64 = match (angle, &arg.pi, arg.terms.get(&1)) {
-        (Angle::Deg, None, Some(r)) if arg.terms.len() == 1 && r.d == 1 => r.n as f64,
-        (Angle::Rad, Some(p), _) => (p.n as f64 / p.d as f64) * 180.0,
+    // multiples of 15 degrees (pi/12, or 50/3 grads)
+    let deg: Rat = match (angle, &arg.pi, arg.as_rat()) {
+        (Angle::Deg, None, Some(r)) => r,
+        (Angle::Gra, None, Some(r)) => r.mul(Rat::new(9, 10)?)?,
+        (Angle::Rad, Some(p), _) if arg.terms.is_empty() => p.mul(Rat { n: 180, d: 1 })?,
         _ => return None,
     };
-    if deg % 15.0 != 0.0 { return None; }
-    let k = ((deg / 15.0) as i64).rem_euclid(24);
+    let k = Rat::new(deg.n, deg.d.checked_mul(15)?)?;
+    if k.d != 1 { return None; }
+    let k = (k.n as i64).rem_euclid(24);
     match name {
         "sin" => sin_exact_deg(k),
         "cos" => sin_exact_deg(k + 6),
         "tan" => sin_exact_deg(k)?.div(sin_exact_deg(k + 6)?),
         _ => None,
     }
+}
+/// Inverse trig of a special value, in the current angle unit:
+/// asin(1/2) is 30 / pi/6 / 100/3, atan(√3) is 60 / pi/3 / 200/3.
+/// Recognised by testing each multiple of 15° exactly.
+fn exact_inverse_trig(name: &str, arg: Exact, angle: Angle) -> Option<Exact> {
+    let (lo, hi) = match name {
+        "sin⁻¹" | "tan⁻¹" => (-6i64, 6i64),
+        _ => (0i64, 12i64), // cos⁻¹: 0..180
+    };
+    for k in lo..=hi {
+        let value = match name {
+            "sin⁻¹" => sin_exact_deg(k)?,
+            "cos⁻¹" => sin_exact_deg(k + 6)?,
+            _ => {
+                if k == 6 || k == -6 { continue; }
+                sin_exact_deg(k)?.div(sin_exact_deg(k + 6)?)?
+            }
+        };
+        if value == arg {
+            let deg = Rat { n: k as i128 * 15, d: 1 };
+            return Some(match angle {
+                Angle::Deg => Exact::rat(deg),
+                Angle::Gra => Exact::rat(deg.mul(Rat::new(10, 9)?)?),
+                Angle::Rad => Exact {
+                    terms: BTreeMap::new(),
+                    pi: Some(Rat::new(deg.n, 180)?),
+                },
+            });
+        }
+    }
+    None
 }
 /// sin(k·15°) as a surd sum, for any integer k.
 fn sin_exact_deg(k: i64) -> Option<Exact> {
