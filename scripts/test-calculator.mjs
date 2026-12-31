@@ -200,8 +200,9 @@ if (/joyroombd|https?:\/\//.test(coverReference)) {
 
 // Frame swap is atomic: a wholesale switch (SHIFT+9 clear menu) must
 // present only the new frame in the same update — the old frame's
-// steady dots are not held over it. Only a rapidly toggling dot (the
-// text cursor) is held steady; a slow blink is not.
+// steady dots are not held over it. A rapidly toggling dot (the text
+// cursor, whose raw phase aliases at speed) is presented through a
+// regular wall-clock blink gate; a slow blink is not gated.
 {
   const stab = new C.CalculatorDisplayStabilizer();
   const frameA = new Uint8Array(512); frameA[16] = 0xff; frameA[17] = 0xf0;
@@ -213,15 +214,62 @@ if (/joyroombd|https?:\/\//.test(coverReference)) {
   eq(stab.disp[16], 0, "frame A dots gone in the swap update, no overlap");
   eq(stab.disp[17], 0, "frame A second byte gone in the swap update");
   eq(stab.disp[64], 0x0f, "frame B presented in the swap update");
-  // Cursor: one dot toggling every few ms stays presented through its
-  // off phases once the rapid toggling is established.
+  // Cursor: one dot toggling every few ms (the aliased raw phase at
+  // speed) is held through its sampled off phases inside the blink
+  // gate's on-phase.
   const cursorOn = new Uint8Array(frameB); cursorOn[100] = 0x80;
   let now = 2000;
   for (let i = 0; i < 8; i += 1) {
     stab.update(cursorOn, now); now += 4;
     stab.update(frameB, now); now += 4;
   }
-  eq(stab.disp[100], 0x80, "rapidly toggling cursor held steady");
+  eq(stab.disp[100], 0x80, "rapidly toggling cursor held in blink on-phase");
+  // Blink timing is exact and regular: 500 ms on, 500 ms off from the
+  // key press, however jittered the frame times and sampled raw
+  // phases are. Feed alternating raw phases at irregular intervals
+  // and check the presented dot against wall time alone.
+  eq(C.CALCULATOR_BLINK_HALF_PERIOD_MS, 500, "blink half-period is 500ms (2Hz toggle)");
+  const gate = new C.CalculatorDisplayStabilizer();
+  gate.noteKey(10000);
+  const jitter = [16, 33, 8, 50, 16, 16, 41, 12, 27, 16, 60, 9];
+  let t = 10000;
+  let rawPhase = false;
+  let transitions = [];
+  let prevPresented = 0;
+  while (t < 13000) {
+    rawPhase = !rawPhase;
+    gate.update(rawPhase ? cursorOn : frameB, t);
+    const presented = gate.disp[100];
+    // Once rapid toggling is established (first ~100 ms), the
+    // presented phase is a pure function of wall time.
+    if (t >= 10100) {
+      const expectOn = Math.floor((t - 10000) / 500) % 2 === 0;
+      eq(presented, expectOn ? 0x80 : 0, `blink phase at ${t}ms`);
+      if (presented !== prevPresented) transitions.push(t);
+    }
+    prevPresented = presented;
+    t += jitter[transitions.length % jitter.length] + (t % 7);
+  }
+  // Transitions land on the first sampled tick at/after each exact
+  // 500 ms boundary — never early, never a frame-phase late.
+  for (const boundary of [10500, 11000, 11500, 12000, 12500]) {
+    if (!transitions.some((x) => x >= boundary && x < boundary + 70)) {
+      failures.push(`no blink transition at ${boundary}ms boundary (got ${transitions.join(",")})`);
+    }
+  }
+  // A key press restarts the blink in its on-phase.
+  gate.noteKey(12700);
+  gate.update(cursorOn, 12716);
+  eq(gate.disp[100], 0x80, "key press restarts blink on-phase");
+  // A dot that toggled rapidly then settled is steady content again:
+  // the gate stops blinking it once the toggling is stale.
+  const settled = new C.CalculatorDisplayStabilizer();
+  settled.noteKey(20000);
+  for (let i = 0; i < 8; i += 1) {
+    settled.update(i % 2 ? frameB : cursorOn, 20000 + i * 16);
+  }
+  settled.update(cursorOn, 20600); // blink off-phase, toggling stale
+  eq(settled.disp[100], 0x80, "settled dot not blinked by the gate");
   // Slow blink: transitions far apart are a genuine off, not held.
   const blink = new C.CalculatorDisplayStabilizer();
   const blinkOn = new Uint8Array(512); blinkOn[100] = 0x80;
