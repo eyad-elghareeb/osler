@@ -82,6 +82,9 @@ for (const marker of ["epsilon.js", "inspectEpsilonJs", "inspectSimulatorFile",
 }
 assert.ok(!core.includes("pkg.background"), "shell never uses a supplied background image");
 assert.ok(!core.includes("data:image/jpeg"), "shell draws its body, no bundled/supplied artwork");
+assert.ok(core.includes("UPSILON_LEGEND_FONT_CSS"), "shell embeds its legend font (no system-font fallback)");
+assert.ok(existsSync(join(ROOT, "plugins/upsilon/NUNITO-OFL.txt")), "Nunito OFL licence ships with the plugin");
+assert.ok(read("plugins/upsilon/src/font.ts").includes("Open Font License"), "font.ts names its licence");
 assert.ok(!core.includes("brand"), "shell carries no brand label");
 assert.ok(upsilonSettings.includes('accept=".js,.zip'), "settings accept a bare epsilon.js");
 

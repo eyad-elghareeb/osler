@@ -48,3 +48,6 @@ chrome (close, drag, settings) is Osler's.
 NumWorks is a trademark of NumWorks SAS. Upsilon, Omega and Epsilon
 are not affiliated with Osler; the name is used only to say which
 simulator package this plugin loads.
+
+Key legends use embedded Nunito Bold (SIL Open Font License 1.1,
+see NUNITO-OFL.txt), scaled to the original body.

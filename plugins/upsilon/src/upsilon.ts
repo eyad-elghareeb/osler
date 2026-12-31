@@ -22,6 +22,7 @@ import {
   inflateZipEntryCapped, isSafePackagePath, parseZipCentralDirectory,
 } from "@plugins/_host/local-package";
 import { readLocal } from "@/lib/osler/local";
+import { UPSILON_LEGEND_FONT_CSS } from "@plugins/upsilon/src/font";
 
 export const UPSILON_PLUGIN_ID = "osler.upsilon";
 export const UPSILON_DB_NAME = "osler-upsilon-simulator";
@@ -330,34 +331,34 @@ export function buildSimulatorDocument(pkg: SimulatorPackage, language: string):
   return `<!DOCTYPE html><html lang="${language}"><head><meta charset="utf-8">`
     + `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; media-src data: blob:; worker-src blob:; connect-src data:; font-src data:; base-uri 'none'; form-action 'none'">`
     + `<meta name="viewport" content="width=device-width, initial-scale=1">`
-    + `<style>html,body{margin:0;padding:0;height:100%;background:#c2c2c2;overflow:hidden}
-.calc{position:relative;width:100%;height:100%;container-type:size;background:#c2c2c2;font-family:"Nunito","Quicksand","Segoe UI",system-ui,sans-serif;color:#333}
+    + `<style>${UPSILON_LEGEND_FONT_CSS}html,body{margin:0;padding:0;height:100%;background:#c2c2c2;overflow:hidden}
+.calc{position:relative;width:100%;height:100%;container-type:size;background:#c2c2c2;font-family:"OslerNunito","Nunito","Quicksand",system-ui,sans-serif;color:#333}
 .body{position:absolute;left:3.3%;right:3.3%;top:.65%;bottom:.65%;background:#fff;border-radius:4.6cqw;box-shadow:inset 0 0 0 .38cqw #b9b9b9,0 .4cqw 1.2cqw rgba(0,0,0,.18)}
 .bezel{position:absolute;left:11.3%;top:5.8%;width:77.4%;height:32%;border-radius:5cqw;background:#e9e9e9}
 .calc canvas{position:absolute;left:16.55%;top:8.60%;width:66.90%;height:26.22%;outline:none;image-rendering:pixelated;background:#212121;box-shadow:0 0 0 .48cqw #2b2b2b;border-radius:.9cqw}
 .dpadbg{position:absolute;left:11.47%;top:39.91%;width:24.31%;height:12.62%}
 .calc .key{position:absolute;display:block;border-radius:999px;cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;background:#e2e2e2;box-shadow:inset 0 0 0 .62cqw #d1d1d1}
 .calc .key:active{background:#d3d3d3}
-.calc .key b{position:absolute;left:0;right:0;bottom:9%;text-align:center;font-size:3.85cqw;font-weight:800;line-height:1}
-.calc .key b svg{height:4.6cqw;width:auto;vertical-align:top}
-.calc .key i{position:absolute;left:12%;top:10%;font-size:2.45cqw;font-style:normal;font-weight:800;color:#6b9bd1;line-height:1}
-.calc .key u{position:absolute;right:10%;top:10%;font-size:2.45cqw;font-weight:800;text-decoration:none;color:#8a8a8a;line-height:1}
-.calc .shiftkey b{color:#6b9bd1;font-size:3.9cqw}
-.calc .alphakey i{left:50%;transform:translateX(-50%);font-size:2.1cqw}
+.calc .key b{position:absolute;left:0;right:0;bottom:13%;text-align:center;font-size:2.85cqw;font-weight:700;line-height:1}
+.calc .key b svg{height:3cqw;width:auto;vertical-align:top}
+.calc .key i{position:absolute;left:13%;top:14%;font-size:1.85cqw;font-style:normal;font-weight:700;color:#6b9bd1;line-height:1}
+.calc .key u{position:absolute;right:11%;top:14%;font-size:1.85cqw;font-weight:700;text-decoration:none;color:#8a8a8a;line-height:1}
+.calc .shiftkey b{color:#6b9bd1;font-size:2.7cqw}
+.calc .alphakey i{left:50%;transform:translateX(-50%);font-size:1.55cqw}
 .calc .dpad{background:transparent;box-shadow:none;border-radius:3cqw;color:#333}
 .calc .dpad:active{background:rgba(0,0,0,.08)}
 .calc .dpad b{bottom:auto;top:50%;transform:translateY(-50%)}
-.calc .dpad b svg{height:4.4cqw}
+.calc .dpad b svg{height:3.4cqw}
 .calc .home{background:#7da2ce;box-shadow:inset 0 0 0 .78cqw #4172aa;color:#fff}
 .calc .home b,.calc .power b{bottom:auto;top:50%;transform:translateY(-50%)}
-.calc .home b svg{height:6.2cqw}
+.calc .home b svg{height:5.6cqw}
 .calc .power{background:#303030;box-shadow:inset 0 0 0 .78cqw #000;color:#fff}
-.calc .power b svg{height:5.8cqw}
+.calc .power b svg{height:5.2cqw}
 .calc .round{border-radius:50%}
-.calc .round b{bottom:auto;top:50%;transform:translateY(-50%);font-size:4.5cqw}
-.calc .round b svg{height:5.4cqw}
-.calc .big b{font-size:6cqw;bottom:11%}
-.calc .big.wide b{font-size:5.1cqw;bottom:16%}
+.calc .round b{bottom:auto;top:50%;transform:translateY(-50%);font-size:3.4cqw}
+.calc .round b svg{height:3.8cqw}
+.calc .big b{font-size:4.7cqw;bottom:15%}
+.calc .big.wide b{font-size:3.55cqw;bottom:19%}
 </style></head><body>`
     + `<div class="calc"><div class="body"></div><div class="bezel"></div>`
     + `<svg class="dpadbg" viewBox="0 0 282 280"><rect x="98" y="4" width="86" height="272" rx="43" fill="#e2e2e2" stroke="#d1d1d1" stroke-width="7"/><rect x="4" y="97" width="274" height="86" rx="43" fill="#e2e2e2" stroke="#d1d1d1" stroke-width="7"/><rect x="102" y="8" width="78" height="264" rx="39" fill="#e2e2e2"/><rect x="8" y="101" width="266" height="78" rx="39" fill="#e2e2e2"/></svg>`

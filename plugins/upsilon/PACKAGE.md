@@ -74,3 +74,6 @@ calculator can still show you wrong answers.
   needs NumWorks' separate written permission.
 - NumWorks is a registered trademark of NumWorks SAS, which is not
   associated with Upsilon or with Osler.
+- Key legends are set in Nunito Bold, subset and embedded by Osler;
+  Nunito is Copyright 2014 The Nunito Project Authors, licensed
+  under the SIL Open Font License 1.1 (full text: NUNITO-OFL.txt).
