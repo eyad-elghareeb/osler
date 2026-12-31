@@ -85,6 +85,12 @@ assert.ok(read("src/components/osler/library.tsx").includes('enabledPluginIds?.i
   assert.ok(picker.includes('enabledPluginIds?.includes("osler.notion-library")'), "picker gates Notion on enabled");
   assert.ok(picker.includes("<NotionLibraryPage"), "picker lists Notion articles");
   assert.ok(picker.includes("<NotionReader link={activeNotion}"), "picker opens Notion reader");
+  // The reader must never claim a cross-origin Notion page failed to
+  // load just because its load event has not fired yet (it showed that
+  // tip bar above a fully rendered page). Loading hint only, auto-hidden.
+  assert.ok(!page.includes('notionLib.loadFailed'), "no false Notion load-failure tip");
+  assert.ok(page.includes('t("notionLib.loading")'), "Notion reader shows loading hint");
+  assert.ok(page.includes("setTimeout(() => setFrameLoaded(true), 8000)"), "loading hint auto-hides");
 }
 assert.ok(read("src/components/osler/qbank/written-engine.tsx").includes('enabledPluginIds?.includes("osler.voice-dictation")'));
 const shell = read("src/components/osler/app-shell.tsx");
