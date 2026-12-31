@@ -1,14 +1,14 @@
 {
   "id": "osler.calculator",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "apiVersion": 1,
   "name": {
     "en": "Scientific calculator",
     "ar": "آلة حاسبة علمية"
   },
   "description": {
-    "en": "Your fx-991ES PLUS calculator, as a clean-room reimplementation in the browser. No firmware file is needed. Opens as a page and as a floating widget in QBank and Notes, including during exams.",
-    "ar": "آلتك fx-991ES PLUS شغالة بالفيرموير الأصلي في المتصفح. بتحط ملف الفيرموير بتاعك مرة واحدة من إعدادات الإضافة؛ بيقعد في متصفحك بس، ومبيوصلش للسيرفر أبدًا، وبيتمسح لما تلغي التثبيت. بتفتح كصفحة وكأداة عائمة في QBank والملاحظات، وحتى في الامتحان."
+    "en": "Your fx-991ES PLUS calculator in the browser. The clean-room WASM engine is the default and needs no file; optionally load your own ROM in the plugin settings and select the ROM engine to run the original firmware. Opens as a page and as a floating widget in QBank and Notes, including during exams.",
+    "ar": "آلتك fx-991ES PLUS في المتصفح. محرك WASM النظيف هو الافتراضي ومش محتاج ملف؛ ولو عايز، حمّل الـ ROM بتاعك من إعدادات الإضافة واختار محرك ROM عشان تشغّل الفيرموير الأصلي. بتفتح كصفحة وكأداة عائمة في QBank والملاحظات، وحتى في الامتحان."
   },
   "author": "Osler",
   "license": "AGPL-3.0",
@@ -78,8 +78,8 @@
           "ar": "آلة حاسبة علمية"
         },
         "description": {
-          "en": "fx-991ES PLUS C clean-room reimplementation. No firmware file needed.",
-          "ar": "fx-991ES PLUS C شغالة بالفيرموير الأصلي. حمّل ملف الفيرموير بتاعك من إعدادات الإضافة الأول."
+          "en": "fx-991ES PLUS C clean-room WASM by default; your own ROM is optional.",
+          "ar": "fx-991ES PLUS C بمحرك WASM النظيف افتراضيًا؛ والـ ROM بتاعك اختياري."
         },
         "navigation": true,
         "blocks": []
@@ -87,6 +87,31 @@
     ],
     "exporters": [],
     "settings": [
+      {
+        "key": "engine",
+        "type": "select",
+        "label": {
+          "en": "Engine",
+          "ar": "المحرك"
+        },
+        "default": "wasm",
+        "options": [
+          {
+            "value": "wasm",
+            "label": {
+              "en": "Clean-room WASM (default)",
+              "ar": "WASM النظيف (الافتراضي)"
+            }
+          },
+          {
+            "value": "rom",
+            "label": {
+              "en": "Your ROM (load it above)",
+              "ar": "الـ ROM بتاعك (حمّله فوق)"
+            }
+          }
+        ]
+      },
       {
         "key": "speed",
         "type": "select",

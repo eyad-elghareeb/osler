@@ -143,7 +143,8 @@ export function CalculatorSurface({
 
   React.useEffect(() => {
     engine.speed = settings.speed;
-  }, [engine, settings.speed]);
+    engine.setEngine(settings.engine);
+  }, [engine, settings.speed, settings.engine]);
 
   // Attach to the session engine and paint the LCD from its stabilized
   // VRAM on every frame it emits.
@@ -386,6 +387,31 @@ export function CalculatorSurface({
           {t("sciCalc.loading")}
         </div>
       ) : null}
+      {state === "no-firmware" ? (
+        <div
+          className="absolute inset-x-[8%] top-[7%] rounded-2xl bg-black/70 text-center text-white backdrop-blur-sm"
+          style={{
+            fontSize: "clamp(11px, 4.2cqw, 14px)",
+            padding: "clamp(10px, 4.5cqw, 16px)",
+          }}
+        >
+          <p className="font-semibold">{t("sciCalc.noFirmwareTitle")}</p>
+          <p className="mt-1 leading-relaxed text-white/80" style={{ fontSize: "0.86em" }}>
+            {t("sciCalc.noFirmwareBody")}
+          </p>
+          <Button
+            size="sm"
+            className="mt-3"
+            onClick={() => {
+              haptic("light");
+              onClose?.();
+              navigate("settings", { section: "plugins" });
+            }}
+          >
+            {t("sciCalc.openSettings")}
+          </Button>
+        </div>
+      ) : null}
       {state === "error" ? (
         <div
           className="absolute inset-x-[8%] top-[7%] rounded-2xl bg-black/70 text-center text-white backdrop-blur-sm"
@@ -397,18 +423,16 @@ export function CalculatorSurface({
           <p className="font-semibold">
             {t("sciCalc.loadFailed")}
           </p>
-          {state === "error" ? (
-            <Button
-              size="sm"
-              className="mt-3"
-              onClick={() => {
-                if (settings.haptic) haptic("light");
-                engine.retry();
-              }}
-            >
-              {t("sciCalc.retry")}
-            </Button>
-          ) : null}
+          <Button
+            size="sm"
+            className="mt-3"
+            onClick={() => {
+              if (settings.haptic) haptic("light");
+              engine.retry();
+            }}
+          >
+            {t("sciCalc.retry")}
+          </Button>
         </div>
       ) : null}
     </div>

@@ -41,6 +41,9 @@ eq(C.calculatorSettings({ speed: 3 }).speed, 32, "unknown speed falls back");
 eq(C.calculatorSettings({ haptic: false }).haptic, false, "haptic off respected");
 eq(C.calculatorSettings({ copyFormat: "expression" }).copyFormat, "expression", "copy format");
 eq(C.calculatorSettings({ copyFormat: "x" }).copyFormat, "result", "copy format fallback");
+eq(C.calculatorSettings({}).engine, "wasm", "WASM engine is the default");
+eq(C.calculatorSettings({ engine: "rom" }).engine, "rom", "ROM engine opt-in");
+eq(C.calculatorSettings({ engine: "x" }).engine, "wasm", "unknown engine falls back to WASM");
 
 // Firmware inspection on synthetic images.
 const synthetic = (stamp) => {
@@ -68,6 +71,16 @@ eq(C.calculatorCopyText({ resultText: () => "3" }, "result"), "3", "result copy"
 eq(C.calculatorCopyText({ resultText: () => "1/3" }, "result"), "1/3", "exact copy");
 eq(C.calculatorCopyText({ resultText: () => "" }, "result"), null, "no result, no copy");
 if (!C.CALCULATOR_WASM_URL.includes("cleanroom")) failures.push("calculator does not load the clean-room core");
+if (!C.CALCULATOR_ROM_WASM_URL.includes("fx991es-core")) failures.push("ROM engine core URL missing");
+// One Open button in the settings modal: the host must not repeat the
+// calculator/Upsilon widget actions beside their own settings section.
+const pluginsSection = readFileSync("src/components/osler/settings/plugins-section.tsx", "utf8");
+if (!pluginsSection.includes('a.kind === "page" || a.kind === "widget"')) {
+  failures.push("settings modal repeats calculator widget open buttons");
+}
+const manifest = JSON.parse(readFileSync("plugins/calculator/manifest.json", "utf8"));
+const engineSetting = manifest.contributes.settings.find((x) => x.key === "engine");
+if (engineSetting?.default !== "wasm") failures.push("manifest engine default is not wasm");
 
 // The body itself is the surface: focusing it for keyboard entry must not
 // paint a blue frame around the artwork.

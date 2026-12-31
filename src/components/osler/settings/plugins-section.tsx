@@ -1191,7 +1191,7 @@ function InstalledPlugin(props: {
       ) : null}
 
       {install.pluginId === CALCULATOR_PLUGIN_ID && install.effectiveEnabled
-        ? <CalculatorSettingsSection hapticEnabled={install.settings.haptic !== false} />
+        ? <CalculatorSettingsSection hapticEnabled={install.settings.haptic !== false} engineMode={install.settings.engine === "rom" ? "rom" : "wasm"} />
         : null}
       {install.pluginId === UPSILON_PLUGIN_ID && install.effectiveEnabled
         ? <UpsilonSettingsSection hapticEnabled={install.settings.haptic !== false} />
@@ -1206,7 +1206,11 @@ function InstalledPlugin(props: {
           !DECLARED_ONLY_SLOTS.has(a.slot)
           && (a.slot === "settings.sections"
             || (manifest.trust === "first-party" && (a.kind === "widget" || a.kind === "anki-export")))
-          && !((install.pluginId === CALCULATOR_PLUGIN_ID || install.pluginId === UPSILON_PLUGIN_ID) && a.kind === "page"));
+          // Calculator/Upsilon render their own settings section with
+          // the single Open button; repeating every widget action here
+          // showed four identical open buttons (Eyad, 2026-12-31).
+          && !((install.pluginId === CALCULATOR_PLUGIN_ID || install.pluginId === UPSILON_PLUGIN_ID)
+            && (a.kind === "page" || a.kind === "widget")));
         if (!modalActions.length) return null;
         return (
         <div className="flex flex-wrap gap-2">
