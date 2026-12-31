@@ -21,6 +21,7 @@ import { notes as notesStore, tracker as trackerStore } from "@/lib/osler/storag
 import { EXCALIDRAW_PLUGIN_ID } from "@plugins/excalidraw/src/scene";
 import { CALCULATOR_PLUGIN_ID, clearStoredFirmware } from "@plugins/calculator/src/calculator";
 import { CalculatorSettingsSection } from "@plugins/calculator/src/settings";
+import { AnkiConnectInstructions } from "@plugins/anki/src/connect-instructions";
 import {
   addPluginSource,
   applyPluginUpdate,
@@ -311,6 +312,9 @@ export function PluginsSettingsSection() {
           <div className="rounded-lg border border-border p-3">
             <div className="text-sm font-semibold">{t("anki.desktop")}</div>
             <p className="mt-1 text-sm text-muted-foreground">{t("anki.desktopHint")}</p>
+            <div className="mt-3">
+              <AnkiConnectInstructions />
+            </div>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <Button
                 size="sm"

@@ -30,6 +30,7 @@ import {
   type AnkiRef,
   type CatalogEntry,
 } from "@plugins/_host";
+import { AnkiConnectInstructions } from "@plugins/anki/src/connect-instructions";
 
 export function AnkiExportDialog({
   open,
@@ -418,6 +419,10 @@ export function AnkiExportDialog({
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div className="rounded-xl border border-border bg-card p-4">
+              <AnkiConnectInstructions />
             </div>
 
             {progress ? (
