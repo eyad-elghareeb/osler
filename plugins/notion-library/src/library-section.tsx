@@ -290,9 +290,10 @@ export function NotionLibraryPage({ variant, onOpenArticle, activeId, onCloseArt
 export function NotionReader({ link, onClose }: { link: NotionLink; onClose: () => void }) {
   const { t } = useI18n();
   const [frameLoaded, setFrameLoaded] = React.useState(false);
+  React.useEffect(() => { setFrameLoaded(false); }, [link.id]);
   useEscapeLayer(true, () => { onClose(); return true; });
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background" aria-label={link.title}>
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col bg-background" aria-label={link.title}>
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-card/60 px-3 backdrop-blur-md sm:px-4">
         <Button size="iconSm" variant="ghost" aria-label={t("notionLib.back")} onClick={onClose}>
           <ArrowLeft className="size-4 rtl:-scale-x-100" />

@@ -292,20 +292,20 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     onDismiss: () => onNavigateBack?.(),
     direction: "horizontal",
     rtl,
-    disabled: (isMobile ? !!activeFile : false) || hlCtrl.tool !== null || pdfToolArmed,
+    disabled: (isMobile ? !!(activeFile || activeNotion) : false) || hlCtrl.tool !== null || pdfToolArmed,
   });
 
   React.useEffect(() => {
-    if (isMobile && !activeFile) setSidebarOpen(true);
-  }, [isMobile, activeFile]);
+    if (isMobile && !activeFile && !activeNotion) setSidebarOpen(true);
+  }, [isMobile, activeFile, activeNotion]);
 
   // Immersive mode: hide mobile tab bar when reading an article
   React.useEffect(() => {
     if (isMobile) {
-      setImmersiveMode(!!activeFile);
+      setImmersiveMode(!!(activeFile || activeNotion));
       return () => setImmersiveMode(false);
     }
-  }, [isMobile, activeFile]);
+  }, [isMobile, activeFile, activeNotion]);
 
   const [loading, setLoading] = React.useState(false);
   const [sidebarTab, setSidebarTab] = React.useState<SidebarTab>("toc");
@@ -428,6 +428,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
       forwardPdfToShelf(initialArticleId, "article");
       return;
     }
+    setActiveNotion(null);
     setActiveFile(initialArticleId);
     setSidebarOpen(false);
   }, [initialArticleId, forwardPdfToShelf]);
@@ -446,6 +447,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
       return;
     }
     if (!file) return;
+    setActiveNotion(null);
     setActiveFile(`${node.path}${file}`);
     setSidebarOpen(false);
   }, [initialPackUid, tree, forwardPdfToShelf]);
@@ -474,6 +476,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     setActiveArticle(null);
     setSidebarOpen(false);
     syncUrlParam("article", null);
+    syncUrlParam("uid", null);
   }, []);
   const closeNotionArticle = React.useCallback(() => setActiveNotion(null), []);
   const closeReader = React.useCallback(() => {
