@@ -80,7 +80,7 @@ for (const marker of ["epsilon.js", "inspectEpsilonJs", "inspectSimulatorFile",
 }
 assert.ok(!core.includes("pkg.background"), "shell never uses a supplied background image");
 assert.ok(!core.includes("data:image/jpeg"), "shell draws its body, no bundled/supplied artwork");
-assert.ok(core.includes('class="brand">OSLER'), "shell body is Osler-branded");
+assert.ok(!core.includes("brand"), "shell carries no brand label");
 assert.ok(upsilonSettings.includes('accept=".js,.zip'), "settings accept a bare epsilon.js");
 
 // Host wiring: worker catalog + slots, offline validator, page,
