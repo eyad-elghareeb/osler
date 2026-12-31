@@ -10,8 +10,10 @@ mod ineq_dist;
 mod font;
 mod mathio;
 mod state;
+mod stat;
 
 pub use state::Calc;
+pub use stat::{regress, summarize, Regression, StatRow, StatType, Summary};
 
 static CALC: Mutex<Option<Calc>> = Mutex::new(None);
 static mut SCREEN: [u8; 512] = [0; 512];
@@ -291,5 +293,128 @@ mod parity_tests {
         assert_eq!(c.result_text(), "36");
         press(&mut c, &[7, 17, 32, 49, 7, 17, 1, 96]); // VctA × VctB =
         assert_eq!(c.result_text(), "(0, 0, -2)");
+    }
+}
+#[cfg(test)]
+mod stat_key_tests {
+    use super::*;
+    // Key codes: SHIFT=7 MODE=71 AC=66 ==96 down=54, digits below.
+    fn d(n: u32) -> u32 {
+        match n { 0=>100, 1=>0, 2=>16, 3=>32, 4=>1, 5=>17, 6=>33, 7=>2, 8=>18, 9=>34, _=>panic!() }
+    }
+    fn press(c: &mut Calc, codes: &[u32]) {
+        for &k in codes { c.press(k); }
+    }
+    /// AC, then SHIFT+1, then the given menu digits, then =.
+    fn stat_token(c: &mut Calc, menu: &[u32]) -> String {
+        press(c, &[66, 7, d(1)]);
+        for &m in menu { c.press(d(m)); }
+        c.press(96);
+        c.result_text()
+    }
+
+    #[test]
+    fn linear_with_frequency_and_estimates() {
+        let mut c = Calc::new();
+        // SHIFT MODE, down to SETUP page 2, 3:FreqOn
+        press(&mut c, &[7, 71, 54, d(3)]);
+        // MODE 3:STAT 2:A+BX; rows (x,y,f) = (1,3,2), (2,5,1); empty x ends
+        press(&mut c, &[71, d(3), d(2)]);
+        press(&mut c, &[d(1), 96, d(3), 96, d(2), 96]);
+        press(&mut c, &[d(2), 96, d(5), 96, d(1), 96]);
+        press(&mut c, &[96]);
+        assert!(c.render().iter().any(|b| *b != 0));
+        // Fit is y = 1 + 2x (frequency-weighted), r = 1.
+        assert_eq!(stat_token(&mut c, &[5, 1]), "1"); // Reg A
+        assert_eq!(stat_token(&mut c, &[5, 2]), "2"); // Reg B
+        assert_eq!(stat_token(&mut c, &[5, 3]), "1"); // r
+        // Sum / Var / MinMax tokens honour the frequency column.
+        assert_eq!(stat_token(&mut c, &[3, 2]), "4"); // Σx = 1·2+2
+        assert_eq!(stat_token(&mut c, &[3, 3]), "3"); // n = 2+1
+        assert_eq!(stat_token(&mut c, &[4, 2]), "1.333333333"); // x̄
+        assert_eq!(stat_token(&mut c, &[6, 3]), "3"); // minY
+        // Estimates: type the value, SHIFT+1 5:Reg, then ŷ / x̂.
+        press(&mut c, &[66, d(1), d(0), 7, d(1), d(5), d(5), 96]);
+        assert_eq!(c.result_text(), "21"); // 10ŷ
+        press(&mut c, &[66, d(2), d(1), 7, d(1), d(5), d(4), 96]);
+        assert_eq!(c.result_text(), "10"); // 21x̂
+    }
+
+    #[test]
+    fn one_var_summary_tokens() {
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(3), d(1)]); // MODE STAT 1-VAR
+        press(&mut c, &[d(1), d(0), 96, d(2), d(0), 96, 96]);
+        assert_eq!(stat_token(&mut c, &[4, 2]), "15"); // x̄
+        assert_eq!(stat_token(&mut c, &[4, 3]), "5"); // σx
+        assert_eq!(stat_token(&mut c, &[4, 4]), "7.071067812"); // sx
+        assert_eq!(stat_token(&mut c, &[5, 1]), "10"); // minX (5:MinMax in 1-VAR)
+        assert_eq!(stat_token(&mut c, &[5, 2]), "20"); // maxX
+    }
+
+    #[test]
+    fn one_var_frequency_column() {
+        let mut c = Calc::new();
+        press(&mut c, &[7, 71, 54, d(3)]); // FreqOn
+        press(&mut c, &[71, d(3), d(1)]);
+        // (x,f) = (10,3), (20,1)
+        press(&mut c, &[d(1), d(0), 96, d(3), 96, d(2), d(0), 96, d(1), 96, 96]);
+        assert_eq!(stat_token(&mut c, &[3, 3]), "4"); // n
+        assert_eq!(stat_token(&mut c, &[4, 2]), "12.5"); // x̄
+    }
+
+    #[test]
+    fn quadratic_coefficients_and_both_x_estimates() {
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(3), d(3)]); // MODE STAT _+CX2
+        // y = 1 - 2x + 3x² through (0,1), (1,2), (2,9)
+        press(&mut c, &[d(0), 96, d(1), 96, d(1), 96, d(2), 96, d(2), 96, d(9), 96, 96]);
+        assert_eq!(stat_token(&mut c, &[5, 3]), "3"); // C
+        press(&mut c, &[66, d(9), 7, d(1), d(5), d(4), 96]);
+        assert_eq!(c.result_text(), "2"); // 9x̂1
+        press(&mut c, &[66, d(9), 7, d(1), d(5), d(5), 96]);
+        assert_eq!(c.result_text(), "-1.333333333"); // 9x̂2
+        press(&mut c, &[66, d(3), 7, d(1), d(5), d(6), 96]);
+        assert_eq!(c.result_text(), "22"); // 3ŷ
+    }
+
+    #[test]
+    fn inverse_type_via_keys() {
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(3), d(8)]); // MODE STAT 1/X, y = 1 + 6/x
+        press(&mut c, &[d(1), 96, d(7), 96, d(2), 96, d(4), 96, d(3), 96, d(3), 96, 96]);
+        press(&mut c, &[66, d(6), 7, d(1), d(5), d(5), 96]);
+        assert_eq!(c.result_text(), "2"); // 6ŷ
+    }
+
+    #[test]
+    fn invalid_stat_type_digit_stays_in_menu() {
+        let mut c = Calc::new();
+        // 9 is not a STAT type; the menu must still accept 1 afterwards.
+        press(&mut c, &[71, d(3), d(9), d(1)]);
+        press(&mut c, &[d(5), 96, 96]);
+        assert_eq!(stat_token(&mut c, &[4, 2]), "5");
+    }
+
+    #[test]
+    fn same_type_keeps_data_changing_type_clears_it() {
+        let mut c = Calc::new();
+        press(&mut c, &[71, d(3), d(2)]); // STAT A+BX, y = 1 + 2x
+        press(&mut c, &[d(1), 96, d(3), 96, d(2), 96, d(5), 96, 96]);
+        // Leave to COMP and come back choosing A+BX again: data kept.
+        press(&mut c, &[71, d(1), 71, d(3), d(2), 66]);
+        assert_eq!(stat_token(&mut c, &[5, 1]), "1");
+        // Changing to 1-VAR clears it: x̄ has no data to work on.
+        press(&mut c, &[71, d(3), d(1), 96]);
+        assert_eq!(stat_token(&mut c, &[4, 2]), "x\u{304}");
+    }
+
+    #[test]
+    fn stat_tokens_without_data_are_math_errors() {
+        let c = Calc::new();
+        assert!(c.eval_text("Σx").is_err());
+        assert!(c.eval_text("10ŷ").is_err());
+        // ...while ordinary expressions containing n/r still work.
+        assert_eq!(c.eval_text("sin(30)").unwrap(), "0.5");
     }
 }

@@ -3,6 +3,7 @@ use crate::eval::*;
 use crate::ineq_dist::{binomial_cd, binomial_pd, inverse_normal, normal_cd, normal_pd,
     poisson_cd, poisson_pd, solve_inequality, Rel};
 use crate::font::glyph;
+use crate::stat::{regress, summarize, StatRow, StatType};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode { Comp, Cmplx, Stat, BaseN, Eqn, Matrix, Table, Vector, Verify, Ineq, Dist }
@@ -21,14 +22,15 @@ enum Screen {
     Error(String),
 }
 #[derive(Clone, Debug, PartialEq)]
-enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupFix, SetupSci, SetupNorm, Clr, Const, Conv, StatType, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType }
+enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupFix, SetupSci, SetupNorm, Clr, Const, Conv, StatType, StatMenu, StatSum, StatVar, StatReg, StatMinMax, EqnType, MatrixMenu, MatrixDimWhich, MatrixDataWhich, MatrixDim, VectorMenu, VectorDimWhich, VectorDataWhich, VectorDim, BaseWhich, BaseOp, Drg, IneqDegree, IneqRel, DistType }
 /// Which form of the current result is on display; S⇔D cycles through
 /// the forms that exist for the value (exact, recurring, decimal).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ResultForm { Exact, Recurring, Decimal }
 #[derive(Clone, Debug)]
 enum PromptKind {
-    StatData, EqnCoeff, MatrixEntry, VectorEntry,
+    /// STAT data entry stage: 'x', 'y' or 'f' (frequency).
+    StatData(char), EqnCoeff, MatrixEntry, VectorEntry,
     TableFunc, TableStart, TableEnd, TableStep,
     SolveGuess, CalcVar(char), IneqCoeff, DistParam,
 }
@@ -68,7 +70,10 @@ pub struct Calc {
     hist_pos: Option<usize>,
     screen: Screen,
     // mode data
-    stat_data: Vec<f64>,
+    stat_kind: StatType,
+    stat_rows: Vec<StatRow>,
+    /// (x, y) of the row currently being entered, before its frequency.
+    stat_pending: (f64, f64),
     stat_freq: bool,
     eqn_kind: usize,
     eqn_coeffs: Vec<f64>,
@@ -104,7 +109,7 @@ impl Calc {
             angle: Angle::Deg, fix: None, sci: None, norm2: false, mixed: false, math_io: true,
             eng: 0, ans: Cx::r(0.0), pre_ans: Cx::r(0.0), vars: [Cx::r(0.0); 9],
             history: Vec::new(), hist_pos: None, screen: Screen::Expr,
-            stat_data: Vec::new(), stat_freq: false,
+            stat_kind: StatType::OneVar, stat_rows: Vec::new(), stat_pending: (0.0, 0.0), stat_freq: false,
             eqn_kind: 0, eqn_coeffs: Vec::new(),
             matrices: [Vec::new(), Vec::new(), Vec::new()],
             mat_ans: Vec::new(),
@@ -224,17 +229,114 @@ impl Calc {
     }
     fn evaluate(&self, text: &str) -> Result<Cx, String> {
         let expanded = self.expand_calculus(text)?;
+        let expanded = self.expand_stat(&expanded)?;
         let vars = |c: char| self.var(c);
         let (mats, vecs) = (self.matrices4(), self.vectors4());
         let ctx = Ctx { angle: self.angle, vars: &vars, complex: self.mode == Mode::Cmplx, fix: self.fix, matrices: &mats, vectors: &vecs };
         evaluate(&expanded, &ctx)
     }
     fn evaluate_value(&self, text: &str) -> Result<Value, String> {
-        let expanded = self.expand_calculus(text)?;
+        let expanded = self.expand_stat(&self.expand_calculus(text)?)?;
         let vars = |c: char| self.var(c);
         let (mats, vecs) = (self.matrices4(), self.vectors4());
         let ctx = Ctx { angle: self.angle, vars: &vars, complex: self.mode == Mode::Cmplx, fix: self.fix, matrices: &mats, vectors: &vecs };
         evaluate_value(&expanded, &ctx)
+    }
+    /// Expand STAT tokens inserted from the SHIFT+1 menus into numbers.
+    ///
+    /// Sum/Var/MinMax/Reg tokens (Σx, x̄, σx, minX, RegA, r, n, ...)
+    /// stand for the corresponding statistic of the entered data.
+    /// RegA/RegB/RegC are spelled out internally so they cannot be
+    /// confused with variables A/B/C, which the calculator also keeps
+    /// distinct. ŷ and x̂ (x̂1/x̂2 for quadratic) are postfix estimates:
+    /// `20ŷ` is the estimated y at x=20, `21x̂` the estimated x at y=21.
+    fn expand_stat(&self, text: &str) -> Result<String, String> {
+        const POSTFIX: [&str; 8] = ["x\u{302}1", "x\u{302}2", "xhat1", "xhat2", "x\u{302}", "xhat", "ŷ", "yhat"];
+        const TOKENS: [&str; 17] = [
+            "Σx²", "Σy²", "Σxy", "Σx", "Σy", "minX", "maxX", "minY", "maxY",
+            "RegA", "RegB", "RegC", "σx", "σy", "x\u{304}", "y\u{304}", "sx",
+        ];
+        let has_postfix = POSTFIX.iter().any(|t| text.contains(t));
+        let has_token = TOKENS.iter().any(|t| text.contains(t))
+            || text.contains("sy")
+            || standalone_token(text, "n")
+            || standalone_token(text, "r");
+        if !has_postfix && !has_token {
+            return Ok(text.to_string());
+        }
+        let mut s = text.to_string();
+        // Postfix estimates first: their operand may itself be a token.
+        loop {
+            let found = POSTFIX.iter()
+                .filter_map(|t| s.find(t).map(|i| (i, *t)))
+                .min_by_key(|(i, t)| (*i, std::cmp::Reverse(t.len())));
+            let Some((pos, token)) = found else { break };
+            let start = postfix_operand_start(&s, pos).ok_or("Syntax ERROR")?;
+            let operand = self.evaluate(&s[start..pos])?.re;
+            let reg = regress(self.stat_kind, &self.stat_rows)?;
+            let value = if token.starts_with('ŷ') || token.starts_with("yhat") {
+                reg.estimate_y(operand)?
+            } else if token.ends_with('2') {
+                reg.estimate_x(operand)?.1
+            } else {
+                reg.estimate_x(operand)?.0
+            };
+            s.replace_range(start..pos + token.len(), &format!("({:.15E})", value));
+        }
+        if !TOKENS.iter().any(|t| s.contains(t)) && !s.contains("sy")
+            && !standalone_token(&s, "n") && !standalone_token(&s, "r") {
+            return Ok(s);
+        }
+        let summary = summarize(self.stat_kind, &self.stat_rows)?;
+        let paired = self.stat_kind.is_paired();
+        let reg = if paired { Some(regress(self.stat_kind, &self.stat_rows)) } else { None };
+        let reg_value = |pick: &dyn Fn(&crate::stat::Regression) -> Option<f64>| -> Result<f64, String> {
+            match &reg {
+                Some(Ok(r)) => pick(r).ok_or_else(|| "Math ERROR".to_string()),
+                Some(Err(e)) => Err(e.clone()),
+                None => Err("Math ERROR".into()),
+            }
+        };
+        // Longest / most specific tokens first so Σx² wins over Σx and
+        // sx wins over a bare s. `sy` is handled with the same table.
+        let values: [(&str, Result<f64, String>); 18] = [
+            ("Σx²", Ok(summary.sum_x2)),
+            ("Σy²", if paired { Ok(summary.sum_y2) } else { Err("Math ERROR".into()) }),
+            ("Σxy", if paired { Ok(summary.sum_xy) } else { Err("Math ERROR".into()) }),
+            ("Σx", Ok(summary.sum_x)),
+            ("Σy", if paired { Ok(summary.sum_y) } else { Err("Math ERROR".into()) }),
+            ("minX", Ok(summary.min_x)),
+            ("maxX", Ok(summary.max_x)),
+            ("minY", if paired { Ok(summary.min_y) } else { Err("Math ERROR".into()) }),
+            ("maxY", if paired { Ok(summary.max_y) } else { Err("Math ERROR".into()) }),
+            ("RegA", reg_value(&|r| Some(r.a))),
+            ("RegB", reg_value(&|r| Some(r.b))),
+            ("RegC", reg_value(&|r| r.c)),
+            ("σx", Ok(summary.sigma_x)),
+            ("σy", if paired { Ok(summary.sigma_y) } else { Err("Math ERROR".into()) }),
+            ("x\u{304}", Ok(summary.mean_x)),
+            ("y\u{304}", if paired { Ok(summary.mean_y) } else { Err("Math ERROR".into()) }),
+            ("sx", summary.s_x.ok_or_else(|| "Math ERROR".to_string())),
+            ("sy", if paired { summary.s_y.ok_or_else(|| "Math ERROR".to_string()) } else { Err("Math ERROR".into()) }),
+        ];
+        for (token, value) in values {
+            if s.contains(token) {
+                // Only demand the value if the token really occurs;
+                // e.g. Σy in 1-VAR is a Math ERROR, an absent one is not.
+                let v = value?;
+                s = s.replace(token, &format!("({:.15E})", v));
+            }
+        }
+        // n and r are single letters that also occur inside function
+        // names (sin, PreAns), so they only count standing alone.
+        if standalone_token(&s, "n") {
+            s = replace_standalone(&s, "n", &format!("({:.15E})", summary.n));
+        }
+        if standalone_token(&s, "r") {
+            let v = reg_value(&|r| r.r)?;
+            s = replace_standalone(&s, "r", &format!("({:.15E})", v));
+        }
+        Ok(s)
     }
     /// Expand ∫(f,a,b) / d/dx(f,x) / Σ(f,a,b) / ∏ templates numerically.
     fn expand_calculus(&self, text: &str) -> Result<String, String> {
@@ -293,7 +395,7 @@ impl Calc {
         let vars = |c: char| if c == 'X' { Cx::r(x) } else { self.var(c) };
         let (mats, vecs) = (self.matrices4(), self.vectors4());
         let ctx = Ctx { angle: self.angle, vars: &vars, complex: false, fix: self.fix, matrices: &mats, vectors: &vecs };
-        Ok(evaluate(&self.expand_calculus(f)?, &ctx)?.re)
+        Ok(evaluate(&self.expand_stat(&self.expand_calculus(f)?)?, &ctx)?.re)
     }
 
     fn insert(&mut self, text: &str) {
@@ -302,7 +404,8 @@ impl Calc {
             // matrix/vector result) continues from Ans/MatAns/VctAns,
             // anything else starts a fresh expression.
             let op_start = text.chars().next().map_or(false, |c| "+-×÷^!%²³·".contains(c))
-                || [" and ", " or ", " xor ", " xnor "].iter().any(|op| text.starts_with(op));
+                || [" and ", " or ", " xor ", " xnor "].iter().any(|op| text.starts_with(op))
+                || text.starts_with('ŷ') || text.starts_with("x\u{302}");
             let wraps = matches!(text, "det(" | "Trn(" | "Abs(")
                 && !matches!(self.result, Some(Value::Scalar(_)));
             self.expr = if op_start {
@@ -324,7 +427,7 @@ impl Calc {
         let start = self.cursor - prev.len_utf8();
         // delete whole function name if it ends here
         let mut s = start;
-        for name in ["sin⁻¹(", "cos⁻¹(", "tan⁻¹(", "sinh(", "cosh(", "tanh(", "sin(", "cos(", "tan(", "log(", "ln(", "Abs(", "det(", "Trn(", "MatAns", "VctAns", "MatA", "MatB", "MatC", "VctA", "VctB", "VctC", "Ans", "PreAns", "√(", "∛(", "∫(", "Σ(", "∏(", "d/dx(", "GCD(", "LCM(", "Pol(", "Rec(", "RanInt#(", "Ran#", "Intg(", "Int(", "Rnd(", "Not(", "Neg(", " and ", " or ", " xor ", " xnor "] {
+        for name in ["sin⁻¹(", "cos⁻¹(", "tan⁻¹(", "sinh(", "cosh(", "tanh(", "sin(", "cos(", "tan(", "log(", "ln(", "Abs(", "det(", "Trn(", "MatAns", "VctAns", "MatA", "MatB", "MatC", "VctA", "VctB", "VctC", "Ans", "PreAns", "√(", "∛(", "∫(", "Σ(", "∏(", "d/dx(", "GCD(", "LCM(", "Pol(", "Rec(", "RanInt#(", "Ran#", "Intg(", "Int(", "Rnd(", "Not(", "Neg(", " and ", " or ", " xor ", " xnor ", "Σx²", "Σy²", "Σxy", "Σx", "Σy", "minX", "maxX", "minY", "maxY", "RegA", "RegB", "RegC", "σx", "σy", "x\u{304}", "y\u{304}", "x\u{302}1", "x\u{302}2", "x\u{302}", "sx", "sy"] {
             if self.expr[..self.cursor].ends_with(name) { s = self.cursor - name.len(); break; }
         }
         self.expr.replace_range(s..self.cursor, "");
@@ -497,7 +600,12 @@ impl Calc {
                     }
                     '4' => { self.screen = Screen::Menu { title: "MATRIX".into(), items: vec!["1:Dim".into(),"2:Data".into(),"3:MatA".into(),"4:MatB".into(),"5:MatC".into(),"6:MatAns".into(),"7:det".into(),"8:Trn".into()], kind: MenuKind::MatrixMenu }; return; }
                     '5' => { self.screen = Screen::Menu { title: "VECTOR".into(), items: vec!["1:Dim".into(),"2:Data".into(),"3:VctA".into(),"4:VctB".into(),"5:VctC".into(),"6:VctAns".into(),"7:Dot".into()], kind: MenuKind::VectorMenu }; return; }
-                    '1' => { self.stat_results(); return; }
+                    '1' => {
+                        // SHIFT+1 is the STAT menu in STAT mode; elsewhere
+                        // it keeps showing the last STAT summary.
+                        if self.mode == Mode::Stat { self.open_stat_menu(); } else { self.stat_results(); }
+                        return;
+                    }
                     '0' => { self.insert("Rnd("); return; }
                     _ => {}
                 }
@@ -692,14 +800,48 @@ impl Calc {
             kind: MenuKind::Mode2,
         };
     }
+    /// Second SETUP page (down arrow): Rdec (recurring decimal) plus
+    /// the STAT frequency-column switch 3:FreqOn / 4:FreqOff and the
+    /// fraction form 5:ab/c / 6:d/c.
+    fn open_setup2(&mut self) {
+        self.screen = Screen::Menu {
+            title: "SETUP".into(),
+            items: vec!["1:Rdec".into(),"3:FreqOn".into(),"4:FreqOff".into(),"5:ab/c".into(),"6:d/c".into()],
+            kind: MenuKind::Setup2,
+        };
+    }
+    fn open_stat_type_menu(&mut self) {
+        self.screen = Screen::Menu {
+            title: "STAT".into(),
+            items: vec!["1:1-VAR".into(),"2:A+BX".into(),"3:_+CX2".into(),"4:lnX".into(),"5:e^X".into(),"6:A·B^X".into(),"7:A·X^B".into(),"8:1/X".into()],
+            kind: MenuKind::StatType,
+        };
+    }
+    /// SHIFT+1 in STAT mode. Paired types offer Reg; 1-VAR offers
+    /// MinMax in its place (the calculator's Distr submenu is a
+    /// separate feature and is not shown until it exists).
+    fn open_stat_menu(&mut self) {
+        let items = if self.stat_kind.is_paired() {
+            vec!["1:Type".into(),"2:Data".into(),"3:Sum".into(),"4:Var".into(),"5:Reg".into(),"6:MinMax".into()]
+        } else {
+            vec!["1:Type".into(),"2:Data".into(),"3:Sum".into(),"4:Var".into(),"5:MinMax".into()]
+        };
+        self.screen = Screen::Menu { title: "STAT".into(), items, kind: MenuKind::StatMenu };
+    }
+    fn stat_data_prompt(&mut self, stage: char) {
+        let row = self.stat_rows.len() + 1;
+        self.screen = Screen::Prompt {
+            label: format!("{}{}=", stage, row),
+            input: String::new(),
+            kind: PromptKind::StatData(stage),
+        };
+    }
     fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
         self.expr.clear(); self.cursor = 0; self.clear_result();
         self.screen = Screen::Expr;
         match mode {
-            Mode::Stat => {
-                self.screen = Screen::Menu { title: "STAT".into(), items: vec!["1:1-VAR".into(),"2:A+BX".into(),"3:_+CX2".into(),"4:lnX".into(),"5:e^X".into(),"6:A·B^X".into(),"7:A·X^B".into(),"8:1/X".into()], kind: MenuKind::StatType };
-            }
+            Mode::Stat => self.open_stat_type_menu(),
             Mode::Eqn => {
                 self.screen = Screen::Menu { title: "EQN".into(), items: vec!["1:anX+bnY=cn".into(),"2:anX+bnY+cnZ=dn".into(),"3:aX2+bX+c=0".into(),"4:aX3+bX2+cX+d=0".into()], kind: MenuKind::EqnType };
             }
@@ -764,11 +906,8 @@ impl Calc {
         // original 1-9 mode numbers keep their meaning.
         if kind == MenuKind::Mode && code == 54 { self.open_mode_menu2(); return; }
         if kind == MenuKind::Mode2 && code == 39 { self.open_mode_menu(); return; }
-        // SETUP second screen (Rdec) via ▼, back via ▲
-        if kind == MenuKind::Setup && code == 54 {
-            self.screen = Screen::Menu { title: "SETUP".into(), items: vec!["1:Rdec".into()], kind: MenuKind::Setup2 };
-            return;
-        }
+        // SETUP second screen (Rdec/Freq) via ▼, back via ▲
+        if kind == MenuKind::Setup && code == 54 { self.open_setup2(); return; }
         if kind == MenuKind::Setup2 && code == 39 { self.open_setup(); return; }
         // CONST/CONV: DEL clears a typed first digit, AC (above) cancels
         if (kind == MenuKind::Const || kind == MenuKind::Conv) && code == 50 {
@@ -800,12 +939,20 @@ impl Calc {
                 9 => self.mixed = !self.mixed,
                 _ => {}
             },
+            MenuKind::Setup2 => match digit {
+                1 => self.screen = Screen::Menu { title: "Rdec".into(), items: vec!["1:ON".into(), "2:OFF".into()], kind: MenuKind::SetupRdec },
+                3 => self.stat_freq = true,
+                4 => self.stat_freq = false,
+                5 => self.mixed = true,
+                6 => self.mixed = false,
+                _ => {}
+            },
             MenuKind::SetupFix => { self.fix = Some(digit); self.sci = None; }
             MenuKind::SetupSci => { self.sci = Some(digit); self.fix = None; }
             MenuKind::SetupNorm => { self.fix = None; self.sci = None; self.norm2 = digit == 2; }
             MenuKind::Drg => { self.angle = match digit { 1=>Angle::Deg, 2=>Angle::Rad, _=>Angle::Gra }; }
             MenuKind::Clr => match digit {
-                1 => { self.angle = Angle::Deg; self.fix = None; self.sci = None; self.norm2 = false; self.math_io = true; self.mixed = false; self.rdec = true; }
+                1 => { self.angle = Angle::Deg; self.fix = None; self.sci = None; self.norm2 = false; self.math_io = true; self.mixed = false; self.rdec = true; self.stat_freq = false; }
                 2 => {
                     self.vars = [Cx::r(0.0); 9]; self.ans = Cx::r(0.0); self.pre_ans = Cx::r(0.0);
                     self.matrices = [Vec::new(), Vec::new(), Vec::new()]; self.mat_ans = Vec::new();
@@ -815,11 +962,6 @@ impl Calc {
                 _ => {}
             },
             MenuKind::Const | MenuKind::Conv => unreachable!("handled above"),
-            MenuKind::Setup2 => {
-                if digit == 1 {
-                    self.screen = Screen::Menu { title: "Rdec".into(), items: vec!["1:ON".into(), "2:OFF".into()], kind: MenuKind::SetupRdec };
-                }
-            }
             MenuKind::SetupRdec => match digit {
                 1 => self.rdec = true,
                 2 => {
@@ -829,8 +971,102 @@ impl Calc {
                 _ => {}
             },
             MenuKind::StatType => {
-                self.stat_data.clear();
-                self.screen = Screen::Prompt { label: "x1=".into(), input: String::new(), kind: PromptKind::StatData };
+                match StatType::from_digit(digit) {
+                    Some(kind) => {
+                        // Changing the calculation type clears the
+                        // data, as on the calculator; re-choosing the
+                        // same type keeps it (Data re-enters from
+                        // scratch).
+                        if kind != self.stat_kind {
+                            self.stat_rows.clear();
+                        }
+                        self.stat_kind = kind;
+                        self.stat_data_prompt('x');
+                    }
+                    None => self.open_stat_type_menu(),
+                }
+            }
+            MenuKind::StatMenu => {
+                let paired = self.stat_kind.is_paired();
+                match digit {
+                    1 => self.open_stat_type_menu(),
+                    2 => {
+                        self.stat_rows.clear();
+                        self.stat_data_prompt('x');
+                    }
+                    3 => {
+                        let mut items = vec!["1:Σx²".into(),"2:Σx".into(),"3:n".into()];
+                        if paired {
+                            items.extend(["4:Σy²".into(),"5:Σy".into(),"6:Σxy".into()]);
+                        }
+                        self.screen = Screen::Menu { title: "Sum".into(), items, kind: MenuKind::StatSum };
+                    }
+                    4 => {
+                        let mut items = vec!["1:n".into(),"2:x\u{304}".into(),"3:σx".into(),"4:sx".into()];
+                        if paired {
+                            items.extend(["5:y\u{304}".into(),"6:σy".into(),"7:sy".into()]);
+                        }
+                        self.screen = Screen::Menu { title: "Var".into(), items, kind: MenuKind::StatVar };
+                    }
+                    5 if paired => {
+                        let items = if self.stat_kind == StatType::Quadratic {
+                            vec!["1:A".into(),"2:B".into(),"3:C".into(),"4:x\u{302}1".into(),"5:x\u{302}2".into(),"6:ŷ".into()]
+                        } else {
+                            vec!["1:A".into(),"2:B".into(),"3:r".into(),"4:x\u{302}".into(),"5:ŷ".into()]
+                        };
+                        self.screen = Screen::Menu { title: "Reg".into(), items, kind: MenuKind::StatReg };
+                    }
+                    5 | 6 => {
+                        let mut items = vec!["1:minX".into(),"2:maxX".into()];
+                        if paired {
+                            items.extend(["3:minY".into(),"4:maxY".into()]);
+                        }
+                        self.screen = Screen::Menu { title: "MinMax".into(), items, kind: MenuKind::StatMinMax };
+                    }
+                    _ => {}
+                }
+            }
+            MenuKind::StatSum => {
+                let token = match digit {
+                    1 => "Σx²", 2 => "Σx", 3 => "n",
+                    4 => "Σy²", 5 => "Σy", 6 => "Σxy",
+                    _ => return,
+                };
+                self.insert(token);
+            }
+            MenuKind::StatVar => {
+                let token = match digit {
+                    1 => "n", 2 => "x\u{304}", 3 => "σx", 4 => "sx",
+                    5 => "y\u{304}", 6 => "σy", 7 => "sy",
+                    _ => return,
+                };
+                self.insert(token);
+            }
+            MenuKind::StatReg => {
+                // A/B/C insert as RegA/RegB/RegC so they stay distinct
+                // from variables A/B/C; ŷ/x̂ are postfix estimates and
+                // apply to the value already typed (or Ans).
+                let token = if self.stat_kind == StatType::Quadratic {
+                    match digit {
+                        1 => "RegA", 2 => "RegB", 3 => "RegC",
+                        4 => "x\u{302}1", 5 => "x\u{302}2", 6 => "ŷ",
+                        _ => return,
+                    }
+                } else {
+                    match digit {
+                        1 => "RegA", 2 => "RegB", 3 => "r",
+                        4 => "x\u{302}", 5 => "ŷ",
+                        _ => return,
+                    }
+                };
+                self.insert(token);
+            }
+            MenuKind::StatMinMax => {
+                let token = match digit {
+                    1 => "minX", 2 => "maxX", 3 => "minY", 4 => "maxY",
+                    _ => return,
+                };
+                self.insert(token);
             }
             MenuKind::EqnType => {
                 self.eqn_kind = digit as usize;
@@ -986,15 +1222,51 @@ impl Calc {
         }
         // equals: commit
         match kind {
-            PromptKind::StatData => {
-                if input.is_empty() { self.stat_results(); return; }
-                match self.evaluate(&input) {
-                    Ok(v) => {
-                        self.stat_data.push(v.re);
-                        let n = self.stat_data.len() + 1;
-                        self.screen = Screen::Prompt { label: format!("x{}=", n), input: String::new(), kind: PromptKind::StatData };
+            PromptKind::StatData(stage) => {
+                // Empty x ends entry and shows the summary. Empty y
+                // counts as 0 and empty frequency as 1, matching the
+                // defaults in the calculator's data editor.
+                if stage == 'x' && input.is_empty() {
+                    self.stat_results();
+                    return;
+                }
+                let value = if input.is_empty() {
+                    if stage == 'f' { 1.0 } else { 0.0 }
+                } else {
+                    match self.evaluate(&input) {
+                        Ok(v) => v.re,
+                        Err(e) => {
+                            self.screen = Screen::Error(e);
+                            return;
+                        }
                     }
-                    Err(e) => self.screen = Screen::Error(e),
+                };
+                match stage {
+                    'x' => {
+                        self.stat_pending.0 = value;
+                        if self.stat_kind.is_paired() {
+                            self.stat_data_prompt('y');
+                        } else if self.stat_freq {
+                            self.stat_data_prompt('f');
+                        } else {
+                            self.stat_rows.push(StatRow::new(value, 0.0, 1.0));
+                            self.stat_data_prompt('x');
+                        }
+                    }
+                    'y' => {
+                        self.stat_pending.1 = value;
+                        if self.stat_freq {
+                            self.stat_data_prompt('f');
+                        } else {
+                            self.stat_rows.push(StatRow::new(self.stat_pending.0, value, 1.0));
+                            self.stat_data_prompt('x');
+                        }
+                    }
+                    _ => {
+                        let y = if self.stat_kind.is_paired() { self.stat_pending.1 } else { 0.0 };
+                        self.stat_rows.push(StatRow::new(self.stat_pending.0, y, value));
+                        self.stat_data_prompt('x');
+                    }
                 }
             }
             PromptKind::EqnCoeff => {
@@ -1179,27 +1451,69 @@ impl Calc {
         }
     }
     fn stat_results(&mut self) {
-        if self.stat_data.is_empty() {
-            self.screen = Screen::List { title: "STAT".into(), lines: vec!["No data".into()], scroll: 0 };
+        let title = format!("STAT {}", self.stat_kind.menu_label());
+        if self.stat_rows.is_empty() {
+            self.screen = Screen::List { title, lines: vec!["No data".into()], scroll: 0 };
             return;
         }
-        let n = self.stat_data.len() as f64;
-        let sum: f64 = self.stat_data.iter().sum();
-        let mean = sum / n;
-        let var_pop = self.stat_data.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n;
-        let var_samp = if n > 1.0 { self.stat_data.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0) } else { 0.0 };
-        let min = self.stat_data.iter().cloned().fold(f64::INFINITY, f64::min);
-        let max = self.stat_data.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
         let fmt = |v: f64| format_value(v, self.fix, self.sci, self.norm2, 0);
-        self.screen = Screen::List {
-            title: "STAT".into(),
-            lines: vec![
-                format!("n={}", n), format!("x={}", fmt(mean)),
-                format!("sx={}", fmt(var_pop.sqrt())), format!("sx-1={}", fmt(var_samp.sqrt())),
-                format!("Σx={}", fmt(sum)), format!("minX={}", fmt(min)), format!("maxX={}", fmt(max)),
-            ],
-            scroll: 0,
+        let summary = match summarize(self.stat_kind, &self.stat_rows) {
+            Ok(s) => s,
+            Err(e) => {
+                self.screen = Screen::Error(e);
+                return;
+            }
         };
+        // Undefined figures (sample deviation at n=1, a regression the
+        // data cannot support) read Math ERROR on their own line, the
+        // way recalling them does on the calculator, instead of
+        // hiding the figures that are defined.
+        let opt = |v: Option<f64>| v.map(|v| fmt(v)).unwrap_or_else(|| "Math ERROR".into());
+        let mut lines = vec![
+            format!("n={}", fmt(summary.n)),
+            format!("x\u{304}={}", fmt(summary.mean_x)),
+        ];
+        if self.stat_kind.is_paired() {
+            lines.push(format!("y\u{304}={}", fmt(summary.mean_y)));
+            match regress(self.stat_kind, &self.stat_rows) {
+                Ok(reg) => {
+                    lines.push(format!("A={}", fmt(reg.a)));
+                    lines.push(format!("B={}", fmt(reg.b)));
+                    if let Some(c) = reg.c {
+                        lines.push(format!("C={}", fmt(c)));
+                    }
+                    if let Some(r) = reg.r {
+                        lines.push(format!("r={}", fmt(r)));
+                    }
+                }
+                Err(_) => lines.push("Reg=Math ERROR".into()),
+            }
+        }
+        lines.extend([
+            format!("σx={}", fmt(summary.sigma_x)),
+            format!("sx={}", opt(summary.s_x)),
+        ]);
+        if self.stat_kind.is_paired() {
+            lines.extend([
+                format!("σy={}", fmt(summary.sigma_y)),
+                format!("sy={}", opt(summary.s_y)),
+                format!("Σx={}", fmt(summary.sum_x)),
+                format!("Σy={}", fmt(summary.sum_y)),
+                format!("Σxy={}", fmt(summary.sum_xy)),
+                format!("minX={}", fmt(summary.min_x)),
+                format!("maxX={}", fmt(summary.max_x)),
+                format!("minY={}", fmt(summary.min_y)),
+                format!("maxY={}", fmt(summary.max_y)),
+            ]);
+        } else {
+            lines.extend([
+                format!("Σx={}", fmt(summary.sum_x)),
+                format!("Σx²={}", fmt(summary.sum_x2)),
+                format!("minX={}", fmt(summary.min_x)),
+                format!("maxX={}", fmt(summary.max_x)),
+            ]);
+        }
+        self.screen = Screen::List { title, lines, scroll: 0 };
     }
     fn solve_eqn(&mut self) {
         let c = &self.eqn_coeffs;
@@ -1449,6 +1763,75 @@ fn dist_title(kind: usize) -> &'static str {
         6 => "Poisson PD",
         _ => "Poisson CD",
     }
+}
+/// Does `token` occur in `s` not flanked by letters (so the n in
+/// sin( and the r in PreAns do not count as STAT tokens)?
+fn standalone_token(s: &str, token: &str) -> bool {
+    s.match_indices(token).any(|(i, _)| {
+        let before_ok = s[..i].chars().last().map_or(true, |c| !c.is_alphabetic());
+        let after_ok = s[i + token.len()..].chars().next().map_or(true, |c| !c.is_alphabetic());
+        before_ok && after_ok
+    })
+}
+fn replace_standalone(s: &str, token: &str, replacement: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find(token) {
+        let before_ok = rest[..i].chars().last().map_or(true, |c| !c.is_alphabetic());
+        let after_ok = rest[i + token.len()..].chars().next().map_or(true, |c| !c.is_alphabetic());
+        out.push_str(&rest[..i]);
+        out.push_str(if before_ok && after_ok { replacement } else { token });
+        rest = &rest[i + token.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+/// Start of the operand a postfix estimate (ŷ/x̂) applies to: a
+/// parenthesised group, a number, or a name such as Ans or Σx. A
+/// leading unary minus is included (`-5ŷ` estimates at x=-5).
+fn postfix_operand_start(s: &str, end: usize) -> Option<usize> {
+    let before = &s[..end];
+    let last = before.chars().last()?;
+    let mut start = if last == ')' {
+        let mut depth = 0i32;
+        let mut found = None;
+        for (i, c) in before.char_indices().rev() {
+            match c {
+                ')' => depth += 1,
+                '(' => {
+                    depth -= 1;
+                    if depth == 0 { found = Some(i); break; }
+                }
+                _ => {}
+            }
+        }
+        found?
+    } else if last.is_ascii_digit() || last == '.' {
+        let mut start = end;
+        for (i, c) in before.char_indices().rev() {
+            if c.is_ascii_digit() || c == '.' { start = i; } else { break; }
+        }
+        start
+    } else if last.is_alphabetic() || last == '²' || last == '\u{304}' {
+        // Names: Ans, X, Σx, Σx², x̄, RegA, ...
+        let mut start = end;
+        for (i, c) in before.char_indices().rev() {
+            if c.is_alphanumeric() || c == 'Σ' || c == 'σ' || c == '²' || c == '\u{304}' {
+                start = i;
+            } else {
+                break;
+            }
+        }
+        start
+    } else {
+        return None;
+    };
+    if start > 0 && s[..start].ends_with('-') {
+        let minus = start - 1;
+        let unary = s[..minus].chars().last().map_or(true, |c| "+-×÷/(,".contains(c));
+        if unary { start = minus; }
+    }
+    Some(start)
 }
 fn matching_paren(s: &str, open: usize) -> Option<usize> {
     let mut depth = 0;
