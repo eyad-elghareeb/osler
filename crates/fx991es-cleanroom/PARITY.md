@@ -1394,3 +1394,21 @@ fraction-in-a-slot rendering. Frame corpus stays 665/665
 exact; manual corpus gains the DEL/template/function cases.
 WASM rebuilt and served under its content-hashed name
 (sha256 3701318881bf…).
+
+## Slot-size templates + ALPHA advance (2026-12-31)
+
+Black-box side-by-side residuals from the before-fraction sheet:
+ALPHA-fraction advance was 13, the device advances 11 (following
+digit/fraction two dots earlier; alpha-before-fraction now exact,
+alpha-digit diff is cursor blink phase only). In a small slot
+(fraction numerator) ALPHA-fraction compresses to 6 rows on
+axis 3 (was full 9, pushing the bar three rows down), the
+integral integrand and derivative function follow the slot size
+(6-row face, small dx, derivative empty box 5x6 offset one dot),
+instead of staying full-height. Measured diffs: integral in
+numerator 48 -> 6, filled 49 -> 0, ALPHA in numerator 84 -> 17,
+ALPHA+digit in numerator 110 -> 5, derivative in numerator
+57 -> 8; every remaining diff in the sheet is a cursor
+blink-phase/claim box at the capture instant. Frame corpus
+stays 665/665 exact. WASM rebuilt under its content-hashed
+name (sha256 aa5bd94ad593…).
