@@ -600,9 +600,9 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
             let start = i;
             while i < chars.len() && (chars[i].is_alphabetic() || chars[i] == '#') { i += 1; }
             // Inverse trig names carry a superscript suffix: sin⁻¹(
-            if chars[start..i].iter().collect::<String>().ends_with("sin")
-                || chars[start..i].iter().collect::<String>().ends_with("cos")
-                || chars[start..i].iter().collect::<String>().ends_with("tan")
+            if ["sin", "cos", "tan", "sinh", "cosh", "tanh"]
+                .iter()
+                .any(|n| chars[start..i].iter().collect::<String>().ends_with(n))
             {
                 if chars.get(i) == Some(&'⁻') && chars.get(i + 1) == Some(&'¹') { i += 2; }
             }
@@ -879,6 +879,7 @@ impl<'a> P<'a> {
             let base = self.expr()?;
             self.expect_sym(']')?;
             let a = self.args()?;
+            if a.len() != 1 { return Err("Syntax ERROR".into()); }
             let (base, x) = (real_scalar(&base)?, real_scalar(&a[0])?);
             if base <= 0.0 || base == 1.0 || x <= 0.0 { return Err("Math ERROR".into()); }
             return Ok(Value::Scalar(Cx::r(x.ln() / base.ln())));
@@ -966,7 +967,13 @@ impl<'a> P<'a> {
                 if a.len() != 2 { return Err("Syntax ERROR".into()); }
                 for arg in &a { real_scalar(arg)?; }
             }
-            _ => { if !a.is_empty() { real_scalar(&a[0])?; } }
+            _ => {
+                // Every remaining function takes exactly one
+                // argument; `sin()` / `sinh()` is a Syntax ERROR,
+                // not sin(0).
+                if a.len() != 1 { return Err("Syntax ERROR".into()); }
+                real_scalar(&a[0])?;
+            }
         }
         let x = scalar_arg(0)?;
         let r = x.re;
@@ -978,7 +985,7 @@ impl<'a> P<'a> {
             "acos" | "cos⁻¹" => ang.from_rad(r.acos()),
             "atan" | "tan⁻¹" => ang.from_rad(r.atan()),
             "sinh" => r.sinh(), "cosh" => r.cosh(), "tanh" => r.tanh(),
-            "asinh" => r.asinh(), "acosh" => r.acosh(), "atanh" => r.atanh(),
+            "asinh" | "sinh⁻¹" => r.asinh(), "acosh" | "cosh⁻¹" => r.acosh(), "atanh" | "tanh⁻¹" => r.atanh(),
             "log" => { if r <= 0.0 { return Err("Math ERROR".into()); } r.log10() }
             "ln" => { if r <= 0.0 { return Err("Math ERROR".into()); } r.ln() }
             // Int/Intg/Rnd act on the 15-digit decimal value, so
@@ -1257,7 +1264,7 @@ fn decimal_rat(int_part: &str, frac_part: &str, period: Option<&str>, exp: i32) 
 
 /// Recurring-decimal form of a rational, e.g. 5/6 -> `0.8‾3`, or None
 /// when the decimal terminates (or would be unreasonably long).
-pub fn recurring_format(r: Rat) -> Option<String> {
+fn recurring_format_full(r: Rat) -> Option<String> {
     if r.d == 1 || r.d > i128::MAX / 10 { return None; }
     let mut rest = r.d;
     while rest % 2 == 0 { rest /= 2; }
@@ -1279,14 +1286,29 @@ pub fn recurring_format(r: Rat) -> Option<String> {
         rem %= r.d;
     };
     let to_text = |ds: &[u8]| ds.iter().map(|d| (b'0' + d) as char).collect::<String>();
-    Some(format!(
+    let text = format!(
         "{}{}.{}{}{}",
         sign,
         int_part,
         to_text(&digits[..period_start]),
         RECURRING_MARK,
         to_text(&digits[period_start..])
-    ))
+    );
+    Some(text)
+}
+
+/// Display form of `recurring_format_full`: fifteen cells plus the
+/// zero-width recurring mark, so sixteen characters in total. A
+/// longer period is cut there and its overline runs to the LCD edge
+/// (recorded 50/127, 1/17 and 1/31 S⇔D faces); an exact-fit
+/// sixteen-character period (1/53) right-aligns instead.
+pub fn recurring_format(r: Rat) -> Option<String> {
+    recurring_format_full(r).map(|text| text.chars().take(16).collect())
+}
+
+/// Whether the recurring display above had to cut the period.
+pub fn recurring_truncated(r: Rat) -> bool {
+    recurring_format_full(r).is_some_and(|text| text.chars().count() > 16)
 }
 
 /// Prime factorisation as displayed by FACT: prime factors up to three
@@ -1431,6 +1453,9 @@ impl Exact {
         None
     }
     pub fn display(&self, mixed: bool) -> Option<String> {
+        self.display_inner(mixed, false)
+    }
+    fn display_inner(&self, mixed: bool, component: bool) -> Option<String> {
         if let Some(p) = self.pi {
             if p.n == 0 { return Some("0".into()); }
             if p.d == 1 {
@@ -1440,6 +1465,39 @@ impl Exact {
         }
         if self.terms.is_empty() { return Some("0".into()); }
         if self.terms.len() > 2 { return None; }
+        // A plain rational displays as a fraction when its mixed
+        // form fits the measured digit budget (whole + remainder +
+        // denominator: eight digits, or nine for a proper fraction
+        // counting numerator + denominator), measured on recorded
+        // faces: 127/50, 50/127, 125/505857, 5463/20 and
+        // 999999/999998 are fractions, while 10000/7457
+        // (1kW►hp), 25146/15625 (1.609344), 505857/125
+        // (4046.856) and 1/123456789 stay decimal. CMPLX
+        // components keep the narrower surd limit below.
+        if !component && self.terms.len() == 1 {
+            if let Some(r) = self.terms.get(&1) {
+                if r.d > 1 {
+                    let digits = |mut v: i128| {
+                        let mut n = 1;
+                        v = v.abs();
+                        while v >= 10 { v /= 10; n += 1; }
+                        n
+                    };
+                    let whole = r.n / r.d;
+                    let rem = (r.n % r.d).abs();
+                    let total = if whole == 0 {
+                        digits(r.n) + digits(r.d)
+                    } else {
+                        digits(whole) + digits(rem) + digits(r.d)
+                    };
+                    if total > if whole == 0 { 9 } else { 8 } { return None; }
+                    if mixed && whole != 0 && rem != 0 {
+                        return Some(format!("{} {}/{}", whole, rem, r.d));
+                    }
+                    return Some(format!("{}/{}", r.n, r.d));
+                }
+            }
+        }
         // common denominator
         let mut den: i128 = 1;
         for v in self.terms.values() { den = den / gcd128(den, v.d) * v.d; if den.abs() >= 100 { return None; } }
@@ -1481,7 +1539,7 @@ impl Exact {
     /// cannot tell 1/125 entered as a fraction from 0.008, so
     /// that case remains decimal (named gap).
     pub fn display_component(&self, mixed: bool) -> Option<String> {
-        if let Some(text) = self.display(mixed) { return Some(text); }
+        if let Some(text) = self.display_inner(mixed, true) { return Some(text); }
         let r = self.as_rat()?;
         if r.d <= 1 || r.n.abs() >= 10_000_000_000 || r.d >= 10_000_000_000 {
             return None;
@@ -1992,6 +2050,12 @@ mod tests {
         assert_eq!(recurring_format(Rat::new(22, 7).unwrap()).unwrap(), "3.‾142857");
         assert_eq!(recurring_format(Rat::new(-1, 3).unwrap()).unwrap(), "-0.‾3");
         assert_eq!(recurring_format(Rat::new(10, 11).unwrap()).unwrap(), "0.‾90");
+        assert_eq!(recurring_format(Rat::new(50, 127).unwrap()).unwrap(), "0.‾3937007874015");
+        assert!(recurring_truncated(Rat::new(50, 127).unwrap()));
+        assert_eq!(recurring_format(Rat::new(1, 53).unwrap()).unwrap(), "0.‾0188679245283");
+        assert!(!recurring_truncated(Rat::new(1, 53).unwrap()));
+        assert_eq!(recurring_format(Rat::new(-1, 17).unwrap()).unwrap(), "-0.‾058823529411");
+        assert!(recurring_truncated(Rat::new(-1, 17).unwrap()));
         assert_eq!(recurring_format(Rat::new(1, 2).unwrap()), None);
         assert_eq!(recurring_format(Rat::new(3, 1).unwrap()), None);
     }

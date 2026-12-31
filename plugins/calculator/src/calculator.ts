@@ -623,6 +623,20 @@ class CalculatorEngine {
         }
         this.pump();
       } else {
+        // Clean-room time still advances (TABLE AC Break counts
+        // down in fx_run), at the same instruction rate as ROM.
+        this.acc += (dt * BASE_IPS * this.speed) / 1000;
+        const budget = Math.floor(this.acc);
+        this.acc -= budget;
+        if (budget > 0) {
+          try {
+            this.ex.fx_run(budget);
+          } catch {
+            this.trap();
+            return;
+          }
+          this.instructions += budget;
+        }
         this.stabilize(now);
       }
       this.emit();
