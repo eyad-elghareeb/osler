@@ -49,7 +49,12 @@ for (const file of walk("plugins/upsilon")) {
 }
 assert.ok(existsSync(join(ROOT, "plugins/upsilon/PACKAGE.md")), "PACKAGE.md documents provenance/licence");
 const pkgDoc = read("plugins/upsilon/PACKAGE.md");
-assert.ok(pkgDoc.includes("CC BY-NC-SA"), "PACKAGE.md names the licence");
+assert.ok(pkgDoc.includes("CC BY-NC-SA 4.0"), "PACKAGE.md names the licence version");
+assert.ok(pkgDoc.includes("https://github.com/UpsilonNumworks/Upsilon"), "PACKAGE.md links the official repo");
+assert.ok(pkgDoc.includes("make PLATFORM=simulator TARGET=web"), "PACKAGE.md documents the upstream build");
+const upsilonSettings = read("plugins/upsilon/src/settings.tsx");
+assert.ok(upsilonSettings.includes("https://github.com/UpsilonNumworks/Upsilon"), "settings link the official repo");
+assert.ok(upsilonSettings.includes("https://creativecommons.org/licenses/by-nc-sa/4.0/"), "settings link the licence");
 assert.ok(pkgDoc.includes("never uploaded"), "PACKAGE.md states the storage promise");
 
 // Sandbox: opaque origin, no network, exact-frame postMessage only.
