@@ -2,7 +2,7 @@
 /**
  * Guard for the official Upsilon graphing-calculator plugin.
  *
- * CLAIM: reads: manifest is off-by-default with no network domains and
+ * CLAIM: source: the manifest is off-by-default with no network domains and
  * the calculator's surfaces; no simulator package, epsilon.js or body
  * artwork is bundled anywhere in the repo plugin folder; the surface
  * runs the student-supplied package only in an opaque-origin
@@ -11,6 +11,7 @@
  * oversized entries; uninstall and local reset delete the stored
  * package; EN+AR strings ship together.
  */
+const CLAIM = "source: the Upsilon manifest, plugin folder contents, surface frame attributes, package validation code, uninstall/reset code and EN+AR strings carry the properties asserted below";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
