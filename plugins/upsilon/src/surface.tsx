@@ -105,6 +105,7 @@ export function UpsilonSurface({
       className="relative aspect-[1160/2221] w-full overflow-hidden rounded-[6%/3%] bg-card shadow-e2"
     >
       {documentUrl ? (
+        <>
         {/* frame-sandbox-exempt: student-supplied simulator package, allow-scripts only is stricter than AUTHORED_FRAME_SANDBOX */}
         <iframe
           ref={frameRef}
@@ -126,6 +127,7 @@ export function UpsilonSurface({
           autoFocus={autoFocus}
           className="absolute inset-0 h-full w-full border-0"
         />
+        </>
       ) : null}
       {state === "loading" || state === "starting" ? (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-card/80 text-sm text-muted-foreground">
