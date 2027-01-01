@@ -24,7 +24,9 @@ import { CalculatorSettingsSection } from "@plugins/calculator/src/settings";
 import { UPSILON_PLUGIN_ID, clearStoredSimulator } from "@plugins/upsilon/src/upsilon";
 import { UpsilonSettingsSection } from "@plugins/upsilon/src/settings";
 import { AnkiConnectInstructions } from "@plugins/anki/src/connect-instructions";
+import { currentCloudUserId } from "@/lib/osler/cloud/session-store";
 import {
+  ACCOUNT_SCOPE_EVENT,
   addPluginSource,
   applyPluginUpdate,
   checkPluginUpdate,
@@ -129,7 +131,24 @@ function PendingSwitch(props: {
   );
 }
 
+/**
+ * Keyed by account: an account switch (cross-tab included) remounts
+ * the whole section, so installs, staged settings, drafts and any
+ * one-time webhook secret from the previous student are gone before
+ * the new account's state is read — never shown, never saved over.
+ */
 export function PluginsSettingsSection() {
+  const [accountId, setAccountId] = React.useState<string | null>(() => currentCloudUserId());
+  React.useEffect(() => {
+    setAccountId(currentCloudUserId());
+    const onAccountScope = () => setAccountId(currentCloudUserId());
+    window.addEventListener(ACCOUNT_SCOPE_EVENT, onAccountScope);
+    return () => window.removeEventListener(ACCOUNT_SCOPE_EVENT, onAccountScope);
+  }, []);
+  return <PluginsSettingsSectionInner key={accountId ?? "guest"} />;
+}
+
+function PluginsSettingsSectionInner() {
   const router = useRouter();
   const { t, lang } = useI18n();
   const { toast } = useToast();
@@ -461,6 +480,7 @@ export function PluginsSettingsSection() {
                 {install.manifest ? ` · ${t(`plugins.trust.${install.manifest.trust}` as never)}` : ""}
                 {install.localFileName ? ` · ${t("plugins.localSource", { name: install.localFileName })}` : ""}
                 {install.revoked ? ` · ${t("plugins.revoked")}` : ""}
+                {!install.manifest ? ` · ${t("plugins.quarantined")}` : ""}
               </div>
             </div>
             <span onClick={(event) => event.stopPropagation()}>
@@ -1089,7 +1109,54 @@ function InstalledPlugin(props: {
   const [pendingProgressOk, setPendingProgressOk] = React.useState(false);
   const { install, lang } = props;
   const manifest = install.manifest;
-  if (!manifest) return null;
+  if (!manifest) {
+    // Quarantined install: the stored manifest failed validation and
+    // the plugin is fail-closed. Recovery stays reachable — disable
+    // or uninstall (which deletes its data) — never a blank modal.
+    return (
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <div dir="auto" className="break-words font-semibold">{install.pluginId}</div>
+            <div className="mt-1 text-xs text-muted-foreground">
+              {t("plugins.version", { version: install.version })} · {t("plugins.quarantined")}
+              {install.revoked ? ` · ${t("plugins.revoked")}` : ""}
+            </div>
+          </div>
+          <PendingSwitch
+            checked={install.enabled}
+            pending={props.busyKeys.has(`toggle-${install.pluginId}`)}
+            pendingLabel={t("plugins.saving")}
+            ariaLabel={t("plugins.enableNamed", { name: install.pluginId })}
+            onCheckedChange={props.onToggle}
+          />
+        </div>
+        <p className="rounded-lg bg-warning-soft p-3 text-sm text-warning">
+          {t("plugins.quarantinedHint")}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          {!props.confirmUninstall ? (
+            <Button size="sm" variant="ghost" className="text-destructive" onClick={props.onConfirmUninstall}>
+              <Trash2 className="size-4" /> {t("plugins.uninstall")}
+            </Button>
+          ) : (
+            <span className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-destructive">{props.uninstallWarning ?? t("plugins.uninstallWarn")}</span>
+              <Button size="sm" variant="destructive" onClick={props.onUninstall}>{t("plugins.confirmUninstall")}</Button>
+              <Button size="sm" variant="ghost" onClick={props.onCancelUninstall}>{t("plugins.cancel")}</Button>
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  }
+  // Kill-switch: pages/settings/webhooks render only while the
+  // install is effective-enabled AND the student consented to the
+  // matching permission (install.permissions is the consented set,
+  // not the manifest's claim). Disable/uninstall stay reachable.
+  const canShowPages = install.effectiveEnabled && install.permissions.includes("ui.page");
+  const canShowSettings = install.effectiveEnabled && install.permissions.includes("plugin.settings");
+  const canShowWebhooks = install.effectiveEnabled && install.permissions.includes("webhooks.send");
   const page = manifest.contributes.pages.find((entry) => entry.id === props.openPageId);
   const surfaceRows = ([
     ["search", "ui.search"], ["contextMenu", "ui.contextMenu"],
@@ -1117,6 +1184,11 @@ function InstalledPlugin(props: {
         />
       </div>
       <PermissionList permissions={install.permissions} t={t as never} />
+      {!install.effectiveEnabled ? (
+        <p className="rounded-lg bg-warning-soft p-3 text-sm text-warning">
+          {t("plugins.notActiveHint")}
+        </p>
+      ) : null}
       {install.pluginId === "osler.notion-library" ? (
         <div className="space-y-2 rounded-lg bg-muted/40 p-3 text-sm">
           <p className="text-muted-foreground">{t("notionLib.settingsHint")}</p>
@@ -1265,7 +1337,7 @@ function InstalledPlugin(props: {
         );
       })()}
 
-      {manifest.contributes.pages.length && install.pluginId !== CALCULATOR_PLUGIN_ID && install.pluginId !== UPSILON_PLUGIN_ID ? (
+      {canShowPages && manifest.contributes.pages.length && install.pluginId !== CALCULATOR_PLUGIN_ID && install.pluginId !== UPSILON_PLUGIN_ID ? (
         <div className="space-y-2">
           <div className="text-sm font-semibold">{t("plugins.pages")}</div>
           <div className="flex flex-wrap gap-2">
@@ -1306,7 +1378,7 @@ function InstalledPlugin(props: {
         </div>
       ) : null}
 
-      {manifest.contributes.settings.length ? (
+      {canShowSettings && manifest.contributes.settings.length ? (
         <div className="space-y-2">
           <div className="text-sm font-semibold">{t("plugins.settings")}</div>
           {manifest.contributes.settings.map((field) => {
@@ -1376,7 +1448,7 @@ function InstalledPlugin(props: {
         </div>
       ) : null}
 
-      {manifest.permissions.includes("webhooks.send") ? (
+      {canShowWebhooks ? (
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div className="text-sm font-semibold">{t("plugins.webhooks")}</div>
