@@ -94,7 +94,7 @@ pub fn role_sql(username: &str, role: &str) -> String {
     );
     if role == "content_admin" {
         sql.push_str(&format!(
-            " INSERT OR IGNORE INTO user_scopes (user_id, scope, granted_at, granted_by) SELECT id, 'content_admin', CAST(strftime('%s','now') AS INTEGER) * 1000, 'admin-app' FROM users WHERE username = '{safe}' COLLATE NOCASE;"
+            " INSERT OR IGNORE INTO user_scopes (user_id, scope, granted_at, granted_by) SELECT id, 'content_admin', CAST(unixepoch() AS INTEGER) * 1000, 'admin-app' FROM users WHERE username = '{safe}' COLLATE NOCASE;"
         ));
     } else {
         sql.push_str(&format!(
@@ -250,6 +250,11 @@ mod tests {
         assert!(sql.contains("INSERT OR IGNORE INTO user_scopes"), "{sql}");
         assert!(sql.contains("'content_admin'"), "{sql}");
         assert!(!sql.contains("role = 'content_admin'"), "{sql}");
+        // No % anywhere: the statement rides a cmd /C line on Windows,
+        // where a % pair is variable expansion (strftime('%s',…) was).
+        for role in ROLES {
+            assert!(!role_sql("bob", role).contains('%'), "{role}");
+        }
         assert!(role_sql("bob", "admin").contains("DELETE FROM user_scopes"));
         assert!(role_sql("bob", "student").contains("DELETE FROM user_scopes"));
     }

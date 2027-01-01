@@ -303,9 +303,16 @@ function parseArgs(argv) {
   return opts;
 }
 
+const REPEATABLE_OPTS = new Set(["key"]);
+
 function pushOpt(opts, name, value) {
-  if (opts[name] === undefined) opts[name] = value;
-  else opts[name] = [].concat(opts[name], value);
+  if (opts[name] === undefined) { opts[name] = value; return; }
+  if (REPEATABLE_OPTS.has(name)) { opts[name] = [].concat(opts[name], value); return; }
+  // A repeated single-value option used to collapse to an array that
+  // optStr()/flag() read as absent, silently retargeting the command
+  // at the configured instance or the default database. Refuse: the
+  // operator named two targets and neither may win by accident.
+  throw new UsageError(`--${name} was given more than once; pass it once with the value you mean.`);
 }
 
 const asList = (value) => (value === undefined ? [] : [].concat(value));
@@ -338,11 +345,43 @@ function flushJson() {
 const quote = (part) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(part) ? part : `'${part.replaceAll("'", "'\\''")}'`);
 const display = (cmd, args) => [cmd, ...args].map(quote).join(" ");
 
+/** The argument cmd.exe would read as syntax, or null. On Windows the
+ *  delegated command runs through a shell (npm/npx are .cmd shims) and
+ *  Node does not escape args for it, so an argument carrying cmd
+ *  metacharacters — a database name, an output path, a passthrough
+ *  flag — would be re-parsed as a second command. Refusing is the
+ *  same guard the native manager's deploy path already applies. */
+export function windowsShellRefusal(args) {
+  return args.find((arg) => /[&|<>^%"\r\n]/.test(arg)) ?? null;
+}
+
+const SECRET_ENV = ["OSLER_ADMIN_TOKEN", "OSLER_ADMIN_USER", "OSLER_ADMIN_PASS"];
+
+/** The environment a delegated command inherits. Instance credentials
+ *  are stripped unless the delegate is the one that needs them:
+ *  `setup check --install` runs npm ci, whose dependency lifecycle
+ *  scripts must never see the admin token. */
+export function childEnv(base = process.env, keep = []) {
+  const env = { ...base };
+  for (const name of SECRET_ENV) {
+    if (!keep.includes(name)) delete env[name];
+  }
+  return env;
+}
+
 /**
  * Run a delegated command, or print the plan when dry. Returns the exit code
  * the caller should propagate (0 for a dry-run plan).
  */
-function delegate({ label, cmd, args, cwd = ROOT, env, dry, note }) {
+function delegate({ label, cmd, args, cwd = ROOT, env, dry, note, keepEnv = [] }) {
+  if (process.platform === "win32") {
+    const bad = windowsShellRefusal([cmd, ...args]);
+    if (bad) {
+      throw new RefusedError(
+        `Refusing to run ${label}: the argument ${JSON.stringify(bad)} contains a character the Windows shell would read as syntax.`,
+      );
+    }
+  }
   const line = display(cmd, args);
   if (dry) {
     emit(
@@ -354,7 +393,7 @@ function delegate({ label, cmd, args, cwd = ROOT, env, dry, note }) {
   if (!JSON_MODE) console.log(`osler: ${label}\n  ${line}`);
   const result = spawnSync(cmd, args, {
     cwd,
-    env: { ...process.env, ...env },
+    env: childEnv({ ...process.env, ...env }, keepEnv),
     stdio: JSON_MODE ? ["inherit", "pipe", "pipe"] : "inherit",
     encoding: "utf8",
     shell: process.platform === "win32",
@@ -380,11 +419,23 @@ function readConfig() {
   }
 }
 
-function apiBase(opts) {
+function apiBase(opts, needsToken = false) {
   const raw = optStr(opts, "url") || process.env.OSLER_API_URL || readConfig()?.cloud?.apiUrl || "http://localhost:8787";
   let url;
-  try { url = new URL(raw); } catch { throw new UsageError(`--url is not a valid URL: ${raw}`); }
-  if (!/^https?:$/.test(url.protocol)) throw new UsageError(`--url must be http(s): ${raw}`);
+  try { url = new URL(raw); } catch { throw new UsageError("--url is not a valid URL"); }
+  if (!/^https?:$/.test(url.protocol)) throw new UsageError("--url must be http(s)");
+  // Credentials in the URL would be echoed into plans, JSON output and
+  // logs, and a query/fragment makes the appended API path nonsense.
+  if (url.username || url.password) throw new UsageError("--url must not carry credentials; the token comes from OSLER_ADMIN_TOKEN");
+  if (url.search || url.hash) throw new UsageError("--url must be a bare instance base, without a query or fragment");
+  if (needsToken && url.protocol === "http:") {
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) || url.hostname.endsWith(".localhost");
+    if (!loopback) {
+      throw new RefusedError(
+        `Refusing to send the admin token over plaintext http to ${url.hostname}; use the instance's https URL.`,
+      );
+    }
+  }
   return url.toString().replace(/\/$/, "");
 }
 
@@ -397,7 +448,7 @@ function adminToken() {
 }
 
 async function api(opts, method, path, body) {
-  const base = apiBase(opts);
+  const base = apiBase(opts, true);
   let response;
   try {
     response = await fetch(`${base}${path}`, {
@@ -407,6 +458,9 @@ async function api(opts, method, path, body) {
         ...(body !== undefined ? { "content-type": "application/json" } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      // A redirect must never carry the token to a second origin (or
+      // downgrade it to http): name the final URL with --url instead.
+      redirect: "manual",
       signal: AbortSignal.timeout(30_000),
     });
   } catch (error) {
@@ -415,6 +469,9 @@ async function api(opts, method, path, body) {
   const text = await response.text();
   let data;
   try { data = JSON.parse(text); } catch { data = { raw: text.slice(0, 500) }; }
+  if (response.status >= 300 && response.status < 400) {
+    throw new RefusedError(`${method} ${path} → HTTP ${response.status} redirect; point --url at the instance's final https URL.`);
+  }
   if (!response.ok) {
     throw new RefusedError(`${method} ${path} → HTTP ${response.status}: ${data.error ?? text.slice(0, 200)}`);
   }
@@ -508,13 +565,14 @@ function cmdVerify(opts) {
 }
 
 async function cmdHealth(opts) {
-  const base = apiBase(opts);
   const admin = flag(opts, "admin");
+  const base = apiBase(opts, admin);
   const path = admin ? "/v1/admin/health" : "/v1/health";
   let response;
   try {
     response = await fetch(`${base}${path}`, {
       headers: admin ? { authorization: `Bearer ${adminToken()}` } : {},
+      redirect: "manual",
       signal: AbortSignal.timeout(15_000),
     });
   } catch (error) {
@@ -592,9 +650,10 @@ async function cmdContent(opts) {
   if (sub === "upload") {
     const args = ["scripts/upload-content-to-r2.js"];
     if (flag(opts, "local")) args.push("--local");
-    else args.push(apiBase(opts));
+    else args.push(apiBase(opts, true));
     return delegate({
       label: "content upload", cmd: process.execPath, args, dry: isDry(opts),
+      keepEnv: ["OSLER_ADMIN_USER", "OSLER_ADMIN_PASS"],
       note: flag(opts, "local") ? undefined : "credentials come from OSLER_ADMIN_USER / OSLER_ADMIN_PASS",
     });
   }
@@ -793,13 +852,16 @@ async function main(argv) {
     console.error(`osler: unknown command "${command}". Run \`osler --help\` or \`osler ops\`.`);
     return EXIT.usage;
   }
-  const opts = parseArgs(rest);
-  JSON_MODE = flag(opts, "json");
-  if (opts.help) {
-    console.log(HELP[command]);
-    return EXIT.ok;
-  }
+  // JSON mode is decided before parsing: a parse refusal (a repeated
+  // option) must still answer in the shape the agent asked for.
+  JSON_MODE = rest.includes("--json") || rest.includes("--json=true");
   try {
+    const opts = parseArgs(rest);
+    JSON_MODE = flag(opts, "json");
+    if (opts.help) {
+      console.log(HELP[command]);
+      return EXIT.ok;
+    }
     const code = await COMMANDS[command](opts);
     flushJson();
     return code;
