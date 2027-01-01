@@ -45,7 +45,7 @@ async function main(): Promise<void> {
   const resultsDoc = await generateResultsPdf({
     packTitle: "Cardio Block Test",
     mode: "tutor",
-    score: { pct: 50, correct: 2, total: 4, answered: 3, incorrect: 1, flagged: 1, percentile: 62, totalTime: "12:00", avgTime: "04:00" },
+    score: { pct: 50, correct: 2, total: 4, answered: 3, incorrect: 1, flagged: 1, totalTime: "12:00", avgTime: "04:00" },
     questions,
     userAnswers: { 0: 1, 1: 0 },
     revealed: { 0: true, 1: true, 3: true },

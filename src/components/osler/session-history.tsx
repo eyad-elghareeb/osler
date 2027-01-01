@@ -458,7 +458,6 @@ export function SessionHistoryView() {
             answered: s.answeredCount,
             incorrect: s.incorrectCount,
             flagged: s.flaggedCount,
-            percentile: Math.min(99, Math.max(1, Math.round(pct * 0.9 + 5))),
             totalTime: formatTime(totalTimeSec),
             avgTime: formatTime(avgTimeSec),
           },

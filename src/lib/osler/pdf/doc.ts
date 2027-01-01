@@ -13,7 +13,7 @@ import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
 import { formatPercent } from "@/lib/number-format";
 import { C, DOC_THEMES, R, edge, type PdfDocTheme, type RGB, type SectionKey, type ThemePalette } from "./tokens";
 import { computeLayout, lh, sp, type Layout, type PdfPageConfig, type StyleMode } from "./layout";
-import { choiceLetter, clamp, makeT, normalizeText, ordinalSuffix, stripMd, tracked, tlabel, trunc } from "./text";
+import { choiceLetter, clamp, makeT, normalizeText, stripMd, tracked, tlabel, trunc } from "./text";
 import { imageBox } from "./images";
 import { F, hs, resolveFonts } from "./fonts";
 import { parseMarkdownBlocks, type MdBlock } from "./markdown";
@@ -2147,40 +2147,35 @@ export class PdfDoc {
     d.setTextColor(...C.MUTED);
     d.text(tlabel(`${score.correct} ${this.t("pdf.tpl.of")} ${score.total} ${this.t("pdf.tpl.correctCount")}`), cx, this.y + cardH * 0.85, { align: "center" });
 
-    // Col 2 — percentile.
+    // Col 2 — pace. This column used to carry a "percentile" computed from
+    // the learner's own score and labelled as a comparison
+    // against other users; no peer data stood behind it. Pace is measured,
+    // personal, and already collected, so it takes the column instead.
     cx = midX + colW / 2;
     d.setFont(F.Hn, hs("normal"));
     d.setFontSize(6.6 * ts);
     d.setTextColor(...C.MUTED);
-    d.text(tlabel(this.t("pdf.tpl.percentile")), cx, this.y + cardH * 0.22, { align: "center" });
+    d.text(tlabel(this.t("pdf.tpl.totalTime")), cx, this.y + cardH * 0.22, { align: "center" });
 
     d.setFont(F.H, hs("bold"));
     d.setFontSize(25 * ts);
     d.setTextColor(...C.PRIMARY);
-    d.text(`${score.percentile}`, cx, this.y + cardH * 0.6, { align: "center" });
-    const numW = d.getTextWidth(`${score.percentile}`);
-    // English ordinals decline (1st/2nd/3rd/4th); Arabic omits the marker.
-    const ordinal = this.lang === "ar" ? "" : ordinalSuffix(score.percentile);
-    if (ordinal) {
-      d.setFont(F.Hn, hs("normal"));
-      d.setFontSize(7.5 * ts);
-      d.text(ordinal, cx + numW / 2 + 2, this.y + cardH * 0.5);
-    }
+    d.text(score.totalTime, cx, this.y + cardH * 0.6, { align: "center" });
 
+    d.setFont(F.Hn, hs("normal"));
     d.setFontSize(6.6 * ts);
     d.setTextColor(...C.MUTED);
-    d.text(tlabel(this.t("pdf.tpl.higherThan", { n: score.percentile })), cx, this.y + cardH * 0.85, { align: "center" });
+    d.text(tlabel(`${this.t("pdf.tpl.avgPerQ")} ${score.avgTime}`), cx, this.y + cardH * 0.85, { align: "center" });
 
     // Col 3 — stats.
     const stats: [string, string][] = [
       [this.t("pdf.tpl.answered"), `${score.answered}/${score.total}`],
       [this.t("pdf.tpl.incorrect"), `${score.incorrect}`],
       [this.t("pdf.tpl.flagged"), `${score.flagged}`],
-      [this.t("pdf.tpl.totalTime"), score.totalTime],
-      [this.t("pdf.tpl.avgPerQ"), score.avgTime],
+      [this.t("pdf.tpl.unanswered"), `${Math.max(0, score.total - score.answered)}`],
     ];
-    let sy = this.y + cardH * 0.18;
-    const rowH = cardH * 0.16;
+    let sy = this.y + cardH * 0.22;
+    const rowH = cardH * 0.19;
     for (const [label, value] of stats) {
       d.setFont(F.Hn, hs("normal"));
       d.setFontSize(6.2 * ts);

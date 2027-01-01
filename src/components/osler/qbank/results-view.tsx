@@ -336,7 +336,6 @@ export function ResultsView({
   const pct = total ? Math.round((totalCorrect / total) * 100) : 0;
   const totalTimeSec = sessionDurationSec(session);
   const avgTimeSec = answeredCount ? Math.round(totalTimeSec / answeredCount) : 0;
-  const percentile = Math.min(99, Math.max(1, Math.round(pct * 0.9 + 5)));
   const tone = pct >= 70 ? "success" : pct >= 50 ? "warning" : "destructive";
   const verdictKey =
     pct >= 85
@@ -440,7 +439,6 @@ export function ResultsView({
           answered: answeredCount,
           incorrect: incorrectCount,
           flagged: flaggedCount,
-          percentile,
           totalTime: formatTime(totalTimeSec),
           avgTime: formatTime(avgTimeSec),
         },
@@ -661,7 +659,7 @@ export function ResultsView({
                       </span>
                     )}
                     <span className="text-xs text-muted-foreground tabular-nums">
-                      {t("qbank.home.scoredHigher", { n: percentile })}
+                      {t("qbank.results.bestScore", { n: formatPercent(lang, Math.max(...history.scores)) })}
                     </span>
                   </div>
                 )}
