@@ -8,12 +8,12 @@
  * return the values asserted below, and the display stabilizer swaps
  * frames directly (no old/new overlap) while holding a rapidly
  * toggling cursor; reads: the calculator surface source carries no
- * focus ring around the body, the body is SVG traced identically from the original artwork with
+ * focus ring around the body, the body is SVG redrawn from the original artwork with every legend as outlined paths (no <text>) and
  * yellow COPY above =, both WASM cores carry their
  * SHA-256 prefix in their filenames, and loading a ROM selects and
  * persists the ROM engine with no accept filter on the file input.
  */
-const CLAIM = "runs: the bundled calculator settings, synthetic firmware inspection, key data, copy extraction, plugin copy lookup and display frame stabilizer for the inputs asserted below; reads: the calculator surface source carries no focus ring around the body, the body is SVG traced identically from the original artwork (no embedded raster image) with yellow COPY printed above =, is served under a versioned URL so cached old artwork cannot persist, both WASM cores are served under content-hashed filenames matching their SHA-256 so cached old cores cannot persist and loading a ROM selects and persists the ROM engine with no iOS-hostile accept filter on the firmware input, the cover reference renders only on the full page with no bundled or hotlinked cover photo, and no calculator code, strings, assets or tests remain outside plugins/calculator/ beyond the documented host connection points";
+const CLAIM = "runs: the bundled calculator settings, synthetic firmware inspection, key data, copy extraction, plugin copy lookup and display frame stabilizer for the inputs asserted below; reads: the calculator surface source carries no focus ring around the body, the body is SVG redrawn from the original artwork (no embedded raster image, no <text> elements, no font dependency) with yellow COPY printed above = as outlined paths, is served under a versioned URL so cached old artwork cannot persist, both WASM cores are served under content-hashed filenames matching their SHA-256 so cached old cores cannot persist and loading a ROM selects and persists the ROM engine with no iOS-hostile accept filter on the firmware input, the cover reference renders only on the full page with no bundled or hotlinked cover photo, and no calculator code, strings, assets or tests remain outside plugins/calculator/ beyond the documented host connection points";
 import { runNpx } from "../../../scripts/lib/npx.mjs";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
@@ -161,7 +161,7 @@ if (!surface.includes("overflow-hidden") || !surface.includes('borderRadius: "11
   failures.push("calculator surface top corners do not match the bottom radius");
 }
 const calcLogic = readFileSync("plugins/calculator/src/calculator.ts", "utf8");
-if (!calcLogic.includes('CALCULATOR_BODY_URL = "/assets/calculator/body-v3.svg"')) {
+if (!calcLogic.includes('CALCULATOR_BODY_URL = "/assets/calculator/body-v4.svg"')) {
   failures.push("calculator body is not the versioned SVG; devices keep the cached raster artwork");
 }
 const pluginPage = readFileSync("plugins/calculator/src/page.tsx", "utf8");
@@ -421,23 +421,29 @@ if (/joyroombd|https?:\/\//.test(coverReference)) {
   }
 }
 
-// Body artwork is real vector SVG traced identically from the old PNG:
-// same 548x1041 geometry as the hit areas, no embedded image/external
-// reference, and Osler's SHIFT+= function is printed as yellow COPY
-// above the equals key like the other SHIFT legends.
+// Body artwork is real vector SVG redrawn from the old PNG: same
+// 548x1041 geometry as the hit areas, clean key shapes, and every
+// legend (including Osler's yellow COPY above = for SHIFT+=) as
+// outlined paths. Eyad's rule: text is paths, never <text> elements,
+// so there is no font dependency and nothing renders differently
+// per device.
 {
-  const body = readFileSync("plugins/calculator/assets/body-v3.svg", "utf8");
+  const body = readFileSync("plugins/calculator/assets/body-v4.svg", "utf8");
   if (!body.includes(`viewBox="0 0 ${C.CALCULATOR_BODY.width} ${C.CALCULATOR_BODY.height}"`)) {
     failures.push("calculator SVG viewBox does not match the key hit-area geometry");
   }
   if (/<image\b|(?:href|xlink:href)=["']https?:/i.test(body)) {
     failures.push("calculator SVG embeds or references raster/external artwork");
   }
-  if (!body.includes('fill="#fff072">COPY</text>') ||
-      !body.includes('<text x="458" y="897"')) {
+  if (/<text\b|font-family/i.test(body)) {
+    failures.push("calculator SVG carries <text> or a font dependency; legends must be outlined paths");
+  }
+  const generator = readFileSync(
+    "plugins/calculator/scripts/generate-body-svg.py", "utf8");
+  if (!generator.includes('legend("COPY", YELLOW, 458, 904')) {
     failures.push("yellow COPY is not printed above the equals key");
   }
-  for (const stale of ["body.png", "body-v2.png"]) {
+  for (const stale of ["body.png", "body-v2.png", "body-v3.svg"]) {
     if (existsSync(`plugins/calculator/assets/${stale}`)) {
       failures.push(`raster calculator body ${stale} is back beside the SVG`);
     }
