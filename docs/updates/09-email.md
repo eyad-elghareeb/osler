@@ -93,6 +93,29 @@ Timeouts, retry, fallback and honest readiness, across all four providers:
   previous reset link is revoked only after the new one is delivered.
 - **Relay hardening**: `/health` no longer returns the Gmail address and
   reports `ok:false`/503 until actually configured; `EMAIL_TOKEN` under 16
-  characters refuses to send; batch fan-out has a 600/hour ceiling;
+  characters refuses to send; batch fan-out has a 250/hour ceiling and a 450/day ceiling across both routes (superseding the original 600/hour — see below);
   per-recipient limits key on the lowercased address; provider error bodies
   (secret-scrubbed, truncated) land in `email_log` instead of a bare status.
+
+## Deliverability pass (PR #1067)
+
+Gmail-relay mail was being flagged as spam despite passing gmail.com
+SPF/DKIM/DMARC — authentication was never the failure, and no operator DNS
+record can brand-align a `@gmail.com` sender. The signals were
+self-inflicted and are fixed in code: bodies encode 7bit /
+quoted-printable / base64 as an ordinary client chooses (was all-base64),
+text-only mail is single-part, no self-minted `Message-ID: <uuid@gmail.com>`,
+no duplicate `Reply-To`, no fake `List-Unsubscribe` on transactional mail,
+display names quoted/RFC 2047 encoded, long Arabic subjects chunked into
+legal encoded-words, EHLO presents `EHLO_HOSTNAME` (a domain the operator
+controls, never gmail.com) or the RFC 5321 address literal, hidden
+preheaders removed, HTML and text parts rendered from the same strings,
+and sending paced/capped inside Gmail's ~500/day budget (20/min single,
+250/hour batch ~1s apart, 450/day). Still manual/operator-side: deploying
+the relay + main Worker, setting `FROM_NAME` / `EHLO_HOSTNAME` if wanted,
+warming a cold Gmail account up before cohort-wide releases, keeping
+`APP_ORIGIN` on the students' real domain, and — for brand-aligned
+SPF/DKIM/DMARC — moving to a custom domain (Resend / Cloudflare Email
+Sending / Workspace) and publishing that provider's records. Operator
+steps: `cloudflare/email-worker/README.md` (Deliverability) and
+`docs/environment.md` §2.2.2a.

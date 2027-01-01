@@ -140,6 +140,19 @@ Every Worker deployment must pass the repository deploy gate, which runs
 `wrangler secret list --name osler-cloud --format json` and refuses deployment
 unless the `GEMINI_ENCRYPTION_KEY` name is present. The value is never printed.
 
+`PLUGIN_FIELD_ENCRYPTION_KEY` (optional, recommended) is the dedicated
+key for plugin setting secrets and plugin/admin webhook signing
+secrets, which otherwise encrypt under `JWT_SECRET` — coupling secret
+rotation to session invalidation. The migration is staged: set it
+with `npx wrangler secret put PLUGIN_FIELD_ENCRYPTION_KEY` (32 random
+bytes, base64url, same generator as above) and nothing else is
+required. New writes use it immediately, reads accept rows under
+either key, and legacy rows (including pre-encryption plaintext admin
+webhook rows) re-encrypt opportunistically on next use. A malformed
+value fails the config gate instead of silently downgrading. Once
+set, never remove or rotate it without a re-encryption pass: rows
+under it become undecryptable without it.
+
 > This must match the URL Google Cloud Console has registered as an authorized redirect URI, character-for-character. A mismatch causes an `invalid_redirect_uri` error from Google.
 
 ### 2.2 Optional variables
@@ -175,7 +188,7 @@ Transactional email (password reset, address verification, exam results) is deli
 | Provider | Required vars/secrets | Sender | Needs custom domain |
 | --- | --- | --- | --- |
 | **Cloudflare Email Sending** (beta) | `EMAIL_SEND` binding + `EMAIL_FROM` (2.2.3b) | your onboarded domain | Yes, on Cloudflare DNS |
-| **Relay service binding** (same account) | `EMAIL` binding + optional `EMAIL_WORKER_TOKEN` | your `@gmail.com` address | **No** |
+| **Relay service binding** (same account) | `EMAIL` binding + `EMAIL_WORKER_TOKEN` (required — the relay checks it on every path) | your `@gmail.com` address | **No** |
 | **Gmail SMTP relay worker** (`cloudflare/email-worker`) | `EMAIL_WORKER_URL` + `EMAIL_WORKER_TOKEN` (2.2.3a) | your `@gmail.com` address | **No** |
 | **Resend** | `RESEND_API_KEY` + `EMAIL_FROM` (2.2.3, 2.2.4) | your verified domain | Yes (for your own domain) |
 
@@ -206,6 +219,27 @@ With **none** configured, the reset/verification endpoints still return `{ok:tru
 | **Where to set** | `EMAIL_WORKER_URL` as a `[vars]` entry in `wrangler.toml`; `EMAIL_WORKER_TOKEN` as a **Secret**: `npx wrangler secret put EMAIL_WORKER_TOKEN`. |
 
 > **Gmail free tier:** ~500 recipients/day. Setup (App Password, deployment, end-to-end test): [`cloudflare/email-worker/README.md`](../cloudflare/email-worker/README.md).
+
+> **Deliverability on the Gmail path.** Mail submitted through
+> `smtp.gmail.com` is DKIM-signed and SPF/DMARC-aligned **as gmail.com**;
+> no DNS record you publish can align a `@gmail.com` sender with your own
+> brand, so there is no SPF/DKIM/DMARC step for this provider and no
+> `List-Unsubscribe` to add (Osler's mail is transactional, not a list).
+> The relay already removes the self-inflicted signals (encoding, hidden
+> text, HTML/text mismatch, burst volume: 20/min single, 250/hour batch
+> paced ~1s apart, 450/day ceiling). What remains is operator-side: warm
+> a cold Gmail account up on real reset/verification traffic before any
+> cohort-wide release, have early recipients mark "Not spam" / add the
+> sender to contacts, and keep `APP_ORIGIN` on the domain students use
+> rather than a bare `*.workers.dev` hostname. Brand-aligned mail needs
+> the custom-domain providers: with Resend, add the domain in Resend and
+> publish exactly the DKIM and SPF (MX + TXT on the bounce subdomain)
+> records it shows you, wait for Resend to mark the domain verified,
+> then publish a DMARC TXT record on `_dmarc.<domain>` (start
+> `v=DMARC1; p=none; rua=mailto:<you>` and tighten to `p=quarantine` /
+> `p=reject` once reports are clean) and set `EMAIL_FROM` on that same
+> domain so From, DKIM `d=` and the link domain align. Cloudflare Email
+> Sending does the equivalent onboarding for you (2.2.3b).
 
 #### 2.2.3b `EMAIL_SEND` binding + `EMAIL_FROM` (Cloudflare Email Sending)
 
@@ -306,6 +340,7 @@ In Google Cloud Console, configure:
 | `ALLOWED_ORIGIN` | Yes | `[vars]` | `http://localhost:3000` |
 | `WORKER_URL` | Yes (for Google OAuth) | `[vars]` | `http://localhost:8787` |
 | `GEMINI_ENCRYPTION_KEY` | Yes outside loopback local development | Secret | _(none — Worker returns 503 to every request when absent)_ |
+| `PLUGIN_FIELD_ENCRYPTION_KEY` | No (recommended) | Secret | _(none — plugin/admin webhook and plugin setting secrets encrypt under `JWT_SECRET` until set; see below)_ |
 | `TURNSTILE_ENABLED` | No | `[vars]` | `"false"` |
 | `TURNSTILE_SECRET_KEY` | If Turnstile on | Secret | _(none)_ |
 | `RESEND_API_KEY` | For password reset (Resend provider) | Secret | _(none)_ |

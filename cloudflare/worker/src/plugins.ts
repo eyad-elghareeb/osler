@@ -6,7 +6,7 @@
  * a batch admin has no plugin switch), and no plugin code ever runs here.
  */
 import { auditLog } from "./audit";
-import { decryptField, encryptField, hmac, id, now, safeDecodePathSegment } from "./core";
+import { decryptPluginFieldDetailed, encryptPluginField, hmac, id, now, safeDecodePathSegment } from "./core";
 import type { Env, Logger, Session } from "./env";
 import { bodyFallback, json, readJson } from "./http";
 import {
@@ -659,12 +659,22 @@ async function deliverOne(env: Env, deliveryId: string): Promise<boolean> {
     ).bind(Number(row.attempts ?? 0), at + 60_000, "deferred: per-host webhook rate limit", deliveryId, claimedAttempts).run();
     return false;
   }
-  const secret = await decryptField(row.secret_enc, env.JWT_SECRET, "plugin-webhook");
+  const decrypted = await decryptPluginFieldDetailed(row.secret_enc, env, "plugin-webhook");
+  const secret = decrypted.value;
   if (!secret || secret === row.secret_enc) {
     // Fail closed: never send unsigned, never sign with the ciphertext.
     await env.DB.prepare("UPDATE plugin_deliveries SET status = 'dead', last_error = ? WHERE id = ?")
       .bind("webhook secret could not be decrypted", deliveryId).run();
     return false;
+  }
+  if (decrypted.needsUpgrade) {
+    // Staged key migration: re-encrypt this row under the current
+    // write key, compare-and-swap on the ciphertext just read so a
+    // concurrent rotation is never clobbered. Best-effort: a failed
+    // upgrade never blocks the delivery it rode in on.
+    await env.DB.prepare("UPDATE plugin_webhooks SET secret_enc = ? WHERE id = ? AND secret_enc = ?")
+      .bind(await encryptPluginField(secret, env, "plugin-webhook"), row.webhook_id, row.secret_enc)
+      .run().catch(() => undefined);
   }
   const payload = parseJson<Record<string, unknown>>(row.payload_json, {});
   const body = JSON.stringify({ id: row.id, event: row.event, pluginId: row.plugin_id, createdAt: row.created_at, data: payload });
@@ -1858,8 +1868,21 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
         delete stored[field.key];
       } else {
         stored[field.key] = field.type === "secret"
-          ? await encryptField(String(value), env.JWT_SECRET, "plugin-setting")
+          ? await encryptPluginField(String(value), env, "plugin-setting")
           : value;
+      }
+    }
+    // Staged key migration: secret fields this save did not touch
+    // re-encrypt under the current write key when they still sit
+    // under the legacy one. Undecryptable values are left exactly
+    // as stored — never destroyed by a migration attempt.
+    for (const field of manifest.contributes.settings) {
+      if (field.type !== "secret" || field.key in values) continue;
+      const current = stored[field.key];
+      if (typeof current !== "string" || !current) continue;
+      const read = await decryptPluginFieldDetailed(current, env, "plugin-setting");
+      if (read.value && read.needsUpgrade) {
+        stored[field.key] = await encryptPluginField(read.value, env, "plugin-setting");
       }
     }
     if (new TextEncoder().encode(JSON.stringify(stored)).byteLength > 32 * 1024) {
@@ -2129,7 +2152,7 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
        SELECT ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?
         WHERE (SELECT COUNT(*) FROM plugin_webhooks WHERE install_id = ? AND user_id = ?) < ${MAX_WEBHOOKS_PER_INSTALL}`,
     ).bind(webhookId, row.id, userId, pluginId, webhookUrl, JSON.stringify(events),
-      await encryptField(secret, env.JWT_SECRET, "plugin-webhook"), at, at, row.id, userId).run();
+      await encryptPluginField(secret, env, "plugin-webhook"), at, at, row.id, userId).run();
     if (Number(inserted.meta?.changes ?? 0) === 0) {
       return json({ error: "Too many webhooks for this plugin", code: "webhook_limit" }, 429, origin, log);
     }

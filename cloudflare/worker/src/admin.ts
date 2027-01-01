@@ -31,7 +31,7 @@ import { batchBackupKey, planUndo, type BatchItemFacts, undoCategories } from ".
 import { DRY_RUN_ITEM_LIMIT, dryRunContent, dryRunVerdict, stagedRelative, type StagedFacts } from "./content-pipeline";
 import { contentServeDecision } from "./content-serve";
 import { validateContent } from "./content-validation";
-import { decryptField, encryptField, hmac, id, now, parseBooleanFlag, parseContentLanguage, parseExpectedUpdatedAt, parseIntParam, parseOptionalEnum, passwordHash, safeDecodePathSegment } from "./core";
+import { decryptField, encryptPluginField, hmac, id, now, parseBooleanFlag, parseContentLanguage, parseExpectedUpdatedAt, parseIntParam, parseOptionalEnum, passwordHash, safeDecodePathSegment } from "./core";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { telemetryDb } from "./d1";
 import { emailProviderName, emailProviderReady, sendEmail, testEmail } from "./email";
@@ -5371,10 +5371,12 @@ function parseAuditDetail(raw: unknown): unknown {
         return json({ error: `webhook limit reached (${MAX_ADMIN_WEBHOOKS}) — delete one before adding another` }, 409, origin, log);
       }
       const eventsJson = JSON.stringify(eventsList);
-      // Encrypted at rest like plugin webhook secrets (context-separated);
-      // the dispatcher still accepts a legacy plaintext row so hooks
-      // saved before this keep firing until re-created.
-      const storedSecret = `enc2:${await encryptField(String(body.secret), env.JWT_SECRET, "admin-webhook")}`;
+      // Encrypted at rest like plugin webhook secrets (context-separated,
+      // under PLUGIN_FIELD_ENCRYPTION_KEY when set, JWT_SECRET before
+      // that); the dispatcher still accepts a legacy plaintext row so
+      // hooks saved before this keep firing, and re-encrypts it on
+      // first dispatch.
+      const storedSecret = `enc2:${await encryptPluginField(String(body.secret), env, "admin-webhook")}`;
       const webhookMinted = await insertUnlessDeleting((guard) => env.DB.prepare(
         `INSERT INTO webhooks (id, url, events, secret, enabled, created_by, created_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM webhooks) < ${MAX_ADMIN_WEBHOOKS}${guard ? deletionGuardSql("?") : ""}`,
       ).bind(...(guard

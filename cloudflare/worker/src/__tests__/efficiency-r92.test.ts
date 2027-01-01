@@ -78,14 +78,17 @@ beforeAll(async () => {
 });
 
 describe("efficiency round 92 (local D1, real schema)", () => {
-  it("a steady-state 40-item session costs 51 statements and 163 rows written", async () => {
+  it("a steady-state 40-item session costs 52 statements and 163 rows written", async () => {
     const { wrapped, stats } = counting(db());
     const result = await runSession(wrapped, "r92-measured");
     expect(result).toMatchObject({ inserted: 40, duplicates: 0 });
-    expect(stats.statements).toBe(51);
+    // 52 = the pre-bound 51 plus the daily contribution-bound count that
+    // rides at the head of the insert batch (no extra trip).
+    expect(stats.statements).toBe(52);
     expect(stats.rowsWritten).toBe(163);
-    // The RETURNING rows bill as reads; pinned so the trade stays visible.
-    expect(stats.rowsRead).toBe(81);
+    // The RETURNING rows bill as reads, plus the bound count's one row;
+    // pinned so the trade stays visible.
+    expect(stats.rowsRead).toBe(82);
   });
 
   it("a repeated item inside one batch lands once and folds once", async () => {

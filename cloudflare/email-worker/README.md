@@ -151,6 +151,24 @@ hostname from it (never gmail.com):
 npx wrangler secret put EHLO_HOSTNAME        # e.g. "mail.yourschool.example"
 ```
 
+**Volume and warmup (operator side, no code can do this).** A Gmail account
+that has never sent this mail is a cold sender: start with real
+password-reset/verification traffic only, keep daily volume well under the
+relay caps above for the first days, and do not open with a whole-cohort
+exam-results release. Ask the first recipients to mark the mail "Not spam"
+and add the sending Gmail address to their contacts — that trains their
+own filters, which is the only reputation a `@gmail.com` sender has. Keep
+`APP_ORIGIN` on the main Worker pointing at the address students actually
+use; links on an unrelated `*.workers.dev` hostname inside mail from a
+Gmail address are a remaining mismatch only a custom app domain removes.
+If placement stays poor after that, the fix is the custom-domain path
+above (Resend, Cloudflare Email Sending, or Workspace), where you publish
+the provider's SPF and DKIM records and a DMARC record for your own
+domain — see `docs/environment.md` §2.2.2a. There is no equivalent DNS
+step for the Gmail relay itself, and no `List-Unsubscribe` to add:
+Osler's mail is transactional, so an unsubscribe header would be a fake
+bulk signal (and a reset link must never be unsubscribable).
+
 ---
 
 ## 4. Test it end to end

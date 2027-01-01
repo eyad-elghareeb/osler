@@ -20,7 +20,7 @@ import {
   type UploadStore,
 } from "../mcp/uploads";
 import { dispatchWebhook, MAX_ADMIN_WEBHOOKS } from "../webhook-dispatch";
-import { encryptField } from "../core";
+import { decryptPluginField, encryptField, encryptPluginField } from "../core";
 import {
   GENERIC_PACK_DETAIL,
   eventPushCopy,
@@ -147,12 +147,16 @@ const JWT_SECRET = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)))
   .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
 function webhookEnv(hooks: Record<string, unknown>[]) {
+  const updates: { sql: string; args: unknown[] }[] = [];
   const db = {
-    prepare: () => ({
-      bind: () => ({ all: async () => ({ results: hooks }) }),
+    prepare: (sql: string) => ({
+      bind: (...args: unknown[]) => ({
+        all: async () => ({ results: hooks }),
+        run: async () => { updates.push({ sql, args }); return { meta: { changes: 1 } }; },
+      }),
     }),
   };
-  return { DB: db as never, JWT_SECRET };
+  return { DB: db as never, JWT_SECRET, updates };
 }
 
 function recordingFetch(status = 200) {
@@ -165,6 +169,7 @@ function recordingFetch(status = 200) {
 }
 
 const hook = (over: Record<string, unknown> = {}) => ({
+  id: "hook-1",
   url: "https://hooks.example.com/osler",
   events: JSON.stringify(["user.registered"]),
   secret: "legacy-plaintext-secret-0123456789",
@@ -217,6 +222,48 @@ describe("admin webhook dispatcher fails closed", () => {
       "user.registered", {}, { fetchFn, sleep: async () => {} });
     expect(result).toEqual({ delivered: 0, skipped: 1, failed: 0 });
     expect(calls).toHaveLength(0);
+  });
+
+  it("dedicated-key rows fire, legacy rows upgrade by compare-and-swap", async () => {
+    const DEDICATED = Buffer.from(new Uint8Array(48).fill(9)).toString("base64url");
+    const dedicatedEnv = { JWT_SECRET, PLUGIN_FIELD_ENCRYPTION_KEY: DEDICATED };
+    const dedicatedRow = `enc2:${await encryptPluginField("dedicated-secret-0123456789", dedicatedEnv, "admin-webhook")}`;
+    const legacyRow = `enc2:${await encryptField("legacy-secret-0123456789", JWT_SECRET, "admin-webhook")}`;
+    const { calls, fetchFn } = recordingFetch();
+    const env = {
+      ...webhookEnv([
+        hook({ id: "hook-dedicated", secret: dedicatedRow }),
+        hook({ id: "hook-legacy", secret: legacyRow }),
+        hook({ id: "hook-plain", secret: "plaintext-secret-0123456789" }),
+      ]),
+      PLUGIN_FIELD_ENCRYPTION_KEY: DEDICATED,
+    };
+    const result = await dispatchWebhook(env as never,
+      "user.registered", {}, { fetchFn, nowMs: NOW, sleep: async () => {} });
+    // All three fire: dedicated read, legacy read, plaintext read.
+    expect(result).toEqual({ delivered: 3, skipped: 0, failed: 0 });
+    expect(calls).toHaveLength(3);
+    // Legacy + plaintext rows re-encrypt under the dedicated key,
+    // compare-and-swap on the exact stored value; the dedicated row
+    // is already current and is not rewritten.
+    expect(env.updates).toHaveLength(2);
+    for (const update of env.updates) {
+      expect(update.sql).toBe("UPDATE webhooks SET secret = ? WHERE id = ? AND secret = ?");
+      const [stored, id, previous] = update.args as [string, string, string];
+      expect(stored.startsWith("enc2:")).toBe(true);
+      const plain = await decryptPluginField(stored.slice(5), dedicatedEnv, "admin-webhook");
+      expect(plain).toBe(id === "hook-legacy"
+        ? "legacy-secret-0123456789" : "plaintext-secret-0123456789");
+      expect(previous).toBe(id === "hook-legacy" ? legacyRow : "plaintext-secret-0123456789");
+    }
+    // A dedicated-key row with the dedicated key removed is skipped,
+    // never signed with its ciphertext.
+    const orphan = recordingFetch();
+    const orphanResult = await dispatchWebhook(
+      webhookEnv([hook({ secret: dedicatedRow })]),
+      "user.registered", {}, { fetchFn: orphan.fetchFn, sleep: async () => {} });
+    expect(orphanResult).toEqual({ delivered: 0, skipped: 1, failed: 0 });
+    expect(orphan.calls).toHaveLength(0);
   });
 
   it("unregistered events and oversized payloads fire nothing", async () => {

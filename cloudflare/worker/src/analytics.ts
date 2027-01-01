@@ -1214,7 +1214,12 @@ function questionStatsDeps(env: Env): ItemStatsDeps {
   return {
     db: telemetryDb(env),
     resolvePackBase: async (packUid: string) => {
-      const row = await env.DB.prepare("SELECT r2_key_base FROM content_objects WHERE id = ?")
+      // Exam packs never resolve here: their key lives in the draft slot
+      // this ingest falls back to, and a fabricated sync session naming an
+      // exam pack must not grade guesses against the official answer key
+      // into the tutor aggregates. Exam items are counted from the exams
+      // DB's own stats (question-flags checkExamQuestionFlags).
+      const row = await env.DB.prepare("SELECT r2_key_base FROM content_objects WHERE id = ? AND content_type != 'exam'")
         .bind(packUid)
         .first<{ r2_key_base: string }>();
       return row?.r2_key_base ?? null;

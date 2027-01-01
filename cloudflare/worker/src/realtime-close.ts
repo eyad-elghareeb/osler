@@ -56,6 +56,29 @@ export function closeRealtimeSockets(
   ctx.waitUntil(closeSocketsFor(env, userId, opts));
 }
 
+/** Move a device's live sockets from a spent session to its replacement.
+ *
+ *  Rotation keeps the socket (same device, still signed in) but must not
+ *  orphan it: keyed by the old session id, it survived the replacement
+ *  session's logout and single-device revocation. Best-effort and awaited —
+ *  the rotation paths have no request context, and one hub RPC beside the
+ *  session writes they already make is the price of the socket staying
+ *  revocable. A hub that cannot be reached never fails the rotation. */
+export async function reassignRealtimeSocketsNow(
+  env: Env,
+  userId: string,
+  fromSessionId: string | null | undefined,
+  toSessionId: string | null | undefined,
+  expiresAt?: number,
+): Promise<void> {
+  if (!env.USER_SYNC_HUB || !userId || !fromSessionId || !toSessionId || fromSessionId === toSessionId) return;
+  try {
+    await env.USER_SYNC_HUB.getByName(userId).reassignSession(fromSessionId, toSessionId, expiresAt);
+  } catch {
+    // A hub that cannot be reached is not a reason to fail the rotation.
+  }
+}
+
 /** The awaited form, for the paths that have no request context to hand a
  *  promise to (the deletion reconciler) and for the one place where the close
  *  belongs to the write that evicted the session (the session cap). */

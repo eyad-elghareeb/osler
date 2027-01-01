@@ -19,9 +19,9 @@ import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { notes as notesStore, tracker as trackerStore } from "@/lib/osler/storage";
 import { EXCALIDRAW_PLUGIN_ID } from "@plugins/excalidraw/src/scene";
-import { CALCULATOR_PLUGIN_ID, clearStoredFirmware } from "@plugins/calculator/src/calculator";
+import { CALCULATOR_PLUGIN_ID } from "@plugins/calculator/src/calculator";
 import { CalculatorSettingsSection } from "@plugins/calculator/src/settings";
-import { UPSILON_PLUGIN_ID, clearStoredSimulator } from "@plugins/upsilon/src/upsilon";
+import { UPSILON_PLUGIN_ID } from "@plugins/upsilon/src/upsilon";
 import { UpsilonSettingsSection } from "@plugins/upsilon/src/settings";
 import { AnkiConnectInstructions } from "@plugins/anki/src/connect-instructions";
 import { currentCloudUserId } from "@/lib/osler/cloud/session-store";
@@ -33,6 +33,7 @@ import {
   clearAnkiLink,
   createPluginWebhook,
   deletePluginWebhook,
+  diffManifests,
   getAnkiStatus,
   getPluginCatalog,
   getPluginsState,
@@ -43,6 +44,7 @@ import {
   LocalPackageError,
   previewLocalPlugin,
   previewPlugin,
+  purgePluginLocalData,
   readLocalPluginPackage,
   setPluginSurfaces,
   undoPluginProgress,
@@ -61,6 +63,7 @@ import {
   type AnkiStatus,
   type CatalogEntry,
   type PluginInstall,
+  type PluginManifest,
   type PluginsState,
 } from "@plugins/_host";
 
@@ -534,12 +537,15 @@ function PluginsSettingsSectionInner() {
             onToggle={(enabled) => togglePlugin(install, enabled)}
             onUninstall={() => void act(`uninstall-${install.pluginId}`, async () => {
               await uninstallPlugin(install.pluginId);
-              // The calculator firmware lives only in this browser;
-              // uninstall deletes it here too.
-              if (install.pluginId === CALCULATOR_PLUGIN_ID) await clearStoredFirmware();
-              // Same for the graphing calculator's simulator package.
-              if (install.pluginId === UPSILON_PLUGIN_ID) await clearStoredSimulator();
-              if (install.pluginId === "osler.study-tracker") await trackerStore.purgeAll();
+              // Server uninstall deletes install/settings/data/webhooks;
+              // the registry purges every official plugin's local
+              // footprint (firmware/simulator packages, geometry,
+              // timer/prefs/link keys, dictation model cache, tracker
+              // records) so nothing lingers for the next account.
+              await purgePluginLocalData(install.pluginId, {
+                userId: currentCloudUserId(),
+                custom: { "osler.study-tracker": () => trackerStore.purgeAll() },
+              });
               setConfirmUninstall(null);
               closeModal(install.pluginId);
             })}
@@ -1071,6 +1077,68 @@ function PluginsSettingsSectionInner() {
   );
 }
 
+/** Full pending-update manifest diff: approving re-consents to the
+ *  whole manifest, so every consent-relevant field renders before
+ *  the approve button — changed rows expanded, unchanged collapsed. */
+function ManifestDiffView(props: { before: PluginManifest; after: PluginManifest; lang: string }) {
+  const { t } = useI18n();
+  const rows = diffManifests(props.before, props.after, props.lang);
+  const changed = rows.filter((row) => row.changed);
+  const unchanged = rows.filter((row) => !row.changed);
+  const display = (rowKey: string, value: string): string => {
+    if (!value) return "—";
+    if (rowKey === "trust") return t(`plugins.trust.${value}` as never);
+    if (rowKey === "permissions") {
+      return value.split(", ").map((perm) => t(`plugins.perm.${perm}` as never) || perm).join(", ");
+    }
+    if (rowKey === "surfaces") {
+      return value.split(", ").map((surface) => t(`plugins.diffSurface.${surface}` as never) || surface).join(", ");
+    }
+    return value;
+  };
+  const renderRow = (row: (typeof rows)[number]) => (
+    <div key={row.key} className="space-y-0.5">
+      <dt className="font-medium text-foreground">{t(row.labelKey as never)}</dt>
+      <dd dir="auto" className="break-words">
+        {row.changed ? (
+          <>
+            <span className="line-through opacity-70">{display(row.key, row.before)}</span>
+            {" → "}
+            <span>{display(row.key, row.after)}</span>
+          </>
+        ) : display(row.key, row.after)}
+      </dd>
+      {row.added.length ? (
+        <dd dir="auto" className="break-words text-success">
+          {t("plugins.diffAdded")}: {row.added.map((item) => display(row.key, item)).join(", ")}
+        </dd>
+      ) : null}
+      {row.removed.length ? (
+        <dd dir="auto" className="break-words text-destructive">
+          {t("plugins.diffRemoved")}: {row.removed.map((item) => display(row.key, item)).join(", ")}
+        </dd>
+      ) : null}
+      {row.modified.length ? (
+        <dd dir="auto" className="break-words">
+          {t("plugins.diffChanged")}: {row.modified.join(", ")}
+        </dd>
+      ) : null}
+    </div>
+  );
+  return (
+    <div className="mt-2 space-y-2">
+      <div className="font-medium">{t("plugins.diffTitle")}</div>
+      <dl className="space-y-2 text-muted-foreground">{changed.map(renderRow)}</dl>
+      {unchanged.length ? (
+        <details>
+          <summary className="cursor-pointer font-medium">{t("plugins.diffUnchanged")}</summary>
+          <dl className="mt-2 space-y-2 text-muted-foreground">{unchanged.map(renderRow)}</dl>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
 function InstalledPlugin(props: {
   install: PluginInstall;
   lang: string;
@@ -1248,12 +1316,7 @@ function InstalledPlugin(props: {
               {install.pendingUpdate.reasons.map((reason) => t(`plugins.reason.${reason}` as never)).join("، ")}
             </div>
           ) : null}
-          <dl className="mt-1 space-y-1 text-muted-foreground">
-            <div>{t("plugins.networkDomains")}: <span dir="ltr">{manifest.networkDomains.join(", ") || "—"} ← {install.pendingUpdate.manifest.networkDomains.join(", ") || "—"}</span></div>
-            <div>{t("plugins.events")}: <span dir="ltr">{manifest.contributes.webhookEvents.join(", ") || "—"} ← {install.pendingUpdate.manifest.contributes.webhookEvents.join(", ") || "—"}</span></div>
-            <div>{t("plugins.by", { author: manifest.author })} ← {install.pendingUpdate.manifest.author} · {t("plugins.license")}: {manifest.license} ← {install.pendingUpdate.manifest.license}</div>
-            <div>{t("plugins.quota", { bytes: manifest.storageQuotaBytes })} ← {install.pendingUpdate.manifest.storageQuotaBytes}</div>
-          </dl>
+          <ManifestDiffView before={manifest} after={install.pendingUpdate.manifest} lang={lang} />
           {install.pendingUpdate.addedPermissions.includes("progress.write") ? (
             <label className="mt-2 flex items-start gap-2 rounded-lg bg-warning-soft p-3 text-warning">
               <input type="checkbox" className="mt-1" checked={pendingProgressOk}
