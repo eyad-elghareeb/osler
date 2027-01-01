@@ -361,6 +361,7 @@
     "test:ux-qc-137": "node scripts/test-ux-qc-137.mjs",
     "test:ux-qc-138": "node scripts/test-ux-qc-138.mjs",
     "test:ux-qc-139": "node scripts/test-ux-qc-139.mjs",
+    "test:ux-qc-140": "node scripts/test-ux-qc-140.mjs",
     "test:pdf-phosphor-icons": "node scripts/test-pdf-phosphor-icons.mjs",
     "test:plugin-validator": "node scripts/test-plugin-validator.mjs",
     "test:anki-addon": "python3 -m unittest discover -s anki-addon/tests",
