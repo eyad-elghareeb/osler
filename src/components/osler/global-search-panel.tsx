@@ -643,7 +643,16 @@ export function GlobalSearchPanel({
                     <button
                       key={cat.kind}
                       type="button"
-                      onClick={() => { haptic("selection"); setQuery(""); setKindFilter(cat.kind); }}
+                      onClick={() => {
+                        haptic("selection");
+                        setQuery("");
+                        setKindFilter(cat.kind);
+                        // Like the quick-filter chips: browsing a kind is
+                        // the start of typing, so hand focus back to the
+                        // input instead of leaving it on the tile, where
+                        // keystrokes go nowhere and Enter re-taps the tile.
+                        inputRef.current?.focus({ preventScroll: true });
+                      }}
                       className="flex items-center gap-2.5 px-3 py-3 rounded-xl border border-border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors text-sm font-medium"
                     >
                       <span className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">

@@ -403,6 +403,53 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
   check(read(dict).includes('"dash.goal.saveFailed"'), `${dict} is missing dash.goal.saveFailed`);
 }
 
+// --- the daily goal range is one rule on every surface --------------------
+// The dialog used to save `parseInt(custom) || 50` (empty became 50, 1000
+// saved as 1000), onboarding saved every keystroke above zero, and the
+// settings field was bound to the saved number so it could not be cleared.
+// The range now lives at the storage boundary and each surface validates
+// against the same constants instead of inventing its own.
+check(/export const DAILY_GOAL_MIN = 5;/.test(storageLib), "storage must own the goal minimum");
+check(/export const DAILY_GOAL_MAX = 500;/.test(storageLib), "storage must own the goal maximum");
+check(/clampDailyGoalTarget\(patch\.target\)/.test(storageLib), "dailyGoal.save must clamp to the shared range");
+check(!/parseInt\(customValue, 10\) \|\| 50/.test(goalDialog), "the goal dialog must not silently substitute 50 for an empty custom goal");
+check(/dash\.goal\.invalidRange/.test(goalDialog), "the goal dialog must say the valid range");
+check(/aria-pressed=\{active\}/.test(goalDialog), "goal presets must expose their pressed state");
+const onboardingGoal = read("src/components/osler/onboarding/goal-step.tsx");
+check(/num >= DAILY_GOAL_MIN && num <= DAILY_GOAL_MAX/.test(onboardingGoal), "onboarding must only save an in-range goal");
+check(/goalDraft/.test(accountSection), "the settings goal field must edit a draft it can clear");
+check(/commitGoalDraft/.test(accountSection), "the settings goal field must commit on blur/Enter");
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  check(read(dict).includes('"dash.goal.invalidRange"'), `${dict} is missing dash.goal.invalidRange`);
+}
+
+// --- search browsing hands focus back to the input ------------------------
+// The quick-filter chips refocused the search input; the browse tiles did
+// not, so after tapping one, typing went nowhere and Enter re-tapped it.
+const searchPanel = read("src/components/osler/global-search-panel.tsx");
+check(
+  /setKindFilter\(cat\.kind\);[\s\S]{0,400}inputRef\.current\?\.focus/.test(searchPanel),
+  "search browse tiles must refocus the search input",
+);
+
+// --- session delete is two-step on both surfaces --------------------------
+// The trash icon sits beside review/retake/export in a row of identical
+// icon buttons; one stray tap deleted the session history with no undo,
+// while Notes already required a second tap within 2.5s.
+for (const [file, label] of [
+  ["src/components/osler/qbank/tracker-tab.tsx", "tracker"],
+  ["src/components/osler/session-history.tsx", "history"],
+]) {
+  const text = read(file);
+  check(/confirmDelete/.test(text), `${label} session delete must arm before it deletes`);
+  check(/2500/.test(text), `${label} session delete arm must expire`);
+  check(!/onClick=\{\(\) => onDelete\(s\.id\)\}/.test(text), `${label} must not delete a session on the first tap`);
+  check(!/onClick=\{onDelete\}/.test(text), `${label} must not delete a session on the first tap`);
+}
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  check(read(dict).includes('"qbank.tracker.confirmDeleteSession"'), `${dict} is missing qbank.tracker.confirmDeleteSession`);
+}
+
 
 // --- the settings saves: the cache follows the store, never leads it -------
 // A cache moved before `await idbPut` means every synchronous reader sees a

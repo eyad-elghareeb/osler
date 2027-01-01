@@ -4,7 +4,7 @@ import * as React from "react";
 import { Flame, Target, CheckCircle2, Lightbulb } from "lucide-react";
 
 import { useI18n } from "@/components/osler/i18n-provider";
-import { dailyGoal } from "@/lib/osler/storage";
+import { dailyGoal, DAILY_GOAL_MIN, DAILY_GOAL_MAX } from "@/lib/osler/storage";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 
@@ -29,10 +29,17 @@ export function GoalStep() {
     haptic("selection");
   };
 
+  // Only an in-range value is saved. This used to save every keystroke
+  // above zero, so typing 75 stored 7 first and 1000 stored 1000, while
+  // the dialog and settings call both invalid.
+  const customNum = parseInt(customValue, 10);
+  const customInvalid = isCustom && customValue.trim() !== "" &&
+    (Number.isNaN(customNum) || customNum < DAILY_GOAL_MIN || customNum > DAILY_GOAL_MAX);
+
   const handleCustomChange = (val: string) => {
     setCustomValue(val);
     const num = parseInt(val, 10);
-    if (!isNaN(num) && num > 0) {
+    if (!Number.isNaN(num) && num >= DAILY_GOAL_MIN && num <= DAILY_GOAL_MAX) {
       setSelectedTarget(num);
       void dailyGoal.save({ target: num });
     }
@@ -137,18 +144,28 @@ export function GoalStep() {
               aria-controls never points at a missing id. */}
           <div id="onboarding-goal-custom">
             {isCustom && (
+            <>
             <div className="mt-2 flex items-center gap-2">
               <input
                 type="number"
-                min="5"
-                max="500"
+                inputMode="numeric"
+                min={DAILY_GOAL_MIN}
+                max={DAILY_GOAL_MAX}
                 value={customValue}
                 onChange={(e) => handleCustomChange(e.target.value)}
                 className="w-28 h-9 px-3 text-sm bg-background border border-border rounded-lg outline-none focus:border-primary tabular-nums font-semibold"
                 aria-label={t("onboarding.goal.targetCustom")}
+                aria-invalid={customInvalid || undefined}
+                aria-describedby={customInvalid ? "onboarding-goal-invalid" : undefined}
               />
               <span className="text-xs text-muted-foreground">{t("onboarding.goal.perDay")}</span>
             </div>
+            {customInvalid && (
+              <p id="onboarding-goal-invalid" role="alert" className="mt-1.5 text-2xs font-medium text-destructive">
+                {t("dash.goal.invalidRange", { min: DAILY_GOAL_MIN, max: DAILY_GOAL_MAX })}
+              </p>
+            )}
+            </>
             )}
           </div>
         </div>
