@@ -24,6 +24,7 @@
 import { connect } from "cloudflare:sockets";
 import { BodyRefusalError, readBoundedJson } from "../../worker/src/json-body.ts";
 import { relayAuthFailure } from "./auth";
+import { cleanAddress, cleanSubject, encodeHeaderValue } from "./headers";
 import { alreadyDelivered, rememberDelivered } from "./idempotency";
 
 export interface Env {
@@ -224,15 +225,6 @@ async function command(conn: SmtpConn, readReply: () => Promise<string>, cmd: st
   return reply;
 }
 
-/** RFC 2047: encode a header value as =?UTF-8?B?…?= so Arabic subjects
- *  survive every relay. Pure-ASCII values go out raw — an encoded-word
- *  wrapper around plain "Osler" / "Reset your password" is an unusual
- *  fingerprint that spam filters notice on a cold sender. */
-function encodeHeaderValue(value: string): string {
-  if (/^[\x20-\x7E]*$/.test(value)) return value;
-  return `=?UTF-8?B?${btoa(unescape(encodeURIComponent(value)))}?=`;
-}
-
 /** RFC 2045 base64 with 76-char lines (btoa output is a single long line). */
 function base64Wrapped(input: string): string {
   const raw = btoa(unescape(encodeURIComponent(input)));
@@ -241,7 +233,7 @@ function base64Wrapped(input: string): string {
 
 function buildMessage(env: Env, to: string, subject: string, text: string, html?: string): string {
   const boundary = `osler-${crypto.randomUUID().replace(/-/g, "")}`;
-  const from = env.FROM_NAME ? `${encodeHeaderValue(env.FROM_NAME)} <${env.GMAIL_USER}>` : env.GMAIL_USER;
+  const from = env.FROM_NAME ? `${encodeHeaderValue(env.FROM_NAME.slice(0, 200))} <${env.GMAIL_USER}>` : env.GMAIL_USER;
   const headers = [
     `From: ${from}`,
     `To: <${to}>`,
@@ -278,17 +270,27 @@ function buildMessage(env: Env, to: string, subject: string, text: string, html?
   return `${headers}\r\n\r\n${body}\r\n--${boundary}--`;
 }
 
-/** Basic header-injection guard: RCPT/headers must be a single clean address. */
-function cleanAddress(raw: unknown): string | null {
-  if (typeof raw !== "string") return null;
-  const to = raw.trim();
-  if (!/^[^\s@<>,;:"']+@[^\s@<>,;:"']+\.[^\s@<>,;:"']+$/.test(to)) return null;
-  return to;
+/** What an idempotency key is bound to: the same key naming a different
+ *  message is a different send, never a dedupe (see idempotency.ts). A
+ *  short non-cryptographic digest of the body keeps the cache entry
+ *  small; recipient and subject ride in the clear of the fingerprint
+ *  because they are what a suppression would hurt. */
+function messageFingerprint(to: string, subject: string, text: string, html?: string): string {
+  const body = `${text}\n${html ?? ""}`;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < body.length; i += 1) {
+    hash ^= body.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${to.toLowerCase()}\n${subject}\n${body.length}:${(hash >>> 0).toString(16)}`;
 }
 
 async function handleSend(request: Request, env: Env): Promise<Response> {
   const authFailure = relayAuthFailure(request, env);
   if (authFailure) return authFailure;
+  if (!cleanAddress(env.GMAIL_USER)) {
+    return Response.json({ error: "Relay is not configured" }, { status: 500 });
+  }
 
   const payload = (await readJson(request)) as
     | { to?: unknown; subject?: unknown; text?: unknown; html?: unknown }
@@ -301,7 +303,7 @@ async function handleSend(request: Request, env: Env): Promise<Response> {
   }
 
   const to = cleanAddress(payload.to);
-  const subject = typeof payload.subject === "string" ? payload.subject.replace(/[\r\n]+/g, " ").slice(0, 500) : "";
+  const subject = typeof payload.subject === "string" ? cleanSubject(payload.subject) : "";
   const text = typeof payload.text === "string" ? payload.text.slice(0, MAX_FIELD_CHARS) : "";
   const html = typeof payload.html === "string" ? payload.html.slice(0, MAX_FIELD_CHARS) : undefined;
   if (!to || !subject || (!text && !html)) {
@@ -311,7 +313,8 @@ async function handleSend(request: Request, env: Env): Promise<Response> {
   // idempotency cache — before the rate limiter, so a retry never spends
   // the recipient's budget twice for one mail.
   const idempotencyKey = request.headers.get("idempotency-key");
-  if (alreadyDelivered(idempotencyKey)) {
+  const fingerprint = messageFingerprint(to, subject, text, html);
+  if (alreadyDelivered(idempotencyKey, fingerprint)) {
     return Response.json({ sent: true, deduped: true });
   }
   const message = buildMessage(env, to, subject, text || html!.replace(/<[^>]+>/g, " "), html);
@@ -328,7 +331,7 @@ async function handleSend(request: Request, env: Env): Promise<Response> {
     const session = await openSession(env);
     conn = session.conn;
     await sendOneMessage(session, env, to, message);
-    rememberDelivered(idempotencyKey);
+    rememberDelivered(idempotencyKey, fingerprint);
     await closeSession(session);
     return Response.json({ sent: true });
   } catch (error) {
@@ -422,6 +425,9 @@ async function closeSession(session: Session): Promise<void> {
 async function handleBatch(request: Request, env: Env): Promise<Response> {
   const authFailure = relayAuthFailure(request, env);
   if (authFailure) return authFailure;
+  if (!cleanAddress(env.GMAIL_USER)) {
+    return Response.json({ error: "Relay is not configured" }, { status: 500 });
+  }
 
   const payload = (await readJson(request)) as { messages?: unknown } | null;
   if (!payload || typeof payload !== "object") {
@@ -441,13 +447,14 @@ async function handleBatch(request: Request, env: Env): Promise<Response> {
     message: string | null;
     error: string | null;
     idempotencyKey: string | null;
+    fingerprint?: string;
     deduped?: boolean;
   }
   const planned: Planned[] = list.map((raw, index) => {
     const m = (raw ?? {}) as { to?: unknown; subject?: unknown; text?: unknown; html?: unknown; idempotencyKey?: unknown };
     const idempotencyKey = typeof m.idempotencyKey === "string" && m.idempotencyKey ? m.idempotencyKey : null;
     const to = cleanAddress(m.to);
-    const subject = typeof m.subject === "string" ? m.subject.replace(/[\r\n]+/g, " ").slice(0, 500) : "";
+    const subject = typeof m.subject === "string" ? cleanSubject(m.subject) : "";
     const text = typeof m.text === "string" ? m.text.slice(0, MAX_FIELD_CHARS) : "";
     const html = typeof m.html === "string" ? m.html.slice(0, MAX_FIELD_CHARS) : undefined;
     if (!to || !subject || (!text && !html)) {
@@ -455,8 +462,9 @@ async function handleBatch(request: Request, env: Env): Promise<Response> {
     }
     // Already delivered under this key (a queue retry): report sent without
     // sending again or spending rate-limit budget.
-    if (alreadyDelivered(idempotencyKey)) {
-      return { index, to, message: null, error: null, idempotencyKey, deduped: true };
+    const fingerprint = messageFingerprint(to, subject, text, html);
+    if (alreadyDelivered(idempotencyKey, fingerprint)) {
+      return { index, to, message: null, error: null, idempotencyKey, deduped: true, fingerprint };
     }
     const message = buildMessage(env, to, subject, text || html!.replace(/<[^>]+>/g, " "), html);
     if (encoder.encode(message).length > 25_000_000) {
@@ -465,7 +473,7 @@ async function handleBatch(request: Request, env: Env): Promise<Response> {
     if (rateLimitedBatch(to)) {
       return { index, to: null, message: null, error: "rate limited", idempotencyKey };
     }
-    return { index, to, message, error: null, idempotencyKey };
+    return { index, to, message, error: null, idempotencyKey, fingerprint };
   });
 
   const results: Array<{ to: string | null; sent: boolean; error?: string }> = list.map(() => ({ to: null, sent: false, error: "not attempted" }));
@@ -482,7 +490,7 @@ async function handleBatch(request: Request, env: Env): Promise<Response> {
     try {
       if (!session) session = await openSession(env);
       await sendOneMessage(session, env, p.to, p.message);
-      rememberDelivered(p.idempotencyKey);
+      rememberDelivered(p.idempotencyKey, p.fingerprint ?? "");
       results[p.index] = { to: p.to, sent: true };
     } catch (error) {
       results[p.index] = { to: p.to, sent: false, error: String(error).slice(0, 300) };
@@ -530,7 +538,7 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     // Unauthenticated, so it must not leak the Gmail address (a phishing
     // and spam target) — and "ok" must mean the relay can actually send,
     // not merely that the worker is up.
-    const configured = Boolean(env.GMAIL_USER && env.GMAIL_APP_PASSWORD && (env.EMAIL_TOKEN ?? "").trim().length >= 16);
+    const configured = Boolean(cleanAddress(env.GMAIL_USER) && env.GMAIL_APP_PASSWORD && (env.EMAIL_TOKEN ?? "").trim().length >= 16);
     return Response.json({ ok: configured }, { status: configured ? 200 : 503 });
   }
   if (request.method === "POST" && url.pathname === "/send") {
