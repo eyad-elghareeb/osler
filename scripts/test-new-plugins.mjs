@@ -127,7 +127,7 @@ assert.ok(notionSrc.includes(".notion.site"), "published hosts only");
 const settings = read("src/components/osler/settings/plugins-section.tsx");
 assert.ok(settings.includes("plugins.marketplace"));
 assert.ok(settings.includes("detailEntry"), "detail modal state");
-assert.ok(settings.includes("grid gap-2 sm:grid-cols-2"), "compact card grid");
+assert.ok(settings.includes("grid gap-2 lg:grid-cols-2"), "compact card grid (two columns only once the settings sidebar leaves room; sm squeezed name/meta to 98px at 820px)");
 assert.ok(settings.includes("plugins.consentTitle"), "consent dialog kept");
 assert.ok(settings.includes("event.stopPropagation()"), "card actions do not open modal");
 
