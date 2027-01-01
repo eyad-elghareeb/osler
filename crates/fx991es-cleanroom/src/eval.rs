@@ -498,6 +498,9 @@ pub struct Ctx<'a> {
     pub angle: Angle,
     pub vars: &'a dyn Fn(&str) -> Cx,
     pub complex: bool,
+    /// Abs(scalar) is a Syntax ERROR in COMP but valid in
+    /// CMPLX/TABLE/calculus contexts (measured black-box).
+    pub allow_abs: bool,
     pub fix: Option<i32>,
     /// MatA, MatB, MatC, MatAns; an empty matrix is undefined.
     pub matrices: &'a [Vec<Vec<f64>>; 4],
@@ -537,6 +540,9 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
     let chars: Vec<char> = s.chars().map(|c| match c {
         GROUP_OPEN => '(',
         GROUP_CLOSE => ')',
+        // DMS minute/second marks are sexagesimal separators
+        // like the degree mark.
+        '′' | '″' => '°',
         c => c,
     }).collect();
     let mut i = 0; let mut out = Vec::new();
@@ -762,13 +768,15 @@ impl<'a> P<'a> {
             let index = v.scalar()?.re;
             if index == 0.0 { return Err("Math ERROR".into()); }
             let base = radicand.scalar()?;
-            if !self.ctx.complex && base.im == 0.0 && base.re < 0.0
-                && index != index.trunc()
-            {
-                // Odd integer roots of negatives are real (∛-8 = -2);
-                // an even/fractional index is a Math ERROR in COMP.
-                if (index as i64) % 2 == 0 { return Err("Math ERROR".into()); }
-                return Ok(Value::Scalar(Cx::r(-(-base.re).powf(1.0 / index))));
+            if !self.ctx.complex && base.im == 0.0 && base.re < 0.0 {
+                // The x√y template drops the sign of a negative
+                // radicand when the root is real (3√[-8] = 2,
+                // unlike ∛(-8) = -2); an even-denominator index
+                // is a Math ERROR in COMP. Measured black-box.
+                return match odd_denominator_root(-base.re, 1.0 / index) {
+                    Some(v) => Ok(Value::Scalar(Cx::r(v))),
+                    None => Err("Math ERROR".into()),
+                };
             }
             return Ok(Value::Scalar(base.pow(Cx::r(1.0 / index))));
         }
@@ -781,7 +789,15 @@ impl<'a> P<'a> {
                 if !self.ctx.complex && b.im == 0.0 && b.re < 0.0
                     && x.im == 0.0 && x.re != x.re.trunc()
                 {
-                    return Err("Math ERROR".into());
+                    // (-8)^(1/3) = 2 and (-8)^(2/3) = 4 on the
+                    // device: a fractional power of a negative
+                    // base is the positive |base|^exp when the
+                    // exponent's denominator is odd, else Math
+                    // ERROR ((-2)^(1/2)). Measured black-box.
+                    return match odd_denominator_root(-b.re, x.re) {
+                        Some(v) => Ok(Value::Scalar(Cx::r(v))).and_then(|v| v.check_range()),
+                        None => Err("Math ERROR".into()),
+                    };
                 }
             }
             v = v.pow(e)?;
@@ -803,6 +819,30 @@ impl<'a> P<'a> {
             }
             else if self.eat_sym('²') { v = v.clone().mul(v)?; }
             else if self.eat_sym('³') { v = v.clone().mul(v.clone())?.mul(v)?; }
+            else if self.peek() == Some(&Tok::Sym('°')) {
+                // Sexagesimal input binds to the atom, so DMS
+                // values take part in arithmetic (2°30°×2 = 5°,
+                // 10°÷3 = 3°20° on the device).
+                self.pos += 1;
+                let mut total = v.scalar()?.re;
+                let mut divisor = 60.0;
+                loop {
+                    let is_part = matches!(self.peek(), Some(Tok::Num(..)))
+                        && self.toks.get(self.pos + 1) == Some(&Tok::Sym('°'));
+                    if !is_part { break; }
+                    if let Some(Tok::Num(n, _, _)) = self.next() {
+                        total += if total < 0.0 { -n / divisor } else { n / divisor };
+                    }
+                    self.eat_sym('°');
+                    divisor *= 60.0;
+                }
+                let converted = match self.ctx.angle {
+                    Angle::Deg => total,
+                    Angle::Rad => total * std::f64::consts::PI / 180.0,
+                    Angle::Gra => total * 200.0 / 180.0,
+                };
+                v = Value::Scalar(Cx::r(converted));
+            }
             else if self.eat_sym('⌊') {
                 // Mixed fraction: 1⌊1/2 is 1 + 1/2 (sign on the whole).
                 let whole = v.scalar()?.re;
@@ -925,6 +965,11 @@ impl<'a> P<'a> {
                 _ => Err("Math ERROR".into()),
             },
             "Abs" => return match a.into_iter().next() {
+                // Abs of a scalar is CMPLX-only on the device:
+                // Abs(-3) in COMP is a Syntax ERROR (measured).
+                Some(Value::Scalar(_)) if !self.ctx.allow_abs => {
+                    Err("Syntax ERROR".into())
+                }
                 Some(Value::Scalar(x)) => Ok(Value::Scalar(match x.abs_decimal() {
                     Some(d) => Cx::from_decimal(d),
                     None => Cx::r(x.abs()),
@@ -1128,6 +1173,31 @@ pub fn random_int(state: &Cell<u64>, a: f64, b: f64) -> Result<f64, String> {
     let draw = ((next_u64(state) as u128 * span) >> 64) as i64;
     Ok((lo + draw) as f64)
 }
+/// `base^exp` for a positive base where the device only accepts
+/// the power when `exp`, in lowest terms, has an odd denominator
+/// (the negative-base fractional-power rule). The exponent is
+/// recognised as a rational with denominator up to 999 within
+/// 15-digit tolerance; anything else is refused.
+fn odd_denominator_root(base: f64, exp: f64) -> Option<f64> {
+    let mut best: Option<(i64, i64, f64)> = None;
+    for q in 1..=999i64 {
+        let p = (exp * q as f64).round();
+        if p.abs() > 1e7 { continue; }
+        let err = (p / q as f64 - exp).abs();
+        if err <= 1e-12 * (1.0 + exp.abs()) {
+            let g = gcd(p as i64, q);
+            let (p, q) = (p as i64 / g, q / g);
+            if best.map_or(true, |(_, bq, be)| q < bq || (q == bq && err < be)) {
+                best = Some((p, q, err));
+            }
+            break;
+        }
+    }
+    let (_, q, _) = best?;
+    if q % 2 == 0 { return None; }
+    Some(base.powf(exp))
+}
+
 pub fn factorial(n: f64) -> Result<f64, String> {
     if n < 0.0 || n != n.trunc() || n > 69.0 { return Err("Math ERROR".into()); }
     Ok((1..=n as u64).fold(1.0, |a, i| a * i as f64))
@@ -1144,17 +1214,31 @@ fn factorial_dec(n: f64) -> Result<Cx, String> {
     Ok(Cx::from_decimal(acc))
 }
 fn ncr(n: f64, r: f64) -> Result<Cx, String> {
-    if r < 0.0 || r > n { return Err("Math ERROR".into()); }
-    let v = factorial_dec(n)?.decimal().unwrap()
-        .div(factorial_dec(r)?.decimal().unwrap()
-            .mul(factorial_dec(n - r)?.decimal().unwrap())?)?;
-    Ok(Cx::from_decimal(v))
+    if r < 0.0 || r > n || n != n.trunc() || r != r.trunc() {
+        return Err("Math ERROR".into());
+    }
+    // Interleaved multiply/divide in 15-digit decimal: the
+    // factorial form overflows long before the result does
+    // (100C50 = 1.008913445×10^29 on the device, not Math ERROR).
+    let (n, r) = (n as i64, r as i64);
+    let k = r.min(n - r);
+    let mut acc = Decimal15::one();
+    for i in 1..=k {
+        acc = acc.mul(Decimal15::from_i128((n - k + i) as i128)?)?
+            .div(Decimal15::from_i128(i as i128)?)?;
+    }
+    Ok(Cx::from_decimal(acc))
 }
 fn npr(n: f64, r: f64) -> Result<Cx, String> {
-    if r < 0.0 || r > n { return Err("Math ERROR".into()); }
-    let v = factorial_dec(n)?.decimal().unwrap()
-        .div(factorial_dec(n - r)?.decimal().unwrap())?;
-    Ok(Cx::from_decimal(v))
+    if r < 0.0 || r > n || n != n.trunc() || r != r.trunc() {
+        return Err("Math ERROR".into());
+    }
+    let (n, r) = (n as i64, r as i64);
+    let mut acc = Decimal15::one();
+    for i in (n - r + 1)..=n {
+        acc = acc.mul(Decimal15::from_i128(i as i128)?)?;
+    }
+    Ok(Cx::from_decimal(acc))
 }
 pub fn gcd(mut a: i64, mut b: i64) -> i64 { a = a.abs(); b = b.abs(); while b != 0 { let t = b; b = a % b; a = t; } a }
 
@@ -1497,6 +1581,9 @@ impl Exact {
         // components keep the narrower surd limit below.
         if !component && self.terms.len() == 1 {
             if let Some(r) = self.terms.get(&1) {
+                // An 11-digit exact integer displays in
+                // scientific form (1.5×10^10×2 = 3×10^10).
+                if r.d == 1 && r.n.abs() >= 10_000_000_000 { return None; }
                 if r.d > 1 {
                     let digits = |mut v: i128| {
                         let mut n = 1;
@@ -1522,10 +1609,14 @@ impl Exact {
         // common denominator
         let mut den: i128 = 1;
         for v in self.terms.values() { den = den / gcd128(den, v.d) * v.d; if den.abs() >= 100 { return None; } }
+        // Measured display limits: each surd coefficient is
+        // below 100 (99√2 shows, 100√2 does not) and each
+        // radicand below 1000 (√997 shows, √1001 does not).
         let mut parts: Vec<String> = Vec::new();
         for (rad, coeff) in &self.terms {
+            if *rad >= 1000 { return None; }
             let num = coeff.n * (den / coeff.d);
-            if num.abs() >= 10000 { return None; }
+            if *rad > 1 && num.abs() >= 100 { return None; }
             let term = if *rad == 1 {
                 format!("{}", num.abs())
             } else if num.abs() == 1 {
@@ -1799,11 +1890,11 @@ impl EP {
                 v = if r.n < 0 {
                     ExactCx::real(Exact::rat(Rat { n: 1, d: 1 })).div(acc)?
                 } else { acc };
-            } else if r.n == 1 && r.d == 2 {
-                v = v.sqrt_exact()?;
-            } else if r.n == -1 && r.d == 2 {
-                v = ExactCx::real(Exact::rat(Rat { n: 1, d: 1 })).div(v.sqrt_exact()?)?;
-            } else { return None; }
+            } else {
+                // x^(1/2) is decimal on the device (2^(1/2) =
+                // 1.414213562); only the √ template is exact.
+                return None;
+            }
         }
         Some(v)
     }
@@ -1812,6 +1903,25 @@ impl EP {
         loop {
             if self.eat('²') { v = v.clone().mul(v)?; }
             else if self.eat('³') { v = v.clone().mul(v.clone())?.mul(v)?; }
+            else if self.peek() == Some(&Tok::Sym('°')) {
+                // DMS atom, mirroring the numeric parser; degrees
+                // only, other units fall back to decimal.
+                if self.angle != Angle::Deg { return None; }
+                self.pos += 1;
+                let mut total = real_exact_part(v)?;
+                let mut divisor: i128 = 60;
+                loop {
+                    let is_part = matches!(self.peek(), Some(Tok::Num(..)))
+                        && self.toks.get(self.pos + 1) == Some(&Tok::Sym('°'));
+                    if !is_part { break; }
+                    let part = real_exact_part(self.atom()?)?;
+                    self.eat('°');
+                    let sign = if total.terms.get(&1).map_or(false, |r| r.n < 0) { -1 } else { 1 };
+                    total = total.add(part.mul(Exact::rat(Rat::new(sign, divisor)?))?)?;
+                    divisor *= 60;
+                }
+                v = ExactCx::real(total);
+            }
             else if self.eat('!') {
                 let r = real_exact_part(v)?.as_rat()?;
                 if r.d != 1 { return None; }
@@ -1863,6 +1973,21 @@ impl EP {
                         let arg = real_exact_part(self.arg_expr()?)?;
                         Some(ExactCx::real(exact_inverse_trig(&name, arg, self.angle)?))
                     }
+                    "log" => {
+                        // log(x) and log_[base](x): exact when the
+                        // result is rational (log(√10) = 1/2,
+                        // log_[4](8) = 3/2 on the device).
+                        let base = if self.eat('_') {
+                            if !self.eat('[') { return None; }
+                            let b = real_exact_part(self.expr()?)?;
+                            self.eat(']');
+                            b.as_rat()?
+                        } else {
+                            Rat { n: 10, d: 1 }
+                        };
+                        let arg = real_exact_part(self.arg_expr()?)?;
+                        Some(ExactCx::real(Exact::rat(exact_log(base, &arg)?)))
+                    }
                     "Conjg" => Some(self.arg_expr()?.conj()),
                     "Abs" => Some(ExactCx::real(self.arg_expr()?.abs_exact()?)),
                     "arg" => {
@@ -1906,6 +2031,65 @@ fn polar_exact(magnitude: Exact, theta: Exact, angle: Angle) -> Option<ExactCx> 
         im: magnitude.mul(sin_exact_deg(k)?)?,
     })
 }
+/// Prime-exponent vector of a positive rational, by trial
+/// division; a large remainder counts as one prime.
+fn prime_exponents(r: Rat) -> Option<BTreeMap<i128, i64>> {
+    if r.n <= 0 { return None; }
+    let mut out: BTreeMap<i128, i64> = BTreeMap::new();
+    for (mut v, sign) in [(r.n, 1i64), (r.d, -1i64)] {
+        let mut p: i128 = 2;
+        while p <= 1_000_000 && p * p <= v {
+            while v % p == 0 {
+                *out.entry(p).or_insert(0) += sign;
+                v /= p;
+            }
+            p += if p == 2 { 1 } else { 2 };
+        }
+        if v > 1 { *out.entry(v).or_insert(0) += sign; }
+    }
+    out.retain(|_, e| *e != 0);
+    Some(out)
+}
+
+/// log_base(arg) as an exact rational, when it is one. The
+/// argument may be a single surd term (its square is rational,
+/// halving the result).
+fn exact_log(base: Rat, arg: &Exact) -> Option<Rat> {
+    if base.n <= 0 || base == (Rat { n: 1, d: 1 }) || arg.pi.is_some() {
+        return None;
+    }
+    let (arg_rat, halved) = if let Some(r) = arg.as_rat() {
+        (r, false)
+    } else if arg.terms.len() == 1 {
+        let (rad, coeff) = arg.terms.iter().next().unwrap();
+        if coeff.n <= 0 { return None; }
+        (coeff.mul(*coeff)?.mul(Rat { n: *rad, d: 1 })?, true)
+    } else {
+        return None;
+    };
+    if arg_rat.n <= 0 { return None; }
+    if arg_rat == (Rat { n: 1, d: 1 }) { return Some(Rat { n: 0, d: 1 }); }
+    let be = prime_exponents(base)?;
+    let ae = prime_exponents(arg_rat)?;
+    // ae must be a rational multiple of be.
+    let mut ratio: Option<Rat> = None;
+    for (p, e) in &ae {
+        let b = be.get(p).copied().unwrap_or(0);
+        if b == 0 { return None; }
+        let r = Rat::new(*e as i128, b as i128)?;
+        match ratio {
+            None => ratio = Some(r),
+            Some(prev) if prev != r => return None,
+            _ => {}
+        }
+    }
+    for p in be.keys() {
+        if !ae.contains_key(p) { return None; }
+    }
+    let ratio = ratio?;
+    if halved { ratio.mul(Rat::new(1, 2)?) } else { Some(ratio) }
+}
+
 fn sqrt_rat(q: Rat) -> Option<Exact> {
     if q.n < 0 { return None; }
     // sqrt(n/d) = sqrt(n*d)/d
@@ -2051,7 +2235,7 @@ mod tests {
         let mats: [Vec<Vec<f64>>; 4] = Default::default();
         let vecs: [Vec<f64>; 4] = Default::default();
         let rng = Cell::new(RNG_SEED);
-        let ctx = Ctx { angle: Angle::Deg, vars: &ctx_vars, complex: false, fix: None, matrices: &mats, vectors: &vecs, rng: &rng };
+        let ctx = Ctx { angle: Angle::Deg, vars: &ctx_vars, complex: false, allow_abs: false, fix: None, matrices: &mats, vectors: &vecs, rng: &rng };
         assert!((evaluate("0.‾90", &ctx).unwrap().re - 10.0 / 11.0).abs() < 1e-15);
         assert!((evaluate("12.‾312", &ctx).unwrap().re - (12.0 + 312.0 / 999.0)).abs() < 1e-12);
         // period over 14 digits is terminating, exactly as typed
@@ -2086,7 +2270,7 @@ mod tests {
         let mats: [Vec<Vec<f64>>; 4] = Default::default();
         let vecs: [Vec<f64>; 4] = Default::default();
         let rng = Cell::new(RNG_SEED);
-        let ctx = Ctx { angle: Angle::Deg, vars: &ctx_vars, complex: true, fix: None, matrices: &mats, vectors: &vecs, rng: &rng };
+        let ctx = Ctx { angle: Angle::Deg, vars: &ctx_vars, complex: true, allow_abs: true, fix: None, matrices: &mats, vectors: &vecs, rng: &rng };
         evaluate(text, &ctx)
     }
     fn exact_rect(text: &str) -> Option<String> {

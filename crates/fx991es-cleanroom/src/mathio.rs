@@ -139,6 +139,7 @@ enum Ast {
         lower: Box<Ast>,
         upper: Box<Ast>,
         span: Span,
+        product: bool,
     },
     Deriv {
         func: Box<Ast>,
@@ -594,7 +595,7 @@ impl Parser {
         let mut v = self.parse_atom();
         loop {
             match self.peek() {
-                Some(c @ ('!' | '%' | '\'' | '"')) => {
+                Some(c @ ('!' | '%' | '\'' | '"' | '′' | '″')) => {
                     let (b, _) = self.bump().unwrap();
                     v = row(vec![v, Ast::Text(c.to_string(), (b, b + c.len_utf8()))]);
                 }
@@ -772,11 +773,12 @@ impl Parser {
                 upper: Box::new(args.next().unwrap()),
                 span,
             },
-            'Σ' => Ast::Sigma {
+            'Σ' | '∏' => Ast::Sigma {
                 arg: first,
                 lower: second,
                 upper: Box::new(args.next().unwrap()),
                 span,
+                product: kind == '∏',
             },
             _ => Ast::Deriv {
                 func: first,
@@ -953,12 +955,14 @@ impl Parser {
                 }
                 let sym = Ast::Text(c.to_string(), (b, b + c.len_utf8()));
                 self.skip_spaces();
-                if self.peek() == Some('(') && c != '∏' {
+                if self.peek() == Some('(') {
                     self.bump();
-                    let prefix = if c == '∫' { "∫(" } else { "Σ(" };
+                    let prefix = match c {
+                        '∫' => "∫(",
+                        '∏' => "∏(",
+                        _ => "Σ(",
+                    };
                     self.calculus_template(c, b, prefix, 3)
-                } else if self.peek() == Some('(') {
-                    row(vec![sym, self.parse_paren()])
                 } else {
                     sym
                 }
@@ -1033,7 +1037,19 @@ impl Parser {
                 return row(vec![with_sub, paren]);
             }
             if base_empty {
-                return Ast::SigmaBox { log: true, span: (start, self.byte_pos()) };
+                // Empty log-base template: log with a subscript
+                // box and an argument box (measured), not the
+                // Σ template shape.
+                return row(vec![
+                    with_sub,
+                    Ast::Paren {
+                        // MAX marks the synthetic argument box:
+                        // drawn, but not an editable slot.
+                        body: Box::new(Ast::Placeholder(usize::MAX)),
+                        open: usize::MAX,
+                        close: Some(usize::MAX),
+                    },
+                ]);
             }
             return with_sub;
         }
@@ -1132,7 +1148,12 @@ fn parse_exact_recurring(s: &str, recurring_truncated: bool) -> Option<Ast> {
         Some(i) => {
             // Numerator/denominator byte spans only matter for a cursor,
             // and results never carry one.
-            let num = parse_expr(&s[..i])?;
+            // A multi-term numerator's parentheses are text-only:
+            // (-√2+√6)/4 draws as a plain stacked fraction.
+            let num_text = s[..i].strip_prefix('(')
+                .and_then(|t| t.strip_suffix(')'))
+                .unwrap_or(&s[..i]);
+            let num = parse_expr(num_text)?;
             let den = parse_expr(&s[i + 1..])?;
             Some(Ast::Frac {
                 num: Box::new(num),
@@ -1258,10 +1279,12 @@ fn collect_slots(ast: &Ast, out: &mut Vec<Slot>) {
             collect_slots(body, out);
         }
         Ast::Paren { body, open, close } => {
-            let (outer_start, outer_end) = ast_span(ast);
-            let (start, end) = ast_span(body);
-            out.push(Slot { kind: SlotKind::Arg, start, end, outer_start, outer_end, op: Some(*open), close: *close });
-            collect_slots(body, out);
+            if *open != usize::MAX {
+                let (outer_start, outer_end) = ast_span(ast);
+                let (start, end) = ast_span(body);
+                out.push(Slot { kind: SlotKind::Arg, start, end, outer_start, outer_end, op: Some(*open), close: *close });
+                collect_slots(body, out);
+            }
         }
         Ast::Overline(inner, _) => collect_slots(inner, out),
         Ast::Sci { mantissa, exp, op } => {
@@ -1298,7 +1321,7 @@ fn collect_slots(ast: &Ast, out: &mut Vec<Slot>) {
                 collect_slots(arg, out);
             }
         }
-        Ast::Sigma { arg, lower, upper, span } => {
+        Ast::Sigma { arg, lower, upper, span, .. } => {
             for arg in [arg, lower, upper] {
                 let (start, end) = ast_span(arg);
                 out.push(Slot {
@@ -1425,6 +1448,7 @@ enum LNode {
         closed: bool,
         open: usize,
         close: Option<usize>,
+        pad: i32,
     },
     Placeholder(Size, usize),
     Overline(Box<Layout>),
@@ -1457,6 +1481,7 @@ enum LNode {
         left_w: i32,
         sigma_x: i32,
         upper_x: i32,
+        product: bool,
     },
     Deriv {
         func: Box<Layout>,
@@ -1630,14 +1655,14 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
                 }
             }
             let span = (ast_span(base).0, ast_span(exp).1);
-            let exp_is_frac = matches!(&**exp, Ast::Frac { .. });
             let base = layout(base, size, sci_result);
             let exp = layout(exp, Size::Small, sci_result);
-            // Exponent occupies the top rows; the base drops two rows
-            // below the plain entry line. A fraction exponent is
-            // tall, so the base drops further (`□^(1/2)` typed
-            // before a whole fraction, black-box measured).
-            let shift = if exp_is_frac && size == Size::Full { 5 } else { 2 };
+            // The exponent's bottom sits four rows above the
+            // base's top: a plain exponent (h=6) drops the base
+            // two rows, a fraction exponent (h=15) eleven, a
+            // nested power (h=8) four. Measured black-box
+            // (8^(2/3), 2^2^2^2).
+            let shift = (exp.h - 4).max(2);
             Layout {
                 w: base.w + 2 + exp.w,
                 h: (shift + base.h).max(exp.h),
@@ -1671,8 +1696,12 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             // the bracket appears once the box is filled.
             let empty = matches!(&**body, Ast::Text(t, _) if t.is_empty());
             let body = layout(body, size, sci_result);
+            // A tall bracket is a 3-dot curve; the body sits
+            // 6 dots in and the closing curve follows one dot
+            // after the body ((1/2) and 8^(2/3) measured).
+            let (pad, close_pad) = if body.h == 9 { (6, 6) } else { (6, 4) };
             Layout {
-                w: body.w + 6 + if close.is_some() && !empty { 6 } else { 0 },
+                w: body.w + pad + if close.is_some() && !empty { close_pad } else { 0 },
                 h: body.h,
                 axis: body.axis,
                 node: LNode::Paren {
@@ -1680,6 +1709,7 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
                     closed: close.is_some() && !empty,
                     open: *open,
                     close: *close,
+                    pad,
                 },
             }
         }
@@ -1799,7 +1829,7 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
                 },
             }
         }
-        Ast::Sigma { arg, lower, upper, span } => {
+        Ast::Sigma { arg, lower, upper, span, product } => {
             let arg = layout(arg, Size::Full, sci_result);
             let lower = layout(lower, Size::Small, sci_result);
             let upper = layout(upper, Size::Small, sci_result);
@@ -1820,6 +1850,7 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
                     left_w,
                     sigma_x,
                     upper_x,
+                    product: *product,
                 },
             }
         }
@@ -2343,7 +2374,9 @@ fn draw(
             closed,
             open,
             close,
+            pad,
         } => {
+            let pad = *pad;
             if lay.h == 9 {
                 for (r, bits) in glyph9('(').iter().enumerate() {
                     for col in 0..5 {
@@ -2355,7 +2388,7 @@ fn draw(
             } else {
                 draw_bracket(screen, x + 1, y, lay.h, true);
             }
-            draw(body, screen, x + 6, y, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
+            draw(body, screen, x + pad, y, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
             if *closed {
                 if lay.h == 9 {
                     for (r, bits) in glyph9(')').iter().enumerate() {
@@ -2366,7 +2399,7 @@ fn draw(
                         }
                     }
                 } else {
-                    draw_bracket(screen, x + 7 + body.w + 1, y, lay.h, false);
+                    draw_bracket(screen, x + pad + body.w + 1, y, lay.h, false);
                 }
             }
             if let Some(cur) = cursor {
@@ -2800,7 +2833,7 @@ fn draw(
                 }
             }
         }
-        LNode::Sigma { arg, lower, upper, span, left_w, sigma_x, upper_x } => {
+        LNode::Sigma { arg, lower, upper, span, left_w, sigma_x, upper_x, product } => {
             let axis = lay.axis;
             if cursor == Some(span.0) {
                 claim_cursor(cursor_rect, (x - 1, y + axis - 4, 2, 9));
@@ -2809,12 +2842,27 @@ fn draw(
                 claim_cursor(cursor_rect, (x + lay.w, y + axis - 4, 2, 9));
             }
             draw(upper, screen, x + upper_x, y + axis - 11, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
-            for dx in x + sigma_x..=x + sigma_x + 7 {
-                plot(screen, dx, y + axis - 4, false);
-                plot(screen, dx, y + axis + 4, false);
-            }
-            for (dx, dy) in [(1, -3), (7, -3), (2, -2), (3, -1), (4, 0), (3, 1), (2, 2), (1, 3), (7, 3)] {
-                plot(screen, x + sigma_x + dx, y + axis + dy, false);
+            if *product {
+                // ∏: top bar, two legs, split bottom bar
+                // (ALPHA log-base template, measured).
+                for dx in x + sigma_x + 1..=x + sigma_x + 7 {
+                    plot(screen, dx, y + axis - 4, false);
+                }
+                for dy in -3..=3 {
+                    plot(screen, x + sigma_x + 2, y + axis + dy, false);
+                    plot(screen, x + sigma_x + 6, y + axis + dy, false);
+                }
+                for dx in [1, 2, 3, 5, 6, 7] {
+                    plot(screen, x + sigma_x + dx, y + axis + 4, false);
+                }
+            } else {
+                for dx in x + sigma_x..=x + sigma_x + 7 {
+                    plot(screen, dx, y + axis - 4, false);
+                    plot(screen, dx, y + axis + 4, false);
+                }
+                for (dx, dy) in [(1, -3), (7, -3), (2, -2), (3, -1), (4, 0), (3, 1), (2, 2), (1, 3), (7, 3)] {
+                    plot(screen, x + sigma_x + dx, y + axis + dy, false);
+                }
             }
             // Bottom x=lower, fixed at the left.
             for (dx, dy) in [(0, 7), (1, 7), (4, 7), (2, 8), (3, 8), (2, 9), (1, 10), (2, 10), (0, 11), (3, 11), (4, 11)] {
@@ -3060,13 +3108,15 @@ fn draw(
 /// Curved bracket `h` tall in a 3px column; `left` bulges left.
 fn draw_bracket(screen: &mut [u8; 512], x: i32, y: i32, h: i32, left: bool) {
     for row in 0..h {
-        // 0 at the middle, 2 at the ends.
-        let t = if h <= 1 {
-            0.0
+        // Straight middle, curving in only at the last two
+        // rows of each end (measured tall brackets).
+        let inset = if row == 0 || row == h - 1 {
+            2
+        } else if row == 1 || row == h - 2 {
+            1
         } else {
-            (2 * row - (h - 1)) as f32 / (h - 1) as f32
+            0
         };
-        let inset = (2.0 * t * t).round() as i32;
         let bx = if left { x + inset } else { x + 2 - inset };
         plot(screen, bx, y + row, false);
     }
@@ -3471,7 +3521,7 @@ mod tests {
         // does draw, so it is wider.
         let grouped = format!("1/{GROUP_OPEN}2+1/3{GROUP_CLOSE}");
         assert_eq!(lay(&grouped).w, 21);
-        assert!(lay("1/(2+1/3)").w > lay(&grouped).w + 10);
+        assert!(lay("1/(2+1/3)").w >= lay(&grouped).w + 10);
         // Same in the exponent box: structural unwraps, typed draws.
         let exp = format!("2^{GROUP_OPEN}3+4{GROUP_CLOSE}");
         assert!(lay("2^(3+4)").w > lay(&exp).w);

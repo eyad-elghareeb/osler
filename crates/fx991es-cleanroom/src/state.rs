@@ -64,7 +64,7 @@ enum MenuKind { Mode, Mode2, Setup, Setup2, SetupRdec, SetupTable, SetupFix, Set
 /// Which form of the current result is on display; S⇔D cycles through
 /// the forms that exist for the value (exact, recurring, decimal).
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum ResultForm { Exact, Recurring, Decimal }
+enum ResultForm { Exact, Recurring, Decimal, Dms }
 #[derive(Clone, Debug)]
 enum PromptKind {
     /// TABLE function entry: 'f' or 'g'.
@@ -372,6 +372,7 @@ impl Calc {
             ResultForm::Exact => self.result_exact.clone().unwrap_or_else(|| self.format_cx(c)),
             ResultForm::Recurring => self.recurring_text().unwrap_or_else(|| self.format_cx(c)),
             ResultForm::Decimal => self.format_cx(c),
+            ResultForm::Dms => format_dms(c.re),
         })
     }
     fn recurring_text(&self) -> Option<String> {
@@ -477,6 +478,9 @@ impl Calc {
         }
         if v.im.abs() < 1e-12 {
             return match v.decimal() {
+                Some(d) if !self.math_io => {
+                    d.format_display_sig(self.fix, self.sci, self.norm2, self.eng, 12)
+                }
                 Some(d) => d.format_display(self.fix, self.sci, self.norm2, self.eng),
                 None => format_value(v.re, self.fix, self.sci, self.norm2, self.eng),
             };
@@ -506,15 +510,6 @@ impl Calc {
         }
         // Constant symbols and conversion tokens expand to their
         // exact values first, so t_ is 5463/20 and 1cm►in is 50/127.
-        // A DMS literal with a seconds part displays in DMS form on
-        // the device, which this engine does not model yet; keep
-        // its decimal form rather than a fraction (named gap).
-        if self.last_expr.matches('°').count() >= 3
-            && !self.last_expr.contains('►')
-            && !self.last_expr.trim_end().ends_with("0°")
-        {
-            return;
-        }
         let mut expanded = expand_convs(&expand_consts(&self.last_expr));
         // `Ans` in the expression is the previous answer (the
         // current one has already replaced it), e.g. a conversion
@@ -601,7 +596,7 @@ impl Calc {
         let expanded = self.expand_stat(&expanded)?;
         let vars = |name: &str| self.var_name(name);
         let (mats, vecs) = (self.matrices4(), self.vectors4());
-        let ctx = Ctx { angle: self.angle, vars: &vars, complex: self.mode == Mode::Cmplx, fix: self.fix, matrices: &mats, vectors: &vecs, rng: &self.rng };
+        let ctx = Ctx { angle: self.angle, vars: &vars, complex: self.mode == Mode::Cmplx, allow_abs: self.mode != Mode::Comp, fix: self.fix, matrices: &mats, vectors: &vecs, rng: &self.rng };
         evaluate(&expanded, &ctx)
     }
     fn evaluate_value(&self, text: &str) -> Result<Value, String> {
@@ -609,7 +604,7 @@ impl Calc {
         let expanded = self.expand_stat(&self.expand_calculus(text)?)?;
         let vars = |name: &str| self.var_name(name);
         let (mats, vecs) = (self.matrices4(), self.vectors4());
-        let ctx = Ctx { angle: self.angle, vars: &vars, complex: self.mode == Mode::Cmplx, fix: self.fix, matrices: &mats, vectors: &vecs, rng: &self.rng };
+        let ctx = Ctx { angle: self.angle, vars: &vars, complex: self.mode == Mode::Cmplx, allow_abs: self.mode != Mode::Comp, fix: self.fix, matrices: &mats, vectors: &vecs, rng: &self.rng };
         evaluate_value(&expanded, &ctx)
     }
     /// Editor columns as `[x, y, freq]` cell indices, in display
@@ -877,7 +872,7 @@ impl Calc {
     fn eval_with_x(&self, f: &str, x: f64) -> Result<f64, String> {
         let vars = |name: &str| if name == "X" { Cx::r(x) } else { self.var_name(name) };
         let (mats, vecs) = (self.matrices4(), self.vectors4());
-        let ctx = Ctx { angle: self.angle, vars: &vars, complex: false, fix: self.fix, matrices: &mats, vectors: &vecs, rng: &self.rng };
+        let ctx = Ctx { angle: self.angle, vars: &vars, complex: false, allow_abs: true, fix: self.fix, matrices: &mats, vectors: &vecs, rng: &self.rng };
         Ok(evaluate(&self.expand_stat(&self.expand_calculus(f)?)?, &ctx)?.re)
     }
 
@@ -1471,6 +1466,28 @@ impl Calc {
         };
         if slot.start == slot.end {
             return; // empty box: typed text simply fills it
+        }
+        // The ×10^ / 10^ exponent is an integer slot: an operator,
+        // postfix or factor typed after its digits leaves the
+        // slot (2×10^3×4 = 8000, 10^2+3 = 103), unlike a plain
+        // power exponent which captures (2^3+4 = 128). Measured.
+        if slot.kind == SlotKind::Exponent
+            && !(first.is_ascii_digit() || first == '.')
+        {
+            let prefix = self.expr[..slot.start].trim_end_matches(GROUP_OPEN);
+            let sci = prefix.ends_with("×10^")
+                || (prefix.ends_with("10^")
+                    && !prefix[..prefix.len() - 3].chars().last()
+                        .map_or(false, |c| c.is_ascii_digit() || c == '.'));
+            if sci {
+                if self.expr[self.cursor..].starts_with(GROUP_CLOSE) {
+                    self.cursor += GROUP_CLOSE.len_utf8();
+                } else {
+                    self.wrap_range(slot.start, slot.end);
+                    self.cursor = slot.end + 2; // past the group close
+                }
+                return;
+            }
         }
         if slot.kind == SlotKind::Exponent && self.exponent_scoped(&slot) {
             return; // `2^(3+4`: the brackets already scope it
@@ -2416,7 +2433,28 @@ impl Calc {
                 self.result = Some(v.clone());
                 self.refresh_exact();
                 self.fact_text = None;
-                self.form = if !approx && self.math_io && self.fix.is_none() && self.sci.is_none() && self.result_exact.is_some() {
+                // Exact form shows under Fix/Sci too (Fix2 1/3 is
+                // the fraction, SD then gives 0.33); in LineIO
+                // only a ⌐-fraction result is exact (5⌐6), other
+                // results are decimal. A top-level DMS expression
+                // in Deg displays in DMS form. Measured.
+                let lineio_fraction = !self.math_io
+                    && text.contains('/')
+                    && self.result_exact.as_deref()
+                        .map_or(false, |t| t.contains('/') && !t.contains('√'));
+                self.form = if !approx && self.angle == Angle::Deg
+                    && matches!(v, Value::Scalar(c) if c.im == 0.0)
+                    && top_level_dms(&text)
+                {
+                    ResultForm::Dms
+                } else if !approx && self.result_exact.is_some()
+                    && (self.math_io || lineio_fraction)
+                    // An exact integer still follows Fix/Sci
+                    // (Sci3 1+2 is 3.00×10^0, Fix2 is 3.00).
+                    && !((self.fix.is_some() || self.sci.is_some())
+                        && (self.mode != Mode::Comp
+                            || self.result_rat.map_or(false, |r| r.d == 1)))
+                {
                     ResultForm::Exact
                 } else {
                     ResultForm::Decimal
@@ -3012,7 +3050,12 @@ impl Calc {
                 if self.mode == Mode::Cmplx && !alpha {
                     if shift { self.insert("∠"); } else { self.insert("i"); }
                 } else {
+                    // ENG and SHIFT+ENG step the exponent by 3
+                    // in opposite directions, skipping the plain
+                    // form: 12345 ENG S:ENG is 0.012345×10^6,
+                    // not back to 12345 (measured).
                     self.eng = if shift { self.eng - 1 } else { self.eng + 1 };
+                    if self.eng == 0 { self.eng = if shift { -1 } else { 1 }; }
                     if self.eng.abs() > 4 { self.eng = 0; }
                     // ENG displays the result in engineering form,
                     // leaving any exact fraction behind (recorded:
@@ -3060,7 +3103,7 @@ impl Calc {
             }
             22 => if shift { self.insert_calculus("d/dx(,)", "d/dx(", 2); } else if alpha { self.insert(":"); } else { self.insert_calculus("∫(,,)", "∫(", 3); },
             70 => if shift { self.insert("!"); } else { self.insert("^-1"); },
-            86 => if shift { self.insert_calculus("Σ(,,)", "Σ(", 3); } else { self.insert("log_["); },
+            86 => if shift { self.insert_calculus("Σ(,,)", "Σ(", 3); } else if alpha { self.insert_calculus("∏(,,)", "∏(", 3); } else { self.insert("log_["); },
             5 => if shift { self.insert_mixed(); } else if alpha { self.insert_alpha_fraction(); } else { self.insert_fraction(); },
             21 => if alpha { // recurring-decimal marker before the period
                       if self.math_io { self.insert(&RECURRING_MARK.to_string()); }
@@ -3078,7 +3121,17 @@ impl Calc {
             20 => if alpha { self.insert("B"); }
                   else if shift { self.prime_factorise(); } // FACT
                   else if self.result.is_some() { self.dms_convert(); }
-                  else { self.insert("°"); },
+                  else {
+                      // °′″ key: first press degrees, second
+                      // minutes, third seconds in one literal.
+                      let before = &self.expr[..self.cursor.min(self.expr.len())];
+                      let tail: String = before.chars().rev()
+                          .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | '°' | '′' | '″'))
+                          .collect();
+                      let mark = if tail.contains('′') { "″" }
+                          else if tail.contains('°') { "′" } else { "°" };
+                      self.insert(mark);
+                  },
             36 => if alpha { self.insert("C"); } else if shift { self.insert("Abs("); } else { /* hyp menu opens in press() */ },
             52 => if alpha { self.insert("D"); } else if shift { self.insert("sin⁻¹("); } else { self.insert("sin("); },
             68 => if alpha { self.insert("E"); } else if shift { self.insert("cos⁻¹("); } else { self.insert("cos("); },
@@ -3113,11 +3166,16 @@ impl Calc {
         self.fact_text = Some(prime_factorisation(n as u64));
     }
     fn dms_convert(&mut self) {
-        if let Some(Value::Scalar(v)) = self.result {
-            let d = v.re.trunc();
-            let m = ((v.re - d).abs() * 60.0).trunc();
-            let s = ((v.re - d).abs() * 3600.0 - m * 60.0).round();
-            self.screen = Screen::List { title: String::new(), lines: vec![format!("{}°{}'{}\"", d, m, s)], scroll: 0 };
+        // °′″ on a result toggles between DMS and the exact /
+        // decimal form, on the result screen itself (measured).
+        if matches!(self.result, Some(Value::Scalar(_))) {
+            self.form = if self.form == ResultForm::Dms {
+                // DMS toggles to the decimal form, not exact
+                // (1°30′ = then °′″ is 1.5, measured).
+                ResultForm::Decimal
+            } else {
+                ResultForm::Dms
+            };
         }
     }
     /// Switch the BASE-N base (the DEC/HEX/BIN/OCT keys: x²/x^/
@@ -3710,7 +3768,12 @@ impl Calc {
                 _ => {}
             },
             MenuKind::SetupFix => { self.fix = Some(digit); self.sci = None; }
-            MenuKind::SetupSci => { self.sci = Some(digit); self.fix = None; }
+            MenuKind::SetupSci => {
+                // Sci digit counts significant figures (Sci3
+                // 12345 is 1.23×10^4; Sci0 is 10 figures).
+                self.sci = Some(if digit == 0 { 9 } else { digit - 1 });
+                self.fix = None;
+            }
             MenuKind::SetupNorm => { self.fix = None; self.sci = None; self.norm2 = digit == 2; }
             MenuKind::Drg => {
                 // SHIFT+Ans is a conversion suffix on the value just
@@ -6774,6 +6837,44 @@ impl Calc {
 
 /// Cursor position in box `to` at the same character column the
 /// cursor occupies in box `from`, clamped to the box.
+/// Sexagesimal display of a degree value: 12°34'56", with
+/// fractional seconds trimmed to the display precision.
+fn format_dms(v: f64) -> String {
+    let sign = if v < 0.0 { "-" } else { "" };
+    let a = v.abs();
+    let mut d = a.trunc();
+    let mut m = ((a - d) * 60.0).trunc();
+    let mut s = (a - d) * 3600.0 - m * 60.0;
+    // Round seconds to 8 decimal places so float dust from a
+    // DMS literal (12°34'56" = 12.582222…) lands on 56.
+    s = (s * 1e8).round() / 1e8;
+    if s >= 60.0 { s -= 60.0; m += 1.0; }
+    if m >= 60.0 { m -= 60.0; d += 1.0; }
+    let s_text = if s == s.trunc() {
+        format!("{}", s as i64)
+    } else {
+        let t = format!("{s:.8}");
+        t.trim_end_matches('0').trim_end_matches('.').to_string()
+    };
+    format!("{sign}{}°{}′{s_text}″", d as i64, m as i64)
+}
+
+/// Whether the expression has a ° at bracket depth zero (a DMS
+/// calculation, as opposed to sin(30°) whose result is plain).
+fn top_level_dms(text: &str) -> bool {
+    if text.contains('►') { return false; }
+    let mut depth = 0i32;
+    for c in text.chars() {
+        match c {
+            '(' | '[' | GROUP_OPEN => depth += 1,
+            ')' | ']' | GROUP_CLOSE => depth -= 1,
+            '°' if depth == 0 => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 fn values_close(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Scalar(x), Value::Scalar(y)) =>
