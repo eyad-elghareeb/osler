@@ -77,6 +77,11 @@ export interface MySubQuestion {
   stem: string;
   options: string[];
   correct: number[];
+  /** Passage sub-question answered with checkboxes. Kept explicitly:
+   *  a multi-select sub with one correct option is otherwise
+   *  indistinguishable from a single-answer sub, and import/export/
+   *  manual edits silently turned it into radio buttons. */
+  multiple?: boolean;
   explanation: string;
   images: MyImageRef[];
 }
@@ -153,8 +158,15 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
  *  content stored by an older build is cleaned at render too. */
 export function cleanText(value: unknown, maxChars: number): string {
   if (typeof value !== "string") return "";
+  const truncated = value.length > maxChars;
   const text = value.slice(0, maxChars).replace(INVISIBLE_RE, "");
-  return stripMarkdownDestinations(text).trim();
+  const cleaned = stripMarkdownDestinations(text).trim();
+  // Truncation can cut a destination in half, leaving the opener behind
+  // ("[click](") once the stripper removes the partial URL. The label
+  // was never completed either, so drop the dangling construct.
+  return truncated
+    ? cleaned.replace(/\s*!?\[[^\]]*\]\([^)]*$/, "").trim()
+    : cleaned;
 }
 
 /** Folder names get the same cleaning as any other text (bidi/HTML/
@@ -378,17 +390,27 @@ export function validateItem(
   where: string,
   budget: { count: number; bytes: number },
   now: number,
-): { item: PendingItem | null; errors: string[]; folderRef: string | null } {
+): {
+  item: PendingItem | null; errors: string[];
+  folderRef: string | null; folderRefKind: "name" | "id" | null;
+} {
   const errors: string[] = [];
-  if (!isRecord(raw)) return { item: null, errors: [`${where}: must be an object`], folderRef: null };
+  if (!isRecord(raw)) {
+    return { item: null, errors: [`${where}: must be an object`], folderRef: null, folderRefKind: null };
+  }
   for (const key of Object.keys(raw)) {
     if (DANGEROUS_KEYS.has(key)) errors.push(`${where}: field "${key}" is refused`);
   }
-  // folderId in a file is only a reference to a declared folder (export
-  // writes names); keep it verbatim for id matching, but a whitespace
-  // value must not create an empty-named folder.
+  // `folder` references a folder by name, `folderId` by its declared id
+  // (export writes names). The distinction matters when one folder's id
+  // equals another folder's name: resolving both through one map filed
+  // the item in whichever folder registered that string first. Keep the
+  // id verbatim for matching; a whitespace value must not create an
+  // empty-named folder.
   const folderRef = typeof raw.folder === "string" ? cleanFolderName(raw.folder) || null
     : typeof raw.folderId === "string" ? raw.folderId.trim() || null : null;
+  const folderRefKind = !folderRef ? null
+    : typeof raw.folder === "string" ? "name" as const : "id" as const;
   const base: PendingItem = {
     id: "",
     kind,
@@ -410,10 +432,15 @@ export function validateItem(
     if (!base.title) base.title = deriveTitle(base.body, "Untitled article");
     if (!base.body) errors.push(`${where}: article body is required`);
     base.stem = base.title;
-    return { item: errors.length ? null : base, errors, folderRef };
+    // Articles have no explanation surface: explanation images imported
+    // on one were stored and exported but never shown anywhere. Merge
+    // them into the article's images so the reader displays them.
+    base.images = [...base.images, ...base.explanationImages];
+    base.explanationImages = [];
+    return { item: errors.length ? null : base, errors, folderRef, folderRefKind };
   }
 
-  const qtypeRaw = typeof raw.type === "string" ? raw.type.toLowerCase() : "";
+  const qtypeRaw = typeof raw.type === "string" ? raw.type.trim().toLowerCase() : "";
   const qtype: MyQuestionType = qtypeRaw === "multi" || qtypeRaw === "multiple" ? "multi"
     : qtypeRaw === "written" ? "written"
     : qtypeRaw === "emq" ? "emq"
@@ -506,11 +533,14 @@ export function validateItem(
       const stem = cleanText(s.stem ?? s.question, CAPS.stemChars);
       if (!stem) errors.push(`${where} question ${i + 1}: stem is required`);
       const options = cleanOptions(s.options ?? s.choices, CAPS.options, errors, `${where} question ${i + 1}`);
-      const multiple = s.type === "multi" || Array.isArray(s.correct) && (s.correct as unknown[]).length > 1;
+      const subType = typeof s.type === "string" ? s.type.trim().toLowerCase() : "";
+      const multiple = subType === "multi" || subType === "multiple"
+        || Array.isArray(s.correct) && (s.correct as unknown[]).length > 1;
       return {
         id: "",
         stem,
         options,
+        multiple: multiple || undefined,
         correct: cleanCorrect(s.correct, options.length, multiple, errors, `${where} question ${i + 1}`),
         explanation: cleanText(s.explanation, CAPS.explanationChars),
         images: cleanImages(s.images, errors, `${where} question ${i + 1}`, budget),
@@ -520,7 +550,7 @@ export function validateItem(
   }
 
   if (!base.title) base.title = deriveTitle(base.stem, "Untitled question");
-  return { item: errors.length ? null : base, errors, folderRef };
+  return { item: errors.length ? null : base, errors, folderRef, folderRefKind };
 }
 
 /** Validate a whole import document. Atomic: any error refuses the file. */
@@ -552,10 +582,31 @@ export function validateImport(raw: unknown, now = Date.now()): ValidateResult {
     errors.push(`at most ${CAPS.importItems} items per import`);
   }
   const folders: ValidateResult["folders"] = [];
-  // Every declared folder id/name (any case) -> the canonical folder's
-  // importKey, so references to a duplicate declaration still land in
-  // the one folder that gets created.
-  const folderAlias = new Map<string, string>();
+  // Folder identity is the name, case-insensitively (the store reuses
+  // an existing folder by lowercased name): "Cardiology" and
+  // "cardiology" in one file are one folder, not two. Declared ids and
+  // names are separate namespaces, though: a folder whose id equals
+  // another folder's name must not swallow that folder or capture its
+  // name references, so ids resolve through folderIdById and names
+  // through folderIdByName. importKey is only the placeholder the
+  // store remaps to a real folder id, so it just has to be unique.
+  const folderIdByName = new Map<string, string>();
+  const folderIdById = new Map<string, string>();
+  const usedImportKeys = new Set<string>();
+  const declareFolder = (name: string, explicitId: string | null): string => {
+    const existing = folderIdByName.get(name.toLowerCase());
+    if (existing) {
+      if (explicitId && !folderIdById.has(explicitId)) folderIdById.set(explicitId, existing);
+      return existing;
+    }
+    let importKey = explicitId ?? name;
+    while (usedImportKeys.has(importKey)) importKey = `\u0000${importKey}`;
+    usedImportKeys.add(importKey);
+    folders.push({ name, importKey });
+    folderIdByName.set(name.toLowerCase(), importKey);
+    if (explicitId && !folderIdById.has(explicitId)) folderIdById.set(explicitId, importKey);
+    return importKey;
+  };
   if (raw.folders !== undefined) {
     if (!Array.isArray(raw.folders) || raw.folders.length > CAPS.importFolders) {
       errors.push(`folders must be an array of at most ${CAPS.importFolders}`);
@@ -563,35 +614,32 @@ export function validateImport(raw: unknown, now = Date.now()): ValidateResult {
       for (const entry of raw.folders) {
         const name = isRecord(entry) ? cleanFolderName(entry.name)
           : cleanFolderName(entry);
-        const importKey = isRecord(entry) && typeof entry.id === "string" && entry.id.trim()
-          ? entry.id.trim() : name;
+        const explicitId = isRecord(entry) && typeof entry.id === "string" && entry.id.trim()
+          ? entry.id.trim() : null;
         if (!name) { errors.push("every folder needs a name"); continue; }
-        // Folder identity is the name, case-insensitively (the store
-        // reuses an existing folder by lowercased name): "Cardiology"
-        // and "cardiology" in one file are one folder, not two.
-        const existing = folders.find((f) => f.importKey === importKey
-          || f.name.toLowerCase() === name.toLowerCase());
-        if (existing) {
-          folderAlias.set(importKey, existing.importKey);
-          folderAlias.set(name.toLowerCase(), existing.importKey);
-        } else {
-          folders.push({ name, importKey });
-          folderAlias.set(importKey, importKey);
-          folderAlias.set(name.toLowerCase(), importKey);
+        if (explicitId && explicitId.length > 200) {
+          errors.push("folder id is too long");
+          continue;
         }
+        if (explicitId && folderIdById.has(explicitId)
+          && folderIdById.get(explicitId) !== folderIdByName.get(name.toLowerCase())) {
+          errors.push(`duplicate folder id "${explicitId}"`);
+          continue;
+        }
+        declareFolder(name, explicitId);
       }
     }
   }
   const budget = { count: 0, bytes: 0 };
   const items: PendingItem[] = [];
-  const folderRefByItem = new Map<PendingItem, string | null>();
+  const folderRefByItem = new Map<PendingItem, { ref: string; kind: "name" | "id" } | null>();
   const collect = (list: unknown[], kind: "question" | "article", label: string) => {
     list.forEach((entry, i) => {
-      const { item, errors: itemErrors, folderRef } = validateItem(entry, kind, `${label} ${i + 1}`, budget, now);
+      const { item, errors: itemErrors, folderRef, folderRefKind } = validateItem(entry, kind, `${label} ${i + 1}`, budget, now);
       errors.push(...itemErrors);
       if (item) {
         items.push(item);
-        folderRefByItem.set(item, folderRef);
+        folderRefByItem.set(item, folderRef && folderRefKind ? { ref: folderRef, kind: folderRefKind } : null);
       }
     });
   };
@@ -606,97 +654,211 @@ export function validateImport(raw: unknown, now = Date.now()): ValidateResult {
   if (budget.bytes > CAPS.importImageBytesTotal) {
     errors.push(`import images exceed ${CAPS.importImageBytesTotal} bytes in total`);
   }
-  // Resolve folder references by imported id or by name (any case); an
-  // unknown name becomes a new folder (manual entry and hand-written
-  // files rely on it), deduped the same way.
+  // Resolve folder references in their own namespace: `folder` by
+  // name (any case), `folderId` by declared id (falling back to a name
+  // match for files that used folderId as a name). Identity is the
+  // cleaned name: two long refs differing only past the 80-char cap
+  // clean to the same folder, not twins. An unknown reference becomes
+  // a new folder (manual entry and hand-written files rely on it).
   for (const item of items) {
-    const ref = folderRefByItem.get(item);
-    if (!ref) continue;
-    const known = folderAlias.get(ref) ?? folderAlias.get(ref.toLowerCase());
+    const entry = folderRefByItem.get(item);
+    if (!entry) continue;
+    const { ref, kind } = entry;
+    const name = cleanFolderName(ref);
+    const known = kind === "name"
+      ? folderIdByName.get(name.toLowerCase())
+      : folderIdById.get(ref) ?? folderIdByName.get(ref.toLowerCase())
+        ?? (name ? folderIdByName.get(name.toLowerCase()) : undefined);
     if (known) {
       item.folderId = known; // placeholder: the store remaps to a real folder id
       continue;
     }
-    const name = cleanFolderName(ref);
     if (!name) continue;
     if (folders.length >= CAPS.importFolders) {
       errors.push(`at most ${CAPS.importFolders} folders per import`);
       break;
     }
-    folders.push({ name, importKey: ref });
-    folderAlias.set(ref, ref);
-    folderAlias.set(name.toLowerCase(), ref);
-    item.folderId = ref;
+    // A ref past the id cap is a name, not an id: key it by the
+    // cleaned name so a megabyte folderId cannot ride into the store
+    // as a placeholder.
+    item.folderId = declareFolder(name, kind === "id" && ref.length <= 200 ? ref : null);
   }
   return { ok: errors.length === 0, errors: [...new Set(errors)].slice(0, 50), folders, items };
 }
 
+/** Stored records are normalised on read (db.ts), but the pure model
+ *  functions also tolerate a malformed record handed to them directly:
+ *  one bad row must never crash export, search or the player pool. */
+function listOf<T>(value: unknown): T[] {
+  return Array.isArray(value) ? value.filter((entry) => entry != null) as T[] : [];
+}
+
+function imageRefsOf(value: unknown): MyImageRef[] {
+  return listOf<MyImageRef>(value).filter(
+    (image) => typeof image === "object" && typeof image.id === "string",
+  );
+}
+
 /** Export shape: no internal ids, folders referenced by name, images as
- *  data URLs supplied by the caller (Blob -> base64 at this boundary). */
+ *  data URLs supplied by the caller (Blob -> base64 at this boundary).
+ *  Text is re-cleaned on the way out, like the player conversion: an
+ *  item stored by an older build must not carry a live destination or
+ *  raw HTML into a backup file another student may import or open.
+ *  Malformed stored fields degrade to empty instead of crashing the
+ *  one backup path the uninstall warning depends on. */
 export function exportDocument(
   folders: MyFolder[],
   items: MyItem[],
   imageDataUrl: (image: MyImageRef) => string | null,
 ): Record<string, unknown> {
-  const folderName = new Map(folders.map((f) => [f.id, f.name]));
-  const images = (list: MyImageRef[]) => list.flatMap((image) => {
+  const list = <T,>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
+  const folderName = new Map<string, string>();
+  const exportedFolders: Array<{ name: string }> = [];
+  for (const folder of list(folders)) {
+    const name = cleanFolderName(folder?.name);
+    if (!folder || typeof folder.id !== "string" || !name) continue;
+    folderName.set(folder.id, name);
+    if (!exportedFolders.some((f) => f.name.toLowerCase() === name.toLowerCase())) {
+      exportedFolders.push({ name });
+    }
+  }
+  const images = (value: MyImageRef[] | undefined) => list(value).flatMap((image) => {
+    if (!image || typeof image.id !== "string") return [];
     const data = imageDataUrl(image);
-    return data ? [{ data, ...(image.alt ? { alt: image.alt } : {}), ...(image.caption ? { caption: image.caption } : {}) }] : [];
+    if (!data) return [];
+    const alt = cleanText(image.alt, 300);
+    const caption = cleanText(image.caption, 300);
+    return [{ data, ...(alt ? { alt } : {}), ...(caption ? { caption } : {}) }];
   });
-  const common = (item: MyItem) => ({
-    ...(item.folderId && folderName.get(item.folderId) ? { folder: folderName.get(item.folderId) } : {}),
-    ...(item.tags.length ? { tags: item.tags } : {}),
-    ...(item.difficulty ? { difficulty: item.difficulty } : {}),
-    ...(item.images.length ? { images: images(item.images) } : {}),
-    ...(item.explanationImages.length ? { explanationImages: images(item.explanationImages) } : {}),
-  });
+  const options = (value: string[] | undefined) =>
+    list(value).map((o) => cleanText(o, CAPS.optionChars));
+  const correct = (value: number[] | undefined) =>
+    list(value).filter((n) => Number.isInteger(n) && n >= 0);
+  const common = (item: MyItem) => {
+    const tags = cleanTags(item.tags);
+    // Articles have no explanation surface: stored explanation images
+    // display merged into the article images, so a merged article can
+    // hold up to 2x the per-list cap. Export splits them back across
+    // the two lists (each within its import cap); re-import merges
+    // them again, so the round trip preserves every image instead of
+    // refusing the backup for "at most 4 images".
+    const mergedRefs = item.kind === "article"
+      ? [...list(item.images), ...list(item.explanationImages)] : null;
+    const itemImages = images(mergedRefs
+      ? mergedRefs.slice(0, CAPS.imagesPerItem) : item.images);
+    const explanationImages = mergedRefs
+      ? images(mergedRefs.slice(CAPS.imagesPerItem, CAPS.imagesPerItem * 2))
+      : images(item.explanationImages);
+    return {
+      ...(item.folderId && folderName.get(item.folderId)
+        ? { folder: folderName.get(item.folderId) } : {}),
+      ...(tags.length ? { tags } : {}),
+      ...(typeof item.difficulty === "number" && item.difficulty >= 1 && item.difficulty <= 5
+        ? { difficulty: Math.round(item.difficulty) } : {}),
+      ...(itemImages.length ? { images: itemImages } : {}),
+      ...(explanationImages.length ? { explanationImages } : {}),
+    };
+  };
+  const validItems = list(items).filter(
+    (i) => i && (i.kind === "question" || i.kind === "article"),
+  );
   return {
     format: "osler-my-content",
     version: 1,
     exportedAt: new Date().toISOString(),
-    folders: folders.map((f) => ({ name: f.name })),
-    questions: items.filter((i) => i.kind === "question").map((item) => {
-      const base = { type: item.qtype ?? "mcq", title: item.title, ...common(item) };
+    folders: exportedFolders,
+    questions: validItems.filter((i) => i.kind === "question").map((item) => {
+      const base = {
+        type: item.qtype ?? "mcq",
+        title: cleanText(item.title, CAPS.titleChars),
+        ...common(item),
+      };
+      const explanation = cleanText(item.explanation, CAPS.explanationChars) || undefined;
       switch (item.qtype) {
         case "written":
           return {
-            ...base, prompt: item.stem, modelAnswer: item.modelAnswer,
-            rubric: item.rubric, maxScore: item.maxScore, wordLimit: item.wordLimit,
-            children: item.children, explanation: item.explanation,
+            ...base,
+            prompt: cleanText(item.stem, CAPS.stemChars),
+            modelAnswer: cleanText(item.modelAnswer, CAPS.explanationChars) || undefined,
+            rubric: list(item.rubric).flatMap((r) => {
+              const criterion = cleanText(r?.criterion, 500);
+              return criterion
+                ? [{ criterion, points: typeof r.points === "number" && r.points > 0 && r.points <= 100 ? r.points : 1 }]
+                : [];
+            }),
+            maxScore: typeof item.maxScore === "number" && item.maxScore > 0 && item.maxScore <= 1000
+              ? item.maxScore : undefined,
+            wordLimit: typeof item.wordLimit === "number" && item.wordLimit > 0 && item.wordLimit <= 100_000
+              ? Math.round(item.wordLimit) : undefined,
+            children: list(item.children).flatMap((child) => {
+              const question = cleanText(child?.question, CAPS.stemChars);
+              return question ? [{
+                label: cleanText(child?.label, 80) || undefined,
+                question,
+                modelAnswer: cleanText(child.modelAnswer, CAPS.explanationChars) || undefined,
+              }] : [];
+            }),
+            explanation,
           };
         case "emq":
           return {
-            ...base, theme: item.emqTheme, instruction: item.emqInstruction,
-            options: item.options, explanation: item.explanation,
-            stems: (item.subs ?? []).map((s) => ({
-              stem: s.stem, correct: s.correct[0] ?? 0, explanation: s.explanation,
-              ...(s.images.length ? { images: images(s.images) } : {}),
-            })),
+            ...base,
+            theme: cleanText(item.emqTheme, CAPS.titleChars),
+            instruction: cleanText(item.emqInstruction, 1000) || undefined,
+            options: options(item.options),
+            explanation,
+            stems: list(item.subs).map((sub) => {
+              const subImages = images(sub?.images);
+              return {
+                stem: cleanText(sub?.stem, CAPS.stemChars),
+                correct: correct(sub?.correct)[0] ?? 0,
+                explanation: cleanText(sub?.explanation, CAPS.explanationChars),
+                ...(subImages.length ? { images: subImages } : {}),
+              };
+            }),
           };
         case "passage":
           return {
-            ...base, passage: item.passage, explanation: item.explanation,
-            questions: (item.subs ?? []).map((s) => ({
-              stem: s.stem, options: s.options,
-              correct: s.correct.length > 1 ? s.correct : s.correct[0] ?? 0,
-              explanation: s.explanation,
-              ...(s.images.length ? { images: images(s.images) } : {}),
-            })),
+            ...base,
+            passage: cleanText(item.passage, CAPS.articleChars),
+            explanation,
+            questions: list(item.subs).map((sub) => {
+              const subCorrect = correct(sub?.correct);
+              const subImages = images(sub?.images);
+              const multiple = sub?.multiple === true || subCorrect.length > 1;
+              return {
+                ...(multiple ? { type: "multi" } : {}),
+                stem: cleanText(sub?.stem, CAPS.stemChars),
+                options: options(sub?.options),
+                correct: multiple ? subCorrect : subCorrect[0] ?? 0,
+                explanation: cleanText(sub?.explanation, CAPS.explanationChars),
+                ...(subImages.length ? { images: subImages } : {}),
+              };
+            }),
           };
         case "multi":
           return {
-            ...base, stem: item.stem, options: item.options, correct: item.correct,
-            scoring: item.scoring, explanation: item.explanation,
+            ...base,
+            stem: cleanText(item.stem, CAPS.stemChars),
+            options: options(item.options),
+            correct: correct(item.correct),
+            scoring: item.scoring === "partial" ? "partial" : "all-or-nothing",
+            explanation,
           };
         default:
           return {
-            ...base, stem: item.stem, options: item.options,
-            correct: item.correct?.[0] ?? 0, explanation: item.explanation,
+            ...base,
+            stem: cleanText(item.stem, CAPS.stemChars),
+            options: options(item.options),
+            correct: correct(item.correct)[0] ?? 0,
+            explanation,
           };
       }
     }),
-    articles: items.filter((i) => i.kind === "article").map((item) => ({
-      title: item.title, body: item.body ?? "", ...common(item),
+    articles: validItems.filter((i) => i.kind === "article").map((item) => ({
+      title: cleanText(item.title, CAPS.titleChars),
+      body: cleanText(item.body, CAPS.articleChars),
+      ...common(item),
     })),
   };
 }
@@ -717,9 +879,11 @@ export function exportExceedsImportCaps(
 
 /** Pool question ids for an item (EMQ/passage expand to one per sub). */
 export function poolIdsOf(item: MyItem): string[] {
-  if (item.kind !== "question") return [];
+  if (!item || item.kind !== "question" || typeof item.id !== "string") return [];
   if (item.qtype === "emq" || item.qtype === "passage") {
-    return (item.subs ?? []).map((s) => `${item.id}:${s.id}`);
+    return (Array.isArray(item.subs) ? item.subs : [])
+      .filter((sub) => sub && typeof sub.id === "string" && sub.id)
+      .map((sub) => `${item.id}:${sub.id}`);
   }
   return [item.id];
 }
@@ -731,16 +895,31 @@ export interface ProgressLike {
   correct?: boolean;
   correctCount?: number;
   flagged?: boolean;
+  dismissed?: boolean;
   timestamp?: number;
 }
 
-/** When a question is next due. New, flagged and last-wrong questions are
- *  due now; a correct run stretches the interval with its correct count.
+/** When a question is next due. Flagged and last-wrong questions are
+ *  due now; never-attempted questions are new, not due (the Due count
+ *  and session are reviews, matching the per-item Due badge, which
+ *  only shows after an attempt). Dismissed questions (answered
+ *  correctly in a
+ *  remove-on-correct review, the native tracker's hide) are not due.
+ *  The interval stretches with net correct answers: correctCount is a
+ *  lifetime total, not a streak, so a question answered correctly five
+ *  times, then wrong, then correct once must not jump straight to the
+ *  longest interval — each wrong answer pulls the interval back a step.
  *  Derived from the native progress record — no second scheduler state. */
 export function dueAt(record: ProgressLike | null | undefined): number {
-  if (!record || !(record.attempts ?? 0)) return 0;
+  if (record?.dismissed) return Number.POSITIVE_INFINITY;
+  if (!record || !(record.attempts ?? 0)) return Number.POSITIVE_INFINITY;
   if (record.flagged || !record.correct) return 0;
-  const days = SRS_INTERVAL_DAYS[Math.min(Math.max((record.correctCount ?? 1) - 1, 0), SRS_INTERVAL_DAYS.length - 1)];
+  const attempts = record.attempts ?? 0;
+  const correctCount = Math.min(record.correctCount ?? 1, attempts);
+  const netCorrect = correctCount - (attempts - correctCount);
+  const days = SRS_INTERVAL_DAYS[
+    Math.min(Math.max(netCorrect - 1, 0), SRS_INTERVAL_DAYS.length - 1)
+  ];
   return (record.timestamp ?? 0) + days * 24 * 60 * 60 * 1000;
 }
 
@@ -748,15 +927,27 @@ export function isDue(record: ProgressLike | null | undefined, now = Date.now())
   return dueAt(record) <= now;
 }
 
-/** Approximate stored size of an item (text JSON + image blobs). */
+/** Approximate stored size of an item (text JSON + image blobs). A
+ *  malformed stored record (BigInt/circular fields from an older
+ *  bundle) must still be deletable, so a stringify failure counts the
+ *  image bytes alone instead of throwing into the delete path. */
 export function itemBytes(item: MyItem): number {
-  const list = (value: unknown) => (Array.isArray(value) ? value : []);
   const images = [
-    ...list(item.images), ...list(item.explanationImages),
-    ...list(item.subs).flatMap((s) => list((s as MySubQuestion | null)?.images)),
-  ] as MyImageRef[];
-  return new Blob([JSON.stringify(item)]).size
-    + images.reduce((sum, i) => sum + (typeof i?.bytes === "number" ? i.bytes : 0), 0);
+    ...imageRefsOf(item?.images), ...imageRefsOf(item?.explanationImages),
+    ...listOf<MySubQuestion>(item?.subs).flatMap((sub) => imageRefsOf(sub.images)),
+  ];
+  // A corrupted record (circular refs, BigInt — both storable in
+  // IndexedDB) must stay deletable/replaceable: accounting falls back
+  // to the image bytes instead of throwing inside the transaction.
+  let textBytes = 0;
+  try {
+    textBytes = new Blob([JSON.stringify(item) ?? ""]).size;
+  } catch { /* keep the image-only estimate */ }
+  return textBytes + images.reduce(
+    (sum, i) => sum + (typeof i?.bytes === "number" && Number.isFinite(i.bytes) && i.bytes > 0
+      ? i.bytes : 0),
+    0,
+  );
 }
 
 /**
@@ -775,9 +966,14 @@ export function itemsToContent(
   // Re-clean at render: items stored by an older build (or written by
   // another tab's older bundle) must not smuggle a destination past
   // the import-time strip.
-  const folderName = new Map(folders.map((f) => [f.id, cleanFolderName(f.name)]));
-  const toImages = (list: MyImageRef[]): ContentImage[] | undefined => {
-    const out = list.flatMap((image) => {
+  const list = <T,>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
+  const folderName = new Map(
+    list(folders).filter((f) => f && typeof f.id === "string")
+      .map((f) => [f.id, cleanFolderName(f.name)]),
+  );
+  const toImages = (value: MyImageRef[] | undefined): ContentImage[] | undefined => {
+    const out = list(value).flatMap((image) => {
+      if (!image || typeof image.id !== "string") return [];
       const src = imageUrl(image);
       return src ? [{ src, alt: cleanText(image.alt, 300) || undefined, caption: cleanText(image.caption, 300) || undefined }] : [];
     });
@@ -791,8 +987,8 @@ export function itemsToContent(
     prompts: [],
     emqs: [],
   };
-  for (const item of items) {
-    if (item.kind !== "question") continue;
+  for (const item of list(items)) {
+    if (!item || item.kind !== "question" || typeof item.id !== "string") continue;
     const chapter = item.folderId ? folderName.get(item.folderId) : undefined;
     const common = {
       images: toImages(item.images),
@@ -807,16 +1003,16 @@ export function itemsToContent(
         id: item.id,
         prompt: cleanText(item.stem, CAPS.stemChars),
         modelAnswer: cleanText(item.modelAnswer, CAPS.explanationChars) || undefined,
-        rubric: (item.rubric ?? []).map((r) => ({ criterion: cleanText(r.criterion, 500), points: r.points })),
+        rubric: list(item.rubric).map((r) => ({ criterion: cleanText(r?.criterion, 500), points: typeof r?.points === "number" && r.points > 0 ? r.points : 1 })),
         maxScore: item.maxScore,
         wordLimit: item.wordLimit,
         explanation: cleanText(item.explanation, CAPS.explanationChars) || undefined,
         images: common.images,
         explanationImages: common.explanationImages,
         difficulty: item.difficulty,
-        children: item.children?.map((child, i) => ({
-          id: `${item.id}-child-${i}`, label: cleanText(child.label, 80) || undefined,
-          question: cleanText(child.question, CAPS.stemChars), modelAnswer: cleanText(child.modelAnswer, CAPS.explanationChars) || undefined,
+        children: list(item.children).map((child, i) => ({
+          id: `${item.id}-child-${i}`, label: cleanText(child?.label, 80) || undefined,
+          question: cleanText(child?.question, CAPS.stemChars), modelAnswer: cleanText(child?.modelAnswer, CAPS.explanationChars) || undefined,
         })),
         chapter,
       } as never);
@@ -825,19 +1021,19 @@ export function itemsToContent(
         id: item.id,
         theme: cleanText(item.emqTheme ?? item.title, CAPS.titleChars),
         instruction: cleanText(item.emqInstruction, 1000) || undefined,
-        options: (item.options ?? []).map((o) => cleanText(o, CAPS.optionChars)),
+        options: list(item.options).map((o) => cleanText(o, CAPS.optionChars)),
         images: common.images,
         difficulty: item.difficulty,
         chapter,
         // Parent + stem images merge: the pool's stem ?? set fallback
         // would otherwise shadow one list with the other. The item's
         // explanation images belong to every stem's explanation.
-        stems: (item.subs ?? []).map((s) => ({
+        stems: list(item.subs).filter((s) => s && typeof s.id === "string").map((s) => ({
           id: `${item.id}:${s.id}`,
           question: cleanText(s.stem, CAPS.stemChars),
-          correct: s.correct[0] ?? 0,
+          correct: (Array.isArray(s.correct) ? s.correct : [])[0] ?? 0,
           explanation: cleanText(s.explanation, CAPS.explanationChars),
-          images: toImages([...item.images, ...s.images]),
+          images: toImages([...list(item.images), ...list(s.images)]),
           explanationImages: common.explanationImages,
         })),
       });
@@ -849,15 +1045,17 @@ export function itemsToContent(
         // sub-question's own, shadowing it. They merge into each
         // sub-question below instead.
         chapter,
-        questions: (item.subs ?? []).map((s) => ({
+        questions: list(item.subs).filter((s) => s && typeof s.id === "string").map((s) => ({
           id: `${item.id}:${s.id}`,
           passageId: item.id,
           question: cleanText(s.stem, CAPS.stemChars),
-          options: s.options.map((o) => cleanText(o, CAPS.optionChars)),
-          correct: s.correct.length > 1 ? s.correct : s.correct[0] ?? 0,
-          multiple: s.correct.length > 1 || undefined,
+          options: list(s.options).map((o) => cleanText(o, CAPS.optionChars)),
+          correct: (s.multiple === true || (Array.isArray(s.correct) && s.correct.length > 1)
+            ? (Array.isArray(s.correct) ? s.correct : [])
+            : (Array.isArray(s.correct) ? s.correct[0] : undefined) ?? 0),
+          multiple: (s.multiple === true || (Array.isArray(s.correct) && s.correct.length > 1)) || undefined,
           explanation: cleanText(s.explanation, CAPS.explanationChars),
-          images: toImages([...item.images, ...s.images]),
+          images: toImages([...list(item.images), ...list(s.images)]),
           explanationImages: common.explanationImages,
         })),
       });
@@ -865,7 +1063,7 @@ export function itemsToContent(
       content.questions!.push({
         id: item.id,
         question: cleanText(item.stem, CAPS.stemChars),
-        options: (item.options ?? []).map((o) => cleanText(o, CAPS.optionChars)),
+        options: list(item.options).map((o) => cleanText(o, CAPS.optionChars)),
         correct: item.qtype === "multi" ? item.correct ?? [] : item.correct?.[0] ?? 0,
         multiple: item.qtype === "multi" || undefined,
         scoring: item.scoring,
@@ -908,21 +1106,64 @@ export function compactOptions(
 /** Full searchable text for one item: every field a student might type
  *  into global search, not just the title and a stem preview. */
 export function searchTextOf(item: MyItem, folderName?: string): string {
+  // Defensive like the rest of the stored-record readers: one
+  // malformed item must not take the whole search index down.
+  const list = <T,>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
+  const text = (value: unknown) => (typeof value === "string" ? value : "");
   const parts = [
-    item.title, item.stem, item.body ?? "", item.passage ?? "",
-    item.emqTheme ?? "", item.emqInstruction ?? "",
-    item.explanation ?? "", item.modelAnswer ?? "",
-    ...(item.options ?? []),
-    ...(item.rubric ?? []).map((r) => r.criterion),
-    ...(item.children ?? []).flatMap((c) => [c.question, c.modelAnswer ?? ""]),
-    ...(item.subs ?? []).flatMap((s) => [s.stem, s.explanation, ...s.options]),
-    ...item.tags,
+    text(item?.title), text(item?.stem), text(item?.body), text(item?.passage),
+    text(item?.emqTheme), text(item?.emqInstruction),
+    text(item?.explanation), text(item?.modelAnswer),
+    ...list(item?.options).map(text),
+    ...list(item?.rubric).map((r) => text(r?.criterion)),
+    ...list(item?.children).flatMap((c) => [text(c?.question), text(c?.modelAnswer)]),
+    ...list(item?.subs).flatMap((s) => [
+      text(s?.stem), text(s?.explanation), ...list(s?.options).map(text),
+    ]),
+    ...list(item?.tags).map(text),
+    ...[...list(item?.images), ...list(item?.explanationImages),
+      ...list(item?.subs).flatMap((sub) => list(sub?.images))]
+      .flatMap((image) => [text(image?.alt), text(image?.caption)]),
     folderName ?? "",
     "my content محتواي",
-    item.kind,
-    item.qtype ?? "",
+    text(item?.kind),
+    text(item?.qtype),
   ];
-  return parts.join(" ").replace(/\s+/g, " ").toLowerCase();
+  return parts
+    .filter((part): part is string => typeof part === "string")
+    .join(" ").replace(/\s+/g, " ").toLowerCase();
+}
+
+/**
+ * Scrub My Content rows out of a stored global-search recent list.
+ * Recent picks persist title + preview (and, in older builds, the full
+ * search haystack) in localStorage: deleting an item or uninstalling
+ * the plugin must not leave a copy of private content behind there.
+ * `itemId` scrubs one item; omitted, every My Content row goes.
+ * Returns the cleaned JSON, or null when nothing needs writing.
+ */
+export function scrubbedSearchRecents(raw: string | null, itemId?: string): string | null {
+  if (!raw) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed)) return null;
+  const kept = parsed.filter((row) => {
+    if (!isRecord(row)) return false;
+    const isMyContent = row.kind === "mycontent"
+      || (typeof row.id === "string" && row.id.startsWith("my-content:"));
+    if (!isMyContent) return true;
+    return itemId !== undefined && row.id !== `my-content:${itemId}`;
+  });
+  // Legacy rows of any kind may carry a full haystack; never keep it.
+  const cleaned = kept.map((row) => (
+    isRecord(row) && "_haystack" in row ? { ...row, _haystack: "" } : row
+  ));
+  const next = JSON.stringify(cleaned);
+  return next === raw ? null : next;
 }
 
 /* ── Launch spec ─────────────────────────────────────────────────────────

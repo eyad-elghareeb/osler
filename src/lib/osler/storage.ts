@@ -974,21 +974,32 @@ function firstMatching(a?: number, b?: number): number | undefined {
   return a ?? b;
 }
 
+/** Progress sources that are not cohort content and must never split
+ *  by scope. My Content is the student's own local library, shared on
+ *  the device across cohorts and semesters: the same questions in
+ *  semester 9 and semester 10 are the same questions, so scoping their
+ *  records made attempts/flags/due-review vanish on a semester switch
+ *  and fork into a second record on the next answer. */
+export const UNSCOPED_PROGRESS_UIDS = new Set(["osler.my-content"]);
+
 /** The storage key for a progress record in a scope. Scoped keys carry
  *  the cohort/semester so the same pack in two scopes is two records —
  *  locally, in the sync document, and on every device that merges it.
  *  Unscoped (no scope known: a single-cohort instance before any switch)
  *  keeps the legacy `uid:qid` shape byte for byte. */
 export function progressKey(uid: string, qid: string, scope: PageScope | null): string {
-  return scope ? `scope:${scope.cohortId}|${scope.semesterId ?? "-"}|${uid}:${qid}` : `${uid}:${qid}`;
+  if (!scope || UNSCOPED_PROGRESS_UIDS.has(uid)) return `${uid}:${qid}`;
+  return `scope:${scope.cohortId}|${scope.semesterId ?? "-"}|${uid}:${qid}`;
 }
 
 /** Does a record belong to the scope being read? No scope named = the
  *  pre-switch single-scope shape, where every record is this reader's.
  *  A legacy unscoped record counts until adoption stamps it (see
- *  `adoptLegacyProgress`); a scoped record counts only in its scope. */
+ *  `adoptLegacyProgress`); a scoped record counts only in its scope.
+ *  Unscoped sources (My Content) belong to every scope, including
+ *  records an older build wrote under a cohort scope. */
 export function progressInScope(record: QuestionRecord, scope: PageScope | null): boolean {
-  if (!scope) return true;
+  if (!scope || UNSCOPED_PROGRESS_UIDS.has(record.uid)) return true;
   if (!record.cohortId) return true;
   return record.cohortId === scope.cohortId && (record.semesterId ?? null) === (scope.semesterId ?? null);
 }
@@ -996,14 +1007,32 @@ export function progressInScope(record: QuestionRecord, scope: PageScope | null)
 /** Records visible in the current scope, one per question: when a
  *  scoped record and its legacy unscoped ancestor both exist, the
  *  scoped one is the record and the ancestor is history already carried
- *  into it — counting both would double the question. */
+ *  into it — counting both would double the question. For unscoped
+ *  sources the unscoped record is the record; scoped copies an older
+ *  build wrote are its ancestors, and with no unscoped copy the
+ *  newest scoped copy stands in until the next answer migrates it. */
 export function scopedProgressRecords(records: QuestionRecord[], scope: PageScope | null): QuestionRecord[] {
   const visible = records.filter((r) => progressInScope(r, scope));
-  if (!scope) return visible;
+  const unscopedWinners = new Map<string, QuestionRecord>();
+  for (const record of visible) {
+    if (!UNSCOPED_PROGRESS_UIDS.has(record.uid)) continue;
+    const key = `${record.uid}:${record.qid}`;
+    const current = unscopedWinners.get(key);
+    if (!current
+      || (!record.cohortId && !!current.cohortId)
+      || (!!record.cohortId === !!current.cohortId
+        && (record.timestamp ?? 0) > (current.timestamp ?? 0))) {
+      unscopedWinners.set(key, record);
+    }
+  }
+  const deduped = visible.filter((r) => !UNSCOPED_PROGRESS_UIDS.has(r.uid)
+    || unscopedWinners.get(`${r.uid}:${r.qid}`) === r);
+  if (!scope) return deduped;
   const scopedKeys = new Set(
-    visible.filter((r) => r.cohortId).map((r) => `${r.uid}:${r.qid}`),
+    deduped.filter((r) => r.cohortId && !UNSCOPED_PROGRESS_UIDS.has(r.uid))
+      .map((r) => `${r.uid}:${r.qid}`),
   );
-  return visible.filter((r) => r.cohortId || !scopedKeys.has(`${r.uid}:${r.qid}`));
+  return deduped.filter((r) => r.cohortId || !scopedKeys.has(`${r.uid}:${r.qid}`));
 }
 
 /**
@@ -1062,6 +1091,27 @@ async function persistTombstones(writes: Promise<unknown>[]): Promise<void> {
   }
 }
 
+/** The record a read/write for (uid, qid) in this scope builds on: the
+ *  scoped record, else its legacy unscoped ancestor. For unscoped
+ *  sources, the unscoped record, else the newest scoped copy an older
+ *  build wrote — so its counters migrate into the unscoped record on
+ *  the next answer/flag instead of restarting from zero. */
+function existingProgressRecord(
+  uid: string, qid: string, scope: PageScope | null,
+): QuestionRecord | null {
+  const direct = getCached<QuestionRecord>("progress", progressKey(uid, qid, scope))
+    ?? (scope ? getCached<QuestionRecord>("progress", `${uid}:${qid}`) : null);
+  if (direct || !UNSCOPED_PROGRESS_UIDS.has(uid)) return direct;
+  let newest: QuestionRecord | null = null;
+  for (const [k, v] of memoryCache) {
+    if (!k.startsWith("progress:scope:")) continue;
+    const record = v as QuestionRecord;
+    if (record?.uid !== uid || record?.qid !== qid || record.deletedAt) continue;
+    if (!newest || (record.timestamp ?? 0) > (newest.timestamp ?? 0)) newest = record;
+  }
+  return newest;
+}
+
 export const storage = {
   recordAnswer(
     uid: string,
@@ -1089,8 +1139,7 @@ export const storage = {
     // re-show a previously dismissed question).
     // A legacy unscoped record is this scope's history until adoption
     // stamps it; carry its counters into the scoped record.
-    const existing = getCached<QuestionRecord>("progress", key)
-      ?? (scope ? getCached<QuestionRecord>("progress", `${uid}:${qid}`) : null);
+    const existing = existingProgressRecord(uid, qid, scope);
     const finalDismissed = dismissed ?? existing?.dismissed ?? false;
 
     const prevAttempts = existing?.attempts ?? 0;
@@ -1105,7 +1154,8 @@ export const storage = {
     const record: QuestionRecord = {
       uid,
       qid,
-      ...(scope ? { cohortId: scope.cohortId, semesterId: scope.semesterId } : {}),
+      ...(scope && !UNSCOPED_PROGRESS_UIDS.has(uid)
+        ? { cohortId: scope.cohortId, semesterId: scope.semesterId } : {}),
       engine,
       selected,
       correct,
@@ -1142,12 +1192,12 @@ export const storage = {
   ) {
     const scope = pageScope();
     const key = progressKey(uid, qid, scope);
-    const existing = getCached<QuestionRecord>("progress", key)
-      ?? (scope ? getCached<QuestionRecord>("progress", `${uid}:${qid}`) : null);
+    const existing = existingProgressRecord(uid, qid, scope);
     const record: QuestionRecord = {
       uid,
       qid,
-      ...(scope ? { cohortId: scope.cohortId, semesterId: scope.semesterId } : {}),
+      ...(scope && !UNSCOPED_PROGRESS_UIDS.has(uid)
+        ? { cohortId: scope.cohortId, semesterId: scope.semesterId } : {}),
       engine,
       selected: existing?.selected,
       correct: existing?.correct ?? false,
@@ -1176,8 +1226,7 @@ export const storage = {
 
   getRecord(uid: string, qid: string): QuestionRecord | null {
     const scope = pageScope();
-    const record = getCached<QuestionRecord>("progress", progressKey(uid, qid, scope))
-      ?? (scope ? getCached<QuestionRecord>("progress", `${uid}:${qid}`) : null);
+    const record = existingProgressRecord(uid, qid, scope);
     return record?.deletedAt ? null : record;
   },
 
@@ -1518,6 +1567,9 @@ export const storage = {
       if (!k.startsWith("progress:")) continue;
       const record = v as QuestionRecord;
       if (!record || record.cohortId || !record.uid || !record.qid) continue;
+      // Unscoped sources (My Content) are never adopted into a cohort:
+      // their library and progress follow the student across scopes.
+      if (UNSCOPED_PROGRESS_UIDS.has(record.uid)) continue;
       const key = progressKey(record.uid, record.qid, scope);
       if (getCached<QuestionRecord>("progress", key)) continue;
       entries.push({ key, value: { ...record, cohortId, semesterId } });

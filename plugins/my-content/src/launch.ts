@@ -16,6 +16,7 @@
 
 import { contentToQuestions, filterPoolByProgress, type PoolQuestion } from "@/lib/osler/qbank-pool";
 import { storage } from "@/lib/osler/storage";
+import { currentCloudUserId } from "@/lib/osler/cloud/session-store";
 import type { AnyContent } from "@/lib/osler/types";
 import { loadPluginSurfaces } from "@plugins/_host/surfaces";
 import {
@@ -32,10 +33,17 @@ import { blobToDataUrl } from "./images";
  *  state also rewrites the flag, so a disable/revoke/kill-switch
  *  learned online sticks when the device later goes offline. */
 export async function myContentEnabled(): Promise<boolean> {
+  const userId = currentCloudUserId();
   const surfaces = await loadPluginSurfaces().catch(() => null);
+  if (currentCloudUserId() !== userId) {
+    // The account switched while the state was in flight: that state
+    // describes the previous account. Never write it as the new
+    // account's offline flag, and answer for the new account only.
+    return myContentEnabledFlag() === true;
+  }
   if (surfaces?.enabledPluginIds) {
     const enabled = surfaces.enabledPluginIds.includes(MY_CONTENT_PLUGIN_ID);
-    setMyContentEnabledFlag(enabled);
+    setMyContentEnabledFlag(enabled, userId);
     return enabled;
   }
   return myContentEnabledFlag() === true;
@@ -44,9 +52,11 @@ export async function myContentEnabled(): Promise<boolean> {
 async function contentWithImages(items: MyItem[], title: string): Promise<AnyContent> {
   const { folders } = await listMyContent();
   const imageIds = items.flatMap((item) => [
-    ...item.images, ...item.explanationImages,
-    ...(item.subs ?? []).flatMap((s) => s.images),
-  ].map((i) => i.id));
+    ...(Array.isArray(item.images) ? item.images : []),
+    ...(Array.isArray(item.explanationImages) ? item.explanationImages : []),
+    ...(Array.isArray(item.subs) ? item.subs : [])
+      .flatMap((s) => (Array.isArray(s?.images) ? s.images : [])),
+  ].flatMap((i) => (i && typeof i.id === "string" ? [i.id] : [])));
   const blobs = await myImageBlobs([...new Set(imageIds)]);
   const dataUrls = new Map<string, string>();
   for (const [id, blob] of blobs) dataUrls.set(id, await blobToDataUrl(blob));
@@ -59,11 +69,19 @@ export async function loadMyContentContent(title = "My Content"): Promise<AnyCon
   // Kill-switch/disable/uninstall and account switch all close this
   // door too: saved-session review/retake must not resurrect the
   // library for an account the plugin is not enabled for.
+  const userId = currentCloudUserId();
   if (!(await myContentEnabled())) {
     return itemsToContent([], [], () => null, title);
   }
   const { items } = await listMyContent();
-  return contentWithImages(items.filter((i) => i.kind === "question"), title);
+  const content = await contentWithImages(
+    items.filter((i) => i.kind === "question"), title,
+  );
+  // Account switched mid-load: the library was opened for the
+  // previous account, so it does not cross into the new session.
+  return currentCloudUserId() === userId
+    ? content
+    : itemsToContent([], [], () => null, title);
 }
 
 export type MyContentLaunchSpec = string;
@@ -80,6 +98,7 @@ export async function buildMyContentPool(
 ): Promise<PoolQuestion[]> {
   const selection = parseLaunchSpec(spec);
   if (!selection) return [];
+  const userId = currentCloudUserId();
   if (!(await myContentEnabled())) return [];
   const { items } = await listMyContent();
   let questions = items.filter((i) => i.kind === "question");
@@ -95,6 +114,7 @@ export async function buildMyContentPool(
   }
   if (!questions.length) return [];
   const content = await contentWithImages(questions, title);
+  if (currentCloudUserId() !== userId) return [];
   let pool = contentToQuestions(content, MY_CONTENT_SOURCE_UID, title);
   if (selection.mode === "wrong" || selection.mode === "flagged") {
     pool = filterPoolByProgress(pool, selection.mode, MY_CONTENT_SOURCE_UID);

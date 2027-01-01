@@ -56,17 +56,31 @@ export async function reencodeImage(bytes: Uint8Array, mime: string): Promise<Bl
   canvas.width = Math.max(1, Math.round(width * scale));
   canvas.height = Math.max(1, Math.round(height * scale));
   const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("image could not be processed on this device");
+  if (!ctx) {
+    if ("close" in bitmap) bitmap.close();
+    throw new Error("image could not be processed on this device");
+  }
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   if ("close" in bitmap) bitmap.close();
   const encode = (type: string, quality?: number) => new Promise<Blob | null>((resolve) => {
     canvas.toBlob(resolve, type, quality);
   });
-  // WebP keeps diagrams small; JPEG is the universal fallback, PNG last.
-  const blob = await encode("image/webp", 0.85) ?? await encode("image/jpeg", 0.88) ?? await encode("image/png");
-  if (!blob) throw new Error("image could not be processed on this device");
-  if (blob.size > CAPS.imageBytes) throw new Error("image is too large after processing");
-  return blob;
+  // WebP keeps diagrams small; JPEG is the universal fallback, PNG
+  // last. A first encoding over the byte cap is not a refusal yet:
+  // a noisy photo can exceed it as WebP/PNG and fit easily as JPEG,
+  // so every candidate is tried and the first that fits wins.
+  let oversized = false;
+  for (const [type, quality] of [
+    ["image/webp", 0.85], ["image/jpeg", 0.88], ["image/jpeg", 0.7], ["image/png", undefined],
+  ] as Array<[string, number | undefined]>) {
+    const blob = await encode(type, quality);
+    if (!blob) continue;
+    if (blob.size <= CAPS.imageBytes) return blob;
+    oversized = true;
+  }
+  throw new Error(oversized
+    ? "image is too large after processing"
+    : "image could not be processed on this device");
 }
 
 /** Validate + re-encode a pending (data URL) image for storage. */

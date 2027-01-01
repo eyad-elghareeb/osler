@@ -79,12 +79,45 @@ export async function exportMyContentFile(): Promise<MyContentExportResult> {
   };
 }
 
+/** Validation/store errors are detailed English strings from the pure
+ *  model (tests and logs read them). The UI localizes by category:
+ *  Arabic never shows the raw English, and an unmapped error falls
+ *  back to a localized generic instead of leaking through. */
+const ERROR_RULES: Array<[RegExp, string]> = [
+  [/must be an object/, "myContent.err.notObject"],
+  [/field .* is refused/, "myContent.err.fieldRefused"],
+  [/format must be|only version 1/, "myContent.err.format"],
+  [/must be an array/, "myContent.err.listShape"],
+  [/contains no questions/, "myContent.err.empty"],
+  [/at most \d+|exceed \d+ bytes in total|limited to/, "myContent.err.tooMany"],
+  [/folder/, "myContent.err.folder"],
+  [/is required|needs a model answer|needs 1-|needs at least/, "myContent.err.required"],
+  [/options|correct/, "myContent.err.options"],
+  [/unknown question type/, "myContent.err.type"],
+  [/image/, "myContent.err.image"],
+  [/already exists/, "myContent.err.duplicate"],
+];
+function localizeError(
+  error: string, lang: string,
+  tr: (key: string, vars?: Record<string, string | number>) => string,
+): string {
+  if (lang !== "ar" || /[\u0600-\u06FF]/.test(error)) return error;
+  if (/images are missing/.test(error)) return tr("myContent.err.missingImage");
+  const where = /^(question|article) (\d+)/.exec(error);
+  const rule = ERROR_RULES.find(([pattern]) => pattern.test(error));
+  const text = tr(rule ? rule[1] : "myContent.err.generic");
+  return where ? `${where[1] === "question" ? "سؤال" : "مقال"} ${where[2]}: ${text}` : text;
+}
+
 interface ItemProgress {
   attempted: number;
   correct: number;
   wrong: boolean;
   flagged: boolean;
   due: boolean;
+  /** Due pool questions (EMQ/passage subs count individually, matching
+   *  the session the Due button actually starts). */
+  dueCount: number;
   total: number;
 }
 
@@ -94,16 +127,21 @@ function progressOf(item: MyItem): ItemProgress {
   let correct = 0;
   let wrong = false;
   let flagged = false;
-  let due = false;
+  let dueCount = 0;
   for (const id of ids) {
     const record = storage.getRecord(MY_CONTENT_SOURCE_UID, id);
     if ((record?.attempts ?? 0) > 0) attempted += 1;
     if (record?.correct && (record?.attempts ?? 0) > 0) correct += 1;
-    if (!record?.correct && (record?.attempts ?? 0) > 0) wrong = true;
-    if (record?.flagged) flagged = true;
-    if (isDue(record)) due = true;
+    // Dismissed records are hidden by the native wrong/flagged/due
+    // pools; the counts here must agree with the session they start.
+    if (!record?.dismissed && !record?.correct && (record?.attempts ?? 0) > 0) wrong = true;
+    if (!record?.dismissed && record?.flagged) flagged = true;
+    if (isDue(record)) dueCount += 1;
   }
-  return { attempted, correct, wrong, flagged, due, total: ids.length };
+  return {
+    attempted, correct, wrong, flagged,
+    due: dueCount > 0, dueCount, total: ids.length,
+  };
 }
 
 function formatBytes(bytes: number): string {
@@ -121,7 +159,7 @@ const QTYPE_KEYS: Record<MyQuestionType, string> = {
 };
 
 export function MyContentPage({ itemId }: { itemId?: string | null }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const tr = t as (key: string, vars?: Record<string, string | number>) => string;
   const { toast } = useToast();
   const { navigate } = useOslerRouter();
@@ -208,11 +246,11 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
     && (!tagFilter || item.tags.includes(tagFilter)));
   // Session buttons act on what the student is looking at (folder + tag
   // filters together), so their counts are the filtered counts too.
-  const dueCount = filteredQuestions.filter((q) => progressOf(q).due).length;
+  const dueCount = filteredQuestions.reduce((sum, q) => sum + progressOf(q).dueCount, 0);
   const wrongCount = filteredQuestions.filter((q) => progressOf(q).wrong).length;
   const flaggedCount = filteredQuestions.filter((q) => progressOf(q).flagged).length;
   const attemptedCount = questions.filter((q) => progressOf(q).attempted > 0).length;
-  const globalDueCount = questions.filter((q) => progressOf(q).due).length;
+  const globalDueCount = questions.reduce((sum, q) => sum + progressOf(q).dueCount, 0);
 
   const startSession = (mode: "all" | "due" | "wrong" | "flagged" | "item", itemId?: string) => {
     haptic("selection");
@@ -306,7 +344,7 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
       setImportErrors([
         error instanceof MyContentQuotaError
           ? tr("myContent.quota")
-          : error instanceof Error ? error.message : tr("myContent.failed"),
+          : error instanceof Error ? localizeError(error.message, lang, tr) : tr("myContent.failed"),
       ]);
     } finally {
       setBusy(false);
@@ -650,7 +688,7 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
             <DialogDescription>{tr("myContent.importFailedHint")}</DialogDescription>
           </DialogHeader>
           <ul className="max-h-64 list-disc space-y-1 overflow-y-auto ps-5 text-sm text-destructive">
-            {(importErrors ?? []).map((error, i) => <li key={i} dir="auto">{error}</li>)}
+            {(importErrors ?? []).map((error, i) => <li key={i} dir="auto">{localizeError(error, lang, tr)}</li>)}
           </ul>
           <DialogFooter>
             <Button onClick={() => setImportErrors(null)}>{tr("common.close")}</Button>
@@ -722,6 +760,9 @@ interface DraftSub {
   stem: string;
   optionsText: string;
   correctText: string;
+  /** Multi-select passage sub: survives an edit even when it has one
+   *  correct option (correctText alone cannot express that). */
+  multiple?: boolean;
   explanation: string;
 }
 
@@ -732,7 +773,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
   onClose: () => void;
   onSaved: () => Promise<void>;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const tr = t as (key: string, vars?: Record<string, string | number>) => string;
   const { toast } = useToast();
   const [qtype, setQtype] = React.useState<MyQuestionType>(item?.qtype ?? "mcq");
@@ -759,6 +800,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
         stem: s.stem,
         optionsText: s.options.join("\n"),
         correctText: s.correct.join(","),
+        multiple: s.multiple,
         explanation: s.explanation,
       }))
       : [{ id: newId("sub"), images: [], stem: "", optionsText: "", correctText: "0", explanation: "" }],
@@ -820,6 +862,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
           questions: subs.map((s) => {
             const sub = compactOptions(s.optionsText.split("\n"), parseCorrect(s.correctText));
             return {
+              ...(s.multiple || sub.correct.length > 1 ? { type: "multi" } : {}),
               stem: s.stem,
               options: sub.options,
               correct: sub.correct,
@@ -1078,7 +1121,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
           ))}
           {errors.length ? (
             <ul className="list-disc space-y-1 ps-5 text-sm text-destructive">
-              {errors.map((error, i) => <li key={i} dir="auto">{error}</li>)}
+              {errors.map((error, i) => <li key={i} dir="auto">{localizeError(error, lang, tr)}</li>)}
             </ul>
           ) : null}
         </div>

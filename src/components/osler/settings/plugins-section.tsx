@@ -180,11 +180,17 @@ function PluginsSettingsSectionInner() {
       .catch(() => { if (!cancelled) setDrawingCount(null); });
     return () => { cancelled = true; };
   }, [confirmUninstall]);
+  // My Content uninstall gate: the shared local library is deleted
+  // for every account on the device, so confirming stays blocked
+  // until a backup export succeeds or the student explicitly chooses
+  // to delete without one. Reset each time the confirm opens.
+  const [myContentBackupDone, setMyContentBackupDone] = React.useState(false);
   const [myContentCount, setMyContentCount] = React.useState<
     { questions: number; articles: number; bytes: number } | null
   >(null);
   React.useEffect(() => {
     if (confirmUninstall !== MY_CONTENT_PLUGIN_ID) return;
+    setMyContentBackupDone(false);
     let cancelled = false;
     myContentStats()
       .then((stats) => { if (!cancelled) setMyContentCount(stats); })
@@ -564,20 +570,37 @@ function PluginsSettingsSectionInner() {
                       })
                       : t("myContent.uninstallWarnUnknown")
                     : undefined}
+            uninstallBlocked={install.pluginId === MY_CONTENT_PLUGIN_ID
+              && !myContentBackupDone
+              && !(myContentCount
+                && myContentCount.questions + myContentCount.articles === 0)}
             uninstallExtra={install.pluginId === MY_CONTENT_PLUGIN_ID ? (
-              <Button
-                size="sm" variant="outline"
-                onClick={() => {
-                  void import("@plugins/my-content/src/page")
-                    .then((m) => m.exportMyContentFile())
-                    .then((result) => toast(result.tooLargeToReimport
-                      ? { title: t("myContent.exportTooLarge"), variant: "destructive" as const }
-                      : { title: t("myContent.exportedShort") }))
-                    .catch(() => toast({ title: t("myContent.failed"), variant: "destructive" }));
-                }}
-              >
-                <Download className="size-4" /> {t("myContent.exportFirst")}
-              </Button>
+              <>
+                <Button
+                  size="sm" variant="outline"
+                  onClick={() => {
+                    void import("@plugins/my-content/src/page")
+                      .then((m) => m.exportMyContentFile())
+                      .then((result) => {
+                        setMyContentBackupDone(true);
+                        toast(result.tooLargeToReimport
+                          ? { title: t("myContent.exportTooLarge"), variant: "destructive" as const }
+                          : { title: t("myContent.exportedShort") });
+                      })
+                      .catch(() => toast({ title: t("myContent.failed"), variant: "destructive" }));
+                  }}
+                >
+                  <Download className="size-4" /> {t("myContent.exportFirst")}
+                </Button>
+                {!myContentBackupDone ? (
+                  <Button
+                    size="sm" variant="ghost"
+                    onClick={() => setMyContentBackupDone(true)}
+                  >
+                    {t("myContent.deleteWithoutBackup")}
+                  </Button>
+                ) : null}
+              </>
             ) : undefined}
             onConfirmUninstall={() => setConfirmUninstall(install.pluginId)}
             onCancelUninstall={() => setConfirmUninstall(null)}
@@ -1217,6 +1240,8 @@ function InstalledPlugin(props: {
   confirmUninstall: boolean;
   uninstallWarning?: string;
   uninstallExtra?: React.ReactNode;
+  /** Confirm stays disabled until the extra step (backup) is done. */
+  uninstallBlocked?: boolean;
   onConfirmUninstall: () => void;
   onCancelUninstall: () => void;
   onToggle: (enabled: boolean) => void;
@@ -1283,7 +1308,7 @@ function InstalledPlugin(props: {
             <span className="flex flex-wrap items-center gap-2 text-sm">
               <span className="text-destructive">{props.uninstallWarning ?? t("plugins.uninstallWarn")}</span>
               {props.uninstallExtra}
-              <Button size="sm" variant="destructive" onClick={props.onUninstall}>{t("plugins.confirmUninstall")}</Button>
+              <Button size="sm" variant="destructive" disabled={props.uninstallBlocked} onClick={props.onUninstall}>{t("plugins.confirmUninstall")}</Button>
               <Button size="sm" variant="ghost" onClick={props.onCancelUninstall}>{t("plugins.cancel")}</Button>
             </span>
           )}
@@ -1644,7 +1669,7 @@ function InstalledPlugin(props: {
           <span className="flex flex-wrap items-center gap-2 text-sm">
             <span className="text-destructive">{props.uninstallWarning ?? t("plugins.uninstallWarn")}</span>
             {props.uninstallExtra}
-            <Button size="sm" variant="destructive" onClick={props.onUninstall}>{t("plugins.confirmUninstall")}</Button>
+            <Button size="sm" variant="destructive" disabled={props.uninstallBlocked} onClick={props.onUninstall}>{t("plugins.confirmUninstall")}</Button>
             <Button size="sm" variant="ghost" onClick={props.onCancelUninstall}>{t("plugins.cancel")}</Button>
           </span>
         )}

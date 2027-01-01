@@ -243,7 +243,7 @@ const myDb = read("plugins/my-content/src/db.ts");
 assert.match(myDb, /parsed\.userId !== userId/);
 assert.match(myDb, /ENABLED_FLAG_MAX_AGE_MS/);
 const launch = read("plugins/my-content/src/launch.ts");
-assert.match(launch, /setMyContentEnabledFlag\(enabled\)/);
+assert.match(launch, /setMyContentEnabledFlag\(enabled, userId\)/);
 assert.equal((launch.match(/await myContentEnabled\(\)/g) ?? []).length, 2);
 // The old partial diff (domains/events/author/quota only) is gone.
 assert.doesNotMatch(section, /pendingUpdate\.manifest\.networkDomains\.join/);

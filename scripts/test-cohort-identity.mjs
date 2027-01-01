@@ -39,6 +39,9 @@ const stubs = {
     export function readLocal(key) { return store.get(key) ?? null; }
     export function writeLocal(key, value) { store.set(key, value); return true; }
     export function removeLocal(key) { store.delete(key); }
+    export function localKeysWithPrefix(prefix) {
+      return [...store.keys()].filter((key) => key.startsWith(prefix));
+    }
     const sessionStore = new Map();
     export function readSession(key) { return sessionStore.get(key) ?? null; }
     export function writeSession(key, value) { sessionStore.set(key, value); return true; }
