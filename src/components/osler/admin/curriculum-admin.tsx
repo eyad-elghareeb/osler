@@ -657,7 +657,9 @@ export function CurriculumAdmin() {
 
 /* ── Tree rows ─────────────────────────────────────────────────────────── */
 
-const ROW_ACTIONS = "opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 sm:opacity-0 max-sm:opacity-100";
+// Hover-capability reveal, not a width breakpoint: the old max-sm:visible
+// split left tablet touch (no hover, >=sm) with invisible row actions.
+const ROW_ACTIONS = "osler-hover-reveal opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100";
 
 /** One recursive row: folders expand (chevron + inline rename + child
  *  actions), lectures render as leaves with their edit affordances. */

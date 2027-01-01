@@ -14,6 +14,7 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDelayedShow } from "./loading-delay";
+import { useI18n } from "../i18n-provider";
 
 /* ─── SkeletonText / SkeletonCard (21st.dev-inspired) ─────────────────
  * Composed skeleton patterns for the most common loading layouts:
@@ -116,6 +117,7 @@ export function HubSkeleton({
   className,
   delayMs = 120,
 }: HubSkeletonProps) {
+  const { t } = useI18n();
   const show = useDelayedShow(delayMs);
   if (!show) return null;
   // Column count maps to responsive classes (Tailwind can't JIT-compile
@@ -131,7 +133,7 @@ export function HubSkeleton({
   const Frame = bare ? React.Fragment : "div";
   return (
     <Frame {...(bare ? {} : { className: cn("osler-page", className) })}>
-      <div className={bare ? className : "osler-page__inner--wide w-full"}>
+      <div role="status" aria-live="polite" aria-label={t("common.loading")} className={bare ? className : "osler-page__inner--wide w-full"}>
         {header && (
           <div className="mb-6 md:mb-8">
             <Skeleton className="h-3 w-24 mb-2" />

@@ -1594,7 +1594,7 @@ html[data-wco-left="on"] .osler-titlebar-safe-x {
  * controls. */
 html[data-wco="on"] [data-slot="sheet-content"][data-side="right"] .osler-sheet-close {
   /* Physical margin-right, like the bars: the caption controls never
-   * mirror in RTL. The close button itself is end-4 (physical right in
+   * mirror in RTL. The close button itself is end-positioned (physical right in
    * LTR, left in RTL), so in RTL it is already clear of the controls and
    * a margin-inline-end would only shove it rightwards off its corner. */
   margin-right: var(--osler-controls-w, calc(100vi - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vi)));
@@ -2039,7 +2039,9 @@ button.osler-stretched-link::after {
   .osler-hover-reveal {
     opacity: 1;
   }
-  .osler-hover-reveal.osler-hover-reveal--tap {
+  /* --tap stands alone: it sizes the target without forcing opacity, so a
+   * disabled action can carry it and stay hidden. */
+  .osler-hover-reveal--tap {
     min-width: 2.25rem;
     min-height: 2.25rem;
   }

@@ -497,7 +497,7 @@ function StepCard({
                   <button
                     type="button"
                     onClick={() => onSetBranchTarget(step.id, branch.id, null)}
-                    className="w-4 h-4 rounded-xs flex items-center justify-center text-muted-foreground hover:text-destructive opacity-0 group-hover/branch:opacity-100 transition-opacity"
+                    className="osler-hover-reveal osler-hover-reveal--tap w-4 h-4 rounded-xs flex items-center justify-center text-muted-foreground hover:text-destructive opacity-0 group-hover/branch:opacity-100 focus-visible:opacity-100 transition-opacity"
                     title={t("admin.mermaid.disconnect")}
                     aria-label={t("admin.mermaid.disconnect")}
                   >
@@ -508,7 +508,7 @@ function StepCard({
                   <button
                     type="button"
                     onClick={() => onRemoveBranch(step.id, branch.id)}
-                    className="w-4 h-4 rounded-xs flex items-center justify-center text-muted-foreground hover:text-destructive opacity-0 group-hover/branch:opacity-100 transition-opacity"
+                    className="osler-hover-reveal osler-hover-reveal--tap w-4 h-4 rounded-xs flex items-center justify-center text-muted-foreground hover:text-destructive opacity-0 group-hover/branch:opacity-100 focus-visible:opacity-100 transition-opacity"
                     title={t("admin.mermaid.removeBranch")}
                     aria-label={t("admin.mermaid.removeBranch")}
                   >

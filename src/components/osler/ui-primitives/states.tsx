@@ -102,6 +102,7 @@ export function ContentUnavailableState({
   const { t } = useI18n();
   return (
     <EmptyState
+      role="alert"
       icon={CloudOff}
       title={t("content.unavailable.title")}
       description={t("content.unavailable.body")}
@@ -188,11 +189,15 @@ interface EmptyStateProps {
   /** Optional call-to-action rendered below the body. */
   actions?: React.ReactNode;
   className?: string;
+  /** Live-region role for states that replace expected content (a failed
+   *  load). Plain "nothing here yet" stays unannounced. */
+  role?: "alert" | "status";
 }
 
-export function EmptyState({ icon: Icon, title, description, actions, className }: EmptyStateProps) {
+export function EmptyState({ icon: Icon, title, description, actions, className, role }: EmptyStateProps) {
   return (
     <Motion.div
+      role={role}
       className={cn("osler-empty", className)}
       initial="hidden"
       animate="visible"
@@ -214,7 +219,7 @@ export function EmptyState({ icon: Icon, title, description, actions, className 
             },
           }}
         >
-          <Icon className="size-6" />
+          <Icon className="size-6" aria-hidden />
         </Motion.div>
       )}
       {/* h2, not h3: an empty state is usually the first thing under the
@@ -308,17 +313,21 @@ interface LoadingStateProps {
 }
 
 export function LoadingState({ label, size = "md", className, delayMs = 120 }: LoadingStateProps) {
+  const { t } = useI18n();
   const show = useDelayedShow(delayMs);
   if (!show) return null;
   const sz = size === "sm" ? "size-5" : size === "lg" ? "size-7" : "size-6";
   return (
     <Motion.div
+      role="status"
+      aria-live="polite"
+      aria-label={label ? undefined : t("common.loading")}
       className={cn("osler-loading", className)}
       initial={{ opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
       transition={MOTION_TRANSITION.base}
     >
-      <Loader2 className={cn(sz, "animate-spin text-muted-foreground")} />
+      <Loader2 aria-hidden className={cn(sz, "animate-spin text-muted-foreground")} />
       {label && <span className="text-sm text-muted-foreground">{label}</span>}
     </Motion.div>
   );

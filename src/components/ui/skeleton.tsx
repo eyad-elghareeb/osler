@@ -25,6 +25,7 @@ function Skeleton({
 }) {
   return (
     <div
+      aria-hidden
       data-slot="skeleton"
       data-variant={variant}
       className={cn(

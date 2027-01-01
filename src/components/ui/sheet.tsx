@@ -120,7 +120,7 @@ function SheetContent({
         {...props}
       >
         {children}
-        <SheetPrimitive.Close className="osler-sheet-close ring-offset-background focus-visible:ring-ring data-[state=open]:bg-secondary absolute top-3 end-3 flex size-6 items-center justify-center rounded-xs opacity-70 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-offset-2 focus:outline-hidden disabled:pointer-events-none">
+        <SheetPrimitive.Close className="osler-sheet-close ring-offset-background focus-visible:ring-ring data-[state=open]:bg-secondary absolute top-1.5 end-1.5 flex size-9 items-center justify-center rounded-xs opacity-70 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-offset-2 focus:outline-hidden disabled:pointer-events-none">
           <XIcon className="size-4" />
           <span className="sr-only">{t("common.close")}</span>
         </SheetPrimitive.Close>
