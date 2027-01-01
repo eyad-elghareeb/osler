@@ -126,5 +126,9 @@ it("checks decoded telemetry size and builds at most one presence upsert per env
   expect(handler).toContain("readJsonBody(request, TELEMETRY_BODY_MAX_BYTES)");
   expect(handler.match(/INSERT INTO analytics_presence/g)).toHaveLength(1);
   expect(handler).toContain('candidates.push({ item: null, cls: "ping" })');
-  expect(handler).toContain("const presenceWrites = touchPresence ? 1 : 0");
+  // One boolean decides the touch for the whole envelope: the single
+  // presence upsert above and its counter charge are the only two blocks
+  // gated on it, both built once after the event loop, never per ping.
+  expect(handler).toContain("const touchPresence = !presenceAtCap;");
+  expect(handler.match(/if \(touchPresence\) \{/g)).toHaveLength(2);
 });
