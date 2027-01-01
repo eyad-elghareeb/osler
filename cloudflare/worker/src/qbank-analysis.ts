@@ -106,7 +106,7 @@ export interface AnalysisCtx {
   ) => Promise<unknown>;
   /** Decrypts a stored user secret with the instance key. Supplied by the
    *  Worker so this module never touches key material directly. */
-  decryptField: (data: string | null | undefined, key?: string) => Promise<string | null>;
+  decryptField: (data: string | null | undefined, key?: string, context?: string) => Promise<string | null>;
   /** The cohort this request is for, and the instance default. A bank — and so
    *  a run — belongs to a cohort, and the analysis routes are scoped the same
    *  way the registry routes are. */
@@ -624,7 +624,7 @@ async function step(ctx: AnalysisCtx, runId: string): Promise<Response> {
   const db = questionBankDb(env, bank.db_binding);
   if (!db) return json({ error: `This Worker has no binding named ${bank.db_binding}` }, 400, origin, log);
 
-  const apiKey = state.encryptedKey ? await ctx.decryptField(state.encryptedKey, env.GEMINI_ENCRYPTION_KEY) : null;
+  const apiKey = state.encryptedKey ? await ctx.decryptField(state.encryptedKey, env.GEMINI_ENCRYPTION_KEY, "gemini-api-key") : null;
   if (!apiKey) return json({ error: "No Gemini API key saved on this account" }, 400, origin, log);
 
   // Resume point: the last question this run recorded, so a step never re-asks

@@ -19,7 +19,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
-import { readLocal, writeLocal } from "@/lib/osler/local";
+import { readLocal, removeLocal, writeLocal } from "@/lib/osler/local";
 import { getPluginsState, HOST_WIDGET_OPEN_EVENT, PLUGINS_CHANGED_EVENT } from "@plugins/_host/api";
 import { useEscapeLayer } from "@/lib/osler/escape-stack";
 import {
@@ -29,12 +29,44 @@ import {
 } from "@plugins/pomodoro/src/pomodoro";
 
 const PLUGIN_ID = "osler.pomodoro";
-const STATE_KEY = "osler-pomodoro-state-v1";
-const POS_KEY = "osler-pomodoro-pos-v1";
+// Account-scoped: on a shared device the next student must not inherit
+// (or continue) the previous student's timer or widget position. The
+// legacy unscoped keys are removed on sight, never read.
+const LEGACY_STATE_KEY = "osler-pomodoro-state-v1";
+const LEGACY_POS_KEY = "osler-pomodoro-pos-v1";
+
+function currentUserId(): string | null {
+  try {
+    const raw = readLocal("osler-cloud-session-v1");
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { user?: { id?: string } };
+    return parsed.user?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function stateKey(): string | null {
+  const userId = currentUserId();
+  return userId ? `${LEGACY_STATE_KEY}:${userId}` : null;
+}
+
+function posKey(): string | null {
+  const userId = currentUserId();
+  return userId ? `${LEGACY_POS_KEY}:${userId}` : null;
+}
+
+function writeState(next: PomodoroState): void {
+  const key = stateKey();
+  if (key) writeLocal(key, JSON.stringify(next));
+}
 
 function loadState(settings: PomodoroSettings): PomodoroState {
   try {
-    const raw = readLocal(STATE_KEY);
+    removeLocal(LEGACY_STATE_KEY);
+    removeLocal(LEGACY_POS_KEY);
+    const key = stateKey();
+    const raw = key ? readLocal(key) : null;
     if (!raw) return idleState(settings);
     return sanitizeState(JSON.parse(raw) as Partial<PomodoroState>, settings, Date.now());
   } catch {
@@ -51,7 +83,8 @@ export function PomodoroWidget() {
   const [now, setNow] = React.useState(() => Date.now());
   const [pos, setPos] = React.useState<{ x: number; y: number } | null>(() => {
     try {
-      const parsed = JSON.parse(readLocal(POS_KEY) ?? "null") as { x?: number; y?: number } | null;
+      const key = posKey();
+      const parsed = JSON.parse((key ? readLocal(key) : null) ?? "null") as { x?: number; y?: number } | null;
       return parsed && typeof parsed.x === "number" && Number.isFinite(parsed.x)
         && typeof parsed.y === "number" && Number.isFinite(parsed.y)
         ? { x: parsed.x, y: parsed.y }
@@ -76,6 +109,10 @@ export function PomodoroWidget() {
           if (cancelled) return;
           const install = plugins.installs.find((i) => i.pluginId === PLUGIN_ID && i.effectiveEnabled);
           if (!install) {
+            const key = stateKey();
+            if (key) removeLocal(key);
+            const pKey = posKey();
+            if (pKey) removeLocal(pKey);
             settingsRef.current = null;
             setSettings(null);
             setState(null);
@@ -93,7 +130,7 @@ export function PomodoroWidget() {
             setState((cur) => {
               if (!cur) return cur;
               const next = reconcileSettings(cur, prev, resolved, Date.now());
-              writeLocal(STATE_KEY, JSON.stringify(next));
+              writeState(next);
               return next;
             });
           }
@@ -140,7 +177,7 @@ export function PomodoroWidget() {
 
   const persist = React.useCallback((next: PomodoroState) => {
     setState(next);
-    writeLocal(STATE_KEY, JSON.stringify(next));
+    writeState(next);
   }, []);
 
   // Tick while running; settle against the clock so phase ends are
@@ -201,7 +238,8 @@ export function PomodoroWidget() {
     if (dragRef.current?.moved) {
       // Save the drag's last position, not `pos` from the render
       // before the final pointermove landed.
-      if (dragRef.current.last) writeLocal(POS_KEY, JSON.stringify(dragRef.current.last));
+      const key = posKey();
+      if (dragRef.current.last && key) writeLocal(key, JSON.stringify(dragRef.current.last));
       // pointerup fires before click, and the drag record is gone by
       // then: without this, letting go after a drag opened the panel.
       suppressClickUntilRef.current = Date.now() + 400;

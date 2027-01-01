@@ -209,3 +209,40 @@ export function validGatewayBaseUrl(raw: string): Verdict {
   const verdict = validWebhookUrl(raw);
   return verdict.ok ? verdict : { ok: false, reason: verdict.reason.replace("Webhook", "AI gateway") };
 }
+
+/* ── Per-host delivery limit ──────────────────────────────────────────
+ * Per-user buckets bound one account, but every account may point a
+ * webhook at the same third-party host: N accounts (or one account's
+ * 10 hooks x retries) could make the Worker hammer one victim host.
+ * This isolate-local window caps deliveries per host across ALL
+ * accounts and both dispatchers (plugin + admin). Approximate like
+ * rate-limit.ts (per isolate), generous for a real receiver: a busy
+ * n8n/Telegram relay sees a handful a minute, not sixty. A refused
+ * delivery is deferred by the caller, never dropped. */
+export const WEBHOOK_HOST_LIMIT_PER_MINUTE = 60;
+const webhookHostWindows = new Map<string, { count: number; expiresAt: number }>();
+
+export function webhookHostAllowed(hostname: string, at = Date.now()): boolean {
+  const host = hostname.toLowerCase().replace(/\.+$/, "");
+  if (!host) return false;
+  const current = webhookHostWindows.get(host);
+  if (!current || current.expiresAt <= at) {
+    // Bounded: hostnames are attacker-chosen, so the map must not grow
+    // for the isolate's life. Expired windows go first, then oldest.
+    if (webhookHostWindows.size >= 1024) {
+      for (const [key, value] of webhookHostWindows) {
+        if (value.expiresAt <= at) webhookHostWindows.delete(key);
+      }
+      while (webhookHostWindows.size >= 1024) {
+        const oldest = webhookHostWindows.keys().next().value;
+        if (oldest === undefined) break;
+        webhookHostWindows.delete(oldest);
+      }
+    }
+    webhookHostWindows.set(host, { count: 1, expiresAt: at + 60_000 });
+    return true;
+  }
+  if (current.count >= WEBHOOK_HOST_LIMIT_PER_MINUTE) return false;
+  current.count += 1;
+  return true;
+}

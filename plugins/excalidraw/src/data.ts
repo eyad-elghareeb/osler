@@ -135,7 +135,23 @@ export async function saveScene(
         }
       : null,
   };
-  meta.bytes = chunks.reduce((sum, c) => sum + c.bytes, 0) + encodedValueBytes(meta);
+  // Total the retained union (current + previous generation): the
+  // prev chunks stay stored for torn-write fallback and spend the
+  // same server quota, so the index must count them. Sizes come from
+  // this save's chunks and the previous meta's chunkBytes; a legacy
+  // meta without sizes estimates its prev share from its own total.
+  const retained = new Map<string, number>();
+  for (const chunk of chunks) retained.set(chunk.hash, chunk.bytes);
+  for (const hash of meta.prev?.chunks ?? []) {
+    if (retained.has(hash)) continue;
+    const known = previous?.chunkBytes?.[hash];
+    retained.set(hash, typeof known === "number"
+      ? known
+      : Math.ceil((previous?.bytes ?? 0) / Math.max(1, previous?.chunks.length ?? 1)));
+  }
+  meta.chunkBytes = Object.fromEntries(retained);
+  meta.bytes = [...retained.values()].reduce((sum, n) => sum + n, 0)
+    + encodedValueBytes(meta);
   await putPluginData(EXCALIDRAW_PLUGIN_ID, sceneMetaKey(noteId), meta);
 
   // Garbage-collect chunks neither generation references any more.

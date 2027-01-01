@@ -207,7 +207,7 @@ import {
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { diffPublishedBodies, recordContentEditEvent, listContentEditEvents } from "./content-edit-events";
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
-import { validGatewayBaseUrl, validWebhookUrl, webhookSubscribes } from "./webhook-url";
+import { validGatewayBaseUrl, validWebhookUrl, webhookHostAllowed, webhookSubscribes } from "./webhook-url";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
 import { fanOut, isPushEndpoint, parsePushPreferenceFlags, pushConfigured, pushCopy, queueAnnouncementPush, readPushConfigState, readPushTestState, upsertPushPreferences } from "./push";
@@ -1220,8 +1220,19 @@ async function dispatchWebhook(env: Env, event: string, payload: Record<string, 
     for (const hook of (hooks.results || [])) {
       if (!webhookSubscribes(hook.events, event)) continue;
       if (!validWebhookUrl(String(hook.url ?? "")).ok) continue;
+      // Same per-host cap as plugin deliveries, shared window: admin
+      // hooks are few, but an event storm must not hammer one receiver.
+      if (!webhookHostAllowed(new URL(String(hook.url)).hostname)) continue;
       const wBody = JSON.stringify({ event, payload, deliveredAt: now() });
-      const signature = hook.secret ? await hmac(wBody, hook.secret) : "";
+      // New rows store the secret context-encrypted; a legacy plaintext
+      // row decrypts to itself and keeps signing until re-created. A
+      // ciphertext from another context decrypts to null: sign nothing
+      // rather than sign with the ciphertext.
+      const hookSecret = !hook.secret ? null
+        : String(hook.secret).startsWith("enc2:")
+          ? await decryptField(String(hook.secret).slice(5), env.JWT_SECRET, "admin-webhook")
+          : String(hook.secret);
+      const signature = hookSecret ? await hmac(wBody, hookSecret) : "";
       const wHeaders: Record<string, string> = { "content-type": "application/json" };
       if (signature) wHeaders["x-osler-signature"] = signature;
       const doFire = async (attempt: number): Promise<void> => {
@@ -4651,7 +4662,7 @@ export default {
         // existing saved key — clearing is explicit via the DELETE endpoint.
         // COALESCE(?, gemini_api_key) keeps the stored key when the bound
         // value is NULL.
-        const storedKey = apiKey ? await encryptField(apiKey, env.GEMINI_ENCRYPTION_KEY) : null;
+        const storedKey = apiKey ? await encryptField(apiKey, env.GEMINI_ENCRYPTION_KEY, "gemini-api-key") : null;
         const hasKey = await saveAccountGeminiSettings(env.DB, session.user.id, { storedKey, model, maxWait, nowMs: now() });
         return json({ ok: true, hasKey }, 200, origin, log);
       }
@@ -4811,7 +4822,7 @@ export default {
           return json({ error: "Too many AI requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         }
         const row = await env.DB.prepare("SELECT gemini_api_key, gemini_model, gemini_max_wait FROM users WHERE id = ?").bind(session.user.id).first<any>();
-        const decryptedKey = row?.gemini_api_key ? await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY) : null;
+        const decryptedKey = row?.gemini_api_key ? await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY, "gemini-api-key") : null;
         const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         // Decisions grading is the one endpoint that no longer requires the
@@ -4946,7 +4957,7 @@ export default {
           return json({ error: "Unsupported Live model" }, 400, origin, log);
         }
         const row = await env.DB.prepare("SELECT gemini_api_key FROM users WHERE id = ?").bind(session.user.id).first<any>();
-        const decryptedKey = row?.gemini_api_key ? await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY) : null;
+        const decryptedKey = row?.gemini_api_key ? await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY, "gemini-api-key") : null;
         if (!decryptedKey) return json({ error: "No Gemini API key saved" }, 400, origin, log);
         const aiSettings = readAiSettings(await readConfigForRequest<Record<string, unknown>>(env));
         const voiceSettings = aiSettings.voice ?? DEFAULT_VOICE;

@@ -199,41 +199,51 @@ export async function verifyDummyPassword(password: string): Promise<void> {
   if (!dummyPasswordCredentials) dummyPasswordCredentials = await passwordHash("verify-dummy-password");
   await passwordMatches(password, dummyPasswordCredentials.salt, dummyPasswordCredentials.hash);
 }
-export async function deriveFieldKey(rawKey: string, salt: Uint8Array): Promise<CryptoKey> {
+export async function deriveFieldKey(rawKey: string, salt: Uint8Array, context?: string): Promise<CryptoKey> {
   const keyBytes = unb64url(rawKey);
   if (keyBytes.length < 32) throw new Error("GEMINI_ENCRYPTION_KEY must be at least 32 bytes (base64url)");
   const baseKey = await crypto.subtle.importKey("raw", keyBytes.slice(0, 32), "HKDF", false, ["deriveKey"]);
+  // Context separation (v2): the HKDF info names what the ciphertext is
+  // FOR, so a value encrypted as one kind of secret (a plugin setting,
+  // a Gemini key) cannot be transplanted into another column (a webhook
+  // signing secret) and decrypt there. v1 used one info for everything.
+  const info = context ? `osler-field-encryption-v2:${context}` : "osler-field-encryption-v1";
   return crypto.subtle.deriveKey(
-    { name: "HKDF", hash: "SHA-256", salt, info: encoder.encode("osler-field-encryption-v1") },
+    { name: "HKDF", hash: "SHA-256", salt, info: encoder.encode(info) },
     baseKey, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]
   );
 }
-export async function encryptField(plaintext: string, encryptionKey?: string): Promise<string> {
+export async function encryptField(plaintext: string, encryptionKey?: string, context?: string): Promise<string> {
   if (!encryptionKey) throw new Error("GEMINI_ENCRYPTION_KEY is required to encrypt sensitive fields");
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveFieldKey(encryptionKey, salt);
+  const key = await deriveFieldKey(encryptionKey, salt, context);
   const encoded = encoder.encode(plaintext);
   const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoded);
   const combined = new Uint8Array(1 + salt.length + iv.length + ciphertext.byteLength);
-  combined[0] = 1;
+  combined[0] = context ? 2 : 1;
   combined.set(salt, 1);
   combined.set(iv, 1 + salt.length);
   combined.set(new Uint8Array(ciphertext), 1 + salt.length + iv.length);
   return b64url(combined);
 }
-export async function decryptField(data: string | null | undefined, encryptionKey?: string): Promise<string | null> {
+export async function decryptField(data: string | null | undefined, encryptionKey?: string, context?: string): Promise<string | null> {
   if (!encryptionKey) return data ?? null;
   if (!data || typeof data !== "string") return data ?? null;
   let raw: Uint8Array;
   try { raw = unb64url(data); } catch { return data; }
   if (raw.length < 1 + 16 + 12 + 1) return data;
   const version = raw[0];
-  if (version !== 1) return data;
+  // v1 predates context separation and decrypts under the v1 info in
+  // any context (the migration path: rows re-encrypt as v2 on their
+  // next write). v2 only decrypts in the context it was written for;
+  // a caller naming no context gets null, never the plaintext.
+  if (version !== 1 && version !== 2) return data;
+  if (version === 2 && !context) return null;
   const salt = raw.slice(1, 1 + 16);
   const iv = raw.slice(1 + 16, 1 + 16 + 12);
   const ciphertext = raw.slice(1 + 16 + 12);
-  const key = await deriveFieldKey(encryptionKey, salt);
+  const key = await deriveFieldKey(encryptionKey, salt, version === 2 ? context : undefined);
   try {
     const decrypted = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
     return decoder.decode(decrypted);

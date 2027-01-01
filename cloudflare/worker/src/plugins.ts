@@ -32,7 +32,7 @@ import {
   type PluginPermission,
   type PluginPlatformSettings,
 } from "./plugin-platform";
-import { validWebhookUrl } from "./webhook-url";
+import { validWebhookUrl, webhookHostAllowed } from "./webhook-url";
 import { pluginSettings } from "./worker-plan";
 import { rateLimitUser } from "./rate-limit";
 import { kindRowPredicate } from "./sync-orchestrator";
@@ -634,7 +634,16 @@ async function deliverOne(env: Env, deliveryId: string): Promise<boolean> {
       .bind("subscription, permission or declared domain no longer allows this delivery", deliveryId).run();
     return false;
   }
-  const secret = await decryptField(row.secret_enc, env.JWT_SECRET);
+  // Per-host cap across accounts: defer (attempt un-spent, retry in a
+  // minute) rather than drop, so a busy shared receiver delays instead
+  // of losing deliveries, and a victim host is never hammered.
+  if (!webhookHostAllowed(new URL(String(row.webhook_url)).hostname, at)) {
+    await env.DB.prepare(
+      "UPDATE plugin_deliveries SET attempts = ?, next_at = ?, last_error = ? WHERE id = ? AND attempts = ? AND status IN ('pending', 'failed')",
+    ).bind(Number(row.attempts ?? 0), at + 60_000, "deferred: per-host webhook rate limit", deliveryId, claimedAttempts).run();
+    return false;
+  }
+  const secret = await decryptField(row.secret_enc, env.JWT_SECRET, "plugin-webhook");
   if (!secret || secret === row.secret_enc) {
     // Fail closed: never send unsigned, never sign with the ciphertext.
     await env.DB.prepare("UPDATE plugin_deliveries SET status = 'dead', last_error = ? WHERE id = ?")
@@ -1771,7 +1780,7 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
         delete stored[field.key];
       } else {
         stored[field.key] = field.type === "secret"
-          ? await encryptField(String(value), env.JWT_SECRET)
+          ? await encryptField(String(value), env.JWT_SECRET, "plugin-setting")
           : value;
       }
     }
@@ -2038,7 +2047,7 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
        SELECT ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?
         WHERE (SELECT COUNT(*) FROM plugin_webhooks WHERE install_id = ? AND user_id = ?) < ${MAX_WEBHOOKS_PER_INSTALL}`,
     ).bind(webhookId, row.id, userId, pluginId, webhookUrl, JSON.stringify(events),
-      await encryptField(secret, env.JWT_SECRET), at, at, row.id, userId).run();
+      await encryptField(secret, env.JWT_SECRET, "plugin-webhook"), at, at, row.id, userId).run();
     if (Number(inserted.meta?.changes ?? 0) === 0) {
       return json({ error: "Too many webhooks for this plugin", code: "webhook_limit" }, 429, origin, log);
     }

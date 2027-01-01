@@ -249,6 +249,17 @@ allowed and ignored by the Worker. Full field rules are in
   on a declared domain (subdomains count). Exception: a plugin declaring
   **no** domains (the official Webhooks plugin) lets the student point
   webhooks at their own service — deliberate, student-chosen.
+  Delivery is additionally capped per destination host across all
+  accounts (60/min per isolate, shared with admin webhooks): excess
+  plugin deliveries defer a minute with their attempt un-spent, so a
+  shared receiver delays instead of losing events and one host cannot
+  be hammered by many accounts pointing at it. Webhook signing secrets
+  and secret settings are encrypted at rest with context-separated
+  keys (a ciphertext written for one purpose does not decrypt as
+  another); the root key is still `JWT_SECRET`, so rotating it makes
+  stored plugin secrets undecryptable (webhook delivery then fails
+  closed) — a dedicated field-encryption secret with re-encryption is
+  the remaining migration.
 - `storageQuotaBytes`: 0–1 MiB, default 256 KiB (`plugin.data` total).
 - `contributes.actions` ≤50 (context-menu ≤3), `pages` ≤20 (blocks ≤50,
   navigation ≤1), `settings` ≤50 (stored values ≤32 KiB total; labels

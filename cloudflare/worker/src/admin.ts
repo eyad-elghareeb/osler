@@ -31,7 +31,7 @@ import { batchBackupKey, planUndo, type BatchItemFacts, undoCategories } from ".
 import { DRY_RUN_ITEM_LIMIT, dryRunContent, dryRunVerdict, stagedRelative, type StagedFacts } from "./content-pipeline";
 import { contentServeDecision } from "./content-serve";
 import { validateContent } from "./content-validation";
-import { decryptField, hmac, id, now, parseBooleanFlag, parseContentLanguage, parseExpectedUpdatedAt, parseIntParam, parseOptionalEnum, passwordHash, safeDecodePathSegment } from "./core";
+import { decryptField, encryptField, hmac, id, now, parseBooleanFlag, parseContentLanguage, parseExpectedUpdatedAt, parseIntParam, parseOptionalEnum, passwordHash, safeDecodePathSegment } from "./core";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { telemetryDb } from "./d1";
 import { emailProviderName, emailProviderReady, sendEmail, testEmail } from "./email";
@@ -5260,11 +5260,17 @@ function parseAuditDetail(raw: unknown): unknown {
       if (enabled === null) return json({ error: "enabled must be a boolean" }, 400, origin, log);
       if (typeof body.secret === "string" && !body.secret.trim()) return json({ error: "secret must not be blank" }, 400, origin, log);
       const eventsJson = JSON.stringify(eventsList);
+      // Encrypted at rest like plugin webhook secrets (context-separated);
+      // the dispatcher still accepts a legacy plaintext row so hooks
+      // saved before this keep firing until re-created.
+      const storedSecret = body.secret
+        ? `enc2:${await encryptField(String(body.secret), env.JWT_SECRET, "admin-webhook")}`
+        : null;
       const webhookMinted = await insertUnlessDeleting((guard) => env.DB.prepare(
         `INSERT INTO webhooks (id, url, events, secret, enabled, created_by, created_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
       ).bind(...(guard
-        ? [id(), body.url, eventsJson, body.secret || null, enabled ? 1 : 0, session.user.id, now(), session.user.id]
-        : [id(), body.url, eventsJson, body.secret || null, enabled ? 1 : 0, session.user.id, now()])).run());
+        ? [id(), body.url, eventsJson, storedSecret, enabled ? 1 : 0, session.user.id, now(), session.user.id]
+        : [id(), body.url, eventsJson, storedSecret, enabled ? 1 : 0, session.user.id, now()])).run());
       if (!webhookMinted) return forbidden();
       await auditLog(env, session.user.id, "create_webhook", null, { url: body.url, events: eventsJson, enabled }, log);
       return json({ ok: true }, 201, origin, log);

@@ -14,6 +14,8 @@
  * session starts from a clean calculator memory.
  */
 
+import { readLocal } from "@/lib/osler/local";
+
 export const CALCULATOR_PLUGIN_ID = "osler.calculator";
 // Content-hashed filenames (first 12 hex of the file's SHA-256):
 // /assets/* is cached for a day fresh plus a week stale-while-
@@ -153,17 +155,45 @@ async function firmwareTx<T>(
   }
 }
 
+/** The signed-in account this device copy belongs to (same session
+ *  record the install snapshot binds to). */
+function currentUserId(): string | null {
+  try {
+    const raw = readLocal("osler-cloud-session-v1");
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { user?: { id?: string } };
+    return parsed.user?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+interface StoredFirmware {
+  userId: string | null;
+  bytes: Uint8Array;
+}
+
 export async function loadStoredFirmware(): Promise<Uint8Array | null> {
   try {
-    const value = await firmwareTx<Uint8Array | undefined>("readonly", (s) => s.get(FIRMWARE_KEY));
-    return value instanceof Uint8Array ? value : null;
+    const value = await firmwareTx<StoredFirmware | Uint8Array | undefined>(
+      "readonly", (s) => s.get(FIRMWARE_KEY),
+    );
+    // Account-bound like the Upsilon package and the install snapshot:
+    // a ROM one student loaded on a shared device is not handed to the
+    // next account. A legacy unbound record (raw bytes, pre-binding)
+    // cannot prove whose it is, so it is not handed to anyone — the
+    // owner re-loads the file once in settings.
+    if (!value || value instanceof Uint8Array) return null;
+    if (!value.userId || value.userId !== currentUserId()) return null;
+    return value.bytes instanceof Uint8Array ? value.bytes : null;
   } catch {
     return null;
   }
 }
 
 export async function storeFirmware(bytes: Uint8Array): Promise<void> {
-  await firmwareTx("readwrite", (s) => s.put(bytes, FIRMWARE_KEY));
+  const record: StoredFirmware = { userId: currentUserId(), bytes };
+  await firmwareTx("readwrite", (s) => s.put(record, FIRMWARE_KEY));
 }
 
 export async function clearStoredFirmware(): Promise<boolean> {

@@ -67,8 +67,14 @@ export interface SceneMeta {
   /** Hash of the whole element list (change detection + integrity). */
   hash: string;
   elements: number;
-  /** Stored bytes this page occupies (chunks + meta, encoded). */
+  /** Stored bytes this page occupies: BOTH generations' chunks (the
+   *  previous generation is retained for torn-write fallback, so it
+   *  spends quota too) + meta, encoded. Counting only the current
+   *  generation undercounted the quota index by up to half. */
   bytes: number;
+  /** Encoded size per retained chunk hash (current + prev union), so
+   *  the next save can total the union exactly. Absent on old metas. */
+  chunkBytes?: Record<string, number>;
   viewBackgroundColor: string;
   updatedAt: number;
   /** Previous complete generation, for torn-write fallback. */
@@ -336,10 +342,20 @@ export function parseSceneMeta(raw: unknown): SceneMeta | null {
   const prevChunks = prevRaw && Array.isArray(prevRaw.chunks)
     ? prevRaw.chunks.filter((c): c is string => typeof c === "string" && /^[0-9a-f]{16}$/.test(c))
     : [];
+  const chunkBytes: Record<string, number> = {};
+  if (isRecord(raw.chunkBytes)) {
+    for (const [hash, size] of Object.entries(raw.chunkBytes).slice(0, 128)) {
+      if (/^[0-9a-f]{16}$/.test(hash) && typeof size === "number"
+        && Number.isFinite(size) && size >= 0) {
+        chunkBytes[hash] = Math.min(Math.round(size), SCENE_QUOTA_BYTES);
+      }
+    }
+  }
   return {
     v: 1,
     gen: Math.max(0, Math.round(finite(raw.gen, 0, 1_000_000))),
     chunks,
+    chunkBytes,
     hash: raw.hash,
     elements: Math.max(0, Math.round(finite(raw.elements, 0, SCENE_MAX_ELEMENTS))),
     bytes: Math.max(0, Math.round(finite(raw.bytes, 0, SCENE_QUOTA_BYTES))),
