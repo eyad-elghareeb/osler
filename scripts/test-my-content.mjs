@@ -1,0 +1,162 @@
+#!/usr/bin/env node
+/**
+ * My Content model — `npm run test:my-content`.
+ *
+ * CLAIM: runs: the bundled plugins/my-content/src/model.ts validation,
+ * sanitisation, export round-trip, SRS due logic and native-content
+ * conversion for the inputs asserted below (including malicious import
+ * fixtures: prototype pollution, remote/SVG/mismatched images, HTML).
+ */
+const CLAIM = "runs: the bundled my-content model.ts validation, sanitisation, export round-trip, SRS due logic and native-content conversion for the inputs asserted below";
+import { runNpx } from "./lib/npx.mjs";
+import { createRequire } from "node:module";
+
+const OUT = "out/.my-content-model.cjs";
+runNpx([
+  "esbuild", "plugins/my-content/src/model.ts", "--bundle", "--platform=node",
+  "--format=cjs", `--outfile=${OUT}`, "--log-level=error",
+  "--alias:@/lib/osler/markdown-sanitize=./src/lib/osler/markdown-sanitize.ts",
+]);
+const M = createRequire(import.meta.url)(`../${OUT}`);
+
+const failures = [];
+const eq = (actual, expected, label) => {
+  if (actual !== expected) failures.push(`${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+};
+const ok = (cond, label) => { if (!cond) failures.push(label); };
+
+// 1x1 transparent PNG.
+const PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+const pngDataUrl = `data:image/png;base64,${PNG_B64}`;
+
+/* ── Happy path: every question type + article validates ─────────────── */
+const doc = {
+  format: "osler-my-content",
+  version: 1,
+  folders: [{ name: "Cardiology" }],
+  questions: [
+    {
+      type: "mcq", title: "MI marker", stem: "Most specific marker?",
+      options: ["CK-MB", "Troponin I", "Myoglobin"], correct: 1,
+      explanation: "Troponin.", folder: "Cardiology", tags: ["cardio", "Cardio"],
+      difficulty: 3, images: [{ data: pngDataUrl, alt: "ECG" }],
+    },
+    {
+      type: "multi", stem: "Pick two", options: ["a", "b", "c"], correct: [0, 2],
+      scoring: "partial",
+    },
+    {
+      type: "written", prompt: "Discuss shock", modelAnswer: "Types…",
+      rubric: [{ criterion: "Types", points: 2 }, "Management"],
+    },
+    {
+      type: "emq", theme: "Chest pain", instruction: "Choose one",
+      options: ["MI", "PE", "GERD", "Pneumothorax"],
+      stems: [
+        { stem: "Crushing pain", correct: 0 },
+        { stem: "Pleuritic + tachycardia", correct: 1 },
+      ],
+    },
+    {
+      type: "passage", passage: "A 60-year-old man…",
+      questions: [
+        { stem: "Diagnosis?", options: ["A", "B"], correct: 0 },
+        { stem: "Next steps?", options: ["A", "B", "C"], correct: [0, 2] },
+      ],
+    },
+  ],
+  articles: [{ title: "Notes", body: "# Shock\n\nText.", folder: "New Folder" }],
+};
+const verdict = M.validateImport(doc, 1000);
+ok(verdict.ok, `valid import refused: ${verdict.errors.join("; ")}`);
+eq(verdict.items.length, 6, "item count");
+eq(verdict.folders.length, 2, "unknown folder name created");
+eq(verdict.items[0].tags.length, 1, "tags deduped case-insensitively");
+eq(verdict.items[0].images[0].mime, "image/png", "image mime sniffed");
+ok(verdict.items.every((i) => i.id === ""), "imported ids are blank for regeneration");
+
+/* ── Malicious / invalid imports are refused atomically ──────────────── */
+const bad = (mutate, label) => {
+  const copy = JSON.parse(JSON.stringify(doc));
+  mutate(copy);
+  const v = M.validateImport(copy, 1000);
+  ok(!v.ok && v.errors.length > 0, `${label} must be refused`);
+};
+bad((d) => { d.questions[0].correct = 9; }, "correct out of range");
+bad((d) => { d.questions[0].correct = [0, 1]; }, "mcq with two correct");
+bad((d) => { d.questions[0].options = ["only"]; }, "one option");
+bad((d) => { d.questions[0].type = "flashcard"; }, "unknown type");
+bad((d) => { d.questions[0].images = [{ data: "https://evil.example/x.png" }]; }, "remote image");
+bad((d) => { d.questions[0].images = [{ data: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=" }]; }, "SVG image");
+bad((d) => { d.questions[0].images = [{ data: `data:image/jpeg;base64,${PNG_B64}` }]; }, "mime/bytes mismatch");
+bad((d) => { d.questions = Array.from({ length: M.CAPS.importItems + 1 }, () => d.questions[0]); }, "item cap");
+bad((d) => { d.format = "something-else"; }, "wrong format");
+bad((d) => { d.version = 2; }, "wrong version");
+const proto = JSON.parse('{"questions":[{"stem":"x","options":["a","b"],"correct":0,"__proto__":{"polluted":true}}]}');
+ok(!M.validateImport(proto, 1000).ok, "__proto__ field refused");
+eq({}.polluted, undefined, "prototype not polluted");
+ok(!M.validateImport(null).ok, "null refused");
+ok(!M.validateImport({}).ok, "empty object refused");
+
+/* ── Text sanitisation ───────────────────────────────────────────────── */
+const dirty = M.validateImport({
+  questions: [{
+    stem: 'Hi <script>alert(1)</script> ![x](https://evil.example/a.png) [click](https://evil.example) [bad](javascript:alert(1)) \u202Ertl',
+    options: ["<b>a</b>", "b"], correct: 0,
+  }],
+}, 1000);
+ok(dirty.ok, `dirty-but-valid import refused: ${dirty.errors.join("; ")}`);
+const stem = dirty.items[0].stem;
+ok(!stem.includes("<script") && !stem.includes("evil.example") && !stem.includes("javascript:"), `stem sanitised: ${stem}`);
+ok(!stem.includes("\u202E"), "bidi override stripped");
+eq(dirty.items[0].options[0], "a", "option HTML stripped");
+
+/* ── Export strips ids and round-trips ───────────────────────────────── */
+const folders = [{ id: "folder-1", name: "Cardiology", createdAt: 1, updatedAt: 1 }];
+const stored = verdict.items.map((item, i) => ({
+  ...item,
+  id: `item-${i}`,
+  folderId: item.folderId === "Cardiology" ? "folder-1" : null,
+  images: item.images.map((img, j) => ({ id: `img-${i}-${j}`, alt: img.alt, mime: img.mime, bytes: img.bytes })),
+  explanationImages: [],
+  subs: item.subs?.map((s, j) => ({ ...s, id: `sub-${j}`, images: [] })),
+}));
+const exported = M.exportDocument(folders, stored, () => pngDataUrl);
+const exportedJson = JSON.stringify(exported);
+ok(!exportedJson.includes("item-0") && !exportedJson.includes("folder-1") && !exportedJson.includes("img-0"),
+  "export contains no internal ids");
+const roundTrip = M.validateImport(JSON.parse(exportedJson), 2000);
+ok(roundTrip.ok, `export does not round-trip: ${roundTrip.errors.join("; ")}`);
+eq(roundTrip.items.length, 6, "round-trip item count");
+
+/* ── Native content conversion ───────────────────────────────────────── */
+const content = M.itemsToContent(stored, folders, () => pngDataUrl, "My Content");
+eq(content.type, "mixed", "content type");
+eq(content.questions.length, 2, "mcq+multi questions");
+eq(content.prompts.length, 1, "written prompt");
+eq(content.emqs.length, 1, "emq set");
+eq(content.passages.length, 1, "passage");
+eq(content.emqs[0].stems[0].id, "item-3:sub-0", "emq stem pool id");
+eq(content.questions[0].chapter, "Cardiology", "folder becomes chapter");
+ok(!("tags" in content.questions[0]) || !content.questions[0].tags?.length,
+  "tags never stamped on pool content (progress sync privacy)");
+eq(M.poolIdsOf(stored[3]).join(","), "item-3:sub-0,item-3:sub-1", "poolIdsOf emq");
+eq(M.poolIdsOf(stored[0]).join(","), "item-0", "poolIdsOf mcq");
+
+/* ── SRS due logic ───────────────────────────────────────────────────── */
+const now = 10 * 24 * 60 * 60 * 1000;
+ok(M.isDue(null, now), "new question due");
+ok(M.isDue({ attempts: 1, correct: false, timestamp: now }, now), "wrong due now");
+ok(M.isDue({ attempts: 3, correct: true, flagged: true, timestamp: now }, now), "flagged due now");
+ok(!M.isDue({ attempts: 1, correct: true, correctCount: 1, timestamp: now }, now), "just-correct not due");
+ok(M.isDue({ attempts: 1, correct: true, correctCount: 1, timestamp: now - 2 * 86400000 }, now),
+  "correct 2 days ago due (1-day interval)");
+ok(!M.isDue({ attempts: 9, correct: true, correctCount: 9, timestamp: now - 30 * 86400000 }, now),
+  "long correct run stretches interval");
+
+if (failures.length) {
+  console.error(`test-my-content: ${failures.length} failure(s)`);
+  for (const f of failures) console.error(`  - ${f}`);
+  process.exit(1);
+}
+console.log(`test-my-content: ok (${CLAIM})`);

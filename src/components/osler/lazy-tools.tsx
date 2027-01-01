@@ -192,6 +192,11 @@ export const SpotlightBar = withChunkBoundary(dynamic(
   { ssr: false, loading: nullFallback },
 ));
 
+export const MyContentPage = withChunkBoundary(dynamic(
+  () => resilientImport(() => import("@plugins/my-content/src/page").then((m) => ({ default: m.MyContentPage }))),
+  { ssr: false, loading: spinnerFallback },
+));
+
 /**
  * Pin every student-facing dynamic surface's chunk into the SW static cache.
  *

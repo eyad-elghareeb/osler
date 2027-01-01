@@ -1,0 +1,356 @@
+/**
+ * My Content storage — a dedicated IndexedDB database on this device.
+ *
+ * Deliberately NOT the main Osler database (its hydration loads every
+ * store into memory; image blobs must never ride that) and NOT
+ * plugin.data (server-side, per account, 64 KiB per value / 1 MiB total).
+ * Content here is local-only and shared on the device across accounts —
+ * the student's explicit choice, disclosed at consent. It never syncs;
+ * JSON export is the backup. Uninstalling deletes this database.
+ *
+ * Connection/transaction handling follows src/lib/osler/idb-cache.ts:
+ * writes settle on transaction completion (not request success, which a
+ * quota abort can still follow), aborts reject, versionchange/close drop
+ * the cached handle, and a VersionError from a stale tab reopens without
+ * a version instead of dying.
+ */
+
+import { readLocal, removeLocal, writeLocal } from "@/lib/osler/local";
+import {
+  CAPS, MY_CONTENT_CHANGED_EVENT, itemBytes,
+  type MyFolder, type MyItem,
+} from "./model";
+
+export const MY_CONTENT_DB = "osler-my-content";
+const DB_VERSION = 1;
+const ENABLED_FLAG_KEY = "osler-my-content-enabled-v1";
+
+export class MyContentQuotaError extends Error {
+  readonly code = "my_content_quota";
+  constructor(message = "My Content storage limit reached") {
+    super(message);
+    this.name = "MyContentQuotaError";
+  }
+}
+
+export function newId(prefix: string): string {
+  const uuid = typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  return `${prefix}-${uuid}`;
+}
+
+/** Device-level record of the last known install state, so search rows
+ *  vanish after disable/uninstall even when the plugins state cannot be
+ *  fetched (offline). The server state wins whenever it is known. */
+export function setMyContentEnabledFlag(enabled: boolean | null): void {
+  if (enabled === null) removeLocal(ENABLED_FLAG_KEY);
+  else writeLocal(ENABLED_FLAG_KEY, enabled ? "1" : "0");
+}
+
+export function myContentEnabledFlag(): boolean | null {
+  const raw = readLocal(ENABLED_FLAG_KEY);
+  return raw === "1" ? true : raw === "0" ? false : null;
+}
+
+function dispatchChanged(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(MY_CONTENT_CHANGED_EVENT));
+  }
+}
+
+let dbInstance: IDBDatabase | null = null;
+let dbReady: Promise<IDBDatabase> | null = null;
+
+function hookConnection(db: IDBDatabase): IDBDatabase {
+  dbInstance = db;
+  db.onversionchange = () => {
+    if (dbInstance === db) dbInstance = null;
+    dbReady = null;
+    try { db.close(); } catch { /* already closed */ }
+  };
+  db.onclose = () => {
+    if (dbInstance === db) dbInstance = null;
+    dbReady = null;
+  };
+  return db;
+}
+
+function openDb(): Promise<IDBDatabase> {
+  if (dbInstance) return Promise.resolve(dbInstance);
+  if (dbReady) return dbReady;
+  dbReady = new Promise<IDBDatabase>((resolve, reject) => {
+    if (typeof window === "undefined" || !("indexedDB" in window)) {
+      dbReady = null;
+      reject(new Error("IndexedDB is not available"));
+      return;
+    }
+    const fail = (error: unknown) => {
+      dbReady = null;
+      reject(error instanceof Error ? error : new Error(String(error)));
+    };
+    const req = indexedDB.open(MY_CONTENT_DB, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains("items")) db.createObjectStore("items", { keyPath: "id" });
+      if (!db.objectStoreNames.contains("folders")) db.createObjectStore("folders", { keyPath: "id" });
+      if (!db.objectStoreNames.contains("images")) db.createObjectStore("images", { keyPath: "id" });
+      if (!db.objectStoreNames.contains("meta")) db.createObjectStore("meta", { keyPath: "key" });
+    };
+    req.onsuccess = () => resolve(hookConnection(req.result));
+    // An upgrade blocked by another tab must surface, not hang forever.
+    req.onblocked = () => fail(new Error("My Content database is blocked by another tab"));
+    req.onerror = () => {
+      if (req.error?.name === "VersionError") {
+        // A newer bundle upgraded the database; reopen versionless.
+        try {
+          const retry = indexedDB.open(MY_CONTENT_DB);
+          retry.onsuccess = () => resolve(hookConnection(retry.result));
+          retry.onerror = () => fail(retry.error);
+          retry.onblocked = () => fail(new Error("My Content database is blocked by another tab"));
+          return;
+        } catch (error) {
+          fail(error);
+          return;
+        }
+      }
+      fail(req.error);
+    };
+  });
+  return dbReady;
+}
+
+function request<T>(req: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+/**
+ * Run one transaction and settle on its completion. `run` may only await
+ * IndexedDB requests (awaiting anything else lets the transaction
+ * auto-commit underneath it).
+ */
+async function transact<T>(
+  stores: string[],
+  mode: IDBTransactionMode,
+  run: (tx: IDBTransaction) => Promise<T>,
+): Promise<T> {
+  const db = await openDb();
+  return new Promise<T>((resolve, reject) => {
+    const tx = db.transaction(stores, mode);
+    let result: T;
+    let settled = false;
+    const fail = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      const name = (error as { name?: string } | null)?.name;
+      reject(name === "QuotaExceededError"
+        ? new MyContentQuotaError("This device refused the write: storage quota exceeded")
+        : error instanceof Error ? error : new Error(String(error)));
+    };
+    tx.oncomplete = () => {
+      if (!settled) { settled = true; resolve(result); }
+    };
+    tx.onerror = () => fail(tx.error);
+    // Quota aborts arrive without a request error; without this the
+    // promise would never settle and the write would hang silently.
+    tx.onabort = () => fail(tx.error ?? new DOMException("Transaction aborted", "AbortError"));
+    run(tx).then(
+      (value) => { result = value; },
+      (error) => {
+        try { tx.abort(); } catch { /* already finished */ }
+        fail(error);
+      },
+    );
+  });
+}
+
+interface MetaRecord { key: string; bytes: number; generation: number }
+
+async function readMeta(tx: IDBTransaction): Promise<MetaRecord> {
+  const meta = await request(tx.objectStore("meta").get("usage")) as MetaRecord | undefined;
+  return meta ?? { key: "usage", bytes: 0, generation: 0 };
+}
+
+export interface MyContentLibrary {
+  items: MyItem[];
+  folders: MyFolder[];
+  usageBytes: number;
+  generation: number;
+}
+
+export async function listMyContent(): Promise<MyContentLibrary> {
+  return transact(["items", "folders", "meta"], "readonly", async (tx) => {
+    const [items, folders, meta] = await Promise.all([
+      request(tx.objectStore("items").getAll()) as Promise<MyItem[]>,
+      request(tx.objectStore("folders").getAll()) as Promise<MyFolder[]>,
+      readMeta(tx),
+    ]);
+    items.sort((a, b) => b.updatedAt - a.updatedAt);
+    folders.sort((a, b) => a.name.localeCompare(b.name));
+    return { items, folders, usageBytes: meta.bytes, generation: meta.generation };
+  });
+}
+
+export interface MyContentStats { questions: number; articles: number; folders: number; bytes: number }
+
+export async function myContentStats(): Promise<MyContentStats> {
+  const { items, folders, usageBytes } = await listMyContent();
+  return {
+    questions: items.filter((i) => i.kind === "question").length,
+    articles: items.filter((i) => i.kind === "article").length,
+    folders: folders.length,
+    bytes: usageBytes,
+  };
+}
+
+function imageIdsOf(item: MyItem): string[] {
+  return [
+    ...item.images.map((i) => i.id),
+    ...item.explanationImages.map((i) => i.id),
+    ...(item.subs ?? []).flatMap((s) => s.images.map((i) => i.id)),
+  ];
+}
+
+/** Insert or replace one item with its image blobs, atomically. Image
+ *  blobs not in `blobs` are kept as already stored; stored images the new
+ *  item no longer references are deleted in the same transaction. */
+export async function putMyItem(item: MyItem, blobs: Map<string, Blob>): Promise<void> {
+  await transact(["items", "images", "meta"], "readwrite", async (tx) => {
+    const items = tx.objectStore("items");
+    const images = tx.objectStore("images");
+    const previous = await request(items.get(item.id)) as MyItem | undefined;
+    const meta = await readMeta(tx);
+    const nextBytes = meta.bytes - (previous ? itemBytes(previous) : 0) + itemBytes(item);
+    if (nextBytes > CAPS.libraryBytes) {
+      throw new MyContentQuotaError(
+        `My Content is limited to ${Math.round(CAPS.libraryBytes / 1024 / 1024)} MB on this device`,
+      );
+    }
+    const keep = new Set(imageIdsOf(item));
+    for (const oldId of previous ? imageIdsOf(previous) : []) {
+      if (!keep.has(oldId)) images.delete(oldId);
+    }
+    for (const [id, blob] of blobs) {
+      if (keep.has(id)) images.put({ id, blob, mime: blob.type, bytes: blob.size });
+    }
+    items.put(item);
+    tx.objectStore("meta").put({ ...meta, bytes: Math.max(0, nextBytes), generation: meta.generation + 1 });
+  });
+  dispatchChanged();
+}
+
+export async function deleteMyItem(id: string): Promise<void> {
+  await transact(["items", "images", "meta"], "readwrite", async (tx) => {
+    const items = tx.objectStore("items");
+    const previous = await request(items.get(id)) as MyItem | undefined;
+    if (!previous) return;
+    const meta = await readMeta(tx);
+    for (const imageId of imageIdsOf(previous)) tx.objectStore("images").delete(imageId);
+    items.delete(id);
+    tx.objectStore("meta").put({
+      ...meta,
+      bytes: Math.max(0, meta.bytes - itemBytes(previous)),
+      generation: meta.generation + 1,
+    });
+  });
+  dispatchChanged();
+}
+
+export async function putMyFolder(folder: MyFolder): Promise<void> {
+  await transact(["folders", "meta"], "readwrite", async (tx) => {
+    const meta = await readMeta(tx);
+    tx.objectStore("folders").put(folder);
+    tx.objectStore("meta").put({ ...meta, generation: meta.generation + 1 });
+  });
+  dispatchChanged();
+}
+
+/** Delete a folder; its items become unfiled in the same transaction. */
+export async function deleteMyFolder(id: string): Promise<void> {
+  await transact(["folders", "items", "meta"], "readwrite", async (tx) => {
+    const meta = await readMeta(tx);
+    const items = await request(tx.objectStore("items").getAll()) as MyItem[];
+    for (const item of items) {
+      if (item.folderId === id) tx.objectStore("items").put({ ...item, folderId: null });
+    }
+    tx.objectStore("folders").delete(id);
+    tx.objectStore("meta").put({ ...meta, generation: meta.generation + 1 });
+  });
+  dispatchChanged();
+}
+
+/**
+ * Atomic import: every folder, item and image blob lands in one
+ * transaction, or none does. Byte accounting is checked against the
+ * library soft cap inside the same transaction, so a concurrent tab
+ * cannot race two imports past the cap.
+ */
+export async function importMyContent(
+  folders: MyFolder[],
+  items: MyItem[],
+  blobs: Map<string, Blob>,
+): Promise<void> {
+  await transact(["items", "folders", "images", "meta"], "readwrite", async (tx) => {
+    const meta = await readMeta(tx);
+    const added = items.reduce((sum, item) => sum + itemBytes(item), 0);
+    if (meta.bytes + added > CAPS.libraryBytes) {
+      throw new MyContentQuotaError(
+        `This import would pass the ${Math.round(CAPS.libraryBytes / 1024 / 1024)} MB My Content limit on this device`,
+      );
+    }
+    for (const folder of folders) tx.objectStore("folders").put(folder);
+    for (const item of items) tx.objectStore("items").put(item);
+    for (const [id, blob] of blobs) {
+      tx.objectStore("images").put({ id, blob, mime: blob.type, bytes: blob.size });
+    }
+    tx.objectStore("meta").put({
+      ...meta, bytes: meta.bytes + added, generation: meta.generation + 1,
+    });
+  });
+  dispatchChanged();
+}
+
+export async function myImageBlob(id: string): Promise<Blob | null> {
+  const record = await transact(["images"], "readonly", async (tx) =>
+    request(tx.objectStore("images").get(id)) as Promise<{ blob: Blob } | undefined>);
+  return record?.blob ?? null;
+}
+
+export async function myImageBlobs(ids: string[]): Promise<Map<string, Blob>> {
+  const out = new Map<string, Blob>();
+  if (ids.length === 0) return out;
+  await transact(["images"], "readonly", async (tx) => {
+    const store = tx.objectStore("images");
+    await Promise.all(ids.map(async (id) => {
+      const record = await request(store.get(id)) as { blob: Blob } | undefined;
+      if (record?.blob) out.set(id, record.blob);
+    }));
+  });
+  return out;
+}
+
+/**
+ * Delete the whole database (uninstall / reset-all-local-data).
+ * Returns false when another tab blocks the deletion, so the caller can
+ * say so honestly instead of claiming the data is gone.
+ */
+export function purgeMyContent(): Promise<boolean> {
+  const stale = dbInstance;
+  dbInstance = null;
+  dbReady = null;
+  try { stale?.close(); } catch { /* already closed */ }
+  setMyContentEnabledFlag(false);
+  return new Promise((resolve) => {
+    if (typeof window === "undefined" || !("indexedDB" in window)) {
+      resolve(true);
+      return;
+    }
+    const req = indexedDB.deleteDatabase(MY_CONTENT_DB);
+    req.onsuccess = () => { dispatchChanged(); resolve(true); };
+    req.onerror = () => resolve(false);
+    req.onblocked = () => resolve(false);
+  });
+}

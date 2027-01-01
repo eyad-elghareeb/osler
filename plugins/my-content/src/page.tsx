@@ -1,0 +1,977 @@
+"use client";
+
+/**
+ * My Content page — the host-rendered surface of the official
+ * `osler.my-content` plugin (off by default, free). A separate section
+ * for the student's own questions and articles: they are never merged
+ * into the native QBank/Library lists, they live only in this device's
+ * IndexedDB (shared between accounts here, never synced), questions run
+ * in the native QBank player/core, and JSON export is the backup.
+ * Uninstalling deletes the local database after a warning.
+ */
+
+import * as React from "react";
+import {
+  BookOpen, Download, FolderPlus, HardDrive, ListChecks, Loader2, Pencil,
+  Play, Plus, Trash2, Upload, X,
+} from "lucide-react";
+import { useI18n } from "@/components/osler/i18n-provider";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { EmptyState, PageHeader } from "@/components/osler/ui-primitives";
+import { MarkdownContent } from "@/components/osler/qbank/markdown-content";
+import { useToast } from "@/hooks/use-toast";
+import { haptic } from "@/lib/osler/native";
+import { downloadBlob } from "@/lib/osler/download";
+import { useOslerRouter } from "@/lib/osler/navigation";
+import { storage } from "@/lib/osler/storage";
+import { cn } from "@/lib/utils";
+import {
+  CAPS, MY_CONTENT_SOURCE_UID, exportDocument, isDue, poolIdsOf, validateImport, validateItem,
+  type MyFolder, type MyImageRef, type MyItem, type MyQuestionType, type PendingItem,
+} from "./model";
+import {
+  MyContentQuotaError, deleteMyFolder, deleteMyItem, importMyContent, listMyContent,
+  myImageBlobs, newId, putMyFolder, putMyItem, setMyContentEnabledFlag,
+  type MyContentLibrary,
+} from "./db";
+import { blobToDataUrl, storePendingImage, storePickedImage } from "./images";
+
+/** Export the whole library as a JSON download. Also offered from the
+ *  uninstall warning, so the backup path is one tap before deletion. */
+export async function exportMyContentFile(): Promise<number> {
+  const { items, folders } = await listMyContent();
+  const imageIds = items.flatMap((item) => [
+    ...item.images, ...item.explanationImages,
+    ...(item.subs ?? []).flatMap((s) => s.images),
+  ].map((i) => i.id));
+  const blobs = await myImageBlobs([...new Set(imageIds)]);
+  const dataUrls = new Map<string, string>();
+  for (const [id, blob] of blobs) dataUrls.set(id, await blobToDataUrl(blob));
+  const doc = exportDocument(folders, items, (image) => dataUrls.get(image.id) ?? null);
+  downloadBlob(
+    new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" }),
+    "osler-my-content.json",
+  );
+  return items.length;
+}
+
+interface ItemProgress {
+  attempted: number;
+  correct: number;
+  flagged: boolean;
+  due: boolean;
+  total: number;
+}
+
+function progressOf(item: MyItem): ItemProgress {
+  const ids = poolIdsOf(item);
+  let attempted = 0;
+  let correct = 0;
+  let flagged = false;
+  let due = false;
+  for (const id of ids) {
+    const record = storage.getRecord(MY_CONTENT_SOURCE_UID, id);
+    if ((record?.attempts ?? 0) > 0) attempted += 1;
+    if (record?.correct && (record?.attempts ?? 0) > 0) correct += 1;
+    if (record?.flagged) flagged = true;
+    if (isDue(record)) due = true;
+  }
+  return { attempted, correct, flagged, due, total: ids.length };
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+const QTYPE_KEYS: Record<MyQuestionType, string> = {
+  mcq: "myContent.type.mcq",
+  multi: "myContent.type.multi",
+  written: "myContent.type.written",
+  emq: "myContent.type.emq",
+  passage: "myContent.type.passage",
+};
+
+export function MyContentPage({ itemId }: { itemId?: string | null }) {
+  const { t } = useI18n();
+  const tr = t as (key: string, vars?: Record<string, string | number>) => string;
+  const { toast } = useToast();
+  const { navigate } = useOslerRouter();
+  const [library, setLibrary] = React.useState<MyContentLibrary | null>(null);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+  const [tab, setTab] = React.useState<"questions" | "articles">("questions");
+  const [folderFilter, setFolderFilter] = React.useState<string | null>(null);
+  const [tagFilter, setTagFilter] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [editor, setEditor] = React.useState<{ item: MyItem | null; kind: "question" | "article" } | null>(null);
+  const [reader, setReader] = React.useState<MyItem | null>(null);
+  const [confirmDelete, setConfirmDelete] = React.useState<MyItem | null>(null);
+  const [importErrors, setImportErrors] = React.useState<string[] | null>(null);
+  const [newFolderName, setNewFolderName] = React.useState("");
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const openedDeepLink = React.useRef<string | null>(null);
+
+  const reload = React.useCallback(async () => {
+    try {
+      setLibrary(await listMyContent());
+      setLoadError(null);
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : String(error));
+    }
+  }, []);
+
+  React.useEffect(() => {
+    // The host only renders this page for an installed+enabled plugin;
+    // record that on the device so offline search knows the state.
+    setMyContentEnabledFlag(true);
+    void reload();
+    const onChange = () => void reload();
+    window.addEventListener("osler-my-content-changed", onChange);
+    window.addEventListener("osler-progress-changed", onChange);
+    return () => {
+      window.removeEventListener("osler-my-content-changed", onChange);
+      window.removeEventListener("osler-progress-changed", onChange);
+    };
+  }, [reload]);
+
+  // A global-search hit deep-links one item: articles open in the
+  // reader, questions land highlighted in the list with Play beside them.
+  React.useEffect(() => {
+    if (!library || !itemId || openedDeepLink.current === itemId) return;
+    const item = library.items.find((i) => i.id === itemId);
+    if (!item) return;
+    openedDeepLink.current = itemId;
+    setTab(item.kind === "article" ? "articles" : "questions");
+    setFolderFilter(null);
+    setTagFilter(null);
+    if (item.kind === "article") setReader(item);
+  }, [library, itemId]);
+
+  const questions = React.useMemo(
+    () => (library?.items ?? []).filter((i) => i.kind === "question"),
+    [library],
+  );
+  const articles = React.useMemo(
+    () => (library?.items ?? []).filter((i) => i.kind === "article"),
+    [library],
+  );
+  const visible = (tab === "questions" ? questions : articles).filter((item) =>
+    (!folderFilter || item.folderId === folderFilter)
+    && (!tagFilter || item.tags.includes(tagFilter)));
+  const allTags = React.useMemo(
+    () => [...new Set((library?.items ?? []).flatMap((i) => i.tags))].sort(),
+    [library],
+  );
+  const dueCount = questions.filter((q) => progressOf(q).due).length;
+  const attemptedCount = questions.filter((q) => progressOf(q).attempted > 0).length;
+
+  const startSession = (spec: string) => {
+    haptic("selection");
+    navigate("qbank", { myContent: spec });
+  };
+
+  const runImport = async (file: File) => {
+    setBusy(true);
+    try {
+      if (file.size > CAPS.importFileBytes) {
+        setImportErrors([tr("myContent.importTooLarge", { mb: Math.round(CAPS.importFileBytes / 1024 / 1024) })]);
+        return;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(await file.text());
+      } catch {
+        setImportErrors([tr("myContent.importNotJson")]);
+        return;
+      }
+      const verdict = validateImport(parsed);
+      if (!verdict.ok) {
+        setImportErrors(verdict.errors);
+        return;
+      }
+      // Decode + re-encode every image before anything is written, so a
+      // bad image refuses the whole import with the library untouched.
+      const blobs = new Map<string, Blob>();
+      const materialise = async (pending: PendingItem): Promise<MyItem> => {
+        const convert = async (list: PendingItem["images"]): Promise<MyImageRef[]> => {
+          const refs: MyImageRef[] = [];
+          for (const image of list) {
+            const stored = await storePendingImage(image);
+            blobs.set(stored.ref.id, stored.blob);
+            refs.push(stored.ref);
+          }
+          return refs;
+        };
+        return {
+          ...pending,
+          id: newId(pending.kind === "article" ? "art" : "q"),
+          folderId: null,
+          images: await convert(pending.images),
+          explanationImages: await convert(pending.explanationImages),
+          subs: pending.subs
+            ? await Promise.all(pending.subs.map(async (sub) => ({
+              ...sub, id: newId("sub"), images: await convert(sub.images),
+            })))
+            : undefined,
+        };
+      };
+      const items: MyItem[] = [];
+      for (const pending of verdict.items) items.push(await materialise(pending));
+      // Folders: reuse an existing folder with the same name, else create.
+      const existingByName = new Map((library?.folders ?? []).map((f) => [f.name.toLowerCase(), f]));
+      const newFolders: MyFolder[] = [];
+      const folderIdByRef = new Map<string, string>();
+      for (const folder of verdict.folders) {
+        const existing = existingByName.get(folder.name.toLowerCase());
+        if (existing) {
+          folderIdByRef.set(folder.importKey, existing.id);
+          folderIdByRef.set(folder.name, existing.id);
+        } else {
+          const created: MyFolder = {
+            id: newId("folder"), name: folder.name,
+            createdAt: Date.now(), updatedAt: Date.now(),
+          };
+          newFolders.push(created);
+          folderIdByRef.set(folder.importKey, created.id);
+          folderIdByRef.set(folder.name, created.id);
+        }
+      }
+      verdict.items.forEach((pending, i) => {
+        if (pending.folderId) items[i].folderId = folderIdByRef.get(pending.folderId) ?? null;
+      });
+      await importMyContent(newFolders, items, blobs);
+      haptic("success");
+      toast({ title: tr("myContent.imported", { n: items.length }) });
+      await reload();
+    } catch (error) {
+      haptic("error");
+      setImportErrors([
+        error instanceof MyContentQuotaError
+          ? tr("myContent.quota")
+          : error instanceof Error ? error.message : tr("myContent.failed"),
+      ]);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runExport = async () => {
+    setBusy(true);
+    try {
+      const n = await exportMyContentFile();
+      haptic("success");
+      toast({ title: tr("myContent.exported", { n }) });
+    } catch {
+      haptic("error");
+      toast({ title: tr("myContent.failed"), variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!library && !loadError) {
+    return (
+      <div className="osler-page flex-1 min-h-0">
+        <div className="osler-page__inner flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
+          <Loader2 className="size-5 animate-spin" /> {tr("common.loading")}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="osler-page flex-1 min-h-0">
+      <div className="osler-page__inner flex flex-col gap-4">
+        <PageHeader
+          inline
+          inlineIcon={BookOpen}
+          title={tr("myContent.title")}
+          subtitle={tr("myContent.subtitle")}
+          actions={(
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => { haptic("light"); setEditor({ item: null, kind: "question" }); }}>
+                <Plus className="size-4" /> {tr("myContent.addQuestion")}
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => { haptic("light"); setEditor({ item: null, kind: "article" }); }}>
+                <Plus className="size-4" /> {tr("myContent.addArticle")}
+              </Button>
+              <Button size="sm" variant="outline" disabled={busy}
+                onClick={() => { haptic("light"); fileInputRef.current?.click(); }}>
+                <Upload className="size-4" /> {tr("myContent.import")}
+              </Button>
+              <Button size="sm" variant="outline" disabled={busy || (library?.items.length ?? 0) === 0}
+                onClick={() => void runExport()}>
+                <Download className="size-4" /> {tr("myContent.export")}
+              </Button>
+            </div>
+          )}
+        />
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="application/json,.json"
+          className="hidden"
+          aria-label={tr("myContent.import")}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) void runImport(file);
+          }}
+        />
+
+        <Card className="flex flex-wrap items-center gap-x-4 gap-y-1 p-3 text-xs text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5">
+            <HardDrive className="size-3.5" />
+            {tr("myContent.localOnly", { size: formatBytes(library?.usageBytes ?? 0) })}
+          </span>
+          <span>{tr("myContent.stats", {
+            questions: questions.length, articles: articles.length,
+            attempted: attemptedCount, due: dueCount,
+          })}</span>
+        </Card>
+
+        {loadError ? (
+          <Card className="space-y-3 p-5">
+            <p className="text-sm text-destructive">{tr("myContent.loadFailed")}</p>
+            <Button size="sm" variant="outline" onClick={() => void reload()}>{tr("common.retry")}</Button>
+          </Card>
+        ) : null}
+
+        {questions.length > 0 ? (
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" onClick={() => startSession(
+              folderFilter ? `folder:${folderFilter}` : tagFilter ? `tag:${tagFilter}` : "all",
+            )}>
+              <Play className="size-4" /> {tr("myContent.startAll")}
+            </Button>
+            <Button size="sm" variant="outline" disabled={dueCount === 0} onClick={() => startSession("due")}>
+              {tr("myContent.startDue", { n: dueCount })}
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => startSession("wrong")}>
+              {tr("myContent.startWrong")}
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => startSession("flagged")}>
+              {tr("myContent.startFlagged")}
+            </Button>
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label={tr("myContent.title")}>
+          {(["questions", "articles"] as const).map((value) => (
+            <Button
+              key={value}
+              size="sm"
+              variant={tab === value ? "default" : "outline"}
+              role="tab"
+              aria-selected={tab === value}
+              onClick={() => { haptic("selection"); setTab(value); }}
+            >
+              {value === "questions"
+                ? tr("myContent.tabQuestions", { n: questions.length })
+                : tr("myContent.tabArticles", { n: articles.length })}
+            </Button>
+          ))}
+          <span className="mx-1 h-5 w-px bg-border" aria-hidden="true" />
+          <Button size="sm" variant={!folderFilter ? "secondary" : "ghost"}
+            onClick={() => setFolderFilter(null)}>
+            {tr("myContent.allFolders")}
+          </Button>
+          {(library?.folders ?? []).map((folder) => (
+            <span key={folder.id} className="inline-flex items-center">
+              <Button size="sm" variant={folderFilter === folder.id ? "secondary" : "ghost"}
+                onClick={() => setFolderFilter(folderFilter === folder.id ? null : folder.id)}>
+                {folder.name}
+              </Button>
+              <Button size="iconSm" variant="ghost" aria-label={tr("myContent.deleteFolder", { name: folder.name })}
+                onClick={() => {
+                  void deleteMyFolder(folder.id).then(reload).catch(() =>
+                    toast({ title: tr("myContent.failed"), variant: "destructive" }));
+                  if (folderFilter === folder.id) setFolderFilter(null);
+                }}>
+                <X className="size-3.5" />
+              </Button>
+            </span>
+          ))}
+          <span className="inline-flex items-center gap-1">
+            <Input
+              value={newFolderName}
+              onChange={(e) => setNewFolderName(e.target.value)}
+              placeholder={tr("myContent.newFolder")}
+              aria-label={tr("myContent.newFolder")}
+              className="h-8 w-36"
+              maxLength={CAPS.folderChars}
+            />
+            <Button size="iconSm" variant="outline" aria-label={tr("myContent.addFolder")}
+              disabled={!newFolderName.trim()}
+              onClick={() => {
+                const name = newFolderName.trim();
+                setNewFolderName("");
+                void putMyFolder({
+                  id: newId("folder"), name, createdAt: Date.now(), updatedAt: Date.now(),
+                }).then(reload).catch(() =>
+                  toast({ title: tr("myContent.failed"), variant: "destructive" }));
+              }}>
+              <FolderPlus className="size-4" />
+            </Button>
+          </span>
+        </div>
+
+        {allTags.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {allTags.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                aria-pressed={tagFilter === tag}
+                onClick={() => setTagFilter(tagFilter === tag ? null : tag)}
+                className={cn(
+                  "rounded-full border px-2.5 py-1 text-xs transition-colors",
+                  tagFilter === tag
+                    ? "border-primary bg-primary/10 text-foreground"
+                    : "border-border text-muted-foreground hover:bg-muted/60",
+                )}
+              >
+                {tag}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {visible.length === 0 ? (
+          <EmptyState
+            icon={tab === "questions" ? ListChecks : BookOpen}
+            title={tr(tab === "questions" ? "myContent.emptyQuestions" : "myContent.emptyArticles")}
+            description={tr("myContent.emptyHint")}
+            actions={(
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button size="sm" onClick={() => setEditor({
+                  item: null, kind: tab === "questions" ? "question" : "article",
+                })}>
+                  <Plus className="size-4" />
+                  {tr(tab === "questions" ? "myContent.addQuestion" : "myContent.addArticle")}
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => fileInputRef.current?.click()}>
+                  <Upload className="size-4" /> {tr("myContent.import")}
+                </Button>
+              </div>
+            )}
+          />
+        ) : (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {visible.map((item) => {
+              const progress = item.kind === "question" ? progressOf(item) : null;
+              const folder = library?.folders.find((f) => f.id === item.folderId);
+              return (
+                <Card
+                  key={item.id}
+                  className={cn("flex flex-col gap-2 p-3.5", itemId === item.id && "border-primary")}
+                >
+                  <div className="flex items-start gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div dir="auto" className="break-words text-sm font-semibold">{item.title}</div>
+                      <p dir="auto" className="mt-0.5 line-clamp-2 break-words text-xs text-muted-foreground">
+                        {item.kind === "article" ? item.body : item.stem}
+                      </p>
+                    </div>
+                    {progress?.due && progress.attempted > 0 ? (
+                      <Badge variant="secondary">{tr("myContent.due")}</Badge>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                    {item.kind === "question" && item.qtype ? (
+                      <Badge variant="outline">{tr(QTYPE_KEYS[item.qtype])}</Badge>
+                    ) : null}
+                    {folder ? <Badge variant="outline">{folder.name}</Badge> : null}
+                    {item.tags.map((tag) => <Badge key={tag} variant="secondary">{tag}</Badge>)}
+                    {progress ? (
+                      <span>
+                        {progress.attempted > 0
+                          ? tr("myContent.progress", {
+                            correct: progress.correct, attempted: progress.attempted, total: progress.total,
+                          })
+                          : tr("myContent.notAttempted")}
+                        {progress.flagged ? ` · ${tr("myContent.flagged")}` : ""}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="mt-auto flex gap-1.5">
+                    {item.kind === "question" ? (
+                      <Button size="sm" onClick={() => startSession(`item:${item.id}`)}>
+                        <Play className="size-4" /> {tr("myContent.solve")}
+                      </Button>
+                    ) : (
+                      <Button size="sm" onClick={() => { haptic("light"); setReader(item); }}>
+                        <BookOpen className="size-4" /> {tr("myContent.read")}
+                      </Button>
+                    )}
+                    <Button size="sm" variant="outline"
+                      onClick={() => setEditor({ item, kind: item.kind })}>
+                      <Pencil className="size-4" /> {tr("myContent.edit")}
+                    </Button>
+                    <Button size="sm" variant="ghost" aria-label={tr("myContent.deleteNamed", { name: item.title })}
+                      onClick={() => setConfirmDelete(item)}>
+                      <Trash2 className="size-4" />
+                    </Button>
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {editor ? (
+        <ItemEditor
+          item={editor.item}
+          kind={editor.kind}
+          folders={library?.folders ?? []}
+          onClose={() => setEditor(null)}
+          onSaved={async () => { setEditor(null); await reload(); }}
+        />
+      ) : null}
+
+      {reader ? <ArticleReader item={reader} onClose={() => setReader(null)} /> : null}
+
+      <Dialog open={!!confirmDelete} onOpenChange={(open) => { if (!open) setConfirmDelete(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{tr("myContent.deleteTitle")}</DialogTitle>
+            <DialogDescription>
+              {tr("myContent.deleteHint", { name: confirmDelete?.title ?? "" })}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmDelete(null)}>{tr("common.cancel")}</Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                const item = confirmDelete;
+                setConfirmDelete(null);
+                if (!item) return;
+                void deleteMyItem(item.id).then(reload).catch(() =>
+                  toast({ title: tr("myContent.failed"), variant: "destructive" }));
+              }}
+            >
+              {tr("myContent.delete")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!importErrors} onOpenChange={(open) => { if (!open) setImportErrors(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{tr("myContent.importFailed")}</DialogTitle>
+            <DialogDescription>{tr("myContent.importFailedHint")}</DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-64 list-disc space-y-1 overflow-y-auto ps-5 text-sm text-destructive">
+            {(importErrors ?? []).map((error, i) => <li key={i} dir="auto">{error}</li>)}
+          </ul>
+          <DialogFooter>
+            <Button onClick={() => setImportErrors(null)}>{tr("common.close")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function ArticleReader({ item, onClose }: { item: MyItem; onClose: () => void }) {
+  const { t } = useI18n();
+  const tr = t as (key: string, vars?: Record<string, string | number>) => string;
+  const [imageUrls, setImageUrls] = React.useState<string[]>([]);
+  React.useEffect(() => {
+    let alive = true;
+    const urls: string[] = [];
+    void myImageBlobs(item.images.map((i) => i.id)).then((blobs) => {
+      if (!alive) return;
+      for (const image of item.images) {
+        const blob = blobs.get(image.id);
+        if (blob) urls.push(URL.createObjectURL(blob));
+      }
+      setImageUrls(urls);
+    });
+    return () => {
+      alive = false;
+      for (const url of urls) URL.revokeObjectURL(url);
+    };
+  }, [item]);
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle dir="auto">{item.title}</DialogTitle>
+          <DialogDescription>{tr("myContent.articleLocal")}</DialogDescription>
+        </DialogHeader>
+        <div dir="auto" className="min-w-0 break-words">
+          <MarkdownContent
+            markdown={item.body ?? ""}
+            category="library"
+            packPath=""
+            highlights={[]}
+            target="body"
+          />
+        </div>
+        {imageUrls.map((url, i) => (
+          <img key={url} src={url} alt={item.images[i]?.alt ?? ""} className="max-w-full rounded-lg" />
+        ))}
+        <DialogFooter>
+          <Button onClick={onClose}>{tr("common.close")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/* ── Manual editor ─────────────────────────────────────────────────────── */
+
+interface DraftSub {
+  stem: string;
+  optionsText: string;
+  correctText: string;
+  explanation: string;
+}
+
+function ItemEditor({ item, kind, folders, onClose, onSaved }: {
+  item: MyItem | null;
+  kind: "question" | "article";
+  folders: MyFolder[];
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const tr = t as (key: string, vars?: Record<string, string | number>) => string;
+  const { toast } = useToast();
+  const [qtype, setQtype] = React.useState<MyQuestionType>(item?.qtype ?? "mcq");
+  const [title, setTitle] = React.useState(item?.title ?? "");
+  const [stem, setStem] = React.useState(item?.kind === "article" ? "" : item?.stem ?? "");
+  const [body, setBody] = React.useState(item?.body ?? "");
+  const [passage, setPassage] = React.useState(item?.passage ?? "");
+  const [theme, setTheme] = React.useState(item?.emqTheme ?? "");
+  const [instruction, setInstruction] = React.useState(item?.emqInstruction ?? "");
+  const [options, setOptions] = React.useState<string[]>(
+    item?.options?.length ? item.options : ["", "", "", ""],
+  );
+  const [correct, setCorrect] = React.useState<number[]>(item?.correct ?? [0]);
+  const [explanation, setExplanation] = React.useState(item?.explanation ?? "");
+  const [modelAnswer, setModelAnswer] = React.useState(item?.modelAnswer ?? "");
+  const [rubricText, setRubricText] = React.useState(
+    (item?.rubric ?? []).map((r) => `${r.criterion} | ${r.points}`).join("\n"),
+  );
+  const [subs, setSubs] = React.useState<DraftSub[]>(
+    item?.subs?.length
+      ? item.subs.map((s) => ({
+        stem: s.stem,
+        optionsText: s.options.join("\n"),
+        correctText: s.correct.join(","),
+        explanation: s.explanation,
+      }))
+      : [{ stem: "", optionsText: "", correctText: "0", explanation: "" }],
+  );
+  const [folderId, setFolderId] = React.useState<string>(item?.folderId ?? "");
+  const [tagsText, setTagsText] = React.useState((item?.tags ?? []).join(", "));
+  const [difficulty, setDifficulty] = React.useState(item?.difficulty ? String(item.difficulty) : "");
+  const [keptImages, setKeptImages] = React.useState<MyImageRef[]>(item?.images ?? []);
+  const [pickedFiles, setPickedFiles] = React.useState<File[]>([]);
+  const [errors, setErrors] = React.useState<string[]>([]);
+  const [busy, setBusy] = React.useState(false);
+
+  const save = async () => {
+    setBusy(true);
+    setErrors([]);
+    try {
+      const parseCorrect = (text: string) => text.split(/[,\s]+/).filter(Boolean).map(Number);
+      const raw: Record<string, unknown> = kind === "article"
+        ? { title, body, tags: tagsText.split(",").map((s) => s.trim()).filter(Boolean) }
+        : {
+          type: qtype,
+          title,
+          stem,
+          prompt: stem,
+          passage,
+          theme,
+          instruction,
+          options: options.map((o) => o.trim()).filter(Boolean),
+          correct: qtype === "multi" ? correct : correct[0] ?? 0,
+          explanation,
+          modelAnswer,
+          rubric: rubricText.split("\n").map((line) => {
+            const [criterion, points] = line.split("|").map((s) => s.trim());
+            return criterion ? { criterion, points: Number(points) || 1 } : null;
+          }).filter(Boolean),
+          stems: subs.map((s) => ({
+            stem: s.stem, correct: parseCorrect(s.correctText)[0] ?? 0, explanation: s.explanation,
+          })),
+          questions: subs.map((s) => ({
+            stem: s.stem,
+            options: s.optionsText.split("\n").map((o) => o.trim()).filter(Boolean),
+            correct: parseCorrect(s.correctText),
+            explanation: s.explanation,
+          })),
+          tags: tagsText.split(",").map((s) => s.trim()).filter(Boolean),
+          difficulty: difficulty ? Number(difficulty) : undefined,
+        };
+      const { item: pending, errors: validationErrors } = validateItem(
+        raw, kind, kind, { count: 0, bytes: 0 }, Date.now(),
+      );
+      if (!pending || validationErrors.length) {
+        setErrors(validationErrors);
+        return;
+      }
+      const blobs = new Map<string, Blob>();
+      const newRefs: MyImageRef[] = [];
+      for (const file of pickedFiles.slice(0, CAPS.imagesPerItem)) {
+        const stored = await storePickedImage(file);
+        blobs.set(stored.ref.id, stored.blob);
+        newRefs.push(stored.ref);
+      }
+      const now = Date.now();
+      const saved: MyItem = {
+        ...pending,
+        id: item?.id ?? newId(kind === "article" ? "art" : "q"),
+        folderId: folderId || null,
+        images: [...keptImages, ...newRefs].slice(0, CAPS.imagesPerItem),
+        // Explanation images arrive via import; manual edits keep them.
+        explanationImages: item?.explanationImages ?? [],
+        subs: pending.subs?.map((sub, i) => ({
+          ...sub,
+          id: item?.subs?.[i]?.id ?? newId("sub"),
+          images: item?.subs?.[i]?.images ?? [],
+        })),
+        createdAt: item?.createdAt ?? now,
+        updatedAt: now,
+      };
+      await putMyItem(saved, blobs);
+      haptic("success");
+      toast({ title: tr("myContent.saved") });
+      await onSaved();
+    } catch (error) {
+      haptic("error");
+      setErrors([
+        error instanceof MyContentQuotaError
+          ? tr("myContent.quota")
+          : error instanceof Error ? error.message : tr("myContent.failed"),
+      ]);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const field = (label: string, node: React.ReactNode) => (
+    <label className="flex flex-col gap-1 text-sm">
+      <span className="font-medium">{label}</span>
+      {node}
+    </label>
+  );
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="max-h-[92dvh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>
+            {tr(item ? "myContent.editTitle" : kind === "article" ? "myContent.addArticle" : "myContent.addQuestion")}
+          </DialogTitle>
+          <DialogDescription>{tr("myContent.editorHint")}</DialogDescription>
+        </DialogHeader>
+        <div className="flex flex-col gap-3">
+          {kind === "question" ? field(tr("myContent.field.type"), (
+            <select
+              value={qtype}
+              onChange={(e) => setQtype(e.target.value as MyQuestionType)}
+              className="h-9 rounded-md border border-border bg-background px-2 text-sm"
+              aria-label={tr("myContent.field.type")}
+            >
+              {(Object.keys(QTYPE_KEYS) as MyQuestionType[]).map((value) => (
+                <option key={value} value={value}>{tr(QTYPE_KEYS[value])}</option>
+              ))}
+            </select>
+          )) : null}
+          {field(tr("myContent.field.title"), (
+            <Input value={title} onChange={(e) => setTitle(e.target.value)} dir="auto" />
+          ))}
+          {kind === "article" ? field(tr("myContent.field.body"), (
+            <Textarea value={body} onChange={(e) => setBody(e.target.value)} rows={12} dir="auto" />
+          )) : null}
+          {kind === "question" && qtype !== "emq" && qtype !== "passage" ? field(
+            tr(qtype === "written" ? "myContent.field.prompt" : "myContent.field.stem"),
+            <Textarea value={stem} onChange={(e) => setStem(e.target.value)} rows={4} dir="auto" />,
+          ) : null}
+          {kind === "question" && qtype === "passage" ? field(tr("myContent.field.passage"), (
+            <Textarea value={passage} onChange={(e) => setPassage(e.target.value)} rows={6} dir="auto" />
+          )) : null}
+          {kind === "question" && qtype === "emq" ? (
+            <>
+              {field(tr("myContent.field.theme"), (
+                <Input value={theme} onChange={(e) => setTheme(e.target.value)} dir="auto" />
+              ))}
+              {field(tr("myContent.field.instruction"), (
+                <Input value={instruction} onChange={(e) => setInstruction(e.target.value)} dir="auto" />
+              ))}
+            </>
+          ) : null}
+          {kind === "question" && (qtype === "mcq" || qtype === "multi" || qtype === "emq") ? (
+            <div className="flex flex-col gap-2">
+              <span className="text-sm font-medium">{tr("myContent.field.options")}</span>
+              {options.map((option, i) => (
+                <div key={i} className="flex items-center gap-2">
+                  {qtype !== "emq" ? (
+                    <input
+                      type={qtype === "multi" ? "checkbox" : "radio"}
+                      name="my-content-correct"
+                      checked={correct.includes(i)}
+                      aria-label={tr("myContent.field.correctOption", { n: i + 1 })}
+                      onChange={() => setCorrect(
+                        qtype === "multi"
+                          ? correct.includes(i) ? correct.filter((c) => c !== i) : [...correct, i]
+                          : [i],
+                      )}
+                    />
+                  ) : null}
+                  <Input
+                    value={option}
+                    dir="auto"
+                    aria-label={tr("myContent.field.option", { n: i + 1 })}
+                    onChange={(e) => setOptions(options.map((o, j) => j === i ? e.target.value : o))}
+                  />
+                  <Button size="iconSm" variant="ghost" aria-label={tr("myContent.removeOption")}
+                    disabled={options.length <= 2}
+                    onClick={() => {
+                      setOptions(options.filter((_, j) => j !== i));
+                      setCorrect(correct.filter((c) => c !== i).map((c) => c > i ? c - 1 : c));
+                    }}>
+                    <X className="size-4" />
+                  </Button>
+                </div>
+              ))}
+              <Button size="sm" variant="outline" className="self-start"
+                disabled={options.length >= (qtype === "emq" ? CAPS.emqOptions : CAPS.options)}
+                onClick={() => setOptions([...options, ""])}>
+                <Plus className="size-4" /> {tr("myContent.addOption")}
+              </Button>
+            </div>
+          ) : null}
+          {kind === "question" && (qtype === "emq" || qtype === "passage") ? (
+            <div className="flex flex-col gap-3">
+              <span className="text-sm font-medium">
+                {tr(qtype === "emq" ? "myContent.field.stems" : "myContent.field.subQuestions")}
+              </span>
+              {subs.map((sub, i) => (
+                <Card key={i} className="flex flex-col gap-2 p-3">
+                  {field(tr("myContent.field.stem"), (
+                    <Textarea value={sub.stem} rows={2} dir="auto"
+                      onChange={(e) => setSubs(subs.map((s, j) => j === i ? { ...s, stem: e.target.value } : s))} />
+                  ))}
+                  {qtype === "passage" ? field(tr("myContent.field.optionsPerLine"), (
+                    <Textarea value={sub.optionsText} rows={4} dir="auto"
+                      onChange={(e) => setSubs(subs.map((s, j) => j === i ? { ...s, optionsText: e.target.value } : s))} />
+                  )) : null}
+                  {field(tr("myContent.field.correctIndex"), (
+                    <Input value={sub.correctText} dir="ltr" inputMode="numeric"
+                      onChange={(e) => setSubs(subs.map((s, j) => j === i ? { ...s, correctText: e.target.value } : s))} />
+                  ))}
+                  {field(tr("myContent.field.explanation"), (
+                    <Textarea value={sub.explanation} rows={2} dir="auto"
+                      onChange={(e) => setSubs(subs.map((s, j) => j === i ? { ...s, explanation: e.target.value } : s))} />
+                  ))}
+                  <Button size="sm" variant="ghost" className="self-start" disabled={subs.length <= 1}
+                    onClick={() => setSubs(subs.filter((_, j) => j !== i))}>
+                    <Trash2 className="size-4" /> {tr("myContent.removeSub")}
+                  </Button>
+                </Card>
+              ))}
+              <Button size="sm" variant="outline" className="self-start"
+                disabled={subs.length >= CAPS.emqStems}
+                onClick={() => setSubs([...subs, { stem: "", optionsText: "", correctText: "0", explanation: "" }])}>
+                <Plus className="size-4" /> {tr("myContent.addSub")}
+              </Button>
+            </div>
+          ) : null}
+          {kind === "question" && qtype === "written" ? (
+            <>
+              {field(tr("myContent.field.modelAnswer"), (
+                <Textarea value={modelAnswer} onChange={(e) => setModelAnswer(e.target.value)} rows={5} dir="auto" />
+              ))}
+              {field(tr("myContent.field.rubric"), (
+                <Textarea value={rubricText} onChange={(e) => setRubricText(e.target.value)} rows={4} dir="auto" />
+              ))}
+            </>
+          ) : null}
+          {kind === "question" && qtype !== "emq" && qtype !== "passage" ? field(
+            tr("myContent.field.explanation"),
+            <Textarea value={explanation} onChange={(e) => setExplanation(e.target.value)} rows={3} dir="auto" />,
+          ) : null}
+          <div className="grid gap-3 sm:grid-cols-3">
+            {field(tr("myContent.field.folder"), (
+              <select
+                value={folderId}
+                onChange={(e) => setFolderId(e.target.value)}
+                className="h-9 rounded-md border border-border bg-background px-2 text-sm"
+                aria-label={tr("myContent.field.folder")}
+              >
+                <option value="">{tr("myContent.noFolder")}</option>
+                {folders.map((folder) => (
+                  <option key={folder.id} value={folder.id}>{folder.name}</option>
+                ))}
+              </select>
+            ))}
+            {field(tr("myContent.field.tags"), (
+              <Input value={tagsText} onChange={(e) => setTagsText(e.target.value)} dir="auto" />
+            ))}
+            {kind === "question" ? field(tr("myContent.field.difficulty"), (
+              <select
+                value={difficulty}
+                onChange={(e) => setDifficulty(e.target.value)}
+                className="h-9 rounded-md border border-border bg-background px-2 text-sm"
+                aria-label={tr("myContent.field.difficulty")}
+              >
+                <option value="">{tr("myContent.noDifficulty")}</option>
+                {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+            )) : null}
+          </div>
+          {field(tr("myContent.field.images"), (
+            <div className="flex flex-col gap-2">
+              {keptImages.map((image) => (
+                <span key={image.id} className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                  {image.alt || image.mime} · {formatBytes(image.bytes)}
+                  <Button size="iconSm" variant="ghost" aria-label={tr("myContent.removeImage")}
+                    onClick={() => setKeptImages(keptImages.filter((i) => i.id !== image.id))}>
+                    <X className="size-3.5" />
+                  </Button>
+                </span>
+              ))}
+              <Input
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                multiple
+                aria-label={tr("myContent.field.images")}
+                onChange={(e) => setPickedFiles([...(e.target.files ?? [])])}
+              />
+              <span className="text-xs text-muted-foreground">{tr("myContent.imagesHint")}</span>
+            </div>
+          ))}
+          {errors.length ? (
+            <ul className="list-disc space-y-1 ps-5 text-sm text-destructive">
+              {errors.map((error, i) => <li key={i} dir="auto">{error}</li>)}
+            </ul>
+          ) : null}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>{tr("common.cancel")}</Button>
+          <Button disabled={busy} onClick={() => void save()}>
+            {busy ? <Loader2 className="size-4 animate-spin" /> : null}
+            {tr("myContent.save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
