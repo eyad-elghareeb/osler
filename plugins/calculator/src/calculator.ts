@@ -33,11 +33,12 @@ export const CALCULATOR_ROM_WASM_URL = "/assets/calculator/fx991es-core-01f6b4ad
 // Versioned filename, same reason as above: a same-URL artwork fix
 // never reached devices that had the old body cached — Eyad kept
 // seeing the pre-fix corner wedges after three deploys. Bump the
-// suffix whenever the artwork changes. The body is SVG traced from the
-// original artwork at identical geometry, so edges and legends
-// stay sharp at page
-// and widget sizes; SHIFT+= is printed as yellow COPY above =.
-export const CALCULATOR_BODY_URL = "/assets/calculator/body-v3.svg";
+// suffix whenever the artwork changes. The body is SVG redrawn from
+// the original artwork at identical geometry: clean key shapes and
+// every legend as outlined paths (no <text>, no font dependency), so
+// edges and legends stay sharp at page and widget sizes; SHIFT+= is
+// printed as yellow COPY above =.
+export const CALCULATOR_BODY_URL = "/assets/calculator/body-v4.svg";
 
 export type CalculatorCopyFormat = "result" | "expression";
 
