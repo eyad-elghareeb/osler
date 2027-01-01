@@ -280,7 +280,7 @@ describe("push, flags, social, cohort creation", () => {
       tokenId: "tok-a", userId: "admin-a", tool: "bulk_delete_content_objects",
       args: { ids: ["x"] }, summary, cohortId: "batch-a", semesterId: null,
     });
-    const listed = await listApprovals(db(), { status: "pending", cohortIds: ["batch-a"] });
+    const listed = await listApprovals(db(), { status: "pending", pairs: [{ cohortId: "batch-a", semesterId: null }] });
     const row = listed.find((a) => a.id === approval.id)!;
     expect(row.summary).toBe(summary);
   });
@@ -384,9 +384,9 @@ describe("push, flags, social, cohort creation", () => {
       .bind(Date.now() - 1000, approval.id).run();
     // The human's pending list must not offer a decision the decide
     // door will refuse as expired, and the full list names it expired.
-    const pending = await listApprovals(db(), { status: "pending", cohortIds: ["batch-a"] });
+    const pending = await listApprovals(db(), { status: "pending", pairs: [{ cohortId: "batch-a", semesterId: null }] });
     expect(pending.find((a) => a.id === approval.id)).toBeUndefined();
-    const all = await listApprovals(db(), { cohortIds: ["batch-a"] });
+    const all = await listApprovals(db(), { pairs: [{ cohortId: "batch-a", semesterId: null }] });
     expect(all.find((a) => a.id === approval.id)?.status).toBe("expired");
   });
 
