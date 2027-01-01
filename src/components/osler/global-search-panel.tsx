@@ -443,7 +443,7 @@ export function GlobalSearchPanel({
       {/* Input row — taller + more touch-friendly on mobile sheet */}
       <div className={cn("border-b border-border", padCls)}>
         <div className={cn(
-          "flex items-center gap-2 rounded-lg",
+          "flex items-center gap-2 rounded-lg transition-shadow focus-within:ring-2 focus-within:ring-primary/20",
           isSheet && "px-3 h-11 bg-muted/40 border border-border",
         )}>
           <SearchIcon className="size-4 text-muted-foreground shrink-0" />
@@ -469,7 +469,7 @@ export function GlobalSearchPanel({
             autoCapitalize="off"
             spellCheck={false}
             className={cn(
-              "flex-1 bg-transparent outline-none placeholder:text-muted-foreground min-w-0",
+              "flex-1 bg-transparent outline-none focus-visible:outline-none placeholder:text-muted-foreground min-w-0",
               isSpotlight ? "text-lg py-2" : isSheet ? "text-base" : "text-base lg:text-sm",
             )}
           />
@@ -477,7 +477,7 @@ export function GlobalSearchPanel({
             <button
               type="button"
               onClick={() => { setQuery(""); setKindFilter(null); inputRef.current?.focus({ preventScroll: true }); }}
-              className="flex size-7 -me-1 items-center justify-center rounded-full bg-muted text-muted-foreground hover:bg-muted-foreground/20 hover:text-foreground shrink-0 transition-colors"
+              className="flex size-7 -me-1 items-center justify-center rounded-full bg-muted osler-touch-target text-muted-foreground hover:bg-muted-foreground/20 hover:text-foreground shrink-0 transition-colors"
               aria-label={t("search.clear")}
             >
               <X className="size-3.5" />

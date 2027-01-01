@@ -24,6 +24,7 @@ import { reconcileAiAggregateCounters, utcDateString } from "./shared/daily";
 import { planLimits } from "./plan-limits";
 import { UPLOAD_EXPIRY_MS } from "./upload-multipart";
 import { LOGIN_LOCKOUT_MS } from "./rate-limit";
+import { LOGIN_CODE_WINDOW_MS } from "./login-codes";
 import { reportExamsSchemaDrift } from "./exams-schema";
 import { cleanupExpiredApkgExports, processApkgExports } from "./apkg/builder";
 import { pushCronGateOpen, runPushCron } from "./push";
@@ -284,7 +285,11 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
         env.DB.prepare("DELETE FROM auth_handoffs WHERE id IN (SELECT id FROM auth_handoffs WHERE expires_at < ? LIMIT ?)").bind(now(), tokenPruneLimit),
         env.DB.prepare("DELETE FROM password_reset_tokens WHERE id IN (SELECT id FROM password_reset_tokens WHERE expires_at < ? LIMIT ?)").bind(now(), tokenPruneLimit),
         env.DB.prepare("DELETE FROM email_verify_tokens WHERE id IN (SELECT id FROM email_verify_tokens WHERE expires_at < ? LIMIT ?)").bind(now(), tokenPruneLimit),
-        env.DB.prepare("DELETE FROM login_codes WHERE id IN (SELECT id FROM login_codes WHERE expires_at < ? LIMIT ?)").bind(now(), tokenPruneLimit),
+        // login_codes rows outlive expiry by the cumulative-limit window:
+        // the daily issuance cap counts created_at over 24h, so pruning
+        // at expiry (10 minutes) would erase the history the cap reads
+        // and hand a guesser a fresh allowance every sweep.
+        env.DB.prepare("DELETE FROM login_codes WHERE id IN (SELECT id FROM login_codes WHERE created_at < ? LIMIT ?)").bind(now() - LOGIN_CODE_WINDOW_MS, tokenPruneLimit),
         // MCP OAuth codes were the one credential table this sweep never
         // pruned: exchanged and expired codes accumulated forever, cleaned
         // only opportunistically for a client that authorized again. The

@@ -17,17 +17,18 @@ import { ToastAction } from "@/components/ui/toast";
 import { useToast } from "@/hooks/use-toast";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useDashboardLayout } from "@/components/osler/use-dashboard-layout";
-import { isDashExtraSection, isPluginDashSection, pluginDashSectionId, type DashSection } from "@/lib/osler/dashboard-layout";
+import { DASH_SIZES, isDashExtraSection, isPluginDashSection, pluginDashSectionId, type DashSection } from "@/lib/osler/dashboard-layout";
 import { localizedText, usePluginSurfaces } from "@plugins/_host/surfaces";
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { cn } from "@/lib/utils";
+import { rovingKeyDown } from "@/lib/osler/roving-focus";
 
 export function DashboardSettingsSection() {
   const { t, lang } = useI18n();
   const pluginSurfaces = usePluginSurfaces();
   const { navigate } = useOslerRouter();
   const { toast } = useToast();
-  const { order, hidden, moveSection, toggleSection, resetLayout, restoreLayout } = useDashboardLayout();
+  const { order, hidden, sizes, moveSection, toggleSection, setSectionSize, resetLayout, restoreLayout } = useDashboardLayout();
 
   const onReset = () => {
     const previous = resetLayout();
@@ -120,6 +121,32 @@ export function DashboardSettingsSection() {
                         : t(`dash.section.${id}.desc` as never)}
                     </span>
                   )}
+                  <span
+                    role="radiogroup"
+                    aria-label={t("dash.editSize", { name: sectionName(id) })}
+                    onKeyDown={rovingKeyDown('[role="radio"]')}
+                    className="mt-1.5 inline-flex items-center gap-0.5 rounded-full border border-border p-0.5"
+                  >
+                    {DASH_SIZES.map((size) => {
+                      const active = (sizes[id] ?? "l") === size;
+                      return (
+                        <button
+                          key={size}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          tabIndex={active ? 0 : -1}
+                          onClick={() => setSectionSize(id, size)}
+                          className={cn(
+                            "flex h-7 w-8 items-center justify-center rounded-full text-[11px] font-semibold uppercase",
+                            active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted",
+                          )}
+                        >
+                          {size}
+                        </button>
+                      );
+                    })}
+                  </span>
                 </span>
                 {/* aria-disabled, never disabled: disabling the focused
                     button when its row reaches the end drops keyboard

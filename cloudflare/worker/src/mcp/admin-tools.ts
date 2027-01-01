@@ -28,7 +28,7 @@ import { syncMembership, syncStaffGrant } from "../scope-sync";
 import { namedWorkspacePair, namedWorkspaceSemester, parseWindowArg, refuseOutsideNamedSemester, requireConfirmation, requireInstanceDoor, ToolError, workspaceIsNamed, type McpCtx, type ToolDef } from "./tools";
 import { parseBooleanFlag, parseOptionalEnum } from "../core";
 import { deletionGuardSql, insertUnlessDeleting, revokeApiTokens } from "./auth";
-import { actorScopeBoundTo, confinePairsToNamed, grantView, GRANT_TARGET_NOT_MEMBER, namedPairCovers, isMissingUserCohortsTable, loadActorScope, pairClause, parseGrantInput, semesterInCohort, targetInSemester, targetIsCohortMember, usersPairPredicate, type ActorScope } from "../staff-scope";
+import { actorScopeBoundTo, confinePairsToNamed, grantView, GRANT_TARGET_NOT_MEMBER, namedPairCovers, isMissingUserCohortsTable, loadActorScope, pairClause, parseGrantInput, semesterInCohort, targetHoldsStaffPower, targetInSemester, targetIsCohortMember, usersPairPredicate, type ActorScope } from "../staff-scope";
 import { parseCreateSemester, readCohortRegistry } from "../cohort-admin";
 import { readAdminUserSessionsAndContent, readMcpUserPage } from "../admin-reads";
 import { MAX_PRICE_LABEL, grantEntitlement, listEntitlements, normalizePackId, packPriceLabel, packScopeKey, paidPackIds, parseBillingSettings, parseGrant, parseProtection, protectionForPack, revokeEntitlement } from "../entitlements";
@@ -390,6 +390,12 @@ export const ADMIN_TOOLS: ToolDef[] = [
         return { ok: true, unchanged: true, user: publicUser(user) };
       }
 
+      // A membership edit on a staff account is an instance act, as on
+      // the panel twin: a scoped token must not re-home the instance
+      // admin (or any staff account) out of their batch.
+      if (!actor.isInstance && cohortId !== (user.cohort_id?.trim() || "default") && await targetHoldsStaffPower(ctx.env.DB, id)) {
+        throw new ToolError("That account holds staff powers; its membership is managed by an instance admin.");
+      }
       if (!actor.isInstance && cohortId !== (user.cohort_id?.trim() || "default") && !(actor.canManageBatch(user.cohort_id?.trim() || "default") && actor.canManageBatch(cohortId))) {
         // Whole-batch only: canManageBatch without a semester is the
         // whole-batch question, so a semester admin cannot move people.
@@ -473,6 +479,12 @@ export const ADMIN_TOOLS: ToolDef[] = [
       if (!(await targetInBatches(ctx, actor, id))) throw new ToolError("User not found");
       const user = await ctx.env.DB.prepare("SELECT id, username FROM users WHERE id = ?").bind(id).first<any>();
       if (!user) throw new ToolError("User not found");
+      // Signing a staff account out everywhere is an instance act (the
+      // panel twin refuses it too): a scoped token revoking the
+      // instance admin's sessions and api tokens is a lockout attack.
+      if (!actor.isInstance && await targetHoldsStaffPower(ctx.env.DB, id)) {
+        throw new ToolError("That account holds staff powers; its sessions are managed by an instance admin.");
+      }
       const stamp = Date.now();
       const [sessions, refresh, apiTokens] = await Promise.all([
         ctx.env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(stamp, id).run(),

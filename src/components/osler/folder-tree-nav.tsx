@@ -146,7 +146,7 @@ function TreeNodeItem({
           // menu can copy/share a URL that opens this exact content.
           {...ctxLinkAttrs(isBranch ? null : routeForContentNode(node), node.title)}
           style={{ paddingInlineStart: `${12 + depth * 16}px` }}
-          className="flex min-h-8 w-full min-w-0 items-center gap-2 px-3 py-1.5 text-start focus:outline-none"
+          className="flex min-h-8 w-full min-w-0 items-center gap-2 px-3 py-1.5 text-start focus:outline-none osler-touch-target"
         >
           {isBranch ? (
             <>

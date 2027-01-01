@@ -1499,7 +1499,7 @@ export async function revokeOtherCloudSessions(session: CloudSession): Promise<v
   await request("/v1/account/sessions/revoke-others", { method: "POST", body: JSON.stringify({ refreshToken: readRefreshToken() }) }, session.token);
 }
 
-export async function deleteCloudAccount(session: CloudSession, input: { password?: string }): Promise<void> {
+export async function deleteCloudAccount(session: CloudSession, input: { password?: string; addressCode?: string }): Promise<void> {
   await request("/v1/account", { method: "DELETE", body: JSON.stringify({ confirm: "DELETE", ...input }) }, session.token);
   clearCloudSession();
 }
