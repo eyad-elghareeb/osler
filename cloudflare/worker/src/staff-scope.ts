@@ -30,6 +30,7 @@
  * batches gets `1 = 0`, never an unfiltered query.
  */
 import { normalizeCohortId, normalizeSemesterId, SHARED_COHORT, staffScope, type ScopePair, type StaffGrant, type StaffScope } from "./cohort-context";
+import { intersectGrantsWithBinding, type TokenBinding } from "./mcp/token-binding";
 
 export type { ScopePair };
 
@@ -508,6 +509,22 @@ export function actorScopeFrom(input: {
       return { ok: true, ...predicate, cohort: selection.cohort };
     },
   };
+}
+
+/**
+ * The actor scope a bound MCP token may act with: the owner's grants
+ * intersected with the token binding (token-binding.ts), rebuilt so
+ * every pair list and tier question answers for the bound slice
+ * alone. Surfaces that reload the actor at call time must pass the
+ * reload through here — the raw reload is the owner's unbound scope,
+ * which is exactly what the binding was minted to subtract.
+ */
+export function actorScopeBoundTo(actor: ActorScope, binding: TokenBinding | undefined): ActorScope {
+  if (!binding?.cohortId) return actor;
+  return actorScopeFrom({
+    legacyRole: null,
+    grants: intersectGrantsWithBinding(actor.grants, binding),
+  });
 }
 
 /** The actor's live grants, one read. A database that predates 0044 has no

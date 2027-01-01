@@ -28,7 +28,7 @@ import { syncMembership, syncStaffGrant } from "../scope-sync";
 import { namedWorkspacePair, namedWorkspaceSemester, parseWindowArg, refuseOutsideNamedSemester, requireConfirmation, requireInstanceDoor, ToolError, workspaceIsNamed, type McpCtx, type ToolDef } from "./tools";
 import { parseBooleanFlag, parseOptionalEnum } from "../core";
 import { deletionGuardSql, insertUnlessDeleting, revokeApiTokens } from "./auth";
-import { confinePairsToNamed, grantView, GRANT_TARGET_NOT_MEMBER, namedPairCovers, isMissingUserCohortsTable, loadActorScope, pairClause, parseGrantInput, semesterInCohort, targetInSemester, targetIsCohortMember, usersPairPredicate, type ActorScope } from "../staff-scope";
+import { actorScopeBoundTo, confinePairsToNamed, grantView, GRANT_TARGET_NOT_MEMBER, namedPairCovers, isMissingUserCohortsTable, loadActorScope, pairClause, parseGrantInput, semesterInCohort, targetInSemester, targetIsCohortMember, usersPairPredicate, type ActorScope } from "../staff-scope";
 import { parseCreateSemester, readCohortRegistry } from "../cohort-admin";
 import { readAdminUserSessionsAndContent, readMcpUserPage } from "../admin-reads";
 import { MAX_PRICE_LABEL, grantEntitlement, listEntitlements, normalizePackId, packPriceLabel, packScopeKey, paidPackIds, parseBillingSettings, parseGrant, parseProtection, protectionForPack, revokeEntitlement } from "../entitlements";
@@ -59,9 +59,11 @@ async function requireBatchAdmin(ctx: McpCtx): Promise<ActorScope> {
     if (!row || row.role !== "admin") {
       throw new ToolError("This token's owner no longer holds the admin role — the action was refused before anything changed. Mint a new token from the panel if the role was restored.");
     }
-    return loadActorScope(ctx.env.DB, ctx.userId, "admin");
+    return actorScopeBoundTo(await loadActorScope(ctx.env.DB, ctx.userId, "admin"), ctx.binding);
   }
-  const actor = await loadActorScope(ctx.env.DB, ctx.userId, ctx.role);
+  // The reload is the owner's unbound scope; a bound token acts with
+  // the intersection, or pathless people reads answer for everyone.
+  const actor = actorScopeBoundTo(await loadActorScope(ctx.env.DB, ctx.userId, ctx.role), ctx.binding);
   if (!actor.isInstance && !actor.managePairs.length) {
     throw new ToolError("This action requires an instance admin or a batch_admin grant.");
   }
@@ -870,7 +872,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
     inputSchema: { type: "object", properties: {} },
     async run(ctx, args) {
       refuseUnknown(args, []);
-      const actor = await loadActorScope(ctx.env.DB, ctx.userId, ctx.role);
+      const actor = actorScopeBoundTo(await loadActorScope(ctx.env.DB, ctx.userId, ctx.role), ctx.binding);
       if (!actor.isStaff) throw new ToolError("This action requires a staff grant.");
       const full = await readCohortRegistry(ctx.env.DB);
       const registry = actor.scope.global ? full : full.filter((c) => actor.covers(c.id));
@@ -951,7 +953,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
       if (bodyCohort) refuseOutsideNamedWorkspace(ctx, bodyCohort, "That cohort");
       const requested = bodyCohort ?? namedWorkspaceCohort(ctx);
       const namedUser = optionalExactId(args, "userId");
-      const actor = await loadActorScope(ctx.env.DB, ctx.userId, ctx.role);
+      const actor = actorScopeBoundTo(await loadActorScope(ctx.env.DB, ctx.userId, ctx.role), ctx.binding);
       if (!actor.isStaff) throw new ToolError("This action requires a staff grant.");
       if (requested && !actor.scope.global && !actor.covers(requested)) throw new ToolError("That cohort is outside your batches.");
       const scope = pairsClause(ctx, actor, "g.cohort_id", "g.semester_id");
@@ -990,7 +992,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
       // cohortId:null is the documented global spelling; "" used to
       // widen a cohort grant to the global tier the same way.
       if (args?.cohortId !== undefined && args.cohortId !== null) exactId(args, "cohortId");
-      const actor = await loadActorScope(ctx.env.DB, ctx.userId, ctx.role);
+      const actor = actorScopeBoundTo(await loadActorScope(ctx.env.DB, ctx.userId, ctx.role), ctx.binding);
       const parsed = parseGrantInput(args ?? {});
       if (!parsed.ok) throw new ToolError(parsed.error);
       // Includes the null/global spelling: a global grant minted
@@ -1067,7 +1069,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
     async run(ctx, args) {
       refuseUnknown(args, ["id"]);
       const id = exactId(args, "id");
-      const actor = await loadActorScope(ctx.env.DB, ctx.userId, ctx.role);
+      const actor = actorScopeBoundTo(await loadActorScope(ctx.env.DB, ctx.userId, ctx.role), ctx.binding);
       const row = await ctx.env.DB.prepare("SELECT * FROM staff_grants WHERE id = ? AND revoked_at IS NULL").bind(id).first<any>().catch(() => null);
       if (!row) throw new ToolError("No such grant");
       if (!namedPairCovers(namedWorkspacePair(ctx), row.cohort_id, row.semester_id ?? null)) throw new ToolError("No such grant");

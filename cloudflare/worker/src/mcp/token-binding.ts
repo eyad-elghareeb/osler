@@ -103,3 +103,70 @@ export function bindingWorkspaceRefusal(
   }
   return null;
 }
+
+/** One (batch, semester) slice; semesterId null is the whole batch. */
+export interface BoundPair {
+  cohortId: string;
+  semesterId: string | null;
+}
+
+/**
+ * Intersect scope pairs with the token binding. A batch-wide pair
+ * (semesterId null) NARROWS to the bound semester — keeping it as-is
+ * was the widening: pair predicates read null as every semester, so a
+ * semester-bound token whose owner held the whole batch reached
+ * sibling-semester and batch-wide rows, and passed whole-batch gates.
+ */
+export function intersectPairsWithBinding(
+  pairs: readonly BoundPair[],
+  binding: TokenBinding,
+): BoundPair[] {
+  if (!binding.cohortId) return pairs.map((pair) => ({ ...pair }));
+  const out: BoundPair[] = [];
+  for (const pair of pairs) {
+    if (pair.cohortId !== binding.cohortId) continue;
+    if (binding.semesterId && pair.semesterId && pair.semesterId !== binding.semesterId) continue;
+    const narrowed = {
+      cohortId: pair.cohortId,
+      semesterId: binding.semesterId ?? pair.semesterId,
+    };
+    if (!out.some((p) => p.cohortId === narrowed.cohortId && p.semesterId === narrowed.semesterId)) {
+      out.push(narrowed);
+    }
+  }
+  return out;
+}
+
+/**
+ * Intersect staff grants with the token binding, for surfaces that
+ * reload the owner's actor scope at call time (admin/ops tools): the
+ * reload must not resurrect the unbound scope the verify-time
+ * intersection already subtracted. A global grant narrows to the
+ * bound slice at the tier below global (instance_admin becomes the
+ * slice's batch_admin, so downward granting stays downward); a
+ * batch-wide grant narrows to the bound semester; other batches and
+ * sibling semesters drop.
+ */
+export function intersectGrantsWithBinding<G extends {
+  cohortId: string | null;
+  semesterId?: string | null;
+  role: string;
+}>(grants: readonly G[], binding: TokenBinding): G[] {
+  if (!binding.cohortId) return grants.map((grant) => ({ ...grant }));
+  const out: G[] = [];
+  for (const grant of grants) {
+    if (grant.cohortId === null) {
+      out.push({
+        ...grant,
+        cohortId: binding.cohortId,
+        semesterId: binding.semesterId,
+        role: grant.role === "instance_admin" ? "batch_admin" : grant.role,
+      });
+      continue;
+    }
+    if (grant.cohortId !== binding.cohortId) continue;
+    if (binding.semesterId && grant.semesterId && grant.semesterId !== binding.semesterId) continue;
+    out.push({ ...grant, semesterId: binding.semesterId ?? grant.semesterId ?? null });
+  }
+  return out;
+}
