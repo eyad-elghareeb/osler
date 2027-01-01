@@ -473,12 +473,15 @@ mod stat_key_tests {
         press(&mut c, &[7, d(1), d(1), d(4), 66]); // SHIFT+1 Type lnX, AC
         press(&mut c, &[7, d(1), d(1), d(2), 66]); // SHIFT+1 Type A+BX, AC
         assert_eq!(stat_token(&mut c, &[5, 1]), "1");
-        // Switching to single-variable deletes it.
-        press(&mut c, &[66, 7, d(1), d(1), d(1), 66]); // Type 1-VAR, AC
-        assert_eq!(stat_token(&mut c, &[4, 2]), "Math ERROR");
+        // Switching to single-variable via Type is a Stat ERROR;
+        // AC returns to the editor with data intact (black-box).
+        press(&mut c, &[66, 7, d(1), d(1), d(1)]); // Type 1-VAR
+        assert_eq!(c.result_text(), "Stat ERROR");
+        c.press(66); // AC back to editor
+        c.press(66); // AC to calculation screen
+        assert_eq!(stat_token(&mut c, &[4, 2]), "1.5");
         // Leaving STAT mode deletes it too.
         press(&mut c, &[66, 7, d(1), d(2)]); // SHIFT+1 Data (editor)
-        enter_column(&mut c, &[&[d(7)]]);
         press(&mut c, &[66, 71, d(1)]); // AC, MODE COMP
         press(&mut c, &[71, d(3), d(1), 66]); // MODE STAT 1-VAR, AC
         assert_eq!(stat_token(&mut c, &[4, 2]), "Math ERROR");
@@ -539,8 +542,11 @@ mod stat_key_tests {
             c.result_text(),
             "        x   FREQ\n1       1      1\n2       2      1\n3 >"
         );
-        // Paired with FREQ shows all three columns.
-        press(&mut c, &[66, 7, d(1), d(1), d(2)]); // Type A+BX (clears: single->paired)
+        // Single->paired via Type is a Stat ERROR (black-box);
+        // paired with FREQ is reached by fresh MODE entry.
+        press(&mut c, &[66, 7, d(1), d(1), d(2)]); // Type A+BX
+        assert_eq!(c.result_text(), "Stat ERROR");
+        press(&mut c, &[66, 71, d(3), d(2)]); // AC editor, MODE STAT A+BX
         assert_eq!(c.result_text().lines().next(), Some("      x   y FREQ"));
     }
 
