@@ -197,7 +197,7 @@ export function UpsilonWidget() {
 
   return (
     <div
-      className="fixed z-[90] drop-shadow-[0_24px_40px_rgba(0,0,0,.55)]"
+      className="fixed z-[90] drop-shadow-[0_24px_40px_rgba(0,0,0,.55)] select-none [-webkit-touch-callout:none]"
       style={{ left: geometry.x, top: geometry.y, width: geometry.width }}
     >
       <div
