@@ -23,7 +23,7 @@ import { actorScopeBoundTo, confinePairsToNamed, loadActorScope, pairClause, typ
 import { intersectPairsWithBinding } from "./token-binding";
 import { listApprovals } from "./approvals";
 import {
-  approvalExcerpt, namedWorkspacePair, namedWorkspaceSemester, requireHumanApproval,
+  approvalExcerpt, approvalFingerprint, namedWorkspacePair, namedWorkspaceSemester, requireHumanApproval,
   requireInstanceDoor, ToolError, type McpCtx, type ToolDef,
 } from "./tools";
 
@@ -115,6 +115,15 @@ async function loadAnnouncement(ctx: McpCtx, pairs: ScopePair[] | null, id: stri
   if (!row || !pairCovers(pairs, row.cohort_id, row.semester_id ?? null)) throw new ToolError("Announcement not found");
   return row;
 }
+
+/** The announcement row an approval describes: title/body/status
+ *  edited after the human approved must not ride the spend. */
+const announcementFingerprint = (row: any) => approvalFingerprint("announcement", {
+  id: row.id, cohortId: row.cohort_id, semesterId: row.semester_id ?? null,
+  title: row.title, bodyMd: row.body_md, level: row.level, status: row.status,
+  pinned: row.pinned, publishAt: row.publish_at ?? null, expiresAt: row.expires_at ?? null,
+  updatedAt: row.updated_at,
+});
 
 export const OPS_TOOLS: ToolDef[] = [
   // ─── Announcements ──────────────────────────────────────────────────
@@ -238,7 +247,8 @@ export const OPS_TOOLS: ToolDef[] = [
         ].filter(Boolean).join("; ");
         await requireHumanApproval(ctx, "update_announcement", args,
           `${row.status === "published" && nextStatus === "published" ? "Edit published" : "Publish"} announcement "${parsed.item.title}" in ${row.cohort_id}${row.semester_id ? ` / ${row.semester_id}` : " (whole batch)"}${diffs ? ` — ${diffs}` : ""}.`,
-          { cohortId: row.cohort_id, semesterId: row.semester_id ?? null });
+          { cohortId: row.cohort_id, semesterId: row.semester_id ?? null },
+          { binding: announcementFingerprint(row) });
       }
       await ctx.env.DB.prepare(
         `UPDATE announcements SET title = ?, body_md = ?, level = ?, status = ?, pinned = ?,
@@ -261,7 +271,8 @@ export const OPS_TOOLS: ToolDef[] = [
       const row = await loadAnnouncement(ctx, effectivePairs(ctx, scope, "publish"), exactId(args, "id"));
       await requireHumanApproval(ctx, "delete_announcement", args,
         `Delete announcement "${row.title}" (${row.status}) from ${row.cohort_id}${row.semester_id ? ` / ${row.semester_id}` : ""}. Body: ${approvalExcerpt(row.body_md, 240)}`,
-        { cohortId: row.cohort_id, semesterId: row.semester_id ?? null });
+        { cohortId: row.cohort_id, semesterId: row.semester_id ?? null },
+        { binding: announcementFingerprint(row) });
       await ctx.env.DB.prepare("DELETE FROM announcements WHERE id = ?").bind(row.id).run();
       clearAnnouncementsRouteMemo(row.cohort_id);
       await ctx.audit("mcp_delete_announcement", row.id, { via: "mcp" });
@@ -459,7 +470,8 @@ export const OPS_TOOLS: ToolDef[] = [
       const before = await readQuestionFlagSettings(ctx.env.DB).catch(() => null);
       await requireHumanApproval(ctx, "update_question_flag_settings", args,
         `Change instance question-flag settings: ${Object.entries(parsed.value).map(([k, v]) => `${k} ${String((before as any)?.[k] ?? "?")} → ${String(v)}`).join("; ")}${parsed.value.enabled === false ? " — automatic flagging OFF: broken questions stop being hidden" : ""}.`,
-        { cohortId: null, semesterId: null });
+        { cohortId: null, semesterId: null },
+        { binding: approvalFingerprint("flag-settings-before", before ?? null) });
       const settings = await updateQuestionFlagSettings(ctx.env.DB, parsed.value, ctx.userId, Date.now());
       await ctx.audit("mcp_update_question_flag_settings", null, { ...parsed.value, via: "mcp" });
       return { ok: true, settings };
@@ -568,7 +580,8 @@ export const OPS_TOOLS: ToolDef[] = [
       try { headline = String(JSON.parse(meta)?.headline ?? ""); } catch { /* id-only summary */ }
       await requireHumanApproval(ctx, "delete_social_card", args,
         `Delete social card ${id}${headline ? ` "${approvalExcerpt(headline, 120)}"` : ""} from ${cohortId}.`,
-        { cohortId, semesterId: null });
+        { cohortId, semesterId: null },
+        { binding: approvalFingerprint("social-card", { key, meta }) });
       await ctx.r2Delete(key); await ctx.r2Delete(`${key}.json`);
       await ctx.audit("mcp_delete_social_card", id, { cohortId, via: "mcp" });
       return { ok: true, deletedId: id };
@@ -697,6 +710,37 @@ function bankTools(): ToolDef[] {
     if (!bank) throw new ToolError("Bank not found");
     return bank;
   };
+  const bankFingerprint = (bank: any) => approvalFingerprint("question-bank", {
+    id: bank.id, name: bank.name, status: bank.status,
+    cohortId: bank.cohort_id ?? bank.cohortId ?? null,
+    semesterId: bank.semester_id ?? bank.semesterId ?? null,
+    paidPackId: bank.paid_pack_id ?? bank.paidPackId ?? null,
+    mediaPrefix: bank.media_prefix ?? bank.mediaPrefix ?? null,
+    tableName: bank.table_name ?? bank.tableName ?? null,
+    updatedAt: bank.updated_at ?? bank.updatedAt ?? null,
+  });
+  /** The question row an update/delete approval describes, read from
+   *  the bank's own table (pattern-checked identifier, bound id):
+   *  the summary named only the question id, so the human approved
+   *  deleting/editing a stem they never saw, and a stem swapped
+   *  after approval rode the spend. Null when unreadable — the
+   *  fingerprint still binds that fact. */
+  const loadBankQuestion = async (ctx: McpCtx, bank: any, questionId: string) => {
+    const table = String(bank.tableName ?? bank.table_name ?? "");
+    if (!/^bank_[a-z0-9_]{1,40}$/.test(table)) return null;
+    const bindingName = String(bank.dbBinding ?? bank.db_binding ?? "DB");
+    const bankDb = (ctx.env as any)[bindingName];
+    if (!bankDb || typeof bankDb.prepare !== "function") return null;
+    return (bankDb as D1Database).prepare(`SELECT * FROM ${table} WHERE id = ?`).bind(questionId).first<any>().catch(() => null);
+  };
+  const questionFingerprint = (bank: any, question: any) => approvalFingerprint("bank-question", {
+    bank: bankFingerprint(bank),
+    question: question ? {
+      id: question.id, stem: question.stem, options: question.options,
+      correct: question.correct, explanation: question.explanation ?? null,
+      status: question.status, updatedAt: question.updated_at ?? null,
+    } : null,
+  });
   const bankSlice = (bank: any) => ({
     cohortId: String(bank.cohort_id ?? bank.cohortId ?? ""),
     semesterId: bank.semester_id ?? bank.semesterId ?? null,
@@ -768,7 +812,7 @@ function bankTools(): ToolDef[] {
             .join("; ");
           await requireHumanApproval(ctx, "update_question_bank", args,
             `${args?.status === "open" && bank.status !== "open" ? "Open" : "Edit"} question bank "${bank.name}" (${bankSlice(bank).cohortId}, status: ${bank.status})${changes ? ` — ${changes}` : ""}.`,
-            bankSlice(bank));
+            bankSlice(bank), { binding: bankFingerprint(bank) });
         }
         const { bankId: _b, approvalId: _a, ...body } = args ?? {};
         return call(ctx, "PATCH", `/v1/admin/question-banks/${encodeURIComponent(id)}`, body);
@@ -805,7 +849,7 @@ function bankTools(): ToolDef[] {
           const bank = await loadBank(ctx, bankId(args));
           await requireHumanApproval(ctx, "add_bank_question", args,
             `Publish a new question into bank "${bank.name}" (${bankSlice(bank).cohortId}): "${approvalExcerpt(args.stem, 240)}" options ${approvalExcerpt(args.options ?? [], 200)}, correct ${approvalExcerpt(args.correct ?? [], 60)}${args.explanation ? `, explanation "${approvalExcerpt(args.explanation, 160)}"` : ""}.`,
-            bankSlice(bank));
+            bankSlice(bank), { binding: bankFingerprint(bank) });
         }
         const { bankId: id, approvalId: _a, ...body } = args ?? {};
         return call(ctx, "POST", `/v1/admin/question-banks/${encodeURIComponent(id)}/questions`, body);
@@ -824,6 +868,7 @@ function bankTools(): ToolDef[] {
       async run(ctx, args) {
         refuseUnknown(args, ["bankId", "questionId", "stem", "options", "correct", "explanation", "topic", "status", "approvalId"]);
         const bank = await loadBank(ctx, bankId(args));
+        const question = await loadBankQuestion(ctx, bank, exactId(args, "questionId"));
         // A published question in an open bank is live: editing its
         // stem/options/correct answer without a status field used to
         // land ungated because only the publish spelling parked.
@@ -832,8 +877,8 @@ function bankTools(): ToolDef[] {
             .filter((k) => args?.[k] !== undefined)
             .map((k) => `${k} → ${approvalExcerpt(args[k], 160)}`).join("; ");
           await requireHumanApproval(ctx, "update_bank_question", args,
-            `${args?.status === "published" ? "Publish" : "Edit"} question ${String(args.questionId)} in bank "${bank.name}" (${bankSlice(bank).cohortId}, bank status: ${bank.status})${changes ? ` — ${changes}` : ""}.`,
-            bankSlice(bank));
+            `${args?.status === "published" ? "Publish" : "Edit"} question ${String(args.questionId)} in bank "${bank.name}" (${bankSlice(bank).cohortId}, bank status: ${bank.status})${question?.stem ? ` — current stem: "${approvalExcerpt(question.stem, 240)}" (status ${question.status})` : " (current question unreadable)"}${changes ? ` — ${changes}` : ""}.`,
+            bankSlice(bank), { binding: questionFingerprint(bank, question) });
         }
         const { bankId: id, questionId, approvalId: _a, ...body } = args ?? {};
         return call(ctx, "PATCH", `/v1/admin/question-banks/${encodeURIComponent(id)}/questions/${encodeURIComponent(exactId(args, "questionId"))}`, body);
@@ -848,9 +893,10 @@ function bankTools(): ToolDef[] {
       async run(ctx, args) {
         refuseUnknown(args, ["bankId", "questionId", "approvalId"]);
         const bank = await loadBank(ctx, bankId(args));
+        const question = await loadBankQuestion(ctx, bank, exactId(args, "questionId"));
         await requireHumanApproval(ctx, "delete_bank_question", args,
-          `Delete question ${String(args.questionId)} from bank "${bank.name}" (${bankSlice(bank).cohortId}, bank status: ${bank.status}).`,
-          bankSlice(bank));
+          `Delete question ${String(args.questionId)} from bank "${bank.name}" (${bankSlice(bank).cohortId}, bank status: ${bank.status})${question?.stem ? ` — stem: "${approvalExcerpt(question.stem, 240)}" (status ${question.status})` : " (current question unreadable)"}.`,
+          bankSlice(bank), { binding: questionFingerprint(bank, question) });
         return call(ctx, "DELETE", `/v1/admin/question-banks/${encodeURIComponent(bankId(args))}/questions/${encodeURIComponent(exactId(args, "questionId"))}`, undefined);
       },
     },

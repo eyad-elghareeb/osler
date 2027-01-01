@@ -25,7 +25,7 @@ import { generateInviteCode, inviteCodeHash, parseMintInvite } from "../access";
 import { planUndo, undoCategories, type BatchItemFacts } from "../content-batch-undo";
 import { effectiveRole, parseScopes, ROLES, roleWritePlan, userSnapshotGuard, type Role } from "../roles";
 import { syncMembership, syncStaffGrant } from "../scope-sync";
-import { namedWorkspacePair, namedWorkspaceSemester, parseWindowArg, refuseOutsideNamedSemester, requireConfirmation, requireInstanceDoor, ToolError, workspaceIsNamed, type McpCtx, type ToolDef } from "./tools";
+import { approvalFingerprint, namedWorkspacePair, namedWorkspaceSemester, parseWindowArg, refuseOutsideNamedSemester, requireConfirmation, requireInstanceDoor, ToolError, workspaceIsNamed, type McpCtx, type ToolDef } from "./tools";
 import { parseBooleanFlag, parseOptionalEnum } from "../core";
 import { deletionGuardSql, insertUnlessDeleting, revokeApiTokens } from "./auth";
 import { actorScopeBoundTo, confinePairsToNamed, grantView, GRANT_TARGET_NOT_MEMBER, namedPairCovers, isMissingUserCohortsTable, loadActorScope, pairClause, parseGrantInput, semesterInCohort, targetHoldsStaffPower, targetInSemester, targetIsCohortMember, usersPairPredicate, type ActorScope } from "../staff-scope";
@@ -819,9 +819,17 @@ export const ADMIN_TOOLS: ToolDef[] = [
           remaining > 0 ? `${remaining} file(s) are beyond this invocation's budget and stay for a follow-up call.` : "Every file is covered by this call.",
           ...[...plan.restore.map((e) => `• restore ${e.dstKey}`),
               ...plan.delete.map((e) => `• delete ${e.dstKey}`),
-              ...plan.conflicts.map((e) => `• conflict (left alone) ${e.dstKey}`)].slice(0, 30),
+              ...plan.conflicts.map((e) => `• conflict (left alone) ${e.dstKey}`)],
         ].join("\n"),
         { cohortId: null, semesterId: null },
+        // The plan is the approval: a file whose etag moved after
+        // the human approved the restore/delete/conflict split must
+        // re-park, not ride the old plan.
+        { binding: approvalFingerprint("undo-plan", {
+          batch: { id: batch.id, status: batch.status, files: batch.files, published: batch.published },
+          facts: facts.map((f) => ({ item: f.item, current: f.current })),
+          remaining,
+        }) },
       );
 
       for (const entry of plan.restore) {

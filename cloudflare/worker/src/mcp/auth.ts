@@ -168,39 +168,23 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
       .bind(tokenHash)
       .first<any>();
   let row: any;
-  try {
-    row = await lookup(true);
-  } catch (error) {
-    // Pre-0077 database: no binding columns yet — every token there is
-    // unbound by construction, so retry without them.
-    if (/(no such column: t\.|has no column named )(cohort_id|semester_id|permissions)/i.test(String(error))) {
-      try { row = await lookup(true, true, false); }
-      catch (error2) {
-        if (!/no such (table|column)/i.test(String(error2))) throw error2;
-        row = await lookup(false, false, false);
-      }
-    } else {
-    // A database that has not applied the cohort chain has no user_cohorts;
-    // the legacy column is then the only cohort there is. Any other failure
-    // propagates — a broken read must not demote a token to invalid.
-    if (!/no such (table|column)/i.test(String(error))) throw error;
-    // Drop only the piece that is missing: a missing deletion table must
-    // not cost the membership cohort (legacy column may be a stale batch).
-    if (/no such table: account_deletion_intents/i.test(String(error))) {
-      try {
-        row = await lookup(true, false, false);
-      } catch (error2) {
-        if (!/no such (table|column)/i.test(String(error2))) throw error2;
-        row = await lookup(false, false, false);
-      }
-    } else {
-      try {
-        row = await lookup(false, true, false);
-      } catch (error2) {
-        if (!/no such table: account_deletion_intents/i.test(String(error2))) throw error2;
-        row = await lookup(false, false, false);
-      }
-    }
+  // Schema-age fallbacks, binding LAST to drop: a database missing
+  // only the deletion-intents table (or user_cohorts) used to retry
+  // WITHOUT the binding columns, silently unbinding every bound
+  // token on it. Each retry drops exactly one missing piece; the
+  // binding columns go only when they themselves are absent
+  // (pre-0077, where every token is unbound by construction).
+  const attempts: [boolean, boolean, boolean][] = [
+    [true, true, true], [true, false, true], [false, true, true], [false, false, true],
+    [true, true, false], [true, false, false], [false, true, false], [false, false, false],
+  ];
+  for (const [membership, deletionGuard, bindingCols] of attempts) {
+    try {
+      row = await lookup(membership, deletionGuard, bindingCols);
+      break;
+    } catch (error) {
+      if (!/no such (table|column)/i.test(String(error))) throw error;
+      if (membership === false && deletionGuard === false && bindingCols === false) throw error;
     }
   }
   if (!row) return null;

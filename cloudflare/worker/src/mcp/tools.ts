@@ -21,7 +21,7 @@ import { changedConfigKeys, formatSensitiveConfigChange, isConfigRecord, sensiti
 import { parseBooleanFlag, parseContentLanguage, parseExpectedUpdatedAt, parseOptionalEnum } from "../core";
 import { ToolError } from "./errors";
 import {
-  approvalExcerpt, cohortOf, namedWorkspacePair, namedWorkspaceSemester,
+  approvalExcerpt, approvalFingerprint, cohortOf, namedWorkspacePair, namedWorkspaceSemester,
   refuseOutsideNamedSemester, requireConfirmation, requireHumanApproval,
   workspaceIsExplicit, workspaceIsNamed, type ApprovalSlice,
 } from "./approval-gate";
@@ -424,7 +424,7 @@ export { ToolError } from "./errors";
 // approval-gate.ts); re-exported because every existing caller
 // imports them from "./tools".
 export {
-  approvalExcerpt, namedWorkspacePair, namedWorkspaceSemester,
+  approvalExcerpt, approvalFingerprint, namedWorkspacePair, namedWorkspaceSemester,
   refuseOutsideNamedSemester, requireConfirmation, requireHumanApproval,
   workspaceIsExplicit, workspaceIsNamed, type ApprovalSlice,
 } from "./approval-gate";
@@ -844,9 +844,41 @@ function sanitizeTargetPath(input: unknown): string | null {
 
 async function requireBatchConfirmation(
   ctx: McpCtx, toolName: string, ids: string[], args: any, lines: string[], target?: ApprovalSlice,
+  opts?: { binding?: string },
 ): Promise<void> {
   void ids;
-  return requireHumanApproval(ctx, toolName, args, `${lines.length} item(s):\n${lines.join("\n")}`, target);
+  return requireHumanApproval(ctx, toolName, args, `${lines.length} item(s):\n${lines.join("\n")}`, target, opts);
+}
+
+/**
+ * The state a content-object approval describes: the row plus every
+ * body slot's hash. The summary names title/status/key, but the act
+ * publishes/deletes BYTES — and the candidate body moves during
+ * review (applyDraftBody), so a body edited after the human approved
+ * the title rode the spend unseen. Binding the slot hashes makes
+ * that edit refuse and re-park. `excerpt` is the candidate/draft
+ * opening for the summary, so the human sees what they approve.
+ * Pregranted (assistant) calls skip the reads: no approval parks.
+ */
+async function objectApprovalState(
+  ctx: McpCtx, obj: any,
+): Promise<{ binding: string; excerpt: string }> {
+  if (ctx.humanApprovalPregranted) return { binding: "", excerpt: "" };
+  const [draft, pending, published] = await Promise.all([
+    ctx.r2Get(ctx.draftKey(obj.r2_key_base)).catch(() => null),
+    ctx.r2Get(ctx.pendingKey(obj.r2_key_base)).catch(() => null),
+    ctx.r2Get(ctx.publishedKey(obj.r2_key_base)).catch(() => null),
+  ]);
+  const hash = async (body: string | null) => (body == null ? null : await sha1Hex(body));
+  const binding = approvalFingerprint("content-object", {
+    id: obj.id, title: obj.title ?? null, contentType: obj.content_type ?? null,
+    status: obj.status ?? null, targetPath: obj.target_path ?? null,
+    publishedKey: obj.published_r2_key ?? null, updatedAt: obj.updated_at ?? null,
+    cohortId: obj.cohort_id ?? null, semesterId: obj.semester_id ?? null,
+    draft: await hash(draft), pending: await hash(pending), published: await hash(published),
+  });
+  const candidate = pending ?? draft;
+  return { binding, excerpt: candidate ? approvalExcerpt(candidate, 240) : "" };
 }
 
 /** The approval slice of a content-object row (NULL cohort = default). */
@@ -865,6 +897,44 @@ function sharedObjectSlice(objs: any[]): ApprovalSlice {
   return first && slices.every((s) => s.cohortId === first.cohortId && s.semesterId === first.semesterId)
     ? first
     : { cohortId: null, semesterId: null };
+}
+
+/**
+ * A publishImmediately pack spec's staged bytes, for summary +
+ * binding: the args hash names a bodyUploadId, not its bytes, and
+ * the summary said only "from staged upload" — the human approved a
+ * pack they had not seen a line of. Inline bodies are already in
+ * the args hash; staged bodies/assets resolve here so the excerpt
+ * shows and a swapped staged file refuses the spend.
+ */
+async function packApprovalState(
+  ctx: McpCtx, spec: any,
+): Promise<{ binding: string; excerpt: string; bodyChars: number | null }> {
+  if (ctx.humanApprovalPregranted) return { binding: "", excerpt: "", bodyChars: null };
+  let body: string | null = null;
+  let bodyError = "";
+  try {
+    body = await resolveBodyText(ctx, spec?.body, spec?.bodyUploadId);
+  } catch (e) {
+    bodyError = e instanceof Error ? e.message : String(e);
+  }
+  const assets: unknown[] = [];
+  for (const asset of Array.isArray(spec?.assets) ? spec.assets : []) {
+    const uploadId = typeof asset?.uploadId === "string" ? asset.uploadId.trim() : "";
+    let staged: string | null = null;
+    if (uploadId) {
+      const read = await readUpload(ctxUploadStore(ctx), ctx.userId, uploadId).catch(() => null);
+      staged = read ? await sha1Hex(bytesToDataUri(read.bytes, read.contentType)) : "missing";
+    }
+    assets.push({ path: String(asset?.path ?? "?"), staged });
+  }
+  return {
+    binding: approvalFingerprint("pack-spec", {
+      body: body == null ? null : await sha1Hex(body), bodyError, assets,
+    }),
+    excerpt: body ? approvalExcerpt(body, 240) : bodyError ? `(body unreadable: ${bodyError})` : "",
+    bodyChars: body?.length ?? null,
+  };
 }
 
 /** The loose data files a manifest rebuild / adoption will publish
@@ -2396,7 +2466,18 @@ export const TOOLS: ToolDef[] = [
         throw new ToolError("uploadId must be a non-empty string");
       }
       const uploadId = args.uploadId;
-      await requireConfirmation(ctx, "delete_upload", uploadId, args, `the staged upload "${uploadId}" will be deleted.`);
+      // Name the file, not just its id: an id-only summary asked the
+      // human to approve deleting bytes they could not identify.
+      const staged = ctx.humanApprovalPregranted ? null
+        : await readUpload(ctxUploadStore(ctx), ctx.userId, uploadId).catch(() => null);
+      await requireConfirmation(ctx, "delete_upload", uploadId, args,
+        staged
+          ? `Delete staged upload "${staged.filename}" (${staged.bytes.length} bytes, ${staged.contentType}, id ${uploadId}).`
+          : `Delete staged upload ${uploadId} (no staged file found under that id — the delete will refuse).`,
+        undefined,
+        { binding: approvalFingerprint("staged-upload", staged
+          ? { filename: staged.filename, size: staged.bytes.length, body: await sha1Hex(bytesToDataUri(staged.bytes, staged.contentType)) }
+          : null) });
       const removed = await deleteUpload(ctxUploadStore(ctx), ctx.userId, uploadId);
       if (!removed) throw new ToolError(`No staged upload '${uploadId}' for this token`);
       await ctx.audit("mcp_delete_upload", null, { uploadId, via: "mcp" });
@@ -2818,7 +2899,10 @@ export const TOOLS: ToolDef[] = [
       const obj = await loadOwnedObject(ctx, args?.id);
       const rel = safeRelPath(args?.path, false);
       const key = `${obj.r2_key_base}/${rel}`;
-      await requireHumanApproval(ctx, "delete_asset", args, `Delete asset ${key} from content object "${obj.title ?? obj.id}" (${obj.content_type}, status: ${obj.status}).`, objectSlice(obj));
+      const assetState = await objectApprovalState(ctx, obj);
+      const assetBody = ctx.humanApprovalPregranted ? null : await ctx.r2Get(key).catch(() => null);
+      await requireHumanApproval(ctx, "delete_asset", args, `Delete asset ${key} from content object "${obj.title ?? obj.id}" (${obj.content_type}, status: ${obj.status})${assetBody ? ` — ${assetBody.length} chars, starts: ${approvalExcerpt(assetBody, 160)}` : " (no stored bytes at that key)"}.`, objectSlice(obj),
+        { binding: approvalFingerprint("delete-asset", { object: assetState.binding, key, body: assetBody == null ? null : await sha1Hex(assetBody) }) });
       await ctx.r2Delete(key);
       await ctx.env.DB.prepare("UPDATE content_objects SET updated_at = ? WHERE id = ?").bind(now(), obj.id).run();
       await ctx.audit("mcp_delete_asset", obj.id, { key, via: "mcp" });
@@ -3167,9 +3251,10 @@ export const TOOLS: ToolDef[] = [
         // into a semester the human never saw.
         const cohort = authoringCohort(ctx, "publishImmediately");
         const semesterId = await resolveSemester(ctx, cohort, args?.semesterId);
+        const packState = await packApprovalState(ctx, args);
         await requireHumanApproval(ctx, "create_content_pack", args,
-          `Create and immediately publish content pack "${title}" (${String(args?.contentType ?? "?")}) to students in ${cohort}${semesterId ? ` / ${semesterId}` : " (whole batch)"}${typeof args?.targetPath === "string" && args.targetPath ? ` at ${args.targetPath}` : ""} — body ${typeof args?.body === "string" ? `${args.body.length} chars` : "from staged upload"}, ${Array.isArray(args?.assets) ? args.assets.length : 0} asset(s)${args?.submit ? ", submitted for review first" : ""}. Body starts: ${approvalExcerpt(args?.body, 200)}`,
-          { cohortId: cohort, semesterId });
+          `Create and immediately publish content pack "${title}" (${String(args?.contentType ?? "?")}) to students in ${cohort}${semesterId ? ` / ${semesterId}` : " (whole batch)"}${typeof args?.targetPath === "string" && args.targetPath ? ` at ${args.targetPath}` : ""} — body ${packState.bodyChars != null ? `${packState.bodyChars} chars` : "unreadable"}, ${Array.isArray(args?.assets) ? args.assets.length : 0} asset(s)${args?.submit ? ", submitted for review first" : ""}. Body starts: ${packState.excerpt}`,
+          { cohortId: cohort, semesterId }, { binding: packState.binding });
       }
       return createPack(ctx, args ?? {});
     },
@@ -3221,7 +3306,11 @@ export const TOOLS: ToolDef[] = [
       const publishing = packs.filter((pack) => parsePackSpecFlags((pack ?? {}) as PackSpec)?.publishImmediately);
       if (publishing.length || args?.approvalId) {
         requirePublish(ctx, "publishImmediately");
-        const titles = publishing.map((pack: any) => `"${typeof pack?.title === "string" && pack.title.trim() ? pack.title.trim() : "(untitled)"}" (${String(pack?.contentType ?? "?")}${typeof pack?.targetPath === "string" && pack.targetPath ? ` at ${pack.targetPath}` : ""}, body ${typeof pack?.body === "string" ? `${pack.body.length} chars` : "staged"})`);
+        const packStates = await Promise.all(packs.map((pack: any) => packApprovalState(ctx, pack)));
+        const titles = publishing.map((pack: any) => {
+          const state = packStates[packs.indexOf(pack)];
+          return `"${typeof pack?.title === "string" && pack.title.trim() ? pack.title.trim() : "(untitled)"}" (${String(pack?.contentType ?? "?")}${typeof pack?.targetPath === "string" && pack.targetPath ? ` at ${pack.targetPath}` : ""}, body ${state.bodyChars != null ? `${state.bodyChars} chars` : "unreadable"} — starts: ${state.excerpt})`;
+        });
         const drafts = packs.length - publishing.length;
         const cohort = authoringCohort(ctx, "publishImmediately");
         const semesters = new Set<string | null>();
@@ -3233,7 +3322,8 @@ export const TOOLS: ToolDef[] = [
           `Create ${packs.length} content pack(s) and immediately publish ${publishing.length} of them to students in ${cohort}${semesters.size === 1 ? (onlySemester ? ` / ${onlySemester}` : " (whole batch)") : ` (semesters: ${[...semesters].map((v) => v ?? "whole batch").join(", ")})`}${drafts ? ` (${drafts} stay draft/submitted)` : ""}: ${titles.join(", ")}.`,
           // One slice when every pack lands in it; spanning slices
           // park cohort-less for an instance decider.
-          semesters.size === 1 ? { cohortId: cohort, semesterId: onlySemester } : { cohortId: null, semesterId: null });
+          semesters.size === 1 ? { cohortId: cohort, semesterId: onlySemester } : { cohortId: null, semesterId: null },
+          { binding: approvalFingerprint("bulk-pack-specs", packStates.map((x) => x.binding)) });
       }
       const results = [];
       for (const pack of packs) {
@@ -3364,9 +3454,10 @@ export const TOOLS: ToolDef[] = [
       if (allowMove === null || force === null || silent === null) throw new ToolError("allowMove, force and silent must be booleans");
       const obj = await loadOwnedObject(ctx, args?.id, true);
       const targetPath = sanitizeTargetPath(args?.targetPath) ?? obj.target_path ?? null;
+      const state = await objectApprovalState(ctx, obj);
       await requireHumanApproval(ctx, "publish_content", args,
-        `Publish content object "${obj.title ?? obj.id}" (${obj.content_type}, status: ${obj.status}) to students${targetPath ? ` at ${targetPath}` : ""}${allowMove ? " — RELOCATES the student-facing file (allowMove)" : ""}${force ? " — FORCE: discards live-only changes since the last publish" : ""}${silent ? " — silent: students are not told questions changed" : ""}.`,
-        objectSlice(obj));
+        `Publish content object "${obj.title ?? obj.id}" (${obj.content_type}, status: ${obj.status}) to students${targetPath ? ` at ${targetPath}` : ""}${allowMove ? " — RELOCATES the student-facing file (allowMove)" : ""}${force ? " — FORCE: discards live-only changes since the last publish" : ""}${silent ? " — silent: students are not told questions changed" : ""}.${state.excerpt ? ` Body starts: ${state.excerpt}` : ""}`,
+        objectSlice(obj), { binding: state.binding });
       const res = await ctx.publishObject(obj.id, targetPath, { allowMove, force, silent });
       const assets = assetOutcome(res);
       await ctx.audit("mcp_publish_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, forced: force, silent, ...assets, via: "mcp" });
@@ -3387,9 +3478,10 @@ export const TOOLS: ToolDef[] = [
       // approve a pack they could not name, under the caller's slice
       // instead of the pack's own.
       const obj = await loadOwnedObject(ctx, args?.id, true);
+      const state = await objectApprovalState(ctx, obj);
       await requireHumanApproval(ctx, "approve_content", args,
-        `Approve and publish content object "${obj.title ?? obj.id}" (${obj.content_type}, status: ${obj.status}) to students${typeof args?.targetPath === "string" && args.targetPath ? ` at ${args.targetPath}` : ""}${args?.allowMove ? " — RELOCATES the student-facing file (allowMove)" : ""}${args?.force ? " — FORCE: discards live-only changes since the last publish" : ""}.`,
-        objectSlice(obj));
+        `Approve and publish content object "${obj.title ?? obj.id}" (${obj.content_type}, status: ${obj.status}) to students${typeof args?.targetPath === "string" && args.targetPath ? ` at ${args.targetPath}` : ""}${args?.allowMove ? " — RELOCATES the student-facing file (allowMove)" : ""}${args?.force ? " — FORCE: discards live-only changes since the last publish" : ""}.${state.excerpt ? ` Body starts: ${state.excerpt}` : ""}`,
+        objectSlice(obj), { binding: state.binding });
       return approvePack(ctx, args?.id, args?.targetPath, args?.allowMove, args?.force);
     },
   },
@@ -3418,18 +3510,22 @@ export const TOOLS: ToolDef[] = [
       if (!items.length || items.length > 20) throw new ToolError("items must be an array of 1-20 { id, targetPath? } entries");
       const lines: string[] = [];
       const objs: any[] = [];
+      const states: string[] = [];
       for (const item of items) {
         try {
           const obj = await loadOwnedObject(ctx, (item as any)?.id, true);
           objs.push(obj);
-          lines.push(`• "${obj.title ?? obj.id}" (${obj.content_type}, status: ${obj.status})${typeof (item as any)?.targetPath === "string" && (item as any).targetPath ? ` at ${(item as any).targetPath}` : ""}${(item as any)?.allowMove ? " — relocates (allowMove)" : ""}`);
+          const state = await objectApprovalState(ctx, obj);
+          states.push(state.binding);
+          lines.push(`• "${obj.title ?? obj.id}" (${obj.content_type}, status: ${obj.status})${typeof (item as any)?.targetPath === "string" && (item as any).targetPath ? ` at ${(item as any).targetPath}` : ""}${(item as any)?.allowMove ? " — relocates (allowMove)" : ""}${state.excerpt ? ` — body starts: ${state.excerpt}` : ""}`);
         } catch {
+          states.push(`unloadable:${String((item as any)?.id)}`);
           lines.push(`• ${String((item as any)?.id)} (not loadable — will fail inline)`);
         }
       }
       await requireHumanApproval(ctx, "bulk_approve_content", args,
         `Approve and publish ${items.length} content object(s) to students:\n${lines.join("\n")}`,
-        sharedObjectSlice(objs));
+        sharedObjectSlice(objs), { binding: approvalFingerprint("bulk-approve", states) });
       const results = [];
       for (const item of items) {
         results.push(await batchItem((item as any)?.id, () => approvePack(ctx, (item as any)?.id, (item as any)?.targetPath, (item as any)?.allowMove)));
@@ -3539,7 +3635,8 @@ export const TOOLS: ToolDef[] = [
       if (obj.status !== "published") {
         throw new ToolError(`Object status is '${obj.status}', expected 'published' — only a published pack can be unpublished`);
       }
-      await requireHumanApproval(ctx, "unpublish_content", args, `Unpublish content object "${obj.title ?? obj.id}" (${obj.content_type})${obj.published_r2_key ? ` at ${obj.published_r2_key}` : ""} — students lose access to its files.`, objectSlice(obj));
+      const state = await objectApprovalState(ctx, obj);
+      await requireHumanApproval(ctx, "unpublish_content", args, `Unpublish content object "${obj.title ?? obj.id}" (${obj.content_type})${obj.published_r2_key ? ` at ${obj.published_r2_key}` : ""} — students lose access to its files.`, objectSlice(obj), { binding: state.binding });
       if (ctx.unpublishObject) {
         const result = await ctx.unpublishObject(obj.id);
         if (!result.ok) throw new ToolError("This pack is no longer published — re-read it before retrying");
@@ -3576,13 +3673,15 @@ export const TOOLS: ToolDef[] = [
       if (obj.status === "published" && !canPublishHere(ctx)) {
         throw new ToolError("Deleting published content requires publish rights in this cohort (instance admin or its batch_admin)");
       }
+      const state = await objectApprovalState(ctx, obj);
       await requireConfirmation(
         ctx,
         "delete_content_object",
         obj.id,
         args,
-        `Permanently delete content object "${obj.title ?? obj.id}" (${obj.content_type}, status: ${obj.status}) and every stored file${obj.published_r2_key ? `, including the student-facing ${obj.published_r2_key}` : ""}. Student manifests will be pruned.`,
+        `Permanently delete content object "${obj.title ?? obj.id}" (${obj.content_type}, status: ${obj.status}) and every stored file${obj.published_r2_key ? `, including the student-facing ${obj.published_r2_key}` : ""}. Student manifests will be pruned.${state.excerpt ? ` Body starts: ${state.excerpt}` : ""}`,
         objectSlice(obj),
+        { binding: state.binding },
       );
       const deleted = await claimDelete(ctx, obj);
       if (!deleted.ok) throw new ToolError(deleteRefusal(deleted.gone));
@@ -3623,6 +3722,7 @@ export const TOOLS: ToolDef[] = [
       }
       if (!deletable.length) return { ok: false, deleted: [] as string[], skipped, note: "Nothing deletable in this set." };
       const deletableIds = deletable.map((o) => o.id as string);
+      const states = await Promise.all(deletable.map(async (o) => (await objectApprovalState(ctx, o)).binding));
       await requireBatchConfirmation(
         ctx,
         "bulk_delete_content_objects",
@@ -3633,6 +3733,7 @@ export const TOOLS: ToolDef[] = [
           ...skipped.map((s) => `• (skipped) ${String(s.id)}: ${s.error}`),
         ],
         sharedObjectSlice(deletable),
+        { binding: approvalFingerprint("bulk-delete", { states, skipped: skipped.map((x) => String(x.id)) }) },
       );
       const deleted: string[] = [];
       for (const obj of deletable) {
@@ -3728,11 +3829,11 @@ export const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       requireWholeBatchPublish(ctx, "patch_published_content");
       const ops = Array.isArray(args?.ops) ? args.ops : [];
-      const opLines = ops.slice(0, 20).map((op: any) => op?.op === "replace"
+      const opLines = ops.map((op: any) => op?.op === "replace"
         ? `• replace ${approvalExcerpt(op?.find, 120)} → ${approvalExcerpt(op?.replace, 120)}${op?.all ? " (all occurrences)" : ""}`
         : `• ${String(op?.op ?? "?")} ${String(op?.pointer ?? "?")}${op?.op === "set" ? ` = ${approvalExcerpt(op?.value, 160)}` : ""}`);
       await requireHumanApproval(ctx, "patch_published_content", args,
-        `Hotfix published student file ${String(args?.key)} (${ops.length} edit op(s)${args?.silent ? ", silent" : ""}):\n${opLines.join("\n")}${ops.length > 20 ? `\n… +${ops.length - 20} more op(s)` : ""}`,
+        `Hotfix published student file ${String(args?.key)} (${ops.length} edit op(s)${args?.silent ? ", silent" : ""}):\n${opLines.join("\n")}`,
         wholeBatchSlice(ctx, "patch_published_content"));
       return applyPublishedBodyEdits(ctx, args, "mcp_patch_published_file");
     },
@@ -4259,9 +4360,36 @@ export const TOOLS: ToolDef[] = [
       // of this tool parks like delete does. A plain copy into
       // fresh keys stays free.
       if (overwrite || args?.approvalId) {
+        // The summary named only the folders and the approval bound
+        // nothing server-side: a source file swapped (or a new
+        // destination file appearing) after approval was replaced
+        // unseen. List this call's window (from the cursor, one
+        // bounded page each side — the copy itself takes at most
+        // maxKeys from that window) and bind keys+etags.
+        let copySummary = "";
+        let copyBinding = "";
+        if (!ctx.humanApprovalPregranted) {
+          const pageOf = async (prefix: string, cursor?: string) => {
+            const listed: any = await bucket.list({ prefix, limit: 1000, cursor });
+            ctx.ledger.used += 1;
+            return {
+              objects: (listed?.objects ?? []).map((o: any) => ({ key: String(o.key), etag: o.etag ?? null, size: o.size ?? null })),
+              truncated: !!listed?.truncated,
+            };
+          };
+          const srcPage = await pageOf(from, args?.cursor);
+          const dstPage = await pageOf(to);
+          const dstByRel = new Map(dstPage.objects.map((o: any) => [o.key.slice(to.length), o]));
+          const replaced = srcPage.objects
+            .map((o: any) => o.key.slice(from.length))
+            .filter((rel: string) => rel && !rel.endsWith("/") && dstByRel.has(rel))
+            .map((rel: string) => `${to}${rel}`);
+          copySummary = ` ${srcPage.objects.length} source file(s) in this window${srcPage.truncated ? " (listing truncated — more beyond)" : ""}; ${replaced.length} existing destination file(s) will be REPLACED${replaced.length ? `: ${replaced.slice(0, 20).join(", ")}${replaced.length > 20 ? `, … +${replaced.length - 20} more` : ""}` : ""}.`;
+          copyBinding = approvalFingerprint("copy-prefix", { src: srcPage, dst: dstPage });
+        }
         await requireHumanApproval(ctx, "copy_prefix", args,
-          `Copy ${from} over ${to}, REPLACING destination files that already exist (up to ${maxKeys} keys this call).`,
-          wholeBatchSlice(ctx, "copy_prefix"));
+          `Copy ${from} over ${to}, REPLACING destination files that already exist (up to ${maxKeys} keys this call).${copySummary}`,
+          wholeBatchSlice(ctx, "copy_prefix"), { binding: copyBinding });
       }
       let cursor: string | undefined = args?.cursor;
       let complete = false;
@@ -4456,7 +4584,8 @@ export const TOOLS: ToolDef[] = [
         .map((f) => `${f}: ${approvalExcerpt(beforeMeta[f] ?? "(unset)", 80)} → ${approvalExcerpt(meta[f] ?? "(unset)", 80)}`);
       await requireHumanApproval(ctx, "update_article_metadata", args,
         `Update published article metadata for ${rel} and rebuild the library manifest${diffs.length ? ` — ${diffs.join("; ")}` : " (no field changes)"}.`,
-        wholeBatchSlice(ctx, "update_article_metadata"));
+        wholeBatchSlice(ctx, "update_article_metadata"),
+        { binding: approvalFingerprint("article-meta", { sidecarKey, before: existingRaw == null ? null : await sha1Hex(existingRaw) }) });
 
       const payload = JSON.stringify(meta, null, 2);
       await ctx.r2Put(sidecarKey, payload, "application/json");
@@ -4569,10 +4698,12 @@ export const TOOLS: ToolDef[] = [
       let changedKeys: string[] | undefined;
       let sensitive: ReturnType<typeof sensitiveConfigChanges> = [];
       let previousUnreadable = false;
+      let previousFingerprint = "unread";
       try {
         const previous = ctx.getConfig
           ? await ctx.getConfig()
           : JSON.parse((await ctx.r2Get("_osler.config.json")) ?? "null");
+        previousFingerprint = approvalFingerprint("config-before", previous ?? null);
         if (isConfigRecord(previous)) {
           changedKeys = changedConfigKeys(previous, args.config as Record<string, unknown>);
           sensitive = sensitiveConfigChanges(previous, args.config as Record<string, unknown>);
@@ -4613,7 +4744,8 @@ export const TOOLS: ToolDef[] = [
         const rest = sensitiveLines.length - kept.length;
         summary = `Update instance config (${sections})${previousUnreadable ? " — WARNING: current config unreadable, diff unavailable" : ""}. Key-routing: ${kept.join("; ")}${rest ? `; +${rest} more key-routing change(s)` : ""}`.slice(0, 4000);
       }
-      await requireHumanApproval(ctx, "update_config", args, summary, { cohortId: null, semesterId: null });
+      await requireHumanApproval(ctx, "update_config", args, summary, { cohortId: null, semesterId: null },
+        { binding: previousFingerprint });
       if (ctx.putConfig) {
         await ctx.putConfig(args.config);
       } else {
@@ -4725,10 +4857,14 @@ export const TOOLS: ToolDef[] = [
         throw new ToolError(err instanceof Error ? err.message : "Invalid curriculum tree");
       }
       const counts = countTreeNodes(tree);
-      const topNames = tree.slice(0, 12).map((n: any) => String(n?.name ?? n?.id ?? "?")).join(", ");
+      const topNames = tree.map((n: any) => String(n?.name ?? n?.id ?? "?")).join(", ");
+      const beforeDoc = ctx.humanApprovalPregranted ? null
+        : await readCurriculumDoc(ctx.env as MinimalEnv).catch(() => null);
+      const beforeCounts = beforeDoc ? countTreeNodes(beforeDoc.tree) : null;
       await requireHumanApproval(ctx, "curriculum_write", args,
-        `Replace the whole curriculum tree (${counts.folders} folder(s), ${counts.lectures} lecture(s); top level: ${topNames}${tree.length > 12 ? `, +${tree.length - 12} more` : ""})${Array.isArray(args?.tracks) ? `, keeping ${args.tracks.length} track(s)` : ", clearing tracks"}. Students pick the new tree up in the tracker.`,
-        wholeBatchSlice(ctx, "curriculum_write"));
+        `Replace the whole curriculum tree${beforeCounts ? ` (currently ${beforeCounts.folders} folder(s), ${beforeCounts.lectures} lecture(s))` : ""} with ${counts.folders} folder(s), ${counts.lectures} lecture(s); top level: ${topNames}${Array.isArray(args?.tracks) ? `, keeping ${args.tracks.length} track(s)` : ", clearing tracks"}. Students pick the new tree up in the tracker.`,
+        wholeBatchSlice(ctx, "curriculum_write"),
+        { binding: approvalFingerprint("curriculum-before", beforeDoc ? { tree: beforeDoc.tree, tracks: beforeDoc.tracks, updatedAt: beforeDoc.updatedAt } : null) });
       // Validate + write the dedicated doc (its own R2 file — the config
       // envelope is no longer touched by curriculum edits).
       try {

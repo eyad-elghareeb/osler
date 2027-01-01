@@ -187,6 +187,23 @@ function isCompletedSession(record: any): boolean {
     && typeof record.answeredCount === "number" && record.answeredCount > 0;
 }
 
+/** A completed CLAIM in any spelling other consumers coerce: the
+ *  dashboard/profile filters read `answeredCount > 0` (a numeric
+ *  string passes), question-quality reads Number(completedAt), and
+ *  resume/next-action read completedAt truthiness alone. The write
+ *  guard read strict types, so {completedAt: "1730…",
+ *  answeredCount: "5"} — or a completedAt with answers but no
+ *  answeredCount — stored a completed-shaped record the guard
+ *  claimed to refuse, ready for a device re-save to normalize into
+ *  the genuine shape. Reveal keeps the strict shape above; the
+ *  WRITE guard refuses the claim itself. A tombstone is not a
+ *  claim: deleting stays free. */
+function claimsCompletedSession(record: any): boolean {
+  if (!record || typeof record !== "object" || record.deletedAt) return false;
+  const completedAt = Number(record.completedAt);
+  return Number.isFinite(completedAt) && completedAt > 0;
+}
+
 /** The pack identities a session record names, normalized. */
 function sessionPackIds(record: any): string[] {
   return [record?.packUid, record?.packId, record?.packPath, record?.path]
@@ -667,7 +684,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
           throw new ToolError("Could not read existing sessions to verify the write — nothing was written");
         }
         for (const [id, record] of Object.entries(sessionRows)) {
-          if (!isCompletedSession(record)) continue;
+          if (!claimsCompletedSession(record)) continue;
           const before = existing[id];
           // Subset, not intersection: keeping one genuine alias while
           // ADDING another pack's alias (packUid kept, packPath

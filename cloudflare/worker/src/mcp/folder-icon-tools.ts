@@ -15,7 +15,7 @@
 import { BACKFILL_CATEGORIES } from "../backfill-scope";
 import { FOLDER_ICONS, FOLDER_ICON_GROUPS, isFolderIconName } from "../folder-icons";
 import { ToolError } from "./errors";
-import { requireHumanApproval } from "./approval-gate";
+import { approvalFingerprint, requireHumanApproval } from "./approval-gate";
 import { parseBooleanFlag } from "../core";
 // Type-only: the registry that owns these types imports this module back, so a
 // value import here is a cycle (and was a live import-time crash).
@@ -181,7 +181,8 @@ export const FOLDER_ICON_TOOLS: ToolDef[] = [
       // instance-config write.
       await requireHumanApproval(ctx, "set_folder_icon", args,
         `${icon ? `Set folder icon ${key}: ${previous ?? "(none)"} → ${icon}` : `Clear folder icon ${key} (was ${previous ?? "(none)"})`} in the instance config and rebuild the ${category} manifest.`,
-        { cohortId: null, semesterId: null });
+        { cohortId: null, semesterId: null },
+        { binding: approvalFingerprint("folder-icon-before", { key, previous }) });
       if (previous === icon) {
         return { ok: true, key, icon, changed: false, note: "That folder already has this icon." };
       }

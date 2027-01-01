@@ -173,3 +173,18 @@ export function intersectGrantsWithBinding<G extends {
   }
   return out;
 }
+
+/**
+ * May this binding open the instance HTTP twin (version + content
+ * backup)? Those routes authenticate an admin-scope token outside
+ * the MCP dispatcher, so the dispatcher's group gate never ran: a
+ * permissions-bound token (cohort-less, so scope stayed "admin")
+ * bound to e.g. only "read" could start a content backup. The twin
+ * is a system act — unbound, or the system group, nothing else. A
+ * cohort binding already demotes scope below admin; refuse it here
+ * too so the predicate is the whole rule in one place.
+ */
+export function bindingAllowsInstanceRoute(binding: TokenBinding): boolean {
+  if (binding.cohortId) return false;
+  return !binding.permissions || binding.permissions.includes("system");
+}

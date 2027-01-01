@@ -25,6 +25,8 @@ const CA_ID = `u-ca-${suffix}`;
 const ADMIN_TOKEN = `osler_mcp_admin-${suffix}`;
 const CA_TOKEN = `osler_mcp_ca-${suffix}`;
 const REVOKED_TOKEN = `osler_mcp_revoked-${suffix}`;
+const READ_BOUND_TOKEN = `osler_mcp_readbound_${suffix}`;
+const SYSTEM_BOUND_TOKEN = `osler_mcp_sysbound_${suffix}`;
 
 const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as any;
 const env = { ...testEnv, JWT_SECRET: "instance-token-test-secret", ALLOWED_ORIGIN: "https://app.example" } as any;
@@ -67,6 +69,17 @@ beforeAll(async () => {
   await seedToken(`tok-admin-${suffix}`, ADMIN_ID, ADMIN_TOKEN, "admin", null);
   await seedToken(`tok-ca-${suffix}`, CA_ID, CA_TOKEN, "content_admin", null);
   await seedToken(`tok-revoked-${suffix}`, ADMIN_ID, REVOKED_TOKEN, "admin", t);
+  // Token-binding columns (0077): a permissions-only binding keeps
+  // admin scope, so only the route's own group check can refuse it.
+  for (const col of ["cohort_id TEXT", "semester_id TEXT", "permissions TEXT"]) {
+    await db.prepare(`ALTER TABLE api_tokens ADD COLUMN ${col}`).run().catch(() => undefined);
+  }
+  await seedToken(`tok-readbound-${suffix}`, ADMIN_ID, READ_BOUND_TOKEN, "admin", null);
+  await seedToken(`tok-sysbound-${suffix}`, ADMIN_ID, SYSTEM_BOUND_TOKEN, "admin", null);
+  await db.prepare("UPDATE api_tokens SET permissions = ? WHERE id = ?")
+    .bind(JSON.stringify(["read"]), `tok-readbound-${suffix}`).run();
+  await db.prepare("UPDATE api_tokens SET permissions = ? WHERE id = ?")
+    .bind(JSON.stringify(["system"]), `tok-sysbound-${suffix}`).run();
 });
 
 describe("instance endpoints with an API token", () => {
@@ -154,6 +167,23 @@ describe("instance endpoints with an API token", () => {
       const res = await call(ADMIN_TOKEN, "GET", path);
       expect([401, 403], path).toContain(res.status);
     }
+  });
+
+  it("a permissions-bound token without the system group is refused on both routes", async () => {
+    for (const [method, path, body] of [
+      ["GET", "/v1/admin/instance/version", undefined],
+      ["PUT", "/v1/admin/instance/version", { version: "v9.9.11" }],
+      ["GET", "/v1/admin/instance/content-backup", undefined],
+      ["POST", "/v1/admin/instance/content-backup", { action: "start" }],
+    ] as const) {
+      const res = await call(READ_BOUND_TOKEN, method, path, body);
+      expect([401, 403], `${method} ${path}`).toContain(res.status);
+    }
+  });
+
+  it("a system-group bound token still opens the routes", async () => {
+    const res = await call(SYSTEM_BOUND_TOKEN, "GET", "/v1/admin/instance/version");
+    expect(res.status).toBe(200);
   });
 
   it("no token at all is still refused", async () => {
