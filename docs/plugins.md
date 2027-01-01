@@ -56,7 +56,7 @@ focus timer), `osler.excalidraw` (drawing pages in Notes) and
 `osler.calculator` (scientific calculator running the student's own
 fx-991ES PLUS firmware in a same-origin WASM emulator core; the firmware
 file is supplied by the student, stored only in their browser's
-IndexedDB, never uploaded, and deleted on uninstall), plus four
+IndexedDB, never uploaded, and deleted on uninstall), plus six
 off-by-default official plugins a student installs from the Settings
 marketplace only if wanted — `osler.notion-library` (published Notion
 pages read as Library articles; links in plugin data, article framed
@@ -71,7 +71,10 @@ index + quick actions, lazy on open) and `osler.upsilon` (graphing
 calculator running the student's own Upsilon simulator package —
 CC BY-NC-SA, so never bundled or uploaded; stored only in their
 browser and run in an opaque-origin sandboxed frame with no network
-access, deleted on uninstall) — built
+access, deleted on uninstall) and `osler.my-content` (the student's
+own questions and articles in a separate section: local IndexedDB only,
+shared on the device, never synced, JSON import/export, solved in the
+native QBank player/core, deleted on uninstall) — built
 into the Worker
 (`osler://official-plugins`); there is no external official source.
 
