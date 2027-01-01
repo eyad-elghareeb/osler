@@ -27,6 +27,8 @@ import { Button } from "@/components/ui/button";
 import { haptic } from "@/lib/osler/native";
 import { MOTION_SPRING, MOTION_TRANSITION } from "@/lib/osler/motion";
 import { useI18n } from "../i18n-provider";
+import Link from "next/link";
+import { useOslerSession } from "@/lib/osler/session-context";
 import { useDelayedShow } from "./loading-delay";
 
 /* ─── ContentUnavailableState ───────────────────────────────────────── */
@@ -281,6 +283,54 @@ export function ComingSoonState({ icon: Icon = Construction, title, description,
       title={title ?? t("common.comingSoon")}
       description={description ?? t("common.comingSoonDesc")}
       className={className}
+    />
+  );
+}
+
+/* ─── InstanceEmptyState ────────────────────────────────────────────── */
+
+/**
+ * InstanceEmptyState — a hub whose instance has published nothing yet.
+ *
+ * This is the first screen a new instance shows, so "Coming soon" alone
+ * strands both audiences: a student cannot tell whether the instance is
+ * broken or simply empty, and the admin who could fix it gets no next
+ * step. Staff roles (admin / content_admin on the cloud session) get
+ * the publish path and a link into the content admin; everyone else —
+ * students, guests, local mode — gets the honest wait message. Scoped
+ * staff-grant holders may carry the plain student role (the Worker
+ * computes their capability), so they see the student copy here rather
+ * than this component guessing at grants it cannot read.
+ */
+export function InstanceEmptyState({
+  icon,
+  title,
+  className,
+}: {
+  icon?: LucideIcon;
+  /** Hub-specific title, already localized by the caller. */
+  title: React.ReactNode;
+  className?: string;
+}) {
+  const { t } = useI18n();
+  const { cloudSession } = useOslerSession();
+  const role = cloudSession?.user.role;
+  const isStaff = role === "admin" || role === "content_admin";
+  return (
+    <EmptyState
+      icon={icon}
+      title={title}
+      description={t(isStaff ? "content.emptyInstance.adminBody" : "content.emptyInstance.studentBody")}
+      className={className}
+      actions={
+        isStaff ? (
+          <Button asChild variant="outline" onClick={() => haptic("selection")}>
+            <Link href="/admin/content" prefetch={false}>
+              {t("content.emptyInstance.adminAction")}
+            </Link>
+          </Button>
+        ) : undefined
+      }
     />
   );
 }

@@ -61,7 +61,7 @@ import { cn } from "@/lib/utils";
 import { rovingKeyDown } from "@/lib/osler/roving-focus";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { EmptyState as SharedEmptyState, ComingSoonState, ContentUnavailableState, SectionHeading, StaleTreeBanner } from "@/components/osler/ui-primitives";
+import { EmptyState as SharedEmptyState, InstanceEmptyState, ContentUnavailableState, SectionHeading, StaleTreeBanner } from "@/components/osler/ui-primitives";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useArticleHighlighter } from "@/hooks/use-article-highlighter";
@@ -1457,7 +1457,7 @@ function MobileHub({
               }
             />
           ) : (
-            <ComingSoonState icon={BookOpen} className="py-16" />
+            <InstanceEmptyState icon={BookOpen} title={t("library.emptyTitle")} className="py-16" />
           )
         ) : tree.length === 0 ? (
           <div className="space-y-2">
@@ -2612,7 +2612,7 @@ function EmptyState({
   if (allArticles.length === 0) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center">
-        <ComingSoonState icon={LibraryIcon} />
+        <InstanceEmptyState icon={LibraryIcon} title={t("library.emptyTitle")} />
       </div>
     );
   }

@@ -80,10 +80,10 @@ Three databases back the panel:
 
 The admin panel has two layers of access control:
 
-1. **Cloudflare Access (Zero Trust)** — sits in front of the *whole* Next.js app (or just `/admin*`, your choice). It authenticates the human via email OTP, Google Workspace, Okta, etc., and injects the `cf-access-authenticated-user-email` header. In production, the `AdminShell` refuses to render if this header is missing.
-2. **Osler session** — even after Cloudflare Access lets the user through, they must still sign in with their Osler credentials (username/email + password). The Osler session is a bearer token in `sessionStorage`. Each admin API call sends it as `Authorization: Bearer <token>`. The Worker validates the token *and* checks the user's role on every request, so role changes take effect immediately.
+1. **Osler session (always)** — the admin signs in with their Osler credentials (username/email + password). The session token lives in `sessionStorage`; each admin API call sends it as an `Authorization` bearer header. The Worker validates the token *and* checks the user's role on every request, so role changes take effect immediately. This is the only door the app itself enforces.
+2. **Cloudflare Access (Zero Trust, optional)** — an operator may additionally put the whole app (or just `/admin*` and the Worker's `/v1/admin/*`) behind Access, authenticating the human via email OTP, Google Workspace, Okta, etc. Access then blocks the request at the edge before Osler ever sees it, and injects the `cf-access-authenticated-user-email` header. Osler does not require it: `AdminShell` renders without the header, in production too, and the header is never an authorization signal (see "`cf-access-authenticated-user-email` is informational" below).
 
-This two-door design means a single compromised factor is never enough. An attacker who phishes your Cloudflare Access identity still needs Osler credentials; an attacker who steals an Osler session token can't reach `/admin` without also passing Cloudflare Access.
+With Access configured, a single compromised factor is never enough: an attacker who phishes the Access identity still needs Osler credentials, and a stolen Osler session token cannot reach `/admin` without also passing Access. Without it, the Osler session and the Worker's per-request role check are the whole gate — which is the supported default for a fresh instance.
 
 ### Where state lives
 
@@ -162,8 +162,8 @@ This is the end-to-end sequence from "I'm an operator" to "I'm looking at the da
       │ 1. GET https://app.example.com/admin
       ▼
 ┌──────────────────────────────────────────────┐
-│  Cloudflare Access (Zero Trust)              │
-│  • Checks for valid CF Access session        │
+│  Cloudflare Access (Zero Trust, OPTIONAL)    │
+│  • Only if the operator configured it        │
 │  • If absent: redirect to identity provider  │
 │    (email OTP, Google Workspace, Okta, etc.) │
 │  • On success: injects header                │
@@ -172,16 +172,16 @@ This is the end-to-end sequence from "I'm an operator" to "I'm looking at the da
       │ 2. Request reaches Next.js with the header
       ▼
 ┌──────────────────────────────────────────────┐
-│  Next.js admin layout (server component)     │
-│  • Reads cf-access-authenticated-user-email  │
-│  • Passes it to <AdminShell cfEmail=…>       │
+│  Next.js admin layout (client component)     │
+│  • Static export: no server header read      │
+│  • Renders <AdminShell> regardless of header  │
 └─────┬────────────────────────────────────────┘
       │ 3. AdminShell renders
       ▼
 ┌──────────────────────────────────────────────┐
 │  AdminShell (client component)               │
 │  • Reads sessionStorage for Osler session    │
-│  • If absent: renders <AdminLoginPrompt>     │
+│  • If absent: renders <LoginScreen>     │
 │  • If present: calls GET /v1/admin/me        │
 │    - 401/403 → show login prompt             │
 │    - 200 but !manageContent → "Access Denied"│
@@ -231,9 +231,7 @@ Same-origin JavaScript can read the refresh token, so sign out on shared machine
 
 ### `cf-access-authenticated-user-email` is informational
 
-The header is used by `AdminShell` only to display the Cloudflare identity in the top bar. It is **not** trusted for authorization — the Worker ignores it. If you deployed without Cloudflare Access and then later enabled it, nothing changes about how Osler sessions work; you just gain the outer door.
-
-In local development (`NODE_ENV !== 'production'`), the header check is skipped so you can run `/admin` without Cloudflare Access in front.
+The header is **not** trusted for authorization and nothing in the app gates on it: `AdminShell` does not read it, and the Worker's `GET /v1/admin/access` merely echoes it back (`{ email }`, `null` when Access is not in front) for an operator who wants to confirm the outer door is wired. If you deployed without Cloudflare Access and then later enabled it, nothing changes about how Osler sessions work; you just gain the outer door. There is no production header check to skip in local development either — `/admin` runs the same with or without Access in front, in every environment.
 
 ---
 
@@ -326,7 +324,7 @@ The Sign out button clears the per-tab access token and shared refresh token (`c
 
 ### Loading and error states
 
-The shell shows a centered spinner for the first ~200ms while it restores the session. If `cfEmail` is null in production, it shows a "Protected by Cloudflare Access" warning instead of the login prompt. If you sign in but your role doesn't include `manageContent`, you see an "Access Denied" screen with a Sign out button — this is the expected behaviour for `student` accounts that wander to `/admin`.
+The shell shows a loading state while it restores the session. There is no Cloudflare Access gate in the shell: with no Access in front (the default), an unsigned visitor gets the login prompt, in production too. If you sign in but your role doesn't include `manageContent`, you see an "Access Denied" screen with a Sign out button — this is the expected behaviour for `student` accounts that wander to `/admin`.
 
 ---
 
@@ -1420,15 +1418,15 @@ You signed in with valid credentials but see the red shield-off screen.
 | You're trying to reach `/admin/dashboard` as a `content_admin` | That page is admin-only. The shell should redirect you to `/admin/content`. If it doesn't, navigate there manually. |
 | Cloudflare Access let you through but you didn't sign in with Osler creds | Sign out (top-right) and sign back in with your Osler account. |
 
-### "Protected by Cloudflare Access" screen
+### Cloudflare Access asks for authentication before `/admin`
 
-The amber warning triangle means `cfEmail` was null in production.
+That is the optional outer door doing its job — Access is configured in front of this domain, so it authenticates you before Osler loads. It is not an Osler error, and Osler never requires it.
 
 | Cause | Fix |
 | --- | --- |
-| Cloudflare Access is not configured for this domain | Follow [§3 in `hosting.md`](./hosting.md#step-4-recommended-put-the-admin-panel-behind-cloudflare-access) to set it up. |
+| You expected no Access prompt | Remove or narrow the Access application for this domain; Osler's own session and role check still gate `/admin`. |
 | You're hitting the app via a domain that isn't in the Access policy | Add your domain to the Access application, or access via the canonical domain. |
-| You're a developer running locally with `NODE_ENV=production` | Either set `NODE_ENV=development` or temporarily bypass the check (don't do this in production). |
+| You want the outer door and don't have it | Follow [§3 in `hosting.md`](./hosting.md#step-4-recommended-put-the-admin-panel-behind-cloudflare-access) to set it up. |
 
 ### Lost admin access (no admin can sign in)
 
@@ -1582,7 +1580,7 @@ The admin panel uses the same Osler session as the main app, but the Worker enfo
 
 ### Security hygiene
 
-- **Always** use Cloudflare Access in front of `/admin` in production. The two-door design is your friend.
+- **Consider** Cloudflare Access in front of `/admin` in production. It is optional — Osler's session and per-request role check are the enforced gate — but as an outer door it means a stolen session token alone cannot reach the panel.
 - Don't share admin accounts. Each admin signs in with their own Osler identity; the audit log attributes every action to a specific person.
 - If you suspect an admin's session was observed (screen share, shoulder surf), have them sign out, then sign back in on a clean device, then visit the Users page and revoke their other sessions.
 - Treat `JWT_SECRET` like a root password. Anyone with it can forge any session, including admin sessions. Store it in `wrangler secret`, never in `wrangler.toml` or git.
@@ -1998,11 +1996,11 @@ Each renders as a translated label in the log and in the filter dropdown, keepin
 | `src/components/osler/admin/review-queue.tsx` | Review queue list UI |
 | `src/components/osler/admin/stats-overview.tsx` | Dashboard tiles |
 | `src/components/osler/admin/audit-log-table.tsx` | Audit log table + filter |
-| `src/components/osler/admin/admin-login-prompt.tsx` | The Osler credential sign-in form |
+| `src/components/osler/login-screen.tsx` | The Osler credential sign-in form the shell renders when signed out |
 | `src/lib/osler/i18n/en.ts` | English strings (search `"admin."` for the admin namespace) |
 | `cloudflare/worker/src/index.ts` | The backend that serves `/v1/admin/*` |
 | `cloudflare/worker/migrations/0001_schema.sql` | Schema for `content_objects` + `admin_audit` (consolidated single-file baseline) |
 
 ---
 
-*This guide describes the admin panel as of the current `main` branch. If you find a discrepancy between this document and the actual UI, trust the UI — and please open a PR to fix the doc.*
+*This guide describes the admin panel as of the current `dev` branch. If you find a discrepancy between this document and the actual UI, trust the UI — and please open a PR to fix the doc.*

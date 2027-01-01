@@ -1,9 +1,9 @@
 # Osler Content Authoring & Management Guide
 
-> **Docs mirror of the agent skill.** The agent-facing copy — with its YAML
-> frontmatter — lives at `skills/osler-content-authoring/SKILL.md`; this file
-> carries the same content for human readers of the docs. Update BOTH when the
-> guide changes.
+"> **Two copies, kept in sync.** This guide exists as the agent skill at
+> `skills/osler-content-authoring/SKILL.md` and as the docs mirror at
+> `docs/skills/osler-content-authoring.md`. Update BOTH in the same commit;
+> `npm run audit:docs-drift` fails when their bodies diverge.
 
 This guide provides complete schemas, authoring patterns, question-quality rules (§6), markdown, figure and explanation rules (§7-§9), MCP tool workflows, safety safeguards, and edge-case handling for creating and managing Osler medical education content.
 

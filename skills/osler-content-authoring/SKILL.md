@@ -5,6 +5,11 @@ description: Comprehensive authoring and management manual for Osler medical con
 
 # Osler Content Authoring & Management Guide
 
+"> **Two copies, kept in sync.** This guide exists as the agent skill at
+> `skills/osler-content-authoring/SKILL.md` and as the docs mirror at
+> `docs/skills/osler-content-authoring.md`. Update BOTH in the same commit;
+> `npm run audit:docs-drift` fails when their bodies diverge.
+
 This skill provides complete schemas, authoring patterns, question-quality rules (§6), markdown, figure and explanation rules (§7-§9), MCP tool workflows, safety safeguards, and edge-case handling for creating and managing Osler medical education content.
 
 ---

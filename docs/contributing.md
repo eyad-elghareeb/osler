@@ -33,7 +33,7 @@ Osler is open source under AGPL-3.0-only and can be self-hosted by medical schoo
 
 By participating in this project, you agree to abide by the [Contributor Covenant Code of Conduct v2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/). The short version: be kind, be constructive, assume good intent, and remember that the people on the other side of an issue or PR are volunteers.
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the maintainers at <security@osler.example> (placeholder — see the repo's `CODE_OF_CONDUCT.md` if present, or open a private issue). All reports will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported privately as described in [`.github/CODE_OF_CONDUCT.md`](../.github/CODE_OF_CONDUCT.md): no dedicated conduct address is published yet, so send a direct message to the repository owner on GitHub ([@eyad-elghareeb](https://github.com/eyad-elghareeb)). Security vulnerabilities follow [`.github/SECURITY.md`](../.github/SECURITY.md) instead — a private GitHub Security Advisory, never a public issue.
 
 > **Our commitment:** Osler is built for medical educators and students worldwide, including those in regions where Arabic is the primary language of medical education. We explicitly welcome contributors from those communities and are committed to reviewing PRs that improve Arabic-language support.
 
@@ -191,13 +191,13 @@ osler/
 │   │   │   ├── mobile-tab-bar.tsx ← Bottom nav for <768px
 │   │   │   ├── dashboard.tsx     ← Home view
 │   │   │   ├── learn.tsx         ← Hub: Library / Flashcards / OSCE / Videos
-│   │   │   ├── qbank-studio.tsx  ← Unified quiz engine (~6190 lines)
-│   │   │   ├── flashcard-studio.tsx
-│   │   │   ├── osce-studio.tsx
-│   │   │   ├── videos-studio.tsx
+│   │   │   ├── qbank-studio/     ← Unified quiz engine
+│   │   │   ├── flashcard-studio/
+│   │   │   ├── osce-studio/
+│   │   │   ├── videos-studio/
 │   │   │   ├── library.tsx
 │   │   │   ├── pdf-export-dialog.tsx  ← PDF export customization modal
-│   │   │   ├── ui-primitives.tsx ← PageHeader / StatTile / OslerCard / EmptyState / LoadingState
+│   │   │   ├── ui-primitives/ ← PageHeader / StatTile / OslerCard / EmptyState / LoadingState
 │   │   │   ├── theme-provider.tsx
 │   │   │   ├── i18n-provider.tsx ← useI18n() hook + RTL context
 │   │   │   └── ...               ← Many more (notes, AI assistant, calculator, lab-values, sync)
@@ -323,7 +323,7 @@ import { motion } from "framer-motion";
 - **Never** use Tailwind palette colors directly (`text-emerald-500`, `bg-amber-500/15`, etc.). The cleanup backlog documents the existing drift; don't add more.
 - Use `cn()` from `@/lib/utils` for className merging — never raw template literals.
 - Use shadcn/ui primitives (`@/components/ui/*`) for dialogs, dropdowns, popovers, tabs — never re-implement.
-- Use the Osler primitives (`@/components/osler/ui-primitives.tsx`: `PageHeader`, `SectionHeading`, `StatTile`, `EmptyState`, `LoadingState`, `OslerCard`, `InteractiveCard`) for canonical patterns.
+- Use the Osler primitives (`@/components/osler/ui-primitives`: `PageHeader`, `SectionHeading`, `StatTile`, `EmptyState`, `LoadingState`, `OslerCard`, `InteractiveCard`) for canonical patterns.
 
 ### The i18n rule (critical)
 
@@ -334,21 +334,16 @@ This is the single most-enforced rule in the codebase. A PR with a new `t("foo.b
 Concretely:
 
 1. You add `t("qbank.export.title")` to a component.
-2. You add the same key to **both** `en` and `ar` blocks in `src/lib/osler/i18n/`:
+2. You add the same key to **both** dictionaries — `src/lib/osler/i18n/en.ts` and `src/lib/osler/i18n/ar.ts` (admin keys go in the `en-admin.ts` / `ar-admin.ts` splits, walkthrough keys in `en-walkthrough.ts` / `ar-walkthrough.ts`):
 
 ```ts
-export const i18n = {
-  en: {
-    // …
-    "qbank.export.title": "Export PDF",
-    "qbank.export.description": "Customize the PDF export options",
-  },
-  ar: {
-    // …
-    "qbank.export.title": "تصدير PDF",
-    "qbank.export.description": "خصّص خيارات تصدير PDF",
-  },
-};
+// src/lib/osler/i18n/en.ts
+"qbank.export.title": "Export PDF",
+"qbank.export.description": "Customize the PDF export options",
+
+// src/lib/osler/i18n/ar.ts
+"qbank.export.title": "تصدير PDF",
+"qbank.export.description": "خصّص خيارات تصدير PDF",
 ```
 
 3. Both keys ship in the same commit.
@@ -366,9 +361,7 @@ Every interactive surface must:
 
 ### Testing approach
 
-There is currently **no automated test framework** configured (no Jest, Vitest, Playwright). This is intentional — the project is small enough that manual verification + Lighthouse + TypeScript strict mode catches most regressions. See §11 for the manual test checklist.
-
-If you want to add a test framework, **open an issue first** — we'd love to discuss the strategy (Vitest for unit, Playwright for E2E) before you do the work.
+The gate is `npm run prebuild`: it runs the `prebuild:chain` list in `package.json` — hundreds of `scripts/test-*.mjs` and `scripts/audit-*.mjs` checks — through `scripts/run-chain.mjs`. The Worker has its own Vitest suite under `cloudflare/worker` (`npm test` there), browser flows live under `scripts/e2e/` (`npm run test:e2e`, `npm run test:ui`), and CI runs on every pull request (`.github/workflows/ci.yml`). See §11.
 
 ---
 
@@ -382,7 +375,7 @@ Always use a prefix that matches the change type:
 |---|---|---|
 | `feat/` | New feature or enhancement | `feat/pdf-export-dialog` |
 | `fix/` | Bug fix | `fix/qbank-timer-pause-on-blur` |
-| `docs/` | Documentation only | `docs/deployment-runbook` |
+| `docs/` | Documentation only | `docs/contributing` |
 | `refactor/` | Code restructuring with no behavior change | `refactor/extract-stat-tile-primitive` |
 | `chore/` | Tooling, deps, build config | `chore/upgrade-next-16-1` |
 | `perf/` | Performance improvement | `perf/lazy-load-pdf-fonts` |
@@ -391,8 +384,10 @@ Always use a prefix that matches the change type:
 | `security/` | Security fix (consider private disclosure first — see §13) | `security/fix-xss-in-notes` |
 
 ```bash
-# From your fork's main (synced with upstream):
-git checkout -b feat/pdf-export-dialog
+# Branch from upstream/dev — the integration trunk. Never branch from or
+# target main; it is the released line and only moves by maintainer release.
+git fetch upstream
+git checkout -b feat/pdf-export-dialog upstream/dev
 ```
 
 ### Commit message format — Conventional Commits
@@ -472,9 +467,9 @@ No behavior change. Release notes: https://github.com/framer/motion/releases/tag
    ```bash
    git push -u origin feat/pdf-export-dialog
    ```
-2. **Open a PR** against `upstream/main` (i.e. `eyad-elghareeb/osler:main`). GitHub will prompt you after the push.
+2. **Open a PR** against `upstream/dev` (i.e. `eyad-elghareeb/osler:dev`) — never `main`. GitHub will prompt you after the push.
 3. **Fill in the PR template** (see below).
-4. **Wait for CI** (if any) to pass. There's no test framework, but `npm run lint` and `npm run build` may run via GitHub Actions.
+4. **Wait for CI** to pass (`.github/workflows/ci.yml` runs the Frontend, Worker, UI and Sweep jobs on every pull request). Run `npm run lint`, `npx tsc --noEmit`, `npm run prebuild` and `npm run build:checks` locally first; if you touched the Worker, also `npm test` in `cloudflare/worker`.
 5. **Respond to review feedback** with new commits (don't force-push unless asked — it makes review harder).
 6. **Squash-merge** is the default — the maintainer will squash your branch into one commit on merge, so the Conventional Commit message you wrote in your first commit becomes the merged commit's message. If you have multiple commits with different types (e.g. a `feat` then a `fix` for the same PR), call out which one should be the squashed message in the PR description.
 
@@ -586,6 +581,7 @@ Each content type has a schema defined in `src/lib/osler/types.ts`. The schemas 
       "options": ["A. ...", "B. ...", "C. ...", "D. ...", "E. ..."],
       "correct": 2,                 // 0-indexed; here, option index 2
       "explanation": "The ECG shows…",
+      "difficulty": 3,              // MCQ difficulty is a number 1-5 (easy 1-2, medium 3, hard 4-5), never a word like "medium"
       "tags": ["cardiology", "arrhythmia", "ecg"],
       "relatedArticles": ["cardiology/arrhythmias/atrial-fibrillation.md"],
       "images": [{ "src": "ecg-strip.png", "alt": "ECG rhythm strip" }]  // optional; resolves against pack's images/ subfolder
@@ -718,9 +714,9 @@ through untouched. HTML `<img src="…">` inside rich text is supported too.
       "title": "Chest pain in the ER",
       "type": "history",
       "specialty": "Emergency Medicine",
-      "difficulty": "Intermediate",
+      "difficulty": "Medium",   // OSCE station difficulty is a label (e.g. "Medium", "Hard") — unlike MCQ difficulty, which is a number 1-5
       "task": "Take a focused medical history and determine immediate management.",
-      "time": 600,
+      "time": 10,   // station time in MINUTES, not seconds
       "examiner": { "name": "Dr. Smith", "title": "Attending Physician" },
       "patient": { "name": "John Doe", "age": 55, "gender": "Male", "avatarSeed": "john-55", "opening": "Doctor, I have severe chest pain..." },
       "hiddenProfile": {
@@ -750,7 +746,7 @@ title: Aortic Stenosis
 specialty: Cardiology
 system: Cardiovascular
 tags: [valvular, systolic-murmur, echocardiography]
-readTime: 12
+readTimeMin: 12
 lang: en
 ---
 
@@ -824,7 +820,7 @@ If your content is adapted from a textbook, question bank, or course, you must h
 
 ## 8. Adding new engine plugins
 
-Osler's plugin system supports 7 engine types today: `quiz | bank | written | flashcard | osce | library | video`. Adding a new engine is a substantial change — open an issue first to discuss whether it belongs in core or in a fork.
+Osler's plugin system supports 7 folder-content engine types today: `quiz | bank | written | flashcard | osce | library | video`, plus the opt-in `exam` engine (`engines.exam.enabled`, off by default in `DEFAULT_CONFIG`; cloud-scheduled, never folder content, so it is not in `ENGINE_PLUGIN_IDS`). Adding a new engine is a substantial change — open an issue first to discuss whether it belongs in core or in a fork.
 
 The 5-step pattern (with the additional config steps from `AGENTS.md`):
 
@@ -1016,7 +1012,7 @@ chapterless pack should get `Block 1 … Block N`, and a chaptered one should ge
 
 ### Step 6: Wire into the app
 
-Create the route page `src/app/(app)/cases/page.tsx` that renders the studio in hub mode (and `src/app/(app)/cases/[uid]/page.tsx` for session mode with a dynamic segment):
+Create the static route page `src/app/(app)/cases/page.tsx` that renders the studio in hub mode, with selected content carried in a query parameter (`/cases/?uid=<pack>`, read with `useSearchParams()` inside `<Suspense>`) — the app uses static route files, not dynamic `[uid]` segments (the cohort routes under `src/app/(app)/c/` are the exception):
 
 ```tsx
 "use client";
@@ -1419,7 +1415,7 @@ Always implement all four layers. If you're not sure about any of them, ask in t
 
 ## 11. Testing
 
-Osler currently has **no automated test framework** configured. There are no test files, no test runner config, and no test scripts. This is intentional — the codebase is small enough that the type system + manual verification has been sufficient. However, we're open to adding tests; see "Future automated test plans" below.
+Osler's automated gate is `npm run prebuild`, which runs the `prebuild:chain` list in `package.json` (the `scripts/test-*.mjs` and `scripts/audit-*.mjs` checks, including `npm run audit:docs-drift`) through `scripts/run-chain.mjs`. Alongside it: `npx tsc --noEmit` and `npx eslint <files>`; the Worker's own Vitest suite (`npm test` in `cloudflare/worker`); browser flows under `scripts/e2e/` (`npm run test:e2e`, `npm run test:ui`); and CI on every pull request (`.github/workflows/ci.yml`). New behaviour ships with a check in the same style — a `scripts/test-*.mjs` wired into `prebuild:chain`, or a Worker Vitest case — not only a manual pass. The checklist below complements the gate; it does not replace it.
 
 ### Manual test checklist
 
@@ -1476,20 +1472,9 @@ Run through this checklist before opening a PR that touches UI or behavior:
 - [ ] Non-admin users get 403 on admin endpoints
 - [ ] Rate limit kicks in after N actions (try hitting an endpoint 20 times rapidly)
 
-### Future automated test plans
+### Adding a check
 
-We're considering adding the following test framework. If you'd like to help, open an issue:
-
-| Framework | Scope | Priority |
-|---|---|---|
-| **Vitest** | Unit tests for `src/lib/osler/*` (pure functions: storage migrations, pdf layout, arabic shaping, content tree utils) | High |
-| **React Testing Library** | Component tests for primitives (`PageHeader`, `StatTile`, etc.) and views | Medium |
-| **Playwright** | E2E tests for the 7 engines (the manual test checklist above, automated) | High |
-| **MSW (Mock Service Worker)** | Mock the Cloudflare Worker in tests so E2E doesn't need a live backend | Medium |
-| **Lighthouse CI** | Performance regression tests in GitHub Actions | Low |
-| **k6** | Load tests for the Worker (rate limit, auth, admin endpoints) | Low |
-
-Until these land, the manual checklist is the source of truth.
+Follow the neighbouring scripts: a header comment saying what the check proves and what it does not, a `const CLAIM = "source: …"` (or `"runs: …"`) sentence the claim audit can verify, a non-zero exit with the offending file and line on failure, and a `package.json` alias wired into `prebuild:chain` so the gate actually runs it.
 
 ---
 
@@ -1663,7 +1648,7 @@ The recognized contribution types (emoji → type):
 | 🎨 | `design` | Design / UX work |
 | 👀 | `review` | PR reviews |
 | 🤔 | `ideas` | Feature ideas, planning |
-| ✅ | `test` | Test additions (when we have them) |
+| ✅ | `test` | Test additions |
 | 🚇 | `infra` | CI/CD, hosting, tooling |
 | 🔧 | `tooling` | Build scripts, dev tooling |
 | 🐛 | `bug` | Bug reports (yes, just reporting counts!) |
@@ -1706,7 +1691,7 @@ Researchers who report verified security vulnerabilities are credited in:
 
 Markdown documentation follows the same first-class Arabic goal as UI strings:
 
-- A translated page sits **beside** its English original with an `.ar.md` suffix — `README.md` → `README.ar.md`, `docs/hosting.md` → `docs/hosting.ar.md`, `SELF-HOSTING.md` → `SELF-HOSTING.ar.md`. Keeping the same folder means existing relative links stay valid.
+- A translated page sits **beside** its English original with an `.ar.md` suffix — `README.md` → `README.ar.md`, `docs/SELF-HOSTING.md` → `docs/SELF-HOSTING.ar.md`, `SELF-HOSTING.md` → `SELF-HOSTING.ar.md`. Keeping the same folder means existing relative links stay valid.
 - Each page starts with a one-line language switch: `English · العربية` (and the reverse in the English file). Only link to translations that actually exist; otherwise write the language name plainly.
 - The canonical English page remains the source of truth. When it changes, update the Arabic mirror in the same PR where possible; if not, mark the mirror as "translation in progress" from the English page and note it in [`docs/README.md`](README.md).
 - Do **not** add a separate `docs/ar/` tree — the suffix convention matches the `ar.ts` i18n naming and avoids two indexes to maintain.

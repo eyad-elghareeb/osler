@@ -65,6 +65,9 @@ export const ar = {
 
     "common.comingSoon": "قريبًا",
     "common.comingSoonDesc": "لم يُضف محتوى إلى هذا القسم بعد. عد لزيارتنا قريبًا.",
+    "content.emptyInstance.studentBody": "لم يُنشر أي محتوى هنا بعد. عد قريبًا — سيظهر المحتوى الجديد هنا فور إضافته.",
+    "content.emptyInstance.adminBody": "لا يوجد محتوى منشور هنا في هذه النسخة بعد. أضف أول حزمة من إدارة المحتوى ثم انشرها ليتمكن الطلاب من رؤيتها.",
+    "content.emptyInstance.adminAction": "فتح إدارة المحتوى",
     "common.none": "لا شيء",
     "common.remove": "إزالة",
     "common.all": "الكل",
