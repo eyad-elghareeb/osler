@@ -19,7 +19,7 @@ import { json, cors, SECURITY_HEADERS, stampServerTiming } from "./http";
 import { cohortOf } from "./tenant";
 import { requireUser } from "./shared/session";
 import { contentAccessGranted, guestWriteCounter, unauthWriteDailyCapFor } from "./shared/access";
-import { bumpCachedDailyCounter, bumpDailyCounter, bumpDailyCounters, dailyCounterBumpStmt, dailyWriteCountOk, dailyWriteCountsOk, readDailyCounter, utcDateString } from "./shared/daily";
+import { bumpCachedDailyCounter, bumpDailyCounter, bumpDailyCounters, dailyWriteCountOk, dailyWriteCountsOk, readDailyCounter, utcDateString } from "./shared/daily";
 import { ADMIN_ANALYTICS_EDGE_TTL_S, ANALYTICS_SERIES_EDGE_TTL_S, CONTENT_ANALYTICS_EDGE_TTL_S, matchCachedAdminJson, putCachedAdminJson, serveCachedAdminJson } from "./shared/edge-json";
 import { percentile } from "./shared/stats";
 import { r2Get } from "./shared/r2";
@@ -236,7 +236,6 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
   // only events D1 actually KEPT are mirrored — the two stores must not
   // drift on shed decisions.
   const candidates: ShedCandidate<{ binds: unknown[]; ae: AeEvent } | null>[] = [];
-  let jsErrorCount = 0;
   let latestPing: AeEvent | undefined;
 
   for (const ev of events) {
@@ -306,7 +305,6 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
       // analytics_presence above - so the only shed class left here is js_error.
       cls: eventType === "js_error" ? eventType : null,
     });
-    if (eventType === "js_error") jsErrorCount += 1;
   }
 
   if (candidates.length === 0) return json({ ok: true, accepted: 0 }, 200, origin, log);
@@ -335,18 +333,6 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
   // Skipped entirely when the presence budget is spent.
   const touchPresence = !presenceAtCap;
   const keptEvents = kept.filter((row): row is { binds: unknown[]; ae: AeEvent } => row !== null);
-  // Multi-row INSERT OR IGNORE, 9 events per statement (11 binds each,
-  // under D1's 100-bind ceiling): a full 50-event batch is 6 statements
-  // instead of 50, same rows written, same ignore-on-replay per row.
-  const eventStatements: D1PreparedStatement[] = [];
-  for (let i = 0; i < keptEvents.length; i += 9) {
-    const chunk = keptEvents.slice(i, i + 9);
-    eventStatements.push(telemetryDb(env).prepare(
-      `INSERT OR IGNORE INTO analytics_events (id, session_id, event_type, path, metric_name, value, detail, browser, device, connection, created_at) VALUES ${chunk.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").join(", ")}`,
-    ).bind(...chunk.flatMap((row) => row.binds)));
-  }
-  const presenceWrites = touchPresence ? 1 : 0;
-  const eventWritten = keptEvents.length;
 
   if (kept.length === 0 && !touchPresence) {
     // Nothing may be stored. Answer 200 with the shed counts rather than 429:
@@ -355,7 +341,48 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
     return json({ ok: true, accepted: 0, droppedPings, droppedJsErrors, droppedEvents }, 200, origin, log);
   }
 
-  const stmts = [...eventStatements];
+  // One INSERT OR IGNORE per counter class (js_error, everything else),
+  // rows riding a single json_each bind instead of 11 binds a row under
+  // D1's 100-bind ceiling. Each insert is followed immediately by its
+  // counter bump, charged from changes() — the rows that statement
+  // actually wrote — in the same atomic batch, the shape
+  // question-stats-write.ts uses. Charging the kept count instead
+  // billed the daily caps again for every replayed id INSERT OR IGNORE
+  // dropped (the client re-queues a batch whose response was lost), so
+  // retries alone could spend the cap and shed later real events, and
+  // `accepted` reported rows D1 never stored. RETURNING id names the
+  // landed rows for the reply, the cached counters and the AE mirror.
+  // A mixed batch writes the analytics counter row twice (once per
+  // class); a replay writes it zero times.
+  const stmts: D1PreparedStatement[] = [];
+  const insertStmtIndexes: number[] = [];
+  const day = utcDateString(t);
+  const pushEventClass = (rows: typeof keptEvents, counters: string[]) => {
+    if (rows.length === 0) return;
+    insertStmtIndexes.push(stmts.length);
+    stmts.push(telemetryDb(env).prepare(
+      `INSERT OR IGNORE INTO analytics_events (id, session_id, event_type, path, metric_name, value, detail, browser, device, connection, created_at)
+       SELECT json_extract(j.value, '$[0]'), json_extract(j.value, '$[1]'), json_extract(j.value, '$[2]'),
+              json_extract(j.value, '$[3]'), json_extract(j.value, '$[4]'), json_extract(j.value, '$[5]'),
+              json_extract(j.value, '$[6]'), json_extract(j.value, '$[7]'), json_extract(j.value, '$[8]'),
+              json_extract(j.value, '$[9]'), json_extract(j.value, '$[10]')
+         FROM json_each(?) j ORDER BY j.key
+       RETURNING id`,
+    ).bind(JSON.stringify(rows.map((row) => row.binds))));
+    stmts.push(telemetryDb(env).prepare(
+      `INSERT INTO daily_counters (name, day, n)
+       ${counters.map(() => "SELECT ?, ?, changes() WHERE changes() > 0").join(" UNION ALL ")}
+       ON CONFLICT(name, day) DO UPDATE SET n = n + excluded.n`,
+    ).bind(...counters.flatMap((name) => [name, day])));
+  };
+  pushEventClass(
+    keptEvents.filter((row) => row.ae.eventType === "js_error"),
+    ["analytics", "analytics_js_error"],
+  );
+  pushEventClass(
+    keptEvents.filter((row) => row.ae.eventType !== "js_error"),
+    ["analytics"],
+  );
   const presenceStmtIndex = touchPresence ? stmts.length : -1;
   if (touchPresence) {
     stmts.push(telemetryDb(env).prepare(
@@ -364,15 +391,9 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
        WHERE analytics_presence.last_seen < excluded.last_seen - ?`
     ).bind(clientSessionId, t, PRESENCE_TOUCH_MIN_INTERVAL_MS));
   }
-  // Bump today's write counters in the same batch - no extra round-trip, and
-  // the daily cap guards stay 1-row point reads. Event rows and presence rows
-  // count against SEPARATE daily counters, so shedding one class can never
-  // silently starve the other's budget. A zero delta is skipped: the counter
-  // is what proves a cap, so bumping it by 0 would be a write for nothing.
-  const jsErrorWritten = jsErrorCount - droppedJsErrors;
-  if (eventWritten > 0) stmts.push(dailyCounterBumpStmt(env, "analytics", eventWritten));
-  if (jsErrorWritten > 0) stmts.push(dailyCounterBumpStmt(env, "analytics_js_error", jsErrorWritten));
-  if (presenceWrites > 0) {
+  // Event rows and presence rows count against SEPARATE daily counters,
+  // so shedding one class can never silently starve the other's budget.
+  if (touchPresence) {
     // Charge the presence counter only when the conditional upsert above
     // actually wrote: last_seen equals this batch's timestamp exactly
     // then (a skipped touch leaves it at least the interval older). The
@@ -389,9 +410,26 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
   // off the shared unauthenticated-write budget on purpose: analytics is the
   // cheapest surface to flood and the one nobody reads mid-exam, so it must not
   // be able to spend the budget presence and qstats check.
+  // The rows RETURNING named, consumed in kept order: an id returned
+  // once lands its first occurrence in the batch and no later repeat.
+  let landedEvents: typeof keptEvents = [];
   try {
     const results = await telemetryDb(env).batch(stmts);
-    if (eventWritten > 0) bumpCachedDailyCounter("analytics", eventWritten);
+    const landedIds = new Map<string, number>();
+    for (const index of insertStmtIndexes) {
+      for (const row of (results[index] as { results?: Array<{ id?: unknown }> })?.results ?? []) {
+        const eventId = String(row?.id ?? "");
+        landedIds.set(eventId, (landedIds.get(eventId) ?? 0) + 1);
+      }
+    }
+    landedEvents = keptEvents.filter((row) => {
+      const available = landedIds.get(String(row.binds[0])) ?? 0;
+      if (available === 0) return false;
+      landedIds.set(String(row.binds[0]), available - 1);
+      return true;
+    });
+    if (landedEvents.length > 0) bumpCachedDailyCounter("analytics", landedEvents.length);
+    const jsErrorWritten = landedEvents.filter((row) => row.ae.eventType === "js_error").length;
     if (jsErrorWritten > 0) bumpCachedDailyCounter("analytics_js_error", jsErrorWritten);
     if (presenceStmtIndex >= 0 && (results[presenceStmtIndex]?.meta?.changes ?? 0) > 0) {
       bumpCachedDailyCounter("analytics_presence", 1);
@@ -402,15 +440,16 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
   }
   // Optional parallel sink: every row D1 accepted (including pings, so AE can
   // answer visitorsNow). Fire-and-forget after the D1 commit; a failure here
-  // cannot affect the response, and every AE read falls back to D1.
+  // cannot affect the response, and every AE read falls back to D1. Only
+  // landed rows mirror — a replay must not double-count in AE either.
   const aeWork = telemetryAnalyticsEnabled(env).then((on) => {
     if (!on) return;
-    const events = keptEvents.map((row) => row.ae);
+    const events = landedEvents.map((row) => row.ae);
     if (latestPing && kept.includes(null)) events.push(latestPing);
     writeAeEvents(env, events);
   }).catch(() => {});
   if (ctx) ctx.waitUntil(aeWork);
-  return json({ ok: true, accepted: eventWritten, droppedPings, droppedJsErrors, droppedEvents }, 200, origin, log);
+  return json({ ok: true, accepted: landedEvents.length, droppedPings, droppedJsErrors, droppedEvents }, 200, origin, log);
 }
 
 /* ── QBank choice stats ──
