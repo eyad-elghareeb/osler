@@ -418,6 +418,7 @@ CREATE TABLE refresh_tokens (
   user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   token_hash  TEXT NOT NULL UNIQUE,
   session_id  TEXT,
+  family_id   TEXT,
   expires_at  INTEGER NOT NULL,
   created_at  INTEGER NOT NULL,
   last_used_at INTEGER NOT NULL DEFAULT 0,
@@ -425,6 +426,7 @@ CREATE TABLE refresh_tokens (
   user_agent  TEXT
 );
 CREATE INDEX refresh_tokens_user ON refresh_tokens(user_id, revoked_at);
+CREATE INDEX refresh_tokens_family ON refresh_tokens(family_id, revoked_at);
 
 CREATE TABLE password_reset_tokens (
   id         TEXT PRIMARY KEY,

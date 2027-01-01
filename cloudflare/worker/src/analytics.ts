@@ -122,6 +122,18 @@ const PII_PATTERNS: Array<{ re: RegExp; replacement: string }> = [
   { re: /\b[a-f0-9]{32,}\b/gi, replacement: "[redacted:token]" },
   // Long base64 strings (40+ chars, could be encoded credentials)
   { re: /\b[A-Za-z0-9+/]{40,}={0,2}\b/g, replacement: "[redacted:b64]" },
+  // Secret assignments (password=…, api_key: …) — the value shape varies,
+  // so the label is the signal.
+  { re: /\b(password|passwd|pwd|secret|token|api[_-]?key|authorization)\b(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi, replacement: "$1$2[redacted]" },
+  // Known credential prefixes (OpenAI-style, GitHub, AWS, Slack, Google).
+  { re: /\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,})\b/g, replacement: "[redacted:key]" },
+  // UUIDs in paths/details are row ids (reset links, user ids) — grouping
+  // by them is de-anonymisation, not analytics.
+  { re: /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, replacement: "[redacted:id]" },
+  // IPv4 addresses.
+  { re: /\b(?:\d{1,3}\.){3}\d{1,3}\b/g, replacement: "[redacted:ip]" },
+  // International phone numbers (+20 …).
+  { re: /\+\d[\d\s-]{7,}\d/g, replacement: "[redacted:phone]" },
 ];
 
 function scrubPii(text: string): string {
@@ -147,6 +159,9 @@ function sanitizeAnalyticsPath(raw: unknown): string | null {
   // Collapse // runs to keep D1 grouping tidy.
   p = p.replace(/\/{2,}/g, "/");
   if (p.length > 1 && p.endsWith("/")) p = p.slice(0, -1);
+  // A path segment can carry PII too (/users/<email>/reset/<uuid>) — the
+  // query strip above does not help there.
+  p = scrubPii(p);
   if (p.length === 0) return null;
   return p.slice(0, ANALYTICS_MAX_PATH_LEN);
 }
@@ -227,7 +242,13 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
   // de-anonymize every event. If the client didn't send a sessionId, we
   // generate a fresh random one for THIS batch only — it can't be linked
   // back to a user. The client is expected to send a rotated per-tab id.
-  const clientSessionId = sanitizeAnalyticsString(body?.sessionId, 64) || id();
+  // The client mints an opaque per-tab id; anything else (an email, a
+  // token pasted into the field) is not stored — a fresh random id stands
+  // in for this batch, exactly as when none was sent.
+  const rawSessionId = sanitizeAnalyticsString(body?.sessionId, 64);
+  const clientSessionId = rawSessionId && /^[A-Za-z0-9_-]+$/.test(rawSessionId) && scrubPii(rawSessionId) === rawSessionId
+    ? rawSessionId
+    : id();
   const t = now();
   // Candidates carry their bind values, not prepared statements: the
   // shed decision comes first, and only the survivors are built into
@@ -262,7 +283,7 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
     //   - api_call:  free-form endpoint label (e.g. "GET /v1/sync"), up to 80 chars
     //   - others:    not used
     const metricName = eventType === "api_call"
-      ? sanitizeAnalyticsString((ev as any).metric, 80)
+      ? (() => { const m = sanitizeAnalyticsString((ev as any).metric, 80); return m ? scrubPii(m) : m; })()
       : sanitizeAnalyticsString((ev as any).metric, 16, ANALYTICS_VALID_METRICS);
     const value = sanitizeAnalyticsValue((ev as any).value);
     const detail = sanitizeAnalyticsDetail((ev as any).detail);
@@ -357,6 +378,18 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
   const stmts: D1PreparedStatement[] = [];
   const insertStmtIndexes: number[] = [];
   const day = utcDateString(t);
+  // The cap is decided inside the inserting statement, not by the shed
+  // read above: that read only answers "already at cap", so a batch
+  // straddling the cap stored every row past it, and concurrent batches
+  // each read the same headroom and all landed. Row j.key may land only
+  // while counter + j.key is still under the cap; the counter bump in
+  // the same atomic batch makes the next class (and the next batch,
+  // serialised by D1) see the charge. A replayed id consumes a j.key
+  // slot without landing, which only ever under-accepts near the cap.
+  const caps: Record<string, number> = {
+    analytics: planLimits().analyticsDailyWriteCap,
+    analytics_js_error: planLimits().analyticsJsErrorDailyWriteCap,
+  };
   const pushEventClass = (rows: typeof keptEvents, counters: string[]) => {
     if (rows.length === 0) return;
     insertStmtIndexes.push(stmts.length);
@@ -366,9 +399,11 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
               json_extract(j.value, '$[3]'), json_extract(j.value, '$[4]'), json_extract(j.value, '$[5]'),
               json_extract(j.value, '$[6]'), json_extract(j.value, '$[7]'), json_extract(j.value, '$[8]'),
               json_extract(j.value, '$[9]'), json_extract(j.value, '$[10]')
-         FROM json_each(?) j ORDER BY j.key
+         FROM json_each(?) j
+        WHERE ${counters.map((name) => `COALESCE((SELECT n FROM daily_counters WHERE name = '${name}' AND day = ?), 0) + j.key < ?`).join(" AND ")}
+        ORDER BY j.key
        RETURNING id`,
-    ).bind(JSON.stringify(rows.map((row) => row.binds))));
+    ).bind(JSON.stringify(rows.map((row) => row.binds)), ...counters.flatMap((name) => [day, caps[name]])));
     stmts.push(telemetryDb(env).prepare(
       `INSERT INTO daily_counters (name, day, n)
        ${counters.map(() => "SELECT ?, ?, changes() WHERE changes() > 0").join(" UNION ALL ")}
@@ -385,11 +420,16 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
   );
   const presenceStmtIndex = touchPresence ? stmts.length : -1;
   if (touchPresence) {
+    // Same hard bound for presence: the WHERE on the SELECT gates the
+    // insert path too (an ON CONFLICT … WHERE alone would not), so a
+    // batch arriving as the cap is crossed cannot write past it.
     stmts.push(telemetryDb(env).prepare(
-      `INSERT INTO analytics_presence (session_id, last_seen) VALUES (?, ?)
+      `INSERT INTO analytics_presence (session_id, last_seen)
+       SELECT ?, ?
+        WHERE COALESCE((SELECT n FROM daily_counters WHERE name = 'analytics_presence' AND day = ?), 0) < ?
        ON CONFLICT(session_id) DO UPDATE SET last_seen = excluded.last_seen
        WHERE analytics_presence.last_seen < excluded.last_seen - ?`
-    ).bind(clientSessionId, t, PRESENCE_TOUCH_MIN_INTERVAL_MS));
+    ).bind(clientSessionId, t, day, planLimits().analyticsPresenceDailyWriteCap, PRESENCE_TOUCH_MIN_INTERVAL_MS));
   }
   // Event rows and presence rows count against SEPARATE daily counters,
   // so shedding one class can never silently starve the other's budget.
