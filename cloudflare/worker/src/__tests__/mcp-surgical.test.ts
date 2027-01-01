@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { handleRpc } from "../mcp/rpc";
 import { findTool, toolForScope, type McpCtx } from "../mcp/tools";
 import { ledgerFrom } from "../backfill-scope";
+import { approvalIdFrom, approveInDb } from "./mcp-approval-helper";
 
 // The search tool delegates to the worker's D1-backed content index, which has
 // its own suite (search-index). What is pinned here is the TOOL's contract:
@@ -48,6 +49,7 @@ function makeCtx(opts: { obj?: any; draft?: string; changes?: number; scope?: "a
   // UPDATE reports the change count the guard branches on.
   const db = {
     prepare: (sql: string) => ({
+      run: async () => ({ meta: { changes: 1 } }),
       bind: (..._args: unknown[]) => ({
         first: async () => (sql.includes("SELECT updated_at") ? { updated_at: obj.updated_at } : obj),
         all: async () => ({ results: [] }),
@@ -417,10 +419,21 @@ describe("set_review_weight", () => {
     return read.structuredContent.bodySha1 as string;
   }
 
+  /** set_review_weight parks for human approval (2027-01-01): park,
+   *  approve in D1 the way the panel would, re-call with the id. */
+  async function approvedCall(ctx: McpCtx, args: any) {
+    const parked = await call(ctx, "set_review_weight", args);
+    expect(parked.isError).toBe(true);
+    const approvalId = approvalIdFrom(String(parked.content?.[0]?.text ?? ""))!;
+    expect(approvalId).toBeTruthy();
+    await approveInDb(ctx.env.DB, approvalId);
+    return call(ctx, "set_review_weight", { ...args, approvalId });
+  }
+
   it("writes the weight into the file body, which is what the manifest is rebuilt from", async () => {
     const { ctx, stored } = makeCtx({ scope: "admin" });
     await ctx.r2Put(KEY, BODY);
-    const r = await call(ctx, "set_review_weight", { key: KEY, weight: 80, expectedCurrentBody: await shaOf(ctx), silent: true });
+    const r = await approvedCall(ctx, { key: KEY, weight: 80, expectedCurrentBody: await shaOf(ctx), silent: true });
     expect(r.isError).toBeUndefined();
     expect(r.structuredContent.reviewWeight).toBe(80);
     // In the body, not beside it: the student app reads the weight off the
@@ -431,7 +444,7 @@ describe("set_review_weight", () => {
   it("rounds and clamps nothing silently: 0 removes the field entirely", async () => {
     const { ctx, stored } = makeCtx({ scope: "admin" });
     await ctx.r2Put(KEY, JSON.stringify({ type: "quiz", reviewWeight: 40, questions: [] }, null, 2));
-    const r = await call(ctx, "set_review_weight", { key: KEY, weight: 0, expectedCurrentBody: await shaOf(ctx), silent: true });
+    const r = await approvedCall(ctx, { key: KEY, weight: 0, expectedCurrentBody: await shaOf(ctx), silent: true });
     expect(r.isError).toBeUndefined();
     expect(r.structuredContent.reviewWeight).toBeNull();
     expect("reviewWeight" in JSON.parse(stored.get(KEY)!)).toBe(false);
@@ -440,7 +453,7 @@ describe("set_review_weight", () => {
   it("treats clearing a file that has no weight as already done, not as a failure", async () => {
     const { ctx } = makeCtx({ scope: "admin" });
     await ctx.r2Put(KEY, BODY);
-    const r = await call(ctx, "set_review_weight", { key: KEY, weight: 0, expectedCurrentBody: await shaOf(ctx), silent: true });
+    const r = await approvedCall(ctx, { key: KEY, weight: 0, expectedCurrentBody: await shaOf(ctx), silent: true });
     expect(r.isError).toBeUndefined();
     expect(r.structuredContent.changed).toBe(false);
   });

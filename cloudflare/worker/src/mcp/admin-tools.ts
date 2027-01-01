@@ -608,9 +608,13 @@ export const ADMIN_TOOLS: ToolDef[] = [
       refuseUnknown(args, ["id"]);
       const id = exactId(args, "id");
       const actor = await requireBatchAdmin(ctx);
-      const invite = await ctx.env.DB.prepare("SELECT cohort_id, semester_id FROM invites WHERE id = ?").bind(id).first<any>().catch(() => null);
-      if (invite && !namedPairCovers(namedWorkspacePair(ctx), invite.cohort_id, invite.semester_id ?? null)) throw new ToolError("No such invite, or it is already revoked");
-      if (invite && !actor.canManageBatch(invite.cohort_id, invite.semester_id ?? null)) throw new ToolError("No such invite, or it is already revoked");
+      // Fail closed on a lookup error: swallowing it read as "no row
+      // to scope-check" and the UPDATE below revoked ANY invite,
+      // including another batch's, whenever the read hiccuped.
+      const invite = await ctx.env.DB.prepare("SELECT cohort_id, semester_id FROM invites WHERE id = ?").bind(id).first<any>();
+      if (!invite) throw new ToolError("No such invite, or it is already revoked");
+      if (!namedPairCovers(namedWorkspacePair(ctx), invite.cohort_id, invite.semester_id ?? null)) throw new ToolError("No such invite, or it is already revoked");
+      if (!actor.canManageBatch(invite.cohort_id, invite.semester_id ?? null)) throw new ToolError("No such invite, or it is already revoked");
       const result: any = await ctx.env.DB.prepare("UPDATE invites SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(Date.now(), id).run();
       if ((result?.meta?.changes ?? 0) === 0) throw new ToolError("No such invite, or it is already revoked");
       await ctx.audit("mcp_revoke_invite", id, { via: "mcp" });
@@ -982,18 +986,18 @@ export const ADMIN_TOOLS: ToolDef[] = [
     name: "grant_staff",
     scopes: ["admin", "content_admin"],
     description:
-      "Grant a staff role bound to a cohort: batch_admin (people, invites, publishing in that batch) or content_admin (authoring there). Granting is strictly downward: instance admins grant anything, a batch_admin grants content_admin in their own batch, content admins grant nothing. A scoped grantor may only appoint a member of that batch — the grant alone would open the batch to a non-member past the membership checklist; an instance admin may appoint staff with no membership. instance_admin is global and panel-deliberate. Audited.",
+      "Grant a staff role bound to a cohort: batch_admin (people, invites, publishing in that batch) or content_admin (authoring there). Granting is strictly downward: instance admins grant either role in any batch, a batch_admin grants content_admin in their own batch, content admins grant nothing. A scoped grantor may only appoint a member of that batch — the grant alone would open the batch to a non-member past the membership checklist; an instance admin may appoint staff with no membership. Global grants are never minted here: instance_admin and null-cohort (global) grants are panel-deliberate, so a stolen token cannot mint itself a successor. Audited.",
     inputSchema: {
       type: "object",
       properties: {
         userId: str("Account receiving the grant"),
         username: str("Account receiving the grant, by username (alternative to userId)"),
-        role: { type: "string", enum: ["batch_admin", "content_admin", "instance_admin"], description: "Role to grant" },
-        cohortId: str("Batch the grant is bound to (required except instance_admin)"),
+        role: { type: "string", enum: ["batch_admin", "content_admin"], description: "Role to grant (instance_admin is panel-only)" },
+        cohortId: str("Batch the grant is bound to (required — global/null-cohort grants are panel-only)"),
         semesterId: str("Semester inside that batch the grant is bound to (omit for the whole batch)"),
         note: str("Why this grant exists"),
       },
-      required: ["userId", "role"],
+      required: ["userId", "role", "cohortId"],
     },
     async run(ctx, args) {
       refuseUnknown(args, ["userId", "username", "role", "cohortId", "semesterId", "note"]);
@@ -1007,6 +1011,14 @@ export const ADMIN_TOOLS: ToolDef[] = [
       const actor = actorScopeBoundTo(await loadActorScope(ctx.env.DB, ctx.userId, ctx.role), ctx.binding);
       const parsed = parseGrantInput(args ?? {});
       if (!parsed.ok) throw new ToolError(parsed.error);
+      // Global grants stay panel-deliberate, like admin promotion in
+      // update_user: an instance_admin grant (or the null-cohort
+      // global content_admin spelling) minted from a token would let
+      // a stolen instance token create its own successor with full
+      // reach. Cohort-bound grants only, whoever asks.
+      if (parsed.value.role === "instance_admin" || parsed.value.cohortId === null) {
+        throw new ToolError("Global grants (instance_admin, or a null-cohort grant) cannot be minted through MCP — grant them in the panel, where the change is deliberate and visible. Name a cohortId for a batch-bound grant.");
+      }
       // Includes the null/global spelling: a global grant minted
       // inside a named workspace escaped it entirely.
       refuseOutsideNamedWorkspace(ctx, parsed.value.cohortId, "That grant");
@@ -1057,7 +1069,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
       // tier with a cohort-bound grant demotes a global holder, so only an
       // instance admin triggers the clear. A batch_admin's scoped grant must
       // never strip a global content_admin down to their one batch.
-      if (actor.isInstance && parsed.value.cohortId && parsed.value.role !== "instance_admin") {
+      if (actor.isInstance && parsed.value.cohortId) {
         const cleared = await ctx.env.DB.prepare("DELETE FROM user_scopes WHERE user_id = ? AND scope = 'content_admin'").bind(parsed.value.userId).run().catch(() => null);
         if (Number((cleared as any)?.meta?.changes ?? 0) > 0) {
           await ctx.env.DB.prepare("UPDATE staff_grants SET revoked_at = ?, revoked_by = ? WHERE user_id = ? AND cohort_id IS NULL AND role = 'content_admin' AND revoked_at IS NULL")
@@ -1072,7 +1084,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
     name: "revoke_staff_grant",
     scopes: ["admin", "content_admin"],
     description:
-      "Revoke one staff grant by id (from list_staff_grants). Needs the same reach granting did; you cannot revoke your own instance grant. Audited.",
+      "Revoke one cohort-bound staff grant by id (from list_staff_grants). Needs the same reach granting did. Instance-admin grants are panel-only in both directions: this tool cannot revoke one, so a stolen token cannot lock the real instance admins out. Audited.",
     inputSchema: {
       type: "object",
       properties: { id: str("Grant id") },
@@ -1085,7 +1097,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
       const row = await ctx.env.DB.prepare("SELECT * FROM staff_grants WHERE id = ? AND revoked_at IS NULL").bind(id).first<any>().catch(() => null);
       if (!row) throw new ToolError("No such grant");
       if (!namedPairCovers(namedWorkspacePair(ctx), row.cohort_id, row.semester_id ?? null)) throw new ToolError("No such grant");
-      if (row.user_id === ctx.userId && row.role === "instance_admin") throw new ToolError("You cannot revoke your own instance admin grant");
+      if (row.role === "instance_admin") throw new ToolError("Instance admin grants are managed in the panel, never from a token — this grant cannot be revoked through MCP.");
       if (!actor.isInstance && !actor.mayGrant(row.role, row.cohort_id, row.semester_id ?? null)) throw new ToolError("That grant is outside your reach.");
       // The revoke is the claim (round 136), as on the panel door: a
       // racing revoke that landed first makes this UPDATE change

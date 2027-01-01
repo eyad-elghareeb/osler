@@ -44,7 +44,10 @@ export function toolPermissionGroup(toolName: string): TokenPermissionGroup {
   // "grading": without them, a content-only token could score and
   // re-release exam attempts.
   if (/exam|grad/.test(toolName)) return "exams";
-  if (/config|audit|analytics|js_errors|instance_overview|publish_batch|mcp_approval/.test(toolName)) return "system";
+  // `set_folder_icon` writes the instance config's folderIcons map
+  // (instance-admin only in the handler): it is a system act, not
+  // content authoring, so a content-bound token must not reach it.
+  if (/config|audit|analytics|js_errors|instance_overview|publish_batch|mcp_approval|set_folder_icon/.test(toolName)) return "system";
   if (/^(list|get|search|read|validate|parse|verify|download|export|sync_state|sync_read|tracker_summary|notes_search|content_search|question_read|attempt_summary|curriculum_read)/.test(toolName)) return "read";
   return "content";
 }

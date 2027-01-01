@@ -84,7 +84,11 @@ batches and by-id reads in another batch are refused. New drafts/packs stamp
 the active cohort and semester, or a validated `semesterId` inside that
 cohort. People/invites/access tools filter to the actor's batches;
 `create_semester`, `list_staff_grants`, `grant_staff` and
-`revoke_staff_grant` mirror the panel, strictly downward. Ticket triage (`list_tickets` / `get_ticket` / `update_ticket`) answers
+`revoke_staff_grant` mirror the panel, strictly downward — except
+global grants: `grant_staff` mints cohort-bound grants only
+(`instance_admin` and null-cohort grants are panel-deliberate, so a
+stolen token cannot mint a successor) and `revoke_staff_grant`
+cannot revoke an instance-admin grant. Ticket triage (`list_tickets` / `get_ticket` / `update_ticket`) answers
 for the batches the token's owner manages — the batch stamped on the
 support thread at filing — and published-content deletion follows publish
 rights in the row's batch. Config, audit and analytics remain
@@ -212,7 +216,12 @@ Known gaps, in the order they should close:
    instance reach. Unbound legacy tokens keep the owner's scope.
 2. **Human approval outside the agent (closed 2026-12-29).**
    Destructive/publish/send tools (`delete_*`, `publish_content`,
-   `approve_content`, `unpublish_content`, hotfixes,
+   `approve_content`, `unpublish_content`, hotfixes incl.
+   `set_review_weight`, `create_content_pack` /
+   `bulk_create_content_packs` with `publishImmediately`,
+   `adopt_folder` / `backfill_folder`, `copy_prefix` with
+   `overwrite`, `curriculum_write`, `create_exam` (starts active +
+   push), `exam_action` release/delete, `import_grades`,
    `undo_publish_batch`, announcement publish, `send_push`, opening a
    question bank, publishing a bank question) and `update_config`
    (the config names the hosts stored instance/student AI keys are

@@ -84,6 +84,11 @@ describe("assistant tools: derived from the MCP catalogue", () => {
     // the content admin's assistant with the gate inside it. Any other
     // conditional use must be named here deliberately, not slip through.
     expect(derived.delete("download_folder")).toBe(true);
+    // create_content_pack / bulk_create_content_packs enforce publish
+    // CONDITIONALLY — only publishImmediately, which also parks human
+    // approval; draft creation stays a content-admin authoring act.
+    expect(derived.delete("create_content_pack")).toBe(true);
+    expect(derived.delete("bulk_create_content_packs")).toBe(true);
     expect([...derived].sort()).toEqual([...ADMIN_ONLY_TOOLS].sort());
     expect(toolAllowedForScope("download_folder", "content_admin")).toBe(true);
   });

@@ -111,12 +111,14 @@ describe("semester-bound MCP token never widens to the whole batch", () => {
     expect(ids).toEqual(["root", "s1-student"]);
   });
 
-  it("list_announcements excludes the sibling semester", async () => {
-    // A batch-wide announcement targets the bound semester too, so it
-    // lists; the sibling semester's draft must not.
+  it("list_announcements excludes the sibling semester and batch-wide rows", async () => {
+    // Aligned with pairCovers (2027-01-01): a semester pair lists
+    // only its semester's rows. Batch-wide rows — drafts included —
+    // are the whole-batch tier's, exactly as the by-id announcement
+    // tools already answered not-found for them.
     const r = await callRaw(makeCtx(), "list_announcements", {});
     expect(r.isError).toBeFalsy();
-    expect(r.structuredContent.announcements.map((a: any) => a.id).sort()).toEqual(["ann-s1", "ann-wide"]);
+    expect(r.structuredContent.announcements.map((a: any) => a.id).sort()).toEqual(["ann-s1"]);
   });
 
   it("grant_staff cannot mint a whole-batch grant from the batch workspace", async () => {
