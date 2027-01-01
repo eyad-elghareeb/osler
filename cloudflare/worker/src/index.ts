@@ -1269,9 +1269,18 @@ async function googleUser(env: Env, claims: any, cohortId: string = "default", s
   return user;
 }
 
-async function createAuthHandoff(env: Env, userId: string): Promise<string> {
+/** The browser-binding nonce shape the client mints before leaving for
+ *  Google (src/lib/osler/google-handoff.ts). Anything else is no bind. */
+const GOOGLE_BIND_SHAPE = /^[A-Za-z0-9_-]{16,128}$/;
+
+async function createAuthHandoff(env: Env, userId: string, bind?: string | null): Promise<string> {
   const ticket = `${id()}${id()}`;
-  const ticketHash = await sha256(ticket);
+  // Bound to the browser that started the flow: the stored hash mixes
+  // in that browser's nonce, so the ticket alone — the login-CSRF link
+  // minted in an attacker's browser — cannot consume. An unbound ticket
+  // (a client that predates the nonce) keeps the plain hash; the
+  // current client refuses to auto-consume those.
+  const ticketHash = await sha256(bind ? `${ticket}:${bind}` : ticket);
   const created = await insertUnlessDeleting((guard) =>
     env.DB.prepare(`INSERT INTO auth_handoffs (id, ticket_hash, user_id, expires_at, created_at) SELECT ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`)
       .bind(...(guard
@@ -2597,16 +2606,28 @@ export default {
             return startFail(400, "Choose your batch", "cohort");
           }
         }
+        // The browser-binding nonce rides the state value itself: the
+        // stored row keeps the bare state, Google echoes the whole
+        // string back, and the callback splits the nonce off and binds
+        // the handoff ticket to it. No column, and a tampered suffix
+        // only breaks the tamperer's own sign-in.
+        const bindParam = url.searchParams.get("bind") || "";
+        const bind = GOOGLE_BIND_SHAPE.test(bindParam) ? bindParam : "";
         const authorize = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-        authorize.search = new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID || "", redirect_uri: workerCallback(env), response_type: "code", scope: "openid email profile", state, nonce, prompt: "select_account" }).toString();
+        authorize.search = new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID || "", redirect_uri: workerCallback(env), response_type: "code", scope: "openid email profile", state: bind ? `${state}.${bind}` : state, nonce, prompt: "select_account" }).toString();
         return Response.redirect(authorize.toString(), 302);
       }
       if (request.method === "GET" && url.pathname === "/v1/auth/google/callback") {
         const stateValue = url.searchParams.get("state") || "";
         const code = url.searchParams.get("code");
+        // The browser-binding nonce rides after the dot (see /start);
+        // the stored row is the bare state before it.
+        const stateDot = stateValue.indexOf(".");
+        const bindSuffix = stateDot >= 0 ? stateValue.slice(stateDot + 1) : "";
+        const googleBind = GOOGLE_BIND_SHAPE.test(bindSuffix) ? bindSuffix : "";
         // One statement spends the state and answers with it: a replayed
         // callback racing this one gets nothing (auth-lookups.ts).
-        const authState = await spendOauthState(env.DB, stateValue, now());
+        const authState = await spendOauthState(env.DB, stateDot >= 0 ? stateValue.slice(0, stateDot) : stateValue, now());
         // Every failure below redirects back to the app's login screen with a
         // machine-readable error — never a bare 500/JSON on the Worker origin,
         // which would strand the user mid-sign-in with no way back. Prefer the
@@ -2705,12 +2726,15 @@ export default {
             await auditLog(env, user.id, "redeem_invite", claimedInvite.id, { cohortId: claimedInvite.cohort_id, semesterId: claimedInvite.semester_id ?? null, via: "google" }, log);
           }
           if (!user) return googleFail("email_claimed");
-          const ticket = await createAuthHandoff(env, user.id);
+          const ticket = await createAuthHandoff(env, user.id, googleBind || null);
           // Ticket travels in the URL fragment, not the query — fragments are
           // never sent to servers (no access logs, no Referer leakage).
+          // The binding nonce echoes beside it so the app can check the
+          // ticket was minted for the browser that started the flow
+          // before auto-consuming it.
           const rtHasQuery = authState.return_to.includes("?");
           const rtBase = authState.return_to.replace(/\/$/, "");
-          return Response.redirect(`${rtBase}${rtHasQuery ? "" : "/"}#cloudAuth=${encodeURIComponent(ticket)}`, 302);
+          return Response.redirect(`${rtBase}${rtHasQuery ? "" : "/"}#cloudAuth=${encodeURIComponent(ticket)}${googleBind ? `&bind=${encodeURIComponent(googleBind)}` : ""}`, 302);
         } catch (error: any) {
           // Certs fetch failure, id_token verification throw, D1 error — all
           // land here instead of a 500 on the Worker origin.
@@ -2723,16 +2747,31 @@ export default {
         const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         const ticket = typeof body.ticket === "string" ? body.ticket : "";
-        const handoff = ticket ? await readHandoffUser(env.DB, await sha256(ticket), now()) : null;
+        // A bound ticket's hash mixes in the starting browser's nonce
+        // (createAuthHandoff), so presenting the ticket without it —
+        // the fixation link — finds no row.
+        const bind = typeof body.bind === "string" && GOOGLE_BIND_SHAPE.test(body.bind) ? body.bind : "";
+        const handoff = ticket ? await readHandoffUser(env.DB, await sha256(bind ? `${ticket}:${bind}` : ticket), now()) : null;
         if (!handoff) return json({ error: "This sign-in link is invalid or expired" }, 400, origin, log);
         const user = handoff.user;
-        // Mint the session BEFORE burning the ticket: a transient D1 failure
-        // during issuance must leave the ticket retryable instead of forcing
-        // the user back through Google. The conditional update keeps replay
-        // protection — a raced duplicate spends zero rows and gets a 400.
-        const session = await issueSessionWithRefresh(user, env, request.headers.get("user-agent"));
-        const spent = await env.DB.prepare("UPDATE auth_handoffs SET used_at = ? WHERE id = ? AND used_at IS NULL").bind(now(), handoff.handoffId).run();
+        // Spend the ticket BEFORE minting, compare-and-swap: minting
+        // first let every parallel consume of one ticket mint a live
+        // orphan session (evicting the user's real devices at the
+        // session cap) while only the winner's was ever returned. A
+        // mint failure un-spends, guarded on the exact stamp, so a
+        // transient D1 failure still leaves the ticket retryable
+        // instead of forcing the user back through Google.
+        const spentAt = now();
+        const spent = await env.DB.prepare("UPDATE auth_handoffs SET used_at = ? WHERE id = ? AND used_at IS NULL").bind(spentAt, handoff.handoffId).run();
         if ((spent.meta?.changes ?? 0) === 0) return json({ error: "This sign-in link is invalid or expired" }, 400, origin, log);
+        let session;
+        try {
+          session = await issueSessionWithRefresh(user, env, request.headers.get("user-agent"));
+        } catch (error) {
+          await env.DB.prepare("UPDATE auth_handoffs SET used_at = NULL WHERE id = ? AND used_at = ?")
+            .bind(handoff.handoffId, spentAt).run().catch(() => {});
+          throw error;
+        }
         adminPush(ctx, env, "userLogin", {
           cohortId: user.cohort_id ?? null, subjectUserId: user.id, excludeUserId: user.id,
           detail: String(user.display_name || user.username || ""), navigate: "/admin/users/",

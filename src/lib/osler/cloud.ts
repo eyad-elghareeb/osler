@@ -4,6 +4,11 @@ import { capturedIdentityMayProceed, syncBlockedByAccountConflict } from "./acco
 import { clearRememberedScope, rememberedScope, rememberScope, scopedPath } from "./scope-path";
 import { syncDelayMs } from "./sync-schedule";
 import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
+import {
+  GOOGLE_HANDOFF_BIND_KEY,
+  googleHandoffBindRecord,
+  newGoogleHandoffBind,
+} from "@/lib/osler/google-handoff";
 import { annotationsStore } from "./annotations-store";
 import { getConfig, loadConfig } from "@/lib/osler/config";
 import {
@@ -639,12 +644,19 @@ export function startGoogleLogin(
   const invite = inviteCode?.trim() ? `&invite=${encodeURIComponent(inviteCode.trim())}` : "";
   const cohort = choice?.cohortId ? `&cohort=${encodeURIComponent(choice.cohortId)}` : "";
   const semester = choice?.semesterId ? `&semester=${encodeURIComponent(choice.semesterId)}` : "";
+  // Bind the handoff to this browser: a fresh nonce is stored here and
+  // echoed back in the callback fragment, and the session provider
+  // only auto-consumes a ticket carrying this browser's nonce — a
+  // ticket link minted in someone else's browser (login CSRF) is
+  // refused unspent. See google-handoff.ts.
+  const bind = newGoogleHandoffBind();
+  writeLocal(GOOGLE_HANDOFF_BIND_KEY, googleHandoffBindRecord(bind, Date.now()));
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-  window.location.assign(`${apiUrl}/v1/auth/google/start?returnTo=${encodeURIComponent(returnUrl)}${invite}${cohort}${semester}`);
+  window.location.assign(`${apiUrl}/v1/auth/google/start?returnTo=${encodeURIComponent(returnUrl)}${invite}${cohort}${semester}&bind=${encodeURIComponent(bind)}`);
 }
 
-export async function consumeGoogleLogin(ticket: string): Promise<CloudSession> {
-  const session = await request<AuthResponse>("/v1/auth/google/consume", { method: "POST", body: JSON.stringify({ ticket }) });
+export async function consumeGoogleLogin(ticket: string, bind?: string | null): Promise<CloudSession> {
+  const session = await request<AuthResponse>("/v1/auth/google/consume", { method: "POST", body: JSON.stringify({ ticket, ...(bind ? { bind } : {}) }) });
   saveCloudSession(session);
   void syncGeminiKeyFromCloud();
   void pullSettingsFromCloud(session);
