@@ -11,13 +11,17 @@
  * the approver had no way to satisfy.
  *
  * The host the page shows is derived from the redirect URI itself,
- * never from the `redirect_host`/`own_host` query params: those are
- * attacker-writable in a direct link to the consent page, and a page
- * that renders "claude.ai, this site" over a redirect to evil.example
- * is the consent-phishing pattern itself. Own-host is the redirect
- * host compared with the page's own host (the consent page lives on
- * the site origin), so a spoofed param cannot dress a foreign
- * callback as ours — or suppress the typed confirmation.
+ * never from query params: those are attacker-writable in a direct
+ * link to the consent page, and a page that renders "claude.ai,
+ * this site" over a redirect to evil.example is the
+ * consent-phishing pattern itself. Own-host is the redirect host
+ * compared with the page's own host (the consent page lives on the
+ * site origin), so a spoofed param cannot dress a foreign callback
+ * as ours — or suppress the typed confirmation. The registered
+ * client name and the first-time warning likewise never come from
+ * params (first_time=0 plus a familiar name was the same spoof);
+ * the page fetches them from the worker's authenticated
+ * consent-info endpoint and renders no consent until it answers.
  */
 
 export type McpGrantScope = "student" | "content_admin" | "admin";

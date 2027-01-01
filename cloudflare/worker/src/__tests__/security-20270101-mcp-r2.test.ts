@@ -26,7 +26,7 @@ import { handleRpc } from "../mcp/rpc";
 import { type McpCtx } from "../mcp/tools";
 import { ledgerFrom } from "../backfill-scope";
 import { approvalIdFrom, approveInDb } from "./mcp-approval-helper";
-import { handleAuthorizeGet, handleAuthorizePost, type McpOAuthHost } from "../mcp/oauth";
+import { handleAuthorizeGet, handleAuthorizePost, handleConsentInfo, type McpOAuthHost } from "../mcp/oauth";
 import {
   consentOwnHost, consentRedirectHost, needsTypedHostConfirmation,
 } from "@/lib/osler/mcp-consent";
@@ -345,7 +345,7 @@ describe("OAuth consent spoofing", () => {
 
   it("first_time is bound to the client_id, not a registerable client name", async () => {
     const host: McpOAuthHost = {
-      requireWebSession: async () => null,
+      requireWebSession: async () => ({ id: "admin-1", username: "admin", displayName: "Admin", role: "admin" }),
       rateLimit: () => true,
       sha256: async (v: string) => v,
       auditLog: async () => {},
@@ -378,10 +378,26 @@ describe("OAuth consent spoofing", () => {
     const url = "https://worker.example/v1/mcp/oauth/authorize?client_id=osler_mc_evil"
       + "&redirect_uri=https%3A%2F%2Fevil.example%2Fcb&state=s&response_type=code"
       + "&code_challenge=challenge&code_challenge_method=S256&scope=student";
-    const spoofed = await handleAuthorizeGet(new Request(url), makeEnv(false), "", "127.0.0.1", host);
-    expect(new URL(spoofed.headers.get("location")!).searchParams.get("first_time")).toBe("1");
-    const returning = await handleAuthorizeGet(new Request(url), makeEnv(true), "", "127.0.0.1", host);
-    expect(new URL(returning.headers.get("location")!).searchParams.get("first_time")).toBe("0");
+    // The authorize redirect carries no first_time for the page to
+    // render — a hand-built consent link set first_time=0 directly.
+    // The page asks consent-info with the approver's session instead.
+    const redirect = await handleAuthorizeGet(new Request(url + "&first_time=0&client_name=Claude"), makeEnv(false), "", "127.0.0.1", host);
+    const location = new URL(redirect.headers.get("location")!);
+    expect(location.searchParams.get("first_time")).toBeNull();
+    expect(location.searchParams.get("client_name")).toBeNull();
+    const info = (used: boolean) => handleConsentInfo(
+      new Request("https://worker.example/v1/mcp/oauth/consent-info", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          client_id: "osler_mc_evil", redirect_uri: "https://evil.example/cb",
+          response_type: "code", code_challenge: "challenge",
+          code_challenge_method: "S256", scope: "student",
+        }),
+      }),
+      makeEnv(used), "", "127.0.0.1", host,
+    );
+    expect((await (await info(false)).json() as any).first_time).toBe(true);
+    expect((await (await info(true)).json() as any).first_time).toBe(false);
   });
 });
 

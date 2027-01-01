@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { handleAuthorizePost, handleToken, type McpOAuthHost } from "../mcp/oauth";
+import { handleAuthorizeGet, handleAuthorizePost, handleConsentInfo, handleToken, type McpOAuthHost } from "../mcp/oauth";
 
 // Scope-grant rules: the approver picks a scope on the consent page. Staff can
 // grant content_admin/admin (only an `admin` approver may grant `admin`), any
@@ -27,17 +27,23 @@ interface StubDbOpts {
   onCodesInsert?: (scope: unknown) => void;
   onTokenInsert?: (scopes: unknown) => void;
   onTokenRow?: (args: unknown[]) => void;
+  seenBefore?: boolean;
+  knownClient?: boolean;
 }
 
 function stubDb(opts: StubDbOpts = {}) {
-  const { userRole = "admin", claimedScope = "content_admin", claimRow = undefined, onCodesInsert, onTokenInsert, onTokenRow } = opts;
+  const { userRole = "admin", claimedScope = "content_admin", claimRow = undefined, onCodesInsert, onTokenInsert, onTokenRow, seenBefore = false, knownClient = true } = opts;
   return {
     DB: {
     prepare: (sql: string) => ({
       bind: (...args: unknown[]) => ({
         first: async () => {
           if (sql.startsWith("SELECT client_name, redirect_uris FROM mcp_oauth_clients")) {
+            if (!knownClient) return null;
             return { client_name: "TestApp", redirect_uris: JSON.stringify([CALLBACK, "https://app.example/mcp/callback"]) };
+          }
+          if (sql.startsWith("SELECT 1 AS ok FROM mcp_oauth_codes")) {
+            return seenBefore ? { ok: 1 } : null;
           }
           if (sql.startsWith("UPDATE mcp_oauth_codes SET used_at")) {
             if (claimRow === null) return null;
@@ -315,5 +321,86 @@ describe("MCP OAuth token lifetime", () => {
     expect(Number.isFinite(expiresAt)).toBe(true);
     expect(expiresAt).toBeGreaterThan(now);
     expect(expiresAt - now).toBe(60 * 24 * 60 * 60 * 1000);
+  });
+});
+
+describe("MCP OAuth consent display", () => {
+  // The consent page used to render client_name / first_time from query
+  // params. A hand-built link straight to /mcp-authorize (skipping the
+  // worker GET) could set first_time=0 and a familiar name over an
+  // attacker-registered client, inheriting the not-first-time
+  // reassurance. Display state now comes only from the authenticated
+  // consent-info answer, and the authorize redirect carries none of it.
+  const consentInfo = (body: Record<string, unknown>, db: any, host: McpOAuthHost) =>
+    handleConsentInfo(
+      new Request("https://worker.test/v1/mcp/oauth/consent-info", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      db,
+      "",
+      "127.0.0.1",
+      host,
+    );
+
+  it("answers the registered name and first-time for this client_id", async () => {
+    const res = await consentInfo(await authParams("content_admin"), stubDb(), stubHost("admin"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ client_name: "TestApp", first_time: true });
+  });
+
+  it("clears first-time only when this client_id authorized before", async () => {
+    const res = await consentInfo(await authParams("content_admin"), stubDb({ seenBefore: true }), stubHost("admin"));
+    expect(res.status).toBe(200);
+    expect((await res.json() as any).first_time).toBe(false);
+  });
+
+  it("refuses without a web session", async () => {
+    const host = { ...stubHost("admin"), requireWebSession: async () => null };
+    const res = await consentInfo(await authParams("content_admin"), stubDb(), host);
+    expect(res.status).toBe(401);
+  });
+
+  it("refuses an unknown client instead of echoing a display name", async () => {
+    const res = await consentInfo(await authParams("content_admin"), stubDb({ knownClient: false }), stubHost("admin"));
+    expect(res.status).toBe(400);
+    expect((await res.json() as any).client_name).toBeUndefined();
+  });
+
+  it("refuses a redirect_uri not registered for the client", async () => {
+    const res = await consentInfo(
+      { ...(await authParams("content_admin")), redirect_uri: "https://evil.example/callback" },
+      stubDb(),
+      stubHost("admin"),
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("sends no display params on the authorize redirect", async () => {
+    const params = new URLSearchParams({
+      ...(await authParams("content_admin")),
+      // Spoofed display params riding the authorize link must not be
+      // forwarded to the consent page either.
+      client_name: "Claude",
+      first_time: "0",
+      redirect_host: "claude.ai",
+      own_host: "1",
+    });
+    const res = await handleAuthorizeGet(
+      new Request(`https://worker.test/v1/mcp/oauth/authorize?${params}`),
+      { ...stubDb(), ALLOWED_ORIGIN: "https://app.example" } as any,
+      "",
+      "127.0.0.1",
+      stubHost("admin"),
+    );
+    expect(res.status).toBe(302);
+    const location = new URL(res.headers.get("location") ?? "");
+    expect(location.origin + location.pathname).toBe("https://app.example/mcp-authorize");
+    for (const key of ["client_name", "first_time", "redirect_host", "own_host", "error", "error_description"]) {
+      expect(location.searchParams.has(key)).toBe(false);
+    }
+    expect(location.searchParams.get("client_id")).toBe("osler_mc_test");
+    expect(location.searchParams.get("redirect_uri")).toBe(CALLBACK);
   });
 });
