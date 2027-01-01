@@ -17,6 +17,11 @@
  *    never served to students and never walked by the manifest generators.
  *  - Bounded: a staged file is capped (see MAX_UPLOAD_BYTES) and the body
  *    tools keep their own smaller caps — staging never widens a limit.
+ *  - Expiring: a staged file lives STAGED_UPLOAD_TTL_MS from its upload
+ *    instant (the R2 object's own timestamp — no side table to drift).
+ *    Reads, listings and new staging all refuse/delete expired files, and
+ *    the cron sweep removes expired files whose owner never comes back,
+ *    so staging is a hand-off, not indefinite storage.
  *  - An image whose header declares more pixels than any reader can decode
  *    is refused here, with the same ceiling the admin editor's upload route
  *    applies (see image-probe.ts). Staging is a door bytes land behind, so
@@ -32,10 +37,24 @@ export const UPLOAD_PREFIX = "mcp-uploads/";
  *  R2 multipart path; pack bodies are capped at 2 MB by the body tools. */
 export const MAX_UPLOAD_BYTES = 10_000_000;
 
-/** Ceilings for one owner's whole staging folder. A staged file has no
- *  expiry and nothing sweeps the folder, so without a bound a content_admin
- *  token could park 10 MB per call at the per-token rate (240/min) forever
- *  — storage exhaustion by accumulation. The count bound sits above one
+/** How long a staged file stays usable. A week covers an authoring
+ *  session that pauses over a weekend; past it the file is deleted, not
+ *  merely refused, so abandoned staging cannot bill forever. */
+export const STAGED_UPLOAD_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** True when an object's upload instant is provably past the TTL. An
+ *  unknown instant (0/missing — the key-only host listing) is not proof
+ *  of age, so it never expires here; the cron sweep reads the raw bucket,
+ *  whose listing always carries the timestamp. */
+export function stagedUploadExpired(uploaded: unknown, nowMs: number): boolean {
+  const at = Number(uploaded) || 0;
+  return at > 0 && at <= nowMs - STAGED_UPLOAD_TTL_MS;
+}
+
+/** Ceilings for one owner's whole staging folder. Even with the TTL,
+ *  without a bound a content_admin token could park 10 MB per call at
+ *  the per-token rate (240/min) for a week at a time — storage
+ *  exhaustion by accumulation. The count bound sits above one
  *  R2 listing page, so every listing behind these caps (and list_uploads)
  *  paginates with the cursor — see collectListedObjects — or uploads past
  *  the first page would be invisible, hence undeletable through the tools,
@@ -54,6 +73,8 @@ export interface StagedUpload {
   /** R2 key the bytes live under. */
   key: string;
   uploadedAt: number;
+  /** When the staged file stops being usable and is swept. */
+  expiresAt: number;
 }
 
 /** Minimal storage surface the staging helpers need — implemented over the
@@ -149,6 +170,7 @@ export async function stageUpload(
   store: UploadStore,
   userId: string,
   input: { filename: unknown; bytes: Uint8Array; contentType?: string },
+  nowMs: number = Date.now(),
 ): Promise<StagedUpload> {
   const filename = sanitizeUploadName(input.filename);
   if (!input.bytes?.length) throw new Error("The uploaded file is empty");
@@ -160,7 +182,17 @@ export async function stageUpload(
   // resizes or re-encodes), and a non-image format returns null and passes.
   assertImageCeiling(input.bytes);
   const existing = await store.list(ownerPrefix(userId));
-  const held = existing.objects.filter((o) => o.key && !o.key.endsWith("/"));
+  // Expired files neither count against the caps nor linger: staging a
+  // new file sweeps the owner's dead ones on the way in.
+  const held: typeof existing.objects = [];
+  for (const obj of existing.objects) {
+    if (!obj.key || obj.key.endsWith("/")) continue;
+    if (stagedUploadExpired(obj.uploaded, nowMs)) {
+      await store.remove(obj.key).catch(() => {});
+      continue;
+    }
+    held.push(obj);
+  }
   const heldBytes = held.reduce((sum, o) => sum + (Number(o.size) || 0), 0);
   if (held.length >= MAX_STAGED_UPLOADS_PER_OWNER || heldBytes + input.bytes.length > MAX_STAGED_BYTES_PER_OWNER) {
     throw new Error(
@@ -171,7 +203,10 @@ export async function stageUpload(
   const key = `${uploadPrefix(userId, uploadId)}${filename}`;
   const contentType = guessUploadContentType(filename, input.contentType);
   await store.put(key, input.bytes, contentType);
-  return { uploadId, filename, contentType, size: input.bytes.length, key, uploadedAt: Date.now() };
+  return {
+    uploadId, filename, contentType, size: input.bytes.length, key,
+    uploadedAt: nowMs, expiresAt: nowMs + STAGED_UPLOAD_TTL_MS,
+  };
 }
 
 /** The staged file behind an uploadId, resolved inside the owner's folder
@@ -180,26 +215,47 @@ export async function readUpload(
   store: UploadStore,
   userId: string,
   uploadId: unknown,
+  nowMs: number = Date.now(),
 ): Promise<{ filename: string; contentType: string; bytes: Uint8Array; key: string } | null> {
   if (!isSafeUploadId(uploadId)) return null;
   const prefix = uploadPrefix(userId, String(uploadId));
   const listed = await store.list(prefix);
-  const key = listed.objects.find((o) => o.key !== prefix && !o.key.endsWith("/"))?.key;
-  if (!key) return null;
+  const found = listed.objects.find((o) => o.key !== prefix && !o.key.endsWith("/"));
+  if (!found?.key) return null;
+  // Past the TTL the file is gone, not just refused: delete it so a
+  // later listing/sweep never resurrects it, and answer exactly like an
+  // unknown id (the caller re-uploads).
+  if (stagedUploadExpired(found.uploaded, nowMs)) {
+    for (const obj of listed.objects) {
+      if (obj.key && !obj.key.endsWith("/")) await store.remove(obj.key).catch(() => {});
+    }
+    return null;
+  }
+  const key = found.key;
   const bytes = await store.getBytes(key);
   if (!bytes) return null;
   const filename = key.slice(prefix.length) || "upload.json";
   return { filename, contentType: guessUploadContentType(filename), bytes, key };
 }
 
-/** Staged files for one owner, newest first. */
-export async function listUploads(store: UploadStore, userId: string): Promise<StagedUpload[]> {
+/** Staged files for one owner, newest first. Expired files are deleted
+ *  and never listed — a listing that showed them would invite quoting
+ *  an id the read path then refuses. */
+export async function listUploads(
+  store: UploadStore,
+  userId: string,
+  nowMs: number = Date.now(),
+): Promise<StagedUpload[]> {
   const prefix = ownerPrefix(userId);
   const listed = await store.list(prefix);
   const out: StagedUpload[] = [];
   for (const obj of listed.objects) {
     const key = obj.key;
     if (!key || key.endsWith("/")) continue;
+    if (stagedUploadExpired(obj.uploaded, nowMs)) {
+      await store.remove(key).catch(() => {});
+      continue;
+    }
     const rest = key.slice(prefix.length);
     const slash = rest.indexOf("/");
     if (slash <= 0) continue;
@@ -213,6 +269,7 @@ export async function listUploads(store: UploadStore, userId: string): Promise<S
       size: Number(obj.size) || 0,
       key,
       uploadedAt: Number(obj.uploaded) || 0,
+      expiresAt: (Number(obj.uploaded) || 0) + STAGED_UPLOAD_TTL_MS,
     });
   }
   return out.sort((a, b) => b.uploadedAt - a.uploadedAt);
@@ -230,4 +287,78 @@ export async function deleteUpload(store: UploadStore, userId: string, uploadId:
     removed = true;
   }
   return removed;
+}
+
+/** The raw bucket surface the cron sweep needs (unscoped: staged keys
+ *  live under the bare prefix for the default cohort, under
+ *  tenants/<cohort>/ for a batch and tenants/<cohort>/s/<semester>/
+ *  inside one — the scoped views the request paths hold strip those
+ *  prefixes, so only the raw bucket can see every owner's folder). */
+export interface StagedSweepBucket {
+  list(options: { prefix: string; limit?: number; cursor?: string; delimiter?: string }): Promise<{
+    objects?: { key: string; uploaded?: unknown }[];
+    delimitedPrefixes?: string[];
+    truncated?: boolean;
+    cursor?: string;
+  }>;
+  delete(keys: string | string[]): Promise<unknown>;
+}
+
+/** A key this sweep may delete: exactly the staged shape, under any
+ *  scope prefix. Anything else under a scanned prefix is left alone. */
+const STAGED_KEY = /(?:^|\/)mcp-uploads\/[^/]+\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[^/]+$/i;
+
+/**
+ * Delete expired staged files instance-wide, bounded per run. Access-time
+ * expiry (read/list/stage) only reaches owners who come back; this is
+ * the leg that reclaims an abandoned folder — including a deleted
+ * account's, which no request path will ever touch again. Enumeration
+ * is by delimited prefix (cohorts, then their semesters), never a walk
+ * of the whole bucket, and every bound (prefixes, pages, deletions)
+ * stops the run with the remainder aging into the next sweep.
+ */
+export async function sweepExpiredStagedUploads(
+  bucket: StagedSweepBucket,
+  nowMs: number = Date.now(),
+  maxDelete = 1000,
+): Promise<number> {
+  const prefixes: string[] = [UPLOAD_PREFIX];
+  const tenants = await bucket.list({ prefix: "tenants/", delimiter: "/", limit: 1000 })
+    .catch(() => null);
+  for (const tenant of (tenants?.delimitedPrefixes ?? []).slice(0, 200)) {
+    if (prefixes.length >= 500) break;
+    prefixes.push(`${tenant}${UPLOAD_PREFIX}`);
+    const semesters = await bucket.list({ prefix: `${tenant}s/`, delimiter: "/", limit: 1000 })
+      .catch(() => null);
+    for (const semester of (semesters?.delimitedPrefixes ?? []).slice(0, 200)) {
+      if (prefixes.length >= 500) break;
+      prefixes.push(`${semester}${UPLOAD_PREFIX}`);
+    }
+  }
+  let deleted = 0;
+  let pages = 0;
+  for (const prefix of prefixes) {
+    if (deleted >= maxDelete || pages >= 40) break;
+    const expired: string[] = [];
+    let cursor: string | undefined;
+    for (;;) {
+      if (pages >= 40) break;
+      pages += 1;
+      const listed = await bucket.list({ prefix, limit: 1000, cursor }).catch(() => null);
+      if (!listed) break;
+      for (const obj of listed.objects ?? []) {
+        if (obj.key && STAGED_KEY.test(obj.key) && stagedUploadExpired(obj.uploaded, nowMs)) {
+          expired.push(obj.key);
+        }
+      }
+      if (!listed.truncated || !listed.cursor) break;
+      cursor = listed.cursor;
+    }
+    for (let i = 0; i < expired.length && deleted < maxDelete; i += 100) {
+      const chunk = expired.slice(i, Math.min(i + 100, i + (maxDelete - deleted)));
+      await bucket.delete(chunk).catch(() => {});
+      deleted += chunk.length;
+    }
+  }
+  return deleted;
 }

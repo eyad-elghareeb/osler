@@ -27,8 +27,10 @@ export const BUNDLE_MAX_ASSETS = 50;
  * is inflated. A bundle is an admin's own tab, so this is proportionate
  * rather than paranoid: enough headroom for a large real bundle, and a loud
  * refusal for an archive that would expand into gigabytes (a few hundred KB
- * of zip can declare 4 GB). jszip inflates an entry into memory in one go, so
- * a cap applied after `async()` is a cap that runs too late.
+ * of zip can declare 4 GB). Declared sizes are attacker-controlled, so the
+ * reader also inflates each entry it touches under a cap equal to that
+ * entry's declaration (see import-dialog.tsx) — an archive that declares
+ * small and inflates large aborts mid-stream instead of taking the tab.
  */
 export const BUNDLE_MAX_ZIP_BYTES = 200_000_000;
 export const BUNDLE_MAX_ZIP_ENTRIES = 10_000;
@@ -122,7 +124,7 @@ export class BundleParseError extends Error {
 
 const mb = (bytes: number): string => (bytes / 1e6).toFixed(1);
 
-/** The archive itself, before jszip reads its directory. */
+/** The archive itself, before its directory is read. */
 export function assertZipArchiveSize(bytes: number): void {
   if (bytes > BUNDLE_MAX_ZIP_BYTES) {
     throw new BundleParseError("zipTooLarge", { size: mb(bytes), max: mb(BUNDLE_MAX_ZIP_BYTES) });

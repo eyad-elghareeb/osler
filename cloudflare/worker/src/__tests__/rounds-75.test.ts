@@ -30,6 +30,7 @@ import rawAdmin from "../admin.ts?raw";
 import rawAnalytics from "../analytics.ts?raw";
 import rawAi from "../ai.ts?raw";
 import rawIndex from "../index.ts?raw";
+import rawDispatch from "../webhook-dispatch.ts?raw";
 import rawBanks from "../question-banks.ts?raw";
 import { sourceText } from "./source-text";
 
@@ -81,12 +82,12 @@ describe("webhook events must name known events, once each", () => {
     expect(door.indexOf("parseWebhookEvents(body.events)")).toBeLessThan(insert);
     expect(door).toContain("parseBooleanFlag(body.enabled, true)");
     expect(door).toContain("enabled ? 1 : 0");
-    expect(door).toContain("secret must not be blank");
+    expect(door).toContain("secret must be at least 16 characters");
     expect(door).toContain("eventsJson");
   });
 
   it("the dispatcher no longer substring-matches subscriptions", () => {
-    const dispatch = index.slice(index.indexOf("async function dispatchWebhook"), index.indexOf("Content access (students only)"));
+    const dispatch = rawDispatch.slice(rawDispatch.indexOf("export async function dispatchWebhook"));
     expect(dispatch).not.toContain("WHERE enabled = 1 AND events LIKE");
     expect(dispatch).toContain("webhookSubscribes(hook.events, event)");
   });

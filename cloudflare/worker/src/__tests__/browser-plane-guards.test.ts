@@ -15,6 +15,7 @@ import { GEMINI_ENDPOINTS, geminiEndpointAllowed } from "../ai-policy";
 // Source as text, the same way media-token-scope.test.ts reads it: these are
 // properties of the call site, not of a runtime import.
 import indexSource from "../index.ts?raw";
+import dispatchSource from "../webhook-dispatch.ts?raw";
 import decisionsSource from "../ai-decisions.ts?raw";
 import aiWorkerSource from "../../../ai-worker/src/index.ts?raw";
 import qbankAnalysisSource from "../qbank-analysis.ts?raw";
@@ -25,14 +26,14 @@ import questionQualityAeSource from "../question-quality-ae.ts?raw";
 
 describe("webhook dispatch does not follow redirects", () => {
   it("passes redirect: \"manual\" to the hook fetch", () => {
-    const call = indexSource.match(/await fetch\(hook\.url, \{[^}]*\}\)/s)?.[0] ?? "";
+    const call = dispatchSource.match(/await fetchFn\(String\(hook\.url\), \{[^}]*\}\)/s)?.[0] ?? "";
     expect(call).toContain('redirect: "manual"');
   });
 
   it("still retries and gives up the same way a non-ok answer does", () => {
     // A manual redirect surfaces as a 3xx Response, so the existing `!res.ok`
     // retry path is what handles it — no separate branch to drift.
-    expect(indexSource).toMatch(/if \(!res\.ok && attempt < 3\)/);
+    expect(dispatchSource).toContain("attempt < WEBHOOK_ATTEMPTS");
   });
 });
 
@@ -111,7 +112,8 @@ describe("credential-bearing upstream fetches do not follow redirects", () => {
   // the first host says nothing about the second. A 3xx now surfaces as the
   // non-ok answer every caller already handles.
   it.each([
-    ["gemini proxy + google token exchange", indexSource, 4], // + webhook dispatch and its comment
+    ["gemini proxy + google token exchange", indexSource, 2],
+    ["webhook dispatch", dispatchSource, 2], // the fetch and its comment
     ["decisions grading", decisionsSource, 1],
     ["qbank analysis", qbankAnalysisSource, 1],
     ["ai-worker decisions + chat + model discovery", aiWorkerSource, 3],

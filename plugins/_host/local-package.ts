@@ -62,7 +62,9 @@ const ALLOWED_BASENAMES = new Set([
   "license", "license.md", "license.txt", "licence", "licence.md", "licence.txt",
 ]);
 
-interface CentralEntry {
+/** One central-directory entry. Declared sizes are attacker-controlled
+ *  until inflateZipEntryCapped verifies the actual output. */
+export interface ZipCentralEntry {
   path: string;
   flags: number;
   method: number;
@@ -73,7 +75,7 @@ interface CentralEntry {
 }
 
 /** Parse the ZIP central directory; null when the archive is unreadable. */
-export function parseZipCentralDirectory(bytes: Uint8Array): CentralEntry[] | null {
+export function parseZipCentralDirectory(bytes: Uint8Array): ZipCentralEntry[] | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   // End of central directory: last 22+ bytes, comment up to 64KiB.
   let eocd = -1;
@@ -83,7 +85,12 @@ export function parseZipCentralDirectory(bytes: Uint8Array): CentralEntry[] | nu
   if (eocd < 0) return null;
   const count = view.getUint16(eocd + 10, true);
   let offset = view.getUint32(eocd + 16, true);
-  const entries: CentralEntry[] = [];
+  // ZIP64 sentinels: the real numbers live in an extension record this
+  // parser does not read, so the declared values would be placeholders.
+  // Refuse rather than budget against a lie — every caller's caps sit
+  // far below the 4 GB / 65535-entry shapes that need ZIP64.
+  if (count === 0xffff || offset === 0xffffffff) return null;
+  const entries: ZipCentralEntry[] = [];
   const decoder = new TextDecoder();
   for (let n = 0; n < count; n += 1) {
     if (offset + 46 > bytes.length || view.getUint32(offset, true) !== 0x02014b50) return null;
@@ -96,6 +103,7 @@ export function parseZipCentralDirectory(bytes: Uint8Array): CentralEntry[] | nu
     const commentLen = view.getUint16(offset + 32, true);
     const externalAttrs = view.getUint32(offset + 38, true);
     const localHeaderOffset = view.getUint32(offset + 42, true);
+    if (compressed === 0xffffffff || uncompressed === 0xffffffff || localHeaderOffset === 0xffffffff) return null;
     const nameStart = offset + 46;
     if (nameStart + nameLen > bytes.length) return null;
     const path = decoder.decode(bytes.subarray(nameStart, nameStart + nameLen));
@@ -114,9 +122,10 @@ export function parseZipCentralDirectory(bytes: Uint8Array): CentralEntry[] | nu
  */
 export async function inflateZipEntryCapped(
   bytes: Uint8Array,
-  entry: CentralEntry,
+  entry: ZipCentralEntry,
   cap: number,
 ): Promise<Uint8Array> {
+  if (entry.flags & 0x0001) throw new LocalPackageError("encryptedEntry");
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const at = entry.localHeaderOffset;
   if (at + 30 > bytes.length || view.getUint32(at, true) !== 0x04034b50) {

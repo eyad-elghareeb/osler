@@ -2,11 +2,19 @@
  * Shared EPUB helpers for the admin content tools.
  *
  * Used by the library article editor (drop → metadata + asset upload) and
- * the studio detail panel (preview + extract-to-markdown). Framework-agnostic:
- * the heavy deps (jszip for archive access, turndown for HTML → markdown)
- * are dynamic-imported so the admin hub never pays for them until an EPUB
- * tool actually runs.
+ * the studio detail panel (preview + extract-to-markdown). Framework-agnostic;
+ * turndown (HTML → markdown) is dynamic-imported so the admin hub never
+ * pays for it until an EPUB tool actually runs. Archive access goes
+ * through the capped central-directory reader: declared sizes are
+ * attacker-controlled, so an entry inflates only under a cap equal to
+ * its declaration and must match it exactly.
  */
+
+import {
+  inflateZipEntryCapped,
+  parseZipCentralDirectory,
+  type ZipCentralEntry,
+} from "@plugins/_host/local-package";
 
 export interface EpubToMarkdownResult {
   markdown: string;
@@ -125,22 +133,44 @@ export function isEpubDataUri(body: string): boolean {
   return head !== null && head.length >= 4 && hasZipMagic(head);
 }
 
-type ZipEntry = { async: (kind: "string" | "uint8array") => Promise<string | Uint8Array> };
-type ZipLike = { file: (path: string) => ZipEntry | null };
+/** Archive budget for the extractor: a real book is thousands of
+ *  entries at most and well under a gigabyte unpacked; one chapter's
+ *  HTML past 64 MB is not a chapter. */
+const EPUB_MAX_ENTRIES = 10_000;
+const EPUB_MAX_UNCOMPRESSED_BYTES = 1_000_000_000;
+const EPUB_MAX_TEXT_BYTES = 64_000_000;
 
-async function loadZip(data: ArrayBuffer): Promise<ZipLike> {
-  const mod = (await import("jszip")) as unknown as {
-    default?: new () => { loadAsync: (d: ArrayBuffer) => Promise<ZipLike> };
-  };
-  const Ctor = mod.default ?? (mod as unknown as new () => { loadAsync: (d: ArrayBuffer) => Promise<ZipLike> });
-  return new Ctor().loadAsync(data);
+interface ZipLike {
+  bytes: Uint8Array;
+  byPath: Map<string, ZipCentralEntry>;
+}
+
+function loadZip(data: ArrayBuffer): ZipLike {
+  const bytes = new Uint8Array(data);
+  const entries = parseZipCentralDirectory(bytes);
+  if (!entries || entries.length > EPUB_MAX_ENTRIES) {
+    throw new Error("EPUB archive is unreadable");
+  }
+  const byPath = new Map<string, ZipCentralEntry>();
+  let uncompressed = 0;
+  for (const entry of entries) {
+    if (byPath.has(entry.path)) throw new Error("EPUB archive is unreadable");
+    byPath.set(entry.path, entry);
+    uncompressed += entry.uncompressed;
+    if (uncompressed > EPUB_MAX_UNCOMPRESSED_BYTES) {
+      throw new Error("EPUB archive unpacks to more than the import limit");
+    }
+  }
+  return { bytes, byPath };
 }
 
 async function readText(zip: ZipLike, path: string): Promise<string | null> {
-  const entry = zip.file(path);
-  if (!entry) return null;
+  const entry = zip.byPath.get(path);
+  if (!entry || entry.path.endsWith("/") || entry.uncompressed > EPUB_MAX_TEXT_BYTES) return null;
   try {
-    return new TextDecoder().decode((await entry.async("uint8array")) as Uint8Array);
+    return new TextDecoder().decode(
+      await inflateZipEntryCapped(zip.bytes, entry, entry.uncompressed),
+    );
   } catch {
     return null;
   }
@@ -247,7 +277,7 @@ async function readTocTitles(zip: ZipLike, opfDir: string, opf: string | null): 
 
 /** Convert an EPUB archive to markdown (one `## chapter` block per section). */
 export async function epubToMarkdown(data: ArrayBuffer): Promise<EpubToMarkdownResult> {
-  const zip = await loadZip(data);
+  const zip = loadZip(data);
   const loc = opfDirOf(await readText(zip, "META-INF/container.xml"));
   const opf = loc.opfPath ? await readText(zip, loc.opfPath) : null;
   const hrefs = await readSpineHrefs(zip, opf);

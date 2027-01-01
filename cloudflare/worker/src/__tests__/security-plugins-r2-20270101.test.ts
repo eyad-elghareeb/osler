@@ -25,6 +25,7 @@ import { originConfigError } from "../http";
 import adminSource from "../admin.ts?raw";
 import indexSource from "../index.ts?raw";
 import pluginsSource from "../plugins.ts?raw";
+import webhookDispatchSource from "../webhook-dispatch.ts?raw";
 
 // 32+ byte base64url key material, as deriveFieldKey requires.
 const JWT = Buffer.from(new Uint8Array(48).fill(7)).toString("base64url");
@@ -101,20 +102,20 @@ describe("plugin field encryption key migration", () => {
     // No direct JWT_SECRET field encryption left in the plugin paths:
     // a new write site bypassing the helper would strand rows under
     // the legacy key after the operator sets the dedicated one.
-    for (const source of [pluginsSource, adminSource, indexSource]) {
+    for (const source of [pluginsSource, adminSource, indexSource, webhookDispatchSource]) {
       expect(source).not.toMatch(/encryptField\([^)]*env\.JWT_SECRET/);
       expect(source).not.toMatch(/decryptField\([^)]*env\.JWT_SECRET/);
     }
     expect(pluginsSource).toMatch(/encryptPluginField\(/);
     expect(pluginsSource).toMatch(/decryptPluginFieldDetailed\(/);
     expect(adminSource).toMatch(/encryptPluginField\(/);
-    expect(indexSource).toMatch(/decryptPluginFieldDetailed\(/);
+    expect(webhookDispatchSource).toMatch(/decryptPluginFieldDetailed\(/);
   });
 
   it("legacy rows are upgraded opportunistically with compare-and-swap, not bulk-rewritten", () => {
     // Admin webhook dispatch re-encrypts a plaintext/legacy row only
     // if it still holds the exact value that was read.
-    expect(indexSource).toMatch(/UPDATE webhooks SET secret = \? WHERE id = \? AND secret = \?/);
+    expect(webhookDispatchSource).toMatch(/UPDATE webhooks SET secret = \? WHERE id = \? AND secret = \?/);
     // Plugin webhook delivery does the same for secret_enc.
     expect(pluginsSource).toMatch(/UPDATE plugin_webhooks SET secret_enc = \? WHERE id = \? AND secret_enc = \?/);
   });

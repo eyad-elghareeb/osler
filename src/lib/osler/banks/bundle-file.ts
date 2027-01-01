@@ -29,6 +29,7 @@
 import { readBundle, type BundleManifest, type BundleRows } from "./bundle";
 import { readSqliteTables, SqliteReadError, type SqliteValue } from "./sqlite";
 import type { SourceQuestion } from "../../../../cloudflare/worker/src/question-bank-backfill";
+import { inflateZipEntryCapped, parseZipCentralDirectory } from "@plugins/_host/local-package";
 
 export const BUNDLE_FILE_LIMITS = {
   /** One uploaded file (zip, database or JSON). */
@@ -38,6 +39,9 @@ export const BUNDLE_FILE_LIMITS = {
   /** The database inside a zip, uncompressed. */
   maxDbBytes: 128 * 1024 * 1024,
   maxZipEntries: 5_000,
+  /** manifest.json inside a zip, uncompressed — it names the database
+   *  and the source; anything bigger is not a manifest. */
+  maxManifestBytes: 1024 * 1024,
   maxQuestions: 20_000,
   maxAnswers: 120_000,
 } as const;
@@ -167,45 +171,67 @@ function parseManifest(text: string): BundleManifest {
 }
 
 async function fromZip(file: BundleFileInput): Promise<ParsedBundleFile> {
-  const mod = await import("jszip");
-  const JSZip = (mod as { default?: unknown }).default ?? mod;
-  let zip: any;
-  try {
-    zip = await new (JSZip as any)().loadAsync(file.bytes);
-  } catch {
-    throw new BundleFileError("corrupt", "the zip could not be opened");
+  // Central directory first, capped inflate second. Declared sizes are
+  // attacker-controlled: budgeting on them alone let an archive declare
+  // a small database and inflate to gigabytes in the admin's tab
+  // (JSZip's async() inflates whole entries before a check can run).
+  // Every entry read here inflates under a cap equal to its own
+  // declaration, so actual output past the declaration aborts
+  // mid-stream and the inflated size must match exactly.
+  const entries = parseZipCentralDirectory(file.bytes);
+  if (!entries) throw new BundleFileError("corrupt", "the zip could not be opened");
+  const files = entries.filter((entry) => !entry.path.endsWith("/"));
+  if (files.length > BUNDLE_FILE_LIMITS.maxZipEntries) {
+    throw new BundleFileError("too_large", `the zip holds ${files.length} files, over the ${BUNDLE_FILE_LIMITS.maxZipEntries} limit`);
   }
-  const entries = Object.keys(zip.files).filter((key) => !zip.files[key].dir);
-  if (entries.length > BUNDLE_FILE_LIMITS.maxZipEntries) {
-    throw new BundleFileError("too_large", `the zip holds ${entries.length} files, over the ${BUNDLE_FILE_LIMITS.maxZipEntries} limit`);
-  }
+  const seenPaths = new Set<string>();
   let uncompressed = 0;
-  for (const key of entries) {
-    uncompressed += (zip.files[key] as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0;
+  for (const entry of files) {
+    if (seenPaths.has(entry.path)) {
+      throw new BundleFileError("corrupt", "the zip holds duplicate entries");
+    }
+    seenPaths.add(entry.path);
+    uncompressed += entry.uncompressed;
   }
   if (uncompressed > BUNDLE_FILE_LIMITS.maxDbBytes + BUNDLE_FILE_LIMITS.maxFileBytes) {
     throw new BundleFileError("too_large", "the zip unpacks to more than the import limit");
   }
 
-  const shallowest = (matches: string[]) => matches.sort((a, b) => a.split("/").length - b.split("/").length || a.length - b.length)[0];
-  const manifestKey = shallowest(entries.filter((key) => baseName(key).toLowerCase() === "manifest.json"));
-  const manifest = manifestKey ? parseManifest(await zip.file(manifestKey).async("string")) : {};
+  const shallowest = (matches: typeof files) =>
+    matches.sort((a, b) => a.path.split("/").length - b.path.split("/").length || a.path.length - b.path.length)[0];
+  const inflate = async (entry: (typeof files)[number]): Promise<Uint8Array> => {
+    try {
+      return await inflateZipEntryCapped(file.bytes, entry, entry.uncompressed);
+    } catch {
+      throw new BundleFileError("corrupt", "the zip entry does not inflate to its declared size");
+    }
+  };
+  const manifestEntry = shallowest(files.filter((entry) => baseName(entry.path).toLowerCase() === "manifest.json"));
+  let manifest: BundleManifest = {};
+  if (manifestEntry) {
+    if (manifestEntry.uncompressed > BUNDLE_FILE_LIMITS.maxManifestBytes) {
+      throw new BundleFileError("invalid_manifest", "manifest.json is over the import limit");
+    }
+    manifest = parseManifest(new TextDecoder().decode(await inflate(manifestEntry)));
+  }
   const wantedDb = manifest.primaryDb ? baseName(manifest.primaryDb).toLowerCase() : null;
-  const dbKey =
-    shallowest(entries.filter((key) => wantedDb && baseName(key).toLowerCase() === wantedDb)) ??
-    shallowest(entries.filter((key) => /\.(db|sqlite|sqlite3)$/i.test(key)));
-  if (!dbKey) {
+  const dbEntry =
+    shallowest(files.filter((entry) => wantedDb && baseName(entry.path).toLowerCase() === wantedDb)) ??
+    shallowest(files.filter((entry) => /\.(db|sqlite|sqlite3)$/i.test(entry.path)));
+  if (!dbEntry) {
     throw new BundleFileError("no_database", "the zip holds no bundle database (.db) - a bundle is manifest.json plus its database");
   }
-  const dbSize = (zip.files[dbKey] as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0;
-  if (dbSize > BUNDLE_FILE_LIMITS.maxDbBytes) {
+  if (dbEntry.uncompressed > BUNDLE_FILE_LIMITS.maxDbBytes) {
     throw new BundleFileError("too_large", "the bundle database is over the import limit");
   }
-  const media = entries.filter((key) => /(^|\/)media\//i.test(key)).length;
-  const dbBytes = new Uint8Array(await zip.file(dbKey).async("uint8array"));
+  const media = files.filter((entry) => /(^|\/)media\//i.test(entry.path)).length;
+  const dbBytes = await inflate(dbEntry);
+  if (dbBytes.byteLength > BUNDLE_FILE_LIMITS.maxDbBytes) {
+    throw new BundleFileError("too_large", "the bundle database is over the import limit");
+  }
   const effectiveManifest: BundleManifest = manifest.resourceId
     ? manifest
-    : { ...manifest, resourceId: stemOf(dbKey) };
+    : { ...manifest, resourceId: stemOf(dbEntry.path) };
   return fromBundleRows("bundle-zip", file.name, effectiveManifest, rowsFromDatabase(dbBytes), media);
 }
 

@@ -2310,7 +2310,7 @@ export const TOOLS: ToolDef[] = [
       try {
         const staged = await stageUpload(ctxUploadStore(ctx), ctx.userId, { filename, bytes });
         await ctx.audit("mcp_stage_upload", null, { filename: staged.filename, size: staged.size, via: "mcp" });
-        return { ok: true, ...staged, ...imageFacts(bytes), note: "Quote this uploadId wherever a body or asset is accepted — the file bytes never have to travel through the conversation." };
+        return { ok: true, ...staged, ...imageFacts(bytes), note: "Quote this uploadId wherever a body or asset is accepted — the file bytes never have to travel through the conversation. It expires 7 days after upload." };
       } catch (e: any) {
         throw new ToolError(String(e?.message ?? e));
       }
@@ -2318,7 +2318,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "list_uploads",
-    description: "List the files this token has staged (upload ids you can quote in the body-taking tools). Staged files live outside every published keyspace and are never served to students.",
+    description: "List the files this token has staged (upload ids you can quote in the body-taking tools). Staged files live outside every published keyspace, are never served to students, and expire 7 days after upload.",
     inputSchema: { type: "object", properties: {} },
     async run(ctx) {
       requireEnv(ctx);

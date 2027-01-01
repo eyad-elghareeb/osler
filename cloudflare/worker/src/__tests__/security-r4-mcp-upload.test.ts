@@ -67,7 +67,7 @@ function makeEnv(opts: {
     list: async ({ prefix }: { prefix: string }) => ({
       objects: [...stored.keys()]
         .filter((k) => k.startsWith(prefix))
-        .map((key) => ({ key, size: stored.get(key)!.length, uploaded: 1700000000000 })),
+        .map((key) => ({ key, size: stored.get(key)!.length, uploaded: Date.now() })),
       truncated: false,
     }),
   };

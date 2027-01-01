@@ -497,6 +497,64 @@ function packMustStayGeneric(packId: string | null | undefined, cohortId: string
   return isPaidPack(billing, packId, cohortId);
 }
 
+/**
+ * A named pack's queued detail carries its pack id beside the title
+ * (JSON in body, the announcement precedent — no schema change). The
+ * queue-time verdict is not the last word: fan-out is hourly, and a
+ * pack that was free when queued can be made paid before the event
+ * sends. Without the id on the row the fan-out could not re-decide,
+ * and the queued title (plus the uid navigate on a correction) would
+ * name a now-paid pack to the whole cohort. The id is admin-side
+ * queue data only; recipients see the resolved copy, never this JSON.
+ */
+function encodePackDetail(detail: string, packId: string | null | undefined): string {
+  return JSON.stringify({ packId: packId ?? null, detail });
+}
+
+function parsePackDetail(body: string): { packId: string | null; detail: string } | null {
+  try {
+    const parsed = JSON.parse(body) as { packId?: unknown; detail?: unknown };
+    if (!parsed || typeof parsed !== "object" || typeof parsed.detail !== "string") return null;
+    return {
+      packId: typeof parsed.packId === "string" && parsed.packId ? parsed.packId : null,
+      detail: parsed.detail,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The fan-out verdict for one queued content/content-edit event,
+ * re-decided against billing as it stands NOW (the cron refreshes the
+ * plan before runPushCron). A pack made paid — or billing turned
+ * unknown, or a legacy row that cannot name its pack while the
+ * instance sells anything — genericizes: sentinel body, home
+ * navigate, no title and no uid. A provably-free pack keeps its
+ * title and deep link. Other kinds pass through untouched.
+ */
+export function fanoutPackEvent(event: {
+  kind: string; body: string; navigate: string; cohort_id?: string | null;
+}): { body: string; navigate: string; generic: boolean } {
+  if (event.kind !== "content" && event.kind !== "content-edit") {
+    return { body: event.body, navigate: event.navigate, generic: false };
+  }
+  if (event.body === GENERIC_PACK_DETAIL) {
+    return { body: GENERIC_PACK_DETAIL, navigate: "/", generic: true };
+  }
+  const parsed = parsePackDetail(event.body);
+  const detail = parsed?.detail ?? event.body;
+  // A row with no cohort slice cannot prove which cohort's paid list
+  // applies, so a pack sold in ANY cohort genericizes for it.
+  const paidSomewhere = !event.cohort_id && parsed?.packId && isBillingConfigKnown()
+    && Object.keys(billingSettings().cohortPaidPacks ?? {})
+      .some((cohort) => isPaidPack(billingSettings(), parsed.packId, cohort));
+  if (paidSomewhere || packMustStayGeneric(parsed?.packId ?? null, event.cohort_id)) {
+    return { body: GENERIC_PACK_DETAIL, navigate: "/", generic: true };
+  }
+  return { body: detail, navigate: event.navigate, generic: false };
+}
+
 export async function queueContentPublished(
   env: PushEnv,
   event: { objectId: string; title: string; packId?: string | null; cohortId?: string | null; semesterId?: string | null },
@@ -507,7 +565,7 @@ export async function queueContentPublished(
   const generic = packMustStayGeneric(event.packId, event.cohortId);
   const binds = [
     `content:${event.objectId}:${day}`, "New content published",
-    generic ? GENERIC_PACK_DETAIL : event.title.slice(0, 160), event.cohortId ?? null,
+    generic ? GENERIC_PACK_DETAIL : encodePackDetail(event.title.slice(0, 160), event.packId), event.cohortId ?? null,
   ];
   const queued = await env.DB.prepare(
     "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, cohort_id, semester_id, created_at) VALUES (?, 'content', ?, ?, '/', ?, ?, ?)",
@@ -819,7 +877,7 @@ export async function queueContentEditPush(
     key: `content-edit:${event.packUid}:${day}`,
     kind: "content-edit",
     title: "Content updated",
-    body: generic ? GENERIC_PACK_DETAIL : event.packTitle.slice(0, 160),
+    body: generic ? GENERIC_PACK_DETAIL : encodePackDetail(event.packTitle.slice(0, 160), event.packId),
     // The uid navigate is recipient-visible payload: a paid pack's
     // correction lands on the home screen, naming nothing.
     navigate: generic ? "/" : `/qbank/?uid=${encodeURIComponent(event.packUid)}`,
@@ -834,7 +892,7 @@ export async function queueContentEditPush(
  *  stored detail. Never empty: declarative Web Push must not be
  *  silent. */
 export function eventPushCopy(
-  event: { kind: string; title: string; body: string },
+  event: { kind: string; title: string; body: string; navigate?: string; cohort_id?: string | null },
   language: string | null | undefined,
 ): { title: string; body: string } {
   if (event.kind === "announcement") {
@@ -848,10 +906,17 @@ export function eventPushCopy(
       return { title: event.title, body: event.body || event.title };
     }
   }
-  if (event.kind === "ticket" || event.kind === "content-edit") {
-    return pushCopy(language, event.kind, event.body);
-  }
+  if (event.kind === "ticket") return pushCopy(language, "ticket", event.body);
   if (event.kind === "review") return pushCopy(language, "review", event.body);
+  if (event.kind === "content" || event.kind === "content-edit") {
+    // Resolve here too, so no caller can render the stored JSON (or a
+    // title whose pack turned paid) by skipping the fan-out verdict.
+    const resolved = fanoutPackEvent({
+      kind: event.kind, body: event.body, navigate: event.navigate ?? "/",
+      cohort_id: event.cohort_id,
+    });
+    return pushCopy(language, event.kind, resolved.body);
+  }
   return pushCopy(language, event.kind === "exam" ? "exam" : "content", event.body);
 }
 
@@ -1149,8 +1214,9 @@ export async function runPushCron(
     keyset = { review: event.kind === "review" ? 1 : 0, createdAt: Number(event.created_at) || 0, eventKey: event.event_key };
     if (budget <= 0) break;
     // Never claim work whose progress cannot be saved and finished:
-    // claim + recipient page + one send + gone/save/done reserve.
-    if (remaining(ledger) < 6) { runStopped = true; break; }
+    // claim + genericize persist (or announcement liveness) +
+    // recipient page + one send + gone/save/done reserve.
+    if (remaining(ledger) < 7) { runStopped = true; break; }
     if (event.kind === "announcement" && event.cohort_id) {
       // Withdrawn/expired since queueing: tombstone instead of
       // announcing the queue copy of a notice that is gone.
@@ -1171,6 +1237,26 @@ export async function runPushCron(
       "UPDATE push_events SET claimed_at = ?, claim_token = ? WHERE event_key = ? AND sent_at IS NULL AND (claimed_at IS NULL OR claimed_at <= ?)",
     ).bind(now(), token, event.event_key, now() - FANOUT_LEASE_MS).run().catch(() => null);
     if (!claim || Number((claim as any).meta?.changes ?? 0) === 0) continue;
+
+    // Re-decide the paid verdict at fan-out, not just queue time: a
+    // pack made paid in the hour since queueing must not be named to
+    // the cohort. Genericizing is persisted under our lease so a
+    // later run (or a pack flipped back to free mid-fan-out) cannot
+    // resurrect the title for the remaining pages; a failed persist
+    // still sends generic from the local copy this run.
+    const resolved = fanoutPackEvent(event);
+    if (resolved.generic && (event.body !== resolved.body || event.navigate !== resolved.navigate)) {
+      ledger.used += 1;
+      await env.DB.prepare(
+        "UPDATE push_events SET body = ?, navigate = ? WHERE event_key = ? AND claim_token = ? AND sent_at IS NULL",
+      ).bind(resolved.body, resolved.navigate, event.event_key, token).run().catch(() => null);
+    }
+    // Only a generic verdict rewrites the local row: a free pack keeps
+    // its stored JSON so eventPushCopy re-decides from the pack id
+    // (mutating to the plain detail would lose the id and read back
+    // as an unidentified legacy row).
+    if (resolved.generic) event.body = resolved.body;
+    event.navigate = resolved.navigate;
 
     let cursor = event.fanout_cursor ?? "";
     let attempts = Number(event.fanout_attempts) || 0;

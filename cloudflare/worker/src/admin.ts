@@ -76,6 +76,7 @@ import { loadAccessSettings, rebindScope } from "./request-scope";
 import { confinePairsToNamed, contentCohortColumn, grantView, namedPairCovers, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, pairClause, parseGrantInput, semesterInCohort, targetHoldsStaffPower, targetInSemester, targetIsCohortMember, ticketScopePredicate, usersPairPredicate, type ActorScope, type ScopePair } from "./staff-scope";
 import { decideSemesterRequest, isMissingSemesterRequestsTable, listSemesterRequests, pendingSemesterRequestsScope, semesterRequestBatches, semesterRequestPairs } from "./semester-requests";
 import { parseWebhookEvents, validGatewayBaseUrl, validWebhookUrl, WEBHOOK_EVENT_NAMES } from "./webhook-url";
+import { MAX_ADMIN_WEBHOOKS } from "./webhook-dispatch";
 // ─── Admin helpers ───────────────────────────────────────────────────────────
 
 export function isAdmin(session: SessionRow | null): boolean { return isAdminRole(session?.user?.role); }
@@ -5342,7 +5343,7 @@ function parseAuditDetail(raw: unknown): unknown {
     }
     if (request.method === "POST") {
       const body = await readJson(request);
-      const val = validate(body, [{ field: "url", type: "string", required: true, min: 1, max: 2048 }, { field: "events", type: "string", required: true, min: 2, max: 1024 }, { field: "secret", type: "string", min: 1, max: 512 }]);
+      const val = validate(body, [{ field: "url", type: "string", required: true, min: 1, max: 2048 }, { field: "events", type: "string", required: true, min: 2, max: 1024 }, { field: "secret", type: "string", required: true, min: 16, max: 512 }]);
       if (!val.valid) return json({ error: val.errors.join("; ") }, 400, origin, log);
       const webhookCheck = validWebhookUrl(body.url);
       if (!webhookCheck.ok) return json({ error: webhookCheck.reason }, 400, origin, log);
@@ -5354,17 +5355,30 @@ function parseAuditDetail(raw: unknown): unknown {
       if (!eventsList) return json({ error: `events must be a JSON array naming each of ${WEBHOOK_EVENT_NAMES.join(", ")} at most once` }, 400, origin, log);
       const enabled = parseBooleanFlag(body.enabled, true);
       if (enabled === null) return json({ error: "enabled must be a boolean" }, 400, origin, log);
-      if (typeof body.secret === "string" && !body.secret.trim()) return json({ error: "secret must not be blank" }, 400, origin, log);
+      // The secret is the delivery authentication: a hook without one
+      // could only ever fire unsigned, and the dispatcher (deferred,
+      // fail-closed) skips unsigned hooks — so refuse to register one
+      // instead of saving a hook that silently never delivers. The
+      // length floor keeps a captured signature from brute-forcing a
+      // short key offline.
+      if (typeof body.secret !== "string" || body.secret.trim().length < 16) return json({ error: "secret must be at least 16 characters" }, 400, origin, log);
+      // Registry bound: dispatch reads/fires the enabled set, so an
+      // unbounded registry is an amplification knob. The conditional
+      // insert re-decides it in the statement; this read only picks
+      // the error.
+      const hookCount = await env.DB.prepare("SELECT COUNT(*) AS n FROM webhooks").first<{ n: number }>().catch(() => null);
+      if (hookCount && Number(hookCount.n) >= MAX_ADMIN_WEBHOOKS) {
+        return json({ error: `webhook limit reached (${MAX_ADMIN_WEBHOOKS}) — delete one before adding another` }, 409, origin, log);
+      }
       const eventsJson = JSON.stringify(eventsList);
       // Encrypted at rest like plugin webhook secrets (context-separated,
-      // under PLUGIN_FIELD_ENCRYPTION_KEY when set); the dispatcher
-      // still accepts a legacy plaintext row so hooks saved before
-      // this keep firing, and re-encrypts it on first dispatch.
-      const storedSecret = body.secret
-        ? `enc2:${await encryptPluginField(String(body.secret), env, "admin-webhook")}`
-        : null;
+      // under PLUGIN_FIELD_ENCRYPTION_KEY when set, JWT_SECRET before
+      // that); the dispatcher still accepts a legacy plaintext row so
+      // hooks saved before this keep firing, and re-encrypts it on
+      // first dispatch.
+      const storedSecret = `enc2:${await encryptPluginField(String(body.secret), env, "admin-webhook")}`;
       const webhookMinted = await insertUnlessDeleting((guard) => env.DB.prepare(
-        `INSERT INTO webhooks (id, url, events, secret, enabled, created_by, created_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
+        `INSERT INTO webhooks (id, url, events, secret, enabled, created_by, created_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM webhooks) < ${MAX_ADMIN_WEBHOOKS}${guard ? deletionGuardSql("?") : ""}`,
       ).bind(...(guard
         ? [id(), body.url, eventsJson, storedSecret, enabled ? 1 : 0, session.user.id, now(), session.user.id]
         : [id(), body.url, eventsJson, storedSecret, enabled ? 1 : 0, session.user.id, now()])).run());

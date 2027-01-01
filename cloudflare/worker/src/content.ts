@@ -83,6 +83,12 @@ export async function writeImportAssetsHttp(env: Env, r2Base: string, assets: un
         const mime = meta.split(";")[0];
         contentType = mime && mime !== "application/octet-stream" ? mime : guessImageContentType(rel);
       } else if (typeof a?.text === "string") {
+        // Same per-file cap as the dataUri leg: text assets rode the
+        // 12 MB request bound alone, so one could store more than
+        // twice the asset ceiling the round-trip promises.
+        if (new TextEncoder().encode(a.text).length > ROUNDTRIP_ASSET_FILE_BYTES) {
+          throw new Error("Asset larger than 5 MB");
+        }
         payload = a.text;
         const guessed = guessImageContentType(rel);
         contentType = guessed === "application/octet-stream" ? "text/plain" : guessed;

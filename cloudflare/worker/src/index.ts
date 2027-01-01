@@ -45,8 +45,6 @@ import {
   verifyDummyPassword,
   encryptField,
   decryptField,
-  decryptPluginFieldDetailed,
-  encryptPluginField,
   encoder,
   decoder,
   now,
@@ -209,7 +207,7 @@ import {
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { diffPublishedBodies, recordContentEditEvent, listContentEditEvents } from "./content-edit-events";
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
-import { validGatewayBaseUrl, validWebhookUrl, webhookHostAllowed, webhookSubscribes } from "./webhook-url";
+import { validGatewayBaseUrl } from "./webhook-url";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
 import { fanOut, isPushEndpoint, parsePushPreferenceFlags, pushConfigured, pushCopy, queueAnnouncementPush, readPushConfigState, readPushTestState, upsertPushPreferences } from "./push";
@@ -1264,79 +1262,12 @@ async function accountPayload(env: Env, user: UserRow): Promise<{ user: any; pro
 
 
 // ─── M7: Webhook dispatcher ──────────────────────────────────────────────────
-
-/** Webhook delivery URLs are fetched by the Worker, so a stored hook pointing
- *  at a loopback/private address becomes an SSRF primitive. The vetting lives
- *  in webhook-url.ts and runs twice: when an admin saves a hook, and again
- *  here at fire time, so a row stored before a rule existed is never fetched
- *  on trust. */
-
-async function dispatchWebhook(env: Env, event: string, payload: Record<string, unknown>, _log?: Logger): Promise<void> {
-  try {
-    // Exact subscription, not `events LIKE '%<event>%'`: the substring
-    // match fired hooks subscribed to "xuser.registered" /
-    // "user.registered.extra" with every user.registered payload. The
-    // registry is admin-sized, so reading the enabled rows and comparing
-    // whole event names costs nothing and cannot widen.
-    const hooks = await env.DB.prepare("SELECT id, url, events, secret FROM webhooks WHERE enabled = 1").all<any>();
-    for (const hook of (hooks.results || [])) {
-      if (!webhookSubscribes(hook.events, event)) continue;
-      if (!validWebhookUrl(String(hook.url ?? "")).ok) continue;
-      // Same per-host cap as plugin deliveries, shared window: admin
-      // hooks are few, but an event storm must not hammer one receiver.
-      if (!webhookHostAllowed(new URL(String(hook.url)).hostname)) continue;
-      const wBody = JSON.stringify({ event, payload, deliveredAt: now() });
-      // New rows store the secret context-encrypted (dedicated
-      // PLUGIN_FIELD_ENCRYPTION_KEY when set, JWT_SECRET before that);
-      // a legacy plaintext row reads as itself and keeps signing. A
-      // ciphertext from another context decrypts to null: sign nothing
-      // rather than sign with the ciphertext.
-      const storedHookSecret = hook.secret ? String(hook.secret) : null;
-      const readHookSecret = !storedHookSecret ? null
-        : storedHookSecret.startsWith("enc2:")
-          ? await decryptPluginFieldDetailed(storedHookSecret.slice(5), env, "admin-webhook")
-          : { value: storedHookSecret, key: "plaintext" as const, needsUpgrade: true };
-      const hookSecret = readHookSecret?.value ?? null;
-      if (hookSecret && readHookSecret?.needsUpgrade && storedHookSecret) {
-        // Staged migration: re-encrypt this row under the current
-        // write key, compare-and-swap on the exact stored value so a
-        // concurrent edit is never clobbered. Best-effort — a failed
-        // upgrade never blocks the dispatch it rode in on.
-        await env.DB.prepare("UPDATE webhooks SET secret = ? WHERE id = ? AND secret = ?")
-          .bind(`enc2:${await encryptPluginField(hookSecret, env, "admin-webhook")}`, hook.id, storedHookSecret)
-          .run().catch(() => undefined);
-      }
-      const signature = hookSecret ? await hmac(wBody, hookSecret) : "";
-      const wHeaders: Record<string, string> = { "content-type": "application/json" };
-      if (signature) wHeaders["x-osler-signature"] = signature;
-      const doFire = async (attempt: number): Promise<void> => {
-        try {
-          // `redirect: "manual"` on purpose: the host was vetted when the hook was
-          // SAVED and re-vetted above (validWebhookUrl), and a followed redirect would re-target
-          // the request after that check — a public host can 302 to
-          // http://169.254.169.254/ or to a self-hosted box's loopback, which
-          // is exactly the address class the save-time check refuses. A 3xx is
-          // treated like any other non-ok answer: retried, then given up on.
-          const res = await fetch(hook.url, { method: "POST", headers: wHeaders, body: wBody, redirect: "manual" });
-          if (!res.ok && attempt < 3) {
-            await new Promise(r => setTimeout(r, Math.pow(2, attempt) * 1000));
-            return doFire(attempt + 1);
-          }
-        } catch {
-          if (attempt < 3) {
-            await new Promise(r => setTimeout(r, Math.pow(2, attempt) * 1000));
-            return doFire(attempt + 1);
-          }
-        }
-      };
-      (async () => { try { await doFire(0); } catch {} })();
-    }
-  } catch (error: any) {
-    const logger = _log || createLogger();
-    logger.error("dispatchWebhook failed", { error: error.message, event });
-  }
-}
-
+// The dispatcher lives in webhook-dispatch.ts and is deliberately not
+// wired to any event (Eyad deferred activating admin webhooks). It is
+// fail-closed by construction — unsigned/undecryptable hooks are
+// skipped, unregistered events fire nothing — so a future call site
+// inherits the guards instead of reviving them piecemeal. Do not add
+// a caller without Eyad's go-ahead.
 
 // ─── Content access (students only) ──────────────────────────────────────────
 //
