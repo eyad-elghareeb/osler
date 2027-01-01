@@ -45,8 +45,14 @@ function themeStyle(theme: PluginQuizTheme): React.CSSProperties {
   if (t.mutedText) vars["--color-muted-foreground"] = oklch(t.mutedText);
   if (t.accent) {
     vars["--color-primary"] = oklch(t.accent);
+    vars["--primary"] = oklch(t.accent);
     vars["--color-primary-bright"] = oklch(t.accent);
     vars["--color-ring"] = oklch(t.accent);
+    // The validator judged the accent against this exact
+    // primary-foreground (AA); pin the pair so a palette whose
+    // foreground is dark cannot strand labels on the accent fill.
+    vars["--color-primary-foreground"] = "oklch(0.99 0 0)";
+    vars["--primary-foreground"] = "oklch(0.99 0 0)";
   }
   if (t.border) vars["--color-border"] = oklch(t.border);
   if (t.correct) vars["--color-success"] = oklch(t.correct);

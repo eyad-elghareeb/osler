@@ -132,6 +132,26 @@ refuses((m) => { m.permissions = m.permissions.filter((x) => x !== "progress.rea
 refuses((m) => { m.permissions = m.permissions.filter((x) => x !== "ui.navigation"); }, /ui\.navigation/);
 refuses((m) => { m.contributes.pages.push({ id: "com.example.study-timer.page2", path: "two", navigation: true, label: { en: "Two", ar: "اتنين" }, blocks: [] }); }, /navigation/);
 refuses((m) => { m.contributes.quizThemes[0].tokens.text = { l: 0.9, c: 0, h: 0 }; }, /contrast/);
+// Exact white theme, white accent on dark, near-identical correct/incorrect.
+refuses((m) => { m.contributes.quizThemes[0].tokens = {
+  background: { l: 1, c: 0, h: 0 }, surface: { l: 1, c: 0, h: 0 },
+  text: { l: 0, c: 0, h: 0 }, accent: { l: 1, c: 0, h: 0 },
+  correct: { l: 1, c: 0, h: 0 }, incorrect: { l: 1, c: 0, h: 0 },
+}; }, /contrast/);
+refuses((m) => { m.contributes.quizThemes[0].tokens = {
+  background: { l: 0.14, c: 0, h: 0 }, text: { l: 0.97, c: 0, h: 0 },
+  accent: { l: 1, c: 0, h: 0 },
+}; }, /primary-foreground/);
+refuses((m) => {
+  m.contributes.quizThemes[0].tokens.correct = { l: 0.45, c: 0.15, h: 150 };
+  m.contributes.quizThemes[0].tokens.incorrect = { l: 0.45, c: 0.15, h: 110 };
+}, /distinguishable/);
+// The Notion wildcard is reserved for the official plugin.
+refuses((m) => { m.networkDomains = [...m.networkDomains, "*.notion.site"]; }, /invalid network domain/);
+{ const m = clone(); m.id = "osler.notion-library"; m.trust = "first-party";
+  m.networkDomains = [...m.networkDomains, "*.notion.site"];
+  if (!m.permissions.includes("network.declared")) m.permissions.push("network.declared");
+  assert.deepEqual(validateManifest(m).filter((e) => /network domain/.test(e)), []); }
 refuses((m) => { m.contributes.quizThemes[0].tokens.background = "red"; }, /oklch|token/);
 refuses((m) => { m.contributes.quizThemes[0].layout.density = "huge"; }, /density/);
 refuses((m) => { m.permissions = m.permissions.filter((x) => x !== "ui.quizTheme"); }, /ui\.quizTheme/);

@@ -6,6 +6,7 @@ import {
   DEFAULT_PLUGIN_SETTINGS,
   OFFICIAL_PLUGINS,
   effectiveAnkiLimits,
+  hostMatchesDeclaredDomain,
   parsePluginSettings,
   validatePluginManifest,
   validatePluginSettings,
@@ -621,6 +622,23 @@ describe("plugin foundation hardening", () => {
     for (const official of OFFICIAL_PLUGINS) {
       expect(validatePluginManifest(official).ok, official.id).toBe(true);
     }
+    // Notion library declares the hosts it actually embeds, honestly:
+    // the one wildcard, reserved for that official plugin only.
+    const notion = OFFICIAL_PLUGINS.find((m) => m.id === "osler.notion-library")!;
+    expect(notion.networkDomains).toEqual(["*.notion.site"]);
+    expect(hostMatchesDeclaredDomain("my-workspace.notion.site", "*.notion.site")).toBe(true);
+    expect(hostMatchesDeclaredDomain("notion.site", "*.notion.site")).toBe(false);
+    expect(hostMatchesDeclaredDomain("evilnotion.site", "*.notion.site")).toBe(false);
+    expect(hostMatchesDeclaredDomain("notion.site.evil.example", "*.notion.site")).toBe(false);
+    const borrower = structuredClone(notion) as any;
+    borrower.id = "com.example.notion-clone";
+    expect(validatePluginManifest(borrower).ok).toBe(false);
+    const demoted = structuredClone(notion) as any;
+    demoted.trust = "community";
+    expect(validatePluginManifest(demoted).ok).toBe(false);
+    const bareSuffix = structuredClone(notion) as any;
+    bareSuffix.networkDomains = ["notion.site"];
+    expect(validatePluginManifest(bareSuffix).ok).toBe(false);
     const webhooks = OFFICIAL_PLUGINS.find((m) => m.id === "osler.webhooks")!;
     expect(validatePluginManifest(webhooks).ok).toBe(true);
     const offStep = baseManifest() as any;
@@ -695,6 +713,30 @@ describe("plugin foundation hardening", () => {
     expect(action.body.queued).toBe(1);
     const delivery = await db().prepare("SELECT payload_json FROM plugin_deliveries LIMIT 1").first<any>();
     expect(JSON.parse(delivery.payload_json)).not.toHaveProperty("questionRef"); // charset-rejected context
+  });
+
+  it("plugin data GET requires effectiveEnabled; DELETE stays as recovery", async () => {
+    await insertInstall(baseManifest());
+    const put = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/data/note", {
+      method: "PUT", body: JSON.stringify({ value: { a: 1 } }),
+    })));
+    expect(put.status).toBe(200);
+    const off = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer", {
+      method: "PATCH", body: JSON.stringify({ enabled: false }),
+    })));
+    expect(off.status).toBe(200);
+    const got = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/data/note")));
+    expect(got.status).toBe(403);
+    const deleted = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/data/note", {
+      method: "DELETE",
+    })));
+    expect(deleted.status).toBe(200);
+    const on = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer", {
+      method: "PATCH", body: JSON.stringify({ enabled: true }),
+    })));
+    expect(on.status).toBe(200);
+    const gone = await jsonOf(await handlePluginRoutes(ctx("/v1/plugins/com.example.timer/data/note")));
+    expect(gone.status).toBe(404);
   });
 
   it("data quota holds under concurrent writes and settings step is enforced", async () => {
@@ -1285,6 +1327,34 @@ describe("plugin security hardening", () => {
       background: { l: 0.97, c: 0, h: 0 }, text: { l: 0.2, c: 0, h: 0 },
       correct: { l: 0.45, c: 0.15, h: 150 }, incorrect: { l: 0.5, c: 0.18, h: 25 },
     }).ok).toBe(true);
+    // Exact white theme: white accent/correct/incorrect on white.
+    expect(theme({
+      background: { l: 1, c: 0, h: 0 }, surface: { l: 1, c: 0, h: 0 },
+      text: { l: 0, c: 0, h: 0 }, accent: { l: 1, c: 0, h: 0 },
+      correct: { l: 1, c: 0, h: 0 }, incorrect: { l: 1, c: 0, h: 0 },
+    }).ok).toBe(false);
+    // White accent on a dark background passed the backdrop check and
+    // hid primary-foreground labels; now refused.
+    expect(theme({
+      background: { l: 0.14, c: 0, h: 0 }, text: { l: 0.97, c: 0, h: 0 },
+      accent: { l: 1, c: 0, h: 0 },
+    }).ok).toBe(false);
+    // Correct painted on a white surface must contrast with it.
+    expect(theme({
+      background: { l: 0.14, c: 0, h: 0 }, surface: { l: 1, c: 0, h: 0 },
+      text: { l: 0.2, c: 0, h: 0 },
+      correct: { l: 1, c: 0, h: 0 }, incorrect: { l: 0.5, c: 0.18, h: 25 },
+    }).ok).toBe(false);
+    // Accent against a mid surface it would sit on.
+    expect(theme({
+      background: { l: 0.14, c: 0, h: 0 }, surface: { l: 0.5, c: 0, h: 0 },
+      text: { l: 0.97, c: 0, h: 0 }, accent: { l: 0.45, c: 0.12, h: 150 },
+    }).ok).toBe(false);
+    // Near-identical correct/incorrect hues: separation too small.
+    expect(theme({
+      background: { l: 0.97, c: 0, h: 0 }, text: { l: 0.2, c: 0, h: 0 },
+      correct: { l: 0.45, c: 0.15, h: 150 }, incorrect: { l: 0.45, c: 0.15, h: 110 },
+    }).ok).toBe(false);
   });
 
   it("governance parsing fails closed on corrupt types and normalizes revoked ids", () => {

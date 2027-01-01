@@ -33,7 +33,7 @@
     "en": "Notion library"
   },
   "networkDomains": [
-    "notion.so"
+    "*.notion.site"
   ],
   "offline": {
     "mode": "online-only"
@@ -46,5 +46,5 @@
   ],
   "storageQuotaBytes": 262144,
   "trust": "first-party",
-  "version": "1.0.0"
+  "version": "1.0.1"
 }

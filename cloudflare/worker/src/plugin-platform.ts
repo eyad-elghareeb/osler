@@ -533,6 +533,35 @@ export function isDeclarableDomain(domain: string): boolean {
   return true;
 }
 
+/**
+ * The one wildcard declaration in the system. The official Notion
+ * library embeds published pages from `https://<workspace>.notion.site`
+ * — every workspace is a different tenant host, so no single registrable
+ * domain can name it honestly (it used to declare `notion.so`, which it
+ * never contacts). Only `osler.notion-library` at first-party trust may
+ * declare `*.notion.site`; the reserved id + official-source checks
+ * mean a community manifest cannot borrow the exception, and the
+ * consent screen shows the wildcard exactly as declared.
+ */
+export const NOTION_WILDCARD_DOMAIN = "*.notion.site";
+
+export function isOfficialNotionWildcard(
+  domain: string, pluginId: string, trust: string | null,
+): boolean {
+  return domain === NOTION_WILDCARD_DOMAIN
+    && pluginId === "osler.notion-library"
+    && trust === "first-party";
+}
+
+/** Host vs one declared domain. A plain domain covers itself and its
+ *  subdomains; the `*.` wildcard covers subdomains only, never the
+ *  bare suffix host. */
+export function hostMatchesDeclaredDomain(host: string, domain: string): boolean {
+  const cleanHost = host.toLowerCase();
+  if (domain.startsWith("*.")) return cleanHost.endsWith(domain.slice(1));
+  return cleanHost === domain || cleanHost.endsWith(`.${domain}`);
+}
+
 /** Bidi controls and zero-width characters have no legitimate use in a
  *  plugin label: they spoof consent text (reversed/overlaid words) and
  *  split credential-phishing keywords past the settings guard. Strip
@@ -640,7 +669,7 @@ export function validatePluginManifest(raw: unknown, options: ValidateManifestOp
     } else {
       for (const domain of raw.networkDomains) {
         const clean = typeof domain === "string" ? domain.trim().toLowerCase() : "";
-        if (!isDeclarableDomain(clean)) {
+        if (!isDeclarableDomain(clean) && !isOfficialNotionWildcard(clean, id, trust)) {
           errors.push(`invalid network domain: ${String(domain)} (declare a specific registrable domain, not a public suffix or shared-hosting platform)`);
         } else if (!networkDomains.includes(clean)) networkDomains.push(clean);
       }
@@ -716,7 +745,7 @@ export function validatePluginManifest(raw: unknown, options: ValidateManifestOp
         }
         if (kind === "link" && target) {
           const host = new URL(target).hostname.toLowerCase();
-          if (!networkDomains.some((domain) => host === domain || host.endsWith(`.${domain}`))) {
+          if (!networkDomains.some((domain) => hostMatchesDeclaredDomain(host, domain))) {
             errors.push(`contributes.actions[${i}].target host ${host} is not a declared network domain`);
           }
         }
@@ -756,7 +785,7 @@ export function validatePluginManifest(raw: unknown, options: ValidateManifestOp
             const href = httpsUrl(block.href, `contributes.pages[${i}].blocks[${j}].href`, errors);
             if (href) {
               const host = new URL(href).hostname.toLowerCase();
-              if (!networkDomains.some((domain) => host === domain || host.endsWith(`.${domain}`))) {
+              if (!networkDomains.some((domain) => hostMatchesDeclaredDomain(host, domain))) {
                 errors.push(`contributes.pages[${i}].blocks[${j}].href host ${host} is not a declared network domain`);
               }
             }
@@ -1064,9 +1093,37 @@ export function validatePluginManifest(raw: unknown, options: ValidateManifestOp
           && backdrops.some((bg) => contrast(tokens.accent!, bg) < 3)) {
           errors.push(`contributes.quizThemes[${i}] accent must contrast at least 3:1 with both host backgrounds, or declare background`);
         }
+        // Accent becomes the primary fill: the host pins
+        // primary-foreground to near-white oklch(0.99 0 0) beside it
+        // (urworld-router themeStyle), so button/session-bar labels
+        // need AA against the accent itself — a white accent on a
+        // dark background passed the backdrop check and hid them.
+        const PRIMARY_FOREGROUND: OklchToken = { l: 0.99, c: 0, h: 0 };
+        if (tokens.accent && contrast(tokens.accent, PRIMARY_FOREGROUND) < 4.5) {
+          errors.push(`contributes.quizThemes[${i}] accent/primary-foreground contrast must be at least 4.5:1`);
+        }
+        // Accent/correct/incorrect also paint on cards: judge them
+        // against the declared surface, or both host card colours
+        // (light oklch(1 0 0), dark oklch(0.19 …) in globals.css).
+        const DEFAULT_SURFACES: OklchToken[] = [
+          { l: 1, c: 0, h: 0 }, { l: 0.19, c: 0.022, h: 260 },
+        ];
+        // A declared background pins the theme's mode, so an
+        // undeclared surface is the host card of that mode; with no
+        // background both host cards are possible backdrops.
+        const surfaces = tokens.surface ? [tokens.surface]
+          : tokens.background
+            ? [DEFAULT_SURFACES[tokens.background.l > 0.5 ? 0 : 1]]
+            : DEFAULT_SURFACES;
+        if (tokens.accent && surfaces.some((surface) => contrast(tokens.accent!, surface) < 3)) {
+          errors.push(`contributes.quizThemes[${i}] accent/surface contrast must be at least 3:1`);
+        }
         for (const key of ["correct", "incorrect"] as const) {
           if (tokens[key] && backdrops.some((bg) => contrast(tokens[key]!, bg) < 3)) {
             errors.push(`contributes.quizThemes[${i}] ${key} must contrast at least 3:1 with its background`);
+          }
+          if (tokens[key] && surfaces.some((surface) => contrast(tokens[key]!, surface) < 3)) {
+            errors.push(`contributes.quizThemes[${i}] ${key}/surface contrast must be at least 3:1`);
           }
         }
         if (tokens.correct && tokens.incorrect) {
@@ -1079,7 +1136,10 @@ export function validatePluginManifest(raw: unknown, options: ValidateManifestOp
           const [cl, ca, cb] = lab(tokens.correct);
           const [il, ia, ib] = lab(tokens.incorrect);
           const distance = Math.hypot(cl - il, ca - ia, cb - ib);
-          if (distance < 0.06) {
+          // 0.06 let near-identical greens/reds through at a glance;
+          // correct vs incorrect is the one distinction a theme must
+          // never blur, so require a clearly separated pair.
+          if (distance < 0.15) {
             errors.push(`contributes.quizThemes[${i}] correct and incorrect must be distinguishable colours`);
           }
         }
