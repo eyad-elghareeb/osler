@@ -2084,7 +2084,7 @@ function SidebarContent({
             <button
               onClick={() => onTabChange("toc")}
               className={cn(
-                "size-7 rounded-md flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target",
+                "size-8 rounded-md flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target",
                 sidebarTab === "toc"
                   ? "bg-primary/15 text-primary-bright"
                   : "text-muted-foreground hover:bg-muted/60 active:bg-muted/80"
@@ -2098,7 +2098,7 @@ function SidebarContent({
             <button
               onClick={() => onTabChange("bookmarks")}
               className={cn(
-                "size-7 rounded-md flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target",
+                "size-8 rounded-md flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target",
                 sidebarTab === "bookmarks"
                   ? "bg-primary/15 text-primary-bright"
                   : "text-muted-foreground hover:bg-muted/60 active:bg-muted/80"
@@ -2113,7 +2113,7 @@ function SidebarContent({
               <button
                 onClick={() => onTabChange("notion")}
                 className={cn(
-                  "size-7 rounded-md flex items-center justify-center font-serif text-xs font-bold leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target",
+                  "size-8 rounded-md flex items-center justify-center font-serif text-xs font-bold leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target",
                   sidebarTab === "notion"
                     ? "bg-primary/15 text-primary-bright"
                     : "text-muted-foreground hover:bg-muted/60 active:bg-muted/80"

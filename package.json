@@ -353,6 +353,7 @@
     "test:folder-upload-plan": "node scripts/test-folder-upload-plan.mjs",
     "test:study-plan": "node scripts/test-study-plan.mjs",
     "test:ux-qc-115": "node scripts/test-ux-qc-115.mjs",
+    "test:ux-20270102": "node scripts/test-ux-20270102.mjs",
     "test:ux-qc-127": "node scripts/test-ux-qc-127.mjs",
     "test:ux-qc-128": "node scripts/test-ux-qc-128.mjs",
     "test:ux-qc-129": "node scripts/test-ux-qc-129.mjs",
