@@ -114,7 +114,7 @@ impl Cx {
         let v = if im.is_negative() { v.neg() } else { v };
         Some(Self::from_decimals(u, v))
     }
-    fn neg(self) -> Self {
+    pub(crate) fn neg(self) -> Self {
         Self { re: -self.re, im: if self.im == 0.0 { 0.0 } else { -self.im },
                dec: self.dec.map(|d| d.neg()),
                dec_im: self.dec_im.map(|d| d.neg()) }
@@ -1375,7 +1375,7 @@ impl Rat {
         Some(Self { n, d })
     }
     fn add(self, o: Self) -> Option<Self> { Self::new(self.n.checked_mul(o.d)?.checked_add(o.n.checked_mul(self.d)?)?, self.d.checked_mul(o.d)?) }
-    fn mul(self, o: Self) -> Option<Self> { Self::new(self.n.checked_mul(o.n)?, self.d.checked_mul(o.d)?) }
+    pub(crate) fn mul(self, o: Self) -> Option<Self> { Self::new(self.n.checked_mul(o.n)?, self.d.checked_mul(o.d)?) }
     fn neg(self) -> Self { Self { n: -self.n, d: self.d } }
     fn is_zero(self) -> bool { self.n == 0 }
 }
@@ -1530,7 +1530,7 @@ impl Exact {
             _ => None,
         }
     }
-    fn add(self, o: Self) -> Option<Self> {
+    pub(crate) fn add(self, o: Self) -> Option<Self> {
         if self.pi.is_some() || o.pi.is_some() {
             if self.terms.is_empty() && o.terms.is_empty() {
                 let a = self.pi.unwrap_or(Rat { n: 0, d: 1 });
@@ -1547,21 +1547,21 @@ impl Exact {
         }
         Some(Self { terms: t, pi: None })
     }
-    fn neg(self) -> Self {
+    pub(crate) fn neg(self) -> Self {
         Self { terms: self.terms.into_iter().map(|(k, v)| (k, v.neg())).collect(), pi: self.pi.map(|p| p.neg()) }
     }
-    fn sub(self, o: Self) -> Option<Self> { self.add(o.neg()) }
+    pub(crate) fn sub(self, o: Self) -> Option<Self> { self.add(o.neg()) }
     pub fn is_zero(&self) -> bool {
         self.terms.is_empty() && self.pi.map_or(true, |p| p.is_zero())
     }
     fn is_one(&self) -> bool { self.as_rat() == Some(Rat { n: 1, d: 1 }) }
     /// Floating-point value, for sign tests on exact forms.
-    fn approx(&self) -> f64 {
+    pub(crate) fn approx(&self) -> f64 {
         let terms: f64 = self.terms.iter()
             .map(|(rad, c)| (c.n as f64 / c.d as f64) * (*rad as f64).sqrt()).sum();
         terms + self.pi.map_or(0.0, |p| p.n as f64 / p.d as f64 * std::f64::consts::PI)
     }
-    fn mul(self, o: Self) -> Option<Self> {
+    pub(crate) fn mul(self, o: Self) -> Option<Self> {
         if let (Some(a), true) = (self.pi, o.terms.len() <= 1 && o.pi.is_none()) {
             let coeff = o.terms.get(&1).copied().unwrap_or(Rat { n: 0, d: 1 });
             return Some(Self { terms: BTreeMap::new(), pi: Some(a.mul(coeff)?) });
@@ -1582,7 +1582,7 @@ impl Exact {
         }
         Some(acc)
     }
-    fn div(self, o: Self) -> Option<Self> {
+    pub(crate) fn div(self, o: Self) -> Option<Self> {
         if let (Some(a), Some(b)) = (self.pi, o.pi) {
             return Some(Exact::rat(Rat::new(a.n.checked_mul(b.d)?, a.d.checked_mul(b.n)?)?));
         }

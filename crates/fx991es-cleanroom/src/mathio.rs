@@ -3206,6 +3206,16 @@ pub fn try_render(
     try_render_recurring(screen, expr, cursor, cursor_exited, None, result, false, false, false)
 }
 
+/// TABLE f(X)=/g(X)= prompt face: Abs( is flat text there
+/// (black-box), not the COMP bar template.
+pub fn try_render_flat_abs(
+    screen: &mut [u8; 512],
+    expr: &str,
+    cursor: Option<usize>,
+) -> bool {
+    try_render_recurring(screen, expr, cursor, &[], None, None, false, true, false)
+}
+
 /// CALC/SOLVE prompt input face: templates, flat slash.
 pub fn try_render_prompt(
     screen: &mut [u8; 512],

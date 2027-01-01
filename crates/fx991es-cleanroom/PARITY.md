@@ -1555,3 +1555,67 @@ operator in COMP but captures in CMPLX (`10^(1+i)` and
 postfix nor captures a following operator. Frame corpus
 842/842 exact (dot diff 0), manual corpus 821/821. WASM rebuilt
 under its content-hashed name (sha256 94aeb102a5aa…).
+
+## EQN/INEQ/MATRIX/VECTOR/TABLE editor stress (2027-01-01)
+
+Black-box only: same keypresses through the ROM harness and the
+clean-room WASM, final LCD dot-diff, 120k-instruction settle gap.
+Two batches, 1,097 sequences total (EQN/INEQ coefficient editors,
+navigation/DEL/AC, solution paging attempts, MATRIX/VECTOR
+dimension/cell editors, Mat/Vct menus, TABLE prompts/range/
+scroll/Rnd, mode-switch retention, error recovery/Goto, exact
+element display, Ans after computes). Before fixes: 476 exact,
+178 small diffs (1-24 dots, mostly cursor blink phase), 443 big.
+After fixes (rerun of both batches): 623 exact, 230 small, 244 big. The
+remaining big diffs are dominated by oracle AC Break computes
+(EQN/INEQ solves and solution paging, matrix inverse/det/square/
+scalar/div/neg, vector scalar/neg/div) whose settled result text
+is pinned in the manual corpus instead, plus generated sequences
+that take a wrong menu path on both devices (e.g. vector setup
+without its dimension digit).
+
+Measured and fixed:
+
+- Invalid menu digits stay on the menu (EQN type 0/5-9, Mat/Vct
+  menu and Dim/Data/which/dimension digits).
+- Empty `=` in the EQN/INEQ coefficient editor is an Argument
+  ERROR, with AC/Goto returning to the same cell. (The oracle
+  interrupts that compute with its AC Break screen, as it does
+  singular-inverse and Rnd-fraction generation, so those error
+  frames are text-pinned, not frame-pinned.)
+- Arrows while typing edit the typed cell expression (insert/
+  delete at the text cursor, ▲ start, ▼ end); they do not commit
+  and move cells. With empty input, ▲/▼ stay in their column and
+  clamp at the first/last row (a one-row grid does not jump to
+  the last cell). Same clamp on the matrix/vector result grid.
+- SHIFT+7/8/9 (CONST/CONV/CLR) open from the EQN/INEQ/MATRIX/
+  VECTOR editors and return there; other SHIFT+digits are eaten.
+  SHIFT+4/5 inside the matrix/vector editor opens the Dim/Data-
+  only menu; MODE/SETUP cancel returns to the grid.
+- Exact element display is origin-dependent and now tracked:
+  fraction/root/pi/trig/log/power cell origins keep their exact
+  form on the selected-element line and in add/sub/Trn/scalar/
+  multiply results and fraction dot products (vector add
+  (3/4, 8/15), dot 23/120 promoted from KNOWN_GAPS); plain
+  decimal origins and cross-product elements stay decimal; grid
+  cells stay decimal. Scalar/multiply exact forms are textbook-
+  pinned only, because those computes AC-Break in the oracle.
+- DEL on a matrix/vector result grid is eaten; ENG formats the
+  selected element; AC in MATRIX/VECTOR leaves blank entry with
+  Ans on the result line.
+- TABLE: entering the mode clears f/g (range defaults retained);
+  function syntax is checked at generation, not at f/g commit
+  (f(X)=1+ advances to g(X)=, Syntax ERROR after Step);
+  Rnd( of a fraction template is an Argument ERROR at
+  generation; Abs( renders as flat text in the f/g prompt.
+
+Residuals, honestly: EQN/INEQ solution screens and paging, Ans
+after EQN/INEQ solves, and the AC-Break computes above remain
+oracle-unpinned (manual-corpus text only). TABLE prompt template
+faces (sqrt/power/fraction/Y entry, Abs cursor) and typed-input
+cursor rendering still show small-to-mid dot diffs on some
+sequences; most other small diffs are cursor blink phase. This
+is not a claim of 100% device parity.
+
+Manual corpus 837/837, frame corpus 842/842. WASM rebuilt
+under its content-hashed name (sha256 eb4ea9b0f8fa…).
