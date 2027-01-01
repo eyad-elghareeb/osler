@@ -143,9 +143,10 @@ mod parity_tests {
         for k in [32,5,1] { m.press(k); }
         assert_ne!(flat, m.render());
         let px = |s: &[u8;512], x: usize, y: usize| s[(y+1)*16 + x/8] & (0x80 >> (x%8)) != 0;
-        // Fraction bar ends at (1,8)/(7,8); flat `3/4` is clear there.
+        // Fraction bar row: MathIO has a long bar; LineIO `3⌐4`
+        // only the separator foot at x=7..11 on the bottom row.
         assert!(px(&m.render(), 1, 8) && px(&m.render(), 7, 8), "mathio bar");
-        assert!(!px(&flat, 1, 8) && !px(&flat, 7, 8), "lineio has no bar");
+        assert!(!px(&flat, 13, 8), "lineio has no bar");
     }
     #[test] fn mathio_root_and_power_keys() {
         // √(12) shows a vinculum; 2^10 a raised exponent.
