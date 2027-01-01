@@ -17,14 +17,20 @@
 //     matching /^\d{3} / terminates.
 //   * socket.startTls() returns a NEW socket: readers/writers must be
 //     re-bound to the TLS socket afterwards.
-//   * Message parts are base64-encoded (RFC 2045/2047): Arabic subjects and
-//     bodies survive intact, and base64 lines can never start with a bare
-//     ".", which sidesteps SMTP dot-stuffing entirely.
+//   * Message construction lives in mail.ts: bodies go out 7bit /
+//     quoted-printable / base64 the way an ordinary mail client chooses,
+//     display names are quoted or encoded properly, no Message-ID is
+//     minted in gmail.com's name (Gmail's submission server assigns its
+//     own), and EHLO presents a configured FQDN or the RFC 5321 address
+//     literal instead of a bare word. The old all-base64, one-part-
+//     multipart, <uuid@gmail.com> shape read as forged bulk mail to spam
+//     filters despite being authenticated transactional mail.
 
 import { connect } from "cloudflare:sockets";
 import { BodyRefusalError, readBoundedJson } from "../../worker/src/json-body.ts";
 import { relayAuthFailure } from "./auth";
 import { alreadyDelivered, rememberDelivered } from "./idempotency";
+import { RATE_LIMITS, buildMessage, ehloIdentity, paceDelayMs } from "./mail";
 
 export interface Env {
   /** Gmail address to send from (e.g. you@gmail.com). */
@@ -33,8 +39,11 @@ export interface Env {
   GMAIL_APP_PASSWORD: string;
   /** Shared secret the main Osler Worker must present as Bearer token. */
   EMAIL_TOKEN: string;
-  /** Optional display name on outgoing mail (default "Osler"). */
+  /** Optional display name on outgoing mail (default none). */
   FROM_NAME?: string;
+  /** Optional FQDN for EHLO, in a domain the operator controls (never
+   *  gmail.com). Unset presents the RFC 5321 address literal. */
+  EHLO_HOSTNAME?: string;
 }
 
 /** The TCP socket returned by connect()/startTls(). */
@@ -88,20 +97,25 @@ async function readJson(request: Request): Promise<any | null> {
 // fresh isolate resets the counters), but combined with the bearer token
 // and the recommended service-binding/private-network setup they bound
 // the blast radius of every failure mode.
-const GLOBAL_LIMIT_PER_MIN = 30;
-const PER_RECIPIENT_LIMIT_PER_10MIN = 3;
-/** Finite ceiling for batch fan-out: one exam release is at most ~500
- *  messages, so 600/hour leaves a legitimate release untouched while a
- *  leaked token can no longer burn Gmail's whole ~500/day budget in ten
- *  /batch calls inside a minute. Isolate-scoped like the rest. */
-const BATCH_LIMIT_PER_HOUR = 600;
 const rateState = {
   windowStart: 0,
   globalCount: 0,
   perTo: new Map<string, number[]>(),
   batchWindowStart: 0,
   batchCount: 0,
+  /** Timestamps of every accepted send in the rolling last 24h. */
+  dayTimestamps: [] as number[],
 };
+
+/** Rolling-24h ceiling across /send and /batch (see RATE_LIMITS in
+ *  mail.ts): Gmail's free budget is ~500 recipients/day and exceeding it
+ *  locks sending for up to 24h — password resets included. The old
+ *  600/hour batch ceiling alone could burn a whole day's budget, as
+ *  identical burst mail, inside an hour. */
+function dailyLimitReached(nowMs: number): boolean {
+  rateState.dayTimestamps = rateState.dayTimestamps.filter((t) => nowMs - t < 86_400_000);
+  return rateState.dayTimestamps.length >= RATE_LIMITS.totalPerDay;
+}
 
 /** Per-recipient guard, keyed on the lowercased address — "Student@x" and
  *  "student@x" are one inbox and must share one budget. Records the attempt
@@ -109,7 +123,7 @@ const rateState = {
 function recipientLimited(to: string, nowMs: number): boolean {
   const key = to.toLowerCase();
   const list = (rateState.perTo.get(key) ?? []).filter((t) => nowMs - t < 600_000);
-  if (list.length >= PER_RECIPIENT_LIMIT_PER_10MIN) {
+  if (list.length >= RATE_LIMITS.perRecipientPer10Minutes) {
     rateState.perTo.set(key, list);
     return true;
   }
@@ -129,9 +143,11 @@ function rateLimited(to: string): boolean {
     rateState.windowStart = nowMs;
     rateState.globalCount = 0;
   }
-  if (rateState.globalCount >= GLOBAL_LIMIT_PER_MIN) return true;
+  if (rateState.globalCount >= RATE_LIMITS.globalPerMinute) return true;
+  if (dailyLimitReached(nowMs)) return true;
   if (recipientLimited(to, nowMs)) return true;
   rateState.globalCount += 1;
+  rateState.dayTimestamps.push(nowMs);
   return false;
 }
 
@@ -151,10 +167,12 @@ function rateLimitedBatch(to: string): boolean {
     rateState.batchWindowStart = nowMs;
     rateState.batchCount = 0;
   }
-  if (rateState.batchCount >= BATCH_LIMIT_PER_HOUR) return true;
+  if (rateState.batchCount >= RATE_LIMITS.batchPerHour) return true;
+  if (dailyLimitReached(nowMs)) return true;
   if (recipientLimited(to, nowMs)) return true;
   rateState.globalCount += 1;
   rateState.batchCount += 1;
+  rateState.dayTimestamps.push(nowMs);
   return false;
 }
 
@@ -222,60 +240,6 @@ async function command(conn: SmtpConn, readReply: () => Promise<string>, cmd: st
     throw new Error(`${label} failed (${reply.slice(0, 200) || "no reply"})`);
   }
   return reply;
-}
-
-/** RFC 2047: encode a header value as =?UTF-8?B?…?= so Arabic subjects
- *  survive every relay. Pure-ASCII values go out raw — an encoded-word
- *  wrapper around plain "Osler" / "Reset your password" is an unusual
- *  fingerprint that spam filters notice on a cold sender. */
-function encodeHeaderValue(value: string): string {
-  if (/^[\x20-\x7E]*$/.test(value)) return value;
-  return `=?UTF-8?B?${btoa(unescape(encodeURIComponent(value)))}?=`;
-}
-
-/** RFC 2045 base64 with 76-char lines (btoa output is a single long line). */
-function base64Wrapped(input: string): string {
-  const raw = btoa(unescape(encodeURIComponent(input)));
-  return (raw.match(/.{1,76}/g) ?? []).join("\r\n");
-}
-
-function buildMessage(env: Env, to: string, subject: string, text: string, html?: string): string {
-  const boundary = `osler-${crypto.randomUUID().replace(/-/g, "")}`;
-  const from = env.FROM_NAME ? `${encodeHeaderValue(env.FROM_NAME)} <${env.GMAIL_USER}>` : env.GMAIL_USER;
-  const headers = [
-    `From: ${from}`,
-    `To: <${to}>`,
-    `Subject: ${encodeHeaderValue(subject)}`,
-    `Date: ${new Date().toUTCString()}`,
-    `Message-ID: <${crypto.randomUUID()}@${env.GMAIL_USER.split("@")[1] ?? "gmail"}>`,
-    // Marks the message as machine-generated transactional mail (password
-    // resets, verifications) — the correct signal for auto mail, and one
-    // less reason for a filter to treat it as unsolicited bulk.
-    "Auto-Submitted: auto-generated",
-    "MIME-Version: 1.0",
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
-  ].join("\r\n");
-
-  const textPart = [
-    `--${boundary}`,
-    "Content-Type: text/plain; charset=UTF-8",
-    "Content-Transfer-Encoding: base64",
-    "",
-    base64Wrapped(text),
-  ].join("\r\n");
-
-  const htmlPart = html
-    ? [
-        `--${boundary}`,
-        "Content-Type: text/html; charset=UTF-8",
-        "Content-Transfer-Encoding: base64",
-        "",
-        base64Wrapped(html),
-      ].join("\r\n")
-    : null;
-
-  const body = htmlPart ? `${textPart}\r\n${htmlPart}` : textPart;
-  return `${headers}\r\n\r\n${body}\r\n--${boundary}--`;
 }
 
 /** Basic header-injection guard: RCPT/headers must be a single clean address. */
@@ -361,7 +325,7 @@ async function openSession(env: Env): Promise<Session> {
   let readReply = makeReplyReader(conn);
 
   await readReply(); // 220 greeting
-  await command(conn, readReply, "EHLO osler", [250], "EHLO");
+  await command(conn, readReply, `EHLO ${ehloIdentity(env)}`, [250], "EHLO");
   await command(conn, readReply, "STARTTLS", [220], "STARTTLS");
 
   // startTls() upgrades the connection: release our locks on the plaintext
@@ -374,7 +338,7 @@ async function openSession(env: Env): Promise<Session> {
   conn = makeConn(conn.socket.startTls());
   readReply = makeReplyReader(conn);
 
-  await command(conn, readReply, "EHLO osler", [250], "EHLO (TLS)");
+  await command(conn, readReply, `EHLO ${ehloIdentity(env)}`, [250], "EHLO (TLS)");
 
   const authBlob = btoa(`\x00${env.GMAIL_USER}\x00${env.GMAIL_APP_PASSWORD}`);
   await command(conn, readReply, `AUTH PLAIN ${authBlob}`, [235], "AUTH");
@@ -391,8 +355,8 @@ async function sendOneMessage(session: Session, env: Env, to: string, message: s
   await command(conn, readReply, "DATA", [354], "DATA");
   // Dot-stuffing at the string level (RFC 5321 §4.5.2): a data line starting
   // with "." becomes ".." so the terminating "\r\n.\r\n" can't appear early.
-  // Header and base64 lines never start with "." — this guard is purely
-  // defensive.
+  // Load-bearing now that bodies go out 7bit/quoted-printable: a text line
+  // really can start with a bare "." (the old all-base64 bodies could not).
   const stuffedMessage = message.replace(/\r\n\./g, "\r\n..");
   const dataBytes = encoder.encode(stuffedMessage + "\r\n.\r\n");
   await conn.writer.write(dataBytes);
@@ -470,6 +434,12 @@ async function handleBatch(request: Request, env: Env): Promise<Response> {
 
   const results: Array<{ to: string | null; sent: boolean; error?: string }> = list.map(() => ({ to: null, sent: false, error: "not attempted" }));
   let session: Session | null = null;
+  // Pacing: consecutive messages start at least BATCH_PACE_MS apart
+  // (SMTP time counts toward the interval), so a 50-message release is
+  // a steady stream over ~a minute instead of an identical burst fired
+  // back-to-back — the shape spam filters and Gmail's abuse systems
+  // flag on a cold sender. Still inside the caller's 120s timeout.
+  let lastStartedAtMs: number | null = null;
   for (const p of planned) {
     if (p.deduped) {
       results[p.index] = { to: p.to, sent: true };
@@ -480,6 +450,9 @@ async function handleBatch(request: Request, env: Env): Promise<Response> {
       continue;
     }
     try {
+      const paceMs = paceDelayMs(lastStartedAtMs, Date.now());
+      if (paceMs > 0) await new Promise((resolve) => setTimeout(resolve, paceMs));
+      lastStartedAtMs = Date.now();
       if (!session) session = await openSession(env);
       await sendOneMessage(session, env, p.to, p.message);
       rememberDelivered(p.idempotencyKey);
