@@ -332,6 +332,7 @@ export function UsersTable() {
           size="sm"
           className="w-full justify-between"
           aria-expanded={filtersOpen}
+          aria-controls="admin-users-filters"
           onClick={() => { haptic("selection"); setFiltersOpen((o) => !o); }}
         >
           <span className="flex items-center gap-2">
@@ -347,7 +348,7 @@ export function UsersTable() {
         </Button>
       </div>
 
-      <div className={cn(
+      <div id="admin-users-filters" className={cn(
         "mb-4 flex flex-wrap items-end gap-x-3 gap-y-2",
         filtersOpen ? "flex" : "hidden md:flex",
       )}>

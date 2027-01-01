@@ -50,9 +50,12 @@ export function AdminPageFrame({
 }: AdminPageFrameProps) {
   const { t } = useI18n();
   const workspace = useCohortWorkspaceOptional();
-  // The batch is the breadcrumb root and the eyebrow on every workspace
-  // page, so scope is visible in the page itself — not only in the top
-  // bar switcher. Pages that pass their own trail keep it after the root.
+  // The batch is the breadcrumb root on every workspace page, so scope
+  // is visible in the page itself — not only in the top bar switcher.
+  // It is NOT also the eyebrow: chip + breadcrumb + eyebrow named the
+  // same batch three times and pushed every admin h1 down a line, and
+  // the eyebrow slot silently swallowed each page's own eyebrow.
+  // Pages that pass their own trail keep it after the root.
   const batchLabel = scope === "workspace" && workspace?.status === "ready" ? workspace.label : null;
   const systemLabel = scope === "instance" ? t("admin.workspace.system") : null;
   const rootLabel = batchLabel ?? systemLabel;
@@ -95,7 +98,7 @@ export function AdminPageFrame({
           </nav>
         )}
         <PageHeader
-          eyebrow={rootLabel ? <span dir="auto">{rootLabel}</span> : eyebrow}
+          eyebrow={eyebrow}
           inline={!!inlineIcon}
           inlineIcon={inlineIcon}
           title={title}

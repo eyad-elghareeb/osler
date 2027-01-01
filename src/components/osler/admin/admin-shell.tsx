@@ -392,6 +392,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             // bar's More button already did; this one said neither.
             aria-haspopup={isMobile ? "dialog" : undefined}
             aria-expanded={isMobile ? mobileNavOpen : !sidebarCollapsed}
+            aria-controls={isMobile ? undefined : "admin-sidebar"}
             className="flex h-9 min-w-9 shrink-0 items-center justify-center gap-2.5 rounded-xl px-2 text-start outline-none transition-[background-color,transform] duration-150 hover:bg-muted/60 active:bg-muted motion-safe:active:scale-[0.98] focus-visible:ring-[3px] focus-visible:ring-ring/50 md:justify-start"
           >
             {/* On a phone this button is the only way into the nav, so it
@@ -585,6 +586,7 @@ function AdminShellInner({ children }: AdminShellProps) {
         {/* Desktop sidebar, flush with the content plane like the main
             site: same background, separated by the hairline border only. */}
         <aside
+          id="admin-sidebar"
           style={{
             transitionDuration: `${MOTION_DURATION.quick * 1000}ms`,
             transitionTimingFunction: `cubic-bezier(${MOTION_EASE.standard.join(", ")})`,

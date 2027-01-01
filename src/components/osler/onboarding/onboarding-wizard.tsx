@@ -146,18 +146,25 @@ export function OnboardingWizard({ onComplete }: { onComplete: () => void }) {
               )}
             </div>
 
-            <div
-              className="flex items-center gap-3 mb-4"
-              role="group"
-              aria-label={t("onboarding.progress", { current: index + 1, total })}
-            >
-              <span className="text-2xs text-muted-foreground tabular-nums shrink-0">
+            <div className="flex items-center gap-3 mb-4">
+              <span className="text-2xs text-muted-foreground tabular-nums shrink-0" aria-hidden="true">
                 {t("onboarding.progress", { current: index + 1, total })}
               </span>
-              <div className="flex-1 flex items-center gap-1.5 justify-end">
+              {/* One progressbar, not a second group repeating the step
+                  group's label: a screen reader met "Step X of 10" twice
+                  in a row and never heard it as progress. */}
+              <div
+                className="flex-1 flex items-center gap-1.5 justify-end"
+                role="progressbar"
+                aria-label={t("onboarding.progress", { current: index + 1, total })}
+                aria-valuemin={1}
+                aria-valuemax={total}
+                aria-valuenow={index + 1}
+              >
                 {STEPS.map((_, i) => (
                   <Motion.span
                     key={i}
+                    aria-hidden="true"
                     className={cn("h-1.5 rounded-full", i <= index ? "bg-primary" : "bg-muted")}
                     initial={false}
                     animate={{ width: i === index ? 24 : 12 }}
