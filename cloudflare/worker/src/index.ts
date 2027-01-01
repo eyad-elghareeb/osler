@@ -266,7 +266,7 @@ import type { EmailJob } from "./queue";
 import { turnstileResponseValid } from "./turnstile-check";
 import { GUEST_RENEW_GRACE_MS, GUEST_TOKEN_TTL_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
-import { refreshWorkerPlan, invalidateWorkerPlan, billingSettings, allowedOrigins, emailProviderChoice, engineCategoryEnabled } from "./worker-plan";
+import { BillingConfigUnknownError, refreshWorkerPlan, invalidateWorkerPlan, billingSettings, isBillingConfigKnown, allowedOrigins, emailProviderChoice, engineCategoryEnabled } from "./worker-plan";
 import { COHORT_ECHO_HEADER, SEMESTER_ECHO_HEADER, adminCohortScope, cohortEchoFor, semesterEchoFor } from "./admin-cohort";
 import { DEFAULT_ALLOWANCE, DEFAULT_VOICE, capWindows, geminiEndpointAllowed, readAiSettings } from "./ai-policy";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
@@ -1292,6 +1292,25 @@ async function dispatchWebhook(env: Env, event: string, payload: Record<string, 
  * the cache lookup, so an unentitled reader can neither reach a cached copy nor
  * populate one.
  */
+/** The routes that must not answer while billing is unknown: pack
+ *  bytes and manifests, search/edit-event/stats projections of them,
+ *  the D1 banks and Anki/apkg doors that re-serve pack content, the
+ *  student's own plan view, and MCP (whose student tools read packs
+ *  and whose paid tools would act on an empty catalogue). Everything
+ *  else — health, auth, account, admin recovery — stays up. */
+function billingUnknownBlocksPath(pathname: string): boolean {
+  return pathname === "/v1/search"
+    || pathname === "/v1/qbank/stats"
+    || pathname === "/v1/me/plan"
+    || pathname === "/v1/mcp"
+    || pathname === "/v1/exports"
+    || pathname.startsWith("/v1/content/")
+    || pathname.startsWith("/v1/content-manifests/")
+    || pathname.startsWith("/v1/exports/")
+    || pathname === "/v1/question-banks" || pathname.startsWith("/v1/question-banks/")
+    || pathname === "/v1/anki" || pathname.startsWith("/v1/anki/");
+}
+
 async function paidContentVerdict(
   request: Request,
   env: Env,
@@ -1427,6 +1446,16 @@ export default {
     // paid key is touched. /v1/mcp is the exception: its identity is an API
     // token resolved inside the MCP server, which wraps its own bucket once it
     // knows who is calling (see handleMcpRequest).
+    // Refresh the cached plan/billing BEFORE scope resolution and before
+    // the paid guard below is installed. The guard used to be installed
+    // from whatever a cold isolate happened to hold (EMPTY_BILLING,
+    // i.e. no guard at all) and only refreshed afterwards, so the first
+    // request on an isolate served paid packs unguarded. TTL-bounded:
+    // one config read/minute per isolate, not per call. A read that
+    // fails on a cold isolate leaves billing UNKNOWN (not empty) and
+    // the content doors below answer a retryable 503 until it answers;
+    // a missing document is a fresh instance that sells nothing.
+    await refreshWorkerPlan(env);
     // ── Scope resolution: one call, before any route ───────────────────────
     // The batch and the semester come from the READER, never from the host, and
     // there is no default cohort to fall back to: a request with no cohort in
@@ -1468,7 +1497,7 @@ export default {
     // below sees exactly the paths it always saw. Done for public routes too:
     // a prefixed public URL must still answer.
     url.pathname = pathWithoutCohort(url.pathname);
-    if (url.pathname !== "/v1/mcp" && env.CONTENT && hasPaidPacks(billingSettings())) {
+    if (url.pathname !== "/v1/mcp" && env.CONTENT && (hasPaidPacks(billingSettings()) || !isBillingConfigKnown())) {
       env = {
         ...env,
         CONTENT: paidGuardBucket(env.CONTENT, {
@@ -1481,9 +1510,18 @@ export default {
     }
     const ip = clientIp(request);
     const log: Logger = createLogger(request, ctx);
-    // Refresh the cached plan flag BEFORE any bulk op reads its budget.
-    // TTL-bounded, so this is one config read/minute per isolate, not per call.
-    await refreshWorkerPlan(env);
+    // Billing unknown (cold isolate, config unreadable/corrupt): every
+    // door onto pack content or paid state fails closed with a
+    // retryable 503 rather than reading EMPTY_BILLING as "nothing is
+    // sold". Health, auth and the admin config doors stay up so the
+    // instance can be diagnosed and repaired; a fresh instance with no
+    // config document is known-empty and never lands here.
+    if (!isBillingConfigKnown() && billingUnknownBlocksPath(url.pathname)) {
+      return json(
+        { error: "Billing configuration is unavailable; retry shortly", code: "billing_config_unavailable" },
+        503, origin, { ...log, retryAfterSec: 5 },
+      );
+    }
 
 
     try {
@@ -5751,6 +5789,9 @@ export default {
       // itself, never as a 500 and never swallowed into defaults.
       if (error instanceof BodyRefusalError) {
         return json({ error: error.message }, error.status, origin, log);
+      }
+      if (error instanceof BillingConfigUnknownError) {
+        return json({ error: "Billing configuration is unavailable; retry shortly", code: error.code }, 503, origin, { ...log, retryAfterSec: 5 });
       }
       if (error instanceof SessionScopeRefused || error instanceof AccountDeletionRefused) {
         return json({ error: error.message, code: error.code }, 403, origin, log);

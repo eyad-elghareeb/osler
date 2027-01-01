@@ -232,7 +232,8 @@ describe("metering gaps", () => {
 
   it("the me/cohort and me/semester writes spend the account-mutation budget", () => {
     const cohort = indexSource.slice(indexSource.indexOf('"/v1/me/cohort"'), indexSource.indexOf('"/v1/me/semester"'));
-    const semester = indexSource.slice(indexSource.indexOf('"/v1/me/semester"'), indexSource.indexOf('"/v1/me/plan"'));
+    const semesterStart = indexSource.indexOf('"/v1/me/semester"');
+    const semester = indexSource.slice(semesterStart, indexSource.indexOf('"/v1/me/plan"', semesterStart));
     expect(cohort).toContain('"account:mutation"');
     expect(semester).toContain('"account:mutation"');
   });

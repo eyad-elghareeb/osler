@@ -13,7 +13,7 @@
 // invocation can die mid-loop, which is worse than converging over two runs.
 // ---------------------------------------------------------------------------
 
-import { clearWorkerConfigMemo, coalesce, readConfigForRequest } from "./caching";
+import { clearWorkerConfigMemo, coalesce, readConfigForRequestDetailed } from "./caching";
 import { ACCESS_OPEN, parseAccessSettings, type AccessSettings } from "./access";
 import { EMPTY_COHORTS, allowedOriginSet, parseCohortSettings, validateCohortSettings, validateWorkerOrigins, type CohortSettings } from "./tenant";
 import { EMPTY_BILLING, parseBillingSettings, validateBillingSettings, type BillingSettings } from "./entitlements";
@@ -46,6 +46,33 @@ const PLAN_FAILURE_RETRY_MS = 5_000;
 let retryPlanAt = 0;
 
 let planMemory: { paid: boolean; guestEpoch: number; access: AccessSettings; cohorts: CohortSettings; origins: Set<string>; emailProvider: EmailProviderChoice | null; billing: BillingSettings; engines: EngineSettings; plugins: PluginPlatformSettings; at: number } | null = null;
+
+/**
+ * Whether this isolate knows what the instance sells. True only after a
+ * config read that answered "ok" or "missing" (a fresh instance with no
+ * document sells nothing — that is known, not unknown), or while a last
+ * known plan is being kept through a later read failure. False on a cold
+ * isolate whose first read failed or found a corrupt document: billing
+ * then reads as EMPTY_BILLING, which must never be mistaken for
+ * "nothing is sold" — paid/content routes fail closed (503) while this
+ * is false instead of opening every paid pack.
+ */
+let billingKnown = false;
+
+/** Thrown by the pack-access verdicts when billing is unknown and the
+ *  caller did not supply a billing snapshot of its own. The fetch
+ *  handler maps it to the same retryable 503 as its route gate. */
+export class BillingConfigUnknownError extends Error {
+  readonly code = "billing_config_unavailable";
+  constructor() {
+    super("Billing configuration is unavailable");
+    this.name = "BillingConfigUnknownError";
+  }
+}
+
+export function isBillingConfigKnown(): boolean {
+  return billingKnown;
+}
 
 /** The engine toggles before the first config read — the defaults, so an
  *  instance is never briefly missing a surface it has always had. */
@@ -127,21 +154,30 @@ let planGeneration = 0;
  *  instead of one per concurrent request. */
 export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
   const now = Date.now();
-  if (planMemory && (now < retryPlanAt || now - planMemory.at < PLAN_TTL_MS)) return;
+  if (now < retryPlanAt) return;
+  if (planMemory && now - planMemory.at < PLAN_TTL_MS) return;
   const generation = planGeneration;
   return coalesce(`worker-plan|g${generation}`, async () => {
   // A twin may have refreshed while this call queued behind it.
   const queuedAt = Date.now();
-  if (planMemory && (queuedAt < retryPlanAt || queuedAt - planMemory.at < PLAN_TTL_MS)) return;
+  if (queuedAt < retryPlanAt) return;
+  if (planMemory && queuedAt - planMemory.at < PLAN_TTL_MS) return;
   try {
-    const cfg = await readConfigForRequest<{ engines?: unknown; worker?: { paidPlan?: unknown; guestEpoch?: unknown; access?: unknown; cohorts?: unknown; origins?: unknown; email?: unknown; billing?: unknown; plugins?: unknown } }>(env);
-    // readWorkerConfig returns null on ANY read failure. Keep the last known
-    // plan in that case instead of silently dropping a paid instance to the
-    // 40-op free ledger for a minute.
-    if (cfg === null && planMemory) {
+    const read = await readConfigForRequestDetailed<{ engines?: unknown; worker?: { paidPlan?: unknown; guestEpoch?: unknown; access?: unknown; cohorts?: unknown; origins?: unknown; email?: unknown; billing?: unknown; plugins?: unknown } }>(env);
+    if (read.status === "unknown") {
+      // The config exists (or may exist) but could not be read. Keep the
+      // last known plan when there is one; on a cold isolate cache
+      // NOTHING — the old code cached EMPTY_BILLING for the full TTL
+      // here, which read as "nothing is sold" and opened every paid
+      // pack. billingKnown stays false, paid/content routes answer a
+      // retryable 503, and the retry backoff bounds re-reads while the
+      // config is unavailable.
       if (generation === planGeneration) retryPlanAt = Date.now() + PLAN_FAILURE_RETRY_MS;
       return;
     }
+    // "missing" is a fresh, unconfigured instance: it genuinely sells
+    // nothing, so the defaults below are known, not guessed.
+    const cfg = read.status === "ok" ? read.config : null;
     if (generation === planGeneration) retryPlanAt = 0;
     const epoch = Number(cfg?.worker?.guestEpoch);
     const next = {
@@ -179,11 +215,15 @@ export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
     };
     // An invalidation during the read (config write) wins: the pre-write
     // plan must not land afterwards with a fresh timestamp.
-    if (generation === planGeneration) planMemory = next;
+    if (generation === planGeneration) {
+      planMemory = next;
+      billingKnown = true;
+    }
   } catch {
     // Keep the last known plan and avoid re-reading R2 on every API request
-    // while the config is unavailable. Never skip the first lookup.
-    if (planMemory) retryPlanAt = Date.now() + PLAN_FAILURE_RETRY_MS;
+    // while the config is unavailable. With no last known plan this is
+    // the unknown state above: nothing is cached as empty.
+    if (generation === planGeneration) retryPlanAt = Date.now() + PLAN_FAILURE_RETRY_MS;
   }
   });
 }
@@ -219,9 +259,10 @@ export function emailProviderChoice(): EmailProviderChoice | null {
 /**
  * What this instance sells, from the same cached config read.
  *
- * Before the first successful read — and after a failed one — nothing is for
- * sale, which is the behaviour every instance had before billing existed. A
- * failed read therefore fails closed: a paid pack stops opening for anyone
+ * Before the first successful read this is EMPTY_BILLING, which is NOT
+ * proof nothing is sold: check isBillingConfigKnown() before treating
+ * an empty answer as "open". A failed read after a successful one keeps
+ * the last known billing, so a paid pack stops opening for anyone
  * rather than opening for everyone.
  */
 export function billingSettings(): BillingSettings {
@@ -283,11 +324,16 @@ export function invalidateWorkerPlan(): void {
   planGeneration += 1;
   retryPlanAt = 0;
   planMemory = null;
+  // Until the next refresh answers, what the instance sells is unknown
+  // again — a config write must not briefly read as "nothing sold".
+  billingKnown = false;
   clearWorkerConfigMemo();
 }
 
 /** Test seam: set the cached plan and guest epoch without a config read. */
 export function __setWorkerPlanForTests(paid: boolean, guestEpoch: number, access: AccessSettings = ACCESS_OPEN, cohorts: CohortSettings = EMPTY_COHORTS, origins: Set<string> = new Set<string>(), emailProvider: EmailProviderChoice | null = null, billing: BillingSettings = EMPTY_BILLING, engines: EngineSettings = DEFAULT_ENGINES, plugins: PluginPlatformSettings = DEFAULT_PLUGIN_SETTINGS): void {
   planGeneration += 1;
+  retryPlanAt = 0;
+  billingKnown = true;
   planMemory = { paid, guestEpoch, access, cohorts, origins, emailProvider, billing, engines, plugins, at: Date.now() };
 }

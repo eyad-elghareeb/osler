@@ -35,7 +35,7 @@ import { decryptField, encryptField, hmac, id, now, parseBooleanFlag, parseConte
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { telemetryDb } from "./d1";
 import { emailProviderName, emailProviderReady, sendEmail, testEmail } from "./email";
-import { MAX_PRICE_LABEL, grantEntitlement, listEntitlements, normalizePackId, packScopeKey, parseBillingSettings, parseGrant, parseProtection, readEntitlementsForUser, resolveAccess, revokeEntitlement, validateBillingSettings } from "./entitlements";
+import { MAX_PRICE_LABEL, grantEntitlement, listEntitlements, normalizePackId, packIdFromContentPath, packScopeKey, parseBillingSettings, parseGrant, parseProtection, readEntitlementsForUser, resolveAccess, revokeEntitlement, validateBillingSettings } from "./entitlements";
 import { Env, Logger, Session, SessionRow, UserRow } from "./env";
 import { ensureExamSchema, examAdminStats, examAttemptsForUser, examDb, handleExamAdminRoutes, type ExamRouteCtx } from "./exams";
 import { SECURITY_HEADERS, clientIp, cors, json, bodyFallback, BodyRefusalError, readBodyOrNull, readJson, rethrowBodyRefusal, readJsonBody, readJsonLarge, requestBodyText, safeParseJSON, validate } from "./http";
@@ -70,7 +70,7 @@ import { getAllDocuments, type SyncUser } from "./sync-store";
 import { DEFAULT_COHORT, cohortOf } from "./tenant";
 import { MAX_UPLOAD_BYTES, MULTIPART_DEFAULT_PART_BYTES, MULTIPART_MAX_PARTS, MULTIPART_MAX_PART_BYTES, MULTIPART_MIN_PART_BYTES, completePartsError, contentWriteKeyError, planParts, readBinaryBody } from "./upload-multipart";
 import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
-import { billingSettings, cohortSettings, invalidateWorkerPlan, isPaidPlan } from "./worker-plan";
+import { billingSettings, cohortSettings, invalidateWorkerPlan, isBillingConfigKnown, isPaidPlan } from "./worker-plan";
 import { loadAccessSettings, rebindScope } from "./request-scope";
 import { confinePairsToNamed, contentCohortColumn, grantView, namedPairCovers, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, pairClause, parseGrantInput, semesterInCohort, targetInSemester, targetIsCohortMember, ticketScopePredicate, usersPairPredicate, type ActorScope, type ScopePair } from "./staff-scope";
 import { decideSemesterRequest, isMissingSemesterRequestsTable, listSemesterRequests, pendingSemesterRequestsScope, semesterRequestBatches, semesterRequestPairs } from "./semester-requests";
@@ -5086,7 +5086,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const assetsTruncated = assetReport?.truncated === true;
         const assetsFailed = assetReport?.failed.length ?? 0;
         const assetsSkipped = assetReport?.skipped.length ?? 0;
-        if (obj.status !== "published" && !silent) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), cohortId: objCohort, semesterId: obj.semester_id ?? null });
+        if (obj.status !== "published" && !silent) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), packId: packIdFromContentPath(pub.publishedKey.replace(/^content-files\//, "")), cohortId: objCohort, semesterId: obj.semester_id ?? null });
         await auditLog(env, session.user.id, "publish_direct", objectId, { title: obj.title, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, assetsTruncated, assetsFailed, assetsSkipped, silent }, log);
         return json({ ok: true, status: "published", hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsTruncated, assetsFailed, assetsSkipped, updatedAt: publishStamp }, 200, origin, log);
       }
@@ -5146,7 +5146,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const assetsTruncated = assetReport?.truncated === true;
         const assetsFailed = assetReport?.failed.length ?? 0;
         const assetsSkipped = assetReport?.skipped.length ?? 0;
-        if (obj.status !== "published" && !silent) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), cohortId: objCohort, semesterId: obj.semester_id ?? null });
+        if (obj.status !== "published" && !silent) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), packId: packIdFromContentPath(publishedKey.replace(/^content-files\//, "")), cohortId: objCohort, semesterId: obj.semester_id ?? null });
         await auditLog(env, session.user.id, "approve", objectId, { title: obj.title, hybridKeys, moved, previousKey, assetsTruncated, assetsFailed, assetsSkipped, silent }, log);
         return json({ ok: true, status: "published", hybridKeys, moved, previousKey, publishedKey, assetsTruncated, assetsFailed, assetsSkipped }, 200, origin, log);
       }
@@ -5764,6 +5764,13 @@ function parseAuditDetail(raw: unknown): unknown {
     // Plans are instance terms: a batch_admin reads them (their grant
     // form names a plan id) but only the instance admin reprices.
     if (!canPaidAccess) return json({ error: "Forbidden" }, 403, origin, log);
+    // Unknown billing must not read as an empty catalogue: the panel
+    // would offer to save that emptiness over the real plans. The PUT
+    // below stays open — it writes the document the admin sends, which
+    // is also a recovery path for a corrupt config.
+    if (request.method === "GET" && !isBillingConfigKnown()) {
+      return json({ error: "Billing configuration is unavailable; retry shortly", code: "billing_config_unavailable" }, 503, origin, log);
+    }
     if (request.method === "GET") return json({ billing: billingSettings() }, 200, origin, log);
     if (request.method === "PUT") {
       if (!actor.isInstance) return forbidden();
@@ -5821,7 +5828,7 @@ function parseAuditDetail(raw: unknown): unknown {
     const cohortId = typeof body.cohortId === "string" ? body.cohortId.trim().toLowerCase() : "";
     const packId = normalizePackId(body.packId);
     if (!cohortId || /[\s|/\\]/.test(cohortId) || cohortId.length > 80) return json({ error: "cohortId is required" }, 400, origin, log);
-    if (!packId || packId !== body.packId) return json({ error: "packId must be a category/pack id" }, 400, origin, log);
+    if (!packId || packId !== body.packId) return json({ error: "packId must be an exact category/pack id (exactly two segments, a known lowercase category, no whitespace or case variant)" }, 400, origin, log);
     if (typeof body.paid !== "boolean") return json({ error: "paid must be true or false" }, 400, origin, log);
     if (body.priceLabel !== undefined && (typeof body.priceLabel !== "string" || body.priceLabel.trim().length > MAX_PRICE_LABEL)) {
       return json({ error: `priceLabel must be a string of at most ${MAX_PRICE_LABEL} characters` }, 400, origin, log);
@@ -6002,6 +6009,11 @@ function parseAuditDetail(raw: unknown): unknown {
       return json({ entitlements: rows.filter((r: any) => r.cohort_id && actor.canManageBatch(r.cohort_id, r.semester_id ?? null)) }, 200, origin, log);
     }
     if (request.method === "POST") {
+      // A grant judged against an unknown catalogue would refuse every
+      // plan as unknown and record pack grants blind; fail closed.
+      if (!isBillingConfigKnown()) {
+        return json({ error: "Billing configuration is unavailable; retry shortly", code: "billing_config_unavailable" }, 503, origin, log);
+      }
       const parsed = parseGrant(await readJson(request), billingSettings(), Date.now());
       if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
       // A scoped grant naming a batch/semester that does not exist would

@@ -534,7 +534,7 @@ async function createBank(ctx: QuestionBankCtx): Promise<Response> {
   const tableName = typeof body.tableName === "string" ? body.tableName.trim() : "";
   const mediaPrefix = typeof body.mediaPrefix === "string" && body.mediaPrefix.trim() ? body.mediaPrefix.trim() : null;
   const paid = parsePaidPackId(body.paidPackId);
-  if (!paid.ok) return ctx.json({ error: "Paid pack must be a pack id like qbank/cardio", code: "invalid_paid_pack" }, 400, ctx.origin, ctx.log);
+  if (!paid.ok) return ctx.json({ error: "Paid pack must be an exact category/pack id like qbank/cardio (exactly two segments, no whitespace or case variant)", code: "invalid_paid_pack" }, 400, ctx.origin, ctx.log);
   const semester = parseBankSemesterId(body.semesterId);
   if (!semester.ok) return ctx.json({ error: "Semester must be a semester id, or empty for the whole batch", code: "invalid_semester" }, 400, ctx.origin, ctx.log);
 
@@ -708,7 +708,7 @@ async function updateBank(ctx: QuestionBankCtx, id: string): Promise<Response> {
   const nextName = typeof body.name === "string" ? body.name.trim() : row.name;
   // Absent keeps the flag; an explicit null/empty clears it back to open.
   const paid = "paidPackId" in body ? parsePaidPackId(body.paidPackId) : { ok: true as const, value: row.paid_pack_id ?? null };
-  if (!paid.ok) return ctx.json({ error: "Paid pack must be a pack id like qbank/cardio", code: "invalid_paid_pack" }, 400, ctx.origin, ctx.log);
+  if (!paid.ok) return ctx.json({ error: "Paid pack must be an exact category/pack id like qbank/cardio (exactly two segments, no whitespace or case variant)", code: "invalid_paid_pack" }, 400, ctx.origin, ctx.log);
   // Absent keeps the semester; an explicit null/empty reopens the bank to
   // the whole batch. A named semester must belong to the bank's cohort.
   const semester = "semesterId" in body ? parseBankSemesterId(body.semesterId) : { ok: true as const, value: row.semester_id ?? null };

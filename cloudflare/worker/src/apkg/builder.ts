@@ -14,12 +14,12 @@
  * so a revoked grant cannot keep serving the file until expiry.
  */
 import type { Env } from "../env";
-import { packIdFromContentPath } from "../entitlements";
+import { isPaidPack, packIdFromContentPath, type BillingSettings } from "../entitlements";
 import { blockedPacksFor } from "../pack-access";
 import { withScope } from "../request-scope";
 import { isStaffRole } from "../roles";
 import { getDocument } from "../sync-store";
-import { refreshWorkerPlan } from "../worker-plan";
+import { billingSettings, isBillingConfigKnown, refreshWorkerPlan } from "../worker-plan";
 import { buildApkg, type ApkgMedia, type ApkgNote } from "./collection";
 
 export const APKG_MAX_CARDS = 5000;
@@ -215,6 +215,60 @@ function mediaKeyFor(packPath: string, ref: string): string | null {
   return `content-files/${segments.join("/")}`;
 }
 
+/**
+ * The pack a media key belongs to, or null when no published pack owns
+ * it. The longest manifest leaf containing the key owns it; media at
+ * pack level (shared by the pack's leaves, under no single leaf) is
+ * owned by that pack when the pack has published leaves. A key under
+ * a folder no leaf publishes — a withdrawn pack's leftover media —
+ * has no owner and is never bundled.
+ */
+function mediaOwnerPack(key: string, allLeaves: PackLeaf[]): string | null {
+  const rel = key.slice("content-files/".length);
+  let owner: PackLeaf | null = null;
+  for (const leaf of allLeaves) {
+    if (leaf.path && rel.startsWith(`flashcard/${leaf.path}/`)
+      && (!owner || leaf.path.length > owner.path.length)) owner = leaf;
+  }
+  if (owner) return packIdFromContentPath(`flashcard/${owner.path}`);
+  const packId = packIdFromContentPath(rel);
+  if (!packId) return null;
+  return allLeaves.some((leaf) => packIdFromContentPath(`flashcard/${leaf.path}`) === packId) ? packId : null;
+}
+
+/**
+ * May this card bundle the media at `key`? Ported from anki.ts's
+ * mediaKeyAllowed, whose rule the .apkg builder lacked: an authored
+ * ref is untrusted relative to the card carrying it, so
+ * `../../paid-pack/img.png` (or an absolute `flashcard/paid-pack/…`)
+ * must not smuggle another pack's media into a free/entitled card.
+ * Media inside the card's own leaf is fine (that pack's access was
+ * already decided by the leaf filter). Anything else needs a
+ * published owner pack the student may open, and paid-pack media
+ * never rides on a free card. Returns the owner pack to record in
+ * sourcePacks, so the download re-check covers media packs too —
+ * a grant revoked after the build must not keep serving the file.
+ */
+function mediaKeyAllowed(args: {
+  leaf: PackLeaf;
+  key: string;
+  allLeaves: PackLeaf[];
+  blocked: Set<string>;
+  billing: BillingSettings;
+  cohortId: string;
+}): string | null {
+  const rel = args.key.slice("content-files/".length);
+  const cardPack = packIdFromContentPath(`flashcard/${args.leaf.path}`);
+  if (args.leaf.path && rel.startsWith(`flashcard/${args.leaf.path}/`)) return cardPack;
+  const ownerPack = mediaOwnerPack(args.key, args.allLeaves);
+  if (!ownerPack) return null;
+  if (args.blocked.has(ownerPack)) return null;
+  const ownerPaid = isPaidPack(args.billing, ownerPack, args.cohortId);
+  const cardPaid = cardPack !== null && isPaidPack(args.billing, cardPack, args.cohortId);
+  if (ownerPaid && !cardPaid) return null;
+  return ownerPack;
+}
+
 function renderField(markdown: string, mediaName: (ref: string) => string | null): string {
   const codeSpans: string[] = [];
   let text = escapeHtml(markdown.replace(/\r\n?/g, "\n"));
@@ -299,6 +353,9 @@ export async function blockedSourcePacks(env: Env, row: ApkgExportRow): Promise<
   } catch { /* a corrupt list re-checks as empty; build wrote it, so this is defensive */ }
   if (!sourcePacks.length) return [];
   await refreshWorkerPlan(env);
+  // Unknown billing cannot prove any source pack is still openable:
+  // every recorded pack counts as blocked until a config read answers.
+  if (!isBillingConfigKnown()) return sourcePacks;
   const { reader } = await readerFor(env, row);
   const blocked = await blockedPacksFor({ db: env.DB, reader });
   return sourcePacks.filter((packId) => blocked.has(packId));
@@ -308,13 +365,20 @@ async function buildOne(env: Env, row: ApkgExportRow, nowMs: number): Promise<vo
   const scoped = withScope(env, { cohortId: row.cohort_id, semesterId: row.semester_id });
   if (!scoped.CONTENT) throw new ExportFailure("export_no_content_store");
   await refreshWorkerPlan(env);
+  // Unknown billing would read as "nothing is sold" and bundle paid
+  // packs whole. A plain Error, not an ExportFailure: the row stays
+  // claimable and the stale-reclaim retry builds it once the config
+  // answers, instead of failing the export terminally.
+  if (!isBillingConfigKnown()) throw new Error("billing configuration unavailable");
+  const billing = billingSettings();
   const { user, reader } = await readerFor(env, row);
-  const blocked = await blockedPacksFor({ db: env.DB, reader });
+  const blocked = await blockedPacksFor({ db: env.DB, reader, billing });
 
   const manifestObject = await scoped.CONTENT.get("content-manifests/flashcard/manifest.json");
   if (!manifestObject) throw new ExportFailure("export_no_flashcard_content");
   const manifest = (await manifestObject.json()) as ManifestNode;
-  const leaves = collectLeaves(manifest).filter(
+  const allLeaves = collectLeaves(manifest);
+  const leaves = allLeaves.filter(
     (leaf) => leafSelected(leaf, row.scope, row.scope_ref)
       && !blocked.has(packIdFromContentPath(`flashcard/${leaf.path}`) ?? ""),
   );
@@ -363,15 +427,17 @@ async function buildOne(env: Env, row: ApkgExportRow, nowMs: number): Promise<vo
   const mediaNameByKey = new Map<string, string>();
   const usedNames = new Set<string>();
   if (includeMedia) {
-    const wanted = new Map<string, string>(); // key -> first ref
+    const wanted = new Map<string, string>(); // key -> owner pack
     for (const { leaf, card } of pending) {
       for (const ref of cardMediaRefs(card)) {
         const key = mediaKeyFor(leaf.path, ref);
-        if (key && !wanted.has(key)) wanted.set(key, ref);
+        if (!key || wanted.has(key)) continue;
+        const ownerPack = mediaKeyAllowed({ leaf, key, allLeaves, blocked, billing, cohortId: row.cohort_id });
+        if (ownerPack) wanted.set(key, ownerPack);
       }
     }
     let mediaBytes = 0;
-    for (const key of wanted.keys()) {
+    for (const [key, ownerPack] of wanted) {
       const object = await scoped.CONTENT.get(key);
       if (!object) continue; // a broken reference drops the image, not the export
       mediaBytes += object.size;
@@ -390,13 +456,20 @@ async function buildOne(env: Env, row: ApkgExportRow, nowMs: number): Promise<vo
       usedNames.add(filename);
       mediaNameByKey.set(key, filename);
       media.push({ filename, data });
+      // The media's owner pack joins the card packs: the download
+      // re-check must cover a cross-pack image's pack too.
+      sourcePacks.add(ownerPack);
     }
   }
 
   const notes: ApkgNote[] = pending.map(({ leaf, pack, card }) => {
     const nameFor = (ref: string) => {
       const key = mediaKeyFor(leaf.path, ref);
-      return key ? mediaNameByKey.get(key) ?? null : null;
+      if (!key) return null;
+      // Per-card, not per-key: the same file bundled for an entitled
+      // paid card must not render on a free card that referenced it.
+      if (!mediaKeyAllowed({ leaf, key, allLeaves, blocked, billing, cohortId: row.cohort_id })) return null;
+      return mediaNameByKey.get(key) ?? null;
     };
     const imageHtml = (field: unknown) => asImageList(field).map((image) => {
       const name = nameFor(image.src);

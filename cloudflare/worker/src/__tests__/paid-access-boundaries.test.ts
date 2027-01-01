@@ -886,3 +886,52 @@ describe("the live search path", () => {
     expect(body).not.toContain("display_name");
   });
 });
+
+/* ─────────────── unknown billing on a cold isolate ─────────────── */
+
+describe("billing config unreadable on a cold isolate", () => {
+  it("content doors answer a retryable 503 instead of opening paid packs; health stays up", async () => {
+    const { db, env } = await instance("{corrupt json");
+    const free = await sessionToken(db, "u-free");
+    const headers = { authorization: `Bearer ${free}` };
+
+    const paid = await call(env, `/v1/content/${PAID_PACK}/pack.json`, { headers });
+    expect(paid.status).toBe(503);
+    expect(await paid.json()).toMatchObject({ code: "billing_config_unavailable" });
+    expect(paid.headers.get("retry-after")).toBeTruthy();
+
+    const manifest = await call(env, "/v1/content-manifests/qbank/manifest.json", { headers });
+    expect(manifest.status).toBe(503);
+
+    const search = await call(env, "/v1/search?q=cardio", { headers });
+    expect(search.status).toBe(503);
+
+    const health = await call(env, "/v1/health");
+    expect(health.status).toBe(200);
+  });
+
+  it("a fresh instance with no config document is known-empty and serves content", async () => {
+    const { db, content, env } = await instance();
+    content.store.delete("_osler.config.json");
+    const free = await sessionToken(db, "u-free");
+    const res = await call(env, `/v1/content/${FREE_PACK}/pack.json`, {
+      headers: { authorization: `Bearer ${free}` },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("free");
+  });
+
+  it("the bucket guard denies content-files while billing is unknown", async () => {
+    await instance("{corrupt json");
+    const content = makeContent();
+    invalidateWorkerPlan();
+    const guarded = paidGuardBucket(content.bucket as any, {
+      db: testEnv.DB as any,
+      reader: async () => ({ kind: "student", userId: "u-free", role: "user", cohort: "default" }) as any,
+    });
+    expect(await guarded.get(`content-files/${PAID_PACK}/pack.json`)).toBeNull();
+    expect(await guarded.get(`content-files/${FREE_PACK}/pack.json`)).toBeNull();
+    // Beside the pack tree, reads still answer (the route gate is the 503).
+    expect(await guarded.get("content-manifests/qbank/manifest.json")).not.toBeNull();
+  });
+});
