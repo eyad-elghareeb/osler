@@ -26,7 +26,7 @@
  */
 import { readFileSync } from "node:fs";
 
-const FILE = "cloudflare/worker/src/index.ts";
+const FILES = ["cloudflare/worker/src/index.ts", "cloudflare/worker/src/admin.ts"];
 const RULES = [
   // `revoked_at = ?` revokes; `revoked_at = NULL` is the compensation that
   // un-revokes a spent session when issuance fails, and must not match.
@@ -39,11 +39,12 @@ const RULES = [
  *  alone, and is printed on every run so the exemptions stay visible. */
 const KEPT = /socket-kept:/;
 
-const lines = readFileSync(FILE, "utf8").split("\n");
 const failures = [];
 const kept = [];
 let checked = 0;
 
+for (const FILE of FILES) {
+const lines = readFileSync(FILE, "utf8").split("\n");
 for (let i = 0; i < lines.length; i += 1) {
   for (const rule of RULES) {
     if (!rule.pattern.test(lines[i])) continue;
@@ -54,14 +55,17 @@ for (let i = 0; i < lines.length; i += 1) {
       continue;
     }
     const window = lines.slice(i, i + rule.window + 1).join("\n");
-    if (!window.includes("closeRealtimeSockets")) {
+    // Rotation answers with a reassign instead of a close: the socket moves
+    // to the replacement session, where the next revocation can name it.
+    if (!window.includes("closeRealtimeSockets") && !window.includes("reassignRealtimeSockets")) {
       failures.push({ line: i + 1, why: rule.why, text: lines[i].trim().slice(0, 120) });
     }
   }
 }
 
+}
 if (checked === 0) {
-  console.error(`audit-realtime-revocation: found no revocation statements in ${FILE} — the patterns are stale, which is not the same as clean.`);
+  console.error(`audit-realtime-revocation: found no revocation statements in ${FILES.join(", ")} — the patterns are stale, which is not the same as clean.`);
   process.exit(1);
 }
 
@@ -71,7 +75,7 @@ if (failures.length > 0) {
     console.error(`         ${failure.text}`);
   }
   console.error(
-    `\naudit-realtime-revocation: ${failures.length} of ${checked} revocation site(s) never close the device's live socket. Call closeRealtimeSockets(env, ctx, userId, …) after the revoke.`,
+    `\naudit-realtime-revocation: ${failures.length} of ${checked} revocation site(s) never close the device's live socket. Call closeRealtimeSockets(env, ctx, userId, …) after the revoke (or reassignRealtimeSocketsNow when a replacement session is issued).`,
   );
   process.exit(1);
 }

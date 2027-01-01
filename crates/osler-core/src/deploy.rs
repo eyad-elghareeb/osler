@@ -759,15 +759,6 @@ pub fn script_plan(provider: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// The character cmd.exe treats as syntax even inside quotes, if the argument
-/// has one. Windows runs `npm` through `cmd.exe` (it is a `.cmd` shim), so an
-/// argument carrying one of these would be re-parsed as a second command.
-fn shell_metacharacter(argument: &str) -> Option<char> {
-    argument
-        .chars()
-        .find(|c| matches!(c, '&' | '|' | '<' | '>' | '^' | '%' | '"' | '\r' | '\n'))
-}
-
 /// Run a command, streaming each line of its output into the deploy log.
 ///
 /// `node` is never routed through `cmd.exe`: it is a real executable, and cmd
@@ -788,7 +779,7 @@ pub fn stream_command(cmd_name: &str, args: &[&str], cwd: &std::path::Path) -> R
         && !cmd_name.to_ascii_lowercase().ends_with(".exe");
     if needs_shell {
         for a in args {
-            if let Some(bad) = shell_metacharacter(a) {
+            if let Some(bad) = crate::proc::shell_metacharacter(a) {
                 return Err(format!(
                     "Refusing to run `{}`: the argument {:?} contains {bad:?}, which the Windows shell would read as syntax",
                     cmd_name, a
@@ -1591,10 +1582,10 @@ mod script_tests {
     #[test]
     fn the_windows_shell_characters_are_recognised() {
         for bad in ["a&b", "a|b", "a<b", "a>b", "a^b", "a%b", "a\"b", "a\nb", "a\rb"] {
-            assert!(shell_metacharacter(bad).is_some(), "{bad:?}");
+            assert!(crate::proc::shell_metacharacter(bad).is_some(), "{bad:?}");
         }
         for fine in ["deploy:pages", "run", "--silent", "C:/work/site"] {
-            assert!(shell_metacharacter(fine).is_none(), "{fine:?}");
+            assert!(crate::proc::shell_metacharacter(fine).is_none(), "{fine:?}");
         }
     }
 }

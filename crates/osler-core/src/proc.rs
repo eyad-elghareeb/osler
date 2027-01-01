@@ -40,6 +40,20 @@ pub fn platform_command(program: &str, args: &[&str], cwd: &Path) -> Command {
     cmd
 }
 
+/// The character cmd.exe treats as syntax even inside quotes, if the
+/// argument has one. Windows runs `npm`/`npx` through `cmd.exe` (they
+/// are `.cmd` shims), so an argument carrying one of these — a database
+/// or table name read back from a remote instance, a path under a
+/// folder named with `&`, a SQL string with `%…%` — would be re-parsed
+/// as a second command or silently expanded. Every cmd-routed spawn
+/// refuses such an argument instead; this is the one spelling of the
+/// rule (deploy's streaming runner uses it too).
+pub fn shell_metacharacter(argument: &str) -> Option<char> {
+    argument
+        .chars()
+        .find(|c| matches!(c, '&' | '|' | '<' | '>' | '^' | '%' | '"' | '\r' | '\n'))
+}
+
 /// Spawn with piped stdio, wait up to `secs`, and return the exit code with the
 /// command's combined output.
 pub fn run_captured(
@@ -47,6 +61,23 @@ pub fn run_captured(
     stdin_data: Option<&str>,
     secs: u64,
 ) -> Result<(i32, String), String> {
+    // A cmd-routed spawn re-parses its command line; refuse the
+    // arguments cmd would read as syntax before anything starts.
+    #[cfg(windows)]
+    {
+        let program = cmd.get_program().to_string_lossy().to_lowercase();
+        if program == "cmd" || program == "cmd.exe" {
+            for arg in cmd.get_args() {
+                if let Some(text) = arg.to_str() {
+                    if let Some(bad) = shell_metacharacter(text) {
+                        return Err(format!(
+                            "Refusing to run: the argument {text:?} contains {bad:?}, which the Windows shell would read as syntax"
+                        ));
+                    }
+                }
+            }
+        }
+    }
     crate::prereq::apply_fresh_path(cmd);
     cmd.stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -126,6 +157,18 @@ mod tests {
         assert!(out.contains("err"), "{out}");
         let mut bad = platform_command("sh", &["-c", "exit 3"], &root);
         assert_eq!(run_captured(&mut bad, None, 10).unwrap().0, 3);
+    }
+
+    /// The cmd guard names the syntax characters and leaves ordinary
+    /// wrangler/SQL arguments alone.
+    #[test]
+    fn shell_metacharacters_are_named() {
+        for bad in ["x&calc", "x|calc", "x%PATH%", "x\"y", "x^y", "a<b", "a>b", "a\nb"] {
+            assert!(shell_metacharacter(bad).is_some(), "{bad:?}");
+        }
+        for good in ["wrangler", "osler-cloud", "--command", "SELECT name FROM t WHERE x = 'y';", "C:\\Users\\a b\\f.sql"] {
+            assert_eq!(shell_metacharacter(good), None, "{good:?}");
+        }
     }
 
     /// A line of stdin reaches the command, and its end of input is closed so a

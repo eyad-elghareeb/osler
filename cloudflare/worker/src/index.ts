@@ -331,7 +331,7 @@ import { auditLog, makeAuditEntry } from "./audit";
 import { beginAccountDeletion, completePersistedAccountDeletion, findAccountDeletionIntent, reconcileAccountDeletions } from "./account-deletion-complete";
 import { emailEnv, validEmail, validPassword, validUsername } from "./request-helpers";
 import { reportExamsSchemaDriftCron, runScheduled } from "./cron";
-import { closeRealtimeSockets, closeRealtimeSocketsNow } from "./realtime-close";
+import { closeRealtimeSockets, closeRealtimeSocketsNow, reassignRealtimeSocketsNow } from "./realtime-close";
 import { handleAdmin, isAdmin, isAdminOrContent } from "./admin";
 import { loadActorScope } from "./staff-scope";
 import { MAX_USER_STORAGE_BYTES, applySyncPush, getAllDocuments, getDocumentsBatch, getSelectedDocuments, getSyncHead, splitValidPushKinds, SyncPushError, toSyncPushBody, userStorageLimit, type SyncPushResponse, type SyncUser } from "./sync-store";
@@ -924,13 +924,16 @@ async function refreshSession(request: Request, env: Env): Promise<{ token: stri
   // Spend the access session exactly once. Two tabs racing with the same
   // bearer must not both mint live sessions.
   const spentAt = now();
-  // socket-kept: rotation — same device, replacement session issued below.
+  // Rotation keeps the device's socket, reassigning it to the replacement
+  // session below — left keyed by this spent id, it survived the new
+  // session's logout and single-device revocation.
   const spent = await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
     .bind(spentAt, claims.sid).run();
   if ((spent.meta?.changes ?? 0) < 1) return null;
   try {
     const refreshed = await issueSession(user, env, request.headers.get("user-agent"));
     const refreshedClaims = JSON.parse(decoder.decode(unb64url(refreshed.token.split(".")[0]))) as { sid?: string };
+    await reassignRealtimeSocketsNow(env, user.id, claims.sid, refreshedClaims.sid, refreshed.expiresAt);
     const refreshExpiresAt = now() + REFRESH_TOKEN_TTL_MS;
     let refreshTokenExtended = false;
     if (refreshedClaims.sid) {
@@ -1036,8 +1039,8 @@ async function rotateViaRefreshToken(refreshToken: string, env: Env, userAgent?:
   // (the driver's object keeps only one), which would revoke nothing and
   // 401 every rotation. Caught by the local lifecycle test.
   const rotateLookup = (guard: boolean, family: boolean) => env.DB.prepare(
-    `SELECT rt.id AS token_id, ${family ? "rt.family_id AS token_family, " : ""}u.* FROM refresh_tokens rt JOIN users u ON u.id = rt.user_id WHERE rt.token_hash = ? AND rt.revoked_at IS NULL AND rt.expires_at > ? AND rt.last_used_at > ?${guard ? deletionGuard("u.id") : ""}`
-  ).bind(refreshHash, now(), now() - REFRESH_TOKEN_TTL_MS).first<Record<string, unknown> & { token_id: string; token_family?: string | null }>();
+    `SELECT rt.id AS token_id, rt.session_id AS token_session_id, ${family ? "rt.family_id AS token_family, " : ""}u.* FROM refresh_tokens rt JOIN users u ON u.id = rt.user_id WHERE rt.token_hash = ? AND rt.revoked_at IS NULL AND rt.expires_at > ? AND rt.last_used_at > ?${guard ? deletionGuard("u.id") : ""}`
+  ).bind(refreshHash, now(), now() - REFRESH_TOKEN_TTL_MS).first<Record<string, unknown> & { token_id: string; token_session_id?: string | null; token_family?: string | null }>();
   let row;
   let family = true;
   try { row = await rotateLookup(true, true); }
@@ -1074,7 +1077,7 @@ async function rotateViaRefreshToken(refreshToken: string, env: Env, userAgent?:
     }
     return null;
   }
-  const { token_id: tokenId, token_family: tokenFamily, ...userFields } = row;
+  const { token_id: tokenId, token_family: tokenFamily, token_session_id: tokenSessionId, ...userFields } = row;
   // Legacy rows predate families: the spent row's own id becomes the
   // family name, stamped onto it as it is spent, so its descendant and
   // any later replay of this token share one family.
@@ -1089,7 +1092,13 @@ async function rotateViaRefreshToken(refreshToken: string, env: Env, userAgent?:
   ).bind(now(), tokenId).run();
   if ((spent.meta?.changes ?? 0) === 0) return null;
   try {
-    return await issueSessionWithRefresh(userFields as unknown as UserRow, env, userAgent, familyId);
+    const issued = await issueSessionWithRefresh(userFields as unknown as UserRow, env, userAgent, familyId);
+    // The device's socket was keyed by the session this token was minted
+    // alongside; move it to the replacement or the new session's logout and
+    // single-device revocation would miss it.
+    const issuedClaims = JSON.parse(decoder.decode(unb64url(issued.token.split(".")[0]))) as { sid?: string };
+    await reassignRealtimeSocketsNow(env, (userFields as unknown as UserRow).id, tokenSessionId, issuedClaims.sid, issued.expiresAt);
+    return issued;
   } catch (err) {
     if (err instanceof SessionScopeRefused) return null;
     throw err;
@@ -4155,12 +4164,13 @@ export default {
         const verified = await verifyRealtimeTicket(env, url.searchParams.get("ticket") ?? "");
         if (!verified) return json({ error: "Invalid realtime ticket" }, 401, origin, log);
         if (!rateLimitUser(verified.userId, "realtime_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
-        const row = await env.DB.prepare("SELECT user_id FROM sessions WHERE id = ? AND revoked_at IS NULL AND expires_at > ?").bind(verified.sessionId, now()).first<{ user_id: string }>();
+        const row = await env.DB.prepare("SELECT user_id, expires_at FROM sessions WHERE id = ? AND revoked_at IS NULL AND expires_at > ?").bind(verified.sessionId, now()).first<{ user_id: string; expires_at: number }>();
         if (!row || row.user_id !== verified.userId) return json({ error: "Invalid realtime ticket" }, 401, origin, log);
         const stub = env.USER_SYNC_HUB.getByName(verified.userId);
         // The session id travels with the socket so a later revocation can close
-        // exactly this device's sockets (see closeRealtimeSockets).
-        const hubQuery = `conn=${encodeURIComponent(url.searchParams.get("conn") ?? "")}&sid=${encodeURIComponent(verified.sessionId)}`;
+        // exactly this device's sockets (see closeRealtimeSockets), and its
+        // expiry so the hub stops poking once the session lapses.
+        const hubQuery = `conn=${encodeURIComponent(url.searchParams.get("conn") ?? "")}&sid=${encodeURIComponent(verified.sessionId)}&exp=${encodeURIComponent(String(row.expires_at))}`;
         return stub.fetch(new Request(`https://user-sync-hub.ws/upgrade?${hubQuery}`, { headers: { upgrade: "websocket" } }));
       }
 
@@ -4783,7 +4793,13 @@ export default {
         // A password change signs out every other device completely — its
         // silent re-auth path dies here (this device gets a fresh pair below).
         await revokeOtherRefreshTokens(env, session.user.id, body.refreshToken);
-        return json(await issueSessionWithRefresh(await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(session.user.id).first<any>(), env, request.headers.get("user-agent")), 200, origin, log);
+        const reissued = await issueSessionWithRefresh(await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(session.user.id).first<any>(), env, request.headers.get("user-agent"));
+        // This device continues on the reissued session; its socket was keyed
+        // by the pre-change session and must follow, or the new session's
+        // logout would leave it receiving pokes.
+        const reissuedClaims = JSON.parse(decoder.decode(unb64url(reissued.token.split(".")[0]))) as { sid?: string };
+        await reassignRealtimeSocketsNow(env, session.user.id, session.sessionId, reissuedClaims.sid, reissued.expiresAt);
+        return json(reissued, 200, origin, log);
       }
       if (request.method === "GET" && url.pathname === "/v1/account/export") {
         if (!rateLimitUser(session.user.id, "account:export")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
@@ -5343,7 +5359,7 @@ export default {
           await queueAnnouncementPush(env, {
             id, title: item.title, body: item.bodyMd,
             cohortId: placement.cohortId, semesterId: placement.semesterId,
-            publishAt: item.publishAt,
+            publishAt: item.publishAt, expiresAt: item.expiresAt,
           }).catch(() => {});
         }
         return announce(json({ ok: true, id, cohort: placement.cohortId, semester: placement.semesterId, status: item.publish ? "published" : "draft" }, 201, origin, log));

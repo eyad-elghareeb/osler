@@ -53,6 +53,18 @@ if (m) {
   check("a stale payload is rejected", await rejects(m.openPayload(ka.key, old, { seen: new Set() }), /stale/));
   const future = await m.sealPayload(ka.key, { data: { n: [{ updatedAt: Date.now() + 4e11 }] } });
   check("a far-future timestamp is rejected even when authentic", await rejects(m.openPayload(ka.key, future, { seen: new Set() }), /future/));
+  // Every stamp a merge ranks by must be covered, not only updatedAt: a
+  // future completedAt/unlockedAt/deletedAt or bookmark counter pins the
+  // record against deletion exactly the same way.
+  for (const [label, data] of [
+    ["completedAt", { s: [{ completedAt: Date.now() + 4e11 }] }],
+    ["unlockedAt", { a: { x: { unlockedAt: Date.now() + 4e11 } } }],
+    ["deletedAt", { n: [{ deletedAt: Date.now() + 4e11 }] }],
+    ["bookmark counter", { b: { "article-1": { a: Date.now() + 4e11 } } }],
+  ]) {
+    const sealedFuture = await m.sealPayload(ka.key, { data });
+    check(`a far-future ${label} is rejected even when authentic`, await rejects(m.openPayload(ka.key, sealedFuture, { seen: new Set() }), /future/));
+  }
   check("an oversized envelope is rejected before decryption", await rejects(m.openPayload(ka.key, "x".repeat(8e6), { seen: new Set() }), /too large/));
   check("garbage is rejected as malformed", await rejects(m.openPayload(ka.key, "not json", { seen: new Set() }), /malformed/));
 }

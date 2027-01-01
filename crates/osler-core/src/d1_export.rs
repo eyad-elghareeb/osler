@@ -21,12 +21,40 @@ use crate::proc;
 /// Every table the export can copy: real tables only.
 ///
 /// The filter lives in the SQL rather than in Rust, so there is one list of what
-/// to skip and the database is the thing that answers. `sqlite_%` is SQLite's
-/// own bookkeeping, `%_fts%` is the FTS5 virtual table and its shadow tables,
-/// and `_cf_%` is Cloudflare's. The virtual table is not lost by skipping it:
-/// the restore rebuilds it from the content table.
+/// to skip and the database is the thing that answers. `sqlite_` is SQLite's
+/// own bookkeeping, `_fts` anywhere is the FTS5 virtual table and its shadow
+/// tables, and `_cf_` is Cloudflare's. The virtual table is not lost by
+/// skipping it: the restore rebuilds it from the content table.
+///
+/// Spelled with substr/instr, never LIKE patterns: this SQL rides a
+/// `cmd /C` command line on Windows, where a `%…%` pair is an
+/// environment-variable expansion that silently rewrites the query
+/// (and the spawn guard now refuses it outright).
 pub const EXPORTABLE_TABLES_SQL: &str = "SELECT name FROM sqlite_master WHERE type='table' \
-     AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%_fts%' AND name NOT LIKE '_cf_%'";
+     AND lower(substr(name, 1, 7)) <> 'sqlite_' \
+     AND instr(lower(name), '_fts') = 0 \
+     AND lower(substr(name, 1, 4)) <> '_cf_'";
+
+/// The first table name that may not be exported, if any. A table name
+/// comes back from the remote database and then becomes three things
+/// at once: a `--table` argument (on Windows, a `cmd /C` command
+/// line), a staging filename, and a line in the backup. A name like
+/// `../../x`, `--output=…` or `x&calc` — creatable by anyone with D1
+/// write access or a stray migration — would write the export outside
+/// the staging folder, aim wrangler at another flag, or run a second
+/// command. This schema's tables are plain identifiers, so anything
+/// else refuses the whole backup by name rather than being skipped
+/// into a silently incomplete one.
+pub fn invalid_table_name(tables: &[String]) -> Option<&str> {
+    tables
+        .iter()
+        .map(String::as_str)
+        .find(|name| {
+            name.is_empty()
+                || name.len() > 128
+                || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+}
 
 /// A backup that was written, with what it costs to check later.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +145,14 @@ fn sha256_of(path: &Path) -> Result<String, String> {
 /// does, so both windows take the same backup of the same database. Nothing is
 /// written to the project until the whole file is assembled and non-empty.
 pub fn export(root: &Path, target: &Target) -> Result<Exported, String> {
+    if !crate::migrations::valid_database_name(&target.database)
+        || target.database.starts_with('-')
+    {
+        return Err(
+            "That database name cannot be sent to Wrangler, so no backup was taken and nothing was changed."
+                .to_string(),
+        );
+    }
     let dir = backup_dir(root);
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("Could not create the backup folder: {}", e))?;
@@ -157,6 +193,11 @@ pub fn export(root: &Path, target: &Target) -> Result<Exported, String> {
         ));
     }
     let tables = exportable_tables_from_json(&list_output);
+    if let Some(bad) = invalid_table_name(&tables) {
+        return Err(format!(
+            "The database holds a table named `{bad}`, which cannot be exported safely, so no backup was taken and nothing was changed. Rename or drop that table, then take the backup again."
+        ));
+    }
     if tables.is_empty() {
         return Err(format!(
             "{} reported no tables to copy, so no backup was taken. That is either an empty database \
@@ -236,9 +277,22 @@ mod tests {
 
     #[test]
     fn the_skip_list_lives_in_the_sql() {
-        assert!(EXPORTABLE_TABLES_SQL.contains("name NOT LIKE 'sqlite_%'"));
-        assert!(EXPORTABLE_TABLES_SQL.contains("name NOT LIKE '%_fts%'"));
-        assert!(EXPORTABLE_TABLES_SQL.contains("name NOT LIKE '_cf_%'"));
+        assert!(EXPORTABLE_TABLES_SQL.contains("lower(substr(name, 1, 7)) <> 'sqlite_'"));
+        assert!(EXPORTABLE_TABLES_SQL.contains("instr(lower(name), '_fts') = 0"));
+        assert!(EXPORTABLE_TABLES_SQL.contains("lower(substr(name, 1, 4)) <> '_cf_'"));
+        // No LIKE patterns: a % pair is cmd.exe variable expansion on
+        // the Windows command line this SQL rides.
+        assert!(!EXPORTABLE_TABLES_SQL.contains('%'));
+    }
+
+    #[test]
+    fn a_table_name_that_is_not_an_identifier_refuses_the_backup() {
+        let good: Vec<String> = ["users", "content_fts_data", "t2"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(invalid_table_name(&good), None);
+        for bad in ["../../evil", "--output=/tmp/x", "x&calc", "x y", "x.sql", "", "a/b", "a\\b"] {
+            let tables = vec!["users".to_string(), bad.to_string()];
+            assert_eq!(invalid_table_name(&tables), Some(bad), "{bad:?}");
+        }
     }
 
     #[test]

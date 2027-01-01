@@ -15,7 +15,7 @@ export const P2P_SYNC_ENABLED = false;
 /** How far past "now" a payload timestamp may be before it is refused. */
 export const MAX_FUTURE_SKEW_MS = 24 * 60 * 60 * 1000;
 
-const TS_KEY = /(updatedat|timestamp|version|createdat|reviewedat|lastreviewed)$/i;
+const TS_KEY = /(updatedat|timestamp|version|createdat|reviewedat|lastreviewed|completedat|startedat|unlockedat|deletedat)$/i;
 
 /**
  * Throw if any timestamp-like field in an incoming payload lies beyond the
@@ -28,6 +28,19 @@ export function assertSaneTimestamps(payload: unknown, now: number = Date.now())
   const walk = (node: unknown, path: string): void => {
     if (!node || typeof node !== "object" || seen.has(node)) return;
     seen.add(node);
+    // Bookmark/video-watch counters are bare { a, d } stamps: a future `a`
+    // pins the entry live against every removal, a future `d` pins it
+    // deleted against every re-add. Only an object shaped exactly like a
+    // counter pair is judged this way, so ordinary a/d fields pass.
+    const keys = Object.keys(node as Record<string, unknown>);
+    if (keys.length > 0 && keys.every((k) => k === "a" || k === "d")) {
+      for (const key of keys) {
+        const value = (node as Record<string, unknown>)[key];
+        if (typeof value === "number" && value > ceiling) {
+          throw new Error(`Refused: ${path}${key} is dated in the future`);
+        }
+      }
+    }
     for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
       if (typeof value === "number" && TS_KEY.test(key) && value > ceiling) {
         throw new Error(`Refused: ${path}${key} is dated in the future`);
