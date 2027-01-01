@@ -3541,7 +3541,7 @@ export const en = {
     "plugins.homepage": "Homepage",
     "plugins.source": "Source",
     "plugins.offline": "Offline mode",
-    "plugins.quota": "Plugin data quota: {bytes} bytes",
+    "plugins.quota": "Plugin data quota: {bytes}",
     "plugins.events": "Webhook events",
     "plugins.actions": "Actions",
     "plugins.exporters": "Exporters",

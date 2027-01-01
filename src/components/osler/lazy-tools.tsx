@@ -162,42 +162,6 @@ export const MarkdownPreview = withChunkBoundary(dynamic(
 ));
 
 /**
- * Off-by-default official plugin surfaces. Each is rendered only after
- * the host checked the plugin is installed + enabled, so a device that
- * keeps the plugin off never downloads these chunks (and they are
- * deliberately absent from warmLazySurfaces).
- */
-export const NotionLibraryPage = withChunkBoundary(dynamic(
-  () => resilientImport(() => import("@plugins/notion-library/src/library-section").then((m) => ({ default: m.NotionLibraryPage }))),
-  { ssr: false, loading: nullFallback },
-));
-
-export const NotionReader = withChunkBoundary(dynamic(
-  () => resilientImport(() => import("@plugins/notion-library/src/library-section").then((m) => ({ default: m.NotionReader }))),
-  { ssr: false, loading: nullFallback },
-));
-
-export const GoogleTranslatePanel = withChunkBoundary(dynamic(
-  () => resilientImport(() => import("@plugins/google-translate/src/panel").then((m) => ({ default: m.GoogleTranslatePanel }))),
-  { ssr: false, loading: nullFallback },
-));
-
-export const DictationButton = withChunkBoundary(dynamic(
-  () => resilientImport(() => import("@plugins/voice-dictation/src/dictation-button").then((m) => ({ default: m.DictationButton }))),
-  { ssr: false, loading: nullFallback },
-));
-
-export const SpotlightBar = withChunkBoundary(dynamic(
-  () => resilientImport(() => import("@plugins/spotlight/src/spotlight").then((m) => ({ default: m.SpotlightBar }))),
-  { ssr: false, loading: nullFallback },
-));
-
-export const MyContentPage = withChunkBoundary(dynamic(
-  () => resilientImport(() => import("@plugins/my-content/src/page").then((m) => ({ default: m.MyContentPage }))),
-  { ssr: false, loading: spinnerFallback },
-));
-
-/**
  * Pin every student-facing dynamic surface's chunk into the SW static cache.
  *
  * next/dynamic chunks are discovered only at first open — the route-shell

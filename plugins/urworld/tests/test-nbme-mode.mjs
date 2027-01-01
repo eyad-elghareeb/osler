@@ -13,7 +13,7 @@ const esbuild = (await import("esbuild")).default ?? (await import("esbuild"));
 const DIR = ".nbme-build";
 let mod = null;
 try {
-  await esbuild.build({ entryPoints: ["src/lib/osler/qbank/nbme-mode.ts"], bundle: true, format: "cjs", platform: "node", outdir: DIR, logLevel: "silent" });
+  await esbuild.build({ entryPoints: ["plugins/urworld/src/nbme-mode.ts"], bundle: true, format: "cjs", platform: "node", outdir: DIR, logLevel: "silent" });
   mod = require(path.resolve(DIR, "nbme-mode.js"));
 } catch (e) {
   console.log("  FAIL module missing or unbuildable:", String(e.message).split("\n")[0]);

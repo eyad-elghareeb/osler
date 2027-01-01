@@ -727,10 +727,6 @@
   width: min(640px, 100%, calc((100dvh - 4rem) * 548 / 1041));
   width: min(640px, 100cqw, calc(100cqh * 548 / 1041));
 }
-.osler-upsilon-page-body {
-  width: min(520px, 100%, calc((100dvh - 4rem) * 368 / 720));
-  width: min(520px, 100cqw, calc(100cqh * 368 / 720));
-}
 
 /* English typography. Google Sans is the quiet UI face; Oswald is reserved
  * for uppercase section labels and numeric values. RTL keeps Cairo and the

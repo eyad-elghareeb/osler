@@ -13,7 +13,7 @@
  */
 import { createRequire } from "node:module";
 import fs from "node:fs";
-import { runNpx } from "./lib/npx.mjs";
+import { runNpx } from "../../../scripts/lib/npx.mjs";
 
 // The store talks to the storage singleton; this stub stands in for it and
 // keeps the records in a global the test can reset and inspect.
@@ -36,7 +36,7 @@ runNpx(
 );
 
 const requireBundle = createRequire(import.meta.url);
-const store = requireBundle("../out/.tracker-store.cjs");
+const store = requireBundle("../../../out/.tracker-store.cjs");
 const {
   liveBoards, liveItems, ensureSeedBoard, createBoard, updateBoard, deleteBoard,
   createItem, updateItem, deleteItem, moveItem, dropItemToStatus, moveItemToLane, reorderLaneItem,

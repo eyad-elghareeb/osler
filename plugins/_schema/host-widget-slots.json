@@ -1,0 +1,11 @@
+{
+  "pomodoro": ["floating.widgets"],
+  "excalidraw": ["notes.actions"],
+  "calculator": ["floating.widgets", "context.menu", "settings.sections"],
+  "urworld": ["question.actions"],
+  "notion-library": ["settings.sections"],
+  "google-translate": ["context.menu", "settings.sections"],
+  "voice-dictation": ["settings.sections"],
+  "spotlight": ["floating.widgets", "settings.sections"],
+  "upsilon": ["floating.widgets", "context.menu", "settings.sections"]
+}

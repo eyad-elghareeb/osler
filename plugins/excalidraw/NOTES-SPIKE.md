@@ -126,7 +126,7 @@ or videos). Implemented as designed above:
   Settings → Plugins. The QBank notes panel never shows or creates
   drawing pages. Zip export carries drawings as `.excalidraw` files
   in their folder path (or an explicit unavailable note).
-- Build: fonts self-hosted via `scripts/copy-excalidraw-assets.mjs`
+- Build: fonts self-hosted via `plugins/excalidraw/scripts/copy-assets.mjs`
   (Xiaolai CJK fallback skipped, ~13 MB; CJK text uses the system
   font), `EXCALIDRAW_ASSET_PATH` same-origin constant set before the
   dynamic import, CSP unchanged (no unsafe-eval, no CDN), cache

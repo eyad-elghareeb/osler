@@ -10,7 +10,7 @@
  * showing, so those cards were invisible on every board while still syncing
  * forever - the student's work, present but unreachable.
  */
-import { runNpx } from "./lib/npx.mjs";
+import { runNpx } from "../../../scripts/lib/npx.mjs";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 
@@ -51,7 +51,7 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
   // `orphanedItems` is exported from the store, which needs IndexedDB; the
   // same rule over plain records is asserted above by shape, and the logic
   // module's live readers are checked here so the two cannot drift apart.
-  const logic = require(`../${OUT}`);
+  const logic = require(`../../../${OUT}`);
   check(typeof logic === "object", "the tracker logic module must load");
 }
 

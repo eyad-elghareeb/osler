@@ -7,7 +7,7 @@
  * inputs asserted below (including a malicious scene fixture).
  */
 const CLAIM = "runs: the bundled excalidraw-scene.ts sanitizer, chunking, assembly and quota helpers plus notes-merge kind handling for the inputs asserted below";
-import { runNpx } from "./lib/npx.mjs";
+import { runNpx } from "../../../scripts/lib/npx.mjs";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 
@@ -16,13 +16,13 @@ runNpx([
   "esbuild", "plugins/excalidraw/src/scene.ts", "--bundle", "--platform=node",
   "--format=cjs", `--outfile=${OUT}`, "--log-level=error",
 ]);
-const S = createRequire(import.meta.url)(`../${OUT}`);
+const S = createRequire(import.meta.url)(`../../../${OUT}`);
 const OUT2 = "out/.notes-merge-excalidraw.cjs";
 runNpx([
   "esbuild", "src/lib/osler/notes-merge.ts", "--bundle", "--platform=node",
   "--format=cjs", `--outfile=${OUT2}`, "--log-level=error",
 ]);
-const M = createRequire(import.meta.url)(`../${OUT2}`);
+const M = createRequire(import.meta.url)(`../../../${OUT2}`);
 
 const failures = [];
 const eq = (actual, expected, label) => {

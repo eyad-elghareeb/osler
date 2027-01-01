@@ -6,7 +6,7 @@
  * and settle functions return the values asserted below for the given inputs.
  */
 const CLAIM = "runs: the bundled pomodoro.ts settings, remaining-time, phase-order and settle functions for the inputs asserted below";
-import { runNpx } from "./lib/npx.mjs";
+import { runNpx } from "../../../scripts/lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.pomodoro.cjs";
@@ -14,7 +14,7 @@ runNpx([
   "esbuild", "plugins/pomodoro/src/pomodoro.ts", "--bundle", "--platform=node",
   "--format=cjs", `--outfile=${OUT}`, "--log-level=error",
 ]);
-const P = createRequire(import.meta.url)(`../${OUT}`);
+const P = createRequire(import.meta.url)(`../../../${OUT}`);
 
 const failures = [];
 const eq = (actual, expected, label) => {

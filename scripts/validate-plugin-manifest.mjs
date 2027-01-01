@@ -20,6 +20,12 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
+// Canonical host-widget table, shared with the Worker
+// (cloudflare/worker/src/plugin-platform.ts imports the same file).
+export const HOST_WIDGET_SLOTS = JSON.parse(
+  readFileSync(new URL("../plugins/_schema/host-widget-slots.json", import.meta.url), "utf8"),
+);
+
 export const PERMISSIONS = [
   "content.read", "content.readPaid", "export.anki", "export.content",
   "import.content", "plugin.data", "plugin.settings", "ui.action",
@@ -158,17 +164,7 @@ export function validateManifest(m) {
         errors.push(`contributes.actions[${i}].target must be flag, unflag, dismiss, undismiss or review for kind progress`);
       }
       if (kind === "widget") {
-        const hostSlots = {
-          pomodoro: ["floating.widgets"],
-          excalidraw: ["notes.actions"],
-          calculator: ["floating.widgets", "context.menu", "settings.sections"],
-          urworld: ["question.actions"],
-          "notion-library": ["settings.sections"],
-          "google-translate": ["context.menu", "settings.sections"],
-          "voice-dictation": ["settings.sections"],
-          spotlight: ["floating.widgets", "settings.sections"],
-          upsilon: ["floating.widgets", "context.menu", "settings.sections"],
-        };
+        const hostSlots = HOST_WIDGET_SLOTS;
         if (!Object.prototype.hasOwnProperty.call(hostSlots, target)) {
           errors.push(`contributes.actions[${i}].target must name a host widget (${Object.keys(hostSlots).join(", ")})`);
         } else if (!hostSlots[target].includes(entry.slot)) {

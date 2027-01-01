@@ -41,16 +41,18 @@ assert.ok(gtranslate.permissions.includes("ui.contextSelection"));
 assert.deepEqual(dictation.networkDomains, ["dkaraush.github.io"]);
 assert.deepEqual(spotlight.networkDomains, []);
 
-// Worker catalog + host-widget slots know all four.
+// Worker catalog knows all four; host-widget slots are single-sourced
+// in plugins/_schema/host-widget-slots.json, read by both the Worker
+// and the offline validator (no mirrored table to drift).
 const worker = read("cloudflare/worker/src/plugin-platform.ts");
+const hostSlots = JSON.parse(read("plugins/_schema/host-widget-slots.json"));
 for (const id of ["notion-library", "google-translate", "voice-dictation", "spotlight"]) {
   assert.ok(worker.includes(`plugins/${id}/manifest.json`), `worker imports ${id}`);
-  assert.ok(worker.includes(`"${id}"`) || worker.includes(`${id}:`), `worker slot for ${id}`);
+  assert.ok(Array.isArray(hostSlots[id]), `host-widget slot for ${id}`);
 }
-const validator = read("scripts/validate-plugin-manifest.mjs");
-for (const id of ["notion-library", "google-translate", "voice-dictation", "spotlight"]) {
-  assert.ok(validator.includes(id), `offline validator slot for ${id}`);
-}
+assert.ok(worker.includes("host-widget-slots.json"), "worker reads the canonical slot table");
+assert.ok(read("scripts/validate-plugin-manifest.mjs").includes("host-widget-slots.json"),
+  "offline validator reads the canonical slot table");
 
 // Lazy gating: mounts check enabledPluginIds before rendering the
 // dynamic surface, and the warmer never preloads them.

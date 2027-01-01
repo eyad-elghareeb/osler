@@ -50,7 +50,7 @@ export, and in the export dialog):
 4. Back in Osler, test the connection (or send to Anki Desktop) and allow
    this exact Osler site when AnkiConnect asks.
 
-The companion **Osler Anki Setup** add-on (`anki-addon/` in this repo)
+The companion **Osler Anki Setup** add-on (`plugins/anki/anki-addon/` in this repo)
 eases setup inside Anki: it detects AnkiConnect, offers to install it from
 its official AnkiWeb Add-ons source (code `2055492159`) only after telling
 you what will be installed, why, from where, and that Anki may need a
@@ -60,7 +60,7 @@ for forks, reviewable/removable, non-HTTPS warned), creates/verifies the
 Osler note types without overwriting edited ones, and tests the
 connection. Publishing it to AnkiWeb Add-ons (name/publisher account) is
 deferred to the publishing stage; until then build the `.ankiaddon` from
-the repo (see `anki-addon/README.md`).
+the repo (see `plugins/anki/anki-addon/README.md`).
 
 ## What you can export
 

@@ -38,8 +38,8 @@ const EXEMPT = {
 // That gap must stay explicit — documented and told to the student —
 // never a silent pass.
 check(
-  read("docs/excalidraw-notes-spike.md").includes("not in device backups"),
-  "drawing scenes are absent from backups but docs/excalidraw-notes-spike.md no longer says so",
+  read("plugins/excalidraw/NOTES-SPIKE.md").includes("not in device backups"),
+  "drawing scenes are absent from backups but plugins/excalidraw/NOTES-SPIKE.md no longer says so",
 );
 check(
   read("src/lib/osler/i18n/en.ts").includes("not in device backups"),

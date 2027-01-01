@@ -1,8 +1,9 @@
-import { cloudApiBlob, cloudApiRequest } from "@/lib/osler/cloud";
-import { readLocal, removeLocal, writeLocal } from "@/lib/osler/local";
-import type {
-  AnkiPreview, AnkiRef, AnkiReservation, AnkiStatus, CatalogEntry, PluginsState,
-} from "./types";
+import { cloudApiRequest } from "@/lib/osler/cloud";
+import type { CatalogEntry, PluginsState } from "./types";
+
+import type { AnkiRef } from "@plugins/anki/src/api";
+
+export * from "@plugins/anki/src/api";
 
 const jsonInit = (method: string, body?: unknown): RequestInit => ({
   method,
@@ -142,96 +143,6 @@ export function testPluginWebhook(pluginId: string, webhookId: string): Promise<
 }
 export function replayPluginDelivery(pluginId: string, deliveryId: string): Promise<any> {
   return cloudApiRequest(`/v1/plugins/${encodeURIComponent(pluginId)}/deliveries/${encodeURIComponent(deliveryId)}/replay`, jsonInit("POST", {}));
-}
-
-/* ── Anki ──────────────────────────────────────────────────────────────── */
-
-export function getAnkiStatus(): Promise<AnkiStatus> {
-  return cloudApiRequest<AnkiStatus>("/v1/anki/status");
-}
-
-export interface AnkiExportRequest {
-  refs: AnkiRef[];
-  verifyTracker?: boolean;
-  resolution?: "override" | "accumulate";
-  existingIdentities?: string[];
-  existingPolicy?: "update" | "copy" | "skip";
-}
-
-export function previewAnkiExport(input: AnkiExportRequest): Promise<AnkiPreview> {
-  return cloudApiRequest<AnkiPreview>("/v1/anki/preview", jsonInit("POST", input));
-}
-export function reserveAnkiExport(input: AnkiExportRequest): Promise<AnkiReservation> {
-  return cloudApiRequest<AnkiReservation>("/v1/anki/reserve", jsonInit("POST", input));
-}
-export function completeAnkiExport(
-  reservationId: string,
-  outcomes: Array<{ identity: string; outcome: string }>,
-  final = true,
-): Promise<any> {
-  return cloudApiRequest(`/v1/anki/reservations/${encodeURIComponent(reservationId)}/complete`, jsonInit("POST", { outcomes, final }));
-}
-export function downloadAnkiApkg(
-  reservationId: string,
-  deckMode: "structure" | "single",
-  deckName?: string,
-): Promise<Blob> {
-  return cloudApiBlob(`/v1/anki/reservations/${encodeURIComponent(reservationId)}/apkg`, jsonInit("POST", { deckMode, deckName }));
-}
-export function fetchAnkiMedia(reservationId: string, filename: string): Promise<Blob> {
-  return cloudApiBlob(`/v1/anki/reservations/${encodeURIComponent(reservationId)}/media/${encodeURIComponent(filename)}`, { method: "GET" });
-}
-
-/* ── Device-local Anki link state ────────────────────────────────────────
- * Deck names and the connection test live on this device only; they are
- * never uploaded. This state only remembers the desktop connection and
- * deck choice: .apkg export is independent of AnkiConnect, so it must
- * never decide whether an export entry is visible. */
-export interface AnkiLinkState {
-  enabled: boolean;
-  desktopVerifiedAt: number | null;
-  mobileEnabled: boolean;
-  lastDeck: string | null;
-}
-
-const ANKI_LINK_KEY = "osler-anki-link-v1";
-const DEFAULT_LINK: AnkiLinkState = { enabled: false, desktopVerifiedAt: null, mobileEnabled: false, lastDeck: null };
-
-export function readAnkiLink(): AnkiLinkState {
-  try {
-    const raw = readLocal(ANKI_LINK_KEY);
-    if (!raw) return { ...DEFAULT_LINK };
-    const parsed = JSON.parse(raw) as Partial<AnkiLinkState>;
-    return {
-      enabled: parsed.enabled === true,
-      desktopVerifiedAt: typeof parsed.desktopVerifiedAt === "number" ? parsed.desktopVerifiedAt : null,
-      mobileEnabled: parsed.mobileEnabled === true,
-      lastDeck: typeof parsed.lastDeck === "string" ? parsed.lastDeck : null,
-    };
-  } catch {
-    return { ...DEFAULT_LINK };
-  }
-}
-
-export function writeAnkiLink(state: AnkiLinkState): void {
-  writeLocal(ANKI_LINK_KEY, JSON.stringify(state));
-}
-
-export function clearAnkiLink(): void {
-  removeLocal(ANKI_LINK_KEY);
-}
-
-/**
- * Export entries are always visible where the content itself may be
- * exported (never in an exam, only after reveal in a quiz). Gating them
- * on a successful AnkiConnect test hid the .apkg path from exactly the
- * students who do not use AnkiConnect. The dialog offers .apkg without
- * any local connection and tests AnkiConnect only for the desktop send;
- * if the official plugin is not installed yet, the dialog installs and
- * enables it inline instead of sending the student to Settings first.
- */
-export function ankiExportVisible(): boolean {
-  return true;
 }
 
 /* ── Local file install ──────────────────────────────────────────────────

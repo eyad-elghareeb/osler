@@ -19,14 +19,14 @@ import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "no
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const source = join(root, "node_modules/@excalidraw/excalidraw/dist/prod/fonts");
 const target = join(root, "public/excalidraw-assets/fonts");
 const SKIP = new Set(["Xiaolai"]);
 
 if (!existsSync(source)) {
   console.error(
-    "copy-excalidraw-assets: node_modules/@excalidraw/excalidraw/dist/prod/fonts is missing.\n" +
+    "excalidraw copy-assets: node_modules/@excalidraw/excalidraw/dist/prod/fonts is missing.\n" +
       "Run `npm ci` first — the drawing editor loads these fonts at runtime.",
   );
   process.exit(1);
@@ -45,7 +45,7 @@ for (const family of readdirSync(source)) {
   }
 }
 if (files < 10 || bytes < 100_000) {
-  console.error(`copy-excalidraw-assets: copied only ${files} files / ${bytes} bytes — that is not the font set`);
+  console.error(`excalidraw copy-assets: copied only ${files} files / ${bytes} bytes — that is not the font set`);
   process.exit(1);
 }
-console.log(`copy-excalidraw-assets: public/excalidraw-assets/fonts (${files} files, ${(bytes / 1024).toFixed(0)} KB, Xiaolai skipped)`);
+console.log(`excalidraw copy-assets: public/excalidraw-assets/fonts (${files} files, ${(bytes / 1024).toFixed(0)} KB, Xiaolai skipped)`);

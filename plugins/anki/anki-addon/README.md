@@ -32,7 +32,7 @@ The AnkiWeb add-on name/publisher account is decided at publishing stage;
 this package is not published yet. Build and install from file:
 
 ```bash
-python3 anki-addon/build.py   # writes anki-addon/dist/osler-anki.ankiaddon
+python3 plugins/anki/anki-addon/build.py   # writes plugins/anki/anki-addon/dist/osler-anki.ankiaddon
 ```
 
 In Anki: Tools → Add-ons → Install from file… → pick the `.ankiaddon`,
@@ -41,7 +41,7 @@ restart Anki, then Tools → Osler Anki Setup.
 ## Tests
 
 ```bash
-python3 -m unittest discover -s anki-addon/tests -v
+python3 -m unittest discover -s plugins/anki/anki-addon/tests -v
 ```
 
 Real Anki Desktop/AnkiDroid/AnkiMobile import and update behaviour still

@@ -1,3 +1,6 @@
+import type { AnkiLimits } from "@plugins/anki/src/api";
+
+export type { AnkiLimits } from "@plugins/anki/src/api";
 export interface LocalizedText { en: string; ar: string }
 
 export interface PluginAction {
@@ -167,19 +170,6 @@ export interface PluginInstall {
 
 export interface PluginSource { id: string; url: string; name: string; official: boolean }
 
-export interface AnkiLimits {
-  enabled: boolean;
-  timezone: string;
-  freeDaily: number;
-  freeBatch: number;
-  paidDaily: number;
-  paidBatch: number;
-  batchBytes: number;
-  imageBytes: number;
-  imagesPerCard: number;
-  cardTextBytes: number;
-}
-
 export interface PluginsState {
   ok: boolean;
   enabled: boolean;
@@ -216,88 +206,4 @@ export interface CatalogEntry {
   trust: string;
   manifest: PluginManifest;
   manifestHash: string;
-}
-
-export type AnkiRef =
-  | { kind: "question"; uid: string; path?: string; id: string }
-  | { kind: "flashcard"; uid: string; path?: string; id: string }
-  | { kind: "bank-question"; bankId: string; id: string };
-
-export interface AnkiMediaDescriptor {
-  filename: string;
-  key: string;
-  bytes: number;
-  hash: string;
-  contentType: string;
-  alt?: string;
-}
-
-export interface AnkiNote {
-  identity: string;
-  guidSeed: string;
-  model: "mcq" | "written" | "basic" | "cloze";
-  fields: string[];
-  tags: string[];
-  defaultDeck: string;
-  category: "free" | "paid";
-  title: string;
-  sourceUrl: string;
-  contentHash: string;
-  media: AnkiMediaDescriptor[];
-  bytes: number;
-  clozeOrds?: number[];
-}
-
-export interface AnkiModelDef {
-  id: number;
-  name: string;
-  fields: string[];
-  css: string;
-  templates: Array<{ name: string; qfmt: string; afmt: string }>;
-}
-
-export interface AnkiUsage {
-  day: string;
-  resetAt: number;
-  freeUsed: number;
-  paidUsed: number;
-  freeHeld: number;
-  paidHeld: number;
-  freeRemaining: number;
-  paidRemaining: number;
-}
-
-export interface AnkiPreview {
-  ok: boolean;
-  count: number;
-  freeCount: number;
-  paidCount: number;
-  bytes: number;
-  excluded: Array<{ ref: unknown; reason: string }>;
-  batches: Array<{ refs: AnkiRef[]; freeCount: number; paidCount: number; bytes: number }>;
-  limits: AnkiLimits;
-  usage: AnkiUsage;
-  decks: string[];
-  notesMeta: Array<{
-    identity: string; title: string; model: string; category: string;
-    defaultDeck: string; contentHash: string;
-  }>;
-  refusal?: string | null;
-}
-
-export interface AnkiReservation extends AnkiPreview {
-  reservationId: string;
-  expiresAt: number;
-  notes: AnkiNote[];
-  models: { mcq: AnkiModelDef; written: AnkiModelDef };
-}
-
-export interface AnkiStatus {
-  ok: boolean;
-  pluginsEnabled: boolean;
-  enabled: boolean;
-  installed: boolean;
-  limits: AnkiLimits;
-  usage: AnkiUsage | null;
-  models: { mcq: AnkiModelDef; written: AnkiModelDef };
 }

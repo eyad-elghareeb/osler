@@ -47,7 +47,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { useI18n } from "../i18n-provider";
+import { useI18n } from "@/components/osler/i18n-provider";
 import {
   cardNoteBody,
   cardNoteTitle,

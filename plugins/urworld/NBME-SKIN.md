@@ -10,7 +10,7 @@ finish/review — runs on the UrWorld runner re-skinned with the NBME chrome
 prop on the mounted runner, so the attempt is untouched; like the rest of
 `interfaceMode` it is locked while a timed attempt runs
 (`src/lib/osler/exam-settings.ts`). The block flow in
-`src/lib/osler/qbank/nbme-mode.ts` is **not** activated by the theme: Eyad
+`plugins/urworld/src/nbme-mode.ts` is **not** activated by the theme: Eyad
 asked for a theme, so reveal/block rules stay the session's own.
 
 The standalone reproduction of the reference interface captured in

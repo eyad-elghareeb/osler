@@ -6,7 +6,7 @@
 
 2. **Use named exports only.** Never use `export default`. Import with destructured named imports.
 
-3. **Use `@/` path aliases.** Never use relative imports like `../../components/`. Use `@/components/osler/...`, `@/lib/osler/...`, `@/hooks/...`. Plugin code lives in the top-level `plugins/` folder (one folder per plugin, official and community alike; host runtime in `plugins/_host/`) and is imported as `@plugins/<name>/...` / `@plugins/_host/...` — never nested back under `src/`.
+3. **Use `@/` path aliases.** Never use relative imports like `../../components/`. Use `@/components/osler/...`, `@/lib/osler/...`, `@/hooks/...`. Plugin code lives in the top-level `plugins/` folder (one folder per plugin, official and community alike; host runtime in `plugins/_host/`) and is imported as `@plugins/<name>/...` / `@plugins/_host/...` — never nested back under `src/`. **All** of a plugin's code and page shape/UI — components, styles, tests, scripts, assets, docs, purge declaration — live inside `plugins/<name>/` only; core and `_host/` hold only the universal connection/base (mounting, install checks, connection registries) plus the documented exceptions in `scripts/audit-plugin-boundaries.mjs`, which ratchets every outside mention (`npm run audit:plugin-boundaries`).
 
 4. **Use `cn()` for className merging.** Import from `@/lib/utils`. Never write raw template literal class strings.
 
