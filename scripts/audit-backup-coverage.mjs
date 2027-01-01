@@ -91,8 +91,11 @@ check(
   /const settingsRecords = data\["osler_settings"\]/.test(storage),
   "importData must read osler_settings",
 );
+// getCached answers null for a missing key, so the guard is `!= null`:
+// the old `!== undefined` form read every key as present and the restore
+// imported no settings at all (behaviour pinned in test-sync-delta).
 check(
-  /if \(getCached<unknown>\("settings", key\) !== undefined\) continue;/.test(storage),
+  /if \(getCached<unknown>\("settings", key\) != null\) continue;/.test(storage),
   "the settings restore must not overwrite a value this device already has",
 );
 

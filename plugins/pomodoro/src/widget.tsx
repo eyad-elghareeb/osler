@@ -20,7 +20,8 @@ import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { readLocal, removeLocal, writeLocal } from "@/lib/osler/local";
-import { getPluginsState, HOST_WIDGET_OPEN_EVENT, PLUGINS_CHANGED_EVENT } from "@plugins/_host/api";
+import { ACCOUNT_SCOPE_EVENT, getPluginsState, HOST_WIDGET_OPEN_EVENT, PLUGINS_CHANGED_EVENT } from "@plugins/_host/api";
+import { currentCloudUserId } from "@/lib/osler/cloud/session-store";
 import { useEscapeLayer } from "@/lib/osler/escape-stack";
 import {
   advance, formatClock, idleState, isDragDistance, pause, phaseDurationMs,
@@ -35,25 +36,27 @@ const PLUGIN_ID = "osler.pomodoro";
 const LEGACY_STATE_KEY = "osler-pomodoro-state-v1";
 const LEGACY_POS_KEY = "osler-pomodoro-pos-v1";
 
-function currentUserId(): string | null {
-  try {
-    const raw = readLocal("osler-cloud-session-v1");
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { user?: { id?: string } };
-    return parsed.user?.id ?? null;
-  } catch {
-    return null;
-  }
-}
-
 function stateKey(): string | null {
-  const userId = currentUserId();
+  const userId = currentCloudUserId();
   return userId ? `${LEGACY_STATE_KEY}:${userId}` : null;
 }
 
 function posKey(): string | null {
-  const userId = currentUserId();
+  const userId = currentCloudUserId();
   return userId ? `${LEGACY_POS_KEY}:${userId}` : null;
+}
+
+function loadPos(): { x: number; y: number } | null {
+  try {
+    const key = posKey();
+    const parsed = JSON.parse((key ? readLocal(key) : null) ?? "null") as { x?: number; y?: number } | null;
+    return parsed && typeof parsed.x === "number" && Number.isFinite(parsed.x)
+      && typeof parsed.y === "number" && Number.isFinite(parsed.y)
+      ? { x: parsed.x, y: parsed.y }
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 function writeState(next: PomodoroState): void {
@@ -81,18 +84,7 @@ export function PomodoroWidget() {
   const [state, setState] = React.useState<PomodoroState | null>(null);
   const [expanded, setExpanded] = React.useState(false);
   const [now, setNow] = React.useState(() => Date.now());
-  const [pos, setPos] = React.useState<{ x: number; y: number } | null>(() => {
-    try {
-      const key = posKey();
-      const parsed = JSON.parse((key ? readLocal(key) : null) ?? "null") as { x?: number; y?: number } | null;
-      return parsed && typeof parsed.x === "number" && Number.isFinite(parsed.x)
-        && typeof parsed.y === "number" && Number.isFinite(parsed.y)
-        ? { x: parsed.x, y: parsed.y }
-        : null;
-    } catch {
-      return null;
-    }
-  });
+  const [pos, setPos] = React.useState<{ x: number; y: number } | null>(loadPos);
   const settingsRef = React.useRef<PomodoroSettings | null>(null);
   const dragRef = React.useRef<{ dx: number; dy: number; startX: number; startY: number; moved: boolean; last: { x: number; y: number } | null } | null>(null);
   const suppressClickUntilRef = React.useRef(0);
@@ -104,9 +96,10 @@ export function PomodoroWidget() {
   React.useEffect(() => {
     let cancelled = false;
     const refresh = () => {
+      const accountId = currentCloudUserId();
       getPluginsState()
         .then((plugins) => {
-          if (cancelled) return;
+          if (cancelled || currentCloudUserId() !== accountId) return;
           const install = plugins.installs.find((i) => i.pluginId === PLUGIN_ID && i.effectiveEnabled);
           if (!install) {
             const key = stateKey();
@@ -139,11 +132,23 @@ export function PomodoroWidget() {
         })
         .catch(() => { /* signed out / plugins off: no widget */ });
     };
+    const onAccountScope = () => {
+      // The previous student's timer, settings and position go now;
+      // the new account's own state loads from its scoped keys.
+      settingsRef.current = null;
+      setSettings(null);
+      setState(null);
+      setExpanded(false);
+      setPos(loadPos());
+      refresh();
+    };
     refresh();
     window.addEventListener(PLUGINS_CHANGED_EVENT, refresh);
+    window.addEventListener(ACCOUNT_SCOPE_EVENT, onAccountScope);
     return () => {
       cancelled = true;
       window.removeEventListener(PLUGINS_CHANGED_EVENT, refresh);
+      window.removeEventListener(ACCOUNT_SCOPE_EVENT, onAccountScope);
     };
   }, []);
 

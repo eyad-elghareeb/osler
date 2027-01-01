@@ -271,6 +271,7 @@ export {
   sessionNeedsRefresh,
   readStoredCloudSession,
   readCloudSession,
+  currentCloudUserId,
   saveCloudSession,
   readRefreshToken,
   clearCloudSession,

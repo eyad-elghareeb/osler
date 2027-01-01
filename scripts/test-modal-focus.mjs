@@ -88,6 +88,40 @@ for (const needle of ["useModalFocus<HTMLDivElement>(!!viewer)", 'if (e.key !== 
 const walkthrough = readFileSync(join(ROOT, "src/components/osler/walkthrough/spotlight-walkthrough.tsx"), "utf8");
 if (!/aria-modal="false"/.test(walkthrough)) failures.push("the walkthrough must declare itself non-modal");
 
+// The tour dim is click-through, so a first-run student can enter a timed
+// OSCE room or a flashcard study session mid-tour; the guide card then sits
+// over the session (and the OSCE clock runs). Entering either session must
+// end an open tour, and only an open one — a deep-linked session must not
+// consume the hub tour unseen.
+for (const [label, file, needles] of [
+  ["osce", "src/components/osler/osce-studio/index.tsx", [
+    "endWalkthroughOnSessionEntry",
+    'markWalkthroughCompleted("osce")',
+    'if (phase === "conversation") onSessionEntry?.();',
+    "if (!walkthroughOpenRef.current) return;",
+  ]],
+  ["flashcards", "src/components/osler/flashcard-studio/index.tsx", [
+    "endWalkthroughOnSessionEntry",
+    'markWalkthroughCompleted("flashcards")',
+    'if (mode === "study") onSessionEntry?.();',
+    "if (!walkthroughOpenRef.current) return;",
+  ]],
+]) {
+  const src = readFileSync(join(ROOT, file), "utf8");
+  for (const needle of needles) {
+    if (!src.includes(needle)) failures.push(`the ${label} tour must end on session entry: lost \`${needle}\``);
+  }
+}
+
+// Dialog/sheet close buttons are icon-only; at the 16px icon size they fall
+// under the 24px minimum target. The hit area is size-6, icon unchanged.
+for (const file of ["src/components/ui/dialog.tsx", "src/components/ui/sheet.tsx"]) {
+  const src = readFileSync(join(ROOT, file), "utf8");
+  if (!/absolute top-3 end-3 flex size-6 items-center justify-center/.test(src)) {
+    failures.push(`${file} close button must keep a 24px hit area (size-6)`);
+  }
+}
+
 if (failures.length) {
   console.error(`\ntest:modal-focus — FAILED (${failures.length})\n`);
   for (const f of failures) console.error(`  - ${f}`);

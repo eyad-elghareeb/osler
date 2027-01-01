@@ -10,7 +10,7 @@
  */
 
 import * as React from "react";
-import { getPluginsState, HOST_WIDGET_OPEN_EVENT, PLUGINS_CHANGED_EVENT, runPluginAction } from "./api";
+import { ACCOUNT_SCOPE_EVENT, getPluginsState, HOST_WIDGET_OPEN_EVENT, PLUGINS_CHANGED_EVENT, runPluginAction } from "./api";
 import type {
   PluginAction, PluginDashboardCard, PluginNavigationPage, PluginQuizTheme,
   PluginSearchItem, PluginsState,
@@ -41,7 +41,6 @@ let inflight: Promise<PluginSurfaces> | null = null;
  *  (e.g. under the previous account) can never repopulate the cache. */
 let generation = 0;
 const SURFACES_TTL_MS = 60_000;
-export const ACCOUNT_SCOPE_EVENT = "osler-account-scope-changed";
 
 function fromState(state: PluginsState): PluginSurfaces {
   if (!state.enabled) return { ...EMPTY, enabledPluginIds: [] };
@@ -170,6 +169,22 @@ export interface SurfaceConfirmInfo {
   actionId: string;
   action?: PluginAction;
   selection?: string;
+  /** Destination host(s) the confirmation must name: the link target's
+   *  host, or the declared domains a webhook action contacts. */
+  host?: string;
+}
+
+/** The host a confirmation names for this action, or undefined. */
+export function surfaceActionHost(action: PluginAction | undefined): string | undefined {
+  if (!action) return undefined;
+  if (action.kind === "link" && action.target) {
+    try { return new URL(action.target).host; } catch { return undefined; }
+  }
+  if ((action.kind === "webhook" || action.target === "google-translate")
+    && action.networkDomains?.length) {
+    return action.networkDomains.join(", ");
+  }
+  return undefined;
 }
 
 /**
@@ -191,10 +206,23 @@ export async function runSurfaceAction(
     confirmAction?: (info: SurfaceConfirmInfo) => Promise<boolean>;
   },
 ): Promise<SurfaceRunResult> {
-  const known = cache?.actions.find((a) => a.pluginId === pluginId && a.id === actionId);
+  // Resolve the action from a fresh-enough surfaces read first: the
+  // confirm decision (and the host it names) must not depend on
+  // whether this surface happened to populate the cache.
+  let known = cache?.actions.find((a) => a.pluginId === pluginId && a.id === actionId);
+  if (!known) {
+    const surfaces = await loadPluginSurfaces();
+    known = surfaces.actions.find((a) => a.pluginId === pluginId && a.id === actionId);
+  }
+  // Link and webhook actions always confirm, on every surface (search
+  // included): they leave Osler or contact a third party. An action
+  // the host cannot attribute confirms too — never run it blind.
   const needsConfirm = !!options.selection
-    || known?.destructive === true
-    || known?.kind === "progress";
+    || !known
+    || known.destructive === true
+    || known.kind === "progress"
+    || known.kind === "link"
+    || known.kind === "webhook";
   let confirm = options.confirm === true;
   if (needsConfirm && !confirm) {
     if (!options.confirmAction) {
@@ -202,6 +230,7 @@ export async function runSurfaceAction(
     }
     confirm = await options.confirmAction({
       pluginId, actionId, action: known, selection: options.selection,
+      host: surfaceActionHost(known),
     });
     if (!confirm) throw new PluginActionNeedsConfirmError(pluginId, actionId, known);
   }

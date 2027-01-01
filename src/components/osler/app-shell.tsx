@@ -571,13 +571,13 @@ export function AppShell({ children }: AppShellProps) {
           const { pluginId, actionId } = r.payload;
           const result = await runSurfaceAction(pluginId, actionId, {
             surface: "search",
-            // Destructive/progress search actions confirm explicitly,
-            // naming the plugin (and destination host) — never derived
+            // Link/webhook/destructive/progress search actions confirm
+            // explicitly (runSurfaceAction decides), naming the plugin
+            // and the destination host it resolved — never derived
             // from the manifest's own flags.
-            confirmAction: async ({ action }) => {
+            confirmAction: async ({ action, host }) => {
               const plugin = pluginText(action?.pluginName, lang) || pluginId;
               const label = pluginText(action?.label, lang) || actionId;
-              const host = action?.networkDomains?.[0];
               return window.confirm(host
                 ? t("plugins.confirmRunActionHost", { plugin, action: label, host })
                 : t("plugins.confirmRunAction", { plugin, action: label }));

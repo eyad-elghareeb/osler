@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { useEscapeLayer } from "@/lib/osler/escape-stack";
-import { getPluginsState, HOST_WIDGET_OPEN_EVENT } from "@plugins/_host/api";
+import { ACCOUNT_SCOPE_EVENT, getPluginsState, HOST_WIDGET_OPEN_EVENT } from "@plugins/_host/api";
 import {
   GOOGLE_TRANSLATE_PLUGIN_ID, googleTargetFor, googleTranslate,
 } from "@plugins/google-translate/src/translate";
@@ -65,6 +65,9 @@ export function GoogleTranslatePanel() {
             if (!install) { close(); return; }
             fixed = typeof install.settings.target === "string" ? install.settings.target : undefined;
           } catch { /* fall through to auto direction */ }
+          // Closed (or the account switched) while reading settings:
+          // the selection must not leave the device now.
+          if (controller.signal.aborted || abortRef.current !== controller) return;
           const targetLang = fixed === "ar" || fixed === "en" ? fixed : googleTargetFor(selection);
           const text = await googleTranslate(selection, targetLang, controller.signal);
           if (abortRef.current === controller) setPanel({ loading: false, text, error: false });
@@ -76,7 +79,13 @@ export function GoogleTranslatePanel() {
       })();
     };
     window.addEventListener(HOST_WIDGET_OPEN_EVENT, onOpen);
-    return () => window.removeEventListener(HOST_WIDGET_OPEN_EVENT, onOpen);
+    // The selection and its translation belong to the account that
+    // confirmed sending them; an account switch closes the panel.
+    window.addEventListener(ACCOUNT_SCOPE_EVENT, close);
+    return () => {
+      window.removeEventListener(HOST_WIDGET_OPEN_EVENT, onOpen);
+      window.removeEventListener(ACCOUNT_SCOPE_EVENT, close);
+    };
   }, [close]);
 
   if (!panel) return null;

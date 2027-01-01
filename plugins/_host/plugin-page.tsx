@@ -15,7 +15,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { useOslerRouter } from "@/lib/osler/navigation";
-import { getPluginsState } from "@plugins/_host/api";
+import { ACCOUNT_SCOPE_EVENT, getPluginsState } from "@plugins/_host/api";
+import { currentCloudUserId } from "@/lib/osler/cloud/session-store";
 import { localizedText } from "@plugins/_host/surfaces";
 import type { PluginPage as PluginPageData } from "@plugins/_host/types";
 import { haptic } from "@/lib/osler/native";
@@ -334,6 +335,12 @@ export function PluginPageView() {
   const [loaded, setLoaded] = React.useState(false);
   const [loadError, setLoadError] = React.useState(false);
   const [retrySeq, setRetrySeq] = React.useState(0);
+  const [accountId, setAccountId] = React.useState<string | null>(() => currentCloudUserId());
+  React.useEffect(() => {
+    const onAccountScope = () => setAccountId(currentCloudUserId());
+    window.addEventListener(ACCOUNT_SCOPE_EVENT, onAccountScope);
+    return () => window.removeEventListener(ACCOUNT_SCOPE_EVENT, onAccountScope);
+  }, []);
 
   React.useEffect(() => {
     let alive = true;
@@ -345,7 +352,7 @@ export function PluginPageView() {
     setLoadError(false);
     void getPluginsState()
       .then((state) => {
-        if (!alive) return;
+        if (!alive || currentCloudUserId() !== accountId) return;
         const install = state.installs.find(
           (i) => i.pluginId === pluginId && i.effectiveEnabled,
         );
@@ -356,7 +363,7 @@ export function PluginPageView() {
       .catch(() => { if (alive) { setPage(null); setLoadError(true); } })
       .finally(() => { if (alive) setLoaded(true); });
     return () => { alive = false; };
-  }, [pluginId, pageId, lang, retrySeq]);
+  }, [pluginId, pageId, lang, retrySeq, accountId]);
 
   // The scientific calculator's page is the calculator body itself,
   // not declarative blocks (host surface, like Excalidraw in Notes) —

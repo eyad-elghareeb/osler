@@ -482,7 +482,7 @@ export function FlashcardSessionDialog({
                       type="button"
                       onClick={() => { haptic("selection"); setOrder("deck"); }}
                       className={cn(
-                        "flex flex-1 items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none",
+                        "flex flex-1 items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40",
                         order === "deck" ? "bg-primary/10 text-primary-bright" : "text-muted-foreground hover:text-foreground",
                       )}
                     >
@@ -493,7 +493,7 @@ export function FlashcardSessionDialog({
                       type="button"
                       onClick={() => { haptic("selection"); setOrder("random"); }}
                       className={cn(
-                        "flex flex-1 items-center justify-center gap-1.5 border-s border-border px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none",
+                        "flex flex-1 items-center justify-center gap-1.5 border-s border-border px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40",
                         order === "random" ? "bg-primary/10 text-primary-bright" : "text-muted-foreground hover:text-foreground",
                       )}
                     >

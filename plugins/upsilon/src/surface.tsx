@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { useOslerRouter } from "@/lib/osler/navigation";
+import { ACCOUNT_SCOPE_EVENT } from "@plugins/_host/api";
 import {
   buildSimulatorDocument, loadSimulatorPackage,
   type SimulatorPackage, type UpsilonSettings,
@@ -42,6 +43,17 @@ export function UpsilonSurface({
   const loadsRef = React.useRef(0);
   const settingsRef = React.useRef(settings);
   settingsRef.current = settings;
+
+  // Account switch: drop the previous student's package and re-read
+  // (the stored copy is account-bound, so another account gets none).
+  React.useEffect(() => {
+    const onAccountScope = () => {
+      setPkg(null);
+      setRetrySeq((n) => n + 1);
+    };
+    window.addEventListener(ACCOUNT_SCOPE_EVENT, onAccountScope);
+    return () => window.removeEventListener(ACCOUNT_SCOPE_EVENT, onAccountScope);
+  }, []);
 
   React.useEffect(() => {
     let alive = true;

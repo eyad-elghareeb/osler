@@ -169,6 +169,17 @@ export function readCloudSession(): CloudSession | null {
 }
 
 /**
+ * The signed-in account id for THIS tab, or null. The access session
+ * lives in per-tab `sessionStorage` (see above) — reading the same key
+ * from `localStorage` finds only a removed legacy mirror, so account
+ * binding must go through here, never a raw storage read. Expired or
+ * absent sessions read as signed out.
+ */
+export function currentCloudUserId(): string | null {
+  return readCloudSession()?.user.id ?? null;
+}
+
+/**
  * Save the access bearer in this tab's `sessionStorage`. The opaque refresh
  * token remains shared in `localStorage` so another tab or browser restart
  * can mint a fresh per-tab session.

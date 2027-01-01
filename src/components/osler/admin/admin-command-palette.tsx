@@ -222,7 +222,7 @@ export function AdminCommandPalette({
         }}
       >
         <DialogTitle className="sr-only">{t("admin.search.title")}</DialogTitle>
-        <div className="flex items-center gap-2 border-b border-border px-3">
+        <div className="flex items-center gap-2 border-b border-border px-3 transition-colors focus-within:border-primary">
           <SearchIcon className="size-4 text-muted-foreground shrink-0" />
           <input
             ref={inputRef}
@@ -234,7 +234,7 @@ export function AdminCommandPalette({
             autoCorrect="off"
             autoCapitalize="off"
             spellCheck={false}
-            className="flex-1 bg-transparent outline-none placeholder:text-muted-foreground text-sm h-11 min-w-0"
+            className="flex-1 bg-transparent outline-none focus-visible:outline-none placeholder:text-muted-foreground text-sm h-11 min-w-0"
           />
           <kbd className="text-2xs px-1.5 py-0.5 rounded-xs border border-border text-muted-foreground shrink-0 hidden sm:inline-block">
             ESC
