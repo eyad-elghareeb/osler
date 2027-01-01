@@ -1990,9 +1990,7 @@ impl Calc {
             self.before_fraction = None;
             self.before_fraction_den = false;
             if let Some(slot) = template_slots(&self.expr).into_iter().find(|s| {
-                s.kind == SlotKind::FracNum
-                    && s.outer_start == 0
-                    && s.outer_end == self.expr.len()
+                s.kind == SlotKind::FracNum && s.outer_start == 0
             }) {
                 if let Some(op) = slot.op {
                     self.expr.remove(op);
@@ -2000,6 +1998,16 @@ impl Calc {
                     self.hist_pos = None;
                     return;
                 }
+            }
+            // DEL at the very start deletes the first token
+            // (black-box: `123` ▶ DEL is `23`, `sin(30` ▶ DEL
+            // is `30`, `1×10^3` ▶ DEL is `×10^3`).
+            if !self.expr.is_empty() {
+                let len = self.token_at(0).unwrap_or_else(|| {
+                    self.expr.chars().next().unwrap().len_utf8()
+                });
+                self.expr.replace_range(0..len, "");
+                self.hist_pos = None;
             }
             self.exited.clear();
             return;
@@ -2308,6 +2316,17 @@ impl Calc {
                     self.exited.clear();
                     return;
                 }
+                // Exited a grouped fraction that fills an
+                // unclosed argument (`sin({1/2}`): ▶ wraps to
+                // the start, like the plain argument end.
+                if self.expr[self.cursor..].starts_with(GROUP_CLOSE)
+                    && self.cursor + GROUP_CLOSE.len_utf8() == self.expr.len()
+                {
+                    self.exited.clear();
+                    self.cursor = 0;
+                    self.before_fraction = self.leading_fraction();
+                    return;
+                }
                 if let Some(slot) = self.slots_at_cursor().into_iter().find(|s| {
                     s.end == self.cursor && !self.exited.contains(s)
                 }) {
@@ -2333,7 +2352,20 @@ impl Calc {
                         }
                         SlotKind::Arg | SlotKind::RootBody => {
                             self.exited.clear();
-                            self.exit_delimited_box(&slot);
+                            if slot.kind == SlotKind::Arg
+                                && slot.close.is_none()
+                                && self.cursor == self.expr.len()
+                                && !slot.op.is_some_and(|op| self.expr[..op].ends_with(']') || self.expr[..op].ends_with("Abs"))
+                            {
+                                // ▶ at the end of an unclosed
+                                // argument wraps to the start
+                                // (black-box `sin(30` ▶ `4` is
+                                // `4sin(30`); no `)` is appended.
+                                self.cursor = 0;
+                                self.before_fraction = self.leading_fraction();
+                            } else {
+                                self.exit_delimited_box(&slot);
+                            }
                             return;
                         }
                         SlotKind::LogBase => {
@@ -2421,6 +2453,22 @@ impl Calc {
                                 || self.expr[self.cursor..].starts_with(GROUP_CLOSE))
                         {
                             self.cursor += 1;
+                        } else if slot.kind == SlotKind::Exponent
+                            && self.cursor == self.expr.len()
+                            && self.expr[..slot.start]
+                                .trim_end_matches(GROUP_OPEN)
+                                .ends_with("\u{d7}10^")
+                        {
+                            // ▶ out of a trailing ×10^ exponent
+                            // wraps straight to the start of the
+                            // expression (black-box: `1×10^3` ▶
+                            // then `4` is `41×10^3`, ▶ DEL is
+                            // `×10^3`); a plain power/fraction
+                            // exit lands outside the template and
+                            // needs a second ▶ to wrap.
+                            self.exited.clear();
+                            self.cursor = 0;
+                            self.before_fraction = self.leading_fraction();
                         } else {
                             self.exited.push(slot);
                         }
@@ -2461,6 +2509,17 @@ impl Calc {
                             })
                         {
                             self.cursor += 1;
+                        } else if slot.kind == SlotKind::Arg
+                            && slot.close.is_none()
+                            && self.cursor == self.expr.len()
+                            && !slot.op.is_some_and(|op| self.expr[..op].ends_with(']') || self.expr[..op].ends_with("Abs"))
+                        {
+                            // Unclosed argument at the end:
+                            // ▶ wraps to the start, appending
+                            // no `)` (black-box, see above).
+                            self.exited.clear();
+                            self.cursor = 0;
+                            self.before_fraction = self.leading_fraction();
                         } else {
                             self.exit_delimited_box(&slot);
                         }
@@ -2937,6 +2996,20 @@ impl Calc {
     }
 
     fn equals_once(&mut self, approx: bool) {
+        // A lone open function (or paren) on `=` applies to
+        // Ans, and the entry line shows it (black-box:
+        // `sin(` `=` is `sin(Ans)`, `(` `=` is `(Ans)`;
+        // `1+sin(` and `GCD(` stay Syntax ERROR).
+        if matches!(self.expr.as_str(),
+            "(" | "sin(" | "cos(" | "tan(" | "sin\u{207b}\u{b9}("
+            | "cos\u{207b}\u{b9}(" | "tan\u{207b}\u{b9}("
+            | "sinh(" | "cosh(" | "tanh(" | "sinh\u{207b}\u{b9}("
+            | "cosh\u{207b}\u{b9}(" | "tanh\u{207b}\u{b9}("
+            | "log(" | "ln(")
+        {
+            self.expr.push_str("Ans");
+            self.cursor = self.expr.len();
+        }
         // Distr P(/Q(/R( with an empty argument evaluates
         // Ans, and the entry line shows P(Ans) (black-box).
         if self.mode == Mode::Stat {
@@ -10361,8 +10434,8 @@ mod editor_tests {
         assert_eq!(c.result_text(), "10");
 
         let mut c = Calc::new();
-        press(&mut c, &[52, d(3), d(0), RIGHT]); // sin(30 ▶
-        assert_eq!(c.expr, "sin(30)");
+        press(&mut c, &[52, d(3), d(0), RIGHT]); // sin(30 ▶ wraps
+        assert_eq!((c.expr.as_str(), c.cursor), ("sin(30", 0));
 
         // log base box -> argument box materialises `](`.
         let mut c = Calc::new();
@@ -10372,7 +10445,7 @@ mod editor_tests {
         assert_eq!(c.cursor, 6);
         press(&mut c, &[DOWN]); // base -> argument start
         assert_eq!(c.cursor, 8);
-        press(&mut c, &[RIGHT, RIGHT, EQ]); // past 8, out of the box
+        press(&mut c, &[RIGHT, RIGHT, EQ]); // past 8, wrap, = auto-closes
         assert_eq!(c.expr, "log_[2](8)");
         assert_eq!(c.result_text(), "3");
     }
@@ -10535,13 +10608,13 @@ mod editor_tests {
 
     #[test]
     fn nested_box_exit_leaves_outer_box_next() {
-        // sin(1/2: ▶ exits the fraction, ▶ again leaves the
-        // argument and appends its `)`.
+        // sin(1/2: ▶ exits the fraction, ▶ again wraps to
+        // the start (unclosed argument, black-box).
         let mut c = Calc::new();
         press(&mut c, &[52, d(1), FRAC, d(2), RIGHT]);
         assert_eq!(c.exited.len(), 1);
         press(&mut c, &[RIGHT]);
-        assert_eq!((c.expr.as_str(), c.exited.len()), ("sin(1/2)", 0));
+        assert_eq!((c.expr.as_str(), c.cursor, c.exited.len()), ("sin(1/2", 0, 0)); // unclosed arg: wraps
         // √(1/2 likewise; log_[1/2 ▶ ▶ enters the argument box.
         let mut c = Calc::new();
         press(&mut c, &[21, d(1), FRAC, d(2), RIGHT, RIGHT]);

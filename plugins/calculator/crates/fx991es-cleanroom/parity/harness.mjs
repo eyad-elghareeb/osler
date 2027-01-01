@@ -115,7 +115,7 @@ function toggles(frames) {
 }
 
 function shippedAsset(prefix) {
-  const dir = join(REPO, "public/assets/calculator");
+  const dir = join(REPO, "assets");
   const name = readdirSync(dir).find((f) => f.startsWith(prefix) && f.endsWith(".wasm"));
   if (!name) throw new Error(`no ${prefix}*.wasm under ${dir}`);
   return join(dir, name);

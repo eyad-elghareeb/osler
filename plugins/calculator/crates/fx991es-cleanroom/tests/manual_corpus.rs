@@ -382,8 +382,11 @@ const CASES: &[(&str, &str, &str)] = &[
     ("ans exact continuation", "frac 1 down 3 right = + 1 =", "4/3"),
     ("ans exact square", "frac 1 down 3 right = sq =", "1/9"),
     ("sto C recall", "7 S:RCL C AC RCL C", "7"),
-    ("x10 exit op", "1 EXP 3 right + 1 =", "1001"),
-    ("x10 exit type", "1 EXP 3 right 3 =", "3000"),
+    ("x10 exit op", "1 EXP 3 right + 1 =", "11000"), // right wraps to start: +11x10^3
+    ("x10 exit type", "1 EXP 3 right 3 =", "31000"), // right wraps to start: 31x10^3
+    ("del at start", "1 2 3 right DEL =", "23"),
+    ("empty sin ans", "5 = AC sin =", "0.08715574275"),
+    ("empty paren ans", "5 = AC ( =", "5"),
     ("recurring 1/6", "1 frac 6 = SD", "0.1‾6"),
     ("recurring 1/9", "1 frac 9 = SD", "0.‾1"),
     ("recurring neg", "NEG 1 frac 7 = SD", "-0.‾142857"),

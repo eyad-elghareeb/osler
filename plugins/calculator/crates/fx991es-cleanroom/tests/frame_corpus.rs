@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 const CORPUS: &str = include_str!("frame_corpus.txt");
 
 // Ratchet baseline (see PARITY.md). Update with measured numbers.
-const MIN_EXACT: usize = 1001;
+const MIN_EXACT: usize = 1018;
 const MAX_TOTAL_DOT_DIFF: u32 = 0;
 
 fn b64(s: &str) -> [u8; 512] {
@@ -95,7 +95,7 @@ fn diff_dots(a: &[u8; 512], b: &[u8; 512]) -> Vec<(usize, usize)> {
 fn frame_corpus_ratchet() {
     let report = std::env::var_os("FRAME_REPORT").is_some();
     let cases = cases();
-    assert_eq!(cases.len(), 1001);
+    assert_eq!(cases.len(), 1018);
     let mut groups: BTreeMap<&str, (usize, usize, u32, usize)> = BTreeMap::new();
     let mut rows = [0u32; 32];
     let mut worst: Vec<(u32, String, String, String)> = Vec::new();

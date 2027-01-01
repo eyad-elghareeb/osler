@@ -388,5 +388,30 @@ for (const [id, tail] of [["left3", "left left left"], ["del", "DEL"],
   add(3, "render", `gen-wide-${id}`,
     `1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 ${tail}`, "generated wide scroll walk");
 
+/* ── Round 4: settled diffs closed 2027-01-01 ─────────────────── */
+// x10 exponent exit wraps to the start; DEL at the start deletes
+// the first token; an unclosed argument end wraps; a lone open
+// function applies to Ans; Abs/10^ following-token spacing; DMS
+// entry marks; pi-coefficient result face.
+for (const [id, keys, note] of [
+  ["x10-wrap-type", "1 EXP 3 right right 4", "second right steps past mantissa"],
+  ["x10-empty-mantissa", "EXP 3", "empty mantissa spacing"],
+  ["del-start-plain", "1 2 3 right DEL", "DEL at start deletes first token"],
+  ["del-start-sin", "sin 3 0 right DEL", "DEL at start deletes sin( token"],
+  ["del-start-paren", "( 1 + 2 right DEL", "DEL at start deletes paren"],
+  ["del-start-frac-tail", "frac 1 down 2 right + 3 right DEL", "leading fraction unwraps"],
+  ["arg-wrap-type", "sin 3 0 right 4", "unclosed argument wraps"],
+  ["arg-wrap-grouped-frac", "sin frac 1 down 2 right right 4", "grouped fraction in argument wraps"],
+  ["empty-sin-ans", "5 = AC sin =", "lone sin( applies to Ans"],
+  ["empty-paren-ans", "5 = AC ( =", "lone paren applies to Ans"],
+  ["empty-cos-ans", "cos =", "lone cos( applies to Ans"],
+  ["empty-sinh-ans", "hyp 1 =", "lone sinh( applies to Ans"],
+  ["dms-entry-marks", "1 deg 2 deg 3 deg", "DMS entry ring marks"],
+  ["pi-coeff-sixth", "S:MODE 4 S:EXP / 6 =", "pi coefficient result face"],
+  ["pi-coeff-three-half", "S:MODE 4 3 S:EXP / 2 =", "pi coefficient result face"],
+  ["pi-coeff-negative", "NEG S:EXP / 2 =", "negative pi coefficient face"],
+  ["pow10-following-digit", "S:log 3 right 4", "digit after 10^ box spacing"],
+]) add(4, "settled", `settled-${id}`, keys, note);
+
 console.log("# round\ttopic\tid\tkeys\tnote");
 console.log(rows.join("\n"));

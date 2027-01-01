@@ -391,3 +391,20 @@
 3	render	gen-wide-left3	1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 left left left	generated wide scroll walk
 3	render	gen-wide-del	1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 DEL	generated wide scroll walk
 3	render	gen-wide-home	1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 left left left left left left left left left left left left	generated wide scroll walk
+4	settled	settled-x10-wrap-type	1 EXP 3 right right 4	second right steps past mantissa
+4	settled	settled-x10-empty-mantissa	EXP 3	empty mantissa spacing
+4	settled	settled-del-start-plain	1 2 3 right DEL	DEL at start deletes first token
+4	settled	settled-del-start-sin	sin 3 0 right DEL	DEL at start deletes sin( token
+4	settled	settled-del-start-paren	( 1 + 2 right DEL	DEL at start deletes paren
+4	settled	settled-del-start-frac-tail	frac 1 down 2 right + 3 right DEL	leading fraction unwraps
+4	settled	settled-arg-wrap-type	sin 3 0 right 4	unclosed argument wraps
+4	settled	settled-arg-wrap-grouped-frac	sin frac 1 down 2 right right 4	grouped fraction in argument wraps
+4	settled	settled-empty-sin-ans	5 = AC sin =	lone sin( applies to Ans
+4	settled	settled-empty-paren-ans	5 = AC ( =	lone paren applies to Ans
+4	settled	settled-empty-cos-ans	cos =	lone cos( applies to Ans
+4	settled	settled-empty-sinh-ans	hyp 1 =	lone sinh( applies to Ans
+4	settled	settled-dms-entry-marks	1 deg 2 deg 3 deg	DMS entry ring marks
+4	settled	settled-pi-coeff-sixth	S:MODE 4 S:EXP / 6 =	pi coefficient result face
+4	settled	settled-pi-coeff-three-half	S:MODE 4 3 S:EXP / 2 =	pi coefficient result face
+4	settled	settled-pi-coeff-negative	NEG S:EXP / 2 =	negative pi coefficient face
+4	settled	settled-pow10-following-digit	S:log 3 right 4	digit after 10^ box spacing

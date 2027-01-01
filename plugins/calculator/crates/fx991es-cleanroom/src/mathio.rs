@@ -1248,6 +1248,25 @@ fn parse_exact_recurring(s: &str, recurring_truncated: bool) -> Option<Ast> {
             let num_text = s[..i].strip_prefix('(')
                 .and_then(|t| t.strip_suffix(')'))
                 .unwrap_or(&s[..i]);
+            // A pi coefficient result draws as the coefficient
+            // fraction followed by a full-size pi (`1/2` + pi,
+            // black-box asin(1) in Rad), not pi in the numerator.
+            if let Some(coeff) = num_text.strip_suffix('\u{3c0}') {
+                if coeff.chars().all(|c| c.is_ascii_digit())
+                    && s[i + 1..].chars().all(|c| c.is_ascii_digit())
+                    && !s[i + 1..].is_empty()
+                {
+                    let coeff = if coeff.is_empty() { "1" } else { coeff };
+                    return Some(row(vec![
+                        Ast::Frac {
+                            num: Box::new(parse_expr(coeff)?),
+                            den: Box::new(parse_expr(&s[i + 1..])?),
+                            ops: vec![i],
+                        },
+                        Ast::Text("\u{3c0}".into(), (i, s.len())),
+                    ]));
+                }
+            }
             let num = parse_expr(num_text)?;
             let den = parse_expr(&s[i + 1..])?;
             Some(Ast::Frac {
@@ -1624,7 +1643,18 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             for (i, item) in items.iter().enumerate() {
                 let child = layout(item, size, sci_result);
                 // Function name hugs its parenthesis: `sin(`, not `sin (`.
-                let gap = if i == 0 { 0 } else { 1 };
+                // A following token sits two dots further right
+                // after an Abs template and one after a 10^/e^
+                // box (black-box Abs(-3)3 / 10^3 4 faces).
+                let gap = if i == 0 {
+                    0
+                } else if matches!(children.last().map(|(c, _)| &c.node), Some(LNode::Abs { .. })) {
+                    3
+                } else if matches!(children.last().map(|(c, _)| &c.node), Some(LNode::PowBox { .. })) {
+                    2
+                } else {
+                    1
+                };
                 w += gap + child.w;
                 axis = axis.max(child.axis);
                 below = below.max(child.h - child.axis - 1);
@@ -1762,8 +1792,11 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             // nested power (h=8) four. Measured black-box
             // (8^(2/3), 2^2^2^2).
             let shift = (exp.h - 4).max(2);
+            // The superscript after an Abs base sits two dots
+            // further right, like a following row token.
+            let exp_gap = if matches!(base.node, LNode::Abs { .. }) { 4 } else { 2 };
             Layout {
-                w: base.w + 2 + exp.w,
+                w: base.w + exp_gap + exp.w,
                 h: (shift + base.h).max(exp.h),
                 axis: shift + base.axis,
                 node: LNode::Sup {
@@ -1859,7 +1892,9 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             // entry exponent digits are full size.
             let exp = layout(exp_ast, if sci_result { Size::Small } else { size }, sci_result);
             Layout {
-                w: mantissa.w + 13 + exp.w,
+                // An empty mantissa (`×10^3` after DEL at the
+                // start) takes no leading gap (black-box).
+                w: mantissa.w + if mantissa.w == 0 { 12 } else { 13 } + exp.w,
                 h: mantissa.h.max(exp.h),
                 axis: mantissa.axis,
                 node: LNode::Sci {
@@ -1884,7 +1919,10 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
             Layout {
                 w: body.w + 10,
                 h: 11,
-                axis: 6,
+                // Axis 5: a following token's top aligns with
+                // the body top inside the bars (black-box
+                // Abs(-3)3 / Abs(-3)+1 faces).
+                axis: 5,
                 node: LNode::Abs { body: Box::new(body), open: *open, close: *close },
             }
         }
@@ -2054,6 +2092,9 @@ fn draw(
     cursor_before: Option<(usize, i32, bool)>,
     cursor_rect: &mut Option<Rect>,
     blink_inverted: bool,
+    // Entry line (vs result line): DMS marks draw as one
+    // 4x4 ring there; the result line distinguishes them.
+    entry: bool,
 ) {
     match &lay.node {
         LNode::Text(text, size, span) => {
@@ -2242,7 +2283,14 @@ fn draw(
                     Size::Full => {
                         // Function-name i is plain; the imaginary
                         // unit is the italic shape in glyph9.
-                        let bits9 = if c == 'e' && text == "e" && span.1 - span.0 == 1 {
+                        let bits9 = if entry && matches!(c, '\u{b0}' | '\u{2032}' | '\u{2033}')
+                            && text.chars().count() == 1
+                        {
+                            // Entry DMS marks all draw as the
+                            // same 4x4 ring (black-box); the
+                            // result line distinguishes ° ′ ″.
+                            [30, 18, 18, 30, 0, 0, 0, 0, 0]
+                        } else if c == 'e' && text == "e" && span.1 - span.0 == 1 {
                             // The constant e is italic; letter e is plain.
                             [0, 0, 6, 9, 26, 28, 24, 25, 14]
                         } else if c == 'i'
@@ -2298,7 +2346,7 @@ fn draw(
                     cursor,
                     cursor_exited,
                     cursor_before,
-                    cursor_rect, blink_inverted
+                    cursor_rect, blink_inverted, entry
                 );
                 cx += child.w;
             }
@@ -2321,7 +2369,7 @@ fn draw(
             for bx in x..x + lay.w {
                 plot(screen, bx, bar_y, false);
             }
-            draw(num, screen, x + (lay.w - num.w) / 2, y, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
+            draw(num, screen, x + (lay.w - num.w) / 2, y, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
             draw(
                 den,
                 screen,
@@ -2330,7 +2378,7 @@ fn draw(
                 cursor,
                 cursor_exited,
                 cursor_before,
-                cursor_rect, blink_inverted
+                cursor_rect, blink_inverted, entry
             );
             if let Some(cur) = cursor {
                 if ops.contains(&cur) {
@@ -2350,7 +2398,7 @@ fn draw(
                 cursor,
                 cursor_exited,
                 cursor_before,
-                cursor_rect, blink_inverted
+                cursor_rect, blink_inverted, entry
             );
             draw(
                 frac,
@@ -2360,7 +2408,7 @@ fn draw(
                 cursor,
                 cursor_exited,
                 cursor_before,
-                cursor_rect, blink_inverted
+                cursor_rect, blink_inverted, entry
             );
         }
         LNode::Root {
@@ -2382,9 +2430,9 @@ fn draw(
                 plot(screen, x + 4, y + 10, false);
                 plot(screen, x + 5, y + 11, false);
                 if let Some(index) = index {
-                    draw(index, screen, x + 1, y, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
+                    draw(index, screen, x + 1, y, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
                 }
-                draw(body, screen, x + 9, y + 4, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
+                draw(body, screen, x + 9, y + 4, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
                 if let Some(cur) = cursor {
                     if cur == *op {
                         claim_cursor(cursor_rect, (x, y, *sign_w, lay.h));
@@ -2408,9 +2456,9 @@ fn draw(
             line(screen, vertex_x, y + drop + 1, vertex_x, bottom);
             line(screen, x, bottom - 2, vertex_x, bottom);
             if let Some(index) = index {
-                draw(index, screen, x, y, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
+                draw(index, screen, x, y, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
             }
-            draw(body, screen, x + sign_w - 1, y + 2, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
+            draw(body, screen, x + sign_w - 1, y + 2, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
             if let Some(cur) = cursor {
                 if cur == *op {
                     claim_cursor(cursor_rect, (x, y, *sign_w, lay.h));
@@ -2445,10 +2493,10 @@ fn draw(
             } else {
                 cursor
             };
-            draw(base, screen, x, y + shift, base_cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
-            let exp_x = x + base.w + 1;
+            draw(base, screen, x, y + shift, base_cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
+            let exp_x = x + base.w + 1 + if matches!(base.node, LNode::Abs { .. }) { 2 } else { 0 };
             let exp_y = y;
-            draw(exp, screen, exp_x, exp_y, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
+            draw(exp, screen, exp_x, exp_y, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
             if let (Some(cur), Some(op)) = (cursor, op) {
                 if cur == *op {
                     claim_cursor(cursor_rect, (exp_x, exp_y, exp.w.max(3), exp.h));
@@ -2456,7 +2504,7 @@ fn draw(
             }
         }
         LNode::Sub { base, sub } => {
-            draw(base, screen, x, y, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
+            draw(base, screen, x, y, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
             draw(
                 sub,
                 screen,
@@ -2465,7 +2513,7 @@ fn draw(
                 cursor,
                 cursor_exited,
                 cursor_before,
-                cursor_rect, blink_inverted
+                cursor_rect, blink_inverted, entry
             );
         }
         LNode::Paren {
@@ -2487,7 +2535,7 @@ fn draw(
             } else {
                 draw_bracket(screen, x + 1, y, lay.h, true);
             }
-            draw(body, screen, x + pad, y, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
+            draw(body, screen, x + pad, y, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
             if *closed {
                 if lay.h == 9 {
                     for (r, bits) in glyph9(')').iter().enumerate() {
@@ -2506,7 +2554,7 @@ fn draw(
                     claim_cursor(cursor_rect, (x - 1, y, 2, lay.h));
                 } else if *close == Some(cur) {
                     claim_cursor(cursor_rect, (x + 6 + body.w, y, 2, lay.h));
-                } else if *close == Some(cur - 1) {
+                } else if cur > 0 && *close == Some(cur - 1) {
                     // Cursor just past the `)`: at its right edge
                     // (recorded `(1+i)` frame).
                     claim_cursor(cursor_rect, (x + 12 + body.w, y, 2, lay.h));
@@ -2582,10 +2630,10 @@ fn draw(
             }
         }
         LNode::Sci { mantissa, exp, result, neg, op } => {
-            draw(mantissa, screen, x, y + lay.axis - mantissa.axis, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
-            let mark_x = x + mantissa.w + 1;
+            draw(mantissa, screen, x, y + lay.axis - mantissa.axis, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
+            let mark_x = x + mantissa.w + if mantissa.w == 0 { 0 } else { 1 };
             let exp_x = mark_x + 12;
-            draw(exp, screen, exp_x, if *result { y } else { y + lay.axis - exp.axis }, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
+            draw(exp, screen, exp_x, if *result { y } else { y + lay.axis - exp.axis }, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
             // The small ×10 mark: × is 5x5, the 1 is one column, the
             // 0 is three columns. On the entry line it sits higher
             // (10 is 7 tall); on the result line it is 5 tall at the
@@ -2656,11 +2704,11 @@ fn draw(
                 plot(screen, x + 2, by, false);
                 plot(screen, x + lay.w - 1, by, false);
             }
-            draw(body, screen, x + 6, y + 1, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
+            draw(body, screen, x + 6, y + 1, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
             if let Some(cur) = cursor {
                 if cur == *open {
                     claim_cursor(cursor_rect, (x + 1, y, 2, 10));
-                } else if *close == Some(cur - 1) {
+                } else if cur > 0 && *close == Some(cur - 1) {
                     claim_cursor(cursor_rect, (x + lay.w, y, 2, 10));
                 }
             }
@@ -2760,7 +2808,7 @@ fn draw(
                     }
                 }
             }
-            draw(exp, screen, x + 6, y, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
+            draw(exp, screen, x + 6, y, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
         }
         LNode::RootBox { index_text } => {
             // Index: small 3, or the hollow index box.
@@ -2876,8 +2924,8 @@ fn draw(
             }
             plot(screen, x, y + axis + 7, false);
             plot(screen, x + 1, y + axis + 8, false);
-            draw(upper, screen, x + 6, y + axis - 9, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
-            draw(lower, screen, x + 6, y + axis + 3, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
+            draw(upper, screen, x + 6, y + axis - 9, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
+            draw(lower, screen, x + 6, y + axis + 3, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
             let integrand_x = 6 + limit_w + 2;
             draw(
                 integrand,
@@ -2887,7 +2935,7 @@ fn draw(
                 cursor,
                 cursor_exited,
                 cursor_before,
-                cursor_rect, blink_inverted
+                cursor_rect, blink_inverted, entry
             );
             // A cursor at the integrand's end is a solid bar over
             // the dx, not an inversion of it (recorded frame).
@@ -2940,7 +2988,7 @@ fn draw(
             if cursor == Some(span.1) {
                 claim_cursor(cursor_rect, (x + lay.w, y + axis - 4, 2, 9));
             }
-            draw(upper, screen, x + upper_x, y + axis - 11, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
+            draw(upper, screen, x + upper_x, y + axis - 11, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
             if *product {
                 // ∏: top bar, two legs, split bottom bar
                 // (ALPHA log-base template, measured).
@@ -2971,7 +3019,7 @@ fn draw(
                 plot(screen, dx, y + axis + 8, false);
                 plot(screen, dx, y + axis + 10, false);
             }
-            draw(lower, screen, x + 12, y + axis + 6, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
+            draw(lower, screen, x + 12, y + axis + 6, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
             // (argument)
             let paren_y = y + axis - 4;
             for (dx, dy) in [(2, 0), (1, 1), (0, 2), (0, 3), (0, 4), (0, 5), (0, 6), (1, 7), (2, 8)] {
@@ -2993,7 +3041,7 @@ fn draw(
                     claim_cursor(cursor_rect, (x + arg_x, paren_y, 0, 0));
                 }
             } else {
-                draw(arg, screen, x + arg_x, y + axis - arg.axis, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
+                draw(arg, screen, x + arg_x, y + axis - arg.axis, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
                 if let Some(rect) = cursor_rect.as_mut() {
                     if rect.0 == x + arg_x + arg.w && rect.3 >= 9 {
                         rect.4 = true;
@@ -3075,7 +3123,7 @@ fn draw(
                     claim_cursor(cursor_rect, (bx, by, 0, 0));
                 }
             } else {
-                draw(func, screen, x + 20, y + 7 - func.axis, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
+                draw(func, screen, x + 20, y + 7 - func.axis, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
                 // Solid bar over the closing paren, as recorded.
                 if let Some(rect) = cursor_rect.as_mut() {
                     if rect.0 == x + 20 + func.w && rect.3 >= 9 {
@@ -3109,7 +3157,7 @@ fn draw(
                 plot(screen, dx, y + 11, false);
                 plot(screen, dx, y + 13, false);
             }
-            draw(point, screen, x + bar_x + 16, y + 9, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
+            draw(point, screen, x + bar_x + 16, y + 9, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
         }
         LNode::FracBox { span, small } => {
             // ALPHA+fraction template (recorded shift/029 frame):
@@ -3162,7 +3210,7 @@ fn draw(
             for bx in x..x + lay.w {
                 plot(screen, bx, y, false);
             }
-            draw(inner, screen, x + 1, y + 2, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted);
+            draw(inner, screen, x + 1, y + 2, cursor, cursor_exited, cursor_before, cursor_rect, blink_inverted, entry);
         }
         LNode::Placeholder(size, pos) => {
             for bx in x..x + lay.w {
@@ -3348,7 +3396,7 @@ fn try_render_inner(
     // than-LCD expression scrolls to keep the cursor visible.
     let mut scratch = [0u8; 512];
     let mut cursor_rect = None;
-    draw(&expr_lay, &mut scratch, 0, expr_y, cursor, cursor_exited, cursor_before, &mut cursor_rect, blink_inverted);
+    draw(&expr_lay, &mut scratch, 0, expr_y, cursor, cursor_exited, cursor_before, &mut cursor_rect, blink_inverted, true);
     if result_lay.is_none() && expr_lay.h > LCD_H {
         // Cursor in the lower half: bottom-aligned window
         // (black-box triple nesting while filling the lowest
@@ -3397,7 +3445,7 @@ fn try_render_inner(
             cursor_rect = Some((0, expr_y, 2, 9, false));
         }
     } else {
-        draw(&expr_lay, screen, expr_x, expr_y, cursor, cursor_exited, cursor_before, &mut cursor_rect, blink_inverted);
+        draw(&expr_lay, screen, expr_x, expr_y, cursor, cursor_exited, cursor_before, &mut cursor_rect, blink_inverted, true);
         if expr_x < 0 && cursor.is_some() {
             // Scrolled left: clear the first columns and draw
             // the scroll-left outline triangle on the axis row.
@@ -3471,7 +3519,7 @@ fn try_render_inner(
         // its clipped tail.
         let wide_result = r.w > LCD_W - 1 && !recurring_truncated;
         let result_x = if wide_result { 1 } else { LCD_W - r.w };
-        draw(r, screen, result_x, result_y, None, &[], None, &mut none, blink_inverted);
+        draw(r, screen, result_x, result_y, None, &[], None, &mut none, blink_inverted, false);
         if wide_result {
             for py in result_y..result_y + r.h {
                 for px in 90..LCD_W {
