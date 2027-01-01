@@ -19,6 +19,12 @@ describe("exam CSV exports cannot carry spreadsheet formulas", () => {
     expect(csvEscape("@SUM(A1:A9)")).toBe(`"'@SUM(A1:A9)"`);
     expect(csvEscape("\t=2+2")).toBe(`"'\t=2+2"`);
     expect(csvEscape("  =2+2")).toBe(`"'  =2+2"`);
+    // Pipe and percent starters, and a CR/LF blank run in front of a
+    // starter, are formula-shaped to some spreadsheet readers too.
+    expect(csvEscape("|2+2")).toBe(`"'|2+2"`);
+    expect(csvEscape("%2+2")).toBe(`"'%2+2"`);
+    expect(csvEscape("\r=2+2")).toBe(`"'\n=2+2"`);
+    expect(csvEscape("\n@SUM(A1:A9)")).toBe(`"'\n@SUM(A1:A9)"`);
     // Ordinary text and real numbers are untouched.
     expect(csvEscape("plain answer")).toBe(`"plain answer"`);
     expect(csvEscape(-5)).toBe(`"-5"`);
