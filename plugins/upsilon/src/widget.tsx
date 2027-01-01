@@ -211,7 +211,6 @@ export function UpsilonWidget() {
         <span aria-hidden className="mt-1.5 h-1 w-10 rounded-full bg-foreground/25" />
       </div>
       <UpsilonSurface
-        settings={install.settings}
         autoFocus
         onClose={() => setOpen(false)}
       />

@@ -1,79 +1,53 @@
-# Obtaining the Upsilon simulator file (epsilon.js)
+# The NumWorks simulator embed
 
-Osler provides the shell — the calculator body, screen bezel and key
-legends are drawn by Osler's own CSS, no upstream artwork. This
-plugin loads only the **compiled simulator file** (`epsilon.js`) that
-you supply. Osler does not ship it: Upsilon / Omega / Epsilon are released under
-CC BY-NC-SA 4.0 (non-commercial, share-alike), so redistributing the
-compiled simulator inside Osler — an AGPL project with paid plans —
-is not something that licence allows. Your own copy, loaded into
-your own browser, is.
+This plugin frames NumWorks' official simulator embed:
 
-## What the file must be
+```html
+<iframe src="https://www.numworks.com/simulator/embed/" width="368px" height="720px"></iframe>
+<script src="https://www.numworks.com/simulator/embed.js"></script>
+```
 
-Just `epsilon.js` — the compiled simulator (several MB). That is the
-only file you need to load; Osler draws the body itself.
+NumWorks' own guide (https://www.numworks.com/simulator/embed/how-to/,
+checked 2027-01-01) says: "You can easily embed the NumWorks
+simulator on your webpage or Canvas course for free!" — that
+published embed route is the permission this plugin relies on.
+Osler does not bundle, host or redistribute the simulator itself,
+which is what the Epsilon/Upsilon licences bar (current Epsilon:
+all rights reserved; Upsilon/Omega/pre-v16 Epsilon: CC BY-NC-SA
+4.0). The student's browser loads it from NumWorks directly.
 
-A legacy `simulator.zip` (the upstream build's package) is still
-accepted for convenience, at its root or inside one top-level
-folder, but only its `epsilon.js` is taken: `background.jpg` and
-`simulator.html` inside it are ignored and never stored. Extra
-files, nested archives, symlinks, encrypted entries and oversized
-packages are refused, and `epsilon.js` is checked by size and
-content markers before anything is stored. It is kept only in this browser
-(IndexedDB), bound to your account on this device, and deleted on
-uninstall or local reset. It is never uploaded.
+## What Osler does differently from the snippet
 
-## Legitimate ways to get one
+- **Only the iframe.** The companion `embed.js` is not loaded: it
+  would execute in the Osler page on the account origin, with
+  access to local storage. A cross-origin sandboxed frame is the
+  smaller trust grant, and the simulator runs framed on its own
+  (verified in Chromium, including key presses).
+- **Sandboxed frame**: `allow-scripts allow-same-origin
+  allow-popups allow-forms`. `allow-same-origin` keeps the frame on
+  its own numworks.com origin (its storage/cookies); the
+  same-origin policy still bars it from the Osler origin.
+- **CSP**: `frame-src` names `https://www.numworks.com` exactly;
+  `script-src` and `connect-src` stay closed to it.
+- **Declared**: the manifest lists `www.numworks.com` in
+  `networkDomains` and `offline.mode: "online-only"`, so the
+  consent card shows the connection before install. Existing
+  installs get this as a pending update to approve.
+- **Legacy cleanup**: the old student-supplied `epsilon.js`
+  IndexedDB (`osler-upsilon-simulator`) is still deleted on
+  uninstall / local reset.
 
-1. **Build it from source — the documented route.** Upsilon is
-   open source at https://github.com/UpsilonNumworks/Upsilon
-   (default branch `upsilon-dev`; checked 2026-12-31 at commit
-   `22ef5feec305f7a386dd1910423fc5cfd1cacbb9`). The repository
-   publishes no GitHub releases, so there is no official
-   `simulator.zip` download to link to. Its README documents the
-   web-simulator build: install Emscripten (`emsdk` 4.0.22), clone
-   with `--recursive`, check out `upsilon-dev`, then run
-   `make PLATFORM=simulator TARGET=web OMEGA_USERNAME="" -j$(nproc)`.
-   That produces `output/release/simulator/web/simulator.zip` —
-   unzip it and load just its `epsilon.js` here (loading the ZIP
-   itself also works; only `epsilon.js` is kept).
-2. **Use a build the project itself publishes** for the web
-   simulator, if one appears and you obtained it from the project's
-   own site for your own non-commercial use. The Upsilon website's
-   installer flashes a physical calculator; it is not a simulator
-   package download.
+## Implications
 
-"Open source" does not override the NC term: anyone may read, build
-and share Upsilon non-commercially with attribution, but bundling or
-hosting it inside Osler — a platform with paid plans — would be a
-commercial use the licence does not grant, and an adaptation would
-also have to be shared under CC BY-NC-SA 4.0, not AGPL. If Osler
-ever wants to ship it built-in, that needs separate written
-permission from the rights holders first.
+- Needs the internet; no offline use, and NumWorks can change or
+  withdraw the embed at any time.
+- NumWorks sees the student's IP/browser inside the frame and may
+  set its own cookies there; Osler sends no account data, tokens or
+  content into the frame (no query parameters, strict-origin
+  referrer).
+- If NumWorks ever requires the companion script or forbids this
+  use, the fallback is the previous student-supplied route or
+  written permission — not bundling their simulator.
 
-Do not load an `epsilon.js` from a random re-upload site: the file is
-code. Osler runs it in an opaque-origin sandboxed frame with no
-network access and no access to your account, but a tampered
-calculator can still show you wrong answers.
-
-## Licence notes
-
-- Epsilon (NumWorks), Omega and Upsilon: CC BY-NC-SA 4.0
-  (https://creativecommons.org/licenses/by-nc-sa/4.0/). Keep the
-  attribution and licence with your copy, use it non-commercially,
-  and share adaptations under the same licence.
-- This plugin's own code (the Osler host surface in `src/`) is
-  AGPL-3.0 like the rest of Osler; it contains no Upsilon code or
-  artwork.
-- Shipping NumWorks' own Epsilon instead would not help: current
-  Epsilon (https://github.com/numworks/epsilon, checked 2026-12-31)
-  states "All rights reserved" — NumWorks removed redistribution
-  permission from version 16 — and pre-v16 Epsilon was CC BY-NC-SA
-  4.0, which still bars commercial bundling/hosting. Either way it
-  needs NumWorks' separate written permission.
-- NumWorks is a registered trademark of NumWorks SAS, which is not
-  associated with Upsilon or with Osler.
-- Key legends are set in Nunito Bold, subset and embedded by Osler;
-  Nunito is Copyright 2014 The Nunito Project Authors, licensed
-  under the SIL Open Font License 1.1 (full text: NUNITO-OFL.txt).
+NumWorks is a registered trademark of NumWorks SAS, which is not
+associated with Osler.

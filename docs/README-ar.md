@@ -131,9 +131,9 @@ Osler منصة دراسة طبية مفتوحة المصدر: بنوك أسئل�
 |---|---|
 | <img alt="صفحة إعداد Anki: AnkiConnect على سطح المكتب وتنزيل .apkg على الموبايل" src="assets/screenshots/desktop/plugin-anki-en-1280.webp" width="500"> | <img alt="صفحة Webhooks: تسليمات موقعة بـ HMAC وإعادة إرسال من الإعدادات" src="assets/screenshots/desktop/plugin-webhooks-en-1280.webp" width="500"> |
 
-| آلة حاسبة بيانية (Upsilon) | |
+| آلة حاسبة بيانية (NumWorks) | |
 |---|---|
-| <img alt="صفحة الآلة البيانية بجسم Osler بتطلب ملف epsilon.js بتاعك، وبيفضل في متصفحك" src="assets/screenshots/desktop/plugin-upsilon-en-1280.webp" width="500"> | |
+| <img alt="صفحة الآلة البيانية بتضمّن محاكي NumWorks الرسمي" src="assets/screenshots/desktop/plugin-upsilon-en-1280.webp" width="500"> | |
 
 الإضافتين المثبتين افتراضيًا باينين فوق: **مشغّل UrWorld** (ومعاه ثيم NBME،
 في بنك الأسئلة) و**متتبّع المذاكرة** (في الملاحظات والمتتبّع والخطة). الاتنين
@@ -153,7 +153,7 @@ Osler منصة دراسة طبية مفتوحة المصدر: بنوك أسئل�
 | ترجمة Google (`osler.google-translate`) | مقفول | ترجم النص المحدد من قائمة السياق. النص بيتبعت لـ Google بعد ما تدوس العنصر وتأكد بس؛ وبيختفي تحت حماية نسخ المحتوى المدفوع. |
 | الإملاء الصوتي (`osler.voice-dictation`) | مقفول | املِ إجاباتك المقالية بصوتك، والتعرف على جهازك بـ tinyASR. مفيش حاجة بتتحمل لحد ما تثبته وتدوس الميكروفون؛ موديل الكلام (~31 MB) بيتنزل مرة ويتكاش، والصوت ما بيطلعش من جهازك. |
 | بحث Spotlight (`osler.spotlight`) | مقفول | بحث عائم بأسلوب Spotlight فوق كل حاجة (Ctrl/⌘+K): فهرس Osler كله مع إجراءات سريعة، وبيتحمل كسولًا لما يفتح بس. |
-| آلة حاسبة بيانية (`osler.upsilon`) | مقفول | آلة Upsilon البيانية كاملة كصفحة وكويدجت عائم. جسم الآلة والواجهة من Osler وانت بتجيب ملف `epsilon.js` بس مرة من إعدادات الإضافة (و`simulator.zip` شغال كمان) — Osler مش بيضمّنه ولا بيرفعه، بيفضل في متصفحك وبيشتغل معزول عن حسابك وبيتمسح مع إلغاء التثبيت؛ شوف [`plugins/upsilon/PACKAGE.md`](../plugins/upsilon/PACKAGE.md). |
+| آلة حاسبة بيانية (`osler.upsilon`) | مقفول | محاكي NumWorks الرسمي مضمّن من numworks.com كصفحة وكويدجت عائم. مفيش ملف تحمّله؛ محتاج إنترنت (مش بيشتغل أوفلاين)، إطار معزول، ومفيش بيانات حساب بتتبعت؛ شوف [`plugins/upsilon/PACKAGE.md`](../plugins/upsilon/PACKAGE.md). |
 
 اعمل إضافتك: ابدأ من **[`docs/plugin-authoring.md`](plugin-authoring.md)**
 (خطوة بخطوة وقوالب لكل سطح — صفحات وتنقل وبحث وإجراءات قائمة سياق وكروت
