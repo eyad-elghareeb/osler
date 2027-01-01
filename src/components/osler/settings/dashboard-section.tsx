@@ -21,6 +21,7 @@ import { DASH_SIZES, isDashExtraSection, isPluginDashSection, pluginDashSectionI
 import { localizedText, usePluginSurfaces } from "@plugins/_host/surfaces";
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { cn } from "@/lib/utils";
+import { rovingKeyDown } from "@/lib/osler/roving-focus";
 
 export function DashboardSettingsSection() {
   const { t, lang } = useI18n();
@@ -123,6 +124,7 @@ export function DashboardSettingsSection() {
                   <span
                     role="radiogroup"
                     aria-label={t("dash.editSize", { name: sectionName(id) })}
+                    onKeyDown={rovingKeyDown('[role="radio"]')}
                     className="mt-1.5 inline-flex items-center gap-0.5 rounded-full border border-border p-0.5"
                   >
                     {DASH_SIZES.map((size) => {
@@ -133,6 +135,7 @@ export function DashboardSettingsSection() {
                           type="button"
                           role="radio"
                           aria-checked={active}
+                          tabIndex={active ? 0 : -1}
                           onClick={() => setSectionSize(id, size)}
                           className={cn(
                             "flex h-7 w-8 items-center justify-center rounded-full text-[11px] font-semibold uppercase",
