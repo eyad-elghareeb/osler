@@ -972,12 +972,6 @@
   "category": "worker-backend"
  },
  {
-  "path": "crates/fx991es-cleanroom/PARITY.md",
-  "plugin": "anki",
-  "max": 1,
-  "category": "docs-catalog"
- },
- {
   "path": "docs/admin-guide.md",
   "plugin": "study-tracker",
   "max": 1,
@@ -1369,6 +1363,12 @@
  },
  {
   "path": "docs/README-ar.md",
+  "plugin": "my-content",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/README-ar.md",
   "plugin": "notion-library",
   "max": 6,
   "category": "docs-catalog"
@@ -1724,12 +1724,6 @@
  {
   "path": "plugins/_host/plugin-dashboard-card.tsx",
   "plugin": "webhooks",
-  "max": 1,
-  "category": "host-connection"
- },
- {
-  "path": "plugins/_host/plugin-page.tsx",
-  "plugin": "excalidraw",
   "max": 1,
   "category": "host-connection"
  },
@@ -2442,12 +2436,6 @@
   "category": "host-tooling"
  },
  {
-  "path": "scripts/test-calculator.mjs",
-  "plugin": "upsilon",
-  "max": 1,
-  "category": "host-test"
- },
- {
   "path": "scripts/test-csp-headers.mjs",
   "plugin": "anki",
   "max": 3,
@@ -2865,12 +2853,6 @@
   "path": "src/app/(app)/study-tracker/page.tsx",
   "plugin": "study-tracker",
   "max": 6,
-  "category": "route-shell"
- },
- {
-  "path": "src/app/globals.css",
-  "plugin": "anki",
-  "max": 1,
   "category": "route-shell"
  },
  {

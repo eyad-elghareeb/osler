@@ -11,9 +11,10 @@
  * with plugin:pack yields a ZIP whose entries are only the
  * drag-and-drop allowlist (manifest.json/README/LICENSE) with the
  * folder's exact manifest bytes; reads: no plugin code or old-path
- * imports remain under src/.
+ * imports remain under src/, and every official plugin id is listed
+ * in the EN README, the AR README and plugins/README.md catalogues.
  */
-const CLAIM = "runs: every plugins/<name>/manifest.json validates through the Worker's validatePluginManifest and the offline validator, ids are unique, official manifests deep-equal OFFICIAL_PLUGINS, webhooks lists every PLUGIN_EVENTS entry, and packing each folder yields an allowlist-only ZIP with the exact manifest bytes; reads: no plugin code or old-path imports remain under src/";
+const CLAIM = "runs: every plugins/<name>/manifest.json validates through the Worker's validatePluginManifest and the offline validator, ids are unique, official manifests deep-equal OFFICIAL_PLUGINS, webhooks lists every PLUGIN_EVENTS entry, and packing each folder yields an allowlist-only ZIP with the exact manifest bytes; reads: no plugin code or old-path imports remain under src/, and every official plugin id is listed in the EN README, the AR README and plugins/README.md catalogues";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -118,4 +119,14 @@ for (const file of [...walk("src"), ...walk("plugins")]) {
   assert.ok(!source.includes("@/lib/osler/plugins") && !source.includes("@/components/osler/plugins"),
     `${file} still imports from an old plugin path`);
 }
-console.log(`plugins-folder guard ok: ${folders.join(", ")} (${officialIds.length} official, all pack to allowlist ZIPs)`);
+// The public catalogues list every official plugin, EN and AR alike:
+// a plugin added to OFFICIAL_PLUGINS without its catalogue rows is
+// doc drift a student reads as "this plugin does not exist" (the AR
+// README missed the newest plugin this way).
+for (const catalogue of ["README.md", "docs/README-ar.md", "plugins/README.md"]) {
+  const text = read(catalogue);
+  for (const id of officialIds) {
+    assert.ok(text.includes(id), `${catalogue} does not list official plugin ${id}`);
+  }
+}
+console.log(`plugins-folder guard ok: ${folders.join(", ")} (${officialIds.length} official, all pack to allowlist ZIPs, all listed EN+AR)`);
