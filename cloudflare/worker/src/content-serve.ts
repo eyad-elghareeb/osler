@@ -70,6 +70,18 @@ function baseType(declared: string | null | undefined): string {
   return String(declared ?? "").split(";")[0].trim().toLowerCase();
 }
 
+/** A stored type is the uploader's text, and it lands in a response header.
+ *  Only a well-formed token/token media type may be served as named:
+ *  anything else — a bare word, embedded whitespace or controls, a second
+ *  slash, header-shaped text — is not a type a browser should be told, and
+ *  falls back to octet-stream rather than being echoed. (The Headers API
+ *  rejects some of these outright, which turned one bad stored object into
+ *  a 500 on every read; the rest it would have served verbatim.) */
+const MEDIA_TYPE_TOKEN = /^[!#$%&'*+\-.^_`|~0-9a-z]+\/[!#$%&'*+\-.^_`|~0-9a-z]+$/;
+export function isValidMediaType(type: string): boolean {
+  return type.length <= 127 && MEDIA_TYPE_TOKEN.test(type);
+}
+
 function fileNameFor(pathOrExt: string): string {
   const base = String(pathOrExt || "").split("/").pop() || "download";
   return base.replace(/[^\w.-]/g, "_") || "download";
@@ -104,7 +116,9 @@ export function contentServeDecision(
   if (ext === "svg" || type === "image/svg+xml") {
     return { contentType: "image/svg+xml", contentSecurityPolicy: SVG_SERVE_CSP };
   }
-  return { contentType: type || fallbackType };
+  if (isValidMediaType(type)) return { contentType: type };
+  const fallback = baseType(fallbackType);
+  return { contentType: isValidMediaType(fallback) ? fallback : "application/octet-stream" };
 }
 
 /**

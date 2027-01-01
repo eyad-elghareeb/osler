@@ -18,7 +18,7 @@ import { env } from "cloudflare:test";
 import { claimUploadSlot } from "../upload-slots";
 import { MAX_INFLIGHT_UPLOADS } from "../upload-multipart";
 
-/** Mirrors migrations/0013_content_uploads.sql (the suite starts from a bare
+/** Mirrors migrations/0013 + 0080 (scope columns) (the suite starts from a bare
  *  database, so each file creates what it needs). */
 async function ensureTable(): Promise<void> {
   await env.DB.prepare(
@@ -27,6 +27,8 @@ async function ensureTable(): Promise<void> {
        r2_key TEXT NOT NULL,
        admin_user_id TEXT NOT NULL,
        declared_size INTEGER NOT NULL,
+       cohort_id TEXT,
+       semester_id TEXT,
        created_at INTEGER NOT NULL,
        touched_at INTEGER NOT NULL
      )`,
@@ -39,6 +41,8 @@ function claim(n: number, adminUserId = "admin-a"): Promise<boolean> {
     key: `content-staging/file-${n}.bin`,
     adminUserId,
     declaredSize: 1024,
+    cohortId: "batch-61",
+    semesterId: null,
     now: 1_800_000_000_000,
   });
 }

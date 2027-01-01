@@ -240,8 +240,47 @@ export function normalizeGatewayBase(raw: string): string | null {
 export const WEBHOOK_HOST_LIMIT_PER_MINUTE = 60;
 const webhookHostWindows = new Map<string, { count: number; expiresAt: number }>();
 
-export function webhookHostAllowed(hostname: string, at = Date.now()): boolean {
+/** Second-level suffixes under which the registrable domain is three
+ *  labels (example.co.uk), and private suffixes under which each tenant
+ *  is its own registrable domain (tenant.github.io). A curated subset of
+ *  the public suffix list — the full list is megabytes — covering the
+ *  common ccTLD shapes and the hosting suffixes a webhook receiver
+ *  plausibly sits on. Missing an exotic suffix only means that domain's
+ *  subdomains keep separate windows, the pre-existing behaviour. */
+const THREE_LABEL_SUFFIXES = new Set([
+  "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "net.uk",
+  "com.au", "net.au", "org.au", "edu.au", "gov.au",
+  "com.eg", "edu.eg", "gov.eg", "net.eg", "org.eg",
+  "com.br", "com.mx", "com.ar", "com.co", "com.pe", "com.ve", "com.cl",
+  "co.jp", "co.kr", "com.cn", "com.tw", "com.hk", "com.sg", "com.my",
+  "co.in", "com.pk", "com.bd", "com.lk", "com.np", "co.id", "co.th", "com.vn", "com.ph",
+  "com.sa", "com.ae", "com.qa", "com.kw", "com.om", "com.bh", "com.jo", "com.lb", "com.ps", "com.iq", "com.ly", "com.tn", "com.dz", "com.ma", "com.sd", "com.ye",
+  "com.ng", "com.gh", "com.ke", "co.za", "com.et",
+  "com.tr", "com.ua", "com.pl", "com.ru", "co.il", "com.gr", "com.pt", "com.es", "co.nz", "com.fj",
+  // Private suffixes: the tenant label is the registrable domain.
+  "github.io", "gitlab.io", "appspot.com", "herokuapp.com", "netlify.app",
+  "vercel.app", "workers.dev", "pages.dev", "r2.dev", "s3.amazonaws.com",
+  "azurewebsites.net", "cloudfront.net", "firebaseapp.com", "web.app",
+  "ngrok.io", "ngrok-free.app", "trycloudflare.com", "onrender.com",
+  "fly.dev", "railway.app", "deno.dev", "supabase.co", "glitch.me", "replit.dev",
+]);
+
+/** The rate-limit key for a webhook host: its registrable domain.
+ *  Keying the window by full hostname let one receiver be hammered past
+ *  the cap by rotating subdomains (a1./a2./… all resolving to the same
+ *  victim, or wildcard DNS on the attacker's own domain). IP literals
+ *  key as themselves — there is no subdomain to rotate. */
+export function webhookHostKey(hostname: string): string {
   const host = hostname.toLowerCase().replace(/\.+$/, "");
+  if (!host || host.startsWith("[") || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return host;
+  const labels = host.split(".").filter(Boolean);
+  if (labels.length <= 2) return host;
+  const lastTwo = labels.slice(-2).join(".");
+  return THREE_LABEL_SUFFIXES.has(lastTwo) ? labels.slice(-3).join(".") : lastTwo;
+}
+
+export function webhookHostAllowed(hostname: string, at = Date.now()): boolean {
+  const host = webhookHostKey(hostname);
   if (!host) return false;
   const current = webhookHostWindows.get(host);
   if (!current || current.expiresAt <= at) {

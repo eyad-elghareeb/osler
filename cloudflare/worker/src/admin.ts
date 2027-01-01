@@ -69,8 +69,8 @@ import { TICKET_STATUSES, handleSupportThreadUpdate, mapTicketRow } from "./supp
 import { SYNC_KINDS } from "./sync-docs";
 import { getAllDocuments, type SyncUser } from "./sync-store";
 import { DEFAULT_COHORT, cohortOf } from "./tenant";
-import { MAX_UPLOAD_BYTES, MULTIPART_DEFAULT_PART_BYTES, MULTIPART_MAX_PARTS, MULTIPART_MAX_PART_BYTES, MULTIPART_MIN_PART_BYTES, completePartsError, contentWriteKeyError, planParts, readBinaryBody } from "./upload-multipart";
-import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
+import { AssetBodyTooLargeError, MAX_UPLOAD_BYTES, MULTIPART_DEFAULT_PART_BYTES, MULTIPART_MAX_PARTS, MULTIPART_MAX_PART_BYTES, MULTIPART_MIN_PART_BYTES, completePartsError, contentWriteKeyError, planParts, prepareBoundedAssetBody, readBinaryBody } from "./upload-multipart";
+import { claimUploadSlot, deleteUploadTracking, findUploadForAdmin, recordStagedPart, uploadScopeMismatch } from "./upload-slots";
 import { billingSettings, cohortSettings, invalidateWorkerPlan, isBillingConfigKnown, isPaidPlan } from "./worker-plan";
 import { loadAccessSettings, rebindScope } from "./request-scope";
 import { confinePairsToNamed, contentCohortColumn, grantView, namedPairCovers, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, pairClause, parseGrantInput, semesterInCohort, targetHoldsStaffPower, targetInSemester, targetIsCohortMember, ticketScopePredicate, usersPairPredicate, type ActorScope, type ScopePair } from "./staff-scope";
@@ -2480,6 +2480,15 @@ function parseAuditDetail(raw: unknown): unknown {
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const action = path.slice("/v1/admin/content/upload-multipart".length);
+      // The upload's parts live under the prefix of the workspace that
+      // minted it. Acting from another workspace would aim R2 at a prefix
+      // where the upload does not exist — and the old complete/abort then
+      // deleted the tracking anyway, orphaning the staged bytes. Refuse
+      // with the tracking intact; the admin reopens the right workspace.
+      const scopeRefusal = (tracked: { cohort_id: string | null; semester_id: string | null }) =>
+        uploadScopeMismatch(tracked, cohortOf(env), env.SEMESTER ?? null)
+          ? json({ error: "This upload belongs to another workspace; reopen it there to finish or abort it", code: "upload_scope_mismatch" }, 409, origin, log)
+          : null;
 
       if (action === "" && request.method === "POST") {
         let body: any;
@@ -2512,6 +2521,11 @@ function parseAuditDetail(raw: unknown): unknown {
             key,
             adminUserId: session.user.id,
             declaredSize: Number.isFinite(size) ? Math.floor(size) : 0,
+            // The scope is part of the tracking: the parts live under this
+            // workspace's prefix, and a complete/abort/sweep that cannot
+            // name it aims at the wrong prefix and orphans them.
+            cohortId: cohortOf(env),
+            semesterId: env.SEMESTER ?? null,
             now: now(),
           });
         } catch {
@@ -2555,6 +2569,8 @@ function parseAuditDetail(raw: unknown): unknown {
         const tracked = await findUploadForAdmin(env.DB, uploadId, session.user.id).catch(() => null);
         if (!tracked) return json({ error: "unknown upload" }, 404, origin, log);
         if (tracked.r2_key !== key) return json({ error: "upload does not match key" }, 400, origin, log);
+        const partScopeRefusal = scopeRefusal(tracked);
+        if (partScopeRefusal) return partScopeRefusal;
         let bytes: Uint8Array;
         try {
           bytes = await readBinaryBody(request, MULTIPART_MAX_PART_BYTES);
@@ -2582,18 +2598,30 @@ function parseAuditDetail(raw: unknown): unknown {
         }
         const part = await env.CONTENT.resumeMultipartUpload(key, uploadId).uploadPart(partNumber, bytes);
         // Record the server-observed size, upserting so a retried part
-        // replaces its row instead of inflating the staged total. A tracking
-        // failure fails the part (the client retries it) rather than leaving
+        // replaces its row instead of inflating the staged total. The cap
+        // is re-decided inside the record: the SUM above is a read, and
+        // concurrent parts each passed it while together staging past
+        // MAX_UPLOAD_BYTES. A refused record means this part crossed the
+        // ceiling — abort the whole upload so the over-cap staging is
+        // released rather than billed until the sweep, and forget the
+        // tracking only once that abort is confirmed. A tracking failure
+        // fails the part (the client retries it) rather than leaving
         // staged bytes the complete leg cannot see.
+        let recorded: boolean;
         try {
-          await env.DB.batch([
-            env.DB.prepare(
-              "INSERT INTO content_upload_parts (upload_id, part_number, size_bytes, touched_at) VALUES (?, ?, ?, ?) ON CONFLICT(upload_id, part_number) DO UPDATE SET size_bytes = excluded.size_bytes, touched_at = excluded.touched_at"
-            ).bind(uploadId, partNumber, bytes.byteLength, now()),
-            env.DB.prepare("UPDATE content_uploads SET touched_at = ? WHERE upload_id = ?").bind(now(), uploadId),
-          ]);
+          recorded = await recordStagedPart(env.DB, uploadId, partNumber, bytes.byteLength, now());
+          if (recorded) {
+            await env.DB.prepare("UPDATE content_uploads SET touched_at = ? WHERE upload_id = ?").bind(now(), uploadId).run();
+          }
         } catch {
           return json({ error: "part tracking failed" }, 500, origin, log);
+        }
+        if (!recorded) {
+          try {
+            await env.CONTENT.resumeMultipartUpload(key, uploadId).abort();
+            await deleteUploadTracking(env.DB, uploadId, session.user.id).catch(() => {});
+          } catch { /* tracking stays: the sweep retries the abort */ }
+          return json({ error: "upload exceeds the size limit" }, 413, origin, log);
         }
         return json({ ok: true, partNumber: part.partNumber, etag: part.etag }, 200, origin, log);
       }
@@ -2612,6 +2640,8 @@ function parseAuditDetail(raw: unknown): unknown {
         const tracked = await findUploadForAdmin(env.DB, uploadId, session.user.id).catch(() => null);
         if (!tracked) return json({ error: "unknown upload" }, 404, origin, log);
         if (tracked.r2_key !== key) return json({ error: "upload does not match key" }, 400, origin, log);
+        const statusScopeRefusal = scopeRefusal(tracked);
+        if (statusScopeRefusal) return statusScopeRefusal;
         const parts = await env.DB.prepare(
           "SELECT part_number AS partNumber, size_bytes AS size FROM content_upload_parts WHERE upload_id = ? ORDER BY part_number ASC"
         ).bind(uploadId).all<{ partNumber: number; size: number }>().catch(() => ({ results: [] }));
@@ -2650,6 +2680,8 @@ function parseAuditDetail(raw: unknown): unknown {
         const trackedComplete = await findUploadForAdmin(env.DB, uploadId, session.user.id).catch(() => null);
         if (!trackedComplete) return json({ error: "unknown upload" }, 404, origin, log);
         if (trackedComplete.r2_key !== key) return json({ error: "upload does not match key" }, 400, origin, log);
+        const completeScopeRefusal = scopeRefusal(trackedComplete);
+        if (completeScopeRefusal) return completeScopeRefusal;
         const stagedRows = await env.DB.prepare(
           "SELECT part_number, size_bytes FROM content_upload_parts WHERE upload_id = ?"
         ).bind(uploadId).all<{ part_number: number; size_bytes: number }>().catch(() => null);
@@ -2662,18 +2694,20 @@ function parseAuditDetail(raw: unknown): unknown {
           stagedRows.results.map((r) => ({ partNumber: r.part_number, sizeBytes: r.size_bytes })),
         );
         if (completeError) return json({ error: completeError }, 400, origin, log);
-        const deleteTracking = () => env.DB.batch([
-          env.DB.prepare("DELETE FROM content_upload_parts WHERE upload_id = ?").bind(uploadId),
-          env.DB.prepare("DELETE FROM content_uploads WHERE upload_id = ?").bind(uploadId),
-        ]).catch(() => {});
+        const deleteTracking = () => deleteUploadTracking(env.DB, uploadId).catch(() => {});
         try {
           await env.CONTENT.resumeMultipartUpload(key, uploadId).complete(normalized);
         } catch {
           // It can never complete (or R2 is down) — either way release the
-          // staged parts now rather than billing them until the cron sweep,
-          // and forget the tracking so a retry starts a fresh upload.
-          try { await env.CONTENT.resumeMultipartUpload(key, uploadId).abort(); } catch { }
-          await deleteTracking();
+          // staged parts now rather than billing them until the cron sweep.
+          // The tracking is forgotten only once the abort is confirmed:
+          // deleting it after a failed abort (wrong scope, R2 outage)
+          // orphaned parts nothing could find again. Kept tracking means
+          // the sweep retries the abort in the upload's own scope.
+          try {
+            await env.CONTENT.resumeMultipartUpload(key, uploadId).abort();
+            await deleteTracking();
+          } catch { /* tracking stays for the sweep */ }
           return json({ error: "could not complete upload" }, 500, origin, log);
         }
         await deleteTracking();
@@ -2702,16 +2736,23 @@ function parseAuditDetail(raw: unknown): unknown {
         // admin is still using.
         const trackedAbort = await findUploadForAdmin(env.DB, uploadId, session.user.id).catch(() => null);
         if (trackedAbort) {
-          // Forget the tracking alongside the R2 abort: an aborted upload must
-          // not count against the per-admin in-flight cap, and must not be
-          // completable afterwards.
-          await env.DB.batch([
-            env.DB.prepare("DELETE FROM content_upload_parts WHERE upload_id = ?").bind(uploadId),
-            env.DB.prepare("DELETE FROM content_uploads WHERE upload_id = ? AND admin_user_id = ?").bind(uploadId, session.user.id),
-          ]).catch(() => {});
-          // Aborting is best-effort: the point is to release the staged parts,
-          // and a failure here must not mask the original upload error.
-          try { await env.CONTENT.resumeMultipartUpload(key, uploadId).abort(); } catch { }
+          // The tracked key is the upload's identity, exactly as on the
+          // part/status/complete legs: aborting under a different key aimed
+          // R2 at an upload that is not this one, and the tracking was
+          // deleted regardless — the real parts billed on, unfindable.
+          if (trackedAbort.r2_key !== key) return json({ error: "upload does not match key" }, 400, origin, log);
+          const abortScopeRefusal = scopeRefusal(trackedAbort);
+          if (abortScopeRefusal) return abortScopeRefusal;
+          // Abort first, forget the tracking only once R2 confirms: an
+          // aborted upload must not count against the per-admin in-flight
+          // cap, but a failed abort must keep its row so the sweep can
+          // retry in the upload's own scope instead of orphaning parts.
+          try {
+            await env.CONTENT.resumeMultipartUpload(key, uploadId).abort();
+          } catch {
+            return json({ error: "could not abort upload" }, 500, origin, log);
+          }
+          await deleteUploadTracking(env.DB, uploadId, session.user.id).catch(() => {});
         }
         return json({ ok: true }, 200, origin, log);
       }
@@ -4756,11 +4797,42 @@ function parseAuditDetail(raw: unknown): unknown {
           } else {
             payload = raw;
           }
+          // The pixel ceiling every other upload door enforces: a small
+          // file declaring gigapixels was stored here unchecked and every
+          // reader's browser paid for the decode.
+          const jsonHead = typeof payload === "string"
+            ? new TextEncoder().encode(payload.slice(0, 1024 * 1024))
+            : (payload as Uint8Array);
+          const tooLargeJsonImage = imageTooLargeMessage(imageDimensions(jsonHead));
+          if (tooLargeJsonImage) return json({ error: tooLargeJsonImage }, 400, origin, log);
         } else {
-          payload = request.body || (await request.arrayBuffer());
+          // Raw binary is the video path, so it streams — but bounded, and
+          // with its head in hand for the same pixel ceiling. The old
+          // shape handed request.body to R2 unbounded and unprobed.
+          let bounded;
+          try {
+            bounded = await prepareBoundedAssetBody(request);
+          } catch (error) {
+            if (error instanceof AssetBodyTooLargeError) return json({ error: error.message }, 413, origin, log);
+            throw error;
+          }
+          const tooLargeRawImage = imageTooLargeMessage(imageDimensions(bounded.head));
+          if (tooLargeRawImage) return json({ error: tooLargeRawImage }, 400, origin, log);
+          payload = bounded.body;
         }
 
-        await env.CONTENT.put(r2Key, payload, { httpMetadata: { contentType } });
+        try {
+          await env.CONTENT.put(r2Key, payload, { httpMetadata: { contentType } });
+        } catch (error) {
+          // The counted stream errors mid-put when the body outruns its
+          // declared length past the cap; that is the client's 413, not
+          // a server fault.
+          if (error instanceof AssetBodyTooLargeError
+            || (error instanceof Error && error.name === "AssetBodyTooLargeError")) {
+            return json({ error: error.message }, 413, origin, log);
+          }
+          throw error;
+        }
         await env.DB.prepare("UPDATE content_objects SET updated_at = ? WHERE id = ?").bind(now(), objectId).run();
         await auditLog(env, session.user.id, "upload_asset", objectId, { key: r2Key, relPath: rel }, log);
         return json({ ok: true, key: r2Key, relPath: rel }, 200, origin, log);

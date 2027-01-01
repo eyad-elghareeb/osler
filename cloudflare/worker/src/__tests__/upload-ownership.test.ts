@@ -25,6 +25,8 @@ async function ensureTable(): Promise<void> {
        r2_key TEXT NOT NULL,
        admin_user_id TEXT NOT NULL,
        declared_size INTEGER NOT NULL,
+       cohort_id TEXT,
+       semester_id TEXT,
        created_at INTEGER NOT NULL,
        touched_at INTEGER NOT NULL
      )`,

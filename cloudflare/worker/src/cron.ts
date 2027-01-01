@@ -12,7 +12,9 @@ import { createLogger } from "./http";
 import { ensureShardSchema, telemetryDb } from "./d1";
 import { type ChoiceCountRow, groupChoiceRows, qstatsMinSample, toPercentages } from "./question-stats-aggregate";
 import { ANALYTICS_RETENTION_MS, QUESTION_QUALITY_SOURCE_RETENTION_MS, backfillStoredSessionQuality } from "./analytics";
-import { cohortOf, withCohort } from "./tenant";
+import { DEFAULT_COHORT, cohortOf, withCohort } from "./tenant";
+import { withScope } from "./request-scope";
+import { deleteUploadTracking } from "./upload-slots";
 import { cohortSettings, refreshWorkerPlan } from "./worker-plan";
 import { refreshDirtyCategories, type RefreshResult } from "./search-index";
 import { ledgerFrom } from "./backfill-scope";
@@ -338,16 +340,38 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
     if (env.CONTENT && slowPrune) {
       try {
         const stale = await env.DB.prepare(
-          "SELECT upload_id, r2_key FROM content_uploads WHERE touched_at < ? LIMIT ?"
-        ).bind(now() - UPLOAD_EXPIRY_MS, planLimits().staleUploadAbortLimit).all<{ upload_id: string; r2_key: string }>();
+          "SELECT upload_id, r2_key, cohort_id, semester_id FROM content_uploads WHERE touched_at < ? ORDER BY touched_at ASC LIMIT ?"
+        ).bind(now() - UPLOAD_EXPIRY_MS, planLimits().staleUploadAbortLimit)
+          .all<{ upload_id: string; r2_key: string; cohort_id: string | null; semester_id: string | null }>();
+        let purged = 0;
         for (const row of stale.results) {
-          try { await env.CONTENT.resumeMultipartUpload(row.r2_key, row.upload_id).abort(); } catch { }
-          await env.DB.batch([
-            env.DB.prepare("DELETE FROM content_upload_parts WHERE upload_id = ?").bind(row.upload_id),
-            env.DB.prepare("DELETE FROM content_uploads WHERE upload_id = ?").bind(row.upload_id),
-          ]).catch(() => {});
+          // The parts live under the prefix of the workspace that minted
+          // the upload (migration 0080 stamps it on the row); cron holds
+          // the raw bucket, so rebind to the row's own scope. Aborting at
+          // the bare key aimed at a prefix where the upload does not
+          // exist, and the tracking was deleted anyway — the staged parts
+          // billed forever with nothing naming them. A pre-0080 row has
+          // no scope: the default cohort's batch-wide prefix is the only
+          // guess available, and the keep-on-failure rule below bounds
+          // the damage when the guess is wrong.
+          const scoped = withScope(env, {
+            cohortId: row.cohort_id || DEFAULT_COHORT,
+            semesterId: row.semester_id ?? null,
+          });
+          try {
+            await scoped.CONTENT!.resumeMultipartUpload(row.r2_key, row.upload_id).abort();
+          } catch {
+            // Keep the tracking — it is the only record naming the parts —
+            // but move the row to the back of the queue so one upload R2
+            // keeps refusing cannot head-of-line block every later sweep.
+            await env.DB.prepare("UPDATE content_uploads SET touched_at = ? WHERE upload_id = ?")
+              .bind(now(), row.upload_id).run().catch(() => {});
+            continue;
+          }
+          await deleteUploadTracking(env.DB, row.upload_id).catch(() => {});
+          purged += 1;
         }
-        if (stale.results.length > 0) log.info(`purged ${stale.results.length} stale multipart uploads`);
+        if (purged > 0) log.info(`purged ${purged} stale multipart uploads`);
       } catch (error: any) {
         log.error("stale upload purge failed", { error: error.message });
       }

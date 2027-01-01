@@ -280,6 +280,16 @@ async function readAnnouncementsUncached(
 
 /* ──────────────────────────── apkg exports ──────────────────────────── */
 
+/** Build jobs one user may hold queued/building at once. */
+export const MAX_QUEUED_APKG_EXPORTS_PER_USER = 5;
+/** Exports one user may hold in total — queued, building, or ready and
+ *  unexpired. The queue cap alone bounded builds, not storage: queue
+ *  five, wait for ready, queue five more, and a user accumulated 50 MB
+ *  files for the whole seven-day retention with nothing refusing. Ready
+ *  files count until they expire, so the held total (and the R2 bytes
+ *  behind it) is bounded per user. */
+export const MAX_APKG_EXPORTS_PER_USER = 10;
+
 export type ExportScope = "all" | "pack" | "deck" | "due";
 
 export interface ExportRequest {
