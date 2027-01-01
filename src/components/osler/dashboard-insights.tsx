@@ -94,7 +94,9 @@ export function DashboardInsights({ progressRev }: DashboardInsightsProps) {
   if (visibleCount === 0) return null;
   // A fixed 3-column grid left an empty gap whenever only two widgets had
   // data (the common case before a student has tracked tasks or study time).
-  const gridCols = visibleCount === 1 ? "sm:grid-cols-1" : visibleCount === 2 ? "sm:grid-cols-2" : "sm:grid-cols-3";
+  // Columns key off the section's own width (@container in dashboard.tsx):
+  // an S insights card stacks its widgets instead of crushing three across.
+  const gridCols = visibleCount === 1 ? "" : visibleCount === 2 ? "@[20rem]:grid-cols-2" : "@[20rem]:grid-cols-2 @[36rem]:grid-cols-3";
 
   // Accuracy deltas are percentage POINTS, not relative percent. The old
   // formatter appended "%" to a point difference (80→85 read "+5%").
