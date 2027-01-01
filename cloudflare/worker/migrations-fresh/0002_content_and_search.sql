@@ -80,10 +80,13 @@ CREATE INDEX content_objects_scheduled_unpublish
 CREATE INDEX content_objects_origin_key ON content_objects(origin_r2_key);
 
 -- Multipart upload bookkeeping. Cohort-owned because the sweep must be able to
--- answer "whose upload is this" when it aborts one.
+-- answer "whose upload is this" when it aborts one, and semester-stamped so
+-- it can rebind to the exact prefix the parts were staged under (migration
+-- 0080 on the upgrade path).
 CREATE TABLE content_uploads (
   upload_id      TEXT PRIMARY KEY,
   cohort_id      TEXT NOT NULL REFERENCES cohorts(id) ON DELETE RESTRICT,
+  semester_id    TEXT,
   r2_key         TEXT NOT NULL,
   admin_user_id  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   declared_size  INTEGER NOT NULL,

@@ -278,7 +278,7 @@ import { planActiveSemesterSwitch, planCohortSwitch, planSemesterSet } from "./m
 import { createSemesterRequest, readMySemesterChoices } from "./semester-requests";
 import { REVIEW_BATCH_MAX, applyReviewBatch, parseReviewItem, type ReviewRequestItem } from "./reviews";
 import { ATTEMPT_BATCH_MAX, MIN_PEER_SET, applyAttemptBatch, parseAttemptItem, percentileFor, readScoreBuckets, type AttemptItemInput } from "./attempts";
-import { clearAnnouncementsRouteMemo, exportAccess, findExportTwin, parseAnnouncementInput, parseExportRequest, planAnnouncementPlacement, readAnnouncementsMemoised } from "./announcements";
+import { MAX_APKG_EXPORTS_PER_USER, MAX_QUEUED_APKG_EXPORTS_PER_USER, clearAnnouncementsRouteMemo, exportAccess, findExportTwin, parseAnnouncementInput, parseExportRequest, planAnnouncementPlacement, readAnnouncementsMemoised } from "./announcements";
 import { blockedSourcePacks, buildApkgExport, type ApkgExportRow } from "./apkg/builder";
 import { loadAccessPolicy, loadAccessSettings, loadAccountScope, parseGuestClaimNames, refusalResponse, resolveGuestClaim, resolveRequestScope, withScope } from "./request-scope";
 import { blockedPacksFor, filterBlockedEditEvents, filterManifestTree, isStaffRole, packAccessFor, packAccessForUid, paidGuardBucket, readerCoversCohort, requestReader, scopeOfEnv, type ContentReader } from "./pack-access";
@@ -5201,7 +5201,18 @@ export default {
         const pendingRows = (await readPending()).results ?? [];
         const twin = findExportTwin(pendingRows, parsed.request, resolution.cohortId, resolution.semesterId);
         if (twin) return json({ ok: true, id: twin.id, status: twin.status, scope: parsed.request.scope, scopeRef: parsed.request.scopeRef, deduplicated: true }, 202, origin, log);
-        if (pendingRows.length >= 5) return json({ error: "Too many exports already queued", code: "export_queue_full" }, 429, origin, log);
+        if (pendingRows.length >= MAX_QUEUED_APKG_EXPORTS_PER_USER) return json({ error: "Too many exports already queued", code: "export_queue_full" }, 429, origin, log);
+        // Ready files are held storage, not finished business: they count
+        // toward the per-user total until they expire, or the queue cap
+        // could be walked around five ready files at a time.
+        const held = await env.DB.prepare(
+          `SELECT COUNT(*) AS n FROM apkg_exports
+            WHERE user_id = ? AND (status IN ('queued', 'building')
+               OR (status = 'ready' AND (expires_at IS NULL OR expires_at > ?)))`,
+        ).bind(session.user.id, now()).first<{ n: number }>();
+        if (Number(held?.n ?? 0) >= MAX_APKG_EXPORTS_PER_USER) {
+          return json({ error: "Too many exports already held; download or let one expire first", code: "export_queue_full" }, 429, origin, log);
+        }
         const id = crypto.randomUUID();
         const at = now();
         // The read above cannot hold either bound: concurrent identical
@@ -5215,7 +5226,10 @@ export default {
         const inserted = await env.DB.prepare(
           `INSERT INTO apkg_exports (id, user_id, cohort_id, semester_id, scope, scope_ref, status, created_at, include_media)
            SELECT ?, ?, ?, ?, ?, ?, 'queued', ?, ?
-            WHERE (SELECT COUNT(*) FROM apkg_exports WHERE user_id = ? AND status IN ('queued', 'building')) < 5
+            WHERE (SELECT COUNT(*) FROM apkg_exports WHERE user_id = ? AND status IN ('queued', 'building')) < ${MAX_QUEUED_APKG_EXPORTS_PER_USER}
+              AND (SELECT COUNT(*) FROM apkg_exports
+                    WHERE user_id = ? AND (status IN ('queued', 'building')
+                       OR (status = 'ready' AND (expires_at IS NULL OR expires_at > ?)))) < ${MAX_APKG_EXPORTS_PER_USER}
               AND NOT EXISTS (
                 SELECT 1 FROM apkg_exports
                  WHERE user_id = ? AND status IN ('queued', 'building')
@@ -5226,6 +5240,7 @@ export default {
         ).bind(
           id, session.user.id, resolution.cohortId, resolution.semesterId, parsed.request.scope, parsed.request.scopeRef, at, parsed.request.includeMedia ? 1 : 0,
           session.user.id,
+          session.user.id, at,
           session.user.id, parsed.request.scope, parsed.request.scopeRef, resolution.cohortId, resolution.semesterId, parsed.request.includeMedia ? 1 : 0,
         ).first<{ id: string }>();
         if (!inserted) {
