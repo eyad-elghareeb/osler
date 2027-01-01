@@ -1983,3 +1983,33 @@ calculus, VERIFY, STAT regression and DIST computes remain
 oracle-unpinned as frames; settled result text is pinned in the
 manual corpus instead. The AC Break screen is never imitated.
 v
+
+## Black-box parity framework round 4 (2027-01-01)
+
+Round 4 closed the 11 residual settled diffs from rounds 1-3 and
+added 17 settled probes for the newly pinned behaviour (409 total).
+Measured with the same oracle/harness: 312 exact, 32 blink-only,
+65 AC Break, **0 settled diffs** (settled denominator 344).
+`parity/ratchet.json` now floors exact at 312 and caps settled
+diffs at 0; the frame corpus grew to 1018 recorded exact final
+frames, all exact with dot diff 0.
+
+Behaviour pinned black-box this round: exiting a trailing x10^
+exponent with right wraps to the expression start (following
+input lands at the front, e.g. `1 EXP 3` right `+1=` is 11000);
+right at the end of an unclosed function/paren argument also
+wraps (Abs and log-base argument boxes still exit normally);
+DEL with the cursor at the start deletes the first token (a
+leading fraction unwraps); a lone open function/paren on `=`
+applies to Ans; following-token spacing after Abs (+2 dots, top
+aligned) and after 10^/e^ boxes (+1 dot); DMS entry marks all
+draw the same ring glyph; exact pi-coefficient results draw the
+coefficient fraction followed by full-size pi; an empty x10^
+mantissa takes no leading gap.
+
+Still not whole-device parity: the 65 AC-Break sequences
+(EQN/INEQ solution screens, matrix/vector/calculus/DIST long
+computes) pin no settled frame behaviour, and unprobed
+combinations, timing, contrast and sound remain unmeasured.
+WASM rebuilt from this source under its content-hashed name
+(sha256 23655d80f4f0...), plugin version 1.3.3.
