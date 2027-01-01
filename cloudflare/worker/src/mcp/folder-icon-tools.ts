@@ -176,8 +176,12 @@ export const FOLDER_ICON_TOOLS: ToolDef[] = [
       // update_config parks for a human because the config document
       // is instance-wide; this narrow door into the same document
       // (plus a manifest rebuild students see) landed ungated.
+      // Instance act, instance slice (like update_config): parking
+      // under the workspace slice let a batch admin decide an
+      // instance-config write.
       await requireHumanApproval(ctx, "set_folder_icon", args,
-        `${icon ? `Set folder icon ${key}: ${previous ?? "(none)"} → ${icon}` : `Clear folder icon ${key} (was ${previous ?? "(none)"})`} in the instance config and rebuild the ${category} manifest.`);
+        `${icon ? `Set folder icon ${key}: ${previous ?? "(none)"} → ${icon}` : `Clear folder icon ${key} (was ${previous ?? "(none)"})`} in the instance config and rebuild the ${category} manifest.`,
+        { cohortId: null, semesterId: null });
       if (previous === icon) {
         return { ok: true, key, icon, changed: false, note: "That folder already has this icon." };
       }

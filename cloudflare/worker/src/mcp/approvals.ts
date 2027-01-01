@@ -60,8 +60,12 @@ export function canonicalArgs(args: unknown, topLevel = true): string {
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalArgs(v, false)}`).join(",")}}`;
 }
 
-export async function argsHash(tool: string, args: unknown): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${tool}\n${canonicalArgs(args)}`));
+export async function argsHash(tool: string, args: unknown, binding?: string): Promise<string> {
+  // `binding` folds server-side state the human actually approved
+  // (e.g. the loose-file set a manifest rebuild will publish) into
+  // the hash: the args alone do not name it, so without this a file
+  // added between approval and spend rode the approval unseen.
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${tool}\n${canonicalArgs(args)}${binding ? `\n${binding}` : ""}`));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -75,7 +79,7 @@ export interface ApprovalRequest {
 
 export async function createApproval(
   db: D1Database,
-  input: { tokenId: string; userId: string; tool: string; args: unknown; summary: string; cohortId: string | null; semesterId: string | null },
+  input: { tokenId: string; userId: string; tool: string; args: unknown; summary: string; cohortId: string | null; semesterId: string | null; binding?: string },
 ): Promise<ApprovalRequest> {
   await ensureApprovalSchema(db);
   const id = crypto.randomUUID();
@@ -91,7 +95,7 @@ export async function createApproval(
             OR (status IN ('pending', 'approved') AND expires_at <= ?))
         LIMIT 500)`,
   ).bind(at - 30 * 24 * 60 * 60 * 1000, at).run().catch(() => undefined);
-  const hash = await argsHash(input.tool, input.args);
+  const hash = await argsHash(input.tool, input.args, input.binding);
   // The summary is what the human actually approves: a bulk damage
   // report (20 items with titles/keys) runs well past 500 chars, and
   // silently slicing it hid most targets from the approver. Keep the
@@ -157,11 +161,11 @@ export async function consumeApproval(
   db: D1Database,
   input: {
     approvalId: string; tokenId: string; userId: string; tool: string; args: unknown;
-    cohortId: string | null; semesterId: string | null;
+    cohortId: string | null; semesterId: string | null; binding?: string;
   },
 ): Promise<string | null> {
   await ensureApprovalSchema(db);
-  const hash = await argsHash(input.tool, input.args);
+  const hash = await argsHash(input.tool, input.args, input.binding);
   const at = Date.now();
   const spent = await db.prepare(
     `UPDATE mcp_approvals SET status = 'consumed', consumed_at = ?

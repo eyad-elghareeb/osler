@@ -867,6 +867,47 @@ function sharedObjectSlice(objs: any[]): ApprovalSlice {
     : { cohortId: null, semesterId: null };
 }
 
+/** The loose data files a manifest rebuild / adoption will publish
+ *  under the given prefixes, for the approval summary + hash binding:
+ *  the folder name alone left the human blind to what becomes
+ *  student-visible, and a file added after approval rode the spend.
+ *  One bounded page per prefix; truncation is named in both. */
+async function looseFileSet(
+  ctx: McpCtx, prefixes: string[],
+): Promise<{ summary: string; binding: string }> {
+  const files: string[] = [];
+  let truncated = false;
+  for (const prefix of prefixes) {
+    const listed = await ctx.r2List(prefix, 1000);
+    ctx.ledger.used += 1;
+    truncated = truncated || !!listed.truncated;
+    for (const key of listed.keys) {
+      const rel = key.slice(prefix.length);
+      if (!rel || rel.endsWith("/") || rel.endsWith("/.keep") || rel === "manifest.json") continue;
+      if (rel.includes("/images/") || rel.includes("/media/") || rel.startsWith("images/") || rel.startsWith("media/")) continue;
+      if (rel.endsWith(".meta.json")) continue;
+      if (/\.(json|md|html|htm|pdf|epub)$/i.test(rel)) files.push(key);
+    }
+  }
+  files.sort();
+  const shown = files.slice(0, 20);
+  return {
+    summary: files.length
+      ? `${files.length} loose data file(s)${truncated ? " (listing truncated at 1000 keys/prefix — more may exist)" : ""}: ${shown.join(", ")}${files.length > shown.length ? `, … +${files.length - shown.length} more` : ""}`
+      : "no loose data files under the scope",
+    binding: `loose-files:${JSON.stringify({ files, truncated })}`,
+  };
+}
+
+/** Approval slice for whole-batch tree acts (manifest rebuilds,
+ *  hotfixes, curriculum): the batch, never the named semester the
+ *  caller happens to stand in — a semester slice made the act
+ *  decidable by that semester's admin and unspendable from the
+ *  batch workspace. */
+function wholeBatchSlice(ctx: McpCtx, toolName: string): ApprovalSlice {
+  return { cohortId: authoringCohort(ctx, toolName), semesterId: null };
+}
+
 const draftTitle = (body: string): string | null => {
   try {
     const j = JSON.parse(body);
@@ -3113,8 +3154,15 @@ export const TOOLS: ToolDef[] = [
       if (flags?.publishImmediately || args?.approvalId) {
         requirePublish(ctx, "publishImmediately");
         const title = typeof args?.title === "string" && args.title.trim() ? args.title.trim() : "(untitled)";
+        // Name and bind the resolved destination: the pack lands in
+        // the active semester by default, so an approval parked in
+        // sem-1 spent after the default switched to sem-2 published
+        // into a semester the human never saw.
+        const cohort = authoringCohort(ctx, "publishImmediately");
+        const semesterId = await resolveSemester(ctx, cohort, args?.semesterId);
         await requireHumanApproval(ctx, "create_content_pack", args,
-          `Create and immediately publish content pack "${title}" (${String(args?.contentType ?? "?")}) to students${typeof args?.targetPath === "string" && args.targetPath ? ` at ${args.targetPath}` : ""} — body ${typeof args?.body === "string" ? `${args.body.length} chars` : "from staged upload"}, ${Array.isArray(args?.assets) ? args.assets.length : 0} asset(s)${args?.submit ? ", submitted for review first" : ""}. Body starts: ${approvalExcerpt(args?.body, 200)}`);
+          `Create and immediately publish content pack "${title}" (${String(args?.contentType ?? "?")}) to students in ${cohort}${semesterId ? ` / ${semesterId}` : " (whole batch)"}${typeof args?.targetPath === "string" && args.targetPath ? ` at ${args.targetPath}` : ""} — body ${typeof args?.body === "string" ? `${args.body.length} chars` : "from staged upload"}, ${Array.isArray(args?.assets) ? args.assets.length : 0} asset(s)${args?.submit ? ", submitted for review first" : ""}. Body starts: ${approvalExcerpt(args?.body, 200)}`,
+          { cohortId: cohort, semesterId });
       }
       return createPack(ctx, args ?? {});
     },
@@ -3168,8 +3216,17 @@ export const TOOLS: ToolDef[] = [
         requirePublish(ctx, "publishImmediately");
         const titles = publishing.map((pack: any) => `"${typeof pack?.title === "string" && pack.title.trim() ? pack.title.trim() : "(untitled)"}" (${String(pack?.contentType ?? "?")}${typeof pack?.targetPath === "string" && pack.targetPath ? ` at ${pack.targetPath}` : ""}, body ${typeof pack?.body === "string" ? `${pack.body.length} chars` : "staged"})`);
         const drafts = packs.length - publishing.length;
+        const cohort = authoringCohort(ctx, "publishImmediately");
+        const semesters = new Set<string | null>();
+        for (const pack of packs) {
+          semesters.add(await resolveSemester(ctx, cohort, (pack as PackSpec)?.semesterId));
+        }
+        const [onlySemester] = [...semesters];
         await requireHumanApproval(ctx, "bulk_create_content_packs", args,
-          `Create ${packs.length} content pack(s) and immediately publish ${publishing.length} of them to students${drafts ? ` (${drafts} stay draft/submitted)` : ""}: ${titles.join(", ")}.`);
+          `Create ${packs.length} content pack(s) and immediately publish ${publishing.length} of them to students in ${cohort}${semesters.size === 1 ? (onlySemester ? ` / ${onlySemester}` : " (whole batch)") : ` (semesters: ${[...semesters].map((v) => v ?? "whole batch").join(", ")})`}${drafts ? ` (${drafts} stay draft/submitted)` : ""}: ${titles.join(", ")}.`,
+          // One slice when every pack lands in it; spanning slices
+          // park cohort-less for an instance decider.
+          semesters.size === 1 ? { cohortId: cohort, semesterId: onlySemester } : { cohortId: null, semesterId: null });
       }
       const results = [];
       for (const pack of packs) {
@@ -3618,7 +3675,8 @@ export const TOOLS: ToolDef[] = [
       const before = await ctx.r2Get(key);
       await assertPublishFresh(ctx, key, args?.expectedCurrentBody, before);
       await requireHumanApproval(ctx, "update_published_content", args,
-        `Hotfix published student file ${key} — whole-body replace, ${(before ?? "").length} → ${args.body.length} chars${silent ? ", silent (students not told)" : ""}. New body starts: ${approvalExcerpt(args.body, 300)}`);
+        `Hotfix published student file ${key} — whole-body replace, ${(before ?? "").length} → ${args.body.length} chars${silent ? ", silent (students not told)" : ""}. New body starts: ${approvalExcerpt(args.body, 300)}`,
+        wholeBatchSlice(ctx, "update_published_content"));
 
       await ctx.r2Put(key, args.body, extContentType(key, "application/json"));
       const healed = await healPublishedOwner(ctx, key, args.body);
@@ -3667,7 +3725,8 @@ export const TOOLS: ToolDef[] = [
         ? `• replace ${approvalExcerpt(op?.find, 120)} → ${approvalExcerpt(op?.replace, 120)}${op?.all ? " (all occurrences)" : ""}`
         : `• ${String(op?.op ?? "?")} ${String(op?.pointer ?? "?")}${op?.op === "set" ? ` = ${approvalExcerpt(op?.value, 160)}` : ""}`);
       await requireHumanApproval(ctx, "patch_published_content", args,
-        `Hotfix published student file ${String(args?.key)} (${ops.length} edit op(s)${args?.silent ? ", silent" : ""}):\n${opLines.join("\n")}${ops.length > 20 ? `\n… +${ops.length - 20} more op(s)` : ""}`);
+        `Hotfix published student file ${String(args?.key)} (${ops.length} edit op(s)${args?.silent ? ", silent" : ""}):\n${opLines.join("\n")}${ops.length > 20 ? `\n… +${ops.length - 20} more op(s)` : ""}`,
+        wholeBatchSlice(ctx, "patch_published_content"));
       return applyPublishedBodyEdits(ctx, args, "mcp_patch_published_file");
     },
   },
@@ -3708,7 +3767,8 @@ export const TOOLS: ToolDef[] = [
       await requireHumanApproval(ctx, "set_review_weight", args,
         weight > 0
           ? `Set review weight ${weight} on published student file ${key} (puts it in the student Review tab).`
-          : `Clear the review weight on published student file ${key} (takes it out of the student Review tab).`);
+          : `Clear the review weight on published student file ${key} (takes it out of the student Review tab).`,
+        wholeBatchSlice(ctx, "set_review_weight"));
       const ops = weight > 0
         ? [{ op: "set", pointer: "/reviewWeight", value: weight }]
         : [{ op: "remove", pointer: "/reviewWeight" }];
@@ -3833,8 +3893,12 @@ export const TOOLS: ToolDef[] = [
       // the publish moment for everything under the touched paths —
       // adopt_folder/backfill_folder park for exactly that, and this
       // twin reached students on the token's say-so alone.
+      const loose = await looseFileSet(ctx,
+        (cat === "all" ? [...BACKFILL_CATEGORIES] : [cat]).flatMap((c) =>
+          paths ? paths.map((path) => `content-files/${c}/${path.replace(/^\/+|\/+$/g, "")}/`) : [`content-files/${c}/`]));
       await requireHumanApproval(ctx, "smart_update_manifest", args,
-        `Rebuild the ${cat} manifest${paths ? ` for folder(s) ${paths.join(", ")}` : " (full category)"} — loose files there become student-visible.`);
+        `Rebuild the ${cat} manifest${paths ? ` for folder(s) ${paths.join(", ")}` : " (full category)"} — loose files there become student-visible (${loose.summary}).`,
+        wholeBatchSlice(ctx, "smart_update_manifest"), { binding: loose.binding });
       const categories = cat === "all" ? [...BACKFILL_CATEGORIES] : [cat];
       const results: Record<string, any> = {};
       for (const c of categories) {
@@ -3933,8 +3997,10 @@ export const TOOLS: ToolDef[] = [
       // agents do NOT hand-loop, so a low cap just pushes the loop onto the
       // caller. Matches the admin client's auto-looper backstop.
       const runs = parseWindowArg("maxRuns", args?.maxRuns, 1, 200, 25);
+      const loose = await looseFileSet(ctx, [scope]);
       await requireHumanApproval(ctx, "backfill_folder", args,
-        `Adopt raw packs under ${scope} as published content (up to ${perRun} files per run, ${runs} run(s) this call).`);
+        `Adopt raw packs under ${scope} as published content (up to ${perRun} files per run, ${runs} run(s) this call; ${loose.summary}).`,
+        wholeBatchSlice(ctx, "backfill_folder"), { binding: loose.binding });
       const reserve = opReserve(ctx.ledger.cap);
       let backfilled = 0;
       let existing = 0;
@@ -4062,8 +4128,10 @@ export const TOOLS: ToolDef[] = [
       // quarter of the ledger — see listingPageCap.
       // A non-string cursor used to rescan from the top answering ok.
       if (args?.cursor !== undefined && (typeof args.cursor !== "string" || !args.cursor)) throw new ToolError("cursor must be a non-empty string — omit it to start from the top");
+      const loose = await looseFileSet(ctx, [scope]);
       await requireHumanApproval(ctx, "adopt_folder", args,
-        `Adopt unregistered packs under ${scope} as published content and rebuild its manifest branch (up to ${maxFiles} files this call).`);
+        `Adopt unregistered packs under ${scope} as published content and rebuild its manifest branch (up to ${maxFiles} files this call; ${loose.summary}).`,
+        wholeBatchSlice(ctx, "adopt_folder"), { binding: loose.binding });
       let cursor: string | undefined = args?.cursor;
       let truncated = false;
       let nextCursor: string | undefined = undefined;
@@ -4185,7 +4253,8 @@ export const TOOLS: ToolDef[] = [
       // fresh keys stays free.
       if (overwrite || args?.approvalId) {
         await requireHumanApproval(ctx, "copy_prefix", args,
-          `Copy ${from} over ${to}, REPLACING destination files that already exist (up to ${maxKeys} keys this call).`);
+          `Copy ${from} over ${to}, REPLACING destination files that already exist (up to ${maxKeys} keys this call).`,
+          wholeBatchSlice(ctx, "copy_prefix"));
       }
       let cursor: string | undefined = args?.cursor;
       let complete = false;
@@ -4275,8 +4344,10 @@ export const TOOLS: ToolDef[] = [
       const scope = parsedScope.scope;
       const seg = parsedScope.cat;
       if (!ctx.regenerateManifestScope) throw new ToolError("Host scoped manifest rebuilder not wired");
+      const loose = await looseFileSet(ctx, [scope]);
       await requireHumanApproval(ctx, "regenerate_manifest_folder", args,
-        `Rebuild the manifest for ${scope} (whole subtree) — loose files there become student-visible.`);
+        `Rebuild the manifest for ${scope} (whole subtree) — loose files there become student-visible (${loose.summary}).`,
+        wholeBatchSlice(ctx, "regenerate_manifest_folder"), { binding: loose.binding });
       const folder = scope.slice(`content-files/${seg}/`.length).replace(/\/+$/g, "");
       const res = await ctx.regenerateManifestScope(seg, folder);
       await ctx.audit("mcp_regenerate_manifest_folder", null, { prefix: scope, category: seg, via: "mcp" });
@@ -4377,7 +4448,8 @@ export const TOOLS: ToolDef[] = [
         .filter((f) => JSON.stringify(beforeMeta[f] ?? null) !== JSON.stringify(meta[f] ?? null))
         .map((f) => `${f}: ${approvalExcerpt(beforeMeta[f] ?? "(unset)", 80)} → ${approvalExcerpt(meta[f] ?? "(unset)", 80)}`);
       await requireHumanApproval(ctx, "update_article_metadata", args,
-        `Update published article metadata for ${rel} and rebuild the library manifest${diffs.length ? ` — ${diffs.join("; ")}` : " (no field changes)"}.`);
+        `Update published article metadata for ${rel} and rebuild the library manifest${diffs.length ? ` — ${diffs.join("; ")}` : " (no field changes)"}.`,
+        wholeBatchSlice(ctx, "update_article_metadata"));
 
       const payload = JSON.stringify(meta, null, 2);
       await ctx.r2Put(sidecarKey, payload, "application/json");
@@ -4648,7 +4720,8 @@ export const TOOLS: ToolDef[] = [
       const counts = countTreeNodes(tree);
       const topNames = tree.slice(0, 12).map((n: any) => String(n?.name ?? n?.id ?? "?")).join(", ");
       await requireHumanApproval(ctx, "curriculum_write", args,
-        `Replace the whole curriculum tree (${counts.folders} folder(s), ${counts.lectures} lecture(s); top level: ${topNames}${tree.length > 12 ? `, +${tree.length - 12} more` : ""})${Array.isArray(args?.tracks) ? `, keeping ${args.tracks.length} track(s)` : ", clearing tracks"}. Students pick the new tree up in the tracker.`);
+        `Replace the whole curriculum tree (${counts.folders} folder(s), ${counts.lectures} lecture(s); top level: ${topNames}${tree.length > 12 ? `, +${tree.length - 12} more` : ""})${Array.isArray(args?.tracks) ? `, keeping ${args.tracks.length} track(s)` : ", clearing tracks"}. Students pick the new tree up in the tracker.`,
+        wholeBatchSlice(ctx, "curriculum_write"));
       // Validate + write the dedicated doc (its own R2 file — the config
       // envelope is no longer touched by curriculum edits).
       try {
