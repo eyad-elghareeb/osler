@@ -171,7 +171,7 @@ enum Tok {
     /// after a unary minus, where it forms -2147483648.
     Num(u32, bool),
     Op(LogicalOp),
-    Not, Neg, Ans,
+    Not, Neg, Ans, Var(usize),
     LParen, RParen, Plus, Minus, Mul, Div,
 }
 
@@ -200,6 +200,7 @@ fn tokenize(expr: &str, base: Base) -> Result<Vec<Tok>, String> {
         let c = chars[i];
         if c.is_whitespace() { i += 1; continue; }
         match c {
+            '\u{E030}'..='\u{E038}' => { out.push(Tok::Var(c as usize - 0xE030)); i += 1; }
             '(' => { out.push(Tok::LParen); i += 1; }
             ')' => { out.push(Tok::RParen); i += 1; }
             '+' => { out.push(Tok::Plus); i += 1; }
@@ -265,7 +266,7 @@ fn num_token(literal: &str, base: Base) -> Result<Tok, String> {
     }
 }
 
-struct P { toks: Vec<Tok>, pos: usize, ans: u32, base: Base }
+struct P { toks: Vec<Tok>, pos: usize, ans: u32, base: Base, vars: [u32; 9] }
 impl P {
     fn peek(&self) -> Option<&Tok> { self.toks.get(self.pos) }
     fn bump(&mut self) -> Option<Tok> {
@@ -338,6 +339,7 @@ impl P {
             Some(Tok::Num(_, true)) => Err("Math ERROR".into()),
             Some(Tok::Num(v, false)) => Ok(v),
             Some(Tok::Ans) => Ok(self.ans),
+            Some(Tok::Var(idx)) => Ok(self.vars[idx]),
             Some(Tok::LParen) => {
                 let v = self.expr()?;
                 match self.bump() {
@@ -376,9 +378,16 @@ fn checked(a: u32, b: u32, op: fn(i32, i32) -> Option<i32>, base: Base)
 /// Evaluate a BASE-N expression in `base`; `ans` is the previous
 /// result's bit pattern. Returns the result's bit pattern.
 pub fn eval(expr: &str, base: Base, ans: u32) -> Result<u32, String> {
+    eval_vars(expr, base, ans, &[0; 9])
+}
+
+/// As `eval`, with variable values A B C D E F M X Y (private-use
+/// tokens U+E030..U+E038 in the expression, distinct from hex
+/// literal letters).
+pub fn eval_vars(expr: &str, base: Base, ans: u32, vars: &[u32; 9]) -> Result<u32, String> {
     let toks = tokenize(expr, base)?;
     if toks.is_empty() { return Err("Syntax ERROR".into()); }
-    let mut p = P { toks, pos: 0, ans, base };
+    let mut p = P { toks, pos: 0, ans, base, vars: *vars };
     let v = p.expr()?;
     if p.pos != p.toks.len() { return Err("Syntax ERROR".into()); }
     // A lone prefixed literal (hFFFFFFFF in BIN mode) or Ans can

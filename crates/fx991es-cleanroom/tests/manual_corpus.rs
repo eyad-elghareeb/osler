@@ -249,7 +249,7 @@ const CASES: &[(&str, &str, &str)] = &[
     // Data re-enters and typing replaces a cell.
     ("stat delete line", "MODE 3 1 1 0 = 2 0 = 3 0 = up up DEL AC S:1 4 2 =", "20"),
     ("stat insert line", "MODE 3 1 1 0 = 3 0 = up S:1 3 1 2 0 = AC S:1 4 2 =", "20"),
-    ("stat edit cell", "MODE 3 1 1 0 = 2 0 = AC S:1 2 up up 4 0 = AC S:1 4 2 =", "30"),
+    ("stat edit cell", "MODE 3 1 1 0 = 2 0 = AC S:1 2 up up 4 0 = AC S:1 4 2 =", "25"),
     ("stat delete all", "MODE 3 1 1 0 = 2 0 = S:1 3 2 AC S:1 4 2 =", "Math ERROR"),
     ("eqn quadratic", "MODE 5 3 1 = NEG 3 = 2 = =", "X1=2\nX2=1\nX-Value Minimum=\n3/2\nY-Value Minimum=\n-1/4"),
     ("eqn linear", "MODE 5 1 1 = 1 = 3 = 1 = NEG 1 = 1 = =", "X=2\nY=1"),
@@ -959,7 +959,7 @@ const CASES: &[(&str, &str, &str)] = &[
     ("exp operator exits", "2 EXP 3 * 4 =", "8000"),
     ("exp divide exits", "1 EXP 2 / 1 0 =", "10"),
     ("exp neg underflow", "1 EXP NEG 9 9 / 1 0 =", "0"),
-    ("ten power plus", "S:log 2 + 3 =", "103"),
+    ("ten power plus", "S:log 2 + 3 =", "100000"),
     ("ncr large", "1 0 0 S:/ 5 0 =", "1.008913445×10^29"),
     ("xroot neg odd", "3 S:pow NEG 8 =", "2"),
     ("xroot neg even error", "2 S:pow NEG 4 =", "Math ERROR"),
@@ -1062,6 +1062,37 @@ const CASES: &[(&str, &str, &str)] = &[
     ("table reentry clears function",
      "MODE 7 A:X sq = = 1 = 2 = 1 = AC MODE 1 MODE 7 A:X = = 1 = 3 = 1 =",
      "1  1\n2  2\n3  3"),
+    // MODES transition lane (2027-01-01 black-box): mode switch
+    // clears history/PreAns/editor data, complex truncates outside
+    // CMPLX, BASE-N variables, VERIFY CALC relation, STAT type
+    // Stat ERROR, DIST prompt AC retains, Q truncates small t.
+    ("mode switch clears preans", "1 + 1 = 2 + 2 = MODE 1 A:Ans =", "0"),
+    ("mode switch clears history", "1 + 1 = MODE 1 up", ""),
+    ("complex ans truncates in comp", "MODE 2 3 + 4 ENG = MODE 1 Ans =", "3"),
+    ("base variable A", "7 = S:RCL A MODE 4 A:A =", "7"),
+    ("base variable M", "5 = M+ MODE 4 AC RCL M+ =", "5"),
+    ("base shift digit eaten", "MODE 4 S:1 5 =", "5"),
+    ("verify calc relation", "MODE down 2 1 CALC 2", "1=2"),
+    ("stat type switch stat error", "MODE 3 1 1 0 = S:1 1 2", "Stat ERROR"),
+    ("stat distr Q small trunc", "MODE 3 1 1 = 2 = 3 = AC S:1 5 2 0 . 2 ) =", "0.079259"),
+    ("cmplx fix2 result", "MODE 2 3 + 4 ENG = S:MODE 6 2", "3.00+4.00i"),
+    ("del on result eaten", "1 + 1 = DEL 5 =", "5"),
+    // COMP+EDITOR parity lane (2027-01-01, black-box ROM):
+    // LineIO `/` is plain division (no denominator capture),
+    // exponent/radicand boxes capture, DEL on a result is
+    // eaten, ▲ on a result recalls the previous calculation.
+    ("lineio fraction no capture", "S:MODE 2 1 frac 2 + 3 =", "7/2"),
+    ("lineio fraction sum", "S:MODE 2 1 frac 2 + 1 frac 3 =", "5/6"),
+    ("lineio exponent captures", "S:MODE 2 2 pow 3 + 4 =", "128"),
+    ("lineio radicand captures", "S:MODE 2 sqrt 9 + 7 =", "4"),
+    ("lineio 10pow captures", "S:MODE 2 S:log 2 + 3 =", "100000"),
+    ("lineio sci exponent exits", "S:MODE 2 1 . 5 EXP 3 + 4 =", "1504"),
+    ("del after result eaten", "1 + 2 = DEL =", "3"),
+    ("history up previous", "1 + 2 = 3 + 4 = up", "3"),
+    ("history exact form", "1 frac 3 = AC up", "1/3"),
+    ("lineio mixed result", "S:MODE 2 1 S:frac 3 frac 4 =", "1 3/4"),
+    ("setup display submenu lineio", "S:MODE 1 2 1 frac 2 =", "1/2"),
+    ("setup display submenu mathio", "S:MODE 1 1 1 frac 2 =", "1/2"),
 ];
 
 /// Known parity gaps not yet in the corpus (see PARITY.md for the

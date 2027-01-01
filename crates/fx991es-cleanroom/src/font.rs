@@ -238,6 +238,13 @@ pub fn glyph_small(c: char) -> [u8; 5] {
 /// corpus exercises are exact; the rest stretch the 5x7 face).
 pub fn glyph9(c: char) -> [u8; 9] {
     match c {
+        // LineIO fraction separator (1⌐2 result, black-box).
+        '⌐' => [0,0,0,0,1,1,1,1,15],
+        // LineIO power caret (2^(3, black-box).
+        '^' => [4,10,17,0,0,0,0,0,0],
+        // LineIO fraction entry separator and root sign.
+        '√' => [7,4,4,4,4,4,20,12,4],
+        '∫' => [2,5,4,4,4,4,4,20,8],
         '0' => [14,17,17,17,17,17,17,17,14],
         '1' => [4,12,4,4,4,4,4,4,14],
         '2' => [14,17,17,1,2,4,8,16,31],
@@ -370,6 +377,14 @@ pub fn glyph9(c: char) -> [u8; 9] {
         // Q1/Q3 entry face (probed): Q with the tail in the
         // bottom rows, not the stretched 5x7 fallback.
         'Q' => [14,17,17,17,17,17,21,26,15],
+        // BASE-N variable tokens (distinct from hex literals).
+        '\u{E030}' => glyph9('A'), '\u{E031}' => glyph9('B'),
+        '\u{E032}' => glyph9('C'), '\u{E033}' => glyph9('D'),
+        '\u{E034}' => glyph9('E'), '\u{E035}' => glyph9('F'),
+        '\u{E036}' => glyph9('M'), '\u{E037}' => glyph9('X'),
+        '\u{E038}' => glyph9('Y'),
+        '≥' => [16,8,4,2,4,8,16,0,31],
+        '≤' => [2,4,8,16,8,4,2,0,31],
         _ => {
             let g = glyph(c);
             [g[0], g[1], g[2], g[3], g[3], g[4], g[5], g[6], g[6]]
