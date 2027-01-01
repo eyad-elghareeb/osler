@@ -290,6 +290,155 @@ ok(M.isDue({ attempts: 1, correct: true, correctCount: 1, timestamp: now - 2 * 8
 ok(!M.isDue({ attempts: 9, correct: true, correctCount: 9, timestamp: now - 30 * 86400000 }, now),
   "long correct run stretches interval");
 
+/* ── QC edge cases: malformed shapes, duplicates, large ─────────────── */
+// Present-but-malformed lists refuse the file instead of importing the
+// other list alone (partial import by stealth).
+ok(!M.validateImport({ questions: "nope", articles: [{ title: "t", body: "b" }] }).ok,
+  "questions as string refused even with valid articles");
+ok(!M.validateImport({ questions: [{ stem: "q", options: ["a", "b"], correct: 0 }], articles: 42 }).ok,
+  "articles as number refused even with valid questions");
+ok(!M.validateImport({ questions: [], articles: [] }).ok, "both lists empty refused");
+ok(!M.validateImport({ folders: [{ name: "x" }] }).ok, "folders-only file refused");
+ok(!M.validateImport({ questions: [null] }).ok, "null question refused");
+ok(!M.validateImport({ questions: [{ stem: "q", options: "ab", correct: 0 }] }).ok,
+  "options as string refused");
+ok(!M.validateImport({ questions: [{ stem: "q", options: ["a", "b"], correct: "0" }] }).ok,
+  "correct as string refused");
+ok(!M.validateImport({ questions: [{ stem: "   ", options: ["a", "b"], correct: 0 }] }).ok,
+  "whitespace-only stem refused");
+ok(!M.validateImport({ articles: [{ title: "t", body: "  " }] }).ok,
+  "whitespace-only article body refused");
+// Item cap is on the total across both lists.
+const manyQ = Array.from({ length: M.CAPS.importItems }, () => (
+  { stem: "q", options: ["a", "b"], correct: 0 }
+));
+ok(!M.validateImport({ questions: manyQ, articles: [{ title: "t", body: "b" }] }).ok,
+  "2000 questions + 1 article exceeds the total cap");
+ok(M.validateImport({ questions: manyQ.slice(0, M.CAPS.importItems - 1),
+  articles: [{ title: "t", body: "b" }] }).ok, "exactly at the total cap imports");
+// Duplicate folders: case variants are one folder, and references by
+// duplicate id or differently-cased name land in it.
+const dupFolders = M.validateImport({
+  folders: [
+    { id: "f1", name: "Cardiology" }, { id: "f2", name: "cardiology" },
+    { name: "CARDIOLOGY" }, { name: "Neurology" },
+  ],
+  questions: [
+    { stem: "a", options: ["x", "y"], correct: 0, folder: "cArDiOlOgY" },
+    { stem: "b", options: ["x", "y"], correct: 0, folderId: "f2" },
+    { stem: "c", options: ["x", "y"], correct: 0, folder: "neurology" },
+    { stem: "d", options: ["x", "y"], correct: 0, folderId: "   " },
+  ],
+});
+ok(dupFolders.ok, `duplicate-folder import refused: ${dupFolders.errors.join("; ")}`);
+eq(dupFolders.folders.length, 2, "case-variant folders deduped");
+eq(dupFolders.items[0].folderId, dupFolders.items[1].folderId,
+  "name-ref and duplicate-id-ref resolve to the same folder");
+ok(dupFolders.items[2].folderId, "unknown-cased folder name resolves");
+eq(dupFolders.items[3].folderId, null, "whitespace folderId is unfiled, not an empty folder");
+// Duplicate tags/correct indices collapse; duplicate options stay
+// allowed (a quality flag in native content, not a hard refusal).
+const dupBits = M.validateImport({
+  questions: [{
+    stem: "q", options: ["a", "a", "b"], correct: [2, 2], type: "multi",
+    tags: ["Cardio", "cardio", " CARDIO "],
+  }],
+});
+ok(dupBits.ok, `duplicate-bits import refused: ${dupBits.errors.join("; ")}`);
+eq(dupBits.items[0].correct.join(","), "2", "duplicate correct indices deduped");
+eq(dupBits.items[0].tags.length, 1, "duplicate tags deduped case-insensitively");
+
+/* ── Export round-trip keeps EMQ/passage explanations ───────────────── */
+const explItems = [
+  {
+    id: "e1", kind: "question", qtype: "emq", title: "E", stem: "Theme",
+    emqTheme: "Theme", options: ["a", "b", "c"], explanation: "EMQ-EXPL",
+    subs: [{ id: "s1", stem: "s", options: ["a", "b", "c"], correct: [0], explanation: "sub", images: [] }],
+    folderId: null, tags: [], images: [], explanationImages: [], createdAt: 1, updatedAt: 1,
+  },
+  {
+    id: "p1", kind: "question", qtype: "passage", title: "P", stem: "Pass",
+    passage: "Pass text", explanation: "PASS-EXPL",
+    subs: [{ id: "s2", stem: "s", options: ["a", "b"], correct: [1], explanation: "", images: [] }],
+    folderId: null, tags: [], images: [], explanationImages: [], createdAt: 1, updatedAt: 1,
+  },
+];
+const explExport = M.exportDocument([], explItems, () => null);
+eq(explExport.questions[0].explanation, "EMQ-EXPL", "emq explanation exported");
+eq(explExport.questions[1].explanation, "PASS-EXPL", "passage explanation exported");
+const explRoundTrip = M.validateImport(JSON.parse(JSON.stringify(explExport)), 3000);
+ok(explRoundTrip.ok, `explanation export does not round-trip: ${explRoundTrip.errors.join("; ")}`);
+eq(explRoundTrip.items[0].explanation, "EMQ-EXPL", "emq explanation round-trips");
+eq(explRoundTrip.items[1].explanation, "PASS-EXPL", "passage explanation round-trips");
+
+/* ── Native conversion: no image list shadows another ───────────────── */
+const imgRef = (id) => ({ id, mime: "image/png", bytes: 3 });
+const imgItems = [
+  {
+    id: "w1", kind: "question", qtype: "written", title: "W", stem: "Discuss",
+    modelAnswer: "m", difficulty: 4, folderId: null, tags: [],
+    images: [imgRef("wi")], explanationImages: [imgRef("we")], createdAt: 1, updatedAt: 1,
+  },
+  {
+    ...explItems[0], images: [imgRef("ei")], explanationImages: [imgRef("ee")],
+    subs: [{ ...explItems[0].subs[0], images: [imgRef("es")] }],
+  },
+  {
+    ...explItems[1], images: [imgRef("pi")], explanationImages: [imgRef("pe")],
+    subs: [{ ...explItems[1].subs[0], images: [imgRef("ps")] }],
+  },
+];
+const imgContent = M.itemsToContent(imgItems, [], (image) => `data:,${image.id}`, "T");
+eq(imgContent.prompts[0].images[0].src, "data:,wi", "written prompt keeps its images");
+eq(imgContent.prompts[0].explanationImages[0].src, "data:,we",
+  "written prompt keeps explanation images");
+eq(imgContent.prompts[0].difficulty, 4, "written prompt keeps difficulty");
+eq(imgContent.emqs[0].stems[0].images.map((i) => i.src).join(","),
+  "data:,ei,data:,es", "emq parent+stem images merge");
+eq(imgContent.emqs[0].stems[0].explanationImages[0].src, "data:,ee",
+  "emq explanation images reach stems");
+eq(imgContent.passages[0].images, undefined,
+  "passage-level images do not shadow sub-question images");
+eq(imgContent.passages[0].questions[0].images.map((i) => i.src).join(","),
+  "data:,pi,data:,ps", "passage parent+sub images merge");
+eq(imgContent.passages[0].questions[0].explanationImages[0].src, "data:,pe",
+  "passage explanation images reach sub-questions");
+
+/* ── Manual editor option compaction remaps correct ─────────────────── */
+eq(JSON.stringify(M.compactOptions(["", "A", "B"], [1])),
+  JSON.stringify({ options: ["A", "B"], correct: [0] }),
+  "blank above the answer remaps correct");
+eq(JSON.stringify(M.compactOptions(["A", "", "B", ""], [0, 2])),
+  JSON.stringify({ options: ["A", "B"], correct: [0, 1] }),
+  "multi correct remaps around blanks");
+eq(M.compactOptions(["", "A", "B"], [0]).correct.length, 0,
+  "correct on a blank row drops out (validation then refuses)");
+
+/* ── Search text covers the whole item ──────────────────────────────── */
+const haystack = M.searchTextOf({
+  ...explItems[1], body: undefined, tags: ["renal"],
+  subs: [{ id: "s", stem: "unique-sub-word", options: ["opt-word"], correct: [0],
+    explanation: "expl-word", images: [] }],
+}, "Nephrology");
+for (const word of ["unique-sub-word", "opt-word", "expl-word", "renal", "nephrology", "pass text"]) {
+  ok(haystack.includes(word), `search text includes ${word}`);
+}
+
+/* ── Launch specs: filters compose, unknown starts nothing ──────────── */
+eq(M.buildLaunchSpec({ mode: "due" }), "due", "bare mode spec");
+eq(M.parseLaunchSpec("bogus"), null, "unknown spec refused");
+eq(M.parseLaunchSpec(""), null, "empty spec refused");
+eq(M.parseLaunchSpec("item:"), null, "item spec without id refused");
+eq(M.parseLaunchSpec("folder:f1").folderId, "f1", "legacy folder spec parses");
+eq(M.parseLaunchSpec("tag:a:b").tag, "a:b", "legacy tag spec keeps colons");
+const combined = M.parseLaunchSpec(M.buildLaunchSpec(
+  { mode: "wrong", folderId: "folder-1", tag: "a:b c" },
+));
+eq(combined.mode, "wrong", "combined spec mode");
+eq(combined.folderId, "folder-1", "combined spec folder");
+eq(combined.tag, "a:b c", "combined spec tag with colon/space round-trips");
+eq(M.parseLaunchSpec("sel:bogus:x:y"), null, "combined spec with bad mode refused");
+
 if (failures.length) {
   console.error(`test-my-content: ${failures.length} failure(s)`);
   for (const f of failures) console.error(`  - ${f}`);

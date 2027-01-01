@@ -33,8 +33,8 @@ import { useOslerRouter } from "@/lib/osler/navigation";
 import { storage } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
 import {
-  CAPS, MY_CONTENT_SOURCE_UID, cleanFolderName, cleanText, exportDocument,
-  exportExceedsImportCaps, isDue, poolIdsOf, validateImport, validateItem,
+  CAPS, MY_CONTENT_SOURCE_UID, buildLaunchSpec, cleanFolderName, cleanText, compactOptions,
+  exportDocument, exportExceedsImportCaps, isDue, poolIdsOf, validateImport, validateItem,
   type MyFolder, type MyImageRef, type MyItem, type MyQuestionType, type PendingItem,
 } from "./model";
 import {
@@ -60,6 +60,12 @@ export async function exportMyContentFile(): Promise<MyContentExportResult> {
     ...(item.subs ?? []).flatMap((s) => s.images),
   ].map((i) => i.id));
   const blobs = await myImageBlobs([...new Set(imageIds)]);
+  // A referenced image whose blob is gone must fail the export loudly:
+  // a backup that silently drops images is worse than no backup,
+  // especially from the uninstall warning.
+  if (blobs.size !== new Set(imageIds).size) {
+    throw new Error("some My Content images are missing on this device");
+  }
   const dataUrls = new Map<string, string>();
   for (const [id, blob] of blobs) dataUrls.set(id, await blobToDataUrl(blob));
   const doc = exportDocument(folders, items, (image) => dataUrls.get(image.id) ?? null);
@@ -76,6 +82,7 @@ export async function exportMyContentFile(): Promise<MyContentExportResult> {
 interface ItemProgress {
   attempted: number;
   correct: number;
+  wrong: boolean;
   flagged: boolean;
   due: boolean;
   total: number;
@@ -85,16 +92,18 @@ function progressOf(item: MyItem): ItemProgress {
   const ids = poolIdsOf(item);
   let attempted = 0;
   let correct = 0;
+  let wrong = false;
   let flagged = false;
   let due = false;
   for (const id of ids) {
     const record = storage.getRecord(MY_CONTENT_SOURCE_UID, id);
     if ((record?.attempts ?? 0) > 0) attempted += 1;
     if (record?.correct && (record?.attempts ?? 0) > 0) correct += 1;
+    if (!record?.correct && (record?.attempts ?? 0) > 0) wrong = true;
     if (record?.flagged) flagged = true;
     if (isDue(record)) due = true;
   }
-  return { attempted, correct, flagged, due, total: ids.length };
+  return { attempted, correct, wrong, flagged, due, total: ids.length };
 }
 
 function formatBytes(bytes: number): string {
@@ -181,12 +190,39 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
     () => [...new Set((library?.items ?? []).flatMap((i) => i.tags))].sort(),
     [library],
   );
-  const dueCount = questions.filter((q) => progressOf(q).due).length;
-  const attemptedCount = questions.filter((q) => progressOf(q).attempted > 0).length;
+  // A filter whose folder/tag no longer exists (deleted here or in
+  // another tab, last tagged item edited) must clear itself — otherwise
+  // the list stays empty with no chip left to tap to escape it.
+  React.useEffect(() => {
+    if (!library) return;
+    if (folderFilter && !library.folders.some((f) => f.id === folderFilter)) {
+      setFolderFilter(null);
+    }
+    if (tagFilter && !library.items.some((i) => i.tags.includes(tagFilter))) {
+      setTagFilter(null);
+    }
+  }, [library, folderFilter, tagFilter]);
 
-  const startSession = (spec: string) => {
+  const filteredQuestions = questions.filter((item) =>
+    (!folderFilter || item.folderId === folderFilter)
+    && (!tagFilter || item.tags.includes(tagFilter)));
+  // Session buttons act on what the student is looking at (folder + tag
+  // filters together), so their counts are the filtered counts too.
+  const dueCount = filteredQuestions.filter((q) => progressOf(q).due).length;
+  const wrongCount = filteredQuestions.filter((q) => progressOf(q).wrong).length;
+  const flaggedCount = filteredQuestions.filter((q) => progressOf(q).flagged).length;
+  const attemptedCount = questions.filter((q) => progressOf(q).attempted > 0).length;
+  const globalDueCount = questions.filter((q) => progressOf(q).due).length;
+
+  const startSession = (mode: "all" | "due" | "wrong" | "flagged" | "item", itemId?: string) => {
     haptic("selection");
-    navigate("qbank", { myContent: spec });
+    navigate("qbank", {
+      myContent: buildLaunchSpec({
+        mode, itemId,
+        folderId: folderFilter ?? undefined,
+        tag: tagFilter ?? undefined,
+      }),
+    });
   };
 
   const runImport = async (file: File) => {
@@ -237,7 +273,10 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
       const items: MyItem[] = [];
       for (const pending of verdict.items) items.push(await materialise(pending));
       // Folders: reuse an existing folder with the same name, else create.
-      const existingByName = new Map((library?.folders ?? []).map((f) => [f.name.toLowerCase(), f]));
+      // Read fresh: the page state may predate another tab's folder, and
+      // mapping against it would create a case-twin.
+      const fresh = await listMyContent().catch(() => library);
+      const existingByName = new Map((fresh?.folders ?? []).map((f) => [f.name.toLowerCase(), f]));
       const newFolders: MyFolder[] = [];
       const folderIdByRef = new Map<string, string>();
       for (const folder of verdict.folders) {
@@ -350,7 +389,7 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
           </span>
           <span>{tr("myContent.stats", {
             questions: questions.length, articles: articles.length,
-            attempted: attemptedCount, due: dueCount,
+            attempted: attemptedCount, due: globalDueCount,
           })}</span>
         </Card>
 
@@ -363,18 +402,17 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
 
         {questions.length > 0 ? (
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => startSession(
-              folderFilter ? `folder:${folderFilter}` : tagFilter ? `tag:${tagFilter}` : "all",
-            )}>
+            <Button size="sm" disabled={filteredQuestions.length === 0}
+              onClick={() => startSession("all")}>
               <Play className="size-4" /> {tr("myContent.startAll")}
             </Button>
             <Button size="sm" variant="outline" disabled={dueCount === 0} onClick={() => startSession("due")}>
               {tr("myContent.startDue", { n: dueCount })}
             </Button>
-            <Button size="sm" variant="outline" onClick={() => startSession("wrong")}>
+            <Button size="sm" variant="outline" disabled={wrongCount === 0} onClick={() => startSession("wrong")}>
               {tr("myContent.startWrong")}
             </Button>
-            <Button size="sm" variant="outline" onClick={() => startSession("flagged")}>
+            <Button size="sm" variant="outline" disabled={flaggedCount === 0} onClick={() => startSession("flagged")}>
               {tr("myContent.startFlagged")}
             </Button>
           </div>
@@ -427,8 +465,19 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
             <Button size="iconSm" variant="outline" aria-label={tr("myContent.addFolder")}
               disabled={!cleanFolderName(newFolderName)}
               onClick={() => {
+                // Same identity rule as import: folder names are
+                // case-insensitively unique. Re-adding an existing name
+                // selects that folder instead of creating a twin.
                 const name = cleanFolderName(newFolderName);
                 setNewFolderName("");
+                if (!name) return;
+                const existing = (library?.folders ?? [])
+                  .find((f) => f.name.toLowerCase() === name.toLowerCase());
+                if (existing) { setFolderFilter(existing.id); return; }
+                if ((library?.folders.length ?? 0) >= CAPS.libraryFolders) {
+                  toast({ title: tr("myContent.failed"), variant: "destructive" });
+                  return;
+                }
                 void putMyFolder({
                   id: newId("folder"), name, createdAt: Date.now(), updatedAt: Date.now(),
                 }).then(reload).catch(() =>
@@ -461,24 +510,37 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
         ) : null}
 
         {visible.length === 0 ? (
-          <EmptyState
-            icon={tab === "questions" ? ListChecks : BookOpen}
-            title={tr(tab === "questions" ? "myContent.emptyQuestions" : "myContent.emptyArticles")}
-            description={tr("myContent.emptyHint")}
-            actions={(
-              <div className="flex flex-wrap justify-center gap-2">
-                <Button size="sm" onClick={() => setEditor({
-                  item: null, kind: tab === "questions" ? "question" : "article",
-                })}>
-                  <Plus className="size-4" />
-                  {tr(tab === "questions" ? "myContent.addQuestion" : "myContent.addArticle")}
+          folderFilter || tagFilter ? (
+            <EmptyState
+              icon={tab === "questions" ? ListChecks : BookOpen}
+              title={tr("myContent.emptyFiltered")}
+              description={tr("myContent.emptyFilteredHint")}
+              actions={(
+                <Button size="sm" onClick={() => { setFolderFilter(null); setTagFilter(null); }}>
+                  {tr("myContent.clearFilters")}
                 </Button>
-                <Button size="sm" variant="outline" onClick={() => fileInputRef.current?.click()}>
-                  <Upload className="size-4" /> {tr("myContent.import")}
-                </Button>
-              </div>
-            )}
-          />
+              )}
+            />
+          ) : (
+            <EmptyState
+              icon={tab === "questions" ? ListChecks : BookOpen}
+              title={tr(tab === "questions" ? "myContent.emptyQuestions" : "myContent.emptyArticles")}
+              description={tr("myContent.emptyHint")}
+              actions={(
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button size="sm" onClick={() => setEditor({
+                    item: null, kind: tab === "questions" ? "question" : "article",
+                  })}>
+                    <Plus className="size-4" />
+                    {tr(tab === "questions" ? "myContent.addQuestion" : "myContent.addArticle")}
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => fileInputRef.current?.click()}>
+                    <Upload className="size-4" /> {tr("myContent.import")}
+                  </Button>
+                </div>
+              )}
+            />
+          )
         ) : (
           <div className="grid gap-2 sm:grid-cols-2">
             {visible.map((item) => {
@@ -519,7 +581,7 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
                   </div>
                   <div className="mt-auto flex gap-1.5">
                     {item.kind === "question" ? (
-                      <Button size="sm" onClick={() => startSession(`item:${item.id}`)}>
+                      <Button size="sm" onClick={() => startSession("item", item.id)}>
                         <Play className="size-4" /> {tr("myContent.solve")}
                       </Button>
                     ) : (
@@ -602,17 +664,21 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
 function ArticleReader({ item, onClose }: { item: MyItem; onClose: () => void }) {
   const { t } = useI18n();
   const tr = t as (key: string, vars?: Record<string, string | number>) => string;
-  const [imageUrls, setImageUrls] = React.useState<string[]>([]);
+  const [imageUrls, setImageUrls] = React.useState<Array<{ url: string; alt: string }>>([]);
   React.useEffect(() => {
     let alive = true;
     const urls: string[] = [];
     void myImageBlobs(item.images.map((i) => i.id)).then((blobs) => {
       if (!alive) return;
+      const pairs: Array<{ url: string; alt: string }> = [];
       for (const image of item.images) {
         const blob = blobs.get(image.id);
-        if (blob) urls.push(URL.createObjectURL(blob));
+        if (!blob) continue;
+        const url = URL.createObjectURL(blob);
+        urls.push(url);
+        pairs.push({ url, alt: image.alt ?? "" });
       }
-      setImageUrls(urls);
+      setImageUrls(pairs);
     });
     return () => {
       alive = false;
@@ -635,8 +701,8 @@ function ArticleReader({ item, onClose }: { item: MyItem; onClose: () => void })
             target="body"
           />
         </div>
-        {imageUrls.map((url, i) => (
-          <img key={url} src={url} alt={item.images[i]?.alt ?? ""} className="max-w-full rounded-lg" loading="lazy" decoding="async" />
+        {imageUrls.map(({ url, alt }) => (
+          <img key={url} src={url} alt={alt} className="max-w-full rounded-lg" loading="lazy" decoding="async" />
         ))}
         <DialogFooter>
           <Button onClick={onClose}>{tr("common.close")}</Button>
@@ -649,6 +715,10 @@ function ArticleReader({ item, onClose }: { item: MyItem; onClose: () => void })
 /* ── Manual editor ─────────────────────────────────────────────────────── */
 
 interface DraftSub {
+  /** Stable identity across edits/deletes of siblings: progress and
+   *  images belong to this sub, not to its position in the list. */
+  id: string;
+  images: MyImageRef[];
   stem: string;
   optionsText: string;
   correctText: string;
@@ -684,12 +754,14 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
   const [subs, setSubs] = React.useState<DraftSub[]>(
     item?.subs?.length
       ? item.subs.map((s) => ({
+        id: s.id,
+        images: s.images,
         stem: s.stem,
         optionsText: s.options.join("\n"),
         correctText: s.correct.join(","),
         explanation: s.explanation,
       }))
-      : [{ stem: "", optionsText: "", correctText: "0", explanation: "" }],
+      : [{ id: newId("sub"), images: [], stem: "", optionsText: "", correctText: "0", explanation: "" }],
   );
   const [folderId, setFolderId] = React.useState<string>(item?.folderId ?? "");
   const [tagsText, setTagsText] = React.useState((item?.tags ?? []).join(", "));
@@ -704,8 +776,18 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
     setErrors([]);
     try {
       const parseCorrect = (text: string) => text.split(/[,\s]+/).filter(Boolean).map(Number);
+      // Blank option rows are placeholders: drop them AND remap the
+      // correct indices, or a blank above the answer silently repoints
+      // "correct" at the next option.
+      const compacted = compactOptions(options, correct);
+      const remapShared = (index: number) => compactOptions(options, [index]).correct[0] ?? -1;
       const raw: Record<string, unknown> = kind === "article"
-        ? { title, body, tags: tagsText.split(",").map((s) => s.trim()).filter(Boolean) }
+        ? {
+          title, body,
+          tags: tagsText.split(",").map((s) => s.trim()).filter(Boolean),
+          // No difficulty field in the article form; keep the imported one.
+          difficulty: item?.difficulty,
+        }
         : {
           type: qtype,
           title,
@@ -714,23 +796,36 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
           passage,
           theme,
           instruction,
-          options: options.map((o) => o.trim()).filter(Boolean),
-          correct: qtype === "multi" ? correct : correct[0] ?? 0,
+          options: compacted.options,
+          correct: qtype === "multi" ? compacted.correct : compacted.correct[0] ?? -1,
+          // Fields the form does not expose must survive an edit of an
+          // imported item, not be silently reset.
+          scoring: qtype === "multi" && item?.qtype === "multi" ? item.scoring : undefined,
+          maxScore: qtype === "written" && item?.qtype === "written" ? item.maxScore : undefined,
+          wordLimit: qtype === "written" && item?.qtype === "written" ? item.wordLimit : undefined,
+          children: qtype === "written" && item?.qtype === "written" ? item.children : undefined,
           explanation,
           modelAnswer,
           rubric: rubricText.split("\n").map((line) => {
-            const [criterion, points] = line.split("|").map((s) => s.trim());
-            return criterion ? { criterion, points: Number(points) || 1 } : null;
+            const cut = line.lastIndexOf("|");
+            const criterion = (cut >= 0 ? line.slice(0, cut) : line).trim();
+            const points = cut >= 0 ? Number(line.slice(cut + 1).trim()) : NaN;
+            return criterion ? { criterion, points: points > 0 ? points : 1 } : null;
           }).filter(Boolean),
           stems: subs.map((s) => ({
-            stem: s.stem, correct: parseCorrect(s.correctText)[0] ?? 0, explanation: s.explanation,
-          })),
-          questions: subs.map((s) => ({
             stem: s.stem,
-            options: s.optionsText.split("\n").map((o) => o.trim()).filter(Boolean),
-            correct: parseCorrect(s.correctText),
+            correct: remapShared(parseCorrect(s.correctText)[0] ?? -1),
             explanation: s.explanation,
           })),
+          questions: subs.map((s) => {
+            const sub = compactOptions(s.optionsText.split("\n"), parseCorrect(s.correctText));
+            return {
+              stem: s.stem,
+              options: sub.options,
+              correct: sub.correct,
+              explanation: s.explanation,
+            };
+          }),
           tags: tagsText.split(",").map((s) => s.trim()).filter(Boolean),
           difficulty: difficulty ? Number(difficulty) : undefined,
         };
@@ -741,9 +836,13 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
         setErrors(validationErrors);
         return;
       }
+      if (keptImages.length + pickedFiles.length > CAPS.imagesPerItem) {
+        setErrors([tr("myContent.tooManyImages")]);
+        return;
+      }
       const blobs = new Map<string, Blob>();
       const newRefs: MyImageRef[] = [];
-      for (const file of pickedFiles.slice(0, CAPS.imagesPerItem)) {
+      for (const file of pickedFiles) {
         const stored = await storePickedImage(file);
         blobs.set(stored.ref.id, stored.blob);
         newRefs.push(stored.ref);
@@ -753,13 +852,15 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
         ...pending,
         id: item?.id ?? newId(kind === "article" ? "art" : "q"),
         folderId: folderId || null,
-        images: [...keptImages, ...newRefs].slice(0, CAPS.imagesPerItem),
+        images: [...keptImages, ...newRefs],
         // Explanation images arrive via import; manual edits keep them.
         explanationImages: item?.explanationImages ?? [],
+        // Identity/images ride with the draft sub, so deleting a
+        // sibling does not hand its progress/images to the next one.
         subs: pending.subs?.map((sub, i) => ({
           ...sub,
-          id: item?.subs?.[i]?.id ?? newId("sub"),
-          images: item?.subs?.[i]?.images ?? [],
+          id: subs[i]?.id ?? newId("sub"),
+          images: subs[i]?.images ?? [],
         })),
         createdAt: item?.createdAt ?? now,
         updatedAt: now,
@@ -904,7 +1005,9 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
               ))}
               <Button size="sm" variant="outline" className="self-start"
                 disabled={subs.length >= CAPS.emqStems}
-                onClick={() => setSubs([...subs, { stem: "", optionsText: "", correctText: "0", explanation: "" }])}>
+                onClick={() => setSubs([...subs, {
+                  id: newId("sub"), images: [], stem: "", optionsText: "", correctText: "0", explanation: "",
+                }])}>
                 <Plus className="size-4" /> {tr("myContent.addSub")}
               </Button>
             </div>

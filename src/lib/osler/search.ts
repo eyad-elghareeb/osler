@@ -214,6 +214,7 @@ async function buildIndex(): Promise<SearchResult[]> {
       const launch = await import("@plugins/my-content/src/launch");
       if (await launch.myContentEnabled()) {
         const { listMyContent } = await import("@plugins/my-content/src/db");
+        const { searchTextOf } = await import("@plugins/my-content/src/model");
         const { items, folders } = await listMyContent();
         const folderName = new Map(folders.map((f) => [f.id, f.name]));
         for (const item of items) {
@@ -227,7 +228,10 @@ async function buildIndex(): Promise<SearchResult[]> {
             subtitle: folder ?? preview,
             meta: preview && folder ? preview : undefined,
             payload: { type: "my-content", itemId: item.id, itemKind: item.kind },
-            _haystack: `${item.title} ${preview} ${item.tags.join(" ")} ${folder ?? ""} my content محتواي ${item.kind}`.toLowerCase(),
+            // Full text, not just the preview: a word deep in an
+            // article body, an option, a sub-stem or an explanation
+            // must still find the item.
+            _haystack: searchTextOf(item, folder),
           });
         }
       }
