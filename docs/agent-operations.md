@@ -35,7 +35,12 @@ in a checkout, which is where an agent already is.
   `2` = the command line itself was wrong.
 - **Secrets only from the environment**, never argv (argv lands in shell
   history and process lists): `OSLER_ADMIN_TOKEN`, `OSLER_API_URL`,
-  `OSLER_ADMIN_USER`, `OSLER_ADMIN_PASS`, `CF_PAGES_PROJECT`.
+  `OSLER_ADMIN_USER`, `OSLER_ADMIN_PASS`, `CF_PAGES_PROJECT`. The token is
+  only sent over https (loopback http excepted), never through a redirect,
+  and delegated commands do not inherit the credentials — `npm ci`
+  lifecycle scripts included. A repeated single-value option (`--url`,
+  `--db`, `--live`, …) is a usage error, never a silent retarget; `--key`
+  is the one repeatable option.
 - **Never point a command at an instance you do not operate.** Production
   deploys go through the guarded GitHub workflow ([deploy-setup.md](deploy-setup.md));
   the direct commands here are for a disposable or self-hosted instance.

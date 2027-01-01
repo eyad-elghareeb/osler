@@ -287,4 +287,64 @@ await check("health against a dead instance is exit 1, not a crash", () => {
   assert.equal(data.ok, false);
 });
 
+await check("a repeated single-value option refuses instead of silently retargeting", () => {
+  // Duplicate --url/--db used to collapse to an array optStr() read as
+  // absent, so the command fell back to the configured instance / the
+  // default database — a different target than either value named.
+  for (const args of [
+    ["content", "batches", "--url", "https://a.example", "--url", "https://b.example", "--json"],
+    ["migrate", "apply", "--remote", "--live", "--db", "prod", "--db", "other", "--confirm", "osler-cloud", "--json"],
+    ["backup", "d1", "--output", "/tmp/a", "--output", "/tmp/b", "--json"],
+    ["local", "full", "--live", "--live", "--json"],
+  ]) {
+    const { code, data } = runJson(args, { OSLER_ADMIN_TOKEN: "test-token" });
+    assert.equal(code, 2, `${args.join(" ")} exit`);
+    assert.match(data.error, /more than once/);
+  }
+  // --key is the one repeatable option and still repeats.
+  const { code, data } = runJson(
+    ["content", "publish", "--url", "https://a.example", "--key", "k1", "--key", "k2", "--json"],
+    { OSLER_ADMIN_TOKEN: "test-token" },
+  );
+  assert.equal(code, 0);
+  assert.deepEqual(data.keys, ["k1", "k2"]);
+});
+
+await check("the admin token never rides plaintext http or a credentialed URL", () => {
+  const env = { OSLER_ADMIN_TOKEN: "test-token" };
+  const plain = runJson(["health", "--admin", "--url", "http://instance.example", "--json"], env);
+  assert.equal(plain.code, 1);
+  assert.match(plain.data.error, /https/);
+  const credentialed = runJson(["content", "batches", "--url", "https://user:pass@instance.example", "--json"], env);
+  assert.equal(credentialed.code, 2);
+  assert.match(credentialed.data.error, /credentials/);
+  assert.ok(!credentialed.stdout.includes("pass"), "the password is not echoed back");
+  const queried = runJson(["content", "batches", "--url", "https://instance.example/?x=1", "--json"], env);
+  assert.equal(queried.code, 2);
+});
+
+await check("windows shell metacharacters and secret inheritance are refused by construction", async () => {
+  const { windowsShellRefusal, childEnv } = await import("./osler.mjs");
+  // spawnSync shell:true on Windows re-parses args through cmd.exe, so
+  // an argument carrying cmd syntax must never reach it.
+  assert.equal(windowsShellRefusal(["wrangler", "d1", "migrations", "list", "osler-cloud"]), null);
+  for (const bad of ["x & calc", "x|calc", "x%PATH%", 'x"y', "x^y", "x\ny"]) {
+    assert.ok(windowsShellRefusal(["--db", bad]), bad);
+  }
+  // Delegated commands (npm ci above all: dependency lifecycle scripts)
+  // must not inherit the instance credentials.
+  const env = childEnv({ OSLER_ADMIN_TOKEN: "t", OSLER_ADMIN_PASS: "p", OSLER_ADMIN_USER: "u", PATH: "/bin" });
+  assert.equal(env.OSLER_ADMIN_TOKEN, undefined);
+  assert.equal(env.OSLER_ADMIN_PASS, undefined);
+  assert.equal(env.OSLER_ADMIN_USER, undefined);
+  assert.equal(env.PATH, "/bin");
+  const kept = childEnv(
+    { OSLER_ADMIN_TOKEN: "t", OSLER_ADMIN_PASS: "p", OSLER_ADMIN_USER: "u" },
+    ["OSLER_ADMIN_USER", "OSLER_ADMIN_PASS"],
+  );
+  assert.equal(kept.OSLER_ADMIN_USER, "u");
+  assert.equal(kept.OSLER_ADMIN_PASS, "p");
+  assert.equal(kept.OSLER_ADMIN_TOKEN, undefined);
+});
+
 console.log(`PASS agent CLI: ${passed} checks (help, dry-run defaults, confirm refusals, exit codes, JSON, mock-Worker health/pipeline/backup/restore, docs index)`);
