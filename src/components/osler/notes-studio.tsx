@@ -1457,8 +1457,8 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
     // Leaf-first chain: [self, parent, grandparent, …].
     const chain = folderChain(folders, pageFolderId);
     return (
-      <div key={pageFolderId} className="max-w-5xl mx-auto w-full px-4 md:px-8 pb-16">
-        <div className="pt-6 md:pt-8">
+      <div key={pageFolderId} className="osler-page__inner w-full">
+        <div>
           <button
             onClick={() => popFolder()}
             className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3"
@@ -1511,8 +1511,8 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   const UnfiledPage = () => {
     const { notesHere, tags } = pageContent(null);
     return (
-      <div className="max-w-5xl mx-auto w-full px-4 md:px-8 pb-16">
-        <div className="pt-6 md:pt-8">
+      <div className="osler-page__inner w-full">
+        <div>
           <button
             onClick={() => setUnfiledOpen(false)}
             className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3"

@@ -2159,6 +2159,17 @@ button.osler-stretched-link::after {
   .osler-vt-content .osler-below-hub-chrome .osler-page {
     padding-top: 0;
   }
+  /* Same double-reserve, nested form: an .osler-page scroller inside
+     another .osler-page (the OSCE hub wrapped its NavigationStack
+     layers in one) reserved the floating header AND the tab capsule a
+     second time — a 113px blank band at the top and a doubled bottom
+     reserve. The outer scroller already paid both; a nested one pays
+     neither, whichever hub nests it. Absolute layers (the PDF
+     reader) position against the padding box and keep their own. */
+  .osler-vt-content .osler-page .osler-page:not(.absolute) {
+    padding-top: 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
   /* The two-row header is flat on the page colour (the chosen mockup has
    * no card strip at the top), so its material is the page background
    * slightly translucent: at rest it is indistinguishable from the page,

@@ -370,7 +370,7 @@ export function PluginPageView() {
 
   return (
     <div className="osler-page flex-1 min-h-0">
-      <div className="osler-page__inner flex flex-col gap-4 py-6">
+      <div className="osler-page__inner flex flex-col gap-4">
         {page ? (
           <>
             <div>

@@ -714,7 +714,7 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
   });
 
   const homeLayer = (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 md:px-6 md:py-8 lg:px-8">
+    <div className="osler-page__inner flex w-full flex-col gap-6">
       {rootChildren.length > 0 && renderFolderGrid(rootChildren)}
       {renderExamSections(scopeFor(null), rootChildren, selFolders.length === 0)}
     </div>
@@ -723,7 +723,7 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
   /* ── My-results submenu page: slides in above whatever layer holds the
    *  opener (root or a folder), so the results stay subtree-scoped. ── */
   const resultsPage = (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 md:px-6 md:py-8 lg:px-8">
+    <div className="osler-page__inner flex w-full flex-col gap-6">
       <div>
         <button
           onClick={() => { haptic("light"); setResultsOpen(false); }}
@@ -758,7 +758,7 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
       return attempt != null && attemptIsResumable(attempt, now);
     }).length;
     return (
-      <div key={folder.id} className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 md:px-6 md:py-8 lg:px-8">
+      <div key={folder.id} className="osler-page__inner flex w-full flex-col gap-6">
         <div>
           <button
             onClick={() => { haptic("light"); setSelFolders((cur) => cur.slice(0, depth)); }}
