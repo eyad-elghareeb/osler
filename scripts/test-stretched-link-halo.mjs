@@ -32,6 +32,19 @@ check(
   "globals.css opt-out resets the halo geometry for stretched links",
 );
 
+check(
+  /button\.osler-stretched-link::after\s*\{\s*border-radius:\s*6px;/.test(css),
+  "globals.css shrinks the stretched hit-area corner radius so card corners take the first tap",
+);
+
+// A stretched card must not shrink under the finger: active:scale moved
+// the card edge inward on pointerdown, so a corner tap's pointerup
+// landed outside the card and the click went to the grid behind it.
+check(
+  !readFileSync("src/components/osler/qbank/content-tab.tsx", "utf8").includes("active:scale"),
+  "QBank stretched cards keep their edges still while pressed",
+);
+
 function tsxFiles(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);

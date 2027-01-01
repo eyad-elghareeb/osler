@@ -3401,6 +3401,7 @@ export const en = {
     "plugins.install": "Install",
     "plugins.installedBadge": "Installed",
     "plugins.enable": "Enable",
+    "plugins.enableNamed": "Enable {name}",
     "plugins.disable": "Disable",
     "plugins.uninstall": "Uninstall",
     "plugins.uninstallWarn": "Uninstalling deletes this plugin's data, settings and webhooks permanently.",

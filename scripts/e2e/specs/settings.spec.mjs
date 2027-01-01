@@ -617,6 +617,50 @@ export const settingsSpec = {
       },
     },
     {
+      name: "a marketplace plugin toggle lands, reads back, and its card opens",
+      covers: ["/settings"],
+      route: "/settings",
+      async run({ page }) {
+        // QC round 2 (2027-01-01): the stub had no PATCH /v1/plugins/:id,
+        // so the switch rolled back and no flow could prove a toggle;
+        // both installed switches were also labelled just "Enable", and
+        // opening the UrWorld card crashed on install.surfaces. The
+        // switch is named for its plugin, the toggle persists across a
+        // reload, and the card modal opens with its surface switches.
+        await openSection(page, "plugins");
+        const toggle = page.getByRole("switch", { name: /enable urworld player/i }).first();
+        await toggle.waitFor({ timeout: 30_000 });
+        if ((await toggle.getAttribute("aria-checked")) !== "true") {
+          throw new Error("UrWorld does not start enabled");
+        }
+        await toggle.scrollIntoViewIfNeeded().catch(() => {});
+        await toggle.click({ timeout: 10_000 });
+        await page.waitForFunction(
+          () => document.querySelector('[role="switch"][aria-label*="UrWorld"]')?.getAttribute("aria-checked") === "false",
+          null, { timeout: 15_000 },
+        );
+        await page.reload({ waitUntil: "domcontentloaded", timeout: 120_000 });
+        await page.waitForTimeout(600);
+        const after = page.getByRole("switch", { name: /enable urworld player/i }).first();
+        await after.waitFor({ timeout: 30_000 });
+        if ((await after.getAttribute("aria-checked")) !== "false") {
+          throw new Error("the disabled state did not read back after reload");
+        }
+        await after.scrollIntoViewIfNeeded().catch(() => {});
+        await after.click({ timeout: 10_000 });
+        await page.waitForFunction(
+          () => document.querySelector('[role="switch"][aria-label*="UrWorld"]')?.getAttribute("aria-checked") === "true",
+          null, { timeout: 15_000 },
+        );
+        await page.getByText("UrWorld player").first().click({ timeout: 10_000 });
+        const dialog = page.getByRole("dialog").first();
+        await dialog.waitFor({ timeout: 15_000 });
+        const surface = dialog.getByRole("switch", { name: /quiz theme|مظهر الاختبار/i }).first();
+        await surface.waitFor({ timeout: 15_000 });
+        return "UrWorld toggle off/on persisted across reload; card modal opened with surface switches";
+      },
+    },
+    {
       name: "the dark theme is applied and survives a reload",
       covers: ["/settings"],
       route: "/settings",
