@@ -13,6 +13,7 @@
 import * as React from "react";
 import { HOST_WIDGET_OPEN_EVENT } from "@plugins/_host/api";
 import { useEscapeLayer } from "@/lib/osler/escape-stack";
+import { isRestrictedSession, useRestrictedSession } from "@/lib/osler/restricted-session";
 import { readLocal, removeLocal, writeLocal } from "@/lib/osler/local";
 import { UPSILON_ASPECT } from "@plugins/upsilon/src/upsilon";
 import { UpsilonSurface } from "@plugins/upsilon/src/surface";
@@ -90,6 +91,7 @@ export function resetUpsilonPosition(): void {
 
 export function UpsilonWidget() {
   const install = useUpsilonInstall();
+  const restricted = useRestrictedSession();
   const [open, setOpen] = React.useState(false);
   const [geometry, setGeometry] = React.useState<Geometry | null>(null);
   const dragRef = React.useRef<{
@@ -118,6 +120,9 @@ export function UpsilonWidget() {
     const onOpen = (e: Event) => {
       if ((e as CustomEvent).detail !== "upsilon") return;
       if (!installRef.current) return;
+      // Not available in a running timed/exam attempt (it includes
+      // Python): refuse the open, whatever surface asked.
+      if (isRestrictedSession()) return;
       setGeometry((cur) => {
         const wanted = cur ?? loadGeometry() ?? defaultGeometry();
         preferredWidthRef.current ??= wanted.width;
@@ -141,6 +146,13 @@ export function UpsilonWidget() {
   React.useEffect(() => {
     if (!install) setOpen(false);
   }, [install]);
+
+  // Opened before the attempt started: close (unmounting the frame)
+  // when a timed/exam attempt begins, like the runner force-closes
+  // its own banned tools.
+  React.useEffect(() => {
+    if (restricted) setOpen(false);
+  }, [restricted]);
 
   React.useEffect(() => {
     const reclamp = () =>
