@@ -98,7 +98,17 @@ assert.ok(read("plugins/_host/plugin-page.tsx").includes("osler.upsilon.page"));
 assert.ok(read("src/components/osler/app-shell.tsx").includes("<UpsilonWidget />"));
 const settings = read("src/components/osler/settings/plugins-section.tsx");
 assert.ok(settings.includes("UpsilonSettingsSection"));
-assert.ok(settings.includes("clearStoredSimulator"));
+// Uninstall purges through the host registry (sec-r2), not a
+// hand-rolled clear in the settings section: the registry entry must
+// name the stored-simulator database and both local keys, and the
+// settings uninstall path must call it. test-plugins-sec-r2 executes
+// the purge itself.
+assert.ok(settings.includes("purgePluginLocalData(install.pluginId"));
+const purgeRegistry = read("plugins/_host/local-purge.ts");
+for (const marker of ['"osler.upsilon"', '"osler-upsilon-simulator"',
+  '"osler-upsilon-geometry-v1"', '"osler-upsilon-install-v1"']) {
+  assert.ok(purgeRegistry.includes(marker), `purge registry names ${marker}`);
+}
 assert.ok(read("src/lib/osler/storage.ts").includes('deleteDatabase("osler-upsilon-simulator")'));
 
 // i18n parity for the new prefix.
