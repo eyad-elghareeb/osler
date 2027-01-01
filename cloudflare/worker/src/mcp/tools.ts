@@ -875,6 +875,13 @@ function sharedObjectSlice(objs: any[]): ApprovalSlice {
 async function looseFileSet(
   ctx: McpCtx, prefixes: string[],
 ): Promise<{ summary: string; binding: string }> {
+  // Pregranted (admin-assistant) calls never park, so the listing
+  // would be pure cost — and incomplete test/host contexts may not
+  // wire r2List at all.
+  if (ctx.humanApprovalPregranted) return { summary: "", binding: "" };
+  if (typeof ctx.r2List !== "function") {
+    throw new ToolError("Content listing is not wired on this host — no manifest was updated");
+  }
   const files: string[] = [];
   let truncated = false;
   for (const prefix of prefixes) {
