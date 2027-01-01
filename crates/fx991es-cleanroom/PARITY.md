@@ -1769,3 +1769,19 @@ LineIO glyph, SETUP Display submenu geometry and LineIO landing
 Ans suppression, STO/RCL prompt faces, ENG/DMS/angle small
 diffs, CALC prompt small diffs, empty-argument inline
 `Syntax ERROR`, and every AC-Break-interrupted compute above.
+
+## MODES + COMP integration onto EQN/cursor dev (2027-01-01)
+
+The MODES transition lane and the COMP+EDITOR lane above were
+reconciled onto `dev` after the double-cursor fix (#1087) and the
+EQN/INEQ/MATRIX/VECTOR/TABLE editor lane (#1089) merged, superseding
+#1090 and #1092. Conflict unions kept every lane: `MenuKind` gained
+`MatrixMenuEditor`/`VectorMenuEditor` (EQN), `DistStatMenu` (MODES)
+and `SetupDisplay` (COMP); the manual corpus keeps the EQN, MODES
+and COMP case sets (860/860; the generation-time `table abs syntax`
+variant from the EQN lane is the one kept); frame corpus 857/857
+exact (dot diff 0). WASM rebuilt once from the integrated source
+under its content-hashed name (sha256 1891cc939232…), plugin
+version 1.2.3. The per-lane corpus/WASM figures in the sections
+above describe those lanes as originally landed, not this
+integration.
