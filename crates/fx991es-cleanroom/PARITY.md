@@ -1455,3 +1455,103 @@ phase, wide (>15 digit) horizontal scroll, exponent-fraction
 `=` and history replay editing. Frame corpus 665/665 exact,
 manual corpus 744/744. WASM rebuilt under its content-hashed
 name (sha256 63f25fcbfd2a…).
+
+## CMPLX + BASE-N + VERIFY stress round (2027-01-01)
+
+Black-box side-by-side against the ROM, 193 key sequences
+(CMPLX powers/roots/division/polar/arg/Conjg/transcendentals,
+BASE-N overflow/logic/conversions/prefixes, VERIFY relations
+and chains, plus COMP Pol/Rec/Abs neighbours): 181 exact,
+the rest cursor-blink phase (6) and VERIFY evaluation, which
+the oracle still interrupts with AC Break (6) — VERIFY entry,
+menu and pre-evaluation errors compare exact. 177 new exact
+frames joined the corpus (842/842, dot diff 0).
+
+Measured and fixed: SHIFT+ENG is i again in CMPLX (∠ is
+SHIFT+(-) alone); CMPLX ^ answers only exponents 2/3/-1 on a
+complex base, √(complex), complex-exponent e^/10^ and Pol/Rec
+in CMPLX are errors; % is eaten in CMPLX/BASE-N; x²/x³/x⁻¹ do
+not stack and 2²^3 is a Syntax ERROR; a typed `)` inside the
+Abs bars is literal; exact complex components display bare
+(1/2+1/3i, √2/2∠45) with the plain-rational digit budget;
+S⇔D decimal complex wraps re/im over two lines while an
+initially-decimal result scrolls on one line with a filled
+▶; SHIFT+= in CMPLX keeps the exact form when both
+components are fractions; 10^ keeps its narrow base with a
+filled exponent; BASE-N A-F type in every base ((-) is the
+letter A, never a sign), a typed entry is reinterpreted (not
+converted) on a base switch, an unreadable digit is Syntax
+before overflow Math, and hex entry glyphs keep their
+double stem when the entry scrolls. Pol/Rec answer r/x in an
+expression, display r=/θ= (X=/Y=) standalone and assign X/Y.
+
+## STAT+DIST stress vs ROM (2027-01-01)
+
+Black-box only: same keypresses through the ROM harness and the
+clean-room WASM, final LCD dot-diff. Main run 228 sequences (all
+eight STAT types, Sum/Var/MinMax/Reg/Distr tokens, x̂/ŷ, frequency
+including fractional/zero, quartiles at several n, all seven DIST
+types with boundary/invalid parameters, DIST List editor):
+**109 exact, 85 oracle AC-Break** (general Reg/DIST computes and
+their error variants never settle through this press path, as in
+earlier lanes; Ans after cancelling a break is 0, so no result
+leaks), **34 settled diffs** including 5 artificial post-break
+probes. Follow-up probes pinned the settled mismatches, now fixed:
+
+- DIST parameter validation is **Argument ERROR**, not Math
+  (σ≤0, Lower>Upper, Area∉[0,1], p∉[0,1], N=0/non-integer/
+  negative, non-integer x, μ≤0).
+- sx/sy of constant data is **0** at n=1 and for a single
+  freq<1 row; spread data with total freq ≤1 stays Math ERROR.
+- **Zero-frequency rows** weigh nothing in sums/means/deviations/
+  quartiles but still count for min/max and regression domain
+  checks (ln x=0 freq-0 is Math ERROR). All-zero frequencies:
+  n/Σ/min/max defined (0/0/min/max), mean/σ/sx/quartiles Math.
+- Distr P/Q/R tails match the Abramowitz–Stegun erf
+  approximation at 5 significant digits (R(3)=1.35×10^-3,
+  R(4)=3.1686×10^-5, P(-5)=2.8711×10^-7); that approximation now
+  backs P/Q/R only. Residual: small-t Q still differs in the
+  last digit (device Q(0.01)=3.9888×10^-3, Q(0.1)=0.039827 vs
+  approx 3.9894×10^-3 / 0.039828).
+- Inverse Normal Area=1/2 returns μ exactly (no 1e-16 residue);
+  quadratic regression fits in 15-digit decimal (Cramer on the
+  normal equations, moderate magnitudes) so exact fits give
+  B=0, not a binary epsilon.
+
+Verification rerun of the settled cases plus controls: **61/65
+exact**, the 4 diffs being the small-t Q residual above. Manual
+corpus gained the settled STAT/DIST cases. General Reg/DIST
+result values remain unpinned by this oracle (AC Break), as
+before; they are covered by the manual corpus textbook values.
+
+## Lane D EQN/INEQ/MATRIX/VECTOR/TABLE stress (2027-01-01)
+
+157 heavy black-box sequences against the ROM harness: 49 exact
+final frames; the rest end on the oracle AC Break screen (EQN/
+INEQ solves, matrix inverse/det/mul/scalar, vector scalar, most
+TABLE generation) and pin settled result text instead. Fixes:
+cubic roots by the depressed-cubic closed form (double/triple
+roots exact, casus irreducibilis trigonometric, complex pair),
+rational approximation tightened so sqrt(2) no longer displays
+as a huge fraction, `(-)` after a result starts a fresh negative
+expression (not Ans-), x⁻¹ is a fixed postfix so a following
+operator binds to the whole power (`MatA⁻¹+MatA`), TABLE prompt
+SHIFT+0 inserts Rnd( and Abs( in a TABLE function is a Syntax
+ERROR, and `)` inside a grouped fraction slot is literal again.
+Residual: matrix/vector exact element display is origin-
+dependent (add/sub/Trn of fraction cells and fraction dot
+products show inline fractions, cross elements decimal); the
+f64 element store shows decimals there (KNOWN_GAPS).
+## Stress-lane integration (2027-01-01)
+
+COMP, CMPLX+BASE-N+VERIFY, STAT+DIST and EQN/INEQ/MATRIX/
+VECTOR/TABLE lanes merged. Reconciliations measured from both
+lanes: Abs is valid in COMP (`Abs(-3 =` is 3; a typed `)` inside
+the bars is literal, so `Abs(-3)` is a Syntax ERROR); Pol/Rec
+display r=/θ= (X=/Y=) standalone; Rnd under Sci2 rounds to two
+significant figures; the ×10^/10^ exponent slot exits on an
+operator in COMP but captures in CMPLX (`10^(1+i)` and
+`1.5×10^(2×i)` are Math ERRORs); x⁻¹ neither stacks on a power
+postfix nor captures a following operator. Frame corpus
+842/842 exact (dot diff 0), manual corpus 821/821. WASM rebuilt
+under its content-hashed name (sha256 94aeb102a5aa…).

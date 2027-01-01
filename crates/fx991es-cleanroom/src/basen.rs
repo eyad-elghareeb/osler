@@ -75,6 +75,14 @@ pub fn parse_literal(text: &str, base: Base) -> Result<u32, String> {
 
 fn parse_digits(digits: &str, base: Base) -> Result<u32, String> {
     if digits.is_empty() { return Err("Syntax ERROR".into()); }
+    // A digit the base cannot read is a Syntax ERROR even when
+    // the literal is also too long (A2147483648 in DEC, measured).
+    {
+        let body = digits.strip_prefix(['-', '+']).unwrap_or(digits);
+        if body.chars().any(|c| c.to_digit(base.radix()).is_none()) {
+            return Err("Syntax ERROR".into());
+        }
+    }
     if base == Base::Dec {
         let (sign, body) = match digits.strip_prefix('-') {
             Some(rest) => (-1i64, rest),
