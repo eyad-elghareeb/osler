@@ -275,6 +275,17 @@ if (/joyroombd|https?:\/\//.test(coverReference)) {
   if (!calcLogic.includes("Math.min(budget, 10000)")) {
     failures.push("clean-room clock does not slice fx_run; cursor phase aliases per frame");
   }
+  // Both clocks cap a frame at the same 12ms deadline and drop the
+  // accumulator past it: at 32x after a 120ms stall the clean-room
+  // budget alone is ~115 slices plus a VRAM scan each, which must
+  // not run to completion inside one frame. Two deadline sites
+  // (ROM + clean-room) and three accumulator drops (both deadlines
+  // plus stopClock).
+  const deadlines = calcLogic.split("performance.now() + 12").length - 1;
+  const accDrops = calcLogic.split("this.acc = 0;").length - 1;
+  if (deadlines !== 2 || accDrops !== 3) {
+    failures.push(`calculator clocks lost the shared frame deadline (deadlines=${deadlines}, accDrops=${accDrops})`);
+  }
   // A key press restarts the blink in its on-phase.
   gate.noteKey(12700);
   gate.update(cursorOn, 12716);
@@ -316,6 +327,25 @@ if (/joyroombd|https?:\/\//.test(coverReference)) {
   }
   if (!surface.includes("shiftEqualsCopy") || !surface.includes("copyCalculatorResult")) {
     failures.push("SHIFT+= copy is not hooked");
+  }
+  // The SHIFT+AC power-off timer is stored and cleared on unmount,
+  // and presses are ignored while it runs: an unstored timer would
+  // survive an Escape-close + reopen inside the fade window, then
+  // toggle SHIFT on the shared engine and close the fresh widget.
+  if (
+    !surface.includes("powerOffTimer.current = window.setTimeout")
+    || !surface.includes("window.clearTimeout(powerOffTimer.current)")
+    || !surface.includes("if (poweringOffRef.current) return;")
+  ) {
+    failures.push("SHIFT+AC power-off timer is not stored/cleared or presses are not ignored while powering off");
+  }
+  // No dead chrome prop on the surface or at its call sites: the
+  // body is the whole window on both the page and the widget.
+  if (surface.includes("_chrome") || surface.includes("chrome?:")) {
+    failures.push("CalculatorSurface still carries the dead chrome prop");
+  }
+  if (pluginPage.includes('chrome="none"') || widget.includes('chrome="')) {
+    failures.push("a CalculatorSurface call site still passes the dead chrome prop");
   }
 }
 
