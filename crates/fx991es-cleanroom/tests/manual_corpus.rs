@@ -1093,6 +1093,30 @@ const CASES: &[(&str, &str, &str)] = &[
     ("lineio mixed result", "S:MODE 2 1 S:frac 3 frac 4 =", "1 3/4"),
     ("setup display submenu lineio", "S:MODE 1 2 1 frac 2 =", "1/2"),
     ("setup display submenu mathio", "S:MODE 1 1 1 frac 2 =", "1/2"),
+    // COMP residuals lane A (2027-01-01, black-box ROM): SETUP
+    // 1 opens Result Format? (1:MathO 2:LineO). LineO keeps
+    // MathIO entry; fraction-template results stay exact,
+    // other exact forms answer decimal. DEL just outside an
+    // exited template re-enters it; DEL at an exponent start
+    // merges base and exponent; ²/^-1 DEL re-enters first.
+    ("lineo fraction exact", "S:MODE 1 2 1 frac 2 right + 1 frac 3 right =", "5/6"),
+    ("lineo sqrt decimal", "S:MODE 1 2 sqrt 2 =", "1.414213562"),
+    ("lineo pi decimal", "S:MODE 1 2 S:EXP =", "3.141592654"),
+    ("lineo sin decimal", "S:MODE 1 2 sin 3 0 ) =", "0.5"),
+    ("lineo div decimal", "S:MODE 1 2 1 / 2 =", "0.5"),
+    ("matho sqrt exact", "S:MODE 1 1 sqrt 2 =", "√2"),
+    ("exited frac del reenters", "1 frac 2 right DEL =", "1/2"),
+    ("exited frac del del", "1 frac 2 right DEL DEL =", "Syntax ERROR"),
+    ("exited pow del reenters", "2 pow 3 right DEL =", "8"),
+    ("exited pow del del", "2 pow 3 right DEL DEL =", "Syntax ERROR"),
+    ("exponent start del merges", "2 pow 3 left DEL =", "23"),
+    ("exponent start del type", "2 pow 3 left DEL 4 =", "243"),
+    ("sqrt exited del merges", "sqrt 9 right left left DEL =", "9"),
+    ("sq del reenters", "2 sq DEL =", "4"),
+    ("sq del del empty box", "2 sq DEL DEL =", "Syntax ERROR"),
+    ("sq left del empty box", "2 sq left DEL =", "Syntax ERROR"),
+    ("xinv del reenters", "2 xinv DEL =", "1/2"),
+    ("xinv left del", "2 xinv left DEL =", "Syntax ERROR"),
 ];
 
 /// Known parity gaps not yet in the corpus (see PARITY.md for the
