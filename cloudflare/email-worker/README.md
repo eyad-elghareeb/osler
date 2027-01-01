@@ -1,6 +1,11 @@
 # Osler Gmail Email Worker
 
-A standalone Cloudflare Worker that sends Osler's transactional email (password resets, address verification) through **Gmail's SMTP servers** using only a Gmail account and an App Password.
+A standalone Cloudflare Worker that sends Osler's transactional email (password resets, address verification) from a Gmail account. Two connection methods:
+
+1. **Gmail API over OAuth (preferred)** — scope `gmail.send` only. Google submits the message itself; there is no SMTP session, no EHLO identity to invent, no `BODY=` declaration to mismatch, and no App Password. This is the connection shape Gmail's abuse systems expect from an application.
+2. **SMTP + App Password (fallback)** — the worker impersonates a mail client to `smtp.gmail.com:587`. Kept for operators who cannot create a Google Cloud OAuth client. EHLO presents `EHLO_HOSTNAME` if set, else this relay's real deployed hostname (never a loopback literal), and `MAIL FROM` declares `BODY=7BIT`/`8BITMIME` + `SIZE` from the actual message bytes.
+
+If the three OAuth secrets are set, the API path is used. A *partial* OAuth set fails loudly (health `mode:"partial"`, sends 500) instead of silently falling back to SMTP.
 
 No custom domain needed at all. The Gmail SMTP approach works with just a Gmail account — no DNS records, no domain registration, nothing.
 
@@ -24,7 +29,17 @@ The trade-off: emails will be sent from `yourname@gmail.com`. Recipients will se
 
 ---
 
-## 1. Create the Gmail App Password
+## 1a. Preferred: Gmail API over OAuth (`gmail.send`)
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create/select a project and **enable the Gmail API**.
+2. **OAuth consent screen**: External, app name e.g. `Osler Email`, add the sending Gmail account as a **test user** (or publish the app; `gmail.send` is a sensitive scope, so a published app may need Google verification — test-user mode works immediately for your own account, but refresh tokens for test users expire after 7 days unless the app is published/verified, so plan for that).
+3. **Credentials → Create OAuth client ID → Web application**. Add redirect URI `https://developers.google.com/oauthplayground` if you will mint the refresh token with OAuth Playground.
+4. Mint a refresh token with scope exactly `https://www.googleapis.com/auth/gmail.send` and offline access. With OAuth Playground: gear icon → use your own OAuth credentials → authorize the Gmail API v1 `gmail.send` scope as the sending account → exchange for tokens → copy the **refresh token**. (Any equivalent flow with `access_type=offline&prompt=consent` works.)
+5. Store the secrets (step 2 below): `GMAIL_USER`, `GMAIL_OAUTH_CLIENT_ID`, `GMAIL_OAUTH_CLIENT_SECRET`, `GMAIL_OAUTH_REFRESH_TOKEN`, `EMAIL_TOKEN`. No App Password is needed.
+
+The scope is send-only: this relay cannot read, search, or modify the mailbox. Revoke any time at <https://myaccount.google.com/permissions>.
+
+## 1b. Fallback: create the Gmail App Password
 
 1. Enable **2-Step Verification** on the Google account: <https://myaccount.google.com/security>
 2. Create an **App password**: <https://myaccount.google.com/apppasswords> → name it `osler` → copy the 16-character password.
@@ -45,7 +60,11 @@ cd cloudflare/email-worker
 npm install
 
 npx wrangler secret put GMAIL_USER            # you@gmail.com
-npx wrangler secret put GMAIL_APP_PASSWORD    # the 16-char app password
+# Preferred (OAuth / Gmail API):
+npx wrangler secret put GMAIL_OAUTH_CLIENT_ID
+npx wrangler secret put GMAIL_OAUTH_CLIENT_SECRET
+npx wrangler secret put GMAIL_OAUTH_REFRESH_TOKEN
+# …or fallback (SMTP): npx wrangler secret put GMAIL_APP_PASSWORD
 npx wrangler secret put EMAIL_TOKEN           # generate: openssl rand -base64 32
 npx wrangler deploy
 ```
@@ -56,7 +75,9 @@ npx wrangler deploy
 
 ```bash
 curl https://osler-email.<account>.workers.dev/health
-# → {"ok":true}   (503 {"ok":false} until GMAIL_USER, GMAIL_APP_PASSWORD and a 16+ char EMAIL_TOKEN are set)
+# → {"ok":true,"mode":"oauth"}   (mode "smtp" for the App Password path;
+#    503 {"ok":false,"mode":…} until GMAIL_USER, one full connection method,
+#    and a 16+ char EMAIL_TOKEN are set)
 ```
 
 ---
@@ -189,7 +210,7 @@ Then in the app: request a password reset for an existing account — the brande
 
 | Route | Auth | Purpose |
 | --- | --- | --- |
-| `GET /health` | none | Liveness + configured check (`{"ok":true}`, or 503 until Gmail credentials and a 16+ char token are set). Never returns the sender address. |
+| `GET /health` | none | Liveness + configured check (`{"ok":true,"mode":"oauth"|"smtp"}`, or 503 until Gmail credentials and a 16+ char token are set). Never returns the sender address. |
 | `POST /send` | `Bearer EMAIL_TOKEN` | `{ to, subject, text, html? }` → `{ sent: true }` |
 | `POST /batch` | `Bearer EMAIL_TOKEN` | `{ messages: [{to, subject, text, html?}] }` (max 50) → `{ sent, total, results: [{to, sent, error?}] }` — up to 50 messages over ONE SMTP session (one socket, one AUTH). Built for the main worker's exam-release fan-out: one batch call = one subrequest instead of 50. A message that fails mid-session is RSET; if the session is wedged it is transparently replaced before the next message. Messages are paced ~1s apart; per-recipient, hourly-batch and daily rate limits still apply, the per-minute global cap does not (a release is a legitimate fan-out, spread out rather than burst). |
 

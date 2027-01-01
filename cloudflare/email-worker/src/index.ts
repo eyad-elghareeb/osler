@@ -31,13 +31,23 @@ import { BodyRefusalError, readBoundedJson } from "../../worker/src/json-body.ts
 import { relayAuthFailure } from "./auth";
 import { cleanAddress, cleanSubject } from "./headers";
 import { alreadyDelivered, rememberDelivered } from "./idempotency";
-import { RATE_LIMITS, buildMessage, ehloIdentity, paceDelayMs } from "./mail";
+import { gmailOAuthState, sendViaGmailApi } from "./gmail-api";
+import { RATE_LIMITS, buildMessage, ehloIdentity, mailFromCommand, paceDelayMs } from "./mail";
 
 export interface Env {
   /** Gmail address to send from (e.g. you@gmail.com). */
   GMAIL_USER: string;
-  /** Gmail App Password (16 chars, spaces optional). NOT the account password. */
-  GMAIL_APP_PASSWORD: string;
+  /** Gmail App Password (16 chars, spaces optional). NOT the account
+   *  password. Only needed for the SMTP fallback; with the OAuth
+   *  secrets below set, the Gmail API path is used and no app
+   *  password exists at all. */
+  GMAIL_APP_PASSWORD?: string;
+  /** OAuth client for the Gmail API path (scope gmail.send only).
+   *  All three or none: a partial set fails loudly instead of
+   *  silently falling back to SMTP. See gmail-api.ts / README. */
+  GMAIL_OAUTH_CLIENT_ID?: string;
+  GMAIL_OAUTH_CLIENT_SECRET?: string;
+  GMAIL_OAUTH_REFRESH_TOKEN?: string;
   /** Shared secret the main Osler Worker must present as Bearer token. */
   EMAIL_TOKEN: string;
   /** Optional display name on outgoing mail (default none). */
@@ -258,7 +268,7 @@ function messageFingerprint(to: string, subject: string, text: string, html?: st
   return `${to.toLowerCase()}\n${subject}\n${body.length}:${(hash >>> 0).toString(16)}`;
 }
 
-async function handleSend(request: Request, env: Env): Promise<Response> {
+async function handleSend(request: Request, env: Env, deployedHostname: string): Promise<Response> {
   const authFailure = relayAuthFailure(request, env);
   if (authFailure) return authFailure;
   if (!cleanAddress(env.GMAIL_USER)) {
@@ -299,9 +309,18 @@ async function handleSend(request: Request, env: Env): Promise<Response> {
     return Response.json({ error: "Rate limit exceeded — retry later" }, { status: 429 });
   }
 
+  const oauth = gmailOAuthState(env);
+  if (oauth === "partial") {
+    return Response.json({ error: "Gmail OAuth is partially configured" }, { status: 500 });
+  }
   let conn: SmtpConn | null = null;
   try {
-    const session = await openSession(env);
+    if (oauth === "oauth") {
+      await sendViaGmailApi(env, message);
+      rememberDelivered(idempotencyKey, fingerprint);
+      return Response.json({ sent: true });
+    }
+    const session = await openSession(env, deployedHostname);
     conn = session.conn;
     await sendOneMessage(session, env, to, message);
     rememberDelivered(idempotencyKey, fingerprint);
@@ -330,14 +349,14 @@ interface Session {
 
 /** Open + authenticate one SMTP session (connect → EHLO → STARTTLS → EHLO →
  *  AUTH). Shared by /send and every (re)connect inside /batch. */
-async function openSession(env: Env): Promise<Session> {
+async function openSession(env: Env, deployedHostname?: string): Promise<Session> {
   let conn = makeConn(
     connect({ hostname: SMTP_HOST, port: SMTP_PORT }, { secureTransport: "starttls", allowHalfOpen: false }),
   );
   let readReply = makeReplyReader(conn);
 
   await readReply(); // 220 greeting
-  await command(conn, readReply, `EHLO ${ehloIdentity(env)}`, [250], "EHLO");
+  await command(conn, readReply, `EHLO ${ehloIdentity(env, deployedHostname)}`, [250], "EHLO");
   await command(conn, readReply, "STARTTLS", [220], "STARTTLS");
 
   // startTls() upgrades the connection: release our locks on the plaintext
@@ -350,9 +369,12 @@ async function openSession(env: Env): Promise<Session> {
   conn = makeConn(conn.socket.startTls());
   readReply = makeReplyReader(conn);
 
-  await command(conn, readReply, `EHLO ${ehloIdentity(env)}`, [250], "EHLO (TLS)");
+  await command(conn, readReply, `EHLO ${ehloIdentity(env, deployedHostname)}`, [250], "EHLO (TLS)");
 
-  const authBlob = btoa(`\x00${env.GMAIL_USER}\x00${env.GMAIL_APP_PASSWORD}`);
+  // App passwords are issued grouped in fours ("abcd efgh …"); the
+  // spaces are presentation, not part of the credential.
+  const appPassword = (env.GMAIL_APP_PASSWORD ?? "").replace(/\s+/g, "");
+  const authBlob = btoa(`\x00${env.GMAIL_USER.trim()}\x00${appPassword}`);
   await command(conn, readReply, `AUTH PLAIN ${authBlob}`, [235], "AUTH");
   return { conn, readReply };
 }
@@ -362,7 +384,7 @@ async function openSession(env: Env): Promise<Session> {
  *  session returns to its initial state, ready for the next message. */
 async function sendOneMessage(session: Session, env: Env, to: string, message: string): Promise<void> {
   const { conn, readReply } = session;
-  await command(conn, readReply, `MAIL FROM:<${env.GMAIL_USER}> BODY=8BITMIME`, [250], "MAIL FROM");
+  await command(conn, readReply, mailFromCommand(env, message), [250], "MAIL FROM");
   await command(conn, readReply, `RCPT TO:<${to}>`, [250, 251], "RCPT TO");
   await command(conn, readReply, "DATA", [354], "DATA");
   // Dot-stuffing at the string level (RFC 5321 §4.5.2): a data line starting
@@ -395,13 +417,16 @@ async function closeSession(session: Session): Promise<void> {
  *  A message that fails mid-session gets RSET; if RSET itself fails the
  *  session is replaced before the next message. Rate-limited or invalid
  *  entries are reported, never fail the whole call. */
-async function handleBatch(request: Request, env: Env): Promise<Response> {
+async function handleBatch(request: Request, env: Env, deployedHostname: string): Promise<Response> {
   const authFailure = relayAuthFailure(request, env);
   if (authFailure) return authFailure;
   if (!cleanAddress(env.GMAIL_USER)) {
     return Response.json({ error: "Relay is not configured" }, { status: 500 });
   }
 
+  if (gmailOAuthState(env) === "partial") {
+    return Response.json({ error: "Gmail OAuth is partially configured" }, { status: 500 });
+  }
   const payload = (await readJson(request)) as { messages?: unknown } | null;
   if (!payload || typeof payload !== "object") {
     return Response.json({ error: "Invalid JSON" }, { status: 400 });
@@ -470,8 +495,12 @@ async function handleBatch(request: Request, env: Env): Promise<Response> {
       const paceMs = paceDelayMs(lastStartedAtMs, Date.now());
       if (paceMs > 0) await new Promise((resolve) => setTimeout(resolve, paceMs));
       lastStartedAtMs = Date.now();
-      if (!session) session = await openSession(env);
-      await sendOneMessage(session, env, p.to, p.message);
+      if (gmailOAuthState(env) === "oauth") {
+        await sendViaGmailApi(env, p.message);
+      } else {
+        if (!session) session = await openSession(env, deployedHostname);
+        await sendOneMessage(session, env, p.to, p.message);
+      }
       rememberDelivered(p.idempotencyKey, p.fingerprint ?? "");
       results[p.index] = { to: p.to, sent: true };
     } catch (error) {
@@ -520,14 +549,17 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     // Unauthenticated, so it must not leak the Gmail address (a phishing
     // and spam target) — and "ok" must mean the relay can actually send,
     // not merely that the worker is up.
-    const configured = Boolean(cleanAddress(env.GMAIL_USER) && env.GMAIL_APP_PASSWORD && (env.EMAIL_TOKEN ?? "").trim().length >= 16);
-    return Response.json({ ok: configured }, { status: configured ? 200 : 503 });
+    const oauth = gmailOAuthState(env);
+    const mode = oauth === "oauth" ? "oauth" : oauth === "partial" ? "partial" : env.GMAIL_APP_PASSWORD ? "smtp" : "unconfigured";
+    const configured = Boolean(cleanAddress(env.GMAIL_USER) && (oauth === "oauth" || (oauth === null && env.GMAIL_APP_PASSWORD)) && (env.EMAIL_TOKEN ?? "").trim().length >= 16);
+    // Mode only — never the address or which secret is missing.
+    return Response.json({ ok: configured, mode }, { status: configured ? 200 : 503 });
   }
   if (request.method === "POST" && url.pathname === "/send") {
-    return handleSend(request, env);
+    return handleSend(request, env, url.hostname);
   }
   if (request.method === "POST" && url.pathname === "/batch") {
-    return handleBatch(request, env);
+    return handleBatch(request, env, url.hostname);
   }
   return new Response("Not found", { status: 404 });
 }

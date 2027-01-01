@@ -5,6 +5,11 @@ compatibility_date = "2026-07-23"
 # No [vars] needed. All configuration is secret — set once, never committed:
 #
 #   npx wrangler secret put GMAIL_USER           # you@gmail.com
+# Preferred connection — Gmail API over OAuth (scope gmail.send only):
+#   npx wrangler secret put GMAIL_OAUTH_CLIENT_ID
+#   npx wrangler secret put GMAIL_OAUTH_CLIENT_SECRET
+#   npx wrangler secret put GMAIL_OAUTH_REFRESH_TOKEN
+# Fallback connection — SMTP + App Password (only if no OAuth secrets):
 #   npx wrangler secret put GMAIL_APP_PASSWORD   # Gmail App Password (16 chars)
 #   npx wrangler secret put EMAIL_TOKEN          # shared secret — MUST match
 #                                                # EMAIL_WORKER_TOKEN on the
