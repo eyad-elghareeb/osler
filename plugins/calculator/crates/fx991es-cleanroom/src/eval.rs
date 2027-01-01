@@ -131,7 +131,16 @@ impl Cx {
             if n >= 0 { let mut a = Cx::r(1.0); for _ in 0..n { a = a.mul(self); } return a; }
             let mut a = Cx::r(1.0); for _ in 0..-n { a = a.mul(self); } return Cx::r(1.0).div(a);
         }
-        if self.im == 0.0 && o.im == 0.0 && self.re >= 0.0 { return Cx::r(self.re.powf(o.re)); }
+        if self.im == 0.0 && o.im == 0.0 && self.re >= 0.0 {
+            // A base near 1 raised to a huge power goes
+            // through the exact decimal offset:
+            // (1+10^-12)^(10^12) is e on the device, not
+            // 2.718523496 (the f64 base's error amplified).
+            if let Some(ln) = ln_near_one(self) {
+                if o.re.abs() > 1.0 { return Cx::r((o.re * ln).exp()); }
+            }
+            return Cx::r(self.re.powf(o.re));
+        }
         let r = self.abs(); let t = self.arg();
         let lr = Cx::new(r.ln(), t).mul(o);
         let m = lr.re.exp(); Cx::new(m * lr.im.cos(), m * lr.im.sin())
@@ -780,9 +789,9 @@ impl<'a> P<'a> {
             }
             if base.re < 0.0 {
                 if !self.ctx.complex {
-                    // COMP: the x√y template drops the sign of a
-                    // negative radicand when the root is real
-                    // (3√[-8] = 2, unlike ∛(-8) = -2); an
+                    // COMP: an odd-denominator root of a
+                    // negative radicand is real and signed
+                    // (3√[-8] = -2, measured black-box); an
                     // even-denominator index is a Math ERROR.
                     return match odd_denominator_root(-base.re, 1.0 / index) {
                         Some(v) => Ok(Value::Scalar(Cx::r(v))),
@@ -813,11 +822,12 @@ impl<'a> P<'a> {
                 if b.im == 0.0 && b.re < 0.0
                     && x.im == 0.0 && x.re != x.re.trunc()
                 {
-                    // (-8)^(1/3) = 2 and (-8)^(2/3) = 4 on the
-                    // device: a fractional power of a negative
-                    // base is the positive |base|^exp when the
-                    // exponent's denominator is odd, else Math
-                    // ERROR ((-2)^(1/2)). Measured black-box.
+                    // (-8)^(1/3) = -2 and (-8)^(2/3) = 4 on
+                    // the device: a fractional power of a
+                    // negative base is signed by the
+                    // numerator's parity when the exponent's
+                    // denominator is odd, else Math ERROR
+                    // ((-2)^(1/2)). Measured black-box.
                     return match odd_denominator_root(-b.re, x.re) {
                         Some(v) => Ok(Value::Scalar(Cx::r(v))).and_then(|v| v.check_range()),
                         None => Err("Math ERROR".into()),
@@ -984,9 +994,11 @@ impl<'a> P<'a> {
             self.expect_sym(']')?;
             let a = self.args()?;
             if a.len() != 1 { return Err("Syntax ERROR".into()); }
+            let (base_c, x_c) = (base.scalar()?, a[0].scalar()?);
             let (base, x) = (real_scalar(&base)?, real_scalar(&a[0])?);
             if base <= 0.0 || base == 1.0 || x <= 0.0 { return Err("Math ERROR".into()); }
-            return Ok(Value::Scalar(Cx::r(x.ln() / base.ln())));
+            let ln = |c: Cx, v: f64| ln_near_one(c).unwrap_or_else(|| v.ln());
+            return Ok(Value::Scalar(Cx::r(ln(x_c, x) / ln(base_c, base))));
         }
         if name == "Ran#" || name == "Ran" {
             return Ok(Value::Scalar(Cx::from_decimal(next_random_decimal(self.ctx.rng))));
@@ -1090,16 +1102,59 @@ impl<'a> P<'a> {
         let x = scalar_arg(0)?;
         let r = x.re;
         let v = match name {
-            "sin" => (ang.to_rad(r)).sin(),
-            "cos" => (ang.to_rad(r)).cos(),
-            "tan" => { let t = (ang.to_rad(r)).tan(); if t.abs() > 1e15 { return Err("Math ERROR".into()); } t }
+            "sin" | "cos" | "tan" => {
+                // Deg/Gra arguments reduce modulo the period in
+                // exact decimal first: sin(123456789°) is
+                // -sin(9°), and tan(89.999999°) is cot(0.000001°).
+                // Converting the unreduced argument to radians in
+                // f64 loses those last display digits (measured
+                // black-box against the device).
+                let t = trig_reduced(name, x, ang)
+                    .unwrap_or_else(|| match name {
+                        "sin" => ang.to_rad(r).sin(),
+                        "cos" => ang.to_rad(r).cos(),
+                        _ => ang.to_rad(r).tan(),
+                    });
+                if name == "tan" && t.abs() > 1e15 { return Err("Math ERROR".into()); }
+                t
+            }
             "asin" | "sin⁻¹" => ang.from_rad(r.asin()),
             "acos" | "cos⁻¹" => ang.from_rad(r.acos()),
             "atan" | "tan⁻¹" => ang.from_rad(r.atan()),
             "sinh" => r.sinh(), "cosh" => r.cosh(), "tanh" => r.tanh(),
-            "asinh" | "sinh⁻¹" => r.asinh(), "acosh" | "cosh⁻¹" => r.acosh(), "atanh" | "tanh⁻¹" => r.atanh(),
-            "log" => { if r <= 0.0 { return Err("Math ERROR".into()); } r.log10() }
-            "ln" => { if r <= 0.0 { return Err("Math ERROR".into()); } r.ln() }
+            "asinh" | "sinh⁻¹" => r.asinh(),
+            // acosh(1+t) = 2*asinh(sqrt(t/2)) and
+            // atanh(x) = ln((2-d)/d)/2 with d = 1-x taken from
+            // the decimal argument: the direct f64 forms lose
+            // the result near 1 (acosh(1+10^-12), atanh(1-10^-10)
+            // measured black-box).
+            "acosh" | "cosh⁻¹" => {
+                if r < 1.0 { return Err("Math ERROR".into()); }
+                match x.decimal().and_then(|d| d.sub(Decimal15::one()).ok()) {
+                    Some(t) if t.to_f64() < 0.5 => 2.0 * (t.to_f64() / 2.0).sqrt().asinh(),
+                    _ => r.acosh(),
+                }
+            }
+            "atanh" | "tanh⁻¹" => {
+                if r.abs() >= 1.0 { return Err("Math ERROR".into()); }
+                match x.decimal().and_then(|d| Decimal15::one().sub(d).ok()) {
+                    Some(d) if r > 0.5 && d.to_f64() > 0.0 =>
+                        0.5 * ((2.0 - d.to_f64()) / d.to_f64()).ln(),
+                    _ => match x.decimal().and_then(|d| Decimal15::one().add(d).ok()) {
+                        Some(d) if r < -0.5 && d.to_f64() > 0.0 =>
+                            -0.5 * ((2.0 - d.to_f64()) / d.to_f64()).ln(),
+                        _ => r.atanh(),
+                    },
+                }
+            }
+            // ln/log of an argument near 1 go through log1p on
+            // the exact decimal offset: ln(1+10^-12) is 10^-12
+            // on the device, not 1.000088901x10^-12 (the f64
+            // argument has already lost the offset's digits).
+            "log" => { if r <= 0.0 { return Err("Math ERROR".into()); }
+                ln_near_one(x).map(|v| v / std::f64::consts::LN_10).unwrap_or_else(|| r.log10()) }
+            "ln" => { if r <= 0.0 { return Err("Math ERROR".into()); }
+                ln_near_one(x).unwrap_or_else(|| r.ln()) }
             // Int/Intg/Rnd act on the 15-digit decimal value, so
             // Rnd ties round half-up like the display does.
             "Int" | "Intg" | "Rnd" => {
@@ -1230,6 +1285,98 @@ pub fn random_int(state: &Cell<u64>, a: f64, b: f64) -> Result<f64, String> {
 /// (the negative-base fractional-power rule). The exponent is
 /// recognised as a rational with denominator up to 999 within
 /// 15-digit tolerance; anything else is refused.
+/// ln(x) for x near 1, from the exact decimal offset x-1.
+fn ln_near_one(x: Cx) -> Option<f64> {
+    let d = x.decimal()?.sub(Decimal15::one()).ok()?;
+    let t = d.to_f64();
+    if t.abs() < 0.5 { Some(t.ln_1p()) } else { None }
+}
+
+/// sin/cos/tan of a Deg/Gra argument after exact decimal
+/// reduction modulo the period, using the complement angle past
+/// the half-quadrant so near-singularity values keep their
+/// digits. None for Rad or a value with no decimal form.
+fn trig_reduced(name: &str, x: Cx, ang: Angle) -> Option<f64> {
+    let (period, quarter) = match ang {
+        Angle::Deg => (360i64, 90.0f64),
+        Angle::Gra => (400i64, 100.0f64),
+        Angle::Rad => return None,
+    };
+    let dec = x.decimal()?;
+    // Magnitude remainder modulo the period, from the BCD digits.
+    let digits = dec.digits();
+    let exp = dec.exponent();
+    let int_digits = (exp + 1).max(0) as usize;
+    let mut rem: i64 = 0;
+    for &d in digits.iter().take(int_digits.min(15)) {
+        rem = (rem * 10 + d as i64) % period;
+    }
+    if int_digits > 15 {
+        for _ in 0..(int_digits - 15) { rem = (rem * 10) % period; }
+    }
+    let frac = if int_digits >= 15 {
+        0.0
+    } else if exp < 0 {
+        dec.abs().to_f64()
+    } else {
+        let mut f = 0.0f64;
+        for &d in digits[int_digits..].iter().rev() { f = (f + d as f64) / 10.0; }
+        f
+    };
+    let mut a = rem as f64 + frac;
+    if dec.is_negative() && a != 0.0 { a = period as f64 - a; }
+    let quadrant = (a / quarter).floor() as i32;
+    // Reference/complement angles in exact decimal: the f64
+    // subtraction 90 - 89.999999 loses the complement's digits.
+    let rem_dec = crate::decimal::Decimal15::parse(&format!("{rem}.{frac_digits}",
+        frac_digits = if int_digits >= 15 || exp < 0 {
+            String::new()
+        } else {
+            digits[int_digits..].iter().map(|d| (b'0' + d) as char).collect::<String>()
+        })).ok()?;
+    let period_dec = crate::decimal::Decimal15::from_i128(period as i128).ok()?;
+    let a_dec = if exp < 0 {
+        if dec.is_negative() && !dec.is_zero() {
+            period_dec.sub(dec.abs()).ok()?
+        } else {
+            dec.abs()
+        }
+    } else if dec.is_negative() && !rem_dec.is_zero() {
+        period_dec.sub(rem_dec).ok()?
+    } else {
+        rem_dec
+    };
+    let quarter_dec = crate::decimal::Decimal15::from_i128(quarter as i128).ok()?;
+    let ref_dec = a_dec.sub(
+        quarter_dec.mul(crate::decimal::Decimal15::from_i128(quadrant as i128).ok()?).ok()?,
+    ).ok()?;
+    let ref_angle = ref_dec.to_f64();
+    let complement = quarter_dec.sub(ref_dec).ok()?.to_f64();
+    let to_rad = |v: f64| ang.to_rad(v);
+    let (sin_ref, cos_ref) = if ref_angle <= quarter / 2.0 {
+        (to_rad(ref_angle).sin(), to_rad(ref_angle).cos())
+    } else {
+        (to_rad(complement).cos(), to_rad(complement).sin())
+    };
+    // ref_angle is measured from the quadrant's start axis, so
+    // odd quadrants swap sin/cos: sin(90+ref) is cos(ref) and
+    // cos(90+ref) is -sin(ref). tan is the ratio, which also
+    // gives the singularity at exactly 90/270 (cos = 0).
+    let (sin_a, cos_a) = match quadrant {
+        0 => (sin_ref, cos_ref),
+        1 => (cos_ref, -sin_ref),
+        2 => (-sin_ref, -cos_ref),
+        _ => (-cos_ref, sin_ref),
+    };
+    let value = match name {
+        "sin" => sin_a,
+        "cos" => cos_a,
+        "tan" => sin_a / cos_a,
+        _ => return None,
+    };
+    Some(value)
+}
+
 fn odd_denominator_root(base: f64, exp: f64) -> Option<f64> {
     let mut best: Option<(i64, i64, f64)> = None;
     for q in 1..=999i64 {
@@ -1245,9 +1392,12 @@ fn odd_denominator_root(base: f64, exp: f64) -> Option<f64> {
             break;
         }
     }
-    let (_, q, _) = best?;
+    let (p, q, _) = best?;
     if q % 2 == 0 { return None; }
-    Some(base.powf(exp))
+    // (-8)^(1/3) is -2 and (-8)^(2/3) is 4 on the device: the
+    // sign follows the numerator's parity (measured black-box).
+    let magnitude = base.powf(exp);
+    Some(if p % 2 != 0 { -magnitude } else { magnitude })
 }
 
 pub fn factorial(n: f64) -> Result<f64, String> {
@@ -1265,32 +1415,89 @@ fn factorial_dec(n: f64) -> Result<Cx, String> {
     }
     Ok(Cx::from_decimal(acc))
 }
+/// Exact integer combinatorics, rounded once to 15 digits at
+/// the end. Interleaved decimal multiply/divide rounds at
+/// every step and lands one last-digit off (100C50), which a
+/// cancellation identity exposes: 100C50 - 100C49*51/50 is 0
+/// on the device, not -3x10^15 (measured black-box).
+fn big_int_to_decimal(mut limbs: Vec<u64>) -> Result<Cx, String> {
+    // limbs are base 1e9, little-endian.
+    while limbs.len() > 1 && *limbs.last().unwrap() == 0 { limbs.pop(); }
+    let mut text = limbs.last().unwrap().to_string();
+    for limb in limbs.iter().rev().skip(1) {
+        text.push_str(&format!("{limb:09}"));
+    }
+    let exp = text.len() as i32 - 1;
+    if exp > 99 { return Err("Math ERROR".into()); }
+    let mut digits: Vec<u8> = text.bytes().take(16).map(|b| b - b'0').collect();
+    if digits.len() == 16 {
+        let round_up = digits[15] >= 5;
+        digits.truncate(15);
+        if round_up {
+            let mut i = 15;
+            loop {
+                if i == 0 { digits.insert(0, 1); digits.truncate(15); break; }
+                i -= 1;
+                if digits[i] == 9 { digits[i] = 0; } else { digits[i] += 1; break; }
+            }
+        }
+    }
+    let mantissa: String = digits.iter().map(|d| (b'0' + d) as char).collect();
+    let dec = Decimal15::parse(&format!("{}.{}E{exp}", &mantissa[..1], &mantissa[1..]))?;
+    Ok(Cx::from_decimal(dec))
+}
+fn big_mul_small(limbs: &mut Vec<u64>, m: u64) {
+    let mut carry: u128 = 0;
+    for limb in limbs.iter_mut() {
+        let v = *limb as u128 * m as u128 + carry;
+        *limb = (v % 1_000_000_000) as u64;
+        carry = v / 1_000_000_000;
+    }
+    while carry > 0 {
+        limbs.push((carry % 1_000_000_000) as u64);
+        carry /= 1_000_000_000;
+    }
+}
+fn big_div_small(limbs: &mut Vec<u64>, d: u64) {
+    let mut rem: u128 = 0;
+    for limb in limbs.iter_mut().rev() {
+        let v = rem * 1_000_000_000 + *limb as u128;
+        *limb = (v / d as u128) as u64;
+        rem = v % d as u128;
+    }
+    while limbs.len() > 1 && *limbs.last().unwrap() == 0 { limbs.pop(); }
+}
 fn ncr(n: f64, r: f64) -> Result<Cx, String> {
     if r < 0.0 || r > n || n != n.trunc() || r != r.trunc() {
         return Err("Math ERROR".into());
     }
-    // Interleaved multiply/divide in 15-digit decimal: the
-    // factorial form overflows long before the result does
-    // (100C50 = 1.008913445×10^29 on the device, not Math ERROR).
     let (n, r) = (n as i64, r as i64);
     let k = r.min(n - r);
-    let mut acc = Decimal15::one();
-    for i in 1..=k {
-        acc = acc.mul(Decimal15::from_i128((n - k + i) as i128)?)?
-            .div(Decimal15::from_i128(i as i128)?)?;
+    // A huge k means a huge result: estimate before looping.
+    if k > 100_000 {
+        return Err("Math ERROR".into());
     }
-    Ok(Cx::from_decimal(acc))
+    let mut acc = vec![1u64];
+    for i in 1..=k {
+        big_mul_small(&mut acc, (n - k + i) as u64);
+        big_div_small(&mut acc, i as u64);
+    }
+    big_int_to_decimal(acc)
 }
 fn npr(n: f64, r: f64) -> Result<Cx, String> {
     if r < 0.0 || r > n || n != n.trunc() || r != r.trunc() {
         return Err("Math ERROR".into());
     }
     let (n, r) = (n as i64, r as i64);
-    let mut acc = Decimal15::one();
-    for i in (n - r + 1)..=n {
-        acc = acc.mul(Decimal15::from_i128(i as i128)?)?;
+    if r > 100_000 {
+        return Err("Math ERROR".into());
     }
-    Ok(Cx::from_decimal(acc))
+    let mut acc = vec![1u64];
+    for i in (n - r + 1)..=n {
+        big_mul_small(&mut acc, i as u64);
+        if acc.len() > 12 { return Err("Math ERROR".into()); }
+    }
+    big_int_to_decimal(acc)
 }
 pub fn gcd(mut a: i64, mut b: i64) -> i64 { a = a.abs(); b = b.abs(); while b != 0 { let t = b; b = a % b; a = t; } a }
 
@@ -1962,9 +2169,41 @@ impl EP {
                 v = if r.n < 0 {
                     ExactCx::real(Exact::rat(Rat { n: 1, d: 1 })).div(acc)?
                 } else { acc };
+            } else if r.d > 1 && r.d <= 12 && r.n.abs() <= 12 {
+                // A perfect-power rational base keeps exact form
+                // even for a negative exponent: 8^(-2/3) is 1/4,
+                // 27^(-2/3) is 1/9, (1/8)^(1/3) is 1/2 on the
+                // device (measured black-box). An imperfect base
+                // stays decimal: 2^(1/2) is 1.414213562.
+                let base = real_exact_part(v.clone())?.as_rat()?;
+                // A fractional base stays decimal even when it
+                // is a perfect power: (8/27)^(1/3) is
+                // 0.6666666667 on the device, not 2/3
+                // (measured black-box).
+                if base.d != 1 { return None; }
+                let root = |value: i128| -> Option<i128> {
+                    let target = value.checked_abs()?;
+                    let mut lo: i128 = 0;
+                    let mut hi: i128 = target.max(1);
+                    while lo < hi {
+                        let mid = (lo + hi + 1) / 2;
+                        match mid.checked_pow(r.d as u32) {
+                            Some(p) if p <= target => lo = mid,
+                            _ => hi = mid - 1,
+                        }
+                    }
+                    if lo.checked_pow(r.d as u32)? == target { Some(lo) } else { None }
+                };
+                if base.n < 0 && r.d % 2 == 0 { return None; }
+                let num_root = root(base.n)?;
+                let den_root = root(base.d)?;
+                let p = r.n.unsigned_abs() as u32;
+                let mut num = num_root.checked_pow(p)?;
+                let mut den = den_root.checked_pow(p)?;
+                if base.n < 0 && r.n % 2 != 0 { num = -num; }
+                if r.n < 0 { std::mem::swap(&mut num, &mut den); }
+                v = ExactCx::real(Exact::rat(Rat::new(num, den)?));
             } else {
-                // x^(1/2) is decimal on the device (2^(1/2) =
-                // 1.414213562); only the √ template is exact.
                 return None;
             }
         }
@@ -2059,6 +2298,19 @@ impl EP {
                         };
                         let arg = real_exact_part(self.arg_expr()?)?;
                         Some(ExactCx::real(Exact::rat(exact_log(base, &arg)?)))
+                    }
+                    "Int" | "Intg" => {
+                        // Int/Intg of an exact rational stay exact:
+                        // Intg(1.5)+0.5 is 3/2 on the device.
+                        let arg = real_exact_part(self.arg_expr()?)?.as_rat()?;
+                        let value = if name == "Int" || arg.n >= 0 {
+                            arg.n / arg.d
+                        } else if arg.n % arg.d == 0 {
+                            arg.n / arg.d
+                        } else {
+                            arg.n / arg.d - 1
+                        };
+                        Some(ExactCx::real(Exact::rat(Rat { n: value, d: 1 })))
                     }
                     "Conjg" => Some(self.arg_expr()?.conj()),
                     "Abs" => Some(ExactCx::real(self.arg_expr()?.abs_exact()?)),
