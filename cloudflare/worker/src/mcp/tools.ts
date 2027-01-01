@@ -15,7 +15,7 @@ import { r2KeyTooLong, bytesToDataUri, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSET
 import { diffPublishedBodies, recordContentEditEvent } from "../content-edit-events";
 import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
 import { sha1Hex, syncDraftFromLive } from "../publish-guard";
-import { readCurriculumDoc, writeCurriculumDoc, countTreeNodes, type MinimalEnv } from "../curriculum";
+import { readCurriculumDoc, writeCurriculumDoc, countTreeNodes, validateCurriculumTree, type MinimalEnv } from "../curriculum";
 import { changedConfigKeys, formatSensitiveConfigChange, isConfigRecord, sensitiveConfigChanges, validateConfigDocument } from "../config-validation";
 import { parseBooleanFlag, parseContentLanguage, parseExpectedUpdatedAt, parseOptionalEnum } from "../core";
 import { ToolError } from "./errors";
@@ -572,6 +572,32 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "get_question_flag", "get_question_flag_settings",
   "list_question_banks", "get_question_bank", "list_bank_questions",
   "list_social_card_templates", "list_social_cards", "list_mcp_approvals",
+]);
+
+/** Tools that park for human approval outside the agent before a
+ *  destructive/publish/send act (requireHumanApproval and its
+ *  requireConfirmation wrappers). Some gate unconditionally, some
+ *  only on the publishing spelling of the call (publishImmediately,
+ *  overwrite, exam_action delete/release, announcement/bank
+ *  publish) — either way the tool carries `approvalId` in its schema
+ *  and a gate call site naming it. Pinned against ALL_TOOLS, the
+ *  schemas and the gate call sites in
+ *  security-20270101-mcp.test.ts: a new destructive/publish tool
+ *  must join this set (and gate), and a gate added without joining
+ *  fails the complement check. */
+export const HUMAN_APPROVAL_TOOLS: ReadonlySet<string> = new Set([
+  "delete_upload", "delete_asset",
+  "create_content_pack", "bulk_create_content_packs",
+  "publish_content", "approve_content", "bulk_approve_content",
+  "unpublish_content", "delete_content_object", "bulk_delete_content_objects",
+  "update_published_content", "patch_published_content", "set_review_weight",
+  "backfill_folder", "adopt_folder", "copy_prefix",
+  "curriculum_write", "update_config", "undo_publish_batch",
+  "create_exam", "exam_action", "import_grades",
+  "create_announcement", "update_announcement", "delete_announcement",
+  "send_push", "delete_social_card",
+  "update_question_bank", "add_bank_question", "update_bank_question",
+  "delete_bank_question",
 ]);
 
 /** Instance-door system tools (requireInstanceDoor): pathless super
@@ -3139,7 +3165,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "create_content_pack",
-    description: "One-call batch upload: creates draft, writes body, uploads all assets (data URIs or staged uploads), optionally validates, and optionally submits/publishes.",
+    description: "One-call batch upload: creates draft, writes body, uploads all assets (data URIs or staged uploads), optionally validates, and optionally submits/publishes. publishImmediately is a publish: it parks for human approval outside the agent (call once for the approval id, a human approves in Settings → AI Agents, then re-call with approvalId) and creates nothing until approved — the same gate publish_content carries.",
     inputSchema: {
       type: "object",
       properties: {
@@ -3160,17 +3186,29 @@ export const TOOLS: ToolDef[] = [
         targetPath: str('Optional subfolder path inside the category (e.g. "cardiology/acute-coronary")'),
         validateFirst: { type: "boolean", description: "Validate body before writing" },
         submit: { type: "boolean", description: "Submit for review after upload" },
-        publishImmediately: { type: "boolean", description: "Directly publish to student files (admin scope only)" },
+        publishImmediately: { type: "boolean", description: "Directly publish to student files (publish tier; human approval required)" },
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents (publishImmediately only)"),
       },
       required: ["contentType", "title", "body"],
     },
     async run(ctx, args) {
+      // publishImmediately used to reach students on the token's
+      // say-so alone, bypassing the approval publish_content parks
+      // for. Gate the whole call before anything is created, so a
+      // parked request leaves no half-made draft behind.
+      const flags = parsePackSpecFlags(args ?? {});
+      if (flags?.publishImmediately || args?.approvalId) {
+        requirePublish(ctx, "publishImmediately");
+        const title = typeof args?.title === "string" && args.title.trim() ? args.title.trim() : "(untitled)";
+        await requireHumanApproval(ctx, "create_content_pack", args,
+          `Create and immediately publish content pack "${title}" (${String(args?.contentType ?? "?")}) to students${typeof args?.targetPath === "string" && args.targetPath ? ` at ${args.targetPath}` : ""}.`);
+      }
       return createPack(ctx, args ?? {});
     },
   },
   {
     name: "bulk_create_content_packs",
-    description: "Create up to 10 content packs in one call (same per-pack validation, asset caps, and submit/publish rules as create_content_pack). One bad pack fails inline without aborting the rest.",
+    description: "Create up to 10 content packs in one call (same per-pack validation, asset caps, and submit/publish rules as create_content_pack). One bad pack fails inline without aborting the rest. If any pack sets publishImmediately the whole call parks for human approval first (re-call with approvalId) and creates nothing until approved.",
     inputSchema: {
       type: "object",
       properties: {
@@ -3197,17 +3235,28 @@ export const TOOLS: ToolDef[] = [
               targetPath: str("Optional subfolder path inside the category"),
               validateFirst: { type: "boolean", description: "Validate body before writing" },
               submit: { type: "boolean", description: "Submit for review after upload" },
-              publishImmediately: { type: "boolean", description: "Directly publish (admin scope only)" },
+              publishImmediately: { type: "boolean", description: "Directly publish (publish tier; human approval required for the call)" },
             },
             required: ["contentType", "title"],
           },
         },
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents (when any pack publishes immediately)"),
       },
       required: ["packs"],
     },
     async run(ctx, args) {
       const packs: unknown[] = Array.isArray(args?.packs) ? args.packs : [];
       if (!packs.length || packs.length > 10) throw new ToolError("packs must be an array of 1-10 pack specs");
+      // The bulk twin of create_content_pack's gate: one approval
+      // covers the exact pack set (args hash), parked before any
+      // pack is created so no draft lands ahead of the decision.
+      const publishing = packs.filter((pack) => parsePackSpecFlags((pack ?? {}) as PackSpec)?.publishImmediately);
+      if (publishing.length || args?.approvalId) {
+        requirePublish(ctx, "publishImmediately");
+        const titles = publishing.map((pack: any) => `"${typeof pack?.title === "string" && pack.title.trim() ? pack.title.trim() : "(untitled)"}" (${String(pack?.contentType ?? "?")})`);
+        await requireHumanApproval(ctx, "bulk_create_content_packs", args,
+          `Create ${packs.length} content pack(s) and immediately publish ${publishing.length} of them to students: ${titles.join(", ")}.`);
+      }
       const results = [];
       for (const pack of packs) {
         results.push(await batchItem((pack as any)?.title, () => createPack(ctx, (pack ?? {}) as PackSpec)));
@@ -3682,7 +3731,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "set_review_weight",
     description:
-      "Set or clear one published content file's review weight: a single number, 0-100, that decides whether the student Review tab exists at all and how heavily this file's questions rank in it. The weight is written INTO THE FILE BODY at the top level (`reviewWeight`) and the manifest is regenerated from the changed bytes. That is the whole design, not an implementation detail: the weight travels with the content, so it can never go stale or arrive before the file it describes. NEVER store a weight anywhere else — a side field, a config map or a database column is invisible to the student app, which reads the weight off the manifest node, and the Review tab would silently never appear. Weight 0 removes the field. Read the file first and pass its bodySha1 as expectedCurrentBody. (Admin only).",
+      "Set or clear one published content file's review weight: a single number, 0-100, that decides whether the student Review tab exists at all and how heavily this file's questions rank in it. The weight is written INTO THE FILE BODY at the top level (`reviewWeight`) and the manifest is regenerated from the changed bytes. That is the whole design, not an implementation detail: the weight travels with the content, so it can never go stale or arrive before the file it describes. NEVER store a weight anywhere else — a side field, a config map or a database column is invisible to the student app, which reads the weight off the manifest node, and the Review tab would silently never appear. Weight 0 removes the field. Read the file first and pass its bodySha1 as expectedCurrentBody. Human approval required, like the other published-file hotfixes: call once to park, then re-call with approvalId. (Admin only).",
     inputSchema: {
       type: "object",
       properties: {
@@ -3690,6 +3739,7 @@ export const TOOLS: ToolDef[] = [
         weight: { type: "integer", description: "Integer 0-100. Above 0 puts this file in the student Review tab; 0 removes the field and takes the file out of it." },
         expectedCurrentBody: str("Required safety guard: the SHA-1 of the file's current body (read_content_file's bodySha1)"),
         silent: { type: "boolean", description: "Skip the student 'questions changed' notification. Use for a weight-only change, which edits no question." },
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents"),
       },
       required: ["key", "weight", "expectedCurrentBody"],
     },
@@ -3702,6 +3752,20 @@ export const TOOLS: ToolDef[] = [
         throw new ToolError("weight must be an integer from 0 to 100");
       }
       const weight = args.weight;
+      // A published-file hotfix like patch_published_content, which
+      // parks: the weight decides whether the student Review tab
+      // exists, so it does not change on the token's say-so. Cheap
+      // shape checks first, so a malformed call refuses instead of
+      // parking an approval no human should be asked to grant.
+      const key = checkPublishedKey(args?.key);
+      if (typeof args?.expectedCurrentBody !== "string" || !args.expectedCurrentBody) {
+        throw new ToolError("expectedCurrentBody (the bodySha1 from read_content_file) is required — read the file first and pass it back, so a concurrent hotfix can never be silently reverted");
+      }
+      if (parseBooleanFlag(args?.silent, false) === null) throw new ToolError("silent must be a boolean");
+      await requireHumanApproval(ctx, "set_review_weight", args,
+        weight > 0
+          ? `Set review weight ${weight} on published student file ${key} (puts it in the student Review tab).`
+          : `Clear the review weight on published student file ${key} (takes it out of the student Review tab).`);
       const ops = weight > 0
         ? [{ op: "set", pointer: "/reviewWeight", value: weight }]
         : [{ op: "remove", pointer: "/reviewWeight" }];
@@ -3887,13 +3951,14 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "backfill_folder",
-    description: "Adopt raw content-files/ packs from an rclone-uploaded folder into managed content_objects (status=published), with sibling image copy via the shared adopt core. Auto-loops up to maxRuns within one call so agents don't hand-loop. (Admin only).",
+    description: "Adopt raw content-files/ packs from an rclone-uploaded folder into managed content_objects (status=published), with sibling image copy via the shared adopt core. Auto-loops up to maxRuns within one call so agents don't hand-loop. Adoption publishes, so human approval is required: call once to park, then re-call with approvalId (each call, including a continuation, parks its own). (Admin only).",
     inputSchema: {
       type: "object",
       properties: {
         prefix: { type: "string", description: "Folder prefix, e.g. content-files/qbank/cardio/" },
         limit: { type: "number", description: "Files per run (1-40, default 20)" },
         maxRuns: { type: "number", description: "Auto-loop runs within this call (1-200, default 25). Raise it on a Workers Free instance, where each run adopts only a few packs." },
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents"),
       },
       required: ["prefix"],
     },
@@ -3918,6 +3983,8 @@ export const TOOLS: ToolDef[] = [
       // agents do NOT hand-loop, so a low cap just pushes the loop onto the
       // caller. Matches the admin client's auto-looper backstop.
       const runs = parseWindowArg("maxRuns", args?.maxRuns, 1, 200, 25);
+      await requireHumanApproval(ctx, "backfill_folder", args,
+        `Adopt raw packs under ${scope} as published content (up to ${perRun} files per run, ${runs} run(s) this call).`);
       const reserve = opReserve(ctx.ledger.cap);
       let backfilled = 0;
       let existing = 0;
@@ -4010,13 +4077,14 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "adopt_folder",
-    description: "One-shot rclone-first import: verify-list one folder, adopt unregistered packs via the shared core (with images), then rebuild just that folder's manifest branch. Re-call until complete:true. (Admin only).",
+    description: "One-shot rclone-first import: verify-list one folder, adopt unregistered packs via the shared core (with images), then rebuild just that folder's manifest branch. Re-call until complete:true. Adoption publishes to students, so human approval is required: call once to park, then re-call with approvalId (each call, including a cursor continuation, parks its own). (Admin only).",
     inputSchema: {
       type: "object",
       properties: {
         prefix: { type: "string", description: "Folder prefix, e.g. content-files/qbank/cardio/" },
         limit: { type: "number", description: "Files to adopt this run (1-40, default 20)" },
         cursor: { type: "string", description: "Resume cursor from a previous incomplete call" },
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents"),
       },
       required: ["prefix"],
     },
@@ -4044,6 +4112,8 @@ export const TOOLS: ToolDef[] = [
       // quarter of the ledger — see listingPageCap.
       // A non-string cursor used to rescan from the top answering ok.
       if (args?.cursor !== undefined && (typeof args.cursor !== "string" || !args.cursor)) throw new ToolError("cursor must be a non-empty string — omit it to start from the top");
+      await requireHumanApproval(ctx, "adopt_folder", args,
+        `Adopt unregistered packs under ${scope} as published content and rebuild its manifest branch (up to ${maxFiles} files this call).`);
       let cursor: string | undefined = args?.cursor;
       let truncated = false;
       let nextCursor: string | undefined = undefined;
@@ -4119,7 +4189,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "copy_prefix",
-    description: "Server-side folder copy (rclone copy equivalent): duplicate every key under one content-files/ folder to another path without round-tripping bytes through the client. Pure file op — run backfill_folder/adopt_folder on the destination to adopt the copies. (Admin only).",
+    description: "Server-side folder copy (rclone copy equivalent): duplicate every key under one content-files/ folder to another path without round-tripping bytes through the client. Pure file op — run backfill_folder/adopt_folder on the destination to adopt the copies. overwrite:true replaces live destination files, so it parks for human approval (re-call with approvalId; each call, including a cursor continuation, parks its own). (Admin only).",
     inputSchema: {
       type: "object",
       properties: {
@@ -4127,7 +4197,8 @@ export const TOOLS: ToolDef[] = [
         to: { type: "string", description: "Destination folder prefix, e.g. content-files/qbank/cardio-v2/" },
         limit: { type: "number", description: "Keys per call (1-40, default 15). Re-call with the returned cursor until complete:true." },
         cursor: { type: "string", description: "Resume cursor from a previous incomplete call" },
-        overwrite: { type: "boolean", description: "Replace destination keys that already exist. Without it they are skipped and counted in skippedExisting — a copy never silently overwrites a live pack." },
+        overwrite: { type: "boolean", description: "Replace destination keys that already exist (human approval required). Without it they are skipped and counted in skippedExisting — a copy never silently overwrites a live pack." },
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents (overwrite only)"),
       },
       required: ["from", "to"],
     },
@@ -4158,6 +4229,14 @@ export const TOOLS: ToolDef[] = [
       let overwritten = 0;
       // A non-string cursor used to rescan from the top answering ok.
       if (args?.cursor !== undefined && (typeof args.cursor !== "string" || !args.cursor)) throw new ToolError("cursor must be a non-empty string — omit it to start from the top");
+      // Overwriting destination keys destroys live student files
+      // with no publish guard or backup — the destructive spelling
+      // of this tool parks like delete does. A plain copy into
+      // fresh keys stays free.
+      if (overwrite || args?.approvalId) {
+        await requireHumanApproval(ctx, "copy_prefix", args,
+          `Copy ${from} over ${to}, REPLACING destination files that already exist (up to ${maxKeys} keys this call).`);
+      }
       let cursor: string | undefined = args?.cursor;
       let complete = false;
       // Same in-flight marker as the HTTP route: while it sits in the
@@ -4574,13 +4653,14 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "curriculum_write",
-    description: "Replace the curriculum tree (folders → lectures) and store it, deriving the legacy flat courses mirror. Pass `tracks` from curriculum_read to keep them; omitting it clears them. Lecture fields: id, name, optional subject, date (YYYY-MM-DD), todos [{text, link?}], links [{kind qbank|flashcard|osce|video|library|external, uid, title?}] — non-external links REQUIRE the published content uid (external links require url instead). Exam packs are never public content. Read curriculum_read first. (Instance admin or the cohort batch_admin only.)",
+    description: "Replace the curriculum tree (folders → lectures) and store it, deriving the legacy flat courses mirror. Pass `tracks` from curriculum_read to keep them; omitting it clears them. Lecture fields: id, name, optional subject, date (YYYY-MM-DD), todos [{text, link?}], links [{kind qbank|flashcard|osce|video|library|external, uid, title?}] — non-external links REQUIRE the published content uid (external links require url instead). Exam packs are never public content. Read curriculum_read first. Whole-tree replacement is student-visible, so human approval is required: call once to park, then re-call with approvalId. (Instance admin or the cohort batch_admin only.)",
     scopes: ["admin", "content_admin"],
     inputSchema: {
       type: "object",
       properties: {
         tree: { type: "array", description: "Full replacement tree: nodes are {id, type:'folder', name, children} folders or {id, type:'lecture', name, subject?, date?, todos?, links?} lectures" },
         tracks: { type: "array", description: "Optional curriculum tracks to preserve. curriculum_read returns them; omitting this key clears them." },
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents"),
       },
       required: ["tree"],
     },
@@ -4591,6 +4671,18 @@ export const TOOLS: ToolDef[] = [
       requireWholeBatchPublish(ctx, "curriculum_write");
       const tree = args?.tree;
       if (!Array.isArray(tree)) throw new ToolError("tree must be an array of folder/lecture nodes");
+      // Validate before parking, so a malformed tree refuses instead
+      // of asking a human to approve a write that cannot land. The
+      // validator normalizes defaults into the nodes; the re-call
+      // validates the same way, so the approval hash still matches.
+      try {
+        validateCurriculumTree(tree);
+      } catch (err) {
+        throw new ToolError(err instanceof Error ? err.message : "Invalid curriculum tree");
+      }
+      const counts = countTreeNodes(tree);
+      await requireHumanApproval(ctx, "curriculum_write", args,
+        `Replace the whole curriculum tree (${counts.folders} folder(s), ${counts.lectures} lecture(s))${Array.isArray(args?.tracks) ? "" : ", clearing tracks"}. Students pick the new tree up in the tracker.`);
       // Validate + write the dedicated doc (its own R2 file — the config
       // envelope is no longer touched by curriculum edits).
       try {

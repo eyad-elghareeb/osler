@@ -113,9 +113,12 @@ guest tickets and reporters who moved on stay with the whole-batch tier. The
 request seam refuses a sibling semester for a semester-bound holder and
 defaults their slice to the grant's semester, not their enrolled one.
 
-Granting is strictly downward (instance grants anything, a batch_admin grants
-only `content_admin` inside their slice — a semester admin only in their
-semester — a content_admin grants nothing), via
+Granting is strictly downward (instance grants anything in the panel, a
+batch_admin grants only `content_admin` inside their slice — a semester
+admin only in their semester — a content_admin grants nothing; over MCP
+`grant_staff` mints cohort-bound grants only and `revoke_staff_grant`
+cannot revoke an instance-admin grant, so global grants stay
+panel-deliberate in both directions), via
 **Batches & semesters → Batch staff** in the panel, `GET/POST/DELETE
 /v1/admin/staff-grants`, or the MCP `list_staff_grants` / `grant_staff` /
 `revoke_staff_grant` tools. Granting a cohort-bound role clears the holder's

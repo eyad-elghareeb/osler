@@ -13,7 +13,7 @@
 import { handleExamAdminRoutes, type ExamRouteCtx } from "../exams";
 import { parseOptionalEnum } from "../core";
 import { readJson } from "../http";
-import { ToolError, namedWorkspacePair, validOrigin, workspaceIsNamed, type McpCtx, type ToolDef } from "./tools";
+import { ToolError, namedWorkspacePair, requireHumanApproval, validOrigin, workspaceIsNamed, type McpCtx, type ToolDef } from "./tools";
 import { confinePairsToNamed } from "../staff-scope";
 
 const str = (description: string) => ({ type: "string", description });
@@ -164,6 +164,27 @@ async function examAdmin(ctx: McpCtx, path: string, init?: { method?: string; bo
   return parsed;
 }
 
+const APPROVAL = { approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents") };
+
+/** Gate an exam publish/destructive act for human approval, after the
+ *  cheap refusals the dispatcher would make anyway: an unconfigured
+ *  instance or a caller without exam-admin reach refuses here instead
+ *  of parking an approval for an act that cannot land. The reach
+ *  check mirrors examRouteCtx's isAdmin; the routes re-check scope,
+ *  cohort and semester on the approved re-call. */
+async function requireExamApproval(ctx: McpCtx, tool: string, args: any, summary: string): Promise<void> {
+  if (!ctx.env.EXAMS_DB) {
+    throw new ToolError(
+      "Exams are not configured on this instance: the dedicated EXAMS_DB binding is missing. " +
+        "Provision it with `npm run cloudflare:init` — the admin Exams console shows the same state."
+    );
+  }
+  const isAdmin = ctx.scope === "admin" || (ctx.publishPairs?.length ?? 0) > 0
+    || (ctx.publishBatches?.includes((ctx.env as any).COHORT ?? "") ?? false);
+  if (!isAdmin) throw new ToolError("Exam API 403: Forbidden");
+  await requireHumanApproval(ctx, tool, args, summary);
+}
+
 /** Shared config schema for create_exam / update_exam — mirrors parseExamConfig. */
 const examConfigProps = {
   durationMinutes: { type: "number", description: "Exam length in minutes (1–600). The server clock enforces it; it never pauses." },
@@ -217,18 +238,22 @@ export const EXAM_TOOLS: ToolDef[] = [
     name: "create_exam",
     description:
       "Schedule an exam around an EXISTING exam-type content pack (create the pack first with create_content_draft/content_pack using contentType \"exam\" — validate_content supports it). " +
-      "Returns the created exam. Requires the admin scope.",
+      "Creation is the publish moment — the exam starts active and its announcement push is queued — so human approval is required: call once to park, then re-call with approvalId. Returns the created exam. Requires the admin scope.",
     inputSchema: {
       type: "object",
       properties: {
         contentId: str("Content object id of the exam-type pack."),
         title: { type: "string", description: "Display title. Defaults to the pack's title." },
         ...examConfigProps,
+        ...APPROVAL,
       },
       required: ["contentId", "durationMinutes", "attemptsPolicy", "releasePolicy"],
     },
     run: async (ctx, args) => {
-      checkArgs(args, ["contentId", "title", ...EXAM_CONFIG_KEYS]);
+      checkArgs(args, ["contentId", "title", ...EXAM_CONFIG_KEYS, "approvalId"]);
+      for (const key of ["durationMinutes", "attemptsPolicy", "releasePolicy"] as const) {
+        if (args?.[key] === undefined) throw new ToolError(`${key} is required`);
+      }
       // Absent cohort defaults to the selected workspace, never the
       // literal 'default' batch a batch_admin does not manage.
       const body: Record<string, unknown> = {
@@ -238,6 +263,8 @@ export const EXAM_TOOLS: ToolDef[] = [
       for (const key of ["title", ...EXAM_CONFIG_KEYS]) {
         if (args?.[key] !== undefined) body[key] = args[key];
       }
+      await requireExamApproval(ctx, "create_exam", args,
+        `Create exam "${typeof args?.title === "string" && args.title.trim() ? args.title.trim() : "(pack title)"}" in ${String(body.cohortId)} from pack ${String(body.contentId)} — it starts ACTIVE for students and queues its announcement push (duration ${String(args.durationMinutes)}m, attempts ${String(args.attemptsPolicy)}, release ${String(args.releasePolicy)}).`);
       return examAdmin(ctx, "/v1/admin/exams", { method: "POST", body });
     },
   },
@@ -266,21 +293,32 @@ export const EXAM_TOOLS: ToolDef[] = [
     description:
       "Lifecycle actions on a scheduled exam. close = stop accepting new attempts (in-flight attempts finish normally). " +
       "release = publish grades to students now (notification + optional email). convert = turn the exam pack into a normal quiz/bank draft for reuse. " +
-      "delete = remove the exam AND every attempt — irreversible, admin scope only.",
+      "delete = remove the exam AND every attempt — irreversible, admin scope only. release and delete park for human approval outside the agent: call once, then re-call with approvalId.",
     inputSchema: {
       type: "object",
       properties: {
         examId: str("Exam id."),
         action: { type: "string", enum: ["close", "release", "convert", "delete"], description: "Lifecycle action." },
+        ...APPROVAL,
       },
       required: ["examId", "action"],
     },
     run: async (ctx, args) => {
-      checkArgs(args, ["examId", "action"]);
-      const id = encodeURIComponent(requireIdArg(args, "examId"));
+      checkArgs(args, ["examId", "action", "approvalId"]);
+      const examId = requireIdArg(args, "examId");
+      const id = encodeURIComponent(examId);
       // Exact enum: String(["delete"]) read as "delete" and deleted.
       const action = optionalEnumArg(args, "action", ["close", "release", "convert", "delete"] as const);
       if (action === undefined) throw new ToolError("action must be close, release, convert or delete");
+      // release publishes grades (notification + email); delete
+      // destroys the exam and every attempt. Both park like the
+      // content publish/delete tools; close/convert stay free.
+      if (action === "delete" || action === "release" || args?.approvalId) {
+        await requireExamApproval(ctx, "exam_action", args,
+          action === "delete"
+            ? `DELETE exam ${examId} and every attempt on it — irreversible.`
+            : `Release grades for exam ${examId} to students now (notification + optional email).`);
+      }
       if (action === "delete") return examAdmin(ctx, `/v1/admin/exams/${id}`, { method: "DELETE" });
       return examAdmin(ctx, `/v1/admin/exams/${id}/${action}`, { method: "POST" });
     },
@@ -334,7 +372,7 @@ export const EXAM_TOOLS: ToolDef[] = [
     name: "import_grades",
     description:
       "Apply graded written answers in bulk — the return path for export_grading_queue. Pass either `grades` ({ attemptId, questionId, score (0–100), feedback }[]) or `csv` (the raw text of an export_grading_queue CSV with score/feedback filled in; columns matched by header name). " +
-      "Scores recompute immediately; affected attempts re-release automatically when the exam's release policy allows. Requires the admin scope.",
+      "Scores recompute immediately; affected attempts re-release automatically when the exam's release policy allows, so human approval is required: call once to park, then re-call with approvalId. Requires the admin scope.",
     inputSchema: {
       type: "object",
       properties: {
@@ -353,10 +391,11 @@ export const EXAM_TOOLS: ToolDef[] = [
           },
         },
         csv: { type: "string", description: "Raw CSV text from export_grading_queue format:'csv' with score (and optionally feedback) filled in — alternative to `grades`." },
+        ...APPROVAL,
       },
     },
     run: async (ctx, args) => {
-      checkArgs(args, ["grades", "csv"]);
+      checkArgs(args, ["grades", "csv", "approvalId"]);
       // One input or the other: csv beside grades used to win silently
       // and the grades were never applied, answering ok; a blank or
       // non-string csv fell through to grades the same way.
@@ -367,10 +406,15 @@ export const EXAM_TOOLS: ToolDef[] = [
         if (args?.grades !== undefined) {
           throw new ToolError("Pass either csv or grades, not both — one of them would be dropped");
         }
+        await requireExamApproval(ctx, "import_grades", args,
+          `Import graded written answers from CSV (${args.csv.length} chars) — scores recompute and affected attempts re-release per exam policy.`);
         return examAdmin(ctx, "/v1/admin/exams/grading/import", { method: "POST", contentType: "text/csv", bodyText: args.csv });
       }
       const grades = args?.grades;
       if (!Array.isArray(grades) || grades.length === 0) throw new ToolError("grades must be a non-empty array, or pass csv text");
+      const attempts = new Set(grades.map((g: any) => String(g?.attemptId ?? ""))).size;
+      await requireExamApproval(ctx, "import_grades", args,
+        `Import ${grades.length} graded written answer(s) across ${attempts} attempt(s) — scores recompute and affected attempts re-release per exam policy.`);
       return examAdmin(ctx, "/v1/admin/exams/grading/import", { method: "POST", body: { grades } });
     },
   },
