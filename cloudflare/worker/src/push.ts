@@ -730,8 +730,16 @@ export async function queueAnnouncementPush(
     body: string; bodyAr?: string | null;
     cohortId?: string | null; semesterId?: string | null;
     userId?: string | null; publishAt?: number | null;
+    expiresAt?: number | null;
   },
 ): Promise<boolean> {
+  // An announcement that expires at or before the instant it could be
+  // announced is never visible in the app; pushing its body anyway
+  // would announce a notice students cannot open. (publishAt absent +
+  // expiresAt in the past parses fine — the window check only compares
+  // the two when both are present.)
+  const announceAt = Math.max(now(), Number(event.publishAt) || 0);
+  if (event.expiresAt != null && Number(event.expiresAt) <= announceAt) return false;
   const strip = (s: string) => s.replace(/[#>*_`[\]()!]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
   return queuePushEvent(env, {
     key: `announcement:${event.id}`,
@@ -746,8 +754,38 @@ export async function queueAnnouncementPush(
     cohortId: event.cohortId ?? null,
     semesterId: event.semesterId ?? null,
     userId: event.userId ?? null,
-    at: Math.max(now(), Number(event.publishAt) || 0),
+    at: announceAt,
   });
+}
+
+/** Is a queued cohort announcement still the live notice its push
+ *  describes? The fan-out runs up to an hour (or a budget backlog)
+ *  after queueing, and the event carries the authored body: an
+ *  announcement withdrawn (unpublished/deleted) or expired in between
+ *  must not be announced from the queue copy. A manual broadcast
+ *  (cohort NULL) has no announcements row — it lives in the R2 file —
+ *  so there is nothing to re-check and it stays live. A database
+ *  error answers live: the recipient page needs the same database,
+ *  so a transient failure sends nothing anyway, and tombstoning on a
+ *  guess would lose a real announcement. */
+export async function announcementStillLive(
+  env: PushEnv,
+  event: { event_key: string; cohort_id: string | null },
+): Promise<boolean> {
+  if (!event.cohort_id) return true;
+  const id = event.event_key.startsWith("announcement:")
+    ? event.event_key.slice("announcement:".length)
+    : "";
+  if (!id) return false;
+  const stamp = now();
+  const row = await env.DB.prepare(
+    `SELECT 1 AS ok FROM announcements
+      WHERE id = ? AND cohort_id = ? AND status = 'published'
+        AND (publish_at IS NULL OR publish_at <= ?)
+        AND (expires_at IS NULL OR expires_at > ?)`,
+  ).bind(id, event.cohort_id, stamp, stamp).first().catch(() => undefined);
+  if (row === undefined) return true;
+  return row != null;
 }
 
 /** Queue a support-ticket update push to the ticket's owner. Only
@@ -1113,6 +1151,18 @@ export async function runPushCron(
     // Never claim work whose progress cannot be saved and finished:
     // claim + recipient page + one send + gone/save/done reserve.
     if (remaining(ledger) < 6) { runStopped = true; break; }
+    if (event.kind === "announcement" && event.cohort_id) {
+      // Withdrawn/expired since queueing: tombstone instead of
+      // announcing the queue copy of a notice that is gone.
+      ledger.used += 1;
+      if (!(await announcementStillLive(env, event))) {
+        ledger.used += 1;
+        await env.DB.prepare(
+          "UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL WHERE event_key = ? AND sent_at IS NULL",
+        ).bind(now(), event.event_key).run().catch(() => {});
+        continue;
+      }
+    }
     ledger.used += 1;
     // Lease, do not claim-as-sent: sent_at is stamped only after
     // the last page, so a dead invocation loses nobody.

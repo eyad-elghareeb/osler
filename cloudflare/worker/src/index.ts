@@ -5274,7 +5274,7 @@ export default {
           await queueAnnouncementPush(env, {
             id, title: item.title, body: item.bodyMd,
             cohortId: placement.cohortId, semesterId: placement.semesterId,
-            publishAt: item.publishAt,
+            publishAt: item.publishAt, expiresAt: item.expiresAt,
           }).catch(() => {});
         }
         return announce(json({ ok: true, id, cohort: placement.cohortId, semester: placement.semesterId, status: item.publish ? "published" : "draft" }, 201, origin, log));

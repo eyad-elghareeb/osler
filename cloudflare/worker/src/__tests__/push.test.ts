@@ -76,7 +76,7 @@ describe("sendPush", () => {
   });
 });
 
-import { GENERIC_PACK_DETAIL, dropExamPublished, eventPushCopy, fanOut, pushCopy, queueAnnouncementPush, queueContentEditPush, queueContentPublished, queueExamPublished, queueTicketPush, runPushCron, syncExamPublished } from "../push";
+import { GENERIC_PACK_DETAIL, announcementStillLive, dropExamPublished, eventPushCopy, fanOut, pushCopy, queueAnnouncementPush, queueContentEditPush, queueContentPublished, queueExamPublished, queueTicketPush, runPushCron, syncExamPublished } from "../push";
 import { __setWorkerPlanForTests, invalidateWorkerPlan } from "../worker-plan";
 import { EMPTY_BILLING, parseBillingSettings } from "../entitlements";
 import { ACCESS_OPEN } from "../access";
@@ -210,6 +210,37 @@ describe("announcement / ticket / content-edit push (Eyad, 2026-12-30)", () => {
     const { db, calls } = fakeDb();
     expect(await queueAnnouncementPush({ DB: db } as never, { id: "a3", title: "T", body: "B" })).toBe(false);
     expect(calls).toHaveLength(0);
+  });
+
+  it("never queues an announcement that expires before it can be announced", async () => {
+    // publishAt absent + expiresAt in the past parses fine and is never
+    // visible in the app, yet the push used to queue and send its body.
+    const { db, calls } = fakeDb();
+    expect(await queueAnnouncementPush({ DB: db, ...configured } as never, {
+      id: "a4", title: "T", body: "B", cohortId: "batch-10", expiresAt: Date.now() - 1000,
+    })).toBe(false);
+    const publishAt = Date.now() + 3600_000;
+    expect(await queueAnnouncementPush({ DB: db, ...configured } as never, {
+      id: "a5", title: "T", body: "B", cohortId: "batch-10", publishAt, expiresAt: publishAt,
+    })).toBe(false);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("a cohort announcement withdrawn or expired before fan-out is no longer live", async () => {
+    const event = { event_key: "announcement:a6", cohort_id: "batch-10" };
+    // fakeDb().first() answers null: no live row (withdrawn/expired).
+    const { db } = fakeDb();
+    expect(await announcementStillLive({ DB: db } as never, event)).toBe(false);
+    // A manual broadcast has no announcements row to re-check.
+    expect(await announcementStillLive({ DB: db } as never,
+      { event_key: "announcement:manual-1", cohort_id: null })).toBe(true);
+    const liveDb = {
+      prepare: () => ({
+        bind() { return this; },
+        async first() { return { ok: 1 }; },
+      }),
+    };
+    expect(await announcementStillLive({ DB: liveDb } as never, event)).toBe(true);
   });
 });
 
