@@ -34,7 +34,7 @@ for (const m of [notion, gtranslate, dictation, spotlight]) {
   assert.notEqual(m.defaultInstalled, true, `${m.id} is off by default`);
   assert.ok(m.name.en && m.name.ar && m.description.en && m.description.ar, `${m.id} bilingual`);
 }
-assert.deepEqual(notion.networkDomains, ["notion.so"]);
+assert.deepEqual(notion.networkDomains, ["*.notion.site"]); // the hosts it actually embeds
 assert.ok(notion.permissions.includes("plugin.data"));
 assert.deepEqual(gtranslate.networkDomains, ["translate.googleapis.com"]);
 assert.ok(gtranslate.permissions.includes("ui.contextSelection"));

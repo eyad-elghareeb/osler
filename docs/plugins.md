@@ -243,7 +243,12 @@ allowed and ignored by the Worker. Full field rules are in
   `pages.dev`, `netlify.app`, `vercel.app`, …) refuse, because host
   matching allows subdomains and consenting to the platform would
   consent to every tenant. A specific tenant (`myname.github.io`,
-  `example.co.uk`) is allowed. Labels are stripped of bidi/zero-width
+  `example.co.uk`) is allowed. The single wildcard exception is
+  `*.notion.site`, reserved for the official `osler.notion-library`
+  plugin: published Notion workspaces are tenant hosts, so no exact
+  domain can name them, and the consent screen shows the wildcard as
+  declared. Every other plugin declaring it (or any wildcard) refuses.
+  Labels are stripped of bidi/zero-width
   characters at validation.
   Link-action targets, page link-block `href`s and webhook URLs must be
   on a declared domain (subdomains count). Exception: a plugin declaring
@@ -269,11 +274,14 @@ allowed and ignored by the Worker. Full field rules are in
 - Search/dashboard entries reference a page/link/webhook/progress action
   by `actionId`. Dashboard `source: "progress-summary"` needs
   `progress.read`. Quiz-theme tokens are numeric OKLCH `{l,c,h}` only
-  (no CSS strings anywhere); text contrast ≥4.5:1, accent ≥3:1;
+  (no CSS strings anywhere); text contrast ≥4.5:1, accent ≥4.5:1
+  against the host-pinned primary-foreground (it becomes the primary
+  fill) and ≥3:1 against its backdrop and surface;
   `text` and `background` must be declared together (a lone token is
   illegible in one host mode), `surface` needs `text`, `mutedText`
   needs a declared backdrop, and `correct`/`incorrect` must be
-  distinguishable colours each contrasting ≥3:1 with their backdrop;
+  clearly separated colours (OKLab distance ≥0.15) each contrasting
+  ≥3:1 with their backdrop and surface;
   layout is enums (density/choices/width/header/font/radius).
 - Setting types `text|number|boolean|select|secret`; a `default` must
   be the field's own type; `select` needs 1–50 non-empty options unique

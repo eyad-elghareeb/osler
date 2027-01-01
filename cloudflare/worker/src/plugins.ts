@@ -20,6 +20,7 @@ import {
   PLUGIN_PERMISSIONS,
   PLUGIN_SLOTS,
   effectiveAnkiLimits,
+  hostMatchesDeclaredDomain,
   isGithubRawUrl,
   permissionDiff,
   pluginUpdateReasons,
@@ -623,10 +624,8 @@ async function deliverOne(env: Env, deliveryId: string): Promise<boolean> {
   const subscribed = parseJson<string[]>(row.webhook_events, []);
   const consented = consentedPermissions({ permissions_json: row.install_permissions });
   const domainOk = !installManifest!.networkDomains.length
-    || installManifest!.networkDomains.some((domain) => {
-      const host = new URL(String(row.webhook_url)).hostname.toLowerCase();
-      return host === domain || host.endsWith(`.${domain}`);
-    });
+    || installManifest!.networkDomains.some((domain) =>
+      hostMatchesDeclaredDomain(new URL(String(row.webhook_url)).hostname, domain));
   if (!subscribed.includes(row.event)
     || !installManifest!.contributes.webhookEvents.includes(row.event)
     || !consented.includes("webhooks.send") || !domainOk) {
@@ -1803,6 +1802,10 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     const key = safeDecodePathSegment(dataMatch[1]);
     if (!key || key.length > 256) return json({ error: "Invalid data key" }, 400, origin, log);
     if (request.method === "GET") {
+      // Kill-switch: a disabled/revoked/quarantined plugin's data is
+      // not readable. DELETE below stays open so the student can
+      // always erase it.
+      if (!view.effectiveEnabled) return refuseDisabled();
       const found = await env.DB.prepare("SELECT value_json FROM plugin_data WHERE install_id = ? AND user_id = ? AND key = ?")
         .bind(row.id, userId, key).first<{ value_json: string }>();
       if (!found) return json({ error: "Not found" }, 404, origin, log);
@@ -1925,7 +1928,7 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
           if (!consented.includes("network.declared") || !action.target) return false;
           try {
             const host = new URL(action.target).hostname.toLowerCase();
-            return manifest.networkDomains.some((domain) => host === domain || host.endsWith(`.${domain}`));
+            return manifest.networkDomains.some((domain) => hostMatchesDeclaredDomain(host, domain));
           } catch { return false; }
         }
         case "webhook":
@@ -2013,7 +2016,7 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     if (!verdict.ok) return json({ error: verdict.reason, code: "invalid_webhook_url" }, 400, origin, log);
     if (manifest.networkDomains.length) {
       const host = new URL(webhookUrl).hostname.toLowerCase();
-      if (!manifest.networkDomains.some((domain) => host === domain || host.endsWith(`.${domain}`))) {
+      if (!manifest.networkDomains.some((domain) => hostMatchesDeclaredDomain(host, domain))) {
         return json({ error: "Webhook host is not a declared network domain", code: "undeclared_domain" }, 400, origin, log);
       }
     }

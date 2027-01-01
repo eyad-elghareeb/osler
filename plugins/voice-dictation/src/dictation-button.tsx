@@ -16,7 +16,8 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
-import { getPluginsState } from "@plugins/_host/api";
+import { ACCOUNT_SCOPE_EVENT, getPluginsState } from "@plugins/_host/api";
+import { currentCloudUserId } from "@/lib/osler/cloud/session-store";
 import { usePluginSurfaces } from "@plugins/_host/surfaces";
 import type { DictationSession, DictationStatus } from "@plugins/voice-dictation/src/engine";
 
@@ -43,6 +44,29 @@ export function DictationButton({
   onChangeRef.current = onChange;
 
   React.useEffect(() => () => { sessionRef.current?.stop(); }, []);
+
+  // Account switch (or the plugin turning off): stop recording and
+  // discard the transcript — it must never land in the next account's
+  // field. Clearing sessionRef first makes the late onDone a no-op.
+  React.useEffect(() => {
+    const discard = () => {
+      const session = sessionRef.current;
+      sessionRef.current = null;
+      session?.stop();
+      setStatus(null);
+      setPreview("");
+    };
+    window.addEventListener(ACCOUNT_SCOPE_EVENT, discard);
+    return () => window.removeEventListener(ACCOUNT_SCOPE_EVENT, discard);
+  }, []);
+  React.useEffect(() => {
+    if (enabled || !sessionRef.current) return;
+    const session = sessionRef.current;
+    sessionRef.current = null;
+    session.stop();
+    setStatus(null);
+    setPreview("");
+  }, [enabled]);
 
   if (!enabled) return null;
   const active = status !== null;
@@ -71,6 +95,7 @@ export function DictationButton({
     latestRef.current = "";
     setPreview("");
     setStatus({ kind: "loading" });
+    const accountId = currentCloudUserId();
     try {
       const [engine, state] = await Promise.all([
         import("@plugins/voice-dictation/src/engine"),
@@ -79,21 +104,25 @@ export function DictationButton({
       const install = state?.installs.find(
         (i) => i.pluginId === VOICE_DICTATION_PLUGIN_ID && i.effectiveEnabled,
       );
-      if (!install) { setStatus(null); return; }
+      if (!install || currentCloudUserId() !== accountId) { setStatus(null); return; }
       const language = typeof install.settings.language === "string"
         ? install.settings.language : "ar-EG";
-      sessionRef.current = await engine.startDictation({
+      const session = await engine.startDictation({
         language,
         onStatus: setStatus,
         onText: (text) => { latestRef.current = text; setPreview(text); },
-        onDone: finish,
+        // Only the live session may append: a discarded session's
+        // late final transcript (account switch) is dropped.
+        onDone: (text) => { if (sessionRef.current === session) finish(text); },
         onError: () => {
-          sessionRef.current = null;
+          if (sessionRef.current === session) sessionRef.current = null;
           setStatus(null);
           setPreview("");
           toast({ title: t("dictation.failed"), variant: "destructive" });
         },
       });
+      if (currentCloudUserId() !== accountId) { session.stop(); setStatus(null); return; }
+      sessionRef.current = session;
     } catch (error) {
       sessionRef.current = null;
       setStatus(null);

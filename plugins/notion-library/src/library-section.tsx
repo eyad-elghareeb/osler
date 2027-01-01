@@ -26,7 +26,8 @@ import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { useEscapeLayer } from "@/lib/osler/escape-stack";
 import { cn } from "@/lib/utils";
-import { getPluginData, putPluginData } from "@plugins/_host/api";
+import { ACCOUNT_SCOPE_EVENT, getPluginData, putPluginData } from "@plugins/_host/api";
+import { currentCloudUserId } from "@/lib/osler/cloud/session-store";
 import { usePluginSurfaces } from "@plugins/_host/surfaces";
 import {
   NOTION_LINKS_KEY, NOTION_MAX_LINKS, NOTION_PLUGIN_ID, parseNotionLink,
@@ -63,11 +64,26 @@ export function NotionLibraryPage({ variant, onOpenArticle, activeId, onCloseArt
   React.useEffect(() => {
     if (!enabled) { setLinks(null); return; }
     let alive = true;
+    const accountId = currentCloudUserId();
     getPluginData(NOTION_PLUGIN_ID, NOTION_LINKS_KEY)
-      .then((r) => { if (alive) setLinks(sanitizeNotionLinks(r.value)); })
-      .catch(() => { if (alive) setLinks([]); });
+      .then((r) => { if (alive && currentCloudUserId() === accountId) setLinks(sanitizeNotionLinks(r.value)); })
+      .catch(() => { if (alive && currentCloudUserId() === accountId) setLinks([]); });
     return () => { alive = false; };
   }, [enabled]);
+
+  // Links and drafts are per-account: an account switch drops them
+  // (the surfaces gate flips off/on and re-reads the new account's).
+  React.useEffect(() => {
+    const onAccountScope = () => {
+      setLinks(null);
+      setAdding(false);
+      setDraftUrl("");
+      setDraftTitle("");
+      setInvalid(false);
+    };
+    window.addEventListener(ACCOUNT_SCOPE_EVENT, onAccountScope);
+    return () => window.removeEventListener(ACCOUNT_SCOPE_EVENT, onAccountScope);
+  }, []);
 
   if (!enabled) return null;
 

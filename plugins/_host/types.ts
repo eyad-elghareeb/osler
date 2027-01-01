@@ -149,6 +149,9 @@ export interface PluginInstall {
   effectiveEnabled: boolean;
   revoked: boolean;
   trustAllowed: boolean;
+  /** Stored manifest failed validation: quarantined, fail-closed. */
+  manifestError?: string | null;
+  sourceMissing?: boolean;
   pendingUpdate: {
     version: string;
     hash: string;
