@@ -3878,6 +3878,19 @@ export const DEFAULT_DAILY_GOAL: DailyGoalSettings = {
   target: 50,
 };
 
+/** The one range every goal surface offers (dialog, settings, onboarding).
+ *  It lives here, at the write boundary, because the three surfaces used to
+ *  disagree: the dialog saved 1000, onboarding saved 1, and settings would
+ *  not let the field be cleared. A target outside the range is clamped on
+ *  the way in and on the way out, so no screen can show a goal another
+ *  screen calls invalid. */
+export const DAILY_GOAL_MIN = 5;
+export const DAILY_GOAL_MAX = 500;
+
+function clampDailyGoalTarget(target: number): number {
+  return Math.min(DAILY_GOAL_MAX, Math.max(DAILY_GOAL_MIN, Math.round(target)));
+}
+
 export const DAILY_GOAL_SETTINGS_KEY = "daily-goal-settings-v1";
 export const DAILY_GOAL_EVENT = "osler-daily-goal-changed";
 export const dailyGoalSubscribers = new Set<() => void>();
@@ -3893,7 +3906,7 @@ if (typeof window !== "undefined") {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (typeof parsed?.target === "number" && parsed.target > 0) {
-        cachedDailyGoal = { target: Math.round(parsed.target) };
+        cachedDailyGoal = { target: clampDailyGoalTarget(parsed.target) };
       }
     }
   } catch {}
@@ -3904,7 +3917,7 @@ async function hydrateDailyGoal(): Promise<void> {
   try {
     const raw = await idbGet<DailyGoalSettings>("settings", DAILY_GOAL_SETTINGS_KEY);
     if (raw && typeof raw.target === "number" && raw.target > 0) {
-      cachedDailyGoal = { target: Math.round(raw.target) };
+      cachedDailyGoal = { target: clampDailyGoalTarget(raw.target) };
     } else if (!cachedDailyGoal) {
       cachedDailyGoal = { ...DEFAULT_DAILY_GOAL };
     }
@@ -3923,7 +3936,7 @@ export const dailyGoal = {
     if (!cachedDailyGoal) {
       const fromCache = getCached<DailyGoalSettings>("settings", DAILY_GOAL_SETTINGS_KEY);
       if (fromCache && typeof fromCache.target === "number" && fromCache.target > 0) {
-        cachedDailyGoal = fromCache;
+        cachedDailyGoal = { target: clampDailyGoalTarget(fromCache.target) };
       }
     }
     return cachedDailyGoal ? { ...cachedDailyGoal } : { ...DEFAULT_DAILY_GOAL };
@@ -3937,7 +3950,7 @@ export const dailyGoal = {
   async save(patch: Partial<DailyGoalSettings>): Promise<DailyGoalSettings> {
     await hydrateDailyGoal();
     const current = cachedDailyGoal ?? DEFAULT_DAILY_GOAL;
-    const target = patch.target != null && patch.target > 0 ? Math.round(patch.target) : current.target;
+    const target = patch.target != null && patch.target > 0 ? clampDailyGoalTarget(patch.target) : current.target;
     const next: DailyGoalSettings = { target };
     // Persist first. If the write is refused the goal has not changed, so the
     // cache must not move either: a cached goal that storage does not hold

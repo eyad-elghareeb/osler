@@ -5,7 +5,7 @@ import { CheckCircle2, Target } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { dailyGoal } from "@/lib/osler/storage";
+import { dailyGoal, DAILY_GOAL_MIN, DAILY_GOAL_MAX } from "@/lib/osler/storage";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 
@@ -31,6 +31,10 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget, anchorRef }
   const [customValue, setCustomValue] = React.useState<string>(() => String(currentTarget));
   // A refused write must not close the dialog as if the goal had been set.
   const [saveFailed, setSaveFailed] = React.useState(false);
+  // An empty or out-of-range custom value is the student's to fix, not a
+  // reason to silently save 50 (the old `parseInt(...) || 50`).
+  const [invalid, setInvalid] = React.useState(false);
+  const customInputRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
     if (open) {
@@ -40,6 +44,7 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget, anchorRef }
       setCustomValue(String(currentTarget));
       // The warning belongs to the last attempt, not to this opening.
       setSaveFailed(false);
+      setInvalid(false);
     }
   }, [open, currentTarget]);
 
@@ -47,13 +52,28 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget, anchorRef }
     setTarget(value);
     setIsCustom(false);
     setCustomValue(String(value));
+    setInvalid(false);
     haptic("selection");
   };
 
+  const chooseCustom = () => {
+    setIsCustom(true);
+    haptic("selection");
+    // The field mounts on this click; focus it so the next keystrokes land
+    // in it instead of on the button that revealed it.
+    requestAnimationFrame(() => customInputRef.current?.focus({ preventScroll: true }));
+  };
+
   const handleSave = async () => {
-    const finalTarget = isCustom ? parseInt(customValue, 10) || 50 : target;
+    const parsed = parseInt(customValue, 10);
+    if (isCustom && (!Number.isInteger(parsed) || parsed < DAILY_GOAL_MIN || parsed > DAILY_GOAL_MAX)) {
+      setInvalid(true);
+      customInputRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    const finalTarget = isCustom ? parsed : target;
     try {
-      await dailyGoal.save({ target: Math.max(5, finalTarget) });
+      await dailyGoal.save({ target: finalTarget });
     } catch {
       setSaveFailed(true);
       return;
@@ -86,6 +106,7 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget, anchorRef }
                 <button
                   key={preset.value}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => handleSelectPreset(preset.value)}
                   className={cn(
                     "p-3 rounded-xl border text-start transition-[border-color,box-shadow,background-color,transform,width] flex flex-col justify-between h-20",
@@ -110,10 +131,9 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget, anchorRef }
           <div className="rounded-xl border border-border bg-muted/20 p-3">
             <button
               type="button"
-              onClick={() => {
-                setIsCustom(true);
-                haptic("selection");
-              }}
+              aria-pressed={isCustom}
+              aria-expanded={isCustom}
+              onClick={chooseCustom}
               className={cn(
                 "text-xs font-semibold hover:text-foreground transition-colors",
                 isCustom ? "text-primary" : "text-muted-foreground"
@@ -125,17 +145,30 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget, anchorRef }
             {isCustom && (
               <div className="mt-2.5 flex items-center gap-2">
                 <input
+                  ref={customInputRef}
                   type="number"
-                  min="5"
-                  max="500"
+                  inputMode="numeric"
+                  min={DAILY_GOAL_MIN}
+                  max={DAILY_GOAL_MAX}
                   value={customValue}
                   onChange={(e) => {
                     setCustomValue(e.target.value);
+                    setInvalid(false);
                     const val = parseInt(e.target.value, 10);
                     if (!isNaN(val) && val > 0) setTarget(val);
                   }}
+                  onKeyDown={(e) => {
+                    // Enter in the only field means save, as in every form;
+                    // it used to do nothing at all.
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleSave();
+                    }
+                  }}
                   className="w-28 h-9 px-3 text-sm bg-background border border-border rounded-lg outline-none focus:border-primary tabular-nums font-semibold"
                   aria-label={t("dash.goal.customTarget")}
+                  aria-invalid={invalid || undefined}
+                  aria-describedby={invalid ? "daily-goal-invalid" : undefined}
                   autoFocus
                 />
                 <span className="text-xs text-muted-foreground">{t("dash.goal.questionsLabel", { n: "" }).trim()} / {t("dash.streak.today").toLowerCase()}</span>
@@ -144,6 +177,11 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget, anchorRef }
           </div>
         </div>
 
+        {invalid && (
+          <p id="daily-goal-invalid" role="alert" className="text-2xs font-medium text-destructive">
+            {t("dash.goal.invalidRange", { min: DAILY_GOAL_MIN, max: DAILY_GOAL_MAX })}
+          </p>
+        )}
         {saveFailed && (
           <p className="text-2xs font-medium text-amber-600 dark:text-amber-400">
             {t("dash.goal.saveFailed")}

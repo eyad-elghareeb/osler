@@ -213,6 +213,29 @@ export function TrackerTab({
   // The behaviour controls stay collapsed by default — the counts above are
   // the headline; this is the explanation you open when you need it.
   const [behaviourOpen, setBehaviourOpen] = React.useState(false);
+  // Two-step session delete, as in Notes: the trash icon sits beside
+  // export/review in a row of identical icon buttons, and one stray tap
+  // used to delete the session history with no undo.
+  const [confirmDeleteId, setConfirmDeleteId] = React.useState<string | null>(null);
+  const confirmDeleteTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestDeleteSession = (id: string) => {
+    if (confirmDeleteId === id) {
+      if (confirmDeleteTimer.current) clearTimeout(confirmDeleteTimer.current);
+      setConfirmDeleteId(null);
+      onDelete(id);
+      return;
+    }
+    haptic("warning");
+    setConfirmDeleteId(id);
+    if (confirmDeleteTimer.current) clearTimeout(confirmDeleteTimer.current);
+    confirmDeleteTimer.current = setTimeout(() => {
+      confirmDeleteTimer.current = null;
+      setConfirmDeleteId((cur) => (cur === id ? null : cur));
+    }, 2500);
+  };
+  React.useEffect(() => () => {
+    if (confirmDeleteTimer.current) clearTimeout(confirmDeleteTimer.current);
+  }, []);
   const reduceMotion = useReducedMotion() ?? false;
 
 
@@ -1458,6 +1481,7 @@ export function TrackerTab({
                         onClick={() => handleReviewSession(s)}
                         disabled={busy !== null}
                         title={t("qbank.review.openReview")}
+                        aria-label={t("qbank.review.openReview")}
                       >
                         {busy === s.id ? <Loader2 className="size-4 animate-spin" /> : <Eye className="size-4" />}
                       </Button>
@@ -1469,6 +1493,7 @@ export function TrackerTab({
                         onClick={() => setRetakeAsk(s)}
                         disabled={busy !== null || s.incorrectCount === 0}
                         title={t("qbank.review.retakeWrong")}
+                        aria-label={t("qbank.review.retakeWrong")}
                       >
                         {busy === s.id + "-retake" ? <Loader2 className="size-4 animate-spin" /> : <RotateCcw className="size-4" />}
                       </Button>
@@ -1481,17 +1506,21 @@ export function TrackerTab({
                         setSessionPdfOpen(true);
                       }}
                       title={t("pdf.exportResults")}
+                      aria-label={t("pdf.exportResults")}
                     >
                       <FileText className="size-4" />
                     </Button>
                     <Button
                       variant="ghost"
                       size="iconSm"
-                      onClick={() => onDelete(s.id)}
-                      className="hover:text-destructive"
-                      title={t("qbank.tracker.deleteSession")}
+                      onClick={() => requestDeleteSession(s.id)}
+                      className={confirmDeleteId === s.id ? "w-auto px-2 text-destructive" : "hover:text-destructive"}
+                      title={confirmDeleteId === s.id ? t("qbank.tracker.confirmDeleteSession") : t("qbank.tracker.deleteSession")}
+                      aria-label={confirmDeleteId === s.id ? t("qbank.tracker.confirmDeleteSession") : t("qbank.tracker.deleteSession")}
                     >
-                      <Trash2 className="size-4" />
+                      {confirmDeleteId === s.id
+                        ? <span className="text-2xs font-semibold">{t("qbank.notes.card.confirmDelete")}</span>
+                        : <Trash2 className="size-4" />}
                     </Button>
                   </div>
                 </div>

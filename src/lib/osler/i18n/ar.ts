@@ -810,6 +810,7 @@ export const ar = {
     "dash.goal.save": "حفظ الهدف",
     "dash.goal.saved": "تم تحديث الهدف",
     "dash.goal.saveFailed": "تعذّر حفظ الهدف الجديد. تحقّق من مساحة التخزين على جهازك وحاول مرة أخرى.",
+    "dash.goal.invalidRange": "أدخل عددًا صحيحًا بين {min} و{max}.",
 
     "profile.streak.title": "الاستمرارية ورصيد الأيام المتتالية",
     "profile.streak.days30": "30 يومًا",
@@ -1586,6 +1587,7 @@ export const ar = {
     "qbank.tracker.noActive": "لم يعد هذا الاختبار الجاري متاحًا.",
     "qbank.tracker.discardActive": "تجاهل الاختبار الجاري",
     "qbank.tracker.deleteSession": "حذف الجلسة",
+    "qbank.tracker.confirmDeleteSession": "حذف هذه الجلسة؟",
     "qbank.tracker.viewAllSessions": "عرض كل الجلسات",
     "qbank.tracker.recentSessionsHint": "عرض آخر {n} جلسات",
 
