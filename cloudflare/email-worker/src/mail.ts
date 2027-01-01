@@ -57,9 +57,11 @@ export interface MailEnv {
   /**
    * Optional FQDN to present in EHLO (e.g. "mail.example.com"). Only set
    * this to a hostname in a domain you actually control — never
-   * gmail.com. Unset/invalid falls back to the RFC 5321 address literal
-   * "[127.0.0.1]", which is what a client with no meaningful domain name
-   * is supposed to send, instead of the old bare "EHLO osler".
+   * gmail.com. Unset/invalid falls back to the hostname this relay is
+   * actually deployed at (its workers.dev name, passed in by the
+   * caller), and only then to the RFC 5321 address literal. The old
+   * unconditional "[127.0.0.1]" claimed a loopback identity from a
+   * Cloudflare egress address — a mismatch spam systems notice.
    */
   EHLO_HOSTNAME?: string;
 }
@@ -320,16 +322,40 @@ export function encodeBody(input: string): EncodedBody {
  * controls, or the RFC 5321 address literal for a client with no
  * meaningful domain name. A bare word ("osler") is neither.
  */
-export function ehloIdentity(env: MailEnv): string {
-  const configured = (env.EHLO_HOSTNAME ?? "").trim().toLowerCase();
-  const isFqdn =
-    configured.length <= 253 &&
-    /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(configured) &&
-    /\.[a-z]{2,}$/.test(configured) &&
+function isEhloFqdn(value: string): boolean {
+  return (
+    value.length <= 253 &&
+    /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(value) &&
+    /\.[a-z]{2,}$/.test(value) &&
     // Never claim Google's domain: this worker is a Gmail *client*, and
     // presenting as gmail.com is precisely the forged look being removed.
-    !/(^|\.)(gmail|googlemail)\.com$/.test(configured);
-  return isFqdn ? configured : "[127.0.0.1]";
+    !/(^|\.)(gmail|googlemail)\.com$/.test(value)
+  );
+}
+
+export function ehloIdentity(env: MailEnv, deployedHostname?: string): string {
+  const configured = (env.EHLO_HOSTNAME ?? "").trim().toLowerCase();
+  if (isEhloFqdn(configured)) return configured;
+  // The relay's own deployed hostname (e.g. osler-email.<account>.
+  // workers.dev) is a truthful identity: it is where this client
+  // actually lives, unlike a loopback literal from a public egress IP.
+  const deployed = (deployedHostname ?? "").trim().toLowerCase();
+  if (isEhloFqdn(deployed)) return deployed;
+  return "[127.0.0.1]";
+}
+
+/**
+ * The MAIL FROM command, declaring what the message actually is.
+ * buildMessage() transfer-encodes every part (7bit / quoted-printable
+ * / base64), so the DATA payload is pure ASCII — the old unconditional
+ * "BODY=8BITMIME" declared 8-bit content that was not there, an
+ * envelope/body mismatch of exactly the kind filters score. BODY is
+ * derived from the real bytes, and SIZE states the real size.
+ */
+export function mailFromCommand(env: MailEnv, message: string): string {
+  const bytes = utf8Bytes(message);
+  const body = bytes.some((b) => b > 0x7f) ? "8BITMIME" : "7BIT";
+  return `MAIL FROM:<${env.GMAIL_USER.trim()}> BODY=${body} SIZE=${bytes.length}`;
 }
 
 function bodyPart(contentType: string, content: string): string {

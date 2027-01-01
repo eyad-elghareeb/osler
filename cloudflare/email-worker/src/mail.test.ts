@@ -22,6 +22,7 @@ import {
   encodeHeaderValue,
   formatDate,
   formatDisplayName,
+  mailFromCommand,
   paceDelayMs,
 } from "./mail.ts";
 
@@ -196,6 +197,28 @@ test("EHLO presents a real FQDN or the address literal, never a bare word or gma
     "[127.0.0.1]");
   assert.equal(ehloIdentity({ GMAIL_USER: "x@gmail.com", EHLO_HOSTNAME: "not a host!" }),
     "[127.0.0.1]");
+  // Unconfigured EHLO presents the relay's real deployed hostname,
+  // not a loopback literal claimed from a public egress address.
+  assert.equal(
+    ehloIdentity({ GMAIL_USER: "x@gmail.com" }, "osler-email.acct.workers.dev"),
+    "osler-email.acct.workers.dev");
+  assert.equal(
+    ehloIdentity({ GMAIL_USER: "x@gmail.com", EHLO_HOSTNAME: "mail.example.com" },
+      "osler-email.acct.workers.dev"),
+    "mail.example.com", "explicit EHLO_HOSTNAME wins");
+  assert.equal(ehloIdentity({ GMAIL_USER: "x@gmail.com" }, "smtp.gmail.com"), "[127.0.0.1]");
+});
+
+test("MAIL FROM BODY declaration matches the actual message bytes", () => {
+  const ascii = buildMessage(env, "student@example.com", "Reset", "hello", undefined, NOW);
+  const cmd = mailFromCommand(env, ascii);
+  assert.match(cmd, /^MAIL FROM:<osler\.school@gmail\.com> BODY=7BIT SIZE=\d+$/);
+  assert.equal(Number(cmd.split("SIZE=")[1]), new TextEncoder().encode(ascii).length);
+  // Arabic content is transfer-encoded, so the envelope still tells
+  // the truth: 7BIT on the wire, never a blanket 8BITMIME.
+  const arabic = buildMessage(env, "student@example.com", "إعادة تعيين", "مرحباً بالطالب", undefined, NOW);
+  assert.match(mailFromCommand(env, arabic), /BODY=7BIT/);
+  assert.match(mailFromCommand(env, "raw \u00e9 bytes"), /BODY=8BITMIME/);
 });
 
 test("batch pacing spaces message starts about a second apart", () => {
