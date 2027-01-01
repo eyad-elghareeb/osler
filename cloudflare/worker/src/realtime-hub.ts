@@ -200,7 +200,13 @@ export class UserSyncHub extends DurableObject<Record<string, unknown>> {
    */
   async closeSession(sid: string): Promise<void> {
     if (!sid) return;
-    this.closeMatching((socket) => (socket.deserializeAttachment() as SocketAttachment | null)?.sid === sid);
+    // A socket with no session id is unidentifiable: no revocation can
+    // ever name it, so every session close takes it too rather than
+    // sparing exactly the connection a sign-out cannot reach.
+    this.closeMatching((socket) => {
+      const attachment = socket.deserializeAttachment() as SocketAttachment | null;
+      return !attachment?.sid || attachment.sid === sid;
+    });
   }
 
   /** RPC: close every socket except the one belonging to `sid`. */
@@ -289,6 +295,14 @@ export class UserSyncHub extends DurableObject<Record<string, unknown>> {
     for (const ws of this.ctx.getWebSockets()) {
       try {
         const attachment = (ws as WebSocket & { deserializeAttachment<T>(): unknown }).deserializeAttachment<SocketAttachment>() as SocketAttachment | null;
+        // No session id: nothing can revoke this socket by name, so it
+        // must not keep receiving the account's pokes. Close it here,
+        // the first poke after it connected, instead of broadcasting
+        // to an unidentifiable connection forever.
+        if (!attachment?.sid) {
+          try { ws.close(1008, "session ended"); } catch { /* already closing */ }
+          continue;
+        }
         // The session behind this socket has lapsed: close instead of
         // poking. Expiry has no revocation call site to close sockets from,
         // so the first poke after it is where the socket ends.

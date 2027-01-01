@@ -24,6 +24,9 @@ export interface GmailOAuthEnv {
   GMAIL_OAUTH_CLIENT_ID?: string;
   GMAIL_OAUTH_CLIENT_SECRET?: string;
   GMAIL_OAUTH_REFRESH_TOKEN?: string;
+  /** SMTP fallback credential; only consulted when no OAuth secret
+   *  is set at all (see relaySendMode). */
+  GMAIL_APP_PASSWORD?: string;
 }
 
 /** "oauth" when all three OAuth secrets are present, "partial" when
@@ -36,6 +39,34 @@ export function gmailOAuthState(env: GmailOAuthEnv): "oauth" | "partial" | null 
   if (parts.some(Boolean)) return "partial";
   return null;
 }
+
+/** How this relay would send right now — the one decision /send,
+ *  /batch and /health all read, so they cannot disagree.
+ *
+ *  "partial" (some OAuth secrets, not all) fails loudly even when an
+ *  app password exists: silently falling back to SMTP hides the
+ *  misconfiguration the operator meant to fix. "unconfigured" (no
+ *  OAuth, no app password) cannot send at all, and naming it up front
+ *  matters: /send used to discover it inside the SMTP AUTH attempt,
+ *  after the per-recipient/global/day rate budgets were already
+ *  spent — three refused reset mails locked the recipient out for
+ *  ten minutes after the operator fixed the config. */
+export function relaySendMode(
+  env: GmailOAuthEnv,
+): "oauth" | "smtp" | "partial" | "unconfigured" {
+  const oauth = gmailOAuthState(env);
+  if (oauth === "oauth") return "oauth";
+  if (oauth === "partial") return "partial";
+  return (env.GMAIL_APP_PASSWORD ?? "").trim() ? "smtp" : "unconfigured";
+}
+
+/** One Google round trip must not hold a send (or a 50-message batch,
+ *  one message at a time) open indefinitely: the main worker bounds
+ *  its relay call at 10s single / 120s batch, and an unbounded fetch
+ *  here outlived both, still spending the day budget it had already
+ *  charged. Same bound the SMTP reply reader uses, halved — an HTTPS
+ *  API answer is not a mail transaction. */
+const GMAIL_API_TIMEOUT_MS = 10_000;
 
 /** RFC 4648 base64url without padding, as Gmail API `raw` requires. */
 export function base64UrlEncode(bytes: Uint8Array): string {
@@ -79,6 +110,10 @@ async function accessToken(env: GmailOAuthEnv, fetchFn: FetchFn, nowMs: number):
   }
   const response = await fetchFn("https://oauth2.googleapis.com/token", {
     method: "POST",
+    // The refresh token rides in this body: never follow a redirect
+    // with it, and never wait on Google forever.
+    redirect: "manual",
+    signal: AbortSignal.timeout(GMAIL_API_TIMEOUT_MS),
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       client_id: (env.GMAIL_OAUTH_CLIENT_ID ?? "").trim(),
@@ -96,7 +131,11 @@ async function accessToken(env: GmailOAuthEnv, fetchFn: FetchFn, nowMs: number):
     const code = typeof data?.error === "string" ? data.error : `http_${response.status}`;
     throw new Error(`Gmail OAuth token exchange failed (${code})`);
   }
-  const ttlSeconds = typeof data.expires_in === "number" && data.expires_in > 60 ? data.expires_in : 3600;
+  // Cap the claimed lifetime too: a bogus expires_in must not pin a
+  // token in the cache past the hour Google actually grants.
+  const ttlSeconds = typeof data.expires_in === "number" && data.expires_in > 60
+    ? Math.min(data.expires_in, 3600)
+    : 3600;
   cached = {
     accessToken: data.access_token,
     // Refresh a minute early so a send never starts on a dying token.
@@ -122,6 +161,9 @@ export async function sendViaGmailApi(
   const raw = base64UrlEncode(new TextEncoder().encode(message));
   const response = await fetchFn("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
     method: "POST",
+    // The access token rides in the header: same rule as the exchange.
+    redirect: "manual",
+    signal: AbortSignal.timeout(GMAIL_API_TIMEOUT_MS),
     headers: {
       authorization: `Bearer ${token}`,
       "content-type": "application/json",

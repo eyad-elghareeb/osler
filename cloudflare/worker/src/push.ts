@@ -490,6 +490,12 @@ export async function sendPush(
       // VAPID authorization must not travel to wherever a crafted
       // endpoint path bounces, and a 3xx is simply a failed send.
       redirect: "manual",
+      // Bound the attempt like the webhook dispatcher and every email
+      // provider bound theirs: one hung push endpoint otherwise held
+      // the fan-out page (and the admin/test send) open indefinitely,
+      // stalling every recipient behind it in the page. A timeout
+      // throws into the retry path below, so the cursor resumes here.
+      signal: AbortSignal.timeout(10_000),
       headers: {
         authorization: `vapid t=${jwt}, k=${env.VAPID_PUBLIC_KEY}`,
         "content-encoding": "aes128gcm",

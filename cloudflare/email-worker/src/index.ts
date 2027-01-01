@@ -31,7 +31,7 @@ import { BodyRefusalError, readBoundedJson } from "../../worker/src/json-body.ts
 import { relayAuthFailure } from "./auth";
 import { cleanAddress, cleanSubject } from "./headers";
 import { alreadyDelivered, rememberDelivered } from "./idempotency";
-import { gmailOAuthState, sendViaGmailApi } from "./gmail-api";
+import { relaySendMode, sendViaGmailApi } from "./gmail-api";
 import { RATE_LIMITS, buildMessage, ehloIdentity, mailFromCommand, paceDelayMs } from "./mail";
 
 export interface Env {
@@ -300,6 +300,19 @@ async function handleSend(request: Request, env: Env, deployedHostname: string):
   if (alreadyDelivered(idempotencyKey, fingerprint)) {
     return Response.json({ sent: true, deduped: true });
   }
+  // Config is decided before the rate limiter spends anything: a
+  // partial OAuth set (or no credential at all) used to be discovered
+  // after rateLimited() had charged the per-recipient/global/day
+  // budgets, so refused sends during a misconfiguration locked the
+  // recipient out after the operator fixed it. /batch already
+  // checked first; /send now reads the same decision.
+  const mode = relaySendMode(env);
+  if (mode === "partial") {
+    return Response.json({ error: "Gmail OAuth is partially configured" }, { status: 500 });
+  }
+  if (mode === "unconfigured") {
+    return Response.json({ error: "Relay is not configured" }, { status: 500 });
+  }
   const message = buildMessage(env, to, subject, text || html!.replace(/<[^>]+>/g, " "), html);
   const messageBytes = encoder.encode(message);
   if (messageBytes.length > 25_000_000) {
@@ -309,13 +322,9 @@ async function handleSend(request: Request, env: Env, deployedHostname: string):
     return Response.json({ error: "Rate limit exceeded — retry later" }, { status: 429 });
   }
 
-  const oauth = gmailOAuthState(env);
-  if (oauth === "partial") {
-    return Response.json({ error: "Gmail OAuth is partially configured" }, { status: 500 });
-  }
   let conn: SmtpConn | null = null;
   try {
-    if (oauth === "oauth") {
+    if (mode === "oauth") {
       await sendViaGmailApi(env, message);
       rememberDelivered(idempotencyKey, fingerprint);
       return Response.json({ sent: true });
@@ -424,8 +433,12 @@ async function handleBatch(request: Request, env: Env, deployedHostname: string)
     return Response.json({ error: "Relay is not configured" }, { status: 500 });
   }
 
-  if (gmailOAuthState(env) === "partial") {
+  const mode = relaySendMode(env);
+  if (mode === "partial") {
     return Response.json({ error: "Gmail OAuth is partially configured" }, { status: 500 });
+  }
+  if (mode === "unconfigured") {
+    return Response.json({ error: "Relay is not configured" }, { status: 500 });
   }
   const payload = (await readJson(request)) as { messages?: unknown } | null;
   if (!payload || typeof payload !== "object") {
@@ -495,7 +508,7 @@ async function handleBatch(request: Request, env: Env, deployedHostname: string)
       const paceMs = paceDelayMs(lastStartedAtMs, Date.now());
       if (paceMs > 0) await new Promise((resolve) => setTimeout(resolve, paceMs));
       lastStartedAtMs = Date.now();
-      if (gmailOAuthState(env) === "oauth") {
+      if (mode === "oauth") {
         await sendViaGmailApi(env, p.message);
       } else {
         if (!session) session = await openSession(env, deployedHostname);
@@ -549,9 +562,8 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     // Unauthenticated, so it must not leak the Gmail address (a phishing
     // and spam target) — and "ok" must mean the relay can actually send,
     // not merely that the worker is up.
-    const oauth = gmailOAuthState(env);
-    const mode = oauth === "oauth" ? "oauth" : oauth === "partial" ? "partial" : env.GMAIL_APP_PASSWORD ? "smtp" : "unconfigured";
-    const configured = Boolean(cleanAddress(env.GMAIL_USER) && (oauth === "oauth" || (oauth === null && env.GMAIL_APP_PASSWORD)) && (env.EMAIL_TOKEN ?? "").trim().length >= 16);
+    const mode = relaySendMode(env);
+    const configured = Boolean(cleanAddress(env.GMAIL_USER) && (mode === "oauth" || mode === "smtp") && (env.EMAIL_TOKEN ?? "").trim().length >= 16);
     // Mode only — never the address or which secret is missing.
     return Response.json({ ok: configured, mode }, { status: configured ? 200 : 503 });
   }
