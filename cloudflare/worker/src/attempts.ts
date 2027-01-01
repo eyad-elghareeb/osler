@@ -260,6 +260,18 @@ export interface AttemptBatchResult {
   refused: { itemId: string; code: string }[];
 }
 
+/** How many sessions one account may contribute to the SHARED aggregates
+ *  (peer histogram + per-question counters) per UTC day, overall and per
+ *  pack. The sync path bounds the same counters to exactly these numbers
+ *  (QUESTION_QUALITY_SESSIONS_* in question-quality-ingest.ts); this door
+ *  wrote into them unbounded — 30 requests a minute, each minting a fresh
+ *  sessionId — so one account could stuff a pack's peer set and question
+ *  stats at will. Past the bound the items still land (the student's own
+ *  record, and their own pack score still moves); only the aggregates
+ *  other students and teachers read stop moving. */
+export const ATTEMPT_SESSIONS_PER_USER_PER_DAY = 60;
+export const ATTEMPT_SESSIONS_PER_PACK_PER_DAY = 20;
+
 /**
  * Store one finished session: the items, the pack score, the histogram bucket
  * and the per-question counters.
@@ -308,6 +320,35 @@ export async function applyAttemptBatch(input: {
   const { db, userId, cohortId, semesterId } = input;
   const result: AttemptBatchResult = { inserted: 0, duplicates: 0, refused: [] };
   if (!input.items.length) return result;
+  // Official exams are graded server-side in the exams DB; no client reports
+  // them here. A batch claiming source="exam" (or naming an examId) is a
+  // fabricated official attempt — its percent and correctness are whatever
+  // the caller typed — so it is refused whole, before anything is stored.
+  if (input.source !== "session" || input.examId) {
+    result.refused = input.items.map((item) => ({ itemId: item.itemId, code: "exam_source_not_accepted" }));
+    return result;
+  }
+  // Contribution bound for the shared aggregates (see the constants above),
+  // counted from today's session markers. Advisory like the sync path's
+  // counters: parallel first sends can each read under the bound and land
+  // a few past it, which costs a few extra counted sessions, never a flood.
+  // A missing marker table (pre-0057) leaves the session unbounded, the
+  // same fallback the marker insert below already takes.
+  let aggregateWithinBound = true;
+  try {
+    const dayStart = Math.floor(input.nowMs / 86_400_000) * 86_400_000;
+    const counts = await db.prepare(
+      `SELECT COUNT(*) AS user_sessions,
+              COALESCE(SUM(CASE WHEN pack_uid = ? THEN 1 ELSE 0 END), 0) AS pack_sessions
+         FROM attempt_session_markers
+        WHERE user_id = ? AND created_at >= ? AND created_at < ?`,
+    ).bind(input.packUid, userId, dayStart, dayStart + 86_400_000).first<{ user_sessions: number; pack_sessions: number }>();
+    aggregateWithinBound =
+      Number(counts?.user_sessions ?? 0) < ATTEMPT_SESSIONS_PER_USER_PER_DAY &&
+      Number(counts?.pack_sessions ?? 0) < ATTEMPT_SESSIONS_PER_PACK_PER_DAY;
+  } catch {
+    aggregateWithinBound = true;
+  }
 
   // Multi-row inserts, chunked under D1's 100-bind ceiling (17 binds a
   // row, so five rows a statement): a 40-item session sent 40 INSERT
@@ -409,9 +450,11 @@ export async function applyAttemptBatch(input: {
          last_at = excluded.last_at`,
     ).bind(userId, cohortId, semesterId, input.packUid, percent, percent, input.nowMs),
   ] : [];
-  if (sessionCounted && percent !== null) {
+  if (sessionCounted && aggregateWithinBound && percent !== null) {
     // The histogram is the peer set. One row per bucket per pack per scope, so
-    // a cohort of 200 costs ten rows rather than 200.
+    // a cohort of 200 costs ten rows rather than 200. Past the daily
+    // contribution bound it does not move: the peer set is other students'
+    // number, and one account must not be able to stuff it.
     statements.push(db.prepare(
       `INSERT INTO score_buckets (cohort_id, semester_id, source, item_key, bucket, n)
        VALUES (?, ?, 'pack', ?, ?, 1)
@@ -436,7 +479,10 @@ export async function applyAttemptBatch(input: {
   // per-question counters a second time, inflating attempts/correct for
   // every question the first pass had already counted.
   const byItem = new Map<string, AttemptItemInput[]>();
-  for (const item of landed) {
+  // Past the contribution bound the per-question counters — the teacher's
+  // aggregate, shared with the sync path's capped ingest — do not move
+  // either; the items above are already stored as the student's record.
+  for (const item of aggregateWithinBound ? landed : []) {
     const list = byItem.get(item.itemId) ?? [];
     list.push(item);
     byItem.set(item.itemId, list);
