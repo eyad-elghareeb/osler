@@ -76,7 +76,7 @@ describe("duplicate keys refuse at the AI seam, not last-wins", () => {
     const response = await call(
       "/decisions",
       "POST",
-      '{"userId":"student-1","funding":"student","fund\\u0069ng":"instance","feature":"decisions","model":"google/gemini-decision-2","body":{"input":"x","questions":{}}}',
+      '{"userId":"student-1","funding":"student","fund\\u0069ng":"instance","feature":"decisions","model":"google/gemini-decision-2","body":{"input":"x","questions":{"c0":{"type":"noul"}}}}',
     );
     expect(response.status).toBe(400);
     expect((await response.json() as any).message).toContain('Duplicate JSON key "funding"');
@@ -216,7 +216,7 @@ describe("the AI seam body is bounded and depth-capped", () => {
     const response = await call(
       "/decisions",
       "POST",
-      '{"userId":"student-1","funding":"student","feature":"decisions","model":"google/gemini-decision-2","legacyKey":"k","body":{"input":"x","questions":{}}}',
+      '{"userId":"student-1","funding":"student","feature":"decisions","model":"google/gemini-decision-2","legacyKey":"k","body":{"input":"x","questions":{"c0":{"type":"noul"}}}}',
     );
     expect(response.status).toBe(200);
     expect(seen.model).toBe("gemini-decision-2");
