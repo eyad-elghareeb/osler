@@ -299,7 +299,12 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
         // surviving to the next 6h pass is dead weight, never usable.
         env.DB.prepare("DELETE FROM mcp_oauth_codes WHERE code_hash IN (SELECT code_hash FROM mcp_oauth_codes WHERE expires_at < ? LIMIT ?)").bind(now(), tokenPruneLimit),
         env.DB.prepare("DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE expires_at < ? OR revoked_at IS NOT NULL LIMIT ?)").bind(now(), tokenPruneLimit),
-        env.DB.prepare("DELETE FROM refresh_tokens WHERE id IN (SELECT id FROM refresh_tokens WHERE expires_at < ? OR revoked_at IS NOT NULL LIMIT ?)").bind(now(), tokenPruneLimit),
+        // Revoked refresh rows are reuse-detection evidence: a spent
+        // ancestor replayed within a week must still name its family.
+        // Pruning at revocation (the old shape) erased that within one
+        // sweep, so ancestors outlive revocation by 7 days; expiry
+        // still bounds every row.
+        env.DB.prepare("DELETE FROM refresh_tokens WHERE id IN (SELECT id FROM refresh_tokens WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?) LIMIT ?)").bind(now(), now() - 7 * 24 * 60 * 60 * 1000, tokenPruneLimit),
       ]
       : [];
     // Every retention delete below is BOUNDED to pruneRowsPerRun, the

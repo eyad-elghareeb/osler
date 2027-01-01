@@ -41,7 +41,7 @@ Osler is a medical education platform. The assets we protect:
 ### Threats we defend against
 
 - **Credential theft** via phishing, MITM, or DB leak → mitigated by PBKDF2 hashing, HSTS, server-side session revocation
-- **Brute-force login** → mitigated by rate limiting + optional Turnstile + PBKDF2 310k iterations
+- **Brute-force login** → mitigated by rate limiting + optional Turnstile + PBKDF2 100k iterations
 - **Privilege escalation** (student → admin) → mitigated by role checks on every admin endpoint
 - **CSRF** on state-changing endpoints → mitigated by bearer-token auth in sessionStorage (not cookies) + strict CORS. Osler sets no cookies from the app itself — auth uses the `Authorization: Bearer` header on every Worker request, so cross-site requests cannot forge state changes.
 - **XSS in admin content** → mitigated by JSON-only content storage (no HTML rendering on admin side); app-side rendering uses React's default escaping
@@ -54,7 +54,7 @@ Osler is a medical education platform. The assets we protect:
 
 - **Physical device compromise** — if an attacker has the user's unlocked device, they have the session token. Mitigation: biometric unlock (WebAuthn) is supported but optional.
 - **Server-side compromise** — if an attacker gains Worker secret access (e.g., `JWT_SECRET`), all sessions are forgeable. Mitigation: rotate `JWT_SECRET` immediately on suspicion; this revokes all sessions. Note the coupling: plugin webhook/setting secrets and admin webhook secrets are field-encrypted under context-separated keys derived from `JWT_SECRET`, so rotation also makes them undecryptable (deliveries fail closed; students/admins re-create webhooks and re-enter secret settings). Gemini keys use the separate `GEMINI_ENCRYPTION_KEY`. Splitting plugin secrets onto their own rotatable secret with a re-encryption pass is the known remaining step.
-- **D1 leak** — password hashes are safe (PBKDF2 310k iterations would take decades to crack one hash), but email addresses and progress data would be exposed. Mitigation: encrypt sensitive D1 columns at the application layer if your jurisdiction requires it (not built-in).
+- **D1 leak** — password hashes are salted PBKDF2 (100k iterations — see §3 for why not more), but email addresses and progress data would be exposed. Mitigation: encrypt sensitive D1 columns at the application layer if your jurisdiction requires it (not built-in).
 - **Malicious content_admin**: a `content_admin` can submit arbitrary JSON to R2, and the app does render authored bodies as HTML, so a render path that skips sanitizing would turn a hostile pack into stored XSS for every student. Mitigation: all authored HTML goes through one of two sanitizing paths. Full markdown (`src/lib/osler/markdown-render.ts`) runs remark, then `rehype-raw`, then `rehype-sanitize` with the default schema, and only its output reaches `dangerouslySetInnerHTML`. The fast first-paint renderer (`src/lib/osler/richtext.ts`) escapes `<`, `>` and the quote characters first and only then re-inserts its own `<img>` and `<a>` markup, with attribute-escaped, scheme-checked URLs. KaTeX runs after sanitization on the code leaves it produced and is never called with `trust: true`. `dangerouslySetInnerHTML` is used in roughly two dozen components, so the control is the pipeline, not the absence of the API: a new surface that injects authored HTML without one of those two paths is the thing to catch in review.
 
 ---
@@ -119,16 +119,26 @@ Revoked sessions are deleted by the hourly cron trigger.
 
 ### Session refresh (sliding expiry)
 
-`POST /v1/auth/refresh` rotates the current token without a password. Unlike normal authenticated routes, the refresh route does **not** enforce the JWT `exp` claim — it accepts a token whose HMAC signature is still valid as long as the D1 session row is unrevoked and within 30 days of its DB expiry (`SESSION_REFRESH_GRACE_MS`). On success it revokes the old session and issues a brand-new 7-day session. The client calls this:
+`POST /v1/auth/refresh` rotates the current token without a password. Unlike normal authenticated routes, the refresh route does **not** enforce the JWT `exp` claim — it accepts a token whose HMAC signature is still valid as long as the D1 session row is unrevoked and within 48 hours of its DB expiry (`SESSION_REFRESH_GRACE_MS`). On success it revokes the old session and issues a brand-new 7-day session. The client calls this:
 
 - on restore, when the persisted session is expired (before falling back to login), and
 - in the cloud sync loop, pre-emptively when the token is within 6 hours of expiry and on a 401.
 
-The result: an active user is never forced to re-enter a password, while an abandoned session dies out within ~30 days of its last refresh.
+The result: an active user is never forced to re-enter a password, while an abandoned access session dies out ~48 hours after its last refresh. The separate opaque refresh token (30-day idle expiry) is what silently re-authenticates a returning device beyond that.
 
 ### Per-user session cap
 
 A user may have at most **12 concurrent active sessions**. When the 13th is issued, the oldest is automatically revoked. This prevents session accumulation from many device logins.
+
+### Refresh-token families and reuse detection
+
+Refresh tokens rotate single-use: `POST /v1/auth/refresh-token` spends the presented token and returns its descendant in the same **rotation family** (migration 0081, `refresh_tokens.family_id`; a fresh sign-in starts a family). Replaying a spent ancestor more than 60 seconds after it was spent — past the two-tab race, where the loser simply retries with the winner's token — is treated as reuse of a copied token: the whole family and every session minted along it are revoked, so a thief who rotated first loses the live descendant when the victim's copy resurfaces. Spent ancestors are retained for 7 days after revocation as reuse evidence, then pruned. The residual windows are deliberate: a replay inside the 60-second grace, or after the 7-day evidence retention, only 401s.
+
+### Analytics ingest and push subscriptions
+
+`POST /v1/analytics/events` requires a session or a worker-issued guest credential. Daily write caps (events, `js_error`, presence — `plan-limits.ts`) are decided inside the inserting statements, so a batch straddling a cap stores only the remainder and concurrent batches cannot each spend the same headroom. Stored fields are scrubbed before persistence: emails, JWTs, bearer <redacted> secret assignments, known key prefixes, UUIDs, IPs and phone numbers are redacted from `detail`, `path` and the `api_call` metric label, and a `sessionId` that is not an opaque client-minted id is replaced with a random one rather than stored. No user id, IP or full user-agent is stored.
+
+A Web Push endpoint moves to another account only with proof of possession: the subscription's own `p256dh`/`auth` keys, which only the browser that created it can present (the shared-device second-account case). Knowing the endpoint URL alone answers 409 and leaves the row untouched; the owning account may still rotate its keys.
 
 ---
 
@@ -139,7 +149,7 @@ A user may have at most **12 concurrent active sessions**. When the 13th is issu
 Passwords are hashed using **PBKDF2-SHA-256** with:
 
 - 16-byte cryptographically random salt (per-user)
-- 310,000 iterations (OWASP-recommended as of 2023)
+- 100,000 iterations (`PASSWORD_ITERATIONS` in `cloudflare/worker/src/core.ts`). This is below OWASP's 600,000 recommendation for PBKDF2-HMAC-SHA256: the Worker CPU budget is the binding constraint, and the rate limits, lockout and optional Turnstile carry the rest. Raising it is a deliberate trade against login latency on the free plan, not an oversight to silently "fix" in docs.
 - 256-bit output
 
 The hash and salt are stored in separate columns (`password_hash`, `password_salt`) in the `users` table. The plaintext password is never logged or stored.
@@ -283,7 +293,7 @@ The audit log is append-only by application convention (no `UPDATE` or `DELETE` 
 
 The Worker's CORS admits only the deployment's allowed set — `ALLOWED_ORIGIN` in `wrangler.toml` plus any `worker.origins` in the instance config — matched by exact string equality on a normalized origin, never a prefix or suffix. Requests carrying an `Origin` outside the set are rejected with HTTP 403 before any logic runs. A config entry that is not a bare https origin is dropped rather than widened, so a dropped `ALLOWED_ORIGIN` refuses every browser until it is fixed. Empty Origin (server-to-server / curl) is treated as the primary origin so the worker can be tested locally.
 
-Multiple origins are not supported. If you need multiple frontends (e.g., staging + production), deploy separate Workers per environment.
+Multiple origins are supported through that allowed set (`ALLOWED_ORIGIN` plus `worker.origins`); every entry must be a bare https origin and is matched exactly.
 
 ### Security headers
 
@@ -322,6 +332,8 @@ Auth endpoints are rate-limited per IP using an in-memory LRU bucket:
 | `POST /v1/auth/reset/confirm` | `auth:reset` | 6 requests | 60s |
 | `POST /v1/auth/google/consume` | `auth:google:consume` | 12 requests | 60s |
 | `GET /v1/auth/username-available` | `auth:register` | 6 requests | 60s |
+| `POST /v1/auth/refresh`, `POST /v1/auth/refresh-token` | `auth:refresh` | 30 requests | 60s |
+| `POST /v1/analytics/events` | `analytics` / `analytics_user` | 12 requests | 60s |
 | (all of the above combined) | `ip:global` | 600 requests | 60s |
 
 Returns HTTP 429 with `{error: "Too many attempts. Please try again in a minute."}` when exceeded.
@@ -341,7 +353,7 @@ When enabled, the registration / login / reset forms show the Turnstile widget a
 
 ### PBKDF2 cost
 
-The 310,000-iteration PBKDF2 takes ~50–100ms per hash on a Worker. This is intentional — it makes brute-force password cracking expensive. A single Worker request budget is 30s, so even a sustained attack would be limited to ~300 attempts per request before timing out, plus the rate limit caps it at 12/min/IP.
+The 100,000-iteration PBKDF2 is the per-guess cost the Worker CPU budget allows (see §3); the rate limit caps login at 12/min/IP and the per-account lockout bounds distributed guessing.
 
 ---
 
@@ -427,7 +439,7 @@ To automatically merge Dependabot PRs, enable Dependabot security updates in you
 
 ### Worker dependencies
 
-The Worker has **zero runtime dependencies** — it uses only the Web Crypto API and the standard `fetch`. There are no supply-chain risks at runtime. The only dev dependency is `wrangler` (for deployment), which runs on your machine, not in the Worker.
+The Worker has two runtime dependencies (`range-parser`, `unpdf`); everything else is the Web Crypto API and the standard `fetch`. They are pinned in `cloudflare/worker/package-lock.json` like the frontend's. Dev dependencies (`wrangler`, `vitest`, TypeScript) run on your machine, not in the Worker.
 
 ### Subresource integrity
 
@@ -435,17 +447,7 @@ All scripts loaded from external CDNs (none currently, by design) would need SRI
 
 ### Content Security Policy
 
-The frontend doesn't currently ship a CSP header. For additional hardening, add one via:
-
-- **Cloudflare Pages**: Dashboard → Pages → your project → Settings → Headers → `_headers` file:
-  ```
-  /*
-    Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob: https:; font-src 'self' data: blob:; frame-src 'self' blob: https:; connect-src 'self' https://osler-cloud.example.workers.dev https://generativelanguage.googleapis.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
-  ```
-- **Vercel**: `vercel.json` → `headers` array
-- **Self-hosted (Caddy)**: `header / Content-Security-Policy "..."` directive
-
-Adjust `connect-src` to include your Worker URL and any third-party APIs you use (Gemini, YouTube, etc.).
+The Cloudflare Pages deployment ships a static CSP in [`public/_headers`](../public/_headers) (generated by `scripts/build-csp-headers.mjs`): `default-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`, and a `connect-src` allowlist for the Worker and the third-party APIs the app calls. It is static, not nonce-based — see the known limitation in §12. Self-hosted deployments that do not serve `public/_headers` (the Caddyfile does not) should mirror that policy in their own server config, adjusting `connect-src` for their Worker URL.
 
 ---
 

@@ -366,6 +366,10 @@ const SESSION_REFRESH_GRACE_MS = 48 * 60 * 60 * 1000;
 // Opaque per-device credential. Access-session refreshes extend its idle
 // expiry; an inactive device must sign in again after 30 days.
 const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+// Reuse-detection grace: two tabs spending the same refresh token race
+// within milliseconds, and the loser must not nuke the winner's family.
+// A replay older than this is treated as a stolen token resurfacing.
+const REFRESH_REUSE_GRACE_MS = 60 * 1000;
 const RESET_TTL_MS = 30 * 60 * 1000;
 /** Minimum gap between two mails of the same kind to the same account. */
 const EMAIL_RESEND_COOLDOWN_MS = 60 * 1000;
@@ -955,8 +959,9 @@ async function refreshSession(request: Request, env: Env): Promise<{ token: stri
  * token to the session issued alongside it so single-session revocation
  * ("sign out that device") also kills the device's refresh path.
  */
-async function issueRefreshToken(env: Env, userId: string, sessionId: string | null, userAgent?: string | null): Promise<{ refreshToken: string; refreshExpiresAt: number }> {
+async function issueRefreshToken(env: Env, userId: string, sessionId: string | null, userAgent?: string | null, familyId?: string): Promise<{ refreshToken: string; refreshExpiresAt: number }> {
   const refreshToken = `${id()}${id()}`.replace(/-/g, "");
+  const tokenId = id();
   const refreshExpiresAt = now() + REFRESH_TOKEN_TTL_MS;
   const ua = typeof userAgent === "string" && userAgent.trim() ? userAgent.trim().slice(0, 300) : null;
   // Same LRU cap as sessions: a user with more live devices than
@@ -966,7 +971,10 @@ async function issueRefreshToken(env: Env, userId: string, sessionId: string | n
   // decided inside the mint (refresh-tokens.ts): one statement while
   // there is room, the eviction batch only when the cap refuses.
   const minted = await mintRefreshToken(env.DB, {
-    id: id(),
+    id: tokenId,
+    // A fresh sign-in starts its own family; rotation passes the spent
+    // token's family so reuse of any ancestor revokes the descendant.
+    familyId: familyId ?? tokenId,
     userId,
     tokenHash: await sha256(refreshToken),
     sessionId,
@@ -985,11 +993,11 @@ async function issueRefreshToken(env: Env, userId: string, sessionId: string | n
  * consume, password change) returns through here so the client can silently
  * re-authenticate within the 30-day refresh-token idle window.
  */
-async function issueSessionWithRefresh(user: UserRow, env: Env, userAgent?: string | null) {
+async function issueSessionWithRefresh(user: UserRow, env: Env, userAgent?: string | null, familyId?: string) {
   const session = await issueSession(user, env, userAgent);
   const claims = JSON.parse(decoder.decode(unb64url(session.token.split(".")[0]))) as { sid?: string };
   try {
-    const refresh = await issueRefreshToken(env, user.id, claims.sid ?? null, userAgent);
+    const refresh = await issueRefreshToken(env, user.id, claims.sid ?? null, userAgent, familyId);
     return { ...session, ...refresh };
   } catch (error) {
     // Two sequential writes with nothing between them: if the refresh-token
@@ -1008,9 +1016,11 @@ async function issueSessionWithRefresh(user: UserRow, env: Env, userAgent?: stri
 
 /**
  * Spend a refresh token through POST /v1/auth/refresh-token: validate the
- * opaque token, revoke it (single-use rotation — a replayed token 401s, so
- * token theft surfaces as a login prompt on the victim's device instead of
- * a silent takeover), and return a brand-new session + refresh token pair.
+ * opaque token, revoke it (single-use rotation), and return a brand-new
+ * session + refresh token pair in the same rotation family. A replayed
+ * ancestor past the tab-race grace revokes the whole family and its
+ * sessions, so a thief who rotated first loses the descendant when the
+ * victim's copy resurfaces.
  * Refresh tokens expire after 30 days without use; successful access-session
  * refreshes extend that idle window.
  * Returns null when the token is unknown, revoked, or past its TTL — the
@@ -1018,26 +1028,66 @@ async function issueSessionWithRefresh(user: UserRow, env: Env, userAgent?: stri
  */
 async function rotateViaRefreshToken(refreshToken: string, env: Env, userAgent?: string | null): Promise<Record<string, unknown> | null> {
   if (typeof refreshToken !== "string" || refreshToken.length < 32 || refreshToken.length > 512) return null;
+  const refreshHash = await sha256(refreshToken);
+  const familyColumnMissing = (error: unknown) => /no such column:[^\n]*family_id|has no column named family_id/i.test(String((error as { message?: string })?.message ?? error));
   // NOTE: rt columns are aliased — a bare `rt.id, u.*` collides on `id`
   // (the driver's object keeps only one), which would revoke nothing and
   // 401 every rotation. Caught by the local lifecycle test.
-  const rotateLookup = (guard: boolean) => env.DB.prepare(
-    `SELECT rt.id AS token_id, u.* FROM refresh_tokens rt JOIN users u ON u.id = rt.user_id WHERE rt.token_hash = ? AND rt.revoked_at IS NULL AND rt.expires_at > ? AND rt.last_used_at > ?${guard ? deletionGuard("u.id") : ""}`
-  ).bind(refreshHash, now(), now() - REFRESH_TOKEN_TTL_MS).first<Record<string, unknown> & { token_id: string }>();
-  const refreshHash = await sha256(refreshToken);
+  const rotateLookup = (guard: boolean, family: boolean) => env.DB.prepare(
+    `SELECT rt.id AS token_id, ${family ? "rt.family_id AS token_family, " : ""}u.* FROM refresh_tokens rt JOIN users u ON u.id = rt.user_id WHERE rt.token_hash = ? AND rt.revoked_at IS NULL AND rt.expires_at > ? AND rt.last_used_at > ?${guard ? deletionGuard("u.id") : ""}`
+  ).bind(refreshHash, now(), now() - REFRESH_TOKEN_TTL_MS).first<Record<string, unknown> & { token_id: string; token_family?: string | null }>();
   let row;
-  try { row = await rotateLookup(true); }
-  catch (error) { if (!deletionTableMissing(error)) throw error; row = await rotateLookup(false); }
-  if (!row) return null;
-  const { token_id: tokenId, ...userFields } = row;
+  let family = true;
+  try { row = await rotateLookup(true, true); }
+  catch (error) {
+    if (familyColumnMissing(error)) {
+      family = false;
+      try { row = await rotateLookup(true, false); }
+      catch (retryError) { if (!deletionTableMissing(retryError)) throw retryError; row = await rotateLookup(false, false); }
+    } else if (!deletionTableMissing(error)) throw error;
+    else row = await rotateLookup(false, true);
+  }
+  if (!row) {
+    // Reuse detection: a token that was already spent/revoked resurfacing
+    // past the tab-race grace means a copy exists somewhere it should
+    // not — whoever rotated first (possibly a thief) holds the live
+    // descendant. Revoke the whole family and the sessions minted along
+    // it; the legitimate device signs in again, the copy is worthless.
+    if (family) {
+      const spentRow = await env.DB.prepare(
+        "SELECT family_id, user_id FROM refresh_tokens WHERE token_hash = ? AND revoked_at IS NOT NULL AND revoked_at < ? AND family_id IS NOT NULL",
+      ).bind(refreshHash, now() - REFRESH_REUSE_GRACE_MS).first<{ family_id: string; user_id: string }>().catch(() => null);
+      if (spentRow?.family_id) {
+        const stamp = now();
+        await env.DB.batch([
+          env.DB.prepare(
+            "UPDATE sessions SET revoked_at = ? WHERE revoked_at IS NULL AND id IN (SELECT session_id FROM refresh_tokens WHERE family_id = ? AND session_id IS NOT NULL)",
+          ).bind(stamp, spentRow.family_id),
+          env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL")
+            .bind(stamp, spentRow.family_id),
+        ]).catch(() => {});
+        // The revoked sessions must not keep their live sockets.
+        await closeRealtimeSocketsNow(env, spentRow.user_id).catch(() => {});
+      }
+    }
+    return null;
+  }
+  const { token_id: tokenId, token_family: tokenFamily, ...userFields } = row;
+  // Legacy rows predate families: the spent row's own id becomes the
+  // family name, stamped onto it as it is spent, so its descendant and
+  // any later replay of this token share one family.
+  const familyId = family ? (tokenFamily ?? tokenId) : undefined;
   // Conditional revoke (compare-and-swap): two tabs racing the same token
   // must not BOTH mint sessions — the loser sees zero changed rows and 401s,
   // and its client retries with the winner's rotated token from storage.
-  const spent = await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
-    .bind(now(), tokenId).run();
+  const spent = await env.DB.prepare(
+    family
+      ? "UPDATE refresh_tokens SET revoked_at = ?, family_id = COALESCE(family_id, id) WHERE id = ? AND revoked_at IS NULL"
+      : "UPDATE refresh_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
+  ).bind(now(), tokenId).run();
   if ((spent.meta?.changes ?? 0) === 0) return null;
   try {
-    return await issueSessionWithRefresh(userFields as unknown as UserRow, env, userAgent);
+    return await issueSessionWithRefresh(userFields as unknown as UserRow, env, userAgent, familyId);
   } catch (err) {
     if (err instanceof SessionScopeRefused) return null;
     throw err;
@@ -4768,6 +4818,9 @@ export default {
         const decodedLength = (value: string) => { try { return atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4)).length; } catch { return 0; } };
         if (!isPushEndpoint(endpoint) || decodedLength(p256dh) !== 65 || decodedLength(auth) < 16) return json({ error: "Invalid push subscription" }, 400, origin, log);
         const stamp = now();
+        // Reassignment proof is decided inside the upsert (see the
+        // ON CONFLICT … WHERE): the owner may rotate keys, another
+        // account may take the endpoint only by presenting its keys.
         // The ten-device cap is decided inside the inserting statement,
         // counting the student's OTHER endpoints so re-subscribing a
         // device they already hold still lands at the cap. A count read
@@ -4777,11 +4830,22 @@ export default {
           `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at)
            SELECT ?, ?, ?, ?, ?, ?, ?, ?
            WHERE (SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ? AND endpoint != ?) < 10${guard ? deletionGuardSql("?") : ""}
-           ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, user_agent = excluded.user_agent, updated_at = excluded.updated_at`,
+           ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, user_agent = excluded.user_agent, updated_at = excluded.updated_at
+           WHERE push_subscriptions.user_id = excluded.user_id
+              OR (push_subscriptions.p256dh = excluded.p256dh AND push_subscriptions.auth = excluded.auth)`,
         ).bind(...(guard
           ? [crypto.randomUUID(), session.user.id, endpoint, p256dh, auth, (request.headers.get("user-agent") || "").slice(0, 256), stamp, stamp, session.user.id, endpoint, session.user.id]
           : [crypto.randomUUID(), session.user.id, endpoint, p256dh, auth, (request.headers.get("user-agent") || "").slice(0, 256), stamp, stamp, session.user.id, endpoint])).run());
         if (!subscribed) {
+          // An endpoint held by another account moves only with proof of
+          // possession — the subscription's own keys, which only the
+          // browser that created it can present (shared device, second
+          // account). Knowing the endpoint URL alone must not reassign
+          // (and silence) someone else's device.
+          const existing = await env.DB.prepare("SELECT user_id, p256dh, auth FROM push_subscriptions WHERE endpoint = ?").bind(endpoint).first<any>().catch(() => null);
+          if (existing && existing.user_id !== session.user.id && (existing.p256dh !== p256dh || existing.auth !== auth)) {
+            return json({ error: "Push subscription belongs to another device" }, 409, origin, log);
+          }
           // Refused by the cap or by a deletion in flight: only the cap
           // is the student's to hear about.
           const held = await env.DB.prepare("SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ? AND endpoint != ?").bind(session.user.id, endpoint).first<any>().catch(() => null);

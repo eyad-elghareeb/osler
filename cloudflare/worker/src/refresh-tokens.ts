@@ -35,28 +35,52 @@ export interface RefreshTokenMint {
   userAgent: string | null;
   /** Live tokens one user may hold; past it the oldest are evicted. */
   cap: number;
+  /** Rotation family this token belongs to (reuse detection). A fresh
+   *  sign-in starts a family named by its own row id; rotation inherits
+   *  the spent token's family. Absent keeps the pre-family insert. */
+  familyId?: string;
 }
 
 export async function mintRefreshToken(db: D1Database, mint: RefreshTokenMint): Promise<boolean> {
-  const { id, userId, tokenHash, sessionId, expiresAt, nowMs, userAgent, cap } = mint;
+  const { id, userId, tokenHash, sessionId, expiresAt, nowMs, userAgent, cap, familyId } = mint;
   // Room under the cap, decided in the insert itself. The count reads
   // the same live rows the old pre-read listed; what it does not do
   // is return them, or hold the insert behind a second round-trip.
+  // A database that predates migration 0081 has no family_id column:
+  // the mint retries without it (reuse detection simply stays off until
+  // the migration lands) rather than refusing every sign-in.
+  let family = familyId !== undefined;
+  const familyColumnMissing = (error: unknown) => /no such column:[^\n]*family_id|has no column named family_id/i.test(String((error as { message?: string })?.message ?? error));
   const insertCapped = (guard: boolean) => db.prepare(
-    `INSERT INTO refresh_tokens (id, user_id, token_hash, session_id, expires_at, created_at, revoked_at, user_agent, last_used_at)
+    family
+      ? `INSERT INTO refresh_tokens (id, user_id, token_hash, session_id, family_id, expires_at, created_at, revoked_at, user_agent, last_used_at)
+     SELECT ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?
+     WHERE (SELECT COUNT(*) FROM refresh_tokens WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?) < ?${guard ? deletionGuardSql("?") : ""}`
+      : `INSERT INTO refresh_tokens (id, user_id, token_hash, session_id, expires_at, created_at, revoked_at, user_agent, last_used_at)
      SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ?
      WHERE (SELECT COUNT(*) FROM refresh_tokens WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?) < ?${guard ? deletionGuardSql("?") : ""}`,
-  ).bind(...(guard
-    ? [id, userId, tokenHash, sessionId, expiresAt, nowMs, userAgent, nowMs, userId, nowMs, cap, userId]
-    : [id, userId, tokenHash, sessionId, expiresAt, nowMs, userAgent, nowMs, userId, nowMs, cap])).run();
+  ).bind(...[
+    id, userId, tokenHash, sessionId, ...(family ? [familyId] : []), expiresAt, nowMs, userAgent, nowMs, userId, nowMs, cap,
+    ...(guard ? [userId] : []),
+  ]).run();
   let guard = true;
   let inserted;
   try {
     inserted = await insertCapped(true);
   } catch (error) {
-    if (!deletionIntentTableMissing(error)) throw error;
-    guard = false;
-    inserted = await insertCapped(false);
+    if (family && familyColumnMissing(error)) {
+      family = false;
+      try { inserted = await insertCapped(true); }
+      catch (retryError) {
+        if (!deletionIntentTableMissing(retryError)) throw retryError;
+        guard = false;
+        inserted = await insertCapped(false);
+      }
+    } else if (!deletionIntentTableMissing(error)) throw error;
+    else {
+      guard = false;
+      inserted = await insertCapped(false);
+    }
   }
   if (Number(inserted.meta?.changes ?? 0) > 0) return true;
 
@@ -80,10 +104,13 @@ export async function mintRefreshToken(db: D1Database, mint: RefreshTokenMint): 
   }
   batch.push(
     db.prepare(
-      `INSERT INTO refresh_tokens (id, user_id, token_hash, session_id, expires_at, created_at, revoked_at, user_agent, last_used_at) SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
-    ).bind(...(guard
-      ? [id, userId, tokenHash, sessionId, expiresAt, nowMs, userAgent, nowMs, userId]
-      : [id, userId, tokenHash, sessionId, expiresAt, nowMs, userAgent, nowMs])),
+      family
+        ? `INSERT INTO refresh_tokens (id, user_id, token_hash, session_id, family_id, expires_at, created_at, revoked_at, user_agent, last_used_at) SELECT ?, ?, ?, ?, ?, ?, ?, NULL, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`
+        : `INSERT INTO refresh_tokens (id, user_id, token_hash, session_id, expires_at, created_at, revoked_at, user_agent, last_used_at) SELECT ?, ?, ?, ?, ?, ?, NULL, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
+    ).bind(...[
+      id, userId, tokenHash, sessionId, ...(family ? [familyId] : []), expiresAt, nowMs, userAgent, nowMs,
+      ...(guard ? [userId] : []),
+    ]),
   );
   const results = await db.batch(batch);
   return Number(results[results.length - 1]?.meta?.changes ?? 0) > 0;
