@@ -81,7 +81,11 @@ on a device first (same subscription as the student events).
   encrypts the payload (`aes128gcm`, RFC 8291), and posts to the
   subscription endpoint. Endpoints are allowlisted to the real push
   services (FCM, Apple, Mozilla, Windows) so a crafted subscription
-  cannot aim the Worker at an arbitrary URL.
+  cannot aim the Worker at an arbitrary URL. Endpoints and keys are
+  canonicalised on subscribe, and an endpoint moves to another
+  account only when the caller presents the subscription's own
+  `p256dh`/`auth` keys — knowing the endpoint URL (in any spelling)
+  is not enough to reassign or silence someone else's device.
 - The payload is declarative — `{web_push: 8030, notification:
   {title, body, navigate}}` — so iOS 18.4+ renders it with no service
   worker code. Older browsers get the same payload through the

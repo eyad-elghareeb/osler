@@ -290,6 +290,36 @@ export function isPushEndpoint(endpoint: string): boolean {
   }
 }
 
+/** Canonical spelling of a subscription endpoint, or null when the
+ *  endpoint is not an allowlisted push service. The reassignment proof
+ *  is keyed on this string (the UNIQUE endpoint column), so every
+ *  spelling of the same subscription must collapse to one row: a
+ *  fragment (never sent to the push service), an upper-case host, an
+ *  explicit :443, dot segments, and percent-encoded unreserved
+ *  characters all name the same device, and keying the proof on the
+ *  raw string let a stranger register the victim's device under
+ *  their own account with their own keys by respelling it. The query
+ *  string stays — a Windows channel URI carries its token there. */
+export function canonicalPushEndpoint(endpoint: string): string | null {
+  if (!isPushEndpoint(endpoint)) return null;
+  const url = new URL(endpoint);
+  const normaliseEscapes = (part: string) => part.replace(/%([0-9A-Fa-f]{2})/g, (_match, hex: string) => {
+    const ch = String.fromCharCode(parseInt(hex, 16));
+    return /[A-Za-z0-9\-._~]/.test(ch) ? ch : `%${hex.toUpperCase()}`;
+  });
+  return url.origin + normaliseEscapes(url.pathname) + normaliseEscapes(url.search);
+}
+
+/** Canonical spelling of a subscription key: unpadded base64url, the
+ *  form the browser mints. The proof compares key strings in SQL, so
+ *  the same key bytes in padded standard base64 must compare equal —
+ *  and a key with characters outside either alphabet is refused
+ *  rather than stored as a subscription that can never decrypt. */
+export function canonicalPushKey(value: string): string | null {
+  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(value)) return null;
+  return value.replace(/=+$/, "").replaceAll("+", "-").replaceAll("/", "_");
+}
+
 /** A navigate target is a same-app path, never an open redirect. */
 export function safeNavigate(path: string): string {
   return /^\/[a-zA-Z0-9\-._~!$&'()*+,;=:@%/?#[\]]*$/.test(path) && !path.startsWith("//")

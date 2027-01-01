@@ -300,12 +300,6 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
         // surviving to the next 6h pass is dead weight, never usable.
         env.DB.prepare("DELETE FROM mcp_oauth_codes WHERE code_hash IN (SELECT code_hash FROM mcp_oauth_codes WHERE expires_at < ? LIMIT ?)").bind(now(), tokenPruneLimit),
         env.DB.prepare("DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE expires_at < ? OR revoked_at IS NOT NULL LIMIT ?)").bind(now(), tokenPruneLimit),
-        // Revoked refresh rows are reuse-detection evidence: a spent
-        // ancestor replayed within a week must still name its family.
-        // Pruning at revocation (the old shape) erased that within one
-        // sweep, so ancestors outlive revocation by 7 days; expiry
-        // still bounds every row.
-        env.DB.prepare("DELETE FROM refresh_tokens WHERE id IN (SELECT id FROM refresh_tokens WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?) LIMIT ?)").bind(now(), now() - 7 * 24 * 60 * 60 * 1000, tokenPruneLimit),
       ]
       : [];
     // Every retention delete below is BOUNDED to pruneRowsPerRun, the
@@ -328,6 +322,32 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
         env.DB.prepare("DELETE FROM email_log WHERE id IN (SELECT id FROM email_log WHERE created_at < ? LIMIT ?)").bind(now() - 90 * 24 * 60 * 60 * 1000, pruneLimit),
       ] : []),
     ]);
+    // Revoked refresh rows are reuse-detection evidence: a spent
+    // ancestor replayed later must still name its family. The
+    // descendant's 30-day idle window slides on every rotation, so a
+    // fixed 7-days-after-revocation (or at-expiry) prune erased the
+    // evidence while the family it incriminates was still live — a
+    // victim returning after a week replayed an ancestor the sweep
+    // had deleted and the copy survived. An ancestor is therefore
+    // pruned only once NO member of its family is live (legacy
+    // NULL-family rows keep the old schedule: rotation stamps the
+    // family onto the spent row, so a NULL row never produced a
+    // descendant). Rows accumulate one per rotation for the life of
+    // a family — bounded by the family's own lifetime, and cheaper
+    // than the delete writes they defer. Its own statement, not the
+    // batch above: a database that predates migration 0081 has no
+    // family_id column, and the prune falls back to the old schedule
+    // there instead of failing the whole token sweep.
+    if (shouldRunTokenCleanup(scheduledTime)) {
+      try {
+        await env.DB.prepare("DELETE FROM refresh_tokens WHERE id IN (SELECT rt.id FROM refresh_tokens rt WHERE (rt.expires_at < ? OR (rt.revoked_at IS NOT NULL AND rt.revoked_at < ?)) AND NOT EXISTS (SELECT 1 FROM refresh_tokens live WHERE live.family_id = rt.family_id AND live.revoked_at IS NULL AND live.expires_at > ?) LIMIT ?)")
+          .bind(now(), now() - 7 * 24 * 60 * 60 * 1000, now(), tokenPruneLimit).run();
+      } catch (error) {
+        if (!/no such column:[^\n]*family_id|has no column named family_id/i.test(String((error as { message?: string })?.message ?? error))) throw error;
+        await env.DB.prepare("DELETE FROM refresh_tokens WHERE id IN (SELECT id FROM refresh_tokens WHERE expires_at < ? OR (revoked_at IS NOT NULL AND revoked_at < ?) LIMIT ?)")
+          .bind(now(), now() - 7 * 24 * 60 * 60 * 1000, tokenPruneLimit).run();
+      }
+    }
     // Attempt session markers (migration 0057) only have to outlive the
     // replay window; 180 days matches the attempt_items retention the
     // schema documents. Its own statement, not the batch above: an
