@@ -44,7 +44,7 @@ function makeCtx(overrides: Partial<McpCtx> = {}): McpCtx {
     get: async (key: string) => (stored.has(key) ? { text: async () => new TextDecoder().decode(stored.get(key)!), arrayBuffer: async () => stored.get(key)!.buffer, httpMetadata: {} } : null),
     delete: async (key: string) => void stored.delete(key),
     list: async ({ prefix }: { prefix: string }) => ({
-      objects: [...stored.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key, size: stored.get(key)!.length, uploaded: 1700000000000 })),
+      objects: [...stored.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key, size: stored.get(key)!.length, uploaded: Date.now() })),
       truncated: false,
     }),
   } as unknown as McpCtx["env"]["CONTENT"];
@@ -249,7 +249,7 @@ describe("the upload route", () => {
       get: async (key: string) => (stored.has(key) ? { text: async () => new TextDecoder().decode(stored.get(key)!), arrayBuffer: async () => stored.get(key)!.buffer } : null),
       delete: async (key: string) => void stored.delete(key),
       list: async ({ prefix }: { prefix: string }) => ({
-        objects: [...stored.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key, size: stored.get(key)!.length, uploaded: 1700000000000 })),
+        objects: [...stored.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key, size: stored.get(key)!.length, uploaded: Date.now() })),
         truncated: false,
       }),
     } as unknown as McpCtx["env"]["CONTENT"];
