@@ -302,7 +302,8 @@ export function CalculatorSurface({
         borderRadius: "11.3% / 7.3%",
       }}
     >
-      {/* Measured artwork with key hit-areas; plain img, no re-encode.
+      {/* Hand-drawn SVG body with measured key hit-areas over it.
+          Vector edges/legends stay sharp at page and widget sizes.
           pointer-events-none: the artwork is not a picture to open —
           without it a tap between keys hit the global image lightbox
           delegation and covered the calculator with a zoom viewer. */}
@@ -315,40 +316,10 @@ export function CalculatorSurface({
         data-lightbox="false"
         className="pointer-events-none absolute inset-0 h-full w-full"
       />
-      {/* The LCD's black frame, drawn in CSS over the artwork's own
-          frame (measured bbox x42-504, y44-247 of 548x1041, corner
-          radius ~14px). The artwork frame alone kept showing pale
-          wedges outside its rounded corners on device, so the frame
-          is repainted here and covers whatever the artwork carries
-          underneath; the paper canvas sits inside it. */}
-      {/* Body-colour backing slightly larger than the frame: the
-          frame's rounded corners cut away to whatever is beneath, so
-          any pale wedge in a cached older artwork showed through the
-          corner. This backing (body colour #20242a) hides it. */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute"
-        style={{
-          left: "6.2%",
-          top: "2.9%",
-          width: "87.6%",
-          height: "22%",
-          borderRadius: "2cqw",
-          background: "#20242a",
-        }}
-      />
-      <div
-        aria-hidden
-        className="pointer-events-none absolute bg-black"
-        style={{
-          left: "7.6642%",
-          top: "4.2267%",
-          width: "84.6715%",
-          height: "19.5005%",
-          borderRadius: "2.55cqw",
-        }}
-      />
-      {/* LCD paper corner radius is ~5px of the 548px artwork, so it
+      {/* The SVG carries the LCD black frame and paper at the same
+          measured geometry as the canvas below; no CSS repaint or
+          backing is needed over vector artwork. */}
+      {/* LCD paper corner radius is ~5 units of the 548-unit artwork, so it
           scales with the body (cqw = body width): a fixed 3px radius
           let the paper corners poke into the black frame at page
           size and over-rounded them in a small widget. */}

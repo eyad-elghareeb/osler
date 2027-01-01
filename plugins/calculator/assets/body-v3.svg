@@ -1,0 +1,260 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 548 1041" role="img" aria-label="Scientific calculator">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#272c34"/>
+      <stop offset=".18" stop-color="#20242a"/>
+      <stop offset="1" stop-color="#1b1f26"/>
+    </linearGradient>
+    <linearGradient id="dark-key" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#12161d"/>
+      <stop offset="1" stop-color="#05070a"/>
+    </linearGradient>
+    <linearGradient id="number-key" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#42464e"/>
+      <stop offset="1" stop-color="#33373e"/>
+    </linearGradient>
+    <linearGradient id="blue-key" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#00aae7"/>
+      <stop offset="1" stop-color="#008ed0"/>
+    </linearGradient>
+    <style>
+      text { font-family: Arial, Helvetica, sans-serif; text-anchor: middle; dominant-baseline: central; }
+      .face { fill: #f5f7f9; font-size: 24px; font-weight: 500; letter-spacing: -.4px; }
+      .face-small { fill: #f5f7f9; font-size: 22px; font-weight: 500; letter-spacing: -.5px; }
+      .number { fill: #f7f9fb; font-size: 43px; font-weight: 400; }
+      .blue-face { fill: #fff; font-size: 34px; font-weight: 500; letter-spacing: -.5px; }
+      .math { font-family: Georgia, "Times New Roman", serif; font-style: italic; }
+      .shift { fill: #ffe45c; font-size: 17px; font-weight: 700; letter-spacing: -.55px; }
+      .shift-small { fill: #ffe45c; font-size: 16px; font-weight: 700; letter-spacing: -.45px; }
+      .alpha { fill: #ff7d7d; }
+      .cyan { fill: #63c7e8; }
+      .purple { fill: #b9a0e6; }
+      .white { fill: #f5f7f9; }
+      .key { stroke: rgba(255,255,255,.045); stroke-width: 1; }
+    </style>
+  </defs>
+
+  <!-- Vector body: every edge and legend scales without raster blur. -->
+  <rect x="3" y="0" width="542" height="1038" rx="62" ry="76" fill="url(#body)" stroke="rgba(255,255,255,.07)"/>
+  <rect x="42" y="44" width="462" height="203" rx="14" fill="#000"/>
+  <rect x="59" y="60" width="429" height="172" rx="5" fill="#d6e3d6"/>
+
+  <!-- Top controls -->
+  <text class="shift" x="80" y="288">SHIFT</text>
+  <text class="shift alpha" x="152" y="288">ALPHA</text>
+  <text class="shift white" x="366" y="288">MODE</text>
+  <text class="shift" x="423" y="288">SETUP</text>
+  <text class="shift white" x="467" y="288">ON</text>
+  <g fill="url(#number-key)" class="key">
+    <circle cx="80.5" cy="326.5" r="21.5"/>
+    <circle cx="152.5" cy="326.5" r="21.5"/>
+    <circle cx="394.5" cy="326.5" r="21.5"/>
+    <circle cx="466.5" cy="326.5" r="21.5"/>
+    <path d="M249 354v-36q0-11 8-17l16.5-11 16.5 11q8 6 8 17v36q0 6-6 6h-37q-6 0-6-6Z"/>
+    <path d="M254 386h-35q-11 0-17-8l-14-13.5 14-13.5q6-8 17-8h35q6 0 6 6v31q0 6-6 6Z"/>
+    <path d="M293 386h35q11 0 17-8l14-13.5-14-13.5q-6-8-17-8h-35q-6 0-6 6v31q0 6 6 6Z"/>
+    <path d="M249 375v36q0 11 8 17l16.5 11 16.5-11q8-6 8-17v-36q0-6-6-6h-37q-6 0-6 6Z"/>
+  </g>
+
+  <!-- Function row 1 legends -->
+  <text class="shift" x="72" y="382">SOLVE</text>
+  <text class="shift alpha" x="112" y="382">=</text>
+  <text class="shift math" x="139" y="374">d</text>
+  <path d="M130 382h18" stroke="#ffe45c" stroke-width="2"/>
+  <text class="shift math" x="139" y="392">dx</text>
+  <rect x="154" y="375" width="13" height="10" fill="#ffe45c"/>
+  <text class="shift alpha" x="181" y="382">:</text>
+  <text class="shift math" x="388" y="382">x!</text>
+  <g fill="#ffe45c">
+    <path d="M439 370h17l-8 9 8 9h-17v-5h9l-5-4 5-4h-9Z"/>
+    <rect x="459" y="379" width="13" height="6"/>
+  </g>
+  <g fill="#ff7d7d">
+    <path d="M479 370h17l-8 9 8 9h-17v-5h9l-5-4 5-4h-9Z"/>
+    <rect x="499" y="379" width="13" height="6"/>
+  </g>
+
+  <!-- Function row 1 keys -->
+  <g fill="url(#dark-key)" class="key">
+    <rect x="51" y="397" width="63" height="39" rx="10"/>
+    <rect x="127" y="397" width="64" height="39" rx="10"/>
+    <rect x="356" y="397" width="64" height="39" rx="10"/>
+    <rect x="433" y="397" width="64" height="39" rx="10"/>
+  </g>
+  <text class="face" x="82.5" y="417" textLength="54" lengthAdjust="spacingAndGlyphs">CALC</text>
+  <text class="face math" x="145" y="417">∫</text>
+  <g fill="none" stroke="#f5f7f9" stroke-width="1.8">
+    <rect x="156" y="405" width="10" height="10"/>
+    <rect x="156" y="422" width="10" height="10"/>
+  </g>
+  <rect x="170" y="412" width="15" height="8" fill="#f5f7f9"/>
+  <text class="face math" x="388" y="417">x<tspan baseline-shift="super" font-size="16">-1</tspan></text>
+  <text class="face" x="455" y="417">log</text>
+  <rect x="477" y="419" width="7" height="7" fill="#f5f7f9"/>
+  <rect x="487" y="407" width="10" height="18" fill="none" stroke="#f5f7f9" stroke-width="1.8"/>
+
+  <!-- Function row 2 legends -->
+  <rect x="43" y="443" width="12" height="9" fill="#ffe45c"/>
+  <g stroke="#ffe45c" stroke-width="2"><path d="M59 441h17M59 448h17M59 455h17"/></g>
+  <text class="shift alpha" x="94" y="448">÷R</text>
+  <text class="shift" x="137" y="448">∛□</text>
+  <path d="M174 439h14l-2 18h-10Z" fill="#ff7d7d"/>
+  <text class="shift math" x="219" y="448">x<tspan baseline-shift="super" font-size="13">3</tspan></text>
+  <text class="shift cyan" x="248" y="448">DEC</text>
+  <text class="shift" x="300" y="448">□√□</text>
+  <text class="shift cyan" x="337" y="448">HEX</text>
+  <text class="shift" x="373" y="448">10<tspan baseline-shift="super" font-size="13">□</tspan></text>
+  <text class="shift cyan" x="407" y="448">BIN</text>
+  <text class="shift math" x="448" y="448">e<tspan baseline-shift="super" font-size="13">□</tspan></text>
+  <text class="shift cyan" x="481" y="448">OCT</text>
+
+  <!-- Function row 2 keys -->
+  <g fill="url(#dark-key)" class="key">
+    <rect x="51" y="463" width="63" height="39" rx="10"/>
+    <rect x="127" y="463" width="64" height="39" rx="10"/>
+    <rect x="203" y="463" width="64" height="39" rx="10"/>
+    <rect x="280" y="463" width="64" height="39" rx="10"/>
+    <rect x="356" y="463" width="64" height="39" rx="10"/>
+    <rect x="433" y="463" width="64" height="39" rx="10"/>
+  </g>
+  <g fill="#f5f7f9"><rect x="72" y="471" width="21" height="9"/><rect x="68" y="484" width="29" height="3"/><rect x="72" y="490" width="21" height="9" fill="none" stroke="#f5f7f9" stroke-width="2"/></g>
+  <text class="face" x="159" y="483">√□</text>
+  <text class="face math" x="235" y="483">x<tspan baseline-shift="super" font-size="17">2</tspan></text>
+  <text class="face math" x="307" y="483">x<tspan baseline-shift="super" font-size="16">□</tspan></text>
+  <text class="face" x="388" y="483">log</text>
+  <text class="face" x="465" y="483">ln</text>
+
+  <!-- Function row 3 legends -->
+  <text class="shift purple" x="52" y="513">⌜</text><text class="shift" x="68" y="513">∠</text><text class="shift purple" x="84" y="513">⌟</text>
+  <text class="shift cyan" x="96" y="513">⌜</text><text class="shift alpha" x="106" y="513">A</text><text class="shift cyan" x="116" y="513">⌟</text>
+  <text class="shift" x="143" y="513">FACT</text>
+  <text class="shift cyan" x="172" y="513">⌜</text><text class="shift alpha" x="182" y="513">B</text><text class="shift cyan" x="192" y="513">⌟</text>
+  <text class="shift" x="219" y="513">Abs</text>
+  <text class="shift cyan" x="248" y="513">⌜</text><text class="shift alpha" x="258" y="513">C</text><text class="shift cyan" x="268" y="513">⌟</text>
+  <text class="shift" x="299" y="513">sin<tspan baseline-shift="super" font-size="12">-1</tspan></text>
+  <text class="shift cyan" x="326" y="513">⌜</text><text class="shift alpha" x="336" y="513">D</text><text class="shift cyan" x="346" y="513">⌟</text>
+  <text class="shift" x="375" y="513">cos<tspan baseline-shift="super" font-size="12">-1</tspan></text>
+  <text class="shift cyan" x="402" y="513">⌜</text><text class="shift alpha" x="412" y="513">E</text><text class="shift cyan" x="422" y="513">⌟</text>
+  <text class="shift" x="451" y="513">tan<tspan baseline-shift="super" font-size="12">-1</tspan></text>
+  <text class="shift cyan" x="478" y="513">⌜</text><text class="shift alpha" x="488" y="513">F</text><text class="shift cyan" x="498" y="513">⌟</text>
+
+  <!-- Function row 3 keys -->
+  <g fill="url(#dark-key)" class="key">
+    <rect x="51" y="528" width="63" height="39" rx="10"/>
+    <rect x="127" y="528" width="64" height="39" rx="10"/>
+    <rect x="203" y="528" width="64" height="39" rx="10"/>
+    <rect x="280" y="528" width="64" height="39" rx="10"/>
+    <rect x="356" y="528" width="64" height="39" rx="10"/>
+    <rect x="433" y="528" width="64" height="39" rx="10"/>
+  </g>
+  <text class="face" x="82.5" y="548">(−)</text>
+  <text class="face" x="159" y="548">° ′ ″</text>
+  <text class="face" x="235" y="548">hyp</text>
+  <text class="face" x="312" y="548">sin</text>
+  <text class="face" x="388" y="548">cos</text>
+  <text class="face" x="465" y="548">tan</text>
+
+  <!-- Function row 4 legends -->
+  <text class="shift" x="82.5" y="579">STO</text>
+  <text class="shift" x="140" y="579">←</text>
+  <text class="shift purple math" x="181" y="579">i</text>
+  <text class="shift" x="235" y="579">%</text>
+  <text class="shift" x="292" y="579">,</text>
+  <text class="shift alpha" x="337" y="579">X</text>
+  <text class="shift-small" x="385" y="579" font-size="15">a b/c⇔d/c</text>
+  <text class="shift alpha" x="422" y="579">Y</text>
+  <text class="shift" x="448" y="579">M−</text>
+  <text class="shift alpha" x="487" y="579">M</text>
+
+  <!-- Function row 4 keys -->
+  <g fill="url(#dark-key)" class="key">
+    <rect x="51" y="594" width="63" height="39" rx="10"/>
+    <rect x="127" y="594" width="64" height="39" rx="10"/>
+    <rect x="203" y="594" width="64" height="39" rx="10"/>
+    <rect x="280" y="594" width="64" height="39" rx="10"/>
+    <rect x="356" y="594" width="64" height="39" rx="10"/>
+    <rect x="433" y="594" width="64" height="39" rx="10"/>
+  </g>
+  <text class="face" x="82.5" y="614">RCL</text>
+  <text class="face" x="159" y="614">ENG</text>
+  <text class="face" x="235" y="614">(</text>
+  <text class="face" x="312" y="614">)</text>
+  <text class="face-small" x="388" y="614">S⇔D</text>
+  <text class="face" x="465" y="614">M+</text>
+
+  <!-- Numeric legends and keys -->
+  <text class="shift" x="89.5" y="655">CONST</text>
+  <text class="shift" x="181.5" y="655">CONV</text>
+  <text class="shift" x="273.5" y="655">CLR</text>
+  <text class="shift" x="365.5" y="655">INS</text>
+  <text class="shift" x="458" y="655">OFF</text>
+  <g fill="url(#number-key)" class="key">
+    <rect x="51" y="670" width="77" height="55" rx="13"/>
+    <rect x="143" y="670" width="77" height="55" rx="13"/>
+    <rect x="235" y="670" width="77" height="55" rx="13"/>
+  </g>
+  <g fill="url(#blue-key)" class="key">
+    <path d="M327 683q0-13 13-13h51q13 0 13 13v29q0 13-13 13h-51q-13 0-13-13Z"/>
+    <path d="M419 683q0-13 13-13h39q26 0 26 26v16q0 13-13 13h-52q-13 0-13-13Z"/>
+  </g>
+  <text class="number" x="89.5" y="698">7</text>
+  <text class="number" x="181.5" y="698">8</text>
+  <text class="number" x="273.5" y="698">9</text>
+  <text class="blue-face" x="365.5" y="698">DEL</text>
+  <text class="blue-face" x="458" y="698">AC</text>
+
+  <text class="shift-small white" x="52" y="737">⌜</text><text class="shift" x="89.5" y="737">MATRIX</text><text class="shift-small white" x="127" y="737">⌟</text>
+  <text class="shift-small white" x="144" y="737">⌜</text><text class="shift" x="181.5" y="737">VECTOR</text><text class="shift-small white" x="219" y="737">⌟</text>
+  <text class="shift-small white" x="236" y="737">⌜</text><text class="shift" x="273.5" y="737">VERIFY</text><text class="shift-small white" x="311" y="737">⌟</text>
+  <text class="shift" x="346" y="737">nPr</text><text class="shift alpha" x="387" y="737">GCD</text>
+  <text class="shift" x="438" y="737">nCr</text><text class="shift alpha" x="479" y="737">LCM</text>
+  <g fill="url(#number-key)" class="key">
+    <rect x="51" y="749" width="77" height="56" rx="13"/>
+    <rect x="143" y="749" width="77" height="56" rx="13"/>
+    <rect x="235" y="749" width="77" height="56" rx="13"/>
+    <rect x="327" y="749" width="77" height="56" rx="13"/>
+    <rect x="419" y="749" width="78" height="56" rx="13"/>
+  </g>
+  <text class="number" x="89.5" y="778">4</text>
+  <text class="number" x="181.5" y="778">5</text>
+  <text class="number" x="273.5" y="778">6</text>
+  <text class="number" x="365.5" y="778">×</text>
+  <text class="number" x="458" y="778">÷</text>
+
+  <text class="shift-small white" x="45" y="817">⌜</text><text class="shift" x="89.5" y="817">STAT/DIST</text><text class="shift-small white" x="134" y="817">⌟</text>
+  <text class="shift-small purple" x="144" y="817">⌜</text><text class="shift" x="181.5" y="817">CMPLX</text><text class="shift-small purple" x="219" y="817">⌟</text>
+  <text class="shift-small cyan" x="242" y="817">⌜</text><text class="shift" x="273.5" y="817">BASE</text><text class="shift-small cyan" x="305" y="817">⌟</text>
+  <text class="shift" x="346" y="817">Pol</text><text class="shift alpha" x="387" y="817">Int</text>
+  <text class="shift" x="438" y="817">Rec</text><text class="shift alpha" x="479" y="817">Intg</text>
+  <g fill="url(#number-key)" class="key">
+    <rect x="51" y="829" width="77" height="56" rx="13"/>
+    <rect x="143" y="829" width="77" height="56" rx="13"/>
+    <rect x="235" y="829" width="77" height="56" rx="13"/>
+    <rect x="327" y="829" width="77" height="56" rx="13"/>
+    <rect x="419" y="829" width="78" height="56" rx="13"/>
+  </g>
+  <text class="number" x="89.5" y="858">1</text>
+  <text class="number" x="181.5" y="858">2</text>
+  <text class="number" x="273.5" y="858">3</text>
+  <text class="number" x="365.5" y="858">+</text>
+  <text class="number" x="458" y="858">−</text>
+
+  <text class="shift" x="89.5" y="897">Rnd</text>
+  <text class="shift" x="158" y="897">Ran#</text><text class="shift-small alpha" x="205" y="897">RanInt</text>
+  <text class="shift math" x="252" y="897">π</text><text class="shift alpha math" x="295" y="897">e</text>
+  <text class="shift" x="341" y="897">DRG▶</text><text class="shift-small alpha" x="392" y="897">PreAns</text>
+  <!-- Osler's SHIFT+= copy, printed like the other yellow SHIFT functions. -->
+  <text class="shift" x="458" y="897">COPY</text>
+  <g fill="url(#number-key)" class="key">
+    <rect x="51" y="909" width="77" height="55" rx="13"/>
+    <rect x="143" y="909" width="77" height="55" rx="13"/>
+    <rect x="235" y="909" width="77" height="55" rx="13"/>
+    <rect x="327" y="909" width="77" height="55" rx="13"/>
+    <rect x="419" y="909" width="78" height="55" rx="13"/>
+  </g>
+  <text class="number" x="89.5" y="937">0</text>
+  <text class="number" x="181.5" y="937">•</text>
+  <text class="face" x="273.5" y="937">×10<tspan class="math" baseline-shift="super" font-size="18">x</tspan></text>
+  <text class="face" x="365.5" y="937">Ans</text>
+  <text class="number" x="458" y="937">=</text>
+</svg>

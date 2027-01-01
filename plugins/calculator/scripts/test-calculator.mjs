@@ -8,17 +8,16 @@
  * return the values asserted below, and the display stabilizer swaps
  * frames directly (no old/new overlap) while holding a rapidly
  * toggling cursor; reads: the calculator surface source carries no
- * focus ring around the body, the body artwork has no grey wedges
- * outside the LCD frame corners, both WASM cores carry their
+ * focus ring around the body, the body is hand-drawn SVG with
+ * yellow COPY above =, both WASM cores carry their
  * SHA-256 prefix in their filenames, and loading a ROM selects and
  * persists the ROM engine with no accept filter on the file input.
  */
-const CLAIM = "runs: the bundled calculator settings, synthetic firmware inspection, key data, copy extraction, plugin copy lookup and display frame stabilizer for the inputs asserted below; reads: the calculator surface source carries no focus ring around the body, the body artwork has no grey wedges outside the LCD frame corners, is served under a versioned URL so cached old artwork cannot persist, both WASM cores are served under content-hashed filenames matching their SHA-256 so cached old cores cannot persist and loading a ROM selects and persists the ROM engine with no iOS-hostile accept filter on the firmware input, a body-colour backing hides the frame corners, the cover reference renders only on the full page with no bundled or hotlinked cover photo, and no calculator code, strings, assets or tests remain outside plugins/calculator/ beyond the documented host connection points";
+const CLAIM = "runs: the bundled calculator settings, synthetic firmware inspection, key data, copy extraction, plugin copy lookup and display frame stabilizer for the inputs asserted below; reads: the calculator surface source carries no focus ring around the body, the body is hand-drawn SVG (no raster trace or embedded image) with yellow COPY printed above =, is served under a versioned URL so cached old artwork cannot persist, both WASM cores are served under content-hashed filenames matching their SHA-256 so cached old cores cannot persist and loading a ROM selects and persists the ROM engine with no iOS-hostile accept filter on the firmware input, the cover reference renders only on the full page with no bundled or hotlinked cover photo, and no calculator code, strings, assets or tests remain outside plugins/calculator/ beyond the documented host connection points";
 import { runNpx } from "../../../scripts/lib/npx.mjs";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { PNG } from "pngjs";
 
 const OUT = "out/.calculator.cjs";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -161,17 +160,9 @@ if (!surface.includes("osler-calculator-surface") ||
 if (!surface.includes("overflow-hidden") || !surface.includes('borderRadius: "11.3% / 7.3%"')) {
   failures.push("calculator surface top corners do not match the bottom radius");
 }
-// The LCD black frame is repainted in CSS over the artwork frame so
-// no pale wedge can show outside its rounded corners on device.
-if (!surface.includes('left: "7.6642%"') || !surface.includes('borderRadius: "2.55cqw"')) {
-  failures.push("calculator LCD frame is not repainted over the artwork");
-}
-if (!surface.includes('background: "#20242a"')) {
-  failures.push("calculator LCD frame has no body-colour backing; cached artwork wedges can show through its corners");
-}
 const calcLogic = readFileSync("plugins/calculator/src/calculator.ts", "utf8");
-if (!calcLogic.includes('CALCULATOR_BODY_URL = "/assets/calculator/body-v2.png"')) {
-  failures.push("calculator body artwork URL is not versioned; devices keep the cached old artwork");
+if (!calcLogic.includes('CALCULATOR_BODY_URL = "/assets/calculator/body-v3.svg"')) {
+  failures.push("calculator body is not the versioned SVG; devices keep the cached raster artwork");
 }
 const pluginPage = readFileSync("plugins/calculator/src/page.tsx", "utf8");
 if (!pluginPage.includes("openCalculatorWidget()") || !pluginPage.includes('tc("sciCalc.float")')) {
@@ -430,27 +421,26 @@ if (/joyroombd|https?:\/\//.test(coverReference)) {
   }
 }
 
-// Artwork corners: the LCD frame's rounded corners must sit on the
-// body colour, not on the neutral-grey square fill the artwork once
-// carried outside the black frame (grey wedges at all four corners),
-// and the body's own outer corners stay transparent.
+// Body artwork is real vector SVG, not the old PNG or a raster trace:
+// same 548x1041 geometry as the hit areas, no embedded image/external
+// reference, and Osler's SHIFT+= function is printed as yellow COPY
+// above the equals key like the other SHIFT legends.
 {
-  const body = PNG.sync.read(readFileSync("plugins/calculator/assets/body-v2.png"));
-  eq(body.width, C.CALCULATOR_BODY.width, "body artwork width");
-  eq(body.height, C.CALCULATOR_BODY.height, "body artwork height");
-  let wedges = 0;
-  for (const [x0, x1, y0, y1] of [[42, 63, 44, 65], [485, 505, 44, 65], [42, 63, 227, 248], [485, 505, 227, 248]]) {
-    for (let y = y0; y < y1; y += 1) {
-      for (let x = x0; x < x1; x += 1) {
-        const i = (y * body.width + x) * 4;
-        const [r, g, b, a] = [body.data[i], body.data[i + 1], body.data[i + 2], body.data[i + 3]];
-        if (a > 200 && r === g && g === b && r > 20) wedges += 1;
-      }
-    }
+  const body = readFileSync("plugins/calculator/assets/body-v3.svg", "utf8");
+  if (!body.includes(`viewBox="0 0 ${C.CALCULATOR_BODY.width} ${C.CALCULATOR_BODY.height}"`)) {
+    failures.push("calculator SVG viewBox does not match the key hit-area geometry");
   }
-  eq(wedges, 0, "no grey wedges outside the LCD frame corners");
-  for (const [x, y] of [[0, 0], [body.width - 1, 0], [0, body.height - 1], [body.width - 1, body.height - 1]]) {
-    eq(body.data[(y * body.width + x) * 4 + 3], 0, `body outer corner ${x},${y} transparent`);
+  if (/<image\b|(?:href|xlink:href)=["']https?:/i.test(body)) {
+    failures.push("calculator SVG embeds or references raster/external artwork");
+  }
+  if (!body.includes(".shift { fill: #ffe45c;") ||
+      !body.includes('<text class="shift" x="458" y="897">COPY</text>')) {
+    failures.push("yellow COPY is not printed above the equals key");
+  }
+  for (const stale of ["body.png", "body-v2.png"]) {
+    if (existsSync(`plugins/calculator/assets/${stale}`)) {
+      failures.push(`raster calculator body ${stale} is back beside the SVG`);
+    }
   }
 }
 

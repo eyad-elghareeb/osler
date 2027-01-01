@@ -53,8 +53,9 @@ guards the boundary.
   native Osler UI in Osler's own layout and were cross-checked
   against the fx-991ES PLUS user manual. No Casio logo/trademark
   artwork.
-- `assets/` — the shipped runtime artifacts: `body-v2.png` artwork
-  and both content-hashed WASM cores. The build/dev chains copy them
+- `assets/` — the shipped runtime artifacts: `body-v3.svg`, the
+  hand-drawn vector body (sharp at every size, with yellow COPY
+  printed above = for SHIFT+=), and both content-hashed WASM cores. The build/dev chains copy them
   to `public/assets/calculator/` (`scripts/copy-assets.mjs`, the copy
   is gitignored) because Next only serves same-origin static files
   from `public/`; served URLs are unchanged
