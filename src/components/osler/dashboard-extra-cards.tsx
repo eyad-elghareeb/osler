@@ -55,7 +55,7 @@ function CardShell({
 }) {
   return (
     <FadeIn y={8} delay={0.05}>
-      <OslerCard padding="roomy" className="mb-6">
+      <OslerCard padding="roomy" className="mb-6 @max-[20rem]:p-4">
         <SectionHeading icon={icon}>{title}</SectionHeading>
         <div className="mt-3">{children}</div>
       </OslerCard>

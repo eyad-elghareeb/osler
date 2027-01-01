@@ -731,16 +731,16 @@ export function Dashboard({
              * side-by-side row is unchanged. */}
             <div className="flex flex-col gap-4 @[28rem]:flex-row @[28rem]:items-start @[28rem]:justify-between">
               <div className="min-w-0 @[28rem]:flex-1">
-                <h2 className="text-lg md:text-xl font-semibold tracking-tight mb-1">
+                <h2 className="text-base @[20rem]:text-lg md:text-xl font-semibold tracking-tight mb-1">
                   {t("dash.empty.title")}
                 </h2>
-                <p className="text-xs text-muted-foreground mb-3 line-clamp-2" dir="auto">
+                <p className="text-xs text-muted-foreground mb-3 line-clamp-2 @max-[11rem]:hidden" dir="auto">
                   {t("dash.empty.subtitle")}
                 </p>
               </div>
               <div className="flex flex-col gap-2 @[28rem]:flex-row @[28rem]:items-center @[28rem]:shrink-0">
                 <Button
-                  className="w-full min-w-0 px-2 @[28rem]:w-auto @[28rem]:px-4"
+                  className="w-full min-w-0 px-2 @max-[11rem]:hidden @[28rem]:w-auto @[28rem]:px-4"
                   size="lg"
                   variant="outline"
                   onClick={() => {
@@ -749,7 +749,7 @@ export function Dashboard({
                   }}
                 >
                   <BookOpen className="size-4 shrink-0 @max-[9rem]:hidden" />
-                  <span className="min-w-0 truncate">{t("dash.empty.library")}</span>
+                  <span className="min-w-0 leading-tight">{t("dash.empty.library")}</span>
                 </Button>
                 <Button
                   className="w-full min-w-0 px-2 @[28rem]:w-auto @[28rem]:px-4"
@@ -759,7 +759,7 @@ export function Dashboard({
                     onViewChange("qbank");
                   }}
                 >
-                  <span className="min-w-0 truncate">{t("dash.empty.qbank")}</span>
+                  <span className="min-w-0 leading-tight">{t("dash.empty.qbank")}</span>
                   <ArrowRight className={cn("size-4 shrink-0 @max-[9rem]:hidden", rtl && "rtl-flip-x")} />
                 </Button>
               </div>
@@ -767,7 +767,7 @@ export function Dashboard({
           </Motion.div>
         ),
     stats: (
-        <div className="grid grid-cols-1 @[10rem]:grid-cols-2 @[40rem]:grid-cols-4 gap-3 mb-6" data-walkthrough="dash-stats">
+        <div className="grid grid-cols-1 @[11rem]:grid-cols-2 @[40rem]:grid-cols-4 gap-2 @[24rem]:gap-3 mb-6" data-walkthrough="dash-stats">
           <StatTile
             label={t("dash.packsStarted")}
             value={packsCount.display}
@@ -803,7 +803,7 @@ export function Dashboard({
         </div>
     ),
     streak: (
-        <div className="mb-6 grid grid-cols-1 gap-4 @[56rem]:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="mb-6 grid grid-cols-1 items-start gap-4 @[56rem]:grid-cols-[minmax(0,1fr)_20rem]">
           <StreakCard />
           <DashboardToday progressRev={progressRev} />
         </div>
@@ -816,7 +816,7 @@ export function Dashboard({
         <SectionHeading>{t("dash.quickActions")}</SectionHeading>
         {/* Profile is one tap away in the tab bar / avatar menu — the quick
             action duplicated chrome navigation and left an orphan card. */}
-        <Stagger className="grid grid-cols-1 @[26rem]:grid-cols-2 gap-3 mb-8" data-walkthrough="dash-quickActions">
+        <Stagger className="grid grid-cols-1 @[30rem]:grid-cols-2 gap-3 mb-8" data-walkthrough="dash-quickActions">
           <QuickAction
             icon={ListChecks}
             title={t("dash.qa.qbank.title")}
@@ -865,7 +865,7 @@ export function Dashboard({
               variants={staggerContainerSlow}
               initial="hidden"
               animate="visible"
-              className="grid grid-cols-1 @[26rem]:grid-cols-2 gap-3"
+              className="grid grid-cols-1 @[30rem]:grid-cols-2 gap-3"
             >
               {recentPacks.map(({ node, progress }) => (
                 <Motion.button
@@ -986,8 +986,11 @@ export function Dashboard({
             (id) => !dashHidden.has(id) && (nodeFor(id) !== null || editingDash),
           );
           visibleDashOrderRef.current = visible;
+          // 12-column grid. On phones S is 5/12 and M is 7/12 so an S and
+          // an M pack into one row and neither is a squeezed third; from lg
+          // S is a third and M a half. L is always the full row.
           const spanClass: Record<DashSize, string> = {
-            s: "col-span-2", m: "col-span-3", l: "col-span-6",
+            s: "col-span-5 lg:col-span-4", m: "col-span-7 lg:col-span-6", l: "col-span-12",
           };
           const addable: DashSection[] = [
             ...DASH_SECTIONS.filter((id) => dashHidden.has(id)),
@@ -1014,7 +1017,7 @@ export function Dashboard({
                   </Button>
                 </div>
               ) : null}
-              <div className="grid grid-cols-6 gap-x-3 sm:gap-x-4">
+              <div className="grid grid-cols-12 items-start gap-x-3 [grid-auto-flow:dense] sm:gap-x-4">
                 {visible.map((id, idx) => {
                   const size = dashSizes[id] ?? "l";
                   const node = nodeFor(id);
@@ -1037,7 +1040,7 @@ export function Dashboard({
                       onPointerCancel={editingDash ? () => setDragDashId(null) : undefined}
                     >
                       <div
-                        className={cn(editingDash && dragDashId !== id && "osler-dash-wiggle")}
+                        className={cn("flex flex-col-reverse", editingDash && dragDashId !== id && "osler-dash-wiggle")}
                         style={editingDash ? { animationDelay: `${(idx % 4) * 60}ms` } : undefined}
                       >
                         <div className={cn(editingDash && "pointer-events-none select-none")}>
@@ -1050,7 +1053,7 @@ export function Dashboard({
                         {editingDash ? (
                           <div
                             data-dash-control
-                            className="absolute -top-2 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-border bg-popover p-0.5 shadow-e2 sm:left-auto sm:end-2 sm:translate-x-0 sm:gap-1 sm:p-1"
+                            className="relative z-20 mx-auto mb-2 flex w-fit items-center gap-0.5 rounded-full border border-border bg-popover p-0.5 shadow-e2 sm:mx-0 sm:ms-auto sm:gap-1 sm:p-1"
                             onPointerDown={(e) => e.stopPropagation()}
                           >
                             <button

@@ -114,7 +114,7 @@ export function DashboardToday({ progressRev }: DashboardTodayProps) {
 
   return (
     <FadeIn y={8} delay={0.05}>
-      <OslerCard padding="roomy" className="h-full">
+      <OslerCard padding="roomy" className="@max-[20rem]:p-4">
         <SectionHeading icon={Target}>{t("dash.today.title")}</SectionHeading>
         <div className="mt-3 space-y-1">
           {due > 0 && (

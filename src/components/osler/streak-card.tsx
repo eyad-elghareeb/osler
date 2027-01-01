@@ -26,7 +26,7 @@ function FlameCounter({ count, active }: { count: number; active: boolean }) {
     <div className="flex items-center gap-3">
       <div
         className={cn(
-          "size-13 rounded-xl flex items-center justify-center shrink-0 border",
+          "size-11 @[20rem]:size-13 rounded-xl flex items-center justify-center shrink-0 border",
           active
             ? "bg-warning-soft border-warning/30 text-warning shadow-e1"
             : "bg-muted/40 border-border text-muted-foreground/40"
@@ -42,7 +42,7 @@ function FlameCounter({ count, active }: { count: number; active: boolean }) {
           animate={{ scale: 1, opacity: 1 }}
           transition={MOTION_SPRING.snappy}
           className={cn(
-            "text-4xl font-extrabold tabular-nums leading-none tracking-tight",
+            "text-3xl @[20rem]:text-4xl font-extrabold tabular-nums leading-none tracking-tight",
             active ? "text-foreground" : "text-muted-foreground/40"
           )}
         >
@@ -175,12 +175,12 @@ export const StreakCard = React.memo(function StreakCard() {
   }, [t, todayCounts, target, data.activeToday]);
 
   return (
-    <OslerCard padding="roomy" className="overflow-hidden">
+    <OslerCard padding="roomy" className="overflow-hidden @max-[20rem]:p-4">
       {/* Top section: two columns (streak + daily goal). Flat layout on one
           material — no nested translucent panel stacked inside the card. */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center mb-6 pb-6 border-b border-border">
+      <div className="grid grid-cols-1 @[42rem]:grid-cols-12 gap-4 @[42rem]:gap-6 items-center mb-6 pb-6 border-b border-border">
         {/* Left column: Flame + Streak Stats */}
-        <div className="lg:col-span-5 flex items-start gap-4 flex-wrap text-start">
+        <div className="@[42rem]:col-span-5 flex items-start gap-4 flex-wrap text-start">
           <FlameCounter count={data.current} active={data.activeToday || data.current > 0} />
           <div className="flex flex-col justify-center gap-1 pt-0.5">
             <div className="osler-display-bold text-lg font-bold text-foreground leading-tight flex items-center gap-1.5">
@@ -208,7 +208,7 @@ export const StreakCard = React.memo(function StreakCard() {
         </div>
 
         {/* Right column: daily goal summary + activity rings (one control) */}
-        <div className="lg:col-span-7 flex items-center justify-between sm:justify-end gap-5 py-1">
+        <div className="@[42rem]:col-span-7 flex items-center justify-between @[42rem]:justify-end gap-3 @[24rem]:gap-5 py-1">
           <div className="flex flex-col text-start justify-center gap-1">
             <div className="flex items-center gap-1.5">
               <Target className="size-4 text-primary" />
@@ -230,7 +230,7 @@ export const StreakCard = React.memo(function StreakCard() {
               </span>
             </div>
 
-            <div className="flex items-center gap-3 text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
               <span className="font-semibold text-primary-bright tabular-nums">
                 {t("dash.goal.percentAchieved", { percent: percentAchieved })}
               </span>
@@ -255,7 +255,7 @@ export const StreakCard = React.memo(function StreakCard() {
             whileHover={{ scale: 1.03 }}
             whileTap={{ scale: 0.97 }}
             transition={MOTION_SPRING.snappy}
-            className="shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="shrink-0 rounded-full @max-[14rem]:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
             <ActivityRings
               rings={rings}
@@ -268,7 +268,7 @@ export const StreakCard = React.memo(function StreakCard() {
       </div>
 
       {/* Motivation + next milestone — a single compact strip, no extra card */}
-      <div className="mb-4">
+      <div className="mb-4 @max-[18rem]:hidden">
         <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
           <span className="font-medium text-foreground">
             {isAchieved
@@ -295,7 +295,7 @@ export const StreakCard = React.memo(function StreakCard() {
       </AnimatePresence>
 
       {/* One curve for the rhythm — 7d / 14d in place. No second chart. */}
-      <div className="mb-3 flex items-center justify-between gap-2">
+      <div className="mb-3 flex items-center justify-between gap-2 @max-[18rem]:hidden">
         <div className="flex items-center gap-1 text-2xs text-muted-foreground">
           <TrendingUp className="size-3.5 text-primary" />
           <span className="tabular-nums font-semibold">{t("dash.streak.questions", { n: todayCounts.total })}</span>
@@ -303,7 +303,7 @@ export const StreakCard = React.memo(function StreakCard() {
         </div>
       </div>
 
-      <ActivityCurve activity={activity} today={today} />
+      <div className="@max-[18rem]:hidden"><ActivityCurve activity={activity} today={today} /></div>
 
       <DailyGoalDialog
         open={dialogOpen}
