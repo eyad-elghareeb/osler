@@ -1059,7 +1059,7 @@ export function Dashboard({
                             <button
                               type="button"
                               aria-label={t("dash.editDrag", { name: sectionName(id) })}
-                              className="flex size-6 cursor-grab items-center justify-center rounded-full text-muted-foreground hover:bg-muted sm:size-8"
+                              className="flex size-8 cursor-grab items-center justify-center rounded-full text-muted-foreground hover:bg-muted @[200px]:size-9"
                               onKeyDown={(e) => {
                                 if (e.key === "ArrowUp") { e.preventDefault(); moveSection(id, -1); }
                                 if (e.key === "ArrowDown") { e.preventDefault(); moveSection(id, 1); }
@@ -1075,7 +1075,7 @@ export function Dashboard({
                                   aria-pressed={size === s}
                                   onClick={() => setSectionSize(id, s)}
                                   className={cn(
-                                    "flex size-6 items-center justify-center rounded-full text-2xs font-semibold uppercase sm:size-8 sm:text-xs",
+                                    "flex size-8 items-center justify-center rounded-full text-xs font-semibold uppercase @[200px]:size-9",
                                     size === s ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted",
                                   )}
                                 >
@@ -1087,7 +1087,7 @@ export function Dashboard({
                               type="button"
                               aria-label={t("dash.hideSection", { name: sectionName(id) })}
                               onClick={() => toggleSection(id)}
-                              className="flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-muted sm:size-8"
+                              className="flex size-8 items-center justify-center rounded-full text-muted-foreground hover:bg-muted @[200px]:size-9"
                             >
                               <EyeOff className="size-4" />
                             </button>
