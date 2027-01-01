@@ -313,6 +313,83 @@ if (/joyroombd|https?:\/\//.test(coverReference)) {
   eq(opt.update(frameA, 3000), true, "first frame is a change");
   eq(opt.update(frameA, 3016), false, "identical frame is not a change");
   eq(opt.update(frameB, 3032), true, "swapped frame is a change");
+  // Double cursor (Eyad): a key that moves the cursor must not
+  // leave the old position gated on beside the new one. The old
+  // dots stop toggling but stayed classified rapid for the recency
+  // window, and the gate (restarted on by the key) presented them
+  // for up to 250 ms on almost every press, at every speed/fps.
+  {
+    const move = new C.CalculatorDisplayStabilizer();
+    const at = (byte) => { const f = new Uint8Array(512); f[byte] = 0xff; return f; };
+    const blank = new Uint8Array(512);
+    move.noteKey(40000);
+    for (let i = 0; i < 8; i += 1) move.update(i % 2 ? blank : at(100), 40000 + i * 8);
+    eq(move.disp[100], 0xff, "cursor gated on before the move");
+    // Key lands: glyph appears at the old cell, cursor now at 101.
+    move.noteKey(41000);
+    const moved = at(101); moved[100] = 0x18; // typed glyph, steady
+    move.update(moved, 41000);
+    eq(move.disp[100], 0x18, "vacated cursor position is steady glyph in the press update, no ghost");
+    eq(move.disp[101], 0xff, "new cursor presented in the press update");
+    // Slices after the press: new cursor toggles raw, old cell steady.
+    for (let i = 0; i < 8; i += 1) {
+      const f = i % 2 ? (() => { const g = new Uint8Array(512); g[100] = 0x18; return g; })() : moved;
+      move.update(f, 41008 + i * 8);
+      eq(move.disp[100], 0x18, `no ghost cursor beside the new one (slice ${i})`);
+    }
+    eq(move.disp[101], 0xff, "new cursor gated on after toggling");
+    // Gate off-phase hides the new cursor; the ghost stays dead.
+    const off = new Uint8Array(512); off[100] = 0x18;
+    move.update(off, 41516);
+    eq(move.disp[101], 0, "gate off-phase hides moved cursor");
+    eq(move.disp[100], 0x18, "vacated cell stays steady in gate off-phase");
+    // Template-slot move (fraction numerator -> denominator, out of
+    // a radicand): the cursor lands on dots the template already
+    // lit, or in a small slot whose canonical phase is off, so no
+    // steady dot changes at all — the immediate key alone must
+    // still kill the old slot's cursor in that update.
+    const slot = new C.CalculatorDisplayStabilizer();
+    slot.noteKey(50000, true);
+    for (let i = 0; i < 8; i += 1) slot.update(i % 2 ? blank : at(100), 50000 + i * 8);
+    slot.noteKey(51000, true);
+    slot.update(blank, 51000); // old cursor off, new small cursor canonical-off
+    eq(slot.disp[100], 0, "old template-slot cursor dies with no steady change");
+    slot.update(blank, 51008);
+    eq(slot.disp[100], 0, "old template-slot cursor stays dead");
+    // ROM queue: the key is noted at press time but delivered
+    // inside the clock later. Blink toggles while it waits must not
+    // consume the pending reset or ungate the still-current cursor;
+    // the delivery update (steady content changes) kills the ghost.
+    const rom = new C.CalculatorDisplayStabilizer();
+    rom.noteKey(80000);
+    for (let i = 0; i < 8; i += 1) rom.update(i % 2 ? blank : at(100), 80000 + i * 8);
+    rom.noteKey(80100); // queued, not yet delivered (within recency)
+    rom.update(blank, 80108); // raw cursor sampled off while waiting
+    eq(rom.disp[100], 0xff, "queued ROM key does not ungate the current cursor");
+    const delivered = at(101); delivered[100] = 0x18;
+    rom.update(delivered, 80116); // delivery moves the cursor
+    eq(rom.disp[100], 0x18, "ROM delivery update kills the vacated cursor");
+    // Cursor disappears (= result, menu): no gated ghost on the
+    // new screen, even though the old dots are still rapid-classified.
+    const gone = new C.CalculatorDisplayStabilizer();
+    gone.noteKey(60000);
+    for (let i = 0; i < 8; i += 1) gone.update(i % 2 ? blank : at(100), 60000 + i * 8);
+    gone.noteKey(61000);
+    gone.update(at(200), 61000); // result screen, no cursor
+    eq(gone.disp[100], 0, "no ghost cursor on the result screen");
+    gone.update(at(200), 61100);
+    eq(gone.disp[100], 0, "ghost does not return inside the recency window");
+    // A lone status indicator without a key (scroll arrow, mode
+    // bit) must not ungate a cursor that did not move.
+    const ind = new C.CalculatorDisplayStabilizer();
+    ind.noteKey(70000);
+    for (let i = 0; i < 8; i += 1) ind.update(i % 2 ? blank : at(100), 70000 + i * 8);
+    const withInd = at(100); withInd[0] = 0x10;
+    ind.update(withInd, 70100); // raw cursor on + indicator
+    const indOff = new Uint8Array(512); indOff[0] = 0x10;
+    ind.update(indOff, 70108); // raw cursor sampled off, gate on
+    eq(ind.disp[100], 0xff, "status indicator does not ungate the cursor");
+  }
 }
 
 // Floating widget is clean (Eyad): no X/copy/insert buttons on the
