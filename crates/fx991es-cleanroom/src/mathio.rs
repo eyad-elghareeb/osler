@@ -370,7 +370,17 @@ impl Parser {
                 Some(',') if self.stop_comma => break,
                 Some(c @ ('×' | '÷' | '*' | '∠' | ':' | ',' | ';' | '·' | '→')) => {
                     let (b, _) = self.bump().unwrap();
-                    let right = self.parse_implicit();
+                    // A sign right after the operator is unary
+                    // and draws narrow (`2∠-30`, measured).
+                    let right = if matches!(self.peek(), Some('-' | '+')) {
+                        let (sb, sc) = self.bump().unwrap();
+                        row(vec![
+                            Ast::Text(sc.to_string(), (sb, sb + 1)),
+                            self.parse_implicit(),
+                        ])
+                    } else {
+                        self.parse_implicit()
+                    };
                     left = row(vec![
                         left,
                         Ast::Text(c.to_string(), (b, b + c.len_utf8())),
@@ -1111,6 +1121,60 @@ fn parse_exact_recurring(s: &str, recurring_truncated: bool) -> Option<Ast> {
         ));
         return Some(row(items));
     }
+    // Polar exact result `√2/2∠45`: each side is its own exact
+    // form, not a fraction with the angle in the denominator.
+    if let Some((r, theta)) = s.split_once('∠') {
+        return Some(row(vec![
+            parse_exact(r)?,
+            Ast::Text("∠".into(), (r.len(), r.len() + '∠'.len_utf8())),
+            parse_exact(theta)?,
+        ]));
+    }
+    // Complex exact result `1/2+1/3i` / `-1/2i` / `√3/2+1/2i`:
+    // split the components at the sign before the imaginary
+    // part, so each fraction stacks on its own (the flat parse
+    // would put `3i` in a denominator).
+    if let Some(body) = s.strip_suffix('i') {
+        let mut depth = 0i32;
+        let mut split = None;
+        for (i, c) in body.char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                '+' | '-' if depth == 0 && i > 0 => split = Some(i),
+                _ => {}
+            }
+        }
+        let i_text = Ast::Text("i".into(), (body.len(), s.len()));
+        return Some(match split {
+            Some(i) => {
+                let (re, rest) = body.split_at(i);
+                let (sign, coeff) = rest.split_at(1);
+                let mut items = vec![
+                    parse_exact(re)?,
+                    // The component sign draws at binary width.
+                    Ast::Text(
+                        if sign == "-" { "\u{2212}".into() } else { sign.into() },
+                        (i, i + 1),
+                    ),
+                ];
+                if !coeff.is_empty() {
+                    items.push(parse_exact(coeff)?);
+                }
+                items.push(i_text);
+                row(items)
+            }
+            None if body.is_empty() || body == "-" => {
+                let mut items = Vec::new();
+                if body == "-" {
+                    items.push(Ast::Text("-".into(), (0, 1)));
+                }
+                items.push(i_text);
+                row(items)
+            }
+            None => row(vec![parse_exact(body)?, i_text]),
+        });
+    }
     // A negative fraction/mixed result draws its minus outside
     // the bar, at bar height (recorded -155/9 face), not in the
     // numerator.
@@ -1640,16 +1704,20 @@ fn layout(ast: &Ast, size: Size, sci_result: bool) -> Layout {
         }
         Ast::Sup { base, exp, op } => {
             // `10^□` / `e^□` templates: narrow base low, exponent
-            // box high (recorded SHIFT log/ln frames).
-            if let (Ast::Text(t, _), Ast::Placeholder(_)) = (&**base, &**exp) {
-                if t == "10" || t == "e" {
+            // box high (recorded SHIFT log/ln frames). The 10 base
+            // stays narrow once the exponent is filled (`10^2`,
+            // `10^12` measured); a filled e^ exponent takes the
+            // ordinary power layout.
+            if let Ast::Text(t, _) = &**base {
+                if t == "10" || (t == "e" && matches!(&**exp, Ast::Placeholder(_))) {
+                    let exp_lay = layout(exp, Size::Small, sci_result);
                     return Layout {
-                        w: 11,
+                        w: 6 + exp_lay.w,
                         h: 11,
                         axis: 6,
                         node: LNode::PowBox {
                             base: t.clone(),
-                            exp: Box::new(layout(exp, Size::Small, sci_result)),
+                            exp: Box::new(exp_lay),
                         },
                     };
                 }
@@ -3335,8 +3403,29 @@ fn try_render_inner(
         // short and exact-fit periods end at the right edge, and a
         // truncated period's extended overline makes its layout
         // 95 dots wide, anchoring it at x=1 (50/127 face).
-        let result_x = LCD_W - r.w;
+        // A result wider than the LCD shows its head with a
+        // filled scroll-right triangle in the last cell
+        // (11000000+2000000▶, r=5,θ=53.130102▶ measured), never
+        // its clipped tail.
+        let wide_result = r.w > LCD_W - 1 && !recurring_truncated;
+        let result_x = if wide_result { 1 } else { LCD_W - r.w };
         draw(r, screen, result_x, result_y, None, &[], None, &mut none, blink_inverted);
+        if wide_result {
+            for py in result_y..result_y + r.h {
+                for px in 90..LCD_W {
+                    if (0..LCD_H).contains(&py) {
+                        screen[(py as usize + 1) * 16 + px as usize / 8] &=
+                            !(0x80u8 >> (px % 8));
+                    }
+                }
+            }
+            let tri_y = result_y + r.h - 8;
+            for (i, reach) in [0, 1, 2, 3, 2, 1, 0].iter().enumerate() {
+                for px in 92..=92 + reach {
+                    plot(screen, px, tri_y + i as i32, false);
+                }
+            }
+        }
         if recurring_truncated {
             // The cut period ends in a filled scroll-right
             // triangle, not a partial digit: columns 90..95 of

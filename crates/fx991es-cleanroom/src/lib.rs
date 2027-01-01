@@ -210,7 +210,7 @@ mod parity_tests {
         assert_eq!(ev("MatA²"), "[5 3; 3 2]");
         assert_eq!(ev("MatA³"), "[13 8; 8 5]");
         assert_eq!(ev("Trn(MatA)"), "[2 1; 1 1]");
-        assert_eq!(c.eval_text("Abs(-3)"), Err("Syntax ERROR".to_string())); // COMP: Abs is CMPLX-only
+        assert_eq!(c.eval_text("Abs(-3)"), Ok("3".to_string())); // Abs is valid in COMP; only a typed ) in the bars errors
     }
     #[test] fn matrix_larger_and_rectangular_dims() {
         let mut c = mat_calc();

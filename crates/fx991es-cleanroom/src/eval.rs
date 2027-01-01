@@ -498,9 +498,6 @@ pub struct Ctx<'a> {
     pub angle: Angle,
     pub vars: &'a dyn Fn(&str) -> Cx,
     pub complex: bool,
-    /// Abs(scalar) is a Syntax ERROR in COMP but valid in
-    /// CMPLX/TABLE/calculus contexts (measured black-box).
-    pub allow_abs: bool,
     pub fix: Option<i32>,
     /// MatA, MatB, MatC, MatAns; an empty matrix is undefined.
     pub matrices: &'a [Vec<Vec<f64>>; 4],
@@ -744,6 +741,14 @@ impl<'a> P<'a> {
             } else if Self::starts_atom(self.peek())
                 && self.peek() != Some(&Tok::Ident("nCr".into()))
                 && self.peek() != Some(&Tok::Ident("nPr".into())) {
+                // `2i30` is a Syntax ERROR: the imaginary unit
+                // cannot take a following number as a factor.
+                if self.pos > 0
+                    && self.toks.get(self.pos - 1) == Some(&Tok::Ident("i".into()))
+                    && matches!(self.peek(), Some(Tok::Num(..)))
+                {
+                    return Err("Syntax ERROR".into());
+                }
                 // implicit multiplication binds tighter than ÷ (Casio priority);
                 // it also covers 2MatA, MatAMatB and 2VctA.
                 v = v.mul(self.unary()?)?;
@@ -757,7 +762,7 @@ impl<'a> P<'a> {
         self.power()
     }
     fn power(&mut self) -> Result<Value, String> {
-        let mut v = self.postfix()?;
+        let (mut v, power_postfix) = self.postfix()?;
         // Index-first root template: 3√[27] is the cube root of 27.
         if self.peek() == Some(&Tok::Sym('√'))
             && self.toks.get(self.pos + 1) == Some(&Tok::Sym('['))
@@ -765,20 +770,39 @@ impl<'a> P<'a> {
             self.pos += 2;
             let radicand = self.expr()?;
             self.eat_sym(']');
-            let index = v.scalar()?.re;
+            let index_c = v.scalar()?;
+            let index = index_c.re;
             if index == 0.0 { return Err("Math ERROR".into()); }
             let base = radicand.scalar()?;
-            if !self.ctx.complex && base.im == 0.0 && base.re < 0.0 {
-                // The x√y template drops the sign of a negative
-                // radicand when the root is real (3√[-8] = 2,
-                // unlike ∛(-8) = -2); an even-denominator index
-                // is a Math ERROR in COMP. Measured black-box.
-                return match odd_denominator_root(-base.re, 1.0 / index) {
-                    Some(v) => Ok(Value::Scalar(Cx::r(v))),
-                    None => Err("Math ERROR".into()),
-                };
+            if index_c.im != 0.0 || base.im != 0.0 {
+                // A complex index/radicand is a Math ERROR (3√(8i)).
+                return Err("Math ERROR".into());
+            }
+            if base.re < 0.0 {
+                if !self.ctx.complex {
+                    // COMP: the x√y template drops the sign of a
+                    // negative radicand when the root is real
+                    // (3√[-8] = 2, unlike ∛(-8) = -2); an
+                    // even-denominator index is a Math ERROR.
+                    return match odd_denominator_root(-base.re, 1.0 / index) {
+                        Some(v) => Ok(Value::Scalar(Cx::r(v))),
+                        None => Err("Math ERROR".into()),
+                    };
+                }
+                // CMPLX: odd integer roots of negatives are real
+                // (3√-27 = -3); an even or fractional index is a
+                // Math ERROR. Both measured black-box.
+                if index == index.trunc() && (index as i64) % 2 != 0 {
+                    return Ok(Value::Scalar(Cx::r(-(-base.re).powf(1.0 / index))));
+                }
+                return Err("Math ERROR".into());
             }
             return Ok(Value::Scalar(base.pow(Cx::r(1.0 / index))));
+        }
+        if self.peek() == Some(&Tok::Sym('^')) && power_postfix {
+            // `2²^3` is a Syntax ERROR on the device: a power
+            // postfix cannot take a ^ template on top.
+            return Err("Syntax ERROR".into());
         }
         if self.eat_sym('^') {
             let e = self.unary()?;
@@ -786,7 +810,7 @@ impl<'a> P<'a> {
                 if b.re == 0.0 && b.im == 0.0 && x.re == 0.0 && x.im == 0.0 {
                     return Err("Math ERROR".into()); // 0^0
                 }
-                if !self.ctx.complex && b.im == 0.0 && b.re < 0.0
+                if b.im == 0.0 && b.re < 0.0
                     && x.im == 0.0 && x.re != x.re.trunc()
                 {
                     // (-8)^(1/3) = 2 and (-8)^(2/3) = 4 on the
@@ -799,13 +823,27 @@ impl<'a> P<'a> {
                         None => Err("Math ERROR".into()),
                     };
                 }
+                if self.ctx.complex
+                    && (b.im != 0.0 || x.im != 0.0)
+                    && !(b.im != 0.0 && x.im == 0.0
+                        && matches!(x.re, 2.0 | 3.0 | -1.0))
+                {
+                    // CMPLX ^ answers only the x²/x³/x⁻¹ exponents
+                    // on a complex base; every other complex power
+                    // ((1+i)^4, (1+i)^0, 2^i, e^(1+i)) is a
+                    // Math ERROR, black-box measured.
+                    return Err("Math ERROR".into());
+                }
             }
             v = v.pow(e)?;
         }
         Ok(v)
     }
-    fn postfix(&mut self) -> Result<Value, String> {
+    /// Returns the value and whether a power postfix (²/³/^-1)
+    /// was consumed, which forbids a following ^ template.
+    fn postfix(&mut self) -> Result<(Value, bool), String> {
         let mut v = self.atom()?;
+        let mut power_postfix = false;
         loop {
             if self.eat_sym('!') { v = Value::Scalar(factorial_dec(real_scalar(&v)?)?); }
             else if self.eat_sym('%') {
@@ -817,8 +855,8 @@ impl<'a> P<'a> {
                     None => Cx::new(c.re / 100.0, c.im / 100.0),
                 });
             }
-            else if self.eat_sym('²') { v = v.clone().mul(v)?; }
-            else if self.eat_sym('³') { v = v.clone().mul(v.clone())?.mul(v)?; }
+            else if self.eat_sym('²') { power_postfix = true; v = v.clone().mul(v)?; }
+            else if self.eat_sym('³') { power_postfix = true; v = v.clone().mul(v.clone())?.mul(v)?; }
             else if self.peek() == Some(&Tok::Sym('°')) {
                 // Sexagesimal input binds to the atom, so DMS
                 // values take part in arithmetic (2°30°×2 = 5°,
@@ -868,7 +906,7 @@ impl<'a> P<'a> {
             }
             else { break; }
         }
-        Ok(v)
+        Ok((v, power_postfix))
     }
     fn args(&mut self) -> Result<Vec<Value>, String> {
         self.expect_sym('(')?;
@@ -889,7 +927,12 @@ impl<'a> P<'a> {
             Some(Tok::Sym('√')) => {
                 let a = self.args()?;
                 let v = a.first().ok_or("Syntax ERROR")?.scalar()?;
-                if !self.ctx.complex && v.im == 0.0 && v.re < 0.0 {
+                if v.im != 0.0 {
+                    // √ of a genuinely complex value is a Math ERROR
+                    // on the device (√(2i), √(3+4i)); only a negative
+                    // real radicand answers imaginary in CMPLX.
+                    Err("Math ERROR".into())
+                } else if !self.ctx.complex && v.re < 0.0 {
                     Err("Math ERROR".into())
                 } else if v.re >= 0.0 && v.decimal().is_some() {
                     let d = v.decimal().unwrap();
@@ -966,10 +1009,9 @@ impl<'a> P<'a> {
             },
             "Abs" => return match a.into_iter().next() {
                 // Abs of a scalar is CMPLX-only on the device:
-                // Abs(-3) in COMP is a Syntax ERROR (measured).
-                Some(Value::Scalar(_)) if !self.ctx.allow_abs => {
-                    Err("Syntax ERROR".into())
-                }
+                // Abs is valid in COMP too (Abs(-3 = 3 measured);
+                // a typed ) inside the bars is literal, which is
+                // what makes Abs(-3) a Syntax ERROR.
                 Some(Value::Scalar(x)) => Ok(Value::Scalar(match x.abs_decimal() {
                     Some(d) => Cx::from_decimal(d),
                     None => Cx::r(x.abs()),
@@ -1030,6 +1072,10 @@ impl<'a> P<'a> {
                 return Ok(Value::Scalar(Cx::r(ang.from_rad(x.arg()))));
             }
             "GCD" | "LCM" | "Pol" | "Rec" | "RanInt" | "RanInt#" => {
+                if self.ctx.complex && matches!(name, "Pol" | "Rec") {
+                    // Pol/Rec cannot be used in CMPLX (Syntax ERROR).
+                    return Err("Syntax ERROR".into());
+                }
                 if a.len() != 2 { return Err("Syntax ERROR".into()); }
                 for arg in &a { real_scalar(arg)?; }
             }
@@ -1084,9 +1130,15 @@ impl<'a> P<'a> {
                     q.decimal().unwrap_or_else(|| Decimal15::from_f64(q.re).unwrap_or(Decimal15::zero())),
                 ).abs_decimal().map(|d| d.to_f64()).unwrap_or_else(|| p.re.hypot(q.re));
                 let theta = if p.re == 0.0 && q.re == 0.0 { 0.0 } else { ang.from_rad(q.re.atan2(p.re)) };
-                return Ok(Value::Scalar(Cx::new(r, theta)));
+                let _ = theta;
+                // In an expression Pol answers r alone (1+Pol(3,4)
+                // is 6); the standalone r=/θ= display and the X/Y
+                // assignment live in the state layer.
+                return Ok(Value::Scalar(Cx::r(r)));
             }
-            "Rec" => { let t = ang.to_rad(scalar_arg(1)?.re); let m = scalar_arg(0)?.re; return Ok(Value::Scalar(snap_polar(m * t.cos(), m * t.sin(), m))); }
+            "Rec" => { let t = ang.to_rad(scalar_arg(1)?.re); let m = scalar_arg(0)?.re;
+                // Rec answers x alone in an expression, like Pol.
+                return Ok(Value::Scalar(Cx::r(snap_polar(m * t.cos(), m * t.sin(), m).re))); }
             "Ran" | "Ran#" => return Ok(Value::Scalar(
                 Cx::from_decimal(next_random_decimal(self.ctx.rng)))),
             "RanInt" | "RanInt#" => {
@@ -1656,6 +1708,25 @@ impl Exact {
         if r.d <= 1 || r.n.abs() >= 10_000_000_000 || r.d >= 10_000_000_000 {
             return None;
         }
+        // Same digit budget as a plain rational result: a
+        // component like 41152/263 (whole+remainder+denominator
+        // nine digits) displays decimal, not as a fraction.
+        {
+            let digits = |mut v: i128| {
+                let mut n = 1;
+                v = v.abs();
+                while v >= 10 { v /= 10; n += 1; }
+                n
+            };
+            let whole = r.n / r.d;
+            let rem = (r.n % r.d).abs();
+            let total = if whole == 0 {
+                digits(r.n) + digits(r.d)
+            } else {
+                digits(whole) + digits(rem) + digits(r.d)
+            };
+            if total > if whole == 0 { 9 } else { 8 } { return None; }
+        }
         let mut rest = r.d;
         while rest % 2 == 0 { rest /= 2; }
         while rest % 5 == 0 { rest /= 5; }
@@ -1737,12 +1808,10 @@ impl ExactCx {
         Some(Self { re: u, im: v })
     }
     /// Rectangular exact display, e.g. `5√3+5i`, `√2+√2i`, `2-i`,
-    /// `(1/2)+(1/3)i` (a component with a fraction bar is bracketed
-    /// so the text stays unambiguous).
+    /// `1/2+1/3i` (fraction components carry no brackets on the
+    /// device, black-box measured).
     pub fn display_rect(&self, mixed: bool) -> Option<String> {
-        let bracket = |text: String| {
-            if text.contains('/') || text.contains(' ') { format!("({})", text) } else { text }
-        };
+        let bracket = |text: String| text;
         if self.im.is_zero() { return self.re.display(mixed); }
         let im_abs = if self.im.approx() < 0.0 { self.im.clone().neg() } else { self.im.clone() };
         let coeff = if im_abs.is_one() {
@@ -1761,7 +1830,10 @@ impl ExactCx {
     /// `2∠45` (Deg), `2∠(π/4)` (Rad), `2∠50` (Gra). Only when both
     /// the modulus is a surd form and θ is a multiple of 15°.
     pub fn display_polar(&self, angle: Angle, mixed: bool) -> Option<String> {
-        let bracket = |text: String| {
+        // A fractional modulus displays bare (`√2/2∠45`, measured);
+        // a fractional theta keeps its brackets.
+        let bracket = |text: String| text;
+        let bracket_theta = |text: String| {
             if text.contains('/') || text.contains(' ') { format!("({})", text) } else { text }
         };
         if self.is_zero() { return Some("0∠0".into()); }
@@ -1773,7 +1845,7 @@ impl ExactCx {
                 .display(mixed)?,
             Angle::Gra => Exact::rat(Rat::new(deg as i128 * 10, 9)?).display(mixed)?,
         };
-        Some(format!("{}∠{}", r, bracket(theta)))
+        Some(format!("{}∠{}", r, bracket_theta(theta)))
     }
 }
 
@@ -2235,7 +2307,7 @@ mod tests {
         let mats: [Vec<Vec<f64>>; 4] = Default::default();
         let vecs: [Vec<f64>; 4] = Default::default();
         let rng = Cell::new(RNG_SEED);
-        let ctx = Ctx { angle: Angle::Deg, vars: &ctx_vars, complex: false, allow_abs: false, fix: None, matrices: &mats, vectors: &vecs, rng: &rng };
+        let ctx = Ctx { angle: Angle::Deg, vars: &ctx_vars, complex: false, fix: None, matrices: &mats, vectors: &vecs, rng: &rng };
         assert!((evaluate("0.‾90", &ctx).unwrap().re - 10.0 / 11.0).abs() < 1e-15);
         assert!((evaluate("12.‾312", &ctx).unwrap().re - (12.0 + 312.0 / 999.0)).abs() < 1e-12);
         // period over 14 digits is terminating, exactly as typed
@@ -2270,7 +2342,7 @@ mod tests {
         let mats: [Vec<Vec<f64>>; 4] = Default::default();
         let vecs: [Vec<f64>; 4] = Default::default();
         let rng = Cell::new(RNG_SEED);
-        let ctx = Ctx { angle: Angle::Deg, vars: &ctx_vars, complex: true, allow_abs: true, fix: None, matrices: &mats, vectors: &vecs, rng: &rng };
+        let ctx = Ctx { angle: Angle::Deg, vars: &ctx_vars, complex: true, fix: None, matrices: &mats, vectors: &vecs, rng: &rng };
         evaluate(text, &ctx)
     }
     fn exact_rect(text: &str) -> Option<String> {
@@ -2322,7 +2394,7 @@ mod tests {
         assert_eq!(exact_rect("2∠45").unwrap(), "√2+√2i");
         assert_eq!(exact_rect("10∠30").unwrap(), "5√3+5i");
         assert_eq!(exact_rect("(2+6i)÷(2i)").unwrap(), "3-i");
-        assert_eq!(exact_rect("(1-i)^-1").unwrap(), "(1/2)+(1/2)i");
+        assert_eq!(exact_rect("(1-i)^-1").unwrap(), "1/2+1/2i");
         assert_eq!(exact_rect("√(-4)").unwrap(), "2i");
         assert_eq!(exact_rect("√(3+4i)").unwrap(), "2+i");
         assert_eq!(exact_rect("√(2i)").unwrap(), "1+i");
@@ -2435,17 +2507,18 @@ mod tests {
         };
         assert_eq!(parts("(0.1+0.2i)+(0.2-0.1i)"), ("0.3".into(), "0.1".into()));
         assert_eq!(parts("(0.1+0.2i)+(0.2-0.1i)-0.3-0.1i"), ("0".into(), "0".into()));
-        assert_eq!(parts("(1+i)^10"), ("0".into(), "32".into()));
+        assert_eq!(parts("(1+i)^3"), ("-2".into(), "2".into()));
         assert_eq!(parts("(1+i)^-1"), ("0.5".into(), "-0.5".into()));
         assert_eq!(parts("1÷(3i)"), ("0".into(), "-0.333333333333333".into()));
         assert_eq!(parts("(2+3i)%"), ("0.02".into(), "0.03".into()));
         assert_eq!(parts("Conjg(0.1+0.2i)"), ("0.1".into(), "-0.2".into()));
         assert_eq!(parts("√(-2)"), ("0".into(), "1.4142135623731".into()));
-        assert_eq!(parts("√(3+4i)"), ("2".into(), "1".into()));
+        // √(complex) and Pol/Rec in CMPLX are device errors.
+        assert!(eval_cx("√(3+4i)").is_err());
+        assert!(eval_cx("Rec(2,90)").is_err());
         // Polar dust snaps: stored Ans is exactly 2i.
         assert_eq!(parts("2∠90"), ("0".into(), "2".into()));
         assert_eq!(parts("2∠90-2i"), ("0".into(), "0".into()));
-        assert_eq!(parts("Rec(2,90)"), ("0".into(), "2".into()));
         // Abs/Pol radius is the decimal hypotenuse.
         assert_eq!(eval_cx("Abs(3+4i)").unwrap().decimal().unwrap().to_plain_string(), "5");
         assert_eq!(eval_cx("Abs(1+i)").unwrap().decimal().unwrap().to_plain_string(),
@@ -2457,8 +2530,8 @@ mod tests {
 
     #[test]
     fn cmplx_fraction_component_beyond_surd_limit() {
-        assert_eq!(exact_rect("(1÷123)+(2÷123)i").unwrap(), "(1/123)+(2/123)i");
-        assert_eq!(exact_rect("(1÷2)+(1÷3)i").unwrap(), "(1/2)+(1/3)i");
+        assert_eq!(exact_rect("(1÷123)+(2÷123)i").unwrap(), "1/123+2/123i");
+        assert_eq!(exact_rect("(1÷2)+(1÷3)i").unwrap(), "1/2+1/3i");
         // Decimal-entered terminating components stay decimal.
         assert_eq!(exact_rect("0.001+0.001i"), None);
     }

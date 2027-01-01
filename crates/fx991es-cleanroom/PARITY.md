@@ -1455,3 +1455,32 @@ phase, wide (>15 digit) horizontal scroll, exponent-fraction
 `=` and history replay editing. Frame corpus 665/665 exact,
 manual corpus 744/744. WASM rebuilt under its content-hashed
 name (sha256 63f25fcbfd2a…).
+
+## CMPLX + BASE-N + VERIFY stress round (2027-01-01)
+
+Black-box side-by-side against the ROM, 193 key sequences
+(CMPLX powers/roots/division/polar/arg/Conjg/transcendentals,
+BASE-N overflow/logic/conversions/prefixes, VERIFY relations
+and chains, plus COMP Pol/Rec/Abs neighbours): 181 exact,
+the rest cursor-blink phase (6) and VERIFY evaluation, which
+the oracle still interrupts with AC Break (6) — VERIFY entry,
+menu and pre-evaluation errors compare exact. 177 new exact
+frames joined the corpus (842/842, dot diff 0).
+
+Measured and fixed: SHIFT+ENG is i again in CMPLX (∠ is
+SHIFT+(-) alone); CMPLX ^ answers only exponents 2/3/-1 on a
+complex base, √(complex), complex-exponent e^/10^ and Pol/Rec
+in CMPLX are errors; % is eaten in CMPLX/BASE-N; x²/x³/x⁻¹ do
+not stack and 2²^3 is a Syntax ERROR; a typed `)` inside the
+Abs bars is literal; exact complex components display bare
+(1/2+1/3i, √2/2∠45) with the plain-rational digit budget;
+S⇔D decimal complex wraps re/im over two lines while an
+initially-decimal result scrolls on one line with a filled
+▶; SHIFT+= in CMPLX keeps the exact form when both
+components are fractions; 10^ keeps its narrow base with a
+filled exponent; BASE-N A-F type in every base ((-) is the
+letter A, never a sign), a typed entry is reinterpreted (not
+converted) on a base switch, an unreadable digit is Syntax
+before overflow Math, and hex entry glyphs keep their
+double stem when the entry scrolls. Pol/Rec answer r/x in an
+expression, display r=/θ= (X=/Y=) standalone and assign X/Y.
