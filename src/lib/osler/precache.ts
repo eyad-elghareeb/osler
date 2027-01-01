@@ -1,5 +1,5 @@
 
-import { isConstrainedDevice, isDataSaverConnection } from "@/lib/osler/performance";
+import { isDataSaverConnection } from "@/lib/osler/performance";
 
 /**
  * Osler Background Precaching Engine
@@ -221,14 +221,35 @@ function sendPrecacheMessageToSW(urls: string[]) {
       type: "PRECACHE_APP_SHELL",
       urls: [...new Set(urls)],
     });
+    // Completion is the worker's to declare, not the post's: isCompleted
+    // used to flip here, before a single URL had been fetched, so
+    // "precached" could be true over an empty cache. The ack now carries
+    // the worker's own ok/failed counts, and only a sweep with no failures
+    // completes. An ack without counts is an older worker mid-update; it
+    // completed under the old contract, so it still completes here.
+    let ackTimer: ReturnType<typeof setTimeout> | null = null;
     const onAck = (e: MessageEvent) => {
-      if ((e.data as { type?: string })?.type !== "APP_SHELL_PRECACHED") return;
+      const data = e.data as { type?: string; failed?: number } | undefined;
+      if (data?.type !== "APP_SHELL_PRECACHED") return;
       navigator.serviceWorker.removeEventListener("message", onAck);
+      if (ackTimer !== null) clearTimeout(ackTimer);
       try {
         navigator.serviceWorker.controller?.postMessage({ type: "PAGES_WARMED" });
       } catch {}
+      if ((data.failed ?? 0) === 0) {
+        isCompleted = true;
+        notify(true);
+      }
     };
     navigator.serviceWorker.addEventListener("message", onAck);
+    // A worker that never acks (killed mid-sweep, replaced by an update)
+    // must not leave the listener — or a later sweep's ack being consumed
+    // by this one — behind.
+    ackTimer = setTimeout(() => {
+      navigator.serviceWorker.removeEventListener("message", onAck);
+    }, 5 * 60 * 1000);
+    // Node (the precache test) would otherwise be kept alive by the timer.
+    (ackTimer as unknown as { unref?: () => void }).unref?.();
   }
 }
 
@@ -282,8 +303,6 @@ export async function startBackgroundPrecaching(options?: { force?: boolean }): 
           const saveData = isDataSaverConnection();
           // Route shells are kilobytes and the exact surface the iPad "empty
           // page" report was about — warm all of them on every tier.
-          // Constrained devices still skip chunks/manifests below.
-          const constrained = isConstrainedDevice();
           const currentRoute = window.location.pathname || "/";
           const routes = APP_ROUTES;
           const urls = new Set<string>([...routes, currentRoute, ...CORE_STATIC_ASSETS, ...activeRouteAssets()]);
@@ -332,7 +351,9 @@ export async function startBackgroundPrecaching(options?: { force?: boolean }): 
                 budget--;
               }
             }
-            if (budget > 0) {
+            // Data Saver skips manifests as the header promises: they are
+            // kilobytes each, but the promise is the point of the setting.
+            if (budget > 0 && !saveData) {
               const { manifestUrl, localManifestUrl } = await import("./content-url");
               for (const folder of MANIFEST_FOLDERS) {
                 if (budget <= 0) break;
@@ -346,9 +367,9 @@ export async function startBackgroundPrecaching(options?: { force?: boolean }): 
               }
             }
           }
+          // Completion flips in the ack handler, once the worker reports
+          // what actually landed — not here, where nothing has yet.
           sendPrecacheMessageToSW([...urls]);
-          isCompleted = true;
-          notify(true);
         } catch (err) {
           console.warn("[precache] active route warming encountered an issue:", err);
         } finally {

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Offline readiness is declared by the worker, not assumed
+
+Background precaching used to mark itself complete the moment it posted
+the URL list to the service worker, and the worker's ack reported the
+number of URLs requested rather than the number that landed — so
+"precached" could be true over an empty cache. The sweep now fetches with
+bounded concurrency and a per-URL timeout, the ack carries the worker's
+own ok/failed counts, and completion only flips on a clean sweep. Data
+Saver now also skips content manifests, as the precache header always
+promised. Bulk pack downloads run three at a time in the worker instead
+of every leaf at once, pack-registry updates are serialized so concurrent
+completions cannot lose a registration, cache clearing waits for the
+worker's acknowledgement (and clears the registry), and cache-size
+reporting sizes entries in bounded parallel so a large library no longer
+outlives the Settings stats window.
+
 ### Metadata text gets its own 11px step
 
 Badges, timestamps and helper text now render at 11px (`text-2xs`),
