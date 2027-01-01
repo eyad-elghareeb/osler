@@ -231,9 +231,9 @@ export async function handleAnalyticsIngest(request: Request, env: Env, origin: 
   const t = now();
   // Candidates carry their bind values, not prepared statements: the
   // shed decision comes first, and only the survivors are built into
-  // multi-row INSERTs below (one statement per event was 50 statements
-  // for a full batch). The AE mirror metadata rides the same object, so
-  // only events D1 actually KEPT are mirrored — the two stores must not
+  // the per-class json_each INSERTs below. The AE mirror metadata rides
+  // the same object, so only events D1 actually KEPT are mirrored — the
+  // two stores must not
   // drift on shed decisions.
   const candidates: ShedCandidate<{ binds: unknown[]; ae: AeEvent } | null>[] = [];
   let latestPing: AeEvent | undefined;

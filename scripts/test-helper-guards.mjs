@@ -8,7 +8,10 @@
  *     the modules that use it run on user actions (open the assistant, save a
  *     note, highlight text, file a ticket). On an iOS older than 15.4
  *     `crypto.randomUUID` does not exist; calling the global directly throws
- *     and takes the action down.
+ *     and takes the action down. The fallback must stay UUID-shaped: the
+ *     analytics worker only honours a UUID event id, so a merely-unique
+ *     fallback made every re-queued batch on an old device store and
+ *     charge its events again.
  *   - `geminiApiBase` (`src/lib/osler/gemini-url.ts`) picks the base URL for
  *     browser-direct Gemini calls. A malformed admin gateway URL silently
  *     sends every AI request to a path that 404s.
@@ -60,11 +63,18 @@ setCrypto({ randomUUID: () => "11111111-2222-3333-4444-555555555555" });
 eq(randomId(), "11111111-2222-3333-4444-555555555555", "a browser with randomUUID uses it directly");
 
 // --- randomId: the fallbacks ----------------------------------------------
+// Every fallback path returns a well-formed v4 UUID — the shape server
+// boundaries (the analytics event id) check before honouring the id.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 setCrypto({});
 const noUuid = randomId();
-ok(typeof noUuid === "string" && noUuid.length > 10, "a browser without randomUUID still returns an id");
-ok(/^[0-9a-z]+$/.test(noUuid), "which is base-36 only, so it is safe in a URL or a key");
-ok(noUuid.startsWith(Date.now().toString(36).slice(0, 4)), "and starts with the timestamp, so ids sort by creation");
+ok(UUID_RE.test(noUuid), "a browser without randomUUID still returns a UUID-shaped id");
+
+setCrypto({ getRandomValues: (bytes) => { bytes.fill(0xab); return bytes; } });
+eq(randomId(), "abababab-abab-4bab-abab-abababababab", "getRandomValues bytes are formatted as a v4 UUID");
+
+setCrypto({ getRandomValues: () => { throw new Error("locked down"); } });
+ok(UUID_RE.test(randomId()), "a getRandomValues that throws still returns a UUID-shaped id");
 
 setCrypto({ randomUUID: () => { throw new Error("locked down"); } });
 let threw = null;
@@ -75,11 +85,23 @@ try {
   threw = error;
 }
 eq(threw, null, "a randomUUID that throws never escapes");
-ok(fromThrow.length > 10, "and the fallback id is still produced");
+ok(UUID_RE.test(fromThrow), "and the fallback id is still UUID-shaped");
 
 setCrypto(undefined);
 const noCrypto = randomId();
-ok(typeof noCrypto === "string" && noCrypto.length > 10, "a browser with no crypto object at all still returns an id");
+ok(UUID_RE.test(noCrypto), "a browser with no crypto object at all still returns a UUID-shaped id");
+
+// The helper is the only path: no other client module may call the global
+// (analytics, annotations and epub highlights each carried a copy, and
+// the analytics copy's fallback was the non-UUID shape above).
+const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+  const path = `${dir}/${entry.name}`;
+  return entry.isDirectory() ? walk(path) : [path];
+});
+const directCallers = walk("src")
+  .filter((path) => /\.tsx?$/.test(path) && path !== "src/lib/osler/random.ts")
+  .filter((path) => fs.readFileSync(path, "utf8").includes("randomUUID"));
+eq(directCallers, [], "no client module outside random.ts touches crypto.randomUUID directly");
 
 // Uniqueness: two ids made in the same millisecond must not collide.
 setCrypto({});
