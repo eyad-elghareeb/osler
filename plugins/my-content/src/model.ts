@@ -30,6 +30,10 @@ export const CAPS = {
   importImages: 100,
   importImageBytesTotal: 50 * 1024 * 1024,
   imageBytes: 5 * 1024 * 1024,
+  /** Header-declared dimension/pixel ceilings, checked BEFORE decode: a
+   *  small file can declare a 16384x16384 canvas (~1 GiB decoded). */
+  imageDimension: 16_384,
+  imagePixels: 64_000_000,
   imagesPerItem: 4,
   titleChars: 300,
   stemChars: 20_000,
@@ -133,21 +137,179 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
+/** Ranges of `text` that are code (fenced blocks, inline spans): link
+ *  syntax inside them renders literally, so it is preserved verbatim. */
+function codeRanges(text: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  let fence: { char: string; length: number; start: number } | null = null;
+  let offset = 0;
+  for (const line of text.split("\n")) {
+    const match = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!fence && match) {
+      fence = { char: match[1][0], length: match[1].length, start: offset };
+    } else if (fence && match && match[1][0] === fence.char
+      && match[1].length >= fence.length && !match[2].trim()) {
+      ranges.push([fence.start, offset + line.length]);
+      fence = null;
+    }
+    offset += line.length + 1;
+  }
+  if (fence) ranges.push([fence.start, text.length]);
+  const inFence = (pos: number) => ranges.some(([a, b]) => pos >= a && pos < b);
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] !== "`" || inFence(i)) continue;
+    let run = 1;
+    while (text[i + run] === "`") run += 1;
+    // A closing run of exactly the same length ends the span.
+    let close = -1;
+    for (let j = i + run; j < text.length; j += 1) {
+      if (text[j] !== "`") continue;
+      let length = 1;
+      while (text[j + length] === "`") length += 1;
+      if (length === run && !inFence(j)) { close = j; break; }
+      j += length - 1;
+    }
+    if (close === -1) { i += run - 1; continue; }
+    ranges.push([i, close + run]);
+    i = close + run - 1;
+  }
+  return ranges.sort((a, b) => a[0] - b[0]);
+}
+
+/** Matching open->close index for every bracket/paren pair outside code,
+ *  one stack pass so nested labels (`[a [b]](url)`) pair correctly and a
+ *  crafted file cannot force quadratic rescans. */
+function pairMatches(text: string, open: string, close: string, code: Array<[number, number]>): Map<number, number> {
+  const matches = new Map<number, number>();
+  const stack: number[] = [];
+  let range = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    while (range < code.length && i >= code[range][1]) range += 1;
+    if (range < code.length && i >= code[range][0]) { i = code[range][1] - 1; continue; }
+    if (text[i] === "\\") { i += 1; continue; }
+    if (text[i] === open) stack.push(i);
+    else if (text[i] === close) {
+      const start = stack.pop();
+      if (start !== undefined) matches.set(start, i);
+    }
+  }
+  return matches;
+}
+
+function normaliseRefLabel(label: string): string {
+  return label.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/** Drop every markdown image and unwrap every markdown link to its label,
+ *  whatever the destination form. The regexes this replaced knew only
+ *  `![x](https://…)`/`[x](https://…)`: reference-style destinations
+ *  (`![x][r]` + `[r]: https://…`), entity/escape-obfuscated schemes,
+ *  nested-bracket labels and same-origin/relative destinations all
+ *  survived and rendered as a live remote <img>/<a> in the GFM pipeline —
+ *  a tracking pixel or phishing link inside a shared import file. */
+function stripMarkdownDestinations(text: string, definedRefs: Set<string>, depth = 0): string {
+  if (depth > 8) return text.replace(/[\[\]()!]/g, "");
+  const code = codeRanges(text);
+  const brackets = pairMatches(text, "[", "]", code);
+  const parens = pairMatches(text, "(", ")", code);
+  let codeIndex = 0;
+  let out = "";
+  for (let i = 0; i < text.length; i += 1) {
+    while (codeIndex < code.length && i >= code[codeIndex][1]) codeIndex += 1;
+    if (codeIndex < code.length && i >= code[codeIndex][0]) {
+      out += text.slice(i, code[codeIndex][1]);
+      i = code[codeIndex][1] - 1;
+      continue;
+    }
+    if (text[i] === "\\" && i + 1 < text.length) {
+      out += text.slice(i, i + 2);
+      i += 1;
+      continue;
+    }
+    const isImage = text[i] === "!" && text[i + 1] === "[";
+    const bracket = isImage ? i + 1 : i;
+    if (text[bracket] !== "[" || !brackets.has(bracket)) {
+      out += text[i];
+      continue;
+    }
+    const close = brackets.get(bracket)!;
+    const label = text.slice(bracket + 1, close);
+    const after = close + 1;
+    const emitLabel = () => {
+      if (!isImage) out += stripMarkdownDestinations(label, definedRefs, depth + 1);
+    };
+    if (text[after] === "(") {
+      // Inline destination (any scheme, relative, angle-bracket, titled).
+      // An unbalanced destination runs to the end of the line in the
+      // renderer; dropping the same span keeps it from linkifying.
+      const end = parens.get(after);
+      emitLabel();
+      if (end !== undefined) i = end;
+      else {
+        const newline = text.indexOf("\n", after);
+        i = newline === -1 ? text.length : newline - 1;
+      }
+      continue;
+    }
+    if (text[after] === "[" && brackets.has(after)) {
+      // Full/collapsed reference: only a defined reference is a link;
+      // an undefined one renders literally and stays.
+      const refClose = brackets.get(after)!;
+      const ref = text.slice(after + 1, refClose) || label;
+      if (definedRefs.has(normaliseRefLabel(ref))) {
+        emitLabel();
+        i = refClose;
+        continue;
+      }
+    } else if (definedRefs.has(normaliseRefLabel(label))) {
+      // Shortcut reference (`[click]` + a definition elsewhere).
+      emitLabel();
+      i = close;
+      continue;
+    }
+    out += text[i];
+  }
+  return out;
+}
+
+/** Remove link reference definitions (`[r]: https://…`, destination or
+ *  title possibly on the next line) and collect their labels so usages
+ *  can be unwrapped. Footnote definitions are content and stay. */
+function dropReferenceDefinitions(text: string): { text: string; definedRefs: Set<string> } {
+  const definedRefs = new Set<string>();
+  const lines = text.split("\n");
+  const kept: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = /^[ ]{0,3}\[([^\]]{1,500})\]:[ \t]*(.*)$/.exec(lines[i]);
+    if (!match || match[1].startsWith("^")) {
+      kept.push(lines[i]);
+      continue;
+    }
+    definedRefs.add(normaliseRefLabel(match[1]));
+    const next = lines[i + 1] ?? "";
+    const nextIsDestination = !match[2].trim() && /^[ \t]+<?\S+>?[ \t]*$/.test(next);
+    const nextIsTitle = /^[ \t]+(["'(].*["')])[ \t]*$/.test(next);
+    if (nextIsDestination || nextIsTitle) i += 1;
+  }
+  return { text: kept.join("\n"), definedRefs };
+}
+
 /** Strip bidi/zero-width spoofing characters and raw HTML. Markdown stays
- *  (the player/article pipeline sanitizes it again), but no tag, remote
- *  image or remote link from an imported file may reach a renderer:
- *  local content makes no network requests. */
+ *  (the player/article pipeline sanitizes it again), but no tag, image or
+ *  link destination from an imported file may reach a renderer: images
+ *  travel in the images field only and local content makes no network
+ *  requests. Bare URLs stay as visible text (a citation the reader can
+ *  judge); a deceptive label pointing elsewhere does not. */
 export function cleanText(value: unknown, maxChars: number): string {
   if (typeof value !== "string") return "";
   let text = value.replace(INVISIBLE_RE, "").slice(0, maxChars);
-  // Remote / data markdown images: images travel in the images field only.
-  text = text.replace(/!\[[^\]]*\]\(\s*(?:https?:)?\/\/[^)]*\)/gi, "");
-  text = text.replace(/!\[[^\]]*\]\(\s*data:[^)]*\)/gi, "");
-  // Remote markdown links keep their label, lose the destination.
-  text = text.replace(/\[([^\]]+)\]\(\s*(?:https?:)?\/\/[^)]*\)/gi, "$1");
+  // Raw HTML tags never survive (including an unterminated one at the
+  // end); their text content does. Stripping first also stops a tag
+  // wedged between `]` and `(` from reassembling into a link afterwards.
+  text = text.replace(/<[^>]*>/g, "").replace(/<\/?[a-zA-Z][^>]*$/, "");
+  const { text: withoutDefs, definedRefs } = dropReferenceDefinitions(text);
+  text = stripMarkdownDestinations(withoutDefs, definedRefs);
   text = sanitizeMarkdownLinks(text);
-  // Raw HTML tags never survive; their text content does.
-  text = text.replace(/<[^>]*>/g, "");
   return text.trim();
 }
 
@@ -201,6 +363,74 @@ export function sniffImageMime(bytes: Uint8Array): string | null {
   return null;
 }
 
+/** Dimensions declared in the image header, or null when unreadable.
+ *  Read before any decode so a decompression bomb (a small file
+ *  declaring a huge canvas) is refused before the browser allocates
+ *  the bitmap — the post-decode check alone ran too late. */
+export function imageDimensions(
+  bytes: Uint8Array, mime: string,
+): { width: number; height: number } | null {
+  const u16be = (at: number) => (bytes[at] << 8) | bytes[at + 1];
+  const u16le = (at: number) => bytes[at] | (bytes[at + 1] << 8);
+  const u32be = (at: number) => ((bytes[at] << 24) | (bytes[at + 1] << 16)
+    | (bytes[at + 2] << 8) | bytes[at + 3]) >>> 0;
+  if (mime === "image/png") {
+    if (bytes.length < 24 || String.fromCharCode(...bytes.slice(12, 16)) !== "IHDR") return null;
+    return { width: u32be(16), height: u32be(20) };
+  }
+  if (mime === "image/gif") {
+    if (bytes.length < 10) return null;
+    return { width: u16le(6), height: u16le(8) };
+  }
+  if (mime === "image/jpeg") {
+    let at = 2;
+    while (at + 4 <= bytes.length) {
+      if (bytes[at] !== 0xff) return null;
+      let marker = bytes[at + 1];
+      while (marker === 0xff && at + 2 < bytes.length) { at += 1; marker = bytes[at + 1]; }
+      if (marker === 0xd9 || marker === 0xda) return null;
+      if (marker >= 0xd0 && marker <= 0xd8) { at += 2; continue; }
+      const length = u16be(at + 2);
+      if (length < 2 || at + 2 + length > bytes.length) return null;
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        if (length < 7) return null;
+        return { width: u16be(at + 7), height: u16be(at + 5) };
+      }
+      at += 2 + length;
+    }
+    return null;
+  }
+  if (mime === "image/webp") {
+    if (bytes.length < 30) return null;
+    const chunk = String.fromCharCode(...bytes.slice(12, 16));
+    const le24 = (at: number) => bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16);
+    if (chunk === "VP8X") return { width: le24(24) + 1, height: le24(27) + 1 };
+    if (chunk === "VP8L") {
+      if (bytes[20] !== 0x2f) return null;
+      const bits = bytes[21] | (bytes[22] << 8) | (bytes[23] << 16) | (bytes[24] << 24);
+      return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+    }
+    if (chunk === "VP8 ") {
+      if (bytes[23] !== 0x9d || bytes[24] !== 0x01 || bytes[25] !== 0x2a) return null;
+      return { width: u16le(26) & 0x3fff, height: u16le(28) & 0x3fff };
+    }
+    return null;
+  }
+  return null;
+}
+
+/** True when the header declares more than the decode budget allows —
+ *  including unreadable dimensions, which are refused rather than
+ *  handed to the decoder on trust. */
+export function imageTooLarge(bytes: Uint8Array, mime: string): boolean {
+  const dimensions = imageDimensions(bytes, mime);
+  if (!dimensions) return true;
+  const { width, height } = dimensions;
+  return width <= 0 || height <= 0
+    || width > CAPS.imageDimension || height > CAPS.imageDimension
+    || width * height > CAPS.imagePixels;
+}
+
 export function decodeDataUrl(dataUrl: string): { mime: string; bytes: Uint8Array } | null {
   const match = /^data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i.exec(dataUrl.trim());
   if (!match) return null;
@@ -244,6 +474,10 @@ function cleanImages(value: unknown, errors: string[], where: string, budget: { 
     }
     if (decoded.bytes.length > CAPS.imageBytes) {
       errors.push(`${where}: an image exceeds ${CAPS.imageBytes} bytes`);
+      continue;
+    }
+    if (imageTooLarge(decoded.bytes, sniffed)) {
+      errors.push(`${where}: image dimensions exceed the supported size`);
       continue;
     }
     budget.count += 1;

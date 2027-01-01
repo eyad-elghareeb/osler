@@ -39,8 +39,13 @@ export function cleanAddress(raw: unknown): string | null {
   return to;
 }
 
-/** A subject as one header line: breaks and controls become spaces. */
+/** Bidi/zero-width spoofing characters: a subject (or display name)
+ *  carrying them displays as different text than it contains. */
+export const INVISIBLE_CHARS = /[\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+
+/** A subject as one header line: breaks and controls become spaces,
+ *  bidi/zero-width spoofing characters are removed. */
 export function cleanSubject(raw: unknown): string {
   if (typeof raw !== "string") return "";
-  return raw.replace(/[\u0000-\u001F\u007F]+/g, " ").slice(0, 500);
+  return raw.replace(INVISIBLE_CHARS, "").replace(/[\u0000-\u001F\u007F]+/g, " ").slice(0, 500);
 }
