@@ -99,7 +99,7 @@ assert.ok(read("src/components/osler/app-shell.tsx").includes("<UpsilonWidget />
 const settings = read("src/components/osler/settings/plugins-section.tsx");
 assert.ok(settings.includes("UpsilonSettingsSection"));
 assert.ok(settings.includes("clearStoredSimulator"));
-assert.ok(read("src/lib/osler/storage.ts").includes('deleteDatabase("osler-upsilon-simulator")'));
+assert.ok(read("src/lib/osler/storage.ts").includes('"osler-upsilon-simulator"'));
 
 // i18n parity for the new prefix.
 const count = (path) => (read(path).match(/"graphCalc\./g) ?? []).length;

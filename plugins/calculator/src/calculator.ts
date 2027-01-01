@@ -146,9 +146,18 @@ async function firmwareTx<T>(
   const db = await openFirmwareDb();
   try {
     return await new Promise<T>((resolve, reject) => {
-      const req = run(db.transaction(FIRMWARE_STORE, mode).objectStore(FIRMWARE_STORE));
-      req.onsuccess = () => resolve(req.result);
+      const tx = db.transaction(FIRMWARE_STORE, mode);
+      const req = run(tx.objectStore(FIRMWARE_STORE));
+      let result: T;
+      req.onsuccess = () => { result = req.result; };
       req.onerror = () => reject(req.error);
+      // Settle on transaction completion, not request success: a quota
+      // abort can land after the request succeeds, and resolving early
+      // would report a firmware write that never persisted. Without
+      // onabort the promise would hang forever on that path.
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error("Firmware transaction aborted"));
     });
   } finally {
     db.close();
