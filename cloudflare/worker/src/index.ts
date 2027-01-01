@@ -1055,8 +1055,8 @@ async function rotateViaRefreshToken(refreshToken: string, env: Env, userAgent?:
     // it; the legitimate device signs in again, the copy is worthless.
     if (family) {
       const spentRow = await env.DB.prepare(
-        "SELECT family_id FROM refresh_tokens WHERE token_hash = ? AND revoked_at IS NOT NULL AND revoked_at < ? AND family_id IS NOT NULL",
-      ).bind(refreshHash, now() - REFRESH_REUSE_GRACE_MS).first<{ family_id: string }>().catch(() => null);
+        "SELECT family_id, user_id FROM refresh_tokens WHERE token_hash = ? AND revoked_at IS NOT NULL AND revoked_at < ? AND family_id IS NOT NULL",
+      ).bind(refreshHash, now() - REFRESH_REUSE_GRACE_MS).first<{ family_id: string; user_id: string }>().catch(() => null);
       if (spentRow?.family_id) {
         const stamp = now();
         await env.DB.batch([
@@ -1066,6 +1066,8 @@ async function rotateViaRefreshToken(refreshToken: string, env: Env, userAgent?:
           env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL")
             .bind(stamp, spentRow.family_id),
         ]).catch(() => {});
+        // The revoked sessions must not keep their live sockets.
+        await closeRealtimeSocketsNow(env, spentRow.user_id).catch(() => {});
       }
     }
     return null;
