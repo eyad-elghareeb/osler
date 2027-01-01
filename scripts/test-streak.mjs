@@ -91,8 +91,21 @@ answer();
 eq(streak.compute().current, 2, "one missed day inside the chain is tolerated");
 
 /* Two consecutive missed days are not. */
-at(15);
+at(17);
 eq(streak.compute().current, 0, "two consecutive missed days break the chain");
+
+/* A second isolated missed day, later in the chain, is its own restore
+ * window — not a second strike against the first. Active: 10, 12 (11
+ * missed). Idle 13, answer 14 (13 missed): both gaps are isolated, so the
+ * chain is all three active days. The old one-skip-ever walk truncated at
+ * the older gap and the streak DROPPED on the day the student studied,
+ * inside the very window the restore banner had promised. */
+at(13);
+eq(streak.compute().current, 2, "idle day after a chain with an internal gap still reads the chain");
+eq(streak.compute().restoreDeadlineMs, Date.parse("2026-12-15T00:00:00Z"), "the deadline covers answering on day 14");
+at(14);
+answer();
+eq(streak.compute().current, 3, "answering inside the restore window grows the chain, never truncates it");
 
 /* longest ignores the grace window: 3 consecutive days is still the best run. */
 eq(streak.compute().longest, 3, "longest run is the unbroken 3-day streak");
