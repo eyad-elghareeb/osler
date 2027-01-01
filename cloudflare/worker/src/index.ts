@@ -118,6 +118,7 @@ import {
   bumpCachedDailyCounter,
   bumpDailyCounter,
   bumpDailyCounters,
+  bumpDailyCountersStrict,
   dailyCounterBumpStmt,
   dailyWriteCountOk,
   dailyWriteCountsOk,
@@ -269,7 +270,7 @@ import { GUEST_RENEW_GRACE_MS, GUEST_TOKEN_TTL_MS, guestTokenFromRequest, mediaT
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
 import { BillingConfigUnknownError, refreshWorkerPlan, invalidateWorkerPlan, billingSettings, isBillingConfigKnown, allowedOrigins, emailProviderChoice, engineCategoryEnabled } from "./worker-plan";
 import { COHORT_ECHO_HEADER, SEMESTER_ECHO_HEADER, adminCohortScope, cohortEchoFor, semesterEchoFor } from "./admin-cohort";
-import { DEFAULT_ALLOWANCE, DEFAULT_VOICE, capWindows, estimateCostMicros, geminiEndpointAllowed, readAiSettings } from "./ai-policy";
+import { DEFAULT_ALLOWANCE, DEFAULT_VOICE, capWindows, estimateCostMicros, geminiEndpointAllowed, legacyVoiceSessionSeconds, readAiSettings } from "./ai-policy";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
 import { planViewFor } from "./me-plan";
 import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, hasPaidPacks, isPaidPack, listEntitlements, packAllowed, parseBillingSettings, parseGrant, protectionForPack, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
@@ -4364,7 +4365,7 @@ export default {
           json, readJson,
           rateLimit: (callerIp: string, bucket) => allowWithAppeal(env, callerIp, bucket),
           rateLimitUser: (userId: string, bucket) => allowWithAppeal(env, userId, bucket, { user: true }),
-          readDailyCounter, readDailyCounters, readDailyCounterStrict, readDailyCountersStrict, bumpDailyCounter, bumpDailyCounters, sumDailyCounters, sumDailyCountersByDay, sumDailyCountersByDayStrict, sumDailyCountersByDayWithName, sumDailyCountersByDayWithNameStrict, sumDailyCounterPrefixesByDay, sumDailyCountersStrict, auditLog,
+          readDailyCounter, readDailyCounters, readDailyCounterStrict, readDailyCountersStrict, bumpDailyCounter, bumpDailyCounters, bumpDailyCountersStrict, sumDailyCounters, sumDailyCountersByDay, sumDailyCountersByDayStrict, sumDailyCountersByDayWithName, sumDailyCountersByDayWithNameStrict, sumDailyCounterPrefixesByDay, sumDailyCountersStrict, auditLog,
           waitUntil: (p) => ctx.waitUntil(p),
           readConfig: () => readConfigForRequest<Record<string, unknown>>(env),
           // Built above for the MCP endpoint: the assistant's tools get the
@@ -5026,6 +5027,7 @@ export default {
             sumDailyCountersByDayWithNameStrict,
             bumpDailyCounter,
             bumpDailyCounters,
+            bumpDailyCountersStrict,
             waitUntil: (promise) => ctx.waitUntil(promise),
           });
           // Same response hardening as every other proxy answer.
@@ -5158,21 +5160,62 @@ export default {
           return json({ error: "Student keys are not allowed for voice on this instance", code: "voice_student_key_off" }, 403, origin, log);
         }
         const voiceMsCounter = `ai_voice_ms_own:${session.user.id}`;
-        if (voiceSettings.minutesPerDayPerStudent !== null) {
-          const usedMs = await readDailyCounterStrict(env, voiceMsCounter).catch(() => null);
-          if (usedMs === null) {
+        const voiceMsInstCounter = `ai_voice_ms_inst:${session.user.id}`;
+        // Reserve-then-recheck, like chat: the old shape read the
+        // minutes, reserved through the best-effort bump (which
+        // swallowed D1 failures), and never re-read - so parallel
+        // mints each passed the same pre-read and spent the day
+        // several times over, and alternating with instance-funded
+        // voice (whose minutes this route never read) spent it again.
+        // Now the clamped ceiling lands through the strict bump, both
+        // funding sides count, and a refusal only contention caused
+        // retries with jitter. Refunded below when no token leaves.
+        let sessionSeconds = 0;
+        let reserveMs = 0;
+        let reserved = false;
+        for (let attempt = 0; attempt < 4 && !reserved; attempt += 1) {
+          let usedMs: number;
+          try {
+            const [ownMs, instMs] = await readDailyCountersStrict(env, [voiceMsCounter, voiceMsInstCounter]);
+            usedMs = ownMs + instMs;
+          } catch {
             return json({ error: "Voice budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true }, 503, origin, log);
           }
-          if (usedMs >= voiceSettings.minutesPerDayPerStudent * 60_000) {
+          sessionSeconds = legacyVoiceSessionSeconds(
+            usedMs, voiceSettings.minutesPerDayPerStudent, voiceSettings.maxSecondsPerSession,
+          );
+          if (!sessionSeconds) {
             return json({ error: "You have reached today's voice minutes", code: "ai_voice_minutes_reached" }, 429, origin, log);
           }
+          reserveMs = sessionSeconds * 1000;
+          try {
+            await bumpDailyCountersStrict(env, [[voiceMsCounter, reserveMs]]);
+          } catch {
+            return json({ error: "Voice budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true }, 503, origin, log);
+          }
+          if (voiceSettings.minutesPerDayPerStudent === null) { reserved = true; break; }
+          let totalMs: number;
+          try {
+            const [ownMs, instMs] = await readDailyCountersStrict(env, [voiceMsCounter, voiceMsInstCounter]);
+            totalMs = ownMs + instMs;
+          } catch {
+            await bumpDailyCounters(env, [[voiceMsCounter, -reserveMs]]);
+            return json({ error: "Voice budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true }, 503, origin, log);
+          }
+          if (totalMs <= voiceSettings.minutesPerDayPerStudent * 60_000) { reserved = true; break; }
+          // Over the cap with this reservation in: another mint's
+          // reservation is in there too. Refund and retry - it may
+          // settle or refund below the cap; a settled overage refuses
+          // on the next pass's clamp.
+          await bumpDailyCounters(env, [[voiceMsCounter, -reserveMs]]);
+          if (attempt === 3) {
+            return json({ error: "You have reached today's voice minutes", code: "ai_voice_minutes_reached" }, 429, origin, log);
+          }
+          await new Promise((resolve) => setTimeout(resolve, 30 + Math.random() * 120 * (attempt + 1)));
         }
-        // Reserve the full ceiling before the mint (the legacy client
-        // never reports duration): parallel mints then see each other's
-        // charge instead of all passing the same read. Refunded below
-        // when no token leaves.
-        const reserveMs = voiceSettings.maxSecondsPerSession * 1000;
-        await bumpDailyCounters(env, [[voiceMsCounter, reserveMs]]);
+        if (!reserved) {
+          return json({ error: "You have reached today's voice minutes", code: "ai_voice_minutes_reached" }, 429, origin, log);
+        }
         const refundReserve = () => bumpDailyCounters(env, [[voiceMsCounter, -reserveMs]]);
         const minted = await callAiWorker(env, "/voice/session", {
           method: "POST",
@@ -5182,7 +5225,7 @@ export default {
             funding: "student",
             feature: "voice",
             model: voiceSettings.model,
-            maxSeconds: voiceSettings.maxSecondsPerSession,
+            maxSeconds: sessionSeconds,
             legacyKey: decryptedKey,
           }),
         });

@@ -116,6 +116,18 @@ export async function bumpDailyCounters(env: Env, entries: Array<readonly [strin
   } catch { /* advisory */ }
 }
 
+/** The strict twin, for money reservations: a failed batch THROWS.
+ *  reserve-then-check only serializes parallel calls if the reservation
+ *  actually landed; the best-effort bump swallowed the failure and the
+ *  check then read the old total and passed, degrading the reservation
+ *  to check-then-record exactly when the ledger was sick. */
+export async function bumpDailyCountersStrict(env: Env, entries: Array<readonly [string, number]>): Promise<void> {
+  const live = entries.filter(([, delta]) => delta !== 0);
+  if (!live.length) return;
+  await telemetryDb(env).batch(live.map(([name, delta]) => dailyCounterBumpStmt(env, name, delta)));
+  for (const [name, delta] of live) bumpCachedDailyCounter(name, delta);
+}
+
 /** Read today's value of one daily counter. Best-effort by contract, like the
  *  write path: a failed read is zero, and the AI quota check then relies on the
  *  per-request rate limit alone rather than refusing everyone. */

@@ -279,7 +279,11 @@ export function webhookHostKey(hostname: string): string {
   return THREE_LABEL_SUFFIXES.has(lastTwo) ? labels.slice(-3).join(".") : lastTwo;
 }
 
-export function webhookHostAllowed(hostname: string, at = Date.now()): boolean {
+export function webhookHostAllowed(
+  hostname: string,
+  at = Date.now(),
+  limit: number = WEBHOOK_HOST_LIMIT_PER_MINUTE,
+): boolean {
   const host = webhookHostKey(hostname);
   if (!host) return false;
   const current = webhookHostWindows.get(host);
@@ -299,7 +303,7 @@ export function webhookHostAllowed(hostname: string, at = Date.now()): boolean {
     webhookHostWindows.set(host, { count: 1, expiresAt: at + 60_000 });
     return true;
   }
-  if (current.count >= WEBHOOK_HOST_LIMIT_PER_MINUTE) return false;
+  if (current.count >= limit) return false;
   current.count += 1;
   return true;
 }
