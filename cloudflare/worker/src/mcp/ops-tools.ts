@@ -19,7 +19,8 @@ import {
   readQuestionFlag, readQuestionFlagSettings, updateQuestionFlagSettings,
   updateQuestionFlagStatus, type QuestionFlagStatus,
 } from "../question-flags";
-import { loadActorScope, type ActorScope, type ScopePair } from "../staff-scope";
+import { actorScopeBoundTo, loadActorScope, type ActorScope, type ScopePair } from "../staff-scope";
+import { intersectPairsWithBinding } from "./token-binding";
 import { listApprovals } from "./approvals";
 import {
   namedWorkspacePair, namedWorkspaceSemester, requireHumanApproval,
@@ -48,7 +49,10 @@ function optId(args: any, field: string): string | undefined {
 
 /** Actor scope intersected with the token binding and named workspace. */
 async function actor(ctx: McpCtx): Promise<ActorScope> {
-  const scope = await loadActorScope(ctx.env.DB, ctx.userId, ctx.role ?? (ctx.scope === "admin" ? "admin" : "content_admin"));
+  const loaded = await loadActorScope(ctx.env.DB, ctx.userId, ctx.role ?? (ctx.scope === "admin" ? "admin" : "content_admin"));
+  // The reload is the owner's unbound scope; intersect it with the
+  // token binding before any tier question reads it.
+  const scope = actorScopeBoundTo(loaded, ctx.binding);
   if (!scope.isStaff) throw new ToolError("This action requires a staff grant (instance admin or batch staff).");
   return scope;
 }
@@ -62,8 +66,7 @@ function effectivePairs(ctx: McpCtx, scope: ActorScope, tier: "author" | "publis
     ? [{ cohortId: named?.cohortId ?? binding!.cohortId!, semesterId: named?.semesterId ?? binding?.semesterId ?? null }]
     : (tier === "publish" ? scope.publishPairs : tier === "manage" ? scope.managePairs : scope.authorPairs);
   if (binding?.cohortId) {
-    pairs = pairs.filter((p) => p.cohortId === binding.cohortId &&
-      (!binding.semesterId || p.semesterId === binding.semesterId || p.semesterId === null));
+    pairs = intersectPairsWithBinding(pairs, binding);
     if (scope.isInstance && !pairs.length) pairs = [{ cohortId: binding.cohortId, semesterId: binding.semesterId }];
   }
   if (named) {
