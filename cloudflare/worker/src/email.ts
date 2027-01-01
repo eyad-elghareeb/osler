@@ -159,27 +159,66 @@ const BODY_BG = "#F2F4F8";
 const TEXT = "#1F2937";
 const MUTED = "#4B5563";
 const FAINT = "#6B7280";
-const CODE = "#9CA3AF";
 const DIVIDER = "#E5E7EB";
 const FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
 
-interface ShellOptions {
-  preheader: string;
+/** Shown above the plain link in both parts, so the destination is visible
+ *  as text and identical to the href it points at. */
+const LINK_FALLBACK = "Or copy and paste this link into your browser:";
+
+/** Minimal HTML escaping for user-authored values (exam titles, addresses)
+ *  and for link URLs placed in href attributes and link text. */
+function escapeHtml(value: string): string {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+/**
+ * One template, rendered to HTML and plain text from the same strings.
+ *
+ * The two parts must say the same thing: spam filters compare them, and a
+ * text part that omits the link (or a code that also sits in a hidden
+ * preheader) reads as concealment. So there is deliberately no hidden
+ * preheader and no HTML-only copy — every line of the text part is visible
+ * in the HTML part, the plain link's text is the URL itself, and each
+ * message ends with the same "why you are receiving this" line in both
+ * parts. That matters most when the From domain and the link domain differ
+ * (a Gmail relay sending links to a workers.dev instance), which is exactly
+ * the shape phishing mail has; visible, matching content is the part of
+ * that pattern the template controls.
+ */
+interface TemplateContent {
   heading: string;
-  bodyHtml: string;
+  body: string;
   /** Omitted by the code mail, which has nothing to click. */
   buttonLabel?: string;
   buttonUrl?: string;
   /** A one-time code, rendered large enough to read off a phone screen. */
   code?: string;
-  noteHtml: string;
+  note: string;
+  /** Why this address got the message, shown in the footer of both parts. */
+  whyReceiving: string;
 }
 
-function renderShell({ preheader, heading, bodyHtml, buttonLabel, buttonUrl, code, noteHtml }: ShellOptions): string {
+function renderShell({ heading, body, buttonLabel, buttonUrl, code, note, whyReceiving }: TemplateContent): string {
+  const action = code
+    ? `<div style="margin:0 0 24px;padding:18px 12px;border-radius:10px;background:${BODY_BG};border:1px solid ${DIVIDER};text-align:center;"><span style="font-family:'SF Mono',SFMono-Regular,Menlo,Consolas,monospace;font-size:34px;font-weight:700;letter-spacing:10px;color:${TEXT};">${escapeHtml(code)}</span></div>`
+    : buttonLabel && buttonUrl
+    ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 24px;">
+                <tr>
+                  <td style="border-radius:8px;background:${BRAND_NAVY};">
+                    <a href="${escapeHtml(buttonUrl)}" style="display:inline-block;padding:13px 32px;font-size:15px;font-weight:600;color:#FFFFFF;text-decoration:none;border-radius:8px;">${escapeHtml(buttonLabel)}</a>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:0 0 24px;font-size:13px;line-height:1.6;color:${FAINT};">${LINK_FALLBACK}<br/><a href="${escapeHtml(buttonUrl)}" style="color:${BRAND_NAVY};word-break:break-all;">${escapeHtml(buttonUrl)}</a></p>`
+    : "";
   return `<!DOCTYPE html>
 <html lang="en">
 <body style="margin:0;padding:0;background:${BODY_BG};font-family:${FONT};">
-  <span style="display:none!important;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">${preheader}</span>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${BODY_BG};">
     <tr>
       <td align="center" style="padding:32px 16px;">
@@ -187,32 +226,21 @@ function renderShell({ preheader, heading, bodyHtml, buttonLabel, buttonUrl, cod
           <tr>
             <td style="background:${BRAND_NAVY};border-radius:16px 16px 0 0;padding:28px 32px 24px;">
               <span style="font-size:22px;font-weight:700;color:#FFFFFF;letter-spacing:0.5px;">Osler</span>
-              <span style="font-size:11px;color:${CODE};margin-left:10px;letter-spacing:1.5px;text-transform:uppercase;">Medical study companion</span>
             </td>
           </tr>
           <tr>
             <td style="background:#FFFFFF;padding:32px 32px 8px;">
-              <h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;color:${TEXT};font-weight:700;">${heading}</h1>
-              ${bodyHtml}
-              ${code
-                ? `<div style="margin:0 0 24px;padding:18px 12px;border-radius:10px;background:${BODY_BG};border:1px solid ${DIVIDER};text-align:center;"><span style="font-family:'SF Mono',SFMono-Regular,Menlo,Consolas,monospace;font-size:34px;font-weight:700;letter-spacing:10px;color:${TEXT};">${code}</span></div>`
-                : buttonLabel && buttonUrl
-                ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 24px;">
-                <tr>
-                  <td style="border-radius:8px;background:${BRAND_NAVY};">
-                    <a href="${buttonUrl}" style="display:inline-block;padding:13px 32px;font-size:15px;font-weight:600;color:#FFFFFF;text-decoration:none;border-radius:8px;">${buttonLabel}</a>
-                  </td>
-                </tr>
-              </table>
-              <p style="margin:0 0 24px;font-size:13px;line-height:1.6;color:${FAINT};">If the button does not work, copy and paste this link into your browser:<br/><a href="${buttonUrl}" style="color:${BRAND_NAVY};word-break:break-all;">${buttonUrl}</a></p>`
-                : ""}
+              <h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;color:${TEXT};font-weight:700;">${escapeHtml(heading)}</h1>
+              <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:${MUTED};">${escapeHtml(body)}</p>
+              ${action}
               <hr style="border:none;border-top:1px solid ${DIVIDER};margin:0 0 20px;"/>
-              ${noteHtml}
+              <p style="margin:0;font-size:13px;line-height:1.6;color:${FAINT};">${escapeHtml(note)}</p>
             </td>
           </tr>
           <tr>
-            <td style="background:#FFFFFF;border-radius:0 0 16px 16px;padding:4px 32px 28px;">
-              <p style="margin:0;font-size:12px;line-height:1.6;color:${CODE};">Osler &middot; Study smarter, not harder</p>
+            <td style="background:#FFFFFF;border-radius:0 0 16px 16px;padding:16px 32px 28px;">
+              <p style="margin:0 0 8px;font-size:12px;line-height:1.6;color:${FAINT};">${escapeHtml(whyReceiving)}</p>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:${FAINT};">Osler</p>
             </td>
           </tr>
         </table>
@@ -223,27 +251,32 @@ function renderShell({ preheader, heading, bodyHtml, buttonLabel, buttonUrl, cod
 </html>`;
 }
 
+/** The plain-text part: the same heading, body, action, note and footer,
+ *  line for line, so neither part contains anything the other hides. */
+function renderText({ heading, body, buttonLabel, buttonUrl, code, note, whyReceiving }: TemplateContent): string {
+  const lines = [heading, "", body, ""];
+  if (code) {
+    lines.push(code, "");
+  } else if (buttonLabel && buttonUrl) {
+    lines.push(buttonLabel, "", LINK_FALLBACK, buttonUrl, "");
+  }
+  lines.push(note, "", whyReceiving, "", "- Osler");
+  return lines.join("\n");
+}
+
+function renderEmail(content: TemplateContent): RenderedEmail {
+  return { html: renderShell(content), text: renderText(content) };
+}
+
 export function passwordResetEmail(link: string, expiresInLabel = "30 minutes"): RenderedEmail {
-  const html = renderShell({
-    preheader: "Reset your Osler password — the link expires in 30 minutes.",
+  return renderEmail({
     heading: "Reset your password",
-    bodyHtml: `<p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:${MUTED};">We received a request to reset the password for your Osler account. Use the button below to choose a new password.</p>`,
+    body: "We received a request to reset the password for your Osler account. Open the link below to choose a new password.",
     buttonLabel: "Reset password",
     buttonUrl: link,
-    noteHtml: `<p style="margin:0;font-size:13px;line-height:1.6;color:${FAINT};">This link expires in <strong style="color:${TEXT};">${expiresInLabel}</strong> and can only be used once. If you did not request a password reset, you can safely ignore this email — your password will not be changed.</p>`,
+    note: `This link expires in ${expiresInLabel} and can only be used once. If you did not request a password reset, ignore this email. Your password will not be changed.`,
+    whyReceiving: "You are receiving this email because a password reset was requested for the Osler account linked to this email address.",
   });
-  const text = [
-    "Reset your Osler password",
-    "",
-    "We received a request to reset the password for your Osler account. Use the link below within 30 minutes to choose a new password:",
-    "",
-    link,
-    "",
-    "This link can only be used once. If you did not request a password reset, you can safely ignore this email — your password will not be changed.",
-    "",
-    "- Osler",
-  ].join("\n");
-  return { html, text };
 }
 
 /**
@@ -252,27 +285,16 @@ export function passwordResetEmail(link: string, expiresInLabel = "30 minutes"):
  * Deliberately no link: the point of a code is that the tab which needs the
  * session is the one doing the typing, and a link would sign in whichever
  * device opened the mail. It also keeps a bearer out of a URL entirely.
+ * The code appears exactly once in each part — never in a hidden preheader.
  */
 export function loginCodeEmail(code: string, expiresInLabel = "10 minutes"): RenderedEmail {
-  const html = renderShell({
-    preheader: `Your Osler sign-in code: ${code}`,
+  return renderEmail({
     heading: "Your sign-in code",
-    bodyHtml: `<p style="margin:0 0 8px;font-size:15px;line-height:1.6;color:${MUTED};">Type this code into the Osler tab you are signing in on:</p>`,
+    body: "Type this code into the Osler tab you are signing in on.",
     code,
-    noteHtml: `<p style="margin:0;font-size:13px;line-height:1.6;color:${FAINT};">The code works once and expires in <strong style="color:${TEXT};">${expiresInLabel}</strong>. If you did not try to sign in, you can ignore this email — the code is useless without access to this inbox, and your password still works.</p>`,
+    note: `The code can be used once and expires in ${expiresInLabel}. If you did not try to sign in, ignore this email. Your password has not been changed.`,
+    whyReceiving: "You are receiving this email because a sign-in code was requested for the Osler account linked to this email address.",
   });
-  const text = [
-    "Your Osler sign-in code",
-    "",
-    code,
-    "",
-    `Type it into the Osler tab you are signing in on. It works once and expires in ${expiresInLabel}.`,
-    "",
-    "If you did not try to sign in, you can ignore this email — the code is useless without access to this inbox, and your password still works.",
-    "",
-    "- Osler",
-  ].join("\n");
-  return { html, text };
 }
 
 /**
@@ -284,67 +306,36 @@ export function loginCodeEmail(code: string, expiresInLabel = "10 minutes"): Ren
  */
 export function addressChangedEmail(newAddress: string): RenderedEmail {
   const shown = newAddress || "a new address";
-  const html = renderShell({
-    preheader: "The email address on your Osler account was changed.",
+  return renderEmail({
     heading: "Your email address was changed",
-    bodyHtml: `<p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:${MUTED};">The email address on your Osler account was changed to <strong style="color:${TEXT};">${escapeHtml(shown)}</strong>, and every other device signed in to the account was signed out.</p>`,
-    noteHtml: `<p style="margin:0;font-size:13px;line-height:1.6;color:${FAINT};">If you made this change, there is nothing to do. If you did not, someone else had access to your account: contact whoever runs your Osler instance straight away so they can restore the address and reset the password.</p>`,
+    body: `The email address on your Osler account was changed to ${shown}, and every other device signed in to the account was signed out.`,
+    note: "If you made this change, no action is needed. If you did not, contact whoever runs your Osler instance so they can restore the address and reset the password.",
+    whyReceiving: "You are receiving this email because this was the email address on the Osler account before the change.",
   });
-  const text = [
-    "Your Osler email address was changed",
-    "",
-    `The email address on your account was changed to ${shown}, and every other device signed in to the account was signed out.`,
-    "",
-    "If you made this change, there is nothing to do. If you did not, someone else had access to your account: contact whoever runs your Osler instance straight away so they can restore the address and reset the password.",
-    "",
-    "- Osler",
-  ].join("\n");
-  return { html, text };
 }
 
 export function verifyEmail(link: string, expiresInLabel = "30 minutes"): RenderedEmail {
-  const html = renderShell({
-    preheader: "Confirm your email address for your Osler account.",
+  return renderEmail({
     heading: "Confirm your email address",
-    bodyHtml: `<p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:${MUTED};">You created an Osler account with this email address. Confirm it below so you can receive exam results and account notifications.</p>`,
+    body: "You created an Osler account with this email address. Open the link below to confirm it so you can receive exam results and account notifications.",
     buttonLabel: "Confirm email",
     buttonUrl: link,
-    noteHtml: `<p style="margin:0;font-size:13px;line-height:1.6;color:${FAINT};">This link expires in <strong style="color:${TEXT};">${expiresInLabel}</strong> and can only be used once. If you did not create an Osler account, you can safely ignore this email.</p>`,
+    note: `This link expires in ${expiresInLabel} and can only be used once. If you did not create an Osler account, ignore this email.`,
+    whyReceiving: "You are receiving this email because this email address was used to create an Osler account and confirmation was requested.",
   });
-  const text = [
-    "Confirm your email address",
-    "",
-    "You created an Osler account with this email address. Use the link below within 30 minutes to confirm it:",
-    "",
-    link,
-    "",
-    "This link can only be used once. If you did not create an Osler account, you can safely ignore this email.",
-    "",
-    "- Osler",
-  ].join("\n");
-  return { html, text };
 }
 
 /** Branded test email for the admin Email page ("Send test email").
  *  Links back to the instance origin — never a placeholder host. */
 export function testEmail(appOrigin: string): RenderedEmail {
-  const home = appOrigin.replace(/\/$/, "");
-  const html = renderShell({
-    preheader: "This is a test email from your Osler instance.",
+  return renderEmail({
     heading: "Email is working",
-    bodyHtml: `<p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:${MUTED};">This is a test email sent from your Osler instance's admin panel. If you are reading this in your inbox, transactional email (password resets, address verification) is delivered correctly.</p>`,
+    body: "This is a test email sent from your Osler instance's admin panel. If you are reading this in your inbox, transactional email, including password resets and address verification, is being delivered.",
     buttonLabel: "Open Osler",
-    buttonUrl: home,
-    noteHtml: `<p style="margin:0;font-size:13px;line-height:1.6;color:${FAINT};">You received this because an administrator used the "Send test email" action.</p>`,
+    buttonUrl: appOrigin.replace(/\/$/, ""),
+    note: "No action is needed.",
+    whyReceiving: 'You are receiving this email because an administrator used the "Send test email" action in Osler.',
   });
-  const text = [
-    "Osler test email",
-    "",
-    "This is a test email sent from your Osler instance's admin panel. Transactional email is delivered correctly.",
-    "",
-    "- Osler",
-  ].join("\n");
-  return { html, text };
 }
 
 /** Exam results released — sent to every participant (with a verified
@@ -353,35 +344,16 @@ export function testEmail(appOrigin: string): RenderedEmail {
  *  (inboxes get forwarded); the button deep-links to the student's own
  *  results page behind their session. */
 export function examResultsReleasedEmail(appOrigin: string, examTitle: string): RenderedEmail {
-  const resultsUrl = `${appOrigin.replace(/\/$/, "")}/exams/`;
-  const heading = examTitle ? `Results are out: ${escapeHtml(examTitle)}` : "Your exam results are out";
-  const html = renderShell({
-    preheader: "Your exam results have been released — open Osler to see your score and review.",
-    heading,
-    bodyHtml: `<p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:${MUTED};">Your attempt on <strong style="color:${TEXT};">${escapeHtml(examTitle)}</strong> has been graded and released. Open Osler to see your score and, when your teacher allowed it, the per-question review with explanations.</p>`,
+  return renderEmail({
+    heading: examTitle ? `Your exam results are ready: ${examTitle}` : "Your exam results are ready",
+    body: examTitle
+      ? `Your attempt on "${examTitle}" has been graded and released. Open Osler to see your score and, if your teacher allowed it, the per-question review with explanations.`
+      : "Your exam attempt has been graded and released. Open Osler to see your score and, if your teacher allowed it, the per-question review with explanations.",
     buttonLabel: "View my results",
-    buttonUrl: resultsUrl,
-    noteHtml: `<p style="margin:0;font-size:13px;line-height:1.6;color:${FAINT};">You can also find all of your released exam results under <strong style="color:${TEXT};">Exams → My results</strong> in the app.</p>`,
+    buttonUrl: `${appOrigin.replace(/\/$/, "")}/exams/`,
+    note: "You can also find all of your released exam results under Exams → My results in the app.",
+    whyReceiving: "You are receiving this email because exam results were released for your Osler account.",
   });
-  const text = [
-    examTitle ? `Results are out: ${examTitle}` : "Your exam results are out",
-    "",
-    "Your attempt has been graded and released. Open the link below to see your score:",
-    "",
-    resultsUrl,
-    "",
-    "- Osler",
-  ].join("\n");
-  return { html, text };
-}
-
-/** Minimal HTML escaping for user-authored exam titles. */
-function escapeHtml(value: string): string {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
 }
 
 /* ── Delivery: timeouts, one idempotent retry, provider fallback ──────────

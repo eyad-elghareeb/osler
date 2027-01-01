@@ -29,7 +29,7 @@ if (!projectName || !/^[a-z0-9][a-z0-9-]{0,62}$/i.test(projectName)) {
 
 const result = spawnSync(
   NPX,
-  ["wrangler", "pages", "deploy", "out", "--project-name", projectName],
+  ["--no-install", "wrangler", "pages", "deploy", "out", "--project-name", projectName],
   { stdio: "inherit", shell: NPX_SHELL },
 );
 

@@ -52,9 +52,11 @@ jobs:
       SITE_URL: ${{ vars.SITE_URL }}
       WORKER_NAME: ${{ vars.OSLER_WORKER_NAME || 'osler-cloud' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -145,7 +147,7 @@ jobs:
             echo "### Cloudflare resources"
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
-          databases=$(npx wrangler d1 list --json)
+          databases=$(npx --no-install wrangler d1 list --json)
           for db in osler-cloud osler-exams; do
             if printf '%s' "$databases" | jq -e --arg name "$db" \
                 '(if type == "array" then . else (.result // []) end) | any(.[]; .name == $name)' > /dev/null; then
@@ -153,17 +155,17 @@ jobs:
               echo "- D1 \`$db\`: already existed, reused" >> "$GITHUB_STEP_SUMMARY"
             else
               echo "D1 $db does not exist; creating it."
-              npx wrangler d1 create "$db"
+              npx --no-install wrangler d1 create "$db"
               echo "- D1 \`$db\`: created" >> "$GITHUB_STEP_SUMMARY"
             fi
           done
-          buckets=$(npx wrangler r2 bucket list)
+          buckets=$(npx --no-install wrangler r2 bucket list)
           if printf '%s\n' "$buckets" | grep -Eq '(^|[^A-Za-z0-9-])osler-content([^A-Za-z0-9-]|$)'; then
             echo "R2 osler-content already exists; reusing it."
             echo "- R2 \`osler-content\`: already existed, reused" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "R2 osler-content does not exist; creating it."
-            npx wrangler r2 bucket create osler-content
+            npx --no-install wrangler r2 bucket create osler-content
             echo "- R2 \`osler-content\`: created" >> "$GITHUB_STEP_SUMMARY"
           fi
 
@@ -188,7 +190,7 @@ jobs:
             echo "| --- | --- |"
           } >> "$GITHUB_STEP_SUMMARY"
           for db in osler-cloud osler-exams; do
-            out=$(npx wrangler d1 time-travel info "$db" --json)
+            out=$(npx --no-install wrangler d1 time-travel info "$db" --json)
             bookmark=$(printf '%s' "$out" | jq -r '.bookmark // .result.bookmark // empty')
             if [ -z "$bookmark" ]; then
               echo "::error::wrangler reported no bookmark for $db, so nothing was changed."
@@ -210,7 +212,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
-        run: npx wrangler d1 migrations apply DB --remote
+        run: npx --no-install wrangler d1 migrations apply DB --remote
 
       - name: Apply exams D1 migrations (EXAMS_DB)
         if: steps.guard.outputs.deploy == 'true'
@@ -218,7 +220,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
-        run: npx wrangler d1 migrations apply EXAMS_DB --remote
+        run: npx --no-install wrangler d1 migrations apply EXAMS_DB --remote
 
       # One upload: the Worker plus the static export in out/. BUILD_COMMIT is
       # the pushed SHA and /v1/health reports it; SITE_URL points the
@@ -249,6 +251,8 @@ jobs:
 
       - name: Summary
         if: always() && steps.guard.outputs.deploy == 'true'
+        env:
+          JOB_STATUS: ${{ job.status }}
         run: |
           {
             echo ""
@@ -257,7 +261,7 @@ jobs:
             echo "- Site: $SITE_URL"
             echo "- Worker: \`$WORKER_NAME\`"
             echo "- Commit: \`$GITHUB_SHA\`"
-            echo "- Result: ${{ job.status }}"
+            echo "- Result: $JOB_STATUS"
             echo ""
             echo "Rollback: revert the commit on main and push (redeploys), or restore a bookmark above. See docs/fork-deploy.md."
           } >> "$GITHUB_STEP_SUMMARY"

@@ -49,7 +49,7 @@ const force = process.argv.includes("--force");
 function wrangler(args, opts = {}) {
   const bin = join(workerDir, "node_modules", "wrangler", "bin", "wrangler.js");
   const cmd = existsSync(bin) ? process.execPath : "npx";
-  const argv = existsSync(bin) ? [bin, ...args] : ["wrangler", ...args];
+  const argv = existsSync(bin) ? [bin, ...args] : ["--no-install", "wrangler", ...args];
   const res = spawnSync(cmd, argv, { cwd: workerDir, encoding: "utf8", input: "y\n", shell: !existsSync(bin), ...opts });
   if (res.status !== 0) throw new Error(`wrangler ${args.join(" ")} failed:\n${res.stdout}\n${res.stderr}`);
   return res.stdout;

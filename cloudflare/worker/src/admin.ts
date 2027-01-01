@@ -25,7 +25,7 @@ import { BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, copyPageSize, escapeLike, ledger
 import { WORKER_CONFIG_KEY, invalidateWorkerConfigCache, mutateWorkerConfig, readConfigForRequest, resetCacheFlags } from "./caching";
 import { applyConfigPatch, changedConfigKeys, isConfigRecord, validateConfigDocument, validateConfigPatch } from "./config-validation";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
-import { CATEGORY_TYPE_TO_TYPE, COPY_MARKER_FILE, PACK_ASSET_FOLDERS, adoptInsertStmt, claimPublish, countInserted, deleteContentObject, deleteManagedBase, finishPublishClaim, lastAssetCopyReports, hybridPublish, propagateContentWrite, publishContentObject, r2Draft, r2Pending, r2Published, r2Put, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, revertPublishClaim, staleManifestFolders, updateManifestIncremental, writeImportAssetsHttp } from "./content";
+import { CATEGORY_TYPE_TO_TYPE, COPY_MARKER_FILE, PACK_ASSET_FOLDERS, adoptInsertStmt, claimPublish, countInserted, deleteContentObject, deleteManagedBase, finishPublishClaim, lastAssetCopyReports, hybridPublish, propagateContentWrite, publishContentObject, purgeAssetEdges, r2Draft, r2Pending, r2Published, r2Put, regenerateManifestForCategory, regenerateManifestForScope, repointPublishedKeys, revertPublishClaim, staleManifestFolders, updateManifestIncremental, writeImportAssetsHttp } from "./content";
 import { abandonContentRestore, backupChunk, contentBackupWarnings, listContentBackups, restoreContentBackup, startContentBackup, verifyContentBackup } from "./content-backup";
 import { batchBackupKey, planUndo, type BatchItemFacts, undoCategories } from "./content-batch-undo";
 import { DRY_RUN_ITEM_LIMIT, dryRunContent, dryRunVerdict, stagedRelative, type StagedFacts } from "./content-pipeline";
@@ -5286,6 +5286,10 @@ function parseAuditDetail(raw: unknown): unknown {
           try { await env.CONTENT.delete(staleKey); } catch (e) { console.error("unpublish r2 cleanup failed:", e); }
         }
         if (staleKey && staleKey.startsWith("content-files/")) {
+          // Evict the edge copy before the manifest update bumps the stamp,
+          // or the withdrawn body keeps answering from cache (see
+          // purgeAssetEdges in content.ts).
+          await purgeAssetEdges(env, [staleKey]);
           const rel = staleKey.slice("content-files/".length);
           const cat = rel.split("/")[0];
           if (cat && Object.hasOwn(CATEGORY_TYPE_MAP, cat)) {

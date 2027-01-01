@@ -21,7 +21,7 @@ register(path.join(here, "ts-extension-resolve.mjs"), import.meta.url);
 const { checkExamsSchema, describeExamsSchema } = await import("../src/exams-schema.ts");
 
 function wrangler(args) {
-  return execFileSync("npx", ["wrangler", "d1", ...args], { cwd: workerDir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  return execFileSync("npx", ["--no-install", "wrangler", "d1", ...args], { cwd: workerDir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
 /** D1-shaped adapter over wrangler's own local database. */

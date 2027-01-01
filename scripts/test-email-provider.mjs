@@ -23,6 +23,12 @@
  * 5. **A provider error keeps its code.** E_RECIPIENT_PLAN_RESTRICTED and
  *    friends are the only part an operator can act on.
  * 6. **Every send in the Worker goes through the resolved choice.**
+ * 7. **The templates carry no spam triggers in their content.** No hidden
+ *    preheader text, the HTML and text parts say the same thing line for
+ *    line (the test mail's text part used to omit its link, the exam mail's
+ *    omitted the exam and the review), the plain link's text is the URL
+ *    itself, and every message says why the address received it — the part
+ *    of the Gmail-From / workers.dev-link mismatch the template controls.
  */
 import { readFileSync } from "node:fs";
 import { runNpx } from "./lib/npx.mjs";
@@ -189,6 +195,71 @@ check("the config read carries the email section", plan.includes("email?: unknow
 for (const value of ["cloudflare", "binding", "relay", "resend"]) {
   check(`the parser accepts ${value}`, plan.includes(`name === "${value}"`));
 }
+
+/* ── 7. Template content: nothing hidden, both parts agree ─────────────── */
+
+const ORIGIN = "https://osler-trial.example.workers.dev";
+const templates = {
+  "password reset": { mail: email.passwordResetEmail(`${ORIGIN}/?reset=tok123&next=home`, "45 minutes"), link: `${ORIGIN}/?reset=tok123&next=home` },
+  "sign-in code": { mail: email.loginCodeEmail("482913", "7 minutes"), link: null },
+  "address changed": { mail: email.addressChangedEmail("new@school.edu"), link: null },
+  "verify address": { mail: email.verifyEmail(`${ORIGIN}/?verify=abc123`, "45 minutes"), link: `${ORIGIN}/?verify=abc123` },
+  "test email": { mail: email.testEmail(`${ORIGIN}/`), link: ORIGIN },
+  "exam results": { mail: email.examResultsReleasedEmail(ORIGIN, "Anatomy <final> & review"), link: `${ORIGIN}/exams/` },
+  "exam results, no title": { mail: email.examResultsReleasedEmail(ORIGIN, ""), link: `${ORIGIN}/exams/` },
+};
+
+const decode = (value) => value
+  .replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">")
+  .replaceAll("&middot;", "·").replaceAll("&amp;", "&");
+const visibleText = (html) => decode(html.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+const HIDDEN = [/display\s*:\s*none/i, /visibility\s*:\s*hidden/i, /opacity\s*:\s*0(?![\d.])/i, /mso-hide/i, /font-size\s*:\s*[01]px/i, /max-height\s*:\s*0/i, /color\s*:\s*#(?:fff|ffffff)\b[^"]*background/i];
+
+for (const [name, { mail, link }] of Object.entries(templates)) {
+  for (const pattern of HIDDEN) {
+    check(`${name}: no hidden text (${pattern})`, !pattern.test(mail.html), mail.html.match(pattern)?.[0]);
+  }
+  check(`${name}: no marketing slogan`, !mail.html.includes("Study smarter") && !mail.text.includes("Study smarter"));
+  check(`${name}: says why the address received it, in both parts`,
+    mail.text.includes("You are receiving this email because") && visibleText(mail.html).includes("You are receiving this email because"));
+  // Every line of the text part is visible in the HTML part: neither part
+  // hides content the other does not carry.
+  const visible = visibleText(mail.html);
+  for (const line of mail.text.split("\n").map((l) => l.trim()).filter(Boolean)) {
+    if (line === "- Osler") continue;
+    check(`${name}: text line is visible in the HTML part`, visible.includes(line), line);
+  }
+  const anchors = [...mail.html.matchAll(/<a href="([^"]*)"[^>]*>([^<]*)<\/a>/g)]
+    .map(([, href, label]) => ({ href: decode(href), label: decode(label) }));
+  if (link) {
+    check(`${name}: the text part carries the link`, mail.text.includes(link));
+    check(`${name}: every link points at the same URL`, anchors.length > 0 && anchors.every((a) => a.href === link), JSON.stringify(anchors));
+    check(`${name}: the plain link's text is the URL itself`, anchors.some((a) => a.label === a.href), JSON.stringify(anchors));
+    check(`${name}: no displayed URL points somewhere else`,
+      anchors.every((a) => !/^https?:\/\//.test(a.label) || a.label === a.href), JSON.stringify(anchors));
+  } else {
+    equal(`${name}: carries no link at all`, anchors.length, 0);
+  }
+}
+
+/* The regressions this section exists for, named directly. */
+const codeMail = templates["sign-in code"].mail;
+equal("the sign-in code appears once in the HTML part, not in a hidden preheader",
+  codeMail.html.split("482913").length - 1, 1);
+equal("the sign-in code appears once in the text part", codeMail.text.split("482913").length - 1, 1);
+check("the test email's text part carries the instance link", templates["test email"].mail.text.includes(ORIGIN));
+const examMail = templates["exam results"].mail;
+check("the exam text part names the exam", examMail.text.includes("Anatomy <final> & review"));
+check("the exam text part mentions the review and where results live",
+  examMail.text.includes("per-question review") && examMail.text.includes("Exams → My results"));
+check("the exam title is escaped in the HTML part", !examMail.html.includes("Anatomy <final>"));
+for (const name of ["password reset", "verify address"]) {
+  const { mail } = templates[name];
+  check(`${name}: the expiry label is the caller's, in both parts`,
+    mail.text.includes("45 minutes") && visibleText(mail.html).includes("45 minutes") && !mail.text.includes("30 minutes"));
+}
+check("the sign-in expiry label is the caller's, in both parts",
+  codeMail.text.includes("7 minutes") && visibleText(codeMail.html).includes("7 minutes"));
 
 if (failures) {
   console.error(`\n${failures} check(s) failed`);

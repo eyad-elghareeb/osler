@@ -6,11 +6,9 @@
 // Why this file exists: the recipient check used to be one regex excluding
 // whitespace and a handful of specials, so C0 controls, parentheses,
 // brackets and backslashes reached the `To:` header and the SMTP
-// `RCPT TO:` line verbatim; the display name (FROM_NAME, which the setup
-// UI lets an admin type) went into `From:` with no cleaning at all, so a
-// value carrying CRLF or `<someone@else>` broke out of its header; and a
-// subject that was itself an RFC 2047 encoded-word went out raw, so mail
-// clients displayed a different subject from the one that was logged.
+// `RCPT TO:` line verbatim. Message construction (display-name quoting,
+// RFC 2047 encoding) lives in mail.ts; what remains here is deciding
+// which addresses and subjects may reach it at all.
 // ---------------------------------------------------------------------------
 
 /** RFC 5322 atext: the characters a dot-atom local part may carry. */
@@ -39,22 +37,6 @@ export function cleanAddress(raw: unknown): string | null {
   if (labels.length < 2) return null;
   if (!labels.every((label) => label.length <= 63 && LABEL.test(label))) return null;
   return to;
-}
-
-/**
- * RFC 2047: encode a header value as =?UTF-8?B?…?= so Arabic subjects
- * survive every relay. Plain printable ASCII goes out raw — an
- * encoded-word wrapper around plain "Osler" is an unusual fingerprint
- * that spam filters notice on a cold sender — unless the value carries
- * header syntax of its own (angle brackets, quotes, an encoded-word
- * literal, controls), in which case encoding is what keeps it one
- * value in one header.
- */
-export function encodeHeaderValue(value: string): string {
-  if (/^[\x20-\x7E]*$/.test(value) && !/[<>"\\]/.test(value) && !value.includes("=?")) {
-    return value;
-  }
-  return `=?UTF-8?B?${btoa(unescape(encodeURIComponent(value)))}?=`;
 }
 
 /** A subject as one header line: breaks and controls become spaces. */

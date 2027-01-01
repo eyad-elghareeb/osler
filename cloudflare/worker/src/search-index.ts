@@ -2166,26 +2166,50 @@ async function readState(db: D1Database, cohort: string, semester: string): Prom
   }
 }
 
-/** Candidate terms from the index's own vocabulary, anchored on the token's
- *  opening so a typo fallback never scans the corpus. */
-async function vocabCandidates(db: D1Database, cohort: string, token: string): Promise<string[]> {
+/** Candidate terms for the typo fallback, anchored on the token's opening
+ *  so a correction never scans the corpus.
+ *
+ *  Scoped by the SAME visible-set filter as the results: a correction is
+ *  shown to the student as "showing results for X", so a term that only
+ *  exists in another cohort's or semester's text, in a withdrawn pack the
+ *  index has not caught up with, or in a paid pack this reader cannot open
+ *  must not be suggestible here.
+ *
+ *  The candidates come from the FTS rows of visible documents, not from
+ *  `search_vocab`: that table is fts5vocab in 'row' mode, where `doc` is
+ *  the COUNT of documents containing the term, not a document id — the old
+ *  join `d.id = v.doc` therefore matched a term to whichever document's id
+ *  happened to equal its frequency (id 1 for every unique term), leaking
+ *  invisible vocabulary whenever that document was visible and silently
+ *  dropping most corrections when it was not. A prefix MATCH on the anchor
+ *  bounds the scan the way the vocab range scan did; the terms are then
+ *  read out of the folded title/body text those rows already store. */
+async function vocabCandidates(
+  db: D1Database,
+  token: string,
+  filter: { sql: string; binds: string[] },
+): Promise<string[]> {
   const anchor = fuzzyAnchor(token);
   if (anchor.length < 2) return [];
   try {
-    // Scoped to the cohort: a correction is shown to the student as "showing
-    // results for X", so a term that only exists in another cohort's text must
-    // not be suggestible here. The range scan on the term is unchanged; the
-    // join only drops rows whose document belongs to someone else.
     const rows = await db
       .prepare(
-        `SELECT DISTINCT v.term FROM search_vocab v
-           JOIN search_docs d ON d.id = v.doc
-          WHERE d.cohort_id = ? AND v.term >= ? AND v.term < ?
+        `SELECT search_fts.title AS title, search_fts.body AS body
+           FROM search_fts
+           CROSS JOIN search_docs d ON d.id = search_fts.rowid
+          WHERE search_fts MATCH ? ${filter.sql}
           LIMIT 200`,
       )
-      .bind(cohort, anchor, `${anchor}\uffff`)
-      .all<{ term: string }>();
-    return (rows.results ?? []).map((r) => r.term);
+      .bind(`"${anchor.replace(/"/g, "")}"*`, ...filter.binds)
+      .all<{ title: string; body: string }>();
+    const terms = new Set<string>();
+    for (const row of rows.results ?? []) {
+      for (const term of `${row.title ?? ""} ${row.body ?? ""}`.split(" ")) {
+        if (term.startsWith(anchor)) terms.add(term);
+        if (terms.size >= 200) return [...terms];
+      }
+    }
+    return [...terms];
   } catch {
     return [];
   }
@@ -2486,7 +2510,7 @@ export async function searchContent(
     const corrections = await Promise.all(
       parsed.tokens.map(async (token) => {
         if (!token) return [];
-        const candidates = await vocabCandidates(db, cohort, token);
+        const candidates = await vocabCandidates(db, token, filter);
         return closestTerms(token, candidates, 4, { arabic: true });
       }),
     );

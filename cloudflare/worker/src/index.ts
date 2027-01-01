@@ -190,7 +190,7 @@ import { handleQuestionBankRoutes, handleQuestionBankStudentRoutes, type Questio
 import { handlePluginRoutes } from "./plugins";
 import { handleAnkiRoutes } from "./anki";
 import { syncPublishedState, resyncFromManifest, refreshCategory, refreshDirtyCategories, publishedPackPaths, searchContent, searchStatus, SEARCH_CATEGORIES } from "./search-index";
-import { lookupRef, parseRefQuery } from "./ref-lookup";
+import { filterQidIndexEntries, lookupRef, parseRefQuery } from "./ref-lookup";
 import { handleQbankAnalysisRoutes, type AnalysisCtx } from "./qbank-analysis";
 import { ACCOUNT_DELETION_ATTEMPTS_DELETED_SQL, ACCOUNT_DELETION_DONE_SQL, PENDING_ACCOUNT_DELETION_SQL, accountDeletionCompletionColumns, accountDeletionDetailSnapshot, accountDeletionIntentAuditDetail, accountDeletionResidue, completeAccountDeletion, mergeAccountDeletionDetail, type AccountDeletionIntent, type AccountDeletionMode, type AccountDeletionOutcome } from "./account-deletion";
 import { supportThreadsWithMessages } from "./support-threads";
@@ -1947,6 +1947,61 @@ export default {
             request.headers.get("if-none-match"),
             new Response(null, { headers }),
           );
+          if (notModified) return stampServerTiming(notModified, log.startedAt, cacheStatus, origin);
+          return stampServerTiming(new Response(body, { status: 200, headers }), log.startedAt, cacheStatus, origin);
+        }
+        // The qid index is a projection of every pack in its category, so it
+        // is answered per reader like the announcements file, before any
+        // shared cache: raw, it named withdrawn packs (until the next index
+        // rebuild) and blocked paid packs' paths and item ids — the miniature
+        // the manifest and search filters withhold. The raw document is the
+        // shared R2 JSON memo; the published+blocked filter runs per request,
+        // and no-store keeps one reader's filtered copy out of the next
+        // reader's browser/service-worker cache on a shared device. A
+        // manifest that cannot be read fails closed: an unverifiable index
+        // is not served.
+        const qidCategory = (SEARCH_CATEGORIES as readonly string[]).includes(contentPath.split("/")[0])
+          && contentPath.endsWith("/qid-index.json") && contentPath.split("/").length === 2
+          ? contentPath.split("/")[0]
+          : null;
+        if (qidCategory) {
+          if (!rateLimit(ip, "content")) {
+            return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+          }
+          const rawIndex = await readR2JsonMemo(env, r2Key, {
+            slot: url.searchParams.has("v") ? `v:${url.searchParams.get("v") ?? ""}` : "",
+          });
+          if (rawIndex.status === "missing") return json({ error: "Not found" }, 404, origin, log);
+          if (rawIndex.status !== "ok" || !rawIndex.parsed || typeof rawIndex.parsed !== "object") {
+            return json({ error: "Question index unavailable" }, 503, origin, log);
+          }
+          const paths = await publishedPackPaths(env, qidCategory);
+          if (!paths) return json({ error: "Question index unavailable" }, 503, origin, log);
+          const qidBilling = billingSettings();
+          const qidReader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
+          const qidBlocked = hasPaidPacks(qidBilling)
+            ? await blockedPacksFor({ db: env.DB, reader: qidReader, billing: qidBilling, scope: scopeOfEnv(env), request })
+            : new Set<string>();
+          const rawEntries = (rawIndex.parsed as { entries?: unknown }).entries;
+          const entries = filterQidIndexEntries(
+            rawEntries && typeof rawEntries === "object" ? rawEntries as Record<string, unknown> : {},
+            qidCategory,
+            new Set(paths.values()),
+            qidBlocked,
+          );
+          const body = JSON.stringify({ version: 1, entries });
+          const etag = weakEtagFor(body, `qid-index:${qidCategory}:${[...qidBlocked].sort().join(",")}`);
+          const headers = {
+            "content-type": "application/json",
+            "cache-control": "private, no-store",
+            etag,
+            ...cors(origin),
+            vary: "Origin, authorization, x-osler-guest",
+            ...SECURITY_HEADERS,
+            "cross-origin-resource-policy": "cross-origin",
+          } as any;
+          const cacheStatus = rawIndex.memoHit ? "HIT" : "MISS";
+          const notModified = notModifiedIfMatches(request.headers.get("if-none-match"), new Response(null, { headers }));
           if (notModified) return stampServerTiming(notModified, log.startedAt, cacheStatus, origin);
           return stampServerTiming(new Response(body, { status: 200, headers }), log.startedAt, cacheStatus, origin);
         }

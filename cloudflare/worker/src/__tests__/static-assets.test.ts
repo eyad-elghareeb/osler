@@ -166,6 +166,21 @@ describe("serveNotFoundPage", () => {
     }
   });
 
+  it("carries the full security header set on the inline 404", async () => {
+    // Worker-generated, so public/_headers never applies: without these
+    // the one HTML document the Worker itself writes was also the one
+    // document with no frame/CSP/HSTS protection.
+    const response = await serveNotFoundPage(new Request("https://osler.example/nope/", { headers: { accept: "text/html" } }), {});
+    expect(response!.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response!.headers.get("x-frame-options")).toBe("DENY");
+    expect(response!.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+    expect(response!.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+    expect(response!.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+    expect(response!.headers.get("strict-transport-security")).toContain("max-age=31536000");
+    expect(response!.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(response!.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+  });
+
   it("answers HEAD with headers only", async () => {
     const response = await serveNotFoundPage(new Request("https://osler.example/nope/", { method: "HEAD", headers: { accept: "text/html" } }), {});
     expect(response!.status).toBe(404);
