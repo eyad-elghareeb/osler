@@ -186,7 +186,7 @@ function pageText(
   // link destinations render in the diff, so a body-only rewrite
   // cannot hide behind an unchanged label/path.
   for (const block of page.blocks) {
-    const bits = [block.type];
+    const bits: string[] = [block.type];
     if (block.title) bits.push(bothLangs(block.title, lang));
     if (block.body) bits.push(bothLangs(block.body, lang));
     if (block.href) bits.push(block.href);
