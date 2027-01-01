@@ -3339,13 +3339,22 @@ fn try_render_inner(
         // 15 small digits: the device scrolls two dots left
         // with a scroll-left triangle (black-box).
         -1
-    } else if expr_lay.w <= LCD_W - 1 {
-        1
-    } else if let Some((cx, _, cw, _, _)) = cursor_rect {
-        // Keep the cursor cell on screen, preferring to show what
-        // precedes it; never scroll past either end.
-        let want = (cx + cw - LCD_W).max(0);
-        -want.min(expr_lay.w - LCD_W)
+    } else if let Some((cx, _, _, _, _)) = cursor_rect {
+        // Wide entry (>15 digits and the like) scrolls
+        // (black-box): the head window shows while the cursor
+        // fits, then the window steps left.
+        // The window steps in 8-dot columns (black-box wide
+        // digit entry: offsets 1, -7, -15, -23, -23, -31 for
+        // 15..20 digits typed): scroll just enough that the
+        // cursor bar ends by x=91 at the entry end, or the
+        // cursor cell ends by x=84 with content (and the
+        // scroll-right triangle) after it.
+        let limit = if cx >= expr_lay.w { 91 } else { 84 };
+        if cx + 1 <= limit {
+            1
+        } else {
+            1 - 8 * ((cx + 1 - limit + 7) / 8)
+        }
     } else {
         1 // result/history: show the head of the entry (arith/019)
     };
@@ -3389,7 +3398,9 @@ fn try_render_inner(
                 }
             }
         }
-        if cursor.is_none() && result_lay.is_some() && expr_lay.w > LCD_W - 1 {
+        if (expr_lay.w > LCD_W - 1 && cursor.is_none() && result_lay.is_some())
+            || (cursor.is_some() && expr_x + expr_lay.w > 96)
+        {
             // A wide entry beside its result truncates before the
             // last cell column, with a scroll-right outline
             // triangle in its place (arith/019).
@@ -3402,8 +3413,18 @@ fn try_render_inner(
                 }
             }
             for (i, reach) in [0, 1, 2, 3, 2, 1, 0].iter().enumerate() {
-                plot(screen, 92, expr_y + 1 + i as i32, false);
-                plot(screen, 92 + reach, expr_y + 1 + i as i32, false);
+                if cursor.is_some() {
+                    // Editing: a filled scroll-right triangle, and
+                    // only once content runs past the last column
+                    // (a partly visible final digit shows instead,
+                    // black-box wide entry).
+                    for px in 92..=92 + reach {
+                        plot(screen, px, expr_y + 1 + i as i32, false);
+                    }
+                } else {
+                    plot(screen, 92, expr_y + 1 + i as i32, false);
+                    plot(screen, 92 + reach, expr_y + 1 + i as i32, false);
+                }
             }
         }
     }

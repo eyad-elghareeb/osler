@@ -238,6 +238,13 @@ pub fn glyph_small(c: char) -> [u8; 5] {
 /// corpus exercises are exact; the rest stretch the 5x7 face).
 pub fn glyph9(c: char) -> [u8; 9] {
     match c {
+        // LineIO fraction separator (1⌐2 result, black-box).
+        '⌐' => [0,0,0,0,1,1,1,1,15],
+        // LineIO power caret (2^(3, black-box).
+        '^' => [4,10,17,0,0,0,0,0,0],
+        // LineIO fraction entry separator and root sign.
+        '√' => [7,4,4,4,4,4,20,12,4],
+        '∫' => [2,5,4,4,4,4,4,20,8],
         '0' => [14,17,17,17,17,17,17,17,14],
         '1' => [4,12,4,4,4,4,4,4,14],
         '2' => [14,17,17,1,2,4,8,16,31],

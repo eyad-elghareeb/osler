@@ -1724,3 +1724,48 @@ not), angle-key entry glyph (90) and syntax-error Goto
 (103/450); DIST result OFF/ON then Ans (43); small-t Q still
 off in the last digits at t=0.01 (clean 3.9893×10^-3 vs device
 3.9888×10^-3) and t=0.001 (3.9894×10^-4 vs 3.9838×10^-4).
+
+## COMP+EDITOR parity lane (2027-01-01)
+
+581 black-box key sequences (editor navigation/editing, history,
+wide entry, templates, SETUP/CLR, memory, CALC/SOLVE, calculus
+entry, LineIO/MathIO, Fix/Sci/Norm, angle/ENG/DMS/percent/
+recurring/FACT, errors) through the ROM harness vs the clean
+room, final LCD dot-diff with a blink/settle scan: **421 exact,
+91 blink/small (best diff ≤20), 69 diff >20**, of which 21 are
+large (>200) and mostly the oracle AC Break screen (SOLVE,
+integral/derivative/sum computes, some fraction-history `=`,
+empty-argument `sin =`), which pin no settled behaviour. This
+is not whole-device parity.
+
+Settled mismatches fixed: wide MathIO entry scrolls in 8-dot
+columns (offsets 1, −7, −15, −23, −23, −31 for 15–20 digits)
+with a filled scroll-right triangle only once content runs past
+the last column; LineIO is a real flat face (9-row entry, 2-wide
+cursor, INS underline, Ans on the result line, 10-significant-
+digit decimal, `1⌐2` exact fraction, 13-cell window with filled
+scroll-left triangle) whose templates linearise (`2^(3`,
+`log(2`, `√(`, small ×10 mark with baseline exponent, small
+`10^(`/`e^(` base, superscript `⁻¹`/`²`, mixed `13/4` answering
+`1⌐3⌐4`); LineIO `/` is plain division (1/2+3 = 7/2) while its
+exponent/radicand boxes capture (2^(3+4 = 128, √(9+7 = 4), and
+`10^` captures in both displays (10^(2+3 = 100000; only `×10^`
+exits on an operator); LineIO arrows do not wrap and ▶ steps
+between template slots; calculus templates show flat with
+commas in LineIO; DEL on a result is eaten; ▲ on a result
+recalls the previous calculation, ▲ while typing is eaten, and
+history recall restores the exact form; SETUP `1:MthIO` opens a
+Display submenu (1:MthIO / 2:LineIO) while `2:LineIO` selects
+directly; SHIFT+fraction after a result no longer panics.
+Manual corpus gained the settled COMP/LineIO cases (833 cases);
+frame corpus stays 842/842 exact. WASM rebuilt under its
+content-hashed name (sha256 b53ef5534244…).
+
+Residuals (settled, not fixed): template-exit cursor/DEL
+semantics after fraction/exponent/root (◀◀ DEL and typing at
+the exit), log-base ▼ argument box cursor, derivative/integral
+tall-template entry and LineIO calculus slot pitch, nth-root
+LineIO glyph, SETUP Display submenu geometry and LineIO landing
+Ans suppression, STO/RCL prompt faces, ENG/DMS/angle small
+diffs, CALC prompt small diffs, empty-argument inline
+`Syntax ERROR`, and every AC-Break-interrupted compute above.

@@ -959,7 +959,7 @@ const CASES: &[(&str, &str, &str)] = &[
     ("exp operator exits", "2 EXP 3 * 4 =", "8000"),
     ("exp divide exits", "1 EXP 2 / 1 0 =", "10"),
     ("exp neg underflow", "1 EXP NEG 9 9 / 1 0 =", "0"),
-    ("ten power plus", "S:log 2 + 3 =", "103"),
+    ("ten power plus", "S:log 2 + 3 =", "100000"),
     ("ncr large", "1 0 0 S:/ 5 0 =", "1.008913445×10^29"),
     ("xroot neg odd", "3 S:pow NEG 8 =", "2"),
     ("xroot neg even error", "2 S:pow NEG 4 =", "Math ERROR"),
@@ -1077,6 +1077,22 @@ const CASES: &[(&str, &str, &str)] = &[
     ("stat distr Q small trunc", "MODE 3 1 1 = 2 = 3 = AC S:1 5 2 0 . 2 ) =", "0.079259"),
     ("cmplx fix2 result", "MODE 2 3 + 4 ENG = S:MODE 6 2", "3.00+4.00i"),
     ("del on result eaten", "1 + 1 = DEL 5 =", "5"),
+    // COMP+EDITOR parity lane (2027-01-01, black-box ROM):
+    // LineIO `/` is plain division (no denominator capture),
+    // exponent/radicand boxes capture, DEL on a result is
+    // eaten, ▲ on a result recalls the previous calculation.
+    ("lineio fraction no capture", "S:MODE 2 1 frac 2 + 3 =", "7/2"),
+    ("lineio fraction sum", "S:MODE 2 1 frac 2 + 1 frac 3 =", "5/6"),
+    ("lineio exponent captures", "S:MODE 2 2 pow 3 + 4 =", "128"),
+    ("lineio radicand captures", "S:MODE 2 sqrt 9 + 7 =", "4"),
+    ("lineio 10pow captures", "S:MODE 2 S:log 2 + 3 =", "100000"),
+    ("lineio sci exponent exits", "S:MODE 2 1 . 5 EXP 3 + 4 =", "1504"),
+    ("del after result eaten", "1 + 2 = DEL =", "3"),
+    ("history up previous", "1 + 2 = 3 + 4 = up", "3"),
+    ("history exact form", "1 frac 3 = AC up", "1/3"),
+    ("lineio mixed result", "S:MODE 2 1 S:frac 3 frac 4 =", "1 3/4"),
+    ("setup display submenu lineio", "S:MODE 1 2 1 frac 2 =", "1/2"),
+    ("setup display submenu mathio", "S:MODE 1 1 1 frac 2 =", "1/2"),
 ];
 
 /// Known parity gaps not yet in the corpus (see PARITY.md for the
