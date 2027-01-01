@@ -5,7 +5,7 @@
  * through the registry. tools.ts re-exports everything here, so
  * existing callers keep importing from "./tools".
  */
-import { consumeApproval, createApproval } from "./approvals";
+import { canonicalArgs, consumeApproval, createApproval } from "./approvals";
 import { ToolError } from "./errors";
 import { DEFAULT_COHORT } from "../tenant";
 import type { ScopePair } from "../staff-scope";
@@ -102,6 +102,20 @@ export function approvalExcerpt(value: unknown, max = 240): string {
 
 export interface ApprovalSlice { cohortId: string | null; semesterId: string | null }
 
+/**
+ * Fingerprint of the server state the human is approving, folded into
+ * the args hash via `opts.binding`. The args alone do not name that
+ * state — publish_content's args are an id, grade_attempt's are scores
+ * — so without this, state changed between park and spend (a draft
+ * body edited during review, an exam's release policy flipped, a row
+ * retitled) rode the approval unseen. Callers pass the row/body
+ * hashes their summary describes; the spend recomputes and a mismatch
+ * refuses with the approval left unspent for a fresh decision.
+ */
+export function approvalFingerprint(label: string, value: unknown): string {
+  return `${label}:${canonicalArgs(value)}`;
+}
+
 export async function requireHumanApproval(
   ctx: ApprovalGateCtx, toolName: string, args: any, summary: string,
   /** The resolved target slice when the tool knows it (a target row's
@@ -185,8 +199,9 @@ export async function requireHumanApproval(
 
 export async function requireConfirmation(
   ctx: ApprovalGateCtx, toolName: string, id: string, args: any, summary: string, target?: ApprovalSlice,
+  opts?: { binding?: string },
 ): Promise<void> {
   void id;
-  return requireHumanApproval(ctx, toolName, args, summary, target);
+  return requireHumanApproval(ctx, toolName, args, summary, target, opts);
 }
 

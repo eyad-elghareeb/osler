@@ -171,6 +171,7 @@ import { availableGoogleUsername, googleAccountExists, markEmailVerified, readEm
 import { AccountDeletionRefused, deletionGuardSql, handleMcpRequest, insertUnlessDeleting, listApiTokens, mintApiToken, parseTokenExpiresInDays, revokeApiToken, revokeApiTokens, revokePendingCredentials, touchToken, verifyApiToken, type McpHost } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleConsentInfo, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { handleMcpUploadRequest } from "./mcp/upload-route";
+import { bindingAllowsInstanceRoute } from "./mcp/token-binding";
 import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_TTL_MS, MAX_REALTIME_POKE_FANOUT } from "./realtime-hub";
 import { asTicketSource } from "./support-ticket-sources";
 import { planShed, type ShedCandidate } from "./analytics-shed";
@@ -4261,7 +4262,8 @@ export default {
           return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         }
         const tokenAuth = await verifyApiToken(env, request).catch(() => null);
-        if (tokenAuth && tokenAuth.scope === "admin" && tokenAuth.role === "admin") {
+        if (tokenAuth && tokenAuth.scope === "admin" && tokenAuth.role === "admin"
+          && bindingAllowsInstanceRoute(tokenAuth.binding)) {
           // Least privilege inside the endpoint, too: the runner copies and
           // verifies, so a token may not restore over the live bucket. A
           // restore stays a signed-in admin's deliberate act in the panel.
