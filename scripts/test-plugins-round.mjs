@@ -115,7 +115,7 @@ assert.match(pluginApi, /setPluginSurfaces/);
 assert.match(settings, /localPackage|LocalPackage|drop/i);
 const pomodoroWidget = read("plugins/pomodoro/src/widget.tsx");
 assert.match(pomodoroWidget, /addEventListener\(PLUGINS_CHANGED_EVENT, refresh\)/);
-assert.match(pomodoroWidget, /if \(!install\) \{[\s\S]{0,80}setSettings\(null\);/);
+assert.match(pomodoroWidget, /if \(!install\) \{[\s\S]{0,240}setSettings\(null\);/);
 assert.match(pomodoroWidget, /useEscapeLayer\(expanded/);
 
 console.log("OK  - plugin consent, webhook scoping and AnkiConnect fail-closed guards");
@@ -275,3 +275,22 @@ assert.doesNotMatch(
 assert.match(en, /"plugins\.saving":/);
 assert.match(ar, /"plugins\.saving":/);
 console.log("OK  - plugin toggles/settings optimistic with pending spinner");
+
+// ── Security QC round 2 (2027-01-01) ────────────────────────────────
+// Account binding for device-local plugin state: calculator firmware,
+// Upsilon package and Pomodoro timer/position must not cross accounts
+// on a shared device; legacy unbound records are refused, not claimed.
+const calcLogic = read("plugins/calculator/src/calculator.ts");
+assert.match(calcLogic, /value\.userId !== currentUserId\(\)/);
+assert.match(calcLogic, /value instanceof Uint8Array\) return null/);
+const upsilonLogic = read("plugins/upsilon/src/upsilon.ts");
+assert.match(upsilonLogic, /!record\.userId \|\| record\.userId !== currentUserId\(\)/);
+assert.match(pomodoroWidget, /LEGACY_STATE_KEY.*:\$\{userId\}|`\$\{LEGACY_STATE_KEY\}:\$\{userId\}`/);
+assert.match(pomodoroWidget, /removeLocal\(LEGACY_STATE_KEY\)/);
+assert.doesNotMatch(pomodoroWidget, /readLocal\(STATE_KEY\)|writeLocal\(STATE_KEY/);
+// AnkiConnect: an existing note type is verified by templates + styling,
+// not fields alone (planted-template script must not render exports).
+assert.match(ankiConnect, /"modelTemplates"/);
+assert.match(ankiConnect, /"modelStyling"/);
+assert.match(ankiConnect, /different card templates/);
+console.log("OK  - security QC2: account-bound device state + Anki template verification");

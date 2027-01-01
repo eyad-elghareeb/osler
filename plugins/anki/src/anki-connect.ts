@@ -95,6 +95,35 @@ export async function ensureAnkiModels(models: { mcq: AnkiModelDef; written: Ank
           `The "${def.name}" note type in Anki has different fields than Osler expects. Rename or fix it in Anki, then try again.`,
         );
       }
+      // Fields alone do not prove the note type is Osler's: a shared
+      // deck can plant an "Osler MCQ" type with the same fields and a
+      // card template carrying script, which would then render (and
+      // could exfiltrate) every exported paid card. Verify templates
+      // and styling too, and refuse — never overwrite — on any drift.
+      const normalize = (value: unknown) =>
+        typeof value === "string" ? value.replace(/\r\n/g, "\n").trim() : "";
+      const templatesResult = await ankiInvoke<Record<string, { Front?: unknown; Back?: unknown }>>(
+        "modelTemplates", { modelName: def.name },
+      );
+      const actualTemplates = templatesResult && typeof templatesResult === "object"
+        ? Object.entries(templatesResult)
+        : [];
+      const templatesSame = actualTemplates.length === def.templates.length
+        && def.templates.every((t) => {
+          const actual = actualTemplates.find(([name]) => name === t.name)?.[1];
+          return !!actual
+            && normalize(actual.Front) === normalize(t.qfmt)
+            && normalize(actual.Back) === normalize(t.afmt);
+        });
+      const stylingResult = await ankiInvoke<{ css?: unknown }>(
+        "modelStyling", { modelName: def.name },
+      );
+      const cssSame = normalize(stylingResult?.css) === normalize(def.css);
+      if (!templatesSame || !cssSame) {
+        throw new AnkiConnectError(
+          `The "${def.name}" note type in Anki has different card templates than Osler expects. Rename or fix it in Anki, then try again.`,
+        );
+      }
       continue;
     }
     await ankiInvoke("createModel", {

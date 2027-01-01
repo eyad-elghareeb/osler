@@ -225,7 +225,9 @@ export async function loadSimulatorPackage(): Promise<SimulatorPackage | null> {
       "readonly",
     );
     if (!record || typeof record.epsilon !== "string") return null;
-    if (record.userId && record.userId !== currentUserId()) return null;
+    // Unbound (legacy / stored signed-out) records prove no owner, so
+    // they are not handed to the signed-in account either.
+    if (!record.userId || record.userId !== currentUserId()) return null;
     // Legacy records also carried the student's background.jpg; the
     // shell is Osler's now, so hand back only the simulator itself.
     return { fileName: record.fileName, epsilon: record.epsilon, storedAt: record.storedAt };

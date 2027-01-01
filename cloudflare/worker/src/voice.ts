@@ -550,7 +550,7 @@ async function legacyGeminiKey(env: { DB: D1Database; GEMINI_ENCRYPTION_KEY?: st
   }
   if (!row?.gemini_api_key) return null;
   try {
-    return (await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY)) || null;
+    return (await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY, "gemini-api-key")) || null;
   } catch {
     return null;
   }

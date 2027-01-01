@@ -167,6 +167,21 @@ for (const file of ["src/components/osler/notes-studio.tsx", "src/components/osl
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 eq(pkg.dependencies["@excalidraw/excalidraw"], "0.18.1", "exact version pin");
 
+// Quota index counts both generations: chunkBytes survives parsing,
+// junk entries are dropped, and data.ts totals the retained union.
+const metaWithSizes = S.parseSceneMeta({
+  v: 1, gen: 2, chunks: ["a".repeat(16)], hash: "b".repeat(16), elements: 1,
+  bytes: 100, viewBackgroundColor: "#fff", updatedAt: 1,
+  chunkBytes: { ["a".repeat(16)]: 40, ["c".repeat(16)]: 55, nope: 9, ["d".repeat(16)]: -1 },
+  prev: { gen: 1, chunks: ["c".repeat(16)], hash: "e".repeat(16), elements: 1, viewBackgroundColor: "#fff" },
+});
+eq(metaWithSizes.chunkBytes["a".repeat(16)], 40, "chunkBytes current kept");
+eq(metaWithSizes.chunkBytes["c".repeat(16)], 55, "chunkBytes prev kept");
+eq(metaWithSizes.chunkBytes.nope, undefined, "chunkBytes junk hash dropped");
+eq(metaWithSizes.chunkBytes["d".repeat(16)], undefined, "chunkBytes negative dropped");
+ok(readFileSync("plugins/excalidraw/src/data.ts", "utf8").includes("meta.chunkBytes = Object.fromEntries(retained)"),
+  "save totals retained union into quota index");
+
 if (failures.length) {
   console.error(`FAIL test-excalidraw-scene (${failures.length}):\n- ${failures.join("\n- ")}`);
   process.exit(1);
