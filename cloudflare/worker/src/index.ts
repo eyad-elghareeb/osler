@@ -1100,11 +1100,7 @@ async function rotateViaRefreshToken(refreshToken: string, env: Env, userAgent?:
   if ((spent.meta?.changes ?? 0) === 0) return null;
   try {
     const issued = await issueSessionWithRefresh(userFields as unknown as UserRow, env, userAgent, familyId);
-    // The device's socket was keyed by the session this token was minted
-    // alongside; move it to the replacement or the new session's logout and
-    // single-device revocation would miss it.
     const issuedClaims = JSON.parse(decoder.decode(unb64url(issued.token.split(".")[0]))) as { sid?: string };
-    await reassignRealtimeSocketsNow(env, (userFields as unknown as UserRow).id, tokenSessionId, issuedClaims.sid, issued.expiresAt);
     // Rotation ends the predecessor access session too: left live it
     // answered for its full 7-day TTL, and signing the replacement
     // device out (which kills the descendant refresh token) still
@@ -1116,6 +1112,10 @@ async function rotateViaRefreshToken(refreshToken: string, env: Env, userAgent?:
         .bind(now(), tokenSessionId).run()
         .catch((error) => console.error("predecessor session revoke failed:", error));
     }
+    // The device's socket was keyed by the session this token was minted
+    // alongside; move it to the replacement or the new session's logout and
+    // single-device revocation would miss it.
+    await reassignRealtimeSocketsNow(env, (userFields as unknown as UserRow).id, tokenSessionId, issuedClaims.sid, issued.expiresAt);
     return issued;
   } catch (err) {
     if (err instanceof SessionScopeRefused) return null;
@@ -4796,7 +4796,6 @@ export default {
         // by the pre-change session and must follow, or the new session's
         // logout would leave it receiving pokes.
         const reissuedClaims = JSON.parse(decoder.decode(unb64url(reissued.token.split(".")[0]))) as { sid?: string };
-        await reassignRealtimeSocketsNow(env, session.user.id, session.sessionId, reissuedClaims.sid, reissued.expiresAt);
         // The pre-change session itself ends now that its replacement
         // exists (kept until here so a failed reissue still leaves
         // this device signed in): left live, the old bearer answered
@@ -4806,6 +4805,7 @@ export default {
             .bind(now(), session.sessionId).run()
             .catch((error) => console.error("predecessor session revoke failed:", error));
         }
+        await reassignRealtimeSocketsNow(env, session.user.id, session.sessionId, reissuedClaims.sid, reissued.expiresAt);
         return json(reissued, 200, origin, log);
       }
       if (request.method === "GET" && url.pathname === "/v1/account/export") {
