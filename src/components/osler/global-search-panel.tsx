@@ -39,6 +39,8 @@ import {
   searchAll,
   groupResults,
   localiseResultTitle,
+  localiseResultSubtitle,
+  localiseResultMeta,
   filterByView,
   SEARCH_GROUP_LABEL_KEY,
   type SearchResult,
@@ -580,6 +582,8 @@ export function GlobalSearchPanel({
                   {recent.filter((r) => r.kind !== "mycontent"
                         || pluginSurfaces.enabledPluginIds?.includes("osler.my-content")).map((r, i) => {
                     const Icon = KIND_ICON[r.kind] ?? SearchIcon;
+                    const subtitle = localiseResultSubtitle(r, t);
+                    const meta = localiseResultMeta(r, t, lang);
                     return (
                       <div
                         key={r.id}
@@ -606,9 +610,9 @@ export function GlobalSearchPanel({
                         </span>
                         <div className="flex-1 min-w-0">
                           <div className="text-sm font-medium truncate">{localiseResultTitle(r, t, lang)}</div>
-                          {(r.subtitle || r.meta) && (
+                          {(subtitle || meta) && (
                             <div className="text-xs text-muted-foreground truncate">
-                              {[r.subtitle, r.meta].filter(Boolean).join(" · ")}
+                              {[subtitle, meta].filter(Boolean).join(" · ")}
                             </div>
                           )}
                         </div>
@@ -724,6 +728,8 @@ export function GlobalSearchPanel({
                         const idx = runningIdx;
                         const isActive = idx === activeIdx;
                         const title = localiseResultTitle(r, t, lang);
+                        const subtitle = localiseResultSubtitle(r, t);
+                        const meta = localiseResultMeta(r, t, lang);
                         return (
                           <div
                             key={r.id}
@@ -752,7 +758,7 @@ export function GlobalSearchPanel({
                             </span>
                             <div className="flex-1 min-w-0">
                               <div className="text-sm font-medium truncate">{title}</div>
-                              {(r.subtitle || r.meta || r.qid || r.ticketNo) && (
+                              {(subtitle || meta || r.qid || r.ticketNo) && (
                                 <div className="text-xs text-muted-foreground truncate">
                                   {[
                                     // The number is always beside its word: a
@@ -761,8 +767,8 @@ export function GlobalSearchPanel({
                                     // the number is there to rule out.
                                     r.qid ? t("qid.question", { n: r.qid }) : null,
                                     r.ticketNo ? t("qid.ticket", { n: r.ticketNo }) : null,
-                                    r.subtitle,
-                                    r.meta,
+                                    subtitle,
+                                    meta,
                                   ].filter(Boolean).join(" · ")}
                                 </div>
                               )}

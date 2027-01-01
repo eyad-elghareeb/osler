@@ -51,10 +51,29 @@ export interface SearchResult {
   id: string;
   /** Primary title shown in the result row. */
   title: string;
+  /**
+   * i18n key for a title that is UI copy, not content ("Untitled note").
+   * The index is built once and cached language-agnostically, so baking
+   * the English string in at build time showed it in the Arabic UI too;
+   * `localiseResultTitle` resolves the key at render instead. `title`
+   * keeps the English fallback for consumers that do not localise.
+   */
+  titleKey?: StringKey;
   /** Secondary line (subtitle / specialty / description). */
   subtitle?: string;
+  /** i18n key appended to `subtitle` at render (e.g. the Drawing badge). */
+  subtitleKey?: StringKey;
   /** A short optional tag like "Cardiology · 5 min read". */
   meta?: string;
+  /**
+   * Pack rows: the engine and item count behind the meta line, resolved
+   * at render by `localiseResultMeta` so the count pluralises in the UI
+   * language instead of shipping a baked "15 items" into Arabic rows.
+   */
+  engine?: EngineType;
+  itemCount?: number;
+  /** Article rows: reading time, appended to `meta` at render. */
+  readTimeMin?: number;
   /** Payload used by the consumer to dispatch navigation. */
   payload:
     | { type: "question"; packUid: string; itemId: string | null; itemIndex: number | null; qid?: string }
@@ -274,9 +293,10 @@ async function buildIndex(): Promise<SearchResult[]> {
 }
 
 function articleResult(a: ArticleMeta): SearchResult {
-  const meta = [a.specialty, a.system, a.readTimeMin ? `${a.readTimeMin} min` : ""]
-    .filter(Boolean)
-    .join(" · ");
+  // Specialty/system are content strings; the reading time is UI copy and
+  // rides as a number so `localiseResultMeta` can say it in either language
+  // instead of a baked "5 min" in an Arabic row.
+  const meta = [a.specialty, a.system].filter(Boolean).join(" · ") || undefined;
   const isPdf = a.contentType === "pdf" || /\.pdf$/i.test(a.file);
   return {
     kind: isPdf ? "pdf" : "article",
@@ -284,6 +304,7 @@ function articleResult(a: ArticleMeta): SearchResult {
     title: a.title,
     subtitle: a.specialty,
     meta,
+    readTimeMin: a.readTimeMin,
     payload: { type: "article", file: a.file },
     _haystack: `${a.title} ${a.specialty ?? ""} ${a.system ?? ""} ${(a.tags ?? []).join(" ")} ${isPdf ? "pdf" : "article"}`.toLowerCase(),
   };
@@ -303,15 +324,21 @@ function packResult(node: ContentTreeNode): SearchResult | null {  const engine 
           engine === "video" ? "video" : "qbank",
     id: `pack:${node.uid}`,
     title: node.title,
-    subtitle: node.description ?? meta?.label,
-    meta: `${meta?.singular ?? engine} · ${itemCount} item${itemCount === 1 ? "" : "s"}`,
+    // No engine-label fallback here: the meta line already names the
+    // engine, and the fallback duplicated it ("Quiz · Quiz · 15 items").
+    subtitle: node.description,
+    engine,
+    itemCount,
     payload: { type: "pack", uid: node.uid, engine },
-    _haystack: `${node.title} ${node.description ?? ""} ${(node.tags ?? []).join(" ")} ${meta?.label ?? ""} ${engine} pack`.toLowerCase(),
+    // The uid words stay in the haystack because the display title may be
+    // the pack's authored meta title (an Arabic pack titled in Arabic):
+    // a student typing the folder's English name must still find it.
+    _haystack: `${node.title} ${node.uid.replace(/-/g, " ")} ${node.description ?? ""} ${(node.tags ?? []).join(" ")} ${meta?.label ?? ""} ${meta?.singular ?? ""} ${engine} pack`.toLowerCase(),
   };
 }
 
 /** Body text flattened to a short plain-text preview for the subtitle row
- *  and the haystack (notes pages themselves may carry markdown/images). */
+ *  (notes pages themselves may carry markdown/images). */
 function notePreview(body: string): string {
   return body
     .replace(/^[ \t]*>[ \t]*\[![a-z-]+\][+-]?\s*/gim, "")
@@ -321,22 +348,50 @@ function notePreview(body: string): string {
     .slice(0, 120);
 }
 
+/**
+ * How much of a note body the haystack carries. The whole body, not
+ * the 120-character preview: a word deep in a note must find it, the
+ * same rule the student's own-content rows already follow. The cap
+ * exists because the index and each row's folded form live in memory
+ * for the session and every keystroke scans the haystack - a pasted
+ * textbook chapter (or an inline base64 image, stripped below) must
+ * not tax every search on a low-end phone. 20k characters is roughly
+ * 3,000 words, far past a study note.
+ */
+const NOTE_BODY_HAYSTACK_CAP = 20_000;
+
+function noteBodyText(body: string): string {
+  return body
+    // Inline images arrive as data URIs: kilobytes of base64 with no
+    // searchable word in them. Keep the alt text, drop the payload.
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, " $1 ")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, " $1 ")
+    .replace(/data:image\/[a-z+]+;base64,[a-z0-9+/=]+/gi, " ")
+    .replace(/^[ \t]*>[ \t]*\[![a-z-]+\][+-]?\s*/gim, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, NOTE_BODY_HAYSTACK_CAP);
+}
+
 function noteResult(n: NoteRecord, folderName?: string): SearchResult {
   const isDrawing = n.kind === "drawing";
   const preview = isDrawing ? "" : notePreview(n.body || "");
   const tags = (n.tags ?? []).join(" ");
+  const untitled = !n.title && !preview;
   return {
     kind: "note",
     id: `note:${n.id}`,
     title: n.title || preview || (isDrawing ? "Untitled drawing" : "Untitled note"),
+    // The untitled label is UI copy, resolved in the UI language at render;
+    // the English `title` above is only the fallback for other consumers.
+    titleKey: untitled ? (isDrawing ? "drawing.untitled" : "qbank.notes.card.untitled") : undefined,
     // In-drawing text is not indexed (the scene lives in plugin.data);
     // title/tags/folder find the page, and the subtitle says what it is.
-    subtitle: isDrawing
-      ? (folderName ? `${folderName} · Drawing` : "Drawing")
-      : folderName ?? preview,
+    subtitle: isDrawing ? folderName : folderName ?? preview,
+    subtitleKey: isDrawing ? "drawing.badge" : undefined,
     meta: preview && folderName ? preview : undefined,
     payload: { type: "note", id: n.id },
-    _haystack: `${n.title} ${preview} ${tags} ${folderName ?? ""} note${isDrawing ? " drawing excalidraw sketch رسم" : ""}`.toLowerCase(),
+    _haystack: `${n.title} ${isDrawing ? "" : noteBodyText(n.body || "")} ${tags} ${folderName ?? ""} note${isDrawing ? " drawing excalidraw sketch رسم" : ""}${untitled ? " untitled بدون عنوان" : ""}`.toLowerCase(),
   };
 }
 
@@ -633,6 +688,7 @@ export function localiseResultTitle(
   t: (key: StringKey) => string,
   lang: UiLang,
 ): string {
+  if (r.titleKey) return t(r.titleKey);
   if (r.kind === "nav") {
     const item = NAV_CATALOG.find((n) => n.view === r.id.slice(4));
     return item ? t(item.labelKey) : r.title;
@@ -643,4 +699,41 @@ export function localiseResultTitle(
   }
   // Articles / packs / videos have natural-language titles already.
   return r.title;
+}
+
+/** Subtitle with its UI-copy segment (the Drawing badge) in the UI language. */
+export function localiseResultSubtitle(
+  r: SearchResult,
+  t: (key: StringKey) => string,
+): string | undefined {
+  const parts = [r.subtitle, r.subtitleKey ? t(r.subtitleKey) : undefined].filter(Boolean);
+  return parts.length ? parts.join(" · ") : undefined;
+}
+
+/**
+ * Meta line in the UI language. Pack rows name their engine and pluralise
+ * the item count by the language's own rules - Arabic needs four forms
+ * (عنصر واحد / عنصران / ٣ عناصر / ١١ عنصر), so one baked "{n} items"
+ * string was wrong in both languages at some count. Article rows append
+ * the reading time the same way.
+ */
+export function localiseResultMeta(
+  r: SearchResult,
+  t: (key: StringKey, params?: Record<string, string | number>) => string,
+  lang: UiLang,
+): string | undefined {
+  if (r.engine && typeof r.itemCount === "number") {
+    const category = new Intl.PluralRules(lang).select(r.itemCount);
+    const key = {
+      one: "search.countItemsOne",
+      two: "search.countItemsTwo",
+      few: "search.countItemsFew",
+    }[category as "one" | "two" | "few"] ?? "search.countItemsOther";
+    return `${t(`engine.${r.engine}` as StringKey)} · ${t(key as StringKey, { n: r.itemCount })}`;
+  }
+  const parts = [
+    r.meta,
+    r.readTimeMin ? t("library.readTimeShort", { n: r.readTimeMin }) : undefined,
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : undefined;
 }

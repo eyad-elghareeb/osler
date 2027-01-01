@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Sample packs repaired, search rows speak the UI language
+
+The two sample quiz packs now carry a meta block — the Arabic pack
+declares `lang: ar`, so it renders right-to-left with an Arabic title
+and description instead of its English folder name. The beta-blocker
+question no longer keys atenolol beside two other beta-1-selective
+agents, correct answers are spread across option positions instead of
+clustering at one index, the Arabic typos are fixed, and explanations
+say why the closest wrong answer is wrong. A new
+`audit:content-quality` gate in the prebuild chain checks every
+shipped pack for meta completeness, duplicate stems, answer-position
+skew, empty explanations and invalid difficulty, with the 28 legacy
+packs that predate the meta rule ratcheted in a baseline that can only
+shrink.
+
+Global search rows no longer bake English into the cached index: the
+pack meta line ("15 items"), "Untitled note/drawing", the Drawing
+badge and article reading times resolve in the UI language at render,
+with item counts pluralised by the language's own rules. Notes are
+indexed by their full body (capped at 20k characters) instead of the
+120-character preview, so a word deep in a note finds it. Pack titles
+in manifests now prefer the pack's authored `meta.title` over the
+folder name in both the local generator and the Worker, so
+Arabic-titled packs display in Arabic; searching the English folder
+name still finds them.
+
 ### Metadata text gets its own 11px step
 
 Badges, timestamps and helper text now render at 11px (`text-2xs`),
