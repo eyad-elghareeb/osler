@@ -15,8 +15,9 @@ import { Card } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { useOslerRouter } from "@/lib/osler/navigation";
-import { readPluginProgress } from "@plugins/_host/api";
-import { localizedText, runSurfaceAction } from "@plugins/_host/surfaces";
+import { ACCOUNT_SCOPE_EVENT, readPluginProgress } from "@plugins/_host/api";
+import { currentCloudUserId } from "@/lib/osler/cloud/session-store";
+import { localizedText, runSurfaceAction, surfaceActionHost } from "@plugins/_host/surfaces";
 import type { PluginAction, PluginDashboardCard } from "@plugins/_host/types";
 
 export function PluginDashboardCardView({
@@ -33,27 +34,33 @@ export function PluginDashboardCardView({
   const [busy, setBusy] = React.useState(false);
   const [confirming, setConfirming] = React.useState(false);
 
+  const [accountId, setAccountId] = React.useState<string | null>(() => currentCloudUserId());
+  React.useEffect(() => {
+    const onAccountScope = () => {
+      // The previous student's totals (and any open confirm) go now.
+      setSummary(null);
+      setConfirming(false);
+      setAccountId(currentCloudUserId());
+    };
+    window.addEventListener(ACCOUNT_SCOPE_EVENT, onAccountScope);
+    return () => window.removeEventListener(ACCOUNT_SCOPE_EVENT, onAccountScope);
+  }, []);
   React.useEffect(() => {
     if (card.source !== "progress-summary" || !card.pluginId) return;
     let alive = true;
+    setSummary(null);
     void readPluginProgress(card.pluginId)
       .then((result) => {
-        if (alive) setSummary(t("plugins.progressSummary", { ...result.summary }));
+        if (alive && currentCloudUserId() === accountId) {
+          setSummary(t("plugins.progressSummary", { ...result.summary }));
+        }
       })
       .catch(() => { if (alive) setSummary(null); });
     return () => { alive = false; };
-  }, [card.source, card.pluginId, t]);
+  }, [card.source, card.pluginId, t, accountId]);
 
   const needsConfirm = !!action && action.kind !== "widget" && action.kind !== "page" && action.kind !== "anki-export";
-  const actionHost = (() => {
-    if (action?.kind === "link" && action.target) {
-      try { return new URL(action.target).host; } catch { return null; }
-    }
-    if (action?.kind === "webhook" && action.networkDomains?.length) {
-      return action.networkDomains.join(", ");
-    }
-    return null;
-  })();
+  const actionHost = surfaceActionHost(action) ?? null;
   const run = async (confirmed = false) => {
     if (!card.pluginId || !card.actionId) return;
     // Destructive/progress/link/webhook actions get an explicit

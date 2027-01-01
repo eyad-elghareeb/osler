@@ -89,6 +89,7 @@ const {
   saveCloudSession,
   readStoredCloudSession,
   readCloudSession,
+  currentCloudUserId,
   readRefreshToken,
   clearCloudSession,
   subscribeSessionChanges,
@@ -237,6 +238,23 @@ check("an expired access session is not returned", readCloudSession() === null);
 reset();
 sessionStorage.setItem(SESSION_KEY, JSON.stringify(session()));
 check("a live access session is returned", readCloudSession()?.token === "access-token-1");
+
+// currentCloudUserId: the account-binding door for plugin persistence.
+// It reads the per-tab sessionStorage session — a localStorage copy of
+// the same key (the removed legacy mirror) must never name the account
+// when a refresh token exists, and expiry reads as signed out.
+console.log("currentCloudUserId");
+reset();
+check("signed out reads as null", currentCloudUserId() === null);
+sessionStorage.setItem(SESSION_KEY, JSON.stringify(session()));
+check("live session names its account", currentCloudUserId() === "u1");
+reset();
+localStorage.setItem(SESSION_KEY, JSON.stringify(session()));
+localStorage.setItem(REFRESH_KEY, JSON.stringify({ token: "r".repeat(40), expiresAt: Date.now() + 1e6 }));
+check("localStorage mirror alone does not name an account", currentCloudUserId() === null);
+reset();
+sessionStorage.setItem(SESSION_KEY, JSON.stringify(session({ expiresAt: Date.now() - 1 })));
+check("expired session reads as signed out", currentCloudUserId() === null);
 check("account scope set on read", dispatched.includes("osler-account-scope-changed"), JSON.stringify(dispatched));
 
 // ─── rotation epoch and abort ───────────────────────────────────────────────

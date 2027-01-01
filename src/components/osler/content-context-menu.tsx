@@ -49,7 +49,7 @@ import { findNodeByUid, flattenTree, getCachedCategoryTree, loadCategoryTree, no
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { getPaidState, usePaidProtection } from "@/lib/osler/paid-protection";
-import { localizedText, runSurfaceAction, usePluginSurfaces } from "@plugins/_host/surfaces";
+import { localizedText, runSurfaceAction, surfaceActionHost, usePluginSurfaces } from "@plugins/_host/surfaces";
 import { useOslerRouter } from "@/lib/osler/navigation";
 
 /** Keeps the native menu alive for editing surfaces and explicit opt-outs. */
@@ -484,15 +484,8 @@ export function ContentContextMenu() {
     }
     return picked;
   })();
-  const pluginActionHost = (action: (typeof pluginItems)[number]): string | null => {
-    if (action.kind === "link" && action.target) {
-      try { return new URL(action.target).host; } catch { return null; }
-    }
-    if (action.kind === "webhook" || action.target === "google-translate") {
-      return action.networkDomains?.length ? action.networkDomains.join(", ") : null;
-    }
-    return null;
-  };
+  const pluginActionHost = (action: (typeof pluginItems)[number]): string | null =>
+    surfaceActionHost(action) ?? null;
   const runPluginItem = (action: (typeof pluginItems)[number], confirmed = false) => {
     const selection = selectionTextRef.current.trim();
     const key = `${action.pluginId}:${action.id}`;

@@ -21,7 +21,7 @@
 import {
   inflateZipEntryCapped, isSafePackagePath, parseZipCentralDirectory,
 } from "@plugins/_host/local-package";
-import { readLocal } from "@/lib/osler/local";
+import { currentCloudUserId } from "@/lib/osler/cloud/session-store";
 import { UPSILON_LEGEND_FONT_CSS } from "@plugins/upsilon/src/font";
 
 export const UPSILON_PLUGIN_ID = "osler.upsilon";
@@ -167,17 +167,6 @@ export async function inspectSimulatorZip(file: File): Promise<SimulatorVerdict>
 
 /* ── Browser-only storage, bound to the signed-in account ─────────── */
 
-function currentUserId(): string | null {
-  try {
-    const raw = readLocal("osler-cloud-session-v1");
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { user?: { id?: string } };
-    return parsed.user?.id ?? null;
-  } catch {
-    return null;
-  }
-}
-
 interface StoredPackage extends SimulatorPackage {
   userId: string | null;
 }
@@ -206,7 +195,7 @@ function idb<T>(run: (store: IDBObjectStore) => IDBRequest<T>, mode: IDBTransact
 
 export async function storeSimulatorPackage(pkg: SimulatorPackage): Promise<boolean> {
   try {
-    const record: StoredPackage = { ...pkg, userId: currentUserId() };
+    const record: StoredPackage = { ...pkg, userId: currentCloudUserId() };
     await idb((store) => store.put(record, "current"), "readwrite");
     return true;
   } catch {
@@ -227,7 +216,7 @@ export async function loadSimulatorPackage(): Promise<SimulatorPackage | null> {
     if (!record || typeof record.epsilon !== "string") return null;
     // Unbound (legacy / stored signed-out) records prove no owner, so
     // they are not handed to the signed-in account either.
-    if (!record.userId || record.userId !== currentUserId()) return null;
+    if (!record.userId || record.userId !== currentCloudUserId()) return null;
     // Legacy records also carried the student's background.jpg; the
     // shell is Osler's now, so hand back only the simulator itself.
     return { fileName: record.fileName, epsilon: record.epsilon, storedAt: record.storedAt };

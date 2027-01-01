@@ -81,7 +81,8 @@ import {
   useDragPressGate,
   type SortMode,
 } from "./notes/shared";
-import { getPluginsState, PLUGINS_CHANGED_EVENT } from "@plugins/_host/api";
+import { ACCOUNT_SCOPE_EVENT, getPluginsState, PLUGINS_CHANGED_EVENT } from "@plugins/_host/api";
+import { currentCloudUserId } from "@/lib/osler/cloud/session-store";
 import { EXCALIDRAW_PLUGIN_ID, quotaState } from "@plugins/excalidraw/src/scene";
 import { sceneIndexTotalBytes } from "@plugins/excalidraw/src/data";
 import { CalculatorNotesButton } from "@plugins/calculator/src/widget";
@@ -258,9 +259,10 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   React.useEffect(() => {
     let cancelled = false;
     const refreshGate = () => {
+      const accountId = currentCloudUserId();
       getPluginsState()
         .then((state) => {
-          if (cancelled) return;
+          if (cancelled || currentCloudUserId() !== accountId) return;
           if (!state.enabled) { setDrawingGate("admin-off"); return; }
           const install = state.installs.find((i) =>
             i.pluginId === EXCALIDRAW_PLUGIN_ID
@@ -271,11 +273,19 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
         })
         .catch(() => { if (!cancelled) setDrawingGate("unknown"); });
     };
+    const onAccountScope = () => {
+      // Unknown until the new account's install state lands: the
+      // previous student's drawing gate must not carry over.
+      setDrawingGate("unknown");
+      refreshGate();
+    };
     refreshGate();
     window.addEventListener(PLUGINS_CHANGED_EVENT, refreshGate);
+    window.addEventListener(ACCOUNT_SCOPE_EVENT, onAccountScope);
     return () => {
       cancelled = true;
       window.removeEventListener(PLUGINS_CHANGED_EVENT, refreshGate);
+      window.removeEventListener(ACCOUNT_SCOPE_EVENT, onAccountScope);
     };
   }, []);
   const drawingEnabled = drawingGate === "enabled";

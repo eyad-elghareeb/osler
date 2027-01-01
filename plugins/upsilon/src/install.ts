@@ -12,7 +12,8 @@
  */
 
 import * as React from "react";
-import { getPluginsState, PLUGINS_CHANGED_EVENT } from "@plugins/_host/api";
+import { ACCOUNT_SCOPE_EVENT, getPluginsState, PLUGINS_CHANGED_EVENT } from "@plugins/_host/api";
+import { currentCloudUserId } from "@/lib/osler/cloud/session-store";
 import { readLocal, removeLocal, writeLocal } from "@/lib/osler/local";
 import {
   UPSILON_PLUGIN_ID, upsilonSettings, type UpsilonSettings,
@@ -25,20 +26,9 @@ export interface UpsilonInstall {
   settings: UpsilonSettings;
 }
 
-function currentUserId(): string | null {
-  try {
-    const raw = readLocal("osler-cloud-session-v1");
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { user?: { id?: string } };
-    return parsed.user?.id ?? null;
-  } catch {
-    return null;
-  }
-}
-
 function readSnapshot(): UpsilonInstall | null {
   try {
-    const userId = currentUserId();
+    const userId = currentCloudUserId();
     if (!userId) return null;
     const raw = readLocal(SNAPSHOT_KEY);
     if (!raw) return null;
@@ -56,11 +46,17 @@ function readSnapshot(): UpsilonInstall | null {
 }
 
 let sharedRead: Promise<UpsilonInstall | null> | null = null;
+let readSeq = 0;
 
 function readInstall(): Promise<UpsilonInstall | null> {
   if (sharedRead) return sharedRead;
+  const seq = ++readSeq;
+  const accountId = currentCloudUserId();
   sharedRead = getPluginsState()
     .then((plugins) => {
+      // The account changed under this read: its result (and any
+      // snapshot write) belongs to the previous student.
+      if (seq !== readSeq || currentCloudUserId() !== accountId) return null;
       const found = plugins.installs.find(
         (i) => i.pluginId === UPSILON_PLUGIN_ID && i.effectiveEnabled,
       );
@@ -69,7 +65,7 @@ function readInstall(): Promise<UpsilonInstall | null> {
         return null;
       }
       const settings = upsilonSettings(found.settings);
-      const userId = currentUserId();
+      const userId = accountId;
       if (userId) {
         writeLocal(SNAPSHOT_KEY, JSON.stringify({
           userId,
@@ -79,11 +75,20 @@ function readInstall(): Promise<UpsilonInstall | null> {
       }
       return { settings };
     })
-    .catch(() => readSnapshot())
+    .catch(() => (currentCloudUserId() === accountId ? readSnapshot() : null))
     .finally(() => {
       sharedRead = null;
     });
   return sharedRead;
+}
+
+// Account switch (cross-tab included): an in-flight read for the
+// previous student must never repopulate the gate.
+if (typeof window !== "undefined") {
+  window.addEventListener(ACCOUNT_SCOPE_EVENT, () => {
+    readSeq += 1;
+    sharedRead = null;
+  });
 }
 
 export function useUpsilonInstall(): UpsilonInstall | null {
@@ -96,11 +101,17 @@ export function useUpsilonInstall(): UpsilonInstall | null {
         if (!cancelled) setInstall(next);
       });
     };
+    const onAccountScope = () => {
+      if (!cancelled) setInstall(null);
+      refresh();
+    };
     refresh();
     window.addEventListener(PLUGINS_CHANGED_EVENT, refresh);
+    window.addEventListener(ACCOUNT_SCOPE_EVENT, onAccountScope);
     return () => {
       cancelled = true;
       window.removeEventListener(PLUGINS_CHANGED_EVENT, refresh);
+      window.removeEventListener(ACCOUNT_SCOPE_EVENT, onAccountScope);
     };
   }, []);
 

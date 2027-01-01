@@ -19,6 +19,12 @@ export function getPluginsState(): Promise<PluginsState> {
  *  disabling/uninstalling removes it, in the same session. */
 export const PLUGINS_CHANGED_EVENT = "osler-plugins-changed";
 
+/** Fired (by the storage layer) whenever the signed-in account behind
+ *  this tab changes — cross-tab login/logout included. Every plugin
+ *  gate/surface must drop the previous account's state and re-read:
+ *  installs, settings and webhook secrets are per-account. */
+export const ACCOUNT_SCOPE_EVENT = "osler-account-scope-changed";
+
 /** Ask a host widget (detail: its target id, e.g. "pomodoro") to open. */
 export const HOST_WIDGET_OPEN_EVENT = "osler-host-widget-open";
 
