@@ -699,8 +699,14 @@ Rules:
   capped; delete what you no longer need. The body tools keep their own
   2 MB cap, and staging never widens a limit.
 - **Authoring-only.** A student token cannot stage files (403).
-- **Same auth.** The bearer token that talks to `/v1/mcp` is the one that
-  talks to `/v1/mcp/upload`.
+- **Same auth, same gates.** The bearer token that talks to `/v1/mcp` is the one that
+  talks to `/v1/mcp/upload`, and the route carries the upload tools' gates:
+  a token bound to a batch/semester or to permission groups without the
+  tool's group (`content` to stage/delete, `read` to list) refuses here
+  exactly as over RPC. `DELETE /v1/mcp/upload/<id>` parks for human
+  approval like `delete_upload` — the 403 carries the `approvalId`, a
+  human approves in Settings → AI Agents, and the re-call spends it as
+  `DELETE /v1/mcp/upload/<id>?approvalId=<id>`.
 
 ## Content standards (defaults the server instructs every agent to follow)
 

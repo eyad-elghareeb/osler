@@ -243,7 +243,7 @@ describe("the upload route", () => {
       _scopes: scope === "student" ? null : "content_admin",
       sync_shard: null,
     };
-    const db = { prepare: () => ({ bind: () => ({ first: async () => tokenRow }) }) } as unknown as McpCtx["env"]["DB"];
+    const db = { prepare: () => ({ bind: () => ({ first: async () => tokenRow, run: async () => ({ meta: { changes: 1 } }) }), run: async () => ({ meta: { changes: 1 } }) }) } as unknown as McpCtx["env"]["DB"];
     const bucket = {
       put: async (key: string, value: any) => void stored.set(key, typeof value === "string" ? encoder.encode(value) : value),
       get: async (key: string) => (stored.has(key) ? { text: async () => new TextDecoder().decode(stored.get(key)!), arrayBuffer: async () => stored.get(key)!.buffer } : null),
@@ -277,7 +277,13 @@ describe("the upload route", () => {
     const listed = await handleMcpUploadRequest(new Request("https://host/v1/mcp/upload", { headers: auth }), env, "https://host", log, "1.2.3.4", deps);
     expect((await listed.json() as any).count).toBe(1);
 
-    const deleted = await handleMcpUploadRequest(new Request(`https://host/v1/mcp/upload/${staged.uploadId}`, { method: "DELETE", headers: auth }), env, "https://host", log, "1.2.3.4", deps);
+    // DELETE is delete_upload's twin: it parks for human approval
+    // first (403 + approvalId, nothing removed), then spends it.
+    const parked = await handleMcpUploadRequest(new Request(`https://host/v1/mcp/upload/${staged.uploadId}`, { method: "DELETE", headers: auth }), env, "https://host", log, "1.2.3.4", deps);
+    expect(parked.status).toBe(403);
+    const { approvalId } = await parked.json() as any;
+    expect(approvalId).toBeTypeOf("string");
+    const deleted = await handleMcpUploadRequest(new Request(`https://host/v1/mcp/upload/${staged.uploadId}?approvalId=${approvalId}`, { method: "DELETE", headers: auth }), env, "https://host", log, "1.2.3.4", deps);
     expect(deleted.status).toBe(200);
     const after = await handleMcpUploadRequest(new Request("https://host/v1/mcp/upload", { headers: auth }), env, "https://host", log, "1.2.3.4", deps);
     expect((await after.json() as any).count).toBe(0);

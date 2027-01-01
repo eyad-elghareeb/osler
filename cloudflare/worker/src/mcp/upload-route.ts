@@ -18,11 +18,16 @@
  *
  * Auth is the same bearer API token the MCP itself uses. Staging is
  * owner-bound: the bytes live under the uploader's own folder, so one
- * operator can never read or reference another's staged file.
+ * operator can never read or reference another's staged file. The
+ * route is the tools' twin and carries their gates: token binding
+ * (batch/semester/permission groups) on every method, and human
+ * approval on DELETE, exactly as delete_upload parks for one.
  */
 
 import type { RateLimitBucket } from "../rate-buckets";
 import { verifyApiToken } from "./auth";
+import { bindingAllowsTool, bindingWorkspaceRefusal } from "./token-binding";
+import { consumeApproval, createApproval } from "./approvals";
 import { ImageTooLargeError } from "../image-probe";
 import { MAX_UPLOAD_BYTES, collectListedObjects, deleteUpload, listUploads, stageUpload, type UploadStore } from "./uploads";
 import { readBinaryBody } from "../upload-multipart";
@@ -160,6 +165,33 @@ export async function handleMcpUploadRequest(
   if (!deps.rateLimit(auth.tokenId, "mcp_token")) {
     return deps.json({ error: "Too many requests for this token" }, 429, origin, log);
   }
+  // This route is the HTTP twin of stage_upload / list_uploads /
+  // delete_upload, so it carries the tools' gates, not just their
+  // scope: a token bound to one batch/semester or to permission
+  // groups without the tool's group refuses here exactly as the RPC
+  // dispatcher refuses it. Without this, a bound token staged into
+  // any named workspace's tenant prefix (multiplying the per-owner
+  // staging caps per batch) and a push-only token parked bytes.
+  const toolName =
+    request.method === "GET" && url.pathname === "/v1/mcp/upload" ? "list_uploads"
+    : request.method === "POST" && url.pathname === "/v1/mcp/upload" ? "stage_upload"
+    : request.method === "DELETE" && url.pathname.startsWith("/v1/mcp/upload/") ? "delete_upload"
+    : null;
+  if (toolName) {
+    if (!bindingAllowsTool(auth.binding, toolName)) {
+      return deps.json(
+        { error: `Tool '${toolName}' is outside this token's permission groups (${(auth.binding.permissions ?? []).join(", ")}). Mint a token with that group in Settings → AI Agents.` },
+        403, origin, log,
+      );
+    }
+    const named = env.WORKSPACE_NAMED === true;
+    const refusal = bindingWorkspaceRefusal(auth.binding, {
+      cohortId: named ? (typeof env.COHORT === "string" ? env.COHORT : null) : null,
+      semesterId: named && env.WORKSPACE_SEMESTER_NAMED ? (env.WORKSPACE_SEMESTER ?? null) : null,
+      named,
+    });
+    if (refusal) return deps.json({ error: refusal }, 403, origin, log);
+  }
   if (!env.CONTENT) return deps.json({ error: "Content storage not configured" }, 503, origin, log);
 
   const store = envUploadStore(env);
@@ -177,6 +209,78 @@ export async function handleMcpUploadRequest(
       // A malformed percent-escape is a bad request, not a server fault.
       return deps.json({ error: "Malformed upload id" }, 400, origin, log);
     }
+    // delete_upload parks for human approval; its HTTP twin must not
+    // be the ungated spelling of the same destructive act. Same tool
+    // name, same args ({ uploadId }), same workspace slice as
+    // requireHumanApproval, so an approval parked through either
+    // door spends through the other — and only there.
+    const slice = {
+      cohortId: env.WORKSPACE_NAMED === true && typeof env.COHORT === "string" ? env.COHORT : auth.binding.cohortId,
+      semesterId:
+        env.WORKSPACE_NAMED === true && env.WORKSPACE_SEMESTER_NAMED
+          ? (env.WORKSPACE_SEMESTER ?? null)
+          : auth.binding.semesterId,
+    };
+    const approvalId = url.searchParams.get("approvalId");
+    if (!approvalId) {
+      let approval;
+      try {
+        approval = await createApproval(env.DB, {
+          tokenId: auth.tokenId,
+          userId: auth.userId,
+          tool: "delete_upload",
+          args: { uploadId },
+          summary: `the staged upload "${uploadId}" will be deleted.`,
+          cohortId: slice.cohortId,
+          semesterId: slice.semesterId,
+        });
+      } catch (err) {
+        if (err instanceof Error && /pending approval limit/i.test(err.message)) {
+          return deps.json({ error: `${err.message} Nothing was changed.` }, 403, origin, log);
+        }
+        throw err;
+      }
+      if (!approval.reused) {
+        await deps.auditLog(env, auth.userId, "mcp_approval_requested", approval.id, {
+          tool: "delete_upload",
+          summary: approval.summary,
+          via: "mcp",
+        });
+      }
+      return deps.json(
+        {
+          error:
+            approval.status === "approved"
+              ? "This exact request was already approved — re-call DELETE with ?approvalId= to spend it. Nothing was changed."
+              : "HUMAN APPROVAL REQUIRED — a human must approve this in Settings → AI Agents → Pending approvals, then re-call DELETE with ?approvalId=. Nothing was changed.",
+          approvalId: approval.id,
+          approvalStatus: approval.status,
+          expiresAt: approval.expiresAt,
+        },
+        403, origin, log,
+      );
+    }
+    const refusal = await consumeApproval(env.DB, {
+      approvalId,
+      tokenId: auth.tokenId,
+      userId: auth.userId,
+      tool: "delete_upload",
+      args: { uploadId },
+      cohortId: slice.cohortId,
+      semesterId: slice.semesterId,
+    });
+    if (refusal) {
+      return deps.json(
+        {
+          error:
+            refusal === "approval_pending"
+              ? `Approval ${approvalId} is still pending — a human must approve it in Settings → AI Agents before re-calling. Nothing was changed.`
+              : `Approval ${approvalId} cannot authorize this call (${refusal}). Call DELETE without approvalId to request a fresh approval. Nothing was changed.`,
+        },
+        403, origin, log,
+      );
+    }
+    await deps.auditLog(env, auth.userId, "mcp_approval_consumed", approvalId, { tool: "delete_upload", via: "mcp" });
     const removed = await deleteUpload(store, auth.userId, uploadId);
     if (!removed) return deps.json({ error: "No such upload" }, 404, origin, log);
     await deps.auditLog(env, auth.userId, "mcp_delete_upload", null, { uploadId, via: "mcp" });
