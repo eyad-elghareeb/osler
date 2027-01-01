@@ -145,11 +145,15 @@ describe("set_folder_icon is instance-admin only, like the config route", () => 
     }
   });
 
-  it("allows an admin token", async () => {
+  it("allows an admin token (to the approval gate)", async () => {
+    // Instance config + manifest rebuild parks for human approval
+    // since round 2: the admin token reaches the gate, a cohort
+    // token (above) never does, and nothing writes before approval.
     const { ctx, config } = makeCtx({ scope: "admin", actorBatches: null, publishBatches: null });
     const result = await tool(ctx, "set_folder_icon", { category: "qbank", path: "cardio", icon: "heart" });
-    expect(result.isError).toBeFalsy();
-    expect(config().folderIcons).toEqual({ "qbank/cardio": "heart" });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).toContain("HUMAN APPROVAL REQUIRED");
+    expect(config().folderIcons).toEqual({});
   });
 });
 

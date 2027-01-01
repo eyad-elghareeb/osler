@@ -219,11 +219,16 @@ Known gaps, in the order they should close:
    `approve_content`, `unpublish_content`, hotfixes incl.
    `set_review_weight`, `create_content_pack` /
    `bulk_create_content_packs` with `publishImmediately`,
-   `adopt_folder` / `backfill_folder`, `copy_prefix` with
-   `overwrite`, `curriculum_write`, `create_exam` (starts active +
-   push), `exam_action` release/delete, `import_grades`,
-   `undo_publish_batch`, announcement publish, `send_push`, opening a
-   question bank, publishing a bank question) and `update_config`
+   `adopt_folder` / `backfill_folder`,
+   `smart_update_manifest` / `regenerate_manifest_folder` (a manifest
+   rebuild publishes loose files), `copy_prefix` with `overwrite`,
+   `curriculum_write`, `create_exam` (starts active + push),
+   `update_exam`, `exam_action` close/release/delete, `import_grades`,
+   `grade_attempt`, `undo_publish_batch`, announcement publish and
+   live edits of a published announcement, `send_push`, opening or
+   live-editing a question bank, publishing or live-editing a bank
+   question, `set_folder_icon`, `update_article_metadata`,
+   `update_question_flag_settings`) and `update_config`
    (the config names the hosts stored instance/student AI keys are
    sent to — custom-provider `baseUrl`s and `gatewayUrl`s — so a
    system token must not repoint them alone; its approval summary
@@ -234,7 +239,14 @@ Known gaps, in the order they should close:
    approve itself), then the agent re-calls with the same arguments
    plus `approvalId`. Args-hash mismatch, another token, replay,
    rejection and 24h expiry all refuse. `confirm`/`continueToken`
-   authorize nothing.
+   authorize nothing. The parked slice is the resolved target's
+   (row/bank/announcement cohort), else the named workspace, token
+   binding, explicit argument, or the explicitly selected default
+   workspace — so an approval cannot be spent after the default
+   workspace switches batch, and the batch that owns the act is the
+   batch whose admins can decide it. Summaries carry the payload or
+   diff being approved (push/announcement bodies, grade scores and
+   feedback, patch ops, pack titles), not just ids and char counts.
 3. **Audit dimensions.** Audit rows carry actor/action/target/detail
    but no cohort/semester/token/result columns, denied MCP attempts
    are not logged, and audit write failures are swallowed. Next step:
@@ -399,7 +411,7 @@ Every tool's schema is closed (`additionalProperties: false` in `tools/list`): a
 | Tool | Purpose |
 |---|---|
 | `sync_state` / `sync_read` | Read the owner's own synced study data through the worker's real sync merge (`getDocumentsBatch`) — per-kind incremental tokens, 409s carry the server `updatedAt` |
-| `sync_write` | Write the owner's own data through the real merge path (`applySyncPush`) — concurrent device writes surface as recoverable `SyncPushError`, never clobbered |
+| `sync_write` | Write the owner's own data through the real merge path (`applySyncPush`) — concurrent device writes surface as recoverable `SyncPushError`, never clobbered. A completed session record cannot be created, completed or retargeted here — attempt history is the app's to write, since it is what unlocks `question_read` answer reveal |
 | `tracker_summary` | Planner overview: boards with their grouping, the lanes that grouping produces, per-lane card counts, and the cards themselves (id, title, status, due date, lane, checklist progress) |
 | `tracker_organize` | Bulk planner edits: move between lanes / set status / set due date / set subject / set field value / rename / notes / tick a checklist row / promote a row to its own card / delete (tombstone cascade), pushed through the sync write path |
 | `notes_search` | Full-text search over the owner's own notes |
@@ -436,7 +448,7 @@ Authoring surface (default `content_admin` scope):
 |---|---|
 | `get_instance_overview` | Orient a session: scope, content counts by status + engine, pending total, content version |
 | `list_folder_icons` | The curated folder-icon set (semantic names + what each is for) and the icons currently assigned to folders |
-| `set_folder_icon` | Assign or clear one folder's icon by name, then rebuild that category's manifest so students see it |
+| `set_folder_icon` | Assign or clear one folder's icon by name, then rebuild that category's manifest so students see it. Human approval required (instance config + manifest publish) |
 | `list_content_objects` | List objects, filterable by status / engine type / language / title, paginated |
 | `search_content` | Title search with engine / status (incl. rejected) / language / limit filters |
 | `get_content_object` | Fetch one object with its body, or one `jsonPointer` slice of a JSON body (valid JSON, plus `updatedAt` for the follow-up patch) |
@@ -500,7 +512,7 @@ Admin-only tools (`admin` scope): `publish_content`, `approve_content` / `bulk_a
 | `backfill_folder` | **Admin.** Adopt raw `content-files/` packs from an rclone-uploaded folder into managed objects, copying sibling images; auto-loops up to `maxRuns` inside one call |
 | `adopt_folder` | **Admin.** One-shot rclone-first import: verify, adopt, then rebuild that folder's manifest branch. Re-call until `complete: true` |
 | `copy_prefix` | **Admin.** Server-side folder copy without round-tripping bytes through the client. Pure file op: D1 records are not repointed, so run the adopt/backfill path on the destination |
-| `regenerate_manifest_folder` | **Admin.** Rebuild one folder's manifest branch, rescanning the whole subtree, without touching other branches |
+| `regenerate_manifest_folder` | **Admin.** Rebuild one folder's manifest branch, rescanning the whole subtree, without touching other branches. Human approval required — the rebuild publishes loose files |
 
 Bulk runs are budget-bounded rather than time-bounded: every bulk tool spends from
 one per-invocation subrequest ledger (default 40; `BULK_OP_BUDGET` or
@@ -520,13 +532,13 @@ answers with an error naming the binding rather than a partial result.
 | `list_exams` | Every scheduled exam with aggregate attempt stats (attempts, distinct students, submitted, in progress, pending grading, average score) |
 | `get_exam` | One exam in full: schedule config, pack summary (item types and counts), per-question difficulty stats, attempts (`include: "scores"` for the scores panel payload with the answer key, `include: "attempts"` for the attempt list only) |
 | `create_exam` | Schedule an exam around an existing exam-type content pack (create the pack first with `create_content_draft` / `create_content_pack`, `contentType: "exam"`) |
-| `update_exam` | Edit title and schedule config (window, attempts, duration, pass mark, release policy, answer visibility). Affects new attempts only |
+| `update_exam` | Edit title and schedule config (window, attempts, duration, pass mark, release policy, answer visibility). Affects new attempts only. Human approval required |
 | `exam_action` | Lifecycle actions: `close` stops accepting new attempts while in-flight ones finish |
 | `get_exam_attempt` | One attempt in full: every answer, per-question verdict, the answer key (admin view), written answers with grader feedback, timing, flags |
 | `list_grading_queue` | Submitted attempts whose written answers still await a grade, with the student's answer beside the model answer and rubric; oldest first, capped at 100 |
 | `export_grading_queue` | Export pending written answers for offline or model-assisted grading (`json` by default, or CSV) |
 | `import_grades` | Apply graded written answers in bulk — the return path for `export_grading_queue`: `grades[]` or the filled-in CSV text |
-| `grade_attempt` | Grade one attempt's written answers (`{ written: { [questionId]: { score (0–100), feedback } } }`); scores recompute immediately and the attempt re-releases per policy |
+| `grade_attempt` | Grade one attempt's written answers (`{ written: { [questionId]: { score (0–100), feedback } } }`); scores recompute immediately and the attempt re-releases per policy. Human approval required |
 | `export_exam_csv` | Scores as CSV text: with `examId`, the per-exam sheet (student, started/submitted, score, per-question verdicts, written feedback) |
 
 ## What a call costs
@@ -794,7 +806,15 @@ caller's batches/semesters; out-of-scope rows answer not found.
   a plain account is downgraded to it automatically — all enforced at both
   authorize and token time, including a demotion re-check that invalidates
   a demoted admin's outstanding admin grants), and exchanged tokens land
-  in the same revocable token list.
+  in the same revocable token list. Consent cannot be dressed up: the
+  page derives the redirect host (and whether it is this site) from the
+  redirect URI itself, never from query params a hand-built link can
+  spoof; the worker rebuilds the consent URL from validated fields
+  only; granting ANY scope (student included) to a foreign host
+  requires typing that host, enforced server-side; the full-admin tier
+  is never preselected from the client's scope request; and the
+  first-time warning is bound to the `client_id`, so registering a
+  familiar client name cannot inherit another client's history.
 - Non-POST requests are rejected before any token lookup, so scans/bots
   hitting this public path don't cost a D1 round-trip.
 - Rate limiting is layered: requests first pass through the worker's shared

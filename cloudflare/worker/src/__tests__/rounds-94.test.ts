@@ -38,6 +38,7 @@ function makeCtx() {
     username: "tester",
     tokenId: "tok-1",
     scope: "admin",
+    humanApprovalPregranted: true, // article-metadata gate pinned in security-20270101-mcp-r2
     log: { info() {}, warn() {}, error() {} },
     audit: async () => {},
     getAuditTrail: async (opts: any) => { calls.audit.push(opts); return { items: [], total: 0 }; },

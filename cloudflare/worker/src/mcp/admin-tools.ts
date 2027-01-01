@@ -817,7 +817,11 @@ export const ADMIN_TOOLS: ToolDef[] = [
           `Would restore ${plan.restore.length} file(s) from backup, delete ${plan.delete.length} file(s) this batch created, skip ${plan.skipped.length}, and leave ${plan.conflicts.length} conflict(s) untouched because they changed since the batch.`,
           `Verdict: ${plan.verdict}.`,
           remaining > 0 ? `${remaining} file(s) are beyond this invocation's budget and stay for a follow-up call.` : "Every file is covered by this call.",
-        ].join(" "),
+          ...[...plan.restore.map((e) => `• restore ${e.dstKey}`),
+              ...plan.delete.map((e) => `• delete ${e.dstKey}`),
+              ...plan.conflicts.map((e) => `• conflict (left alone) ${e.dstKey}`)].slice(0, 30),
+        ].join("\n"),
+        { cohortId: null, semesterId: null },
       );
 
       for (const entry of plan.restore) {

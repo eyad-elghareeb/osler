@@ -95,12 +95,16 @@ const authBody = async (extra: Record<string, unknown> = {}) => ({
 });
 
 describe("rounds-104 consent page asks for what the worker demands", () => {
-  it("typed host is required for both staff scopes on a foreign host, never for student or own host", () => {
+  it("typed host is required for every scope on a foreign host, never for own host", () => {
+    // Round 2: student scope (notes/sessions/progress) is not a
+    // lesser ask — a single-click consent to a spoofed client name
+    // was the phishing path.
     expect(needsTypedHostConfirmation("content_admin", false)).toBe(true);
     expect(needsTypedHostConfirmation("admin", false)).toBe(true);
-    expect(needsTypedHostConfirmation("student", false)).toBe(false);
+    expect(needsTypedHostConfirmation("student", false)).toBe(true);
     expect(needsTypedHostConfirmation("content_admin", true)).toBe(false);
     expect(needsTypedHostConfirmation("admin", true)).toBe(false);
+    expect(needsTypedHostConfirmation("student", true)).toBe(false);
   });
 });
 

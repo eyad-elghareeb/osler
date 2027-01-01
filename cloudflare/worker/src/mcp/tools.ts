@@ -20,12 +20,16 @@ import { readCurriculumDoc, writeCurriculumDoc, countTreeNodes, validateCurricul
 import { changedConfigKeys, formatSensitiveConfigChange, isConfigRecord, sensitiveConfigChanges, validateConfigDocument } from "../config-validation";
 import { parseBooleanFlag, parseContentLanguage, parseExpectedUpdatedAt, parseOptionalEnum } from "../core";
 import { ToolError } from "./errors";
+import {
+  approvalExcerpt, cohortOf, namedWorkspacePair, namedWorkspaceSemester,
+  refuseOutsideNamedSemester, requireConfirmation, requireHumanApproval,
+  workspaceIsExplicit, workspaceIsNamed, type ApprovalSlice,
+} from "./approval-gate";
 import { EXAM_TOOLS } from "./exam-tools";
 import { FOLDER_ICON_TOOLS } from "./folder-icon-tools";
 import { STUDENT_TOOLS } from "./student-tools";
 import { ADMIN_TOOLS } from "./admin-tools";
 import { OPS_TOOLS } from "./ops-tools";
-import { consumeApproval, createApproval } from "./approvals";
 import { bindingAllowsTool, bindingWorkspaceRefusal, UNBOUND, type TokenBinding } from "./token-binding";
 import { collectListedObjects, deleteUpload, listUploads, readUpload, stageUpload, type UploadStore } from "./uploads";
 import { imageDimensions, imageTooLargeMessage, imageDisplayAdvisory } from "../image-probe";
@@ -33,13 +37,6 @@ import { DEFAULT_COHORT } from "../tenant";
 import { readInstanceOverviewCounts, readMcpContentPage, readMcpTicketPage } from "../admin-reads";
 import { confinePairsToNamed, contentCohortColumn, namedPairCovers, pairClause, ticketScopePredicate, type ScopePair } from "../staff-scope";
 
-/** The cohort the calling request belongs to, bound by the scope seam from
- *  the token owner's memberships/grants. The MCP server runs inside the
- *  Worker's own fetch, so an MCP write lands in that batch's tree and
- *  registry rows. */
-function cohortOf(env: { COHORT?: string } | undefined): string {
-  return env?.COHORT ?? DEFAULT_COHORT;
-}
 
 /**
  * The cohort an authoring call acts for, and the check that its token belongs
@@ -79,53 +76,6 @@ export function requireExplicitWorkspace(ctx: McpCtx, actionName: string): void 
     throw new ToolError(
       `${actionName} needs a named batch workspace: call /c/<batch>/v1/mcp (list_cohorts shows your batches). This request named none, so no workspace was selected.`,
     );
-  }
-}
-
-/** Was a workspace explicitly selected for this request? The seam
- *  binds WORKSPACE_EXPLICIT on every staff resolution; a seam-bound
- *  env (COHORT_DEFAULT "") missing the flag fails closed rather
- *  than inheriting the hand-built-host default. Absent on an
- *  unbound env (tests, cron) keeps the historical behaviour. */
-export function workspaceIsExplicit(ctx: McpCtx): boolean {
-  const env = ctx.env as { WORKSPACE_EXPLICIT?: boolean; COHORT_DEFAULT?: string };
-  if (env.WORKSPACE_EXPLICIT !== undefined) return env.WORKSPACE_EXPLICIT;
-  return env.COHORT_DEFAULT !== "";
-}
-
-/** The workspace was named in the URL: confine to that batch. */
-export function workspaceIsNamed(ctx: McpCtx): boolean {
-  return (ctx.env as { WORKSPACE_NAMED?: boolean } | undefined)?.WORKSPACE_NAMED === true;
-}
-
-/** The named semester (`/c/<batch>/s/<semester>/…`), or null in a
- *  batch workspace / on the instance door. `ctx.semesterId` alone
- *  cannot spell this: in a batch-only workspace it carries the
- *  reader's own active/enrolled fallback, which must not slice the
- *  batch workspace. */
-export function namedWorkspaceSemester(ctx: McpCtx): string | null {
-  const env = ctx.env as { WORKSPACE_SEMESTER_NAMED?: boolean; WORKSPACE_SEMESTER?: string | null } | undefined;
-  return workspaceIsNamed(ctx) && env?.WORKSPACE_SEMESTER_NAMED
-    ? env.WORKSPACE_SEMESTER ?? ctx.semesterId ?? null
-    : null;
-}
-
-/** The workspace pair the URL named: whole batch, or one semester
- *  slice of it. Null on the pathless instance door. Every MCP list,
- *  by-id and body check intersects with this pair — confinement,
- *  never a grant (staff-scope.ts confinePairsToNamed). */
-export function namedWorkspacePair(ctx: McpCtx): ScopePair | null {
-  return workspaceIsNamed(ctx)
-    ? { cohortId: cohortOf(ctx.env as { COHORT?: string }), semesterId: namedWorkspaceSemester(ctx) }
-    : null;
-}
-
-/** Refuse a body/row semester outside the named slice: a sibling, or
- *  the batch-wide null spelling inside a named semester. */
-export function refuseOutsideNamedSemester(ctx: McpCtx, semesterId: string | null | undefined, what: string): void {
-  const named = namedWorkspaceSemester(ctx);
-  if (named && semesterId !== named) {
-    throw new ToolError(`${what} is outside the named workspace (${cohortOf(ctx.env as { COHORT?: string })}/s/${named}). Name that semester's workspace, the batch workspace, or use the pathless instance door.`);
   }
 }
 
@@ -470,6 +420,14 @@ export interface McpCtx {
 // cycle back through this registry; re-exported here because every existing
 // caller imports it from "./tools".
 export { ToolError } from "./errors";
+// The approval gate + workspace helpers live in a leaf module (see
+// approval-gate.ts); re-exported because every existing caller
+// imports them from "./tools".
+export {
+  approvalExcerpt, namedWorkspacePair, namedWorkspaceSemester,
+  refuseOutsideNamedSemester, requireConfirmation, requireHumanApproval,
+  workspaceIsExplicit, workspaceIsNamed, type ApprovalSlice,
+} from "./approval-gate";
 
 const CONTENT_TYPES = ["quiz", "bank", "written", "mixed", "flashcard", "osce", "library", "video", "exam"] as const;
 
@@ -599,6 +557,16 @@ export const HUMAN_APPROVAL_TOOLS: ReadonlySet<string> = new Set([
   "send_push", "delete_social_card",
   "update_question_bank", "add_bank_question", "update_bank_question",
   "delete_bank_question",
+  // Round 2: the twins that reached students/grades without parking —
+  // grading one attempt (import_grades parked, grade_attempt did not),
+  // editing a live exam's release/answer policy, regenerating a
+  // manifest over loose files (adopt/backfill parked, regen did not),
+  // the folder-icon config write + manifest rebuild, the published
+  // article sidecar + manifest rebuild, and instance flag settings.
+  "grade_attempt", "update_exam",
+  "smart_update_manifest", "regenerate_manifest_folder",
+  "set_folder_icon", "update_article_metadata",
+  "update_question_flag_settings",
 ]);
 
 /** Instance-door system tools (requireInstanceDoor): pathless super
@@ -874,86 +842,29 @@ function sanitizeTargetPath(input: unknown): string | null {
   return p;
 }
 
-/**
- * Human approval outside the agent (Eyad, 2026-12-29) for destructive
- * and publish actions. The first call parks a pending approval and
- * refuses with its id; a human approves in Settings → AI Agents with
- * a web session (the token can never approve itself); the agent
- * re-calls with the same arguments plus `approvalId` and the parked
- * row is consumed atomically. `confirm`/`continueToken` from the old
- * agent-only flow are accepted in schemas for compatibility but
- * authorize nothing on their own.
- */
-export async function requireHumanApproval(ctx: McpCtx, toolName: string, args: any, summary: string): Promise<void> {
-  if (ctx.humanApprovalPregranted) return;
-  // The slice this call acts in, resolved the same way at park and at
-  // spend: named workspace first, then the token binding, then an
-  // explicit cohort/semester argument. Workspace-defaulted tools
-  // (send_push, create_announcement) carry no cohort in their args, so
-  // this slice is the only thing tying the human's approval to the
-  // batch it named — spending it in another workspace refuses and
-  // leaves the approval unspent for the approved workspace.
-  const slice = {
-    cohortId: workspaceIsNamed(ctx) ? cohortOf(ctx.env)
-      : ctx.binding?.cohortId
-      ?? (typeof args?.cohortId === "string" && args.cohortId ? args.cohortId : null),
-    semesterId: namedWorkspaceSemester(ctx)
-      ?? ctx.binding?.semesterId
-      ?? (typeof args?.semesterId === "string" && args.semesterId ? args.semesterId : null),
-  };
-  const approvalId = typeof args?.approvalId === "string" && args.approvalId ? args.approvalId : null;
-  if (approvalId) {
-    const refusal = await consumeApproval(ctx.env.DB, {
-      approvalId, tokenId: ctx.tokenId, userId: ctx.userId, tool: toolName, args,
-      cohortId: slice.cohortId, semesterId: slice.semesterId,
-    });
-    if (!refusal) {
-      await ctx.audit("mcp_approval_consumed", approvalId, { tool: toolName, via: "mcp" });
-      return;
-    }
-    throw new ToolError(
-      refusal === "approval_pending"
-        ? `Approval ${approvalId} is still pending — a human must approve it in Settings → AI Agents before re-calling ${toolName}. Nothing was changed.`
-        : `Approval ${approvalId} cannot authorize this call (${refusal}). Call ${toolName} without approvalId to request a fresh approval. Nothing was changed.`,
-    );
-  }
-  let approval;
-  try {
-    approval = await createApproval(ctx.env.DB, {
-      tokenId: ctx.tokenId, userId: ctx.userId, tool: toolName, args, summary,
-      cohortId: slice.cohortId,
-      semesterId: slice.semesterId,
-    });
-  } catch (err) {
-    if (err instanceof Error && /pending approval limit/i.test(err.message)) {
-      throw new ToolError(`${err.message} Nothing was changed.`);
-    }
-    throw err;
-  }
-  if (!approval.reused) {
-    await ctx.audit("mcp_approval_requested", approval.id, { tool: toolName, summary, via: "mcp" });
-  }
-  throw new ToolError(
-    [
-      `⏸ HUMAN APPROVAL REQUIRED — ${summary}`,
-      "",
-      `Approval id: ${approval.id} (expires in 24h). Nothing was changed.`,
-      approval.status === "approved"
-        ? "This exact request was already approved — re-call with the approvalId below to spend it."
-        : "A human must approve this in the admin panel (Settings → AI Agents → Pending approvals) — the agent cannot approve its own request.",
-      `After approval, re-call \`${toolName}\` with the same arguments plus "approvalId": "${approval.id}".`,
-    ].join("\n"),
-  );
-}
-
-export async function requireConfirmation(ctx: McpCtx, toolName: string, id: string, args: any, summary: string): Promise<void> {
-  void id;
-  return requireHumanApproval(ctx, toolName, args, summary);
-}
-
-async function requireBatchConfirmation(ctx: McpCtx, toolName: string, ids: string[], args: any, lines: string[]): Promise<void> {
+async function requireBatchConfirmation(
+  ctx: McpCtx, toolName: string, ids: string[], args: any, lines: string[], target?: ApprovalSlice,
+): Promise<void> {
   void ids;
-  return requireHumanApproval(ctx, toolName, args, `${lines.length} item(s):\n${lines.join("\n")}`);
+  return requireHumanApproval(ctx, toolName, args, `${lines.length} item(s):\n${lines.join("\n")}`, target);
+}
+
+/** The approval slice of a content-object row (NULL cohort = default). */
+function objectSlice(obj: any): ApprovalSlice {
+  return {
+    cohortId: typeof obj?.cohort_id === "string" && obj.cohort_id.trim() ? obj.cohort_id.trim() : DEFAULT_COHORT,
+    semesterId: typeof obj?.semester_id === "string" && obj.semester_id.trim() ? obj.semester_id.trim() : null,
+  };
+}
+
+/** One slice for a set of rows, or cohort-less when they span slices
+ *  (only an instance decider may judge a cross-batch set). */
+function sharedObjectSlice(objs: any[]): ApprovalSlice {
+  const slices = objs.map(objectSlice);
+  const first = slices[0];
+  return first && slices.every((s) => s.cohortId === first.cohortId && s.semesterId === first.semesterId)
+    ? first
+    : { cohortId: null, semesterId: null };
 }
 
 const draftTitle = (body: string): string | null => {
@@ -2859,7 +2770,7 @@ export const TOOLS: ToolDef[] = [
       const obj = await loadOwnedObject(ctx, args?.id);
       const rel = safeRelPath(args?.path, false);
       const key = `${obj.r2_key_base}/${rel}`;
-      await requireHumanApproval(ctx, "delete_asset", args, `Delete asset ${key} from content object "${obj.title ?? obj.id}".`);
+      await requireHumanApproval(ctx, "delete_asset", args, `Delete asset ${key} from content object "${obj.title ?? obj.id}" (${obj.content_type}, status: ${obj.status}).`, objectSlice(obj));
       await ctx.r2Delete(key);
       await ctx.env.DB.prepare("UPDATE content_objects SET updated_at = ? WHERE id = ?").bind(now(), obj.id).run();
       await ctx.audit("mcp_delete_asset", obj.id, { key, via: "mcp" });
@@ -3203,7 +3114,7 @@ export const TOOLS: ToolDef[] = [
         requirePublish(ctx, "publishImmediately");
         const title = typeof args?.title === "string" && args.title.trim() ? args.title.trim() : "(untitled)";
         await requireHumanApproval(ctx, "create_content_pack", args,
-          `Create and immediately publish content pack "${title}" (${String(args?.contentType ?? "?")}) to students${typeof args?.targetPath === "string" && args.targetPath ? ` at ${args.targetPath}` : ""}.`);
+          `Create and immediately publish content pack "${title}" (${String(args?.contentType ?? "?")}) to students${typeof args?.targetPath === "string" && args.targetPath ? ` at ${args.targetPath}` : ""} — body ${typeof args?.body === "string" ? `${args.body.length} chars` : "from staged upload"}, ${Array.isArray(args?.assets) ? args.assets.length : 0} asset(s)${args?.submit ? ", submitted for review first" : ""}. Body starts: ${approvalExcerpt(args?.body, 200)}`);
       }
       return createPack(ctx, args ?? {});
     },
@@ -3255,9 +3166,10 @@ export const TOOLS: ToolDef[] = [
       const publishing = packs.filter((pack) => parsePackSpecFlags((pack ?? {}) as PackSpec)?.publishImmediately);
       if (publishing.length || args?.approvalId) {
         requirePublish(ctx, "publishImmediately");
-        const titles = publishing.map((pack: any) => `"${typeof pack?.title === "string" && pack.title.trim() ? pack.title.trim() : "(untitled)"}" (${String(pack?.contentType ?? "?")})`);
+        const titles = publishing.map((pack: any) => `"${typeof pack?.title === "string" && pack.title.trim() ? pack.title.trim() : "(untitled)"}" (${String(pack?.contentType ?? "?")}${typeof pack?.targetPath === "string" && pack.targetPath ? ` at ${pack.targetPath}` : ""}, body ${typeof pack?.body === "string" ? `${pack.body.length} chars` : "staged"})`);
+        const drafts = packs.length - publishing.length;
         await requireHumanApproval(ctx, "bulk_create_content_packs", args,
-          `Create ${packs.length} content pack(s) and immediately publish ${publishing.length} of them to students: ${titles.join(", ")}.`);
+          `Create ${packs.length} content pack(s) and immediately publish ${publishing.length} of them to students${drafts ? ` (${drafts} stay draft/submitted)` : ""}: ${titles.join(", ")}.`);
       }
       const results = [];
       for (const pack of packs) {
@@ -3388,7 +3300,9 @@ export const TOOLS: ToolDef[] = [
       if (allowMove === null || force === null || silent === null) throw new ToolError("allowMove, force and silent must be booleans");
       const obj = await loadOwnedObject(ctx, args?.id, true);
       const targetPath = sanitizeTargetPath(args?.targetPath) ?? obj.target_path ?? null;
-      await requireHumanApproval(ctx, "publish_content", args, `Publish content object "${obj.title ?? obj.id}" (${obj.content_type}) to students${targetPath ? ` at ${targetPath}` : ""}.`);
+      await requireHumanApproval(ctx, "publish_content", args,
+        `Publish content object "${obj.title ?? obj.id}" (${obj.content_type}, status: ${obj.status}) to students${targetPath ? ` at ${targetPath}` : ""}${allowMove ? " — RELOCATES the student-facing file (allowMove)" : ""}${force ? " — FORCE: discards live-only changes since the last publish" : ""}${silent ? " — silent: students are not told questions changed" : ""}.`,
+        objectSlice(obj));
       const res = await ctx.publishObject(obj.id, targetPath, { allowMove, force, silent });
       const assets = assetOutcome(res);
       await ctx.audit("mcp_publish_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, forced: force, silent, ...assets, via: "mcp" });
@@ -3405,7 +3319,13 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       requirePublish(ctx, "approve_content");
-      await requireHumanApproval(ctx, "approve_content", args, `Approve and publish content object ${String(args?.id)} to students.`);
+      // Load before parking: an id-only summary asked the human to
+      // approve a pack they could not name, under the caller's slice
+      // instead of the pack's own.
+      const obj = await loadOwnedObject(ctx, args?.id, true);
+      await requireHumanApproval(ctx, "approve_content", args,
+        `Approve and publish content object "${obj.title ?? obj.id}" (${obj.content_type}, status: ${obj.status}) to students${typeof args?.targetPath === "string" && args.targetPath ? ` at ${args.targetPath}` : ""}${args?.allowMove ? " — RELOCATES the student-facing file (allowMove)" : ""}${args?.force ? " — FORCE: discards live-only changes since the last publish" : ""}.`,
+        objectSlice(obj));
       return approvePack(ctx, args?.id, args?.targetPath, args?.allowMove, args?.force);
     },
   },
@@ -3432,7 +3352,20 @@ export const TOOLS: ToolDef[] = [
       requirePublish(ctx, "bulk_approve_content");
       const items: unknown[] = Array.isArray(args?.items) ? args.items : [];
       if (!items.length || items.length > 20) throw new ToolError("items must be an array of 1-20 { id, targetPath? } entries");
-      await requireHumanApproval(ctx, "bulk_approve_content", args, `Approve and publish ${items.length} content object(s) to students: ${items.map((i: any) => String(i?.id)).join(", ")}.`);
+      const lines: string[] = [];
+      const objs: any[] = [];
+      for (const item of items) {
+        try {
+          const obj = await loadOwnedObject(ctx, (item as any)?.id, true);
+          objs.push(obj);
+          lines.push(`• "${obj.title ?? obj.id}" (${obj.content_type}, status: ${obj.status})${typeof (item as any)?.targetPath === "string" && (item as any).targetPath ? ` at ${(item as any).targetPath}` : ""}${(item as any)?.allowMove ? " — relocates (allowMove)" : ""}`);
+        } catch {
+          lines.push(`• ${String((item as any)?.id)} (not loadable — will fail inline)`);
+        }
+      }
+      await requireHumanApproval(ctx, "bulk_approve_content", args,
+        `Approve and publish ${items.length} content object(s) to students:\n${lines.join("\n")}`,
+        sharedObjectSlice(objs));
       const results = [];
       for (const item of items) {
         results.push(await batchItem((item as any)?.id, () => approvePack(ctx, (item as any)?.id, (item as any)?.targetPath, (item as any)?.allowMove)));
@@ -3542,7 +3475,7 @@ export const TOOLS: ToolDef[] = [
       if (obj.status !== "published") {
         throw new ToolError(`Object status is '${obj.status}', expected 'published' — only a published pack can be unpublished`);
       }
-      await requireHumanApproval(ctx, "unpublish_content", args, `Unpublish content object "${obj.title ?? obj.id}" — students lose access to its files.`);
+      await requireHumanApproval(ctx, "unpublish_content", args, `Unpublish content object "${obj.title ?? obj.id}" (${obj.content_type})${obj.published_r2_key ? ` at ${obj.published_r2_key}` : ""} — students lose access to its files.`, objectSlice(obj));
       if (ctx.unpublishObject) {
         const result = await ctx.unpublishObject(obj.id);
         if (!result.ok) throw new ToolError("This pack is no longer published — re-read it before retrying");
@@ -3585,6 +3518,7 @@ export const TOOLS: ToolDef[] = [
         obj.id,
         args,
         `Permanently delete content object "${obj.title ?? obj.id}" (${obj.content_type}, status: ${obj.status}) and every stored file${obj.published_r2_key ? `, including the student-facing ${obj.published_r2_key}` : ""}. Student manifests will be pruned.`,
+        objectSlice(obj),
       );
       const deleted = await claimDelete(ctx, obj);
       if (!deleted.ok) throw new ToolError(deleteRefusal(deleted.gone));
@@ -3634,6 +3568,7 @@ export const TOOLS: ToolDef[] = [
           ...deletable.map((o) => `• "${o.title ?? o.id}" (${o.content_type}, status: ${o.status})${o.published_r2_key ? ` — removes student-facing ${o.published_r2_key}` : ""}`),
           ...skipped.map((s) => `• (skipped) ${String(s.id)}: ${s.error}`),
         ],
+        sharedObjectSlice(deletable),
       );
       const deleted: string[] = [];
       for (const obj of deletable) {
@@ -3682,7 +3617,8 @@ export const TOOLS: ToolDef[] = [
       if (silent === null) throw new ToolError("silent must be a boolean");
       const before = await ctx.r2Get(key);
       await assertPublishFresh(ctx, key, args?.expectedCurrentBody, before);
-      await requireHumanApproval(ctx, "update_published_content", args, `Hotfix published student file ${key} (${args.body.length} chars, whole-body replace).`);
+      await requireHumanApproval(ctx, "update_published_content", args,
+        `Hotfix published student file ${key} — whole-body replace, ${(before ?? "").length} → ${args.body.length} chars${silent ? ", silent (students not told)" : ""}. New body starts: ${approvalExcerpt(args.body, 300)}`);
 
       await ctx.r2Put(key, args.body, extContentType(key, "application/json"));
       const healed = await healPublishedOwner(ctx, key, args.body);
@@ -3726,7 +3662,12 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       requireWholeBatchPublish(ctx, "patch_published_content");
-      await requireHumanApproval(ctx, "patch_published_content", args, `Hotfix published student file ${String(args?.key)} (${Array.isArray(args?.ops) ? args.ops.length : 0} edit op(s)).`);
+      const ops = Array.isArray(args?.ops) ? args.ops : [];
+      const opLines = ops.slice(0, 20).map((op: any) => op?.op === "replace"
+        ? `• replace ${approvalExcerpt(op?.find, 120)} → ${approvalExcerpt(op?.replace, 120)}${op?.all ? " (all occurrences)" : ""}`
+        : `• ${String(op?.op ?? "?")} ${String(op?.pointer ?? "?")}${op?.op === "set" ? ` = ${approvalExcerpt(op?.value, 160)}` : ""}`);
+      await requireHumanApproval(ctx, "patch_published_content", args,
+        `Hotfix published student file ${String(args?.key)} (${ops.length} edit op(s)${args?.silent ? ", silent" : ""}):\n${opLines.join("\n")}${ops.length > 20 ? `\n… +${ops.length - 20} more op(s)` : ""}`);
       return applyPublishedBodyEdits(ctx, args, "mcp_patch_published_file");
     },
   },
@@ -3851,12 +3792,13 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "smart_update_manifest",
-    description: "Trigger smart incremental diff update for a category's manifest. (Admin only).",
+    description: "Trigger smart incremental diff update for a category's manifest. A manifest rebuild is a publish — loose files under the touched paths become student-visible — so human approval is required: call once to park, then re-call with approvalId. (Admin only).",
     inputSchema: {
       type: "object",
       properties: {
         category: { type: "string", enum: [...BACKFILL_CATEGORIES, "all"], description: "Category to update" },
         touchedPaths: { type: "array", items: { type: "string" }, description: "Optional specific folder paths that changed" },
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents"),
       },
       required: ["category"],
     },
@@ -3887,6 +3829,12 @@ export const TOOLS: ToolDef[] = [
       if (!ctx.updateManifestIncremental) {
         throw new ToolError("smart_update_manifest is not wired on this host — no manifest was updated");
       }
+      // Regenerating a manifest over loose (rclone-uploaded) files is
+      // the publish moment for everything under the touched paths —
+      // adopt_folder/backfill_folder park for exactly that, and this
+      // twin reached students on the token's say-so alone.
+      await requireHumanApproval(ctx, "smart_update_manifest", args,
+        `Rebuild the ${cat} manifest${paths ? ` for folder(s) ${paths.join(", ")}` : " (full category)"} — loose files there become student-visible.`);
       const categories = cat === "all" ? [...BACKFILL_CATEGORIES] : [cat];
       const results: Record<string, any> = {};
       for (const c of categories) {
@@ -4304,11 +4252,12 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "regenerate_manifest_folder",
-    description: "Rebuild the manifest for one rclone-uploaded folder (prefix), rescanning the whole subtree (nested subpacks included) without touching other branches. (Admin only).",
+    description: "Rebuild the manifest for one rclone-uploaded folder (prefix), rescanning the whole subtree (nested subpacks included) without touching other branches. The rebuild publishes loose files in that subtree to students, so human approval is required: call once to park, then re-call with approvalId. (Admin only).",
     inputSchema: {
       type: "object",
       properties: {
         prefix: { type: "string", description: "Folder prefix, e.g. content-files/qbank/cardio/" },
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents"),
       },
       required: ["prefix"],
     },
@@ -4326,6 +4275,8 @@ export const TOOLS: ToolDef[] = [
       const scope = parsedScope.scope;
       const seg = parsedScope.cat;
       if (!ctx.regenerateManifestScope) throw new ToolError("Host scoped manifest rebuilder not wired");
+      await requireHumanApproval(ctx, "regenerate_manifest_folder", args,
+        `Rebuild the manifest for ${scope} (whole subtree) — loose files there become student-visible.`);
       const folder = scope.slice(`content-files/${seg}/`.length).replace(/\/+$/g, "");
       const res = await ctx.regenerateManifestScope(seg, folder);
       await ctx.audit("mcp_regenerate_manifest_folder", null, { prefix: scope, category: seg, via: "mcp" });
@@ -4367,7 +4318,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "update_article_metadata",
-    description: "Update the sidecar metadata (<basename>.meta.json) for a library article without touching the body. (Admin only).",
+    description: "Update the sidecar metadata (<basename>.meta.json) for a library article without touching the body. The sidecar is student-facing and the library manifest is rebuilt from it, so human approval is required: call once to park, then re-call with approvalId. (Admin only).",
     inputSchema: {
       type: "object",
       properties: {
@@ -4378,6 +4329,7 @@ export const TOOLS: ToolDef[] = [
         readTimeMin: { type: "number", description: "Estimated read time in minutes" },
         tags: { type: "array", items: { type: "string" }, description: "Search tags" },
         lang: { type: "string", enum: ["en", "ar"], description: "Language code" },
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents"),
       },
       required: ["path"],
     },
@@ -4415,6 +4367,17 @@ export const TOOLS: ToolDef[] = [
       if (args.readTimeMin !== undefined) meta.readTimeMin = args.readTimeMin;
       if (args.tags !== undefined) meta.tags = args.tags.filter(Boolean);
       if (args.lang !== undefined) meta.lang = args.lang;
+
+      // The sidecar + manifest rebuild reach students like a hotfix;
+      // park with the field-level diff the human is approving.
+      const beforeMeta: Record<string, any> = (() => {
+        try { return existingRaw ? JSON.parse(existingRaw) : {}; } catch { return {}; }
+      })();
+      const diffs = ["title", "specialty", "system", "readTimeMin", "tags", "lang"]
+        .filter((f) => JSON.stringify(beforeMeta[f] ?? null) !== JSON.stringify(meta[f] ?? null))
+        .map((f) => `${f}: ${approvalExcerpt(beforeMeta[f] ?? "(unset)", 80)} → ${approvalExcerpt(meta[f] ?? "(unset)", 80)}`);
+      await requireHumanApproval(ctx, "update_article_metadata", args,
+        `Update published article metadata for ${rel} and rebuild the library manifest${diffs.length ? ` — ${diffs.join("; ")}` : " (no field changes)"}.`);
 
       const payload = JSON.stringify(meta, null, 2);
       await ctx.r2Put(sidecarKey, payload, "application/json");
@@ -4555,13 +4518,13 @@ export const TOOLS: ToolDef[] = [
       if (sensitiveLines.length) {
         summary += `. Key-routing: ${sensitiveLines.join("; ")}`;
       }
-      if (summary.length > 500) {
+      if (summary.length > 4000) {
         // Keep the key-routing lines whole where they fit and count the
         // rest: a truncated origin is a summary a human cannot judge.
         const kept: string[] = [];
         let used = `Update instance config (${sections}). Key-routing: `.length;
         for (const line of sensitiveLines) {
-          if (used + line.length + 2 > 470) break;
+          if (used + line.length + 2 > 3970) break;
           kept.push(line);
           used += line.length + 2;
         }
@@ -4569,9 +4532,9 @@ export const TOOLS: ToolDef[] = [
           kept.push(`${sensitiveLines[0].slice(0, 400)}…`);
         }
         const rest = sensitiveLines.length - kept.length;
-        summary = `Update instance config (${sections})${previousUnreadable ? " — WARNING: current config unreadable, diff unavailable" : ""}. Key-routing: ${kept.join("; ")}${rest ? `; +${rest} more key-routing change(s)` : ""}`.slice(0, 500);
+        summary = `Update instance config (${sections})${previousUnreadable ? " — WARNING: current config unreadable, diff unavailable" : ""}. Key-routing: ${kept.join("; ")}${rest ? `; +${rest} more key-routing change(s)` : ""}`.slice(0, 4000);
       }
-      await requireHumanApproval(ctx, "update_config", args, summary);
+      await requireHumanApproval(ctx, "update_config", args, summary, { cohortId: null, semesterId: null });
       if (ctx.putConfig) {
         await ctx.putConfig(args.config);
       } else {
@@ -4683,8 +4646,9 @@ export const TOOLS: ToolDef[] = [
         throw new ToolError(err instanceof Error ? err.message : "Invalid curriculum tree");
       }
       const counts = countTreeNodes(tree);
+      const topNames = tree.slice(0, 12).map((n: any) => String(n?.name ?? n?.id ?? "?")).join(", ");
       await requireHumanApproval(ctx, "curriculum_write", args,
-        `Replace the whole curriculum tree (${counts.folders} folder(s), ${counts.lectures} lecture(s))${Array.isArray(args?.tracks) ? "" : ", clearing tracks"}. Students pick the new tree up in the tracker.`);
+        `Replace the whole curriculum tree (${counts.folders} folder(s), ${counts.lectures} lecture(s); top level: ${topNames}${tree.length > 12 ? `, +${tree.length - 12} more` : ""})${Array.isArray(args?.tracks) ? `, keeping ${args.tracks.length} track(s)` : ", clearing tracks"}. Students pick the new tree up in the tracker.`);
       // Validate + write the dedicated doc (its own R2 file — the config
       // envelope is no longer touched by curriculum edits).
       try {

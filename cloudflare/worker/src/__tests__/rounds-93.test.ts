@@ -56,6 +56,7 @@ function makeCtx(opts: { scope?: "admin" | "content_admin"; wired?: boolean } = 
     username: "tester",
     tokenId: "tok-1",
     scope: opts.scope ?? "admin",
+    humanApprovalPregranted: true, // manifest gate pinned in security-20270101-mcp-r2
     log: { info() {}, warn() {}, error() {} },
     audit: async () => {},
     r2Get: async (key: string) => stored.get(key) ?? null,
