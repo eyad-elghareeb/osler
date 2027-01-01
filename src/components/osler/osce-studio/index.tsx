@@ -1857,8 +1857,12 @@ function OsceStudioInner({
     return (
       // WEBKIT-FLEX-HEIGHT FIX: flex sizing for the stack (no `h-full`
       // percentage chain) — older WebKit collapses the chain and the OSCE
-      // case grid renders invisible. osler-page keeps the scroll container.
-      <Motion.div {...learnHubDismiss} className="osler-page flex flex-col flex-1 min-h-0">
+      // case grid renders invisible. The stack layers are the scrollers
+      // (home/subpageClassName below); this frame must NOT also be an
+      // .osler-page, or on phones both reserve the floating header and
+      // the hub opens under a second 113px blank band (measured: first
+      // content at y=242 instead of 129 at 412px).
+      <Motion.div {...learnHubDismiss} className="flex flex-col flex-1 min-h-0">
         {/* Loading overlay — hoisted outside NavigationStack so it stays
             visible at full opacity even when a subfolder view is open. */}
         {loadingPack && (

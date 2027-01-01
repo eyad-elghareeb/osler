@@ -2479,7 +2479,7 @@ function FlashcardStudioInner({
       : t("flash.home.allDecks");
     const packUrls = collectPackUrls(folder);
     return (
-      <div key={folder.uid} className="max-w-5xl mx-auto px-4 md:px-8 py-8">
+      <div key={folder.uid} className="osler-page__inner">
         {/* Header */}
         <div className="mb-6">
           <button
