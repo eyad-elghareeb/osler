@@ -206,9 +206,14 @@ function itemTime(value: any, cfg: { field: string; fallback?: string; editField
   if ((t === undefined || t === null || t === 0) && cfg.fallback) t = value?.[cfg.fallback];
   const n = Number(t || 0);
   const base = Number.isFinite(n) ? n : 0;
-  if (!cfg.editField) return base;
-  const edited = Number(value?.[cfg.editField] || 0);
-  return Math.max(base, Number.isFinite(edited) ? edited : 0);
+  const edited = cfg.editField ? Number(value?.[cfg.editField] || 0) : 0;
+  const ranked = Math.max(base, Number.isFinite(edited) ? edited : 0);
+  // Bound the rank by the future ceiling. Stamps a little ahead are
+  // legitimate (clock skew, the client's stampPast stepping past the
+  // version it replaces); a stamp years ahead is not, and sanitizeFuture
+  // Stamps below rewrites those to now before they can be stored. This cap
+  // is the belt to that braces for any field the sanitizer does not name.
+  return Math.min(ranked, Date.now() + MAX_FUTURE_SKEW_MS);
 }
 
 /**
@@ -305,7 +310,8 @@ function mergeBy(remote: Record<string, any>, local: Record<string, any>, cfg: {
 function itemVersion(item: any): number {
   const raw = item?.createdAt ?? item?.updatedAt;
   const n = typeof raw === "number" ? raw : Date.parse(String(raw ?? ""));
-  return Number.isFinite(n) ? n : 0;
+  // Same future ceiling as itemTime.
+  return Number.isFinite(n) ? Math.min(n, Date.now() + MAX_FUTURE_SKEW_MS) : 0;
 }
 
 /** Tombstone retention window. A deleted highlight/article-highlight is kept
@@ -454,6 +460,11 @@ function mergeBookmarkEntries(remote: Record<string, any>, local: Record<string,
     if (entry.d && entry.d > 1_000_000_000_000 && Date.now() - entry.d > TOMBSTONE_TTL_MS && (entry.a ?? 0) <= entry.d) {
       delete out[k];
       changed = true;
+    } else if (JSON.stringify(v) !== JSON.stringify(entry)) {
+      // A stored counter the normalizer had to heal (far-future, legacy
+      // shape) must land, or it stays poisoned until that key is pushed.
+      out[k] = entry;
+      changed = true;
     }
   }
   const json = changed ? JSON.stringify(out) : "";
@@ -467,9 +478,85 @@ function mergeBookmarkEntries(remote: Record<string, any>, local: Record<string,
 function normalizeBookmarkEntry(v: any): { a?: number; d?: number } {
   if (v && typeof v === "object") {
     const d = Number(v.d);
-    return { a: Number(v.a) || 0, ...(v.d && Number.isFinite(d) && d ? { d } : {}) };
+    // Heal far-future counters to now: a future `a` otherwise pins the
+    // bookmark live against every present-day removal (`d` can never reach
+    // it), and a future `d` pins it deleted against every re-add. Counters
+    // a little ahead (skew, stampPast) are left alone.
+    const nowMs = Date.now();
+    const cap = (n: number) => (!Number.isFinite(n) || n <= 0 ? 0 : n > nowMs + MAX_FUTURE_SKEW_MS ? nowMs : n);
+    const cappedD = cap(d);
+    return { a: cap(Number(v.a)), ...(v.d && cappedD ? { d: cappedD } : {}) };
   }
   return { a: 0 };
+}
+
+/** How far past "now" a stamp may sit before it is treated as poison.
+ *  Mirrors MAX_FUTURE_SKEW_MS in the client's p2p-guard, which refuses such
+ *  payloads at import; the cloud door cannot refuse a whole push over one
+ *  record (a skewed device would wedge), so it heals the stamp instead. */
+export const MAX_FUTURE_SKEW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Rewrite far-future ranking stamps to now, in both documents.
+ *
+ * A record stamped years ahead (skewed clock, crafted backup/P2P import
+ * that then cloud-syncs) outranked every later edit and tombstone: the
+ * deletion merged as "older" and the record resurrected on every pull,
+ * permanently. Healing at the merge door means the stored stamp is never
+ * more than the skew allowance ahead, so a present-day tombstone stamped
+ * after the heal wins, and a pre-poisoned stored record heals on the next
+ * push of its kind (`healedRemote` forces that write). Stamps within the
+ * allowance — clock skew, the client's stampPast — are untouched.
+ */
+function sanitizeFutureStamps(
+  doc: Record<string, any>,
+  kind: SyncKind,
+  nowMs: number,
+): { doc: Record<string, any>; healed: boolean } {
+  const ceiling = nowMs + MAX_FUTURE_SKEW_MS;
+  const clamp = (value: unknown): unknown =>
+    typeof value === "number" && Number.isFinite(value) && value > ceiling ? nowMs : value;
+  const cfg = TIMESTAMP_KIND[kind];
+  const fields = kind === "flashcards"
+    ? ["lastReviewed", "deletedAt"]
+    : cfg
+      ? [cfg.field, cfg.fallback, cfg.editField, "deletedAt"].filter((f): f is string => !!f)
+      : null;
+  let healed = false;
+  const out: Record<string, any> = {};
+  for (const [key, value] of Object.entries(doc || {})) {
+    if (fields && value && typeof value === "object" && !Array.isArray(value)) {
+      let record = value;
+      for (const field of fields) {
+        const clamped = clamp(value[field]);
+        if (clamped !== value[field]) {
+          if (record === value) record = { ...value };
+          record[field] = clamped;
+          healed = true;
+        }
+      }
+      out[key] = record;
+    } else if (!fields && kind !== "bookmarks" && kind !== "videos" && kind !== "settings" && Array.isArray(value)) {
+      // Item-list kinds (articleHighlights): per-item createdAt/updatedAt.
+      out[key] = value.map((item) => {
+        if (!item || typeof item !== "object") return item;
+        let next = item;
+        for (const field of ["createdAt", "updatedAt", "deletedAt"]) {
+          const raw = item[field];
+          const parsed = typeof raw === "number" ? raw : typeof raw === "string" ? Date.parse(raw) : NaN;
+          if (Number.isFinite(parsed) && parsed > ceiling) {
+            if (next === item) next = { ...item };
+            next[field] = nowMs;
+            healed = true;
+          }
+        }
+        return next;
+      });
+    } else {
+      out[key] = value;
+    }
+  }
+  return { doc: healed ? out : doc, healed };
 }
 
 function mergeKindInner(remoteIn: Record<string, any>, localIn: Record<string, any>, kind: SyncKind): MergeResult {
@@ -606,9 +693,14 @@ export async function gunzipString(b64: string): Promise<string> {
 }
 
 export function mergeKind(remoteIn: Record<string, any>, localIn: Record<string, any>, kind: SyncKind): MergeResult {
-  const result = mergeKindInner(remoteIn, localIn, kind);
+  const nowMs = Date.now();
+  const remote = sanitizeFutureStamps(remoteIn || {}, kind, nowMs);
+  const local = sanitizeFutureStamps(localIn || {}, kind, nowMs);
+  const result = mergeKindInner(remote.doc, local.doc, kind);
   const stripped = Object.keys(remoteIn || {}).some((k) => k.startsWith("osler-exam-"));
-  if (stripped && !result.changed) {
+  // A healed stored stamp must land even when the merge itself is a no-op,
+  // or the poisoned record stays poisoned until some unrelated edit.
+  if ((stripped || remote.healed) && !result.changed) {
     return { records: result.records, changed: true, json: JSON.stringify(result.records) };
   }
   return result;
