@@ -174,7 +174,7 @@ describe("round 59", () => {
       `CREATE TABLE IF NOT EXISTS auth_handoffs (id TEXT PRIMARY KEY, expires_at INTEGER)`,
       `CREATE TABLE IF NOT EXISTS password_reset_tokens (id TEXT PRIMARY KEY, expires_at INTEGER)`,
       `CREATE TABLE IF NOT EXISTS email_verify_tokens (id TEXT PRIMARY KEY, expires_at INTEGER)`,
-      `CREATE TABLE IF NOT EXISTS login_codes (id TEXT PRIMARY KEY, expires_at INTEGER)`,
+      `CREATE TABLE IF NOT EXISTS login_codes (id TEXT PRIMARY KEY, expires_at INTEGER, created_at INTEGER NOT NULL DEFAULT 0)`,
       `CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, expires_at INTEGER, revoked_at INTEGER)`,
       `CREATE TABLE IF NOT EXISTS refresh_tokens (id TEXT PRIMARY KEY, expires_at INTEGER, revoked_at INTEGER)`,
       `CREATE TABLE IF NOT EXISTS login_failures (identifier TEXT, ip TEXT, locked_until INTEGER, PRIMARY KEY (identifier, ip))`,

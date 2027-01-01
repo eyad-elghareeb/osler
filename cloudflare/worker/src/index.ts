@@ -55,7 +55,7 @@ import {
 } from "./core";
 import type { Env, UserRow, SessionRow, Session, Logger } from "./env";
 import { syncDbProgressTotals, SYNC_SHARD_COUNT, allSyncDbs, boundSyncDbs, d1ShardCount, D1_FREE_TIER_DB_BYTES, ensureShardSchema, syncDb, syncShardForUserId, telemetryDb, userSyncShard } from "./d1";
-import { RATE_LIMIT_WINDOW_MS, adminRateBucket, allowWithAppeal, loginFailureClear, loginFailureRecord, loginLockoutCheck, LOGIN_LOCKOUT_MS, rateLimit, rateLimitUser } from "./rate-limit";
+import { RATE_LIMIT_WINDOW_MS, adminRateBucket, allowWithAppeal, loginFailureClear, loginFailureRecord, loginLockoutCheck, loginLockoutKeyForUser, LOGIN_LOCKOUT_MS, rateLimit, rateLimitUser } from "./rate-limit";
 
 import {
   createLogger,
@@ -2787,6 +2787,9 @@ export default {
         // lookup below, so "Admin"/"ADMIN" rotations can't spread attempts
         // across separate lockout rows for the same account.
         const identifierKey = identifier.toLowerCase();
+        // The typed identifier is checked first: it is the only key an
+        // attempt that resolves to no account ever writes, and a row
+        // locked under it before this keying existed still counts.
         if (!(await loginLockoutCheck(env, identifierKey, ip))) {
           await verifyDummyPassword(body.password);
           return json({ error: "Too many failed attempts - try again later" }, 429, origin, log);
@@ -2800,11 +2803,25 @@ export default {
           await loginFailureRecord(env, identifierKey, ip);
           return json({ error: "Invalid username or password" }, 401, origin, log);
         }
+        // Resolved: the account's id is the lockout key, never the
+        // spelling that reached it. Username and email attempts against
+        // one account now spend one shared failure budget per IP.
+        const lockoutKey = loginLockoutKeyForUser(user.id);
+        if (!(await loginLockoutCheck(env, lockoutKey, ip))) {
+          await verifyDummyPassword(body.password);
+          return json({ error: "Too many failed attempts - try again later" }, 429, origin, log);
+        }
         if (!(await passwordMatches(body.password, user.password_salt, user.password_hash))) {
-          await loginFailureRecord(env, identifierKey, ip);
+          await loginFailureRecord(env, lockoutKey, ip);
           return json({ error: "Invalid username or password" }, 401, origin, log);
         }
+        // Clear the account key and every spelling a pre-keying row
+        // could still sit under, so a success does not leave a stale
+        // near-lock behind for the next typo.
+        await loginFailureClear(env, lockoutKey, ip);
         await loginFailureClear(env, identifierKey, ip);
+        if (user.username) await loginFailureClear(env, String(user.username).toLowerCase(), ip);
+        if (user.email) await loginFailureClear(env, String(user.email).toLowerCase(), ip);
         // Anti-spam gate: an account with an unverified email address can't
         // sign in — mass-registered bot accounts stay inert and never build
         // sessions, sync rows, or mail volume. Username-only accounts (no
@@ -4660,7 +4677,20 @@ export default {
         const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         if (body.confirm !== "DELETE") return json({ error: "Type DELETE to confirm account deletion" }, 400, origin, log);
-        if (Number(session.user.has_password ?? 1) === 1 && !await passwordMatches(String(body.password || ""), session.user.password_salt, session.user.password_hash)) return json({ error: "Current password is incorrect" }, 401, origin, log);
+        if (Number(session.user.has_password ?? 1) === 1) {
+          if (!await passwordMatches(String(body.password || ""), session.user.password_salt, session.user.password_hash)) return json({ error: "Current password is incorrect" }, 401, origin, log);
+        } else {
+          // A passwordless (Google-created) account has no password to
+          // offer, and DELETE typed into a stolen session must not be
+          // enough to erase it — the same proof an address move and a
+          // first password already demand: a code mailed to the address
+          // on the account. No provider to send it means an admin
+          // deletes instead; the wall stands either way.
+          const cannotProve = addressProofRefusal({ providerReady: emailProviderReady(emailEnv(env)) && await emailEnabled(env), hasPassword: false, purpose: "deletion" });
+          if (cannotProve) return json(cannotProve, 403, origin, log);
+          const proof = await spendLoginCode(env.DB, { userId: session.user.id, purpose: "verify_address", code: normalizeLoginCode(body.addressCode), nowMs: now() });
+          if (!proof.ok) return json({ error: "Enter the code we sent to your email address", code: "address_code_required" }, 401, origin, log);
+        }
         if (env.EXAMS_DB) await ensureExamSchema(env);
         const intent = await beginAccountDeletion(env, session.user, session.user.id, "self");
         await completePersistedAccountDeletion(env, intent);

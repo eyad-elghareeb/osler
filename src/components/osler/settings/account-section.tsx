@@ -415,11 +415,14 @@ export function AccountSettingsSection() {
     try {
       await deleteCloudAccount(session, {
         password: account?.user.hasPassword ? deletePassword : undefined,
+        ...(account?.user.hasPassword ? {} : { addressCode }),
       });
       haptic("success");
       window.location.reload();
     } catch (err) {
-      setDeleteError(err instanceof CloudApiError ? err.message : t("login.cloud.error"));
+      setDeleteError(err instanceof CloudApiError && err.code === "deletion_needs_admin"
+        ? t("settings.account.noEmailProviderDelete")
+        : err instanceof CloudApiError ? err.message : t("login.cloud.error"));
       haptic("error");
     } finally {
       setDeleteBusy(false);
@@ -861,7 +864,7 @@ export function AccountSettingsSection() {
                 <h3 className="text-lg font-bold">{t("settings.account.deleteConfirmTitle")}</h3>
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                {t("settings.account.deleteConfirmPrompt")}
+                {t(account.user.hasPassword ? "settings.account.deleteConfirmPrompt" : "settings.account.deleteConfirmPromptCode")}
               </p>
 
               <div>
@@ -894,6 +897,11 @@ export function AccountSettingsSection() {
                 </div>
               )}
 
+              {!account.user.hasPassword && proofUnavailable && (
+                <FormNotice tone="warning" message={t("settings.account.noEmailProviderDelete")} />
+              )}
+              {!account.user.hasPassword && emailCodeAvailable === true && addressCodeField("account-delete-address-code")}
+
               {deleteError && <FormNotice tone="error" message={deleteError} />}
 
               <div className="flex items-center justify-end gap-2 pt-2">
@@ -903,7 +911,7 @@ export function AccountSettingsSection() {
                 <Button
                   variant="destructive"
                   size="sm"
-                  disabled={deleteConfirmText !== "DELETE" || (account.user.hasPassword && !deletePassword) || deleteBusy}
+                  disabled={deleteConfirmText !== "DELETE" || (account.user.hasPassword ? !deletePassword : proofUnavailable || addressCode.length !== 6) || deleteBusy}
                   onClick={handleDelete}
                   className="gap-1.5"
                 >

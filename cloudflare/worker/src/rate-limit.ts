@@ -366,6 +366,17 @@ export const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
  *  answers it with the same generic refusal and dummy hash as any other
  *  unknown identifier; only the storage is skipped. */
 export const MAX_LOGIN_IDENTIFIER_CHARS = 254;
+/** The lockout row key for a RESOLVED account. Keying failures by the
+ *  identifier as typed let one account be guessed at under each of its
+ *  spellings in turn — username, then email, then case variants the
+ *  lowercasing did not already fold — each with its own failure budget
+ *  from the same IP. Once the account is resolved, its id is the only
+ *  key; the typed identifier remains the key only for attempts that
+ *  resolve to no account. The prefix keeps the two namespaces apart,
+ *  so no username can spell another account's row. */
+export function loginLockoutKeyForUser(userId: string): string {
+  return `user:${userId}`;
+}
 export async function loginLockoutCheck(env: Env, identifier: string, ip: string): Promise<boolean> {
   if (identifier.length > MAX_LOGIN_IDENTIFIER_CHARS) return true;
   const row = await env.DB.prepare("SELECT locked_until FROM login_failures WHERE identifier = ? AND ip = ?")

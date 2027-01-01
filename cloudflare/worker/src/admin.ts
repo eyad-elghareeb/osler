@@ -72,7 +72,7 @@ import { MAX_UPLOAD_BYTES, MULTIPART_DEFAULT_PART_BYTES, MULTIPART_MAX_PARTS, MU
 import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
 import { billingSettings, cohortSettings, invalidateWorkerPlan, isBillingConfigKnown, isPaidPlan } from "./worker-plan";
 import { loadAccessSettings, rebindScope } from "./request-scope";
-import { confinePairsToNamed, contentCohortColumn, grantView, namedPairCovers, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, pairClause, parseGrantInput, semesterInCohort, targetInSemester, targetIsCohortMember, ticketScopePredicate, usersPairPredicate, type ActorScope, type ScopePair } from "./staff-scope";
+import { confinePairsToNamed, contentCohortColumn, grantView, namedPairCovers, GRANT_TARGET_NOT_MEMBER, isMissingUserCohortsTable, loadActorScope, pairClause, parseGrantInput, semesterInCohort, targetHoldsStaffPower, targetInSemester, targetIsCohortMember, ticketScopePredicate, usersPairPredicate, type ActorScope, type ScopePair } from "./staff-scope";
 import { decideSemesterRequest, isMissingSemesterRequestsTable, listSemesterRequests, pendingSemesterRequestsScope, semesterRequestBatches, semesterRequestPairs } from "./semester-requests";
 import { parseWebhookEvents, validGatewayBaseUrl, validWebhookUrl, WEBHOOK_EVENT_NAMES } from "./webhook-url";
 // ─── Admin helpers ───────────────────────────────────────────────────────────
@@ -1931,6 +1931,14 @@ function parseAuditDetail(raw: unknown): unknown {
       }
       return false;
     };
+    // Credential/membership edits on a staff account are instance acts,
+    // however the account also sits in the actor's batch as a student:
+    // a scoped admin resetting the instance admin's password (or signing
+    // them out, unverifying their address, re-homing their membership)
+    // is a takeover, not people management. Plain students in scope
+    // stay manageable; the instance admin is never refused here.
+    const staffTargetRefused = async (targetId: string): Promise<boolean> =>
+      !actor.isInstance && await targetHoldsStaffPower(env.DB, targetId);
     if (request.method === "GET" && path === "/v1/admin/users") {
       // Same refusal as the audit/ticket windows: a clamped page or
       // limit still paid this list's scans for a window nobody asked
@@ -2052,6 +2060,7 @@ function parseAuditDetail(raw: unknown): unknown {
     if (sessionsMatch && request.method === "DELETE") {
       const targetId = sessionsMatch[1];
       if (!(await targetInScope(targetId))) return forbidden();
+      if (await staffTargetRefused(targetId)) return forbidden();
       const user = await adminUserRow(env, targetId);
       if (!user) return json({ error: "User not found" }, 404, origin, log);
       await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), targetId).run();
@@ -2083,6 +2092,7 @@ function parseAuditDetail(raw: unknown): unknown {
       // above already refused everyone else.
       const targetId = cohortsMatch[1];
       if (!(await targetInScope(targetId))) return forbidden();
+      if (await staffTargetRefused(targetId)) return forbidden();
       const body = await readBodyOrNull(request);
       if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
       const user = await adminUserRow(env, targetId);
@@ -2214,6 +2224,8 @@ function parseAuditDetail(raw: unknown): unknown {
         const cohortChanged = cohortId !== fromCohort;
         if (body.cohortId !== undefined && outsideNamed(cohortId)) return namedRefusal("That cohort move");
         if (!actor.isInstance && cohortChanged && !(actor.canManageBatch(fromCohort) && actor.canManageBatch(cohortId))) return forbidden();
+        // A cohort move is a membership edit (the checklist's other door).
+        if (cohortChanged && await staffTargetRefused(targetId)) return forbidden();
         let cohortMove: CohortMoveEntitlements | null = null;
         if (cohortChanged) {
           if (env.EXAMS_DB) await ensureExamSchema(env);
@@ -2293,6 +2305,7 @@ function parseAuditDetail(raw: unknown): unknown {
     if (resetPasswordMatch && request.method === "POST") {
       const targetId = resetPasswordMatch[1];
       if (!(await targetInScope(targetId))) return forbidden();
+      if (await staffTargetRefused(targetId)) return forbidden();
       const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
       const password = typeof body.password === "string" && validPassword(body.password) ? body.password : null;
@@ -2347,6 +2360,7 @@ function parseAuditDetail(raw: unknown): unknown {
     if (emailVerifyMatch && request.method === "PATCH") {
       if (!(await targetInScope(emailVerifyMatch[1]))) return forbidden();
       const targetId = emailVerifyMatch[1];
+      if (await staffTargetRefused(targetId)) return forbidden();
       const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
       if (typeof body.verified !== "boolean") return json({ error: "verified boolean required" }, 400, origin, log);

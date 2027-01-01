@@ -563,6 +563,46 @@ export async function loadActorScope(
   return actorScopeFrom({ legacyRole, grants });
 }
 
+/**
+ * Whether an account holds ANY staff power, in any batch: a live
+ * `staff_grants` row (instance/batch/content, any cohort or semester),
+ * the legacy `users.role` admin/content_admin tier, or a legacy
+ * `user_scopes` content_admin row. This is the target-side question the
+ * people routes ask before a scoped (non-instance) admin touches an
+ * account's credentials: being a student in the actor's batch makes a
+ * plain student manageable there, but an account that is staff ANYWHERE
+ * (the instance admin studying in the batch included) is an instance
+ * act to reset, sign out, unverify or re-home — otherwise a batch_admin
+ * resets the instance admin's password and owns the instance.
+ * A table that predates its migration reads as holding nothing (the
+ * legacy tier still answers); any other failure throws, so the caller
+ * fails closed instead of managing an account it could not classify.
+ */
+export async function targetHoldsStaffPower(db: D1Database, targetId: string): Promise<boolean> {
+  const user = await db.prepare("SELECT role FROM users WHERE id = ?").bind(targetId)
+    .first<{ role: string | null }>();
+  if (!user) return false;
+  if (user.role === "admin" || user.role === "content_admin") return true;
+  const probe = async (sql: string, table: string): Promise<boolean> => {
+    try {
+      const row = await db.prepare(sql).bind(targetId).first<{ ok: number }>();
+      return Boolean(row?.ok);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (new RegExp(`no such table:\\s*${table}\\b`, "i").test(message)) return false;
+      throw error;
+    }
+  };
+  if (await probe(
+    "SELECT 1 AS ok FROM staff_grants WHERE user_id = ? AND revoked_at IS NULL LIMIT 1",
+    "staff_grants",
+  )) return true;
+  return probe(
+    "SELECT 1 AS ok FROM user_scopes WHERE user_id = ? AND scope = 'content_admin' LIMIT 1",
+    "user_scopes",
+  );
+}
+
 /* ─────────────────────────── granting ─────────────────────────── */
 
 export interface GrantInput {
