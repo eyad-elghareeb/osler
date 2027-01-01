@@ -90,8 +90,8 @@ const CASES: &[(&str, &str, &str)] = &[
     ("fraction reduce", "6 frac 8 =", "3/4"),
     ("fraction mul", "2 frac 3 right * 3 frac 4 =", "1/2"),
     ("improper to mixed", "7 frac 2 = S:SD", "3 1/2"),
-    ("mixed input", "1 S:frac 1 frac 2 =", "3/2"),
-    ("mixed input add", "1 S:frac 1 frac 2 right + 1 S:frac 1 frac 2 =", "3"),
+    ("mixed input", "1 S:frac 1 down 2 =", "3/2"),
+    ("mixed input add", "1 S:frac 1 down 2 right + 1 S:frac 1 down 2 =", "3"),
     ("recurring result", "1 frac 7 = SD", "0.‾142857"),
     ("recurring input", "0 . A:sqrt 9 0 =", "10/11"),
     ("recurring input 2", "1 . 2 A:sqrt 3 =", "37/30"),
@@ -374,7 +374,16 @@ const CASES: &[(&str, &str, &str)] = &[
     ("frac reduce 12/18", "1 2 frac 1 8 =", "2/3"),
     ("frac plus int", "1 + 1 frac 2 =", "3/2"),
     ("nested frac", "1 frac ( 1 + 1 frac 2 ) =", "2/3"),
-    ("mixed neg input", "NEG 1 S:frac 1 frac 2 =", "-3/2"),
+    ("mixed neg input", "NEG 1 S:frac 1 down 2 =", "-3/2"),
+    // Parity framework round 1-3 (black-box): frac in a mixed
+    // numerator nests, Ans keeps its exact rational, STO/RCL hyp
+    // is variable C, exited x10^ parenthesises visibly.
+    ("mixed frac nests", "1 S:frac 1 frac 2 =", "Syntax ERROR"),
+    ("ans exact continuation", "frac 1 down 3 right = + 1 =", "4/3"),
+    ("ans exact square", "frac 1 down 3 right = sq =", "1/9"),
+    ("sto C recall", "7 S:RCL C AC RCL C", "7"),
+    ("x10 exit op", "1 EXP 3 right + 1 =", "1001"),
+    ("x10 exit type", "1 EXP 3 right 3 =", "3000"),
     ("recurring 1/6", "1 frac 6 = SD", "0.1‾6"),
     ("recurring 1/9", "1 frac 9 = SD", "0.‾1"),
     ("recurring neg", "NEG 1 frac 7 = SD", "-0.‾142857"),

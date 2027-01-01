@@ -105,13 +105,14 @@ mod parity_tests {
         assert_eq!(eval("Σ(X,1,100)"), "5050");
         assert_eq!(eval("d/dx(X²,3)"), "6");
     }
-    #[test] fn ans_chaining_keeps_15_digits() {
-        // 1÷3= then Ans×3-1= : the stored Ans is 0.333333333333333,
-        // so the result is -1×10^-15, not the float residue.
+    #[test] fn ans_chaining_keeps_exact_rational() {
+        // Black-box parity framework: 1÷3= then Ans×3-1= is
+        // exactly 0 on the device, so Ans continuation keeps the
+        // exact rational rather than the 15-digit decimal.
         let mut c = Calc::new();
         for k in [0, 65, 32, 96] { c.press(k); } // 1÷3=
         for k in [97, 49, 32, 64, 0, 96] { c.press(k); } // Ans×3-1=
-        assert_eq!(c.result_text(), "-1×10^-15");
+        assert_eq!(c.result_text(), "0");
         // 0.1+0.2-0.3 is exactly zero in decimal arithmetic.
         let c = Calc::new();
         assert_eq!(c.eval_text("0.1+0.2-0.3").unwrap(), "0");
