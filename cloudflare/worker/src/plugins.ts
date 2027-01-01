@@ -84,6 +84,22 @@ const MAX_CATALOG_BYTES = 4 * 1024 * 1024;
 const MAX_DATA_VALUE_BYTES = 64 * 1024;
 const WEBHOOK_MAX_ATTEMPTS = 5;
 const MAX_WEBHOOKS_PER_INSTALL = 10;
+/** Undelivered (pending + failed-awaiting-retry) deliveries one user may
+ *  hold in the outbox. Emission used to insert unconditionally: a student
+ *  whose receiver is down — or who points ten hooks at a dead host and
+ *  keeps triggering events — grew the outbox without bound, and the cron
+ *  sweep then spent its whole budget retrying one user's backlog. Past
+ *  the cap the delivery is refused at insert (the event is dropped, the
+ *  rows already queued still retry); 200 is far past any live receiver's
+ *  in-flight count at the per-host rate limit. */
+export const MAX_PENDING_DELIVERIES_PER_USER = 200;
+/** Deliveries one cron sweep attempts, and how many run at once. The old
+ *  bound was 20 sequential: at a 10s fetch timeout a dead receiver could
+ *  hold the sweep for minutes while every other user's due rows waited
+ *  for the next hour. Selection is round-robin per user (below), so the
+ *  larger bound drains a backlog without one user monopolising it. */
+export const DELIVERY_SWEEP_LIMIT = 100;
+const DELIVERY_SWEEP_CONCURRENCY = 5;
 const MAX_SOURCES_PER_USER = 20;
 const MAX_INSTALLS_PER_USER = 100;
 const MAX_DATA_KEYS_PER_INSTALL = 1000;
@@ -140,6 +156,7 @@ export function ensurePluginSchema(env: Env): Promise<void> {
         `CREATE TABLE IF NOT EXISTS plugin_progress_writes (id TEXT PRIMARY KEY, install_id TEXT NOT NULL, user_id TEXT NOT NULL, plugin_id TEXT NOT NULL, previous_json TEXT NOT NULL, created_at INTEGER NOT NULL)`,
         `CREATE INDEX IF NOT EXISTS idx_plugin_installs_user ON plugin_installs(user_id, enabled, updated_at DESC)`,
         `CREATE INDEX IF NOT EXISTS idx_plugin_deliveries_due ON plugin_deliveries(status, next_at)`,
+        `CREATE INDEX IF NOT EXISTS idx_plugin_deliveries_user_status ON plugin_deliveries(user_id, status)`,
         `CREATE INDEX IF NOT EXISTS idx_anki_reservations_expiry ON anki_export_reservations(status, expires_at)`,
       ];
       for (const statement of statements) await env.DB.prepare(statement).run();
@@ -697,8 +714,13 @@ async function deliverOne(env: Env, deliveryId: string): Promise<boolean> {
   return false;
 }
 
-/** Cron sweep: due deliveries + expired Anki reservations. Bounded per run. */
-export async function processPluginDeliveries(env: Env, limit = 20): Promise<number> {
+/** Cron sweep: due deliveries + expired Anki reservations. Bounded per run,
+ *  and fair within the bound: rows are ranked per user and taken
+ *  round-robin (every user's first due row before anyone's second), so one
+ *  student's dead receiver cannot fill the sweep and starve everyone
+ *  else's deliveries for another hour. A single user with a backlog still
+ *  gets the whole bound — fairness shares, it does not waste. */
+export async function processPluginDeliveries(env: Env, limit = DELIVERY_SWEEP_LIMIT): Promise<number> {
   await ensurePluginSchema(env);
   const at = now();
   // One batch round trip for the idle sweep: expire Anki reservations,
@@ -709,9 +731,12 @@ export async function processPluginDeliveries(env: Env, limit = 20): Promise<num
       "UPDATE anki_export_reservations SET status = 'expired', payload_json = '{}' WHERE status = 'reserved' AND expires_at <= ?",
     ).bind(at),
     env.DB.prepare(
-      `SELECT id FROM plugin_deliveries
-        WHERE status IN ('pending', 'failed') AND next_at <= ?
-        ORDER BY next_at ASC LIMIT ?`,
+      `SELECT id FROM (
+         SELECT id, next_at,
+                ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY next_at ASC, created_at ASC, id ASC) AS rn
+           FROM plugin_deliveries
+          WHERE status IN ('pending', 'failed') AND next_at <= ?
+       ) ORDER BY rn ASC, next_at ASC LIMIT ?`,
     ).bind(at, limit),
     // Settled deliveries are history, not state: without a prune the
     // outbox grows forever. 30 days keeps replay/debug value.
@@ -722,11 +747,58 @@ export async function processPluginDeliveries(env: Env, limit = 20): Promise<num
           LIMIT 500)`,
     ).bind(at - 30 * 24 * 60 * 60 * 1000),
   ]) as [unknown, { results?: { id: string }[] }, unknown];
+  // Bounded concurrency: deliverOne claims its row atomically, so workers
+  // cannot double-deliver, and five dead receivers no longer serialise
+  // their 10s timeouts across the whole sweep.
+  const due = rows.results ?? [];
   let delivered = 0;
-  for (const row of rows.results ?? []) {
-    if (await deliverOne(env, row.id).catch(() => false)) delivered += 1;
-  }
+  let next = 0;
+  const worker = async () => {
+    while (next < due.length) {
+      const row = due[next];
+      next += 1;
+      if (await deliverOne(env, row.id).catch(() => false)) delivered += 1;
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(DELIVERY_SWEEP_CONCURRENCY, due.length) }, worker),
+  );
   return delivered;
+}
+
+/**
+ * Queue one delivery under the per-user pending cap. The cap is decided
+ * inside the insert, like the upload-slot claim: a COUNT read first would
+ * let concurrent emits each see room and together overshoot, which is
+ * exactly the burst (one action fanning out to ten hooks) the cap exists
+ * for. Returns false when the cap refused the row — the delivery is
+ * dropped, rows already queued still retry.
+ */
+export async function queuePluginDelivery(
+  db: D1Database,
+  delivery: {
+    deliveryId: string;
+    webhookId: string;
+    installId: string;
+    userId: string;
+    pluginId: string;
+    event: string;
+    payloadJson: string;
+    at: number;
+  },
+  maxPending: number = MAX_PENDING_DELIVERIES_PER_USER,
+): Promise<boolean> {
+  const inserted = await db.prepare(
+    `INSERT INTO plugin_deliveries (id, webhook_id, install_id, user_id, plugin_id, event, payload_json, status, attempts, next_at, created_at)
+     SELECT ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?
+      WHERE (SELECT COUNT(*) FROM plugin_deliveries
+              WHERE user_id = ? AND status IN ('pending', 'failed')) < ?`,
+  ).bind(
+    delivery.deliveryId, delivery.webhookId, delivery.installId, delivery.userId,
+    delivery.pluginId, delivery.event, delivery.payloadJson, delivery.at, delivery.at,
+    delivery.userId, maxPending,
+  ).run();
+  return Number(inserted?.meta?.changes ?? 0) === 1;
 }
 
 /**
@@ -780,10 +852,17 @@ export async function emitPluginEvent(
     if (!consentedPermissions(row).includes("webhooks.send")) continue;
     const deliveryId = id();
     const at = now();
-    await env.DB.prepare(
-      `INSERT INTO plugin_deliveries (id, webhook_id, install_id, user_id, plugin_id, event, payload_json, status, attempts, next_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
-    ).bind(deliveryId, row.webhook_id, row.install_id, userId, row.plugin_id, event, JSON.stringify(data), at, at).run();
+    const inserted = await queuePluginDelivery(env.DB, {
+      deliveryId,
+      webhookId: row.webhook_id,
+      installId: row.install_id,
+      userId,
+      pluginId: row.plugin_id,
+      event,
+      payloadJson: JSON.stringify(data),
+      at,
+    });
+    if (!inserted) continue;
     queued += 1;
     const work = deliverOne(env, deliveryId).catch(() => false);
     if (waitUntil) waitUntil(work);
