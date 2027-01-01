@@ -29,55 +29,10 @@ import {
 import { useCalculatorInstall } from "@plugins/calculator/src/install";
 import { openCalculatorWidget } from "@plugins/calculator/src/widget";
 import { CalculatorCoverReference } from "@plugins/calculator/src/cover-reference";
-import { setImmersiveMode } from "@/components/osler/immersive-mode";
 import {
-  UPSILON_PLUGIN_ID,
-} from "@plugins/upsilon/src/upsilon";
-import { UpsilonSurface } from "@plugins/upsilon/src/surface";
-import { useUpsilonInstall } from "@plugins/upsilon/src/install";
-import { openUpsilonWidget } from "@plugins/upsilon/src/widget";
-import { MyContentPage } from "@/components/osler/lazy-tools";
-import { usePluginSurfaces } from "@plugins/_host/surfaces";
-import { MY_CONTENT_PAGE_ID, MY_CONTENT_PLUGIN_ID } from "@plugins/my-content/src/model";
-import {
-  myContentEnabledFlag, setMyContentEnabledFlag,
-} from "@plugins/my-content/src/db";
-
-/**
- * Phone form factors (portrait phones and short landscape windows) get
- * the immersive treatment: the floating two-row header and the tab
- * capsule hide, so the body can take the whole screen between the safe
- * areas. Wider/taller windows keep the desktop header in flow.
- */
-const CALCULATOR_IMMERSIVE_QUERY =
-  "(max-width: 767.98px), (max-height: 499.98px)";
-
-function useCalculatorImmersive(): boolean {
-  const [immersive, setImmersive] = React.useState(
-    () =>
-      typeof window !== "undefined" &&
-      window.matchMedia(CALCULATOR_IMMERSIVE_QUERY).matches,
-  );
-  React.useEffect(() => {
-    const mql = window.matchMedia(CALCULATOR_IMMERSIVE_QUERY);
-    // The query's own matches, never a fresh innerWidth read (the
-    // useIsMobile rule: iOS can deliver the change before innerWidth
-    // settles, and nothing would correct a stale answer).
-    const onChange = () => setImmersive(mql.matches);
-    mql.addEventListener("change", onChange);
-    setImmersive(mql.matches);
-    return () => mql.removeEventListener("change", onChange);
-  }, []);
-  React.useEffect(() => {
-    if (!immersive) return;
-    setImmersiveMode(true);
-    return () => setImmersiveMode(false);
-  }, [immersive]);
-  return immersive;
-}
-
-const CALCULATOR_PILL_BUTTON =
-  "osler-touch-halo flex size-9 items-center justify-center rounded-full border border-border bg-popover/90 text-popover-foreground shadow-e2 backdrop-blur-md transition-colors hover:bg-popover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60";
+  PLUGIN_PAGE_PILL_BUTTON, useImmersivePluginPage,
+} from "@plugins/_host/page-chrome";
+import { useOfficialPluginPage } from "@plugins/_host/official-pages";
 
 /**
  * The calculator page: the body itself, fullscreen. It is fitted to
@@ -94,7 +49,7 @@ const CALCULATOR_PILL_BUTTON =
 function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
   const { t, rtl } = useI18n();
   const { navigate } = useOslerRouter();
-  const immersive = useCalculatorImmersive();
+  const immersive = useImmersivePluginPage();
   const reduceMotion = useReducedMotion() ?? false;
   // The cover reference (constants / conversions / quick keys printed
   // inside the sliding cover) is a full-page extra: default closed so
@@ -199,7 +154,7 @@ function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
             haptic("selection");
             navigate("dashboard");
           }}
-          className={CALCULATOR_PILL_BUTTON}
+          className={PLUGIN_PAGE_PILL_BUTTON}
         >
           <ArrowLeft className={cn("size-4", rtl && "rtl-flip-x")} />
         </button>
@@ -226,7 +181,7 @@ function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
             else setCoverOpen(true);
           }}
           className={cn(
-            CALCULATOR_PILL_BUTTON,
+            PLUGIN_PAGE_PILL_BUTTON,
             coverOpen && "bg-primary text-primary-foreground hover:bg-primary",
           )}
         >
@@ -234,7 +189,7 @@ function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
         </button>
         <CalculatorActionButtons
           settings={settings}
-          buttonClassName={CALCULATOR_PILL_BUTTON}
+          buttonClassName={PLUGIN_PAGE_PILL_BUTTON}
         />
         {/* Pop the same calculator out into the draggable floating
             widget without leaving the page. It sits in this cluster,
@@ -248,77 +203,7 @@ function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
             haptic("light");
             openCalculatorWidget();
           }}
-          className={CALCULATOR_PILL_BUTTON}
-        >
-          <CalculatorIcon className="size-4" />
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/**
- * The graphing calculator page: the official NumWorks embed,
- * fitted like the scientific calculator page (chrome band, safe
- * areas, immersive on phones), with back + float pills in the margin.
- */
-function UpsilonPage() {
-  const { t, rtl } = useI18n();
-  const { navigate } = useOslerRouter();
-  const immersive = useCalculatorImmersive();
-  return (
-    <div
-      className={cn(
-        "relative flex min-h-0 flex-1 items-stretch justify-center overflow-hidden px-2 pt-14",
-        "pb-[calc(0.5rem+var(--osler-bottom-inset,0px))]",
-        "ps-[calc(0.5rem+env(safe-area-inset-left,0px))] rtl:ps-[calc(0.5rem+env(safe-area-inset-right,0px))]",
-        "pe-[calc(0.5rem+env(safe-area-inset-right,0px))] rtl:pe-[calc(0.5rem+env(safe-area-inset-left,0px))]",
-        immersive && "md:pt-[calc(3.5rem+var(--osler-top-inset,0px))]",
-      )}
-    >
-      <div className="flex min-w-0 flex-1 items-center justify-center [container-type:size]">
-        <div className="osler-upsilon-page-body drop-shadow-[0_24px_40px_rgba(0,0,0,.45)]">
-          <UpsilonSurface autoFocus />
-        </div>
-      </div>
-      <div
-        className={cn(
-          "osler-titlebar-safe-x absolute top-2 z-20",
-          "start-[calc(0.5rem+env(safe-area-inset-left,0px))]",
-          "rtl:start-[calc(0.5rem+env(safe-area-inset-right,0px))]",
-          immersive && "md:top-[calc(0.5rem+var(--osler-top-inset,0px))]",
-        )}
-      >
-        <button
-          type="button"
-          aria-label={t("common.back")}
-          title={t("common.back")}
-          onClick={() => {
-            haptic("selection");
-            navigate("dashboard");
-          }}
-          className={CALCULATOR_PILL_BUTTON}
-        >
-          <ArrowLeft className={cn("size-4", rtl && "rtl-flip-x")} />
-        </button>
-      </div>
-      <div
-        className={cn(
-          "osler-titlebar-safe-x absolute top-2 z-20",
-          "end-[calc(0.5rem+env(safe-area-inset-right,0px))]",
-          "rtl:end-[calc(0.5rem+env(safe-area-inset-left,0px))]",
-          immersive && "md:top-[calc(0.5rem+var(--osler-top-inset,0px))]",
-        )}
-      >
-        <button
-          type="button"
-          aria-label={t("graphCalc.float")}
-          title={t("graphCalc.float")}
-          onClick={() => {
-            haptic("light");
-            openUpsilonWidget();
-          }}
-          className={CALCULATOR_PILL_BUTTON}
+          className={PLUGIN_PAGE_PILL_BUTTON}
         >
           <CalculatorIcon className="size-4" />
         </button>
@@ -328,22 +213,11 @@ function UpsilonPage() {
 }
 
 export function PluginPageView() {
-  const surfaces = usePluginSurfaces();
-  // A known server state rewrites the account-bound offline flag, so
-  // a revoke/kill-switch learned here sticks offline (launch.ts does
-  // the same for search/pool reads).
-  React.useEffect(() => {
-    if (surfaces.enabledPluginIds) {
-      setMyContentEnabledFlag(
-        surfaces.enabledPluginIds.includes(MY_CONTENT_PLUGIN_ID),
-      );
-    }
-  }, [surfaces.enabledPluginIds]);
   const calculatorInstall = useCalculatorInstall();
-  const upsilonInstall = useUpsilonInstall();
   const params = useSearchParams();
   const pluginId = params.get("plugin") ?? "";
   const pageId = params.get("page") ?? "";
+  const officialPage = useOfficialPluginPage(pluginId, pageId, params.get("item"));
   const { t, lang } = useI18n();
   const { navigate } = useOslerRouter();
   const [page, setPage] = React.useState<PluginPageData | null>(null);
@@ -387,20 +261,10 @@ export function PluginPageView() {
   if (pluginId === CALCULATOR_PLUGIN_ID && pageId === "osler.calculator.page" && calculatorInstall) {
     return <CalculatorPage settings={calculatorInstall.settings} />;
   }
-  if (pluginId === UPSILON_PLUGIN_ID && pageId === "osler.upsilon.page" && upsilonInstall) {
-    return <UpsilonPage />;
-  }
-  // My Content is host-rendered like the calculators. Its content is
-  // local-only, so offline (install state unknown) the device flag from
-  // the last known enabled state keeps the library reachable; a known
-  // disabled/uninstalled state always wins and falls through to the
-  // generic not-found page.
-  if (pluginId === MY_CONTENT_PLUGIN_ID && pageId === MY_CONTENT_PAGE_ID) {
-    const enabled = surfaces.enabledPluginIds
-      ? surfaces.enabledPluginIds.includes(MY_CONTENT_PLUGIN_ID)
-      : myContentEnabledFlag() === true;
-    if (enabled) return <MyContentPage itemId={params.get("item")} />;
-  }
+  // Official component pages (Upsilon, My Content): shape and gate
+  // live in each plugin folder, connected by official-pages.tsx. A
+  // disabled state returns null and falls through to the generic page.
+  if (officialPage) return <>{officialPage}</>;
 
   return (
     <div className="osler-page flex-1 min-h-0">

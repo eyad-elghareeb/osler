@@ -24,6 +24,7 @@ import voiceDictationManifest from "../../../plugins/voice-dictation/manifest.js
 import spotlightManifest from "../../../plugins/spotlight/manifest.json";
 import upsilonManifest from "../../../plugins/upsilon/manifest.json";
 import myContentManifest from "../../../plugins/my-content/manifest.json";
+import hostWidgetSlots from "../../../plugins/_schema/host-widget-slots.json";
 
 export const PLUGIN_API_VERSION = 1;
 export const OFFICIAL_PLUGIN_SOURCE_ID = "official";
@@ -74,27 +75,10 @@ export const PLUGIN_SLOTS = [
 /** Host-rendered surfaces a `widget` action may name, and the slot each
  *  one lives in. First-party only (validation below): the surface is
  *  Osler UI, so a community manifest must not put it behind its own
- *  consent card. */
-export const HOST_WIDGET_SLOTS = {
-  pomodoro: ["floating.widgets"],
-  excalidraw: ["notes.actions"],
-  // The calculator opens from its floating button, the content context
-  // menu and its settings card — all the same host surface.
-  calculator: ["floating.widgets", "context.menu", "settings.sections"],
-  urworld: ["question.actions"],
-  // Off-by-default official plugins (install from the marketplace):
-  // Notion articles live in the Library, Google Translate in the
-  // context menu, voice dictation in written fields, Spotlight as the
-  // floating search bar. Their settings cards open the same surface.
-  "notion-library": ["settings.sections"],
-  "google-translate": ["context.menu", "settings.sections"],
-  "voice-dictation": ["settings.sections"],
-  spotlight: ["floating.widgets", "settings.sections"],
-  // The graphing calculator opens from its floating widget, the
-  // content context menu and its settings card — same host surface.
-  upsilon: ["floating.widgets", "context.menu", "settings.sections"],
-} as const;
-export type HostWidgetTarget = keyof typeof HOST_WIDGET_SLOTS;
+ *  consent card. Canonical table: plugins/_schema/host-widget-slots.json
+ *  (the offline validator reads the same file — no mirrored copy). */
+export const HOST_WIDGET_SLOTS: Record<string, readonly string[]> = hostWidgetSlots;
+export type HostWidgetTarget = keyof typeof hostWidgetSlots;
 export type PluginSlot = (typeof PLUGIN_SLOTS)[number];
 
 export const PLUGIN_EVENTS = [

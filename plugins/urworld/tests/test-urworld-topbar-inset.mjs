@@ -13,7 +13,7 @@
  * Run: npm run test:urworld-topbar
  */
 import fs from "node:fs";
-import { stripComments, stripCssComments } from "./lib/code-text.mjs";
+import { stripComments, stripCssComments } from "../../../scripts/lib/code-text.mjs";
 
 let failures = 0;
 const check = (name, condition, detail) => {

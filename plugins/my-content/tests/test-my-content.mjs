@@ -10,7 +10,7 @@
  * mismatched/oversized-pixel images, HTML).
  */
 const CLAIM = "runs: the bundled my-content model.ts validation, destination stripping, image header pixel caps, export round-trip/oversize, SRS due logic and native-content conversion for the inputs asserted below";
-import { runNpx } from "./lib/npx.mjs";
+import { runNpx } from "../../../scripts/lib/npx.mjs";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 
@@ -20,7 +20,7 @@ runNpx([
   "--format=cjs", `--outfile=${OUT}`, "--log-level=error",
   "--alias:@/lib/osler/markdown-sanitize=./src/lib/osler/markdown-sanitize.ts",
 ]);
-const M = createRequire(import.meta.url)(`../${OUT}`);
+const M = createRequire(import.meta.url)(`../../../${OUT}`);
 
 const failures = [];
 const eq = (actual, expected, label) => {

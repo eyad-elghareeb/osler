@@ -62,6 +62,9 @@ const srcFiles = [
 const corpusFiles = [
   ...srcFiles,
   ...walk(join(ROOT, "scripts"), [".mjs", ".js", ".ts"]),
+  // Plugin-owned tests/scripts live in plugins/<name>/tests|scripts;
+  // their references count exactly like scripts/ references did.
+  ...walk(join(ROOT, "plugins"), [".mjs", ".js"]),
   ...walk(join(ROOT, "cloudflare"), [".ts"]),
 ];
 const corpus = new Map(corpusFiles.map((file) => [file, readFileSync(file, "utf8")]));

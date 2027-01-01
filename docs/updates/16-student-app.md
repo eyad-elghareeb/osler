@@ -40,7 +40,7 @@ timers, the stem column at 56vw, and one bordered option group whose rows are
   a field or while a dialog or the menu is open.
 - Settings menu with live zoom (100-200%) and theme, Help that says what the
   keyboard does, Escape closing dialogs in order, and a block review.
-- Deliberate deviations, recorded in `docs/nbme-skin.md`: one page instead of the
+- Deliberate deviations, recorded in `plugins/urworld/NBME-SKIN.md`: one page instead of the
   eight-iframe frameset; the narrow layout keeps the panel and drops the tool
   labels; option rows use `min-height` because the bundled `Arial_for_NBME` is
   narrower than anything available in CI and a long option wraps; the result
@@ -159,5 +159,5 @@ claim may not.
 
 ## One route that is not reachable by clicking
 
-NBME's review screen is reachable at `?demo=review` only, and `docs/nbme-skin.md`
+NBME's review screen is reachable at `?demo=review` only, and `plugins/urworld/NBME-SKIN.md`
 records that. It is a demo state, not a normal visit.

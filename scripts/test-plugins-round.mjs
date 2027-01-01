@@ -67,9 +67,11 @@ assert.match(dialog, /completeAnkiExport\(reservation\.reservationId, outcomes, 
 // official plugin inline when needed, the optional desktop probe does not
 // hold the loading state, desktop sends preflight before reserving quota,
 // and the download anchor is attached so mobile browsers honour it.
+const ankiApi = read("plugins/anki/src/api.ts");
 const pluginApi = read("plugins/_host/api.ts");
-assert.match(pluginApi, /export function ankiExportVisible\(\): boolean \{\s*return true;\s*\}/);
-assert.doesNotMatch(pluginApi, /link\.enabled && \(link\.desktopVerifiedAt/);
+assert.match(pluginApi, /export \* from "@plugins\/anki\/src\/api"/);
+assert.match(ankiApi, /export function ankiExportVisible\(\): boolean \{\s*return true;\s*\}/);
+assert.doesNotMatch(ankiApi, /link\.enabled && \(link\.desktopVerifiedAt/);
 assert.match(dialog, /errorCode === "anki_not_enabled"/);
 assert.match(dialog, /previewPlugin\("official", "osler\.anki"\)/);
 assert.match(dialog, /installPlugin\("official", entry, \{[\s\S]*?acceptedPermissions: entry\.manifest\.permissions/);

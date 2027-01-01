@@ -4063,7 +4063,7 @@ Student plugins are declarative manifests + signed webhooks; no plugin
 code runs in Osler. The full contract (capability matrix live vs
 declared-only, manifest/index schemas, publishing, consent/update
 semantics, webhook verification) is [`plugins.md`](plugins.md); Anki
-details are in [`anki.md`](anki.md). All routes below are
+details are in [`plugins/anki/ANKI.md`](../plugins/anki/ANKI.md). All routes below are
 **session-only** — API/MCP tokens cannot reach them. Authorization uses
 the stored consented permissions. Errors are `{error, code?}`.
 

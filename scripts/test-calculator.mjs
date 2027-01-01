@@ -176,7 +176,7 @@ if (!pluginPage.includes("openCalculatorWidget()") || !pluginPage.includes('t("s
 // The float button lives in the top-end pill cluster beside copy, in
 // the same pill style — not as a separate labelled bottom button, so
 // the bottom band is only the safe-area gutter.
-if (!pluginPage.includes("CALCULATOR_PILL_BUTTON") || pluginPage.includes("bottom-[calc(1rem")) {
+if (!pluginPage.includes("PLUGIN_PAGE_PILL_BUTTON") || pluginPage.includes("bottom-[calc(1rem")) {
   failures.push("calculator float button is not a pill beside the copy button");
 }
 if (!pluginPage.includes("pt-14") || !pluginPage.includes("pb-[calc(0.5rem+var(--osler-bottom-inset,0px))]")) {

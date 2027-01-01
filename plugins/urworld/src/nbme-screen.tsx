@@ -19,7 +19,7 @@ import { formatPercent } from "@/lib/number-format";
  * This is the frame, the item screen, the Result Summary, the Settings menu
  * (Resize Text, Color Theme) and the block review. The review is
  * RECONSTRUCTED, not captured: the reference ships review class names but no
- * capture of that screen (see docs/nbme-skin.md). The calculator and Help are
+ * capture of that screen (see plugins/urworld/NBME-SKIN.md). The calculator and Help are
  * still inert; their tools say so.
  */
 
@@ -50,7 +50,7 @@ export interface NbmeScreenProps {
   result?: { correct: number; total: number };
   /** Block review. RECONSTRUCTED: the reference ships class names for a review
    *  surface but no capture of it, so this is built from those names and the
-   *  item screen's own vocabulary (see docs/nbme-skin.md). Grading is the
+   *  item screen's own vocabulary (see plugins/urworld/NBME-SKIN.md). Grading is the
    *  engine's: a null entry means the item was not scored. */
   review?: Array<{ id: string; correct: boolean | null }>;
   onClose?: () => void;

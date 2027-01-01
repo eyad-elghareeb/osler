@@ -63,7 +63,7 @@ import { PomodoroWidget } from "@plugins/pomodoro/src/widget";
 import { CalculatorWidget } from "@plugins/calculator/src/widget";
 import { UpsilonWidget } from "@plugins/upsilon/src/widget";
 import { localizedText, usePluginSurfaces } from "@plugins/_host/surfaces";
-import { GoogleTranslatePanel, SpotlightBar } from "@/components/osler/lazy-tools";
+import { GoogleTranslatePanel, SpotlightBar } from "@plugins/_host/lazy-surfaces";
 import { ShortcutCheatsheet } from "@/components/osler/shortcut-cheatsheet";
 import { SwipeableSheetContent } from "./ui-primitives";
 import type { SearchResult } from "@/lib/osler/search";

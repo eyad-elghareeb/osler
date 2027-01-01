@@ -3533,7 +3533,7 @@ export const ar = {
     "plugins.homepage": "الصفحة الرئيسية",
     "plugins.source": "المصدر",
     "plugins.offline": "وضع الأوفلاين",
-    "plugins.quota": "حصة بيانات الإضافة: {bytes} بايت",
+    "plugins.quota": "حصة بيانات الإضافة: {bytes}",
     "plugins.events": "أحداث webhook",
     "plugins.actions": "الأكشنز",
     "plugins.exporters": "المصدّرات",

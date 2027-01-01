@@ -10,7 +10,7 @@ import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { LoadingState } from "@/components/osler/ui-primitives";
-import { NotionLibraryPage, NotionReader } from "@/components/osler/lazy-tools";
+import { NotionLibraryPage, NotionReader } from "@plugins/_host/lazy-surfaces";
 import { usePluginSurfaces } from "@plugins/_host/surfaces";
 import type { NotionLink } from "@plugins/notion-library/src/notion";
 

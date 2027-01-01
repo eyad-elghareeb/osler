@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
+import { formatBytes } from "@/lib/osler/upload-limits";
 import { notes as notesStore, tracker as trackerStore } from "@/lib/osler/storage";
 import { EXCALIDRAW_PLUGIN_ID } from "@plugins/excalidraw/src/scene";
 import { CALCULATOR_PLUGIN_ID, clearStoredFirmware } from "@plugins/calculator/src/calculator";
@@ -1017,7 +1018,7 @@ function PluginsSettingsSectionInner() {
                   {consent.manifest.homepage ? (
                     <div>{t("plugins.homepage")}: <a className="text-primary-bright underline" href={consent.manifest.homepage} target="_blank" rel="noreferrer" dir="ltr">{consent.manifest.homepage}</a></div>
                   ) : null}
-                  <div>{t("plugins.offline")}: {consent.manifest.offline.mode} · {t("plugins.quota", { bytes: consent.manifest.storageQuotaBytes })}</div>
+                  <div>{t("plugins.offline")}: {consent.manifest.offline.mode} · {t("plugins.quota", { bytes: formatBytes(consent.manifest.storageQuotaBytes) })}</div>
                   {consent.manifest.contributes.webhookEvents.length ? (
                     <div>{t("plugins.events")}: <span dir="ltr">{consent.manifest.contributes.webhookEvents.join(", ")}</span></div>
                   ) : null}

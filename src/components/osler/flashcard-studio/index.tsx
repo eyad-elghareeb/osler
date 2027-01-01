@@ -112,7 +112,7 @@ import { ctxLinkAttrs, syncUrlParam } from "@/lib/osler/deep-link";
 import { WalkthroughDialog, isWalkthroughCompleted, markWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { NextActionStrip } from "@/components/osler/next-action-strip";
 
-import { markdownToAnkiHtml, clozeToAnkiHtml, ankiField, appendImagesHtml, downloadTextFile } from "@/components/osler/flashcard/anki-export";
+import { markdownToAnkiHtml, clozeToAnkiHtml, ankiField, appendImagesHtml, downloadTextFile } from "@plugins/anki/src/text-export";
 
 import {
   EMPTY_NODES,
@@ -123,7 +123,7 @@ import {
   findNextUnrated,
   nextSessionId,
 } from "./constants";
-import { AnkiExportDialog } from "./anki-export-dialog";
+import { AnkiExportDialog } from "@plugins/anki/src/deck-export-dialog";
 import { AnkiExportDialog as PluginAnkiExportDialog } from "@plugins/anki/src/export-dialog";
 import { ankiExportVisible, getAnkiStatus, type AnkiRef } from "@plugins/_host";
 import { RateButton } from "./rate-button";

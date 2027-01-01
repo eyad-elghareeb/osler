@@ -1,16 +1,14 @@
 "use client";
 
-import { StudyTrackerPage } from "@plugins/study-tracker/src/study-tracker-page";
+/**
+ * Route shell only: the Study Tracker's page shape and disabled gate
+ * live in its plugin folder (plugins/study-tracker/src/route.tsx).
+ * This file exists because Next.js routes must live under src/app.
+ */
+
 import { RouteReady } from "@/components/osler/route-ready";
-import { usePluginSurfaces } from "@plugins/_host/surfaces";
-import { useI18n } from "@/components/osler/i18n-provider";
+import { StudyTrackerRoute } from "@plugins/study-tracker/src/route";
 
 export default function StudyTrackerPageRoute() {
-  const surfaces = usePluginSurfaces();
-  const { t } = useI18n();
-  const known = surfaces.enabledPluginIds;
-  if (known !== null && !known.includes("osler.study-tracker")) {
-    return (<><RouteReady /><div className="osler-page"><div className="osler-page__inner"><p className="text-sm text-muted-foreground">{t("plugins.trackerDisabled")}</p></div></div></>);
-  }
-  return (<><RouteReady /><StudyTrackerPage /></>);
+  return (<><RouteReady /><StudyTrackerRoute /></>);
 }
