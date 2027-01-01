@@ -10,7 +10,7 @@
 import { SYNC_KINDS, RETIRED_SYNC_KINDS, gunzipBytesBounded } from "./sync-docs";
 import { allowedOrigins } from "./worker-plan";
 import { admittedOrigin, allowedOriginSet } from "./tenant";
-import { unb64url } from "./core";
+import { pluginFieldKeyUsable, unb64url } from "./core";
 import type { Env, Logger } from "./env";
 import { BodyRefusalError, rethrowBodyRefusal, safeParseJSON } from "./json-body";
 
@@ -369,10 +369,15 @@ export function originConfigError(env: Env, request: Request): string | null {
   // silently falling back to JWT_SECRET for new writes would strand
   // the migration half-done with no signal.
   if (env.PLUGIN_FIELD_ENCRYPTION_KEY) {
-    try {
-      if (unb64url(env.PLUGIN_FIELD_ENCRYPTION_KEY).length < 32) return "PLUGIN_FIELD_ENCRYPTION_KEY must decode to at least 32 bytes";
-    } catch {
-      return "PLUGIN_FIELD_ENCRYPTION_KEY must be valid base64url";
+    if (!pluginFieldKeyUsable(env.PLUGIN_FIELD_ENCRYPTION_KEY)) {
+      return "PLUGIN_FIELD_ENCRYPTION_KEY must be base64url decoding to at least 32 bytes";
+    }
+    // The same value as another secret is no split at all: rotating
+    // (or leaking) that secret still orphans/decrypts every plugin
+    // field, exactly the coupling the dedicated key exists to break.
+    if (env.PLUGIN_FIELD_ENCRYPTION_KEY === env.JWT_SECRET
+      || (env.GEMINI_ENCRYPTION_KEY && env.PLUGIN_FIELD_ENCRYPTION_KEY === env.GEMINI_ENCRYPTION_KEY)) {
+      return "PLUGIN_FIELD_ENCRYPTION_KEY must differ from JWT_SECRET and GEMINI_ENCRYPTION_KEY";
     }
   }
   return null;

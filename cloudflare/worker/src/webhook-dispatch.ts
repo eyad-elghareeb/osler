@@ -47,6 +47,12 @@ export const MAX_ADMIN_WEBHOOKS = 50;
 export const MAX_WEBHOOK_PAYLOAD_BYTES = 64_000;
 const WEBHOOK_ATTEMPTS = 3;
 const WEBHOOK_TIMEOUT_MS = 10_000;
+/** Whole-dispatch wall clock. Sequential hooks x attempts x timeout
+ *  was 50 x 3 x 10s of potential waitUntil work — the runtime kills
+ *  that silently mid-registry, so later hooks never fired and the
+ *  caller saw a promise that never settled. Past the deadline the
+ *  remaining hooks are skipped (counted), never half-sent. */
+export const MAX_WEBHOOK_DISPATCH_MS = 25_000;
 
 export interface WebhookDispatchEnv {
   DB: D1Database;
@@ -98,6 +104,8 @@ export async function dispatchWebhook(
   opts: {
     fetchFn?: typeof fetch;
     nowMs?: number;
+    /** Wall-clock reader for the deadline/signature (tests inject). */
+    clock?: () => number;
     sleep?: (ms: number) => Promise<void>;
   } = {},
 ): Promise<WebhookDispatchResult> {
@@ -106,7 +114,9 @@ export async function dispatchWebhook(
   // the registry is the contract between save-time and fire-time.
   if (!WEBHOOK_EVENT_NAMES.includes(event)) return result;
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return result;
-  const at = opts.nowMs ?? Date.now();
+  const clock = opts.clock ?? (opts.nowMs !== undefined ? () => opts.nowMs as number : Date.now);
+  const at = opts.nowMs ?? clock();
+  const deadline = clock() + MAX_WEBHOOK_DISPATCH_MS;
   let body: string;
   try {
     body = JSON.stringify({ event, payload, deliveredAt: at });
@@ -127,6 +137,7 @@ export async function dispatchWebhook(
   ).bind(MAX_ADMIN_WEBHOOKS).all<any>();
 
   for (const hook of hooks.results ?? []) {
+    if (clock() >= deadline) { result.skipped += 1; continue; }
     if (!webhookSubscribes(hook.events, event)) { result.skipped += 1; continue; }
     if (!validWebhookUrl(String(hook.url ?? "")).ok) { result.skipped += 1; continue; }
     const readSecret = await hookSecret(env, hook.secret);
@@ -149,23 +160,28 @@ export async function dispatchWebhook(
           .run();
       } catch { /* keep dispatching */ }
     }
-    const timestamp = String(Math.floor(at / 1000));
-    const signature = await hmac(`${timestamp}.${body}`, secret);
-    const headers: Record<string, string> = {
-      "content-type": "application/json",
-      "x-osler-event": event,
-      "x-osler-timestamp": timestamp,
-      "x-osler-signature": `sha256=${signature}`,
-    };
     let delivered = false;
     let attempted = false;
     for (let attempt = 0; attempt < WEBHOOK_ATTEMPTS && !delivered; attempt += 1) {
       if (attempt > 0) await sleep(1000 * 2 ** (attempt - 1));
+      if (clock() >= deadline) break;
       // Same per-host cap as plugin deliveries, shared window, spent
       // per attempt: retries must not hammer a receiver the cap
       // already refused.
-      if (!webhookHostAllowed(new URL(String(hook.url)).hostname, Date.now())) break;
+      if (!webhookHostAllowed(new URL(String(hook.url)).hostname, clock())) break;
       attempted = true;
+      // Signed at attempt time, not dispatch start: a receiver that
+      // enforces a replay window would reject a retry signed minutes
+      // earlier — and accepting stale signatures is the replay hole
+      // the timestamp exists to close.
+      const timestamp = String(Math.floor(clock() / 1000));
+      const signature = await hmac(`${timestamp}.${body}`, secret);
+      const headers: Record<string, string> = {
+        "content-type": "application/json",
+        "x-osler-event": event,
+        "x-osler-timestamp": timestamp,
+        "x-osler-signature": `sha256=${signature}`,
+      };
       try {
         // `redirect: "manual"` on purpose: the host was vetted when the
         // hook was SAVED and re-vetted above, and a followed redirect

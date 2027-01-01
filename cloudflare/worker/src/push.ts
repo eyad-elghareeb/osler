@@ -1316,6 +1316,23 @@ export async function runPushCron(
         if (live === undefined) { stopped = true; break; }
         if (!live) { dropped = true; break; }
       }
+      // Re-decide the paid verdict before every page, not only at
+      // claim: a pack flipped paid (or billing turned unknown) while
+      // this run pages through a large cohort genericized the copy
+      // via eventPushCopy but left the claim-time uid navigate on
+      // the remaining sends. Persist under the lease like the
+      // claim-time verdict so later runs cannot resurrect it.
+      if (!firstPage && (event.kind === "content" || event.kind === "content-edit")) {
+        const redecided = fanoutPackEvent(event);
+        if (redecided.generic && (event.body !== redecided.body || event.navigate !== redecided.navigate)) {
+          ledger.used += 1;
+          await env.DB.prepare(
+            "UPDATE push_events SET body = ?, navigate = ? WHERE event_key = ? AND claim_token = ? AND sent_at IS NULL",
+          ).bind(redecided.body, redecided.navigate, event.event_key, token).run().catch(() => null);
+          event.body = redecided.body;
+          event.navigate = redecided.navigate;
+        }
+      }
       const wasFirstPage = firstPage;
       firstPage = false;
       const limit = Math.min(FANOUT_PAGE, budget, remaining(ledger) - (wasFirstPage ? 1 : 2) - 3);

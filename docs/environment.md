@@ -149,7 +149,11 @@ bytes, base64url, same generator as above) and nothing else is
 required. New writes use it immediately, reads accept rows under
 either key, and legacy rows (including pre-encryption plaintext admin
 webhook rows) re-encrypt opportunistically on next use. A malformed
-value fails the config gate instead of silently downgrading. Once
+value fails the config gate instead of silently downgrading, and
+reusing the `JWT_SECRET` or `GEMINI_ENCRYPTION_KEY` value is refused
+the same way — a copied key is no split. If a malformed value ever
+reaches a cron path (which has no config gate), plugin-field reads
+fail closed and writes refuse rather than falling back. Once
 set, never remove or rotate it without a re-encryption pass: rows
 under it become undecryptable without it.
 

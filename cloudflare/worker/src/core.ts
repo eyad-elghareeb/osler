@@ -243,7 +243,16 @@ export async function decryptField(data: string | null | undefined, encryptionKe
   const salt = raw.slice(1, 1 + 16);
   const iv = raw.slice(1 + 16, 1 + 16 + 12);
   const ciphertext = raw.slice(1 + 16 + 12);
-  const key = await deriveFieldKey(encryptionKey, salt, version === 2 ? context : undefined);
+  // A malformed/short key is undecryptable, not an exception: cron
+  // delivery paths have no config gate in front of them, and a throw
+  // there wedged the outbox retrying the same row forever instead of
+  // failing that one delivery closed.
+  let key: CryptoKey;
+  try {
+    key = await deriveFieldKey(encryptionKey, salt, version === 2 ? context : undefined);
+  } catch {
+    return null;
+  }
   try {
     const decrypted = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
     return decoder.decode(decrypted);
@@ -283,9 +292,22 @@ export interface PluginFieldKeyEnv {
   PLUGIN_FIELD_ENCRYPTION_KEY?: string;
 }
 
+/** A dedicated key that can actually derive: base64url decoding to
+ *  32+ bytes. Anything else present in the env is an operator error
+ *  the migration must surface, never paper over by falling back to
+ *  JWT_SECRET (that would strand new writes on the legacy key while
+ *  the operator believes the split happened). */
+export function pluginFieldKeyUsable(key: string | undefined | null): boolean {
+  if (!key || !/^[A-Za-z0-9_-]+={0,2}$/.test(key)) return false;
+  try { return unb64url(key).length >= 32; } catch { return false; }
+}
+
 export async function encryptPluginField(
   plaintext: string, env: PluginFieldKeyEnv, context: string,
 ): Promise<string> {
+  if (env.PLUGIN_FIELD_ENCRYPTION_KEY && !pluginFieldKeyUsable(env.PLUGIN_FIELD_ENCRYPTION_KEY)) {
+    throw new Error("PLUGIN_FIELD_ENCRYPTION_KEY must be base64url decoding to at least 32 bytes");
+  }
   return encryptField(plaintext, env.PLUGIN_FIELD_ENCRYPTION_KEY || env.JWT_SECRET, context);
 }
 
@@ -304,6 +326,13 @@ export async function decryptPluginFieldDetailed(
 ): Promise<PluginFieldDecrypt> {
   if (!data || typeof data !== "string") return { value: data ?? null, key: null, needsUpgrade: false };
   const dedicated = env.PLUGIN_FIELD_ENCRYPTION_KEY || null;
+  // Present but unusable: fail closed. Reading a legacy/plaintext row
+  // as if no dedicated key existed would keep signing with the old
+  // secret and flag an upgrade that can only throw; the operator
+  // fixes the secret and the rows are still exactly as stored.
+  if (dedicated && !pluginFieldKeyUsable(dedicated)) {
+    return { value: null, key: null, needsUpgrade: false };
+  }
   // Try the dedicated key first: a v2 row under it is current.
   if (dedicated) {
     const value = await decryptField(data, dedicated, context);
