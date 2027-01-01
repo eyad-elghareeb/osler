@@ -25,6 +25,7 @@ import { id, now, safeDecodePathSegment, sha256 } from "./core";
 import { packIdFromContentPath, readEntitlementsForUser, resolveAccess } from "./entitlements";
 import type { Env, Logger, Session } from "./env";
 import { bodyFallback, json, readJson } from "./http";
+import { contentServeDecision } from "./content-serve";
 import { packAccessFor } from "./pack-access";
 import {
   effectiveAnkiLimits,
@@ -1404,10 +1405,17 @@ export async function handleAnkiRoutes(ctx: AnkiRouteCtx): Promise<Response | nu
       if (typeof descriptor.bytes === "number" && object.size !== descriptor.bytes) {
         return json({ error: "Media changed since this export was reserved", code: "media_changed" }, 409, origin, log);
       }
+      // The descriptor type came from the stored object's metadata —
+      // the uploader's word. Serve it through the same decision as
+      // every other stored object: active types download, SVG renders
+      // under its script-refusing policy.
+      const serve = contentServeDecision(descriptor.contentType, descriptor.key);
       return new Response(object.body, {
         status: 200,
         headers: {
-          "content-type": descriptor.contentType,
+          "content-type": serve.contentType,
+          ...(serve.contentDisposition ? { "content-disposition": serve.contentDisposition } : {}),
+          ...(serve.contentSecurityPolicy ? { "content-security-policy": serve.contentSecurityPolicy } : {}),
           "content-length": String(object.size),
           "cache-control": "private, no-store",
           "x-content-type-options": "nosniff",

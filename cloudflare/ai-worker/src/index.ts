@@ -33,6 +33,7 @@ import {
 } from "./voice.ts";
 import { usageEventFrame, usageFromProvider } from "../../worker/src/ai-usage.ts";
 import { validGatewayBaseUrl } from "../../worker/src/webhook-url.ts";
+import { safeRelayContentType } from "../../worker/src/content-serve.ts";
 import { BodyRefusalError, readBoundedJson } from "../../worker/src/json-body.ts";
 import {
   deleteInstanceKey,
@@ -317,7 +318,7 @@ async function handleDecisions(request: Request, env: AiEnv): Promise<Response> 
       return new Response(text, {
         status: response.status,
         headers: {
-          "content-type": response.headers.get("content-type") ?? "application/json",
+          "content-type": safeRelayContentType(response.headers.get("content-type")),
           "cache-control": "no-store",
           "x-osler-ai-model": entry.id,
           "x-osler-ai-usage": JSON.stringify({
@@ -344,7 +345,7 @@ async function handleDecisions(request: Request, env: AiEnv): Promise<Response> 
     }
     return new Response(clean, {
       status: response.status,
-      headers: { "content-type": response.headers.get("content-type") ?? "application/json", "cache-control": "no-store" },
+      headers: { "content-type": safeRelayContentType(response.headers.get("content-type")), "cache-control": "no-store" },
     });
   }
 
@@ -685,8 +686,9 @@ async function shapeResponse(
   entry: ModelEntry,
   meta: { funding: Funding; feature: string; userId: string; inputTokens: number },
 ): Promise<Response> {
-  const contentType = response.headers.get("content-type") ?? "";
-  if (!response.body || !contentType.includes("text/event-stream")) {
+  const declaredType = response.headers.get("content-type") ?? "";
+  const contentType = safeRelayContentType(declaredType, true);
+  if (!response.body || contentType !== "text/event-stream") {
     const text = await response.text();
     let usage = { input: 0, output: 0, cachedInput: 0 };
     try {
@@ -704,7 +706,7 @@ async function shapeResponse(
     return new Response(text, {
       status: response.status,
       headers: {
-        "content-type": contentType || "application/json",
+        "content-type": contentType,
         "cache-control": "no-store",
         "x-osler-ai-usage": JSON.stringify({
           ...final,

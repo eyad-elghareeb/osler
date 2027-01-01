@@ -87,7 +87,7 @@ import { reportExamsSchemaDrift } from "./exams-schema";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { handleCohortShellRequest, handleRscAssetRequest, serveNotFoundPage } from "./static-assets";
 import { validateContent } from "./content-validation";
-import { contentServeDecision } from "./content-serve";
+import { contentServeDecision, safeRelayContentType } from "./content-serve";
 import { imageDimensions, imageTooLargeMessage } from "./image-probe";
 import { percentile } from "./shared/stats";
 import { pathUnder } from "./shared/path";
@@ -4895,13 +4895,13 @@ export default {
         if (!/^(generateContent|streamGenerateContent|countTokens)$/.test(endpoint)) {
           const r = await upstream(`${gatewayBase}/models`, { method: "GET", headers: upstreamHeaders });
           if (!r) return json({ error: "Gemini request timed out" }, 504, origin, log);
-          return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
+          return new Response(r.body, { status: r.status, headers: { "content-type": safeRelayContentType(r.headers.get("content-type"), true), "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
         }
         const url2 = `${gatewayBase}/models/${model}:${endpoint}${streamQuery}`;
         const upstreamBody = body.body ?? {};
         const r = await upstream(url2, { method: "POST", headers: upstreamHeaders, body: JSON.stringify(upstreamBody) });
         if (!r) return json({ error: "Gemini request timed out" }, 504, origin, log);
-        return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
+        return new Response(r.body, { status: r.status, headers: { "content-type": safeRelayContentType(r.headers.get("content-type"), true), "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
       }
       // ── Voice relay upgrade ──
       // The browser cannot set an Authorization header on a WebSocket, so the
