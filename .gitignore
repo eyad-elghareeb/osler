@@ -27,14 +27,25 @@ yarn-error.log*
 dev.log
 server.log
 
-# env files
+# env files — every variant, not just the ones named so far: a
+# .env.production or .env.staging is exactly the file that carries a
+# real secret and exactly the one the old list let through.
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+!.env.example
+!**/.env.example
 cloudflare/worker/.dev.vars
 .dev.vars
+.dev.vars.*
+!.dev.vars.example
+!**/.dev.vars.example
+
+# key material and credential bundles
+*.key
+*.p12
+*.pfx
+credentials.json
+service-account*.json
 
 # typescript
 *.tsbuildinfo

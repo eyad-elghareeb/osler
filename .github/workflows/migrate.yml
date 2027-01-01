@@ -48,9 +48,11 @@ jobs:
       ACTION: ${{ inputs.action }}
       BOOKMARK: ${{ inputs.bookmark }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -80,7 +82,7 @@ jobs:
         working-directory: cloudflare/worker
         run: |
           set -euo pipefail
-          out=$(npx wrangler d1 time-travel info "$DATABASE" --json)
+          out=$(npx --no-install wrangler d1 time-travel info "$DATABASE" --json)
           echo "$out"
           bookmark=$(printf '%s' "$out" | jq -r '.bookmark // .result.bookmark // empty')
           if [ -z "$bookmark" ]; then
@@ -117,16 +119,16 @@ jobs:
       - name: Plan
         if: steps.decide.outputs.run == 'true' && inputs.action == 'plan'
         working-directory: cloudflare/worker
-        run: npx wrangler d1 migrations list "$DATABASE" --remote
+        run: npx --no-install wrangler d1 migrations list "$DATABASE" --remote
 
       - name: Apply
         if: steps.decide.outputs.run == 'true' && inputs.action == 'apply'
         working-directory: cloudflare/worker
-        run: npx wrangler d1 migrations apply "$DATABASE" --remote
+        run: npx --no-install wrangler d1 migrations apply "$DATABASE" --remote
 
       - name: Restore
         if: steps.decide.outputs.run == 'true' && inputs.action == 'restore'
         working-directory: cloudflare/worker
         run: |
           set -euo pipefail
-          npx wrangler d1 time-travel restore "$DATABASE" --bookmark="$BOOKMARK" --json
+          npx --no-install wrangler d1 time-travel restore "$DATABASE" --bookmark="$BOOKMARK" --json

@@ -27,6 +27,9 @@ concurrency:
   group: deploy-${{ github.repository }}-${{ inputs.target }}
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   guard:
     name: "Guard: known target, main only, production switch"
@@ -34,9 +37,11 @@ jobs:
     outputs:
       deploy: ${{ steps.decide.outputs.deploy }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
 
@@ -63,9 +68,11 @@ jobs:
     env:
       NEXT_PUBLIC_SITE_URL: ${{ vars.SITE_URL || 'http://localhost:3000' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -79,7 +86,7 @@ jobs:
       - name: Build
         run: npm run build
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: static-site
           path: out/
@@ -99,9 +106,11 @@ jobs:
       run:
         working-directory: cloudflare/worker
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
 
@@ -122,7 +131,7 @@ jobs:
           pending=0
           for b in $bindings; do
             echo "::group::pending migrations for binding $b"
-            if ! out=$(npx wrangler d1 migrations list "$b" --remote 2>&1); then
+            if ! out=$(npx --no-install wrangler d1 migrations list "$b" --remote 2>&1); then
               echo "$out"
               echo "::error::Could not list migrations for $b. Refusing to deploy without the check."
               exit 1
@@ -145,16 +154,26 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: static-site
           path: out
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
+          cache: npm
+
+      # Wrangler must come from the lockfile. This job used to run
+      # `npx wrangler` with nothing installed, so npx fetched the latest
+      # wrangler from the registry at deploy time — unpinned code running
+      # with the production Cloudflare token in its environment.
+      - name: Install (lockfile-pinned wrangler)
+        run: npm ci
 
       - name: Deploy to Cloudflare Pages
         env:
@@ -166,7 +185,7 @@ jobs:
             echo "::error::The repository variable CF_PAGES_PROJECT is not set, so there is no Pages project to deploy to."
             exit 1
           fi
-          npx wrangler pages deploy out --project-name "$PROJECT" --branch main
+          npx --no-install wrangler pages deploy out --project-name "$PROJECT" --branch main
 
   deploy-worker:
     name: "Deploy Worker"
@@ -178,9 +197,11 @@ jobs:
       run:
         working-directory: cloudflare/worker
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: npm

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Seed an admin user into the local D1 database.
-// Usage: npx tsx seed-admin.ts <username> <password> [--persist-to <dir>]
+// Usage: node seed-admin.ts <username> <password> [--persist-to <dir>]
 //
 // Credentials are REQUIRED arguments - a well-known default admin password
 // in a public repo is an instant-takeover footgun for self-hosters. The
@@ -35,7 +35,7 @@ const positional = args.filter((a, i) => i !== persistIdx && i !== persistIdx + 
 const [username, password] = positional;
 
 if (!username || !password || (persistIdx >= 0 && !persistTo)) {
-  console.error("Usage: npx tsx seed-admin.ts <username> <password> [--persist-to <dir>]");
+  console.error("Usage: node seed-admin.ts <username> <password> [--persist-to <dir>]");
   console.error("Both credentials are required - no defaults are provided for security reasons.");
   process.exit(1);
 }

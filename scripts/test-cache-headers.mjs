@@ -129,6 +129,40 @@ for (const [pathname, expected] of expectations) {
   check(maxAges.length <= 1, `${pathname} carries at most one max-age (no joined duplicate)`, actual ?? "none");
 }
 
+// --- security headers: one effective value, never a joined duplicate ------
+// Cloudflare joins a header set by two matching blocks with a comma, so a
+// narrower block that means to OVERRIDE a /* security header must detach
+// first. The mermaid frame and /vendor/* blocks once set CSP /
+// X-Frame-Options / Cross-Origin-Resource-Policy without detaching, which
+// shipped "DENY, SAMEORIGIN" and the app+frame CSPs joined as one value.
+{
+  const frame = effectiveHeaders("/mermaid-frame.html");
+  check(
+    frame.get("x-frame-options") === "SAMEORIGIN",
+    "/mermaid-frame.html -> X-Frame-Options SAMEORIGIN alone (detached, not joined)",
+    frame.get("x-frame-options"),
+  );
+  check(
+    (frame.get("content-security-policy") ?? "").startsWith("default-src 'none'") &&
+      !(frame.get("content-security-policy") ?? "").includes("frame-ancestors 'none'"),
+    "/mermaid-frame.html -> only the frame CSP (detached, not joined with the app CSP)",
+    frame.get("content-security-policy"),
+  );
+  const vendor = effectiveHeaders("/vendor/mermaid.min.js");
+  check(
+    vendor.get("cross-origin-resource-policy") === "cross-origin",
+    "/vendor/* -> Cross-Origin-Resource-Policy cross-origin alone (detached, not joined)",
+    vendor.get("cross-origin-resource-policy"),
+  );
+  for (const pathname of ["/", "/learn/", "/mermaid-frame.html", "/vendor/mermaid.min.js", "/sw.js"]) {
+    const effective = effectiveHeaders(pathname);
+    for (const name of ["x-content-type-options", "x-frame-options", "cross-origin-opener-policy", "cross-origin-resource-policy", "strict-transport-security"]) {
+      const value = effective.get(name) ?? "";
+      check(value !== "" && !value.includes(","), `${pathname} carries a single ${name}`, value || "missing");
+    }
+  }
+}
+
 // --- the code-side halves --------------------------------------------------
 const sw = read("src/sw.ts");
 const precache = read("src/lib/osler/precache.ts");

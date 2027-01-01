@@ -44,7 +44,7 @@ function wranglerCommand(args) {
     const cli = path.join(path.dirname(pkg), "wrangler-dist", "cli.js");
     return [process.execPath, ["--no-warnings", cli, ...args]];
   } catch {
-    return ["npx", ["wrangler", ...args], process.platform === "win32"];
+    return ["npx", ["--no-install", "wrangler", ...args], process.platform === "win32"];
   }
 }
 

@@ -180,8 +180,15 @@ ${EXPLAINER}/*
 #
 # X-Frame-Options: the /* block sends DENY, which would refuse the very frame
 # this feature depends on; SAMEORIGIN still refuses every other site.
+# The detaches are load-bearing: Cloudflare joins a header set by two
+# matching blocks with a comma, so without them this document would ship
+# the app CSP and the frame CSP as one joined value (the intersection,
+# frame-ancestors 'none' included) and "DENY, SAMEORIGIN" as its
+# X-Frame-Options. Detach-then-set is the only override _headers has.
 /mermaid-frame.html
+  ! Content-Security-Policy
   Content-Security-Policy: ${MERMAID_FRAME_POLICY}
+  ! X-Frame-Options
   X-Frame-Options: SAMEORIGIN
 
 # The frame's assets load from an opaque origin (sandbox without
@@ -194,6 +201,7 @@ ${EXPLAINER}/*
 # build at the same URL must not hide for a week), and the detach removes
 # the /* default Cache-Control instead of joining with it.
 /vendor/*
+  ! Cross-Origin-Resource-Policy
   Cross-Origin-Resource-Policy: cross-origin
   ! Cache-Control
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800

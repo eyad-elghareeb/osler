@@ -206,7 +206,18 @@ export async function serveNotFoundPage(request: Request, env: StaticAssetEnv): 
     headers: {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
+      // Worker-generated, so public/_headers never applies to this
+      // response: it carries the same security set the /* block and
+      // SECURITY_HEADERS send everywhere else, tightened to what this
+      // one inline-styled document needs (no script, no network).
       "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+      "referrer-policy": "strict-origin-when-cross-origin",
+      "cross-origin-opener-policy": "same-origin",
+      "cross-origin-resource-policy": "same-origin",
+      "permissions-policy": "camera=(), microphone=(), geolocation=(), interest-cohort=()",
+      "strict-transport-security": "max-age=31536000; includeSubDomains; preload",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     },
   });
 }
