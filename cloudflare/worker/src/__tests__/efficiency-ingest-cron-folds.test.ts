@@ -12,8 +12,8 @@ import { dailyCounterCache } from "../shared/daily";
  * Measured on local D1 (real schema, warm isolate) before the folds:
  *  - a full 50-event analytics batch sent 54 statements (one INSERT per
  *    event in the batch, plus presence, two counter bumps and the cap
- *    read); after, the events ride multi-row INSERTs under the 100-bind
- *    ceiling and the same batch sends 10.
+ *    read); after, the events ride one json_each INSERT per counter
+ *    class and the same batch sends 5.
  *  - the qstats cron refresh recomputing 100 changed packs sent 204
  *    statements (a SELECT and an upsert per pack, sequentially — at the
  *    500-pack cap that is 1,000 subrequests in one invocation, past the
@@ -83,7 +83,7 @@ beforeAll(async () => {
   await ensureShardSchema({ DB: db() } as any, "telemetry");
 });
 
-describe("analytics ingest folds events into multi-row inserts", () => {
+describe("analytics ingest folds events into one insert per class", () => {
   beforeEach(async () => {
     for (const key of Object.keys(dailyCounterCache)) delete dailyCounterCache[key];
     await db().prepare("DELETE FROM analytics_events WHERE session_id = 'eff-tab'").run();
@@ -119,19 +119,88 @@ describe("analytics ingest folds events into multi-row inserts", () => {
       "SELECT COUNT(*) AS n FROM analytics_events WHERE session_id = 'eff-tab'",
     ).first<{ n: number }>();
     expect(stored?.n).toBe(50);
-    // 1 cap read + 6 multi-row inserts (9 events x 11 binds) + presence
-    // + 2 counter bumps. Before the fold: 54.
-    expect(meter.statements()).toBe(10);
+    // 1 cap read + 1 json_each insert + its counter bump + presence
+    // + the presence counter. Before the fold: 54.
+    expect(meter.statements()).toBe(5);
 
     // A re-delivered batch is still ignored row for row (INSERT OR
-    // IGNORE across the multi-row form), and presence throttling is
-    // untouched: nothing new is stored.
+    // IGNORE), and presence throttling is
+    // untouched: nothing new is stored. The reply and the daily write
+    // counters must say so too — a replay the client re-queued after a
+    // lost response used to report accepted: 50 and charge the
+    // analytics cap a second time for rows D1 never wrote, so retries
+    // alone could shed later real events.
     const replay = await post({ DB: db() }, batch(50));
     expect(replay.status).toBe(200);
+    expect(await replay.json()).toMatchObject({ ok: true, accepted: 0 });
     const after = await db().prepare(
       "SELECT COUNT(*) AS n FROM analytics_events WHERE session_id = 'eff-tab'",
     ).first<{ n: number }>();
     expect(after?.n).toBe(50);
+    const counter = await db().prepare(
+      "SELECT n FROM daily_counters WHERE name = 'analytics'",
+    ).first<{ n: number }>();
+    expect(counter?.n).toBe(50);
+  });
+
+  it("a partial replay charges only the rows that land, per class", async () => {
+    const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    const mixed = {
+      sessionId: "eff-tab",
+      events: [
+        { type: "js_error", path: "/qbank", detail: { message: "boom" }, id: id(101) },
+        { type: "page_view", path: "/home", id: id(102) },
+        { type: "js_error", path: "/qbank", detail: { message: "bang" }, id: id(103) },
+      ],
+    };
+    const counters = async () => {
+      const rows = await db().prepare(
+        "SELECT name, n FROM daily_counters WHERE name IN ('analytics', 'analytics_js_error') ORDER BY name",
+      ).all<{ name: string; n: number }>();
+      return Object.fromEntries((rows.results ?? []).map((r) => [r.name, r.n]));
+    };
+
+    const first = await post({ DB: db() }, mixed);
+    expect(await first.json()).toMatchObject({ ok: true, accepted: 3 });
+    expect(await counters()).toEqual({ analytics: 3, analytics_js_error: 2 });
+
+    const replay = await post({ DB: db() }, mixed);
+    expect(await replay.json()).toMatchObject({ ok: true, accepted: 0 });
+    expect(await counters()).toEqual({ analytics: 3, analytics_js_error: 2 });
+
+    // One stored id, one new measurement, one new error: only the two
+    // new rows are accepted and charged, each to its own counter.
+    const partial = await post({ DB: db() }, {
+      sessionId: "eff-tab",
+      events: [
+        { type: "page_view", path: "/home", id: id(102) },
+        { type: "web_vital", path: "/learn", metric: "LCP", value: 123.5, id: id(104) },
+        { type: "js_error", path: "/learn", detail: { message: "new" }, id: id(105) },
+      ],
+    });
+    expect(await partial.json()).toMatchObject({ ok: true, accepted: 2 });
+    expect(await counters()).toEqual({ analytics: 5, analytics_js_error: 3 });
+
+    // The same new id twice in one batch lands once.
+    const dup = await post({ DB: db() }, {
+      sessionId: "eff-tab",
+      events: [
+        { type: "page_view", path: "/first", id: id(106) },
+        { type: "page_view", path: "/second", id: id(106) },
+      ],
+    });
+    expect(await dup.json()).toMatchObject({ ok: true, accepted: 1 });
+    expect(await counters()).toEqual({ analytics: 6, analytics_js_error: 3 });
+    const stored = await db().prepare(
+      "SELECT path FROM analytics_events WHERE id = ?",
+    ).bind(id(106)).first<{ path: string }>();
+    expect(stored?.path).toBe("/first");
+    // The json_each form preserves column types: a fractional vital
+    // stays fractional, absent fields stay NULL.
+    const vital = await db().prepare(
+      "SELECT metric_name, value, detail FROM analytics_events WHERE id = ?",
+    ).bind(id(104)).first<{ metric_name: string; value: number; detail: string | null }>();
+    expect(vital).toEqual({ metric_name: "LCP", value: 123.5, detail: null });
   });
 });
 
