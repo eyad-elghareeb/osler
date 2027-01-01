@@ -21,15 +21,21 @@ import { loadPluginSurfaces } from "@plugins/_host/surfaces";
 import {
   MY_CONTENT_PLUGIN_ID, MY_CONTENT_SOURCE_UID, isDue, itemsToContent, type MyItem,
 } from "./model";
-import { listMyContent, myContentEnabledFlag, myImageBlobs } from "./db";
+import {
+  listMyContent, myContentEnabledFlag, myImageBlobs, setMyContentEnabledFlag,
+} from "./db";
 import { blobToDataUrl } from "./images";
 
-/** Known server state wins; offline, the device flag from the last
- *  known enabled state keeps local content reachable. */
+/** Known server state wins; offline, the account-bound flag from the
+ *  last known enabled state keeps local content reachable. A known
+ *  state also rewrites the flag, so a disable/revoke/kill-switch
+ *  learned online sticks when the device later goes offline. */
 export async function myContentEnabled(): Promise<boolean> {
   const surfaces = await loadPluginSurfaces().catch(() => null);
   if (surfaces?.enabledPluginIds) {
-    return surfaces.enabledPluginIds.includes(MY_CONTENT_PLUGIN_ID);
+    const enabled = surfaces.enabledPluginIds.includes(MY_CONTENT_PLUGIN_ID);
+    setMyContentEnabledFlag(enabled);
+    return enabled;
   }
   return myContentEnabledFlag() === true;
 }
@@ -49,6 +55,10 @@ async function contentWithImages(items: MyItem[], title: string): Promise<AnyCon
 /** Whole-library content for session review/retake rebuilds. Never
  *  memoised by the caller: local content is mutable. */
 export async function loadMyContentContent(title = "My Content"): Promise<AnyContent> {
+  // Kill-switch/disable/uninstall and account switch all close this
+  // door too: saved-session review/retake must not resurrect the
+  // library for an account the plugin is not enabled for.
+  if (!(await myContentEnabled())) return itemsToContent([], [], () => null, title);
   const { items } = await listMyContent();
   return contentWithImages(items.filter((i) => i.kind === "question"), title);
 }
@@ -64,6 +74,7 @@ export async function buildMyContentPool(
   spec: MyContentLaunchSpec,
   title: string,
 ): Promise<PoolQuestion[]> {
+  if (!(await myContentEnabled())) return [];
   const { items } = await listMyContent();
   let questions = items.filter((i) => i.kind === "question");
   if (spec.startsWith("folder:")) {

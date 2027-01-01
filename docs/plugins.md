@@ -74,7 +74,11 @@ browser and run in an opaque-origin sandboxed frame with no network
 access, deleted on uninstall) and `osler.my-content` (the student's
 own questions and articles in a separate section: local IndexedDB only,
 shared on the device, never synced, JSON import/export, solved in the
-native QBank player/core, deleted on uninstall) — built
+native QBank player/core, deleted on uninstall; the offline enabled
+flag is bound to the account that enabled it and expires after
+14 days, so another account — or a revoked/kill-switched plugin —
+cannot reach the library through a stale device flag, and the
+pool/content loaders re-check enablement on every read) — built
 into the Worker
 (`osler://official-plugins`); there is no external official source.
 
@@ -324,12 +328,18 @@ appear. The index URL in the shipped example
 
 **Update semantics.** Check-update compares the source manifest with the
 consented one. It auto-applies only a version bump with *no*
-security-relevant difference (in practice: description-only). Any of
-these parks as a pending update for explicit approval, with the diff
-shown and **Keep current version** (reject) beside apply: added/removed
-permissions, network domains, webhook events, actions, pages, settings
-(incl. secret fields), exporters, author, license, homepage, repository,
-name, trust, offline mode, storage quota, **downgrade**, or
+consent-relevant difference. Any of these parks as a pending update
+for explicit approval, with the full diff shown (version, API
+version, default-installed, name/description in both languages,
+identity/trust/offline/quota, permissions, domains, surfaces, and
+every action/page/setting/search/dashboard/theme contribution —
+including page block text and action retargets) and **Keep current
+version** (reject) beside apply: added/removed permissions, network
+domains, webhook events, actions, pages, settings (incl. secret
+fields), exporters, search/dashboard/theme contributions, author,
+license, homepage, repository, name, **description** (it carries
+consent disclosures), trust, offline mode, storage quota,
+default-installed status, API version, **downgrade**, or
 **same-version content change**. A newly granted `progress.write`
 always parks. Applying re-validates the parked manifest against the
 install as it stands (base hash, added permissions and reasons are
@@ -359,7 +369,12 @@ so the consent card can collect both up front. **Disable** keeps
 everything;
 **uninstall** (explicit `confirmDeleteData`) permanently deletes data,
 settings, secrets, webhooks and deliveries, and stays available while
-plugins are disabled/revoked.
+plugins are disabled/revoked. The client then purges the plugin's
+local footprint through one registry (`plugins/_host/local-purge.ts`:
+firmware/simulator/My Content databases, geometry/install/flag/prefs
+keys, dictation model cache, tracker records); database deletions
+are checked, so a delete blocked by another tab is reported as
+incomplete instead of a clean uninstall.
 
 ## Runtime API (session only)
 

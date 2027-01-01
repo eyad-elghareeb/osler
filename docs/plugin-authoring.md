@@ -186,8 +186,10 @@ npm run plugin:pack -- plugins/my-plugin \
 ```
 
 Re-run `plugin:pack` after every manifest edit (the index pins the exact
-SHA-256) and bump `version`. Security-relevant updates park for student
-approval; description-only bumps may auto-apply.
+SHA-256) and bump `version`. Consent-relevant updates park for student
+approval — including description edits, since the description carries
+the disclosures the student consented to. Only a bare version bump
+with no consent-relevant difference auto-applies.
 
 ## 5. Test like a student
 

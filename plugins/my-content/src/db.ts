@@ -7,6 +7,10 @@
  * Content here is local-only and shared on the device across accounts —
  * the student's explicit choice, disclosed at consent. It never syncs;
  * JSON export is the backup. Uninstalling deletes this database.
+ * Sharing the library does not share the consent: the offline enabled
+ * flag below is bound to the account that enabled it (and expires),
+ * so the next account on this device — or a kill-switched plugin —
+ * cannot reach the library through a stale device flag.
  *
  * Connection/transaction handling follows src/lib/osler/idb-cache.ts:
  * writes settle on transaction completion (not request success, which a
@@ -16,6 +20,7 @@
  */
 
 import { readLocal, removeLocal, writeLocal } from "@/lib/osler/local";
+import { currentCloudUserId } from "@/lib/osler/cloud/session-store";
 import {
   CAPS, MY_CONTENT_CHANGED_EVENT, itemBytes,
   type MyFolder, type MyItem,
@@ -40,17 +45,41 @@ export function newId(prefix: string): string {
   return `${prefix}-${uuid}`;
 }
 
-/** Device-level record of the last known install state, so search rows
- *  vanish after disable/uninstall even when the plugins state cannot be
- *  fetched (offline). The server state wins whenever it is known. */
+/** Last known install state, so search rows vanish after
+ *  disable/uninstall even when the plugins state cannot be fetched
+ *  (offline). The server state wins whenever it is known. Bound to
+ *  the signed-in account and expiring after 14 days — the same
+ *  contract as the calculator/Upsilon install snapshots — because a
+ *  bare device flag let the NEXT account on a shared device (never
+ *  installed, or kill-switched) open the previous student's library
+ *  offline. A legacy unbound "1"/"0" proves no owner and reads as
+ *  unknown; the flag is rewritten on the next known server state. */
+const ENABLED_FLAG_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+
 export function setMyContentEnabledFlag(enabled: boolean | null): void {
-  if (enabled === null) removeLocal(ENABLED_FLAG_KEY);
-  else writeLocal(ENABLED_FLAG_KEY, enabled ? "1" : "0");
+  const userId = currentCloudUserId();
+  if (enabled === null || !userId) {
+    removeLocal(ENABLED_FLAG_KEY);
+    return;
+  }
+  writeLocal(ENABLED_FLAG_KEY, JSON.stringify({ userId, enabled, at: Date.now() }));
 }
 
 export function myContentEnabledFlag(): boolean | null {
-  const raw = readLocal(ENABLED_FLAG_KEY);
-  return raw === "1" ? true : raw === "0" ? false : null;
+  try {
+    const userId = currentCloudUserId();
+    if (!userId) return null;
+    const raw = readLocal(ENABLED_FLAG_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      userId?: string; enabled?: boolean; at?: number;
+    };
+    if (parsed.userId !== userId || typeof parsed.enabled !== "boolean") return null;
+    if (!parsed.at || Date.now() - parsed.at > ENABLED_FLAG_MAX_AGE_MS) return null;
+    return parsed.enabled;
+  } catch {
+    return null;
+  }
 }
 
 function dispatchChanged(): void {

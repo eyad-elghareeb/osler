@@ -39,7 +39,9 @@ import { openUpsilonWidget } from "@plugins/upsilon/src/widget";
 import { MyContentPage } from "@/components/osler/lazy-tools";
 import { usePluginSurfaces } from "@plugins/_host/surfaces";
 import { MY_CONTENT_PAGE_ID, MY_CONTENT_PLUGIN_ID } from "@plugins/my-content/src/model";
-import { myContentEnabledFlag } from "@plugins/my-content/src/db";
+import {
+  myContentEnabledFlag, setMyContentEnabledFlag,
+} from "@plugins/my-content/src/db";
 
 /**
  * Phone form factors (portrait phones and short landscape windows) get
@@ -328,6 +330,16 @@ function UpsilonPage({ settings }: { settings: UpsilonSettings }) {
 
 export function PluginPageView() {
   const surfaces = usePluginSurfaces();
+  // A known server state rewrites the account-bound offline flag, so
+  // a revoke/kill-switch learned here sticks offline (launch.ts does
+  // the same for search/pool reads).
+  React.useEffect(() => {
+    if (surfaces.enabledPluginIds) {
+      setMyContentEnabledFlag(
+        surfaces.enabledPluginIds.includes(MY_CONTENT_PLUGIN_ID),
+      );
+    }
+  }, [surfaces.enabledPluginIds]);
   const calculatorInstall = useCalculatorInstall();
   const upsilonInstall = useUpsilonInstall();
   const params = useSearchParams();

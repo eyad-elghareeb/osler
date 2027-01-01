@@ -19,9 +19,9 @@ import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { notes as notesStore, tracker as trackerStore } from "@/lib/osler/storage";
 import { EXCALIDRAW_PLUGIN_ID } from "@plugins/excalidraw/src/scene";
-import { CALCULATOR_PLUGIN_ID } from "@plugins/calculator/src/calculator";
+import { CALCULATOR_PLUGIN_ID, clearStoredFirmware } from "@plugins/calculator/src/calculator";
 import { CalculatorSettingsSection } from "@plugins/calculator/src/settings";
-import { UPSILON_PLUGIN_ID } from "@plugins/upsilon/src/upsilon";
+import { UPSILON_PLUGIN_ID, clearStoredSimulator } from "@plugins/upsilon/src/upsilon";
 import { UpsilonSettingsSection } from "@plugins/upsilon/src/settings";
 import { AnkiConnectInstructions } from "@plugins/anki/src/connect-instructions";
 import { MY_CONTENT_PLUGIN_ID } from "@plugins/my-content/src/model";
@@ -590,12 +590,16 @@ function PluginsSettingsSectionInner() {
               // the next account. My Content's database deletion is
               // checked: a blocked delete (another tab holding it) must
               // never report success while the data remains.
-              let purged = true;
-              await purgePluginLocalData(install.pluginId, {
+              const purged = await purgePluginLocalData(install.pluginId, {
                 userId: currentCloudUserId(),
                 custom: {
                   "osler.study-tracker": () => trackerStore.purgeAll(),
-                  "osler.my-content": async () => { purged = await purgeMyContent(); },
+                  "osler.my-content": () => purgeMyContent(),
+                  // Checked deletes + live-engine reset: a blocked
+                  // firmware/simulator database (another tab) reports
+                  // failure instead of a clean uninstall.
+                  "osler.calculator": () => clearStoredFirmware(),
+                  "osler.upsilon": () => clearStoredSimulator(),
                 },
               });
               if (!purged) {
@@ -1150,6 +1154,9 @@ function ManifestDiffView(props: { before: PluginManifest; after: PluginManifest
   const display = (rowKey: string, value: string): string => {
     if (!value) return "—";
     if (rowKey === "trust") return t(`plugins.trust.${value}` as never);
+    if (rowKey === "defaultInstalled") {
+      return t(value === "yes" ? "plugins.diffYes" : "plugins.diffNo");
+    }
     if (rowKey === "permissions") {
       return value.split(", ").map((perm) => t(`plugins.perm.${perm}` as never) || perm).join(", ");
     }
