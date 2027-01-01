@@ -329,26 +329,21 @@ export async function applyAttemptBatch(input: {
     return result;
   }
   // Contribution bound for the shared aggregates (see the constants above),
-  // counted from today's session markers. Advisory like the sync path's
-  // counters: parallel first sends can each read under the bound and land
-  // a few past it, which costs a few extra counted sessions, never a flood.
-  // A missing marker table (pre-0057) leaves the session unbounded, the
-  // same fallback the marker insert below already takes.
+  // counted from today's session markers. The count rides at the head of
+  // the insert batch below — read before this session's marker lands, no
+  // extra trip. Advisory like the sync path's counters: parallel first
+  // sends can each read under the bound and land a few past it, which
+  // costs a few extra counted sessions, never a flood. A missing marker
+  // table (pre-0057) leaves the session unbounded, the same fallback the
+  // marker insert below already takes.
   let aggregateWithinBound = true;
-  try {
-    const dayStart = Math.floor(input.nowMs / 86_400_000) * 86_400_000;
-    const counts = await db.prepare(
-      `SELECT COUNT(*) AS user_sessions,
-              COALESCE(SUM(CASE WHEN pack_uid = ? THEN 1 ELSE 0 END), 0) AS pack_sessions
-         FROM attempt_session_markers
-        WHERE user_id = ? AND created_at >= ? AND created_at < ?`,
-    ).bind(input.packUid, userId, dayStart, dayStart + 86_400_000).first<{ user_sessions: number; pack_sessions: number }>();
-    aggregateWithinBound =
-      Number(counts?.user_sessions ?? 0) < ATTEMPT_SESSIONS_PER_USER_PER_DAY &&
-      Number(counts?.pack_sessions ?? 0) < ATTEMPT_SESSIONS_PER_PACK_PER_DAY;
-  } catch {
-    aggregateWithinBound = true;
-  }
+  const dayStart = Math.floor(input.nowMs / 86_400_000) * 86_400_000;
+  const boundCount = db.prepare(
+    `SELECT COUNT(*) AS user_sessions,
+            COALESCE(SUM(CASE WHEN pack_uid = ? THEN 1 ELSE 0 END), 0) AS pack_sessions
+       FROM attempt_session_markers
+      WHERE user_id = ? AND created_at >= ? AND created_at < ?`,
+  ).bind(input.packUid, userId, dayStart, dayStart + 86_400_000);
 
   // Multi-row inserts, chunked under D1's 100-bind ceiling (17 binds a
   // row, so five rows a statement): a 40-item session sent 40 INSERT
@@ -393,9 +388,13 @@ export async function applyAttemptBatch(input: {
   let applied: D1Result[];
   let sessionCounted: boolean;
   try {
-    applied = await db.batch([marker, ...buildInserts()]);
-    sessionCounted = (applied[0]?.meta?.changes ?? 0) > 0;
-    applied = applied.slice(1);
+    applied = await db.batch([boundCount, marker, ...buildInserts()]);
+    const counts = (applied[0] as { results?: Array<{ user_sessions?: unknown; pack_sessions?: unknown }> })?.results?.[0];
+    aggregateWithinBound =
+      Number(counts?.user_sessions ?? 0) < ATTEMPT_SESSIONS_PER_USER_PER_DAY &&
+      Number(counts?.pack_sessions ?? 0) < ATTEMPT_SESSIONS_PER_PACK_PER_DAY;
+    sessionCounted = (applied[1]?.meta?.changes ?? 0) > 0;
+    applied = applied.slice(2);
   } catch (error) {
     // A Worker deployed before migration 0057 has no marker table. The
     // batch rolled back whole, so retrying items-only is exact; the score
