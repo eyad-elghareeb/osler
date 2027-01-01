@@ -190,7 +190,7 @@ export function accountDeletionResidue(input: {
   residue.priorAddresses =
     "Email/username-keyed rows (email_log, access_requests, login_failures) are matched on the account's current address and name only; rows under a previous address or username are not found by this deletion.";
   residue.stagedUploads =
-    "Staged content uploads (content_uploads rows naming this admin) are left for the cron sweep, which aborts the R2 multipart upload and deletes the rows once they are 24h past their last touch, on the next sweep cycle (so typically 24-30h after deletion, longer under backlog); deleting the row here would orphan the parts permanently.";
+    "Staged content uploads (content_uploads rows naming this admin) are left for the cron sweep, which aborts the R2 multipart upload and deletes the rows once they are 24h past their last touch, on the next sweep cycle (so typically 24-30h after deletion, longer under backlog); deleting the row here would orphan the parts permanently. MCP staged files (mcp-uploads/<user id>/…) expire 7 days after upload and the same sweep deletes them, so a deleted account's staged files are gone within that window.";
   residue.examOwnership =
     "Exams and exam folders this user created (exams DB created_by) are retained and stay live; only their attempts were removed.";
   residue.adminAudit =

@@ -164,6 +164,48 @@ await expectCode(
 );
 await expectCode(parseBundleFiles([]), "no_file", "no file at all");
 
+// ── a zip whose directory lies about inflated size is refused ─────────────
+// Declared sizes are attacker-controlled: patch the central directory to
+// declare a tiny database/manifest while the deflate stream still
+// inflates to the real bytes. Budgeting on the declaration alone (the
+// old JSZip reader) would inflate the whole thing in the admin's tab.
+function patchDeclaredSize(bytes, entryName, declared) {
+  const out = new Uint8Array(bytes);
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  for (let i = 0; i + 46 <= out.length; i += 1) {
+    if (view.getUint32(i, true) !== 0x02014b50) continue;
+    const nameLen = view.getUint16(i + 28, true);
+    const name = new TextDecoder().decode(out.subarray(i + 46, i + 46 + nameLen));
+    if (name === entryName) view.setUint32(i + 24, declared, true);
+  }
+  return out;
+}
+{
+  const zip = new JSZip();
+  zip.file("bundle/manifest.json", JSON.stringify(manifest));
+  zip.file("bundle/drillmed_General.db", dbBytes);
+  const honest = new Uint8Array(await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" }));
+  const lyingDb = patchDeclaredSize(honest, "bundle/drillmed_General.db", 10);
+  await expectCode(
+    parseBundleFiles([{ name: "lying.zip", bytes: lyingDb }]),
+    "corrupt",
+    "a database inflating past its declared size",
+  );
+  const lyingManifest = patchDeclaredSize(honest, "bundle/manifest.json", 10);
+  await expectCode(
+    parseBundleFiles([{ name: "lying.zip", bytes: lyingManifest }]),
+    "corrupt",
+    "a manifest inflating past its declared size",
+  );
+  // Declaring MORE than the stream holds is a lie too (exact match).
+  const inflatedClaim = patchDeclaredSize(honest, "bundle/drillmed_General.db", dbBytes.length + 1000);
+  await expectCode(
+    parseBundleFiles([{ name: "lying.zip", bytes: inflatedClaim }]),
+    "corrupt",
+    "a database inflating short of its declared size",
+  );
+}
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} bundle-file problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);

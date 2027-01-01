@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
 import { validWebhookUrl } from "../webhook-url";
 // The dispatcher is the second call site: a hook stored before a rule
 // existed must be re-vetted at fire time, not fetched on trust.
-import indexSource from "../index.ts?raw";
+import dispatchSource from "../webhook-dispatch.ts?raw";
 
 describe("validWebhookUrl refuses non-public IPv6 literals", () => {
   it.each([
@@ -84,7 +84,7 @@ describe("validWebhookUrl keeps refusing the IPv4 and name forms", () => {
 
 describe("the dispatcher re-vets a stored hook before fetching it", () => {
   it("checks the re-vet in dispatchWebhook", () => {
-    const dispatch = indexSource.slice(indexSource.indexOf("async function dispatchWebhook"));
-    expect(dispatch.slice(0, dispatch.indexOf("await fetch(hook.url"))).toContain("validWebhookUrl(String(hook.url");
+    const dispatch = dispatchSource.slice(dispatchSource.indexOf("export async function dispatchWebhook"));
+    expect(dispatch.slice(0, dispatch.indexOf("await fetchFn(String(hook.url)"))).toContain("validWebhookUrl(String(hook.url");
   });
 });

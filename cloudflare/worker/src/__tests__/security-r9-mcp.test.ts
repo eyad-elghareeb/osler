@@ -79,7 +79,7 @@ function makeCtx(opts: {
         : null,
     delete: async (key: string) => void stored.delete(key),
     list: async ({ prefix }: { prefix: string }) => ({
-      objects: [...stored.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key, size: stored.get(key)!.length, uploaded: 1_700_000_000_000 })),
+      objects: [...stored.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key, size: stored.get(key)!.length, uploaded: Date.now() })),
       truncated: false,
     }),
   } as unknown as McpCtx["env"]["CONTENT"];
@@ -255,7 +255,7 @@ describe("staged uploads are bounded per owner", () => {
     const existing = Array.from({ length: MAX_STAGED_UPLOADS_PER_OWNER }, (_, i) => ({
       key: `mcp-uploads/user-1/00000000-0000-4000-8000-${String(i).padStart(12, "0")}/f.json`,
       size: 10,
-      uploaded: 1,
+      uploaded: Date.now(),
     }));
     let puts = 0;
     const store: UploadStore = {
@@ -281,7 +281,7 @@ describe("staged uploads are bounded per owner", () => {
           {
             key: "mcp-uploads/user-1/00000000-0000-4000-8000-000000000000/big.json",
             size: MAX_STAGED_BYTES_PER_OWNER,
-            uploaded: 1,
+            uploaded: Date.now(),
           },
         ],
       }),

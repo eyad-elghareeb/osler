@@ -202,8 +202,12 @@ describe("announcement / ticket / content-edit push (Eyad, 2026-12-30)", () => {
     expect(String(calls[0].binds[0])).toMatch(/^content-edit:ent-1:\d{4}-\d{2}-\d{2}$/);
     expect(calls[0].binds[5]).toBe("batch-10");
     expect(calls[0].binds[7]).toBe("s9");
-    expect(eventPushCopy({ kind: "content-edit", title: "x", body: "ENT" }, "en"))
-      .toEqual({ title: "Content updated", body: "ENT" });
+    __setWorkerPlanForTests(false, 0, ACCESS_OPEN, EMPTY_COHORTS, new Set(), null, EMPTY_BILLING);
+    expect(eventPushCopy({
+      kind: "content-edit", title: "x", cohort_id: "batch-10",
+      body: JSON.stringify({ packId: "qbank/ent", detail: "ENT" }),
+    }, "en")).toEqual({ title: "Content updated", body: "ENT" });
+    invalidateWorkerPlan();
   });
 
   it("queues nothing when VAPID is unconfigured", async () => {
@@ -804,12 +808,12 @@ describe("paid pack push never names the pack", () => {
     await queueContentPublished({ DB: db, ...configured } as never, {
       objectId: "obj-2", title: "Free Pack", packId: "qbank/free-pack", cohortId: "batch-10",
     });
-    expect(calls[0].binds[2]).toBe("Free Pack");
+    expect(JSON.parse(String(calls[0].binds[2]))).toEqual({ packId: "qbank/free-pack", detail: "Free Pack" });
     const edit = fakeDb();
     await queueContentEditPush({ DB: edit.db, ...configured } as never, {
       packUid: "free-uid", packTitle: "Free Pack", packId: "qbank/free-pack", cohortId: "batch-10",
     });
-    expect(edit.calls[0].binds[3]).toBe("Free Pack");
+    expect(JSON.parse(String(edit.calls[0].binds[3]))).toEqual({ packId: "qbank/free-pack", detail: "Free Pack" });
     expect(edit.calls[0].binds[4]).toBe("/qbank/?uid=free-uid");
   });
 
@@ -835,7 +839,7 @@ describe("paid pack push never names the pack", () => {
     await queueContentPublished({ DB: open.db, ...configured } as never, {
       objectId: "obj-4", title: "Open Pack", cohortId: "batch-10",
     });
-    expect(open.calls[0].binds[2]).toBe("Open Pack");
+    expect(JSON.parse(String(open.calls[0].binds[2]))).toEqual({ packId: null, detail: "Open Pack" });
     invalidateWorkerPlan();
   });
 });

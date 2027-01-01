@@ -31,6 +31,7 @@ import { reportExamsSchemaDrift } from "./exams-schema";
 import { cleanupExpiredApkgExports, processApkgExports } from "./apkg/builder";
 import { pushCronGateOpen, runPushCron } from "./push";
 import { processPluginDeliveries } from "./plugins";
+import { sweepExpiredStagedUploads } from "./mcp/uploads";
 const AUDIT_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
 // Contributor dedup: each (contributor, question) pair increments the
 // aggregate counters exactly once, ever. Respondent rows are pruned after
@@ -379,6 +380,18 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
         if (purged > 0) log.info(`purged ${purged} stale multipart uploads`);
       } catch (error: any) {
         log.error("stale upload purge failed", { error: error.message });
+      }
+    }
+    // Expired MCP staged uploads: access-time expiry only reaches an
+    // owner who comes back, so the sweep reclaims abandoned folders
+    // (a deleted account's included) from the raw bucket. Same slow
+    // cadence and bounded-per-run shape as the multipart purge above.
+    if (env.CONTENT && slowPrune) {
+      try {
+        const swept = await sweepExpiredStagedUploads(env.CONTENT as never, now());
+        if (swept > 0) log.info(`swept ${swept} expired MCP staged uploads`);
+      } catch (error: any) {
+        log.error("staged upload sweep failed", { error: error.message });
       }
     }
     // Telemetry tables live in the telemetry shard when bound (falls back to

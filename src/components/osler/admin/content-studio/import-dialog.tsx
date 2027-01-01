@@ -39,6 +39,7 @@ import {
   type BundlePack,
   type BundleParseCode,
 } from "./bundle";
+import { inflateZipEntryCapped, parseZipCentralDirectory } from "@plugins/_host/local-package";
 
 type Phase = "pick" | "preview" | "done";
 
@@ -87,60 +88,91 @@ function blobToDataUri(blob: Blob, mime: string): Promise<string> {
 
 /** Unpack a zip bundle: bundle.json plus assets/<packId>/<rel> files. */
 async function readZipBundle(file: File): Promise<{ packs: BundlePack[]; assetsSkipped: number }> {
-  // Budget first: jszip inflates whole entries, so a size check after
-  // `async("blob")` is a check that has already lost.
+  // Budget first, from the central directory, before anything inflates.
+  // Declared sizes are only a pre-check, though: an archive can declare
+  // a small entry and inflate to gigabytes, so every entry actually
+  // read goes through the capped inflater with its own declared size
+  // as the cap — actual output past the declaration aborts mid-stream,
+  // and the inflated size must match the declaration exactly. (JSZip's
+  // async() inflates whole entries before any check can run, which is
+  // why this reader does not use it.)
   assertZipArchiveSize(file.size);
-  const mod = await import("jszip");
-  const JSZip = (mod as { default?: unknown }).default ?? mod;
-  let zip: any;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const entries = parseZipCentralDirectory(bytes);
+  if (!entries) throw new BundleParseError("notBundle");
+  const seenPaths = new Set<string>();
+  let uncompressedBytes = 0;
+  for (const entry of entries) {
+    // Duplicate names are ambiguous about which copy the admin
+    // reviewed; a files-map reader would silently keep one.
+    if (seenPaths.has(entry.path)) throw new BundleParseError("notBundle");
+    seenPaths.add(entry.path);
+    uncompressedBytes += entry.uncompressed;
+  }
+  assertZipBudget({ entryCount: entries.length, uncompressedBytes });
+  const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+  const manifestEntry = byPath.get("bundle.json");
+  if (!manifestEntry || manifestEntry.path.endsWith("/")) throw new BundleParseError("notBundle");
+  let manifestText: string;
   try {
-    zip = await new (JSZip as any)().loadAsync(file);
+    manifestText = new TextDecoder().decode(
+      await inflateZipEntryCapped(bytes, manifestEntry, manifestEntry.uncompressed),
+    );
   } catch {
     throw new BundleParseError("notBundle");
   }
-  const entryCount = Object.keys(zip.files).length;
-  let uncompressedBytes = 0;
-  for (const key of Object.keys(zip.files)) {
-    const data = (zip.files[key] as { _data?: { uncompressedSize?: number } })._data;
-    uncompressedBytes += data?.uncompressedSize ?? 0;
-  }
-  assertZipBudget({ entryCount, uncompressedBytes });
-  const manifest = zip.file("bundle.json");
-  if (!manifest) throw new BundleParseError("notBundle");
-  const bundle = parseBundleFile(await manifest.async("string"));
+  const bundle = parseBundleFile(manifestText);
   let assetsSkipped = 0;
   const attributed = new Set<string>();
-  const packs = await Promise.all(
-    bundle.packs.map(async (p) => {
-      if (!p.id) return p;
-      const prefix = `assets/${p.id}/`;
-      const keys = Object.keys(zip.files)
-        .filter((k: string) => k.startsWith(prefix) && !k.endsWith("/"))
-        .slice(0, 50);
-      if (!keys.length) return p;
-      const seen = new Set<string>();
-      const assets: { path: string; dataUri: string }[] = [];
-      for (const k of keys) {
-        attributed.add(k);
-        const rel = k.slice(prefix.length);
-        if (!rel || rel.includes("..") || rel.includes("\\") || seen.has(rel)) {
-          assetsSkipped += 1;
-          continue;
-        }
-        seen.add(rel);
-        const blob: Blob = await zip.files[k].async("blob");
-        if (blob.size > 5_000_000) {
-          assetsSkipped += 1;
-          continue;
-        }
-        assets.push({ path: rel, dataUri: await blobToDataUri(blob, mimeForAsset(rel)) });
+  const packs: BundlePack[] = [];
+  // Sequential, not Promise.all: inflating every pack's assets at once
+  // multiplies the tab's peak memory by the pack count.
+  for (const p of bundle.packs) {
+    if (!p.id) { packs.push(p); continue; }
+    const prefix = `assets/${p.id}/`;
+    const assetEntries = entries
+      .filter((entry) => entry.path.startsWith(prefix) && !entry.path.endsWith("/"))
+      .slice(0, 50);
+    if (!assetEntries.length) { packs.push(p); continue; }
+    const seen = new Set<string>();
+    const assets: { path: string; dataUri: string }[] = [];
+    for (const entry of assetEntries) {
+      attributed.add(entry.path);
+      const rel = entry.path.slice(prefix.length);
+      if (!rel || rel.includes("..") || rel.includes("\\") || seen.has(rel)) {
+        assetsSkipped += 1;
+        continue;
       }
-      return assets.length ? { ...p, assets } : p;
-    }),
-  );
+      seen.add(rel);
+      // The server's per-asset cap, decided on the declaration first so
+      // an oversized asset is never inflated at all; the capped inflate
+      // then verifies the actual bytes match that declaration.
+      if (entry.uncompressed > 5_000_000) {
+        assetsSkipped += 1;
+        continue;
+      }
+      let assetBytes: Uint8Array;
+      try {
+        assetBytes = await inflateZipEntryCapped(bytes, entry, entry.uncompressed);
+      } catch {
+        throw new BundleParseError("notBundle");
+      }
+      if (assetBytes.byteLength > 5_000_000) {
+        assetsSkipped += 1;
+        continue;
+      }
+      assets.push({
+        path: rel,
+        dataUri: await blobToDataUri(new Blob([assetBytes as BlobPart]), mimeForAsset(rel)),
+      });
+    }
+    packs.push(assets.length ? { ...p, assets } : p);
+  }
   // Asset files matching no pack id would otherwise vanish without a trace.
-  for (const k of Object.keys(zip.files)) {
-    if (k.startsWith("assets/") && !k.endsWith("/") && !attributed.has(k)) assetsSkipped += 1;
+  for (const entry of entries) {
+    if (entry.path.startsWith("assets/") && !entry.path.endsWith("/") && !attributed.has(entry.path)) {
+      assetsSkipped += 1;
+    }
   }
   return { packs, assetsSkipped };
 }
