@@ -632,6 +632,11 @@ export async function unpublishContentObject(
     try { await env.CONTENT.delete(staleKey); } catch (e) { console.error("unpublish r2 cleanup failed:", e); }
   }
   if (staleKey && staleKey.startsWith("content-files/")) {
+    // Withdrawal must evict the edge copy too, before the manifest update
+    // bumps the version stamp: deleting the R2 object alone left the
+    // cached body answering authorized reads for its full TTL (a day for
+    // assets, a year for the version-stamped JSON entry).
+    await purgeAssetEdges(env, [staleKey]);
     const rel = staleKey.slice("content-files/".length);
     const cat = rel.split("/")[0];
     if (cat && Object.hasOwn(CATEGORY_TYPE_MAP, cat)) {
@@ -710,6 +715,9 @@ export async function deleteContentObject(
     try { await env.CONTENT.delete(pubKey); } catch (e) { console.error("delete r2 cleanup failed:", e); }
   }
   if (pubKey && pubKey.startsWith("content-files/")) {
+    // Same withdrawal eviction as unpublish, before the manifest prune
+    // bumps the stamp (see unpublishContentObject).
+    await purgeAssetEdges(env, [pubKey]);
     const rel = pubKey.slice("content-files/".length);
     const cat = rel.split("/")[0];
     if (cat && Object.hasOwn(CATEGORY_TYPE_MAP, cat)) {
@@ -2532,7 +2540,17 @@ export async function repointPublishedKeys(
  * client believes it is fresh: a wrong-content failure, not a slow page.
  *
  * Both the request's cohort and the default cohort are evicted, because a staff
- * write can target a cohort other than the one the request ran in.
+ * write can target a cohort other than the one the request ran in. The
+ * semester namespace is evicted alongside the batch-wide one: the content
+ * route keys a semester reader's copy under `/c/<cohort>/s/<semester>/`, and
+ * a purge that named only the bare path left a withdrawn or replaced
+ * semester asset served from the edge for its full TTL. The current
+ * version-stamped key goes too — that is the immutable entry students
+ * actually hold for JSON/markdown, and on an unpublish this runs before the
+ * manifest update bumps the stamp, so it is still the stamp they used.
+ * Older stamps and range slices cannot be enumerated from here; their
+ * entries are bounded by TTL and by the auth/paid checks that run before
+ * every cache lookup.
  *
  * Loud on failure and never thrown: the bytes are already written, so failing
  * the write now would be worse than a stale copy. A silent purge failure is a
@@ -2558,12 +2576,20 @@ export async function purgeAssetEdges(
   if (!paths.size) return;
   const instanceDefault = (env as { COHORT_DEFAULT?: string }).COHORT_DEFAULT ?? DEFAULT_COHORT;
   const cohorts = [...new Set([cohortOf(env), instanceDefault])];
+  const semester = typeof env.SEMESTER === "string" && env.SEMESTER ? env.SEMESTER : null;
+  const semesters: Array<string | null> = semester ? [semester, null] : [null];
+  const version = await readContentVersion(env).catch(() => null);
   for (const path of paths) {
+    const variants = version ? [path, `${path}?v=${encodeURIComponent(version)}`] : [path];
     for (const cohort of cohorts) {
-      try {
-        await cache.delete(canonicalCacheKey(path, cohort, instanceDefault));
-      } catch (e) {
-        console.error("edge purge failed — a stale copy may be served until its TTL expires:", path, e);
+      for (const sem of semesters) {
+        for (const variant of variants) {
+          try {
+            await cache.delete(canonicalCacheKey(variant, cohort, instanceDefault, sem));
+          } catch (e) {
+            console.error("edge purge failed — a stale copy may be served until its TTL expires:", path, e);
+          }
+        }
       }
     }
   }
