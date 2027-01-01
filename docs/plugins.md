@@ -17,7 +17,7 @@ the machine-readable schemas is the whole surface:
   On any conflict, the Worker code wins and this page is the bug.
 
 Arabic summary: [`plugins.ar.md`](plugins.ar.md). Anki specifics:
-[`anki.md`](anki.md). HTTP reference: [`api-reference.md`](api-reference.md)
+[`plugins/anki/ANKI.md`](../plugins/anki/ANKI.md). HTTP reference: [`api-reference.md`](api-reference.md)
 §6.1.
 
 ## One structure for official and community plugins
@@ -144,7 +144,7 @@ never emit.)
 | `question.actions`, `flashcard.actions` | **declared-only for community plugins** — the only in-context action is the hardcoded official Anki export; generic plugin actions are not rendered in quiz/flashcard context and receive no question/card context from those surfaces |
 | `dashboard.widgets`, `navigation`, `command.palette`, `lesson.toolbar`, `admin.cohortTabs` | **declared-only** action slots — dashboard/navigation surfaces are `contributes.dashboardCards` / `pages[].navigation`, not these slots |
 | `floating.widgets` | live for official plugins only — a `widget` action naming a host widget (`target: "pomodoro"` floating timer, `target: "calculator"` floating scientific calculator, also reachable from `context.menu` and `settings.sections`), rendered by Osler's own surfaces when the student installs and enables it. Community manifests cannot claim the `osler.` namespace or a `widget` action (validation refuses both), and no third-party code runs in the page |
-| `notes.actions` | live for the official drawing plugin only — a `widget` action naming the host surface (`target: "excalidraw"`), rendered by Osler's own lazy Excalidraw editor as drawing pages inside Notes when the student installs and enables it. Same first-party-only validation as `floating.widgets`; the scene lives in `plugin.data` (1 MiB total, chunked under the 64 KiB per-value cap), images/embeds/libraries are off, and uninstalling deletes the drawings. See [`excalidraw-notes-spike.md`](excalidraw-notes-spike.md) |
+| `notes.actions` | live for the official drawing plugin only — a `widget` action naming the host surface (`target: "excalidraw"`), rendered by Osler's own lazy Excalidraw editor as drawing pages inside Notes when the student installs and enables it. Same first-party-only validation as `floating.widgets`; the scene lives in `plugin.data` (1 MiB total, chunked under the 64 KiB per-value cap), images/embeds/libraries are off, and uninstalling deletes the drawings. See [`plugins/excalidraw/NOTES-SPIKE.md`](../plugins/excalidraw/NOTES-SPIKE.md) |
 
 Action kinds: `page` opens the declared page, `link` opens the
 declared-domain URL in a new tab, `webhook` queues the declared event to
@@ -413,7 +413,7 @@ audit-logged (settings audit records keys only, never values/secrets).
 | `POST /v1/plugins/:id/webhooks/:wid/test` | → `{deliveryId, delivered, event}` — first still-declared subscribed event, `{test:true}` |
 | `POST /v1/plugins/:id/deliveries/:did/replay` | → `{deliveryId, delivered}` for `dead`/`failed` deliveries only (attempts reset; delivery-time checks still apply); pending/in-flight/delivered refuse `409 delivery_not_replayable` |
 | `POST /v1/plugins/:id/content` | §Content read |
-| `GET /v1/anki/status`, `POST /v1/anki/preview`, `POST /v1/anki/reserve`, `POST /v1/anki/reservations/:rid/complete|apkg`, `GET …/media/:file` | Anki door — see `anki.md` / api-reference §6.1 |
+| `GET /v1/anki/status`, `POST /v1/anki/preview`, `POST /v1/anki/reserve`, `POST /v1/anki/reservations/:rid/complete|apkg`, `GET …/media/:file` | Anki door — see `plugins/anki/ANKI.md` / api-reference §6.1 |
 
 Authorization always uses the **stored consented permissions**, never
 whatever a later manifest claims; a corrupt stored set binds to none.
@@ -494,7 +494,7 @@ Super-admin instance config `worker.plugins` (Admin → Settings → Plugins
 & Anki; config PATCH door is instance-admin only): `enabled`,
 `allowedTrust` subset of `first-party|reviewed|community`, `revoked`
 plugin ids (kill switch, immediate, data kept until uninstall), and Anki
-limits (defaults in `anki.md`, per-cohort/semester overrides). Defaults:
+limits (defaults in `plugins/anki/ANKI.md`, per-cohort/semester overrides). Defaults:
 enabled, all trust levels, nothing revoked. Closing plugins blocks
 adding sources, installing and running; uninstall/data deletion stays
 available. There is no admin inventory of student installs and no

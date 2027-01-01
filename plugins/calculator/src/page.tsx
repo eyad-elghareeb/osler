@@ -7,7 +7,7 @@
  * plugin-specific thing stays in its folder); the host
  * (plugins/_host/plugin-page.tsx) only dispatches to this component
  * for the declared page id and supplies the universal immersive/pill
- * chrome from plugins/_host/plugin-page-chrome.tsx.
+ * chrome from plugins/_host/page-chrome.tsx.
  */
 
 import * as React from "react";
@@ -19,7 +19,7 @@ import { useOslerRouter } from "@/lib/osler/navigation";
 import { haptic } from "@/lib/osler/native";
 import {
   PLUGIN_PAGE_PILL_BUTTON, useImmersivePluginPage,
-} from "@plugins/_host/plugin-page-chrome";
+} from "@plugins/_host/page-chrome";
 import type { CalculatorSettings } from "@plugins/calculator/src/calculator";
 import {
   CalculatorActionButtons, CalculatorSurface,

@@ -15,7 +15,7 @@ rewrites where the old text was wrong, and two renames.
 | `docs/instance-backup-and-restore.md` | Replaces the drill page; what a backup holds, what the rehearsal proves |
 | `docs/instance-health.md` | How to read a live instance's health |
 | `docs/invite-only-mode.md` | The mode, the keys, the request queue, `requireEmail` |
-| `docs/nbme-skin.md` | What the skin does, the deliberate deviations, the font substitution |
+| `plugins/urworld/NBME-SKIN.md` | What the skin does, the deliberate deviations, the font substitution |
 | `docs/pdf-engine.md` | Which parser runs on an import (Worker `unpdf` first, the hand-written browser reader as fallback) and what happens when it fails |
 | `docs/plan-limits.md` | Every knob `worker.paidPlan` moves, both columns, and why the numbers |
 | `docs/privacy-policy.ar.md` | The Arabic policy |

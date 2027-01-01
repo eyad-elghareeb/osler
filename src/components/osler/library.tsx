@@ -30,7 +30,8 @@ import {
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { resilientImport } from "@/lib/osler/dynamic-import";
-import { withChunkBoundary, NotionLibraryPage, NotionReader } from "@/components/osler/lazy-tools";
+import { withChunkBoundary } from "@/components/osler/lazy-tools";
+import { NotionLibraryPage, NotionReader } from "@plugins/_host/lazy-surfaces";
 import type { NotionLink } from "@plugins/notion-library/src/notion";
 import { usePluginSurfaces } from "@plugins/_host/surfaces";
 import {

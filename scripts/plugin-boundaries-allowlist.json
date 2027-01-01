@@ -1,0 +1,3626 @@
+[
+ {
+  "path": ".gitignore",
+  "plugin": "excalidraw",
+  "max": 2,
+  "category": "host-config"
+ },
+ {
+  "path": ".gitignore",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "host-config"
+ },
+ {
+  "path": ".gitignore",
+  "plugin": "voice-dictation",
+  "max": 2,
+  "category": "host-config"
+ },
+ {
+  "path": "AGENTS.md",
+  "plugin": "anki",
+  "max": 3,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "AGENTS.md",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "AGENTS.md",
+  "plugin": "urworld",
+  "max": 4,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "AGENTS.md",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "cloudflare/ai-worker/src/catalog.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/ai-worker/src/index.ts",
+  "plugin": "webhooks",
+  "max": 4,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/ai-worker/src/providers.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/migrations-fresh/0004_comms_and_ops.sql",
+  "plugin": "webhooks",
+  "max": 4,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/migrations-fresh/0006_media.sql",
+  "plugin": "webhooks",
+  "max": 7,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/migrations-fresh/README.md",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/migrations/0001_schema.sql",
+  "plugin": "webhooks",
+  "max": 4,
+  "category": "worker-migration"
+ },
+ {
+  "path": "cloudflare/worker/migrations/0032_search.sql",
+  "plugin": "anki",
+  "max": 1,
+  "category": "worker-migration"
+ },
+ {
+  "path": "cloudflare/worker/migrations/0037_entitlements.sql",
+  "plugin": "webhooks",
+  "max": 2,
+  "category": "worker-migration"
+ },
+ {
+  "path": "cloudflare/worker/migrations/0071_admin_push_preferences.sql",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-migration"
+ },
+ {
+  "path": "cloudflare/worker/migrations/0078_plugins_anki.sql",
+  "plugin": "anki",
+  "max": 10,
+  "category": "worker-migration"
+ },
+ {
+  "path": "cloudflare/worker/migrations/0078_plugins_anki.sql",
+  "plugin": "webhooks",
+  "max": 8,
+  "category": "worker-migration"
+ },
+ {
+  "path": "cloudflare/worker/migrations/0079_anki_exported_identities.sql",
+  "plugin": "anki",
+  "max": 4,
+  "category": "worker-migration"
+ },
+ {
+  "path": "cloudflare/worker/scripts/account-deletion-sqlite.test.mjs",
+  "plugin": "webhooks",
+  "max": 5,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/admin-push.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/apkg-export.test.ts",
+  "plugin": "anki",
+  "max": 6,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/browser-plane-guards.test.ts",
+  "plugin": "webhooks",
+  "max": 7,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/efficiency-114.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/efficiency-124.test.ts",
+  "plugin": "webhooks",
+  "max": 8,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/efficiency-analysis-banks-count.test.ts",
+  "plugin": "anki",
+  "max": 3,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/efficiency-cron-folds.test.ts",
+  "plugin": "anki",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/efficiency-cron-folds.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/entitlements.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/plugins-anki.test.ts",
+  "plugin": "anki",
+  "max": 143,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/plugins-anki.test.ts",
+  "plugin": "excalidraw",
+  "max": 5,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/plugins-anki.test.ts",
+  "plugin": "notion-library",
+  "max": 18,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/plugins-anki.test.ts",
+  "plugin": "pomodoro",
+  "max": 6,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/plugins-anki.test.ts",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/plugins-anki.test.ts",
+  "plugin": "urworld",
+  "max": 9,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/plugins-anki.test.ts",
+  "plugin": "webhooks",
+  "max": 70,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/qbank-analysis-run.test.ts",
+  "plugin": "anki",
+  "max": 9,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/request-scope.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-101.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-107.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-108.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-109.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-110.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-111.test.ts",
+  "plugin": "anki",
+  "max": 3,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-111.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-112.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-113.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-115.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-116.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-117.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-118.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-119.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-120.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-121.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-122.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-123.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-124.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-125.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-128.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-129.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-130.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-132.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-133.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-134.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-135.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-136.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-138.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-58.test.ts",
+  "plugin": "anki",
+  "max": 5,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-59.test.ts",
+  "plugin": "anki",
+  "max": 7,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-61.test.ts",
+  "plugin": "anki",
+  "max": 3,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-75.test.ts",
+  "plugin": "webhooks",
+  "max": 27,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-76.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-77.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-78.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-79.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-80.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-81.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-82.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-83.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-84.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-85.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-86.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-87.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-88.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-89.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-92.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-97.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/rounds-99-list-windows.test.ts",
+  "plugin": "anki",
+  "max": 10,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/runtime-config.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/search-coverage.test.ts",
+  "plugin": "anki",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/security-128.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/security-20270101-ai.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/security-ai-reservation-strict.test.ts",
+  "plugin": "webhooks",
+  "max": 4,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/security-auth-lane.test.ts",
+  "plugin": "webhooks",
+  "max": 2,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/security-general-20270101.test.ts",
+  "plugin": "anki",
+  "max": 6,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/security-lane-d-uploads-webhooks-paid.test.ts",
+  "plugin": "webhooks",
+  "max": 28,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/security-plugins-r2-20270101.test.ts",
+  "plugin": "webhooks",
+  "max": 26,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/security-qc2-20270101.test.ts",
+  "plugin": "webhooks",
+  "max": 11,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/security-r2-uploads-webhooks-paid.test.ts",
+  "plugin": "webhooks",
+  "max": 36,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/security-r20-mcp-cohort.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/security-r3-uploads-webhooks-paid.test.ts",
+  "plugin": "webhooks",
+  "max": 15,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/security-uploads-webhooks-20270101.test.ts",
+  "plugin": "webhooks",
+  "max": 24,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/semester-staff.test.ts",
+  "plugin": "anki",
+  "max": 4,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/sync-docs.test.ts",
+  "plugin": "anki",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/webhook-url.test.ts",
+  "plugin": "webhooks",
+  "max": 12,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/__tests__/workspace-confinement-final.test.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-test"
+ },
+ {
+  "path": "cloudflare/worker/src/account-deletion-complete.ts",
+  "plugin": "anki",
+  "max": 6,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/account-deletion-complete.ts",
+  "plugin": "webhooks",
+  "max": 6,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/admin-cohort.ts",
+  "plugin": "webhooks",
+  "max": 2,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/admin-push.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/admin-reads.ts",
+  "plugin": "webhooks",
+  "max": 10,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/admin.ts",
+  "plugin": "notion-library",
+  "max": 1,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/admin.ts",
+  "plugin": "webhooks",
+  "max": 36,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/ai-policy.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/ai.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/analytics.ts",
+  "plugin": "webhooks",
+  "max": 5,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/anki.ts",
+  "plugin": "anki",
+  "max": 148,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/anki.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/apkg/builder.ts",
+  "plugin": "anki",
+  "max": 4,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/apkg/collection.ts",
+  "plugin": "anki",
+  "max": 6,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/apkg/sqlite-writer.ts",
+  "plugin": "anki",
+  "max": 2,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/attempts.ts",
+  "plugin": "anki",
+  "max": 1,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/cohort-context.ts",
+  "plugin": "anki",
+  "max": 1,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/config-validation.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/core.ts",
+  "plugin": "webhooks",
+  "max": 4,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/cron.ts",
+  "plugin": "anki",
+  "max": 3,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/cron.ts",
+  "plugin": "webhooks",
+  "max": 7,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/entitlements.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/env.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/index.ts",
+  "plugin": "anki",
+  "max": 12,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/index.ts",
+  "plugin": "webhooks",
+  "max": 4,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/mcp/instructions.ts",
+  "plugin": "anki",
+  "max": 1,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/mcp/instructions.ts",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/mcp/ops-tools.ts",
+  "plugin": "anki",
+  "max": 30,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/mcp/student-tools.ts",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/mcp/tools.ts",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/plugin-platform.ts",
+  "plugin": "anki",
+  "max": 73,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/plugin-platform.ts",
+  "plugin": "excalidraw",
+  "max": 3,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/plugin-platform.ts",
+  "plugin": "google-translate",
+  "max": 3,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/plugin-platform.ts",
+  "plugin": "my-content",
+  "max": 3,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/plugin-platform.ts",
+  "plugin": "notion-library",
+  "max": 15,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/plugin-platform.ts",
+  "plugin": "pomodoro",
+  "max": 3,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/plugin-platform.ts",
+  "plugin": "study-tracker",
+  "max": 3,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/plugin-platform.ts",
+  "plugin": "upsilon",
+  "max": 3,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/plugin-platform.ts",
+  "plugin": "urworld",
+  "max": 8,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/plugin-platform.ts",
+  "plugin": "voice-dictation",
+  "max": 3,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/plugin-platform.ts",
+  "plugin": "webhooks",
+  "max": 42,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/plugins.ts",
+  "plugin": "anki",
+  "max": 16,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/plugins.ts",
+  "plugin": "study-tracker",
+  "max": 2,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/plugins.ts",
+  "plugin": "urworld",
+  "max": 8,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/plugins.ts",
+  "plugin": "webhooks",
+  "max": 119,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/qbank-analysis.ts",
+  "plugin": "anki",
+  "max": 7,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/question-banks.ts",
+  "plugin": "anki",
+  "max": 2,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/rate-buckets.ts",
+  "plugin": "anki",
+  "max": 2,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/request-scope.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/search-index.ts",
+  "plugin": "anki",
+  "max": 2,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/sync-docs.ts",
+  "plugin": "anki",
+  "max": 2,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/sync-docs.ts",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/webhook-dispatch.ts",
+  "plugin": "webhooks",
+  "max": 44,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/webhook-url.ts",
+  "plugin": "webhooks",
+  "max": 41,
+  "category": "worker-backend"
+ },
+ {
+  "path": "cloudflare/worker/src/worker-plan.ts",
+  "plugin": "anki",
+  "max": 3,
+  "category": "worker-backend"
+ },
+ {
+  "path": "crates/fx991es-cleanroom/PARITY.md",
+  "plugin": "anki",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/admin-guide.md",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/api-reference.md",
+  "plugin": "anki",
+  "max": 20,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/api-reference.md",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/api-reference.md",
+  "plugin": "webhooks",
+  "max": 13,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/architecture.md",
+  "plugin": "anki",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/architecture.md",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/assets/README.md",
+  "plugin": "anki",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/assets/README.md",
+  "plugin": "excalidraw",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/assets/README.md",
+  "plugin": "google-translate",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/assets/README.md",
+  "plugin": "notion-library",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/assets/README.md",
+  "plugin": "pomodoro",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/assets/README.md",
+  "plugin": "study-tracker",
+  "max": 5,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/assets/README.md",
+  "plugin": "upsilon",
+  "max": 3,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/assets/README.md",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/assets/README.md",
+  "plugin": "voice-dictation",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/assets/README.md",
+  "plugin": "webhooks",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/CHANGELOG.md",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/cloudflare-backend.md",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/cohort-native-schema.md",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/cohort-tenancy.md",
+  "plugin": "webhooks",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/contributing.md",
+  "plugin": "google-translate",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/curriculum.example.json",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/deployment.md",
+  "plugin": "webhooks",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/design-system-audit.md",
+  "plugin": "urworld",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/DESIGN.md",
+  "plugin": "urworld",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/e2e.md",
+  "plugin": "urworld",
+  "max": 3,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/environment.md",
+  "plugin": "webhooks",
+  "max": 4,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/feature-flags.md",
+  "plugin": "anki",
+  "max": 7,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/feature-flags.md",
+  "plugin": "urworld",
+  "max": 7,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/gemini-decision-audit.md",
+  "plugin": "anki",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/gemini-decision-audit.md",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/guard-shapes.md",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/MIDTERM-UPDATE.md",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/NOTICE.md",
+  "plugin": "anki",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/NOTICE.md",
+  "plugin": "excalidraw",
+  "max": 11,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/NOTICE.md",
+  "plugin": "urworld",
+  "max": 8,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/overview.md",
+  "plugin": "anki",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/paid-access.md",
+  "plugin": "anki",
+  "max": 5,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/paid-access.md",
+  "plugin": "webhooks",
+  "max": 3,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/pdf-reader.md",
+  "plugin": "anki",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/player-tracker-plugins-plan.md",
+  "plugin": "study-tracker",
+  "max": 4,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/player-tracker-plugins-plan.md",
+  "plugin": "urworld",
+  "max": 11,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/plugin-authoring.md",
+  "plugin": "anki",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/plugin-authoring.md",
+  "plugin": "urworld",
+  "max": 3,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/plugin-authoring.md",
+  "plugin": "webhooks",
+  "max": 7,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/plugins.ar.md",
+  "plugin": "anki",
+  "max": 5,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/plugins.ar.md",
+  "plugin": "excalidraw",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/plugins.ar.md",
+  "plugin": "my-content",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/plugins.ar.md",
+  "plugin": "pomodoro",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/plugins.ar.md",
+  "plugin": "upsilon",
+  "max": 3,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/plugins.ar.md",
+  "plugin": "webhooks",
+  "max": 5,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/plugins.md",
+  "plugin": "anki",
+  "max": 37,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/plugins.md",
+  "plugin": "excalidraw",
+  "max": 6,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/plugins.md",
+  "plugin": "google-translate",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/plugins.md",
+  "plugin": "my-content",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/plugins.md",
+  "plugin": "notion-library",
+  "max": 6,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/plugins.md",
+  "plugin": "pomodoro",
+  "max": 3,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/plugins.md",
+  "plugin": "spotlight",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/plugins.md",
+  "plugin": "upsilon",
+  "max": 4,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/plugins.md",
+  "plugin": "voice-dictation",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/plugins.md",
+  "plugin": "webhooks",
+  "max": 55,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/push-notifications.md",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/README-ar.md",
+  "plugin": "anki",
+  "max": 12,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/README-ar.md",
+  "plugin": "excalidraw",
+  "max": 4,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/README-ar.md",
+  "plugin": "google-translate",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/README-ar.md",
+  "plugin": "notion-library",
+  "max": 6,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/README-ar.md",
+  "plugin": "pomodoro",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/README-ar.md",
+  "plugin": "spotlight",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/README-ar.md",
+  "plugin": "study-tracker",
+  "max": 3,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/README-ar.md",
+  "plugin": "upsilon",
+  "max": 8,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/README-ar.md",
+  "plugin": "urworld",
+  "max": 8,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/README-ar.md",
+  "plugin": "voice-dictation",
+  "max": 4,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/README-ar.md",
+  "plugin": "webhooks",
+  "max": 6,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/README.md",
+  "plugin": "anki",
+  "max": 7,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/README.md",
+  "plugin": "urworld",
+  "max": 5,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/README.md",
+  "plugin": "webhooks",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/recent-systems.md",
+  "plugin": "urworld",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/rust-wasm-candidates.md",
+  "plugin": "anki",
+  "max": 4,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/security.md",
+  "plugin": "webhooks",
+  "max": 7,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/skills/osler-content-authoring.md",
+  "plugin": "anki",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/skills/osler-content-authoring.md",
+  "plugin": "urworld",
+  "max": 16,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/updates/06-search.md",
+  "plugin": "anki",
+  "max": 3,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/updates/16-student-app.md",
+  "plugin": "urworld",
+  "max": 10,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/updates/20-docs.md",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/updates/20-docs.md",
+  "plugin": "urworld",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/updates/21-what-is-not-proven.md",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/updates/22-paid-access.md",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "docs/updates/README.md",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "native-instance-manager/src/strings.rs",
+  "plugin": "study-tracker",
+  "max": 2,
+  "category": "host-connection"
+ },
+ {
+  "path": "native-instance-manager/STATE.md",
+  "plugin": "anki",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "package.json",
+  "plugin": "anki",
+  "max": 4,
+  "category": "host-config"
+ },
+ {
+  "path": "package.json",
+  "plugin": "excalidraw",
+  "max": 7,
+  "category": "host-config"
+ },
+ {
+  "path": "package.json",
+  "plugin": "my-content",
+  "max": 4,
+  "category": "host-config"
+ },
+ {
+  "path": "package.json",
+  "plugin": "pomodoro",
+  "max": 4,
+  "category": "host-config"
+ },
+ {
+  "path": "package.json",
+  "plugin": "study-tracker",
+  "max": 4,
+  "category": "host-config"
+ },
+ {
+  "path": "package.json",
+  "plugin": "upsilon",
+  "max": 4,
+  "category": "host-config"
+ },
+ {
+  "path": "package.json",
+  "plugin": "urworld",
+  "max": 16,
+  "category": "host-config"
+ },
+ {
+  "path": "package.json",
+  "plugin": "voice-dictation",
+  "max": 1,
+  "category": "host-config"
+ },
+ {
+  "path": "plugins/_host/api.ts",
+  "plugin": "anki",
+  "max": 5,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/api.ts",
+  "plugin": "pomodoro",
+  "max": 2,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/api.ts",
+  "plugin": "webhooks",
+  "max": 13,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/index.ts",
+  "plugin": "anki",
+  "max": 2,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/lazy-surfaces.tsx",
+  "plugin": "google-translate",
+  "max": 3,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/lazy-surfaces.tsx",
+  "plugin": "my-content",
+  "max": 3,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/lazy-surfaces.tsx",
+  "plugin": "notion-library",
+  "max": 6,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/lazy-surfaces.tsx",
+  "plugin": "spotlight",
+  "max": 3,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/lazy-surfaces.tsx",
+  "plugin": "voice-dictation",
+  "max": 3,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/local-purge.ts",
+  "plugin": "anki",
+  "max": 5,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/local-purge.ts",
+  "plugin": "excalidraw",
+  "max": 4,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/local-purge.ts",
+  "plugin": "google-translate",
+  "max": 4,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/local-purge.ts",
+  "plugin": "my-content",
+  "max": 4,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/local-purge.ts",
+  "plugin": "notion-library",
+  "max": 4,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/local-purge.ts",
+  "plugin": "pomodoro",
+  "max": 4,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/local-purge.ts",
+  "plugin": "spotlight",
+  "max": 2,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/local-purge.ts",
+  "plugin": "study-tracker",
+  "max": 4,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/local-purge.ts",
+  "plugin": "upsilon",
+  "max": 5,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/local-purge.ts",
+  "plugin": "urworld",
+  "max": 4,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/local-purge.ts",
+  "plugin": "voice-dictation",
+  "max": 4,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/local-purge.ts",
+  "plugin": "webhooks",
+  "max": 5,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/manifest-diff.ts",
+  "plugin": "webhooks",
+  "max": 3,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/official-pages.tsx",
+  "plugin": "my-content",
+  "max": 12,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/official-pages.tsx",
+  "plugin": "upsilon",
+  "max": 13,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/plugin-dashboard-card.tsx",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/plugin-dashboard-card.tsx",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/plugin-page.tsx",
+  "plugin": "excalidraw",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/plugin-page.tsx",
+  "plugin": "my-content",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/plugin-page.tsx",
+  "plugin": "upsilon",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/surfaces.ts",
+  "plugin": "google-translate",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/surfaces.ts",
+  "plugin": "webhooks",
+  "max": 6,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/types.ts",
+  "plugin": "anki",
+  "max": 7,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/types.ts",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_host/types.ts",
+  "plugin": "webhooks",
+  "max": 2,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/_schema/host-widget-slots.json",
+  "plugin": "excalidraw",
+  "max": 1,
+  "category": "host-tooling"
+ },
+ {
+  "path": "plugins/_schema/host-widget-slots.json",
+  "plugin": "google-translate",
+  "max": 1,
+  "category": "host-tooling"
+ },
+ {
+  "path": "plugins/_schema/host-widget-slots.json",
+  "plugin": "notion-library",
+  "max": 1,
+  "category": "host-tooling"
+ },
+ {
+  "path": "plugins/_schema/host-widget-slots.json",
+  "plugin": "pomodoro",
+  "max": 1,
+  "category": "host-tooling"
+ },
+ {
+  "path": "plugins/_schema/host-widget-slots.json",
+  "plugin": "upsilon",
+  "max": 1,
+  "category": "host-tooling"
+ },
+ {
+  "path": "plugins/_schema/host-widget-slots.json",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "host-tooling"
+ },
+ {
+  "path": "plugins/_schema/host-widget-slots.json",
+  "plugin": "voice-dictation",
+  "max": 1,
+  "category": "host-tooling"
+ },
+ {
+  "path": "plugins/_schema/manifest.schema.json",
+  "plugin": "anki",
+  "max": 5,
+  "category": "host-tooling"
+ },
+ {
+  "path": "plugins/_schema/manifest.schema.json",
+  "plugin": "notion-library",
+  "max": 4,
+  "category": "host-tooling"
+ },
+ {
+  "path": "plugins/_schema/manifest.schema.json",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "host-tooling"
+ },
+ {
+  "path": "plugins/_schema/manifest.schema.json",
+  "plugin": "webhooks",
+  "max": 9,
+  "category": "host-tooling"
+ },
+ {
+  "path": "plugins/anki/manifest.json",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/excalidraw/manifest.json",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/excalidraw/NOTES-SPIKE.md",
+  "plugin": "pomodoro",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "plugins/google-translate/manifest.json",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/my-content/manifest.json",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/my-content/src/db.ts",
+  "plugin": "upsilon",
+  "max": 1,
+  "category": "cross-plugin"
+ },
+ {
+  "path": "plugins/notion-library/manifest.json",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/pomodoro/manifest.json",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/README.md",
+  "plugin": "anki",
+  "max": 6,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "plugins/README.md",
+  "plugin": "excalidraw",
+  "max": 5,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "plugins/README.md",
+  "plugin": "google-translate",
+  "max": 3,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "plugins/README.md",
+  "plugin": "my-content",
+  "max": 3,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "plugins/README.md",
+  "plugin": "notion-library",
+  "max": 3,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "plugins/README.md",
+  "plugin": "pomodoro",
+  "max": 4,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "plugins/README.md",
+  "plugin": "spotlight",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "plugins/README.md",
+  "plugin": "study-tracker",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "plugins/README.md",
+  "plugin": "upsilon",
+  "max": 5,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "plugins/README.md",
+  "plugin": "urworld",
+  "max": 4,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "plugins/README.md",
+  "plugin": "voice-dictation",
+  "max": 3,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "plugins/README.md",
+  "plugin": "webhooks",
+  "max": 7,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "plugins/sample/manifest.json",
+  "plugin": "pomodoro",
+  "max": 2,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/sample/manifest.json",
+  "plugin": "urworld",
+  "max": 3,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/sample/manifest.json",
+  "plugin": "webhooks",
+  "max": 12,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/sample/README.md",
+  "plugin": "webhooks",
+  "max": 6,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "plugins/sample/receiver.mjs",
+  "plugin": "webhooks",
+  "max": 6,
+  "category": "cross-plugin"
+ },
+ {
+  "path": "plugins/spotlight/manifest.json",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/study-tracker/manifest.json",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/study-tracker/src/card-editor.tsx",
+  "plugin": "notion-library",
+  "max": 3,
+  "category": "cross-plugin"
+ },
+ {
+  "path": "plugins/study-tracker/src/lib/types.ts",
+  "plugin": "notion-library",
+  "max": 2,
+  "category": "cross-plugin"
+ },
+ {
+  "path": "plugins/study-tracker/src/table-view.tsx",
+  "plugin": "notion-library",
+  "max": 1,
+  "category": "cross-plugin"
+ },
+ {
+  "path": "plugins/upsilon/manifest.json",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/urworld/manifest.json",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/voice-dictation/manifest.json",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "plugins/voice-dictation/scripts/copy-assets.mjs",
+  "plugin": "excalidraw",
+  "max": 1,
+  "category": "cross-plugin"
+ },
+ {
+  "path": "plugins/webhooks/manifest.json",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "public/_headers",
+  "plugin": "excalidraw",
+  "max": 4,
+  "category": "public-asset"
+ },
+ {
+  "path": "public/_headers",
+  "plugin": "notion-library",
+  "max": 1,
+  "category": "public-asset"
+ },
+ {
+  "path": "public/_headers",
+  "plugin": "upsilon",
+  "max": 1,
+  "category": "public-asset"
+ },
+ {
+  "path": "public/_headers",
+  "plugin": "voice-dictation",
+  "max": 1,
+  "category": "public-asset"
+ },
+ {
+  "path": "public/docs/privacy-policy.md",
+  "plugin": "upsilon",
+  "max": 6,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "README.md",
+  "plugin": "anki",
+  "max": 12,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "README.md",
+  "plugin": "excalidraw",
+  "max": 5,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "README.md",
+  "plugin": "google-translate",
+  "max": 5,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "README.md",
+  "plugin": "my-content",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "README.md",
+  "plugin": "notion-library",
+  "max": 7,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "README.md",
+  "plugin": "pomodoro",
+  "max": 6,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "README.md",
+  "plugin": "spotlight",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "README.md",
+  "plugin": "study-tracker",
+  "max": 15,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "README.md",
+  "plugin": "upsilon",
+  "max": 8,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "README.md",
+  "plugin": "urworld",
+  "max": 9,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "README.md",
+  "plugin": "voice-dictation",
+  "max": 7,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "README.md",
+  "plugin": "webhooks",
+  "max": 8,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "scripts/audit-backup-coverage.mjs",
+  "plugin": "excalidraw",
+  "max": 3,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/audit-design-tokens.mjs",
+  "plugin": "urworld",
+  "max": 4,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/audit-form-labels.mjs",
+  "plugin": "urworld",
+  "max": 2,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/audit-trademark-names.mjs",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/audit-trademark-names.mjs",
+  "plugin": "excalidraw",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/audit-trademark-names.mjs",
+  "plugin": "urworld",
+  "max": 12,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/build-csp-headers.mjs",
+  "plugin": "anki",
+  "max": 2,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/build-csp-headers.mjs",
+  "plugin": "excalidraw",
+  "max": 4,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/build-csp-headers.mjs",
+  "plugin": "google-translate",
+  "max": 1,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/build-csp-headers.mjs",
+  "plugin": "notion-library",
+  "max": 3,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/build-csp-headers.mjs",
+  "plugin": "upsilon",
+  "max": 2,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/build-csp-headers.mjs",
+  "plugin": "voice-dictation",
+  "max": 3,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/e2e/claim-baseline.json",
+  "plugin": "study-tracker",
+  "max": 3,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/claim-baseline.json",
+  "plugin": "urworld",
+  "max": 6,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/lib/dialogs.mjs",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/lib/helpers.test.mjs",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/lib/paint.mjs",
+  "plugin": "urworld",
+  "max": 2,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/lib/world.mjs",
+  "plugin": "anki",
+  "max": 55,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/lib/world.mjs",
+  "plugin": "study-tracker",
+  "max": 3,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/lib/world.mjs",
+  "plugin": "urworld",
+  "max": 4,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/lib/world.mjs",
+  "plugin": "webhooks",
+  "max": 4,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/mobile-overflow.mjs",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/routes.mjs",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/specs/account.spec.mjs",
+  "plugin": "study-tracker",
+  "max": 4,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/specs/header-height.spec.mjs",
+  "plugin": "urworld",
+  "max": 32,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/specs/qid-surfaces.spec.mjs",
+  "plugin": "urworld",
+  "max": 13,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/specs/quiz.spec.mjs",
+  "plugin": "anki",
+  "max": 19,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/specs/routes.spec.mjs",
+  "plugin": "urworld",
+  "max": 6,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/specs/settings.spec.mjs",
+  "plugin": "urworld",
+  "max": 8,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/specs/shell.spec.mjs",
+  "plugin": "anki",
+  "max": 2,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/specs/sweep.spec.mjs",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/specs/sweep.spec.mjs",
+  "plugin": "urworld",
+  "max": 2,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/specs/written.spec.mjs",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/e2e/uncovered-baseline.json",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/modules/registry.mjs",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/modules/registry.mjs",
+  "plugin": "webhooks",
+  "max": 3,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/plugin-pack.mjs",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/plugin-pack.mjs",
+  "plugin": "webhooks",
+  "max": 15,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/screenshot-press-kit.mjs",
+  "plugin": "anki",
+  "max": 7,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/screenshot-press-kit.mjs",
+  "plugin": "excalidraw",
+  "max": 4,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/screenshot-press-kit.mjs",
+  "plugin": "google-translate",
+  "max": 3,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/screenshot-press-kit.mjs",
+  "plugin": "notion-library",
+  "max": 16,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/screenshot-press-kit.mjs",
+  "plugin": "pomodoro",
+  "max": 5,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/screenshot-press-kit.mjs",
+  "plugin": "study-tracker",
+  "max": 16,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/screenshot-press-kit.mjs",
+  "plugin": "upsilon",
+  "max": 5,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/screenshot-press-kit.mjs",
+  "plugin": "urworld",
+  "max": 5,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/screenshot-press-kit.mjs",
+  "plugin": "voice-dictation",
+  "max": 3,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/screenshot-press-kit.mjs",
+  "plugin": "webhooks",
+  "max": 8,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/test-calculator.mjs",
+  "plugin": "upsilon",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-csp-headers.mjs",
+  "plugin": "anki",
+  "max": 3,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-d1-banks-ui.mjs",
+  "plugin": "anki",
+  "max": 2,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-docked-panel-escape.mjs",
+  "plugin": "urworld",
+  "max": 2,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-exam-mode-settings.mjs",
+  "plugin": "urworld",
+  "max": 5,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-load-error-states.mjs",
+  "plugin": "study-tracker",
+  "max": 6,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-markdown-pipeline-retry.mjs",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-menu-nav.mjs",
+  "plugin": "urworld",
+  "max": 7,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-navigation.mjs",
+  "plugin": "study-tracker",
+  "max": 3,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-new-plugins.mjs",
+  "plugin": "google-translate",
+  "max": 9,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-new-plugins.mjs",
+  "plugin": "notion-library",
+  "max": 52,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-new-plugins.mjs",
+  "plugin": "spotlight",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-new-plugins.mjs",
+  "plugin": "voice-dictation",
+  "max": 8,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-page-headings.mjs",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-panel-dock-sides.mjs",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-pdf-reader.mjs",
+  "plugin": "notion-library",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugin-validator.mjs",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugin-validator.mjs",
+  "plugin": "excalidraw",
+  "max": 9,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugin-validator.mjs",
+  "plugin": "notion-library",
+  "max": 4,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugin-validator.mjs",
+  "plugin": "pomodoro",
+  "max": 2,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugin-validator.mjs",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-folder.mjs",
+  "plugin": "webhooks",
+  "max": 8,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-round.mjs",
+  "plugin": "anki",
+  "max": 45,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-round.mjs",
+  "plugin": "google-translate",
+  "max": 3,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-round.mjs",
+  "plugin": "notion-library",
+  "max": 7,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-round.mjs",
+  "plugin": "pomodoro",
+  "max": 17,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-round.mjs",
+  "plugin": "upsilon",
+  "max": 8,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-round.mjs",
+  "plugin": "voice-dictation",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-round.mjs",
+  "plugin": "webhooks",
+  "max": 13,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-sec-r2.mjs",
+  "plugin": "anki",
+  "max": 4,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-sec-r2.mjs",
+  "plugin": "excalidraw",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-sec-r2.mjs",
+  "plugin": "google-translate",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-sec-r2.mjs",
+  "plugin": "my-content",
+  "max": 16,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-sec-r2.mjs",
+  "plugin": "notion-library",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-sec-r2.mjs",
+  "plugin": "pomodoro",
+  "max": 5,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-sec-r2.mjs",
+  "plugin": "spotlight",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-sec-r2.mjs",
+  "plugin": "study-tracker",
+  "max": 4,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-sec-r2.mjs",
+  "plugin": "upsilon",
+  "max": 8,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-sec-r2.mjs",
+  "plugin": "urworld",
+  "max": 4,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-sec-r2.mjs",
+  "plugin": "voice-dictation",
+  "max": 3,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-plugins-sec-r2.mjs",
+  "plugin": "webhooks",
+  "max": 10,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-precache.mjs",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-qbank-timing.mjs",
+  "plugin": "urworld",
+  "max": 9,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-question-bank-entry.mjs",
+  "plugin": "anki",
+  "max": 3,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-question-banks-cohorts.mjs",
+  "plugin": "anki",
+  "max": 2,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-review-order.mjs",
+  "plugin": "anki",
+  "max": 2,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-search-index.mjs",
+  "plugin": "anki",
+  "max": 3,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-search.mjs",
+  "plugin": "anki",
+  "max": 2,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-search.mjs",
+  "plugin": "my-content",
+  "max": 4,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-sync-delta.mjs",
+  "plugin": "anki",
+  "max": 25,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-top-inset-ownership.mjs",
+  "plugin": "urworld",
+  "max": 4,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-ux-qc-115.mjs",
+  "plugin": "study-tracker",
+  "max": 3,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-ux-qc-127.mjs",
+  "plugin": "urworld",
+  "max": 5,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-ux-qc-137.mjs",
+  "plugin": "study-tracker",
+  "max": 11,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-ux-qc-140.mjs",
+  "plugin": "anki",
+  "max": 5,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-ux-qc-141.mjs",
+  "plugin": "notion-library",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-ux-qc-141.mjs",
+  "plugin": "study-tracker",
+  "max": 4,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/test-view-transitions.mjs",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-test"
+ },
+ {
+  "path": "scripts/validate-plugin-manifest.mjs",
+  "plugin": "anki",
+  "max": 13,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/validate-plugin-manifest.mjs",
+  "plugin": "notion-library",
+  "max": 5,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/validate-plugin-manifest.mjs",
+  "plugin": "urworld",
+  "max": 2,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/validate-plugin-manifest.mjs",
+  "plugin": "webhooks",
+  "max": 26,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/verify-heavy-libs.mjs",
+  "plugin": "excalidraw",
+  "max": 4,
+  "category": "host-tooling"
+ },
+ {
+  "path": "skills/osler-content-authoring/SKILL.md",
+  "plugin": "anki",
+  "max": 2,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "skills/osler-content-authoring/SKILL.md",
+  "plugin": "urworld",
+  "max": 16,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "skills/osler-plugin-authoring/SKILL.md",
+  "plugin": "anki",
+  "max": 3,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "skills/osler-plugin-authoring/SKILL.md",
+  "plugin": "webhooks",
+  "max": 7,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "skills/README.md",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "docs-catalog"
+ },
+ {
+  "path": "src/app/(app)/qbank/page.tsx",
+  "plugin": "my-content",
+  "max": 6,
+  "category": "route-shell"
+ },
+ {
+  "path": "src/app/(app)/study-tracker/loading.tsx",
+  "plugin": "study-tracker",
+  "max": 2,
+  "category": "route-shell"
+ },
+ {
+  "path": "src/app/(app)/study-tracker/page.tsx",
+  "plugin": "study-tracker",
+  "max": 6,
+  "category": "route-shell"
+ },
+ {
+  "path": "src/app/globals.css",
+  "plugin": "anki",
+  "max": 1,
+  "category": "route-shell"
+ },
+ {
+  "path": "src/app/globals.css",
+  "plugin": "notion-library",
+  "max": 2,
+  "category": "route-shell"
+ },
+ {
+  "path": "src/app/nbme/page.tsx",
+  "plugin": "urworld",
+  "max": 10,
+  "category": "route-shell"
+ },
+ {
+  "path": "src/components/osler/admin/admin-api.ts",
+  "plugin": "anki",
+  "max": 3,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/admin/admin-api/cohort.ts",
+  "plugin": "webhooks",
+  "max": 2,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/admin/admin-shell.tsx",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/admin/content-studio/content-preview.tsx",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/admin/curriculum-admin.tsx",
+  "plugin": "study-tracker",
+  "max": 4,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/admin/editors/mermaid-editor.tsx",
+  "plugin": "anki",
+  "max": 3,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/admin/plugins-admin-panel.tsx",
+  "plugin": "anki",
+  "max": 80,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/admin/question-bank-questions-dialog.tsx",
+  "plugin": "anki",
+  "max": 5,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/admin/review-queue.tsx",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/ai-assistant.tsx",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/app-shell.tsx",
+  "plugin": "google-translate",
+  "max": 5,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/app-shell.tsx",
+  "plugin": "my-content",
+  "max": 3,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/app-shell.tsx",
+  "plugin": "pomodoro",
+  "max": 4,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/app-shell.tsx",
+  "plugin": "spotlight",
+  "max": 3,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/app-shell.tsx",
+  "plugin": "study-tracker",
+  "max": 5,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/app-shell.tsx",
+  "plugin": "upsilon",
+  "max": 3,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/app-shell.tsx",
+  "plugin": "webhooks",
+  "max": 2,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/content-context-menu.tsx",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/content-context-menu.tsx",
+  "plugin": "google-translate",
+  "max": 3,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/content-context-menu.tsx",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/dashboard-extra-cards.tsx",
+  "plugin": "study-tracker",
+  "max": 2,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/dashboard-insights.tsx",
+  "plugin": "study-tracker",
+  "max": 2,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/exams/exam-result-review.ts",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/flashcard-studio/constants.ts",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/flashcard-studio/index.tsx",
+  "plugin": "anki",
+  "max": 80,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/global-search-panel.tsx",
+  "plugin": "my-content",
+  "max": 4,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/learn.tsx",
+  "plugin": "study-tracker",
+  "max": 3,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/learn.tsx",
+  "plugin": "upsilon",
+  "max": 4,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/library.tsx",
+  "plugin": "notion-library",
+  "max": 115,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/milkdown-article-view.tsx",
+  "plugin": "notion-library",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/notes-studio.tsx",
+  "plugin": "excalidraw",
+  "max": 11,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/notes-studio.tsx",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/notes/shared.tsx",
+  "plugin": "excalidraw",
+  "max": 5,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/qbank-studio/index.tsx",
+  "plugin": "anki",
+  "max": 12,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/qbank-studio/index.tsx",
+  "plugin": "my-content",
+  "max": 34,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/qbank-studio/index.tsx",
+  "plugin": "urworld",
+  "max": 9,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/qbank/article-picker.tsx",
+  "plugin": "notion-library",
+  "max": 25,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/qbank/content-tab.tsx",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/qbank/create-test-tab.tsx",
+  "plugin": "anki",
+  "max": 8,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/qbank/d1-custom-builder.tsx",
+  "plugin": "anki",
+  "max": 12,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/qbank/d1-custom-builder.tsx",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/qbank/explanation-card.tsx",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/qbank/home-view.tsx",
+  "plugin": "anki",
+  "max": 8,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/qbank/navigator-sheet.tsx",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/qbank/quiz-view.tsx",
+  "plugin": "anki",
+  "max": 21,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/qbank/quiz-view.tsx",
+  "plugin": "my-content",
+  "max": 12,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/qbank/quiz-view/question-content.tsx",
+  "plugin": "my-content",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/qbank/review-tab.tsx",
+  "plugin": "anki",
+  "max": 2,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/qbank/shared.tsx",
+  "plugin": "anki",
+  "max": 6,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/qbank/shared.tsx",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/qbank/tracker-tab.tsx",
+  "plugin": "anki",
+  "max": 14,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/qbank/written-engine.tsx",
+  "plugin": "voice-dictation",
+  "max": 5,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/quiz-settings-panel.tsx",
+  "plugin": "urworld",
+  "max": 14,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/settings/index.tsx",
+  "plugin": "anki",
+  "max": 2,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/settings/index.tsx",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/settings/plugins-section.tsx",
+  "plugin": "anki",
+  "max": 57,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/settings/plugins-section.tsx",
+  "plugin": "excalidraw",
+  "max": 5,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/settings/plugins-section.tsx",
+  "plugin": "my-content",
+  "max": 53,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/settings/plugins-section.tsx",
+  "plugin": "notion-library",
+  "max": 7,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/settings/plugins-section.tsx",
+  "plugin": "pomodoro",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/settings/plugins-section.tsx",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/settings/plugins-section.tsx",
+  "plugin": "upsilon",
+  "max": 13,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/settings/plugins-section.tsx",
+  "plugin": "voice-dictation",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/components/osler/settings/plugins-section.tsx",
+  "plugin": "webhooks",
+  "max": 90,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/cloud.ts",
+  "plugin": "anki",
+  "max": 12,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/config.ts",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/content.ts",
+  "plugin": "my-content",
+  "max": 5,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/deep-link.ts",
+  "plugin": "study-tracker",
+  "max": 2,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/exam-settings.ts",
+  "plugin": "urworld",
+  "max": 3,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/i18n/ar-admin.ts",
+  "plugin": "anki",
+  "max": 22,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/ar.ts",
+  "plugin": "anki",
+  "max": 113,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/ar.ts",
+  "plugin": "excalidraw",
+  "max": 2,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/ar.ts",
+  "plugin": "google-translate",
+  "max": 1,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/ar.ts",
+  "plugin": "my-content",
+  "max": 108,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/ar.ts",
+  "plugin": "notion-library",
+  "max": 41,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/ar.ts",
+  "plugin": "pomodoro",
+  "max": 12,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/ar.ts",
+  "plugin": "study-tracker",
+  "max": 164,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/ar.ts",
+  "plugin": "upsilon",
+  "max": 27,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/ar.ts",
+  "plugin": "urworld",
+  "max": 158,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/ar.ts",
+  "plugin": "webhooks",
+  "max": 23,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/en-admin.ts",
+  "plugin": "anki",
+  "max": 23,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/en-admin.ts",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/en.ts",
+  "plugin": "anki",
+  "max": 113,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/en.ts",
+  "plugin": "excalidraw",
+  "max": 2,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/en.ts",
+  "plugin": "google-translate",
+  "max": 2,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/en.ts",
+  "plugin": "my-content",
+  "max": 114,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/en.ts",
+  "plugin": "notion-library",
+  "max": 41,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/en.ts",
+  "plugin": "pomodoro",
+  "max": 13,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/en.ts",
+  "plugin": "study-tracker",
+  "max": 169,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/en.ts",
+  "plugin": "upsilon",
+  "max": 27,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/en.ts",
+  "plugin": "urworld",
+  "max": 158,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/en.ts",
+  "plugin": "voice-dictation",
+  "max": 1,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/i18n/en.ts",
+  "plugin": "webhooks",
+  "max": 23,
+  "category": "i18n-dictionary"
+ },
+ {
+  "path": "src/lib/osler/idb-cache.ts",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/markdown-sanitize.ts",
+  "plugin": "my-content",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/metrics.ts",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/navigation.ts",
+  "plugin": "my-content",
+  "max": 6,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/navigation.ts",
+  "plugin": "study-tracker",
+  "max": 5,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/notifications.ts",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/precache.ts",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/qbank-pool.ts",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/qbank/resume.ts",
+  "plugin": "my-content",
+  "max": 4,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/question-stats.ts",
+  "plugin": "my-content",
+  "max": 4,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/review-order.ts",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/richtext.ts",
+  "plugin": "anki",
+  "max": 2,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/search.ts",
+  "plugin": "anki",
+  "max": 2,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/search.ts",
+  "plugin": "excalidraw",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/search.ts",
+  "plugin": "my-content",
+  "max": 24,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/search.ts",
+  "plugin": "webhooks",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/srs/sm2.ts",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/storage.ts",
+  "plugin": "excalidraw",
+  "max": 2,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/storage.ts",
+  "plugin": "my-content",
+  "max": 6,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/storage.ts",
+  "plugin": "study-tracker",
+  "max": 5,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/storage.ts",
+  "plugin": "upsilon",
+  "max": 2,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/storage.ts",
+  "plugin": "urworld",
+  "max": 14,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/support.ts",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/sync-baseline.ts",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/sync/sync-helpers.ts",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/themes.ts",
+  "plugin": "urworld",
+  "max": 2,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/types.ts",
+  "plugin": "anki",
+  "max": 2,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/lib/osler/use-modal-focus.ts",
+  "plugin": "anki",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "src/sw.ts",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "host-connection"
+ },
+ {
+  "path": "tools/import-bundle.mjs",
+  "plugin": "anki",
+  "max": 6,
+  "category": "host-connection"
+ },
+ {
+  "path": "tools/README.md",
+  "plugin": "anki",
+  "max": 2,
+  "category": "docs-catalog"
+ }
+]

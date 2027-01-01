@@ -89,9 +89,9 @@ Skills point at the canonical docs below; the docs win on conflict.
 | [`push-notifications.md`](push-notifications.md) | Push notifications: events, preferences, delivery. |
 | [`plugin-authoring.md`](plugin-authoring.md) | Make a plugin yourself: scaffold (`plugin:init`, per-surface templates), validate, pack a local ZIP (`plugin:pack --zip`) or publish a GitHub source, test like a student. |
 | [`plugins.md`](plugins.md) | Plugin contract: capability matrix (live vs declared-only), surfaces (search/context menu/dashboard/navigation/quiz theme/progress), local ZIP install, manifest/index schemas, consent/updates, runtime API, webhooks. Arabic: [plugins.ar.md](plugins.ar.md). Example: [../plugins/sample/](../plugins/sample/README.md). |
-| [`anki.md`](anki.md) | Anki export (official `osler.anki` plugin): paths, limits, .apkg/AnkiConnect. |
+| [`plugins/anki/ANKI.md`](../plugins/anki/ANKI.md) | Anki export (official `osler.anki` plugin): paths, limits, .apkg/AnkiConnect. |
 | [`cram-mode.md`](cram-mode.md) | Cram mode. |
-| [`nbme-skin.md`](nbme-skin.md) | NBME skin. |
+| [`plugins/urworld/NBME-SKIN.md`](../plugins/urworld/NBME-SKIN.md) | NBME skin. |
 | [`numerals.md`](numerals.md) | Numerals: Western digits everywhere. |
 | [`arabic-design.md`](arabic-design.md) | Arabic design in Osler (WWDC22 principles applied). |
 | [`design-library-roadmap.md`](design-library-roadmap.md) | Bringing curated components in without fragmenting the design system. |

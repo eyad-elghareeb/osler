@@ -1,8 +1,9 @@
 import { removeLocal } from "@/lib/osler/local";
 
 /**
- * Uninstall local-purge registry: every official plugin's browser
- * footprint in one place. Server uninstall deletes the install,
+ * Uninstall local-purge registry: connects every official plugin's
+ * self-declared browser footprint (plugins/<name>/src/purge.ts).
+ * Server uninstall deletes the install,
  * settings, data and webhooks; anything a first-party plugin kept in
  * this browser (firmware/simulator packages, geometry, timer state,
  * prefs, the Anki link, the dictation model cache, tracker records)
@@ -27,15 +28,27 @@ export interface LocalPurgeEntry {
   custom: boolean;
 }
 
-const none = (): LocalPurgeEntry => ({
-  localKeys: () => [], indexedDb: [], caches: [], custom: false,
-});
+import { LOCAL_PURGE_ENTRY as ankiPurge } from "@plugins/anki/src/purge";
+import { LOCAL_PURGE_ENTRY as excalidrawPurge } from "@plugins/excalidraw/src/purge";
+import { LOCAL_PURGE_ENTRY as googleTranslatePurge } from "@plugins/google-translate/src/purge";
+import { LOCAL_PURGE_ENTRY as myContentPurge } from "@plugins/my-content/src/purge";
+import { LOCAL_PURGE_ENTRY as notionLibraryPurge } from "@plugins/notion-library/src/purge";
+import { LOCAL_PURGE_ENTRY as pomodoroPurge } from "@plugins/pomodoro/src/purge";
+import { LOCAL_PURGE_ENTRY as spotlightPurge } from "@plugins/spotlight/src/purge";
+import { LOCAL_PURGE_ENTRY as studyTrackerPurge } from "@plugins/study-tracker/src/purge";
+import { LOCAL_PURGE_ENTRY as upsilonPurge } from "@plugins/upsilon/src/purge";
+import { LOCAL_PURGE_ENTRY as urworldPurge } from "@plugins/urworld/src/purge";
+import { LOCAL_PURGE_ENTRY as voiceDictationPurge } from "@plugins/voice-dictation/src/purge";
+import { LOCAL_PURGE_ENTRY as webhooksPurge } from "@plugins/webhooks/src/purge";
 
+/**
+ * Connection only: each plugin declares its own browser footprint in
+ * plugins/<name>/src/purge.ts. The calculator entry stays inline here
+ * until its owning lane moves it into plugins/calculator/ (documented
+ * exception in scripts/audit-plugin-boundaries.mjs).
+ */
 export const LOCAL_PURGE_REGISTRY: Record<string, LocalPurgeEntry> = {
-  "osler.anki": {
-    // AnkiConnect link state (enabled/desktop-verified/last deck).
-    localKeys: () => ["osler-anki-link-v1"], indexedDb: [], caches: [], custom: false,
-  },
+  "osler.anki": ankiPurge,
   "osler.calculator": {
     localKeys: () => ["osler-calculator-geometry-v1", "osler-calculator-install-v1"],
     indexedDb: ["osler-calculator-firmware"], caches: [],
@@ -44,57 +57,17 @@ export const LOCAL_PURGE_REGISTRY: Record<string, LocalPurgeEntry> = {
     // firmware-database delete instead of claiming success.
     custom: true,
   },
-  // Scenes live in server plugin data, deleted by server uninstall.
-  "osler.excalidraw": none(),
-  "osler.google-translate": none(),
-  "osler.my-content": {
-    // The library database ("osler-my-content") is deleted by the
-    // checked host callback (custom): it closes the plugin's own
-    // connection first and reports a blocked delete, which the
-    // registry's best-effort delete cannot. The enabled flag is a
-    // plain local key.
-    localKeys: () => ["osler-my-content-enabled-v1"],
-    // Fallback delete if a caller ever forgets the checked callback:
-    // the library must never survive uninstall by omission. The
-    // callback runs first (closes the connection), so this second
-    // delete of an already-gone database simply succeeds.
-    indexedDb: ["osler-my-content"], caches: [], custom: true,
-  },
-  // Links live in server plugin data, deleted by server uninstall.
-  "osler.notion-library": none(),
-  "osler.pomodoro": {
-    localKeys: (userId) => [
-      "osler-pomodoro-state-v1", "osler-pomodoro-pos-v1",
-      ...(userId
-        ? [`osler-pomodoro-state-v1:${userId}`, `osler-pomodoro-pos-v1:${userId}`]
-        : []),
-    ],
-    indexedDb: [], caches: [], custom: false,
-  },
-  "osler.spotlight": none(),
-  "osler.study-tracker": { ...none(), custom: true },
-  "osler.upsilon": {
-    localKeys: () => ["osler-upsilon-geometry-v1", "osler-upsilon-install-v1"],
-    indexedDb: ["osler-upsilon-simulator"], caches: [],
-    // Checked host callback, same contract as the calculator.
-    custom: true,
-  },
-  "osler.urworld": {
-    localKeys: () => [
-      "osler-urworld-prefs",
-      "osler-urworld-explanation-width",
-      // Pre-rename saved-preference keys: purged on uninstall, never written.
-      "osler-uworld-prefs", // trademark-audit: legacy-migration
-      "osler-uworld-explanation-width", // trademark-audit: legacy-migration
-    ],
-    indexedDb: [], caches: [], custom: false,
-  },
-  "osler.voice-dictation": {
-    // The ~31MB speech model cache.
-    localKeys: () => [], indexedDb: [], caches: ["osler-voice-dictation-v1"], custom: false,
-  },
-  // Webhook rows/secrets are server-side, deleted by server uninstall.
-  "osler.webhooks": none(),
+  "osler.excalidraw": excalidrawPurge,
+  "osler.google-translate": googleTranslatePurge,
+  "osler.my-content": myContentPurge,
+  "osler.notion-library": notionLibraryPurge,
+  "osler.pomodoro": pomodoroPurge,
+  "osler.spotlight": spotlightPurge,
+  "osler.study-tracker": studyTrackerPurge,
+  "osler.upsilon": upsilonPurge,
+  "osler.urworld": urworldPurge,
+  "osler.voice-dictation": voiceDictationPurge,
+  "osler.webhooks": webhooksPurge,
 };
 
 export const OFFICIAL_PLUGIN_IDS = Object.keys(LOCAL_PURGE_REGISTRY);

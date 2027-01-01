@@ -28,6 +28,29 @@ plugins/
   <your-plugin>/       yours: `npm run plugin:init -- <your-plugin>`
 ```
 
+## The boundary rule: everything plugin-specific lives in the folder
+
+All of a plugin's code **and page shape/UI** — components, routes'
+gates, styles, tests (`tests/`), build/copy scripts (`scripts/`),
+assets, docs, its server-API client shapes, and its uninstall-purge
+declaration (`src/purge.ts`) — live inside `plugins/<name>/` only.
+Core (`src/`, `scripts/`, `cloudflare/`, `docs/`, `public/`) and the
+host runtime (`plugins/_host/`) hold only the universal
+connection/base: mounting a surface, checking install state, the
+declarative manifest system, and connection registries
+(`_host/official-pages.tsx`, `_host/lazy-surfaces.tsx`,
+`_host/local-purge.ts`).
+
+`npm run audit:plugin-boundaries` (in the prebuild chain) enforces
+this: any tracked file outside a plugin's folder that mentions the
+plugin must be recorded in
+`scripts/plugin-boundaries-allowlist.json` with a documented
+exception category (host-connection, i18n-dictionary, worker-backend,
+route-shell, docs-catalog, host-test, host-tooling, …) and a
+hit-count ratchet that may only shrink. New plugin code goes in the
+folder, never in core with a raised count. The category definitions
+live in `scripts/audit-plugin-boundaries.mjs`.
+
 ## The package (identical for official and community)
 
 A plugin folder's root is exactly what the drag-and-drop ZIP carries

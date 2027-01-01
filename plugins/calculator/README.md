@@ -106,7 +106,7 @@ Universal base/connection only — no calculator logic, shape or copy:
 - `plugins/_host/first-party-pages.tsx` — registry entry mapping the
   declared plugin/page id to this folder's page gate;
   `plugins/_host/plugin-page.tsx` dispatches generically.
-  `plugins/_host/plugin-page-chrome.tsx` — shared immersive/pill
+  `plugins/_host/page-chrome.tsx` — shared immersive/pill
   chrome for device-body plugin pages (also Upsilon).
   `plugins/_host/local-purge.ts` — uninstall purge registry entry
   (local keys + firmware IndexedDB name).

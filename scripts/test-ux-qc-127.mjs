@@ -23,7 +23,7 @@ const lacks = (path, needle, label) => {
 /* NBME: the narrow full-width stem must be restated after the zoom caps,
  * at matching specificity, or the caps win and the stem squeezes. */
 {
-  const css = read("src/components/osler/qbank/nbme/nbme.module.css");
+  const css = read("plugins/urworld/src/nbme.module.css");
   const zoomAt = css.indexOf(".zoom200 .column");
   const narrowAt = css.indexOf(".skin .column { max-width: 100%; }");
   if (zoomAt === -1 || narrowAt === -1 || narrowAt < zoomAt) {
