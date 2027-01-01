@@ -1785,3 +1785,49 @@ under its content-hashed name (sha256 1891cc939232…), plugin
 version 1.2.3. The per-lane corpus/WASM figures in the sections
 above describe those lanes as originally landed, not this
 integration.
+
+## COMP residuals lane A: Result Format + template DEL (2027-01-01)
+
+Black-box only (same keypresses through the ROM harness vs the
+clean room, final LCD dot-diff with a blink scan; the analysis
+zip's disassembly was not opened). 215 probe sequences across
+COMP/editor/cursor, SETUP, log-base, STO/RCL, DMS, ENG, CALC
+and empty-argument areas.
+
+Fixed, each verified exact (best blink diff 0) against the ROM:
+
+- **SETUP 1 is `Result Format?` (1:MathO / 2:LineO)**, not a
+  Display/MthIO/LineIO submenu. LineO keeps MathIO entry and
+  the MathIO indicator with LineIO-style results:
+  fraction-template results stay exact (`1/2+1/3` is `5/6`),
+  other exact forms answer decimal (`√2` is `1.414213562`,
+  `π` is `3.141592654`, `sin(30)` is `0.5`, `1÷2` is `0.5`).
+  The submenu face itself is now dot-exact (was diff 209).
+- **DEL just outside an exited fraction/exponent template
+  re-enters it** (`1/2` ▶ DEL keeps `1/2`, ▶ DEL DEL is
+  `1/`; `2^3` ▶ DEL keeps `2^3`). The same holds after
+  ²/³/^-1: first DEL re-enters, second deletes inside
+  (`2²` DEL DEL and `2²` ◀ DEL leave the empty superscript
+  box, Syntax ERROR on `=`; `2x⁻¹` ◀ DEL is `2^-`).
+- **DEL at an exponent-box start deletes the `^`**, merging
+  base and exponent (`2^3` ◀ DEL is `23`, then `4` is
+  `243`); denominator-start DEL still steps back to the
+  numerator. DEL deleting a root template also removes its
+  matching close (`√(9)` ◀◀ DEL is `9`, not `9)`).
+- **Log-base argument placeholder** shows while the base is
+  being typed (`log_[2` shows the argument box), not only
+  for an empty base.
+
+Manual corpus gained 18 cases for the above. WASM rebuilt
+under its content-hashed name (sha256 df9aae285b9f…), plugin
+version 1.2.4.
+
+Residuals (settled, not fixed): log-base ▼ enters a boxed
+argument whose `=` is Syntax ERROR on the device (diff
+33–100; ▶ entry is the working path, diff 9 blink-phase),
+nth-root template-exit DEL (diff 51), sin-argument-exit DEL
+(diff 123), LineO S⇔D from a decimal sqrt result (diff
+186), DMS entry glyph/cursor (diff 6–18), squared-fraction
+entry cursor (diff 18), and the garbled entry screen after
+a sole empty trig/paren `=` (not imitated without more
+evidence). This is not a claim of 100% device parity.

@@ -1027,7 +1027,6 @@ impl Parser {
             self.bump();
             self.eat('[');
             let base = self.parse_args();
-            let base_empty = matches!(base, Ast::Placeholder(_));
             self.skip_spaces();
             let close = self.eat(']');
             let with_sub = Ast::Sub {
@@ -1046,10 +1045,12 @@ impl Parser {
                 }
                 return row(vec![with_sub, paren]);
             }
-            if base_empty {
-                // Empty log-base template: log with a subscript
-                // box and an argument box (measured), not the
-                // Σ template shape.
+            {
+                // Log-base template before its argument is
+                // entered: log with a subscript box and an
+                // argument placeholder box, whether the base
+                // is empty or filled (black-box: `log_[2`
+                // still shows the argument box).
                 return row(vec![
                     with_sub,
                     Ast::Paren {

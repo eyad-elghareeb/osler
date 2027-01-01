@@ -159,6 +159,14 @@ pub struct Calc {
     norm2: bool,
     mixed: bool,
     math_io: bool,
+    /// Result Format LineO (SETUP 1 then 2): MathIO entry with
+    /// LineIO-style decimal results. Distinct from LineIO
+    /// (SETUP 2), which also makes entry linear. Black-box:
+    /// the submenu title is `Result Format?`, items
+    /// `1:MathO` / `2:LineO`.
+    line_output: bool,
+    /// Cursor re-entered a trailing ²/³/^-1 superscript by DEL.
+    superscript_entered: bool,
     eng: i32,
     ans: Cx,
     pre_ans: Cx,
@@ -306,7 +314,7 @@ impl Calc {
             mode: Mode::Comp, expr: String::new(), cursor: 0, overwrite: false, exited: Vec::new(), before_fraction: None, before_fraction_den: false,
             result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, result_polar: None, cmplx_polar: false, disp_comma: false, contrast: 5, menu_return: None, table_break: 0, prompt_cursor: usize::MAX, form: ResultForm::Decimal, rdec: true, fact_text: None, pol_text: None, sd_wrap: false, fact_blank: false, const_conv_first: None, decimal_only: false, last_expr: String::new(),
             shift: false, alpha: false, sto: false, rcl: false,
-            angle: Angle::Deg, fix: None, sci: None, norm2: false, mixed: false, math_io: true,
+            angle: Angle::Deg, fix: None, sci: None, norm2: false, mixed: false, math_io: true, line_output: false, superscript_entered: false,
             eng: 0, ans: Cx::r(0.0), pre_ans: Cx::r(0.0), vars: [Cx::r(0.0); 9],
             history: Vec::new(), hist_pos: None, screen: Screen::Expr,
             stat_kind: StatType::OneVar, stat_cells: Vec::new(), stat_cursor: (0, 0),
@@ -330,7 +338,7 @@ impl Calc {
     /// CLR 1:Setup: every SETUP choice back to its initial value.
     fn clear_setup(&mut self) {
         self.angle = Angle::Deg; self.fix = None; self.sci = None;
-        self.norm2 = false; self.math_io = true; self.overwrite = false;
+        self.norm2 = false; self.math_io = true; self.line_output = false; self.overwrite = false;
         self.exited.clear(); self.mixed = false; self.rdec = true;
         if self.stat_freq { self.stat_freq = false; self.stat_clear_data(); }
         self.cmplx_polar = false; self.disp_comma = false; self.contrast = 5;
@@ -692,7 +700,7 @@ impl Calc {
         }
         if v.im.abs() < 1e-12 {
             return match v.decimal() {
-                Some(d) if !self.math_io => {
+                Some(d) if !self.math_io || self.line_output => {
                     d.format_display_sig(self.fix, self.sci, self.norm2, self.eng, 10)
                 }
                 Some(d) => d.format_display(self.fix, self.sci, self.norm2, self.eng),
@@ -1944,13 +1952,38 @@ impl Calc {
             self.exited.clear();
             return;
         }
+        // DEL just outside an exited fraction/exponent template
+        // only re-enters the box; a second DEL deletes inside it
+        // (`1/2` ▶ DEL keeps `1/2`, ▶ DEL DEL is `1/`;
+        // `2^3` ▶ DEL keeps `2^3`, black-box). The same holds
+        // after ²/³/^-1, whose cursor sits outside the
+        // superscript: first DEL re-enters, second deletes it
+        // leaving the empty superscript box (`2²` DEL DEL is
+        // Syntax ERROR on `=`).
+        if self.math_io && self.exited.pop().is_some() {
+            if self.expr[..self.cursor].ends_with("^-1") {
+                self.superscript_entered = true;
+            }
+            return;
+        }
+        if self.math_io
+            && self.cursor == self.expr.len()
+            && (self.expr.ends_with('²') || self.expr.ends_with('³')
+                || self.expr.ends_with("^-1"))
+            && !self.superscript_entered
+        {
+            self.superscript_entered = true;
+            return;
+        }
         self.before_fraction = None;
         self.before_fraction_den = false;
-        // DEL at the start of a non-empty denominator/exponent box
-        // moves back into the numerator/base instead of deleting
-        // the `/`/`^` and merging the two boxes' digits (`1/2` at
-        // the 2, DEL, then 3 edits the numerator: `13/2`). An empty
-        // box (`1/`, `2^`) deletes its operator as before.
+        // DEL at the start of a non-empty denominator box moves
+        // back into the numerator instead of deleting the `/`
+        // (`1/2` at the 2, DEL, then 3 edits the numerator:
+        // `13/2`). DEL at the start of a non-empty exponent box
+        // instead deletes the `^`, merging base and exponent
+        // (`2^3` ◀ DEL is `23`, then 4 is `243`, black-box).
+        // An empty box (`1/`, `2^`) deletes its operator.
         if self.math_io && self.exited.is_empty() && self.result.is_none() {
             if let Some(slot) = self.slots_at_cursor().into_iter().next() {
                 if self.cursor == slot.start
@@ -1976,8 +2009,16 @@ impl Calc {
                         }
                         SlotKind::Exponent => {
                             if let Some(op) = slot.op {
-                                self.cursor = op;
-                                return;
+                                // `^-1` is not a typed exponent
+                                // box: DEL inside it deletes the
+                                // `1`, leaving `^-` (black-box).
+                                if !self.expr[op..].starts_with("^-1") {
+                                    self.expr.remove(op);
+                                    self.cursor = op;
+                                    self.exited.clear();
+                                    self.hist_pos = None;
+                                    return;
+                                }
                             }
                         }
                         _ => {}
@@ -1986,12 +2027,73 @@ impl Calc {
             }
         }
         self.exited.clear();
+        // Second DEL inside a re-entered ²/³ superscript deletes
+        // the digit but leaves the empty superscript box, which
+        // is a Syntax ERROR on `=` (`2^` internally).
+        if self.superscript_entered
+            && self.cursor == self.expr.len()
+            && (self.expr.ends_with('²') || self.expr.ends_with('³'))
+        {
+            self.superscript_entered = false;
+            self.expr.pop();
+            self.expr.push('^');
+            self.cursor = self.expr.len();
+            self.clear_result();
+            self.hist_pos = None;
+            return;
+        }
+        // ◀ lands on the ²/³ cell; DEL deletes it, leaving the
+        // empty superscript box (`2²` ◀ DEL, black-box).
+        if self.math_io
+            && self.cursor < self.expr.len()
+            && self.expr[self.cursor..].starts_with(['²', '³'])
+            && self.cursor + '²'.len_utf8() == self.expr.len()
+        {
+            self.expr.truncate(self.cursor);
+            self.expr.push('^');
+            self.cursor = self.expr.len();
+            self.superscript_entered = false;
+            self.clear_result();
+            self.hist_pos = None;
+            return;
+        }
+        // DEL inside a re-entered ^-1 deletes the `1`.
+        if self.superscript_entered && self.expr[..self.cursor].ends_with("^-1") {
+            self.superscript_entered = false;
+            self.expr.pop();
+            self.cursor = self.expr.len();
+            self.clear_result();
+            self.hist_pos = None;
+            return;
+        }
+        self.superscript_entered = false;
         let len = self.token_before(self.cursor).unwrap_or_else(|| {
             self.expr[..self.cursor].chars().last().unwrap().len_utf8()
         });
         let start = self.cursor - len;
+        let deleted = self.expr[start..self.cursor].to_string();
         self.expr.replace_range(start..self.cursor, "");
         self.cursor = start;
+        // Deleting a root template also deletes its closing
+        // paren when the radicand had been exited
+        // (`√(9)` ◀◀ DEL is `9`, not `9)`, black-box).
+        if deleted == "√(" || deleted == "∛(" {
+            // Remove the template's matching close, wherever the
+            // radicand ends (`√(9)+1` ◀◀◀ DEL is `9+1`).
+            let mut depth = 0i32;
+            let mut close = None;
+            for (i, ch) in self.expr[self.cursor..].char_indices() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' if depth == 0 => { close = Some(self.cursor + i); break; }
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+            }
+            if let Some(close) = close {
+                self.expr.remove(close);
+            }
+        }
         self.clear_result();
         self.hist_pos = None;
     }
@@ -2020,6 +2122,11 @@ impl Calc {
             return;
         }
         if self.exited.pop().is_some() {
+            // Re-entering a ^-1 superscript: DEL now deletes
+            // inside it (`2x⁻¹` ◀ DEL is `2^-`, black-box).
+            if self.expr[..self.cursor].ends_with("^-1") {
+                self.superscript_entered = true;
+            }
             return; // re-enter the box just exited
         }
         if self.math_io {
@@ -2901,7 +3008,7 @@ impl Calc {
                 // only a ⌐-fraction result is exact (5⌐6), other
                 // results are decimal. A top-level DMS expression
                 // in Deg displays in DMS form. Measured.
-                let lineio_fraction = !self.math_io
+                let lineio_fraction = (!self.math_io || self.line_output)
                     && text.contains('/')
                     && self.result_exact.as_deref()
                         .map_or(false, |t| t.contains('/') && !t.contains('√'));
@@ -2911,7 +3018,7 @@ impl Calc {
                 {
                     ResultForm::Dms
                 } else if (!approx || approx_keeps_exact) && self.result_exact.is_some()
-                    && (self.math_io || lineio_fraction)
+                    && ((self.math_io && !self.line_output) || lineio_fraction)
                     // An exact integer still follows Fix/Sci
                     // (Sci3 1+2 is 3.00×10^0, Fix2 is 3.00), and
                     // outside COMP Fix/Sci suppress exact entirely.
@@ -3010,6 +3117,7 @@ impl Calc {
 
     pub fn press(&mut self, code: u32) {
         self.blink_ticks = 0;
+        if code != 50 { self.superscript_entered = false; }
         // ON / AC from anywhere
         if code == 255 {
             // OFF/ON inside DIST returns to the same DIST screen
@@ -4443,11 +4551,14 @@ impl Calc {
             MenuKind::Setup => match digit {
                 // Switching Natural/Linear display in TABLE mode
                 // deletes the entered table function(s).
-                // 1:MthIO opens the Display? submenu (1:MthIO
-                // 2:LineIO) on the device; 2:LineIO selects
-                // directly (black-box ROM sequences).
-                1 => self.screen = Screen::Menu { title: "Display?".into(), items: vec!["1:MthIO".into(), "2:LineIO".into()], kind: MenuKind::SetupDisplay },
-                2 => { if self.mode == Mode::Table && self.math_io { self.table_func.clear(); self.table_func_g.clear(); } self.math_io = false; self.exited.clear(); }
+                // 1:MthIO opens the Result Format? submenu
+                // (1:MathO 2:LineO) on the device; 2:LineIO
+                // selects directly (black-box ROM sequences).
+                // LineO keeps MathIO entry and the MathIO
+                // indicator, with decimal results except
+                // fraction-template results, which stay exact.
+                1 => self.screen = Screen::Menu { title: "Result Format?".into(), items: vec!["1:MathO".into(), "2:LineO".into()], kind: MenuKind::SetupDisplay },
+                2 => { if self.mode == Mode::Table && self.math_io { self.table_func.clear(); self.table_func_g.clear(); } self.math_io = false; self.line_output = true; self.exited.clear(); }
                 3 => self.angle = Angle::Deg,
                 4 => self.angle = Angle::Rad,
                 5 => self.angle = Angle::Gra,
@@ -4468,8 +4579,8 @@ impl Calc {
                 _ => {}
             },
             MenuKind::SetupDisplay => match digit {
-                1 => { if self.mode == Mode::Table && !self.math_io { self.table_func.clear(); self.table_func_g.clear(); } self.math_io = true; self.overwrite = false; }
-                2 => { if self.mode == Mode::Table && self.math_io { self.table_func.clear(); self.table_func_g.clear(); } self.math_io = false; self.exited.clear(); }
+                1 => { if self.mode == Mode::Table && !self.math_io { self.table_func.clear(); self.table_func_g.clear(); } self.math_io = true; self.line_output = false; self.overwrite = false; }
+                2 => { self.math_io = true; self.line_output = true; self.overwrite = false; }
                 _ => {}
             },
             MenuKind::SetupFreq => {
@@ -9844,12 +9955,14 @@ mod editor_tests {
         press(&mut c, &[d(2), POW, d(3), POW, d(2), RIGHT, d(4)]);
         assert_eq!(display_expr(&c.expr), "2^((3^2)4)");
 
-        // DEL at the exponent start moves to the base.
+        // DEL at the exponent start deletes the `^`, merging
+        // base and exponent (black-box ROM: `2^3` ◀ DEL is
+        // `23`, then 4 is `243`).
         let mut c = Calc::new();
         press(&mut c, &[d(2), POW, d(3), LEFT, DEL]);
-        assert_eq!((c.expr.as_str(), c.cursor), ("2^3", 1));
+        assert_eq!((c.expr.as_str(), c.cursor), ("23", 1));
         press(&mut c, &[d(5)]);
-        assert_eq!(c.expr, "25^3");
+        assert_eq!(c.expr, "253");
     }
 
     #[test]
