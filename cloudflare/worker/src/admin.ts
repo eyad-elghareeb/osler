@@ -47,7 +47,7 @@ import { parseTokenPermissions } from "./mcp/token-binding";
 import { decideApproval, ensureApprovalSchema, listApprovals } from "./mcp/approvals";
 import { copyPackAssets } from "./pack-assets";
 import { syncDraftFromLive } from "./publish-guard";
-import { queueAnnouncementPush, queueContentPublished, queueTicketPush } from "./push";
+import { deletePushSubscriptions, queueAnnouncementPush, queueContentPublished, queueTicketPush } from "./push";
 import { MAX_PUBLISH_PER_RUN, dedupeStagedKeys, isStagedKey, publishStagedBatch } from "./publish-staged";
 import { handleQbankAnalysisRoutes, type AnalysisCtx } from "./qbank-analysis";
 import { featureConfig, readAiSettings } from "./ai-policy";
@@ -2073,8 +2073,14 @@ function parseAuditDetail(raw: unknown): unknown {
       await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), targetId).run();
       await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), targetId).run();
       // Sign-out-everywhere includes the long-lived api tokens, or the
-      // offboarded/lost device keeps answering through MCP.
+      // offboarded/lost device keeps answering through MCP — and the
+      // pending artifacts that mint fresh ones (an unexchanged OAuth
+      // code, a handoff ticket, a login code, a reset link), and the
+      // push rows that keep delivering titles to the signed-out
+      // device.
       await revokeApiTokens(env.DB, targetId, now());
+      await revokePendingCredentials(env.DB, targetId);
+      await deletePushSubscriptions(env.DB, targetId);
       closeRealtimeSockets(env, ctx, targetId);
       await auditLog(env, session.user.id, "revoke_sessions", targetId, { username: user.username }, log);
       return json({ ok: true }, 200, origin, log);
@@ -2327,6 +2333,7 @@ function parseAuditDetail(raw: unknown): unknown {
         env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), targetId),
       ]);
       await revokePendingCredentials(env.DB, targetId);
+      await deletePushSubscriptions(env.DB, targetId);
       closeRealtimeSockets(env, ctx, targetId);
       await auditLog(env, session.user.id, "reset_password", targetId, { username: user.username }, log);
       return json({ ok: true }, 200, origin, log);

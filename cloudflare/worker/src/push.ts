@@ -320,6 +320,39 @@ export function canonicalPushKey(value: string): string | null {
   return value.replace(/=+$/, "").replaceAll("+", "-").replaceAll("/", "_");
 }
 
+/**
+ * Delete an account's push subscriptions when its devices are signed
+ * out. A subscription outlives the session that created it, so a
+ * sign-out that left the row behind kept delivering the account's
+ * notification titles and due counts to a device that no longer
+ * holds a session — the lock-screen leak logout already closes for
+ * one device, left open by every wider sign-out. `keepEndpoint`
+ * names the calling device's own endpoint (canonicalised like the
+ * subscribe proof) when that device stays signed in; absent deletes
+ * them all. Best-effort: an instance without the push table holds
+ * no subscriptions to delete, and a failed delete must not fail
+ * the sign-out itself.
+ */
+export async function deletePushSubscriptions(
+  db: D1Database,
+  userId: string,
+  keepEndpoint?: unknown,
+): Promise<void> {
+  const keep = typeof keepEndpoint === "string" && keepEndpoint && keepEndpoint.length <= 1024
+    ? (canonicalPushEndpoint(keepEndpoint) ?? keepEndpoint)
+    : null;
+  if (keep) {
+    await db.prepare("DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint != ?")
+      .bind(userId, keep).run().catch(() => {});
+  } else if (keepEndpoint === undefined) {
+    await db.prepare("DELETE FROM push_subscriptions WHERE user_id = ?")
+      .bind(userId).run().catch(() => {});
+  }
+  // A present-but-unusable keep endpoint (old client, blocked service
+  // worker) deletes nothing: guessing would kill the calling
+  // device's own notifications along with the others'.
+}
+
 /** A navigate target is a same-app path, never an open redirect. */
 export function safeNavigate(path: string): string {
   return /^\/[a-zA-Z0-9\-._~!$&'()*+,;=:@%/?#[\]]*$/.test(path) && !path.startsWith("//")

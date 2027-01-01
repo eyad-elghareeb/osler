@@ -27,7 +27,9 @@ import { effectiveRole, parseScopes, ROLES, roleWritePlan, userSnapshotGuard, ty
 import { syncMembership, syncStaffGrant } from "../scope-sync";
 import { namedWorkspacePair, namedWorkspaceSemester, parseWindowArg, refuseOutsideNamedSemester, requireConfirmation, requireInstanceDoor, ToolError, workspaceIsNamed, type McpCtx, type ToolDef } from "./tools";
 import { parseBooleanFlag, parseOptionalEnum } from "../core";
-import { deletionGuardSql, insertUnlessDeleting, revokeApiTokens } from "./auth";
+import { deletionGuardSql, insertUnlessDeleting, revokeApiTokens, revokePendingCredentials } from "./auth";
+import { deletePushSubscriptions } from "../push";
+import { closeRealtimeSocketsNow } from "../realtime-close";
 import { actorScopeBoundTo, confinePairsToNamed, grantView, GRANT_TARGET_NOT_MEMBER, namedPairCovers, isMissingUserCohortsTable, loadActorScope, pairClause, parseGrantInput, semesterInCohort, targetHoldsStaffPower, targetInSemester, targetIsCohortMember, usersPairPredicate, type ActorScope } from "../staff-scope";
 import { parseCreateSemester, readCohortRegistry } from "../cohort-admin";
 import { readAdminUserSessionsAndContent, readMcpUserPage } from "../admin-reads";
@@ -466,7 +468,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
     name: "revoke_user_sessions",
     scopes: ["admin", "content_admin"],
     description:
-      "Sign an account out everywhere: revoke every live session, refresh token and MCP/api token. The account and its data stay; it has to sign in again and mint fresh tokens. The offboarding step that follows a role change or a lost device. Audited. (Admin only).",
+      "Sign an account out everywhere: revoke every live session, refresh token and MCP/api token, delete pending credential artifacts (OAuth codes, handoff tickets, login codes, reset links) and push subscriptions, and close live sockets. The account and its data stay; it has to sign in again and mint fresh tokens. The offboarding step that follows a role change or a lost device. Audited. (Admin only).",
     inputSchema: {
       type: "object",
       properties: { id: str("User id") },
@@ -493,6 +495,13 @@ export const ADMIN_TOOLS: ToolDef[] = [
         // account answering through MCP after offboarding.
         revokeApiTokens(ctx.env.DB, id, stamp),
       ]);
+      // The panel twin's full set: pending artifacts that mint fresh
+      // credentials, push rows that keep delivering to the signed-out
+      // device, and the live sockets (keyed by the now-dead sessions,
+      // they otherwise keep receiving pokes until they reconnect).
+      await revokePendingCredentials(ctx.env.DB, id);
+      await deletePushSubscriptions(ctx.env.DB, id);
+      await closeRealtimeSocketsNow(ctx.env as any, id).catch(() => {});
       await ctx.audit("mcp_revoke_sessions", id, { username: user.username, sessions: (sessions as any)?.meta?.changes ?? null, refreshTokens: (refresh as any)?.meta?.changes ?? null, apiTokens: (apiTokens as any)?.meta?.changes ?? null, via: "mcp" });
       return { ok: true, userId: id, sessionsRevoked: (sessions as any)?.meta?.changes ?? null, refreshTokensRevoked: (refresh as any)?.meta?.changes ?? null, apiTokensRevoked: (apiTokens as any)?.meta?.changes ?? null };
     },
