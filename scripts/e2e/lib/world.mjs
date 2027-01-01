@@ -1318,6 +1318,7 @@ export function answer(route, url, world, role, overrides = {}) {
     version: "1.0.0", manifest: ankiManifest, manifestHash: "e2e-anki-hash",
     permissions: ankiManifest.permissions, settings: {}, secretSet: [],
     enabled: true, effectiveEnabled: true, revoked: false, trustAllowed: true,
+    surfaces: { search: true, contextMenu: true, dashboard: true, navigation: true, quizTheme: true },
     pendingUpdate: null, installedAt: NOW, updatedAt: NOW,
   };
   // Default-installed official plugins: the real Worker seeds these
@@ -1338,6 +1339,7 @@ export function answer(route, url, world, role, overrides = {}) {
       version, manifest, manifestHash: `e2e-${id}-hash`,
       permissions, settings: {}, secretSet: [],
       enabled: true, effectiveEnabled: true, revoked: false, trustAllowed: true,
+      surfaces: { search: true, contextMenu: true, dashboard: true, navigation: true, quizTheme: true },
       pendingUpdate: null, installedAt: NOW, updatedAt: NOW,
     };
   };
@@ -1411,6 +1413,33 @@ export function answer(route, url, world, role, overrides = {}) {
     world.ankiInstalled = true;
     return jsonBody(route, 200, JSON.stringify({ install: ankiInstall }));
   }
+  // Toggle / uninstall one install (plugins/_host/api.ts setPluginEnabled /
+  // uninstallPlugin). Without these the marketplace switch PATCHed into
+  // the 404 below and rolled back, so no flow could ever prove a toggle
+  // landed (QC round 2, 2027-01-01). Stateful like the Worker: the next
+  // GET /v1/plugins reads the same enabled/removed state back.
+  const pluginIdMatch = path.match(/\/v1\/plugins\/([^/]+)$/);
+  if (pluginIdMatch && (method === "PATCH" || method === "DELETE")) {
+    const pluginId = decodeURIComponent(pluginIdMatch[1]);
+    const known = [...defaultInstalls, ankiInstall, ...(world.localInstall ? [world.localInstall] : [])]
+      .find((i) => i.pluginId === pluginId);
+    if (!known) return jsonBody(route, 404, JSON.stringify({ error: "Not found" }));
+    if (method === "DELETE") {
+      world.pluginRemoved = [...(world.pluginRemoved ?? []), pluginId];
+      if (pluginId === "osler.anki") world.ankiInstalled = false;
+      if (world.localInstall?.pluginId === pluginId) world.localInstall = null;
+      return jsonBody(route, 200, JSON.stringify({ ok: true, deletedData: true }));
+    }
+    const body = pluginBody();
+    if (typeof body.enabled !== "boolean") {
+      return jsonBody(route, 400, JSON.stringify({ error: "enabled must be true or false" }));
+    }
+    world.pluginEnabled = { ...(world.pluginEnabled ?? {}), [pluginId]: body.enabled };
+    return jsonBody(route, 200, JSON.stringify({
+      ok: true,
+      install: { ...known, enabled: body.enabled, effectiveEnabled: body.enabled },
+    }));
+  }
   if (path.endsWith("/v1/plugins")) {
     return jsonBody(route, 200, JSON.stringify({
       ok: true, enabled: true, allowedTrust: ["first-party", "reviewed", "community"], anki: ankiLimits,
@@ -1419,7 +1448,11 @@ export function answer(route, url, world, role, overrides = {}) {
         ...defaultInstalls,
         ...(world.ankiInstalled ? [ankiInstall] : []),
         ...(world.localInstall ? [world.localInstall] : []),
-      ],
+      ].filter((i) => !(world.pluginRemoved ?? []).includes(i.pluginId))
+        .map((i) => {
+          const enabled = world.pluginEnabled?.[i.pluginId] ?? i.enabled;
+          return { ...i, enabled, effectiveEnabled: enabled };
+        }),
       actions: (world.localInstall?.manifest?.contributes?.actions ?? []).map((a) => ({
         ...a, pluginId: world.localInstall.pluginId, pluginName: world.localInstall.manifest.name,
       })),
