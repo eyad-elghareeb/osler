@@ -266,8 +266,10 @@ const CASES: &[(&str, &str, &str)] = &[
     // cursor, DEL edits the typed cell then clears it, AC exits.
     ("matrix editor overwrite first cell",
      "MODE 6 1 5 2 = 1 = 1 = 1 = left left left 9 = AC S:4 3 =", "[9 1; 1 1]"),
-    ("matrix editor arrow commits",
-     "MODE 6 2 1 5 right down 6 = AC S:4 4 =", "[5 0 0; 0 6 0; 0 0 0]"),
+    // Arrows while typing edit the typed cell input, they do
+    // not commit it (black-box: 5 ▶ ▼ 6 is 56 in the first cell).
+    ("matrix editor arrow edits input",
+     "MODE 6 2 1 5 right down 6 = AC S:4 4 =", "[56 0 0; 0 0 0; 0 0 0]"),
     ("matrix editor del clears cell",
      "MODE 6 1 5 2 = 1 = 1 = 1 = left left left DEL AC S:4 3 =", "[0 1; 1 1]"),
     ("matrix data reedit",
@@ -1015,7 +1017,52 @@ const CASES: &[(&str, &str, &str)] = &[
     ("neg after result", "5 = NEG 3 =", "-3"),
     ("xinv then plus", "2 xinv + 1 =", "3/2"),
     ("table rnd function", "MODE 7 S:0 A:X ) = = 1 = 2 = 1 =", "1  1\n2  2"),
-    ("table abs syntax", "MODE 7 S:hyp A:X ) =", "Syntax ERROR"),];
+    ("table abs syntax", "MODE 7 S:hyp A:X ) = = = = =", "Syntax ERROR"),
+    // EQN/INEQ/MATRIX/VECTOR/TABLE black-box stress lane
+    // (2027-01-01): settled ROM behaviour pinned as text.
+    ("eqn empty equals argument", "MODE 5 3 =", "Argument ERROR"),
+    ("ineq empty equals argument", "MODE down 1 1 1 =", "Argument ERROR"),
+    ("eqn empty goto recovers",
+     "MODE 5 3 = right 1 = NEG 3 = 2 = =",
+     "X1=2\nX2=1\nX-Value Minimum=\n3/2\nY-Value Minimum=\n-1/4"),
+    ("eqn invalid type digit stays",
+     "MODE 5 9 3 1 = NEG 3 = 2 = =",
+     "X1=2\nX2=1\nX-Value Minimum=\n3/2\nY-Value Minimum=\n-1/4"),
+    ("ineq down clamp one row",
+     "MODE down 1 1 1 down 1 = NEG 3 = 2 = =", "x<1\nx>2"),
+    ("matrix input cursor insert",
+     "MODE 6 1 5 1 2 left 9 = 1 = 1 = 1 = AC S:4 3 =",
+     "[192 1; 1 1]"),
+    ("matrix exact elements",
+     "MODE 6 1 5 1 frac 2 right = 1 frac 3 right = 1 frac 4 right = 1 frac 5 right = AC S:4 3 =",
+     "[1/2 1/3; 1/4 1/5]"),
+    ("vector add frac elements",
+     "MODE 8 1 2 1 frac 2 right = 1 frac 3 right = S:5 2 2 2 1 frac 4 right = 1 frac 5 right = AC S:5 3 + S:5 4 =",
+     "(3/4, 8/15)"),
+    ("vector dot frac",
+     "MODE 8 1 2 1 frac 2 right = 1 frac 3 right = S:5 2 2 2 1 frac 4 right = 1 frac 5 right = AC S:5 3 S:5 7 S:5 4 =",
+     "23/120"),
+    ("matrix editor menu dim data only",
+     "MODE 6 1 5 2 = 1 = 1 = 1 = S:4 7 AC 9 = AC S:4 3 =",
+     "[2 1; 1 9]"),
+    ("matrix editor clr cancel returns",
+     "MODE 6 1 5 2 = 1 = 1 = 1 = S:9 AC 9 = AC S:4 3 =",
+     "[2 1; 1 9]"),
+    ("matrix result del eaten",
+     "MODE 6 1 5 2 = 1 = 1 = 1 = AC S:4 3 + S:4 3 = DEL",
+     "[4 2; 2 2]"),
+    ("matrix ans continuation",
+     "MODE 6 1 5 2 = 1 = 1 = 1 = AC S:4 3 + S:4 3 = + S:4 3 =",
+     "[6 3; 3 3]"),
+    ("table trailing op generation syntax",
+     "MODE 7 1 + = = = = =", "Syntax ERROR"),
+    ("table rnd frac argument",
+     "MODE 7 S:0 1 frac 3 right ) = = 1 = 2 = 1 =",
+     "Argument ERROR"),
+    ("table reentry clears function",
+     "MODE 7 A:X sq = = 1 = 2 = 1 = AC MODE 1 MODE 7 A:X = = 1 = 3 = 1 =",
+     "1  1\n2  2\n3  3"),
+];
 
 /// Known parity gaps not yet in the corpus (see PARITY.md for the
 /// ranked list with owners). Kept here so a fix can promote a case
@@ -1043,17 +1090,6 @@ const KNOWN_GAPS: &[(&str, &str, &str, &str)] = &[
     ("mixed template whole first", "S:frac 1 right 1 right 2 =", "3/2", "MathIO mixed template"),
     // CALC prompt shows the stored value; = accepts it unchanged.
     ("calc prompt default", "3 = S:RCL X AC A:X sq CALC =", "9", "CALC prompt default"),
-    // Matrix/vector element exact display is origin-dependent:
-    // add/sub/Trn of fraction cells show inline fractions
-    // (1/3, 8/15) and a fraction dot product shows 23/120, while
-    // cross-product elements stay decimal (recorded above). The
-    // engine stores elements as f64, so add/dot show decimals.
-    ("vector add frac elements",
-     "MODE 8 1 2 1 frac 2 right = 1 frac 3 right = S:5 2 2 2 1 frac 4 right = 1 frac 5 right = AC S:5 3 + S:5 4 =",
-     "(3/4, 8/15)", "matrix/vector exact elements"),
-    ("vector dot frac",
-     "MODE 8 1 2 1 frac 2 right = 1 frac 3 right = S:5 2 2 2 1 frac 4 right = 1 frac 5 right = AC S:5 3 S:5 7 S:5 4 =",
-     "23/120", "matrix/vector exact elements"),
 ];
 
 #[test]
