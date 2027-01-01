@@ -180,7 +180,7 @@ describe("student exam list decorates without binding every exam id", () => {
 });
 
 describe("grading import release check folds its reads", () => {
-  it("a 21-exam import re-reads fresh exams and pending counts in 2 statements", async () => {
+  it("a 21-exam import re-reads fresh exams in 1 statement and guards each release flip in-statement", async () => {
     const now = await seedContent();
     const results = JSON.stringify([
       { id: "q1", type: "written", pending: true, score: null, correct: null },
@@ -231,11 +231,14 @@ describe("grading import release check folds its reads", () => {
     const freshReads = seen.filter((s) => /FROM exams WHERE id IN/.test(s.sql));
     expect(freshReads).toHaveLength(1);
     expect(freshReads[0].binds).toBe(21);
-    // One grouped pending count for the 20 immediate exams; the manual
-    // exam is never counted.
+    // No separate pending count at all: the settled guard (no in-progress
+    // attempt, no pending written grade) rides each immediate exam's
+    // release flip, so the check and the flip decide atomically. One
+    // guarded flip per immediate exam; the manual exam never flips here.
     const pendingReads = seen.filter((s) => /grading_status = 'pending'/.test(s.sql) && /exam_id IN/.test(s.sql));
-    expect(pendingReads).toHaveLength(1);
-    expect(pendingReads[0].binds).toBe(20);
+    expect(pendingReads).toHaveLength(0);
+    const guardedFlips = seen.filter((s) => /UPDATE exams SET released_at/.test(s.sql) && /NOT EXISTS/.test(s.sql));
+    expect(guardedFlips).toHaveLength(20);
 
     const released = await env.EXAMS_DB.prepare(
       "SELECT id FROM exams WHERE id LIKE ? AND released_at IS NOT NULL ORDER BY id",

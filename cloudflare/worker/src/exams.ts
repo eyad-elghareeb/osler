@@ -1602,14 +1602,26 @@ async function sendReleaseEmails(ctx: ExamRouteCtx, exam: any): Promise<void> {
  * Idempotent: an already-released exam is a no-op. Shared by the manual
  * admin release, the scheduled-release sweep, and the immediate policy.
  */
-async function releaseExamInternal(ctx: ExamRouteCtx, exam: any): Promise<boolean> {
+async function releaseExamInternal(
+  ctx: ExamRouteCtx,
+  exam: any,
+  opts: { onlyWhenSettled?: boolean } = {},
+): Promise<boolean> {
   if (exam.released_at != null) return false;
   const t = ctx.now();
   // Converted is terminal (the scheduled sweep already excludes it):
   // releasing one queued result emails for results the student list
   // deliberately hides. The guard rides the flip so a convert racing
   // this release wins instead of being emailed over.
-  const flip = await examDb(ctx.env).prepare("UPDATE exams SET released_at = ?, updated_at = ? WHERE id = ? AND released_at IS NULL AND status != 'converted'").bind(t, t, exam.id).run<any>();
+  // onlyWhenSettled (the immediate policy) additionally refuses the flip
+  // while any attempt is still in progress or awaiting written grading,
+  // decided inside the same statement so a classmate's start/submit racing
+  // the flip cannot slip past a count read a moment earlier.
+  const settledGuard = opts.onlyWhenSettled
+    ? ` AND NOT EXISTS (SELECT 1 FROM exam_attempts WHERE exam_id = exams.id
+          AND (status = 'in_progress' OR grading_status = 'pending'))`
+    : "";
+  const flip = await examDb(ctx.env).prepare(`UPDATE exams SET released_at = ?, updated_at = ? WHERE id = ? AND released_at IS NULL AND status != 'converted'${settledGuard}`).bind(t, t, exam.id).run<any>();
   // Only the release that won the flip proceeds: a manual release racing the
   // scheduled sweep (or another admin) must not double-send the email burst.
   if (Number((flip as any)?.meta?.changes ?? 0) === 0) return false;
@@ -1618,6 +1630,24 @@ async function releaseExamInternal(ctx: ExamRouteCtx, exam: any): Promise<boolea
   if (ctx.waitUntil) ctx.waitUntil(emails);
   else await emails;
   return true;
+}
+
+/**
+ * Immediate release: grades open as soon as grading finishes — but the flip
+ * is exam-wide, so "finished" means the whole sitting, not the first
+ * student to hand in. Releasing on the first auto-graded submit handed that
+ * student the full answer key (show_answers=full) while classmates were
+ * still writing, emailed the whole hall mid-exam, and a mixed pack's
+ * blank-written submit released scores while other written answers still
+ * awaited a grade. The written-grading paths already held this line for
+ * pending grades; every immediate path now goes through here, and the last
+ * attempt to settle (submit, sweep, or final written grade) flips it.
+ * A manual/scheduled release is the admin's explicit decision and is not
+ * gated by this.
+ */
+async function maybeReleaseImmediateExam(ctx: ExamRouteCtx, exam: any): Promise<boolean> {
+  if (!exam || exam.released_at != null || exam.release_policy !== "immediate") return false;
+  return releaseExamInternal(ctx, exam, { onlyWhenSettled: true });
 }
 
 /** Build the student-facing start/resume payload. Sanitizes the pack in the
@@ -2197,7 +2227,10 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     const saved = (await decodeBlob(attempt.answers, attempt.answers_compressed)) ?? {};
     const merged = { ...saved, ...incoming };
     const verdict = await gradeAndStore(ctx, attempt, merged, false);
-    const released = exam?.released_at != null;
+    // The exam row above predates grading: an immediate exam whose last
+    // attempt this was flipped inside gradeAndStore, and the response must
+    // say so instead of reporting the stale unreleased snapshot.
+    const released = verdict.released;
     await ctx.auditLog(ctx.env, session.user.id, "exam_attempt_submit", attempt.exam_id, { attemptId: attempt.id, scorePercent: verdict.scorePercent, auto: false, gradingStatus: verdict.writtenPending > 0 ? "pending" : "auto" }, log);
     return json({
       ok: true,
@@ -2299,7 +2332,7 @@ async function gradeAndStore(
   attempt: any,
   answers: Record<string, number | string>,
   auto: boolean,
-): Promise<{ scorePercent: number; points: number; total: number; writtenPending: number; row: any }> {
+): Promise<{ scorePercent: number; points: number; total: number; writtenPending: number; row: any; released: boolean }> {
   const exam = await getExam(ctx, attempt.exam_id);
   const loaded = exam ? await loadExamPack(ctx, exam) : null;
   const pack = loaded?.pack ?? [];
@@ -2340,6 +2373,7 @@ async function gradeAndStore(
       total: row.total_questions == null ? 0 : Number(row.total_questions),
       writtenPending: (row.grading_status ?? "auto") === "pending" ? 1 : 0,
       row,
+      released: exam?.released_at != null,
     };
   }
   // Incremental analytics: every settled (non-pending) item counts now; the
@@ -2357,13 +2391,12 @@ async function gradeAndStore(
     auto_submitted: auto ? 1 : 0,
     grading_status: gradingStatus,
   };
-  // Immediate-release policy: results open the moment the attempt is fully
-  // graded — at submit for auto-graded packs, at final written grade for
-  // mixed packs (see the admin grade route).
-  if (exam && exam.released_at == null && exam.release_policy === "immediate" && gradingStatus === "auto") {
-    await releaseExamInternal(ctx, exam);
-  }
-  return { ...verdict, row };
+  // Immediate-release policy: results open when the sitting is fully
+  // graded — this submit may be the last attempt to settle, or a classmate
+  // may still be writing / awaiting a written grade, in which case the
+  // flip waits for whoever settles last (submit, sweep, admin grade).
+  const flipped = await maybeReleaseImmediateExam(ctx, exam);
+  return { ...verdict, row, released: exam?.released_at != null || flipped };
 }
 
 /** Grade an in-progress attempt from its last autosaved answers (deadline
@@ -3275,10 +3308,17 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     }
     const folder = await examFolderIdOf(env, body.folderId, cohort.value);
     if (!folder.ok) return json({ error: folder.error }, 400, origin, log);
-    await examDb(env).prepare(
+    // Mirror of the convert claim's sibling guard: a converted exam on this
+    // pack means a convert has claimed it (the pack row is retyped a moment
+    // later, and the content_type check above then refuses on its own).
+    // Scheduling into that window would leave a live exam on a publishable
+    // pack. The guard rides the INSERT so create and convert decide against
+    // each other inside their writing statements in the same table.
+    const inserted = await examDb(env).prepare(
       `INSERT INTO exams (id, content_id, title, duration_minutes, attempts_policy, max_attempts, available_from, available_until,
         release_policy, release_at, notify_email, show_answers, passing_percent, shuffle_questions, shuffle_choices, question_count, language, folder_id, cohort_id, semester_id, status, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?
+        WHERE NOT EXISTS (SELECT 1 FROM exams WHERE content_id = ? AND status = 'converted')`
     ).bind(
       examId, contentId, title,
       config.values.durationMinutes, config.values.attemptsPolicy, config.values.maxAttempts,
@@ -3288,7 +3328,11 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       config.values.shuffleQuestions, config.values.shuffleChoices,
       pack.length, obj.language ?? "en", folder.id, cohort.value, obj.semester_id ?? null,
       session.user.id, t, t,
-    ).run();
+      contentId,
+    ).run<any>();
+    if (Number((inserted as any)?.meta?.changes ?? 0) === 0) {
+      return json({ error: "This pack was converted to practice material — it can no longer host an exam.", code: "exam_pack_in_use" }, 409, origin, log);
+    }
     await ctx.auditLog(env, session.user.id, "exam_create", examId, { title, contentId, attemptsPolicy: config.values.attemptsPolicy, durationMinutes: config.values.durationMinutes, releaseAt: config.values.releaseAt, folderId: folder.id, cohortId: cohort.value }, log);
     // Creation is the exam's publish moment (status starts 'active';
     // exam packs never go through content publish). Queue the push
@@ -3752,18 +3796,15 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
         changesTruncated += 1;
       }
     }
-    // Immediate-release exams fire when their LAST written item settles —
-    // checked across the whole exam, not just the imported attempts.
-    // The fresh rows and the pending counts ride chunked reads (90 ids
-    // a chunk, under the bind ceiling), not a getExam plus a point
-    // count per touched exam: a 21-exam import paid 41 sequential
-    // statements here after grading. released_at is still re-read
-    // fresh — never the memo above — and the flip in
-    // releaseExamInternal stays guarded per exam, so a release racing
-    // this snapshot still wins exactly once. Only immediate, still
-    // unreleased exams are counted; a manual exam's pending rows are
-    // not this check's business. Columns are the ones the release
-    // path reads (id, title and notify_email for the email fan-out).
+    // Immediate-release exams fire when the whole sitting settles — the
+    // last written grade AND no attempt still in progress — checked
+    // across the whole exam, not just the imported attempts. The fresh
+    // rows ride chunked reads (90 ids a chunk, under the bind ceiling);
+    // released_at is re-read fresh, never the memo above. The settled
+    // guard rides the flip statement itself (maybeReleaseImmediateExam),
+    // so no separate pending count is read here. Columns are the ones
+    // the release path reads (id, title and notify_email for the email
+    // fan-out).
     const touchedIds = [...touchedExams];
     const freshById = new Map<string, any>();
     for (let i = 0; i < touchedIds.length; i += 90) {
@@ -3773,20 +3814,8 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       ).bind(...chunk).all<any>();
       for (const row of rows.results ?? []) freshById.set(row.id, row);
     }
-    const immediateIds = touchedIds.filter((examId) => {
-      const fresh = freshById.get(examId);
-      return fresh && fresh.released_at == null && fresh.release_policy === "immediate";
-    });
-    const pendingByExam = new Map<string, number>();
-    for (let i = 0; i < immediateIds.length; i += 90) {
-      const chunk = immediateIds.slice(i, i + 90);
-      const rows = await db.prepare(
-        `SELECT exam_id, COUNT(*) AS n FROM exam_attempts WHERE grading_status = 'pending' AND exam_id IN (${chunk.map(() => "?").join(", ")}) GROUP BY exam_id`,
-      ).bind(...chunk).all<any>();
-      for (const row of rows.results ?? []) pendingByExam.set(row.exam_id, Number(row.n ?? 0));
-    }
-    for (const examId of immediateIds) {
-      if ((pendingByExam.get(examId) ?? 0) === 0) await releaseExamInternal(ctx, freshById.get(examId));
+    for (const examId of touchedIds) {
+      await maybeReleaseImmediateExam(ctx, freshById.get(examId));
     }
     // The exam id goes on the row: someone reading the log a term later needs
     // to know which exam a change belongs to without correlating timestamps.
@@ -4186,17 +4215,13 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       items: previous.items,
       stillPending: verdict.writtenPending,
     }, log);
-    // Immediate policy: the release fires when the LAST pending written item
-    // across the WHOLE exam settles — the same whole-exam check the bulk
-    // import uses. Grading one student must not leak the class's scores
-    // while other attempts still await a grade.
+    // Immediate policy: the release fires when the WHOLE sitting settles —
+    // the last pending written grade and no attempt still in progress, the
+    // same whole-exam check the bulk import and the submit path use.
+    // Grading one student must not leak the class's scores (or the answer
+    // key) while others still await a grade or are still writing.
     const fresh = await getExam(ctx, examId);
-    if (fresh && fresh.released_at == null && fresh.release_policy === "immediate" && verdict.writtenPending === 0) {
-      const pending = await examDb(env).prepare(
-        "SELECT COUNT(*) AS n FROM exam_attempts WHERE exam_id = ? AND grading_status = 'pending'"
-      ).bind(examId).first<any>();
-      if (Number(pending?.n ?? 0) === 0) await releaseExamInternal(ctx, fresh);
-    }
+    await maybeReleaseImmediateExam(ctx, fresh);
     return json({ ok: true, attempt: attemptPublic({ ...attempt, score_percent: verdict.scorePercent, correct_count: Math.round(verdict.points * 100) / 100, grading_status: verdict.writtenPending > 0 ? "pending" : "graded", graded_at: ctx.now(), graded_by: session.user.id }), scorePercent: verdict.scorePercent, points: verdict.points, total: verdict.total, stillPending: verdict.writtenPending }, 200, origin, log);
   }
 
@@ -4232,22 +4257,40 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     // snapshot status and content_id and on no in-progress attempt
     // existing, so the start door and this door decide against each
     // other inside their writing statements.
+    // The pack may be shared: a resit or a second cohort's exam can sit on
+    // the same content_id, and converting this one retypes the shared pack
+    // to quiz/bank — publishable, answer key included — while the sibling
+    // exam is still live (and a scoped admin could do it to another
+    // cohort's exam this way). A live sibling therefore refuses the claim;
+    // the create door carries the mirror guard against a converted
+    // sibling, so a create racing this claim decides in the same table.
     const claimStamp = ctx.now();
     const claimed = await examDb(env).prepare(
       `UPDATE exams SET status = 'converted', converted_at = ?, updated_at = ?
         WHERE id = ? AND status IS ? AND content_id IS ?
-          AND NOT EXISTS (SELECT 1 FROM exam_attempts WHERE exam_id = ? AND status = 'in_progress')`,
+          AND NOT EXISTS (SELECT 1 FROM exam_attempts WHERE exam_id = ? AND status = 'in_progress')
+          AND NOT EXISTS (SELECT 1 FROM exams sibling
+                           WHERE sibling.content_id = exams.content_id
+                             AND sibling.id != exams.id
+                             AND sibling.status != 'converted')`,
     ).bind(claimStamp, claimStamp, examId, exam.status ?? null, exam.content_id ?? null, examId).run<any>();
     if (Number((claimed as any)?.meta?.changes ?? 0) === 0) {
       // Nothing was written; re-read to answer the refusal that is
       // now true rather than the one the snapshot suggested.
       const current = await examDb(env).prepare(
         `SELECT status,
-                (SELECT COUNT(*) FROM exam_attempts WHERE exam_id = ? AND status = 'in_progress') AS in_progress
+                (SELECT COUNT(*) FROM exam_attempts WHERE exam_id = ? AND status = 'in_progress') AS in_progress,
+                (SELECT COUNT(*) FROM exams sibling
+                  WHERE sibling.content_id = exams.content_id
+                    AND sibling.id != exams.id
+                    AND sibling.status != 'converted') AS siblings
            FROM exams WHERE id = ?`,
       ).bind(examId, examId).first<any>();
       if (!current) return json({ error: "Exam not found" }, 404, origin, log);
       if (current.status === "converted") return json({ error: "This exam was already converted" }, 409, origin, log);
+      if (Number(current.siblings ?? 0) > 0) {
+        return json({ error: "Another exam still uses this pack — converting it would publish the shared answer key. Delete or convert the other exam first.", code: "exam_pack_in_use" }, 409, origin, log);
+      }
       if (Number(current.in_progress ?? 0) > 0) {
         return json({ error: "Students still have this exam in progress — close it and wait for attempts to finish (or let the deadline pass) first", code: "attempts_in_progress" }, 409, origin, log);
       }
