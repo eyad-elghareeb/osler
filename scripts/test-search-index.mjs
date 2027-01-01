@@ -183,6 +183,7 @@ eq(app.indexText("وصدر infections"), "وصدر infections", "the indexed for
 eq(app.queryVariants("وصدر"), ["وصدر", "صدر"], "a clitic-carrying query also searches the bare form");
 eq(app.queryVariants("فصدر"), ["فصدر", "صدر"], "the ف clitic strips on the query side too");
 eq(app.queryVariants("وجه"), ["وجه"], "a short و word is not stripped into a two-letter remainder");
+eq(app.queryVariants("والسكر"), ["والسكر", "سكر", "السكر"], "an article clitic form gains no double conjunction");
 eq(app.closestTerms("potasium", ["potassium", "sodium"], 3), ["potassium"], "a misspelling finds its nearest real term");
 
 /* ── 3. the failure path ───────────────────────────────────────────── */

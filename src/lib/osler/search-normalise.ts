@@ -320,7 +320,7 @@ export function queryVariants(token: string): string[] {
       // not stripped into a two-letter term. Article-carrying forms
       // (`والسكر`) already yield every form via tokenVariants.
       if (token.length >= 4) add(token.slice(1));
-    } else if (!/^[بكل]/.test(token) && !token.startsWith("ال")) {
+    } else if (!/^[وفبكل]/.test(token) && !token.startsWith("ال")) {
       // A token already carrying the article (`الصدر`) needs no clitic form:
       // its bare variant is in the list and the index emits that bare form
       // for `والصدر` too. The clitic forms are for the bare token only.

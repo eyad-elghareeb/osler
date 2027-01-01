@@ -176,6 +176,11 @@ describe("query variants", () => {
     // The article form already reaches `والصدر` through its bare variant.
     expect(queryVariants("الصدر")).toEqual(["الصدر", "صدر"]);
     expect(queryVariants("والسكر")).toEqual(["والسكر", "سكر", "السكر"]);
+    // The reverse direction: a clitic-carrying query searches the bare form.
+    expect(queryVariants("وصدر")).toEqual(["وصدر", "صدر"]);
+    expect(queryVariants("فصدر")).toEqual(["فصدر", "صدر"]);
+    // A short و word is not stripped into a two-letter remainder.
+    expect(queryVariants("وجه")).toEqual(["وجه"]);
   });
 
   it("never widens the indexed forms", () => {
