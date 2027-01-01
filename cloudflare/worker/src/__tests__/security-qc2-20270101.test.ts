@@ -34,6 +34,10 @@ describe("per-host webhook delivery limit", () => {
     for (let i = 0; i < 200; i += 1) if (webhookHostAllowed(host)) allowed += 1;
     expect(allowed).toBeGreaterThan(0);
     expect(allowed).toBeLessThan(200);
-    expect(webhookHostAllowed(`other-${Math.random()}.example.com`)).toBe(true);
+    // The window keys on the registrable domain, so a sibling subdomain
+    // shares it (rotating subdomains must not refill the cap); a
+    // different registrable domain has its own window.
+    expect(webhookHostAllowed(`other-${Math.random()}.example.com`)).toBe(false);
+    expect(webhookHostAllowed(`other-${Math.random()}.example.org`)).toBe(true);
   });
 });

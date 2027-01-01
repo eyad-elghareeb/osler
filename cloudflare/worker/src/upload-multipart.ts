@@ -154,6 +154,130 @@ export function planParts(totalBytes: number, partSize: number): string | null {
   return null;
 }
 
+/** Ceiling for one raw (non-JSON) asset PUT. The asset door is the video
+ *  path — raw binary, no base64 — so the cap sits at the platform's own
+ *  request-body ceiling rather than the 30 MB JSON budget: it refuses the
+ *  unbounded stream the route used to hand R2 (and names the limit in a
+ *  413 the editor can show) without taking a working video upload away.
+ *  Anything larger belongs on the multipart path, whose ceiling is
+ *  MAX_UPLOAD_BYTES. */
+export const MAX_ASSET_RAW_BYTES = 100 * 1024 * 1024;
+/** How much of a raw asset is buffered before the write so the image
+ *  ceiling can judge its header. 1 MiB covers a JPEG frame header behind
+ *  large APP segments and an AVIF meta box; the rest streams. */
+export const ASSET_HEAD_BYTES = 1024 * 1024;
+
+export class AssetBodyTooLargeError extends Error {
+  constructor(maxBytes: number) {
+    super(`Asset body exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit`);
+    this.name = "AssetBodyTooLargeError";
+  }
+}
+
+export interface BoundedAssetBody {
+  /** Bytes to hand R2: buffered when the whole body fit in the head (or
+   *  arrived chunked with no declared length), a counted stream otherwise. */
+  body: Uint8Array | ReadableStream;
+  /** The first bytes, for the image-dimension probe. */
+  head: Uint8Array;
+}
+
+/**
+ * Prepare a raw asset body for R2 under a hard cap, with its head in hand.
+ *
+ * The route used to pass `request.body` straight to R2: no size bound of
+ * its own and no chance to probe the image header, so the pixel ceiling
+ * every other door enforces did not exist here. Buffering the whole body
+ * to fix that would put a 100 MB video in Worker memory, so only the head
+ * is buffered; the remainder streams through a counter that errors the
+ * write the moment the cap is crossed, and a declared Content-Length
+ * past the cap is refused before a byte is read. A chunked body (no
+ * declared length — not what a browser File upload sends) is buffered
+ * under the same cap, because R2 needs a length for a streamed put.
+ */
+export async function prepareBoundedAssetBody(
+  request: Request,
+  maxBytes: number = MAX_ASSET_RAW_BYTES,
+): Promise<BoundedAssetBody> {
+  const declaredHeader = request.headers.get("content-length");
+  const declared = declaredHeader === null ? null : Number(declaredHeader);
+  if (declared !== null && (!Number.isSafeInteger(declared) || declared < 0)) {
+    throw new AssetBodyTooLargeError(maxBytes);
+  }
+  if (declared !== null && declared > maxBytes) throw new AssetBodyTooLargeError(maxBytes);
+  if (!request.body) return { body: new Uint8Array(0), head: new Uint8Array(0) };
+  if (declared === null) {
+    let bytes: Uint8Array;
+    try {
+      bytes = await readBinaryBody(request, maxBytes);
+    } catch {
+      throw new AssetBodyTooLargeError(maxBytes);
+    }
+    return { body: bytes, head: bytes.subarray(0, ASSET_HEAD_BYTES) };
+  }
+  const reader = request.body.getReader();
+  const headChunks: Uint8Array[] = [];
+  let headBytes = 0;
+  let exhausted = false;
+  try {
+    while (headBytes < ASSET_HEAD_BYTES && headBytes < declared) {
+      const { done, value } = await reader.read();
+      if (done) { exhausted = true; break; }
+      headChunks.push(value);
+      headBytes += value.byteLength;
+      if (headBytes > maxBytes) throw new AssetBodyTooLargeError(maxBytes);
+    }
+  } catch (error) {
+    try { await reader.cancel(); } catch { }
+    reader.releaseLock();
+    throw error;
+  }
+  const head = new Uint8Array(headBytes);
+  let at = 0;
+  for (const chunk of headChunks) { head.set(chunk, at); at += chunk.byteLength; }
+  if (exhausted || headBytes >= declared) {
+    // The whole body is the head. A body longer than declared cannot
+    // arrive (the platform frames it), but a short one is buffered as-is
+    // and R2 stores what actually came.
+    reader.releaseLock();
+    return { body: head, head };
+  }
+  let counted = headBytes;
+  let headSent = false;
+  const countedStream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (!headSent) {
+        headSent = true;
+        controller.enqueue(head);
+        return;
+      }
+      const { done, value } = await reader.read();
+      if (done) {
+        reader.releaseLock();
+        controller.close();
+        return;
+      }
+      counted += value.byteLength;
+      if (counted > maxBytes) {
+        try { await reader.cancel(); } catch { }
+        reader.releaseLock();
+        controller.error(new AssetBodyTooLargeError(maxBytes));
+        return;
+      }
+      controller.enqueue(value);
+    },
+    async cancel() {
+      try { await reader.cancel(); } catch { }
+      reader.releaseLock();
+    },
+  });
+  // R2 streamed puts need a known length; FixedLengthStream also errors
+  // the write if the body does not match its declared length.
+  const fixed = new FixedLengthStream(declared);
+  const body = countedStream.pipeThrough(fixed);
+  return { body, head };
+}
+
 /** Read a binary request body with a hard byte cap, streamed so an oversized
  *  body is rejected as it arrives rather than after being buffered whole. */
 export async function readBinaryBody(request: Request, maxBytes: number): Promise<Uint8Array> {
