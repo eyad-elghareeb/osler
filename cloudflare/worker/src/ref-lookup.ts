@@ -102,6 +102,38 @@ export interface RefLookupOptions {
   blockedPacks?: Set<string>;
 }
 
+/**
+ * The qid index as one reader may see it.
+ *
+ * The generated file is a projection of every pack in the category, and it
+ * is served through the content route — raw, it named every withdrawn pack
+ * (until the next rebuild) and every blocked paid pack's path and item ids,
+ * the same miniature the manifest and search filters exist to withhold.
+ * An entry survives only when its pack is in the manifest right now and is
+ * not blocked for this reader. Paths compare slash-trimmed: manifest paths
+ * carry a trailing slash, index entries do not.
+ */
+export function filterQidIndexEntries(
+  entries: Record<string, unknown>,
+  category: string,
+  publishedPaths: ReadonlySet<string>,
+  blockedPacks: ReadonlySet<string>,
+): Record<string, [string, string]> {
+  const trim = (value: string) => value.replace(/^\/+/, "").replace(/\/+$/, "");
+  const published = new Set([...publishedPaths].map(trim));
+  const out: Record<string, [string, string]> = {};
+  for (const [ref, hit] of Object.entries(entries ?? {})) {
+    if (!Array.isArray(hit) || hit.length !== 2) continue;
+    const [path, itemId] = hit as [unknown, unknown];
+    if (typeof path !== "string" || typeof itemId !== "string") continue;
+    if (!published.has(trim(path))) continue;
+    const packId = packIdFromContentPath(`${category}/${trim(path)}`);
+    if (packId && blockedPacks.has(packId)) continue;
+    out[ref] = [path, itemId];
+  }
+  return out;
+}
+
 /** `path → { uid, title }` from one category manifest, or null when unreadable.
  *  The raw manifest comes through the shared R2 JSON memo: a typed number
  *  used to re-read (and re-parse) every category manifest on every lookup,
