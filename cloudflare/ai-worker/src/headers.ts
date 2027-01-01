@@ -34,10 +34,13 @@ export function metadataFor(req: Pick<ChatRequest, "userId" | "feature" | "fundi
 
 /** The gateway headers for one call. `providerKey` is the caller's or the
  *  instance's key and is sent as the provider credential; the gateway never
- *  substitutes one of its own. `gatewayToken` is attached ONLY when
- *  `viaGateway` says the destination is the configured gateway host:
- *  custom-provider bases and direct provider endpoints must never
- *  receive the instance's cf-aig-authorization credential. */
+ *  substitutes one of its own. EVERY `cf-aig-*` header is attached ONLY
+ *  when `viaGateway` says the destination is the configured gateway host:
+ *  a custom-provider base or a direct provider endpoint is a third-party
+ *  host that has no use for the instance's gateway credential, its
+ *  log/cache policy, or the user/feature metadata - and a host that
+ *  echoes request headers in an error would hand them back to whoever
+ *  can read that error. */
 export function gatewayHeaders(
   req: ChatRequest,
   providerKey: string,
@@ -47,11 +50,12 @@ export function gatewayHeaders(
   const headers: Record<string, string> = {
     "content-type": "application/json",
     authorization: `Bearer ${providerKey}`,
-    [NO_WHOLESALE_HEADER]: "true",
-    [COLLECT_LOG_PAYLOAD_HEADER]: req.logPayloads ? "true" : "false",
-    [METADATA_HEADER]: metadataFor(req),
   };
-  if (gatewayToken && viaGateway) headers["cf-aig-authorization"] = `Bearer ${gatewayToken}`;
+  if (!viaGateway) return headers;
+  headers[NO_WHOLESALE_HEADER] = "true";
+  headers[COLLECT_LOG_PAYLOAD_HEADER] = req.logPayloads ? "true" : "false";
+  headers[METADATA_HEADER] = metadataFor(req);
+  if (gatewayToken) headers["cf-aig-authorization"] = `Bearer ${gatewayToken}`;
   return { ...headers, ...cacheHeaders(req) };
 }
 

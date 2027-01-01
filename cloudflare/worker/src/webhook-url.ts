@@ -206,8 +206,26 @@ export function validGatewayBaseUrl(raw: string): Verdict {
   let url: URL;
   try { url = new URL(raw); } catch { return { ok: false, reason: "AI gateway URL is invalid" }; }
   if (url.username || url.password) return { ok: false, reason: "AI gateway URL must not carry credentials" };
+  // A base is origin + path only. A query or fragment would ride into
+  // every constructed call (`<base>/models?x=1` / `<base>#frag/chat`),
+  // letting a stored value smuggle parameters past the path the caller
+  // believes it built, and a non-443 port aims a payer's key at a
+  // service that is not the provider's https endpoint.
+  if (url.search || url.hash) return { ok: false, reason: "AI gateway URL must not carry a query or fragment" };
+  if (url.port && url.port !== "443") return { ok: false, reason: "AI gateway URL must use port 443" };
   const verdict = validWebhookUrl(raw);
   return verdict.ok ? verdict : { ok: false, reason: verdict.reason.replace("Webhook", "AI gateway") };
+}
+
+/** A gateway/custom-provider base in canonical form (origin + path, no
+ *  trailing slash), or null when it is not a valid base. Two bases are
+ *  the same destination only when these strings match: discovery
+ *  compares the admin-typed base against the configured provider's
+ *  base this way before a stored key may ride to it. */
+export function normalizeGatewayBase(raw: string): string | null {
+  if (!validGatewayBaseUrl(raw).ok) return null;
+  const url = new URL(raw);
+  return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
 }
 
 /* ── Per-host delivery limit ──────────────────────────────────────────

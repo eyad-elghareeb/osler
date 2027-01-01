@@ -157,7 +157,7 @@ async function requestChunk(items: BulkItem[], apiKey: string, model: string, mo
       },
     },
   };
-  const response = await geminiRequest({ endpoint: "generateContent", model, localKey: apiKey, body, signal });
+  const response = await geminiRequest({ endpoint: "generateContent", feature: "grade", model, localKey: apiKey, body, signal });
   const text = await response.text();
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const payload = JSON.parse(text) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };

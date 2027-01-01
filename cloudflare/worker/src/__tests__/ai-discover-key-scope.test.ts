@@ -84,7 +84,7 @@ describe("AI worker /discover key scope", () => {
     },
   );
 
-  it("still attaches the instance key for a custom provider being configured", async () => {
+  it("attaches the instance key only at the configured provider base", async () => {
     let seen: { url: string; authorization: string | null } | null = null;
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       seen = {
@@ -94,7 +94,11 @@ describe("AI worker /discover key scope", () => {
       return Response.json({ data: [{ id: "some/model", name: "Some Model" }] });
     });
     const response = await aiWorker.fetch(
-      request("/discover", { providerId: "openrouter", baseUrl: "https://openrouter.example/api/v1" }),
+      request("/discover", {
+        providerId: "openrouter",
+        baseUrl: "https://openrouter.example/api/v1",
+        configuredBaseUrl: "https://openrouter.example/api/v1",
+      }),
       env() as any,
     );
     expect(response.status).toBe(200);
@@ -102,6 +106,25 @@ describe("AI worker /discover key scope", () => {
     expect(seen!.authorization).toBe("Bearer openrouter-instance-secret");
     const body = (await response.json()) as { models: Array<{ model: string }> };
     expect(body.models.map((m) => m.model)).toEqual(["some/model"]);
+  });
+
+  it("probes keyless when the named base is not the configured provider base", async () => {
+    // Naming a custom provider id with an arbitrary base used to send
+    // that provider's write-only key to the named host.
+    let authorization: string | null = "unset";
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      authorization = new Headers(init.headers).get("authorization");
+      return Response.json({ data: [] });
+    });
+    for (const body of [
+      { providerId: "openrouter", baseUrl: "https://evil.example/api/v1", configuredBaseUrl: "https://openrouter.example/api/v1" },
+      { providerId: "openrouter", baseUrl: "https://openrouter.example/api/v1" },
+      { providerId: "openrouter", baseUrl: "https://openrouter.example/other", configuredBaseUrl: "https://openrouter.example/api/v1" },
+    ]) {
+      const response = await aiWorker.fetch(request("/discover", body), env() as any);
+      expect(response.status).toBe(200);
+      expect(authorization).toBeNull();
+    }
   });
 
   it("discovers a public list with no provider named and no key attached", async () => {

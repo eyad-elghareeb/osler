@@ -265,6 +265,7 @@ export async function gradeWithDecisions(options: {
   const request = buildDecisionRequest(options);
   const response = await geminiRequest({
     endpoint: "decisions",
+    feature: "decisions",
     model: DECISION_MODEL,
     body: request,
     signal: options.signal,

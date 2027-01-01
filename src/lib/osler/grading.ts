@@ -421,6 +421,7 @@ async function callGemini(
   try {
     const response = await geminiRequest({
       endpoint: "generateContent",
+      feature: "grade",
       model,
       localKey: apiKey,
       body,
@@ -595,6 +596,7 @@ export async function transcribePhoto(options: TranscribeOptions): Promise<strin
       try {
         const response = await geminiRequest({
           endpoint: "generateContent",
+          feature: "grade",
           model: m,
           localKey: apiKey,
           body,

@@ -29,6 +29,7 @@ import { voiceLimitsForPlan } from "./entitlements";
 import { deletionGuardSql, insertUnlessDeleting } from "./mcp/auth";
 import {
   DEFAULT_VOICE,
+  MIN_VOICE_SECONDS,
   capWindows,
   effectiveFeature,
   fromMicroUsd,
@@ -234,33 +235,15 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
       503, origin, log,
     );
   }
+  // Minutes are the student's day whichever key paid: counting only
+  // this funding side's counter let a student spend the day twice by
+  // alternating keys. The other side's minutes join the total.
+  voiceMsToday += await ctx.readDailyCounter(
+    env,
+    voiceCounters(funding === "instance" ? "student" : "instance", userId).ms,
+  ).catch(() => 0);
 
   const priceMicrosPerMin = voice.priceMicrosPerMin;
-  const projectedMicros = Math.ceil((priceMicrosPerMin * voice.maxSecondsPerSession) / 60);
-  // Open sessions are not in the counters yet; without counting them a
-  // student could open many sessions in parallel, each passing the same
-  // projection. Their ceilings join the projection.
-  let openRow;
-  try {
-    openRow = await (env.DB as D1Database).prepare(
-    `SELECT COALESCE(SUM(MAX(0, price_micros_per_min * max_seconds / 60 - COALESCE(cost_micros, 0))), 0) AS micros,
-            COALESCE(SUM(CASE WHEN user_id = ? THEN MAX(0, price_micros_per_min * max_seconds / 60 - COALESCE(cost_micros, 0)) ELSE 0 END), 0) AS own_micros,
-            COALESCE(SUM(CASE WHEN user_id = ? THEN MAX(0, max_seconds * 1000 - COALESCE(duration_ms, 0)) ELSE 0 END), 0) AS own_ms
-     FROM ai_voice_sessions WHERE closed_at IS NULL AND funding = ? AND started_at + max_seconds * 1000 > ?`,
-  ).bind(userId, userId, funding, Date.now()).first<{ micros: number; own_micros: number; own_ms: number }>()
-    .catch((error) => {
-      if (funding === "instance") throw error;
-      return null;
-    });
-  } catch {
-    return ctx.json(
-      { error: "Voice budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true },
-      503, origin, log,
-    );
-  }
-  const openMicros = Math.ceil(openRow?.micros ?? 0);
-  const openOwnMicros = Math.ceil(openRow?.own_micros ?? 0);
-  const openOwnMs = Math.ceil(openRow?.own_ms ?? 0);
 
   // A paid plan carries voice minutes: the student's minute ceiling and the
   // per-student dollar ceiling that would otherwise bind first both rise to
@@ -271,72 +254,151 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
   const access = await planAccessFor(env, userId);
   const limits = access ? voiceLimitsForPlan(voice, access) : null;
   const usdPerDayPerStudent = limits ? limits.usdPerDayPerStudent : voice.usdPerDayPerStudent;
-
-  if (funding === "instance") {
-    if (usdPerDayPerStudent !== null && fromMicroUsd(studentMicros + openOwnMicros + projectedMicros) > usdPerDayPerStudent) {
-      return ctx.json(
-        {
-          error: "Voice would go over your daily voice budget",
-          code: "ai_voice_cap_reached",
-          reason: "student_day",
-          capUsd: usdPerDayPerStudent,
-          resetsAt: windows.dayResetsAt,
-        },
-        429,
-        origin,
-        log,
-      );
-    }
-    if (voice.usdPerDay !== null && fromMicroUsd(instanceMicros + openMicros + projectedMicros) > voice.usdPerDay) {
-      return ctx.json(
-        {
-          error: "Voice would go over the instance's daily voice budget",
-          code: "ai_voice_cap_reached",
-          reason: "instance_day",
-          capUsd: voice.usdPerDay,
-          resetsAt: windows.dayResetsAt,
-        },
-        429,
-        origin,
-        log,
-      );
-    }
-  }
-
   const minutesPerDay = limits ? limits.minutesPerDay : voice.minutesPerDayPerStudent;
-  if (minutesPerDay !== null && voiceMsToday + openOwnMs + voice.maxSecondsPerSession * 1000 > minutesPerDay * 60_000 && voiceMsToday + openOwnMs >= minutesPerDay * 60_000) {
-    return ctx.json(
-      {
-        error: "You have reached today's voice minutes",
-        code: "ai_voice_minutes_reached",
-        minutesPerDay,
-        usedMinutes: Math.round(voiceMsToday / 60_000),
-        resetsAt: windows.dayResetsAt,
-      },
-      429,
-      origin,
-      log,
-    );
-  }
 
-  // ── The session ──
+  // ── Reserve the session atomically ──
+  //
+  // The checks below read open sessions' ceilings into the projection,
+  // but a read-then-insert race let parallel creates all pass against
+  // the same projection before any of them landed. The insert itself
+  // therefore re-checks the projection in its WHERE clause (one D1
+  // statement, so parallel mints serialize on it): a create that loses
+  // the race inserts nothing, re-reads, and either fits at the new
+  // projection or is refused with the cap that actually binds.
+  // Minutes clamp instead of refusing outright: a student with four
+  // minutes left gets a four-minute session, not a ten-minute one that
+  // overshoots the day or a refusal that wastes the remainder.
   const id = crypto.randomUUID().replace(/-/g, "").slice(0, 32);
   const startedAt = Date.now();
-  // A voice session is a live credential and a running bill: mint it
-  // through the deletion guard like every other credential, or an
-  // in-flight create lands after the purge and the deleted account
-  // keeps a working instance-funded session.
-  const minted = await insertUnlessDeleting((guard) =>
-    env.DB.prepare(
-      `INSERT INTO ai_voice_sessions
-         (id, user_id, provider, model, funding, started_at, max_seconds, price_micros_per_min)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuardSql("?") : ""}`,
-    )
-      .bind(id, userId, provider, model, funding, startedAt, voice.maxSecondsPerSession, priceMicrosPerMin, ...(guard ? [userId] : []))
-      .run(),
-  );
+  let sessionSeconds = voice.maxSecondsPerSession;
+  let minted = false;
+  let refusal: Response | null = null;
+  // Open sessions are not in the counters yet; their remaining ceilings
+  // join the projection. The +120s is the relay ticket's life: a session
+  // minted now may only start when the ticket is presented, and it runs
+  // its full ceiling from there, past `started_at + max_seconds`.
+  const openProjection = (onlyUser: boolean, onlyInstance: boolean) =>
+    `(SELECT COALESCE(SUM(MAX(0, price_micros_per_min * max_seconds / 60 - COALESCE(cost_micros, 0))), 0)
+        FROM ai_voice_sessions
+       WHERE closed_at IS NULL AND started_at + (max_seconds + 120) * 1000 > ?
+         ${onlyInstance ? "AND funding = 'instance'" : ""} ${onlyUser ? "AND user_id = ?" : ""})`;
+  const openMsProjection =
+    `(SELECT COALESCE(SUM(MAX(0, max_seconds * 1000 - COALESCE(duration_ms, 0))), 0)
+        FROM ai_voice_sessions
+       WHERE closed_at IS NULL AND user_id = ? AND started_at + (max_seconds + 120) * 1000 > ?)`;
+  for (let attempt = 0; attempt < 3 && !minted; attempt += 1) {
+    let openRow;
+    try {
+      openRow = await (env.DB as D1Database).prepare(
+        `SELECT ${openProjection(false, true)} AS micros,
+                ${openProjection(true, true)} AS own_micros,
+                ${openMsProjection} AS own_ms`,
+      ).bind(Date.now(), Date.now(), userId, userId, Date.now())
+        .first<{ micros: number; own_micros: number; own_ms: number }>()
+        .catch((error) => {
+          if (funding === "instance") throw error;
+          return null;
+        });
+    } catch {
+      return ctx.json(
+        { error: "Voice budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true },
+        503, origin, log,
+      );
+    }
+    const openMicros = Math.ceil(openRow?.micros ?? 0);
+    const openOwnMicros = Math.ceil(openRow?.own_micros ?? 0);
+    const openOwnMs = Math.ceil(openRow?.own_ms ?? 0);
+
+    sessionSeconds = voice.maxSecondsPerSession;
+    if (minutesPerDay !== null) {
+      const remainingMs = minutesPerDay * 60_000 - voiceMsToday - openOwnMs;
+      sessionSeconds = Math.min(sessionSeconds, Math.floor(remainingMs / 1000));
+      if (sessionSeconds < MIN_VOICE_SECONDS) {
+        refusal = ctx.json(
+          {
+            error: "You have reached today's voice minutes",
+            code: "ai_voice_minutes_reached",
+            minutesPerDay,
+            usedMinutes: Math.round((voiceMsToday + openOwnMs) / 60_000),
+            resetsAt: windows.dayResetsAt,
+          },
+          429,
+          origin,
+          log,
+        );
+        break;
+      }
+    }
+    const projectedMicros = Math.ceil((priceMicrosPerMin * sessionSeconds) / 60);
+    if (funding === "instance") {
+      if (usdPerDayPerStudent !== null && fromMicroUsd(studentMicros + openOwnMicros + projectedMicros) > usdPerDayPerStudent) {
+        refusal = ctx.json(
+          {
+            error: "Voice would go over your daily voice budget",
+            code: "ai_voice_cap_reached",
+            reason: "student_day",
+            capUsd: usdPerDayPerStudent,
+            resetsAt: windows.dayResetsAt,
+          },
+          429,
+          origin,
+          log,
+        );
+        break;
+      }
+      if (voice.usdPerDay !== null && fromMicroUsd(instanceMicros + openMicros + projectedMicros) > voice.usdPerDay) {
+        refusal = ctx.json(
+          {
+            error: "Voice would go over the instance's daily voice budget",
+            code: "ai_voice_cap_reached",
+            reason: "instance_day",
+            capUsd: voice.usdPerDay,
+            resetsAt: windows.dayResetsAt,
+          },
+          429,
+          origin,
+          log,
+        );
+        break;
+      }
+    }
+
+    // A voice session is a live credential and a running bill: mint it
+    // through the deletion guard like every other credential, or an
+    // in-flight create lands after the purge and the deleted account
+    // keeps a working instance-funded session. The budget conditions
+    // ride the same statement, against the settled counters read above
+    // (a finalize landing mid-race moves spend from the open projection
+    // into those counters without raising their sum past a ceiling).
+    const studentCapMicros = funding === "instance" && usdPerDayPerStudent !== null
+      ? Math.floor(usdPerDayPerStudent * 1_000_000) : Number.MAX_SAFE_INTEGER;
+    const instanceCapMicros = funding === "instance" && voice.usdPerDay !== null
+      ? Math.floor(voice.usdPerDay * 1_000_000) : Number.MAX_SAFE_INTEGER;
+    const minutesCapMs = minutesPerDay !== null ? minutesPerDay * 60_000 : Number.MAX_SAFE_INTEGER;
+    const nowMs = Date.now();
+    minted = await insertUnlessDeleting((guard) =>
+      env.DB.prepare(
+        `INSERT INTO ai_voice_sessions
+           (id, user_id, provider, model, funding, started_at, max_seconds, price_micros_per_min)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE ? + ${openProjection(true, true)} + ? <= ?
+            AND ? + ${openProjection(false, true)} + ? <= ?
+            AND ? + ${openMsProjection} + ? <= ?${guard ? deletionGuardSql("?") : ""}`,
+      )
+        .bind(
+          id, userId, provider, model, funding, startedAt, sessionSeconds, priceMicrosPerMin,
+          studentMicros, nowMs, userId, projectedMicros, studentCapMicros,
+          instanceMicros, nowMs, projectedMicros, instanceCapMicros,
+          voiceMsToday, userId, nowMs, sessionSeconds * 1000, minutesCapMs,
+          ...(guard ? [userId] : []),
+        )
+        .run(),
+    );
+    // A lost race re-reads and re-checks; the refusal it then earns is
+    // the honest cap answer. Three attempts bound the loop.
+  }
   if (!minted) {
-    return ctx.json({ error: "This account is being deleted", code: "account_deleting" }, 409, origin, log);
+    return refusal ?? ctx.json({ error: "This account is being deleted", code: "account_deleting" }, 409, origin, log);
   }
 
   const abandon = async () => {
@@ -350,7 +412,7 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
       funding,
       feature: "voice",
       model,
-      maxSeconds: voice.maxSecondsPerSession,
+      maxSeconds: sessionSeconds,
       // Migration only: the student's Gemini key still lives here, not in the
       // router's store. Never logged, never echoed back.
       ...(legacyKey ? { legacyKey } : {}),
@@ -406,7 +468,7 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
           sessionId: id,
           userId,
           funding,
-          maxSeconds: voice.maxSecondsPerSession,
+          maxSeconds: sessionSeconds,
           priceMicrosPerMin,
           ticket,
           upstreamUrl: plan.upstreamUrl,
@@ -461,10 +523,10 @@ async function createSession(ctx: AiRouteCtx): Promise<Response> {
     {
       sessionId: id,
       connect,
-      descriptor: plan.descriptor,
+      descriptor: { ...plan.descriptor, maxSeconds: sessionSeconds },
       expiresAt: plan.expiresAt ?? null,
       funding,
-      maxSeconds: voice.maxSecondsPerSession,
+      maxSeconds: sessionSeconds,
     },
     200,
     origin,

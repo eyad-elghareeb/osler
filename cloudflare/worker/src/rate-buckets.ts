@@ -274,6 +274,9 @@ export const RATE_LIMIT_MAX = {
   // /v1/admin/ai is handled before /v1/admin. 20/min is far above a human
   // panel and stops a scripted loop spending the instance allowance.
   "ai:assistant": 20,
+  // Admin model discovery: one outbound fetch to a named host per
+  // call, key attached when the base matches the configured provider.
+  "ai:discover": 10,
   // Saving/clearing the assistant conversation: a D1 row of up to
   // 40 x 8k chars per PUT, previously unmetered.
   "assistant_store_user": 60,

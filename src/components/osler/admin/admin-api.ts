@@ -1946,7 +1946,7 @@ export const geminiApi = {
     const res = await fetch(`${base}/v1/account/gemini/proxy`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ endpoint, body, model }),
+      body: JSON.stringify({ endpoint, feature: "admin", body, model }),
     });
     const text = await res.text();
     if (!res.ok) {

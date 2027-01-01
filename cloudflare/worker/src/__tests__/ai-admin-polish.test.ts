@@ -361,7 +361,7 @@ describe("AI worker POST /decisions", () => {
         feature: "decisions",
         model: "google/gemini-decision-2",
         legacyKey: "student-legacy-key",
-        body: { input: "…", questions: {}, model: "caller-picked-variant" },
+        body: { input: "…", questions: { c0: { type: "noul" } }, model: "caller-picked-variant" },
       }),
       env() as any,
     );
@@ -381,7 +381,7 @@ describe("AI worker POST /decisions", () => {
         funding: "instance",
         feature: "decisions",
         model: "google/gemini-3.5-flash-lite",
-        body: { input: "…", questions: {} },
+        body: { input: "…", questions: { c0: { type: "noul" } } },
       }),
       env() as any,
     );
@@ -392,7 +392,7 @@ describe("AI worker POST /decisions", () => {
         funding: "student",
         feature: "decisions",
         model: "google/gemini-decision-2",
-        body: { input: "…", questions: {} },
+        body: { input: "…", questions: { c0: { type: "noul" } } },
       }),
       env() as any,
     );

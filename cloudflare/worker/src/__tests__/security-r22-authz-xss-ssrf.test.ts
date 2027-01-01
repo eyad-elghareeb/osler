@@ -205,7 +205,7 @@ describe("AI worker /decisions upstreamBase gets the gateway rule", () => {
         model: "google/gemini-decision-2",
         legacyKey: "student-legacy-key",
         upstreamBase,
-        body: { input: "…", questions: {} },
+        body: { input: "…", questions: { c0: { type: "noul" } } },
       }),
     });
 

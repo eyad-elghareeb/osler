@@ -38,7 +38,7 @@ describe("webhook dispatch does not follow redirects", () => {
 
 describe("the Gemini proxy endpoint is an allowlist", () => {
   it("accepts exactly the endpoints the app calls", () => {
-    for (const endpoint of ["generateContent", "streamGenerateContent", "countTokens", "embedContent", "decisions"]) {
+    for (const endpoint of ["generateContent", "streamGenerateContent", "countTokens", "models", "decisions"]) {
       expect(geminiEndpointAllowed(endpoint)).toBe(true);
     }
     // The count is pinned on purpose: this list is the whole set a caller may
@@ -50,7 +50,7 @@ describe("the Gemini proxy endpoint is an allowlist", () => {
       "generateContent",
       "streamGenerateContent",
       "countTokens",
-      "embedContent",
+      "models",
       "decisions",
     ]);
   });
@@ -97,8 +97,9 @@ describe("the Gemini proxy endpoint is an allowlist", () => {
 
   it("is the check the route actually uses", () => {
     // A route that reads body.endpoint without the guard is the regression
-    // this pins; the fallback keeps a harmless unknown value from 400ing.
-    expect(indexSource).toContain("geminiEndpointAllowed(body.endpoint) ? body.endpoint : \"generateContent\"");
+    // this pins; an unknown value refuses rather than falling back to a
+    // generation call the caller never asked for.
+    expect(indexSource).toContain("if (!geminiEndpointAllowed(body.endpoint))");
   });
 });
 

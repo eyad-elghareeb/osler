@@ -50,6 +50,7 @@ import { syncDraftFromLive } from "./publish-guard";
 import { queueAnnouncementPush, queueContentPublished, queueTicketPush } from "./push";
 import { MAX_PUBLISH_PER_RUN, dedupeStagedKeys, isStagedKey, publishStagedBatch } from "./publish-staged";
 import { handleQbankAnalysisRoutes, type AnalysisCtx } from "./qbank-analysis";
+import { featureConfig, readAiSettings } from "./ai-policy";
 import {
   countQuestionFlags, listQuestionFlags, parseQuestionFlagSettingsPatch,
   readQuestionFlag, readQuestionFlagSettings, recomputeQuestionFlags,
@@ -593,6 +594,11 @@ export async function handleAdmin(request: Request, env: Env, session: Session, 
       newId: () => id(),
       decryptField,
       gatewayBase,
+      // The run honors the decisions feature's switch and model.
+      decisions: (() => {
+        const feature = featureConfig(readAiSettings(cfg), "decisions");
+        return { enabled: feature?.enabled !== false, model: feature?.model ?? "" };
+      })(),
       // An analysis run belongs to a bank, and a bank belongs to a cohort, so
       // these routes are scoped like the registry's.
       cohort: env.COHORT ?? DEFAULT_COHORT,

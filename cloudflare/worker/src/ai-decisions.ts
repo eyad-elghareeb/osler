@@ -49,6 +49,7 @@ import {
   overCap,
   projectCapUse,
   targetsFromModels,
+  validateDecisionsBody,
   type AiSettings,
   type Funding,
 } from "./ai-policy";
@@ -111,6 +112,17 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
   if (!ctx.body || typeof ctx.body !== "object" || Array.isArray(ctx.body)) {
     return ctx.json({ error: "Malformed request body" }, 400, ctx.origin, ctx.log);
   }
+  // Shape before funding: input cap, noul/score only, question count
+  // cap, no extra fields (ai-policy). The normalized body is what
+  // forwards, so nothing outside the shape can ride along.
+  const shape = validateDecisionsBody(ctx.body);
+  if (!shape.ok) {
+    return ctx.json(
+      { error: { code: "decisions_bad_shape", message: shape.error }, code: "decisions_bad_shape" },
+      400, ctx.origin, ctx.log,
+    );
+  }
+  const decisionsBody = shape.body;
   const targets = targetsFromModels(feature.model ?? "", feature.fallback);
   if (!targets.length) return unavailable(ctx, "Decisions grading is not enabled on this instance");
   const entry = catalogModel(targets[0].model);
@@ -144,7 +156,7 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
   // ── Allowance and caps (instance-funded only, like chat) ──
   if (funding === "instance") {
     const access = await planAccessFor(env, userId);
-    const estInput = estimateDecisionsTokens(ctx.body);
+    const estInput = estimateDecisionsTokens(decisionsBody);
     const estMicros = estimateCostMicros(targets.map((t) => t.model), estInput, 0, settings.customProviders);
     let verdict;
     try {
@@ -200,7 +212,7 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
         feature: "decisions",
         model: targets[0].model,
         fallback: targets.slice(1),
-        body: ctx.body,
+        body: decisionsBody,
         upstreamBase: ctx.gatewayBase,
         ...(effective.source === "legacy_student_key" && ctx.legacyKey ? { legacyKey: ctx.legacyKey } : {}),
       }),
@@ -216,7 +228,7 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
     // key lives in the AI worker - so it reads as unavailable and the text
     // model grades instead.
     if (effective.source === "legacy_student_key" && ctx.legacyKey) {
-      return directLegacyCall(ctx, targets[0].model);
+      return directLegacyCall(ctx, targets[0].model, decisionsBody);
     }
     return unavailable(ctx, "Decisions grading is not enabled on this instance");
   }
@@ -225,7 +237,7 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
   if (upstream.ok) {
     const header = upstream.headers.get("x-osler-ai-usage");
     const recordEstimate = () => {
-      const estInput = estimateDecisionsTokens(ctx.body);
+      const estInput = estimateDecisionsTokens(decisionsBody);
       recordUsage(ctx, funding, userId, {
         input: estInput, output: 0,
         costUsd: estimateCostMicros(targets.map((t) => t.model), estInput, 0, settings.customProviders) / 1_000_000,
@@ -266,7 +278,7 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
 /** The pre-gateway path, kept for instances with no AI worker bound: the
  *  student's legacy key, the admin's model pinned server-side, and now the
  *  same ledger row a gateway call writes (student-funded counters only). */
-async function directLegacyCall(ctx: DecisionsCtx, modelId: string): Promise<Response> {
+async function directLegacyCall(ctx: DecisionsCtx, modelId: string, decisionsBody: { input: string; questions: Record<string, unknown> }): Promise<Response> {
   const entry = catalogModel(modelId);
   const model = entry ? modelId.slice(entry.provider.length + 1) : "gemini-decision-2";
   let response: Response;
@@ -274,7 +286,7 @@ async function directLegacyCall(ctx: DecisionsCtx, modelId: string): Promise<Res
     response = await fetch(`${ctx.gatewayBase.replace(/\/+$/, "")}/decisions`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": ctx.legacyKey as string },
-      body: JSON.stringify({ ...(ctx.body as Record<string, unknown>), model }),
+      body: JSON.stringify({ ...decisionsBody, model }),
       redirect: "manual",
       signal: AbortSignal.timeout(90_000),
     });
@@ -291,7 +303,7 @@ async function directLegacyCall(ctx: DecisionsCtx, modelId: string): Promise<Res
     } catch {
       // Estimated below.
     }
-    if (!input) input = estimateDecisionsTokens(ctx.body);
+    if (!input) input = estimateDecisionsTokens(decisionsBody);
     recordUsage(ctx, "student", ctx.userId, {
       input,
       output: 0,

@@ -70,6 +70,7 @@ export const PLAN_FIXED_BUCKETS = new Set<RateLimitBucket>([
   // the instance AI allowance, not D1 capacity.
   "ai:voice",
   "ai:assistant",
+  "ai:discover",
   // A PDF parse is CPU, not capacity: doubling it on paid doubles the most
   // expensive invocation a student can ask for.
   "pdf:text",
