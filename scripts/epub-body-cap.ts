@@ -103,7 +103,7 @@ globalThis.fetch = (async (input: any) => {
   attempts += 1;
   return attempts === 1
     ? new Response("unauthorized", { status: 401 })
-    : new Response(zipBytes, { status: 200 });
+    : new Response(zipBytes as BodyInit, { status: 200 });
 }) as unknown as typeof fetch;
 const retried = await fetchEpubArchive("https://example.test/stale-token.epub");
 if (attempts !== 2 || retried.size !== zipBytes.length) {
@@ -115,7 +115,7 @@ console.log("PASS: 401 retried once with fresh credentials");
 // Declared-size bomb: a tiny archive whose directory declares a
 // 2 GB entry must refuse before epubjs/JSZip inflates anything.
 const bomb = storedZip("chapter.xhtml", new Uint8Array([1, 2, 3]), 2_000_000_000);
-globalThis.fetch = (async () => new Response(bomb, { status: 200 })) as unknown as typeof fetch;
+globalThis.fetch = (async () => new Response(bomb as BodyInit, { status: 200 })) as unknown as typeof fetch;
 let bombRefused = false;
 try { await fetchEpubArchive("https://example.test/bomb.epub"); } catch (e: any) { bombRefused = e?.code === "invalid"; }
 if (!bombRefused) { console.error("FAIL: declared-size EPUB bomb was not refused"); process.exit(1); }
