@@ -74,7 +74,7 @@ Pack it like any plugin: `npm run plugin:pack -- plugins/calculator --zip calcul
 
 Both cores rebuild byte-for-byte with the pinned profile in each
 `Cargo.toml` (verified 2027-01-01 with rustc 1.100.1: rebuilt SHA-256
-matched the shipped `df9aae285b9f…` clean-room and `01f6b4adda1c…`
+matched the shipped `cd8efb5d13f6…` clean-room and `01f6b4adda1c…`
 ROM-core artifacts exactly):
 
 ```bash
