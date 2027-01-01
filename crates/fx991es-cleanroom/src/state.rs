@@ -197,6 +197,9 @@ pub struct Calc {
     /// Type menu opened by MODE entry: choosing a type starts
     /// fresh (no Stat ERROR for paired<->single).
     stat_fresh_type: bool,
+    /// Type chosen across the single<->paired boundary, waiting
+    /// on the Clear Memory? confirmation (black-box).
+    pending_stat_type: Option<StatType>,
     /// Screen to return to when a MODE/SETUP menu opened from
     /// DIST list/result is cancelled (0 none,1 list,2 result list stored in menu_return).
     dist_return: u8,
@@ -318,7 +321,7 @@ impl Calc {
             eng: 0, ans: Cx::r(0.0), pre_ans: Cx::r(0.0), vars: [Cx::r(0.0); 9],
             history: Vec::new(), hist_pos: None, screen: Screen::Expr,
             stat_kind: StatType::OneVar, stat_cells: Vec::new(), stat_cursor: (0, 0),
-            stat_scroll: 0, stat_input: String::new(), stat_return_editor: false, stat_freq: false, stat_fresh_type: false, dist_return: 0, verify_placeholder: true,
+            stat_scroll: 0, stat_input: String::new(), stat_return_editor: false, stat_freq: false, stat_fresh_type: false, pending_stat_type: None, dist_return: 0, verify_placeholder: true,
             eqn_kind: 0, eqn_coeffs: Vec::new(), eqn_pos: 0, eqn_input: String::new(), eqn_cursor: usize::MAX, eqn_armed: false, eqn_return_editor: false,
             matrices: [Vec::new(), Vec::new(), Vec::new()],
             mat_ans: Vec::new(),
@@ -371,6 +374,11 @@ impl Calc {
         // its lines, not as the typed expression or nothing.
         match &self.screen {
             Screen::Error(e) => return e.clone(),
+            Screen::Confirm { .. } => {
+                return self.display_lines().into_iter()
+                    .find(|l| !l.trim().is_empty()).unwrap_or_default()
+                    .trim().to_string();
+            }
             // The editor grid is the display while it is open.
             Screen::StatEditor | Screen::EqnEditor | Screen::IneqEditor | Screen::DistListEditor => return self.display_lines().join("\n"),
             // In the grid editor the stored matrix/vector is the
@@ -3288,7 +3296,7 @@ impl Calc {
                     self.dist_return = 2;
                     self.menu_return = Some(Box::new(Screen::List { title, lines, scroll }));
                     self.screen = Screen::Menu { title: "DIST".into(),
-                        items: vec!["1:Type".into(), "2:Data".into(), "3:Edit".into()],
+                        items: vec!["1:Type".into()],
                         kind: MenuKind::DistStatMenu };
                     return;
                 }
@@ -3383,14 +3391,36 @@ impl Calc {
             }
             Screen::Confirm { action, done } => {
                 if !done && code == 96 {
-                    match action {
-                        1 => self.clear_setup(),
-                        2 => self.clear_memory(),
-                        _ => self.reset(),
+                    if action == 4 {
+                        // STAT single<->paired type switch: the
+                        // data is deleted and the new type's
+                        // editor opens (black-box).
+                        if let Some(kind) = self.pending_stat_type.take() {
+                            self.stat_kind = kind;
+                        }
+                        self.stat_clear_data();
+                        self.open_stat_editor_top();
+                    } else {
+                        match action {
+                            1 => self.clear_setup(),
+                            2 => self.clear_memory(),
+                            _ => self.reset(),
+                        }
+                        self.screen = Screen::Confirm { action, done: true };
                     }
-                    self.screen = Screen::Confirm { action, done: true };
                 } else if code == 66 {
-                    self.screen = Screen::Expr;
+                    self.pending_stat_type = None;
+                    // Cancelling (or leaving the Complete! face)
+                    // returns to wherever CLR was pressed from:
+                    // an editor grid, a DIST prompt/list, else
+                    // the expression screen (black-box).
+                    if action == 4 && self.stat_return_editor && self.mode == Mode::Stat {
+                        self.open_stat_editor();
+                    } else if let Some(back) = self.menu_return.take() {
+                        self.screen = *back;
+                    } else {
+                        self.screen = Screen::Expr;
+                    }
                 }
                 return;
             }
@@ -4141,6 +4171,20 @@ impl Calc {
     /// retained, ready for SHIFT+1; deleting everything is
     /// SHIFT+1 3:Edit 2:Del-A. M+, STO, Pol and Rec are not
     /// supported in the editor, per the manual.
+    /// SHIFT+7/8/9 (CONST/CONV/CLR) from an editor grid or a
+    /// DIST prompt: the menu opens over it and cancelling (or
+    /// choosing a constant) returns there (black-box STAT editor,
+    /// DIST list and DIST parameter prompt alike).
+    fn open_const_conv_clr(&mut self, code: u32) {
+        self.menu_return = Some(Box::new(self.screen.clone()));
+        match code {
+            2 => { self.const_conv_first = None;
+                self.screen = Screen::Menu { title: "CONST".into(), items: vec!["Number 01~40?".into()], kind: MenuKind::Const }; }
+            18 => { self.const_conv_first = None;
+                self.screen = Screen::Menu { title: "CONV".into(), items: vec!["Number 01~40?".into()], kind: MenuKind::Conv }; }
+            _ => { self.screen = Screen::Menu { title: "Clear?".into(), items: vec!["1:Setup".into(), "2:Memory".into(), "3:All".into()], kind: MenuKind::Clr }; }
+        }
+    }
     fn stat_editor_press(&mut self, code: u32) {
         if code == 7 { self.shift = !self.shift; self.alpha = false; return; }
         if code == 23 { self.alpha = !self.alpha; self.shift = false; return; }
@@ -4168,6 +4212,10 @@ impl Calc {
                 self.stat_input.clear();
                 self.stat_return_editor = true;
                 self.open_stat_menu_editor();
+            }
+            2 | 18 | 34 if shift => { // SHIFT+7/8/9: CONST/CONV/CLR
+                self.stat_return_editor = true;
+                self.open_const_conv_clr(code);
             }
             38 | 55 | 39 | 54 => { // ◀ ▶ ▲ ▼ between cells
                 if !self.stat_commit_or_error() { return; }
@@ -4332,6 +4380,28 @@ impl Calc {
                 self.ineq_cursor = cursor;
                 self.ineq_armed = false;
                 self.screen = Screen::IneqEditor;
+                return;
+            }
+            Some(Screen::StatEditor) => {
+                let token = if kind == MenuKind::Const { CONSTANTS[idx].0 } else { CONVERSIONS[idx].0 };
+                self.stat_input.push_str(token);
+                self.screen = Screen::StatEditor;
+                return;
+            }
+            Some(Screen::DistListEditor) => {
+                let token = if kind == MenuKind::Const { CONSTANTS[idx].0 } else { CONVERSIONS[idx].0 };
+                let mut input = std::mem::take(&mut self.dist_list_input);
+                Self::append_input_text(&mut input, token);
+                self.dist_list_input = input;
+                self.screen = Screen::DistListEditor;
+                return;
+            }
+            Some(Screen::Prompt { label, mut input, kind: prompt_kind }) => {
+                let token = if kind == MenuKind::Const { CONSTANTS[idx].0 } else { CONVERSIONS[idx].0 };
+                let cur = self.prompt_cursor.min(input.len());
+                input.insert_str(cur, token);
+                self.prompt_cursor = cur + token.len();
+                self.screen = Screen::Prompt { label, input, kind: prompt_kind };
                 return;
             }
             _ => {}
@@ -4499,7 +4569,8 @@ impl Calc {
             MenuKind::Clr | MenuKind::Drg => (1..=3).contains(&digit),
             MenuKind::StatType => (1..=8).contains(&digit),
             MenuKind::StatMenu => (1..=6).contains(&digit),
-            MenuKind::StatMenuEditor | MenuKind::DistStatMenu => (1..=3).contains(&digit),
+            MenuKind::StatMenuEditor => (1..=3).contains(&digit),
+            MenuKind::DistStatMenu => digit >= 1 && digit as usize <= _count,
             MenuKind::StatEdit => (1..=2).contains(&digit),
             MenuKind::StatSum => digit <= if self.stat_kind.is_paired() { 8 } else { 2 },
             MenuKind::StatVar => digit <= if self.stat_kind.is_paired() { 7 } else { 4 },
@@ -4657,11 +4728,13 @@ impl Calc {
                             self.stat_kind = kind;
                             self.open_stat_editor_top();
                         } else if kind.is_paired() != self.stat_kind.is_paired() {
-                            // Single<->paired via Type is a Stat
-                            // ERROR, data/cursor intact; only AC
-                            // returns to the editor (black-box).
-                            self.stat_return_editor = true;
-                            self.screen = Screen::Error("Stat ERROR".into());
+                            // Single<->paired via Type asks
+                            // Clear Memory? first (black-box):
+                            // [=] deletes the data and switches,
+                            // [AC] keeps type, data and cursor.
+                            self.pending_stat_type = Some(kind);
+                            self.menu_return = None;
+                            self.screen = Screen::Confirm { action: 4, done: false };
                         } else {
                             self.stat_kind = kind;
                             self.open_stat_editor_top();
@@ -4965,15 +5038,12 @@ impl Calc {
                 }
             }
             MenuKind::DistStatMenu => {
-                // SHIFT+1 in DIST list/result: 1:Type 2:Data 3:Edit
-                // (black-box top line; Edit submenu face residual).
+                // SHIFT+1 in DIST: the list menu is 1:Type
+                // 2:Edit, and Edit opens the Ins/Del-A submenu;
+                // a parameter prompt or a result offers 1:Type
+                // alone (black-box menu faces).
                 match digit {
                     1 => { self.dist_return = 0; self.open_dist_menu(false); }
-                    2 => {
-                        self.dist_return = 0;
-                        self.dist_list_pos = 0; self.dist_list_scroll = 0;
-                        self.screen = Screen::DistListEditor;
-                    }
                     _ => {
                         self.screen = Screen::Menu { title: "Edit".into(),
                             items: vec!["1:Ins".into(), "2:Del-A".into()],
@@ -5648,6 +5718,24 @@ impl Calc {
             if setup { self.open_setup(); } else { self.open_mode_menu(); }
             return;
         }
+        // DIST parameter prompt: SHIFT+1 offers 1:Type alone and
+        // SHIFT+7/8/9 open CONST/CONV/CLR over the prompt, as in
+        // the list editor (black-box).
+        if matches!(kind, PromptKind::DistParam) && self.shift
+            && matches!(code, 0 | 2 | 18 | 34) {
+            self.shift = false; self.alpha = false;
+            if code == 0 {
+                self.dist_return = 2;
+                self.menu_return = Some(Box::new(Screen::Prompt { label, input, kind }));
+                self.screen = Screen::Menu { title: "DIST".into(),
+                    items: vec!["1:Type".into()],
+                    kind: MenuKind::DistStatMenu };
+            } else {
+                self.screen = Screen::Prompt { label, input, kind };
+                self.open_const_conv_clr(code);
+            }
+            return;
+        }
         if code == 50 {
             self.shift = false; self.alpha = false;
             if matches!(kind, PromptKind::TableFunc(_)) {
@@ -5908,14 +5996,15 @@ impl Calc {
                 if shift { self.open_setup(); } else { self.open_mode_menu(); }
             }
             0 if shift => {
-                // SHIFT+1 menu in DIST list (Type/Data/Edit shape);
-                // reuse STAT editor menu kinds is wrong, so open
-                // DIST type menu via Type only approximation:
-                // documented residual, menu face differs.
+                // SHIFT+1 menu in DIST list, as recorded: one
+                // line, 1:Type 2:Edit (Edit opens Ins/Del-A).
                 self.dist_return = 1;
                 self.screen = Screen::Menu { title: "DIST".into(),
-                    items: vec!["1:Type".into(), "2:Data".into(), "3:Edit".into()],
+                    items: vec!["1:Type".into(), "2:Edit".into()],
                     kind: MenuKind::DistStatMenu };
+            }
+            2 | 18 | 34 if shift => { // SHIFT+7/8/9: CONST/CONV/CLR
+                self.open_const_conv_clr(code);
             }
             50 => {
                 if !shift {
@@ -7149,9 +7238,38 @@ impl Calc {
                 None => self.format_cx(self.ans),
             };
             let result = self.disp_text(&result);
-            let n = result.chars().count() as i32;
-            let rx = (97 - n * 6).max(1) as usize;
-            draw_text9(&mut screen, rx, 23, &result);
+            // LineIO complex result wraps: the real part on the
+            // middle line, the signed imaginary part on the
+            // result line, both right-aligned (black-box 3+4i).
+            let wrap = match (self.mode, &self.result) {
+                (Mode::Cmplx, Some(Value::Scalar(c)))
+                    if c.re.abs() >= 1e-12 && c.im.abs() >= 1e-12
+                        && self.result_polar != Some(true)
+                        && !result.contains('∠') =>
+                {
+                    let bytes = result.as_bytes();
+                    let mut split = None;
+                    for i in 1..bytes.len() {
+                        if (bytes[i] == b'+' || bytes[i] == b'-')
+                            && bytes[i - 1] != b'^'
+                        {
+                            split = Some(i);
+                        }
+                    }
+                    split.map(|i| (result[..i].to_string(), result[i..].to_string()))
+                }
+                _ => None,
+            };
+            if let Some((re, im)) = wrap {
+                let n = re.chars().count() as i32;
+                draw_text9(&mut screen, (97 - n * 6).max(1) as usize, 13, &re);
+                let n = im.chars().count() as i32;
+                draw_text9(&mut screen, (97 - n * 6).max(1) as usize, 23, &im);
+            } else {
+                let n = result.chars().count() as i32;
+                let rx = (97 - n * 6).max(1) as usize;
+                draw_text9(&mut screen, rx, 23, &result);
+            }
             return screen;
         }
         // MathIO: stacked fraction/root/power templates on the Expr
@@ -7526,7 +7644,7 @@ impl Calc {
             } else {
                 [match action {
                     1 => "Clear Setup?",
-                    2 => "Clear Memory?",
+                    2 | 4 => "Clear Memory?",
                     _ => "Reset All?",
                 }, "", "[=]   :Yes", "[AC]  :Cancel"]
             };
@@ -7734,7 +7852,7 @@ impl Calc {
             let x0 = if label.chars().count() == 1 {
                 21 + 28 * col
             } else {
-                16 + 28 * col
+                17 + 28 * col
             };
             draw_editor_label(screen, x0, 2, label);
         }
@@ -8259,7 +8377,7 @@ impl Calc {
                 } else {
                     vec![match action {
                             1 => "Clear Setup?".into(),
-                            2 => "Clear Memory?".into(),
+                            2 | 4 => "Clear Memory?".into(),
                             _ => "Reset All?".into(),
                          },
                          String::new(), "[=]   :Yes".into(), "[AC]  :Cancel".into()]
@@ -8843,8 +8961,14 @@ fn cell_format6(v: f64) -> String {
 }
 fn fit_editor_cell(text: &str, width: usize, tail: bool) -> String {
     let chars: Vec<char> = text.chars().collect();
+    // x10^ draws as two editor glyphs, not four characters.
+    let glyphs = chars.len()
+        - if text.contains("×10^-") { 3 } else if text.contains("×10^") { 2 } else { 0 };
     if chars.len() <= width {
         return format!("{:>width$}", text, width = width);
+    }
+    if glyphs <= width {
+        return text.to_string();
     }
     if tail {
         return chars[chars.len() - width..].iter().collect();
@@ -8990,7 +9114,7 @@ fn glyph_editor(c: char) -> [u8; 5] {
         '4' => [5, 5, 5, 7, 1],
         '5' => [7, 4, 7, 1, 7],
         '6' => [7, 4, 7, 5, 7],
-        '7' => [7, 1, 2, 2, 2],
+        '7' => [7, 5, 1, 1, 1],
         '8' => [7, 5, 7, 5, 7],
         '9' => [7, 5, 7, 1, 7],
         '-' | '−' => [0, 0, 7, 0, 0],
@@ -9004,6 +9128,17 @@ fn glyph_editor(c: char) -> [u8; 5] {
         'd' => [1, 1, 7, 5, 3],
         // Ans header of the DIST List editor, as recorded.
         'A' => [2, 5, 7, 5, 5],
+        // FREQ header F: full middle row (black-box).
+        'F' => [7, 4, 7, 4, 4],
+        // FREQ header Q: full top row (black-box).
+        'Q' => [7, 5, 5, 6, 3],
+        'E' => [7, 4, 7, 4, 7],
+        // Scientific cell form: the x10^ of a six-glyph cell is
+        // two glyphs, the second carrying the exponent sign in
+        // its top row (black-box 1x10^6 / 1x10^-27 cells).
+        '×' => [0, 0, 5, 1, 1],
+        '\u{E050}' => [0, 0, 7, 5, 7],
+        '\u{E051}' => [3, 0, 7, 5, 7],
         'n' => [0, 6, 5, 5, 5],
         's' => [3, 4, 2, 1, 6],
         _ => glyph_small(c),
@@ -9014,6 +9149,9 @@ fn glyph_editor(c: char) -> [u8; 5] {
 /// `knock_out` clears the glyph dots instead of setting them
 /// (the value inside the inverted cursor rectangle).
 fn draw_editor_text(screen: &mut [u8; 512], x_end: usize, y: usize, text: &str, knock_out: bool) {
+    // A scientific cell's x10^ draws as two glyphs (see
+    // glyph_editor), so it fits the six-glyph cell.
+    let text = text.replace("×10^-", "×\u{E051}").replace("×10^", "×\u{E050}");
     let chars: Vec<char> = text.chars().collect();
     for (i, ch) in chars.iter().enumerate() {
         let back = 4 * (chars.len() - 1 - i) + 2;
@@ -9117,11 +9255,51 @@ fn draw_text(screen: &mut [u8; 512], x0: usize, y0: usize, text: &str) {
     let advance = if all.len() > 16 { 5 } else { 6 };
     let chars: Vec<char> = all.into_iter().take(19).collect();
     let mut cell = 0usize;
-    for (ci, ch) in chars.iter().enumerate() {
-        let ch = *ch;
+    let mut ci = 0usize;
+    while ci < chars.len() {
+        let ch = chars[ci];
+        ci += 1;
+        if ch == '_' && ci >= 2 && chars[ci - 2].is_alphabetic() {
+            // Constant-symbol subscript on an editor entry line
+            // (m_p, N_A): the underscore takes no cell; the
+            // subscript letter(s) draw small and lowered in the
+            // next cell (black-box STAT editor). A trailing _
+            // (h_, atm_) draws nothing.
+            let mut sub = 0;
+            while ci < chars.len() && sub < 2 {
+                let c = chars[ci];
+                if !(c.is_alphanumeric() || c == 'µ' || c == '∞') { break; }
+                if sub == 1 && !(chars[ci - 1] == 'c' && matches!(c, 'p' | 'n')) {
+                    break;
+                }
+                let face: [u8; 6] = match c {
+                    'p' => [0, 28, 18, 28, 16, 16],
+                    _ => {
+                        let g = glyph6(c);
+                        [0, g[0], g[1], g[2], g[3], g[4]]
+                    }
+                };
+                for (row, bits) in face.iter().enumerate() {
+                    let y = y0 + row;
+                    if y >= 31 { break; }
+                    for col in 0..5 {
+                        if bits & (1 << (4 - col)) != 0 {
+                            let x = x0 + cell * advance + col;
+                            if x < 96 {
+                                screen[(y + 1) * 16 + x / 8] |= 0x80 >> (x % 8);
+                            }
+                        }
+                    }
+                }
+                cell += 1;
+                ci += 1;
+                sub += 1;
+            }
+            continue;
+        }
         if ch == RECURRING_MARK {
             // bar over the period digits that follow, not its own cell
-            for (offset, next) in chars[ci + 1..].iter().enumerate() {
+            for (offset, next) in chars[ci..].iter().enumerate() {
                 if !next.is_ascii_digit() { break; }
                 for col in 0..6 {
                     let x = x0 + (cell + 1 + offset) * 6 + col;
@@ -9134,7 +9312,7 @@ fn draw_text(screen: &mut [u8; 512], x0: usize, y0: usize, text: &str) {
         }
         if matches!(ch, '\u{304}' | '\u{302}') && cell > 0 {
             // Redraw the previous cell as the combined glyph.
-            let base = chars[ci - 1];
+            let base = chars[ci - 2];
             let g: [u8; 6] = match (base, ch) {
                 ('x', '\u{304}') => [31, 0, 25, 6, 12, 19],
                 ('y', '\u{304}') => [31, 0, 17, 10, 4, 24],
@@ -9160,8 +9338,8 @@ fn draw_text(screen: &mut [u8; 512], x0: usize, y0: usize, text: &str) {
         let g = match ch {
             // Lowered subscript digit of the Reg menu's x̂1/x̂2,
             // as probed on the quadratic Reg menu.
-            '1' if ci >= 2 && chars[ci - 1] == '\u{302}' => [0, 4, 12, 4, 4, 14],
-            '2' if ci >= 2 && chars[ci - 1] == '\u{302}' => [0, 12, 18, 4, 8, 30],
+            '1' if ci >= 3 && chars[ci - 2] == '\u{302}' => [0, 4, 12, 4, 4, 14],
+            '2' if ci >= 3 && chars[ci - 2] == '\u{302}' => [0, 12, 18, 4, 8, 30],
             'ŷ' => [4, 10, 17, 10, 4, 24],
             // Menu-only glyph variants, as recorded: the low
             // subscript n of anX, the pointed A of 1-VAR, and

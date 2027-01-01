@@ -47,7 +47,7 @@ pub const GROUP_CLOSE: char = '\u{2}';
 /// editor stores this marker so it stays distinct from the plain
 /// fraction key's `/`, whose empty template is a stacked pair of
 /// placeholder boxes. Display text maps it back to `/`.
-pub const ALPHA_FRAC: char = '\u{E030}';
+pub const ALPHA_FRAC: char = '\u{E040}';
 
 pub const LCD_W: i32 = 96;
 pub const LCD_H: i32 = 31;
@@ -297,7 +297,7 @@ impl Parser {
         loop {
             self.skip_spaces();
             match self.peek() {
-                Some(c @ ('=' | '<' | '>' | '≠')) => {
+                Some(c @ ('=' | '<' | '>' | '≠' | '≥' | '≤')) => {
                     let (b, _) = self.bump().unwrap();
                     items.push(Ast::Text(c.to_string(), (b, b + c.len_utf8())));
                     items.push(self.parse_sum());
@@ -366,6 +366,15 @@ impl Parser {
                         exp: Box::new(exp),
                         op: b,
                     };
+                    // A result's imaginary unit follows the whole
+                    // scientific term (`4.0×10^0i`, black-box Sci
+                    // complex result); a typed entry's exponent
+                    // slot captures instead, so entry parsing
+                    // keeps the old shape.
+                    if !self.sci_entry && self.starts_atom() {
+                        let right = self.parse_implicit();
+                        left = row(vec![left, right]);
+                    }
                 }
                 Some(',') if self.stop_comma => break,
                 Some(c @ ('×' | '÷' | '*' | '∠' | ':' | ',' | ';' | '·' | '→')) => {
@@ -459,6 +468,7 @@ impl Parser {
                     || c == '.'
                     || c == LITERAL_CLOSE
                     || matches!(c, '(' | GROUP_OPEN | '√' | '∛' | '∫' | 'Σ' | '∏' | '²' | '³' | '‾' | '▶' | '^' | ALPHA_FRAC)
+                    || ('\u{E030}'..='\u{E038}').contains(&c)
                     || c.is_alphabetic()
                     || matches!(c, 'π' | 'θ' | 'Δ' | 'µ' | 'α' | 'λ' | 'γ' | 'ε' | 'Φ' | 'ħ' | 'σ' | '°' | 'ℓ')
             }
@@ -828,6 +838,12 @@ impl Parser {
         if c == ALPHA_FRAC {
             self.bump();
             return Ast::AlphaFrac { span: (b, self.byte_pos()) };
+        }
+        // BASE-N variable tokens (distinct from hex literals):
+        // one entry unit each, drawn with the variable glyphs.
+        if ('\u{E030}'..='\u{E038}').contains(&c) {
+            self.bump();
+            return Ast::Text(c.to_string(), (b, self.byte_pos()));
         }
         match c {
             '‾' => {
