@@ -21,8 +21,8 @@
         "blocks": [
           {
             "body": {
-              "ar": "ضيف أسئلة ومقالات يدويًا أو استورد ملف JSON. عايشة بس في المتصفح ده على الجهاز ده، مشتركة بين الحسابات هنا، ومبتتزامنش أبدًا. صدّر JSON للنسخ الاحتياطي؛ وإلغاء التثبيت بيحذفها.",
-              "en": "Add questions and articles by hand or import a JSON file. They live only in this browser on this device, shared between accounts here, and never sync. Export JSON to back them up; uninstalling deletes them."
+              "ar": "ضيف أسئلة ومقالات يدويًا أو استورد ملف JSON. عايشة بس في المتصفح ده على الجهاز ده (لحد 256 MB محليًا، ومفيش حاجة على السيرفر)، مشتركة بين الحسابات هنا، ومبتتزامنش أبدًا. صدّر JSON للنسخ الاحتياطي؛ وإلغاء التثبيت بيحذفها.",
+              "en": "Add questions and articles by hand or import a JSON file. They live only in this browser on this device (up to 256 MB locally, nothing on the server), shared between accounts here, and never sync. Export JSON to back them up; uninstalling deletes them."
             },
             "type": "text"
           }
@@ -73,8 +73,8 @@
     "webhookEvents": []
   },
   "description": {
-    "ar": "أسئلتك ومقالاتك الخاصة في قسم منفصل اسمه «محتواي»: ضيفها يدويًا أو استورد ملف JSON، نظّمها بمجلدات ووسوم، حلّ الأسئلة في مشغّل Osler العادي مع التقدم وجدولة المراجعة، وصدّر JSON كنسخة احتياطية. كل حاجة بتفضل في المتصفح ده على الجهاز ده، مشتركة بين الحسابات اللي بتسجل دخول هنا، ومبتتزامنش ولا بتترفع أبدًا؛ وإلغاء التثبيت بيحذفها بعد تحذير. مقفولة لحد ما تثبّتها، ومجانية.",
-    "en": "Your own questions and articles in a separate My Content section: add them by hand or import a JSON file, organise with folders and tags, solve questions in the normal Osler player with progress and review scheduling, and export JSON as your backup. Everything stays in this browser on this device, shared between accounts that sign in here, and never syncs or uploads; uninstalling deletes it after a warning. Off until you install it; free."
+    "ar": "أسئلتك ومقالاتك الخاصة في قسم منفصل اسمه «محتواي»: ضيفها يدويًا أو استورد ملف JSON، نظّمها بمجلدات ووسوم، حلّ الأسئلة في مشغّل Osler العادي مع التقدم وجدولة المراجعة، وصدّر JSON كنسخة احتياطية. كل حاجة بتفضل في المتصفح ده على الجهاز ده (لحد 256 MB تخزين محلي؛ من غير أي تخزين على السيرفر)، مشتركة بين الحسابات اللي بتسجل دخول هنا، ومبتتزامنش ولا بتترفع أبدًا؛ وإلغاء التثبيت بيحذفها بعد تحذير. مقفولة لحد ما تثبّتها، ومجانية.",
+    "en": "Your own questions and articles in a separate My Content section: add them by hand or import a JSON file, organise with folders and tags, solve questions in the normal Osler player with progress and review scheduling, and export JSON as your backup. Everything stays in this browser on this device (up to 256 MB of local storage; no server storage), shared between accounts that sign in here, and never syncs or uploads; uninstalling deletes it after a warning. Off until you install it; free."
   },
   "id": "osler.my-content",
   "license": "AGPL-3.0",
@@ -95,5 +95,5 @@
   ],
   "storageQuotaBytes": 0,
   "trust": "first-party",
-  "version": "1.0.0"
+  "version": "1.0.1"
 }

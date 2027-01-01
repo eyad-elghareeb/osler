@@ -3,11 +3,13 @@
  * My Content model — `npm run test:my-content`.
  *
  * CLAIM: runs: the bundled plugins/my-content/src/model.ts validation,
- * sanitisation, export round-trip, SRS due logic and native-content
- * conversion for the inputs asserted below (including malicious import
- * fixtures: prototype pollution, remote/SVG/mismatched images, HTML).
+ * sanitisation (every markdown destination stripped), image header
+ * pixel caps, export round-trip/oversize, SRS due logic and
+ * native-content conversion for the inputs asserted below (including
+ * malicious import fixtures: prototype pollution, remote/SVG/
+ * mismatched/oversized-pixel images, HTML).
  */
-const CLAIM = "runs: the bundled my-content model.ts validation, sanitisation, export round-trip, SRS due logic and native-content conversion for the inputs asserted below";
+const CLAIM = "runs: the bundled my-content model.ts validation, destination stripping, image header pixel caps, export round-trip/oversize, SRS due logic and native-content conversion for the inputs asserted below";
 import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
@@ -203,6 +205,79 @@ ok(!("tags" in content.questions[0]) || !content.questions[0].tags?.length,
   "tags never stamped on pool content (progress sync privacy)");
 eq(M.poolIdsOf(stored[3]).join(","), "item-3:sub-0,item-3:sub-1", "poolIdsOf emq");
 eq(M.poolIdsOf(stored[0]).join(","), "item-0", "poolIdsOf mcq");
+
+
+/* ── Every markdown destination is stripped, labels stay ───────────── */
+const destinations = [
+  "![alt](/relative/img.png)",
+  "![alt](img.png)",
+  "[label](<https://evil.example/x>)",
+  "[label](&#104;ttps://evil.example)",
+  "[label](https&#58;//evil.example)",
+  "[label](../relative/page.md)",
+  "https://bare.example/x",
+  "https&#58;//bare-entity.example/x",
+  "www.bare.example",
+  "<https://autolink.example>",
+  "[![alt](img.png)](https://wrap.example)",
+];
+for (const input of destinations) {
+  const out = M.cleanText(input, 1000);
+  ok(!/evil\.example|bare|autolink|wrap\.example|img\.png|page\.md|https?|www\./.test(out),
+    `destination stripped: ${input} -> ${out}`);
+}
+eq(M.cleanText("[keep me](https://evil.example)", 1000), "keep me", "link label kept");
+eq(M.cleanText("![alt text](/x.png)", 1000), "", "image dropped whole");
+const refDef = M.cleanText("see [a][x]\n\n[x]: https://evil.example \"title\"\nnext", 1000);
+ok(!refDef.includes("evil.example") && refDef.includes("next"), `reference definition stripped: ${refDef}`);
+const refNextLine = M.cleanText("[a][x]\n\n[x]:\n  /relative/path", 1000);
+ok(!refNextLine.includes("/relative/path"), `next-line reference destination stripped: ${refNextLine}`);
+eq(M.cleanFolderName("  Cardio\u202E  <b>notes</b> [x](https://evil.example) "), "Cardio notes x",
+  "folder name cleaned (bidi/HTML/destination)");
+
+/* ── Image header dimensions gate decode (pixel cap) ───────────────── */
+const pngHeaderCap = (w, h) => {
+  const bytes = new Uint8Array(24);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  bytes.set([0x49, 0x48, 0x44, 0x52], 12); // IHDR
+  const view = new DataView(bytes.buffer);
+  view.setUint32(16, w); view.setUint32(20, h);
+  return bytes;
+};
+eq(M.imageDimensions(pngHeaderCap(640, 480), "image/png")?.width, 640, "PNG header width");
+ok(M.imageWithinPixelCap(pngHeaderCap(640, 480), "image/png"), "small PNG within cap");
+ok(!M.imageWithinPixelCap(pngHeaderCap(100000, 100000), "image/png"), "gigapixel PNG refused from header");
+ok(!M.imageWithinPixelCap(pngHeaderCap(9000, 10), "image/png"), "over-dimension PNG refused");
+ok(!M.imageWithinPixelCap(new Uint8Array([0x89, 0x50]), "image/png"), "truncated header refused (fail closed)");
+const gifCap = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x40, 0x01, 0xc8, 0x00]);
+eq(M.imageDimensions(gifCap, "image/gif")?.height, 200, "GIF header height");
+const jpegCap = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, ...Array(14).fill(0),
+  0xff, 0xc0, 0x00, 0x11, 0x08, 0x04, 0x38, 0x07, 0x80, ...Array(15).fill(0)]);
+eq(M.imageDimensions(jpegCap, "image/jpeg")?.width, 1920, "JPEG SOF width");
+eq(M.imageDimensions(jpegCap, "image/jpeg")?.height, 1080, "JPEG SOF height");
+const webpCap = new Uint8Array(30);
+webpCap.set([0x52, 0x49, 0x46, 0x46], 0); webpCap.set([0x57, 0x45, 0x42, 0x50], 8);
+webpCap.set([0x56, 0x50, 0x38, 0x58], 12); // VP8X
+webpCap[24] = 0xff; webpCap[25] = 0x03; webpCap[27] = 0x57; webpCap[28] = 0x02; // 1024-1, 600-1
+eq(M.imageDimensions(webpCap, "image/webp")?.width, 1024, "WebP VP8X width");
+eq(M.imageDimensions(webpCap, "image/webp")?.height, 600, "WebP VP8X height");
+// A gigapixel claim inside an import is refused atomically.
+const hugePng = Buffer.from(pngHeaderCap(100000, 100000)).toString("base64");
+bad((d) => { d.questions[0].images = [{ data: `data:image/png;base64,${hugePng}` }]; },
+  "gigapixel image import");
+
+/* ── Export oversize + render-time re-clean ─────────────────────────── */
+ok(!M.exportExceedsImportCaps(10, 2, 3, 1024), "small export re-importable");
+ok(M.exportExceedsImportCaps(M.CAPS.importItems + 1, 0, 0, 0), "item-count export oversize");
+ok(M.exportExceedsImportCaps(0, 0, M.CAPS.importImages + 1, 0), "image-count export oversize");
+ok(M.exportExceedsImportCaps(0, 0, 0, M.CAPS.importFileBytes + 1), "byte-size export oversize");
+const legacy = [{
+  ...stored[0], stem: "Old ![x](https://evil.example/a.png) [y](/rel) https://bare.example",
+  options: ["[a](https://evil.example)", "b"], explanation: "see www.evil.example",
+}];
+const legacyContent = M.itemsToContent(legacy, folders, () => null, "My Content");
+ok(!/evil\.example|bare\.example/.test(JSON.stringify(legacyContent)),
+  "stored destinations re-cleaned at render conversion");
 
 /* ── SRS due logic ───────────────────────────────────────────────────── */
 const now = 10 * 24 * 60 * 60 * 1000;

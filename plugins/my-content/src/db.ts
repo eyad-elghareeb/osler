@@ -22,7 +22,7 @@
 import { readLocal, removeLocal, writeLocal } from "@/lib/osler/local";
 import { currentCloudUserId } from "@/lib/osler/cloud/session-store";
 import {
-  CAPS, MY_CONTENT_CHANGED_EVENT, itemBytes,
+  CAPS, MY_CONTENT_CHANGED_EVENT, cleanFolderName, itemBytes,
   type MyFolder, type MyItem,
 } from "./model";
 
@@ -251,6 +251,11 @@ export async function putMyItem(item: MyItem, blobs: Map<string, Blob>): Promise
     const items = tx.objectStore("items");
     const images = tx.objectStore("images");
     const previous = await request(items.get(item.id)) as MyItem | undefined;
+    if (!previous && await request(items.count()) >= CAPS.libraryItems) {
+      throw new MyContentQuotaError(
+        `My Content is limited to ${CAPS.libraryItems} items on this device`,
+      );
+    }
     const meta = await readMeta(tx);
     const nextBytes = meta.bytes - (previous ? itemBytes(previous) : 0) + itemBytes(item);
     if (nextBytes > CAPS.libraryBytes) {
@@ -289,9 +294,18 @@ export async function deleteMyItem(id: string): Promise<void> {
 }
 
 export async function putMyFolder(folder: MyFolder): Promise<void> {
+  const name = cleanFolderName(folder.name);
+  if (!name) throw new Error("folder name is required");
   await transact(["folders", "meta"], "readwrite", async (tx) => {
+    const folders = tx.objectStore("folders");
+    const previous = await request(folders.get(folder.id)) as MyFolder | undefined;
+    if (!previous && await request(folders.count()) >= CAPS.libraryFolders) {
+      throw new MyContentQuotaError(
+        `My Content is limited to ${CAPS.libraryFolders} folders on this device`,
+      );
+    }
     const meta = await readMeta(tx);
-    tx.objectStore("folders").put(folder);
+    folders.put({ ...folder, name });
     tx.objectStore("meta").put({ ...meta, generation: meta.generation + 1 });
   });
   dispatchChanged();
@@ -322,7 +336,27 @@ export async function importMyContent(
   items: MyItem[],
   blobs: Map<string, Blob>,
 ): Promise<void> {
+  const cleanedFolders = folders.map((folder) => ({ ...folder, name: cleanFolderName(folder.name) }));
+  if (cleanedFolders.some((folder) => !folder.name)) {
+    throw new Error("every folder needs a name");
+  }
   await transact(["items", "folders", "images", "meta"], "readwrite", async (tx) => {
+    // Library-wide count caps, checked in the same transaction as the
+    // byte cap so concurrent tabs cannot race past either.
+    const [itemCount, folderCount] = await Promise.all([
+      request(tx.objectStore("items").count()),
+      request(tx.objectStore("folders").count()),
+    ]);
+    if (itemCount + items.length > CAPS.libraryItems) {
+      throw new MyContentQuotaError(
+        `This import would pass the ${CAPS.libraryItems}-item My Content limit on this device`,
+      );
+    }
+    if (folderCount + cleanedFolders.length > CAPS.libraryFolders) {
+      throw new MyContentQuotaError(
+        `This import would pass the ${CAPS.libraryFolders}-folder My Content limit on this device`,
+      );
+    }
     const meta = await readMeta(tx);
     const added = items.reduce((sum, item) => sum + itemBytes(item), 0);
     if (meta.bytes + added > CAPS.libraryBytes) {
@@ -330,7 +364,7 @@ export async function importMyContent(
         `This import would pass the ${Math.round(CAPS.libraryBytes / 1024 / 1024)} MB My Content limit on this device`,
       );
     }
-    for (const folder of folders) tx.objectStore("folders").put(folder);
+    for (const folder of cleanedFolders) tx.objectStore("folders").put(folder);
     for (const item of items) tx.objectStore("items").put(item);
     for (const [id, blob] of blobs) {
       tx.objectStore("images").put({ id, blob, mime: blob.type, bytes: blob.size });

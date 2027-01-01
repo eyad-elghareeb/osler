@@ -312,6 +312,9 @@ export function QBankStudio({
   const bulkCandidates = React.useCallback((s: SessionData): BulkItem[] => {
     const items: BulkItem[] = [];
     for (const q of s.questions) {
+      // My Content written answers are never AI-graded: grading would
+      // send the private question and answer to an AI provider.
+      if (q.sourceUid === "osler.my-content") continue;
       const draft = s.writtenDrafts[q.id];
       const answer = (draft?.text ?? "").trim();
       // Only an answer that exists can be graded. A blank written item is not a
@@ -1085,6 +1088,14 @@ export function QBankStudio({
       setArticleModalId(null);
     }
   }, [timedExamActive]);
+  // The AI assistant receives the current question as context; a My
+  // Content question must never be sent to an AI provider, so the
+  // panel closes (and cannot reopen — quiz-view hides its buttons)
+  // while one is current.
+  const currentIsMyContent = session?.questions[session.current]?.sourceUid === "osler.my-content";
+  React.useEffect(() => {
+    if (currentIsMyContent) setAiAssistantOpen(false);
+  }, [currentIsMyContent]);
   const [notesOpen, setNotesOpen] = React.useState(false);
   React.useEffect(() => {
     if (timedExamActive) setNotesOpen(false);
@@ -2497,7 +2508,7 @@ export function QBankStudio({
             boundaryOpen={aiAssistantOpen}
           onClose={() => setAiAssistantOpen(false)}
           questionContext={
-            session.questions[session.current]
+            session.questions[session.current] && !currentIsMyContent
               ? {
                   stem: session.questions[session.current].stem,
                   choices: session.questions[session.current].choices,

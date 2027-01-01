@@ -33,7 +33,8 @@ import { useOslerRouter } from "@/lib/osler/navigation";
 import { storage } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
 import {
-  CAPS, MY_CONTENT_SOURCE_UID, exportDocument, isDue, poolIdsOf, validateImport, validateItem,
+  CAPS, MY_CONTENT_SOURCE_UID, cleanFolderName, cleanText, exportDocument,
+  exportExceedsImportCaps, isDue, poolIdsOf, validateImport, validateItem,
   type MyFolder, type MyImageRef, type MyItem, type MyQuestionType, type PendingItem,
 } from "./model";
 import {
@@ -45,7 +46,14 @@ import { blobToDataUrl, storePendingImage, storePickedImage } from "./images";
 
 /** Export the whole library as a JSON download. Also offered from the
  *  uninstall warning, so the backup path is one tap before deletion. */
-export async function exportMyContentFile(): Promise<number> {
+export interface MyContentExportResult {
+  count: number;
+  /** The backup exceeds one import file's caps and cannot be
+   *  re-imported in one piece; callers must warn, not stay silent. */
+  tooLargeToReimport: boolean;
+}
+
+export async function exportMyContentFile(): Promise<MyContentExportResult> {
   const { items, folders } = await listMyContent();
   const imageIds = items.flatMap((item) => [
     ...item.images, ...item.explanationImages,
@@ -55,11 +63,14 @@ export async function exportMyContentFile(): Promise<number> {
   const dataUrls = new Map<string, string>();
   for (const [id, blob] of blobs) dataUrls.set(id, await blobToDataUrl(blob));
   const doc = exportDocument(folders, items, (image) => dataUrls.get(image.id) ?? null);
-  downloadBlob(
-    new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" }),
-    "osler-my-content.json",
-  );
-  return items.length;
+  const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
+  downloadBlob(blob, "osler-my-content.json");
+  return {
+    count: items.length,
+    tooLargeToReimport: exportExceedsImportCaps(
+      items.length, folders.length, imageIds.length, blob.size,
+    ),
+  };
 }
 
 interface ItemProgress {
@@ -266,9 +277,14 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
   const runExport = async () => {
     setBusy(true);
     try {
-      const n = await exportMyContentFile();
-      haptic("success");
-      toast({ title: tr("myContent.exported", { n }) });
+      const result = await exportMyContentFile();
+      haptic(result.tooLargeToReimport ? "warning" : "success");
+      toast({
+        title: result.tooLargeToReimport
+          ? tr("myContent.exportTooLarge")
+          : tr("myContent.exported", { n: result.count }),
+        ...(result.tooLargeToReimport ? { variant: "destructive" as const } : {}),
+      });
     } catch {
       haptic("error");
       toast({ title: tr("myContent.failed"), variant: "destructive" });
@@ -409,9 +425,9 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
               maxLength={CAPS.folderChars}
             />
             <Button size="iconSm" variant="outline" aria-label={tr("myContent.addFolder")}
-              disabled={!newFolderName.trim()}
+              disabled={!cleanFolderName(newFolderName)}
               onClick={() => {
-                const name = newFolderName.trim();
+                const name = cleanFolderName(newFolderName);
                 setNewFolderName("");
                 void putMyFolder({
                   id: newId("folder"), name, createdAt: Date.now(), updatedAt: Date.now(),
@@ -607,12 +623,12 @@ function ArticleReader({ item, onClose }: { item: MyItem; onClose: () => void })
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle dir="auto">{item.title}</DialogTitle>
+          <DialogTitle dir="auto">{cleanText(item.title, CAPS.titleChars)}</DialogTitle>
           <DialogDescription>{tr("myContent.articleLocal")}</DialogDescription>
         </DialogHeader>
         <div dir="auto" className="min-w-0 break-words">
           <MarkdownContent
-            markdown={item.body ?? ""}
+            markdown={cleanText(item.body, CAPS.articleChars)}
             category="library"
             packPath=""
             highlights={[]}

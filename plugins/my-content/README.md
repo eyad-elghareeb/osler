@@ -7,8 +7,10 @@ from Settings → Plugins.
 ## Where your content lives
 
 - **Local only.** Questions, articles, folders, tags and images live in
-  this device's browser storage (IndexedDB). Nothing is uploaded, synced
-  or backed up by Osler.
+  this device's browser storage (IndexedDB), capped at 256 MB /
+  10,000 items / 1,000 folders. Nothing is uploaded, synced or backed
+  up by Osler, and the AI assistant / AI written grading are disabled
+  for these questions so their text is never sent to an AI provider.
 - **Shared on the device.** The library is not tied to one account:
   anyone signed in on this device with the plugin enabled sees the same
   library. That is a deliberate choice — do not store anything here you
@@ -100,11 +102,17 @@ nothing is partially imported):
 - Unknown fields are dropped; ids in the file are ignored and
   regenerated; folders are referenced by name (unknown names are
   created).
-- Raw HTML, remote links/images and dangerous link schemes are stripped
-  from text. Markdown is kept and rendered through Osler's sanitising
-  pipeline.
+- Raw HTML and every markdown destination — inline, reference,
+  angle-bracket, entity-obfuscated, bare-URL and relative links/images
+  alike — are stripped from text (labels/alt text stay), at import and
+  again at render. Markdown is kept and rendered through Osler's
+  sanitising pipeline.
 - Images must be embedded data URLs whose bytes match their declared
-  PNG/JPEG/WebP/GIF type; SVG is refused.
+  PNG/JPEG/WebP/GIF type; SVG is refused. Header dimensions are checked
+  against a 25-megapixel cap before any decode.
+- Export warns when the backup exceeds one import file's caps
+  (25 MB / 2,000 items / 200 folders / 100 images) and so cannot be
+  re-imported in one piece.
 
 Export produces exactly this format, with no internal ids.
 
@@ -112,7 +120,9 @@ Export produces exactly this format, with no internal ids.
 
 `ui.action`, `ui.page`, `ui.navigation`, `ui.search`, `progress.read`.
 No network domains, no server plugin-data storage
-(`storageQuotaBytes: 0`): the library is device-local by design.
+(`storageQuotaBytes: 0` is that server quota): the library is
+device-local by design, capped at 256 MB on the device, and that
+figure is stated in the manifest description the consent screen shows.
 Import/export are this plugin's own host-rendered UI over your local
 file, not the declared-only `import.content`/`export.content`
 capabilities (which would mean importing into native Osler content).
