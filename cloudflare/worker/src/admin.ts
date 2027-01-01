@@ -5374,11 +5374,13 @@ function parseAuditDetail(raw: unknown): unknown {
     if (status !== undefined && !["pending", "approved", "rejected", "consumed", "expired"].includes(status)) {
       return json({ error: "status must be pending, approved, rejected, consumed or expired" }, 400, origin, log);
     }
-    const cohortIds = namedWorkspace ? [namedWorkspace]
-      : actor.isInstance ? null
-      : [...new Set(actor.managePairs.map((pair) => pair.cohortId))];
-    const approvals = await listApprovals(env.DB, { status, cohortIds, limit: 100 });
-    return json({ approvals: namedSemester ? approvals.filter((a) => !a.semesterId || a.semesterId === namedSemester) : approvals }, 200, origin, log);
+    // Pair-scoped like the decide door below: a semester admin lists
+    // only their semester's requests, and a named semester workspace
+    // confines even a whole-batch/instance admin to that slice
+    // (batch-wide rows stay in the batch workspace).
+    const pairs = confinePairsToNamed(actor.isInstance ? null : actor.managePairs, namedPair);
+    const approvals = await listApprovals(env.DB, { status, pairs, limit: 100 });
+    return json({ approvals }, 200, origin, log);
   }
   const apdm = path.match(/^\/v1\/admin\/mcp-approvals\/([^/]+)\/decide$/);
   if (apdm && request.method === "POST") {

@@ -25,7 +25,7 @@ import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
 import { haptic } from "@/lib/osler/native";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs } from "@/lib/osler/deep-link";
-import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
+import { WalkthroughDialog, isWalkthroughCompleted, markWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { NextActionStrip } from "@/components/osler/next-action-strip";
 import { MAX_TURNS, WARN_TURNS, EXAM_TIME, STORAGE, MAP_STEPS, formatTime, timerState, diffClass, userTurnCount, sanitizeModelText, isPediatric, normalizeStation, buildPatientSysPrompt, buildDataInterpSysPrompt, ExamResult, getApiKey, hasApiKey, getLiveModel, dataImageUrl, askPatient, askExaminer, scoreInterview, scoreDataInterpExam, TranscriptEntry, OscePhase } from "../osce/gemini";
 import { nodeFromPack, buildAchievements, launchConfetti, getSpeakerName, OsceStreamBubble } from "../osce/session-utils";
@@ -63,7 +63,19 @@ interface WalkthroughActionBridge {
 
 export function OsceStudio(props: OsceStudioProps = {}) {
   const [walkthroughOpen, setWalkthroughOpen] = React.useState(false);
+  const walkthroughOpenRef = React.useRef(false);
+  walkthroughOpenRef.current = walkthroughOpen;
   const walkthroughActions = React.useRef<((action: string) => void) | null>(null);
+  // The tour dim is click-through, so a first-run student can tap Enter
+  // mid-tour and land in the timed room with the guide card over the
+  // conversation while the station clock runs. Entering the room ends an
+  // open tour (consumed, like pausing ends the QBank session tour); a
+  // deep-linked room with no tour open must not consume the hub tour.
+  const endWalkthroughOnSessionEntry = React.useCallback(() => {
+    if (!walkthroughOpenRef.current) return;
+    setWalkthroughOpen(false);
+    markWalkthroughCompleted("osce");
+  }, []);
   // First-time interactive tour for new users. Hub only — deep links
   // (?uid) and externally-injected packs land mid-flow where a tour is noise.
   // Delayed so the hub entrance settles before the spotlight appears.
@@ -75,7 +87,7 @@ export function OsceStudio(props: OsceStudioProps = {}) {
   }, []); // mount-time check, mirroring the other hub tours
   return (
     <>
-      <OsceStudioInner {...props} walkthroughActions={walkthroughActions} />
+      <OsceStudioInner {...props} walkthroughActions={walkthroughActions} onSessionEntry={endWalkthroughOnSessionEntry} />
       <WalkthroughDialog
         tour="osce"
         open={walkthroughOpen}
@@ -94,7 +106,8 @@ function OsceStudioInner({
   onOpenPack: propOnOpenPack,
   onNavigateBack: propOnNavigateBack,
   walkthroughActions,
-}: OsceStudioProps & { walkthroughActions?: WalkthroughActionBridge } = {}) {
+  onSessionEntry,
+}: OsceStudioProps & { walkthroughActions?: WalkthroughActionBridge; onSessionEntry?: () => void } = {}) {
   const { navigate } = useOslerRouter();
   const router = useRouter();
   const onExit = propOnExit || (() => navigate("osce"));
@@ -1188,6 +1201,11 @@ function OsceStudioInner({
     return () => { clearTtsResume(); try { window.speechSynthesis?.cancel(); } catch {} stopGeminiLive(); };
   }, [phase]);
 
+  // Entering the timed room ends any open hub tour (see the wrapper).
+  React.useEffect(() => {
+    if (phase === "conversation") onSessionEntry?.();
+  }, [phase, onSessionEntry]);
+
   /* ── Timer — auto-starts when entering conversation ── */
   React.useEffect(() => {
     if (phase !== "conversation") return;
@@ -1931,7 +1949,7 @@ function OsceStudioInner({
             {/* Back */}
             <button
               onClick={() => setPhase("select")}
-              className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground mb-4 transition-colors"
+              className="flex items-center gap-1.5 min-h-6 text-xs text-muted-foreground hover:text-foreground mb-4 transition-colors"
             >
               <ChevronLeft className="size-3.5 rtl-flip-x" />
               {t("osce.allScenarios")}

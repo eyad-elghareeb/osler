@@ -10,6 +10,7 @@
  */
 
 import { settings } from "@/lib/osler/storage";
+import { randomId } from "@/lib/osler/random";
 import { isHighlightColorKey } from "@/lib/osler/highlight-palette";
 import {
   EPUB_HIGHLIGHT_LIMIT,
@@ -29,14 +30,7 @@ function highlightsKey(fileKey: string): string {
 }
 
 function newHighlightId(): string {
-  try {
-    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-      return crypto.randomUUID();
-    }
-  } catch {
-    // Insecure context — fall through to the timestamp id.
-  }
-  return `hl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return randomId();
 }
 
 /** Validate one stored record (synced payloads are untrusted). */

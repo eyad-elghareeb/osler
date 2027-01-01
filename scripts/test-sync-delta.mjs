@@ -1336,6 +1336,50 @@ eq(
   );
 }
 
+/* ── daily goal range at the sync/import/export boundaries ─────────── */
+
+// The goal range (5..500) lives at the storage boundary, but the merge
+// used to spread the incoming value straight into the cache and store:
+// a goal synced from an older device that saved 1000 showed 1000 on
+// every screen the range was meant to protect, and re-exported as 1000.
+{
+  const goalKey = storageMod.DAILY_GOAL_SETTINGS_KEY;
+  await storage.mergeCloudSnapshot({ settings: { records: { [goalKey]: { target: 1000 } } } });
+  eq(storageMod.dailyGoal.getSync(), { target: 500 }, "a synced goal above the range lands clamped");
+  eq(await storageMod.settings.get(goalKey), { target: 500 }, "and is stored clamped, not only displayed clamped");
+  eq(storage.exportSyncedSettings()[goalKey], { target: 500 }, "and re-exports clamped");
+
+  await storage.mergeCloudSnapshot({ settings: { records: { [goalKey]: { target: 1 } } } });
+  eq(storageMod.dailyGoal.getSync(), { target: 5 }, "a synced goal below the range lands clamped");
+
+  await storage.mergeCloudSnapshot({ settings: { records: { [goalKey]: { target: "1000" } } } });
+  eq(storageMod.dailyGoal.getSync(), { target: 50 }, "a synced goal that is not a number reads as the default");
+
+  // A backup import fills only missing keys, and normalises what it fills.
+  await storageMod.settings.delete(goalKey);
+  await storage.importData({ osler_settings: { [goalKey]: { target: 1000 } } });
+  eq(storageMod.dailyGoal.getSync(), { target: 500 }, "an imported goal above the range lands clamped");
+  eq(await storageMod.settings.get(goalKey), { target: 500 }, "and is stored clamped");
+
+  // The same import fills other missing settings and never overwrites
+  // a value this device already holds.
+  await storage.importData({
+    osler_settings: { "reviewer-r5-import-probe": "from-backup", [goalKey]: { target: 20 } },
+  });
+  eq(
+    await storageMod.settings.get("reviewer-r5-import-probe"),
+    "from-backup",
+    "a backup import fills a missing setting",
+  );
+  eq(storageMod.dailyGoal.getSync(), { target: 500 }, "and does not overwrite a setting already held");
+
+  // An out-of-range value already in the store (older build) must not
+  // propagate to the next device through the export.
+  await storageMod.settings.set(goalKey, { target: 1000 });
+  eq(storage.exportSyncedSettings()[goalKey], { target: 500 }, "export normalises a stored out-of-range goal");
+  eq(storageMod.dailyGoal.getSync(), { target: 500 }, "and no screen reads the stored 1000 back");
+}
+
 /* ── cloud wiring (structural) ─────────────────────────────────────── */
 
 const cloud = fs.readFileSync("src/lib/osler/cloud.ts", "utf8");
