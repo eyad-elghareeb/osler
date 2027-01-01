@@ -1522,7 +1522,9 @@ Verification rerun of the settled cases plus controls: **61/65
 exact**, the 4 diffs being the small-t Q residual above. Manual
 corpus gained the settled STAT/DIST cases. General Reg/DIST
 result values remain unpinned by this oracle (AC Break), as
-before; they are covered by the manual corpus textbook values.## Lane D EQN/INEQ/MATRIX/VECTOR/TABLE stress (2027-01-01)
+before; they are covered by the manual corpus textbook values.
+
+## Lane D EQN/INEQ/MATRIX/VECTOR/TABLE stress (2027-01-01)
 
 157 heavy black-box sequences against the ROM harness: 49 exact
 final frames; the rest end on the oracle AC Break screen (EQN/
@@ -1540,3 +1542,16 @@ Residual: matrix/vector exact element display is origin-
 dependent (add/sub/Trn of fraction cells and fraction dot
 products show inline fractions, cross elements decimal); the
 f64 element store shows decimals there (KNOWN_GAPS).
+## Stress-lane integration (2027-01-01)
+
+COMP, CMPLX+BASE-N+VERIFY, STAT+DIST and EQN/INEQ/MATRIX/
+VECTOR/TABLE lanes merged. Reconciliations measured from both
+lanes: Abs is valid in COMP (`Abs(-3 =` is 3; a typed `)` inside
+the bars is literal, so `Abs(-3)` is a Syntax ERROR); Pol/Rec
+display r=/θ= (X=/Y=) standalone; Rnd under Sci2 rounds to two
+significant figures; the ×10^/10^ exponent slot exits on an
+operator in COMP but captures in CMPLX (`10^(1+i)` and
+`1.5×10^(2×i)` are Math ERRORs); x⁻¹ neither stacks on a power
+postfix nor captures a following operator. Frame corpus
+842/842 exact (dot diff 0), manual corpus 821/821. WASM rebuilt
+under its content-hashed name (sha256 94aeb102a5aa…).
