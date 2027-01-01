@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Admin analytics answers are private, the edge copy stays public
+
+Admin analytics answers now carry `cache-control: private` to the
+admin — on a miss, on a hit, and on a 304 either way — so no shared
+cache between the edge and the tab keeps an aggregate from behind the
+admin gate. The copy stored in the edge cache stays public and
+cacheable, so dashboard polls still share one computed response.
+
 ### Paid no-select now covers choices and the alternate player
 
 The previous round scoped prose text under a paid pack's no-select
