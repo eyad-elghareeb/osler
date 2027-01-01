@@ -28,7 +28,7 @@ export const CALCULATOR_PAGE_ID = "osler.calculator.page";
 // URL, which misses every cache layer. `npm run test:calculator`
 // recomputes the hash and fails if a WASM changes without its
 // filename (and this URL) changing with it.
-export const CALCULATOR_WASM_URL = "/assets/calculator/fx991es-cleanroom-cd8efb5d13f6.wasm";
+export const CALCULATOR_WASM_URL = "/assets/calculator/fx991es-cleanroom-69b98742e160.wasm";
 export const CALCULATOR_ROM_WASM_URL = "/assets/calculator/fx991es-core-01f6b4adda1c.wasm";
 // Versioned filename, same reason as above: a same-URL artwork fix
 // never reached devices that had the old body cached — Eyad kept

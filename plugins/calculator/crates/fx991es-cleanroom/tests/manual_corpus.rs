@@ -1131,6 +1131,26 @@ const CASES: &[(&str, &str, &str)] = &[
     ("sq left del empty box", "2 sq left DEL =", "Syntax ERROR"),
     ("xinv del reenters", "2 xinv DEL =", "1/2"),
     ("xinv left del", "2 xinv left DEL =", "Syntax ERROR"),
+    // Residuals lane B (2027-01-01, black-box ROM): STAT editor
+    // CONST/CONV/CLR, Clear Memory? type-switch confirm, DIST
+    // SHIFT+1 Type/Edit strips, Distr empty argument and
+    // small-t Q, DIST result OFF/ON prompt wake.
+    ("stat editor const token", "MODE 3 1 S:7 0 1 = AC S:1 4 2 =", "1.672621898×10^-27"),
+    ("stat editor clr cancel", "MODE 3 1 5 = S:9 AC AC S:1 4 2 =", "5"),
+    ("stat type switch yes clears",
+     "MODE 3 1 1 = S:1 1 2 = 7 = right up 9 = AC S:1 4 2 =", "7"),
+    ("stat type switch cancel keeps",
+     "MODE 3 1 1 = 3 = S:1 1 2 AC AC S:1 4 2 =", "2"),
+    ("distr P empty", "MODE 3 1 AC S:1 5 1 =", "0.5"),
+    ("distr P empty ans", "MODE 3 1 1 = 2 = 3 = AC 1 = S:1 5 1 =", "0.84134"),
+    ("distr Q empty", "MODE 3 1 AC S:1 5 2 =", "0"),
+    ("distr R empty", "MODE 3 1 AC S:1 5 3 =", "0.5"),
+    ("distr Q small 0.01", "MODE 3 1 AC S:1 5 2 0 . 0 1 ) =", "3.9888×10^-3"),
+    ("distr Q small 0.001", "MODE 3 1 AC S:1 5 2 0 . 0 0 1 ) =", "3.9838×10^-4"),
+    ("dist shift1 prompt type", "MODE down 3 1 S:1 1 1 0 = 1 = 0 =", "0.3989422804"),
+    ("dist shift1 list edit del-a",
+     "MODE down 3 4 1 1 1 = 2 = S:1 2 2 5 = down =", "x Ans Bpd\n1 5"),
+    ("dist result off on prompt", "MODE down 3 1 0 = 1 = 0 = S:AC ON = = =", "0.3989422804"),
 ];
 
 /// Known parity gaps not yet in the corpus (see PARITY.md for the

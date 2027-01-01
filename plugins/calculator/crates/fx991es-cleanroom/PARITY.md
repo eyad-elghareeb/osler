@@ -1881,3 +1881,50 @@ nth-root template-exit DEL (diff 51), sin-argument-exit DEL
 entry cursor (diff 18), and the garbled entry screen after
 a sole empty trig/paren `=` (not imitated without more
 evidence). This is not a claim of 100% device parity.
+
+
+## Lane B residuals: STAT/DIST/EQN/INEQ/MATRIX/VECTOR/TABLE (2027-01-01)
+
+Black-box only: same keypresses through the ROM harness and the
+clean room, final LCD dot-diff with a blink/settle scan; no
+firmware code was read and no ROM/oracle is bundled or committed.
+A broad 158-sequence batch across STAT, DIST, EQN, INEQ, MATRIX,
+VECTOR and TABLE settled 147 sequences (131 exact, 2 small
+diffs of at most 20 dots, 14 settled diffs over 20 dots) and
+hit the oracle AC Break screen on 11. After the fixes below
+(including the STAT/DIST menu work that landed in parallel in
+lane C and was reconciled on rebase), a corrected focused
+56-sequence batch measured **39 exact, 9 small, 2 settled diffs,
+6 AC Break, 50 settled**. This is not whole-device parity.
+
+Fixed in this lane: Distr `P(`/`Q(`/`R(` with an empty argument
+evaluates Ans and shows e.g. `P(Ans)`; small-t `Q` uses the true
+CDF with the measured sub-0.01 offset (`Q(0.01)=3.9888×10^-3`,
+`Q(0.001)=3.9838×10^-4`; the empirical offset still leaves
+`Q(0.005)`/`Q(0.02)` one last digit off); DIST result OFF/ON
+wakes on the first parameter prompt with values retained, and
+editor/prompt screens (including a TABLE range prompt waking on
+`f(X)=`) survive OFF/ON; a one-row TABLE settles at once and
+draws the settled grid (`x | f(X)` / `x | f(X) | g(X)` columns,
+row numbers, inverted cursor cell, cursor value bottom-right,
+cursor wrapping through the blank row below the data) instead
+of the text list; MATRIX/VECTOR scalar exact fractions (vector
+dot `23/120`) draw inline with a slash at the bottom right, not
+stacked; a CONST/CONV token chosen from the STAT editor lands
+in the cell input.
+
+Manual corpus gained 13 lane-B cases. WASM rebuilt from the
+rebased source under its content-hashed name (sha256
+69b98742e160…), plugin version 1.2.6.
+
+Residuals (settled, not fixed): LineIO x̄ token entry (77 dots);
+STAT editor constant-token cell entry face (26); TABLE one-row
+grid (22) and two-function grid (26) glyph/position detail;
+matrix/vector fraction grid element (10), vector-dot inline
+fraction (16), Distr empty-argument entry face (9), DIST
+Ins/Del-A submenu (2). Unpinned because the oracle interrupts
+them with AC Break, so no settled screen is claimed: EQN
+solution pages/solves, INEQ solving, general DIST computes,
+multi-row TABLE generation rows/scroll, matrix
+inverse/det/multiply/scalar, vector scalar, and the other
+long computes (integral/sum/derivative) outside this lane.
