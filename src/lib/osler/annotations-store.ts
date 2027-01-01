@@ -32,16 +32,13 @@ import {
   mergeAnnotations,
 } from "./annotations";
 import { localCacheRegistry } from "./local-store";
+import { randomId } from "./random";
 
 const STORE = "annotations";
 
 /** A stroke's own id, minted once and then carried in its record id. */
 function mintStrokeId(): string {
-  const random =
-    typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID().replace(/-/g, "").slice(0, 16)
-      : Math.random().toString(36).slice(2, 12);
-  return `s${random}`;
+  return `s${randomId().replace(/-/g, "").slice(0, 16)}`;
 }
 
 /** Fired after any write, so an open reader or the Notes page re-reads. */

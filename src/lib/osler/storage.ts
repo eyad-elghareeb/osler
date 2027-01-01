@@ -1825,16 +1825,22 @@ export const storage = {
         if (!isSafeImportKey(key) || !isSyncedSettingsKey(key)) continue;
         const current = getCached<unknown>("settings", key);
         const notificationMerge = mergeNotificationSettingValue(current, incoming, key);
-        const nextValue = notificationMerge?.value ?? incoming;
+        // The daily goal range is enforced at this boundary too: a value
+        // synced from an older device (1000) or a corrupt copy must land
+        // clamped in the store, the cache and every screen, not only
+        // when a surface saves it.
+        const nextValue = key === DAILY_GOAL_SETTINGS_KEY
+          ? normalizeDailyGoalSettings(incoming)
+          : notificationMerge?.value ?? incoming;
+        if (key === DAILY_GOAL_SETTINGS_KEY) {
+          cachedDailyGoal = nextValue as DailyGoalSettings;
+        }
         if (JSON.stringify(current) !== JSON.stringify(nextValue)) {
           batch.push({ key, value: nextValue });
           setCached("settings", key, nextValue);
           // Keep quiz-settings in-memory cache in sync when it arrives from cloud.
           if (key === QUIZ_SETTINGS_KEY && incoming && typeof incoming === "object") {
             cachedQuizSettings = { ...DEFAULT_QUIZ_SETTINGS, ...(incoming as QuizSettings) };
-          }
-          if (key === DAILY_GOAL_SETTINGS_KEY && incoming && typeof incoming === "object") {
-            cachedDailyGoal = { ...DEFAULT_DAILY_GOAL, ...(incoming as DailyGoalSettings) };
           }
           settingsChanged = true;
           if (key === "cloud-sync-enabled" && typeof incoming === "string") {
@@ -1880,7 +1886,11 @@ export const storage = {
     for (const [k, v] of memoryCache) {
       if (!k.startsWith("settings:")) continue;
       const key = k.replace("settings:", "");
-      if (isSyncedSettingsKey(key)) records[key] = v;
+      // Never propagate an out-of-range goal an older build stored: the
+      // export is a boundary like the merge, so it normalises too.
+      if (isSyncedSettingsKey(key)) {
+        records[key] = key === DAILY_GOAL_SETTINGS_KEY ? normalizeDailyGoalSettings(v) : v;
+      }
     }
     return records;
   },
@@ -2092,13 +2102,28 @@ export const storage = {
       const missing: Array<{ key: string; value: unknown }> = [];
       for (const [key, incoming] of Object.entries(settingsRecords)) {
         if (!isSafeImportKey(key) || !isSyncedSettingsKey(key)) continue;
-        if (getCached<unknown>("settings", key) !== undefined) continue;
-        missing.push({ key, value: incoming });
+        // getCached answers null for a missing key, never undefined:
+        // comparing against undefined made every key read as present,
+        // so a backup restore silently imported no settings at all.
+        if (getCached<unknown>("settings", key) != null) continue;
+        missing.push({
+          key,
+          value: key === DAILY_GOAL_SETTINGS_KEY ? normalizeDailyGoalSettings(incoming) : incoming,
+        });
       }
       if (missing.length > 0) {
         await idbPutBatch("settings", missing);
-        for (const { key, value } of missing) setCached("settings", key, value);
+        for (const { key, value } of missing) {
+          setCached("settings", key, value);
+          if (key === DAILY_GOAL_SETTINGS_KEY) cachedDailyGoal = value as DailyGoalSettings;
+        }
         dispatchChange("osler-settings-changed");
+        if (missing.some((m) => m.key === DAILY_GOAL_SETTINGS_KEY) && typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent(DAILY_GOAL_EVENT));
+          dailyGoalSubscribers.forEach((cb) => {
+            try { cb(); } catch (e) { console.warn(e); }
+          });
+        }
       }
     }
 
@@ -3891,6 +3916,18 @@ function clampDailyGoalTarget(target: number): number {
   return Math.min(DAILY_GOAL_MAX, Math.max(DAILY_GOAL_MIN, Math.round(target)));
 }
 
+/** The one normalisation every goal entry point runs: a synced, imported,
+ *  exported or cached value is untrusted (an older device saved 1000, a
+ *  backup can carry anything), so the range is enforced where the value
+ *  crosses, not only where a surface saves it. Anything that is not a
+ *  positive finite number reads as the default, matching the local reads. */
+function normalizeDailyGoalSettings(value: unknown): DailyGoalSettings {
+  const target = (value as DailyGoalSettings | null)?.target;
+  return typeof target === "number" && Number.isFinite(target) && target > 0
+    ? { target: clampDailyGoalTarget(target) }
+    : { ...DEFAULT_DAILY_GOAL };
+}
+
 export const DAILY_GOAL_SETTINGS_KEY = "daily-goal-settings-v1";
 export const DAILY_GOAL_EVENT = "osler-daily-goal-changed";
 export const dailyGoalSubscribers = new Set<() => void>();
@@ -3906,7 +3943,7 @@ if (typeof window !== "undefined") {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (typeof parsed?.target === "number" && parsed.target > 0) {
-        cachedDailyGoal = { target: clampDailyGoalTarget(parsed.target) };
+        cachedDailyGoal = normalizeDailyGoalSettings(parsed);
       }
     }
   } catch {}
@@ -3917,7 +3954,7 @@ async function hydrateDailyGoal(): Promise<void> {
   try {
     const raw = await idbGet<DailyGoalSettings>("settings", DAILY_GOAL_SETTINGS_KEY);
     if (raw && typeof raw.target === "number" && raw.target > 0) {
-      cachedDailyGoal = { target: clampDailyGoalTarget(raw.target) };
+      cachedDailyGoal = normalizeDailyGoalSettings(raw);
     } else if (!cachedDailyGoal) {
       cachedDailyGoal = { ...DEFAULT_DAILY_GOAL };
     }
@@ -3935,11 +3972,14 @@ export const dailyGoal = {
   getSync(): DailyGoalSettings {
     if (!cachedDailyGoal) {
       const fromCache = getCached<DailyGoalSettings>("settings", DAILY_GOAL_SETTINGS_KEY);
-      if (fromCache && typeof fromCache.target === "number" && fromCache.target > 0) {
-        cachedDailyGoal = { target: clampDailyGoalTarget(fromCache.target) };
-      }
+      if (fromCache) cachedDailyGoal = normalizeDailyGoalSettings(fromCache);
     }
-    return cachedDailyGoal ? { ...cachedDailyGoal } : { ...DEFAULT_DAILY_GOAL };
+    // Normalise on the way out too: a cache filled by any path that did
+    // not normalise must still never hand a screen an out-of-range goal.
+    // An empty cache stays empty, so a later hydrate/import is still seen.
+    if (!cachedDailyGoal) return { ...DEFAULT_DAILY_GOAL };
+    cachedDailyGoal = normalizeDailyGoalSettings(cachedDailyGoal);
+    return { ...cachedDailyGoal };
   },
 
   async get(): Promise<DailyGoalSettings> {
@@ -3949,8 +3989,10 @@ export const dailyGoal = {
 
   async save(patch: Partial<DailyGoalSettings>): Promise<DailyGoalSettings> {
     await hydrateDailyGoal();
-    const current = cachedDailyGoal ?? DEFAULT_DAILY_GOAL;
-    const target = patch.target != null && patch.target > 0 ? clampDailyGoalTarget(patch.target) : current.target;
+    const current = normalizeDailyGoalSettings(cachedDailyGoal);
+    const target = patch.target != null && Number.isFinite(patch.target) && patch.target > 0
+      ? clampDailyGoalTarget(patch.target)
+      : current.target;
     const next: DailyGoalSettings = { target };
     // Persist first. If the write is refused the goal has not changed, so the
     // cache must not move either: a cached goal that storage does not hold
