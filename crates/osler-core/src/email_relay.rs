@@ -92,6 +92,22 @@ fn deployed_url(output: &str) -> Option<String> {
 /// Deploy using the same path as the Tauri setup flow. A caller must explicitly
 /// choose deployment; the preflight never calls this function.
 pub fn deploy(root: &Path, setup: EmailWorkerSetup) -> Result<Value, String> {
+    // Refuse unusable credentials before a process starts or a secret
+    // is written: a sender that is not an address, and a supplied token
+    // shorter than the relay's own 16-character floor (it would deploy
+    // a relay that refuses every send as "not configured").
+    let gmail_user = setup.gmail_user.trim();
+    if gmail_user.is_empty()
+        || gmail_user.chars().any(|c| c.is_whitespace() || c.is_control())
+        || !gmail_user.contains('@')
+    {
+        return Err("The Gmail address is not an email address.".to_string());
+    }
+    if let Some(token) = setup.email_token.as_deref() {
+        if !token.trim().is_empty() && token.trim().len() < 16 {
+            return Err("The EMAIL_TOKEN is shorter than 16 characters; the relay refuses to run with a guessable token. Leave it empty to generate one.".to_string());
+        }
+    }
     let email_dir = root.join("cloudflare").join("email-worker");
     let main_dir = root.join("cloudflare").join("worker");
     if !email_dir.is_dir() {
@@ -177,17 +193,13 @@ pub fn deploy(root: &Path, setup: EmailWorkerSetup) -> Result<Value, String> {
         "Deploy succeeded but no workers.dev URL was found in the output".to_string()
     })?;
 
-    // 3. Relay health: it must report our sender address. A mismatch
-    // means the secrets didn't land (or a typo in the Gmail address) —
-    // fail fast instead of wiring a dead relay.
-    let relay_sender = relay_health_sender(&url)?;
-    if relay_sender.to_lowercase() != setup.gmail_user.trim().to_lowercase() {
-        return Err(format!(
-            "Relay is live but reports sender '{}' instead of '{}' — check the Gmail address and App Password, then retry",
-            relay_sender,
-            setup.gmail_user.trim()
-        ));
-    }
+    // 3. Relay health: it must report itself configured. The endpoint
+    // deliberately never returns the sender address (an unauthenticated
+    // probe must not hand out a phishing/spam target), so "ok" is the
+    // whole contract — this check used to demand a `from` field the
+    // relay never sends, and every setup failed here, after the
+    // secrets landed and before the main Worker was wired.
+    relay_health_ok(&url)?;
 
     let mut warnings: Vec<String> = Vec::new();
 
@@ -266,14 +278,20 @@ pub fn deploy(root: &Path, setup: EmailWorkerSetup) -> Result<Value, String> {
     Ok(json!({
         "url": url,
         "mode": if setup.use_service_binding { "binding" } else { "https" },
-        "relay_sender": relay_sender,
         "warnings": warnings,
     }))
 }
 
-/// GET the relay's /health endpoint and return its reported sender address.
+/// What /health answers when the relay can actually send: `{"ok":true}`.
+/// Anything else — ok false, a missing field, a sender address alone —
+/// is not proof the secrets landed.
+fn health_is_ok(body: &Value) -> bool {
+    body.get("ok").and_then(Value::as_bool) == Some(true)
+}
+
+/// GET the relay's /health endpoint and require it to report configured.
 /// Proves the deployed relay answers and its secrets landed.
-fn relay_health_sender(relay_url: &str) -> Result<String, String> {
+fn relay_health_ok(relay_url: &str) -> Result<(), String> {
     let health_url = format!("{}/health", relay_url.trim_end_matches('/'));
     let agent = ureq::AgentBuilder::new()
         .redirects(0)
@@ -293,11 +311,11 @@ fn relay_health_sender(relay_url: &str) -> Result<String, String> {
     let body: Value = resp
         .into_json()
         .map_err(|e| format!("Relay /health returned non-JSON: {e}"))?;
-    Ok(body
-        .get("from")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string())
+    if health_is_ok(&body) {
+        Ok(())
+    } else {
+        Err("Relay is live but reports itself not configured — check the Gmail address, App Password and EMAIL_TOKEN, then retry".to_string())
+    }
 }
 
 pub fn wrangler_name(toml_path: &Path) -> Option<String> {
@@ -410,6 +428,15 @@ mod tests {
             "name = \"relay\"\n"
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn health_ok_is_the_whole_contract() {
+        assert!(health_is_ok(&json!({ "ok": true })));
+        assert!(!health_is_ok(&json!({ "ok": false })));
+        assert!(!health_is_ok(&json!({})));
+        // The sender address alone was the old, never-sent shape.
+        assert!(!health_is_ok(&json!({ "from": "school@gmail.com" })));
     }
 
     #[test]

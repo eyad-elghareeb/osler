@@ -170,6 +170,14 @@ test("long Arabic subjects chunk into legal encoded-words and round-trip", () =>
   assert.equal(decodeHeader(encoded), subject);
 });
 
+test("an encoded-word literal subject or name displays as itself, not decoded", () => {
+  const literal = "=?UTF-8?B?U3Bvb2ZlZA==?=";
+  assert.equal(decodeHeader(encodeHeaderValue(literal)), literal);
+  const name = formatDisplayName(literal);
+  assert.ok(name);
+  assert.notEqual(name, literal);
+});
+
 test("plain ASCII subjects stay raw; long ones fold at spaces", () => {
   assert.equal(encodeHeaderValue("Reset your password"), "Reset your password");
   const long = encodeHeaderValue(

@@ -216,16 +216,63 @@ pub fn audit_line(record: &Value) -> String {
     serde_json::to_string(record).unwrap_or_else(|_| String::from("{}"))
 }
 
+/// A link (or Windows junction/reparse point) at a path this app is
+/// about to append to. An instance folder can arrive as a cloned
+/// checkout carrying a symlinked `.osler-admin` or `audit.log`;
+/// following it would append the audit line to whatever file the
+/// link names, outside the instance. The credential store already
+/// refuses a linked admin directory; the audit log holds the same
+/// rule.
+fn is_link(path: &Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                meta.file_attributes() & 0x400 != 0
+            }
+            #[cfg(not(windows))]
+            {
+                meta.file_type().is_symlink()
+            }
+        }
+        Err(_) => false,
+    }
+}
+
 /// Append one line to the instance's audit log, creating it if needed.
 pub fn write_audit(folder: &Path, line: &str) -> Result<(), String> {
     let dir = folder.join(".osler-admin");
+    if is_link(&dir) {
+        return Err(format!(
+            "{} is a link, so the audit log was not written through it.",
+            dir.display()
+        ));
+    }
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("Could not create {}: {}", dir.display(), e))?;
+    if is_link(&dir) {
+        return Err(format!(
+            "{} is a link, so the audit log was not written through it.",
+            dir.display()
+        ));
+    }
     let path = dir.join("audit.log");
+    if is_link(&path) {
+        return Err(format!(
+            "{} is a link, so the audit log was not written through it.",
+            path.display()
+        ));
+    }
     use std::io::Write;
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
         .open(&path)
         .map_err(|e| format!("Could not open {}: {}", path.display(), e))?;
     writeln!(file, "{}", line).map_err(|e| format!("Could not write {}: {}", path.display(), e))?;
@@ -544,6 +591,25 @@ mod audit_tests {
         assert!(!line.contains('\n'));
         let parsed: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(parsed["command"], json!("migrate"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_audit_path_is_refused_not_followed() {
+        let dir = temp_dir("linked");
+        let outside = temp_dir("outside");
+        let target = outside.join("victim.txt");
+        std::fs::write(&target, "original\n").unwrap();
+        // audit.log itself is a link out of the instance.
+        std::fs::create_dir_all(dir.join(".osler-admin")).unwrap();
+        std::os::unix::fs::symlink(&target, dir.join(".osler-admin").join("audit.log")).unwrap();
+        assert!(write_audit(&dir, r#"{"a":1}"#).is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "original\n");
+        // And a linked .osler-admin directory is refused the same way.
+        let dir2 = temp_dir("linked-dir");
+        std::os::unix::fs::symlink(&outside, dir2.join(".osler-admin")).unwrap();
+        assert!(write_audit(&dir2, r#"{"a":1}"#).is_err());
+        assert!(!outside.join("audit.log").exists());
     }
 
     #[test]

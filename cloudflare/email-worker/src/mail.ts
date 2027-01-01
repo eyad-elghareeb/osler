@@ -124,7 +124,10 @@ function base64OfBytes(bytes: Uint8Array): string {
  */
 export function encodeHeaderValue(value: string): string {
   const clean = value.replace(/[\r\n]+/g, " ").trim();
-  if (/^[\x20-\x7E]*$/.test(clean)) return foldAsciiHeader(clean);
+  // An ASCII value that is itself an encoded-word literal would be
+  // decoded by the receiving client and display as a different subject
+  // from the one that was logged — encode it like non-ASCII.
+  if (/^[\x20-\x7E]*$/.test(clean) && !clean.includes("=?")) return foldAsciiHeader(clean);
 
   // "=?UTF-8?B?" + "?=" is 12 chars; 60 base64 chars (45 bytes) keeps the
   // whole word at 72, under the 75-char cap.
@@ -176,8 +179,9 @@ export function formatDisplayName(rawName: string): string | null {
   const name = rawName.replace(/[\x00-\x1F\x7F]+/g, " ").replace(/\s+/g, " ").trim();
   if (!name) return null;
   if (!/^[\x20-\x7E]*$/.test(name)) return encodeHeaderValue(name);
-  // atext plus spaces between atoms: safe unquoted ("Osler", "Osler Med").
-  if (/^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~]+( [A-Za-z0-9!#$%&'*+\-/=?^_`{|}~]+)*$/.test(name)) {
+  // atext plus spaces between atoms: safe unquoted ("Osler", "Osler Med") —
+  // unless the name is an encoded-word literal a client would decode.
+  if (!name.includes("=?") && /^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~]+( [A-Za-z0-9!#$%&'*+\-/=?^_`{|}~]+)*$/.test(name)) {
     return name;
   }
   return `"${name.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
