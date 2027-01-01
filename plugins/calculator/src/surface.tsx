@@ -302,7 +302,7 @@ export function CalculatorSurface({
         borderRadius: "11.3% / 7.3%",
       }}
     >
-      {/* Hand-drawn SVG body with measured key hit-areas over it.
+      {/* SVG body traced identically from the original artwork with measured key hit-areas over it.
           Vector edges/legends stay sharp at page and widget sizes.
           pointer-events-none: the artwork is not a picture to open —
           without it a tap between keys hit the global image lightbox

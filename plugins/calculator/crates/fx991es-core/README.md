@@ -40,7 +40,7 @@ hash and fails until they agree.
   The emulator only runs a ROM image the student supplies; it is stored
   in the student's browser only and never reaches the Osler server.
 - The calculator body artwork (`../../assets/body-v3.svg`) is
-  hand-drawn vector artwork for Osler; the underlying
+  vector artwork traced from the owner's original body artwork; the underlying
   industrial design is CASIO's. CASIO and fx-991ES are trademarks of
   CASIO COMPUTER CO., LTD. Osler is not affiliated with or endorsed by
   CASIO.

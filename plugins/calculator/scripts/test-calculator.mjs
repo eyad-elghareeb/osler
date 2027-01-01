@@ -8,12 +8,12 @@
  * return the values asserted below, and the display stabilizer swaps
  * frames directly (no old/new overlap) while holding a rapidly
  * toggling cursor; reads: the calculator surface source carries no
- * focus ring around the body, the body is hand-drawn SVG with
+ * focus ring around the body, the body is SVG traced identically from the original artwork with
  * yellow COPY above =, both WASM cores carry their
  * SHA-256 prefix in their filenames, and loading a ROM selects and
  * persists the ROM engine with no accept filter on the file input.
  */
-const CLAIM = "runs: the bundled calculator settings, synthetic firmware inspection, key data, copy extraction, plugin copy lookup and display frame stabilizer for the inputs asserted below; reads: the calculator surface source carries no focus ring around the body, the body is hand-drawn SVG (no raster trace or embedded image) with yellow COPY printed above =, is served under a versioned URL so cached old artwork cannot persist, both WASM cores are served under content-hashed filenames matching their SHA-256 so cached old cores cannot persist and loading a ROM selects and persists the ROM engine with no iOS-hostile accept filter on the firmware input, the cover reference renders only on the full page with no bundled or hotlinked cover photo, and no calculator code, strings, assets or tests remain outside plugins/calculator/ beyond the documented host connection points";
+const CLAIM = "runs: the bundled calculator settings, synthetic firmware inspection, key data, copy extraction, plugin copy lookup and display frame stabilizer for the inputs asserted below; reads: the calculator surface source carries no focus ring around the body, the body is SVG traced identically from the original artwork (no embedded raster image) with yellow COPY printed above =, is served under a versioned URL so cached old artwork cannot persist, both WASM cores are served under content-hashed filenames matching their SHA-256 so cached old cores cannot persist and loading a ROM selects and persists the ROM engine with no iOS-hostile accept filter on the firmware input, the cover reference renders only on the full page with no bundled or hotlinked cover photo, and no calculator code, strings, assets or tests remain outside plugins/calculator/ beyond the documented host connection points";
 import { runNpx } from "../../../scripts/lib/npx.mjs";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
@@ -421,7 +421,7 @@ if (/joyroombd|https?:\/\//.test(coverReference)) {
   }
 }
 
-// Body artwork is real vector SVG, not the old PNG or a raster trace:
+// Body artwork is real vector SVG traced identically from the old PNG:
 // same 548x1041 geometry as the hit areas, no embedded image/external
 // reference, and Osler's SHIFT+= function is printed as yellow COPY
 // above the equals key like the other SHIFT legends.
@@ -433,8 +433,8 @@ if (/joyroombd|https?:\/\//.test(coverReference)) {
   if (/<image\b|(?:href|xlink:href)=["']https?:/i.test(body)) {
     failures.push("calculator SVG embeds or references raster/external artwork");
   }
-  if (!body.includes(".shift { fill: #ffe45c;") ||
-      !body.includes('<text class="shift" x="458" y="897">COPY</text>')) {
+  if (!body.includes('fill="#fff072">COPY</text>') ||
+      !body.includes('<text x="458" y="897"')) {
     failures.push("yellow COPY is not printed above the equals key");
   }
   for (const stale of ["body.png", "body-v2.png"]) {
