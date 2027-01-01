@@ -14,6 +14,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { GlobalSearchPanel } from "@/components/osler/global-search-panel";
 import type { SearchResult } from "@/lib/osler/search";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
+import { useRestrictedSession } from "@/lib/osler/restricted-session";
 
 export function SpotlightBar({
   view, seedQuery, onSelect, onClose,
@@ -24,6 +25,14 @@ export function SpotlightBar({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  // Never stay open over a running timed/exam attempt: the bar has
+  // no focus trap, so it can be left open while keyboard focus
+  // starts the attempt behind it, exposing the full search index.
+  const restricted = useRestrictedSession();
+  React.useEffect(() => {
+    if (restricted) onClose();
+  }, [restricted, onClose]);
+  if (restricted) return null;
   return (
     <div
       className="fixed inset-0 z-[110] flex items-start justify-center bg-background/40 px-3 pt-[max(8dvh,var(--osler-top-inset,0px))] backdrop-blur-sm"

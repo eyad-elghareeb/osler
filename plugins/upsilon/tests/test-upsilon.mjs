@@ -127,4 +127,10 @@ assert.equal(count("src/lib/osler/i18n/en.ts"), count("src/lib/osler/i18n/ar.ts"
   "graphCalc keys ship EN+AR together");
 assert.ok(!existsSync(join(ROOT, "plugins/upsilon/src/font.ts")), "shell font gone with the shell");
 
+// Offline install snapshot must expire even with a future stamp:
+// a clock-skewed/corrupted `at` must not make a revoked or
+// kill-switched install immortal offline.
+assert.ok(read("plugins/upsilon/src/install.ts").includes("age < -60_000"),
+  "snapshot rejects future stamps");
+
 console.log("upsilon guard ok: official NumWorks embed, declared domain, online-only, no embed.js in page, nothing bundled");

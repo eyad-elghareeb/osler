@@ -489,6 +489,12 @@ if (/joyroombd|https?:\/\//.test(coverReference)) {
       failures.push(`package.json ${chain} does not copy calculator assets from the plugin folder`);
     }
   }
+  // Offline install snapshot must expire even with a future stamp:
+  // a clock-skewed/corrupted `at` must not make a revoked or
+  // kill-switched install immortal offline.
+  if (!readFileSync("plugins/calculator/src/install.ts", "utf8").includes("age < -60_000")) {
+    failures.push("install snapshot does not reject future stamps");
+  }
   if (!readFileSync(".gitignore", "utf8").includes("public/assets/calculator/")) {
     failures.push("public/assets/calculator copy is not gitignored");
   }
