@@ -364,14 +364,13 @@ export function MyContentPage({ itemId }: { itemId?: string | null }) {
           </div>
         ) : null}
 
-        <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label={tr("myContent.title")}>
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label={tr("myContent.title")}>
           {(["questions", "articles"] as const).map((value) => (
             <Button
               key={value}
               size="sm"
               variant={tab === value ? "default" : "outline"}
-              role="tab"
-              aria-selected={tab === value}
+              aria-pressed={tab === value}
               onClick={() => { haptic("selection"); setTab(value); }}
             >
               {value === "questions"
@@ -795,25 +794,25 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
             </select>
           )) : null}
           {field(tr("myContent.field.title"), (
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} dir="auto" />
+            <Input value={title} onChange={(e) => setTitle(e.target.value)} dir="auto" aria-label={tr("myContent.field.title")} />
           ))}
           {kind === "article" ? field(tr("myContent.field.body"), (
-            <Textarea value={body} onChange={(e) => setBody(e.target.value)} rows={12} dir="auto" />
+            <Textarea value={body} onChange={(e) => setBody(e.target.value)} rows={12} dir="auto" aria-label={tr("myContent.field.body")} />
           )) : null}
           {kind === "question" && qtype !== "emq" && qtype !== "passage" ? field(
             tr(qtype === "written" ? "myContent.field.prompt" : "myContent.field.stem"),
-            <Textarea value={stem} onChange={(e) => setStem(e.target.value)} rows={4} dir="auto" />,
+            <Textarea value={stem} onChange={(e) => setStem(e.target.value)} rows={4} dir="auto" aria-label={tr("myContent.field.stem")} />,
           ) : null}
           {kind === "question" && qtype === "passage" ? field(tr("myContent.field.passage"), (
-            <Textarea value={passage} onChange={(e) => setPassage(e.target.value)} rows={6} dir="auto" />
+            <Textarea value={passage} onChange={(e) => setPassage(e.target.value)} rows={6} dir="auto" aria-label={tr("myContent.field.passage")} />
           )) : null}
           {kind === "question" && qtype === "emq" ? (
             <>
               {field(tr("myContent.field.theme"), (
-                <Input value={theme} onChange={(e) => setTheme(e.target.value)} dir="auto" />
+                <Input value={theme} onChange={(e) => setTheme(e.target.value)} dir="auto" aria-label={tr("myContent.field.theme")} />
               ))}
               {field(tr("myContent.field.instruction"), (
-                <Input value={instruction} onChange={(e) => setInstruction(e.target.value)} dir="auto" />
+                <Input value={instruction} onChange={(e) => setInstruction(e.target.value)} dir="auto" aria-label={tr("myContent.field.instruction")} />
               ))}
             </>
           ) : null}
@@ -866,19 +865,19 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
               {subs.map((sub, i) => (
                 <Card key={i} className="flex flex-col gap-2 p-3">
                   {field(tr("myContent.field.stem"), (
-                    <Textarea value={sub.stem} rows={2} dir="auto"
+                    <Textarea value={sub.stem} rows={2} dir="auto" aria-label={tr("myContent.field.stem")}
                       onChange={(e) => setSubs(subs.map((s, j) => j === i ? { ...s, stem: e.target.value } : s))} />
                   ))}
                   {qtype === "passage" ? field(tr("myContent.field.optionsPerLine"), (
-                    <Textarea value={sub.optionsText} rows={4} dir="auto"
+                    <Textarea value={sub.optionsText} rows={4} dir="auto" aria-label={tr("myContent.field.optionsPerLine")}
                       onChange={(e) => setSubs(subs.map((s, j) => j === i ? { ...s, optionsText: e.target.value } : s))} />
                   )) : null}
                   {field(tr("myContent.field.correctIndex"), (
-                    <Input value={sub.correctText} dir="ltr" inputMode="numeric"
+                    <Input value={sub.correctText} dir="ltr" inputMode="numeric" aria-label={tr("myContent.field.correctIndex")}
                       onChange={(e) => setSubs(subs.map((s, j) => j === i ? { ...s, correctText: e.target.value } : s))} />
                   ))}
                   {field(tr("myContent.field.explanation"), (
-                    <Textarea value={sub.explanation} rows={2} dir="auto"
+                    <Textarea value={sub.explanation} rows={2} dir="auto" aria-label={tr("myContent.field.explanation")}
                       onChange={(e) => setSubs(subs.map((s, j) => j === i ? { ...s, explanation: e.target.value } : s))} />
                   ))}
                   <Button size="sm" variant="ghost" className="self-start" disabled={subs.length <= 1}
@@ -897,16 +896,16 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
           {kind === "question" && qtype === "written" ? (
             <>
               {field(tr("myContent.field.modelAnswer"), (
-                <Textarea value={modelAnswer} onChange={(e) => setModelAnswer(e.target.value)} rows={5} dir="auto" />
+                <Textarea value={modelAnswer} onChange={(e) => setModelAnswer(e.target.value)} rows={5} dir="auto" aria-label={tr("myContent.field.modelAnswer")} />
               ))}
               {field(tr("myContent.field.rubric"), (
-                <Textarea value={rubricText} onChange={(e) => setRubricText(e.target.value)} rows={4} dir="auto" />
+                <Textarea value={rubricText} onChange={(e) => setRubricText(e.target.value)} rows={4} dir="auto" aria-label={tr("myContent.field.rubric")} />
               ))}
             </>
           ) : null}
           {kind === "question" && qtype !== "emq" && qtype !== "passage" ? field(
             tr("myContent.field.explanation"),
-            <Textarea value={explanation} onChange={(e) => setExplanation(e.target.value)} rows={3} dir="auto" />,
+            <Textarea value={explanation} onChange={(e) => setExplanation(e.target.value)} rows={3} dir="auto" aria-label={tr("myContent.field.explanation")} />,
           ) : null}
           <div className="grid gap-3 sm:grid-cols-3">
             {field(tr("myContent.field.folder"), (
@@ -923,7 +922,7 @@ function ItemEditor({ item, kind, folders, onClose, onSaved }: {
               </select>
             ))}
             {field(tr("myContent.field.tags"), (
-              <Input value={tagsText} onChange={(e) => setTagsText(e.target.value)} dir="auto" />
+              <Input value={tagsText} onChange={(e) => setTagsText(e.target.value)} dir="auto" aria-label={tr("myContent.field.tags")} />
             ))}
             {kind === "question" ? field(tr("myContent.field.difficulty"), (
               <select

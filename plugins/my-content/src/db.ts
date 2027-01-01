@@ -313,12 +313,6 @@ export async function importMyContent(
   dispatchChanged();
 }
 
-export async function myImageBlob(id: string): Promise<Blob | null> {
-  const record = await transact(["images"], "readonly", async (tx) =>
-    request(tx.objectStore("images").get(id)) as Promise<{ blob: Blob } | undefined>);
-  return record?.blob ?? null;
-}
-
 export async function myImageBlobs(ids: string[]): Promise<Map<string, Blob>> {
   const out = new Map<string, Blob>();
   if (ids.length === 0) return out;
