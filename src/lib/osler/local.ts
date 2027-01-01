@@ -57,6 +57,24 @@ export function removeLocal(key: string): boolean {
   }
 }
 
+/** Every local key with this prefix (account-scoped variants included),
+ *  for purges that must scrub a key family across accounts on a shared
+ *  device without knowing each account's suffix. */
+export function localKeysWithPrefix(prefix: string): string[] {
+  try {
+    const ls = store();
+    if (!ls) return [];
+    const keys: string[] = [];
+    for (let i = 0; i < ls.length; i += 1) {
+      const key = ls.key(i);
+      if (key && key.startsWith(prefix)) keys.push(key);
+    }
+    return keys;
+  } catch {
+    return [];
+  }
+}
+
 /* ── Per-tab storage ───────────────────────────────────────────────────
  * `sessionStorage` has the same failure modes as `localStorage` (Safari's
  * "Block All Cookies" refuses both), and the cloud session lives there, so it

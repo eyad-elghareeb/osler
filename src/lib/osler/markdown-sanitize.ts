@@ -18,6 +18,7 @@
  */
 
 const DANGEROUS_SCHEMES = new Set(["javascript", "data", "vbscript", "file"]);
+const ASCII_PUNCT = new Set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~");
 
 type Range = [number, number];
 
@@ -34,7 +35,10 @@ function matchPairs(text: string, open: string, close: string, code: Range[] = [
       continue;
     }
     const ch = text[i];
-    if (ch === "\\") { i += 1; continue; }
+    // Only ASCII punctuation can be backslash-escaped (CommonMark):
+    // "\h" is a literal backslash before a live "h", so skipping the
+    // next character unconditionally hid "\https://…" autolinks.
+    if (ch === "\\" && i + 1 < text.length && ASCII_PUNCT.has(text[i + 1])) { i += 1; continue; }
     if (ch === open) stack.push(i);
     else if (ch === close) {
       const start = stack.pop();
@@ -68,7 +72,10 @@ function codeRanges(text: string): Range[] {
     const lineEnd = newline === -1 ? text.length : newline;
     const line = text.slice(lineStart, lineEnd);
     const match = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (!fence && match) {
+    // A backtick fence's info string may not contain backticks
+    // (CommonMark): "```a`b" is a paragraph, and treating it as a
+    // fence preserved the live links below it as "code".
+    if (!fence && match && !(match[1][0] === "`" && match[2].includes("`"))) {
       fence = { char: match[1][0], length: match[1].length, start: lineStart };
     } else if (fence && match && match[1][0] === fence.char
       && match[1].length >= fence.length && !match[2].trim()) {
@@ -102,11 +109,31 @@ function codeRanges(text: string): Range[] {
     if (end > start) runs.push({ start, end, length: end - start });
     i = end - 1;
   }
+  // A code span lives inside one inline context: it cannot cross a
+  // paragraph break or another block (heading, list item, blockquote,
+  // fence, table row, HTML block, reference/footnote definition), and
+  // a table pipe ends its cell. Pairing runs across such a boundary
+  // preserved a live link in the next block as "code" — the renderer
+  // sees two unmatched backticks and a working destination between
+  // them. Segment each run by the boundaries in the gap before it;
+  // gaps are disjoint, so the scan stays linear. Over-segmenting only
+  // ever strips a destination inside genuine code, never the reverse.
+  const BLOCK_BOUNDARY = /\n[ \t\r]*\n|\n[ ]{0,3}(?:>[ \t]?[ ]{0,3})?(?:#{1,6}(?:[ \t]|$)|[-+*][ \t]|\d{1,9}[.)][ \t]|`{3,}|~{3,}|<[!/a-zA-Z]|\[[^\]\n]{1,500}\]:|(?:[-*_][ \t]*){3,}(?:\n|$)|={2,}[ \t]*(?:\n|$)|-{2,}[ \t]*(?:\n|$)|\|)/;
+  const segments = new Int32Array(runs.length);
+  let segment = 0;
+  for (let i = 0; i < runs.length; i += 1) {
+    if (i > 0) {
+      const gap = text.slice(runs[i - 1].end, runs[i].start);
+      if (gap.includes("|") || BLOCK_BOUNDARY.test(gap)) segment += 1;
+    }
+    segments[i] = segment;
+  }
   const nextSame = new Int32Array(runs.length).fill(-1);
-  const lastOfLength = new Map<number, number>();
+  const lastOfLength = new Map<string, number>();
   for (let i = runs.length - 1; i >= 0; i -= 1) {
-    nextSame[i] = lastOfLength.get(runs[i].length) ?? -1;
-    lastOfLength.set(runs[i].length, i);
+    const key = `${segments[i]}:${runs[i].length}`;
+    nextSame[i] = lastOfLength.get(key) ?? -1;
+    lastOfLength.set(key, i);
   }
   const spans: Range[] = [];
   for (let i = 0; i < runs.length;) {
@@ -277,7 +304,15 @@ function referenceDefinitionAt(ctx: ScanContext, open: number): ReferenceDefinit
   while (text[i] === " " || text[i] === "\t") i += 1;
   if (text[i] === "\n" || (text[i] === "\r" && text[i + 1] === "\n")) {
     i += text[i] === "\r" ? 2 : 1;
-    while (text[i] === " " || text[i] === "\t") i += 1;
+    // The destination line repeats its container markers
+    // ("> [x]:\n> https://…"): skip them or the "destination" read
+    // here is the ">" itself and the real one is never judged.
+    for (;;) {
+      while (text[i] === " " || text[i] === "\t") i += 1;
+      if (text[i] !== ">") break;
+      i += 1;
+      if (text[i] === " " || text[i] === "\t") i += 1;
+    }
   }
   if (i >= text.length || text[i] === "\n") return null;
   let destEnd: number;
@@ -297,15 +332,23 @@ function referenceDefinitionAt(ctx: ScanContext, open: number): ReferenceDefinit
   };
 }
 
-/** True when only up to three spaces precede `i` on its line. */
-function atLineStart(text: string, i: number): boolean {
-  let spaces = 0;
-  for (let j = i - 1; j >= 0 && text[j] !== "\n"; j -= 1) {
-    if (text[j] !== " " && text[j] !== "\t") return false;
-    spaces += 1;
-    if (spaces > 3) return false;
+/** True when `i` opens a block: only indentation and container
+ *  markers (blockquote `>`, list bullets/numbers, in any nesting)
+ *  precede it on its line. A reference definition inside a blockquote
+ *  or list item is still a definition — and usable from outside the
+ *  container — so "> [x]: https://…" and "- [x]: https://…" must be
+ *  judged exactly like the top-level spelling. */
+const DEFINITION_PREFIX = /^[ ]{0,3}(?:>[ ]?|(?:[-+*]|\d{1,9}[.)])[ ]+|[ ]{1,3}(?=[>\-+*0-9]))*$/;
+function atDefinitionStart(text: string, i: number): boolean {
+  // A definition prefix is short; a longer line prefix is prose.
+  // Scan back at most that far so a bracket-dense long line stays
+  // linear instead of rescanning to its start per bracket.
+  let lineStart = i;
+  while (lineStart > 0 && text[lineStart - 1] !== "\n") {
+    lineStart -= 1;
+    if (i - lineStart > 64) return false;
   }
-  return true;
+  return DEFINITION_PREFIX.test(text.slice(lineStart, i));
 }
 
 interface Edit { start: number; end: number; replacement: string }
@@ -342,13 +385,15 @@ export function sanitizeMarkdownLinks(markdown: string): string {
     const jump = skip.get(i);
     if (jump !== undefined) { i = jump; continue; }
     const ch = text[i];
-    if (ch === "\\") { i += 2; continue; }
+    if (ch === "\\" && ASCII_PUNCT.has(text[i + 1] ?? "")) { i += 2; continue; }
 
     if (ch === "[" || (ch === "!" && text[i + 1] === "[")) {
       const open = ch === "!" ? i + 1 : i;
-      if (ch === "[" && atLineStart(text, i)) {
+      if (ch === "[" && atDefinitionStart(text, i)) {
         const def = referenceDefinitionAt(ctx, i);
-        if (def) {
+        // A footnote definition is prose: judging its first word as a
+        // destination and jumping the line skipped live links inside it.
+        if (def && !def.label.startsWith("^")) {
           if (isDangerousDestination(text.slice(def.destStart, def.destEnd))) {
             edits.push({ start: def.destStart, end: def.destEnd, replacement: "#" });
           }
@@ -423,7 +468,7 @@ function definedReferenceLabels(ctx: ScanContext): Set<string> {
     while (codeIndex < ctx.code.length && lineStart >= ctx.code[codeIndex][1]) codeIndex += 1;
     const inCode = codeIndex < ctx.code.length && lineStart >= ctx.code[codeIndex][0];
     if (!inCode) {
-      const match = /^[ ]{0,3}\[([^\]]{1,500})\]:/.exec(text.slice(lineStart, lineEnd));
+      const match = /^[ ]{0,3}(?:>[ ]?|(?:[-+*]|\d{1,9}[.)])[ ]+|[ ]{1,3}(?=[>\-+*0-9]))*\[([^\]]{1,500})\]:/.exec(text.slice(lineStart, lineEnd));
       if (match && !match[1].startsWith("^")) labels.add(normaliseRefLabel(match[1]));
     }
     if (newline === -1) break;
@@ -467,11 +512,11 @@ export function stripMarkdownDestinations(markdown: string): string {
     const jump = skip.get(i);
     if (jump !== undefined) { i = jump; continue; }
     const ch = text[i];
-    if (ch === "\\") { i += 2; continue; }
+    if (ch === "\\" && ASCII_PUNCT.has(text[i + 1] ?? "")) { i += 2; continue; }
 
     if (ch === "[" || (ch === "!" && text[i + 1] === "[")) {
       const open = ch === "!" ? i + 1 : i;
-      if (ch === "[" && atLineStart(text, i)) {
+      if (ch === "[" && atDefinitionStart(text, i)) {
         const def = referenceDefinitionAt(ctx, i);
         if (def && !def.label.startsWith("^")) {
           edits.push({ start: i, end: def.lineEnd, replacement: "" });
@@ -563,14 +608,31 @@ export function stripMarkdownDestinations(markdown: string): string {
       continue;
     }
 
-    // Bare URL at a word boundary (start, or after space/punctuation).
-    if ((ch === "h" || ch === "H" || ch === "f" || ch === "F" || ch === "w" || ch === "W")
-      && (i === 0 || /[\s(\[{>\"'“‘]/.test(text[i - 1]))) {
-      const end = bareUrlEnd(text, i);
-      if (end > 0) {
-        edits.push({ start: i, end, replacement: "" });
-        i = end;
-        continue;
+    // Bare URL/email autolink. GFM autolinks after almost any
+    // non-letter ("a=https://…", "*https://…*", "x;www.…",
+    // "\https://…" — a backslash before a letter escapes nothing),
+    // not only after whitespace or an opening bracket, and a bare
+    // email address becomes a mailto: link. A preceding letter means
+    // the text is one word ("xhttps://…") and renders literally.
+    if (i === 0 || !/\p{L}/u.test(text[i - 1])) {
+      if (ch === "h" || ch === "H" || ch === "f" || ch === "F" || ch === "w" || ch === "W") {
+        const end = bareUrlEnd(text, i);
+        if (end > 0) {
+          edits.push({ start: i, end, replacement: "" });
+          i = end;
+          continue;
+        }
+      }
+      if (/[A-Za-z0-9]/.test(ch)
+        && (i === 0 || !/[A-Za-z0-9._%+\-@]/.test(text[i - 1]))) {
+        const email = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/
+          .exec(text.slice(i, i + 320));
+        if (email) {
+          const end = i + email[0].replace(/[-.]+$/, "").length;
+          edits.push({ start: i, end, replacement: "" });
+          i = end;
+          continue;
+        }
       }
     }
 

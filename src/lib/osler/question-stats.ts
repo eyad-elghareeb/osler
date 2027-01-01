@@ -108,6 +108,9 @@ function bindLifecycleFlush(): void {
 
 /** Queue one answered choice for the end-of-session report. */
 export function queueChoiceStat(uid: string, qid: string, choice: number, optionsCount: number): void {
+  // My Content is local-only: its answers never report peer stats,
+  // enforced at this seam so no call site can forget the exclusion.
+  if (uid === "osler.my-content") return;
   if (!uid || !qid || !Number.isInteger(choice) || choice < 0 || optionsCount <= 0) return;
   bindLifecycleFlush();
   let answers = pending.get(uid);
@@ -161,6 +164,10 @@ export async function flushQuestionStats(): Promise<void> {
 /** Cached aggregate fetch. Returns null when cloud is unavailable or the
  *  request fails — callers treat that as "no peer data". */
 export async function getPackStats(uid: string): Promise<PackStats | null> {
+  // No peer stats exist for the local-only library; do not even ask
+  // the server (the request itself would announce a My Content
+  // session). Callers read null as "no peer data".
+  if (uid === "osler.my-content") return null;
   const hit = cache.get(uid);
   if (hit && Date.now() - hit.at < STATS_CACHE_TTL_MS) return hit.stats;
   try {

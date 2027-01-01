@@ -135,10 +135,21 @@ export function GlobalSearchPanel({
         if (Array.isArray(parsed)) {
           // Recents saved before PDFs had their own kind still say
           // "article" — reclassify by file so the icon/filter agree.
-          setRecent(parsed.slice(0, 5).map((r: SearchResult) =>
-            r.kind === "article" && r.payload?.type === "article" && /\.pdf$/i.test(r.payload.file)
+          // The haystack is never part of a recent pick: it is the full
+          // searchable text (a My Content article body, a note preview),
+          // and persisting it copied private content into localStorage
+          // where it survived deleting the item and uninstalling the
+          // plugin. Strip it on load and rewrite legacy rows clean.
+          const cleaned = parsed.slice(0, 5).map((r: SearchResult) => ({
+            ...(r.kind === "article" && r.payload?.type === "article" && /\.pdf$/i.test(r.payload.file)
               ? { ...r, kind: "pdf" as const }
-              : r));
+              : r),
+            _haystack: "",
+          }));
+          setRecent(cleaned);
+          if (JSON.stringify(cleaned) !== raw) {
+            writeLocal(accountScopedKey("osler-search-recent"), JSON.stringify(cleaned));
+          }
         }
       }
     } catch {}
@@ -146,7 +157,7 @@ export function GlobalSearchPanel({
 
   const persistRecent = React.useCallback((item: SearchResult) => {
     setRecent((prev) => {
-      const next = [item, ...prev.filter((r) => r.id !== item.id)].slice(0, 5);
+      const next = [{ ...item, _haystack: "" }, ...prev.filter((r) => r.id !== item.id)].slice(0, 5);
       try {
         writeLocal(accountScopedKey("osler-search-recent"), JSON.stringify(next));
       } catch {}

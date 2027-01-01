@@ -192,6 +192,39 @@ if (stripMarkdownDestinations(longImg).includes("evil.example")) {
   failures.push("long img: destination survived strip");
 }
 
+// Container definitions, block-crossing code spans, fence info strings
+// and GFM autolink boundaries: each of these rendered as a live
+// destination through remark-gfm while the stripper preserved it as
+// code/prose (verified against the real pipeline).
+for (const [input, label] of [
+  ["> [click][x]\n>\n> [x]: https://evil.example/phish", "blockquote reference definition"],
+  ["> ![x][r]\n>\n> [r]: https://evil.example/a.png", "blockquote reference image"],
+  ["> [x]: https://evil.example/phish\n\n[click][x]", "definition in quote, use outside"],
+  ["- [x]: https://evil.example/phish\n\n[click][x]", "list-item reference definition"],
+  ["> - [x]: https://evil.example/phish\n\n[click][x]", "nested container definition"],
+  ["> [click][x]\n>\n> [x]:\n> https://evil.example/phish", "container next-line destination"],
+  ["```a`b\n[click](https://evil.example/phish)\n```", "backtick in fence info string"],
+  ["`code\n\n[click](https://evil.example/phish)\n\nmore`", "code span across paragraphs"],
+  ["`code\n# [click](https://evil.example/phish)\nmore`", "code span across heading"],
+  ["`code\n- [click](https://evil.example/phish)\nmore`", "code span across list item"],
+  ["a=https://evil.example/x", "bare URL after ="],
+  ["*https://evil.example/x*", "bare URL after *"],
+  ["x;www.evil.example", "bare www after ;"],
+  ["\\https://evil.example/x", "bare URL after backslash-letter"],
+  ["mail a@evil.example please", "bare email autolink"],
+]) {
+  const out = stripMarkdownDestinations(input);
+  if (out.includes("evil.example")) failures.push(`strip ${label}: destination survived -> ${JSON.stringify(out)}`);
+}
+neutralised("> [x]: javascript:alert(1)\n\n[click][x]", "blockquote javascript definition");
+neutralised("> [click][x]\n>\n> [x]:\n> javascript:alert(1)", "container next-line javascript definition");
+neutralised("note[^1]\n\n[^1]: see [click](javascript:alert(1))", "link inside footnote definition");
+neutralised("`code\n\n[click](javascript:alert(1))\n\nmore`", "javascript across paragraphs");
+eq(stripMarkdownDestinations("see [1] and a@b"), "see [1] and a@b",
+  "non-autolink brackets/email stay literal");
+eq(stripMarkdownDestinations("`[click](https://example.test)`"),
+  "`[click](https://example.test)`", "same-block code span still preserved");
+
 // --- 6. linear time on adversarial shapes (was quadratic) -----------------
 for (const [label, input] of [
   ["unclosed brackets", "[".repeat(200000)],

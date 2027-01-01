@@ -12,6 +12,7 @@
 const CLAIM = "runs: the bundled my-content model.ts validation, destination stripping, image header pixel caps, export round-trip/oversize, SRS due logic and native-content conversion for the inputs asserted below";
 import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 
 const OUT = "out/.my-content-model.cjs";
 runNpx([
@@ -281,7 +282,8 @@ ok(!/evil\.example|bare\.example/.test(JSON.stringify(legacyContent)),
 
 /* ── SRS due logic ───────────────────────────────────────────────────── */
 const now = 10 * 24 * 60 * 60 * 1000;
-ok(M.isDue(null, now), "new question due");
+ok(!M.isDue(null, now), "never-attempted question is new, not due");
+ok(!M.isDue({ attempts: 0, flagged: true }, now), "flagged but never attempted is not due");
 ok(M.isDue({ attempts: 1, correct: false, timestamp: now }, now), "wrong due now");
 ok(M.isDue({ attempts: 3, correct: true, flagged: true, timestamp: now }, now), "flagged due now");
 ok(!M.isDue({ attempts: 1, correct: true, correctCount: 1, timestamp: now }, now), "just-correct not due");
@@ -438,6 +440,92 @@ eq(combined.mode, "wrong", "combined spec mode");
 eq(combined.folderId, "folder-1", "combined spec folder");
 eq(combined.tag, "a:b c", "combined spec tag with colon/space round-trips");
 eq(M.parseLaunchSpec("sel:bogus:x:y"), null, "combined spec with bad mode refused");
+
+/* ── Polish security round: folder identity, export re-clean,
+      corrupted-record tolerance, account/stats seams ─────────────── */
+// Two folder refs differing only past the 80-char name cap are one folder.
+const longRef = M.validateImport({
+  questions: [
+    { stem: "a", options: ["x", "y"], correct: 0, folderId: `${"A".repeat(90)}1` },
+    { stem: "b", options: ["x", "y"], correct: 0, folderId: `${"A".repeat(90)}2` },
+  ],
+});
+ok(longRef.ok, `long folder refs refused: ${longRef.errors.join("; ")}`);
+eq(longRef.folders.length, 1, "refs cleaning to one name create one folder");
+eq(longRef.items[0].folderId, longRef.items[1].folderId,
+  "both long refs land in the same folder");
+ok(longRef.items[0].folderId.length <= 200, "folder placeholder is bounded");
+ok(!M.validateImport({
+  folders: [{ id: "x".repeat(201), name: "Cardio" }],
+  questions: [{ stem: "a", options: ["x", "y"], correct: 0 }],
+}).ok, "over-long declared folder id refused");
+// Export re-cleans legacy text and tolerates malformed stored fields.
+const legacyExport = M.exportDocument(
+  [{ id: "f1", name: "<b>Cardio</b> [x](https://evil.example)", createdAt: 1, updatedAt: 1 }],
+  [{
+    id: "q1", kind: "question", qtype: "mcq",
+    title: "T <script>alert(1)</script>", stem: "See ![x](https://evil.example/a.png) and a@evil.example",
+    options: ["[a](https://evil.example)", "b"], correct: [0],
+    explanation: "www.evil.example", folderId: "f1",
+    tags: ["ok", "ok"], images: [null, { id: "i1", alt: "<b>ecg</b>", mime: "image/png", bytes: 3 }],
+    explanationImages: "nope", subs: null, createdAt: 1, updatedAt: 1,
+  }, null, { id: "bad", kind: "other" }],
+  () => pngDataUrl,
+);
+const legacyJson = JSON.stringify(legacyExport);
+ok(!legacyJson.includes("evil.example") && !legacyJson.includes("<script"),
+  `export re-cleans destinations/HTML: ${legacyJson}`);
+eq(legacyExport.questions.length, 1, "malformed stored items dropped from export");
+// Corrupted records: accounting/search/conversion degrade, never throw.
+const circular = { id: "c1", kind: "question", qtype: "emq", title: "t", stem: "s",
+  options: null, correct: null, tags: null, images: [null], explanationImages: null,
+  subs: [null, { id: "s1", stem: "x", options: null, correct: null, explanation: null, images: null }],
+  folderId: null, createdAt: 1, updatedAt: 1 };
+circular.self = circular;
+ok(Number.isFinite(M.itemBytes(circular)), "itemBytes survives a circular record");
+ok(M.searchTextOf(circular).includes("my content"), "searchTextOf survives a malformed record");
+eq(M.poolIdsOf(circular).join(","), "c1:s1", "poolIdsOf skips malformed subs");
+const circularContent = M.itemsToContent([circular, null], null, () => null, "T");
+eq(circularContent.emqs.length, 1, "itemsToContent survives malformed records");
+// Structural seams that unit inputs cannot reach (IndexedDB, account
+// switches, network): pin the guards in source so a refactor cannot
+// silently drop them.
+const read = (path) => readFileSync(path, "utf8");
+const dbSource = read("plugins/my-content/src/db.ts");
+ok(dbSource.includes("expectedUserId !== userId"),
+  "enabled flag write is bound to the account it was learned for");
+ok(dbSource.includes("age < -60_000"), "future enabled-flag stamp expires");
+ok(dbSource.includes("import is missing an image blob"),
+  "import refuses dangling image refs");
+ok(dbSource.includes("if (referenced.has(id))"),
+  "import stores only referenced blobs");
+ok(dbSource.includes("referencedElsewhere"),
+  "shared image blobs survive deleting one referencing item");
+const launchSource = read("plugins/my-content/src/launch.ts");
+ok((launchSource.match(/currentCloudUserId\(\) !== userId/g) ?? []).length >= 2
+  && launchSource.includes("currentCloudUserId() === userId"),
+  "launch/load/pool re-check the account after awaits");
+const searchSource = read("src/lib/osler/search.ts");
+ok(searchSource.includes("generation === indexGeneration"),
+  "stale search build cannot repopulate the cache after a clear");
+const statsSource = read("src/lib/osler/question-stats.ts");
+eq((statsSource.match(/uid === "osler\.my-content"/g) ?? []).length, 2,
+  "peer stats seam refuses My Content on both queue and fetch");
+
+// Article with 4 images + 4 explanation images: merged for display,
+// split back on export so the backup re-imports within per-list caps.
+const articleDoc = M.exportDocument([], [{
+  id: "a1", kind: "article", title: "T", stem: "T", body: "Body",
+  folderId: null, tags: [], createdAt: 1, updatedAt: 1,
+  images: [1, 2, 3, 4].map((n) => ({ id: `i${n}`, mime: "image/png", bytes: 3 })),
+  explanationImages: [5, 6, 7, 8].map((n) => ({ id: `i${n}`, mime: "image/png", bytes: 3 })),
+}], () => pngDataUrl);
+eq(articleDoc.articles[0].images.length, 4, "article export images within cap");
+eq(articleDoc.articles[0].explanationImages.length, 4, "article export overflow split");
+const articleRoundTrip = M.validateImport(articleDoc);
+ok(articleRoundTrip.ok, `article backup does not round-trip: ${articleRoundTrip.errors.join("; ")}`);
+eq(articleRoundTrip.items[0].images.length, 8, "article images merge back on import");
+eq(articleRoundTrip.items[0].explanationImages.length, 0, "article explanation images merged");
 
 if (failures.length) {
   console.error(`test-my-content: ${failures.length} failure(s)`);

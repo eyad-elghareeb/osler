@@ -25,6 +25,9 @@ from Settings → Plugins.
   Progress records sync with your account like native progress (they
   carry no question text and no tags); the content itself never leaves
   the device. Peer answer statistics are never sent for your questions.
+  Progress is not split by cohort or semester — the library is the same
+  in every scope, so attempts, flags and due-review follow you across
+  a semester switch.
 
 ## What you can add
 
@@ -34,7 +37,8 @@ from Settings → Plugins.
 - Articles: Markdown text with images, read in the plugin section.
 - Folders and tags for organisation; global search finds your items
   while the plugin is enabled.
-- Images: PNG, JPEG, WebP or GIF (up to 4 per item, 5 MB each). They
+- Images: PNG, JPEG, WebP or GIF (up to 4 per image list — item,
+  explanation, or sub-question — 5 MB each). They
   are decoded and re-encoded on the device (metadata stripped, animated
   GIFs keep their first frame) and stored as local blobs. Remote image
   URLs and SVG are refused — local content makes no network requests.
@@ -85,7 +89,8 @@ from Settings → Plugins.
       "type": "passage",
       "passage": "A 60-year-old man presents with…",
       "questions": [
-        { "stem": "Most likely diagnosis?", "options": ["A", "B"], "correct": 0 }
+        { "stem": "Most likely diagnosis?", "options": ["A", "B"], "correct": 0 },
+        { "type": "multi", "stem": "Select all that apply.", "options": ["A", "B", "C"], "correct": [0] }
       ]
     }
   ],
@@ -100,9 +105,12 @@ nothing is partially imported):
 
 - File ≤ 25 MB, ≤ 2000 items, ≤ 200 folders, ≤ 100 images.
 - Unknown fields are dropped; ids in the file are ignored and
-  regenerated; folders are referenced by name (unknown names are
-  created). Folder names are case-insensitively unique: "Cardiology"
+  regenerated; folders are referenced by name with `folder` or by a
+  declared folder `id` with `folderId` (unknown names are created).
+  Folder names are case-insensitively unique: "Cardiology"
   and "cardiology" are the same folder, in the file and on the device.
+  Ids and names are separate namespaces, so a folder id that equals
+  another folder's name does not capture its references.
   A `questions`/`articles` field that is present but not an array
   refuses the whole file rather than importing the other list alone.
 - Raw HTML and every markdown destination — inline, reference,

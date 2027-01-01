@@ -24,6 +24,7 @@ import { flattenTree, loadCategoryTrees, ENGINE_META } from "@/lib/osler/content
 import { loadConfig, enabledEngines } from "@/lib/osler/config";
 import { listAllVideos } from "@/lib/osler/videos";
 import { notes as notesStore, noteFolders, type NoteRecord } from "@/lib/osler/storage";
+import { currentCloudUserId } from "@/lib/osler/cloud/session-store";
 import type { ContentTreeNode, EngineType } from "@/lib/osler/types";
 import type { UiLang, StringKey } from "@/lib/osler/i18n";
 
@@ -133,6 +134,7 @@ export const SETTINGS_CATALOG: SettingCatalogItem[] = [
 
 let indexCache: SearchResult[] | null = null;
 let indexPromise: Promise<SearchResult[]> | null = null;
+let indexGeneration = 0;
 
 async function buildIndex(): Promise<SearchResult[]> {
   const out: SearchResult[] = [];
@@ -211,11 +213,15 @@ async function buildIndex(): Promise<SearchResult[]> {
   // plugin out of the search bundle for everyone else.
   if (typeof window !== "undefined") {
     try {
+      const userId = currentCloudUserId();
       const launch = await import("@plugins/my-content/src/launch");
-      if (await launch.myContentEnabled()) {
+      if (await launch.myContentEnabled() && currentCloudUserId() === userId) {
         const { listMyContent } = await import("@plugins/my-content/src/db");
         const { searchTextOf } = await import("@plugins/my-content/src/model");
         const { items, folders } = await listMyContent();
+        // Account switched while the library was loading: these rows
+        // were authorised for the previous account only.
+        if (currentCloudUserId() !== userId) throw new Error("account changed");
         const folderName = new Map(folders.map((f) => [f.id, f.name]));
         for (const item of items) {
           const folder = item.folderId ? folderName.get(item.folderId) : undefined;
@@ -341,10 +347,20 @@ function noteResult(n: NoteRecord, folderName?: string): SearchResult {
 export function loadSearchIndex(): Promise<SearchResult[]> {
   if (indexCache) return Promise.resolve(indexCache);
   if (indexPromise) return indexPromise;
+  const generation = indexGeneration;
   indexPromise = buildIndex().then((idx) => {
-    indexCache = idx;
-    indexPromise = null;
+    // A clear during the build (account switch, plugin disable,
+    // content change) retires this build: it must not repopulate the
+    // cache with rows authorised for the previous state, however
+    // late it resolves relative to the replacement build.
+    if (generation === indexGeneration) {
+      indexCache = idx;
+      indexPromise = null;
+    }
     return idx;
+  }, (error: unknown) => {
+    if (generation === indexGeneration) indexPromise = null;
+    throw error;
   });
   return indexPromise;
 }
@@ -354,6 +370,7 @@ export function loadSearchIndex(): Promise<SearchResult[]> {
  * re-reads the manifests.
  */
 export function clearSearchIndex(): void {
+  indexGeneration += 1;
   indexCache = null;
   indexPromise = null;
 }
