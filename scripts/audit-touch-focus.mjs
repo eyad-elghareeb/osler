@@ -27,9 +27,13 @@ const required = [
   ["coarse-pointer button halo", /button::after \{\s*content: "";\s*position: absolute;[^}]*width: max\(100%, 44px\);[^}]*height: max\(100%, 44px\);/],
   ["coarse-pointer field height", /@media \(pointer: coarse\) \{[\s\S]*?textarea \{\s*min-height: 44px;/],
   ["halo keeps positioned buttons positioned", /button:not\(\.fixed\):not\(\.absolute\):not\(\.sticky\) \{\s*position: relative;/],
-  // The calculator surface is the one exemption: its body artwork
-  // auto-focuses for keyboard entry and the outline framed it.
-  ["focus-visible fallback outline", /:focus-visible:not\(\[class\*="focus-visible:ring"\]\):not\(\[class\*="focus:ring"\]\):not\(\.osler-calculator-surface\) \{\s*outline: 2px solid var\(--ring\);/],
+  // The calculator surface is exempt: its body artwork auto-focuses
+  // for keyboard entry and the outline framed it. An explicit
+  // focus-visible:outline-none is also exempt (UX round 4): those
+  // surfaces carry their own indicator (stretched-link ::after ring,
+  // context-menu focus background, composite-field wrapper ring) and
+  // the fallback painted a second square frame over them.
+  ["focus-visible fallback outline", /:focus-visible:not\(\[class\*="focus-visible:ring"\]\):not\(\[class\*="focus:ring"\]\):not\(\[class\*="focus-visible:outline-none"\]\):not\(\.osler-calculator-surface\) \{\s*outline: 2px solid var\(--ring\);/],
 ];
 
 const failures = required.filter(([, re]) => !re.test(css)).map(([name]) => `globals.css lost the ${name} rule`);
