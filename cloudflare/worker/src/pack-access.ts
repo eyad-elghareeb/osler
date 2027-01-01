@@ -38,7 +38,7 @@
 import { verifyGuestToken, verifyMediaToken, guestTokenFromRequest, mediaTokenFromRequest, type GuestIdentity } from "./guest-credential";
 import { normalizeCohortId, normalizeSemesterId, scopeFromPath } from "./cohort-context";
 import { DEFAULT_COHORT, cohortClaimMatches, studentCohortAllowed } from "./tenant";
-import { billingSettings } from "./worker-plan";
+import { BillingConfigUnknownError, billingSettings, isBillingConfigKnown } from "./worker-plan";
 import { hasPaidPacks, isPaidPack, packIdFromContentPath, paidPackIds, readEntitlementsForUser, resolveAccess, type BillingSettings, type EntitlementRow } from "./entitlements";
 import { isStaffRole } from "./roles";
 
@@ -254,6 +254,18 @@ export interface PackAccess {
 
 const OPEN_ACCESS: PackAccess = { packId: null, paid: false, allowed: true };
 
+/** The billing snapshot a verdict judges against. A caller that passes
+ *  one asserts it is known (tests, a snapshot read with the config);
+ *  the cached snapshot is only usable once a config read has answered.
+ *  Unknown billing must never read as "nothing is sold" — that was the
+ *  cold-isolate fail-open — so the verdict refuses to answer and the
+ *  fetch handler turns it into a retryable 503. */
+function knownBilling(billing: BillingSettings | undefined): BillingSettings {
+  if (billing) return billing;
+  if (!isBillingConfigKnown()) throw new BillingConfigUnknownError();
+  return billingSettings();
+}
+
 
 /** Entitlement rows already read for THIS request, by reader scope.
  *
@@ -316,7 +328,7 @@ export async function packAccessFor(args: {
    *  the same request (see readEntitlementsForRequest). */
   request?: Request;
 }): Promise<PackAccess> {
-  const billing = args.billing ?? billingSettings();
+  const billing = knownBilling(args.billing);
   if (!hasPaidPacks(billing)) return OPEN_ACCESS;
   const packId = packIdFromContentPath(args.contentPath);
   const cohortId = args.scope?.cohortId ?? args.reader.cohort;
@@ -348,7 +360,7 @@ export async function blockedPacksFor(args: {
    *  same request (see readEntitlementsForRequest). */
   request?: Request;
 }): Promise<Set<string>> {
-  const billing = args.billing ?? billingSettings();
+  const billing = knownBilling(args.billing);
   if (!hasPaidPacks(billing)) return new Set();
   if (args.reader.kind === "staff") return new Set();
   const cohortPacks = paidPackIds(billing, args.scope?.cohortId ?? args.reader.cohort);
@@ -601,6 +613,34 @@ export function paidGuardBucket(
     request?: Request;
   },
 ): R2Bucket {
+  // Unknown billing: the guard cannot name the paid packs, so every
+  // content-files key reads as missing until a config read answers.
+  // Manifests/config beside them stay readable — the route gate in the
+  // fetch handler is what answers 503; this is the fail-safe for any
+  // caller that reaches the bucket without it.
+  if (!args.billing && !isBillingConfigKnown()) {
+    return new Proxy(bucket, {
+      get(target, prop, receiver) {
+        const value = Reflect.get(target, prop, receiver);
+        if (typeof value !== "function") return value;
+        if (prop === "get" || prop === "head") {
+          return async (key: string, ...rest: unknown[]) =>
+            typeof key === "string" && key.startsWith(CONTENT_FILES_PREFIX) ? null : value.call(target, key, ...rest);
+        }
+        if (prop === "list") {
+          return async (options: { prefix?: string } & Record<string, unknown> = {}) => {
+            const listed: any = await value.call(target, options);
+            return {
+              ...listed,
+              objects: (listed?.objects ?? []).filter((o: { key?: unknown }) => !String(o?.key ?? "").startsWith(CONTENT_FILES_PREFIX)),
+              delimitedPrefixes: (listed?.delimitedPrefixes ?? []).filter((prefix: unknown) => !String(prefix).startsWith(CONTENT_FILES_PREFIX)),
+            };
+          };
+        }
+        return value.bind(target);
+      },
+    });
+  }
   const billing = args.billing ?? billingSettings();
   if (!hasPaidPacks(billing)) return bucket;
   // Resolved at most once per request, and only if a paid key is actually

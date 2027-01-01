@@ -42,7 +42,8 @@
 
 import type { Env } from "./env";
 import { now, parseBooleanFlag } from "./core";
-import { workerOpBudget } from "./worker-plan";
+import { billingSettings, isBillingConfigKnown, workerOpBudget } from "./worker-plan";
+import { hasPaidPacks, isPaidPack } from "./entitlements";
 import { planLimits } from "./plan-limits";
 
 export interface PushSubscriptionRow {
@@ -475,16 +476,38 @@ export async function fanOut(
  *  pre-0076 database a batch-wide event still queues in the old
  *  shape, but a semester event queues nothing — falling back to a
  *  cohort-only row would fan it out to sibling semesters. */
+/**
+ * Stored as the body of a content/content-edit event whose pack must
+ * not be named to the cohort: pushCopy turns it into a generic
+ * localized sentence at fan-out. A paid pack's title and uid are the
+ * pack's contents in miniature (the manifest filter drops them for
+ * unentitled readers for the same reason), and a cohort-wide push
+ * reaches every student in the batch, entitled or not — so a paid
+ * pack announces generically, with no title and no uid navigate.
+ * Unknown billing, and a caller that cannot name the pack while the
+ * instance sells anything, genericize too: neither can prove the
+ * pack is free.
+ */
+export const GENERIC_PACK_DETAIL = "osler:generic-pack-update";
+
+function packMustStayGeneric(packId: string | null | undefined, cohortId: string | null | undefined): boolean {
+  if (!isBillingConfigKnown()) return true;
+  const billing = billingSettings();
+  if (!packId) return hasPaidPacks(billing);
+  return isPaidPack(billing, packId, cohortId);
+}
+
 export async function queueContentPublished(
   env: PushEnv,
-  event: { objectId: string; title: string; cohortId?: string | null; semesterId?: string | null },
+  event: { objectId: string; title: string; packId?: string | null; cohortId?: string | null; semesterId?: string | null },
 ): Promise<void> {
   if (!pushConfigured(env)) return;
   const day = new Date(now()).toISOString().slice(0, 10);
   const semesterId = event.semesterId?.trim() || null;
+  const generic = packMustStayGeneric(event.packId, event.cohortId);
   const binds = [
     `content:${event.objectId}:${day}`, "New content published",
-    event.title.slice(0, 160), event.cohortId ?? null,
+    generic ? GENERIC_PACK_DETAIL : event.title.slice(0, 160), event.cohortId ?? null,
   ];
   const queued = await env.DB.prepare(
     "INSERT OR IGNORE INTO push_events (event_key, kind, title, body, navigate, cohort_id, semester_id, created_at) VALUES (?, 'content', ?, ?, '/', ?, ?, ?)",
@@ -607,6 +630,16 @@ export async function dropExamsPublished(env: PushEnv, examIds: string[]): Promi
 }
 
 export function pushCopy(language: string | null | undefined, kind: "content" | "exam" | "review" | "test" | "ticket" | "content-edit", detail: string): { title: string; body: string } {
+  if (detail === GENERIC_PACK_DETAIL) {
+    if (language === "ar") {
+      return kind === "content-edit"
+        ? { title: "محتوى اتحدّث", body: "فيه تحديثات جديدة على المحتوى." }
+        : { title: "محتوى جديد اتنشر", body: "فيه محتوى جديد متاح دلوقتي." };
+    }
+    return kind === "content-edit"
+      ? { title: "Content updated", body: "Some content was updated." }
+      : { title: "New content published", body: "New content is now available." };
+  }
   if (language === "ar") {
     if (kind === "content") return { title: "محتوى جديد اتنشر", body: detail };
     if (kind === "exam") return { title: "امتحان جديد اتنشر", body: detail };
@@ -740,15 +773,18 @@ export async function queueTicketPush(
  *  twenty. Scoped to the pack's cohort/semester slice. */
 export async function queueContentEditPush(
   env: PushEnv,
-  event: { packUid: string; packTitle: string; cohortId?: string | null; semesterId?: string | null },
+  event: { packUid: string; packTitle: string; packId?: string | null; cohortId?: string | null; semesterId?: string | null },
 ): Promise<boolean> {
   const day = new Date(now()).toISOString().slice(0, 10);
+  const generic = packMustStayGeneric(event.packId, event.cohortId);
   return queuePushEvent(env, {
     key: `content-edit:${event.packUid}:${day}`,
     kind: "content-edit",
     title: "Content updated",
-    body: event.packTitle.slice(0, 160),
-    navigate: `/qbank/?uid=${encodeURIComponent(event.packUid)}`,
+    body: generic ? GENERIC_PACK_DETAIL : event.packTitle.slice(0, 160),
+    // The uid navigate is recipient-visible payload: a paid pack's
+    // correction lands on the home screen, naming nothing.
+    navigate: generic ? "/" : `/qbank/?uid=${encodeURIComponent(event.packUid)}`,
     cohortId: event.cohortId ?? null,
     semesterId: event.semesterId ?? null,
   });

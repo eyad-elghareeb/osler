@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { env } from "cloudflare:test";
 import {
   DEFAULT_PROTECTION,
@@ -13,8 +13,16 @@ import {
   isPaidPack,
   packAllowed,
   packIdFromContentPath,
+  __resetBillingWarningsForTests,
+  isPaidPack as isPaidPackCheck,
+  isValidPaidPackId,
+  lockedPackCandidates,
+  normalizePackId,
+  normalizePackScopeKey,
+  PAID_PACK_CATEGORIES,
   parseBillingSettings,
   parseGrant,
+  validateBillingSettings,
   protectionHeaderValue,
   readEntitlementsForUser,
   resolveAccess,
@@ -358,5 +366,104 @@ describe("the grant rows in the database", () => {
     // Another cohort's plan is not theirs.
     const otherCohort = await readEntitlementsForUser(env.DB, user, "a-different-cohort");
     expect(otherCohort.map((entry) => entry.item_key)).toEqual(["qbank/2026-cardio"]);
+  });
+});
+
+describe("strict paid pack ids", () => {
+  it("accepts exactly two segments with a known lowercase category, pack case exact", () => {
+    for (const ok of ["qbank/cardio", "qbank/2026-cardio", "qbank/Opthalmo", "flashcard/ecg", "library/paid-notes", "videos/intro_1", "pdf/atlas.v2"]) {
+      expect(isValidPaidPackId(ok), ok).toBe(true);
+      expect(normalizePackId(ok)).toBe(ok);
+    }
+  });
+
+  it("refuses segment-count, case, whitespace and spelling variants", () => {
+    for (const bad of [
+      "qbank", "qbank/cardio/sub", "QBank/cardio", "QBANK/cardio", " qbank/cardio", "qbank/cardio ",
+      "qbank /cardio", "qbank/ cardio", "qbank/my pack", "/qbank/cardio", "qbank/cardio/",
+      "qbank//cardio", "foo/cardio", "qbank/..", "qbank/.hidden", "qbank/cardio.", "qbank/cardio|2027",
+      "qbank/cardio%20", "", "  ", 42, null, undefined,
+    ]) {
+      expect(isValidPaidPackId(bad), JSON.stringify(bad)).toBe(false);
+      expect(normalizePackId(bad)).toBeNull();
+    }
+  });
+
+  it("price/protection keys are strict too", () => {
+    expect(normalizePackScopeKey("qbank/cardio")).toBe("qbank/cardio");
+    expect(normalizePackScopeKey("2027|qbank/cardio")).toBe("2027|qbank/cardio");
+    for (const bad of ["QBank/cardio", "2027|qbank", "2027|qbank/cardio/sub", "2027 |qbank/cardio", "2027| qbank/cardio"]) {
+      expect(normalizePackScopeKey(bad), bad).toBeNull();
+    }
+  });
+
+  it("the category list matches the content tree categories", async () => {
+    const { BACKFILL_CATEGORIES } = await import("../backfill-scope");
+    expect([...PAID_PACK_CATEGORIES]).toEqual([...BACKFILL_CATEGORIES]);
+  });
+
+  it("write-side validation refuses variants in plans, paid lists and price keys", () => {
+    for (const raw of [
+      { paidPacks: ["qbank"] },
+      { paidPacks: ["QBank/cardio"] },
+      { cohortPaidPacks: { "2027": ["qbank/cardio/sub"] } },
+      { plans: [{ id: "pro", packIds: [" qbank/cardio"] }] },
+      { packPrices: { "2027|qbank/cardio ": "2 USD" } },
+      { packProtection: { "foo/cardio": { blockCopy: true } } },
+    ]) {
+      expect(validateBillingSettings(raw).ok, JSON.stringify(raw)).toBe(false);
+    }
+    expect(validateBillingSettings({ paidPacks: ["qbank/Opthalmo"], plans: [{ id: "pro", packIds: ["qbank/cardio"] }] }).ok).toBe(true);
+  });
+
+  it("grants refuse variant pack ids instead of recording a lock on nothing", () => {
+    for (const packId of ["qbank", "QBank/cardio", " qbank/cardio", "qbank/cardio/sub"]) {
+      const parsed = parseGrant({ subjectType: "user", subjectId: "u1", kind: "pack", packId }, BILLING, NOW);
+      expect(parsed.ok, packId).toBe(false);
+      if (!parsed.ok) expect(parsed.error).toContain("exact category/pack id");
+    }
+    const ok = parseGrant({ subjectType: "user", subjectId: "u1", kind: "pack", packId: "qbank/2026-cardio" }, BILLING, NOW);
+    expect(ok.ok).toBe(true);
+  });
+});
+
+describe("already-stored invalid pack ids stay locked", () => {
+  beforeEach(() => __resetBillingWarningsForTests());
+
+  it("derives the pack an invalid entry named", () => {
+    expect(lockedPackCandidates(" qbank/cardio ")).toEqual(["qbank/cardio"]);
+    expect(lockedPackCandidates("QBank/Cardio")).toEqual(["qbank/Cardio", "qbank/cardio"]);
+    expect(lockedPackCandidates("qbank/cardio/sub")).toEqual(["qbank/cardio"]);
+    expect(lockedPackCandidates("cardio")).toContain("qbank/cardio");
+    expect(lockedPackCandidates("cardio")).toHaveLength(PAID_PACK_CATEGORIES.length);
+    expect(lockedPackCandidates(42)).toEqual([]);
+  });
+
+  it("the parser keeps invalid paid entries locked and warns once", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const parsed = parseBillingSettings({
+        paidPacks: ["QBank/Cardio", "library/notes/extra"],
+        cohortPaidPacks: { "2027": ["flashcard/ecg "] },
+        packPrices: { "2027|QBank/Cardio": "2 USD" },
+        packProtection: { "QBank/cardio": { blockCopy: false } },
+        plans: [{ id: "pro", packIds: ["qbank/cardio", "QBank/secret"] }],
+      });
+      // The pack the operator meant to sell is locked under both spellings.
+      expect(isPaidPackCheck(parsed, "qbank/cardio")).toBe(true);
+      expect(isPaidPackCheck(parsed, "qbank/Cardio")).toBe(true);
+      expect(isPaidPackCheck(parsed, "library/notes")).toBe(true);
+      expect(isPaidPackCheck(parsed, "flashcard/ecg", "2027")).toBe(true);
+      expect(parsed.packPrices["2027|qbank/cardio"]).toBe("2 USD");
+      expect(parsed.packProtection["qbank/cardio"]?.blockCopy).toBe(false);
+      // A plan bundle never widens: the invalid bundled id drops.
+      expect(parsed.plans[0].packIds).toEqual(["qbank/cardio"]);
+      expect(warn.mock.calls.length).toBeGreaterThan(0);
+      const calls = warn.mock.calls.length;
+      parseBillingSettings({ paidPacks: ["QBank/Cardio"] });
+      expect(warn.mock.calls.length).toBe(calls);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

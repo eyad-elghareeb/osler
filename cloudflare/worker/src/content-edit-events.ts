@@ -324,6 +324,9 @@ export async function recordContentEditEvent(
   input: {
     packUid: string;
     packTitle: string;
+    /** The pack id (`category/pack`) for the push paid check; absent
+     *  genericizes the push whenever the instance sells anything. */
+    packId?: string | null;
     category: string;
     contentVersion: string;
     edits: QuestionEdit[];
@@ -362,6 +365,7 @@ export async function recordContentEditEvent(
     await queueContentEditPush(env, {
       packUid: input.packUid,
       packTitle: input.packTitle,
+      packId: input.packId ?? null,
       cohortId: editCohort(env),
       semesterId: editSemester(env),
     }).catch(() => {});

@@ -179,12 +179,114 @@ function finiteNumber(value: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** A pack id is a content path prefix: `<category>/<pack>`. Both segments are
- *  compared exactly, so `qbank/a` never matches `qbank/ab`. */
+/**
+ * The categories a paid pack can live under — the content-files tree's
+ * categories (backfill-scope's BACKFILL_CATEGORIES; a test pins the two
+ * lists together so they cannot drift). The category segment is
+ * canonical lowercase, so `QBank/cardio` is a case variant that would
+ * never match the pack it names and must be refused at write time
+ * rather than stored as a lock on nothing.
+ */
+export const PAID_PACK_CATEGORIES = ["qbank", "flashcard", "osce", "library", "pdf", "videos"] as const;
+
+const PACK_SEGMENT = /^[\p{L}\p{N}][\p{L}\p{N}._-]*$/u;
+
+/**
+ * A paid pack id, strictly: exactly two segments, `<category>/<pack>`,
+ * written exactly as the content path spells it. Both segments are
+ * compared exactly, so `qbank/a` never matches `qbank/ab`.
+ *
+ * This used to trim, strip slashes and accept any segment count, so
+ * `qbank`, `qbank/cardio/sub`, `QBank/cardio` and `qbank / cardio`
+ * all stored happily and locked nothing — the pack an admin meant to
+ * sell stayed free, silently. Now every door (billing config, plan
+ * packIds, price/protection keys, grants, the admin pack toggle, MCP
+ * set_paid_pack, a bank's paidPackId) refuses anything that is not
+ * exactly this shape: no leading/trailing/inner whitespace, no case
+ * variant of the category, no extra or missing segment, no traversal
+ * or URL-encoding spelling. The pack segment keeps its exact case —
+ * real folders are spelled `qbank/Opthalmo` — because the id must
+ * match the path byte for byte; a differently-cased pack segment is
+ * a different (nonexistent) pack, which is why the admin UI and MCP
+ * callers must name the pack as published.
+ */
+export function isValidPaidPackId(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > MAX_PACK_ID) return false;
+  if (value.trim() !== value || /\s/.test(value)) return false;
+  const segments = value.split("/");
+  if (segments.length !== 2) return false;
+  const [category, pack] = segments;
+  if (!(PAID_PACK_CATEGORIES as readonly string[]).includes(category)) return false;
+  return PACK_SEGMENT.test(pack) && !pack.includes("..") && !pack.endsWith(".");
+}
+
+/** The strict pack id, or null. Kept under its old name for its many
+ *  callers; it no longer normalizes — a variant is refused, never
+ *  rewritten into a lock on a pack the writer did not name. */
 export function normalizePackId(value: unknown): string | null {
-  const raw = text(value, MAX_PACK_ID).replace(/^\/+/, "").replace(/\/+$/, "");
-  if (!raw || raw.includes("..") || raw.includes("\\") || raw.includes("//")) return null;
-  return raw;
+  return isValidPaidPackId(value) ? value : null;
+}
+
+/** Invalid stored pack ids already warned about in this isolate, so a
+ *  hand-edited config does not spam the log on every parse. */
+const warnedInvalidPackIds = new Set<string>();
+
+export function __resetBillingWarningsForTests(): void {
+  warnedInvalidPackIds.clear();
+}
+
+function warnInvalidPackId(where: string, entry: unknown, kept: string[]): void {
+  const key = `${where}:${JSON.stringify(entry)}`;
+  if (warnedInvalidPackIds.has(key)) return;
+  if (warnedInvalidPackIds.size > 100) warnedInvalidPackIds.clear();
+  warnedInvalidPackIds.add(key);
+  console.warn(
+    `[billing] invalid paid pack id in ${where}: ${JSON.stringify(entry)} — ` +
+    (kept.length
+      ? `kept locked as ${kept.join(", ")}; fix the config to the exact category/pack id`
+      : "dropped; fix the config to the exact category/pack id"),
+  );
+}
+
+/**
+ * What an already-stored invalid paid-pack entry keeps locked.
+ *
+ * Refusing new invalid ids at the write doors does nothing for a
+ * config stored before the strict validator: dropping the entry in
+ * the parser would open the pack the operator meant to sell, which
+ * is the fail-open this fixes. So the parser derives the pack(s) the
+ * entry plausibly named and keeps those locked, warning once:
+ * trim/slash/extra-segment spellings collapse to their first two
+ * segments, a case-variant category lowercases, a case-variant pack
+ * locks both spellings, and an entry that names no known category
+ * (one segment, or a typo'd category) locks that pack name in every
+ * category — over-locking a namesake is visible and fixable, a
+ * silently free paid pack is neither. Plan packIds do NOT use this:
+ * widening a grant is the fail-open direction, so an invalid bundled
+ * id is dropped with the same warning.
+ */
+export function lockedPackCandidates(entry: unknown): string[] {
+  if (isValidPaidPackId(entry)) return [entry];
+  if (typeof entry !== "string") return [];
+  const trimmed = entry.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+  if (!trimmed) return [];
+  const segments = trimmed.split("/").map((segment) => segment.trim()).filter(Boolean);
+  if (!segments.length) return [];
+  const out = new Set<string>();
+  if (segments.length >= 2) {
+    const category = segments[0].toLowerCase();
+    const pack = segments[1];
+    if ((PAID_PACK_CATEGORIES as readonly string[]).includes(category)) {
+      out.add(`${category}/${pack}`);
+      out.add(`${category}/${pack.toLowerCase()}`);
+      return [...out];
+    }
+    // Unknown/typo'd category: the pack name is the only usable half.
+    for (const known of PAID_PACK_CATEGORIES) out.add(`${known}/${segments[1]}`);
+    return [...out];
+  }
+  for (const known of PAID_PACK_CATEGORIES) out.add(`${known}/${segments[0]}`);
+  return [...out];
 }
 
 /** A packPrices/packProtection key: `packId` or `cohortId|packId`, kept
@@ -200,13 +302,27 @@ export function normalizePackScopeKey(value: unknown): string | null {
   return normalizePackId(pack) === pack ? value : null;
 }
 
+/** The scope keys an already-stored invalid price/protection key keeps
+ *  applying to: the same keep-locked derivation as the paid lists, so
+ *  a variant key does not silently un-price or un-protect its pack.
+ *  A malformed cohort half has no derivable scope and drops. */
+function lockedPackScopeKeys(key: string): string[] {
+  const bar = key.indexOf("|");
+  if (bar === -1) return lockedPackCandidates(key);
+  const cohort = key.slice(0, bar).trim().toLowerCase();
+  if (!cohort || cohort.length > 80 || /[\s|/\\]/.test(cohort)) return [];
+  return lockedPackCandidates(key.slice(bar + 1)).map((packId) => `${cohort}|${packId}`);
+}
+
 /**
  * Read `worker.billing` out of the instance config.
  *
- * Every failure is a fallback to "nothing is for sale", never a throw: a
- * malformed plan must not take the Worker down, and the safe direction for a
- * mistake in a payment config is to sell nothing rather than to give away
- * everything. The same rule invite mode and the cohort map follow.
+ * Never a throw: a malformed plan must not take the Worker down. The
+ * safe direction differs by field, though — an invalid plan bundle id
+ * drops (granting a guessed pack would give content away), while an
+ * invalid paid-pack entry keeps its pack locked via
+ * lockedPackCandidates (dropping it would give the pack away). Both
+ * warn once per isolate so the stored config gets fixed.
  */
 export function parseBillingSettings(raw: unknown): BillingSettings {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return EMPTY_BILLING;
@@ -237,7 +353,11 @@ export function parseBillingSettings(raw: unknown): BillingSettings {
         voiceRaw !== null && voiceRaw > 0 ? Math.min(Math.floor(voiceRaw), MAX_VOICE_MINUTES_PER_DAY) : undefined;
       const storage = finiteNumber(plan.storageBytes);
       const packIds = Array.isArray(plan.packIds)
-        ? plan.packIds.map(normalizePackId).filter((value): value is string => value !== null).slice(0, MAX_PAID_PACKS)
+        ? [...new Set(plan.packIds.flatMap((entry) => {
+            const packId = normalizePackId(entry);
+            if (!packId) warnInvalidPackId(`worker.billing.plans.${id}.packIds`, entry, []);
+            return packId ? [packId] : [];
+          }))].slice(0, MAX_PAID_PACKS)
         : undefined;
       plans.push({
         id,
@@ -254,8 +374,9 @@ export function parseBillingSettings(raw: unknown): BillingSettings {
   const paidPacks: string[] = [];
   if (Array.isArray(source.paidPacks)) {
     for (const entry of source.paidPacks.slice(0, MAX_PAID_PACKS)) {
-      const id = normalizePackId(entry);
-      if (id && !paidPacks.includes(id)) paidPacks.push(id);
+      const kept = lockedPackCandidates(entry);
+      if (!isValidPaidPackId(entry)) warnInvalidPackId("worker.billing.paidPacks", entry, kept);
+      for (const id of kept) if (!paidPacks.includes(id)) paidPacks.push(id);
     }
   }
   const extra = source as Record<string, unknown>;
@@ -264,7 +385,11 @@ export function parseBillingSettings(raw: unknown): BillingSettings {
     for (const [cohortId, list] of Object.entries(extra.cohortPaidPacks as Record<string, unknown>).slice(0, MAX_COHORT_PAID)) {
       const cohort = text(cohortId, 80).toLowerCase();
       if (!cohort || cohort.includes("|") || !Array.isArray(list)) continue;
-      const packs = [...new Set(list.slice(0, MAX_PAID_PACKS).map(normalizePackId).filter((v): v is string => v !== null))];
+      const packs = [...new Set(list.slice(0, MAX_PAID_PACKS).flatMap((entry) => {
+        const kept = lockedPackCandidates(entry);
+        if (!isValidPaidPackId(entry)) warnInvalidPackId(`worker.billing.cohortPaidPacks.${cohort}`, entry, kept);
+        return kept;
+      }))];
       if (packs.length) cohortPaidPacks[cohort] = packs;
     }
   }
@@ -272,13 +397,24 @@ export function parseBillingSettings(raw: unknown): BillingSettings {
   if (extra.packPrices && typeof extra.packPrices === "object" && !Array.isArray(extra.packPrices)) {
     for (const [key, value] of Object.entries(extra.packPrices as Record<string, unknown>).slice(0, MAX_PACK_META)) {
       const label = text(value, MAX_PRICE_LABEL);
-      if (label && normalizePackScopeKey(key)) packPrices[key] = label;
+      if (!label) continue;
+      if (normalizePackScopeKey(key)) packPrices[key] = label;
+      else {
+        const kept = lockedPackScopeKeys(key);
+        warnInvalidPackId("worker.billing.packPrices", key, kept);
+        for (const keptKey of kept) packPrices[keptKey] ??= label;
+      }
     }
   }
   const packProtection: Record<string, ProtectionSettings> = {};
   if (extra.packProtection && typeof extra.packProtection === "object" && !Array.isArray(extra.packProtection)) {
     for (const [key, value] of Object.entries(extra.packProtection as Record<string, unknown>).slice(0, MAX_PACK_META)) {
       if (normalizePackScopeKey(key)) packProtection[key] = parseProtection(value);
+      else {
+        const kept = lockedPackScopeKeys(key);
+        warnInvalidPackId("worker.billing.packProtection", key, kept);
+        for (const keptKey of kept) packProtection[keptKey] ??= parseProtection(value);
+      }
     }
   }
   return {
@@ -341,7 +477,7 @@ export function validateBillingSettings(raw: unknown): { ok: true } | { ok: fals
     for (const entry of value) {
       const id = normalizePackId(entry);
       if (!id || id !== entry) {
-        errors.push(`${where}: ${JSON.stringify(entry)} is not a category/pack id the reader keeps as written`);
+        errors.push(`${where}: ${JSON.stringify(entry)} is not an exact category/pack id (exactly two segments, a known lowercase category, no whitespace or case variant)`);
       } else if (seen.has(id)) {
         errors.push(`${where}: "${id}" is listed twice`);
       }
@@ -747,7 +883,12 @@ export function parseGrant(body: unknown, billing: BillingSettings, nowMs: numbe
     return { ok: false, error: `${kind === "plan" ? "planId" : "packId"} must be at most ${itemMax} characters` };
   }
   const itemKey = kind === "plan" ? text(raw.planId, MAX_PLAN_ID).toLowerCase() : normalizePackId(raw.packId) ?? "";
-  if (!itemKey) return { ok: false, error: kind === "plan" ? "planId is required" : "packId is required" };
+  if (!itemKey) {
+    if (kind === "pack" && typeof raw.packId === "string" && raw.packId.trim()) {
+      return { ok: false, error: "packId must be an exact category/pack id (exactly two segments, a known lowercase category, no whitespace or case variant)" };
+    }
+    return { ok: false, error: kind === "plan" ? "planId is required" : "packId is required" };
+  }
   if (kind === "plan" && !billing.plans.some((plan) => plan.id === itemKey)) return { ok: false, error: "Unknown plan" };
   let expiresAt: number | null = null;
   // Absent/null is the one spelling of "never expires". A present value

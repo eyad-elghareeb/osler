@@ -3,6 +3,7 @@ import { env } from "cloudflare:test";
 import { APKG_EXPIRY_MS, buildApkgExport, cleanupExpiredApkgExports } from "../apkg/builder";
 import { buildApkg } from "../apkg/collection";
 import { crc32 } from "../apkg/zip-writer";
+import { invalidateWorkerPlan } from "../worker-plan";
 
 // The .apkg builder end to end on real D1/R2 (miniflare): queue row in,
 // Anki package out, with the owner-approved limits (5,000 cards, 50MB media,
@@ -230,5 +231,106 @@ describe("apkg collection writer", () => {
 
   it("crc32 matches the ZIP check value", () => {
     expect(crc32(new TextEncoder().encode("123456789"))).toBe(0xcbf43926);
+  });
+});
+
+describe("apkg cross-pack paid media", () => {
+  async function seedPaidCrossPack(entitled: boolean) {
+    const manifest = {
+      type: "flashcard",
+      items: [
+        {
+          uid: "flashcard-cardio", title: "Cardiology", path: "cardio/", files: [],
+          items: [{
+            uid: "flashcard-cardio-ecg", title: "ECG Basics", path: "cardio/ecg/",
+            files: ["cards.json"], items: [], itemCount: 1, tags: [],
+          }],
+        },
+        {
+          uid: "flashcard-paidpack", title: "Paid Pack", path: "paidpack/", files: [],
+          items: [{
+            uid: "flashcard-paidpack-deck", title: "Paid Deck", path: "paidpack/deck/",
+            files: ["cards.json"], items: [], itemCount: 1, tags: [],
+          }],
+        },
+      ],
+    };
+    await bucket().put("tenants/default/content-manifests/flashcard/manifest.json", JSON.stringify(manifest));
+    // The free card reaches for the paid pack's image both ways an
+    // authored ref can: relative traversal and absolute path.
+    await bucket().put("tenants/default/content-files/flashcard/cardio/ecg/cards.json", JSON.stringify({
+      cards: [{
+        id: "f1", front: "Free front", back: "Free back",
+        image: { src: "../../paidpack/deck/images/secret.png" },
+        backImage: [{ src: "flashcard/paidpack/deck/images/secret.png" }, { src: "trace.png" }],
+      }],
+    }));
+    // The paid card legitimately references the free pack's image.
+    await bucket().put("tenants/default/content-files/flashcard/paidpack/deck/cards.json", JSON.stringify({
+      cards: [{
+        id: "p1", front: "Paid front", back: "Paid back",
+        image: { src: "secret.png" },
+        backImage: [{ src: "../../cardio/ecg/images/trace.png" }],
+      }],
+    }));
+    await bucket().put("tenants/default/content-files/flashcard/paidpack/deck/images/secret.png", new Uint8Array([1, 2, 3]));
+    await bucket().put("_osler.config.json", JSON.stringify({
+      worker: { billing: { cohortPaidPacks: { default: ["flashcard/paidpack"] } } },
+    }));
+    await db().prepare("DROP TABLE IF EXISTS entitlements").run();
+    await db().prepare(`CREATE TABLE entitlements (
+      id TEXT PRIMARY KEY, subject_type TEXT, subject_id TEXT, kind TEXT, item_key TEXT,
+      cohort_id TEXT, semester_id TEXT, granted_at INTEGER, expires_at INTEGER, revoked_at INTEGER)`).run();
+    if (entitled) {
+      await db().prepare(
+        "INSERT INTO entitlements (id, subject_type, subject_id, kind, item_key, cohort_id, granted_at) VALUES ('e1', 'user', 'student-1', 'pack', 'flashcard/paidpack', 'default', ?)",
+      ).bind(NOW).run();
+    }
+    invalidateWorkerPlan();
+  }
+
+  async function cleanupPaid() {
+    invalidateWorkerPlan();
+    await bucket().delete("_osler.config.json").catch(() => {});
+  }
+
+  it("an unentitled student's free card cannot bundle paid-pack media", async () => {
+    await seedPaidCrossPack(false);
+    try {
+      await queueExport("exp-cross-free", "all", null);
+      await buildApkgExport(env as any, "exp-cross-free", NOW);
+      const row = await exportRow("exp-cross-free");
+      expect(row.status).toBe("ready");
+      expect(row.media_count).toBe(1); // trace.png only, never secret.png
+      expect(JSON.parse(row.source_packs)).toEqual(["flashcard/cardio"]);
+      const object = await bucket().get(`tenants/default/${row.r2_key}`);
+      const entries = zipEntries(new Uint8Array(await object!.arrayBuffer()));
+      expect(JSON.parse(new TextDecoder().decode(entries.get("media")))).toEqual({ 0: "trace.png" });
+      expect(new TextDecoder().decode(entries.get("collection.anki2"))).not.toContain("secret.png");
+    } finally {
+      await cleanupPaid();
+    }
+  });
+
+  it("entitled: paid media bundles for the paid card, owner packs recorded, free card still cannot render it", async () => {
+    await seedPaidCrossPack(true);
+    try {
+      await queueExport("exp-cross-paid", "all", null);
+      await buildApkgExport(env as any, "exp-cross-paid", NOW);
+      const row = await exportRow("exp-cross-paid");
+      expect(row.status).toBe("ready");
+      expect(row.media_count).toBe(2); // secret.png + trace.png, each once
+      expect(JSON.parse(row.source_packs).sort()).toEqual(["flashcard/cardio", "flashcard/paidpack"]);
+      const object = await bucket().get(`tenants/default/${row.r2_key}`);
+      const entries = zipEntries(new Uint8Array(await object!.arrayBuffer()));
+      const names = Object.values(JSON.parse(new TextDecoder().decode(entries.get("media")))).sort();
+      expect(names).toEqual(["secret.png", "trace.png"]);
+      // The free card's fields name trace.png only: secret.png renders
+      // once, on the paid card that owns it.
+      const collection = new TextDecoder().decode(entries.get("collection.anki2"));
+      expect(collection.split("secret.png").length - 1).toBe(1);
+    } finally {
+      await cleanupPaid();
+    }
   });
 });

@@ -152,7 +152,10 @@ authority. Anything else is an answer-key API, sold or not.
 | A plan deleted while grants exist | A grant names a plan id; a plan that is no longer configured grants nothing, so terms can never outlive the config |
 | A guest credential reaching a paid pack | Guests hold no grants; they get `pack_needs_account` and a sign-in prompt |
 | Staff locked out of their own paid content | `admin` and `content_admin` read across packs, as they already read across cohorts |
-| A malformed billing config | Parsing falls back to "nothing is for sale", never to "everything is free" |
+| A malformed billing config | An invalid plan bundle id drops (granting a guessed pack would give content away); an invalid paid-pack entry keeps its pack locked under the id it plausibly named and warns, so a typo never opens the pack it meant to sell. New invalid ids are refused at every write door: a pack id is exactly `category/pack`, a known lowercase category, no whitespace or case variant |
+| The config cannot be read on a cold isolate | Billing is *unknown*, not empty: nothing is cached as "nothing is sold", and the content/search/manifest/bank/Anki/export/MCP doors answer a retryable 503 (`billing_config_unavailable`) until a read answers. A missing config document is a fresh instance that genuinely sells nothing and serves normally; a later read failure keeps the last known billing |
+| A free card referencing paid media in an .apkg export | The builder applies the same media-owner rule as the Anki door: cross-pack media needs a published owner pack the student may open, paid media never rides on a free card, and every bundled media owner pack is recorded in `source_packs` for the download re-check |
+| A paid pack announced by push | Cohort push announces a paid pack generically — no pack title in the body, no uid in the navigate — because the cohort audience includes students without a grant. Unknown billing genericizes too |
 
 ## The manual grant is a money path
 

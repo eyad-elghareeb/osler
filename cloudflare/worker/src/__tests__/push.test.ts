@@ -76,7 +76,11 @@ describe("sendPush", () => {
   });
 });
 
-import { dropExamPublished, eventPushCopy, fanOut, pushCopy, queueAnnouncementPush, queueContentEditPush, queueExamPublished, queueTicketPush, runPushCron, syncExamPublished } from "../push";
+import { GENERIC_PACK_DETAIL, dropExamPublished, eventPushCopy, fanOut, pushCopy, queueAnnouncementPush, queueContentEditPush, queueContentPublished, queueExamPublished, queueTicketPush, runPushCron, syncExamPublished } from "../push";
+import { __setWorkerPlanForTests, invalidateWorkerPlan } from "../worker-plan";
+import { EMPTY_BILLING, parseBillingSettings } from "../entitlements";
+import { ACCESS_OPEN } from "../access";
+import { EMPTY_COHORTS } from "../tenant";
 import examsSource from "../exams.ts?raw";
 import cronSource from "../cron.ts?raw";
 
@@ -730,4 +734,77 @@ describe("runPushCron fan-out pagination and resume", () => {
     expect(pushStatements).toBe(0);
     expect(totalStatements).toBe(3);
   }, 30_000);
+});
+
+describe("paid pack push never names the pack", () => {
+  const paidBilling = parseBillingSettings({ cohortPaidPacks: { "batch-10": ["qbank/secret-pack"] } });
+  const setBilling = (billing = paidBilling) =>
+    __setWorkerPlanForTests(false, 0, ACCESS_OPEN, EMPTY_COHORTS, new Set(), null, billing);
+
+  it("a paid pack publish announces generically, no title", async () => {
+    setBilling();
+    const { db, calls } = fakeDb();
+    await queueContentPublished({ DB: db, ...configured } as never, {
+      objectId: "obj-1", title: "Secret Pack Title", packId: "qbank/secret-pack", cohortId: "batch-10",
+    });
+    expect(calls[0].binds[2]).toBe(GENERIC_PACK_DETAIL);
+    expect(JSON.stringify(calls[0].binds)).not.toContain("Secret Pack Title");
+    expect(eventPushCopy({ kind: "content", title: "x", body: GENERIC_PACK_DETAIL }, "en"))
+      .toEqual({ title: "New content published", body: "New content is now available." });
+    expect(eventPushCopy({ kind: "content", title: "x", body: GENERIC_PACK_DETAIL }, "ar").body)
+      .not.toContain("Secret");
+  });
+
+  it("a paid pack correction carries neither title nor uid navigate", async () => {
+    setBilling();
+    const { db, calls } = fakeDb();
+    await queueContentEditPush({ DB: db, ...configured } as never, {
+      packUid: "secret-uid", packTitle: "Secret Pack Title", packId: "qbank/secret-pack", cohortId: "batch-10",
+    });
+    expect(calls[0].binds[3]).toBe(GENERIC_PACK_DETAIL);
+    expect(calls[0].binds[4]).toBe("/");
+    expect(String(calls[0].binds[3])).not.toContain("Secret");
+    expect(String(calls[0].binds[4])).not.toContain("secret-uid");
+  });
+
+  it("a free pack keeps its title and deep link", async () => {
+    setBilling();
+    const { db, calls } = fakeDb();
+    await queueContentPublished({ DB: db, ...configured } as never, {
+      objectId: "obj-2", title: "Free Pack", packId: "qbank/free-pack", cohortId: "batch-10",
+    });
+    expect(calls[0].binds[2]).toBe("Free Pack");
+    const edit = fakeDb();
+    await queueContentEditPush({ DB: edit.db, ...configured } as never, {
+      packUid: "free-uid", packTitle: "Free Pack", packId: "qbank/free-pack", cohortId: "batch-10",
+    });
+    expect(edit.calls[0].binds[3]).toBe("Free Pack");
+    expect(edit.calls[0].binds[4]).toBe("/qbank/?uid=free-uid");
+  });
+
+  it("unknown billing and an unidentified pack while anything is sold genericize", async () => {
+    invalidateWorkerPlan();
+    const unknown = fakeDb();
+    await queueContentPublished({ DB: unknown.db, ...configured } as never, {
+      objectId: "obj-3", title: "Maybe Paid", packId: "qbank/free-pack", cohortId: "batch-10",
+    });
+    expect(unknown.calls[0].binds[2]).toBe(GENERIC_PACK_DETAIL);
+
+    setBilling();
+    const unidentified = fakeDb();
+    await queueContentEditPush({ DB: unidentified.db, ...configured } as never, {
+      packUid: "some-uid", packTitle: "Some Pack", cohortId: "batch-10",
+    });
+    expect(unidentified.calls[0].binds[3]).toBe(GENERIC_PACK_DETAIL);
+    expect(unidentified.calls[0].binds[4]).toBe("/");
+
+    // Nothing sold anywhere: an unidentified pack is provably free.
+    setBilling(EMPTY_BILLING);
+    const open = fakeDb();
+    await queueContentPublished({ DB: open.db, ...configured } as never, {
+      objectId: "obj-4", title: "Open Pack", cohortId: "batch-10",
+    });
+    expect(open.calls[0].binds[2]).toBe("Open Pack");
+    invalidateWorkerPlan();
+  });
 });

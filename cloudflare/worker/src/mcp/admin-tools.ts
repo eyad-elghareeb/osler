@@ -32,7 +32,7 @@ import { actorScopeBoundTo, confinePairsToNamed, grantView, GRANT_TARGET_NOT_MEM
 import { parseCreateSemester, readCohortRegistry } from "../cohort-admin";
 import { readAdminUserSessionsAndContent, readMcpUserPage } from "../admin-reads";
 import { MAX_PRICE_LABEL, grantEntitlement, listEntitlements, normalizePackId, packPriceLabel, packScopeKey, paidPackIds, parseBillingSettings, parseGrant, parseProtection, protectionForPack, revokeEntitlement } from "../entitlements";
-import { billingSettings, invalidateWorkerPlan } from "../worker-plan";
+import { billingSettings, invalidateWorkerPlan, isBillingConfigKnown } from "../worker-plan";
 import { invalidateWorkerConfigCache, mutateWorkerConfig, resetCacheFlags } from "../caching";
 
 const str = (description: string) => ({ type: "string", description });
@@ -1108,6 +1108,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
       refuseOutsideNamedWorkspace(ctx, cohortId, "That cohort");
       const actor = await requireBatchAdmin(ctx);
       if (!actor.isInstance && !actor.canManageBatch(cohortId)) throw new ToolError("That cohort is outside your batches.");
+      if (!isBillingConfigKnown()) throw new ToolError("Billing configuration is unavailable; retry shortly.");
       const billing = billingSettings();
       return {
         cohortId,
@@ -1149,7 +1150,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
       refuseNulls(args, ["cohortId", "packId", "paid", "priceLabel", "protection"]);
       const cohortId = exactId(args, "cohortId").toLowerCase();
       const packId = normalizePackId(args?.packId);
-      if (!packId || packId !== args?.packId) throw new ToolError("packId must be a category/pack id.");
+      if (!packId || packId !== args?.packId) throw new ToolError("packId must be an exact category/pack id (exactly two segments, a known lowercase category, no whitespace or case variant).");
       if (typeof args?.paid !== "boolean") throw new ToolError("paid must be true or false.");
       if (args?.priceLabel !== undefined && (typeof args.priceLabel !== "string" || args.priceLabel.trim().length > MAX_PRICE_LABEL)) {
         throw new ToolError(`priceLabel must be a string of at most ${MAX_PRICE_LABEL} characters.`);
@@ -1219,6 +1220,7 @@ export const ADMIN_TOOLS: ToolDef[] = [
       const body = { ...(args ?? {}) };
       if (body.cohortId === undefined && named) body.cohortId = named;
       if (body.semesterId === undefined && namedWorkspaceSemester(ctx)) body.semesterId = namedWorkspaceSemester(ctx);
+      if (!isBillingConfigKnown()) throw new ToolError("Billing configuration is unavailable; retry shortly.");
       const parsed = parseGrant(body, billingSettings(), Date.now());
       if (!parsed.ok) throw new ToolError(parsed.error);
       const grant = parsed.value;

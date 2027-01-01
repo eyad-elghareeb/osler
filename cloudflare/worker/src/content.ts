@@ -20,6 +20,7 @@ import { diffPublishedBodies, recordContentEditEvent } from "./content-edit-even
 import { AssetCopyResult, copyPackAssets, withMissingReferences } from "./pack-assets";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex } from "./publish-guard";
 import { queueContentPublished } from "./push";
+import { packIdFromContentPath } from "./entitlements";
 import { CATEGORY_TYPE_MAP, ROUNDTRIP_ASSET_FILE_BYTES, ROUNDTRIP_MAX_ASSETS, assertImportAssetShape, assertNoSilentMove, folderNodeTitle, guessImageContentType, isArticleMetaFileName, resolvePublishDestination } from "./r2-keys";
 import { MAX_REALTIME_POKE_FANOUT } from "./realtime-hub";
 import { resyncFromManifest, syncPublishedState } from "./search-index";
@@ -402,6 +403,7 @@ export async function hybridPublish(env: Env, obj: any, body: string, targetPath
           await recordContentEditEvent(env, {
             packUid: leaf?.uid ?? buildUid(CATEGORY_TYPE_MAP[category] ?? obj.content_type, fp ? fp.split("/") : []),
             packTitle: leaf?.title ?? String(obj.title ?? ""),
+            packId: packIdFromContentPath(fp ? `${category}/${fp}` : category),
             category,
             contentVersion: version,
             edits,
@@ -585,7 +587,7 @@ export async function publishContentObject(env: Env, objectId: string, reviewerI
   // semester pack announces to that semester only, a batch-wide pack
   // (semester NULL) to the whole batch. The row is the authority —
   // env.SEMESTER is only the workspace the publisher was standing in.
-  if (obj.status !== "published" && !opts?.silent) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), cohortId: typeof obj.cohort_id === "string" && obj.cohort_id ? obj.cohort_id : cohortOf(env), semesterId: obj.semester_id ?? null });
+  if (obj.status !== "published" && !opts?.silent) await queueContentPublished(env, { objectId, title: String(obj.title || "New content"), packId: packIdFromContentPath(pub.publishedKey.replace(/^content-files\//, "")), cohortId: typeof obj.cohort_id === "string" && obj.cohort_id ? obj.cohort_id : cohortOf(env), semesterId: obj.semester_id ?? null });
   return { ok: true, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsCopied: pub.assets.written.length, assetsFailed: pub.assets.failed.length, assetsTruncated: pub.assets.truncated, assetsSkipped: pub.assets.skipped.length, assetsFailedKeys: pub.assets.failed.map((f) => f.key) };
 }
 

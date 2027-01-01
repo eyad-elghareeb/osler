@@ -184,10 +184,33 @@ export function clearWorkerConfigMemo(): void {
  *  isolate could otherwise bake a just-cleared icon back into the manifest
  *  for as long as that manifest lives, long past the memo TTL. Pair it with
  *  `useKv: false`: a stale KV snapshot must not revert the write either. */
+/**
+ * A config read that keeps "there is no config" apart from "the config
+ * could not be read". The distinction is a security boundary for the
+ * billing section: a missing document is a fresh instance that sells
+ * nothing, while an unreadable/corrupt one may name paid packs this
+ * isolate cannot see — treating the second as the first opened every
+ * paid pack on a cold isolate for the plan-cache TTL. `unknown` also
+ * covers a stored document that is not a JSON object and a missing
+ * CONTENT binding (nothing can prove what the instance sells).
+ */
+export type WorkerConfigRead<T> =
+  | { status: "ok"; config: T }
+  | { status: "missing" }
+  | { status: "unknown" };
+
 export async function readWorkerConfig<T = Record<string, unknown>>(
   env: CacheEnv,
   opts: { useKv?: boolean; fresh?: boolean } = {},
 ): Promise<T | null> {
+  const read = await readWorkerConfigDetailed<T>(env, opts);
+  return read.status === "ok" ? read.config : null;
+}
+
+export async function readWorkerConfigDetailed<T = Record<string, unknown>>(
+  env: CacheEnv,
+  opts: { useKv?: boolean; fresh?: boolean } = {},
+): Promise<WorkerConfigRead<T>> {
   // `useKv` is read directly from the fetched document by getCacheFlags (which
   // calls this with useKv:false) to avoid a self-referential flag lookup.
   const kv = opts.useKv === false ? undefined : env.CONFIG_CACHE;
@@ -197,18 +220,18 @@ export async function readWorkerConfig<T = Record<string, unknown>>(
   // fragments the memo, never mixes documents.
   const scope = memoScopeId(env, false);
   const memoKey = (slot: "kv" | "r2") => `${scope}|config:${slot}`;
-  const memoised = (slot: "kv" | "r2"): T | null | undefined => {
+  const memoised = (slot: "kv" | "r2"): T | undefined => {
     const entry = configMemo.get(memoKey(slot));
     return entry && Date.now() - entry.at < CONFIG_MEMO_TTL_MS ? (entry.value as T) : undefined;
   };
   const fromMemo = opts.fresh ? undefined : memoised(kv ? "kv" : "r2");
-  if (fromMemo !== undefined) return fromMemo;
+  if (fromMemo !== undefined) return { status: "ok", config: fromMemo };
   // Fresh reads coalesce only with each other: joining a normal in-flight
   // read could hand back a document fetched before the write being checked.
-  return coalesce(`${memoKey(kv ? "kv" : "r2")}|g${generation}${opts.fresh ? "|fresh" : ""}`, async (): Promise<T | null> => {
+  return coalesce(`${memoKey(kv ? "kv" : "r2")}|g${generation}${opts.fresh ? "|fresh" : ""}`, async (): Promise<WorkerConfigRead<T>> => {
     // A coalesced twin may have filled the memo while this call queued.
     const filled = opts.fresh ? undefined : memoised(kv ? "kv" : "r2");
-    if (filled !== undefined) return filled;
+    if (filled !== undefined) return { status: "ok", config: filled };
     const remember = (slot: "kv" | "r2", cfg: unknown) => {
       if (generation === configGeneration && cfg && typeof cfg === "object") {
         if (configMemo.size > 64) configMemo.clear();
@@ -220,17 +243,19 @@ export async function readWorkerConfig<T = Record<string, unknown>>(
         const hit = await kv.get(KV_CONFIG_CACHE_KEY, "json");
         if (hit && typeof hit === "object" && !Array.isArray(hit)) {
           remember("kv", hit);
-          return hit as T;
+          return { status: "ok", config: hit as T };
         }
       } catch {
         // KV outage must never take config reads down — fall through to R2.
       }
     }
-    if (!env.CONTENT) return null;
+    if (!env.CONTENT) return { status: "unknown" };
     try {
       const obj = await env.CONTENT.get(WORKER_CONFIG_KEY);
-      if (!obj) return null;
-      const cfg = JSON.parse(await obj.text()) as T;
+      if (!obj) return { status: "missing" };
+      const parsed = JSON.parse(await obj.text()) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { status: "unknown" };
+      const cfg = parsed as T;
       remember("r2", cfg);
       if (kv) {
         // The KV snapshot written below is this same document, so the KV
@@ -239,9 +264,9 @@ export async function readWorkerConfig<T = Record<string, unknown>>(
         // Best-effort: a failure here only means the next read goes to R2 again.
         await kv.put(KV_CONFIG_CACHE_KEY, JSON.stringify(cfg), { expirationTtl: CONFIG_CACHE_TTL_S }).catch(() => {});
       }
-      return cfg;
+      return { status: "ok", config: cfg };
     } catch {
-      return null;
+      return { status: "unknown" };
     }
   });
 }
@@ -380,6 +405,14 @@ export function resetCacheFlags(): void {
 export async function readConfigForRequest<T = Record<string, unknown>>(env: CacheEnv): Promise<T | null> {
   const flags = await getCacheFlags(env);
   return readWorkerConfig<T>(env, { useKv: flags.kvConfig });
+}
+
+/** readConfigForRequest keeping missing apart from unreadable (see
+ *  WorkerConfigRead) — the plan/billing refresh, which must fail closed
+ *  on the second and only the second. */
+export async function readConfigForRequestDetailed<T = Record<string, unknown>>(env: CacheEnv): Promise<WorkerConfigRead<T>> {
+  const flags = await getCacheFlags(env);
+  return readWorkerConfigDetailed<T>(env, { useKv: flags.kvConfig });
 }
 
 /** Delete the canonical edge entries a publish must invalidate: the version
