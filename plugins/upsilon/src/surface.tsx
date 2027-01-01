@@ -46,7 +46,11 @@ export function UpsilonSurface({
     <div
       role="application"
       aria-label={t("graphCalc.title")}
-      className="relative aspect-[368/720] w-full overflow-hidden rounded-[6%/3%] bg-card shadow-e2"
+      // A calculator is a control surface, not page text: without
+      // select-none a mouse/touch drag across the frame paints the
+      // whole embed as a text selection (and iOS pops its callout).
+      // touch-manipulation keeps taps instant without double-tap zoom.
+      className="relative aspect-[368/720] w-full touch-manipulation overflow-hidden rounded-[6%/3%] bg-card shadow-e2 select-none [-webkit-touch-callout:none] [-webkit-user-drag:none]"
     >
       {/* frame-sandbox-exempt: cross-origin official NumWorks embed; allow-same-origin keeps it on numworks.com, CSP frame-src pins that host, SOP bars the Osler origin */}
       <iframe
@@ -61,7 +65,8 @@ export function UpsilonSurface({
         loading="lazy"
         onLoad={() => setState((cur) => (cur === "loading" ? "ready" : cur))}
         autoFocus={autoFocus}
-        className="absolute inset-0 h-full w-full border-0"
+        draggable={false}
+        className="absolute inset-0 h-full w-full border-0 select-none [-webkit-touch-callout:none] [-webkit-user-drag:none]"
       />
       {state === "loading" ? (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-card/80 text-sm text-muted-foreground">
