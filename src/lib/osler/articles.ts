@@ -5,6 +5,7 @@ import { contentFileUrl, localContentUrl, cacheBust } from "./content-url";
 import { loadConfig } from "./config";
 import { currentContentVersion } from "./content-version";
 import { withMediaToken } from "./media-token";
+import { authoredHtmlScrubber } from "./css-scrub";
 import type { ContentTreeNode, ContentLang } from "./types";
 
 /**
@@ -494,6 +495,11 @@ async function mdToHtml(md: string, articleDir: string): Promise<string> {
     .use(p.remarkRehype, { allowDangerousHtml: true })
     .use(p.rehypeRaw)
     .use(p.rehypeSanitize, getSanitizeSchema(p.defaultSchema))
+    // Cell styles are value-scrubbed and authored iframes pinned to the
+    // authored-frame sandbox in the serialized HTML itself (css-scrub.ts) —
+    // this pipeline had neither, so a cell could carry position:fixed and a
+    // frame could carry a bare same-origin src into any injecting surface.
+    .use(authoredHtmlScrubber as never)
     .use(rehypeMermaid)
     .use(rehypeArticleImages, articleDir)
     .use(p.rehypeStringify)

@@ -34,6 +34,8 @@
  *     now crosses a trust boundary.
  */
 
+import { cssUnescape, OVERLAY_CSS_PROPS, scrubCssDeclarations } from "./css-scrub";
+
 export const MERMAID_FRAME_PATH = "/mermaid-frame.html";
 export const MERMAID_FRAME_TIMEOUT_MS = 20_000;
 
@@ -143,32 +145,71 @@ const SVG_ATTRS = new Set([
 ]);
 
 /** Declarations that can move a diagram over the page or load a resource.
- *  Mermaid's own rules are scoped to the diagram id and use none of these. */
-const BANNED_CSS_PROPS = new Set([
-  "position", "inset", "top", "left", "right", "bottom", "z-index",
-  "behavior", "-moz-binding",
-]);
-
+ *  Mermaid's own rules are scoped to the diagram id and use none of these.
+ *  Judged after CSS unescaping (css-scrub.ts): `\70 osition:fixed` and
+ *  `background:\75 rl(…)` are the same declarations wearing escapes, and a
+ *  literal-text filter let both through. url(#fragment) stays — it is a
+ *  paint-server reference inside the diagram. */
 function scrubDeclarations(css: string): string {
-  return css
-    .split(";")
-    .filter((decl) => {
-      const colon = decl.indexOf(":");
-      if (colon < 0) return decl.trim() === "";
-      const prop = decl.slice(0, colon).trim().toLowerCase();
-      const value = decl.slice(colon + 1);
-      if (BANNED_CSS_PROPS.has(prop)) return false;
-      // url(#fragment) is a paint-server reference inside the diagram; any
-      // other url() is a network load the frame's CSP would have refused.
-      return !/url\s*\(\s*(?!#)/i.test(value)
-        && !/expression\s*\(|javascript:|-moz-binding/i.test(value);
-    })
-    .join(";");
+  return scrubCssDeclarations(css, { bannedProps: OVERLAY_CSS_PROPS, allowFragmentUrl: true });
 }
 
-/** Keep only rules scoped to an id (mermaid prefixes every selector with the
- *  diagram id): an unscoped rule in an inline <svg> styles the whole page. */
-function scrubStyleSheet(css: string, keyframes = false): string {
+/** Split a selector list on its top-level commas (commas inside :is(…) or
+ *  an attribute value do not separate selectors). */
+function splitSelectorList(prelude: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote = "";
+  let start = 0;
+  for (let i = 0; i < prelude.length; i++) {
+    const ch = prelude[i];
+    if (quote) {
+      if (ch === quote) quote = "";
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "(" || ch === "[") depth++;
+    else if (ch === ")" || ch === "]") depth = Math.max(0, depth - 1);
+    else if (ch === "," && depth === 0) {
+      parts.push(prelude.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(prelude.slice(start));
+  return parts;
+}
+
+/** True when a selector can only match inside the diagram. Mermaid prefixes
+ *  every selector with the diagram id (`#id .node rect`), so the anchor must
+ *  be the FIRST compound — merely containing a `#` somewhere also admitted
+ *  `:root:has(#x)` and `[href="#"]`, which style the whole page. A top-level
+ *  sibling combinator escapes just as surely (`#id ~ div` matches the app
+ *  chrome beside the svg), and `:has()` can reach siblings from inside, so
+ *  both are refused. Judged unescaped, like the declarations. */
+function isDiagramScopedSelector(selector: string): boolean {
+  const judged = cssUnescape(selector).trim();
+  if (!judged.startsWith("#")) return false;
+  if (/:has\s*\(/i.test(judged)) return false;
+  let depth = 0;
+  let quote = "";
+  for (const ch of judged) {
+    if (quote) {
+      if (ch === quote) quote = "";
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "(" || ch === "[") depth++;
+    else if (ch === ")" || ch === "]") depth = Math.max(0, depth - 1);
+    else if (depth === 0 && (ch === "~" || ch === "+")) return false;
+  }
+  return true;
+}
+
+/** The only @keyframes names mermaid itself emits. Any other name redefines
+ *  a global animation for the whole page (the last definition wins), so a
+ *  diagram must not be able to name one — `osler-shimmer` included. */
+const MERMAID_KEYFRAMES = new Set(["dash", "edge-animation-frame"]);
+
+/** Keep only rules scoped to the diagram (see isDiagramScopedSelector): an
+ *  unscoped rule in an inline <svg> styles the whole page. Exported for the
+ *  regression test, which has no DOM to reach it through sanitizeMermaidSvg. */
+export function scrubMermaidStyleSheet(css: string, keyframes = false): string {
   const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
   let out = "";
   let i = 0;
@@ -192,14 +233,16 @@ function scrubStyleSheet(css: string, keyframes = false): string {
     const block = clean.slice(open + 1, j - 1);
     i = j;
     if (/^@(media|supports|layer)\b/i.test(prelude)) {
-      const inner = scrubStyleSheet(block, keyframes);
+      const inner = scrubMermaidStyleSheet(block, keyframes);
       if (inner) out += `${prelude}{${inner}}`;
     } else if (/^@(-[a-z]+-)?keyframes\b/i.test(prelude)) {
-      const inner = scrubStyleSheet(block, true);
+      const name = cssUnescape(prelude.replace(/^@(-[a-z]+-)?keyframes\b/i, "")).trim().replace(/^["']|["']$/g, "");
+      if (!MERMAID_KEYFRAMES.has(name)) continue;
+      const inner = scrubMermaidStyleSheet(block, true);
       if (inner) out += `${prelude}{${inner}}`;
     } else if (prelude.startsWith("@")) {
       continue; // @font-face and friends load resources; drop them.
-    } else if (keyframes || prelude.split(",").every((sel) => sel.includes("#"))) {
+    } else if (keyframes || splitSelectorList(prelude).every(isDiagramScopedSelector)) {
       const decls = scrubDeclarations(block);
       if (decls.trim()) out += `${prelude}{${decls}}`;
     }
@@ -250,12 +293,12 @@ function sanitizeWithDom(svg: string): string | null {
           && !name.startsWith("aria-")
         ) {
           el.removeAttribute(attr.name);
-        } else if (/url\s*\(\s*(?!#)/i.test(attr.value)) {
+        } else if (/url\s*\(\s*(?!#)/i.test(cssUnescape(attr.value))) {
           // fill/clip-path/marker references point inside the diagram or not at all.
           el.removeAttribute(attr.name);
         }
       }
-      if (tag === "style") el.textContent = scrubStyleSheet(el.textContent ?? "");
+      if (tag === "style") el.textContent = scrubMermaidStyleSheet(el.textContent ?? "");
       else walk(el);
     }
   };
@@ -285,6 +328,13 @@ const DANGEROUS_TAGS =
 /** No-DOM fallback (worker tests, SSR): the same refusals, by pattern. */
 function sanitizeWithRegex(svg: string): string {
   return svg
+    // No DOM here means no way to judge CSS the way the parser will, so
+    // style elements and style attributes are dropped outright rather than
+    // pattern-matched: `:root:has(#x){…}`, `\70 osition:fixed` and a
+    // redefined global @keyframes all survived this fallback verbatim.
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, "")
+    .replace(/<style\b[^>]*\/?>/gi, "")
+    .replace(/([\s/"'`])style\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "$1")
     // Paired dangerous elements, contents and all.
     .replace(new RegExp(`<(${DANGEROUS_TAGS})\\b[^>]*>[\\s\\S]*?</\\1\\s*>`, "gi"), "")
     // Self-closing or stray tags of the same set.
