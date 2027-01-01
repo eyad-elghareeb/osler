@@ -57,7 +57,7 @@ count("src/components/osler/session-start-dialog.tsx", "focus-visible:ring-inset
 /* Stacked/wrapped rows get a real 44px coarse-pointer minimum. */
 has("src/components/osler/settings/index.tsx", "min-h-9 py-1.5 px-3 rounded-md text-sm font-medium flex items-center gap-2 transition-colors osler-touch-target", "settings sidebar rows");
 has("src/components/osler/folder-tree-nav.tsx", "min-h-8 w-full min-w-0 items-center gap-2 px-3 py-1.5 text-start focus:outline-none osler-touch-target", "folder tree rows");
-count("src/components/osler/library.tsx", "size-7 rounded-md flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target", 2, "library sidebar tab buttons");
+count("src/components/osler/library.tsx", "size-8 rounded-md flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target", 2, "library sidebar tab buttons");
 has("src/components/osler/library.tsx", "font-serif text-xs font-bold leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target", "library notion tab button");
 has("plugins/study-tracker/src/study-tracker-page.tsx", "min-h-8 items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors osler-touch-target", "tracker filter chips");
 count("plugins/study-tracker/src/study-tracker-page.tsx", 'className="osler-touch-target"', 3, "tracker header actions");

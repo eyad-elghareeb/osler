@@ -494,7 +494,7 @@ function PluginsSettingsSectionInner() {
         {!state?.installs.length ? (
           <p className="text-sm text-muted-foreground">{t("plugins.noInstalled")}</p>
         ) : (
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid gap-2 lg:grid-cols-2">
         {state.installs.map((install) => (
           <React.Fragment key={install.id}>
           <Card
@@ -505,10 +505,10 @@ function PluginsSettingsSectionInner() {
               <Blocks className="size-4" />
             </span>
             <div className="min-w-0 flex-1">
-              <div dir="auto" className="truncate text-sm font-semibold">
+              <div dir="auto" className="line-clamp-2 text-sm font-semibold leading-snug" title={install.manifest ? localized(install.manifest.name, lang) : install.pluginId}>
                 {install.manifest ? localized(install.manifest.name, lang) : install.pluginId}
               </div>
-              <div className="truncate text-xs text-muted-foreground">
+              <div className="text-xs leading-snug text-muted-foreground [overflow-wrap:anywhere]">
                 {t("plugins.version", { version: install.version })}
                 {install.manifest ? ` · ${t(`plugins.trust.${install.manifest.trust}` as never)}` : ""}
                 {install.localFileName ? ` · ${t("plugins.localSource", { name: install.localFileName })}` : ""}
@@ -842,7 +842,7 @@ function PluginsSettingsSectionInner() {
           {!catalog.length ? (
             <p className="text-sm text-muted-foreground">{t("plugins.noAvailable")}</p>
           ) : (
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="grid gap-2 lg:grid-cols-2">
               {catalog.map((entry) => {
                 const isInstalled = installedIds.has(entry.pluginId)
                   && (state?.installs.find((i) => i.pluginId === entry.pluginId)?.sourceId ?? entry.sourceId) === entry.sourceId;
@@ -857,10 +857,10 @@ function PluginsSettingsSectionInner() {
                         <Blocks className="size-4" />
                       </span>
                       <div className="min-w-0 flex-1">
-                        <div dir="auto" className="truncate text-sm font-semibold">
+                        <div dir="auto" className="line-clamp-2 text-sm font-semibold leading-snug" title={localized(entry.manifest.name, lang)}>
                           {localized(entry.manifest.name, lang)}
                         </div>
-                        <div className="truncate text-xs text-muted-foreground">
+                        <div className="text-xs leading-snug text-muted-foreground [overflow-wrap:anywhere]">
                           {t("plugins.version", { version: entry.version })} · {t(`plugins.trust.${entry.manifest.trust}` as never)}
                         </div>
                       </div>
