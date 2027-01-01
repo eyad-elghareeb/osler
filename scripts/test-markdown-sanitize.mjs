@@ -167,6 +167,31 @@ if (refStripped.includes("evil.example") || !refStripped.includes("next")) {
   failures.push(`reference definition not stripped: ${JSON.stringify(refStripped)}`);
 }
 
+// An escaped backtick is literal text, not a code-span opener: the link
+// after it is live markdown and must be judged, not preserved as code.
+neutralised("\\` [x](javascript:alert(1)) `", "escaped backtick before link");
+eq(stripMarkdownDestinations("\\` [x](https://evil.example) `"), "\\` x `",
+  "strip: escaped backtick before link");
+eq(stripMarkdownDestinations("\\``x` [a](https://evil.example)"), "\\``x` a",
+  "strip: escaped first backtick of a run, real span after it");
+// A real code span still preserves its contents verbatim.
+eq(sanitizeMarkdownLinks("`[x](javascript:alert(1))`"), "`[x](javascript:alert(1))`",
+  "code span preserved");
+// A tag padded past any length cap is still a tag: its destination must
+// not survive either pass (unquoted, so no bare-URL boundary saves us).
+const pad = "a".repeat(9000);
+const longAnchor = `<a href=javascript:alert(1) data-pad=${pad}>x</a>`;
+if (sanitizeMarkdownLinks(longAnchor).includes("javascript:")) {
+  failures.push("long anchor: scheme survived sanitize");
+}
+if (stripMarkdownDestinations(longAnchor).includes("javascript:")) {
+  failures.push("long anchor: scheme survived strip");
+}
+const longImg = `<img src=https://evil.example/x.png data-pad=${pad}>`;
+if (stripMarkdownDestinations(longImg).includes("evil.example")) {
+  failures.push("long img: destination survived strip");
+}
+
 // --- 6. linear time on adversarial shapes (was quadratic) -----------------
 for (const [label, input] of [
   ["unclosed brackets", "[".repeat(200000)],

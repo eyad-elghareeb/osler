@@ -91,7 +91,15 @@ function codeRanges(text: string): Range[] {
     if (text[i] !== "`") continue;
     let end = i + 1;
     while (text[end] === "`") end += 1;
-    runs.push({ start: i, end, length: end - i });
+    // An escaped backtick is literal text, not a code-span opener:
+    // `\` [x](javascript:…) \`` renders the link live, so counting the
+    // escaped tick as a run opener preserved a dangerous destination
+    // as "code". An odd run of preceding backslashes escapes the
+    // first tick of the run; the rest of the run is still live.
+    let backslashes = 0;
+    for (let j = i - 1; j >= 0 && text[j] === "\\"; j -= 1) backslashes += 1;
+    const start = backslashes % 2 === 1 ? i + 1 : i;
+    if (end > start) runs.push({ start, end, length: end - start });
     i = end - 1;
   }
   const nextSame = new Int32Array(runs.length).fill(-1);
@@ -364,7 +372,10 @@ export function sanitizeMarkdownLinks(markdown: string): string {
 
     if (ch === "<") {
       const gt = ctx.nextGt[i];
-      if (gt > i && gt - i <= 8192 && (ctx.nextLt[i + 1] === -1 || ctx.nextLt[i + 1] > gt)) {
+      // No length cap: a tag padded past a cap is still a tag, and its
+      // href must be judged. The no-`<`-inside guard keeps the slices
+      // disjoint, so total work stays linear.
+      if (gt > i && (ctx.nextLt[i + 1] === -1 || ctx.nextLt[i + 1] > gt)) {
         const inner = text.slice(i + 1, gt);
         // Raw anchor tag: judge its href, keep the tag.
         const anchor = /^a\b[^>]*?\bhref\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i.exec(inner);
@@ -527,9 +538,10 @@ export function stripMarkdownDestinations(markdown: string): string {
     if (ch === "<") {
       const gt = ctx.nextGt[i];
       const next = text[i + 1] ?? "";
-      if (gt > i && gt - i <= 8192 && (ctx.nextLt[i + 1] === -1 || ctx.nextLt[i + 1] > gt) && /[a-zA-Z!?/]/.test(next)) {
+      if (gt > i && (ctx.nextLt[i + 1] === -1 || ctx.nextLt[i + 1] > gt) && /[a-zA-Z!?/]/.test(next)) {
         // HTML tag/comment or autolink: the whole bracket goes, text
         // around it stays. (`a < b > c` is prose: space after `<`.)
+        // No length cap: padding a tag past a cap kept its destination.
         edits.push({ start: i, end: gt + 1, replacement: "" });
         i = gt + 1;
         continue;

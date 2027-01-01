@@ -143,10 +143,16 @@ export async function purgePluginLocalData(
   const entry = LOCAL_PURGE_REGISTRY[pluginId];
   if (!entry) return true;
   let purged = true;
-  if (entry.custom && deps.custom?.[pluginId]) {
-    try {
-      if ((await deps.custom[pluginId]()) === false) purged = false;
-    } catch { purged = false; }
+  if (entry.custom) {
+    // A required host callback the caller forgot is not a clean
+    // purge: tracker records / a live engine would remain while the
+    // UI claimed success. Registry steps below still run.
+    if (!deps.custom?.[pluginId]) purged = false;
+    else {
+      try {
+        if ((await deps.custom[pluginId]()) === false) purged = false;
+      } catch { purged = false; }
+    }
   }
   const remove = deps.removeLocal ?? removeLocal;
   for (const key of entry.localKeys(deps.userId ?? null)) {

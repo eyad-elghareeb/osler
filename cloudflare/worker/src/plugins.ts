@@ -1432,15 +1432,25 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     if (addedPermissions.includes("progress.write") && !reasons.includes("added_permissions")) {
       reasons.push("added_permissions");
     }
+    // Compare-and-swap on the installed manifest, like apply-update:
+    // the reasons above were computed against this base, and a racing
+    // reinstall/approved update must not be overwritten (auto-apply)
+    // or have a stale-base pending parked over it by this stale check.
     if (reasons.length) {
-      await env.DB.prepare("UPDATE plugin_installs SET pending_json = ?, updated_at = ? WHERE id = ? AND user_id = ?")
-        .bind(JSON.stringify({ manifest: entry.manifest, hash: entry.manifestHash, baseHash: row.manifest_hash, addedPermissions, reasons }), now(), row.id, userId).run();
+      const parked = await env.DB.prepare("UPDATE plugin_installs SET pending_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND manifest_hash = ?")
+        .bind(JSON.stringify({ manifest: entry.manifest, hash: entry.manifestHash, baseHash: row.manifest_hash, addedPermissions, reasons }), now(), row.id, userId, row.manifest_hash).run();
+      if (Number(parked.meta?.changes ?? 0) === 0) {
+        return json({ error: "The installed version changed; check for updates again", code: "pending_stale" }, 409, origin, log);
+      }
       await auditLog(env, userId, "plugin_update_parked", pluginId, { version: entry.version, reasons }, log);
       return json({ ok: true, updateAvailable: true, applied: false, version: entry.version, addedPermissions, reasons, offlineChanged: reasons.includes("offline_mode") }, 200, origin, log);
     }
-    await env.DB.prepare(
-      "UPDATE plugin_installs SET version = ?, manifest_json = ?, manifest_hash = ?, permissions_json = ?, pending_json = NULL, updated_at = ? WHERE id = ? AND user_id = ?",
-    ).bind(entry.version, JSON.stringify(entry.manifest), entry.manifestHash, JSON.stringify(entry.manifest.permissions), now(), row.id, userId).run();
+    const autoApplied = await env.DB.prepare(
+      "UPDATE plugin_installs SET version = ?, manifest_json = ?, manifest_hash = ?, permissions_json = ?, pending_json = NULL, updated_at = ? WHERE id = ? AND user_id = ? AND manifest_hash = ?",
+    ).bind(entry.version, JSON.stringify(entry.manifest), entry.manifestHash, JSON.stringify(entry.manifest.permissions), now(), row.id, userId, row.manifest_hash).run();
+    if (Number(autoApplied.meta?.changes ?? 0) === 0) {
+      return json({ error: "The installed version changed; check for updates again", code: "pending_stale" }, 409, origin, log);
+    }
     await auditLog(env, userId, "plugin_update", pluginId, { version: entry.version, automatic: true }, log);
     ctx.waitUntil(emitPluginEvent(env, userId, "plugin.updated", { pluginId, version: entry.version }, undefined, { onlyPluginId: pluginId }));
     return json({ ok: true, updateAvailable: true, applied: true, version: entry.version }, 200, origin, log);
@@ -1459,8 +1469,10 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     // refused, never applied on stored trust.
     const { pending, error: pendingError, stale } = validatedPending(row, manifest);
     if (!pending) {
-      await env.DB.prepare("UPDATE plugin_installs SET pending_json = NULL, updated_at = ? WHERE id = ? AND user_id = ?")
-        .bind(now(), row.id, userId).run();
+      // Clear only the row that failed validation, never a newer
+      // pending a racing check parked in the meantime.
+      await env.DB.prepare("UPDATE plugin_installs SET pending_json = NULL, updated_at = ? WHERE id = ? AND user_id = ? AND pending_json = ?")
+        .bind(now(), row.id, userId, row.pending_json).run();
       await auditLog(env, userId, "plugin_update_pending_refused", pluginId, { stale, error: pendingError }, log);
       return json({
         error: stale
@@ -1501,8 +1513,13 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
 
   if (request.method === "POST" && rest === "reject-update") {
     if (!row.pending_json) return json({ error: "No pending update", code: "no_pending_update" }, 409, origin, log);
-    await env.DB.prepare("UPDATE plugin_installs SET pending_json = NULL, updated_at = ? WHERE id = ? AND user_id = ?")
-      .bind(now(), row.id, userId).run();
+    // Only clear the pending update that was read: a racing check may
+    // have parked a newer one the student has not seen or rejected.
+    const rejected = await env.DB.prepare("UPDATE plugin_installs SET pending_json = NULL, updated_at = ? WHERE id = ? AND user_id = ? AND pending_json = ?")
+      .bind(now(), row.id, userId, row.pending_json).run();
+    if (Number(rejected.meta?.changes ?? 0) === 0) {
+      return json({ error: "The pending update changed; review it again", code: "pending_stale" }, 409, origin, log);
+    }
     await auditLog(env, userId, "plugin_update_rejected", pluginId, { keptVersion: row.version }, log);
     const updated = await getInstall(env, userId, pluginId);
     return json({ ok: true, install: updated ? installView(updated, settings, sourceMissing) : null }, 200, origin, log);
