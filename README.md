@@ -124,9 +124,9 @@ go through the same validator, consent and settings system.
 |---|---|
 | <img alt="Anki setup plugin page explaining AnkiConnect on desktop and .apkg downloads on mobile" src="docs/assets/screenshots/desktop/plugin-anki-en-1280.webp" width="500"> | <img alt="Webhooks plugin page explaining HMAC-signed deliveries and replay from Settings" src="docs/assets/screenshots/desktop/plugin-webhooks-en-1280.webp" width="500"> |
 
-| Graphing calculator (Upsilon) | |
+| Graphing calculator (NumWorks) | |
 |---|---|
-| <img alt="Graphing calculator plugin page in the Osler shell asking for your own Upsilon epsilon.js, which stays in your browser" src="docs/assets/screenshots/desktop/plugin-upsilon-en-1280.webp" width="500"> | |
+| <img alt="Graphing calculator plugin page embedding the official NumWorks simulator" src="docs/assets/screenshots/desktop/plugin-upsilon-en-1280.webp" width="500"> | |
 
 The two default-installed plugins are shown above: the **UrWorld player**
 (including its NBME theme, under Question bank) and the **Study tracker**
@@ -148,7 +148,7 @@ official exams.
 | Voice dictation (`osler.voice-dictation`) | Off | Dictate written answers by voice, recognised on your device with tinyASR. Nothing loads until you install it and tap the microphone; the ~31 MB speech model downloads once and is cached, and audio never leaves the device. |
 | Spotlight search (`osler.spotlight`) | Off | Floating Spotlight-style search above everything (Ctrl/⌘+K): the full Osler index plus quick actions, loaded lazily only when opened. |
 | My Content (`osler.my-content`) | Off | Your own questions (single/multiple choice, written, EMQ, passage) and articles in a separate section, with folders, tags and search. Added manually or imported from JSON, solved in the native QBank player, exported back to JSON. Stored only on your device (shared between accounts there, never synced); uninstalling deletes it. |
-| Graphing calculator (`osler.upsilon`) | Off | Full Upsilon graphing calculator as a page and floating widget. Osler provides the shell and body; you supply only your own `epsilon.js` once in the plugin settings (a `simulator.zip` works too) — Osler does not bundle or upload it, it stays in your browser, runs isolated from your account, and is deleted on uninstall; see [`plugins/upsilon/PACKAGE.md`](plugins/upsilon/PACKAGE.md). |
+| Graphing calculator (`osler.upsilon`) | Off | Official NumWorks graphing-calculator simulator embedded from numworks.com as a page and floating widget. No file to load; internet required (does not work offline), isolated frame, no account data sent; see [`plugins/upsilon/PACKAGE.md`](plugins/upsilon/PACKAGE.md). |
 
 Making your own: start with **[`docs/plugin-authoring.md`](docs/plugin-authoring.md)**
 (step-by-step, templates per surface — pages, navigation, search,

@@ -1410,7 +1410,7 @@ function InstalledPlugin(props: {
         ? <CalculatorSettingsSection hapticEnabled={install.settings.haptic !== false} onEngineSelected={props.onCalculatorEngineSelected} />
         : null}
       {install.pluginId === UPSILON_PLUGIN_ID && install.effectiveEnabled
-        ? <UpsilonSettingsSection hapticEnabled={install.settings.haptic !== false} />
+        ? <UpsilonSettingsSection />
         : null}
 
       {(() => {

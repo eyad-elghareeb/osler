@@ -31,7 +31,7 @@ import { openCalculatorWidget } from "@plugins/calculator/src/widget";
 import { CalculatorCoverReference } from "@plugins/calculator/src/cover-reference";
 import { setImmersiveMode } from "@/components/osler/immersive-mode";
 import {
-  UPSILON_PLUGIN_ID, type UpsilonSettings,
+  UPSILON_PLUGIN_ID,
 } from "@plugins/upsilon/src/upsilon";
 import { UpsilonSurface } from "@plugins/upsilon/src/surface";
 import { useUpsilonInstall } from "@plugins/upsilon/src/install";
@@ -258,12 +258,11 @@ function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
 }
 
 /**
- * The graphing calculator page: the body itself, fitted like the
- * scientific calculator page (chrome band, safe areas, immersive on
- * phones), with back + float pills in the margin. The simulator
- * package inside the surface is student-supplied and sandboxed.
+ * The graphing calculator page: the official NumWorks embed,
+ * fitted like the scientific calculator page (chrome band, safe
+ * areas, immersive on phones), with back + float pills in the margin.
  */
-function UpsilonPage({ settings }: { settings: UpsilonSettings }) {
+function UpsilonPage() {
   const { t, rtl } = useI18n();
   const { navigate } = useOslerRouter();
   const immersive = useCalculatorImmersive();
@@ -279,7 +278,7 @@ function UpsilonPage({ settings }: { settings: UpsilonSettings }) {
     >
       <div className="flex min-w-0 flex-1 items-center justify-center [container-type:size]">
         <div className="osler-upsilon-page-body drop-shadow-[0_24px_40px_rgba(0,0,0,.45)]">
-          <UpsilonSurface settings={settings} autoFocus />
+          <UpsilonSurface autoFocus />
         </div>
       </div>
       <div
@@ -389,7 +388,7 @@ export function PluginPageView() {
     return <CalculatorPage settings={calculatorInstall.settings} />;
   }
   if (pluginId === UPSILON_PLUGIN_ID && pageId === "osler.upsilon.page" && upsilonInstall) {
-    return <UpsilonPage settings={upsilonInstall.settings} />;
+    return <UpsilonPage />;
   }
   // My Content is host-rendered like the calculators. Its content is
   // local-only, so offline (install state unknown) the device flag from

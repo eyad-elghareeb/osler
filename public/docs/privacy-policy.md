@@ -68,6 +68,7 @@ Osler can be configured to use the following third parties. Some are always part
 | Peer-to-peer sync | **PeerJS** (`0.peerjs.com`) and **EMQX MQTT** (`broker.emqx.io`) | Used only for the optional cross-device P2P sync transport. These services carry connection signalling and metadata; study data travels directly between your own devices over WebRTC. They never see your account credentials. |
 | Video delivery | **YouTube / an optional Invidious host** | When you play a video from one of these providers, the player connects to that provider, which may see that your device requested a video. Other lessons are served from the instance's own storage (Cloudflare R2) or bundled files, with no third party involved. |
 | Transactional email | **Resend** (or the configured mail provider) | Used only by the instance to send account, verification and notification emails. The provider receives the recipient address, subject and delivery status — not message bodies or links. |
+| Graphing calculator (opt-in plugin) | **NumWorks** (`www.numworks.com`) | Only if you install and open the graphing-calculator plugin: your browser loads NumWorks' official simulator embed in an isolated frame, so NumWorks sees your IP address/browser and may set its own cookies inside that frame. Osler sends it no account data, tokens or study content, and it does not work offline. |
 | Fonts | **Google Fonts** | Font families are self-hosted as part of the app build; your browser does not request them from Google at runtime. |
 
 Osler does **not** use advertising networks, cross-site tracking, or third-party analytics services. Engine enablement and third-party configuration are controlled by the instance administrator.
@@ -155,7 +156,7 @@ Osler uses:
 - **IndexedDB** — for study progress, notes, and app data
 - **No third-party or advertising cookies**
 
-Turnstile may set its own short-lived cookies as part of its bot check. A one-time consent notice is shown on first use; that notice is stored locally and no consent record is sent to our servers.
+Turnstile may set its own short-lived cookies as part of its bot check, and the opt-in NumWorks graphing-calculator embed may set NumWorks' own cookies inside its isolated frame (see §2.5). A one-time consent notice is shown on first use; that notice is stored locally and no consent record is sent to our servers.
 
 ## 10. Children's Privacy
 

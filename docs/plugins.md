@@ -68,10 +68,10 @@ fields; engine/WASM/model load lazily on first microphone tap, model
 cached after one download, audio never leaves the device) and
 `osler.spotlight` (floating Spotlight-style search bar over the global
 index + quick actions, lazy on open) and `osler.upsilon` (graphing
-calculator running the student's own Upsilon simulator package —
-CC BY-NC-SA, so never bundled or uploaded; stored only in their
-browser and run in an opaque-origin sandboxed frame with no network
-access, deleted on uninstall) and `osler.my-content` (the student's
+calculator framing NumWorks' official simulator embed from
+www.numworks.com — declared domain, online-only, sandboxed
+cross-origin frame, companion embed.js never loaded in the page,
+no account data sent) and `osler.my-content` (the student's
 own questions and articles in a separate section: local IndexedDB only,
 shared on the device, never synced, JSON import/export, solved in the
 native QBank player/core, deleted on uninstall; the offline enabled
@@ -84,9 +84,10 @@ into the Worker
 
 **Is not:** no plugin code runs on the Osler server, in the Osler page, or
 anywhere else Osler controls. There is no iframe/sandbox UI for
-community plugins (Tier 2); the one sandboxed frame is the official
-graphing calculator running a package the student supplied themselves,
-with an opaque origin and no network. There is no
+community plugins (Tier 2); the sandboxed frames are official
+surfaces only — the graphing calculator framing NumWorks' official
+simulator embed (declared domain, online-only, cross-origin, no
+embed.js in the page) among them. There is no
 OAuth hosted app (Tier 3), no JS bundle, no server function, no proxy, no
 plugin token/API key, and no MCP access to plugin routes. A plugin cannot
 inject into or modify core pages, read other students' data, or act while

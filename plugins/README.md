@@ -22,7 +22,7 @@ plugins/
   google-translate/    official: osler.google-translate (off by default)
   voice-dictation/     official: osler.voice-dictation (off by default)
   spotlight/           official: osler.spotlight (off by default)
-  upsilon/             official: osler.upsilon (off by default, student-supplied simulator)
+  upsilon/             official: osler.upsilon (off by default, official NumWorks embed)
   my-content/          official: osler.my-content (off by default, local-only own questions/articles)
   sample/              copyable community example (every surface)
   <your-plugin>/       yours: `npm run plugin:init -- <your-plugin>`
@@ -124,7 +124,7 @@ bypass:
   context menu, dashboard, navigation, quiz theme, progress,
   webhooks, settings, data).
 - A few host endpoints/UI sections exist for a specific official
-  surface (Anki content export, calculator firmware settings, upsilon simulator settings,
+  surface (Anki content export, calculator firmware settings, upsilon embed settings,
   excalidraw drawing data, my-content local library page/session/search) and are gated on that plugin being
   installed + effective-enabled, like any permission check.
 

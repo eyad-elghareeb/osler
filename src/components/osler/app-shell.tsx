@@ -927,7 +927,7 @@ export function AppShell({ children }: AppShellProps) {
             plugin install; opens from QBank/Notes/context menu only. */}
         <CalculatorWidget />
         {/* Floating graphing calculator: self-gates on the official
-            plugin install; package loads only when opened. */}
+            plugin install; embed loads only when opened. */}
         <UpsilonWidget />
         {googleTranslateOn ? <GoogleTranslatePanel /> : null}
         {spotlightOn && searchOpen ? (

@@ -52,7 +52,13 @@ for (const path of [...walk("src"), ...walk("plugins")]) {
     .replace(/\/\*[\s\S]*?\*\//g, "");
   for (const match of src.matchAll(/sandbox=(?:"([^"]*)"|'([^']*)'|\{`([^`]*)`\})/g)) {
     const literal = match[1] ?? match[2] ?? match[3] ?? "";
-    if (literal.includes("allow-scripts") && literal.includes("allow-same-origin")) {
+    // An exempt cross-origin src frame (official third-party embed)
+    // keeps ITS OWN origin with allow-same-origin; SOP still bars the
+    // app origin. Only same-origin/srcDoc pairing cancels the sandbox.
+    const before = src.slice(Math.max(0, match.index - 700), match.index);
+    const exemptCrossOrigin = before.includes("@@EXEMPT@@")
+      && /<iframe[\s\S]*\ssrc=/.test(before.slice(before.lastIndexOf("@@EXEMPT@@")));
+    if (!exemptCrossOrigin && literal.includes("allow-scripts") && literal.includes("allow-same-origin")) {
       const line = src.slice(0, match.index).split("\n").length;
       failures.push(`${path}:${line}: inline sandbox pairs allow-scripts with allow-same-origin — use AUTHORED_FRAME_SANDBOX`);
     }

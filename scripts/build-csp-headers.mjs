@@ -82,6 +82,10 @@ export function buildCspPolicy({ apiUrl = "", invidiousHost = "", imageHosts = [
     // Notion plugin, off by default). Embed URLs only; the student's
     // own workspace subdomain.
     "https://*.notion.site",
+    // Official NumWorks simulator embed (graphing-calculator plugin,
+    // off by default). Frame only: its companion embed.js is never
+    // loaded in the Osler page, so script-src stays closed to it.
+    "https://www.numworks.com",
     ...(invidious ? [invidious] : []),
   ];
 

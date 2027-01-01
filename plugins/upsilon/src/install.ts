@@ -5,8 +5,7 @@
  * shared by the floating widget, the navigation page and the settings
  * section. Renders nothing until the student installed and enabled
  * the plugin (super-admin governance included in `effectiveEnabled`).
- * Offline: the last known install snapshot (settings only, never the
- * simulator package — that lives in IndexedDB) is kept on this
+ * Offline: the last known install snapshot (settings only) is kept on this
  * device, bound to the signed-in user and expiring after 14 days, the
  * same contract as the scientific calculator.
  */

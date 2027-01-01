@@ -277,14 +277,17 @@ assert.match(ar, /"plugins\.saving":/);
 console.log("OK  - plugin toggles/settings optimistic with pending spinner");
 
 // ── Security QC round 2 (2027-01-01) ────────────────────────────────
-// Account binding for device-local plugin state: calculator firmware,
-// Upsilon package and Pomodoro timer/position must not cross accounts
+// Account binding for device-local plugin state: calculator firmware
+// and Pomodoro timer/position must not cross accounts
 // on a shared device; legacy unbound records are refused, not claimed.
 const calcLogic = read("plugins/calculator/src/calculator.ts");
 assert.match(calcLogic, /value\.userId !== currentCloudUserId\(\)/);
 assert.match(calcLogic, /value instanceof Uint8Array\) return null/);
 const upsilonLogic = read("plugins/upsilon/src/upsilon.ts");
-assert.match(upsilonLogic, /!record\.userId \|\| record\.userId !== currentCloudUserId\(\)/);
+// Graphing calculator is the official NumWorks embed now: no stored
+// package crosses accounts because none is stored; legacy DB purge only.
+assert.match(upsilonLogic, /NUMWORKS_EMBED_URL/);
+assert.doesNotMatch(upsilonLogic, /loadSimulatorPackage|storeSimulatorPackage/);
 assert.match(pomodoroWidget, /LEGACY_STATE_KEY.*:\$\{userId\}|`\$\{LEGACY_STATE_KEY\}:\$\{userId\}`/);
 assert.match(pomodoroWidget, /removeLocal\(LEGACY_STATE_KEY\)/);
 assert.doesNotMatch(pomodoroWidget, /readLocal\(STATE_KEY\)|writeLocal\(STATE_KEY/);
@@ -297,7 +300,7 @@ console.log("OK  - security QC2: account-bound device state + Anki template veri
 
 // ── Security fixes 2027-01-01 (plugins lane) ─────────────────────────
 // Account binding reads the per-tab session, never localStorage.
-for (const src of [calcLogic, upsilonLogic, pomodoroWidget]) {
+for (const src of [calcLogic, pomodoroWidget]) {
   assert.match(src, /currentCloudUserId/);
   assert.doesNotMatch(src, /readLocal\("osler-cloud-session-v1"\)/);
 }
