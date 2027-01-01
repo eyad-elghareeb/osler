@@ -620,7 +620,7 @@ function ArticleReader({ item, onClose }: { item: MyItem; onClose: () => void })
           />
         </div>
         {imageUrls.map((url, i) => (
-          <img key={url} src={url} alt={item.images[i]?.alt ?? ""} className="max-w-full rounded-lg" />
+          <img key={url} src={url} alt={item.images[i]?.alt ?? ""} className="max-w-full rounded-lg" loading="lazy" decoding="async" />
         ))}
         <DialogFooter>
           <Button onClick={onClose}>{tr("common.close")}</Button>
