@@ -7,10 +7,17 @@ look: same 548x1041 geometry (the key hit areas in
 src/calculator.ts), same key positions/sizes, same colours, same
 legends, including yellow COPY above = for Osler's SHIFT+= gesture.
 
-Every legend is a vector PATH. The letterforms are outlined from
-Liberation Sans / Liberation Serif Italic (SIL Open Font License
-1.1, which permits embedding/outlining; Arial/Times-metric clones
-matching the original printed look), horizontally condensed and
+Every legend is a vector PATH. Font identification: the body
+legends are a generic grotesque (condensed bold for the small
+SHIFT/ALPHA print, regular for key labels, Times-like italic for
+x/e/a) with no published typeface name. Casio's own ES font set
+(ES01/ES03, for key symbols in teaching documents) is proprietary:
+its EULA forbids derivative works and distribution, so it cannot
+legitimately be outlined into a shipped SVG. The closest
+legitimately-licensed match is Liberation Sans / Liberation Serif
+Italic (SIL Open Font License 1.1, which permits
+embedding/outlining; Arial/Times-metric clones matching the
+original printed look), horizontally condensed and
 fitted to the bounding boxes measured from the owner's original
 548x1041 body PNG, then emitted as plain path data. The final SVG
 contains no <text>, no embedded raster, no external reference and
@@ -192,7 +199,7 @@ def draw_body():
         f'c0 40-26 72-66 72H71.5c-40 0-66-32-66-72V44C5.5 18 25 2 51 0Z"/>'
     )
     shape(
-        f'<path fill="{KEY_DARK}" opacity=".38" d="M18 998c60 22 150 34 256 34'
+        f'<path fill="{KEY_DARK}" opacity=".3" d="M18 998c60 22 150 34 256 34'
         f's196-12 253-34c-14 24-42 38-78 38H99c-36 0-64-14-81-38Z"/>'
     )
     rrect(42, 43.5, 463, 204, 14, 17, LCD_FRAME)
@@ -206,8 +213,8 @@ NUM_ROWS = [668.5, 748.5, 828.5, 908.5]
 
 
 def draw_keys():
-    shape('<ellipse cx="273" cy="327" rx="222" ry="39" fill="#1e2127"/>')
-    shape('<ellipse cx="273" cy="363" rx="122" ry="84" fill="#1e2127"/>')
+    shape('<ellipse cx="273" cy="327" rx="222" ry="39" fill="#1e2127" opacity=".65"/>')
+    shape('<ellipse cx="273" cy="363" rx="122" ry="84" fill="#1e2127" opacity=".65"/>')
     for cx in (80, 152, 394, 466):
         circle(cx, 326, 25, KEY_DARK)
         circle(cx, 326, 21.5, KEY_GREY)
@@ -228,7 +235,10 @@ def draw_keys():
         for col, (x, w) in enumerate(NUM_COLS):
             fill = KEY_BLUE if (row == 0 and col >= 3) else KEY_GREY
             width = 77 if (row == 0 and col == 3) else w
-            rrect(x, y + (1 if fill == KEY_BLUE else 0), width, 55 if fill == KEY_BLUE else 56, 17, 15.5, fill)
+            if fill == KEY_BLUE:
+                rrect(x, y + 1, width, 55, 9, 8, fill)
+            else:
+                rrect(x, y, width, 56, 17, 15.5, fill)
 
 
 def draw_top_legends():
@@ -250,10 +260,14 @@ def draw_calc_row():
     circle(176, 379, 2.4, PINK)
     circle(176, 386, 2.4, PINK)
     text("serifitb", "x!", YELLOW, 386, 392, 20, target_w=14)
-    text("bold", "Σ", YELLOW, 444, 392, 29, target_w=10.5)
-    rect(451, 378.5, 7, 5, YELLOW)
-    text("bold", "Π", PINK, 475, 392, 29, target_w=10.5)
-    rect(482, 378.5, 7, 5, PINK)
+    box(439, 370, 11, 5, YELLOW, 1.8)
+    text("bold", "Σ", YELLOW, 444.5, 386, 16, target_w=10)
+    box(439, 386.5, 11, 5, YELLOW, 1.8)
+    rect(451, 378, 10, 6, YELLOW)
+    box(470, 370, 11, 5, PINK, 1.8)
+    text("bold", "Π", PINK, 475.5, 386, 16, target_w=10)
+    box(470, 386.5, 11, 5, PINK, 1.8)
+    rect(482, 378, 10, 6, PINK)
     key_label("CALC", 82, 425, 49)
     text("serifit", "∫", WHITE, 143, 425, 31, target_w=10.5)
     box(154, 405.5, 8, 7, WHITE, 1.6)
@@ -262,7 +276,7 @@ def draw_calc_row():
     text("serifit", "x", WHITE, 387, 425, 32, target_w=17)
     text("reg", "-1", WHITE, 402, 415, 15, target_w=10)
     key_label("log", 453.5, 425, 28)
-    box(470, 416, 7, 9, WHITE, 1.8)
+    rect(470, 416, 7, 9, WHITE)
     box(479, 407.5, 8, 17, WHITE, 1.8)
 
 
@@ -351,7 +365,7 @@ def draw_rcl_row():
     text("serifitb", "b", YELLOW, 370.5, 580, 14, target_w=7)
     rect(364, 581, 13, 1.8, YELLOW)
     text("serifitb", "c", YELLOW, 370.5, 591.5, 14, target_w=7)
-    text("bold", "⇔", YELLOW, 384, 589, 20, target_w=13)
+    text("bold", "⇔", YELLOW, 384, 589, 22, target_w=14)
     text("serifitb", "d", YELLOW, 397.5, 580, 14, target_w=7)
     rect(391, 581, 13, 1.8, YELLOW)
     text("serifitb", "c", YELLOW, 397.5, 591.5, 14, target_w=7)
@@ -363,7 +377,7 @@ def draw_rcl_row():
     key_label("(", 235, 624, 7, size=32)
     key_label(")", 311.5, 624, 7, size=32)
     key_label("S", 368.5, 621, 10, size=24)
-    text("reg", "⇔", WHITE, 385.5, 621, 27, target_w=21)
+    text("reg", "⇔", WHITE, 385.5, 621, 30, target_w=23)
     key_label("D", 406, 621, 13, size=24)
     key_label("M+", 464, 623, 35, size=27)
 
