@@ -49,6 +49,42 @@ export const LOGIN_CODE_RESEND_MS = 60 * 1000;
  *  a human who mistyped and hopeless for a script: 5/10^6 per code. */
 export const LOGIN_CODE_MAX_ATTEMPTS = 5;
 
+/** The window the cumulative limits below count over. Rows are retained
+ *  past expiry for this long (cron.ts prunes on created_at, not expiry)
+ *  precisely so this count is the real issuance history, not whatever
+ *  the last sweep left behind. */
+export const LOGIN_CODE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** Codes one account may be issued per purpose per window. The resend
+ *  cooldown alone bounded a guesser only to five guesses a minute,
+ *  forever — thousands a day against a six-digit code, plus a mail-bomb
+ *  at the same rate. Ten codes is fifty guesses a day at most, and far
+ *  more sign-ins than a student legitimately asks a code for. */
+export const LOGIN_CODE_DAILY_CAP = 10;
+
+/**
+ * How long after the last issuance the next code may go out, given what
+ * the window already holds. Escalates with issuance (a student who
+ * keeps asking is probably not reading the mail; a script definitely
+ * is not) and harder with exhausted codes — a code burned through all
+ * five guesses is a failure signal, so the next issuance waits out a
+ * lockout instead of handing the guesser a fresh five. Pure, so the
+ * schedule is one function a test can drive.
+ */
+export function loginCodeCooldownMs(issuedInWindow: number, exhaustedInWindow: number): number {
+  const byIssuance = issuedInWindow <= 1 ? LOGIN_CODE_RESEND_MS
+    : issuedInWindow === 2 ? 2 * 60 * 1000
+    : issuedInWindow === 3 ? 5 * 60 * 1000
+    : issuedInWindow === 4 ? 10 * 60 * 1000
+    : issuedInWindow === 5 ? 20 * 60 * 1000
+    : 30 * 60 * 1000;
+  const byFailure = exhaustedInWindow >= 3 ? 60 * 60 * 1000
+    : exhaustedInWindow === 2 ? 30 * 60 * 1000
+    : exhaustedInWindow === 1 ? 10 * 60 * 1000
+    : 0;
+  return Math.max(byIssuance, byFailure);
+}
+
 export type LoginCodePurpose = "login" | "verify_address";
 
 export interface LoginCodeRow {
@@ -150,6 +186,35 @@ export async function issueLoginCode(
   const code = generateLoginCode();
   const expiresAt = nowMs + LOGIN_CODE_TTL_MS;
   const codeHash = await loginCodeHash(userId, purpose, code);
+  // What the window already holds decides both the wait and the cap.
+  // Read first for the schedule; the INSERT below re-checks the cap and
+  // the cooldown threshold atomically, so racers cannot both mint past
+  // either bound on a stale read.
+  const windowStart = nowMs - LOGIN_CODE_WINDOW_MS;
+  const stats = await db
+    .prepare(
+      `SELECT COUNT(*) AS issued,
+              SUM(CASE WHEN attempts >= ? THEN 1 ELSE 0 END) AS exhausted,
+              MAX(created_at) AS last_created
+         FROM login_codes
+        WHERE user_id = ? AND purpose = ? AND created_at > ?`,
+    )
+    .bind(LOGIN_CODE_MAX_ATTEMPTS, userId, purpose, windowStart)
+    .first<{ issued: number; exhausted: number | null; last_created: number | null }>()
+    .catch(() => null);
+  const issuedInWindow = Number(stats?.issued ?? 0);
+  if (issuedInWindow >= LOGIN_CODE_DAILY_CAP) {
+    // The cap lifts when the oldest code in the window ages out; a day
+    // is the honest outer bound to report. The login route still
+    // answers ok:true — this number only reaches the account owner on
+    // the address-proof door.
+    return { retryAfterMs: LOGIN_CODE_WINDOW_MS };
+  }
+  const cooldownMs = loginCodeCooldownMs(issuedInWindow, Number(stats?.exhausted ?? 0));
+  const lastCreated = stats?.last_created == null ? null : Number(stats.last_created);
+  if (lastCreated !== null && lastCreated > nowMs - cooldownMs) {
+    return { retryAfterMs: lastCreated + cooldownMs - nowMs };
+  }
   // Deletion-guarded like every other credential mint: a code minted after
   // the deletion fence would resurrect if the intent rolled back. Refusal
   // reads as the cooldown to the caller — no new oracle.
@@ -159,14 +224,16 @@ export async function issueLoginCode(
        SELECT ?, ?, ?, ?, 0, ?, NULL, ?
        WHERE NOT EXISTS (
          SELECT 1 FROM login_codes WHERE user_id = ? AND purpose = ? AND created_at > ?
-       )${guard ? deletionGuardSql("?") : ""}`,
+       )
+       AND (SELECT COUNT(*) FROM login_codes
+             WHERE user_id = ? AND purpose = ? AND created_at > ?) < ?${guard ? deletionGuardSql("?") : ""}`,
     )
     .bind(...(guard
-      ? [crypto.randomUUID(), userId, purpose, codeHash, expiresAt, nowMs, userId, purpose, nowMs - LOGIN_CODE_RESEND_MS, userId]
-      : [crypto.randomUUID(), userId, purpose, codeHash, expiresAt, nowMs, userId, purpose, nowMs - LOGIN_CODE_RESEND_MS]))
+      ? [crypto.randomUUID(), userId, purpose, codeHash, expiresAt, nowMs, userId, purpose, nowMs - cooldownMs, userId, purpose, windowStart, LOGIN_CODE_DAILY_CAP, userId]
+      : [crypto.randomUUID(), userId, purpose, codeHash, expiresAt, nowMs, userId, purpose, nowMs - cooldownMs, userId, purpose, windowStart, LOGIN_CODE_DAILY_CAP]))
     .run());
   if (!inserted) {
-    return { retryAfterMs: LOGIN_CODE_RESEND_MS };
+    return { retryAfterMs: cooldownMs };
   }
   // The new code is the only live one. Best-effort: a failure here leaves an
   // older code usable until its own ten minutes run out, which is a smaller
@@ -204,6 +271,12 @@ export const NO_PROVIDER_ADDRESS_MESSAGE =
 export const NO_PROVIDER_PASSWORD_MESSAGE =
   "This instance has no email provider, so a password cannot be set here — an administrator has to set one for you.";
 
+/** The same wall, for self-deletion: without a password or a code, a
+ *  stolen session alone must not be able to erase the account, so the
+ *  deletion waits for whoever runs the instance. */
+export const NO_PROVIDER_DELETION_MESSAGE =
+  "This instance has no email provider, so this account cannot be deleted from here — an administrator has to delete it for you.";
+
 /**
  * Whether a proof of address can be asked for, and what to say when it cannot.
  *
@@ -221,13 +294,15 @@ export const NO_PROVIDER_PASSWORD_MESSAGE =
 export function addressProofRefusal(input: {
   providerReady: boolean;
   hasPassword: boolean;
-  purpose: "address" | "password";
-}): { error: string; code: "address_change_needs_admin" | "password_needs_admin" } | null {
+  purpose: "address" | "password" | "deletion";
+}): { error: string; code: "address_change_needs_admin" | "password_needs_admin" | "deletion_needs_admin" } | null {
   if (input.hasPassword) return null;
   if (input.providerReady) return null;
   return input.purpose === "address"
     ? { error: NO_PROVIDER_ADDRESS_MESSAGE, code: "address_change_needs_admin" }
-    : { error: NO_PROVIDER_PASSWORD_MESSAGE, code: "password_needs_admin" };
+    : input.purpose === "password"
+      ? { error: NO_PROVIDER_PASSWORD_MESSAGE, code: "password_needs_admin" }
+      : { error: NO_PROVIDER_DELETION_MESSAGE, code: "deletion_needs_admin" };
 }
 
 export type SpendResult =

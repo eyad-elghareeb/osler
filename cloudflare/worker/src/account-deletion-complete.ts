@@ -104,7 +104,10 @@ async function completePersistedAccountDeletionSteps(env: Env, intent: AccountDe
       add("auth_identities", env.DB.prepare("DELETE FROM auth_identities WHERE user_id = ?").bind(userId));
       add("auth_handoffs", env.DB.prepare("DELETE FROM auth_handoffs WHERE user_id = ?").bind(userId));
       add("api_tokens", env.DB.prepare("DELETE FROM api_tokens WHERE user_id = ?").bind(userId));
-      add("login_failures", env.DB.prepare("DELETE FROM login_failures WHERE identifier = ? OR identifier = ?").bind(deletion.username.toLowerCase(), String(deletion.email ?? "").toLowerCase()));
+      // Username, address, and the resolved-account key login failures
+      // are recorded under now (rate-limit.ts loginLockoutKeyForUser,
+      // stored lowercased like every identifier row).
+      add("login_failures", env.DB.prepare("DELETE FROM login_failures WHERE identifier = ? OR identifier = ? OR identifier = ?").bind(deletion.username.toLowerCase(), String(deletion.email ?? "").toLowerCase(), `user:${userId}`.toLowerCase()));
       add("support_messages", env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(userId));
       add("support_threads.scrubbed", env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, subject = ?, context = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", now(), userId));
       add("support_tickets.scrubbed", env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, subject = ?, message = ?, context = NULL, reply = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", "[deleted]", now(), userId));
@@ -156,6 +159,12 @@ async function completePersistedAccountDeletionSteps(env: Env, intent: AccountDe
         ["question_banks.created_by", "UPDATE question_banks SET created_by = NULL WHERE created_by = ?", [userId]],
         ["qbank_analysis_runs.created_by", "UPDATE qbank_analysis_runs SET created_by = NULL WHERE created_by = ?", [userId]],
         ["content_publish_batches.actor_id", "UPDATE content_publish_batches SET actor_id = NULL WHERE actor_id = ?", [userId]],
+        // No FK on either: admin_push_preferences is keyed by user_id
+        // alone (a deleted staff member's event choices lingered), and
+        // cohorts.created_by is a bare pointer (the batch outlives its
+        // creator, the pointer must not name a deleted account).
+        ["admin_push_preferences", "DELETE FROM admin_push_preferences WHERE user_id = ?", [userId]],
+        ["cohorts.created_by", "UPDATE cohorts SET created_by = NULL WHERE created_by = ?", [userId]],
       ];
       const tableOf = (label: string) => label.split(".")[0];
       // No catch: a transient sqlite_master failure must fail the deletion
