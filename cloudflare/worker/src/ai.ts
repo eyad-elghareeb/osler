@@ -145,6 +145,10 @@ export interface AiRouteCtx {
   /** Several bumps, one batch/subrequest. Optional so hand-built ctxs in
    *  tests keep working; recordUsage falls back to single bumps. */
   bumpDailyCounters?: (env: any, entries: Array<readonly [string, number]>) => Promise<void>;
+  /** The strict (throwing) bump a reservation lands through. Optional
+   *  like the plural reads; reserveUsage falls back to bumpDailyCounters,
+   *  whose failure a hand-built ctx must then surface itself. */
+  bumpDailyCountersStrict?: (env: any, entries: Array<readonly [string, number]>) => Promise<void>;
   auditLog: (env: any, actorId: string, action: string, targetId: string | null, detail: Record<string, unknown> | null, log?: any) => Promise<void>;
   waitUntil: (promise: Promise<unknown>) => void;
   readConfig: () => Promise<any>;
@@ -1092,13 +1096,22 @@ function reservationEntries(
 /** Reserve the estimate in the ledger. Awaited, unlike recordUsage:
  *  the checks that follow must read counters that already include it. */
 export async function reserveUsage(
-  ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "bumpDailyCounters">,
+  ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "bumpDailyCounters" | "bumpDailyCountersStrict">,
   funding: Funding,
   userId: string,
   feature: string,
   reservation: UsageReservation,
 ): Promise<void> {
-  await bumpCounters(ctx, reservationEntries(funding, userId, feature, reservation.tokens, reservation.micros));
+  // Strict: a reservation whose write failed is not a reservation, and
+  // the allowance/cap checks that follow would read the old total and
+  // pass every parallel call against the same remaining budget. The
+  // callers already answer a throw as budget-unavailable.
+  const entries = reservationEntries(funding, userId, feature, reservation.tokens, reservation.micros);
+  if (ctx.bumpDailyCountersStrict) {
+    await ctx.bumpDailyCountersStrict(ctx.env, entries);
+    return;
+  }
+  await bumpCounters(ctx, entries);
 }
 
 /** Give a reservation back (refusal, upstream failure). */

@@ -32,7 +32,7 @@ import {
   type VoiceSessionRequest,
 } from "./voice.ts";
 import { usageEventFrame, usageFromProvider } from "../../worker/src/ai-usage.ts";
-import { normalizeGatewayBase, validGatewayBaseUrl } from "../../worker/src/webhook-url.ts";
+import { normalizeGatewayBase, webhookHostAllowed } from "../../worker/src/webhook-url.ts";
 import { validateDecisionsBody } from "../../worker/src/ai-policy.ts";
 import { safeRelayContentType } from "../../worker/src/content-serve.ts";
 import { BodyRefusalError, readBoundedJson } from "../../worker/src/json-body.ts";
@@ -277,10 +277,11 @@ async function handleDecisions(request: Request, env: AiEnv): Promise<Response> 
     // that actually sends the key enforces the same rule so a config
     // stored before the check (or a caller that skips it) cannot either.
     const trimmed = body.upstreamBase.trim();
-    if (!validGatewayBaseUrl(trimmed).ok) {
+    const normalized = normalizeGatewayBase(trimmed);
+    if (!normalized) {
       return json({ error: "bad_request", message: "upstreamBase must be a public https URL without credentials" }, 400);
     }
-    base = new URL(trimmed).toString().replace(/\/+$/, "");
+    base = normalized;
   }
 
   const legacyKey = funding === "student" && typeof body.legacyKey === "string" ? body.legacyKey.trim() : "";
@@ -469,10 +470,21 @@ function timingSafeEqual(a: string, b: string): boolean {
 
 async function handleDiscover(request: Request, env: AiEnv): Promise<Response> {
   const body = (await readJson(request)) as { providerId?: string; baseUrl?: string; configuredBaseUrl?: string | null } | null;
-  const baseUrl = String(body?.baseUrl ?? "").trim().replace(/\/+$/, "");
+  // Fetch the canonical base, not the raw spelling: the key-scope
+  // comparison below judges the normalized form, so the request must
+  // go to that same form, not an encoded-traversal variant of it.
+  const baseUrl = normalizeGatewayBase(String(body?.baseUrl ?? "").trim());
   const providerId = String(body?.providerId ?? "").trim();
-  if (!baseUrl || !validGatewayBaseUrl(baseUrl).ok) {
+  if (!baseUrl) {
     return json({ error: "bad_request", message: "baseUrl must be a public https URL without credentials" }, 400);
+  }
+  // Keyless or not, this is an outbound GET to an admin-named host:
+  // bound it per registrable domain (subdomain rotation included),
+  // like webhook delivery, so the probe cannot be aimed at hammering
+  // one third-party host. The main worker's per-admin bucket is the
+  // other half; this one holds across admins and keyless probes.
+  if (!webhookHostAllowed(new URL(baseUrl).hostname, Date.now(), 10)) {
+    return json({ error: "provider_error", message: "Too many discovery requests for that provider host", models: [] }, 429);
   }
   // Discovery is for a CUSTOM provider being configured, and the key
   // attached below is that provider's. A built-in id must refuse here

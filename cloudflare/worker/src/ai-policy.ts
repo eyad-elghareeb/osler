@@ -83,6 +83,25 @@ export const DEFAULT_VOICE: VoiceSettings = {
 };
 
 export const MIN_VOICE_SECONDS = 30;
+
+/** Seconds a legacy live-token mint may reserve against the daily
+ *  minutes cap: the session ceiling clamped to the minutes left
+ *  (counting BOTH funding sides, as the voice route does), or 0 when
+ *  what is left is below the session floor. The mint reserves this
+ *  whole amount before the credential exists and re-checks after, so
+ *  parallel mints serialize on the ledger instead of each passing the
+ *  same pre-read and spending the day several times over. */
+export function legacyVoiceSessionSeconds(
+  usedMs: number,
+  minutesPerDay: number | null,
+  maxSecondsPerSession: number,
+  minSeconds: number = MIN_VOICE_SECONDS,
+): number {
+  if (minutesPerDay === null) return maxSecondsPerSession;
+  const remaining = Math.floor((minutesPerDay * 60_000 - usedMs) / 1000);
+  const seconds = Math.min(maxSecondsPerSession, remaining);
+  return seconds >= minSeconds ? seconds : 0;
+}
 export const MAX_VOICE_SECONDS = 30 * 60;
 
 /** A dollar ceiling: an explicit null (or an empty box) means no ceiling, and a
@@ -700,10 +719,10 @@ export function overAllowance(
  * closer for Arabic, which is the safe direction for a ceiling - it can
  * refuse a call near the line that would have fit, and it cannot wave
  * through one that blows the day. Nested content parts are walked, so
- * moving the text into a part does not dodge it. It is an estimate for a
- * pre-flight refusal only; the ledger still records the provider's real
- * usage, and parallel calls can still each pass against the same
- * remaining allowance (the per-minute bucket bounds that burst).
+ * moving the text into a part does not dodge it. The estimate is what
+ * the reservation lands in the ledger before the allowance/cap checks
+ * read it, so parallel calls serialize on it; the ledger then settles
+ * to the provider's real usage by delta.
  */
 export function estimateMessageTokens(messages: unknown): number {
   let chars = 0;

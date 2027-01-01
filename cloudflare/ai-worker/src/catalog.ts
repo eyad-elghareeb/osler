@@ -9,7 +9,7 @@
 // unknown price.
 
 import type { Usage } from "./contract.ts";
-import { validGatewayBaseUrl } from "../../worker/src/webhook-url.ts";
+import { normalizeGatewayBase } from "../../worker/src/webhook-url.ts";
 import aiModels from "../../../config/ai-models.json";
 
 export type ProviderId = "deepseek" | "openai" | "google" | "workers-ai";
@@ -84,10 +84,13 @@ export function customModelEntry(input: {
   };
 }): ModelEntry | null {
   const provider = typeof input?.id === "string" ? input.id.trim() : "";
-  const baseUrl = typeof input?.baseUrl === "string" ? input.baseUrl.trim().replace(/\/+$/, "") : "";
+  // Canonical origin+path: the fetched URL is the vetted URL, never a
+  // raw spelling (encoded dot segments and kin) a server might read
+  // as a different path than the one the key-scope check compared.
+  const baseUrl = typeof input?.baseUrl === "string" ? normalizeGatewayBase(input.baseUrl.trim()) ?? "" : "";
   const model = typeof input?.model?.model === "string" ? input.model.model.trim() : "";
   if (!/^[a-z][a-z0-9-]{1,31}$/.test(provider) || isSupportedProvider(provider)) return null;
-  if (!baseUrl || !validGatewayBaseUrl(baseUrl).ok) return null;
+  if (!baseUrl) return null;
   if (!model || model.length > 200 || /\s/.test(model)) return null;
   const price = (value: unknown): number | null =>
     typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 10_000 ? value : null;
