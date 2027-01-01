@@ -1018,6 +1018,7 @@ export function AiProviderSettingsSection() {
                 type="button"
                 variant="ghost"
                 aria-expanded={advancedOpen}
+                aria-controls={advancedOpen ? `ai-feature-advanced-${feature}` : undefined}
                 onClick={() => {
                   haptic("selection");
                   setOpenFeatures((prev) => {
@@ -1033,7 +1034,7 @@ export function AiProviderSettingsSection() {
                 <ChevronDown className={cn("size-4 shrink-0 transition-transform", advancedOpen && "rotate-180")} />
               </Button>
               {advancedOpen ? (
-              <div className="space-y-4 border-t border-border/60 pt-3">
+              <div id={`ai-feature-advanced-${feature}`} className="space-y-4 border-t border-border/60 pt-3">
               <div className="grid gap-3 @min-[36rem]:grid-cols-3">
                 <FormField
                   label={t("admin.ai.feature.allowanceTokens")}

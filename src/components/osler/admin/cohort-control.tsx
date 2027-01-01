@@ -159,6 +159,7 @@ export function CohortControl({ variant = "bar" }: { variant?: "bar" | "sheet" }
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? `${listId}-listbox` : undefined}
         aria-busy={workspace.switchingTo ? true : undefined}
         aria-label={label ? t("admin.workspace.switch", { cohort: label }) : t("admin.workspace.label")}
         title={label ? t("admin.workspace.switch", { cohort: label }) : undefined}
@@ -233,6 +234,7 @@ export function CohortControl({ variant = "bar" }: { variant?: "bar" | "sheet" }
             </div>
           )}
           <div
+            id={`${listId}-listbox`}
             role="listbox"
             aria-label={t("admin.workspace.label")}
             onKeyDown={onListKeyDown}
