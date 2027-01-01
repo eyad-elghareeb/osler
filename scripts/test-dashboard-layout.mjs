@@ -83,12 +83,16 @@ const cards = readFileSync("src/components/osler/dashboard-extra-cards.tsx", "ut
 if (!cards.includes("dash.extra.examsDisabled")) failures.push("exams card must say when the exam engine is off, not claim no exams");
 
 const dash = readFileSync("src/components/osler/dashboard.tsx", "utf8");
-for (const needle of ["data-dash-editable", "osler-dashboard-edit", "osler-dash-wiggle", "dash.editDone", "dash.editAdd", "reorderSections", "setSectionSize", "data-dash-edit-bar", "sticky top-2", "grid-cols-6", '"col-span-2"', '"col-span-3"', '"col-span-6"', "data-dash-size"]) {
+for (const needle of ["data-dash-editable", "osler-dashboard-edit", "osler-dash-wiggle", "dash.editDone", "dash.editAdd", "reorderSections", "setSectionSize", "data-dash-edit-bar", "sticky top-2", "grid-cols-12", "col-span-5 lg:col-span-4", "col-span-7 lg:col-span-6", "col-span-12", "[grid-auto-flow:dense]", "items-start", "data-dash-size"]) {
   if (!dash.includes(needle)) failures.push(`dashboard edit mode missing ${needle}`);
 }
 if (dash.includes("dash.resetLayout")) failures.push("edit mode must not offer reset (owner decision)");
 // Sizes must bite on phones too: no breakpoint-gated span may come back.
 if (/md:col-span/.test(dash)) failures.push("dashboard sizes must not be md:-gated (phones rendered full width)");
+// Edit toolbar sits in flow above the card; overlaying it covered titles.
+if (dash.includes("absolute -top-2")) failures.push("edit toolbar must not overlay the card title");
+const streak = readFileSync("src/components/osler/streak-card.tsx", "utf8");
+if (/lg:grid-cols-12|lg:col-span/.test(streak)) failures.push("streak card must size by container, not viewport");
 const menu = readFileSync("src/components/osler/content-context-menu.tsx", "utf8");
 if (!menu.includes("dash.editDashboard") || !menu.includes("data-dash-editable")) {
   failures.push("context menu must offer Edit this dashboard on the dashboard");

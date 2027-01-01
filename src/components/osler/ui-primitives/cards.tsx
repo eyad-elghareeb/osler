@@ -88,21 +88,21 @@ export function StatTile({
       whileHover="hover"
       whileTap={onClick ? { scale: 0.98 } : undefined}
       className={cn(
-        "text-start",
+        "text-start @max-[20rem]:p-3",
         compact ? "osler-stat-tile--compact" : "osler-stat-tile",
         onClick && "w-full cursor-pointer osler-motion-card",
         className,
       )}
     >
-      <div className="flex items-center justify-between mb-2">
-        <span className="osler-stat-tile__label">{label}</span>
+      <div className="flex items-start justify-between gap-1 mb-2">
+        <span className="osler-stat-tile__label min-w-0 leading-tight @max-[20rem]:tracking-normal">{label}</span>
         {Icon && (
           <Motion.span
-            className="inline-flex"
+            className="inline-flex @max-[20rem]:hidden"
             variants={{ hover: { scale: 1.08 } }}
             transition={MOTION_SPRING.push}
           >
-            <Icon className={cn("size-4", STAT_TILE_COLOR[color])} />
+            <Icon className={cn("size-4 shrink-0", STAT_TILE_COLOR[color])} />
           </Motion.span>
         )}
       </div>

@@ -96,7 +96,7 @@ export function DashboardInsights({ progressRev }: DashboardInsightsProps) {
   // data (the common case before a student has tracked tasks or study time).
   // Columns key off the section's own width (@container in dashboard.tsx):
   // an S insights card stacks its widgets instead of crushing three across.
-  const gridCols = visibleCount === 1 ? "" : visibleCount === 2 ? "@[20rem]:grid-cols-2" : "@[20rem]:grid-cols-2 @[36rem]:grid-cols-3";
+  const gridCols = visibleCount === 1 ? "" : visibleCount === 2 ? "@[28rem]:grid-cols-2" : "@[28rem]:grid-cols-2 @[44rem]:grid-cols-3";
 
   // Accuracy deltas are percentage POINTS, not relative percent. The old
   // formatter appended "%" to a point difference (80→85 read "+5%").
