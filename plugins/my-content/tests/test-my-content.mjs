@@ -7,9 +7,10 @@
  * pixel caps, export round-trip/oversize, SRS due logic and
  * native-content conversion for the inputs asserted below (including
  * malicious import fixtures: prototype pollution, remote/SVG/
- * mismatched/oversized-pixel images, HTML).
+ * mismatched/oversized-pixel images, HTML); reads: the page header
+ * stacks its actions on phones.
  */
-const CLAIM = "runs: the bundled my-content model.ts validation, destination stripping, image header pixel caps, export round-trip/oversize, SRS due logic and native-content conversion for the inputs asserted below";
+const CLAIM = "runs: the bundled my-content model.ts validation, destination stripping, image header pixel caps, export round-trip/oversize, SRS due logic and native-content conversion for the inputs asserted below; reads: the page header stacks its actions on phones";
 import { runNpx } from "../../../scripts/lib/npx.mjs";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
@@ -526,6 +527,12 @@ const articleRoundTrip = M.validateImport(articleDoc);
 ok(articleRoundTrip.ok, `article backup does not round-trip: ${articleRoundTrip.errors.join("; ")}`);
 eq(articleRoundTrip.items[0].images.length, 8, "article images merge back on import");
 eq(articleRoundTrip.items[0].explanationImages.length, 0, "article explanation images merged");
+
+// Four header actions beside the title squeezed it to one word per
+// line and clipped Import on a 390px phone (reviewer screenshot,
+// 2027-01-02): the header must stack actions below the title there.
+ok(read("plugins/my-content/src/page.tsx").includes("stackActions"),
+  "page header stacks actions on phones");
 
 if (failures.length) {
   console.error(`test-my-content: ${failures.length} failure(s)`);
