@@ -37,7 +37,7 @@ export interface CsvQuestion {
  *
  * Two escapes, in order:
  *   1. A formula guard — a cell whose first non-space character is `=`,
- *      `+`, `-` or `@` is executed by Excel and Sheets when the file is
+ *      `+`, `-`, `@`, `|` or `%` can be executed by Excel and Sheets when the file is
  *      opened (`-2+2` is a formula, and both apps trim the leading spaces
  *      before deciding). Prefixing it with an apostrophe (Excel's "treat
  *      as text" marker) keeps it inert; a legitimate "-5 mmHg" still reads
@@ -50,7 +50,7 @@ export interface CsvQuestion {
 export function csvCell(value: string): string {
   if (value == null) return "";
   let str = String(value);
-  if (/^[ \t\r]*[=+\-@]/.test(str)) str = `'${str}`;
+  if (/^[ \t\r\n]*[=+\-@|%]/.test(str)) str = `'${str}`;
   if (!/[",\n\r]/.test(str)) return str;
   return `"${str.replace(/"/g, '""')}"`;
 }
