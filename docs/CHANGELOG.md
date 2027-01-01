@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Small hardening fixes: relay config, CSV cells, grading import, admin cache headers
+
+An unconfigured email relay (missing or too-short token, missing Gmail
+sender, partial OAuth setup) now answers 503 instead of 500, and its
+unauthenticated health route returns only `{ "ok": … }` without the
+connection mode. CSV exports neutralise pipe and percent formula
+starters and CR/LF blank runs in front of a starter, in the worker and
+the admin writers alike. The written-grading import counts a blank or
+non-decimal score invalid instead of grading it zero, skips blank
+written answers, can be pinned to one exam with `examId`, and needs an
+explicit `allowRegrade` before it changes a standing mark on a
+released exam. Admin analytics answers now carry
+`cache-control: private` to the admin while the edge-cache copy stays
+public and cacheable.
+
+
 ### Metadata text gets its own 11px step
 
 Badges, timestamps and helper text now render at 11px (`text-2xs`),
