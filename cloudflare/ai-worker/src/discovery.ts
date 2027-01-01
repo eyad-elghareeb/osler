@@ -24,6 +24,49 @@ export interface DiscoveredModel {
 
 const MAX_DISCOVERED = 500;
 
+/** A model list is a few hundred small rows; OpenRouter's whole catalogue
+ *  is well under this. The probe is keyless against an admin-named host,
+ *  so its answer is untrusted bytes: reading it unbounded let that host
+ *  make the worker buffer whatever it chose to send. */
+export const MAX_DISCOVERY_RESPONSE_BYTES = 2 * 1024 * 1024;
+
+/** The discovery answer as parsed JSON, or null when it is oversized or
+ *  not JSON. Streamed with a hard cap, never buffered whole first. */
+export async function boundedJsonBody(
+  response: Response,
+  maxBytes: number = MAX_DISCOVERY_RESPONSE_BYTES,
+): Promise<unknown | null> {
+  if (!response.body) return null;
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return null;
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+  } catch {
+    return null;
+  }
+}
+
 function perMillion(value: unknown): number | null {
   const n = typeof value === "string" ? Number(value) : typeof value === "number" ? value : Number.NaN;
   if (!Number.isFinite(n) || n < 0) return null;

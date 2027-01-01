@@ -22,6 +22,7 @@
  *    not re-buy answers already paid for.
  */
 
+import { catalogModel } from "./ai-policy";
 import { bankCohortScope, questionBankDb, questionCount, rowInScope, type CohortScope } from "./question-banks";
 import { pathUnder } from "./shared/path";
 import { parseIntParam, parseOptionalEnum } from "./core";
@@ -621,14 +622,21 @@ export async function persistAnalysisFindings(
   await db.batch(statements);
 }
 
-/** The decisions model a run spends on: the admin's configured model
- *  (catalog id or bare name), or the pinned default when the caller
- *  did not resolve settings. A malformed configured name falls back
- *  to the default rather than reaching the upstream URL/body. */
-export function analysisDecisionModel(ctx: Pick<AnalysisCtx, "decisions">): string {
+/** The decisions model a run spends on, or null when it must not spend.
+ *  This route spends the admin's own legacy Gemini key directly, so the
+ *  only model it can honestly run is a Google decision model from the
+ *  catalog — the same model the decisions feature is configured with.
+ *  A configured model outside that (another provider, a chat model, a
+ *  name no catalog knows) used to fall back silently to the pinned
+ *  default, spending the key on a model the admin never chose; now it
+ *  refuses and the admin hears it as their configuration. Absent
+ *  settings (hand-built ctxs) keep the historical default. */
+export function analysisDecisionModel(ctx: Pick<AnalysisCtx, "decisions">): string | null {
   const configured = ctx.decisions?.model?.trim() ?? "";
-  const bare = configured.startsWith("google/") ? configured.slice("google/".length) : configured;
-  return /^[a-zA-Z0-9._-]{1,80}$/.test(bare) ? bare : DECISION_MODEL;
+  if (!configured) return DECISION_MODEL;
+  const entry = catalogModel(configured);
+  if (!entry || entry.provider !== "google" || entry.kind !== "decision") return null;
+  return configured.slice("google/".length);
 }
 
 async function step(ctx: AnalysisCtx, runId: string): Promise<Response> {
@@ -640,6 +648,13 @@ async function step(ctx: AnalysisCtx, runId: string): Promise<Response> {
   const { run, bank } = state;
   if (ctx.decisions && !ctx.decisions.enabled) {
     return json({ error: "Decisions grading is turned off on this instance", code: "decisions_disabled", run: runView(run) }, 403, origin, log);
+  }
+  const decisionModel = analysisDecisionModel(ctx);
+  if (!decisionModel) {
+    return json(
+      { error: "The configured decisions model cannot run QBank analysis; it needs a Google decision model", code: "decisions_model_unsupported", run: runView(run) },
+      403, origin, log,
+    );
   }
   if (run.status === "paused") return json({ error: "Run is paused", run: runView(run) }, 409, origin, log);
   if (run.status === "done") return json({ run: runView(run), remaining: 0, added: 0 }, 200, origin, log);
@@ -771,7 +786,7 @@ async function step(ctx: AnalysisCtx, runId: string): Promise<Response> {
   const checkedAt = at;
   for (const q of batch) {
     const pool = siblingPool(q, stems.filter((s) => filingGroup(s) === filingGroup(q) && s.id !== q.id));
-    const body = buildDecisionRequest(q, pool, bank.name, filingGroup(q), analysisDecisionModel(ctx));
+    const body = buildDecisionRequest(q, pool, bank.name, filingGroup(q), decisionModel);
     let answers: any = null;
     try {
       const res = await fetch(`${gatewayBase}${DECISION_PATH}`, {
@@ -891,6 +906,13 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
     if (ctx.decisions && !ctx.decisions.enabled) {
       return json({ error: "Decisions grading is turned off on this instance", code: "decisions_disabled" }, 403, origin, log);
     }
+    const decisionModel = analysisDecisionModel(ctx);
+    if (!decisionModel) {
+      return json(
+        { error: "The configured decisions model cannot run QBank analysis; it needs a Google decision model", code: "decisions_model_unsupported" },
+        403, origin, log,
+      );
+    }
     const id = newId();
     const at = now();
     // One active run per bank, atomically: two admins (or a double
@@ -909,7 +931,7 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
         bank.id,
         bank.slug,
         bank.name,
-        analysisDecisionModel(ctx),
+        decisionModel,
         JSON.stringify(ANALYSIS_CLASSES),
         JSON.stringify(ANALYSIS_THRESHOLDS),
         count,

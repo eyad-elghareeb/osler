@@ -76,11 +76,12 @@ import {
   estimateCostMicros,
   estimateMessageTokens,
   cachePolicyFor,
+  capContention,
   featureConfig,
   fromMicroUsd,
+  fundableTargets,
   overAllowance,
   overCap,
-  projectCapUse,
   readAiSettings,
   targetsFromModels,
   toMicroUsd,
@@ -776,7 +777,7 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
         ];
   }
 
-  const targets = targetsFromModels(feature.model ?? "", feature.fallback);
+  let targets = targetsFromModels(feature.model ?? "", feature.fallback);
   if (targets.length === 0) return json({ error: "No model is configured for this feature" }, 503, origin, log);
   const provider = targets[0].provider;
 
@@ -816,6 +817,10 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
       log,
     );
   }
+  // Fallbacks obey the same provider allowlists the primary was judged
+  // by (fundableTargets): a chain must not spend a key at a provider the
+  // admin closed to that payer.
+  targets = fundableTargets(settings, targets, funding);
 
   // ── Rate limits ──
   // Instance-funded calls spend the instance's allowance and get the standard
@@ -929,7 +934,7 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
           instanceUsdThisMonth: Math.max(0, spend.instanceUsdThisMonth - estUsd),
           studentUsdToday: Math.max(0, spend.studentUsdToday - estUsd),
         };
-        contention = !overCap(funding, projectCapUse(spendBefore, estMicros), caps).over;
+        contention = capContention(spendBefore, estMicros, verdict);
         refusal = json(
           {
             error: CAP_MESSAGES[verdict.reason as CapReason],
@@ -1613,7 +1618,7 @@ async function callAssistantModel(
   if (!feature || feature.enabled === false) {
     throw new AssistantRefusal(403, { error: "The admin assistant is turned off", code: "ai_off" });
   }
-  const targets = targetsFromModels(feature.model ?? "", feature.fallback);
+  let targets = targetsFromModels(feature.model ?? "", feature.fallback);
   if (targets.length === 0) {
     throw new AssistantRefusal(503, { error: "No model is configured for the admin assistant" });
   }
@@ -1630,46 +1635,87 @@ async function callAssistantModel(
   if (funding === "off") {
     throw new AssistantRefusal(403, { error: "AI is not available for this account", code: "ai_off", canAddKey: true });
   }
+  targets = fundableTargets(settings, targets, funding);
 
-  // Money first: a model turn with a tool schema is the most expensive call
-  // this worker makes, so it is checked before it is built.
-  if (funding === "instance") {
-    const estInput = estimateMessageTokens(messages) + Math.ceil(JSON.stringify(tools).length / 2);
-    const estMicros = estimateCostMicros(targets.map((t) => t.model), estInput, feature.maxTokens ?? 0, settings.customProviders);
-    let spend;
-    try { spend = await readSpend(ctx, env, userId, { strict: true }); }
-    catch {
-      throw new AssistantRefusal(503, { error: "AI budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true });
-    }
-    const verdict = overCap(funding, projectCapUse(spend, estMicros), settings.caps);
-    if (verdict.over) {
-      throw new AssistantRefusal(429, {
-        error: CAP_MESSAGES[verdict.reason as CapReason],
-        code: "ai_cap_reached",
-        reason: verdict.reason,
-        capUsd: verdict.capUsd,
-        caps: settings.caps,
-        resetsAt: verdict.reason === "instance_month" ? spend.windows.monthResetsAt : spend.windows.dayResetsAt,
-        canAddKey: true,
-      });
-    }
-    let allowanceVerdict;
-    try {
-      allowanceVerdict = await checkInstanceAllowance(
-        ctx, env, userId, settings, "admin", null, estInput + (feature.maxTokens ?? 0), estMicros);
-    } catch {
-      throw new AssistantRefusal(503, { error: "AI budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true });
-    }
-    if (allowanceVerdict.over) {
-      throw new AssistantRefusal(429, {
-        error: "You have reached today's AI allowance",
-        code: "ai_allowance_reached",
-        reason: allowanceVerdict.reason,
-        scope: allowanceVerdict.scope,
-        allowance: allowanceVerdict.allowance,
-        resetsAt: spend.windows.dayResetsAt,
-        canAddKey: true,
-      });
+  // Money first, reserved like chat: a model turn with a tool schema is
+  // the most expensive call this worker makes, and check-then-record let
+  // parallel turns (a second tab, a retried stream) each pass against the
+  // same remaining cap and spend it several times over. The estimate
+  // lands in the real counters in one atomic batch before the checks
+  // read them; a refusal refunds, an upstream failure refunds, and the
+  // recorded usage settles by delta. A refusal only contention caused
+  // retries with jitter, as chat does.
+  const estInput = estimateMessageTokens(messages) + Math.ceil(JSON.stringify(tools).length / 2);
+  const estMicros = estimateCostMicros(targets.map((t) => t.model), estInput, feature.maxTokens ?? 0, settings.customProviders);
+  const reservation: UsageReservation | undefined = funding === "instance"
+    ? { tokens: estInput + (feature.maxTokens ?? 0), micros: estMicros }
+    : undefined;
+  if (reservation) {
+    let refusal: AssistantRefusal | null = null;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      refusal = null;
+      try {
+        await reserveUsage(ctx, funding, userId, "admin", reservation);
+      } catch {
+        throw new AssistantRefusal(503, { error: "AI budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true });
+      }
+      let contention = false;
+      let spend;
+      try { spend = await readSpend(ctx, env, userId, { strict: true }); }
+      catch {
+        await refundUsage(ctx, funding, userId, "admin", reservation);
+        throw new AssistantRefusal(503, { error: "AI budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true });
+      }
+      // The reservation is already in the counters spend was read from.
+      const verdict = overCap(funding, spend, settings.caps);
+      if (verdict.over) {
+        const estUsd = fromMicroUsd(estMicros);
+        const spendBefore: CapUse = {
+          instanceUsdToday: Math.max(0, spend.instanceUsdToday - estUsd),
+          instanceUsdThisMonth: Math.max(0, spend.instanceUsdThisMonth - estUsd),
+          studentUsdToday: Math.max(0, spend.studentUsdToday - estUsd),
+        };
+        contention = capContention(spendBefore, estMicros, verdict);
+        refusal = new AssistantRefusal(429, {
+          error: CAP_MESSAGES[verdict.reason as CapReason],
+          code: "ai_cap_reached",
+          reason: verdict.reason,
+          capUsd: verdict.capUsd,
+          caps: settings.caps,
+          resetsAt: verdict.reason === "instance_month" ? spend.windows.monthResetsAt : spend.windows.dayResetsAt,
+          canAddKey: true,
+        });
+      }
+      if (!refusal) {
+        let allowanceVerdict;
+        try {
+          allowanceVerdict = await checkInstanceAllowance(ctx, env, userId, settings, "admin", null, 0, 0);
+        } catch {
+          await refundUsage(ctx, funding, userId, "admin", reservation);
+          throw new AssistantRefusal(503, { error: "AI budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true });
+        }
+        if (allowanceVerdict.over) {
+          const usedBefore = {
+            tokens: Math.max(0, allowanceVerdict.used.tokens - reservation.tokens),
+            costUsd: Math.max(0, allowanceVerdict.used.costUsd - fromMicroUsd(reservation.micros)),
+          };
+          contention = usedBefore.tokens < allowanceVerdict.allowance.tokensPerDay &&
+            usedBefore.costUsd < allowanceVerdict.allowance.usdPerDay;
+          refusal = new AssistantRefusal(429, {
+            error: "You have reached today's AI allowance",
+            code: "ai_allowance_reached",
+            reason: allowanceVerdict.reason,
+            scope: allowanceVerdict.scope,
+            allowance: allowanceVerdict.allowance,
+            resetsAt: spend.windows.dayResetsAt,
+            canAddKey: true,
+          });
+        }
+      }
+      if (!refusal) break;
+      await refundUsage(ctx, funding, userId, "admin", reservation);
+      if (!contention || attempt === 3) throw refusal;
+      await new Promise((resolve) => setTimeout(resolve, 30 + Math.random() * 120 * (attempt + 1)));
     }
   }
 
@@ -1697,9 +1743,13 @@ async function callAssistantModel(
       customProviders: customProvidersForTargets(settings, targets),
     }),
   });
-  if (!upstream) throw new AssistantRefusal(503, { error: "AI is not configured on this instance" });
+  if (!upstream) {
+    if (reservation) await refundUsage(ctx, funding, userId, "admin", reservation);
+    throw new AssistantRefusal(503, { error: "AI is not configured on this instance" });
+  }
   if (!upstream.ok) {
     const detail = (await upstream.json().catch(() => null)) as { error?: string; message?: string } | null;
+    if (reservation) await refundUsage(ctx, funding, userId, "admin", reservation);
     throw new AssistantRefusal(502, {
       error: detail?.message ?? "The AI provider refused the request",
       code: detail?.error ?? "provider_error",
@@ -1711,14 +1761,13 @@ async function callAssistantModel(
   // Missing OR corrupt usage frame: record the priced estimate instead of
   // nothing, or instance spend silently undercounts every such step.
   const recordEstimate = () => {
-    const estInput = estimateMessageTokens(messages) + Math.ceil(JSON.stringify(tools).length / 2);
     recordUsage(ctx, funding, userId, {
       input: estInput, output: feature.maxTokens ?? 0,
-      costUsd: estimateCostMicros(targets.map((t) => t.model), estInput, feature.maxTokens ?? 0, settings.customProviders) / 1_000_000,
-    }, "admin");
+      costUsd: estMicros / 1_000_000,
+    }, "admin", reservation);
   };
   const parsedUsage = parseUsageHeader(header);
-  if (parsedUsage) recordUsage(ctx, funding, userId, parsedUsage, "admin");
+  if (parsedUsage) recordUsage(ctx, funding, userId, parsedUsage, "admin", reservation);
   else recordEstimate();
 
   const payload = (await upstream.json().catch(() => null)) as {
