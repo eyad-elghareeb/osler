@@ -263,8 +263,10 @@ export function tokenVariants(token: string): string[] {
  *     only the conjunction `و`, which `tokenVariants` does not strip — so a
  *     search for `صدر` missed every document that happened to join the word to
  *     the previous clause. Searching `وصدر`/`فصدر` beside `صدر` closes that
- *     without re-indexing. Only `و`/`ف` are added: `ب`/`ك`/`ل` attach to the
- *     article form (`بالصدر`), which the index already emits bare.
+ *     without re-indexing, and the reverse holds too: a query typed as
+ *     `وصدر` also searches `صدر`, or it misses every plainly-written
+ *     document. Only `و`/`ف` are added or stripped: `ب`/`ك`/`ل` attach to
+ *     the article form (`بالصدر`), which the index already emits bare.
  */
 /** Medical words that end in -s/-ies without being plurals. Stripping them
  *  would invent a term (`rabies` → `raby`) that matches nothing and costs an
@@ -308,11 +310,20 @@ export function queryVariants(token: string): string[] {
       add(`${stem}e`);
       if (/(.)\1$/.test(stem) && !"aeiou".includes(stem[stem.length - 1])) add(stem.slice(0, -1));
     }
-  } else if (token.length >= 3 && /^[\u0621-\u064a]+$/.test(token) && !/^[وفبكل]/.test(token)) {
-    // A token already carrying the article (`الصدر`) needs no clitic form: its
-    // bare variant is in the list and the index emits that bare form for
-    // `والصدر` too. The clitic forms are for the bare token only.
-    if (!token.startsWith("ال")) {
+  } else if (token.length >= 3 && /^[\u0621-\u064a]+$/.test(token)) {
+    if (/^[وف]/.test(token) && !token.startsWith("وال") && !token.startsWith("فال")) {
+      // The reverse direction: a query that itself carries the conjunction
+      // (`وصدر`, "and chest…") must also search the bare form, or it misses
+      // every document that wrote `صدر` plainly — the bare query found the
+      // clitic document, but not the other way round. The remainder needs
+      // three letters so a short word that merely starts with و (`وجه`) is
+      // not stripped into a two-letter term. Article-carrying forms
+      // (`والسكر`) already yield every form via tokenVariants.
+      if (token.length >= 4) add(token.slice(1));
+    } else if (!/^[وفبكل]/.test(token) && !token.startsWith("ال")) {
+      // A token already carrying the article (`الصدر`) needs no clitic form:
+      // its bare variant is in the list and the index emits that bare form
+      // for `والصدر` too. The clitic forms are for the bare token only.
       add(`و${token}`);
       add(`ف${token}`);
     }

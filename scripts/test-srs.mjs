@@ -89,6 +89,20 @@ eq(schedule(legacy, "good", config).interval, 15, "a legacy card keeps its inter
 eq(normalizeState({ ease: 99, interval: 6 }, config).ease, config.maxEase, "an out-of-range stored ease is clamped on load");
 eq(normalizeState({ ease: 0, interval: -3 }, config).ease, config.startingEase, "a zero ease falls back to the starting ease");
 
+// A corrupt/imported record must not schedule a NaN due date: JSON sync
+// turns NaN into null, but a backup or plugin write can carry negative or
+// non-finite counters, and Math.max(0, NaN) is NaN.
+const corrupt = normalizeState(
+  { ease: Number.NaN, interval: Number.POSITIVE_INFINITY, reviewCount: Number.NaN, correctCount: -2, reps: -3, lapses: Number.NaN, relearnStep: -1 },
+  config,
+);
+ok(Number.isFinite(corrupt.interval) && corrupt.interval >= 0, "a non-finite interval normalises to a finite one");
+eq(corrupt.reps, 0, "negative reps normalise to zero");
+eq(corrupt.lapses, 0, "non-finite lapses normalise to zero");
+const corruptOutcome = schedule(corrupt, "good", config);
+ok(Number.isFinite(corruptOutcome.dueInMinutes) && corruptOutcome.dueInMinutes > 0, "scheduling a corrupt record yields a finite due time");
+ok(Number.isFinite(corruptOutcome.interval), "scheduling a corrupt record yields a finite interval");
+
 if (failures.length) {
   console.error(`test:srs FAILED (${failures.length})`);
   for (const f of failures) console.error(" - " + f);

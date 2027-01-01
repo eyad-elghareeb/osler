@@ -4052,9 +4052,12 @@ export const streak = {
    * first missed day) to study before the streak breaks. Concretely: skip one
    * full day and you can still restore on the next day.
    *
-   * Concretely: when walking backwards we allow one "skip" in the chain.
-   * The skip token is consumed the first time we see a missing day, and the
-   * chain breaks on the second consecutive miss.
+   * Concretely: when walking backwards an isolated missing day is skipped
+   * and the chain breaks on the second consecutive miss. Each isolated gap
+   * is its own restore window: the old one-skip-ever walk truncated the
+   * chain at the second gap in its history, so a student who missed one
+   * day in month one and one in month three watched the streak drop on
+   * the day they studied — inside the window the banner had promised.
    */
   compute(): StreakData {
     const activeDays = collectActiveDaysFromCache();
@@ -4083,29 +4086,29 @@ export const streak = {
     }
 
     // ── Compute current streak (with 48h restore window) ────────────────
-    // Walk backwards from today. We allow the chain to skip exactly one
-    // missing day (the restore window). The starting cursor is "today" —
-    // if the user hasn't studied today the window covers that gap.
+    // Walk backwards from today, skipping isolated missing days (each one
+    // a restore window that was met) and breaking on two consecutive
+    // misses. The starting cursor is "today" — if the user hasn't studied
+    // today the window covers that gap.
     let current = 0;
-    let graceUsed = false;
+    let consecutiveMissed = 0;
     let cursorMs = new Date(today + "T00:00:00Z").getTime();
-    // A day that has not been studied *yet* is the gap the restore window is
-    // for, so step over it rather than letting the loop count it as a break.
-    // The single grace token below stays available for a gap inside the chain.
+    // A day that has not been studied *yet* is not a miss, so step over it
+    // rather than letting the loop count it toward a break.
     if (!activeToday) cursorMs -= 86_400_000;
+    // Bound the walk by the earliest active day, not a fixed iteration
+    // count: a streak longer than the old 366-step cap read as capped.
+    const earliestMs = new Date(sorted[0] + "T00:00:00Z").getTime();
 
-    for (let i = 0; i < 366; i++) {
+    while (cursorMs >= earliestMs) {
       const dayStr = toUtcDay(cursorMs);
       if (activeDays.has(dayStr)) {
         current++;
-        cursorMs -= 86_400_000;
-      } else if (!graceUsed) {
-        // consume the grace skip — don't increment, just step back one more day
-        graceUsed = true;
-        cursorMs -= 86_400_000;
-      } else {
+        consecutiveMissed = 0;
+      } else if (++consecutiveMissed >= 2) {
         break;
       }
+      cursorMs -= 86_400_000;
     }
 
     // ── Restore deadline ─────────────────────────────────────────────────

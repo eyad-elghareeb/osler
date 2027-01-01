@@ -36,7 +36,13 @@ export interface PoolCard {
 export type RecordLookup = (reviewId: string) => RawReviewRecord | null | undefined;
 
 export function isLeech(record: RawReviewRecord | null | undefined): boolean {
-  return (record?.lapses ?? 0) >= LEECH_LAPSE_THRESHOLD;
+  return Number.isFinite(record?.lapses) && (record?.lapses as number) >= LEECH_LAPSE_THRESHOLD;
+}
+
+/** A stored counter as a count: non-finite or negative reads as zero, the
+ *  same guard normalizeState applies before scheduling. */
+function storedCount(value: number | undefined): number {
+  return Number.isFinite(value) ? Math.max(0, Math.floor(value as number)) : 0;
 }
 
 /** Classify every card against the stored records. Pure — no store access. */
@@ -47,11 +53,11 @@ export function classifyCards(
 ): PoolCard[] {
   return reviewIds.map((reviewId) => {
     const record = lookup(reviewId);
-    const reviewCount = record?.reviewCount ?? 0;
+    const reviewCount = storedCount(record?.reviewCount);
     return {
       reviewId,
       reviewCount,
-      lapses: record?.lapses ?? 0,
+      lapses: storedCount(record?.lapses),
       isNew: reviewCount === 0,
       // A never-reviewed card has no due date, which reads as "due now".
       isDue: !record?.dueDate || record.dueDate <= now,
