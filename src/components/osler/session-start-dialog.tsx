@@ -738,7 +738,7 @@ export function SessionStartDialog({
                           onClick={() => { haptic("selection"); setOrder("sequential"); }}
                           aria-label={t("qbank.launch.sequential")}
                           className={cn(
-                            "flex items-center justify-center px-2 sm:px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none",
+                            "flex items-center justify-center px-2 sm:px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40",
                             order === "sequential" ? "bg-primary/10 text-primary-bright" : "text-muted-foreground hover:text-foreground",
                           )}
                         >
@@ -750,7 +750,7 @@ export function SessionStartDialog({
                           onClick={() => { haptic("selection"); setOrder("random"); }}
                           aria-label={t("qbank.launch.random")}
                           className={cn(
-                            "border-s border-border flex items-center justify-center px-2 sm:px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none",
+                            "border-s border-border flex items-center justify-center px-2 sm:px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40",
                             order === "random" ? "bg-primary/10 text-primary-bright" : "text-muted-foreground hover:text-foreground",
                           )}
                         >

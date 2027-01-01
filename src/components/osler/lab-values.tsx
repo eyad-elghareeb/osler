@@ -150,20 +150,20 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
       </div>
 
       <div className="px-3 pt-2 shrink-0 space-y-2">
-        <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 h-9">
+        <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 h-9 transition-[border-color,box-shadow] focus-within:border-primary/40 focus-within:ring-2 focus-within:ring-primary/20">
           <Search className="size-3.5 text-muted-foreground shrink-0" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("lab.searchPlaceholder")}
             aria-label={t("lab.searchPlaceholder")}
-            className="flex-1 bg-transparent outline-none text-sm placeholder:text-muted-foreground min-w-0"
+            className="flex-1 bg-transparent outline-none focus-visible:outline-none text-sm placeholder:text-muted-foreground min-w-0"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery("")}
-              className="flex size-5 items-center justify-center rounded-full bg-muted text-muted-foreground hover:text-foreground shrink-0 transition-colors"
+              className="flex size-5 items-center justify-center rounded-full bg-muted osler-touch-target text-muted-foreground hover:text-foreground shrink-0 transition-colors"
               aria-label={t("common.close")}
             >
               <X className="size-3" />

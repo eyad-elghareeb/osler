@@ -412,7 +412,7 @@ export function Settings({
                         aria-current={active ? "true" : undefined}
                         title={t(s.labelKey)}
                         className={cn(
-                          "relative w-full text-start min-h-9 py-1.5 px-3 rounded-md text-sm font-medium flex items-center gap-2 transition-colors",
+                          "relative w-full text-start min-h-9 py-1.5 px-3 rounded-md text-sm font-medium flex items-center gap-2 transition-colors osler-touch-target",
                           active
                             ? "text-primary-bright bg-primary/10"
                             : "text-muted-foreground hover:text-foreground hover:bg-muted/60",
