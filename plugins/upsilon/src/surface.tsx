@@ -17,6 +17,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
+import { useRestrictedSession } from "@/lib/osler/restricted-session";
 import { NUMWORKS_EMBED_URL } from "@plugins/upsilon/src/upsilon";
 
 export function UpsilonSurface({
@@ -27,6 +28,7 @@ export function UpsilonSurface({
   onClose?: () => void;
 }) {
   const { t } = useI18n();
+  const restricted = useRestrictedSession();
   const [state, setState] = React.useState<"loading" | "ready" | "error">("loading");
   const [retrySeq, setRetrySeq] = React.useState(0);
 
@@ -41,6 +43,10 @@ export function UpsilonSurface({
     );
     return () => window.clearTimeout(timer);
   }, [state, retrySeq]);
+
+  // Not available in a running timed/exam attempt (it includes
+  // Python): the frame never mounts there, page or widget alike.
+  if (restricted) return null;
 
   return (
     <div

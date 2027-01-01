@@ -49,6 +49,7 @@ import { findNodeByUid, flattenTree, getCachedCategoryTree, loadCategoryTree, no
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { getPaidState, usePaidProtection } from "@/lib/osler/paid-protection";
+import { isRestrictedSession, useRestrictedSession } from "@/lib/osler/restricted-session";
 import { localizedText, runSurfaceAction, surfaceActionHost, usePluginSurfaces } from "@plugins/_host/surfaces";
 import { useOslerRouter } from "@/lib/osler/navigation";
 
@@ -121,6 +122,7 @@ export function ContentContextMenu() {
   const selectionTextRef = React.useRef("");
   const openRef = React.useRef(false);
   const { protection } = usePaidProtection();
+  const restricted = useRestrictedSession();
   const { precache, swReady } = useContentCache();
   const menuRef = React.useRef<HTMLDivElement | null>(null);
   /** Focused element before the menu opened, so closing can hand focus back. */
@@ -459,9 +461,17 @@ export function ContentContextMenu() {
   // hidden under copy protection, explicit confirm showing the host.
   const sendsSelection = (action: (typeof pluginSurfaces.actions)[number]) =>
     action.kind !== "widget" || action.target === "google-translate";
+  // A running timed/exam attempt bans in-session tools in the
+  // runner; this menu is mounted outside it, so without this gate
+  // every plugin item (selection-sending ones included) opened
+  // around the ban. Only the scientific calculator stays, matching
+  // the runner's own calculator button.
+  const allowedWhileRestricted = (action: (typeof pluginSurfaces.actions)[number]) =>
+    action.kind === "widget" && action.target === "calculator";
   const pluginItems = (() => {
     const eligible = pluginSurfaces.actions.filter((action) =>
       action.slot === "context.menu" && action.pluginId
+      && (!restricted || allowedWhileRestricted(action))
       && action.kind !== "anki-export"
       && (action.pluginPermissions?.includes("ui.contextMenu") ?? false)
       && action.pluginSurfaces?.contextMenu !== false
@@ -490,7 +500,13 @@ export function ContentContextMenu() {
     const selection = selectionTextRef.current.trim();
     const key = `${action.pluginId}:${action.id}`;
     // Re-check at action time, like Copy: protection arriving while
-    // the menu is open must not let the selection out.
+    // the menu is open must not let the selection out, and an
+    // attempt starting while it is open must not let a banned tool
+    // through either.
+    if (isRestrictedSession() && !allowedWhileRestricted(action)) {
+      close();
+      return;
+    }
     if (getPaidState().protection.copy && selection && sendsSelection(action)) {
       close();
       return;

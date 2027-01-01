@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { useEscapeLayer } from "@/lib/osler/escape-stack";
+import { isRestrictedSession, useRestrictedSession } from "@/lib/osler/restricted-session";
 import { ACCOUNT_SCOPE_EVENT, getPluginsState, HOST_WIDGET_OPEN_EVENT } from "@plugins/_host/api";
 import {
   GOOGLE_TRANSLATE_PLUGIN_ID, googleTargetFor, googleTranslate,
@@ -39,6 +40,13 @@ export function GoogleTranslatePanel() {
     setCopied(false);
   }, []);
   useEscapeLayer(!!panel, () => { close(); return true; });
+  // A timed/exam attempt starting while the panel is open closes
+  // it and aborts any in-flight send: selected attempt text must
+  // not leave the device from inside the attempt.
+  const restricted = useRestrictedSession();
+  React.useEffect(() => {
+    if (restricted) close();
+  }, [restricted, close]);
 
   React.useEffect(() => {
     const onOpen = (event: Event) => {
@@ -46,6 +54,7 @@ export function GoogleTranslatePanel() {
         | string | { target?: string; selection?: string } | undefined;
       const target = typeof detail === "string" ? detail : detail?.target;
       if (target !== "google-translate") return;
+      if (isRestrictedSession()) return;
       const selection = typeof detail === "object" ? detail.selection?.trim() : "";
       if (!selection) return; // settings card: nothing to translate
       abortRef.current?.abort();
@@ -68,6 +77,7 @@ export function GoogleTranslatePanel() {
           // Closed (or the account switched) while reading settings:
           // the selection must not leave the device now.
           if (controller.signal.aborted || abortRef.current !== controller) return;
+          if (isRestrictedSession()) { close(); return; }
           const targetLang = fixed === "ar" || fixed === "en" ? fixed : googleTargetFor(selection);
           const text = await googleTranslate(selection, targetLang, controller.signal);
           if (abortRef.current === controller) setPanel({ loading: false, text, error: false });
