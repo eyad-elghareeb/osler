@@ -176,6 +176,7 @@ describe("parseItemStats", () => {
  *  idempotency check reads. */
 function fakeDb(changesPerInsert: number) {
   const batches: number[] = [];
+  const batchSql: string[][] = [];
   const db = {
     prepare: (sql: string) => ({
       bind: (...binds: unknown[]) => ({
@@ -185,6 +186,7 @@ function fakeDb(changesPerInsert: number) {
     }),
     async batch(list: Array<{ __sql?: string; __binds?: unknown[] }>) {
       batches.push(list.length);
+      batchSql.push(list.map((stmt) => stmt.__sql ?? ""));
       return list.map((stmt) => {
         if (changesPerInsert > 0 && stmt.__sql?.includes("INSERT OR IGNORE INTO attempt_items")) {
           // item_id is bind 9 of every 17-bind row.
@@ -197,7 +199,7 @@ function fakeDb(changesPerInsert: number) {
       });
     },
   };
-  return { db: db as any, batches };
+  return { db: db as any, batches, batchSql };
 }
 
 describe("applyAttemptBatch", () => {
@@ -208,21 +210,27 @@ describe("applyAttemptBatch", () => {
   const base = { userId: "u1", cohortId: "b1", semesterId: "sem-7", source: "session" as const, sessionId: "s1", packUid: "pack-a", percent: 80, nowMs: 1_000 };
 
   it("counts a replay as duplicates and writes nothing derived", async () => {
-    const { db, batches } = fakeDb(0);
+    const { db, batches, batchSql } = fakeDb(0);
     const result = await applyAttemptBatch({ ...base, db, items: [item] });
     expect(result).toMatchObject({ inserted: 0, duplicates: 1 });
-    // One batch: the session marker plus the inserts. No score,
+    // One batch: the aggregate-bound count, the session marker and the
+    // inserts. The bound count (today's markers, read before this
+    // session's marker lands) rides the same batch — no extra trip —
+    // and is the only statement the security bound added. No score,
     // histogram or item-stat writes.
-    expect(batches).toEqual([2]);
+    expect(batches).toEqual([3]);
+    expect(batchSql[0][0]).toContain("COUNT(*)");
+    expect(batchSql[0][0]).toContain("attempt_session_markers");
+    expect(batchSql[0][1]).toContain("INSERT OR IGNORE INTO attempt_session_markers");
   });
 
   it("writes the score, the histogram bucket and the item counters when the items land", async () => {
     const { db, batches } = fakeDb(1);
     const result = await applyAttemptBatch({ ...base, db, items: [item] });
     expect(result).toMatchObject({ inserted: 1, duplicates: 0 });
-    // marker+inserts, then score+bucket+one counter upsert in one
-    // atomic batch — no counter read round-trip any more.
-    expect(batches).toEqual([2, 3]);
+    // bound count+marker+inserts, then score+bucket+one counter upsert
+    // in one atomic batch — no counter read round-trip any more.
+    expect(batches).toEqual([3, 3]);
   });
 
   it("still records the items when the client reported no percentage", async () => {
@@ -230,7 +238,7 @@ describe("applyAttemptBatch", () => {
     const result = await applyAttemptBatch({ ...base, db, percent: null, items: [item] });
     expect(result.inserted).toBe(1);
     // No histogram bucket without a percentage: a bucket would be invented.
-    expect(batches).toEqual([2, 2]);
+    expect(batches).toEqual([3, 2]);
   });
 
   it("caps a batch at the write budget", () => {
