@@ -2013,3 +2013,54 @@ computes) pin no settled frame behaviour, and unprobed
 combinations, timing, contrast and sound remain unmeasured.
 WASM rebuilt from this source under its content-hashed name
 (sha256 23655d80f4f0...), plugin version 1.3.3.
+
+## Heavy torture round 5 (2027-01-02)
+
+Internet-sourced violent tests, measured black-box (same keys into
+the ROM oracle and the clean-room WASM, LCD frames dot-for-dot;
+the ROM result is the expected result even when mathematically
+"wrong"): Mike Sebastian's calculator forensics
+(rskey.org/~mwsebastian/miscprj/algorithm.htm), Casio's official
+calculation ranges (support.casio.com fx-570ES PLUS/991ES PLUS
+technical information: 15 internal digits, DEG trig |x|<9x10^9,
+RAD |x|<157079632.7, sinh/cosh |x|<=230.2585092, factorial
+0-69), Rump's cancellation example, large-argument trig
+(numerics.net), NIST Hilbert matrices, and normal-distribution
+far tails. 156 candidate sequences: 100 exact, 33 AC Break,
+1 blink, 22 settled diffs before fixes.
+
+Fixes landed from the settled diffs: Deg/Gra trig reduces the
+argument modulo the period in exact decimal first
+(sin(123456789 deg), tan(89.999999 deg) keep their last digits;
+quadrant mapping corrected, tan(90 deg) is Math ERROR);
+odd-denominator roots/powers of negatives are signed
+(3√[-8] = (-8)^(1/3) = -2, (-8)^(2/3) = 4); perfect-power exact
+form only for integer bases ((8/27)^(1/3) = 0.6666666667, but
+8^(-2/3) = 1/4); ln/log/log-base near 1 through the exact
+decimal offset (ln(1+10^-12) = 10^-12), stable acosh/atanh near
+1, (1+10^-12)^(10^12) = e; nCr/nPr computed as exact integers
+rounded once to 15 digits (100C50 - 100C49x51/50 = 0); STAT
+Distr P/R far tails computed as the tail product itself
+(R(8) = 6.2847x10^-16, R(10) = 7.7703x10^-24, the device's
+A&S-class approximation, not the true tail and not 1-CDF
+cancellation); right out of a x10^ exponent inside Abs bars or
+another box no longer wraps to the expression start
+(Abs(1x10^99+1x10^99i) = 1.414213562x10^99).
+
+120 heavy sequences entered the denominator (90 exact, 30 AC
+Break): 529 total, 402 exact, 32 blink-only, 95 AC Break,
+**0 settled diffs** (settled denominator 434). Frame corpus
+grew to 1085 recorded exact final frames, dot diff 0.
+
+Residuals, documented not hidden: the forensics chain
+(sin^-1(cos^-1(tan^-1(tan(cos(sin(9))))))) is exactly 9 here
+vs the device's 9.000000007-class fingerprint; large-argument
+radian trig (sin/cos/tan(10^6 rad), sin(157079632 rad)) is
+mathematically correct here and less accurate on the device,
+whose reduction model is not yet fitted; Rump's example and
+several entry faces (Abs bars / stacked fraction / scientific
+template tall rendering, root result scientific form) differ
+in frame while values agree. AC-Break sequences pin no settled
+frame. Still not whole-device 100% parity. WASM rebuilt under
+its content-hashed name (sha256 cf00560f8ea2...), plugin
+version 1.3.4.
