@@ -704,6 +704,43 @@ export const qbankSpec = {
       },
     },
     tabStripFlow,
+    {
+      name: "the first tap on a pack card corner opens the pack (412px)",
+      covers: ["/qbank"],
+      route: "/qbank",
+      async run({ page, waitForText }) {
+        // QC round 2 (2027-01-01): the stretched-link hit area followed
+        // the card's 16px corner radius, so a tap on the extreme corner
+        // landed on the grid behind the card and did nothing. The corner
+        // belongs to the card.
+        await page.setViewportSize({ width: 412, height: 915 });
+        await page.goto(`${BASE}/qbank/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        await waitForText(page, /q-bank studio/i, { timeout: 60_000 });
+        const title = page.getByRole("button", { name: /arabic clinical quiz/i }).first();
+        await title.waitFor({ timeout: 30_000 });
+        const card = await page.evaluate(() => {
+          const btn = [...document.querySelectorAll("button.osler-stretched-link")]
+            .find((b) => /arabic clinical quiz/i.test(b.textContent || ""));
+          const el = btn?.closest("div.relative");
+          if (!el) return null;
+          el.scrollIntoView({ block: "center" });
+          const r = el.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + 3, r.top + 3);
+          return { x: r.left, y: r.top, hitIsTitle: hit === btn, hit: hit ? hit.tagName : "none" };
+        });
+        if (!card) throw new Error("the Arabic Clinical Quiz card was not found");
+        if (!card.hitIsTitle) {
+          throw new Error(`the card corner hit-tests to ${card.hit}, not the card's stretched button`);
+        }
+        await page.mouse.click(card.x + 4, card.y + 4);
+        const opened = await page.waitForFunction(
+          () => /uid=/.test(location.search) || /start|questions/i.test(document.body.innerText) && !/browse packs and pick/i.test(document.body.innerText),
+          null, { timeout: 15_000 },
+        ).then(() => true).catch(() => false);
+        if (!opened) throw new Error(`corner tap did not open the pack; still at ${page.url()}`);
+        return "corner hit-tests to the card and the first corner tap opened the pack";
+      },
+    },
     reviewDynamicLoadFlow,
     {
       name: "the hub lists the packs the instance ships",

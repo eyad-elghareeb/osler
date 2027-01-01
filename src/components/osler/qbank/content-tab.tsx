@@ -130,7 +130,7 @@ function FolderCard({ node, stats, onOpen }: {
   return (
     <div
       data-ctx-export={node.uid}
-      className="group relative flex h-full flex-col gap-2 rounded-xl border border-border bg-card p-4 text-start transition-[border-color,box-shadow,background-color,transform] hover:border-primary/40 hover:shadow-e2 motion-safe:active:scale-[0.98]"
+      className="group relative flex h-full flex-col gap-2 rounded-xl border border-border bg-card p-4 text-start transition-[border-color,box-shadow,background-color] hover:border-primary/40 hover:shadow-e2 active:bg-muted/40"
     >
       {/* Header row carries only chrome (icon, count, actions). The title
           gets the full card width below it: sharing this row squeezed it
@@ -226,7 +226,7 @@ export const PackCard = React.memo(function PackCard({
       // whole card for an Arabic pack broke the grid: icon/actions swapped
       // sides, the chevron pointed back into the card, and the English
       // title truncated against the badge (QC round 5).
-      className="relative text-start bg-card border border-border rounded-xl p-4 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform] motion-safe:active:scale-[0.98] group flex h-full flex-col gap-2"
+      className="relative text-start bg-card border border-border rounded-xl p-4 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color] active:bg-muted/40 group flex h-full flex-col gap-2"
       
     >
       {/* Header row carries only chrome (icon, badges, actions). The title
@@ -350,7 +350,7 @@ function QuestionBankCard({ bank, onOpen }: { bank: D1Bank; onOpen: () => void }
       className={cn(
         "group relative flex h-full flex-col gap-2 rounded-xl border border-border bg-card p-4 text-start transition-[border-color,box-shadow,background-color,transform]",
         bank.available
-          ? "hover:border-primary/40 hover:shadow-e2 motion-safe:active:scale-[0.98]"
+          ? "hover:border-primary/40 hover:shadow-e2 active:bg-muted/40"
           : "opacity-60",
       )}
     >

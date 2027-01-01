@@ -1824,6 +1824,19 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
     width: auto;
     height: auto;
   }
+}
+/* The stretched hit area follows the card's rounded-xl (16px) corners,
+ * so the extreme corner of every QBank/Library card was dead to the
+ * first tap — elementFromPoint at (+3,+3) landed on the grid behind
+ * the card (QC round 2, 2027-01-01, measured at 412px). A 6px radius
+ * keeps the focus ring visibly rounded while the corner itself
+ * belongs to the card. Unlayered, so it outranks the layered
+ * after:rounded-xl on the call sites; applies to mouse too, whose
+ * corner click missed the same way. */
+button.osler-stretched-link::after {
+  border-radius: 6px;
+}
+@media (pointer: coarse) {
   input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
   select,
   textarea {

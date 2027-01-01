@@ -126,6 +126,10 @@ export function haptic(pattern: HapticPatternName = "light"): void {
   if (!readEnabled()) return;
   if (readReducedMotion()) return;
   if (typeof navigator === "undefined" || typeof navigator.vibrate !== "function") return;
+  // Chrome blocks vibrate before the first tap on the frame and logs a
+  // console error for the attempt; a haptic fired from an effect or a
+  // context-menu event before any activation can never land anyway.
+  if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
   try {
     navigator.vibrate(HAPTIC_PATTERNS[pattern]);
   } catch {

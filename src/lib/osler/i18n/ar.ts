@@ -3393,6 +3393,7 @@ export const ar = {
     "plugins.install": "ثبّت",
     "plugins.installedBadge": "مثبتة",
     "plugins.enable": "فعّل",
+    "plugins.enableNamed": "فعّل {name}",
     "plugins.disable": "عطّل",
     "plugins.uninstall": "إلغاء التثبيت",
     "plugins.uninstallWarn": "إلغاء التثبيت بيحذف بيانات الإضافة وإعداداتها وwebhooks نهائيًا.",

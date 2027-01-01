@@ -468,7 +468,7 @@ export function PluginsSettingsSection() {
                 checked={install.enabled}
                 pending={isBusy(`toggle-${install.pluginId}`)}
                 pendingLabel={t("plugins.saving")}
-                ariaLabel={t("plugins.enable")}
+                ariaLabel={t("plugins.enableNamed", { name: install.manifest ? localized(install.manifest.name, lang) : install.pluginId })}
                 onCheckedChange={(enabled) => togglePlugin(install, enabled)}
               />
             </span>
@@ -1112,7 +1112,7 @@ function InstalledPlugin(props: {
           checked={install.enabled}
           pending={props.busyKeys.has(`toggle-${install.pluginId}`)}
           pendingLabel={t("plugins.saving")}
-          ariaLabel={t("plugins.enable")}
+          ariaLabel={t("plugins.enableNamed", { name: localized(manifest.name, lang) })}
           onCheckedChange={props.onToggle}
         />
       </div>
@@ -1145,7 +1145,7 @@ function InstalledPlugin(props: {
             <div key={surface} className="flex items-center justify-between gap-3 text-sm">
               <span>{t(`plugins.surface.${surface}` as never)}</span>
               <PendingSwitch
-                checked={install.surfaces[surface]}
+                checked={install.surfaces?.[surface] !== false}
                 pending={props.busyKeys.has(`surface-${install.pluginId}-${surface}`)}
                 pendingLabel={t("plugins.saving")}
                 ariaLabel={t(`plugins.surface.${surface}` as never)}
