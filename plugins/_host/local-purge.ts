@@ -43,6 +43,15 @@ export const LOCAL_PURGE_REGISTRY: Record<string, LocalPurgeEntry> = {
   // Scenes live in server plugin data, deleted by server uninstall.
   "osler.excalidraw": none(),
   "osler.google-translate": none(),
+  "osler.my-content": {
+    // The library database ("osler-my-content") is deleted by the
+    // checked host callback (custom): it closes the plugin's own
+    // connection first and reports a blocked delete, which the
+    // registry's best-effort delete cannot. The enabled flag is a
+    // plain local key.
+    localKeys: () => ["osler-my-content-enabled-v1"],
+    indexedDb: [], caches: [], custom: true,
+  },
   // Links live in server plugin data, deleted by server uninstall.
   "osler.notion-library": none(),
   "osler.pomodoro": {

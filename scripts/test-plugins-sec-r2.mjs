@@ -116,7 +116,8 @@ assert.ok(diff.diffManifests(base, structuredClone(base), "ar").every((row) => !
 
 /* ── uninstall local purge registry ─────────────────────────────── */
 const OFFICIAL = ["osler.anki", "osler.calculator", "osler.excalidraw",
-  "osler.google-translate", "osler.notion-library", "osler.pomodoro",
+  "osler.google-translate", "osler.my-content", "osler.notion-library",
+  "osler.pomodoro",
   "osler.spotlight", "osler.study-tracker", "osler.upsilon",
   "osler.urworld", "osler.voice-dictation", "osler.webhooks"];
 assert.deepEqual([...purge.OFFICIAL_PLUGIN_IDS].sort(), [...OFFICIAL].sort());
@@ -128,7 +129,10 @@ const deps = {
   removeLocal: (key) => removed.push(key),
   deleteDatabase: async (name) => { dbs.push(name); },
   deleteCache: async (name) => { caches.push(name); },
-  custom: { "osler.study-tracker": async () => { custom.push("tracker"); } },
+  custom: {
+    "osler.study-tracker": async () => { custom.push("tracker"); },
+    "osler.my-content": async () => { custom.push("my-content"); },
+  },
 };
 await purge.purgePluginLocalData("osler.calculator", deps);
 assert.ok(removed.includes("osler-calculator-geometry-v1"));
@@ -152,6 +156,12 @@ await purge.purgePluginLocalData("osler.voice-dictation", deps);
 assert.ok(caches.includes("osler-voice-dictation-v1"));
 await purge.purgePluginLocalData("osler.study-tracker", deps);
 assert.deepEqual(custom, ["tracker"]);
+// My Content: flag key removed, library DB deleted via the checked
+// host callback (custom), never the registry's blind delete.
+await purge.purgePluginLocalData("osler.my-content", deps);
+assert.ok(removed.includes("osler-my-content-enabled-v1"));
+assert.deepEqual(custom, ["tracker", "my-content"]);
+assert.ok(!dbs.includes("osler-my-content"));
 // Unknown/community plugin: no-op, never throws.
 await purge.purgePluginLocalData("com.example.x", deps);
 // A failing purge step must not stop the rest (best-effort, all run).
@@ -167,6 +177,7 @@ assert.ok(removed2.includes("osler-calculator-geometry-v1"));
 const section = read("src/components/osler/settings/plugins-section.tsx");
 assert.match(section, /diffManifests\(/);
 assert.match(section, /purgePluginLocalData\(/);
+assert.match(section, /"osler\.my-content": async \(\) => \{ purged = await purgeMyContent\(\); \}/);
 // The old partial diff (domains/events/author/quota only) is gone.
 assert.doesNotMatch(section, /pendingUpdate\.manifest\.networkDomains\.join/);
 const en = read("src/lib/osler/i18n/en.ts");

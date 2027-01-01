@@ -554,6 +554,13 @@ export function AppShell({ children }: AppShellProps) {
       case "note":
         navigate("notes", { note: r.payload.id });
         return;
+      case "my-content":
+        navigate("plugin-page", {
+          plugin: "osler.my-content",
+          pluginPage: "osler.my-content.page",
+          pluginItem: r.payload.itemId,
+        });
+        return;
       case "setting":
         navigate("settings", { section: r.payload.section });
         return;

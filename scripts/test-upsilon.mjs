@@ -109,7 +109,8 @@ for (const marker of ['"osler.upsilon"', '"osler-upsilon-simulator"',
   '"osler-upsilon-geometry-v1"', '"osler-upsilon-install-v1"']) {
   assert.ok(purgeRegistry.includes(marker), `purge registry names ${marker}`);
 }
-assert.ok(read("src/lib/osler/storage.ts").includes('deleteDatabase("osler-upsilon-simulator")'));
+// The full local wipe deletes the simulator DB too (checked deleteDb loop).
+assert.ok(read("src/lib/osler/storage.ts").includes('"osler-upsilon-simulator"'));
 
 // i18n parity for the new prefix.
 const count = (path) => (read(path).match(/"graphCalc\./g) ?? []).length;

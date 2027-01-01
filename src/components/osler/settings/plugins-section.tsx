@@ -24,6 +24,10 @@ import { CalculatorSettingsSection } from "@plugins/calculator/src/settings";
 import { UPSILON_PLUGIN_ID } from "@plugins/upsilon/src/upsilon";
 import { UpsilonSettingsSection } from "@plugins/upsilon/src/settings";
 import { AnkiConnectInstructions } from "@plugins/anki/src/connect-instructions";
+import { MY_CONTENT_PLUGIN_ID } from "@plugins/my-content/src/model";
+import {
+  myContentStats, purgeMyContent, setMyContentEnabledFlag,
+} from "@plugins/my-content/src/db";
 import { currentCloudUserId } from "@/lib/osler/cloud/session-store";
 import {
   ACCOUNT_SCOPE_EVENT,
@@ -176,6 +180,17 @@ function PluginsSettingsSectionInner() {
       .catch(() => { if (!cancelled) setDrawingCount(null); });
     return () => { cancelled = true; };
   }, [confirmUninstall]);
+  const [myContentCount, setMyContentCount] = React.useState<
+    { questions: number; articles: number; bytes: number } | null
+  >(null);
+  React.useEffect(() => {
+    if (confirmUninstall !== MY_CONTENT_PLUGIN_ID) return;
+    let cancelled = false;
+    myContentStats()
+      .then((stats) => { if (!cancelled) setMyContentCount(stats); })
+      .catch(() => { if (!cancelled) setMyContentCount(null); });
+    return () => { cancelled = true; };
+  }, [confirmUninstall]);
   const [openPage, setOpenPage] = React.useState<{ pluginId: string; pageId: string } | null>(null);
   const [webhookData, setWebhookData] = React.useState<Record<string, any>>({});
   // Draft URLs and one-time signing secrets belong to one plugin card.
@@ -299,7 +314,14 @@ function PluginsSettingsSectionInner() {
     const previous = { enabled: install.enabled, effectiveEnabled: install.effectiveEnabled };
     void act(
       `toggle-${install.pluginId}`,
-      () => setPluginEnabled(install.pluginId, enabled),
+      async () => {
+        const result = await setPluginEnabled(install.pluginId, enabled);
+        // My Content rows/search read a device flag while the server
+        // state is unknown (offline); keep it in step with the toggle.
+        // Disabling keeps the local library — only uninstall deletes.
+        if (install.pluginId === MY_CONTENT_PLUGIN_ID) setMyContentEnabledFlag(enabled);
+        return result;
+      },
       undefined,
       {
         optimistic: () => patchInstall(install.pluginId, {
@@ -531,7 +553,30 @@ function PluginsSettingsSectionInner() {
                 ? t("sciCalc.uninstallWarn")
                 : install.pluginId === UPSILON_PLUGIN_ID
                   ? t("graphCalc.uninstallWarn")
-                : undefined}
+                  : install.pluginId === MY_CONTENT_PLUGIN_ID
+                    ? myContentCount
+                      ? t("myContent.uninstallWarn", {
+                        questions: myContentCount.questions,
+                        articles: myContentCount.articles,
+                        size: myContentCount.bytes >= 1024 * 1024
+                          ? `${(myContentCount.bytes / 1024 / 1024).toFixed(1)} MB`
+                          : `${Math.max(1, Math.round(myContentCount.bytes / 1024))} KB`,
+                      })
+                      : t("myContent.uninstallWarnUnknown")
+                    : undefined}
+            uninstallExtra={install.pluginId === MY_CONTENT_PLUGIN_ID ? (
+              <Button
+                size="sm" variant="outline"
+                onClick={() => {
+                  void import("@plugins/my-content/src/page")
+                    .then((m) => m.exportMyContentFile())
+                    .then(() => toast({ title: t("myContent.exportedShort") }))
+                    .catch(() => toast({ title: t("myContent.failed"), variant: "destructive" }));
+                }}
+              >
+                <Download className="size-4" /> {t("myContent.exportFirst")}
+              </Button>
+            ) : undefined}
             onConfirmUninstall={() => setConfirmUninstall(install.pluginId)}
             onCancelUninstall={() => setConfirmUninstall(null)}
             onToggle={(enabled) => togglePlugin(install, enabled)}
@@ -541,11 +586,22 @@ function PluginsSettingsSectionInner() {
               // the registry purges every official plugin's local
               // footprint (firmware/simulator packages, geometry,
               // timer/prefs/link keys, dictation model cache, tracker
-              // records) so nothing lingers for the next account.
+              // records, the My Content library) so nothing lingers for
+              // the next account. My Content's database deletion is
+              // checked: a blocked delete (another tab holding it) must
+              // never report success while the data remains.
+              let purged = true;
               await purgePluginLocalData(install.pluginId, {
                 userId: currentCloudUserId(),
-                custom: { "osler.study-tracker": () => trackerStore.purgeAll() },
+                custom: {
+                  "osler.study-tracker": () => trackerStore.purgeAll(),
+                  "osler.my-content": async () => { purged = await purgeMyContent(); },
+                },
               });
+              if (!purged) {
+                haptic("error");
+                toast({ title: t("plugins.localPurgeFailed"), variant: "destructive" });
+              }
               setConfirmUninstall(null);
               closeModal(install.pluginId);
             })}
@@ -633,6 +689,11 @@ function PluginsSettingsSectionInner() {
             onTestWebhook={(webhookId) => void act(`test-webhook-${webhookId}`, () => testPluginWebhook(install.pluginId, webhookId), t("plugins.saved"))}
             onReplay={(deliveryId) => void act(`replay-${deliveryId}`, () => replayPluginDelivery(install.pluginId, deliveryId), t("plugins.saved"))}
             onRunAction={(action, confirm) => {
+              if (install.pluginId === MY_CONTENT_PLUGIN_ID && action.kind === "page") {
+                // Host-rendered page, not declarative blocks in this modal.
+                router.push("/plugins/?plugin=osler.my-content&page=osler.my-content.page");
+                return;
+              }
               if (action.kind === "widget") {
                 // Host-rendered surface: open it here, no server round-trip.
                 // The drawing surface lives in Notes; the timer floats.
@@ -1063,6 +1124,7 @@ function PluginsSettingsSectionInner() {
                           || consent.version !== consent.existingInstall.version),
                       confirmProgressWrite: progressWriteOk,
                     });
+                    if (consent.pluginId === MY_CONTENT_PLUGIN_ID) setMyContentEnabledFlag(true);
                     setConsent(null);
                   }, t("plugins.installedBadge"))}
                 >
@@ -1145,6 +1207,7 @@ function InstalledPlugin(props: {
   busyKeys: ReadonlySet<string>;
   confirmUninstall: boolean;
   uninstallWarning?: string;
+  uninstallExtra?: React.ReactNode;
   onConfirmUninstall: () => void;
   onCancelUninstall: () => void;
   onToggle: (enabled: boolean) => void;
@@ -1210,6 +1273,7 @@ function InstalledPlugin(props: {
           ) : (
             <span className="flex flex-wrap items-center gap-2 text-sm">
               <span className="text-destructive">{props.uninstallWarning ?? t("plugins.uninstallWarn")}</span>
+              {props.uninstallExtra}
               <Button size="sm" variant="destructive" onClick={props.onUninstall}>{t("plugins.confirmUninstall")}</Button>
               <Button size="sm" variant="ghost" onClick={props.onCancelUninstall}>{t("plugins.cancel")}</Button>
             </span>
@@ -1570,6 +1634,7 @@ function InstalledPlugin(props: {
         ) : (
           <span className="flex flex-wrap items-center gap-2 text-sm">
             <span className="text-destructive">{props.uninstallWarning ?? t("plugins.uninstallWarn")}</span>
+            {props.uninstallExtra}
             <Button size="sm" variant="destructive" onClick={props.onUninstall}>{t("plugins.confirmUninstall")}</Button>
             <Button size="sm" variant="ghost" onClick={props.onCancelUninstall}>{t("plugins.cancel")}</Button>
           </span>

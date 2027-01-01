@@ -65,6 +65,8 @@ export interface QbankDestination {
   retakeSessionId?: string | null;
   /** ?examLaunch=1 */
   examLaunch?: boolean;
+  /** ?myContent=<spec> — a My Content session launch. */
+  myContentSpec?: string | null;
 }
 
 const HOME_TABS = new Set(["content", "create", "tracker", "review", "exams"]);
@@ -87,6 +89,7 @@ export function hasExplicitQbankDestination(destination: QbankDestination): bool
       destination.examId ||
       destination.reviewSessionId ||
       destination.retakeSessionId ||
-      destination.examLaunch,
+      destination.examLaunch ||
+      destination.myContentSpec,
   );
 }

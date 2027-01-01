@@ -1,0 +1,99 @@
+{
+  "apiVersion": 1,
+  "author": "Osler",
+  "contributes": {
+    "actions": [
+      {
+        "id": "osler.my-content.open",
+        "kind": "page",
+        "label": {
+          "ar": "محتواي",
+          "en": "My Content"
+        },
+        "slot": "settings.sections",
+        "target": "osler.my-content.page"
+      }
+    ],
+    "dashboardCards": [],
+    "exporters": [],
+    "pages": [
+      {
+        "blocks": [
+          {
+            "body": {
+              "ar": "ضيف أسئلة ومقالات يدويًا أو استورد ملف JSON. عايشة بس في المتصفح ده على الجهاز ده، مشتركة بين الحسابات هنا، ومبتتزامنش أبدًا. صدّر JSON للنسخ الاحتياطي؛ وإلغاء التثبيت بيحذفها.",
+              "en": "Add questions and articles by hand or import a JSON file. They live only in this browser on this device, shared between accounts here, and never sync. Export JSON to back them up; uninstalling deletes them."
+            },
+            "type": "text"
+          }
+        ],
+        "description": {
+          "ar": "أسئلتك ومقالاتك المحلية الخاصة، منفصلة عن بنك الأسئلة والمكتبة الرسميين.",
+          "en": "Your own local questions and articles, separate from the official QBank and Library."
+        },
+        "id": "osler.my-content.page",
+        "label": {
+          "ar": "محتواي",
+          "en": "My Content"
+        },
+        "navigation": true,
+        "path": "my-content"
+      }
+    ],
+    "quizThemes": [],
+    "searchItems": [
+      {
+        "actionId": "osler.my-content.open",
+        "description": {
+          "ar": "افتح أسئلتك ومقالاتك المحلية الخاصة",
+          "en": "Open your own local questions and articles"
+        },
+        "id": "osler.my-content.search",
+        "keywords": {
+          "ar": [
+            "محتواي",
+            "أسئلتي",
+            "استيراد أسئلة",
+            "أسئلة خاصة"
+          ],
+          "en": [
+            "my content",
+            "my questions",
+            "import questions",
+            "custom questions"
+          ]
+        },
+        "label": {
+          "ar": "محتواي",
+          "en": "My Content"
+        }
+      }
+    ],
+    "settings": [],
+    "webhookEvents": []
+  },
+  "description": {
+    "ar": "أسئلتك ومقالاتك الخاصة في قسم منفصل اسمه «محتواي»: ضيفها يدويًا أو استورد ملف JSON، نظّمها بمجلدات ووسوم، حلّ الأسئلة في مشغّل Osler العادي مع التقدم وجدولة المراجعة، وصدّر JSON كنسخة احتياطية. كل حاجة بتفضل في المتصفح ده على الجهاز ده، مشتركة بين الحسابات اللي بتسجل دخول هنا، ومبتتزامنش ولا بتترفع أبدًا؛ وإلغاء التثبيت بيحذفها بعد تحذير. مقفولة لحد ما تثبّتها، ومجانية.",
+    "en": "Your own questions and articles in a separate My Content section: add them by hand or import a JSON file, organise with folders and tags, solve questions in the normal Osler player with progress and review scheduling, and export JSON as your backup. Everything stays in this browser on this device, shared between accounts that sign in here, and never syncs or uploads; uninstalling deletes it after a warning. Off until you install it; free."
+  },
+  "id": "osler.my-content",
+  "license": "AGPL-3.0",
+  "name": {
+    "ar": "محتواي",
+    "en": "My Content"
+  },
+  "networkDomains": [],
+  "offline": {
+    "mode": "cache"
+  },
+  "permissions": [
+    "ui.action",
+    "ui.page",
+    "ui.navigation",
+    "ui.search",
+    "progress.read"
+  ],
+  "storageQuotaBytes": 0,
+  "trust": "first-party",
+  "version": "1.0.0"
+}

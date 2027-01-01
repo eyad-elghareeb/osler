@@ -36,6 +36,10 @@ import {
 import { UpsilonSurface } from "@plugins/upsilon/src/surface";
 import { useUpsilonInstall } from "@plugins/upsilon/src/install";
 import { openUpsilonWidget } from "@plugins/upsilon/src/widget";
+import { MyContentPage } from "@/components/osler/lazy-tools";
+import { usePluginSurfaces } from "@plugins/_host/surfaces";
+import { MY_CONTENT_PAGE_ID, MY_CONTENT_PLUGIN_ID } from "@plugins/my-content/src/model";
+import { myContentEnabledFlag } from "@plugins/my-content/src/db";
 
 /**
  * Phone form factors (portrait phones and short landscape windows) get
@@ -323,6 +327,7 @@ function UpsilonPage({ settings }: { settings: UpsilonSettings }) {
 }
 
 export function PluginPageView() {
+  const surfaces = usePluginSurfaces();
   const calculatorInstall = useCalculatorInstall();
   const upsilonInstall = useUpsilonInstall();
   const params = useSearchParams();
@@ -373,6 +378,17 @@ export function PluginPageView() {
   }
   if (pluginId === UPSILON_PLUGIN_ID && pageId === "osler.upsilon.page" && upsilonInstall) {
     return <UpsilonPage settings={upsilonInstall.settings} />;
+  }
+  // My Content is host-rendered like the calculators. Its content is
+  // local-only, so offline (install state unknown) the device flag from
+  // the last known enabled state keeps the library reachable; a known
+  // disabled/uninstalled state always wins and falls through to the
+  // generic not-found page.
+  if (pluginId === MY_CONTENT_PLUGIN_ID && pageId === MY_CONTENT_PAGE_ID) {
+    const enabled = surfaces.enabledPluginIds
+      ? surfaces.enabledPluginIds.includes(MY_CONTENT_PLUGIN_ID)
+      : myContentEnabledFlag() === true;
+    if (enabled) return <MyContentPage itemId={params.get("item")} />;
   }
 
   return (

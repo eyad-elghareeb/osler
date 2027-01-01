@@ -179,6 +179,9 @@ function openDb(): Promise<IDBDatabase> {
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
+    // Another tab holding an older version would otherwise leave this
+    // open pending forever.
+    req.onblocked = () => reject(new Error("Simulator database blocked by another tab"));
   });
 }
 
@@ -186,10 +189,15 @@ function idb<T>(run: (store: IDBObjectStore) => IDBRequest<T>, mode: IDBTransact
   return openDb().then((db) => new Promise<T>((resolve, reject) => {
     const tx = db.transaction("package", mode);
     const req = run(tx.objectStore("package"));
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-    tx.oncomplete = () => db.close();
+    let result: T;
+    req.onsuccess = () => { result = req.result; };
+    req.onerror = () => { db.close(); reject(req.error); };
+    // Settle on completion: a quota abort after request success must
+    // not report a stored package that never persisted, and without
+    // onabort that path hangs forever.
+    tx.oncomplete = () => { db.close(); resolve(result); };
     tx.onerror = () => { db.close(); reject(tx.error); };
+    tx.onabort = () => { db.close(); reject(tx.error ?? new Error("Simulator transaction aborted")); };
   }));
 }
 

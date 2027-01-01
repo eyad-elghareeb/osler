@@ -93,6 +93,9 @@ interface QBankStudioProps {
   /** Arrived via /qbank?examLaunch=1 — restore the locally persisted exam
    *  attempt and run it through the standard quiz engine. */
   examLaunch?: boolean;
+  /** Arrived via /qbank?myContent=<spec> — start a native session from
+   *  the My Content plugin's local library, consumed once. */
+  myContentSpec?: string | null;
 }
 
 /** URL params that tie the current URL to a QBank session. When an
@@ -122,6 +125,7 @@ export function QBankStudio({
   reviewSessionId,
   retakeSessionId,
   examLaunch = false,
+  myContentSpec = null,
   examFocus = null,
 }: QBankStudioProps = {}) {
   const { navigate } = useOslerRouter();
@@ -761,6 +765,7 @@ export function QBankStudio({
         reviewSessionId,
         retakeSessionId,
         examLaunch,
+        myContentSpec,
       })) {
         restoreBlockedRef.current = true;
         return;
@@ -963,6 +968,47 @@ export function QBankStudio({
       cancelled = true;
     };
   }, [reviewSessionId, retakeSessionId]);
+
+  // /qbank?myContent=<spec> — the My Content plugin hands its local
+  // questions to the native player/core. Fires once, clears the URL so
+  // a refresh does not replay it, and refuses when the plugin is known
+  // disabled/uninstalled (offline, the device flag decides).
+  const consumedMyContentRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!myContentSpec) return;
+    if (consumedMyContentRef.current === myContentSpec) return;
+    consumedMyContentRef.current = myContentSpec;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const launch = await import("@plugins/my-content/src/launch");
+        if (!(await launch.myContentEnabled())) {
+          if (!cancelled) toast({ title: t("myContent.disabled") });
+          return;
+        }
+        const pool = await launch.buildMyContentPool(myContentSpec, t("myContent.title"));
+        if (cancelled) return;
+        if (pool.length === 0) {
+          toast({ title: t("myContent.noQuestions") });
+          return;
+        }
+        await archiveDisplacedActive();
+        await startCustomSession(pool, {
+          title: t("myContent.title"),
+          engine: "mixed",
+          mode: "tutor",
+        });
+      } catch (e) {
+        console.error("[my-content] launch failed", e);
+        if (!cancelled) toast({ title: t("myContent.failed"), variant: "destructive" });
+      } finally {
+        if (!cancelled) router.replace("/qbank");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [myContentSpec]);
 
   // The runner the user actually has mounted. The router picks between the
   // Osler view and the UrWorld view from this same reactive value, so reading
@@ -1413,7 +1459,7 @@ export function QBankStudio({
       });
       // Peer stats, same as the reveal path — endSession flushes the buffer
       // right after this, and the worker dedupes per contributor.
-      if (!q.d1BankId) picked.forEach((choice) => queueChoiceStat(uid, q.id, choice, q.choices.length));
+      if (!q.d1BankId && uid !== "osler.my-content") picked.forEach((choice) => queueChoiceStat(uid, q.id, choice, q.choices.length));
     }
     force();
   };
@@ -1986,7 +2032,7 @@ export function QBankStudio({
     });
     // Peer stats: report every answered MCQ — the worker dedupes per
     // contributor, so repeats never inflate the aggregates.
-    if (q.correct >= 0 && !q.d1BankId) {
+    if (q.correct >= 0 && !q.d1BankId && uid !== "osler.my-content") {
       picked.forEach((choice) => queueChoiceStat(uid, q.id, choice, q.choices.length));
     }
     force();
@@ -2127,7 +2173,7 @@ export function QBankStudio({
                 difficulty: q.difficulty,
                 answeredVersion: answeredAtVersion(uid),
               });
-              queueChoiceStat(uid, q.id, idx, q.choices.length);
+              if (uid !== "osler.my-content") queueChoiceStat(uid, q.id, idx, q.choices.length);
               force();
               // Auto-advance: step forward after a beat so the learner sees
               // the reveal. Pinned to the answered index so a manual

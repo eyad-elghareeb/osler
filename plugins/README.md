@@ -23,6 +23,7 @@ plugins/
   voice-dictation/     official: osler.voice-dictation (off by default)
   spotlight/           official: osler.spotlight (off by default)
   upsilon/             official: osler.upsilon (off by default, student-supplied simulator)
+  my-content/          official: osler.my-content (off by default, local-only own questions/articles)
   sample/              copyable community example (every surface)
   <your-plugin>/       yours: `npm run plugin:init -- <your-plugin>`
 ```
@@ -124,7 +125,7 @@ bypass:
   webhooks, settings, data).
 - A few host endpoints/UI sections exist for a specific official
   surface (Anki content export, calculator firmware settings, upsilon simulator settings,
-  excalidraw drawing data) and are gated on that plugin being
+  excalidraw drawing data, my-content local library page/session/search) and are gated on that plugin being
   installed + effective-enabled, like any permission check.
 
 ## `plugins/_host/` — the host runtime, not a plugin

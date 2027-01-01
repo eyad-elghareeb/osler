@@ -609,29 +609,35 @@ async function deleteEntireDatabase(): Promise<void> {
   // between it and a delta that skips them.
   await clearAllBaselines();
   resetIdbConnection();
-  // The calculator firmware lives in its own database (never synced);
-  // a full local reset deletes it too.
-  await new Promise<void>((resolve) => {
-    const req = indexedDB.deleteDatabase("osler-upsilon-simulator");
-    req.onsuccess = () => resolve();
-    req.onerror = () => resolve();
-    req.onblocked = () => resolve();
+  // Plugin-local databases (calculator firmware, Upsilon simulator,
+  // My Content library) live outside the main DB and never sync; a
+  // full local reset deletes them too. A blocked or failed delete is
+  // reported, never silently resolved: claiming a wipe while another
+  // tab still holds the data is how "deleted" content resurrects.
+  const deleteDb = (name: string) => new Promise<boolean>((resolve) => {
+    const req = indexedDB.deleteDatabase(name);
+    req.onsuccess = () => resolve(true);
+    req.onerror = () => resolve(false);
+    req.onblocked = () => resolve(false);
   });
-  await new Promise<void>((resolve) => {
-    const req = indexedDB.deleteDatabase("osler-calculator-firmware");
-    req.onsuccess = () => resolve();
-    req.onerror = () => resolve();
-    req.onblocked = () => resolve();
-  });
-  await new Promise<void>((resolve, reject) => {
-    const req = indexedDB.deleteDatabase(DB_NAME);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
-    req.onblocked = () => resolve();
-  });
+  const failed: string[] = [];
+  for (const name of [
+    "osler-upsilon-simulator",
+    "osler-calculator-firmware",
+    "osler-my-content",
+    DB_NAME,
+  ]) {
+    if (!(await deleteDb(name))) failed.push(name);
+  }
   // Wipe every in-memory cache entry so a re-opening session starts clean.
   resetMemoryCache();
   trackerDirty.clear();
+  if (failed.length) {
+    throw new Error(
+      `Could not delete local database(s): ${failed.join(", ")}. `
+      + "Close other Osler tabs and try again.",
+    );
+  }
   // One call, not a list: every store registers its own reset, so a store
   // added later cannot be forgotten the way folders and flashcard settings were.
   localCacheRegistry.resetAll();

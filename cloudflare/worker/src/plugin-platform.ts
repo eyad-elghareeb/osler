@@ -23,6 +23,7 @@ import googleTranslateManifest from "../../../plugins/google-translate/manifest.
 import voiceDictationManifest from "../../../plugins/voice-dictation/manifest.json";
 import spotlightManifest from "../../../plugins/spotlight/manifest.json";
 import upsilonManifest from "../../../plugins/upsilon/manifest.json";
+import myContentManifest from "../../../plugins/my-content/manifest.json";
 
 export const PLUGIN_API_VERSION = 1;
 export const OFFICIAL_PLUGIN_SOURCE_ID = "official";
@@ -1431,6 +1432,7 @@ const OFFICIAL_MANIFESTS_RAW = [
   voiceDictationManifest,
   spotlightManifest,
   upsilonManifest,
+  myContentManifest,
 ] as unknown as PluginManifest[];
 
 /**

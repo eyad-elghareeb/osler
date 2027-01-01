@@ -985,6 +985,15 @@ export async function loadPackByUid(uid: string, engineHint?: EngineType): Promi
 }
 
 export async function loadContentByUid(uid: string, engineHint?: EngineType): Promise<AnyContent> {
+  // My Content (official plugin): the student's own local questions.
+  // Built fresh from IndexedDB on every call and never memoised —
+  // local content is mutable, and review/retake/tracker rebuilds must
+  // see the current library. Dynamic import keeps the plugin code out
+  // of the main bundle for students who never enable it.
+  if (uid === "osler.my-content") {
+    const { loadMyContentContent } = await import("@plugins/my-content/src/launch");
+    return loadMyContentContent();
+  }
   const cached = cacheGet(uid);
   if (cached) {
     return cached;
