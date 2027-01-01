@@ -29,6 +29,7 @@
 // instance's key, and the text model can still grade the answer.
 
 import { parseUsageHeader } from "./ai-usage";
+import { safeRelayContentType } from "./content-serve";
 import {
   callAiWorker,
   checkInstanceAllowance,
@@ -235,7 +236,7 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
     else recordEstimate();
     return new Response(text, {
       status: upstream.status,
-      headers: { "content-type": upstream.headers.get("content-type") ?? "application/json", "cache-control": "no-store" },
+      headers: { "content-type": safeRelayContentType(upstream.headers.get("content-type")), "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'" },
     });
   }
 
@@ -258,7 +259,7 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
   // Student-funded: the upstream answer about their key, untouched.
   return new Response(text, {
     status: upstream.status,
-    headers: { "content-type": upstream.headers.get("content-type") ?? "application/json", "cache-control": "no-store" },
+    headers: { "content-type": safeRelayContentType(upstream.headers.get("content-type")), "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'" },
   });
 }
 
@@ -299,6 +300,6 @@ async function directLegacyCall(ctx: DecisionsCtx, modelId: string): Promise<Res
   }
   return new Response(text, {
     status: response.status,
-    headers: { "content-type": response.headers.get("content-type") ?? "application/json", "cache-control": "no-store" },
+    headers: { "content-type": safeRelayContentType(response.headers.get("content-type")), "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'" },
   });
 }

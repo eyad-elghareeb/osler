@@ -24,7 +24,7 @@
  */
 
 /** Extensions that download rather than render, whatever the stored type says. */
-const DOWNLOAD_EXTENSIONS = new Set(["html", "htm", "xhtml", "xml", "js", "mjs", "cjs"]);
+const DOWNLOAD_EXTENSIONS = new Set(["html", "htm", "shtml", "xhtml", "xht", "hta", "mhtml", "xml", "xsl", "xslt", "js", "mjs", "cjs"]);
 
 /** Stored types that download even when the extension looks harmless. */
 const DOWNLOAD_TYPES = [
@@ -38,6 +38,12 @@ const DOWNLOAD_TYPES = [
   "text/ecmascript",
   "application/x-javascript",
   "text/cache-manifest",
+  "text/x-html",
+  "application/x-html",
+  "text/xsl",
+  "application/x-xpinstall",
+  "multipart/related",
+  "application/x-mimearchive",
 ];
 
 /** The policy an inline SVG carries. Inline style is what a diagram is drawn
@@ -84,7 +90,11 @@ export function contentServeDecision(
 ): ServeDecision {
   const ext = extOf(pathOrExt);
   const type = baseType(declaredType);
-  const looksActive = DOWNLOAD_EXTENSIONS.has(ext) || DOWNLOAD_TYPES.includes(type);
+  // The whole +xml family downloads (SVG excepted, below): an Atom/RSS/
+  // XSLT document is XML a browser renders, and XML can carry XHTML or
+  // a stylesheet that scripts — naming only text/xml left those inline.
+  const looksActive = DOWNLOAD_EXTENSIONS.has(ext) || DOWNLOAD_TYPES.includes(type)
+    || (type.endsWith("+xml") && type !== "image/svg+xml");
   if (looksActive) {
     return {
       contentType: "application/octet-stream",
@@ -95,4 +105,29 @@ export function contentServeDecision(
     return { contentType: "image/svg+xml", contentSecurityPolicy: SVG_SERVE_CSP };
   }
   return { contentType: type || fallbackType };
+}
+
+/**
+ * The content type a provider answer may claim when the Worker relays it.
+ *
+ * A relayed answer is JSON, or an SSE stream where the caller streams —
+ * nothing else a provider (built-in, gateway, or an admin-configured
+ * custom base) names is a shape the client parses. Copying the declared
+ * type verbatim let a provider answer `text/html` and have the Worker
+ * origin serve that HTML as its own; the declared type is the
+ * provider's to choose exactly as a stored object's is the uploader's.
+ */
+export function safeRelayContentType(
+  declared: string | null | undefined,
+  allowEventStream = false,
+): string {
+  const raw = String(declared ?? "").trim();
+  const base = baseType(raw);
+  if (base === "application/json" || base.endsWith("+json")) {
+    return /^application\/[\w.+-]+\s*(;\s*charset=[\w-]+)?$/i.test(raw) && base === "application/json"
+      ? raw
+      : "application/json";
+  }
+  if (allowEventStream && base === "text/event-stream") return "text/event-stream";
+  return "application/json";
 }

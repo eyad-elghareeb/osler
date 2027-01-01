@@ -18,6 +18,7 @@
 // worker is told who is calling and who is paying; it never decides either.
 
 import { UsageRelay, parseUsageHeader, type ParsedUsage, type UsageEvent } from "./ai-usage";
+import { safeRelayContentType } from "./content-serve";
 import { parseBooleanFlag } from "./core";
 import { coalesce } from "./caching";
 import { voiceCounters } from "./voice-protocol";
@@ -1093,16 +1094,19 @@ function relay(
   args: { ctx: AiRouteCtx; funding: Funding; userId: string; stream: boolean; estimate: ParsedUsage; feature?: string },
 ): Response {
   const { ctx, funding, userId } = args;
-  const contentType = upstream.headers.get("content-type") ?? "application/json";
+  // The provider chooses the declared type; the Worker origin decides
+  // what it renders as. JSON or SSE only, and no upstream header rides
+  // along beyond retry-after — a copied set-cookie/location/CORS header
+  // would be the provider speaking as this origin.
+  const contentType = safeRelayContentType(upstream.headers.get("content-type"), true);
   const headers = new Headers({
     "content-type": contentType,
     "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'",
   });
-  for (const [name, value] of upstream.headers) {
-    if (name.toLowerCase().startsWith("x-osler-ai-")) continue;
-    if (name.toLowerCase() === "content-type" || name.toLowerCase() === "content-length") continue;
-    headers.set(name, value);
-  }
+  const retryAfter = upstream.headers.get("retry-after");
+  if (retryAfter) headers.set("retry-after", retryAfter);
 
   const record = (usage: Partial<UsageEvent> | null) => recordUsage(ctx, funding, userId, usage, args.feature);
 
