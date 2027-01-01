@@ -210,6 +210,15 @@ assert.equal(await purge.purgePluginLocalData("osler.upsilon", {
   ...deps,
   custom: { "osler.upsilon": async () => false },
 }), false);
+// A plugin whose purge needs a host callback reports failure when the
+// caller forgot it — never a clean uninstall while tracker records /
+// a live engine remain (the registry steps still run).
+assert.equal(await purge.purgePluginLocalData("osler.study-tracker", {
+  ...deps, custom: {},
+}), false);
+assert.equal(await purge.purgePluginLocalData("osler.calculator", {
+  ...deps, custom: {},
+}), false);
 // Unknown/community plugin: no-op, never throws.
 await purge.purgePluginLocalData("com.example.x", deps);
 // A failing purge step must not stop the rest (best-effort, all run).

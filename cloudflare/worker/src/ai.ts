@@ -1116,14 +1116,13 @@ export async function reserveUsage(
 
 /** Give a reservation back (refusal, upstream failure). */
 export async function refundUsage(
-  ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "bumpDailyCounters">,
+  ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "bumpDailyCounters" | "bumpDailyCountersStrict">,
   funding: Funding,
   userId: string,
   feature: string,
   reservation: UsageReservation,
 ): Promise<void> {
-  await bumpCounters(ctx, reservationEntries(funding, userId, feature, -reservation.tokens, -reservation.micros))
-    .catch(() => undefined);
+  await settleCounters(ctx, reservationEntries(funding, userId, feature, -reservation.tokens, -reservation.micros));
 }
 
 /** Write one call's usage into the ledger. The relay and the assistant both go
@@ -1133,7 +1132,7 @@ export async function refundUsage(
  *  actuals either way. No usage at all refunds the reservation whole:
  *  a provider error generated nothing. */
 export function recordUsage(
-  ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "bumpDailyCounters" | "waitUntil">,
+  ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "bumpDailyCounters" | "bumpDailyCountersStrict" | "waitUntil">,
   funding: Funding,
   userId: string,
   usage: Partial<UsageEvent> | null,
@@ -1142,9 +1141,9 @@ export function recordUsage(
 ): void {
   if (!usage) {
     if (reserved) {
-      ctx.waitUntil(bumpCounters(
+      ctx.waitUntil(settleCounters(
         ctx, reservationEntries(funding, userId, feature, -reserved.tokens, -reserved.micros),
-      ).catch(() => undefined));
+      ));
     }
     return;
   }
@@ -1168,7 +1167,7 @@ export function recordUsage(
   if (input > 0) entries.push([`ai_in_tokens_${side}:${userId}`, input]);
   if (output > 0) entries.push([`ai_out_tokens_${side}:${userId}`, output]);
   if (cachedInput > 0) entries.push([`ai_cached_tokens_${side}:${userId}`, cachedInput]);
-  ctx.waitUntil(bumpCounters(ctx, entries).catch(() => undefined));
+  ctx.waitUntil(settleCounters(ctx, entries));
 }
 
 /** One batch when the ctx carries it, single bumps otherwise. */
@@ -1178,6 +1177,28 @@ function bumpCounters(
 ): Promise<void> {
   if (ctx.bumpDailyCounters) return ctx.bumpDailyCounters(ctx.env, entries);
   return Promise.all(entries.map(([name, delta]) => ctx.bumpDailyCounter(ctx.env, name, delta))).then(() => undefined);
+}
+
+/** Land a settlement/refund delta in the ledger. Reserve-then-check
+ *  only holds if the other half lands too: the best-effort bump
+ *  swallows D1 failures, so a lost refund kept the estimate charged
+ *  and a lost actual-over-estimate delta left the caps reading an
+ *  undercount the next parallel calls spend against. The strict bump
+ *  with one retry, then give up quietly — settlement must never throw
+ *  into a refusal or a finished answer. */
+async function settleCounters(
+  ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "bumpDailyCounters" | "bumpDailyCountersStrict">,
+  entries: Array<readonly [string, number]>,
+): Promise<void> {
+  if (ctx.bumpDailyCountersStrict) {
+    try {
+      await ctx.bumpDailyCountersStrict(ctx.env, entries);
+    } catch {
+      await ctx.bumpDailyCountersStrict(ctx.env, entries).catch(() => undefined);
+    }
+    return;
+  }
+  await bumpCounters(ctx, entries).catch(() => undefined);
 }
 
 /** A voice session writes the voice ledger, not the chat one. Same shape, own
@@ -1200,7 +1221,7 @@ export function recordVoiceUsage(
     if (funding === "instance") entries.push([AI_AGG_VOICE_COUNTER, micros]);
   }
   if (!entries.length) return;
-  ctx.waitUntil(bumpCounters(ctx, entries).catch(() => undefined));
+  ctx.waitUntil(settleCounters(ctx, entries));
 }
 
 /** Relay the AI worker's answer to the browser, consuming the usage event on
