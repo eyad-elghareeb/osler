@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate assets/body-v5.svg: the calculator body, redrawn sharp.
+"""Regenerate assets/body-v6.svg: the calculator body, redrawn sharp.
 
 Eyad asked for the buttons and printed text redrawn carefully so they
 render sharper than the traced body-v3, while keeping the identical
@@ -39,7 +39,7 @@ and, in OSLER_CALC_FONT_DIR, Montserrat-500.ttf / Montserrat-600.ttf
 github.com/google/fonts, ofl/montserrat) plus LiberationSerif-*
 and LiberationSans-Bold.ttf (Debian: fonts-liberation).
 
-Usage: generate-body-svg.py [output.svg]   (default body-v5.svg)
+Usage: generate-body-svg.py [output.svg]   (default body-v6.svg)
 """
 import os
 import sys
@@ -212,20 +212,28 @@ def rrect(x, y, w, h, rx, ry, fill):
     )
 
 
-def key_path(x, y, w, h, trx, try_, brx, bry, fill):
-    """Key outline measured from the PNG: top corners are far rounder
-    than bottom corners (num key inset 14px at the top row vs 5px at
-    the bottom), so a symmetric rounded rect reads as a different
-    shape. Top radius (trx, try_), bottom radius (brx, bry)."""
+def key_path(x, y, w, h, tl, tr, br, bl, fill):
+    """Key outline measured scanline-by-scanline from the PNG. The
+    mould is asymmetric: the top-left corner is heavily rounded
+    (number key: 14px inset 1px below the top edge, side reached
+    21px down) while the top-right is nearly square (5px inset,
+    side reached 9px down). A symmetric rounded rect reads as a
+    different button. Corners are cubic beziers, not ellipse arcs:
+    the measured inset profile (14, 10, 6, 4, 2, 1, 0) is flatter
+    down the side and turns sharper at the top than any ellipse
+    through the same endpoints. Each corner is an (rx, ry) extent
+    pair: top-left, top-right, bottom-right, bottom-left."""
+    (tlx, tly), (trx, try_), (brx, bry), (blx, bly) = tl, tr, br, bl
+    k = 0.55  # control-point pull, fitted to the measured profile
     shape(
-        f'<path fill="{fill}" d="M{fmt(x + trx)} {fmt(y)}h{fmt(w - 2 * trx)}'
-        f'a{fmt(trx)} {fmt(try_)} 0 0 1 {fmt(trx)} {fmt(try_)}'
+        f'<path fill="{fill}" d="M{fmt(x + tlx)} {fmt(y)}h{fmt(w - tlx - trx)}'
+        f'c{fmt(trx * k)} 0 {fmt(trx)} {fmt(try_ * (1 - k))} {fmt(trx)} {fmt(try_)}'
         f'v{fmt(h - try_ - bry)}'
-        f'a{fmt(brx)} {fmt(bry)} 0 0 1 -{fmt(brx)} {fmt(bry)}'
-        f'h-{fmt(w - 2 * brx)}'
-        f'a{fmt(brx)} {fmt(bry)} 0 0 1 -{fmt(brx)} -{fmt(bry)}'
-        f'v-{fmt(h - try_ - bry)}'
-        f'a{fmt(trx)} {fmt(try_)} 0 0 1 {fmt(trx)} -{fmt(try_)}Z"/>'
+        f'c0 {fmt(bry * k)} -{fmt(brx * (1 - k))} {fmt(bry)} -{fmt(brx)} {fmt(bry)}'
+        f'h-{fmt(w - brx - blx)}'
+        f'c-{fmt(blx * k)} 0 -{fmt(blx)} -{fmt(bly * (1 - k))} -{fmt(blx)} -{fmt(bly)}'
+        f'v-{fmt(h - tly - bly)}'
+        f'c0 -{fmt(tly * k)} {fmt(tlx * (1 - k))} -{fmt(tly)} {fmt(tlx)} -{fmt(tly)}Z"/>'
     )
 
 
@@ -242,9 +250,9 @@ def draw_body():
     rrect(58.5, 59.5, 430, 172.5, 6, 6, LCD_PAPER)
 
 
-FUNC_COLS = [(50, 65), (127, 64), (203, 65), (279, 65), (356, 65), (432, 65)]
+FUNC_COLS = [(50, 64), (126, 65), (203, 64), (279, 64), (355, 65), (432, 64)]
 FUNC_ROWS = [396.5, 461.5, 527.5, 592.5]
-NUM_COLS = [(50, 78), (142, 78), (235, 78), (327, 78), (419, 78)]
+NUM_COLS = [(50, 78), (142, 78), (234, 78), (326, 78), (419, 78)]
 NUM_ROWS = [668.5, 748.5, 828.5, 908.5]
 
 
@@ -253,9 +261,11 @@ def draw_keys():
     # read as two extra buttons under the down arrow.
     # Faint disc behind the D-pad in the PNG (r~65, #1e2127 on body).
     circle(273, 362, 65, "#1e2127")
-    for cx in (80.5, 151.5, 394.5, 465.5):
-        circle(cx, 325.5, 25, KEY_DARK)
-        circle(cx, 325.5, 22, KEY_GREY)
+    # Round keys measured: grey disc r21.5 (x59-102, y304-347)
+    # inside a dark ring r27 (y299-353).
+    for cx in (80.5, 152, 394.5, 465.5):
+        circle(cx, 326, 27, KEY_DARK)
+        circle(cx, 325.5, 21.5, KEY_GREY)
     # D-pad lobes measured from the PNG: rounded outer end, sides
     # tapering to a rounded (not pointed) inner tip. Up lobe spans
     # x254-292 y298-354, down y370-426, left x189-248 y343-381,
@@ -277,15 +287,16 @@ def draw_keys():
             # under the down arrow that the original does not have.
             if row == 0 and col in (2, 3):
                 continue
-            key_path(x, y, w, 40, 20, 14, 9, 6, KEY_DARK)
+            key_path(x, y, w, 40, (20, 18), (8, 7), (10, 6), (10, 6), KEY_DARK)
     for row, y in enumerate(NUM_ROWS):
         for col, (x, w) in enumerate(NUM_COLS):
             fill = KEY_BLUE if (row == 0 and col >= 3) else KEY_GREY
-            width = 77 if (row == 0 and col == 3) else w
             if fill == KEY_BLUE:
-                key_path(x, y + 0.5, width, 56, 12, 10, 9, 7, fill)
+                # Blue DEL/AC mould: small round corners all round
+                # (top-left inset only 5px), unlike the grey keys.
+                key_path(x, y, w, 57, (10, 10), (8, 7), (12, 12), (12, 12), fill)
             else:
-                key_path(x, y, width, 56, 24, 16, 10, 7, fill)
+                key_path(x, y, w, 57, (20, 21.5), (10, 9), (13, 9), (13, 9), fill)
 
 
 def draw_top_legends():
@@ -516,7 +527,7 @@ def main():
             out.append(f'<path fill="{color}" d="{"".join(FILLS[color])}"/>')
     out.append("</svg>")
     svg = "\n".join(out) + "\n"
-    path = sys.argv[1] if len(sys.argv) > 1 else "body-v5.svg"
+    path = sys.argv[1] if len(sys.argv) > 1 else "body-v6.svg"
     with open(path, "w") as fh:
         fh.write(svg)
     print(path, len(svg), "bytes; <text count:", svg.count("<text"))

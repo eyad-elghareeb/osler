@@ -161,7 +161,7 @@ if (!surface.includes("overflow-hidden") || !surface.includes('borderRadius: "11
   failures.push("calculator surface top corners do not match the bottom radius");
 }
 const calcLogic = readFileSync("plugins/calculator/src/calculator.ts", "utf8");
-if (!calcLogic.includes('CALCULATOR_BODY_URL = "/assets/calculator/body-v5.svg"')) {
+if (!calcLogic.includes('CALCULATOR_BODY_URL = "/assets/calculator/body-v6.svg"')) {
   failures.push("calculator body is not the versioned SVG; devices keep the cached raster artwork");
 }
 const pluginPage = readFileSync("plugins/calculator/src/page.tsx", "utf8");
@@ -428,7 +428,7 @@ if (/joyroombd|https?:\/\//.test(coverReference)) {
 // so there is no font dependency and nothing renders differently
 // per device.
 {
-  const body = readFileSync("plugins/calculator/assets/body-v5.svg", "utf8");
+  const body = readFileSync("plugins/calculator/assets/body-v6.svg", "utf8");
   if (!body.includes(`viewBox="0 0 ${C.CALCULATOR_BODY.width} ${C.CALCULATOR_BODY.height}"`)) {
     failures.push("calculator SVG viewBox does not match the key hit-area geometry");
   }
@@ -448,7 +448,7 @@ if (/joyroombd|https?:\/\//.test(coverReference)) {
   if (!generator.includes("if row == 0 and col in (2, 3):")) {
     failures.push("generator draws the two extra buttons under the down arrow again");
   }
-  for (const stale of ["body.png", "body-v2.png", "body-v3.svg", "body-v4.svg"]) {
+  for (const stale of ["body.png", "body-v2.png", "body-v3.svg", "body-v4.svg", "body-v5.svg"]) {
     if (existsSync(`plugins/calculator/assets/${stale}`)) {
       failures.push(`raster calculator body ${stale} is back beside the SVG`);
     }
