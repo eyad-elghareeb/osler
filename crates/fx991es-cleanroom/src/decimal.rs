@@ -512,6 +512,13 @@ impl Decimal15 {
     /// ENG exponent steps. Display rounding is half-up on the
     /// 15-digit internal value, so the 11th digit decides the 10th.
     pub fn format_display(&self, fix: Option<i32>, sci: Option<i32>, norm2: bool, eng: i32) -> String {
+        self.format_display_sig(fix, sci, norm2, eng, 10)
+    }
+
+    /// As `format_display`, with a different significant-digit
+    /// count: LineIO displays 12 significant digits where MathIO
+    /// displays 10 (1/3 is 0.33333333333 in LineIO, measured).
+    pub fn format_display_sig(&self, fix: Option<i32>, sci: Option<i32>, norm2: bool, eng: i32, sig: usize) -> String {
         if self.is_zero() {
             return match fix {
                 Some(f) => self.to_fixed_string(f.max(0) as usize),
@@ -537,14 +544,14 @@ impl Decimal15 {
             let mantissa = Self { exp: self.exp - exp, ..*self };
             return format!("{}×10^{}", mantissa.round_to_sig(9).to_plain_string(), exp);
         }
-        let rounded = self.round_to_sig(10);
+        let rounded = self.round_to_sig(sig);
         let use_sci = if norm2 {
-            rounded.exp >= 10 || rounded.exp <= -10
+            rounded.exp >= sig as i32 || rounded.exp <= -10
         } else {
-            rounded.exp >= 10 || rounded.exp <= -3
+            rounded.exp >= sig as i32 || rounded.exp <= -3
         };
         if use_sci {
-            rounded.sci_string(10)
+            rounded.sci_string(sig)
         } else {
             rounded.to_plain_string()
         }

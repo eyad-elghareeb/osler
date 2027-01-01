@@ -223,8 +223,12 @@ fn cubic_roots(a: f64, b: f64, c: f64, d: f64) -> Vec<f64> {
 
 /* ── DIST ──────────────────────────────────────────────────────────── */
 
+/// DIST parameter validation is an Argument ERROR on the device
+/// (black-box 2027-01-01: sigma<=0, Lower>Upper, Area outside
+/// [0,1], p outside [0,1], N=0/non-integer/negative, non-integer
+/// x, mu<=0 all settle on the Argument ERROR screen).
 fn math_error<T>() -> Result<T, String> {
-    Err("Math ERROR".into())
+    Err("Argument ERROR".into())
 }
 
 fn check_sigma_mu(sigma: f64, mu: f64) -> Result<(), String> {
@@ -319,6 +323,11 @@ pub fn inverse_normal(area: f64, sigma: f64, mu: f64) -> Result<f64, String> {
     if area == 1.0 {
         return Ok(9.99e99);
     }
+    if area == 0.5 {
+        // Exact median; bisection alone leaves a ~1e-16 residue
+        // that displays as a spurious tiny scientific value.
+        return Ok(mu);
+    }
     if !(area > 0.0 && area < 1.0) {
         return math_error();
     }
@@ -364,7 +373,7 @@ fn check_binomial(n: f64, p: f64) -> Result<i64, String> {
     if !(0.0..=1.0).contains(&p) {
         return math_error();
     }
-    // Recorded: N=0 is a Math ERROR, not a degenerate distribution.
+    // Recorded: N=0 is an Argument ERROR, not a degenerate distribution.
     if n == 0.0 {
         return math_error();
     }
@@ -431,7 +440,7 @@ pub fn binomial_cd(x: f64, n: f64, p: f64) -> Result<f64, String> {
 }
 
 fn check_poisson(mu: f64) -> Result<(), String> {
-    // Recorded: mu=0 is a Math ERROR, not a degenerate distribution.
+    // Recorded: mu=0 is an Argument ERROR, not a degenerate distribution.
     if mu.is_finite() && mu > 0.0 && mu <= MAX_COUNT {
         Ok(())
     } else {

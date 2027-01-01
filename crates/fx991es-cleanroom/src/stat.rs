@@ -120,7 +120,11 @@ fn check_rows(rows: &[StatRow]) -> Result<(), String> {
         return Err("Math ERROR".into());
     }
     for r in rows {
-        if !r.x.is_finite() || !r.y.is_finite() || !r.freq.is_finite() || r.freq <= 0.0 {
+        // A zero frequency is accepted on the device (black-box
+        // 2027-01-01): the row weighs nothing in sums, means,
+        // deviations and quartiles, but still counts for min/max
+        // and for regression domain checks. Negative is Math ERROR.
+        if !r.x.is_finite() || !r.y.is_finite() || !r.freq.is_finite() || r.freq < 0.0 {
             return Err("Math ERROR".into());
         }
     }
@@ -147,8 +151,17 @@ fn quartiles(rows: &[StatRow]) -> (f64, f64, f64) {
         sorted.last().map_or(0.0, |r| r.x)
     };
     let n: f64 = rows.iter().map(|r| r.freq).sum();
+    if n == 0.0 {
+        // All frequencies zero: quartiles are a Math ERROR on the
+        // device; NaN marks the figure undefined for the caller.
+        return (f64::NAN, f64::NAN, f64::NAN);
+    }
     if n <= 1.0 {
-        let v = sorted.first().map_or(0.0, |r| r.x);
+        // The (single) positively-weighted value, not a freq-0 row.
+        let v = sorted
+            .iter()
+            .find(|r| r.freq > 0.0)
+            .map_or(0.0, |r| r.x);
         return (v, v, v);
     }
     let median_of = |start: f64, count: f64| -> f64 {
@@ -216,7 +229,12 @@ fn summarize_decimal(kind: StatType, rows: &[StatRow]) -> Option<Summary> {
     }
     let sigma = |ss: Decimal15| ss.div(n).ok()?.sqrt().ok().map(|d| d.to_f64());
     let sample = |ss: Decimal15| -> Option<Option<f64>> {
-        if n.to_f64() > 1.0 {
+        // Device (black-box): sx/sy of constant data is 0 even at
+        // n=1 (or a single row with freq<1); with spread data and
+        // n<=1 it is Math ERROR (None here).
+        if ss.is_zero() {
+            Some(Some(0.0))
+        } else if n.to_f64() > 1.0 {
             let denom = n.sub(Decimal15::one()).ok()?;
             Some(ss.div(denom).ok()?.sqrt().ok().map(|d| d.to_f64()))
         } else {
@@ -272,7 +290,9 @@ fn summarize_f64(kind: StatType, rows: &[StatRow]) -> Result<Summary, String> {
         (0.0, 0.0, 0.0, 0.0, 0.0)
     };
     let sample = |ss: f64| {
-        if n > 1.0 {
+        if n > 0.0 && ss == 0.0 {
+            Some(0.0)
+        } else if n > 1.0 {
             Some((ss / (n - 1.0)).sqrt())
         } else {
             None
@@ -358,10 +378,73 @@ fn fit_line(points: &[(f64, f64, f64)]) -> Result<(f64, f64, f64), String> {
     Ok((intercept, slope, r))
 }
 
-/// Weighted quadratic fit y = A + B·x + C·x². Solved in the shifted
-/// variable u = x - x̄ for conditioning, then converted back.
+/// Quadratic fit in 15-digit decimal via Cramer's rule on the
+/// normal equations, so an exact fit (y = 1 + x²) yields B = 0
+/// exactly instead of a binary epsilon like -1.3×10^-15.
+/// `None` means decimal overflow: the caller falls back to f64.
+fn fit_quadratic_decimal(rows: &[StatRow]) -> Option<Result<(f64, f64, f64), String>> {
+    use crate::decimal::Decimal15 as D;
+    // Normal equations cancel badly for large-offset x; the
+    // shifted f64 path keeps those, decimal handles the rest.
+    if rows.iter().any(|r| r.x.abs() > 1e4 || r.y.abs() > 1e12) {
+        return None;
+    }
+    let dec = |x: f64| D::from_f64(x).ok();
+    // Sums S[k] = Σ f·x^k (k=0..4), T[k] = Σ f·x^k·y (k=0..2).
+    let mut s = [D::zero(); 5];
+    let mut t = [D::zero(); 3];
+    for r in rows {
+        let (x, y, f) = (dec(r.x)?, dec(r.y)?, dec(r.freq)?);
+        let mut p = f;
+        for k in 0..5 {
+            s[k] = s[k].add(p).ok()?;
+            if k < 3 {
+                t[k] = t[k].add(p.mul(y).ok()?).ok()?;
+            }
+            p = p.mul(x).ok()?;
+        }
+    }
+    let m = [[s[0], s[1], s[2]], [s[1], s[2], s[3]], [s[2], s[3], s[4]]];
+    let det = |a: [[D; 3]; 3]| -> Option<D> {
+        let term = |i: usize, j: usize, k: usize| a[0][i].mul(a[1][j]).ok()?.mul(a[2][k]).ok();
+        term(0, 1, 2)?
+            .add(term(1, 2, 0)?).ok()?
+            .add(term(2, 0, 1)?).ok()?
+            .sub(term(2, 1, 0)?).ok()?
+            .sub(term(1, 0, 2)?).ok()?
+            .sub(term(0, 2, 1)?).ok()
+    };
+    let d = det(m)?;
+    if d.is_zero() {
+        // Fewer than three distinct positively-weighted x values.
+        return Some(Err("Math ERROR".into()));
+    }
+    let mut out = [0.0f64; 3];
+    for col in 0..3 {
+        let mut a = m;
+        for row in 0..3 {
+            a[row][col] = t[row];
+        }
+        out[col] = det(a)?.div(d).ok()?.to_f64();
+    }
+    if out.iter().all(|v| v.is_finite()) {
+        Some(Ok((out[0], out[1], out[2])))
+    } else {
+        Some(Err("Math ERROR".into()))
+    }
+}
+
+/// Weighted quadratic fit y = A + B·x + C·x². Decimal first (see
+/// above); the f64 path solves in the shifted variable u = x - x̄
+/// for conditioning, then converts back.
 fn fit_quadratic(rows: &[StatRow]) -> Result<(f64, f64, f64), String> {
+    if let Some(fit) = fit_quadratic_decimal(rows) {
+        return fit;
+    }
     let n: f64 = rows.iter().map(|r| r.freq).sum();
+    if n == 0.0 {
+        return Err("Math ERROR".into());
+    }
     let mean_x: f64 = rows.iter().map(|r| r.freq * r.x).sum::<f64>() / n;
     // Normal equations for y = α + β·u + γ·u².
     let mut m = [[0.0f64; 4]; 3];
@@ -665,19 +748,53 @@ mod tests {
     }
 
     #[test]
-    fn sample_deviation_undefined_for_single_value() {
+    fn sample_deviation_of_constant_data_is_zero() {
+        // Black-box: sx of a single value is 0 on the device, not
+        // a Math ERROR, and likewise for one row with freq<1.
         let s = summarize(StatType::OneVar, &[StatRow::new(7.0, 0.0, 1.0)]).unwrap();
         close(s.sigma_x, 0.0);
-        assert_eq!(s.s_x, None);
-        // ...but a frequency of 2 makes n=2, so s is defined (and 0).
-        let s = summarize(StatType::OneVar, &[StatRow::new(7.0, 0.0, 2.0)]).unwrap();
         close(s.s_x.unwrap(), 0.0);
+        let s = summarize(StatType::OneVar, &[StatRow::new(7.0, 0.0, 0.5)]).unwrap();
+        close(s.s_x.unwrap(), 0.0);
+        // Spread data with total frequency <= 1 stays undefined.
+        let s = summarize(
+            StatType::OneVar,
+            &[StatRow::new(10.0, 0.0, 0.5), StatRow::new(20.0, 0.0, 0.5)],
+        )
+        .unwrap();
+        assert_eq!(s.s_x, None);
+    }
+
+    #[test]
+    fn zero_frequency_rows_weigh_nothing_but_count_for_min_max() {
+        // Black-box: x=1,2,3 with freq 0,1,1 -> mean 2.5, n 2,
+        // minX 1 (the freq-0 row), med 2.5.
+        let data = vec![
+            StatRow::new(1.0, 0.0, 0.0),
+            StatRow::new(2.0, 0.0, 1.0),
+            StatRow::new(3.0, 0.0, 1.0),
+        ];
+        let s = summarize(StatType::OneVar, &data).unwrap();
+        close(s.n, 2.0);
+        close(s.mean_x, 2.5);
+        close(s.sum_x, 5.0);
+        close(s.min_x, 1.0);
+        close(s.max_x, 3.0);
+        close(s.med, 2.5);
+        // All frequencies zero: n/sum/min defined, mean/quartiles NaN.
+        let data = vec![StatRow::new(1.0, 0.0, 0.0), StatRow::new(2.0, 0.0, 0.0)];
+        let s = summarize(StatType::OneVar, &data).unwrap();
+        close(s.n, 0.0);
+        close(s.sum_x, 0.0);
+        close(s.min_x, 1.0);
+        assert!(s.mean_x.is_nan() && s.sigma_x.is_nan() && s.med.is_nan());
+        assert_eq!(s.s_x, None);
     }
 
     #[test]
     fn invalid_rows_are_math_errors() {
         assert!(summarize(StatType::OneVar, &[]).is_err());
-        assert!(summarize(StatType::OneVar, &[StatRow::new(1.0, 0.0, 0.0)]).is_err());
+        // A single freq-0 row summarises (n=0); negative freq errors.
         assert!(summarize(StatType::OneVar, &[StatRow::new(1.0, 0.0, -2.0)]).is_err());
         assert!(regress(StatType::OneVar, &rows(&[(1.0, 2.0), (2.0, 3.0)])).is_err());
     }
