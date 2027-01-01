@@ -108,12 +108,12 @@ The security boundary is the Worker, not the page shell: the browser holds no se
 
 ### Session revocation
 
-Sessions can be revoked in three ways:
+Sessions are revoked by:
 
-1. **User-initiated**: `POST /v1/auth/logout` revokes the current session.
-2. **Token rotation**: `POST /v1/auth/refresh` revokes the presented session and issues a fresh one — a refreshed token can never be replayed.
-3. **Password change/reset**: All other sessions for the user are revoked (the current session is preserved on password change, revoked on reset). Moving the email address does the same. Each of these also revokes the account's MCP/api tokens and deletes pending credential-minting artifacts (unexchanged OAuth codes, Google handoff tickets, login/address codes, other reset links): a stolen session can mint a long-lived api token, so recovery that left it live would not be recovery. The user mints fresh tokens afterwards.
-4. **Admin-initiated**: `DELETE /v1/admin/users/:id/sessions` (and the MCP `revoke_user_sessions` tool) revokes all sessions, refresh tokens and MCP/api tokens for a user — sign-out-everywhere includes the long-lived tokens, or an offboarded account keeps answering through MCP.
+1. **User-initiated**: `POST /v1/auth/logout` revokes the current session, the refresh token bound to it (and the one presented, whose bound session and push row die even when the bearer has already expired into its refresh grace), and this device's push subscription. "Sign out all other devices" and single-device revocation likewise kill the other devices' refresh tokens; sign-out-others also deletes their push rows when the calling device names its own endpoint to keep.
+2. **Token rotation**: `POST /v1/auth/refresh` revokes the presented session and issues a fresh one — a refreshed token can never be replayed. Refresh-token rotation (`POST /v1/auth/refresh-token`) likewise revokes the predecessor access session alongside the spent token, so no bearer outlives the pair it was minted with.
+3. **Password change/reset**: All other sessions for the user are revoked. On password change the calling device receives a fresh pair and its predecessor session and old refresh token are revoked with the rest; on reset every session is revoked. Moving the email address signs the other devices out the same way. Each of these also revokes the account's MCP/api tokens and deletes pending credential-minting artifacts (unexchanged OAuth codes, Google handoff tickets, login/address codes, other reset links): a stolen session can mint a long-lived api token, so recovery that left it live would not be recovery. The user mints fresh tokens afterwards. A reset also deletes every push subscription, and a password/address change deletes the other devices' — a signed-out device must stop receiving the account's notification titles, not just its session.
+4. **Admin-initiated**: `DELETE /v1/admin/users/:id/sessions` (and the MCP `revoke_user_sessions` tool) revokes all sessions, refresh tokens and MCP/api tokens for a user, deletes pending credential-minting artifacts and push subscriptions, and closes live sockets — sign-out-everywhere includes the long-lived tokens, or an offboarded account keeps answering through MCP.
 
 Revoked sessions are deleted by the hourly cron trigger.
 
@@ -128,7 +128,7 @@ The result: an active user is never forced to re-enter a password, while an aban
 
 ### Per-user session cap
 
-A user may have at most **12 concurrent active sessions**. When the 13th is issued, the oldest is automatically revoked. This prevents session accumulation from many device logins.
+A user may have at most **12 concurrent active sessions** and 12 live refresh tokens. When the 13th is issued, the oldest is automatically revoked together with its bound counterpart (a session eviction kills the device's refresh token; a refresh-token eviction kills its access session), so an evicted device cannot silently re-authenticate behind the cap. This prevents session accumulation from many device logins.
 
 ### Refresh-token families and reuse detection
 

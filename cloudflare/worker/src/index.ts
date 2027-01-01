@@ -212,7 +212,7 @@ import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type Vital
 import { validGatewayBaseUrl } from "./webhook-url";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
-import { canonicalPushEndpoint, canonicalPushKey, fanOut, parsePushPreferenceFlags, pushConfigured, pushCopy, queueAnnouncementPush, readPushConfigState, readPushTestState, upsertPushPreferences } from "./push";
+import { canonicalPushEndpoint, canonicalPushKey, deletePushSubscriptions, fanOut, parsePushPreferenceFlags, pushConfigured, pushCopy, queueAnnouncementPush, readPushConfigState, readPushTestState, upsertPushPreferences } from "./push";
 import { adminPushAudienceKinds, isAdminPushAudience, notifyAdmins, parseAdminPushToggles, readAdminPushPreferences, upsertAdminPushPreferences, type AdminPushEvent, type AdminPushNotifyInput } from "./admin-push";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
 import { measureR2Bytes } from "./r2-size";
@@ -874,7 +874,14 @@ async function issueSession(user: UserRow, env: Env, userAgent?: string | null) 
     const evicted = await env.DB.prepare("SELECT id FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at ASC LIMIT 1").bind(user.id, now()).first<{ id: string }>();
     // Eviction is guarded too: a deletion-refused login must not revoke a
     // live session on its way to being refused.
+    // The evicted device's refresh token dies in the same batch,
+    // first while the session row still names it: evicting only the
+    // session left the refresh path live, so the pushed-out device
+    // silently re-authenticated behind the cap (and evicted the
+    // next-oldest in turn).
     const evictBatch = (guard: boolean) => env.DB.batch([
+      env.DB.prepare(`UPDATE refresh_tokens SET revoked_at = ? WHERE revoked_at IS NULL AND session_id IN (SELECT id FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at ASC LIMIT 1)${guard ? deletionGuard("?") : ""}`)
+        .bind(...(guard ? [now(), user.id, now(), user.id] : [now(), user.id, now()])),
       env.DB.prepare(`UPDATE sessions SET revoked_at = ? WHERE id IN (SELECT id FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at ASC LIMIT 1)${guard ? deletionGuard("?") : ""}`)
         .bind(...(guard ? [now(), user.id, now(), user.id] : [now(), user.id, now()])),
       env.DB.prepare(`INSERT INTO sessions (id, user_id, active_cohort_id, token_hash, expires_at, created_at, user_agent, last_seen_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE 1 = 1${guard ? deletionGuard("?") : ""}`)
@@ -883,7 +890,7 @@ async function issueSession(user: UserRow, env: Env, userAgent?: string | null) 
     let evictResults;
     try { evictResults = await evictBatch(true); }
     catch (error) { if (!deletionTableMissing(error)) throw error; evictResults = await evictBatch(false); }
-    if (Number((evictResults[1] as any)?.meta?.changes ?? 0) === 0) throw new SessionScopeRefused();
+    if (Number((evictResults[2] as any)?.meta?.changes ?? 0) === 0) throw new SessionScopeRefused();
     if (evicted?.id) await closeRealtimeSocketsNow(env, user.id, { sessionId: evicted.id });
   }
   return { token, expiresAt, user: publicUser(user) };
@@ -1085,22 +1092,40 @@ async function rotateViaRefreshToken(refreshToken: string, env: Env, userAgent?:
   // Conditional revoke (compare-and-swap): two tabs racing the same token
   // must not BOTH mint sessions — the loser sees zero changed rows and 401s,
   // and its client retries with the winner's rotated token from storage.
+  const spentAt = now();
   const spent = await env.DB.prepare(
     family
       ? "UPDATE refresh_tokens SET revoked_at = ?, family_id = COALESCE(family_id, id) WHERE id = ? AND revoked_at IS NULL"
       : "UPDATE refresh_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
-  ).bind(now(), tokenId).run();
+  ).bind(spentAt, tokenId).run();
   if ((spent.meta?.changes ?? 0) === 0) return null;
   try {
     const issued = await issueSessionWithRefresh(userFields as unknown as UserRow, env, userAgent, familyId);
+    const issuedClaims = JSON.parse(decoder.decode(unb64url(issued.token.split(".")[0]))) as { sid?: string };
+    // Rotation ends the predecessor access session too: left live it
+    // answered for its full 7-day TTL, and signing the replacement
+    // device out (which kills the descendant refresh token) still
+    // left this bearer working. Best-effort — the fresh pair is
+    // already minted, and failing the response would strand the
+    // device with neither pair.
+    if (tokenSessionId && tokenSessionId !== issuedClaims.sid) {
+      await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
+        .bind(now(), tokenSessionId).run()
+        .catch((error) => console.error("predecessor session revoke failed:", error));
+    }
     // The device's socket was keyed by the session this token was minted
     // alongside; move it to the replacement or the new session's logout and
     // single-device revocation would miss it.
-    const issuedClaims = JSON.parse(decoder.decode(unb64url(issued.token.split(".")[0]))) as { sid?: string };
     await reassignRealtimeSocketsNow(env, (userFields as unknown as UserRow).id, tokenSessionId, issuedClaims.sid, issued.expiresAt);
     return issued;
   } catch (err) {
     if (err instanceof SessionScopeRefused) return null;
+    // Compensation, the refreshSession shape: issuance failed after
+    // the CAS spend, so un-spend the token (guarded on the exact
+    // spend stamp) and let the device retry instead of stranding it
+    // signed out by a transient failure.
+    await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = NULL WHERE id = ? AND revoked_at = ?")
+      .bind(tokenId, spentAt).run().catch(() => {});
     throw err;
   }
 }
@@ -2979,24 +3004,48 @@ export default {
         // handed), so it is metered like the rest of the session lifecycle:
         // each call is a hash plus two writes against guessed tokens.
         if (!rateLimit(ip, "auth:refresh")) return json({ error: "Too many attempts" }, 429, origin, log);
-        const session = await requireUser(request, env, ctx); if (session) await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ?").bind(now(), session.sessionId).run();
-        // The device's live socket dies with the session, not when it next reconnects.
-        if (session) closeRealtimeSockets(env, ctx, session.user.id, { sessionId: session.sessionId });
+        const session = await requireUser(request, env, ctx);
+        const logoutBody = await readJson(request).catch(bodyFallback({}));
+        // Possession of the refresh token names its owner and bound
+        // session even when the bearer no longer does: an expired
+        // access session is refused by requireUser yet sits inside
+        // the 48-hour refresh grace, so a logout that only revoked
+        // what requireUser returned left that session able to mint a
+        // fresh one behind the sign-out.
+        const logoutRefreshHash = typeof logoutBody.refreshToken === "string" && logoutBody.refreshToken.length >= 32
+          ? await sha256(logoutBody.refreshToken) : null;
+        const refreshOwner = logoutRefreshHash
+          ? await env.DB.prepare("SELECT user_id, session_id FROM refresh_tokens WHERE token_hash = ?")
+            .bind(logoutRefreshHash).first<{ user_id: string; session_id: string | null }>().catch(() => null)
+          : null;
+        const logoutUserId = session?.user.id ?? refreshOwner?.user_id ?? null;
+        const logoutSessionIds = [...new Set([session?.sessionId, refreshOwner?.session_id].filter(Boolean))] as string[];
+        for (const sid of logoutSessionIds) {
+          await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now(), sid).run();
+          // The device's live socket dies with the session, not when it next reconnects.
+          if (logoutUserId) closeRealtimeSockets(env, ctx, logoutUserId, { sessionId: sid });
+        }
         // This device signs out fully: its refresh token dies too, so a
         // sibling tab can't silently re-authenticate behind the logout.
-        const logoutBody = await readJson(request).catch(bodyFallback({}));
+        // Both directions of the binding: the presented token, and any
+        // token bound to the presented session (a logout whose body
+        // could not carry the raw token still ends silent re-auth).
+        if (logoutRefreshHash) {
+          await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL").bind(now(), logoutRefreshHash).run();
+        }
+        if (session) {
+          await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE session_id = ? AND revoked_at IS NULL").bind(now(), session.sessionId).run();
+        }
         // This device stops receiving the account's pushes at logout:
         // on a shared device the next person must not see the previous
         // student's content titles and due counts on the lock screen.
-        // Scoped to the session user, so an endpoint already reassigned
-        // to a new account on this device is never deleted under them.
-        if (session && typeof logoutBody.pushEndpoint === "string" && logoutBody.pushEndpoint) {
+        // Scoped to the account the presented credentials name, so an
+        // endpoint already reassigned to a new account on this device
+        // is never deleted under them.
+        if (logoutUserId && typeof logoutBody.pushEndpoint === "string" && logoutBody.pushEndpoint) {
           const logoutEndpoint = canonicalPushEndpoint(logoutBody.pushEndpoint.slice(0, 1024)) ?? logoutBody.pushEndpoint.slice(0, 1024);
           await env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?")
-            .bind(session.user.id, logoutEndpoint).run().catch(() => {});
-        }
-        if (typeof logoutBody.refreshToken === "string" && logoutBody.refreshToken.length >= 32) {
-          await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL").bind(now(), await sha256(logoutBody.refreshToken)).run();
+            .bind(logoutUserId, logoutEndpoint).run().catch(() => {});
         }
         return json({ ok: true }, 200, origin, log);
       }
@@ -3114,6 +3163,10 @@ export default {
             env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
           ]);
           await revokePendingCredentials(env.DB, row.user_id);
+          // Recovery signs every device out; their push rows go too,
+          // or the lost/compromised device keeps receiving the
+          // account's notification titles after the reset.
+          await deletePushSubscriptions(env.DB, row.user_id);
           closeRealtimeSockets(env, ctx, row.user_id);
         } catch (error) {
           // Compensate the spend so a transient batch failure does not burn
@@ -4456,6 +4509,12 @@ export default {
         // Other devices lose their silent re-auth path too — otherwise
         // "sign out all other devices" wouldn't sign them out at all.
         await revokeOtherRefreshTokens(env, session.user.id, revokeBody.refreshToken, session.sessionId);
+        // The other devices stop receiving pushes too: signing them
+        // out while their subscription rows lived kept the account's
+        // titles landing on the very device being signed out. The
+        // calling device names its endpoint to keep it; an older
+        // client that names none keeps every row (never guess).
+        await deletePushSubscriptions(env.DB, session.user.id, revokeBody.pushEndpoint ?? null);
         closeRealtimeSockets(env, ctx, session.user.id, { keepSessionId: session.sessionId });
         return json({ ok: true }, 200, origin, log);
       }
@@ -4652,6 +4711,7 @@ export default {
           await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND id != ?").bind(now(), session.user.id, session.sessionId).run();
           closeRealtimeSockets(env, ctx, session.user.id, { keepSessionId: session.sessionId });
           await revokeOtherRefreshTokens(env, session.user.id, body.refreshToken, session.sessionId);
+          await deletePushSubscriptions(env.DB, session.user.id, body.pushEndpoint ?? null);
           // The recovery anchor just moved; credentials minted under the
           // old one (api tokens, pending codes/links) do not carry over.
           await revokeApiTokens(env.DB, session.user.id, now());
@@ -4727,13 +4787,26 @@ export default {
         await revokePendingCredentials(env.DB, session.user.id);
         closeRealtimeSockets(env, ctx, session.user.id, { keepSessionId: session.sessionId });
         // A password change signs out every other device completely — its
-        // silent re-auth path dies here (this device gets a fresh pair below).
-        await revokeOtherRefreshTokens(env, session.user.id, body.refreshToken);
+        // silent re-auth path dies here. This device gets a fresh pair
+        // below, so its OLD refresh token dies too: keeping the
+        // presented token (the revoke-others shape) left a stolen copy
+        // of it live through the very change meant to end it.
+        await revokeOtherRefreshTokens(env, session.user.id);
+        await deletePushSubscriptions(env.DB, session.user.id, body.pushEndpoint ?? null);
         const reissued = await issueSessionWithRefresh(await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(session.user.id).first<any>(), env, request.headers.get("user-agent"));
         // This device continues on the reissued session; its socket was keyed
         // by the pre-change session and must follow, or the new session's
         // logout would leave it receiving pokes.
         const reissuedClaims = JSON.parse(decoder.decode(unb64url(reissued.token.split(".")[0]))) as { sid?: string };
+        // The pre-change session itself ends now that its replacement
+        // exists (kept until here so a failed reissue still leaves
+        // this device signed in): left live, the old bearer answered
+        // for its full TTL behind the password change.
+        if (reissuedClaims.sid && reissuedClaims.sid !== session.sessionId) {
+          await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
+            .bind(now(), session.sessionId).run()
+            .catch((error) => console.error("predecessor session revoke failed:", error));
+        }
         await reassignRealtimeSocketsNow(env, session.user.id, session.sessionId, reissuedClaims.sid, reissued.expiresAt);
         return json(reissued, 200, origin, log);
       }
