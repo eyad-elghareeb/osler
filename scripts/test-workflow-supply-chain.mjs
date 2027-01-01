@@ -32,6 +32,8 @@
  *  - No `pull_request_target`: it runs the base repo's workflow with
  *    secrets against a fork's code, which is the classic takeover.
  */
+const CLAIM =
+  "source: .github/workflows/*.yml, .github/dependabot.yml, .gitignore, cloudflare/worker/package.json and the named deploy/operator scripts as written";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
