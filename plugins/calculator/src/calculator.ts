@@ -728,7 +728,12 @@ class CalculatorEngine {
         // the presented blink then follows the aliased samples and
         // turns slow and irregular, worst at 30 fps. Slices of 10k
         // instructions (half a raw blink toggle) make the toggling
-        // observable inside every frame.
+        // observable inside every frame. Same 12ms frame deadline as
+        // the ROM path: at 32x after a 120ms stall the budget is
+        // ~115 slices plus a VRAM scan each, so past the deadline the
+        // rest of the budget and the accumulator are dropped rather
+        // than janking the frame (time then runs slow, never late).
+        const deadline = performance.now() + 12;
         while (budget > 0) {
           const slice = Math.min(budget, 10000);
           try {
@@ -740,6 +745,10 @@ class CalculatorEngine {
           this.instructions += slice;
           if (this.stabilize(now)) frameChanged = true;
           budget -= slice;
+          if (performance.now() > deadline) {
+            this.acc = 0;
+            break;
+          }
         }
         if (!frameChanged) frameChanged = this.stabilize(now);
       }

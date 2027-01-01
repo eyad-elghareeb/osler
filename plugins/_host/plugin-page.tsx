@@ -140,7 +140,7 @@ function CalculatorPage({ settings }: { settings: CalculatorSettings }) {
         className="flex min-w-0 flex-1 items-center justify-center [container-type:size]"
       >
         <div className="osler-calculator-page-body drop-shadow-[0_24px_40px_rgba(0,0,0,.45)] [container-type:inline-size]">
-          <CalculatorSurface settings={settings} autoFocus chrome="none" />
+          <CalculatorSurface settings={settings} autoFocus />
         </div>
       </div>
       <AnimatePresence>

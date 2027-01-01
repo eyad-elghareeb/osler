@@ -30,11 +30,12 @@ import {
 import { calculatorCopyText } from "@plugins/calculator/src/calculator-copy";
 
 /**
- * Copy-result / insert-into-note buttons, shared by the floating
- * widget's on-body cluster and the page's floating pill cluster (the
- * page pills sit in the margin around the body, so they cannot be
- * rendered from inside the surface). Renders nothing until the engine
- * is ready; insert only while a note editor is listening.
+ * Copy-result / insert-into-note buttons for the navigation page's
+ * floating pill cluster (the pills sit in the margin around the
+ * body, so they cannot be rendered from inside the surface; the
+ * floating widget carries no buttons — SHIFT+= copies there).
+ * Renders nothing until the engine is ready; insert only while a
+ * note editor is listening.
  */
 /** Copy the current result in the student's chosen format. */
 async function copyCalculatorResult(
@@ -128,19 +129,11 @@ export function CalculatorSurface({
   settings,
   onClose,
   autoFocus = false,
-  chrome: _chrome = "overlay",
 }: {
   settings: CalculatorSettings;
   onClose?: () => void;
   autoFocus?: boolean;
-  /**
-   * Kept for call-site clarity: "overlay" is the floating widget
-   * (clean body, no buttons — SHIFT+AC closes, SHIFT+= copies); "none" is the navigation page, which renders its own
-   * copy/insert pills in the margin.
-   */
-  chrome?: "overlay" | "none";
 }) {
-  void _chrome;
   const { t } = useI18n();
   const { toast } = useToast();
   const { navigate } = useOslerRouter();
@@ -151,7 +144,18 @@ export function CalculatorSurface({
   const [downCode, setDownCode] = React.useState<number | null>(null);
   const [poweringOff, setPoweringOff] = React.useState(false);
   const downTimer = React.useRef(0);
+  const powerOffTimer = React.useRef(0);
+  const poweringOffRef = React.useRef(false);
   const shiftArmed = React.useRef(false);
+
+  // A pending power-off must not outlive the surface: if the widget
+  // is closed some other way (Escape, drag handle) and reopened
+  // inside the fade window, a stale timer would toggle SHIFT on the
+  // shared engine and close the fresh window.
+  React.useEffect(() => () => {
+    window.clearTimeout(downTimer.current);
+    window.clearTimeout(powerOffTimer.current);
+  }, []);
 
   React.useEffect(() => {
     engine.speed = settings.speed;
@@ -227,6 +231,10 @@ export function CalculatorSurface({
   }, [autoFocus]);
 
   const press = React.useCallback((code: number) => {
+    // The power-off fade is already running; further presses would
+    // reach the engine after SHIFT is toggled back off (or re-arm
+    // it), so the dying surface takes no more input.
+    if (poweringOffRef.current) return;
     if (settings.haptic) haptic("light");
     setDownCode(code);
     window.clearTimeout(downTimer.current);
@@ -238,8 +246,9 @@ export function CalculatorSurface({
     if (code === 66 && shiftArmed.current && onClose) {
       shiftArmed.current = false;
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      poweringOffRef.current = true;
       setPoweringOff(true);
-      window.setTimeout(() => {
+      powerOffTimer.current = window.setTimeout(() => {
         engine.press(7);
         onClose();
       }, reduced ? 0 : 320);
