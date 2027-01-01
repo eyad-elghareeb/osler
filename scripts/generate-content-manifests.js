@@ -237,6 +237,12 @@ function getPackMetadata(dirPath, fileNames) {
   const metadata = {
     questionCount: 0,
     itemCount: 0,
+    // The pack's authored title. Spread after the folder-derived node title
+    // at every leaf, so an Arabic pack titled in Arabic stops displaying
+    // its English folder name ("Arabic Clinical Quiz") in search and pack
+    // browsers. Branch folders have no meta and keep the folder title.
+    // Mirrors mergeFileMetas in the Worker, which spreads the same way.
+    title: undefined,
     description: undefined,
     lang: undefined,
     /** Admin review weight for this pack, 0-100. Read from the data file's own
@@ -257,6 +263,7 @@ function getPackMetadata(dirPath, fileNames) {
     try {
       const data = JSON.parse(fs.readFileSync(path.join(dirPath, fileName), "utf-8"));
       const meta = data.meta && typeof data.meta === "object" ? data.meta : {};
+      if (!metadata.title && typeof meta.title === "string" && meta.title.trim()) metadata.title = meta.title.trim().slice(0, 200);
       if (!metadata.description && typeof meta.description === "string") metadata.description = meta.description;
       if (!metadata.lang && (meta.lang === "en" || meta.lang === "ar")) metadata.lang = meta.lang;
       const weight = typeof data.reviewWeight === "number" ? data.reviewWeight : meta.reviewWeight;
@@ -356,6 +363,7 @@ function getPackMetadata(dirPath, fileNames) {
     // Only a real weight ships: an absent field is what "this file is not exam
     // material" looks like on the node, and the review gate counts them.
     ...(metadata.reviewWeight > 0 ? { reviewWeight: metadata.reviewWeight } : {}),
+    ...(metadata.title ? { title: metadata.title } : {}),
     ...(metadata.description ? { description: metadata.description } : {}),
     ...(metadata.lang ? { lang: metadata.lang } : {}),
     ...(metadata.tags.size > 0 ? { tags: Array.from(metadata.tags).sort() } : {}),

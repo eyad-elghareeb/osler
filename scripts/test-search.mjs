@@ -79,6 +79,33 @@ eq(ids(S.searchAll(precision, "infections")), ["inf"], "a plural query finds the
 eq(ids(S.searchAll(precision, "صدر")).sort(), ["ar1", "ar2"], "a bare Arabic token finds the article and clitic forms");
 eq(ids(S.searchAll(precision, "الم الصدر"))[0], "ar1", "the exact Arabic title ranks first");
 
+/* ── Arabic folding, both sides ────────────────────────────────────── */
+
+// Haystack and query fold through the same function, so the spelling a
+// student types need not be the spelling the content was authored in:
+// hamza forms, harakat, tatweel, taa marbuta, alef maqsura and
+// Arabic-Indic digits all collapse. Each row below is authored one way
+// and searched the other.
+const folding = [
+  row("article", "f1", "ألم الصدر", "ألم الصدر الحاد"),
+  row("article", "f2", "كلية", "وظائف الكلية"),
+  row("article", "f3", "كِتَاب الطب", "كِتَاب الطب الباطني"),
+  row("article", "f4", "مـحـمـد", "مـحـمـد"),
+  row("article", "f5", "مستشفى", "مستشفى جامعي"),
+  row("article", "f6", "جرعة ٥٠٠ ملغ", "جرعة ٥٠٠ ملغ يوميا"),
+  row("article", "f7", "Dose 500 mg", "dose 500 mg daily"),
+];
+eq(ids(S.searchAll(folding, "الم")), ["f1"], "a bare-alef query finds the hamza spelling");
+eq(ids(S.searchAll(folding, "ألم")), ["f1"], "a hamza query finds the hamza spelling");
+eq(ids(S.searchAll(folding, "كليه")), ["f2"], "a haa query finds the taa marbuta spelling");
+eq(ids(S.searchAll(folding, "كلية")), ["f2"], "a taa marbuta query finds the taa marbuta spelling");
+eq(ids(S.searchAll(folding, "كتاب")), ["f3"], "an unvocalised query finds the vocalised spelling");
+eq(ids(S.searchAll(folding, "كِتَاب")), ["f3"], "a vocalised query finds the vocalised spelling");
+eq(ids(S.searchAll(folding, "محمد")), ["f4"], "a plain query finds the tatweel-stretched spelling");
+eq(ids(S.searchAll(folding, "مستشفي")), ["f5"], "a yaa query finds the alef maqsura spelling");
+eq(ids(S.searchAll(folding, "500")).sort(), ["f6", "f7"], "Western digits find Arabic-Indic and Western spellings");
+eq(ids(S.searchAll(folding, "٥٠٠")).sort(), ["f6", "f7"], "Arabic-Indic digits find Western and Arabic-Indic spellings");
+
 /* ── groups ────────────────────────────────────────────────────────── */
 
 eq(S.SEARCH_GROUP_ORDER.length, new Set(S.SEARCH_GROUP_ORDER).size, "the group order lists each kind once");
@@ -123,6 +150,35 @@ eq(S.localiseResultTitle(row("nav", "nav:nowhere", "raw"), t, "ar"), "raw", "an 
 eq(S.localiseResultTitle(row("setting", "setting:nowhere", "raw"), t, "ar"), "raw", "an unknown setting id falls back to the stored title");
 eq(S.localiseResultTitle(row("article", "a1", "Cardio Basics"), t, "ar"), "Cardio Basics", "content titles are left alone");
 eq(S.localiseResultTitle(row("note", "note:1", "My note"), t, "ar"), "My note", "note titles are left alone");
+// UI-copy titles/subtitles ride as keys, resolved at render: the cached
+// index is language-agnostic, so a baked "Untitled note" showed in Arabic.
+eq(
+  S.localiseResultTitle({ ...row("note", "note:2", "Untitled note"), titleKey: "qbank.notes.card.untitled" }, t, "ar"),
+  "T:qbank.notes.card.untitled",
+  "an untitled note is titled from its key, not the baked English",
+);
+eq(
+  S.localiseResultSubtitle({ ...row("note", "note:3", "Sketch"), subtitle: "Cardio", subtitleKey: "drawing.badge" }, t),
+  "Cardio · T:drawing.badge",
+  "the Drawing badge segment is translated beside the folder name",
+);
+eq(S.localiseResultSubtitle(row("note", "note:4", "Sketch"), t), undefined, "no subtitle segments means no subtitle");
+
+// Pack meta: engine label plus a count pluralised by the UI language's
+// own rules. The fake t echoes key and count so the chosen form is pinned.
+const tp = (key, params) => (params ? `T:${key}:${params.n}` : `T:${key}`);
+const pack = (n) => ({ ...row("qbank", "pack:x", "X"), engine: "quiz", itemCount: n });
+eq(S.localiseResultMeta(pack(1), tp, "en"), "T:engine.quiz · T:search.countItemsOne:1", "one item takes the one form");
+eq(S.localiseResultMeta(pack(2), tp, "ar"), "T:engine.quiz · T:search.countItemsTwo:2", "two items take the Arabic two form");
+eq(S.localiseResultMeta(pack(5), tp, "ar"), "T:engine.quiz · T:search.countItemsFew:5", "five items take the Arabic few form");
+eq(S.localiseResultMeta(pack(15), tp, "ar"), "T:engine.quiz · T:search.countItemsOther:15", "fifteen items take the Arabic other form");
+eq(S.localiseResultMeta(pack(15), tp, "en"), "T:engine.quiz · T:search.countItemsOther:15", "fifteen items take the English other form");
+eq(
+  S.localiseResultMeta({ ...row("article", "a9", "HF"), meta: "Cardiology · Heart Failure", readTimeMin: 9 }, tp, "ar"),
+  "Cardiology · Heart Failure · T:library.readTimeShort:9",
+  "the reading time is translated beside the content meta",
+);
+eq(S.localiseResultMeta(row("article", "a10", "HF"), tp, "en"), undefined, "no meta segments means no meta line");
 
 // The id-prefix contract: `localiseResultTitle` slices a fixed prefix length,
 // so every catalog entry must resolve through the id shape the index builds.

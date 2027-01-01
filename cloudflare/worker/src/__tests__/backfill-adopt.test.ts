@@ -352,7 +352,7 @@ describe("1500-file import converges without loss or duplication", () => {
 describe("metadataForDataFile / mergeFileMetas", () => {
   it("counts questions, passages, EMQ stems and tags exactly", () => {
     const body = JSON.stringify({
-      meta: { description: "Cardio pack", lang: "en" },
+      meta: { title: "Cardiology Essentials", description: "Cardio pack", lang: "en" },
       questions: [
         { id: "q1", tags: ["cardio", "ecg"] },
         { id: "q2", tags: ["cardio"] },
@@ -368,6 +368,10 @@ describe("metadataForDataFile / mergeFileMetas", () => {
     expect(m.questionCount).toBe(2 + 2 + 2 + 1);
     expect(m.description).toBe("Cardio pack");
     expect(m.lang).toBe("en");
+    // The authored title rides the aggregate so the leaf node can prefer
+    // it over the folder-derived English name.
+    expect(m.title).toBe("Cardiology Essentials");
+    expect(mergeFileMetas([m]).title).toBe("Cardiology Essentials");
     expect(m.tags).toEqual(["cardio", "ecg", "emq", "stem"]);
   });
 
