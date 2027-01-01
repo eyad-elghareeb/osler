@@ -121,7 +121,7 @@ function wrangler(argv, label, { quiet = true } = {}) {
     console.error(`refusing to run wrangler ${label}: this rehearsal is local only`);
     process.exit(1);
   }
-  const result = spawnSync("npx", ["wrangler", ...argv, "--config", configPath], {
+  const result = spawnSync("npx", ["--no-install", "wrangler", ...argv, "--config", configPath], {
     cwd: workerDir,
     encoding: "utf8",
     env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" },

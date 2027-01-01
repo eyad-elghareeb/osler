@@ -15,7 +15,7 @@
     "drop:analytics-indexes": "node scripts/drop-analytics-indexes.mjs",
     "tail": "wrangler tail",
     "secret:list": "wrangler secret list",
-    "seed-admin": "npx tsx seed-admin.ts",
+    "seed-admin": "node seed-admin.ts",
     "test": "npm run audit:content-inserts && npm run audit:body-readers && npm run audit:response-encoding && npm run test:properties && vitest run",
     "audit:content-inserts": "node scripts/audit-content-inserts.mjs",
     "audit:body-readers": "node scripts/audit-body-readers.mjs",

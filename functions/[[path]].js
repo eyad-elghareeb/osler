@@ -43,6 +43,15 @@ export async function onRequest(context) {
           // Clone with correct headers for RSC payloads
           const headers = new Headers(res.headers);
           headers.set("Cache-Control", "public, max-age=0, must-revalidate");
+          // _headers is not applied to Pages Functions responses, so the
+          // security set the /* block sends for every static asset is set
+          // here explicitly rather than assumed from the asset response.
+          headers.set("X-Content-Type-Options", "nosniff");
+          headers.set("X-Frame-Options", "DENY");
+          headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+          headers.set("Cross-Origin-Opener-Policy", "same-origin");
+          headers.set("Cross-Origin-Resource-Policy", "same-origin");
+          headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
           return new Response(res.body, { status: res.status, headers });
         }
       } catch {}

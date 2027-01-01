@@ -1,0 +1,60 @@
+# Dependency updates land on dev, never main: dev is where work is merged
+# and tested, and main only moves by an explicit release decision.
+# Actions are pinned by commit SHA in the workflows; Dependabot is what
+# keeps those pins current instead of letting them rot.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-patch:
+        update-types: ["minor", "patch"]
+  - package-ecosystem: npm
+    directory: /cloudflare/worker
+    target-branch: dev
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      worker-npm-minor-patch:
+        update-types: ["minor", "patch"]
+  - package-ecosystem: npm
+    directory: /cloudflare/ai-worker
+    target-branch: dev
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      ai-worker-npm-minor-patch:
+        update-types: ["minor", "patch"]
+  - package-ecosystem: npm
+    directory: /cloudflare/email-worker
+    target-branch: dev
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      email-worker-npm-minor-patch:
+        update-types: ["minor", "patch"]
+  - package-ecosystem: cargo
+    directory: /native-instance-manager
+    target-branch: dev
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      cargo-minor-patch:
+        update-types: ["minor", "patch"]

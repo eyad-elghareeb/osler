@@ -65,7 +65,7 @@ if (assets.mode === "broken") {
   process.exit(1);
 }
 
-const args = ["wrangler", "deploy", "--var", `BUILD_VERSION:${version}`];
+const args = ["--no-install", "wrangler", "deploy", "--var", `BUILD_VERSION:${version}`];
 if (buildCommit) args.push("--var", `BUILD_COMMIT:${buildCommit}`);
 if (dryRun) args.push("--dry-run");
 

@@ -572,7 +572,7 @@ function cmdMigrate(opts) {
   const db = dbName(opts);
   const remote = flag(opts, "remote");
   if (remote && flag(opts, "local")) throw new UsageError("pass only one of --local / --remote");
-  const args = ["wrangler", "d1", "migrations", sub, db, remote ? "--remote" : "--local"];
+  const args = ["--no-install", "wrangler", "d1", "migrations", sub, db, remote ? "--remote" : "--local"];
   if (sub === "list") {
     return delegate({ label: `migrate list ${db}`, cmd: NPX, args, cwd: WORKER, dry: flag(opts, "dry-run") });
   }
