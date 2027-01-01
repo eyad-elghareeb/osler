@@ -19,7 +19,7 @@ import {
   readQuestionFlag, readQuestionFlagSettings, updateQuestionFlagSettings,
   updateQuestionFlagStatus, type QuestionFlagStatus,
 } from "../question-flags";
-import { actorScopeBoundTo, loadActorScope, type ActorScope, type ScopePair } from "../staff-scope";
+import { actorScopeBoundTo, confinePairsToNamed, loadActorScope, type ActorScope, type ScopePair } from "../staff-scope";
 import { intersectPairsWithBinding } from "./token-binding";
 import { listApprovals } from "./approvals";
 import {
@@ -586,14 +586,16 @@ export const OPS_TOOLS: ToolDef[] = [
     async run(ctx, args) {
       refuseUnknown(args, ["status", "limit"]);
       const scope = await actor(ctx);
-      const pairs = effectivePairs(ctx, scope, "manage");
-      const cohortIds = pairs === null ? null : [...new Set(pairs.map((p) => p.cohortId))];
+      // Confine to the named workspace too: a whole-batch pair inside
+      // a named semester lists that semester's approvals only, the
+      // slice the panel decide door would answer for there.
+      const pairs = confinePairsToNamed(effectivePairs(ctx, scope, "manage"), namedWorkspacePair(ctx));
       if (args?.status !== undefined && !["pending", "approved", "rejected", "consumed", "expired"].includes(args.status)) {
         throw new ToolError("status must be pending, approved, rejected, consumed or expired");
       }
       const limit = args?.limit === undefined ? 50 : args.limit;
       if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new ToolError("limit must be an integer 1-200");
-      return { approvals: await listApprovals(ctx.env.DB, { status: args?.status, cohortIds, limit }) };
+      return { approvals: await listApprovals(ctx.env.DB, { status: args?.status, pairs, limit }) };
     },
   },
 ];
