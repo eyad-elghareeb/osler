@@ -137,7 +137,7 @@ describe("duplicate MCP OAuth form fields refuse, not first-wins", () => {
   it("an identical repeat is unambiguous and still grants", async () => {
     let stored: unknown;
     const res = await handleAuthorizePost(
-      postForm("/v1/mcp/oauth/authorize", authorizeForm("scope=student&scope=student")),
+      postForm("/v1/mcp/oauth/authorize", authorizeForm("scope=student&scope=student&confirm_host=claude.ai")),
       stubDb((s) => (stored = s)),
       "",
       "127.0.0.1",
