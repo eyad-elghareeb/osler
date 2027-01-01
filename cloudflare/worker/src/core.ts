@@ -321,6 +321,21 @@ export interface PluginFieldDecrypt {
   needsUpgrade: boolean;
 }
 
+/** True when a stored value has the exact shape encryptField writes
+ *  (base64url, version byte 1/2, salt+iv+tag room). Only consulted
+ *  when no key can be asked — with a key present, AES-GCM itself is
+ *  the judge and a plaintext that happens to look like this still
+ *  reads as plaintext. */
+function looksLikeFieldCiphertext(data: string): boolean {
+  if (!/^[A-Za-z0-9_-]+={0,2}$/.test(data)) return false;
+  try {
+    const raw = unb64url(data);
+    return raw.length >= 1 + 16 + 12 + 16 && (raw[0] === 1 || raw[0] === 2);
+  } catch {
+    return false;
+  }
+}
+
 export async function decryptPluginFieldDetailed(
   data: string | null | undefined, env: PluginFieldKeyEnv, context: string,
 ): Promise<PluginFieldDecrypt> {
@@ -344,16 +359,24 @@ export async function decryptPluginFieldDetailed(
       return { value, key: "dedicated", needsUpgrade: version === 1 };
     }
   }
-  const legacy = await decryptField(data, env.JWT_SECRET, context);
+  // decryptField with no key answers the stored value itself (its
+  // legacy Gemini contract), so an absent JWT_SECRET must never be
+  // handed to it here: every ciphertext would read back as its own
+  // "plaintext", and a migration caller would re-encrypt the
+  // ciphertext as if it were the secret — destroying the row.
+  const legacy = env.JWT_SECRET ? await decryptField(data, env.JWT_SECRET, context) : null;
   if (legacy !== null && legacy !== data) {
     let version = 0;
     try { version = unb64url(data)[0] ?? 0; } catch { version = 0; }
     return { value: legacy, key: "legacy", needsUpgrade: dedicated !== null || version === 1 };
   }
-  if (legacy === data) {
+  if (legacy === data || (!env.JWT_SECRET && !looksLikeFieldCiphertext(data))) {
     // Not a ciphertext under either key: a legacy plaintext row
     // (admin webhooks predate encryption at rest). It reads as
-    // itself so the hook keeps signing, flagged for upgrade.
+    // itself so the hook keeps signing, flagged for upgrade. With
+    // no legacy key to ask, only a value that cannot be one of our
+    // ciphertexts earns that reading; a ciphertext-shaped row with
+    // its key gone is undecryptable, never plaintext.
     return { value: data, key: "plaintext", needsUpgrade: true };
   }
   return { value: null, key: null, needsUpgrade: false };

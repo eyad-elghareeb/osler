@@ -309,6 +309,12 @@ function cleanImages(value: unknown, errors: string[], where: string, budget: { 
   if (value.length > CAPS.imagesPerItem) errors.push(`${where}: at most ${CAPS.imagesPerItem} images`);
   const out: PendingImage[] = [];
   for (const entry of value.slice(0, CAPS.imagesPerItem)) {
+    // Over the import-wide budget the file is already refused; do not
+    // keep decoding attacker-sized data URLs just to count them.
+    if (budget.count > CAPS.importImages || budget.bytes > CAPS.importImageBytesTotal) {
+      budget.count += 1;
+      continue;
+    }
     const raw = isRecord(entry) ? (entry.data ?? entry.src ?? entry.dataUrl) : entry;
     if (typeof raw !== "string" || !raw.startsWith("data:")) {
       errors.push(`${where}: images must be embedded data URLs (remote URLs are refused)`);
@@ -378,8 +384,11 @@ export function validateItem(
   for (const key of Object.keys(raw)) {
     if (DANGEROUS_KEYS.has(key)) errors.push(`${where}: field "${key}" is refused`);
   }
+  // folderId in a file is only a reference to a declared folder (export
+  // writes names); keep it verbatim for id matching, but a whitespace
+  // value must not create an empty-named folder.
   const folderRef = typeof raw.folder === "string" ? cleanFolderName(raw.folder) || null
-    : typeof raw.folderId === "string" ? raw.folderId : null;
+    : typeof raw.folderId === "string" ? raw.folderId.trim() || null : null;
   const base: PendingItem = {
     id: "",
     kind,
@@ -527,6 +536,14 @@ export function validateImport(raw: unknown, now = Date.now()): ValidateResult {
   if (raw.version !== undefined && raw.version !== 1) errors.push("only version 1 imports are supported");
   const questions = Array.isArray(raw.questions) ? raw.questions : [];
   const articles = Array.isArray(raw.articles) ? raw.articles : [];
+  // A present-but-malformed list must refuse the file, not be silently
+  // dropped while the other list imports (partial import by stealth).
+  if (raw.questions !== undefined && !Array.isArray(raw.questions)) {
+    errors.push("questions must be an array");
+  }
+  if (raw.articles !== undefined && !Array.isArray(raw.articles)) {
+    errors.push("articles must be an array");
+  }
   if (!Array.isArray(raw.questions) && !Array.isArray(raw.articles)) {
     errors.push("import file needs a questions and/or articles array");
   }
@@ -535,6 +552,10 @@ export function validateImport(raw: unknown, now = Date.now()): ValidateResult {
     errors.push(`at most ${CAPS.importItems} items per import`);
   }
   const folders: ValidateResult["folders"] = [];
+  // Every declared folder id/name (any case) -> the canonical folder's
+  // importKey, so references to a duplicate declaration still land in
+  // the one folder that gets created.
+  const folderAlias = new Map<string, string>();
   if (raw.folders !== undefined) {
     if (!Array.isArray(raw.folders) || raw.folders.length > CAPS.importFolders) {
       errors.push(`folders must be an array of at most ${CAPS.importFolders}`);
@@ -542,9 +563,22 @@ export function validateImport(raw: unknown, now = Date.now()): ValidateResult {
       for (const entry of raw.folders) {
         const name = isRecord(entry) ? cleanFolderName(entry.name)
           : cleanFolderName(entry);
-        const importKey = isRecord(entry) && typeof entry.id === "string" ? entry.id : name;
+        const importKey = isRecord(entry) && typeof entry.id === "string" && entry.id.trim()
+          ? entry.id.trim() : name;
         if (!name) { errors.push("every folder needs a name"); continue; }
-        if (!folders.some((f) => f.importKey === importKey)) folders.push({ name, importKey });
+        // Folder identity is the name, case-insensitively (the store
+        // reuses an existing folder by lowercased name): "Cardiology"
+        // and "cardiology" in one file are one folder, not two.
+        const existing = folders.find((f) => f.importKey === importKey
+          || f.name.toLowerCase() === name.toLowerCase());
+        if (existing) {
+          folderAlias.set(importKey, existing.importKey);
+          folderAlias.set(name.toLowerCase(), existing.importKey);
+        } else {
+          folders.push({ name, importKey });
+          folderAlias.set(importKey, importKey);
+          folderAlias.set(name.toLowerCase(), importKey);
+        }
       }
     }
   }
@@ -561,25 +595,38 @@ export function validateImport(raw: unknown, now = Date.now()): ValidateResult {
       }
     });
   };
+  // The cap is on the total: never validate (or decode images from)
+  // more than CAPS.importItems entries, however they split across lists.
   collect(questions.slice(0, CAPS.importItems), "question", "question");
-  collect(articles.slice(0, CAPS.importItems), "article", "article");
+  collect(
+    articles.slice(0, Math.max(0, CAPS.importItems - Math.min(questions.length, CAPS.importItems))),
+    "article", "article",
+  );
   if (budget.count > CAPS.importImages) errors.push(`at most ${CAPS.importImages} images per import`);
   if (budget.bytes > CAPS.importImageBytesTotal) {
     errors.push(`import images exceed ${CAPS.importImageBytesTotal} bytes in total`);
   }
-  // Resolve folder references by imported id or by name; an unknown name
-  // becomes a new folder (manual entry and hand-written files rely on it).
+  // Resolve folder references by imported id or by name (any case); an
+  // unknown name becomes a new folder (manual entry and hand-written
+  // files rely on it), deduped the same way.
   for (const item of items) {
     const ref = folderRefByItem.get(item);
     if (!ref) continue;
-    if (!folders.some((f) => f.importKey === ref || f.name === ref)) {
-      if (folders.length >= CAPS.importFolders) {
-        errors.push(`at most ${CAPS.importFolders} folders per import`);
-        break;
-      }
-      folders.push({ name: cleanFolderName(ref), importKey: ref });
+    const known = folderAlias.get(ref) ?? folderAlias.get(ref.toLowerCase());
+    if (known) {
+      item.folderId = known; // placeholder: the store remaps to a real folder id
+      continue;
     }
-    item.folderId = ref; // placeholder: the store remaps to a real folder id
+    const name = cleanFolderName(ref);
+    if (!name) continue;
+    if (folders.length >= CAPS.importFolders) {
+      errors.push(`at most ${CAPS.importFolders} folders per import`);
+      break;
+    }
+    folders.push({ name, importKey: ref });
+    folderAlias.set(ref, ref);
+    folderAlias.set(name.toLowerCase(), ref);
+    item.folderId = ref;
   }
   return { ok: errors.length === 0, errors: [...new Set(errors)].slice(0, 50), folders, items };
 }
@@ -620,7 +667,7 @@ export function exportDocument(
         case "emq":
           return {
             ...base, theme: item.emqTheme, instruction: item.emqInstruction,
-            options: item.options,
+            options: item.options, explanation: item.explanation,
             stems: (item.subs ?? []).map((s) => ({
               stem: s.stem, correct: s.correct[0] ?? 0, explanation: s.explanation,
               ...(s.images.length ? { images: images(s.images) } : {}),
@@ -628,7 +675,7 @@ export function exportDocument(
           };
         case "passage":
           return {
-            ...base, passage: item.passage,
+            ...base, passage: item.passage, explanation: item.explanation,
             questions: (item.subs ?? []).map((s) => ({
               stem: s.stem, options: s.options,
               correct: s.correct.length > 1 ? s.correct : s.correct[0] ?? 0,
@@ -703,8 +750,13 @@ export function isDue(record: ProgressLike | null | undefined, now = Date.now())
 
 /** Approximate stored size of an item (text JSON + image blobs). */
 export function itemBytes(item: MyItem): number {
-  const images = [...item.images, ...item.explanationImages, ...(item.subs ?? []).flatMap((s) => s.images)];
-  return new Blob([JSON.stringify(item)]).size + images.reduce((sum, i) => sum + i.bytes, 0);
+  const list = (value: unknown) => (Array.isArray(value) ? value : []);
+  const images = [
+    ...list(item.images), ...list(item.explanationImages),
+    ...list(item.subs).flatMap((s) => list((s as MySubQuestion | null)?.images)),
+  ] as MyImageRef[];
+  return new Blob([JSON.stringify(item)]).size
+    + images.reduce((sum, i) => sum + (typeof i?.bytes === "number" ? i.bytes : 0), 0);
 }
 
 /**
@@ -749,6 +801,8 @@ export function itemsToContent(
       chapter,
     };
     if (item.qtype === "written") {
+      // The pool reads images/explanationImages/difficulty off a prompt
+      // at runtime even though WrittenPrompt does not declare them.
       content.prompts!.push({
         id: item.id,
         prompt: cleanText(item.stem, CAPS.stemChars),
@@ -757,12 +811,15 @@ export function itemsToContent(
         maxScore: item.maxScore,
         wordLimit: item.wordLimit,
         explanation: cleanText(item.explanation, CAPS.explanationChars) || undefined,
+        images: common.images,
+        explanationImages: common.explanationImages,
+        difficulty: item.difficulty,
         children: item.children?.map((child, i) => ({
           id: `${item.id}-child-${i}`, label: cleanText(child.label, 80) || undefined,
           question: cleanText(child.question, CAPS.stemChars), modelAnswer: cleanText(child.modelAnswer, CAPS.explanationChars) || undefined,
         })),
         chapter,
-      });
+      } as never);
     } else if (item.qtype === "emq") {
       content.emqs!.push({
         id: item.id,
@@ -772,19 +829,25 @@ export function itemsToContent(
         images: common.images,
         difficulty: item.difficulty,
         chapter,
+        // Parent + stem images merge: the pool's stem ?? set fallback
+        // would otherwise shadow one list with the other. The item's
+        // explanation images belong to every stem's explanation.
         stems: (item.subs ?? []).map((s) => ({
           id: `${item.id}:${s.id}`,
           question: cleanText(s.stem, CAPS.stemChars),
           correct: s.correct[0] ?? 0,
           explanation: cleanText(s.explanation, CAPS.explanationChars),
-          images: toImages(s.images),
+          images: toImages([...item.images, ...s.images]),
+          explanationImages: common.explanationImages,
         })),
       });
     } else if (item.qtype === "passage") {
       content.passages!.push({
         id: item.id,
         content: cleanText(item.passage, CAPS.articleChars),
-        images: common.images,
+        // No passage-level images: the pool prefers them over a
+        // sub-question's own, shadowing it. They merge into each
+        // sub-question below instead.
         chapter,
         questions: (item.subs ?? []).map((s) => ({
           id: `${item.id}:${s.id}`,
@@ -794,7 +857,8 @@ export function itemsToContent(
           correct: s.correct.length > 1 ? s.correct : s.correct[0] ?? 0,
           multiple: s.correct.length > 1 || undefined,
           explanation: cleanText(s.explanation, CAPS.explanationChars),
-          images: toImages(s.images),
+          images: toImages([...item.images, ...s.images]),
+          explanationImages: common.explanationImages,
         })),
       });
     } else {
@@ -811,4 +875,108 @@ export function itemsToContent(
     }
   }
   return content;
+}
+
+/**
+ * Drop blank option rows (the manual editor's placeholders) and remap
+ * correct indices onto the compacted list. Filtering blanks without
+ * remapping silently repoints "correct" at a different option whenever
+ * a blank row sits above it; a correct index on a blank row drops out,
+ * so validation refuses the item instead of grading the wrong answer.
+ */
+export function compactOptions(
+  options: string[],
+  correct: number[],
+): { options: string[]; correct: number[] } {
+  const remap = new Map<number, number>();
+  const kept: string[] = [];
+  options.forEach((option, i) => {
+    const trimmed = option.trim();
+    if (!trimmed) return;
+    remap.set(i, kept.length);
+    kept.push(trimmed);
+  });
+  return {
+    options: kept,
+    correct: [...new Set(correct.flatMap((c) => {
+      const next = remap.get(c);
+      return next === undefined ? [] : [next];
+    }))].sort((a, b) => a - b),
+  };
+}
+
+/** Full searchable text for one item: every field a student might type
+ *  into global search, not just the title and a stem preview. */
+export function searchTextOf(item: MyItem, folderName?: string): string {
+  const parts = [
+    item.title, item.stem, item.body ?? "", item.passage ?? "",
+    item.emqTheme ?? "", item.emqInstruction ?? "",
+    item.explanation ?? "", item.modelAnswer ?? "",
+    ...(item.options ?? []),
+    ...(item.rubric ?? []).map((r) => r.criterion),
+    ...(item.children ?? []).flatMap((c) => [c.question, c.modelAnswer ?? ""]),
+    ...(item.subs ?? []).flatMap((s) => [s.stem, s.explanation, ...s.options]),
+    ...item.tags,
+    folderName ?? "",
+    "my content محتواي",
+    item.kind,
+    item.qtype ?? "",
+  ];
+  return parts.join(" ").replace(/\s+/g, " ").toLowerCase();
+}
+
+/* ── Launch spec ─────────────────────────────────────────────────────────
+ * The transient `?myContent=<spec>` hand-off from the plugin page to the
+ * QBank studio. A mode (all/due/wrong/flagged/item) plus the folder/tag
+ * filters the student was looking at, so "Due review" inside a folder
+ * reviews that folder's due questions, not the whole library's.
+ * Legacy single-filter specs ("folder:<id>", "tag:<tag>") still parse.
+ */
+export interface MyContentLaunchSelection {
+  mode: "all" | "due" | "wrong" | "flagged" | "item";
+  itemId?: string;
+  folderId?: string;
+  tag?: string;
+}
+
+export function buildLaunchSpec(selection: MyContentLaunchSelection): string {
+  if (selection.mode === "item") return `item:${selection.itemId ?? ""}`;
+  if (!selection.folderId && !selection.tag) return selection.mode;
+  return [
+    "sel", selection.mode,
+    encodeURIComponent(selection.folderId ?? ""),
+    encodeURIComponent(selection.tag ?? ""),
+  ].join(":");
+}
+
+/** Null for anything unrecognised: an unknown spec must start nothing,
+ *  never fall through to the whole library. */
+export function parseLaunchSpec(spec: string): MyContentLaunchSelection | null {
+  if (spec === "all" || spec === "due" || spec === "wrong" || spec === "flagged") {
+    return { mode: spec };
+  }
+  if (spec.startsWith("item:")) {
+    const itemId = spec.slice("item:".length);
+    return itemId ? { mode: "item", itemId } : null;
+  }
+  if (spec.startsWith("folder:")) {
+    const folderId = spec.slice("folder:".length);
+    return folderId ? { mode: "all", folderId } : null;
+  }
+  if (spec.startsWith("tag:")) {
+    const tag = spec.slice("tag:".length);
+    return tag ? { mode: "all", tag } : null;
+  }
+  if (spec.startsWith("sel:")) {
+    const [, mode, folder, tag] = spec.split(":");
+    if (mode !== "all" && mode !== "due" && mode !== "wrong" && mode !== "flagged") return null;
+    try {
+      const folderId = folder ? decodeURIComponent(folder) : undefined;
+      const tagValue = tag ? decodeURIComponent(tag) : undefined;
+      return { mode, folderId, tag: tagValue };
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }

@@ -212,11 +212,33 @@ export interface MyContentLibrary {
 
 export async function listMyContent(): Promise<MyContentLibrary> {
   return transact(["items", "folders", "meta"], "readonly", async (tx) => {
-    const [items, folders, meta] = await Promise.all([
+    const [rawItems, rawFolders, meta] = await Promise.all([
       request(tx.objectStore("items").getAll()) as Promise<MyItem[]>,
       request(tx.objectStore("folders").getAll()) as Promise<MyFolder[]>,
       readMeta(tx),
     ]);
+    // One malformed record (interrupted write, older bundle) must not
+    // crash the whole library on every open: drop unidentifiable rows
+    // and default the array fields readers iterate unconditionally.
+    const items = rawItems
+      .filter((i) => i && typeof i.id === "string"
+        && (i.kind === "question" || i.kind === "article"))
+      .map((i) => ({
+        ...i,
+        title: typeof i.title === "string" ? i.title : "",
+        stem: typeof i.stem === "string" ? i.stem : "",
+        tags: Array.isArray(i.tags) ? i.tags.filter((t) => typeof t === "string") : [],
+        images: Array.isArray(i.images) ? i.images : [],
+        explanationImages: Array.isArray(i.explanationImages) ? i.explanationImages : [],
+        subs: Array.isArray(i.subs)
+          ? i.subs.map((s) => ({ ...s, images: Array.isArray(s?.images) ? s.images : [] }))
+          : i.subs,
+        folderId: typeof i.folderId === "string" ? i.folderId : null,
+        updatedAt: typeof i.updatedAt === "number" ? i.updatedAt : 0,
+      }));
+    const folders = rawFolders.filter(
+      (f) => f && typeof f.id === "string" && typeof f.name === "string" && f.name,
+    );
     items.sort((a, b) => b.updatedAt - a.updatedAt);
     folders.sort((a, b) => a.name.localeCompare(b.name));
     return { items, folders, usageBytes: meta.bytes, generation: meta.generation };
@@ -236,10 +258,15 @@ export async function myContentStats(): Promise<MyContentStats> {
 }
 
 function imageIdsOf(item: MyItem): string[] {
+  // Defensive: `previous` comes straight from the store, and a malformed
+  // record must still be deletable/replaceable, not crash the write.
+  const ids = (list: unknown) => (Array.isArray(list)
+    ? list.flatMap((i) => (i && typeof i.id === "string" ? [i.id] : []))
+    : []);
   return [
-    ...item.images.map((i) => i.id),
-    ...item.explanationImages.map((i) => i.id),
-    ...(item.subs ?? []).flatMap((s) => s.images.map((i) => i.id)),
+    ...ids(item.images),
+    ...ids(item.explanationImages),
+    ...(Array.isArray(item.subs) ? item.subs.flatMap((s) => ids(s?.images)) : []),
   ];
 }
 
@@ -336,7 +363,11 @@ export async function importMyContent(
   items: MyItem[],
   blobs: Map<string, Blob>,
 ): Promise<void> {
-  const cleanedFolders = folders.map((folder) => ({ ...folder, name: cleanFolderName(folder.name) }));
+  // Duplicate ids in one batch would overwrite each other in the store
+  // while byte accounting counted both; last write wins, counted once.
+  const uniqueItems = [...new Map(items.map((i) => [i.id, i])).values()];
+  const cleanedFolders = [...new Map(folders.map((f) => [f.id, f])).values()]
+    .map((folder) => ({ ...folder, name: cleanFolderName(folder.name) }));
   if (cleanedFolders.some((folder) => !folder.name)) {
     throw new Error("every folder needs a name");
   }
@@ -347,7 +378,7 @@ export async function importMyContent(
       request(tx.objectStore("items").count()),
       request(tx.objectStore("folders").count()),
     ]);
-    if (itemCount + items.length > CAPS.libraryItems) {
+    if (itemCount + uniqueItems.length > CAPS.libraryItems) {
       throw new MyContentQuotaError(
         `This import would pass the ${CAPS.libraryItems}-item My Content limit on this device`,
       );
@@ -358,14 +389,14 @@ export async function importMyContent(
       );
     }
     const meta = await readMeta(tx);
-    const added = items.reduce((sum, item) => sum + itemBytes(item), 0);
+    const added = uniqueItems.reduce((sum, item) => sum + itemBytes(item), 0);
     if (meta.bytes + added > CAPS.libraryBytes) {
       throw new MyContentQuotaError(
         `This import would pass the ${Math.round(CAPS.libraryBytes / 1024 / 1024)} MB My Content limit on this device`,
       );
     }
     for (const folder of cleanedFolders) tx.objectStore("folders").put(folder);
-    for (const item of items) tx.objectStore("items").put(item);
+    for (const item of uniqueItems) tx.objectStore("items").put(item);
     for (const [id, blob] of blobs) {
       tx.objectStore("images").put({ id, blob, mime: blob.type, bytes: blob.size });
     }

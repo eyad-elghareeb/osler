@@ -33,7 +33,7 @@
  *    for an encrypted row means undecryptable, not legacy).
  */
 
-import { decryptPluginFieldDetailed, encryptPluginField, hmac } from "./core";
+import { decryptPluginFieldDetailed, encryptPluginField, hmac, pluginFieldKeyUsable } from "./core";
 import {
   validWebhookUrl,
   webhookHostAllowed,
@@ -81,7 +81,17 @@ async function hookSecret(
   env: WebhookDispatchEnv, stored: unknown,
 ): Promise<{ secret: string; needsUpgrade: boolean } | null> {
   if (typeof stored !== "string" || !stored.trim()) return null;
-  if (!stored.startsWith("enc2:")) return { secret: stored, needsUpgrade: true };
+  // A malformed dedicated key is an operator error every other read
+  // fails closed on; the plaintext shortcut below must not bypass
+  // it and keep signing while the operator believes the split (or
+  // the fix) landed.
+  if (env.PLUGIN_FIELD_ENCRYPTION_KEY && !pluginFieldKeyUsable(env.PLUGIN_FIELD_ENCRYPTION_KEY)) return null;
+  // The creation floor, re-decided at fire time: a legacy row saved
+  // before it (or planted) with a short secret signs with a key a
+  // captured signature brute-forces offline. Skipped, never signed.
+  if (!stored.startsWith("enc2:")) {
+    return stored.trim().length >= 16 ? { secret: stored, needsUpgrade: true } : null;
+  }
   if (!env.JWT_SECRET && !env.PLUGIN_FIELD_ENCRYPTION_KEY) return null;
   const ciphertext = stored.slice(5);
   const read = await decryptPluginFieldDetailed(
@@ -93,7 +103,7 @@ async function hookSecret(
   // key — undecryptable, not a legacy row. Signing with it would sign
   // with the ciphertext, so the hook is skipped.
   if (!read || read.key === "plaintext" || read.key === null) return null;
-  if (!read.value || !read.value.trim() || read.value === ciphertext) return null;
+  if (!read.value || read.value.trim().length < 16 || read.value === ciphertext) return null;
   return { secret: read.value, needsUpgrade: read.needsUpgrade };
 }
 
@@ -207,6 +217,63 @@ export async function dispatchWebhook(
     if (delivered) result.delivered += 1;
     else if (attempted) result.failed += 1;
     else result.skipped += 1;
+  }
+  return result;
+}
+
+/**
+ * Re-encrypt legacy admin webhook rows at rest — plaintext rows and
+ * rows still under JWT_SECRET — WITHOUT dispatching anything.
+ *
+ * The dispatcher above is deliberately unwired (Eyad deferred
+ * activation), so its opportunistic upgrade never runs: a plaintext
+ * signing secret would sit in D1 until the day dispatch is revived.
+ * This sweep is the safe half of that revival: bounded to the
+ * registry cap, compare-and-swap on the exact stored value, and a
+ * row that cannot be read (undecryptable, short, malformed dedicated
+ * key) is left exactly as stored. Cron calls it on the slow cadence;
+ * it sends nothing and enables nothing.
+ */
+export async function migrateLegacyAdminWebhookSecrets(
+  env: WebhookDispatchEnv,
+): Promise<{ migrated: number; skipped: number }> {
+  const result = { migrated: 0, skipped: 0 };
+  if (env.PLUGIN_FIELD_ENCRYPTION_KEY && !pluginFieldKeyUsable(env.PLUGIN_FIELD_ENCRYPTION_KEY)) {
+    return result;
+  }
+  if (!env.JWT_SECRET && !env.PLUGIN_FIELD_ENCRYPTION_KEY) return result;
+  let hooks: { id?: unknown; secret?: unknown }[] = [];
+  try {
+    const rows = await env.DB.prepare(
+      "SELECT id, secret FROM webhooks ORDER BY created_at ASC LIMIT ?",
+    ).bind(MAX_ADMIN_WEBHOOKS).all<any>();
+    hooks = rows.results ?? [];
+  } catch {
+    return result; // pre-webhooks database: nothing to migrate
+  }
+  for (const hook of hooks) {
+    if (!hook.id || typeof hook.secret !== "string" || !hook.secret.trim()) {
+      result.skipped += 1;
+      continue;
+    }
+    const read = await hookSecret(env, hook.secret);
+    if (!read) { result.skipped += 1; continue; }
+    if (!read.needsUpgrade) continue;
+    try {
+      const updated = await env.DB.prepare(
+        "UPDATE webhooks SET secret = ? WHERE id = ? AND secret = ?",
+      ).bind(
+        `enc2:${await encryptPluginField(read.secret, {
+          JWT_SECRET: env.JWT_SECRET ?? "",
+          PLUGIN_FIELD_ENCRYPTION_KEY: env.PLUGIN_FIELD_ENCRYPTION_KEY,
+        }, "admin-webhook")}`,
+        hook.id, hook.secret,
+      ).run();
+      if (Number((updated as any)?.meta?.changes ?? 0) > 0) result.migrated += 1;
+      else result.skipped += 1;
+    } catch {
+      result.skipped += 1;
+    }
   }
   return result;
 }
