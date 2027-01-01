@@ -53,7 +53,7 @@ guards the boundary.
   native Osler UI in Osler's own layout and were cross-checked
   against the fx-991ES PLUS user manual. No Casio logo/trademark
   artwork.
-- `assets/` — the shipped runtime artifacts: `body-v5.svg`, the
+- `assets/` — the shipped runtime artifacts: `body-v6.svg`, the
   vector body redrawn from the original artwork at identical
   geometry (clean key shapes, every legend an outlined path — no
   `<text>` elements or font dependency — sharp at every size, with
