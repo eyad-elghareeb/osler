@@ -175,7 +175,7 @@ const dashCard = read("plugins/_host/plugin-dashboard-card.tsx");
 assert.doesNotMatch(dashCard, /confirm: action\?\.destructive/);
 assert.match(dashCard, /plugins\.nothingQueued/);
 const surfaces = read("plugins/_host/surfaces.ts");
-assert.match(surfaces, /osler-account-scope-changed/);
+assert.match(surfaces, /ACCOUNT_SCOPE_EVENT/);
 assert.match(surfaces, /generation \+= 1/);
 assert.match(surfaces, /SURFACES_TTL_MS/);
 assert.match(surfaces, /PluginActionNeedsConfirmError/);
@@ -281,10 +281,10 @@ console.log("OK  - plugin toggles/settings optimistic with pending spinner");
 // Upsilon package and Pomodoro timer/position must not cross accounts
 // on a shared device; legacy unbound records are refused, not claimed.
 const calcLogic = read("plugins/calculator/src/calculator.ts");
-assert.match(calcLogic, /value\.userId !== currentUserId\(\)/);
+assert.match(calcLogic, /value\.userId !== currentCloudUserId\(\)/);
 assert.match(calcLogic, /value instanceof Uint8Array\) return null/);
 const upsilonLogic = read("plugins/upsilon/src/upsilon.ts");
-assert.match(upsilonLogic, /!record\.userId \|\| record\.userId !== currentUserId\(\)/);
+assert.match(upsilonLogic, /!record\.userId \|\| record\.userId !== currentCloudUserId\(\)/);
 assert.match(pomodoroWidget, /LEGACY_STATE_KEY.*:\$\{userId\}|`\$\{LEGACY_STATE_KEY\}:\$\{userId\}`/);
 assert.match(pomodoroWidget, /removeLocal\(LEGACY_STATE_KEY\)/);
 assert.doesNotMatch(pomodoroWidget, /readLocal\(STATE_KEY\)|writeLocal\(STATE_KEY/);
@@ -294,3 +294,47 @@ assert.match(ankiConnect, /"modelTemplates"/);
 assert.match(ankiConnect, /"modelStyling"/);
 assert.match(ankiConnect, /different card templates/);
 console.log("OK  - security QC2: account-bound device state + Anki template verification");
+
+// ── Security fixes 2027-01-01 (plugins lane) ─────────────────────────
+// Account binding reads the per-tab session, never localStorage.
+for (const src of [calcLogic, upsilonLogic, pomodoroWidget]) {
+  assert.match(src, /currentCloudUserId/);
+  assert.doesNotMatch(src, /readLocal\("osler-cloud-session-v1"\)/);
+}
+// Cross-tab account switch: gates/settings/dashboard clear + refetch.
+assert.match(settings, /key=\{accountId \?\? "guest"\}/);
+assert.match(settings, /ACCOUNT_SCOPE_EVENT/);
+const surfacesSrc = read("plugins/_host/surfaces.ts");
+assert.match(surfacesSrc, /known\.kind === "link"/);
+assert.match(surfacesSrc, /known\.kind === "webhook"/);
+assert.match(surfacesSrc, /surfaceActionHost/);
+const dashboardCard = read("plugins/_host/plugin-dashboard-card.tsx");
+assert.match(dashboardCard, /ACCOUNT_SCOPE_EVENT/);
+assert.match(dashboardCard, /setSummary\(null\)/);
+for (const gate of [
+  "plugins/calculator/src/install.ts",
+  "plugins/upsilon/src/install.ts",
+  "plugins/pomodoro/src/widget.tsx",
+  "plugins/google-translate/src/panel.tsx",
+  "plugins/voice-dictation/src/dictation-button.tsx",
+  "plugins/notion-library/src/library-section.tsx",
+  "plugins/_host/plugin-page.tsx",
+  "src/components/osler/notes-studio.tsx",
+]) {
+  assert.match(read(gate), /ACCOUNT_SCOPE_EVENT/, gate);
+}
+// Kill-switch modal: page/settings/webhook gated on effectiveEnabled +
+// consented permission; quarantined installs keep disable/uninstall.
+assert.match(settings, /canShowPages = install\.effectiveEnabled && install\.permissions\.includes\("ui\.page"\)/);
+assert.match(settings, /canShowSettings = install\.effectiveEnabled && install\.permissions\.includes\("plugin\.settings"\)/);
+assert.match(settings, /canShowWebhooks = install\.effectiveEnabled && install\.permissions\.includes\("webhooks\.send"\)/);
+assert.doesNotMatch(settings, /manifest\.permissions\.includes\("webhooks\.send"\)/);
+assert.match(settings, /plugins\.quarantinedHint/);
+assert.match(en, /"plugins\.quarantined":/);
+assert.match(ar, /"plugins\.quarantined":/);
+assert.match(en, /"plugins\.notActiveHint":/);
+assert.match(ar, /"plugins\.notActiveHint":/);
+// Notion manifest declares the wildcard it actually embeds.
+const notionManifest = JSON.parse(read("plugins/notion-library/manifest.json"));
+assert.deepEqual(notionManifest.networkDomains, ["*.notion.site"]);
+console.log("OK  - security 2027-01-01 plugins: account scope, confirm, kill-switch, notion domain");

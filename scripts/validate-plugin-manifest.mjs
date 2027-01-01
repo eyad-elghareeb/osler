@@ -85,7 +85,7 @@ function httpsUrl(v, where, errors) {
 }
 function hostDeclared(url, domains) {
   const host = new URL(url).hostname.toLowerCase();
-  return domains.some((d) => host === d || host.endsWith(`.${d}`));
+  return domains.some((d) => d.startsWith("*.") ? host.endsWith(d.slice(1)) : host === d || host.endsWith(`.${d}`));
 }
 export function isGithubRawUrl(raw) {
   try {
@@ -123,7 +123,9 @@ export function validateManifest(m) {
       errors.push("manifest.networkDomains must be an array of at most 20 domains");
     } else for (const d of m.networkDomains) {
       const clean = typeof d === "string" ? d.trim().toLowerCase() : "";
-      if (!DOMAIN_RE.test(clean)) errors.push(`invalid network domain: ${d}`);
+      // The one wildcard: official Notion library only (Worker parity).
+      const notionWildcard = clean === "*.notion.site" && id === "osler.notion-library" && m.trust === "first-party";
+      if (!DOMAIN_RE.test(clean) && !notionWildcard) errors.push(`invalid network domain: ${d}`);
       else if (!domains.includes(clean)) domains.push(clean);
     }
   }
@@ -373,6 +375,57 @@ export function validateManifest(m) {
     }
     if (valid.accent && valid.background && contrast(valid.accent, valid.background) < 3) {
       errors.push(`contributes.quizThemes[${i}] accent/background contrast must be at least 3:1`);
+    }
+    // Worker parity: lone text/background, muted backdrop, accent vs
+    // the pinned primary-foreground + surface, correct/incorrect vs
+    // background + surface, and a clearly separated correct/incorrect.
+    const DEFAULT_BACKGROUNDS = [{ l: 0.99, c: 0.005, h: 240 }, { l: 0.14, c: 0.018, h: 260 }];
+    const DEFAULT_SURFACES = [{ l: 1, c: 0, h: 0 }, { l: 0.19, c: 0.022, h: 260 }];
+    if (!!valid.text !== !!valid.background) {
+      errors.push(`contributes.quizThemes[${i}] must declare text and background together (a lone token is illegible in one host mode)`);
+    }
+    if (valid.surface && !valid.text) {
+      errors.push(`contributes.quizThemes[${i}] surface requires text (card text inherits the text token)`);
+    }
+    if (valid.mutedText && !valid.background && !valid.surface) {
+      errors.push(`contributes.quizThemes[${i}] mutedText requires a declared background or surface`);
+    }
+    if (valid.mutedText && valid.background && contrast(valid.mutedText, valid.background) < 4.5) {
+      errors.push(`contributes.quizThemes[${i}] mutedText/background contrast must be at least 4.5:1`);
+    }
+    if (valid.mutedText && valid.surface && contrast(valid.mutedText, valid.surface) < 4.5) {
+      errors.push(`contributes.quizThemes[${i}] mutedText/surface contrast must be at least 4.5:1`);
+    }
+    const backdrops = valid.background ? [valid.background] : DEFAULT_BACKGROUNDS;
+    const surfaces = valid.surface ? [valid.surface]
+      : valid.background ? [DEFAULT_SURFACES[valid.background.l > 0.5 ? 0 : 1]] : DEFAULT_SURFACES;
+    if (valid.accent && !valid.background && backdrops.some((bg) => contrast(valid.accent, bg) < 3)) {
+      errors.push(`contributes.quizThemes[${i}] accent must contrast at least 3:1 with both host backgrounds, or declare background`);
+    }
+    if (valid.accent && contrast(valid.accent, { l: 0.99, c: 0, h: 0 }) < 4.5) {
+      errors.push(`contributes.quizThemes[${i}] accent/primary-foreground contrast must be at least 4.5:1`);
+    }
+    if (valid.accent && surfaces.some((surface) => contrast(valid.accent, surface) < 3)) {
+      errors.push(`contributes.quizThemes[${i}] accent/surface contrast must be at least 3:1`);
+    }
+    for (const key of ["correct", "incorrect"]) {
+      if (valid[key] && backdrops.some((bg) => contrast(valid[key], bg) < 3)) {
+        errors.push(`contributes.quizThemes[${i}] ${key} must contrast at least 3:1 with its background`);
+      }
+      if (valid[key] && surfaces.some((surface) => contrast(valid[key], surface) < 3)) {
+        errors.push(`contributes.quizThemes[${i}] ${key}/surface contrast must be at least 3:1`);
+      }
+    }
+    if (valid.correct && valid.incorrect) {
+      const lab = (t) => {
+        const hr = (t.h * Math.PI) / 180;
+        return [t.l, t.c * Math.cos(hr), t.c * Math.sin(hr)];
+      };
+      const [cl, ca, cb] = lab(valid.correct);
+      const [il, ia, ib] = lab(valid.incorrect);
+      if (Math.hypot(cl - il, ca - ia, cb - ib) < 0.15) {
+        errors.push(`contributes.quizThemes[${i}] correct and incorrect must be distinguishable colours`);
+      }
     }
     const layout = isRecord(entry.layout) ? entry.layout : {};
     const layoutRules = {
