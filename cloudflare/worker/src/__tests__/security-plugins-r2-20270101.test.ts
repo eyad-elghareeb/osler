@@ -87,7 +87,7 @@ describe("plugin field encryption key migration", () => {
     const request = new Request("https://osler.example/v1/health");
     const base = {
       ALLOWED_ORIGIN: "https://osler.example",
-      GEMINI_ENCRYPTION_KEY: DEDICATED,
+      GEMINI_ENCRYPTION_KEY: Buffer.from(new Uint8Array(48).fill(13)).toString("base64url"),
     } as never;
     expect(originConfigError({ ...(base as object), PLUGIN_FIELD_ENCRYPTION_KEY: "not!base64url!" } as never, request))
       .toMatch(/PLUGIN_FIELD_ENCRYPTION_KEY/);

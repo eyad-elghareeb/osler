@@ -48,7 +48,40 @@ if (failures.length) {
 
 // Legacy stored books: literal data-URI text must decode to ZIP bytes, and
 // non-ZIP bodies must fail fast instead of hanging epubjs forever.
-const zipBytes = new Uint8Array([0x50,0x4b,0x03,0x04,1,2,3]);
+// A real one-entry stored ZIP: the reader now budgets the declared
+// central directory before epubjs opens the book, so a 7-byte
+// PK\x03\x04 stub is (correctly) refused as an unreadable archive.
+function storedZip(name: string, payload: Uint8Array, declared = payload.length): Uint8Array {
+  const nameBytes = new TextEncoder().encode(name);
+  const local = new Uint8Array(30 + nameBytes.length + payload.length);
+  const lv = new DataView(local.buffer);
+  lv.setUint32(0, 0x04034b50, true);
+  lv.setUint32(18, payload.length, true);
+  lv.setUint32(22, declared, true);
+  lv.setUint16(26, nameBytes.length, true);
+  local.set(nameBytes, 30);
+  local.set(payload, 30 + nameBytes.length);
+  const central = new Uint8Array(46 + nameBytes.length);
+  const cv = new DataView(central.buffer);
+  cv.setUint32(0, 0x02014b50, true);
+  cv.setUint32(20, payload.length, true);
+  cv.setUint32(24, declared, true);
+  cv.setUint16(28, nameBytes.length, true);
+  central.set(nameBytes, 46);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, 1, true);
+  ev.setUint16(10, 1, true);
+  ev.setUint32(12, central.length, true);
+  ev.setUint32(16, local.length, true);
+  const zip = new Uint8Array(local.length + central.length + eocd.length);
+  zip.set(local, 0);
+  zip.set(central, local.length);
+  zip.set(eocd, local.length + central.length);
+  return zip;
+}
+const zipBytes = storedZip("mimetype", new TextEncoder().encode("application/epub+zip"));
 const uri = "data:application/epub+zip;base64," + Buffer.from(zipBytes).toString("base64");
 globalThis.fetch = (async () => new Response(uri, {status:200})) as unknown as typeof fetch;
 const decoded = new Uint8Array(await (await fetchEpubArchive("https://example.test/legacy.epub")).arrayBuffer());
@@ -78,3 +111,12 @@ if (attempts !== 2 || retried.size !== zipBytes.length) {
   process.exit(1);
 }
 console.log("PASS: 401 retried once with fresh credentials");
+
+// Declared-size bomb: a tiny archive whose directory declares a
+// 2 GB entry must refuse before epubjs/JSZip inflates anything.
+const bomb = storedZip("chapter.xhtml", new Uint8Array([1, 2, 3]), 2_000_000_000);
+globalThis.fetch = (async () => new Response(bomb, { status: 200 })) as unknown as typeof fetch;
+let bombRefused = false;
+try { await fetchEpubArchive("https://example.test/bomb.epub"); } catch (e: any) { bombRefused = e?.code === "invalid"; }
+if (!bombRefused) { console.error("FAIL: declared-size EPUB bomb was not refused"); process.exit(1); }
+console.log("PASS: declared-size EPUB bomb refused before opening");

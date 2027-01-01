@@ -74,26 +74,58 @@ export interface ZipCentralEntry {
   localHeaderOffset: number;
 }
 
-/** Parse the ZIP central directory; null when the archive is unreadable. */
-export function parseZipCentralDirectory(bytes: Uint8Array): ZipCentralEntry[] | null {
+/** Locate a well-formed end-of-central-directory record in `bytes`
+ *  (a whole archive, or its tail when `totalSize` exceeds the slice).
+ *  A signature inside the archive comment is not the record: the
+ *  comment length must account for every trailing byte, multi-disk
+ *  fields must say single-disk, and the directory must end at or
+ *  before the record (a ZIP64 locator may sit between). Anything
+ *  else is a directory whose declared shape disagrees with itself —
+ *  budgeting against it would budget against a lie. */
+export function zipCentralDirectoryRange(
+  bytes: Uint8Array, totalSize: number = bytes.length,
+): { offset: number; size: number; count: number } | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  // End of central directory: last 22+ bytes, comment up to 64KiB.
-  let eocd = -1;
+  const base = totalSize - bytes.length;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 65536); i -= 1) {
-    if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (view.getUint32(i, true) !== 0x06054b50) continue;
+    const commentLen = view.getUint16(i + 20, true);
+    if (i + 22 + commentLen !== bytes.length) continue;
+    const disk = view.getUint16(i + 4, true);
+    const centralDisk = view.getUint16(i + 6, true);
+    const countHere = view.getUint16(i + 8, true);
+    const count = view.getUint16(i + 10, true);
+    const size = view.getUint32(i + 12, true);
+    const offset = view.getUint32(i + 16, true);
+    // ZIP64 sentinels: the real numbers live in an extension record
+    // this parser does not read, so the declared values would be
+    // placeholders. Refuse rather than budget against a lie — every
+    // caller's caps sit far below the 4 GB / 65535-entry shapes that
+    // need ZIP64.
+    if (count === 0xffff || size === 0xffffffff || offset === 0xffffffff) return null;
+    if (disk !== 0 || centralDisk !== 0 || countHere !== count) return null;
+    if (offset + size > base + i) return null;
+    return { offset, size, count };
   }
-  if (eocd < 0) return null;
-  const count = view.getUint16(eocd + 10, true);
-  let offset = view.getUint32(eocd + 16, true);
-  // ZIP64 sentinels: the real numbers live in an extension record this
-  // parser does not read, so the declared values would be placeholders.
-  // Refuse rather than budget against a lie — every caller's caps sit
-  // far below the 4 GB / 65535-entry shapes that need ZIP64.
-  if (count === 0xffff || offset === 0xffffffff) return null;
+  return null;
+}
+
+/** Parse the ZIP central directory; null when the archive is
+ *  unreadable. `baseOffset` is where `bytes` starts inside the whole
+ *  archive (a central-directory slice read off a large file's tail);
+ *  entry local-header offsets stay absolute. */
+export function parseZipCentralDirectory(bytes: Uint8Array, baseOffset = 0): ZipCentralEntry[] | null {
+  const range = zipCentralDirectoryRange(bytes, baseOffset + bytes.length);
+  if (!range) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = range.offset - baseOffset;
+  if (offset < 0) return null;
+  const centralEnd = offset + range.size;
+  if (centralEnd > bytes.length) return null;
   const entries: ZipCentralEntry[] = [];
   const decoder = new TextDecoder();
-  for (let n = 0; n < count; n += 1) {
-    if (offset + 46 > bytes.length || view.getUint32(offset, true) !== 0x02014b50) return null;
+  for (let n = 0; n < range.count; n += 1) {
+    if (offset + 46 > centralEnd || view.getUint32(offset, true) !== 0x02014b50) return null;
     const flags = view.getUint16(offset + 8, true);
     const method = view.getUint16(offset + 10, true);
     const compressed = view.getUint32(offset + 20, true);
@@ -101,15 +133,21 @@ export function parseZipCentralDirectory(bytes: Uint8Array): ZipCentralEntry[] |
     const nameLen = view.getUint16(offset + 28, true);
     const extraLen = view.getUint16(offset + 30, true);
     const commentLen = view.getUint16(offset + 32, true);
+    const diskStart = view.getUint16(offset + 34, true);
     const externalAttrs = view.getUint32(offset + 38, true);
     const localHeaderOffset = view.getUint32(offset + 42, true);
+    if (diskStart !== 0) return null;
     if (compressed === 0xffffffff || uncompressed === 0xffffffff || localHeaderOffset === 0xffffffff) return null;
     const nameStart = offset + 46;
-    if (nameStart + nameLen > bytes.length) return null;
+    if (nameStart + nameLen + extraLen + commentLen > centralEnd) return null;
     const path = decoder.decode(bytes.subarray(nameStart, nameStart + nameLen));
     entries.push({ path, flags, method, compressed, uncompressed, externalAttrs, localHeaderOffset });
     offset = nameStart + nameLen + extraLen + commentLen;
   }
+  // The entries must account for the whole declared directory: a
+  // count that stops short leaves a second, unbudgeted directory
+  // another reader (JSZip) may walk instead.
+  if (offset !== centralEnd) return null;
   return entries;
 }
 
@@ -130,6 +168,26 @@ export async function inflateZipEntryCapped(
   const at = entry.localHeaderOffset;
   if (at + 30 > bytes.length || view.getUint32(at, true) !== 0x04034b50) {
     throw new LocalPackageError("unreadableZip");
+  }
+  // The local header must describe the same entry the directory
+  // budgeted: a method/flag/size disagreement means the bytes about
+  // to inflate are not the entry whose declared size was checked.
+  // Sizes are exempt only under the data-descriptor flag (bit 3,
+  // streamed writers leave them zero here) or as ZIP64 sentinels
+  // whose real values live in the local extra field.
+  const localFlags = view.getUint16(at + 6, true);
+  const localMethod = view.getUint16(at + 8, true);
+  if (localFlags & 0x0001) throw new LocalPackageError("encryptedEntry");
+  if (localMethod !== entry.method) throw new LocalPackageError("unreadableZip");
+  if (!(localFlags & 0x0008) && !(entry.flags & 0x0008)) {
+    const localCompressed = view.getUint32(at + 18, true);
+    const localUncompressed = view.getUint32(at + 22, true);
+    if (localCompressed !== 0xffffffff && localCompressed !== entry.compressed) {
+      throw new LocalPackageError("unreadableZip");
+    }
+    if (localUncompressed !== 0xffffffff && localUncompressed !== entry.uncompressed) {
+      throw new LocalPackageError("unreadableZip");
+    }
   }
   const nameLen = view.getUint16(at + 26, true);
   const extraLen = view.getUint16(at + 28, true);

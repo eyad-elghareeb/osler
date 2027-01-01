@@ -19,6 +19,7 @@ import { chaptersFromNav, chaptersFromSpine } from "./manifest";
 import { installRemoteResourceBlock } from "./remote";
 import { EPUB_CHAPTERS_TIMEOUT_MS, EPUB_COVER_TIMEOUT_MS, EPUB_ENGINE_TIMEOUT_MS, EPUB_READY_TIMEOUT_MS, EPUB_RTL_LANGS } from "./tokens";
 import { EpubOpenError, type EpubMetadata, type EpubTocEntry, type OpenEpubBook } from "./types";
+import { parseZipCentralDirectory, zipCentralDirectoryRange } from "@plugins/_host/local-package";
 import { contentRequestHeaders, ensureGuestCredential, isContentApiUrl } from "../guest-credential";
 import { ensureMediaToken, withMediaToken } from "../media-token";
 
@@ -380,10 +381,49 @@ export async function fetchEpubArchive(
  * landing overlay forever. Decode that legacy shape (and reject non-ZIP
  * bodies immediately with a retryable invalid-book error).
  */
+/** Declared-shape budget for the reader, matching the admin EPUB
+ *  extractor's ceilings: epubjs (JSZip) inflates whole entries with
+ *  no cap, so a published book whose directory declares gigabytes —
+ *  or ten thousand chapters, duplicate paths JSZip silently dedupes,
+ *  encrypted entries — must refuse here, before the engine opens it.
+ *  Only the tail + central directory are read, never the whole book. */
+const EPUB_MAX_ENTRIES = 10_000;
+const EPUB_MAX_UNCOMPRESSED_BYTES = 1_000_000_000;
+const EPUB_MAX_ENTRY_BYTES = 128_000_000;
+const EPUB_MAX_CENTRAL_BYTES = 16_000_000;
+
+async function assertEpubZipBudget(blob: Blob): Promise<void> {
+  const tailSize = Math.min(blob.size, 22 + 65_536);
+  const tail = new Uint8Array(await blob.slice(blob.size - tailSize).arrayBuffer());
+  const range = zipCentralDirectoryRange(tail, blob.size);
+  if (!range || range.count > EPUB_MAX_ENTRIES || range.size > EPUB_MAX_CENTRAL_BYTES) {
+    throw new EpubOpenError("invalid", "the book archive directory is unreadable or too large");
+  }
+  const central = new Uint8Array(await blob.slice(range.offset).arrayBuffer());
+  const entries = parseZipCentralDirectory(central, range.offset);
+  if (!entries) throw new EpubOpenError("invalid", "the book archive directory is unreadable");
+  const seen = new Set<string>();
+  let total = 0;
+  for (const entry of entries) {
+    if (entry.path.endsWith("/")) continue;
+    if (seen.has(entry.path)) throw new EpubOpenError("invalid", "the book archive has duplicate entries");
+    seen.add(entry.path);
+    if ((entry.flags & 0x0001) || (entry.method !== 0 && entry.method !== 8)
+      || entry.uncompressed > EPUB_MAX_ENTRY_BYTES) {
+      throw new EpubOpenError("invalid", "the book archive has an unreadable entry");
+    }
+    total += entry.uncompressed;
+    if (total > EPUB_MAX_UNCOMPRESSED_BYTES) throw tooLargeArchive();
+  }
+}
+
 async function normalizeEpubArchive(blob: Blob): Promise<Blob> {
   const head = new Uint8Array(await blob.slice(0, 64).arrayBuffer());
   const isZip = head.length > 4 && head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04;
-  if (isZip) return blob;
+  if (isZip) {
+    await assertEpubZipBudget(blob);
+    return blob;
+  }
   const prefix = new TextDecoder().decode(head);
   if (!/^data:[^;,]*;base64,/i.test(prefix)) throw new EpubOpenError("invalid", "the archive is not an EPUB ZIP");
   const text = await blob.text();
@@ -397,5 +437,7 @@ async function normalizeEpubArchive(blob: Blob): Promise<Blob> {
   if (!(bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04)) {
     throw new EpubOpenError("invalid", "the stored EPUB data URI is not a ZIP");
   }
-  return new Blob([bytes], { type: "application/epub+zip" });
+  const decoded = new Blob([bytes], { type: "application/epub+zip" });
+  await assertEpubZipBudget(decoded);
+  return decoded;
 }

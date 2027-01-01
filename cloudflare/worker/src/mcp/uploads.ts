@@ -335,29 +335,36 @@ export async function sweepExpiredStagedUploads(
       prefixes.push(`${semester}${UPLOAD_PREFIX}`);
     }
   }
+  // Round-robin one page per prefix: draining the bare prefix first
+  // let a busy default cohort spend the whole page/deletion budget
+  // every run, so tenant/semester folders behind it were never swept
+  // and their expired files billed forever. Each prefix keeps its
+  // own cursor; the shared bounds still stop the run.
   let deleted = 0;
   let pages = 0;
-  for (const prefix of prefixes) {
-    if (deleted >= maxDelete || pages >= 40) break;
-    const expired: string[] = [];
-    let cursor: string | undefined;
-    for (;;) {
-      if (pages >= 40) break;
+  const queues = prefixes.map((prefix) => ({ prefix, cursor: undefined as string | undefined, done: false }));
+  while (deleted < maxDelete && pages < 40 && queues.some((q) => !q.done)) {
+    for (const queue of queues) {
+      if (deleted >= maxDelete || pages >= 40) break;
+      if (queue.done) continue;
       pages += 1;
-      const listed = await bucket.list({ prefix, limit: 1000, cursor }).catch(() => null);
-      if (!listed) break;
+      const listed = await bucket.list({ prefix: queue.prefix, limit: 1000, cursor: queue.cursor })
+        .catch(() => null);
+      if (!listed) { queue.done = true; continue; }
+      const expired: string[] = [];
       for (const obj of listed.objects ?? []) {
+        if (expired.length >= maxDelete - deleted) break;
         if (obj.key && STAGED_KEY.test(obj.key) && stagedUploadExpired(obj.uploaded, nowMs)) {
           expired.push(obj.key);
         }
       }
-      if (!listed.truncated || !listed.cursor) break;
-      cursor = listed.cursor;
-    }
-    for (let i = 0; i < expired.length && deleted < maxDelete; i += 100) {
-      const chunk = expired.slice(i, Math.min(i + 100, i + (maxDelete - deleted)));
-      await bucket.delete(chunk).catch(() => {});
-      deleted += chunk.length;
+      for (let i = 0; i < expired.length; i += 100) {
+        const chunk = expired.slice(i, i + 100);
+        await bucket.delete(chunk).catch(() => {});
+        deleted += chunk.length;
+      }
+      if (!listed.truncated || !listed.cursor) queue.done = true;
+      else queue.cursor = listed.cursor;
     }
   }
   return deleted;
