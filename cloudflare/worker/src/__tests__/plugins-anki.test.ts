@@ -647,12 +647,19 @@ describe("plugin foundation hardening", () => {
     expect(validatePluginManifest(baseManifest()).ok).toBe(true);
   });
 
-  it("update reasons park security diffs and downgrades, not description edits", async () => {
+  it("update reasons park security diffs, downgrades and consent-text edits", async () => {
     const { pluginUpdateReasons, comparePluginVersions } = await import("../plugin-platform");
     const before = (validatePluginManifest(baseManifest()) as any).manifest;
     const descOnly = structuredClone(before);
     descOnly.version = "1.0.1"; descOnly.description = { en: "New", ar: "جديد" };
-    expect(pluginUpdateReasons(before, descOnly, "a", "b")).toEqual([]);
+    // Description is consent text (disclosures live there): it parks.
+    expect(pluginUpdateReasons(before, descOnly, "a", "b")).toContain("description");
+    const defInst = structuredClone(before);
+    defInst.version = "1.0.1"; defInst.defaultInstalled = true;
+    expect(pluginUpdateReasons(before, defInst, "a", "b")).toContain("default_installed");
+    const apiV = structuredClone(before);
+    apiV.version = "1.0.1"; apiV.apiVersion = 2;
+    expect(pluginUpdateReasons(before, apiV, "a", "b")).toContain("api_version");
     const domain = structuredClone(before);
     domain.version = "1.0.1"; domain.networkDomains = ["other.example.com"];
     expect(pluginUpdateReasons(before, domain, "a", "b")).toContain("network_domains");

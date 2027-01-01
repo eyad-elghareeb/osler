@@ -1357,6 +1357,12 @@ export function pluginUpdateReasons(
   if ((before.homepage ?? "") !== (after.homepage ?? "")) reasons.push("homepage");
   if ((before.repository ?? "") !== (after.repository ?? "")) reasons.push("repository");
   if (stable(before.name) !== stable(after.name)) reasons.push("name");
+  // The description is consent text (it carries disclosures like
+  // local-only/shared-device storage): a description-only update must
+  // park for review, never auto-apply under the old wording.
+  if (stable(before.description) !== stable(after.description)) reasons.push("description");
+  if (!!before.defaultInstalled !== !!after.defaultInstalled) reasons.push("default_installed");
+  if (before.apiVersion !== after.apiVersion) reasons.push("api_version");
   if (before.trust !== after.trust) reasons.push("trust");
   if (before.offline.mode !== after.offline.mode) reasons.push("offline_mode");
   if (before.storageQuotaBytes !== after.storageQuotaBytes) reasons.push("storage_quota");
