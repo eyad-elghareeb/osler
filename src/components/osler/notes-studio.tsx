@@ -233,6 +233,9 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   // ── Editor draft (shared hook: debounced save + flush on exit) ────
   const { activeNote, setActiveNote, saving, saveFailed, retrySave, updateActive, flushSave, cancelPendingSave, externalChange, loadExternalChange, keepMineAsCopy } = useNoteDraft();
   const [view, setView] = React.useState<"grid" | "editor">("grid");
+  // The note just created in this studio, so its editor autofocuses the
+  // title; opening an existing note clears it (no focus steal/keyboard).
+  const [createdNoteId, setCreatedNoteId] = React.useState<string | null>(null);
   // The editor is a fullscreen scene with its own Done header, but it is
   // not an .osler-page scroller, so the floating phone header (105px) and
   // tab bar painted straight over its header and title input — Done and
@@ -373,6 +376,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
     (note: NoteRecord) => {
       if (clickGuardedRef.current()) return;
       haptic("selection");
+      setCreatedNoteId(null);
       setActiveNote(note);
       setConfirmDeleteNote(false);
       setView("editor");
@@ -386,6 +390,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
     setSelectedIds([]);
     setConfirmBulkDelete(false);
     const note = await notesStore.create({ title: "", body: "", tags: [], folderId: currentFolderId });
+    setCreatedNoteId(note.id);
     setActiveNote(note);
     setConfirmDeleteNote(false);
     setView("editor");
@@ -1078,6 +1083,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
             onTagInputChange={setTagInput}
             folders={folders}
             wide
+            autoFocusTitle={createdNoteId !== null && createdNoteId === activeNote.id}
           />
         </div>
       </div>

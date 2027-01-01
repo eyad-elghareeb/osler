@@ -293,6 +293,83 @@ export const accountSpec = {
       },
     },
     {
+      name: "Study All on a flashcard folder opens the session sheet, not Deck Not Found",
+      covers: ["/flashcards"],
+      route: "/flashcards",
+      async run({ page }) {
+        // A branch folder aggregates its descendant decks. Study All syncs
+        // ?uid=<branch>, and the deep-link validator used to load that uid
+        // as a leaf pack, throw "No JSON data files", and replace the whole
+        // studio with Deck Not Found (QC 2027-01-01). The assertion is the
+        // sheet with a start control, and the absence of the error state.
+        await page.goto(`${BASE}/flashcards/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const folder = page.getByRole("button", { name: /acute care/i }).first();
+        await folder.waitFor({ timeout: 60_000 });
+        await folder.click();
+        const studyAll = page.getByRole("button", { name: /study all/i }).first();
+        await studyAll.waitFor({ timeout: 30_000 });
+        await studyAll.click();
+        const dialog = page.locator('[role="dialog"], [role="alertdialog"]').first();
+        const opened = await dialog.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
+        const body = await text(page);
+        if (/deck not found/i.test(body)) {
+          throw new Error("Study All on a folder landed on Deck Not Found: the branch uid was judged as a leaf pack");
+        }
+        if (!opened) throw new Error(`Study All opened no session sheet: ${body.slice(0, 240)}`);
+        const start = dialog.getByRole("button", { name: /study\s+\d+\s+cards?/i }).first();
+        const startShown = await start.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
+        if (!startShown) throw new Error("the folder session sheet offers no start control");
+        return "folder Study All opened the session sheet with a start control";
+      },
+    },
+    {
+      name: "a new note takes the first keystrokes without a click into the editor",
+      covers: ["/notes"],
+      route: "/notes",
+      async run({ page }) {
+        // Create -> type used to go nowhere: focus stayed on <body>, the
+        // empty note autosaved, and the student's first sentence vanished
+        // (QC 2027-01-01). Type WITHOUT clicking any field first, then
+        // Enter into the body, and assert both reached the store.
+        const marker = `E2E focus ${Date.now()}`;
+        await page.goto(`${BASE}/notes/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const newNote = page.getByRole("button", { name: /new note/i }).first();
+        await newNote.waitFor({ timeout: 60_000 });
+        await newNote.click();
+        const titleField = page.getByPlaceholder(/note title/i).first();
+        await titleField.waitFor({ timeout: 20_000 });
+        await page.keyboard.type(marker);
+        const titleValue = await titleField.inputValue();
+        if (titleValue !== marker) {
+          throw new Error(`typing after New note did not land in the title (title=${JSON.stringify(titleValue)}): focus was not in the editor`);
+        }
+        await page.keyboard.press("Enter");
+        await page.keyboard.type(`Body ${marker}`);
+        let stored = false;
+        for (let attempt = 0; attempt < 40 && !stored; attempt++) {
+          if (attempt) await page.waitForTimeout(500);
+          stored = await page.evaluate(async (needle) => {
+            const open = () => new Promise((resolve, reject) => {
+              const req = indexedDB.open("osler-db-v1");
+              req.onsuccess = () => resolve(req.result);
+              req.onerror = () => reject(req.error);
+            });
+            const db = await open();
+            if (!db.objectStoreNames.contains("notes")) { db.close(); return false; }
+            const rows = await new Promise((resolve, reject) => {
+              const req = db.transaction("notes", "readonly").objectStore("notes").getAll();
+              req.onsuccess = () => resolve(req.result || []);
+              req.onerror = () => reject(req.error);
+            });
+            db.close();
+            return rows.some((r) => String(r.title ?? "") === needle && String(r.body ?? "").includes(needle));
+          }, marker);
+        }
+        if (!stored) throw new Error("the typed title/body never reached the notes store");
+        return "new note took title + Enter + body keystrokes with no editor click";
+      },
+    },
+    {
       name: "a study-tracker card is created, stored, and survives a reload",
       covers: ["/study-tracker"],
       route: "/study-tracker",
