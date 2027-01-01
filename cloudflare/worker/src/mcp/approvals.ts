@@ -191,7 +191,15 @@ export async function consumeApproval(
 
 export async function listApprovals(
   db: D1Database,
-  filter: { status?: string; cohortIds?: string[] | null; limit?: number },
+  filter: {
+    status?: string;
+    /** Pairs the caller may decide; null = instance (every slice,
+     *  cohort-less rows included). A semester pair sees only its
+     *  semester's rows — batch-wide and sibling rows are the
+     *  whole-batch tier's, exactly as the decide door answers. */
+    pairs?: ReadonlyArray<{ cohortId: string; semesterId: string | null }> | null;
+    limit?: number;
+  },
 ): Promise<Record<string, unknown>[]> {
   await ensureApprovalSchema(db);
   const clauses: string[] = [];
@@ -210,11 +218,25 @@ export async function listApprovals(
       params.push(at);
     }
   }
-  if (filter.cohortIds) {
-    // A batch admin sees their batches' requests (plus cohort-less
-    // instance ones only when they are instance — caller passes null).
-    clauses.push(`(a.cohort_id IN (${filter.cohortIds.map(() => "?").join(", ") || "NULL"}))`);
-    params.push(...filter.cohortIds);
+  if (filter.pairs) {
+    // Pair-scoped, never cohort-scoped: filtering on cohort alone
+    // showed a semester admin sibling-semester and batch-wide
+    // summaries for actions the decide door refuses them.
+    if (!filter.pairs.length) {
+      clauses.push("1 = 0");
+    } else {
+      const parts: string[] = [];
+      for (const pair of filter.pairs) {
+        if (pair.semesterId === null) {
+          parts.push("a.cohort_id = ?");
+          params.push(pair.cohortId);
+        } else {
+          parts.push("(a.cohort_id = ? AND a.semester_id = ?)");
+          params.push(pair.cohortId, pair.semesterId);
+        }
+      }
+      clauses.push(`(${parts.join(" OR ")})`);
+    }
   }
   const rows = await db.prepare(
     `SELECT a.id, a.tool, a.summary, a.cohort_id, a.semester_id, a.status,
