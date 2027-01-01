@@ -1803,6 +1803,10 @@ export async function handlePluginRoutes(ctx: PluginRouteCtx): Promise<Response 
     const key = safeDecodePathSegment(dataMatch[1]);
     if (!key || key.length > 256) return json({ error: "Invalid data key" }, 400, origin, log);
     if (request.method === "GET") {
+      // Kill-switch: a disabled/revoked/quarantined plugin's data is
+      // not readable. DELETE below stays open so the student can
+      // always erase it.
+      if (!view.effectiveEnabled) return refuseDisabled();
       const found = await env.DB.prepare("SELECT value_json FROM plugin_data WHERE install_id = ? AND user_id = ? AND key = ?")
         .bind(row.id, userId, key).first<{ value_json: string }>();
       if (!found) return json({ error: "Not found" }, 404, origin, log);
