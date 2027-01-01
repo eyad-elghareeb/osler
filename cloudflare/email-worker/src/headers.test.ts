@@ -33,6 +33,11 @@ test("cleanAddress accepts ordinary addresses and refuses header/SMTP smuggling 
 test("cleanSubject strips line breaks and controls, caps length", () => {
   assert.equal(cleanSubject("Hi\r\nBcc: evil@example.com"), "Hi Bcc: evil@example.com");
   assert.equal(cleanSubject("a\u0000b\u001fc"), "a b c");
+  // Bidi overrides / zero-width characters disguise a subject's real text
+  // in the inbox list (an exam title or display name is admin-authored,
+  // the reader is a student) — they are stripped, not encoded through.
+  assert.equal(cleanSubject("Results \u202Eexe.gnp\u202C out"), "Results exe.gnp out");
+  assert.equal(cleanSubject("a\u200Bb\uFEFFc\u2066d"), "abcd");
   assert.equal(cleanSubject("x".repeat(600)).length, 500);
   assert.equal(cleanSubject(42), "");
 });

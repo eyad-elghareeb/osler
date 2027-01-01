@@ -47,6 +47,8 @@
 // Cloudflare Email Sending, or Google Workspace on that domain).
 // ---------------------------------------------------------------------------
 
+import { INVISIBLE_CHARS } from "./headers.ts";
+
 export interface MailEnv {
   /** Gmail address to send from (e.g. you@gmail.com). */
   GMAIL_USER: string;
@@ -176,7 +178,8 @@ function foldAsciiHeader(value: string): string {
  * stripped first so a configured name can never inject headers.
  */
 export function formatDisplayName(rawName: string): string | null {
-  const name = rawName.replace(/[\x00-\x1F\x7F]+/g, " ").replace(/\s+/g, " ").trim();
+  const name = rawName.replace(INVISIBLE_CHARS, "")
+    .replace(/[\x00-\x1F\x7F]+/g, " ").replace(/\s+/g, " ").trim();
   if (!name) return null;
   if (!/^[\x20-\x7E]*$/.test(name)) return encodeHeaderValue(name);
   // atext plus spaces between atoms: safe unquoted ("Osler", "Osler Med") —

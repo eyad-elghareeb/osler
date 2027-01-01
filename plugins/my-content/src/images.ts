@@ -7,7 +7,9 @@
  * the player pool.
  */
 
-import { CAPS, decodeDataUrl, sniffImageMime, type MyImageRef, type PendingImage } from "./model";
+import {
+  CAPS, decodeDataUrl, imageTooLarge, sniffImageMime, type MyImageRef, type PendingImage,
+} from "./model";
 import { newId } from "./db";
 
 const MAX_DIMENSION = 4096;
@@ -40,7 +42,8 @@ export async function reencodeImage(source: Blob): Promise<Blob> {
   const bitmap = await decodeToBitmap(source);
   const width = "naturalWidth" in bitmap ? bitmap.naturalWidth : bitmap.width;
   const height = "naturalHeight" in bitmap ? bitmap.naturalHeight : bitmap.height;
-  if (!width || !height || width > MAX_DIMENSION * 4 || height > MAX_DIMENSION * 4) {
+  if (!width || !height || width > CAPS.imageDimension || height > CAPS.imageDimension
+    || width * height > CAPS.imagePixels) {
     if ("close" in bitmap) bitmap.close();
     throw new Error("image dimensions are not supported");
   }
@@ -68,6 +71,11 @@ export async function storePendingImage(pending: PendingImage): Promise<StoredIm
   if (!decoded || sniffImageMime(decoded.bytes) !== pending.mime) {
     throw new Error("image type does not match its bytes");
   }
+  // Header dimensions before decode: a small file can declare a huge
+  // canvas and the bitmap allocation happens inside createImageBitmap.
+  if (imageTooLarge(decoded.bytes, pending.mime)) {
+    throw new Error("image dimensions exceed the supported size");
+  }
   const blob = await reencodeImage(new Blob([decoded.bytes as BlobPart], { type: pending.mime }));
   return {
     blob,
@@ -87,6 +95,7 @@ export async function storePickedImage(file: File): Promise<StoredImage> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const mime = sniffImageMime(bytes);
   if (!mime) throw new Error("only PNG, JPEG, WebP or GIF images are supported");
+  if (imageTooLarge(bytes, mime)) throw new Error("image dimensions exceed the supported size");
   const blob = await reencodeImage(new Blob([bytes as BlobPart], { type: mime }));
   return { blob, ref: { id: newId("img"), mime: blob.type, bytes: blob.size } };
 }

@@ -294,11 +294,24 @@ function rubricTextOf(raw: unknown): string[] | undefined {
   return items.length > 0 ? items : undefined;
 }
 
+/** Allowlist, never pass-through: sanitizeItem ships `images`/`exhibits`
+ *  to students before release, so an imported pack whose image objects
+ *  carry source-system metadata (answer/explanation fields) must not
+ *  hand those fields to every attempt-holder. */
 function validImages(v: unknown): unknown {
   if (v == null) return undefined;
   const list = Array.isArray(v) ? v : [v];
   const shaped = list
-    .map((item) => (typeof item === "string" ? (item.trim() ? { src: item } : null) : item && typeof item === "object" && typeof (item as any).src === "string" ? item : null))
+    .map((item) => {
+      if (typeof item === "string") return item.trim() ? { src: item } : null;
+      if (!item || typeof item !== "object" || typeof (item as any).src !== "string") return null;
+      const image = item as { src: string; alt?: unknown; caption?: unknown };
+      return {
+        src: image.src,
+        ...(typeof image.alt === "string" ? { alt: image.alt } : {}),
+        ...(typeof image.caption === "string" ? { caption: image.caption } : {}),
+      };
+    })
     .filter(Boolean);
   return shaped.length > 0 ? shaped : undefined;
 }
@@ -315,7 +328,7 @@ function validExhibits(v: unknown): unknown {
       type: item.type,
       ...(typeof item.content === "string" ? { content: item.content } : {}),
       ...(typeof item.src === "string" ? { src: item.src } : {}),
-      ...(item.images != null ? { images: item.images } : {}),
+      ...(validImages(item.images) ? { images: validImages(item.images) } : {}),
       ...(typeof item.mime === "string" ? { mime: item.mime } : {}),
     }));
   return shaped.length > 0 ? shaped : undefined;

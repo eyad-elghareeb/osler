@@ -128,6 +128,26 @@ describe("exam pack parsing (mixed types)", () => {
     ).toBe(2);
   });
 
+  it("allowlists image fields so smuggled metadata never reaches students", () => {
+    // validImages used to pass the authored object through opaque, and
+    // sanitizeItem ships `images`/`exhibits` to students pre-release — an
+    // imported pack whose image objects carry source-system metadata
+    // (answer/explanation fields) would hand it to every attempt-holder.
+    const pack = parseExamPack(JSON.stringify({
+      questions: [{
+        id: "q", question: "Q?", options: ["a", "b"], correct: 1,
+        images: [{ src: "images/x.png", alt: "fig", caption: "cap", correct: 1, explanation: "b" }],
+        exhibits: [{
+          id: "ex", type: "image", src: "images/y.png",
+          images: [{ src: "images/z.png", modelAnswer: "secret" }],
+        }],
+      }],
+    }))!;
+    expect(pack[0].images).toEqual([{ src: "images/x.png", alt: "fig", caption: "cap" }]);
+    expect(JSON.stringify(pack[0].exhibits)).not.toContain("secret");
+    expect(JSON.stringify(pack[0].images)).not.toContain("explanation");
+  });
+
   it("drops duplicate item ids across kinds instead of corrupting the key", () => {
     const pack = parseExamPack(
       JSON.stringify({

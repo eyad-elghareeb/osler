@@ -111,6 +111,67 @@ ok(!stem.includes("<script") && !stem.includes("evil.example") && !stem.includes
 ok(!stem.includes("\u202E"), "bidi override stripped");
 eq(dirty.items[0].options[0], "a", "option HTML stripped");
 
+/* Every markdown destination form, not just the inline one: reference
+ * images/links, entity- or escape-obfuscated schemes, nested brackets in
+ * the label, and same-origin/relative destinations all rendered as a live
+ * remote <img>/<a> through the GFM pipeline (a tracking pixel / phishing
+ * link in a shared import file) while cleanText's regexes only knew
+ * `![x](https://…)`. Local content makes no network requests, so every
+ * image is dropped and every link keeps only its label. */
+for (const [input, expected, label] of [
+  ["![x][r]\n\n[r]: https://evil.example/a.png", "", "reference image dropped with its definition"],
+  ["[click][r]\n\n[r]: https://evil.example/phish", "click", "reference link unwrapped"],
+  ["[click][]\n\n[click]: https://evil.example/phish", "click", "collapsed reference link unwrapped"],
+  ["[click]\n\n[click]: https://evil.example/phish", "click", "shortcut reference link unwrapped"],
+  ["![x]\n\n[x]: https://evil.example/a.png", "", "shortcut reference image dropped"],
+  ["![x](&#104;ttps://evil.example/a.png)", "", "entity-obfuscated image dropped"],
+  ["[click](https:\\/\\/evil.example/phish)", "click", "escape-obfuscated link unwrapped"],
+  ["![a [b] c](https://evil.example/a.png)", "", "nested-bracket image dropped"],
+  ["[a [b]](https://evil.example/phish)", "a [b]", "nested-bracket link unwrapped"],
+  ["[![x](https://evil.example/a.png)](https://evil.example/phish)", "", "image inside link dropped"],
+  ["![x](/v1/exams/abc/assets/secret.png)", "", "same-origin image dropped"],
+  ["![x](images/other-pack.png)", "", "relative image dropped"],
+  ["[click](/admin/users)", "click", "same-origin link unwrapped"],
+  ["[click](mailto:a@evil.example)", "click", "mailto link unwrapped"],
+  ["[click](https://evil.example \"title (x)\") end", "click end", "titled link unwrapped whole"],
+  ["<img src=https://evil.example/a.png", "", "unterminated HTML tag dropped"],
+  ["see [1] and [the note]", "see [1] and [the note]", "undefined shortcut brackets stay literal"],
+  ["`[click](https://evil.example)`", "`[click](https://evil.example)`", "code span stays literal"],
+  ["note [^1]\n\n[^1]: a footnote", "note [^1]\n\n[^1]: a footnote", "footnote definition kept"],
+]) {
+  eq(M.cleanText(input, 20_000), expected, label);
+}
+
+/* Image dimensions are read from the header BEFORE any decode: a small
+ * file can declare a 16384x16384 canvas (~1 GiB decoded) and the old
+ * check ran only after createImageBitmap had already allocated it. */
+const pngHeader = (w, h) => {
+  const b = new Uint8Array(24);
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  const view = new DataView(b.buffer);
+  view.setUint32(16, w); view.setUint32(20, h);
+  return b;
+};
+eq(JSON.stringify(M.imageDimensions(pngHeader(800, 600), "image/png")), '{"width":800,"height":600}', "PNG IHDR dimensions");
+eq(M.imageDimensions(pngHeader(16384, 16384), "image/png")?.width, 16384, "PNG bomb header read");
+ok(M.imageTooLarge(pngHeader(16384, 16384), "image/png"), "16384x16384 refused before decode");
+ok(!M.imageTooLarge(pngHeader(4032, 3024), "image/png"), "phone photo dimensions allowed");
+eq(M.imageDimensions(new Uint8Array([0x89, 0x50]), "image/png"), null, "truncated header has no dimensions");
+ok(M.imageTooLarge(new Uint8Array([0x89, 0x50]), "image/png"), "unreadable dimensions refused");
+const gifHeader = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x40, 0x01, 0xc8, 0x00]);
+eq(JSON.stringify(M.imageDimensions(gifHeader, "image/gif")), '{"width":320,"height":200}', "GIF header dimensions");
+// JPEG: SOI, APP0 segment, SOF0 segment carrying height then width.
+const jpegHeader = new Uint8Array([
+  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00,
+  0xff, 0xc0, 0x00, 0x0b, 0x08, 0x02, 0x58, 0x03, 0x20, 0x01, 0x01, 0x11, 0x00,
+]);
+eq(JSON.stringify(M.imageDimensions(jpegHeader, "image/jpeg")), '{"width":800,"height":600}', "JPEG SOF dimensions");
+// WebP VP8X: canvas size stored as (width-1, height-1) 24-bit LE at 24/27.
+const webpHeader = new Uint8Array(30);
+webpHeader.set([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x58]);
+webpHeader.set([0x1f, 0x03, 0x00, 0x57, 0x02, 0x00], 24);
+eq(JSON.stringify(M.imageDimensions(webpHeader, "image/webp")), '{"width":800,"height":600}', "WebP VP8X dimensions");
+
 /* ── Export strips ids and round-trips ───────────────────────────────── */
 const folders = [{ id: "folder-1", name: "Cardiology", createdAt: 1, updatedAt: 1 }];
 const stored = verdict.items.map((item, i) => ({
