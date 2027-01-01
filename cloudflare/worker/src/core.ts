@@ -251,3 +251,87 @@ export async function decryptField(data: string | null | undefined, encryptionKe
     return null;
   }
 }
+
+/**
+ * Dedicated plugin-field encryption key, staged migration.
+ *
+ * Plugin setting secrets and plugin/admin webhook signing secrets
+ * were encrypted under JWT_SECRET, so rotating the session secret
+ * would silently orphan every stored secret (and a leaked JWT_SECRET
+ * decrypted them all). `PLUGIN_FIELD_ENCRYPTION_KEY` is the dedicated
+ * replacement. The migration is staged and needs no flag day:
+ *
+ *  1. Operator sets the secret (`wrangler secret put
+ *     PLUGIN_FIELD_ENCRYPTION_KEY`, 32+ random bytes base64url).
+ *     Until then writes keep using JWT_SECRET exactly as before.
+ *  2. From then on, new writes encrypt under the dedicated key.
+ *  3. Reads accept either key (and v1 ciphertexts under either), so
+ *     rows written before the key existed keep working.
+ *  4. `decryptPluginFieldDetailed` flags a row that still sits under
+ *     the legacy key — or, for admin webhooks, as legacy plaintext —
+ *     so the caller can opportunistically re-encrypt that one row
+ *     (compare-and-swap on the value it read). No bulk rewrite ever
+ *     runs against live secrets.
+ *  5. Once no legacy rows remain, JWT_SECRET can rotate freely.
+ *
+ * A malformed dedicated key is refused by the config gate
+ * (originConfigError) rather than silently downgrading new writes
+ * back to JWT_SECRET.
+ */
+export interface PluginFieldKeyEnv {
+  JWT_SECRET: string;
+  PLUGIN_FIELD_ENCRYPTION_KEY?: string;
+}
+
+export async function encryptPluginField(
+  plaintext: string, env: PluginFieldKeyEnv, context: string,
+): Promise<string> {
+  return encryptField(plaintext, env.PLUGIN_FIELD_ENCRYPTION_KEY || env.JWT_SECRET, context);
+}
+
+export interface PluginFieldDecrypt {
+  value: string | null;
+  /** Which key the row sat under; "plaintext" = legacy unencrypted
+   *  row, null = undecryptable. */
+  key: "dedicated" | "legacy" | "plaintext" | null;
+  /** True when the value read fine but the row should be
+   *  re-encrypted under the current write key. */
+  needsUpgrade: boolean;
+}
+
+export async function decryptPluginFieldDetailed(
+  data: string | null | undefined, env: PluginFieldKeyEnv, context: string,
+): Promise<PluginFieldDecrypt> {
+  if (!data || typeof data !== "string") return { value: data ?? null, key: null, needsUpgrade: false };
+  const dedicated = env.PLUGIN_FIELD_ENCRYPTION_KEY || null;
+  // Try the dedicated key first: a v2 row under it is current.
+  if (dedicated) {
+    const value = await decryptField(data, dedicated, context);
+    if (value !== null && value !== data) {
+      // A v1 row (no context separation) still wants re-encryption
+      // as v2 even when it already sits under the dedicated key.
+      let version = 0;
+      try { version = unb64url(data)[0] ?? 0; } catch { version = 0; }
+      return { value, key: "dedicated", needsUpgrade: version === 1 };
+    }
+  }
+  const legacy = await decryptField(data, env.JWT_SECRET, context);
+  if (legacy !== null && legacy !== data) {
+    let version = 0;
+    try { version = unb64url(data)[0] ?? 0; } catch { version = 0; }
+    return { value: legacy, key: "legacy", needsUpgrade: dedicated !== null || version === 1 };
+  }
+  if (legacy === data) {
+    // Not a ciphertext under either key: a legacy plaintext row
+    // (admin webhooks predate encryption at rest). It reads as
+    // itself so the hook keeps signing, flagged for upgrade.
+    return { value: data, key: "plaintext", needsUpgrade: true };
+  }
+  return { value: null, key: null, needsUpgrade: false };
+}
+
+export async function decryptPluginField(
+  data: string | null | undefined, env: PluginFieldKeyEnv, context: string,
+): Promise<string | null> {
+  return (await decryptPluginFieldDetailed(data, env, context)).value;
+}

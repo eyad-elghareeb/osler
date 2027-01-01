@@ -140,6 +140,19 @@ Every Worker deployment must pass the repository deploy gate, which runs
 `wrangler secret list --name osler-cloud --format json` and refuses deployment
 unless the `GEMINI_ENCRYPTION_KEY` name is present. The value is never printed.
 
+`PLUGIN_FIELD_ENCRYPTION_KEY` (optional, recommended) is the dedicated
+key for plugin setting secrets and plugin/admin webhook signing
+secrets, which otherwise encrypt under `JWT_SECRET` — coupling secret
+rotation to session invalidation. The migration is staged: set it
+with `npx wrangler secret put PLUGIN_FIELD_ENCRYPTION_KEY` (32 random
+bytes, base64url, same generator as above) and nothing else is
+required. New writes use it immediately, reads accept rows under
+either key, and legacy rows (including pre-encryption plaintext admin
+webhook rows) re-encrypt opportunistically on next use. A malformed
+value fails the config gate instead of silently downgrading. Once
+set, never remove or rotate it without a re-encryption pass: rows
+under it become undecryptable without it.
+
 > This must match the URL Google Cloud Console has registered as an authorized redirect URI, character-for-character. A mismatch causes an `invalid_redirect_uri` error from Google.
 
 ### 2.2 Optional variables
@@ -327,6 +340,7 @@ In Google Cloud Console, configure:
 | `ALLOWED_ORIGIN` | Yes | `[vars]` | `http://localhost:3000` |
 | `WORKER_URL` | Yes (for Google OAuth) | `[vars]` | `http://localhost:8787` |
 | `GEMINI_ENCRYPTION_KEY` | Yes outside loopback local development | Secret | _(none — Worker returns 503 to every request when absent)_ |
+| `PLUGIN_FIELD_ENCRYPTION_KEY` | No (recommended) | Secret | _(none — plugin/admin webhook and plugin setting secrets encrypt under `JWT_SECRET` until set; see below)_ |
 | `TURNSTILE_ENABLED` | No | `[vars]` | `"false"` |
 | `TURNSTILE_SECRET_KEY` | If Turnstile on | Secret | _(none)_ |
 | `RESEND_API_KEY` | For password reset (Resend provider) | Secret | _(none)_ |
