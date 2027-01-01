@@ -13,7 +13,8 @@
  * The ONLY exceptions are the persisted-value migrations: a student who
  * chose the skin before the rename has the old value / old localStorage
  * keys saved, so exactly those literals must be readable once to migrate
- * the preference to UrWorld. Each such line is marked with (or directly
+ * the preference to UrWorld, or named once to purge the saved keys when
+ * the plugin is uninstalled. Each such line is marked with (or directly
  * preceded by) `trademark-audit: legacy-migration`. This script itself is
  * exempt because it has to name what it bans. Do not add other exceptions:
  * rename the thing instead.

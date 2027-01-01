@@ -62,8 +62,10 @@ export const LOCAL_PURGE_REGISTRY: Record<string, LocalPurgeEntry> = {
   },
   "osler.urworld": {
     localKeys: () => [
-      "osler-urworld-prefs", "osler-uworld-prefs",
-      "osler-uworld-explanation-width",
+      "osler-urworld-prefs",
+      // Pre-rename saved-preference keys: purged on uninstall, never written.
+      "osler-uworld-prefs", // trademark-audit: legacy-migration
+      "osler-uworld-explanation-width", // trademark-audit: legacy-migration
     ],
     indexedDb: [], caches: [], custom: false,
   },

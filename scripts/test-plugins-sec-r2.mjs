@@ -144,7 +144,8 @@ assert.ok(removed.includes("osler-pomodoro-pos-v1:user-1"));
 assert.ok(removed.includes("osler-pomodoro-state-v1"));
 await purge.purgePluginLocalData("osler.urworld", deps);
 assert.ok(removed.includes("osler-urworld-prefs"));
-assert.ok(removed.includes("osler-uworld-prefs"));
+assert.ok(removed.includes("osler-uworld-prefs")); // trademark-audit: legacy-migration
+assert.ok(removed.includes("osler-uworld-explanation-width")); // trademark-audit: legacy-migration
 await purge.purgePluginLocalData("osler.anki", deps);
 assert.ok(removed.includes("osler-anki-link-v1"));
 await purge.purgePluginLocalData("osler.voice-dictation", deps);
