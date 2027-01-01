@@ -362,6 +362,31 @@ export const CALCULATOR_BLINK_HALF_PERIOD_MS = 500;
  * new are never composited together — and a slowly blinking
  * indicator (transitions further apart than the window) blinks as
  * the firmware intends instead of being gated.
+ *
+ * One exception used to break that: the cursor's own dots. When a
+ * key moved the cursor, the old position's dots stopped toggling
+ * but stayed classified rapid for the recency window, and the gate
+ * (restarted on by the key) kept presenting them for up to 250 ms
+ * alongside the new cursor — the cursor rendered twice in the same
+ * frame on almost every key press, at every speed and frame rate,
+ * and fast typing stacked several ghosts. So rapid classification
+ * alone no longer gates a dot: it must also have toggled since the
+ * last content change (an update where several steady dots changed
+ * at once — a typed glyph, the cursor landing on a new cell, a
+ * menu/result swap; a lone status indicator does not count), or
+ * since the last key. The old position is then presented as the
+ * steady content it now is in the move update itself, while the
+ * new cursor is presented as sampled (its canonical phase) until
+ * its next raw toggle, a slice or two later at speed, re-admits it
+ * to the gate. The key signal matters for template-slot moves
+ * (fraction numerator to denominator, out of a radicand): the
+ * cursor lands on dots the template already lit, or in a small
+ * slot whose canonical phase is off, so no steady dot changes at
+ * all and content detection alone cannot see the move. The
+ * clean-room engine moves the cursor in the press update itself;
+ * the ROM engine moves it when the queued key is delivered inside
+ * the clock, so there the pending key waits for the first update
+ * where steady content changes instead of resetting at once.
  */
 export class CalculatorDisplayStabilizer {
   /** Presented VRAM (512 bytes) the surfaces paint from. */
@@ -370,19 +395,36 @@ export class CalculatorDisplayStabilizer {
   private readonly prevRaw = new Uint8Array(512);
   private readonly lastToggleAt = new Float64Array(512 * 8);
   private readonly toggleStreak = new Uint8Array(512 * 8);
+  /** Dots that toggled since the last content change (see above):
+   *  only those may be presented through the blink gate, so a
+   *  cursor position the key just vacated is never gated back on. */
+  private readonly toggledSinceChange = new Uint8Array(512 * 8);
   private blinkEpoch = 0;
+  /** A key landed and its content change has not been seen yet:
+   *  `immediate` when the engine applies the key in the press
+   *  update itself (clean-room), so gate membership resets in that
+   *  update even if no steady dot changed; otherwise (ROM queue)
+   *  it waits for the first update where steady content changes,
+   *  which is the delivery update that actually moves the cursor. */
+  private keyPending = false;
+  private keyImmediate = false;
 
   reset(): void {
     this.disp.fill(0);
     this.prevRaw.fill(0);
     this.lastToggleAt.fill(0);
     this.toggleStreak.fill(0);
+    this.toggledSinceChange.fill(0);
     this.blinkEpoch = 0;
+    this.keyPending = false;
+    this.keyImmediate = false;
   }
 
   /** A key landed: restart the blink in its on-phase, like the device. */
-  noteKey(now: number): void {
+  noteKey(now: number, immediate = false): void {
     this.blinkEpoch = now;
+    this.keyPending = true;
+    this.keyImmediate = immediate;
   }
 
   /**
@@ -399,23 +441,56 @@ export class CalculatorDisplayStabilizer {
     // again (a menu animation settling), not the cursor: the gate
     // must not keep blinking it.
     const RAPID_RECENCY_MS = 250;
+    // Steady dots changing together in one update mean the screen
+    // content changed (glyph typed, cursor moved, menu/result
+    // swap): gate membership resets, so the vacated cursor position
+    // cannot be gated back on as a second cursor. Without a key, a
+    // status indicator (SHIFT/ALPHA/STO, a scroll arrow) is a dot
+    // or two and must not ungate a cursor that did not move. With a
+    // key pending, even one steady dot counts, and an immediate key
+    // resets unconditionally: a template-slot move can change no
+    // steady dot at all (see the class comment).
+    const CONTENT_CHANGE_DOTS = this.keyPending ? 1 : 4;
     const phase = Math.floor((now - this.blinkEpoch) / CALCULATOR_BLINK_HALF_PERIOD_MS);
     const blinkOn = ((phase % 2) + 2) % 2 === 0;
+    // First pass: record this update's toggles and whether steady
+    // content changed, before presenting anything — the reset must
+    // apply to the move update itself, not the one after it.
+    let steadyChanged = 0;
+    for (let i = 0; i < 512; i += 1) {
+      const diff = raw[i] ^ this.prevRaw[i];
+      if (!diff) continue;
+      for (let bit = 0; bit < 8; bit += 1) {
+        const mask = 0x80 >> bit;
+        if (!(diff & mask)) continue;
+        const index = i * 8 + bit;
+        const wasRapid =
+          this.toggleStreak[index] >= 3 &&
+          now - this.lastToggleAt[index] <= RAPID_RECENCY_MS;
+        if (!wasRapid) steadyChanged += 1;
+        this.toggleStreak[index] =
+          now - this.lastToggleAt[index] < TOGGLE_WINDOW_MS
+            ? Math.min(this.toggleStreak[index] + 1, 255)
+            : 1;
+        this.lastToggleAt[index] = now;
+        this.toggledSinceChange[index] = 1;
+      }
+    }
+    if (this.keyImmediate || steadyChanged >= CONTENT_CHANGE_DOTS) {
+      this.toggledSinceChange.fill(0);
+      this.keyPending = false;
+      this.keyImmediate = false;
+    }
     let changed = false;
     for (let i = 0; i < 512; i += 1) {
       for (let bit = 0; bit < 8; bit += 1) {
         const mask = 0x80 >> bit;
         const index = i * 8 + bit;
         const rawOn = (raw[i] & mask) !== 0;
-        if (rawOn !== ((this.prevRaw[i] & mask) !== 0)) {
-          this.toggleStreak[index] =
-            now - this.lastToggleAt[index] < TOGGLE_WINDOW_MS
-              ? Math.min(this.toggleStreak[index] + 1, 255)
-              : 1;
-          this.lastToggleAt[index] = now;
-        }
         const rapid =
-          this.toggleStreak[index] >= 3 && now - this.lastToggleAt[index] <= RAPID_RECENCY_MS;
+          this.toggleStreak[index] >= 3 &&
+          now - this.lastToggleAt[index] <= RAPID_RECENCY_MS &&
+          this.toggledSinceChange[index] === 1;
         const presented = rapid ? blinkOn : rawOn;
         if (presented !== ((this.disp[i] & mask) !== 0)) {
           if (presented) this.disp[i] |= mask;
@@ -646,7 +721,10 @@ class CalculatorEngine {
 
   press(code: number): void {
     if (this.state !== "ready" || !this.ex) return;
-    this.stabilizer.noteKey(performance.now());
+    // Clean-room applies the key in the press update below, so the
+    // stabilizer resets gate membership there; ROM only queues it,
+    // and the reset waits for the delivery update in the clock.
+    this.stabilizer.noteKey(performance.now(), this.mode === "wasm");
     if (this.mode === "rom") {
       if (code === 0xff) {
         try { this.ex.fx_reset(); } catch { this.trap(); }
