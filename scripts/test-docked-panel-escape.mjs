@@ -24,7 +24,7 @@ const PANELS = [
   "src/components/osler/ai-assistant.tsx",
   "src/components/osler/lab-values.tsx",
   "src/components/osler/article-modal.tsx",
-  "src/components/osler/calculator.tsx",
+  "plugins/calculator/src/simple-calculator.tsx",
   "src/components/osler/mermaid-modal.tsx",
   "src/components/osler/app-shell.tsx",
   "plugins/urworld/src/urworld-window.tsx",

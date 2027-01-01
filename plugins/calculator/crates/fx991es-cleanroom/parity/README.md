@@ -50,7 +50,7 @@ Rounds:
 ## Running
 
 ```sh
-cd crates/fx991es-cleanroom/parity
+cd plugins/calculator/crates/fx991es-cleanroom/parity
 FX_ROM=/path/to/your-rom.bin node harness.mjs            # all rounds
 FX_ROM=... node harness.mjs --round 1                    # one round
 FX_ROM=... node harness.mjs --topic template-exit        # one topic
@@ -63,7 +63,7 @@ The clean-room side defaults to the shipped WASM asset under
 it and point the harness at it:
 
 ```sh
-cd crates/fx991es-cleanroom
+cd plugins/calculator/crates/fx991es-cleanroom
 cargo build --release --target wasm32-unknown-unknown
 FX_ROM=... node parity/harness.mjs \
   --clean-wasm target/wasm32-unknown-unknown/release/fx991es_cleanroom.wasm

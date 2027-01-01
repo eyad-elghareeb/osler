@@ -9,9 +9,9 @@
  * or falls through to the declarative page when it returns null
  * (plugin disabled/uninstalled, or not an official component page).
  *
- * The calculator page is not registered here yet: its page component
- * still lives in plugin-page.tsx and moves with the calculator lane
- * (documented exception in scripts/audit-plugin-boundaries.mjs).
+ * The scientific calculator page is registered separately in
+ * first-party-pages.tsx because its gate receives the generic page as
+ * its not-installed fallback.
  */
 
 import * as React from "react";

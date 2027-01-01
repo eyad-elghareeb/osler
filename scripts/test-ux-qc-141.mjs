@@ -40,7 +40,7 @@ const count = (path, needle, want, label) => {
 /* The focus fallback respects an explicit opt-out. */
 has(
   "src/app/globals.css",
-  ':focus-visible:not([class*="focus-visible:ring"]):not([class*="focus:ring"]):not([class*="focus-visible:outline-none"]):not(.osler-calculator-surface)',
+  ':focus-visible:not([class*="focus-visible:ring"]):not([class*="focus:ring"]):not([class*="focus-visible:outline-none"])',
   "focus fallback guard",
 );
 

@@ -25,7 +25,7 @@ const VERBOSE = process.argv.includes("--verbose");
  *  'Type "DELETE" to confirm') and may be concatenated across lines, so both
  *  quote styles must be read or a key silently disappears from the audit. */
 function parse(src, name) {
-  const start = src.indexOf(`export const ${name}`);
+  const start = src.indexOf(`const ${name}`);
   if (start < 0) throw new Error(`no \`export const ${name}\` in the dictionary`);
   const open = src.indexOf("{", start);
   let depth = 0;
@@ -86,6 +86,25 @@ for (const f of companionFiles) {
   for (const [k, v] of table) {
     if (langSet.has(k)) failures.push(`duplicate key ${k} in ${basename(f)} and the main dictionary`);
     else langSet.set(k, v);
+  }
+}
+
+// Plugin-local copy: a plugin may keep its own strings in
+// plugins/<name>/src/strings.ts (EN + AR tables) instead of the host
+// dictionaries — plugin-specific copy belongs in the plugin folder.
+// Those tables get the same parity/placeholder/used-key guarantees:
+// merge them into the language sets, refusing duplicates with the
+// host dictionaries.
+for (const entry of readdirSync(join(ROOT, "plugins"), { withFileTypes: true })) {
+  if (!entry.isDirectory()) continue;
+  const stringsPath = join(ROOT, "plugins", entry.name, "src", "strings.ts");
+  if (!existsSync(stringsPath)) continue;
+  const src = readFileSync(stringsPath, "utf8");
+  for (const [tableName, langSet] of [["EN", en], ["AR", ar]]) {
+    for (const [k, v] of parse(src, tableName)) {
+      if (langSet.has(k)) failures.push(`duplicate key ${k} in plugins/${entry.name}/src/strings.ts and the host dictionary`);
+      else langSet.set(k, v);
+    }
   }
 }
 

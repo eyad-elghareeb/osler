@@ -11,15 +11,15 @@
  * multiplication, postfix `%` and `!`, the function set, deg/rad handling,
  * separator normalization, and the error cases that must not evaluate.
  */
-import { runNpx } from "./lib/npx.mjs";
+import { runNpx } from "../../../scripts/lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.calc-engine.cjs";
 runNpx(
-  ["esbuild", "src/lib/osler/calc-engine.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
+  ["esbuild", "plugins/calculator/src/calc-engine.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
 );
 
-const { evaluateExpression } = createRequire(import.meta.url)(`../${OUT}`);
+const { evaluateExpression } = createRequire(import.meta.url)(`../../../${OUT}`);
 
 const failures = [];
 const near = (actual, expected, label, tol = 1e-9) => {

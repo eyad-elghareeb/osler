@@ -17,7 +17,7 @@
 
 import * as React from "react";
 import { Trash2, Upload } from "lucide-react";
-import { useI18n } from "@/components/osler/i18n-provider";
+import { useCalculatorCopy } from "@plugins/calculator/src/strings";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { haptic } from "@/lib/osler/native";
@@ -40,7 +40,7 @@ export function CalculatorSettingsSection({
    *  removal auto-selects an engine, so a later Save cannot undo it. */
   onEngineSelected?: (engine: "rom" | "wasm") => void;
 }) {
-  const { t } = useI18n();
+  const t = useCalculatorCopy();
   const { toast } = useToast();
   const [firmware, setFirmware] = React.useState<FirmwareInfo | null>(null);
   const [busy, setBusy] = React.useState(false);

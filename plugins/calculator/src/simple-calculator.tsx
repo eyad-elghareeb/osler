@@ -6,10 +6,11 @@ import * as React from "react";
 import { m as Motion } from "framer-motion";
 import { Calculator, X, History, Trash2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { useCalculatorCopy } from "@plugins/calculator/src/strings";
 import { haptic } from "@/lib/osler/native";
 import { MOTION_SPRING } from "@/lib/osler/motion";
 import { isTextInput } from "@/lib/osler/shortcuts";
-import { evaluateExpression, type AngleMode } from "@/lib/osler/calc-engine";
+import { evaluateExpression, type AngleMode } from "@plugins/calculator/src/calc-engine";
 
 interface HistoryEntry {
   expr: string;
@@ -89,7 +90,8 @@ function useDrag(initialPos?: { x: number; y: number }) {
 }
 
 export function CalculatorModal({ onClose }: { onClose: () => void }) {
-  const { t } = useI18n();
+  const t = useCalculatorCopy();
+  const { t: hostT } = useI18n();
   const [display, setDisplay] = React.useState("0");
   const [equation, setEquation] = React.useState("");
   const [history, setHistory] = React.useState<HistoryEntry[]>(loadHistory);
@@ -335,7 +337,7 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
           <button
             onClick={onClose}
             className="size-7 rounded-lg hover:bg-primary-foreground/15 active:bg-primary-foreground/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-foreground/60 flex items-center justify-center transition-colors"
-            aria-label={t("common.close")}
+            aria-label={hostT("common.close")}
           >
             <X className="size-3.5" />
           </button>

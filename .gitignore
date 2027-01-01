@@ -108,6 +108,8 @@ public/vendor/mermaid.min.js
 # (plugins/excalidraw/scripts/copy-assets.mjs,
 # plugins/voice-dictation/scripts/copy-assets.mjs).
 public/excalidraw-assets/
+# Copied from plugins/calculator/assets/ by that plugin's copy-assets script.
+public/assets/calculator/
 public/assets/voice-dictation/
 .wipe-cache-build/
 .local-store-build/

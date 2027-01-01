@@ -198,4 +198,3 @@ export function clearAnkiLink(): void {
 export function ankiExportVisible(): boolean {
   return true;
 }
-

@@ -76,10 +76,11 @@ owners; the name is used nominatively for the integration.
 ## Scientific calculator emulator core
 
 The official `osler.calculator` plugin ships
-`public/assets/calculator/fx991es-core-01f6b4adda1c.wasm`, compiled from
-`crates/fx991es-core/` in this repository. That source is adapted from
+`/assets/calculator/fx991es-core-01f6b4adda1c.wasm` (source artifact
+`plugins/calculator/assets/fx991es-core-01f6b4adda1c.wasm`), compiled from
+`plugins/calculator/crates/fx991es-core/` in this repository. That source is adapted from
 devilAPI/casio-emu-rs (GPL-3.0-or-later; full text in
-`crates/fx991es-core/LICENSE`, provenance in its README), which ports
+`plugins/calculator/crates/fx991es-core/LICENSE`, provenance in its README), which ports
 Fraserbc/u8_emu CPU semantics. No calculator firmware is included: the
 emulator runs only a ROM image the student supplies, stored in their
 browser only. CASIO and fx-991ES are trademarks of CASIO COMPUTER

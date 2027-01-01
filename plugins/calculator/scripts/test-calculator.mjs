@@ -8,29 +8,29 @@
  * return the values asserted below, and the display stabilizer swaps
  * frames directly (no old/new overlap) while holding a rapidly
  * toggling cursor; reads: the calculator surface source carries no
- * focus ring around the body, the body artwork has no grey wedges
- * outside the LCD frame corners, both WASM cores carry their
+ * focus ring around the body, the body is SVG traced identically from the original artwork with
+ * yellow COPY above =, both WASM cores carry their
  * SHA-256 prefix in their filenames, and loading a ROM selects and
  * persists the ROM engine with no accept filter on the file input.
  */
-const CLAIM = "runs: the bundled calculator settings, synthetic firmware inspection, key data, copy extraction and display frame stabilizer for the inputs asserted below; reads: the calculator surface source carries no focus ring around the body, the body artwork has no grey wedges outside the LCD frame corners, is served under a versioned URL so cached old artwork cannot persist, both WASM cores are served under content-hashed filenames matching their SHA-256 so cached old cores cannot persist and loading a ROM selects and persists the ROM engine with no iOS-hostile accept filter on the firmware input, and a body-colour backing hides the frame corners, and the cover reference renders only on the full page with no bundled or hotlinked cover photo";
-import { runNpx } from "./lib/npx.mjs";
+const CLAIM = "runs: the bundled calculator settings, synthetic firmware inspection, key data, copy extraction, plugin copy lookup and display frame stabilizer for the inputs asserted below; reads: the calculator surface source carries no focus ring around the body, the body is SVG traced identically from the original artwork (no embedded raster image) with yellow COPY printed above =, is served under a versioned URL so cached old artwork cannot persist, both WASM cores are served under content-hashed filenames matching their SHA-256 so cached old cores cannot persist and loading a ROM selects and persists the ROM engine with no iOS-hostile accept filter on the firmware input, the cover reference renders only on the full page with no bundled or hotlinked cover photo, and no calculator code, strings, assets or tests remain outside plugins/calculator/ beyond the documented host connection points";
+import { runNpx } from "../../../scripts/lib/npx.mjs";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { PNG } from "pngjs";
 
 const OUT = "out/.calculator.cjs";
 import { mkdirSync, writeFileSync } from "node:fs";
 mkdirSync("out", { recursive: true });
 writeFileSync("out/.calculator-entry.ts",
   "export * from '../plugins/calculator/src/calculator';\n" +
-  "export * from '../plugins/calculator/src/calculator-copy';\n");
+  "export * from '../plugins/calculator/src/calculator-copy';\n" +
+  "export * from '../plugins/calculator/src/strings';\n");
 runNpx([
   "esbuild", "out/.calculator-entry.ts", "--bundle", "--platform=node",
   "--format=cjs", `--outfile=${OUT}`, "--log-level=error",
 ]);
-const C = createRequire(import.meta.url)(`../${OUT}`);
+const C = createRequire(import.meta.url)(`../../../${OUT}`);
 
 const failures = [];
 const eq = (actual, expected, label) => {
@@ -96,7 +96,7 @@ for (const [url, label] of [
     failures.push(`${label} core URL is not content-hashed: ${url}`);
     continue;
   }
-  const path = `public/assets/calculator/${match[1]}`;
+  const path = `plugins/calculator/assets/${match[1]}`;
   if (!existsSync(path)) {
     failures.push(`${label} core file missing at ${path}`);
     continue;
@@ -107,7 +107,7 @@ for (const [url, label] of [
   }
 }
 for (const stale of ["fx991es-cleanroom.wasm", "fx991es-core.wasm"]) {
-  if (existsSync(`public/assets/calculator/${stale}`)) {
+  if (existsSync(`plugins/calculator/assets/${stale}`)) {
     failures.push(`unversioned calculator core ${stale} is back; it would be cached stale for a week`);
   }
 }
@@ -143,34 +143,29 @@ const surface = readFileSync("plugins/calculator/src/surface.tsx", "utf8");
 if (/focused\s*&&\s*"ring-|ring-primary\/50/.test(surface)) {
   failures.push("calculator surface paints a focus ring around the body");
 }
-// The global :focus-visible outline must exempt the calculator
-// surface too: it auto-focuses for keyboard entry and the outline
+// The global :focus-visible outline must not frame the calculator
+// surface: it auto-focuses for keyboard entry and the outline
 // outranked outline-none, painting a blue frame around the body on
-// desktop.
+// desktop. The surface opts out through the host's generic
+// focus-visible:outline-none guard — no calculator-specific rule may
+// live in globals.css (plugin code stays in the plugin folder).
 const globals = readFileSync("src/app/globals.css", "utf8");
 if (!surface.includes("osler-calculator-surface") ||
-    !globals.includes(":not(.osler-calculator-surface)")) {
-  failures.push("global focus outline is not exempted for the calculator surface");
+    !surface.includes("focus-visible:outline-none") ||
+    globals.includes("osler-calculator")) {
+  failures.push("calculator surface does not opt out of the global focus outline generically");
 }
 // Corners clip to the artwork silhouette, and the page carries a
 // floating button that opens the draggable widget.
 if (!surface.includes("overflow-hidden") || !surface.includes('borderRadius: "11.3% / 7.3%"')) {
   failures.push("calculator surface top corners do not match the bottom radius");
 }
-// The LCD black frame is repainted in CSS over the artwork frame so
-// no pale wedge can show outside its rounded corners on device.
-if (!surface.includes('left: "7.6642%"') || !surface.includes('borderRadius: "2.55cqw"')) {
-  failures.push("calculator LCD frame is not repainted over the artwork");
-}
-if (!surface.includes('background: "#20242a"')) {
-  failures.push("calculator LCD frame has no body-colour backing; cached artwork wedges can show through its corners");
-}
 const calcLogic = readFileSync("plugins/calculator/src/calculator.ts", "utf8");
-if (!calcLogic.includes('CALCULATOR_BODY_URL = "/assets/calculator/body-v2.png"')) {
-  failures.push("calculator body artwork URL is not versioned; devices keep the cached old artwork");
+if (!calcLogic.includes('CALCULATOR_BODY_URL = "/assets/calculator/body-v3.svg"')) {
+  failures.push("calculator body is not the versioned SVG; devices keep the cached raster artwork");
 }
-const pluginPage = readFileSync("plugins/_host/plugin-page.tsx", "utf8");
-if (!pluginPage.includes("openCalculatorWidget()") || !pluginPage.includes('t("sciCalc.float")')) {
+const pluginPage = readFileSync("plugins/calculator/src/page.tsx", "utf8");
+if (!pluginPage.includes("openCalculatorWidget()") || !pluginPage.includes('tc("sciCalc.float")')) {
   failures.push("calculator page has no floating button opening the widget");
 }
 // The float button lives in the top-end pill cluster beside copy, in
@@ -188,7 +183,7 @@ if (!pluginPage.includes("pt-14") || !pluginPage.includes("pb-[calc(0.5rem+var(-
 // supplied is never bundled or hotlinked — facts only, own layout.
 const coverReference = readFileSync("plugins/calculator/src/cover-reference.tsx", "utf8");
 const widget = readFileSync("plugins/calculator/src/widget.tsx", "utf8");
-if (!pluginPage.includes("CalculatorCoverReference") || !pluginPage.includes('t("sciCalc.cover")')) {
+if (!pluginPage.includes("CalculatorCoverReference") || !pluginPage.includes('tc("sciCalc.cover")')) {
   failures.push("calculator page has no cover-reference toggle/panel");
 }
 if (widget.includes("CoverReference") || widget.includes("sciCalc.cover")) {
@@ -426,27 +421,73 @@ if (/joyroombd|https?:\/\//.test(coverReference)) {
   }
 }
 
-// Artwork corners: the LCD frame's rounded corners must sit on the
-// body colour, not on the neutral-grey square fill the artwork once
-// carried outside the black frame (grey wedges at all four corners),
-// and the body's own outer corners stay transparent.
+// Body artwork is real vector SVG traced identically from the old PNG:
+// same 548x1041 geometry as the hit areas, no embedded image/external
+// reference, and Osler's SHIFT+= function is printed as yellow COPY
+// above the equals key like the other SHIFT legends.
 {
-  const body = PNG.sync.read(readFileSync("public/assets/calculator/body-v2.png"));
-  eq(body.width, C.CALCULATOR_BODY.width, "body artwork width");
-  eq(body.height, C.CALCULATOR_BODY.height, "body artwork height");
-  let wedges = 0;
-  for (const [x0, x1, y0, y1] of [[42, 63, 44, 65], [485, 505, 44, 65], [42, 63, 227, 248], [485, 505, 227, 248]]) {
-    for (let y = y0; y < y1; y += 1) {
-      for (let x = x0; x < x1; x += 1) {
-        const i = (y * body.width + x) * 4;
-        const [r, g, b, a] = [body.data[i], body.data[i + 1], body.data[i + 2], body.data[i + 3]];
-        if (a > 200 && r === g && g === b && r > 20) wedges += 1;
-      }
+  const body = readFileSync("plugins/calculator/assets/body-v3.svg", "utf8");
+  if (!body.includes(`viewBox="0 0 ${C.CALCULATOR_BODY.width} ${C.CALCULATOR_BODY.height}"`)) {
+    failures.push("calculator SVG viewBox does not match the key hit-area geometry");
+  }
+  if (/<image\b|(?:href|xlink:href)=["']https?:/i.test(body)) {
+    failures.push("calculator SVG embeds or references raster/external artwork");
+  }
+  if (!body.includes('fill="#fff072">COPY</text>') ||
+      !body.includes('<text x="458" y="897"')) {
+    failures.push("yellow COPY is not printed above the equals key");
+  }
+  for (const stale of ["body.png", "body-v2.png"]) {
+    if (existsSync(`plugins/calculator/assets/${stale}`)) {
+      failures.push(`raster calculator body ${stale} is back beside the SVG`);
     }
   }
-  eq(wedges, 0, "no grey wedges outside the LCD frame corners");
-  for (const [x, y] of [[0, 0], [body.width - 1, 0], [0, body.height - 1], [body.width - 1, body.height - 1]]) {
-    eq(body.data[(y * body.width + x) * 4 + 3], 0, `body outer corner ${x},${y} transparent`);
+}
+
+// Plugin-folder boundary (Eyad): ALL calculator code, page shape/UI,
+// assets, crates, strings and tests live in plugins/calculator/; core
+// keeps only universal connection points (host dispatch registry,
+// widget/settings mounts, cache/CSP rules, script entries). Nothing
+// calculator-specific may drift back out.
+{
+  for (const gone of [
+    "crates/fx991es-cleanroom", "crates/fx991es-core",
+    "src/components/osler/calculator.tsx", "src/lib/osler/calc-engine.ts",
+    "scripts/test-calculator.mjs", "scripts/test-calc-engine.mjs",
+  ]) {
+    if (existsSync(gone)) failures.push(`${gone} is back outside plugins/calculator/`);
+  }
+  for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+    if (/"(?:sciCalc|calculator)\./.test(readFileSync(dict, "utf8"))) {
+      failures.push(`${dict} carries calculator strings; they live in plugins/calculator/src/strings.ts`);
+    }
+  }
+  const hostPage = readFileSync("plugins/_host/plugin-page.tsx", "utf8");
+  if (hostPage.includes("calculator/src") || hostPage.includes("CALCULATOR_")) {
+    failures.push("host plugin-page hardcodes the calculator; dispatch goes through first-party-pages registry");
+  }
+  // Consent honesty: the optional ROM alone is 131,072 bytes in
+  // IndexedDB, so a 0-byte quota on the consent screen was false.
+  if (!(manifest.storageQuotaBytes >= 131072)) {
+    failures.push(`manifest storageQuotaBytes ${manifest.storageQuotaBytes} understates the stored ROM`);
+  }
+  // Served assets are a build-time copy of the plugin folder's assets.
+  const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+  for (const chain of ["build", "dev"]) {
+    if (!pkg.scripts[chain].includes("plugins/calculator/scripts/copy-assets.mjs")) {
+      failures.push(`package.json ${chain} does not copy calculator assets from the plugin folder`);
+    }
+  }
+  if (!readFileSync(".gitignore", "utf8").includes("public/assets/calculator/")) {
+    failures.push("public/assets/calculator copy is not gitignored");
+  }
+  // Plugin copy: both languages, interpolation, Arabic bidi isolation.
+  eq(C.calculatorCopy("en", "sciCalc.title"), "Scientific calculator", "en copy");
+  if (!C.calculatorCopy("ar", "sciCalc.title").includes("حاسبة")) failures.push("ar copy missing");
+  const loaded = C.calculatorCopy("ar", "sciCalc.firmwareLoaded", { model: "fx-991ES PLUS C", build: "v5" });
+  if (!loaded.includes("\u2066fx-991ES PLUS C\u2069")) failures.push("ar copy does not bidi-isolate substitutions");
+  if (!C.calculatorCopy("en", "sciCalc.cleanRoomHelp").includes("loaded once")) {
+    failures.push("offline copy overclaims first-load offline use");
   }
 }
 

@@ -14,7 +14,7 @@
 
 import * as React from "react";
 import { Calculator as CalculatorIcon } from "lucide-react";
-import { useI18n } from "@/components/osler/i18n-provider";
+import { useCalculatorCopy } from "@plugins/calculator/src/strings";
 import { Button } from "@/components/ui/button";
 import { haptic } from "@/lib/osler/native";
 import { readLocal, removeLocal, writeLocal } from "@/lib/osler/local";
@@ -353,7 +353,7 @@ export function CalculatorWidget() {
  * is installed and enabled, opens the floating widget.
  */
 export function CalculatorNotesButton({ iconOnly = false }: { iconOnly?: boolean }) {
-  const { t } = useI18n();
+  const t = useCalculatorCopy();
   const install = useCalculatorInstall();
   if (!install) return null;
   if (iconOnly) {

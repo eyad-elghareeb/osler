@@ -1,7 +1,7 @@
 /**
  * Scientific calculator logic for the official `osler.calculator` plugin
  * (Eyad, 2026-12-30): a firmware-accurate fx-991ES PLUS C emulator. The
- * Rust nX-U8/100 core (crates/fx991es-core, GPL-3.0-or-later) ships as
+ * Rust nX-U8/100 core (plugins/calculator/crates/fx991es-core, GPL-3.0-or-later) ships as
  * same-origin WASM and is lazy-loaded only when the calculator first
  * opens. The firmware itself is never bundled and never reaches the
  * server: the student supplies their own .bin in the plugin settings,
@@ -17,6 +17,7 @@
 import { currentCloudUserId } from "@/lib/osler/cloud/session-store";
 
 export const CALCULATOR_PLUGIN_ID = "osler.calculator";
+export const CALCULATOR_PAGE_ID = "osler.calculator.page";
 // Content-hashed filenames (first 12 hex of the file's SHA-256):
 // /assets/* is cached for a day fresh plus a week stale-while-
 // revalidate in _headers, and the service worker serves /assets/*
@@ -32,8 +33,11 @@ export const CALCULATOR_ROM_WASM_URL = "/assets/calculator/fx991es-core-01f6b4ad
 // Versioned filename, same reason as above: a same-URL artwork fix
 // never reached devices that had the old body cached — Eyad kept
 // seeing the pre-fix corner wedges after three deploys. Bump the
-// suffix whenever the artwork changes.
-export const CALCULATOR_BODY_URL = "/assets/calculator/body-v2.png";
+// suffix whenever the artwork changes. The body is SVG traced from the
+// original artwork at identical geometry, so edges and legends
+// stay sharp at page
+// and widget sizes; SHIFT+= is printed as yellow COPY above =.
+export const CALCULATOR_BODY_URL = "/assets/calculator/body-v3.svg";
 
 export type CalculatorCopyFormat = "result" | "expression";
 
