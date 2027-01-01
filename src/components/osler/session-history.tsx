@@ -869,6 +869,24 @@ function SessionRow({
   onDelete: () => void;
 }) {
   const { t, lang } = useI18n();
+  // Two-step delete, as in Notes and the Tracker: one stray tap on the
+  // trash icon beside export used to delete the session with no undo.
+  const [confirmingDelete, setConfirmingDelete] = React.useState(false);
+  const confirmTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  React.useEffect(() => () => {
+    if (confirmTimer.current) clearTimeout(confirmTimer.current);
+  }, []);
+  const requestDelete = () => {
+    if (confirmingDelete) {
+      if (confirmTimer.current) clearTimeout(confirmTimer.current);
+      setConfirmingDelete(false);
+      onDelete();
+      return;
+    }
+    setConfirmingDelete(true);
+    if (confirmTimer.current) clearTimeout(confirmTimer.current);
+    confirmTimer.current = setTimeout(() => setConfirmingDelete(false), 2500);
+  };
   const total = s.totalQuestions;
   const pct = total ? Math.round((s.correctCount / total) * 100) : 0;
   const durationSec = sessionDurationSec(s);
@@ -923,6 +941,7 @@ function SessionRow({
           size="iconSm"
           onClick={onReview}
           title={t("qbank.review.openReview")}
+          aria-label={t("qbank.review.openReview")}
         >
           <Eye className="size-4" />
         </Button>
@@ -932,6 +951,7 @@ function SessionRow({
           onClick={onRetake}
           disabled={s.incorrectCount === 0}
           title={t("qbank.review.retakeWrong")}
+          aria-label={t("qbank.review.retakeWrong")}
         >
           <RotateCcw className="size-4" />
         </Button>
@@ -941,17 +961,21 @@ function SessionRow({
           onClick={onExport}
           disabled={pdfBusy}
           title={t("pdf.exportResults")}
+          aria-label={t("pdf.exportResults")}
         >
           {pdfBusy ? <Loader2 className="size-4 animate-spin" /> : <FileText className="size-4" />}
         </Button>
         <Button
           variant="ghost"
           size="iconSm"
-          onClick={onDelete}
-          className="hover:text-destructive"
-          title={t("qbank.tracker.deleteSession")}
+          onClick={requestDelete}
+          className={confirmingDelete ? "w-auto px-2 text-destructive" : "hover:text-destructive"}
+          title={confirmingDelete ? t("qbank.tracker.confirmDeleteSession") : t("qbank.tracker.deleteSession")}
+          aria-label={confirmingDelete ? t("qbank.tracker.confirmDeleteSession") : t("qbank.tracker.deleteSession")}
         >
-          <Trash2 className="size-4" />
+          {confirmingDelete
+            ? <span className="text-2xs font-semibold">{t("qbank.notes.card.confirmDelete")}</span>
+            : <Trash2 className="size-4" />}
         </Button>
       </div>
     </div>

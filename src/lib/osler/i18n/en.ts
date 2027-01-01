@@ -810,6 +810,7 @@ export const en = {
     "dash.goal.save": "Save Goal",
     "dash.goal.saved": "Goal updated",
     "dash.goal.saveFailed": "Could not save the new goal. Check your device storage and try again.",
+    "dash.goal.invalidRange": "Enter a whole number between {min} and {max}.",
 
     "profile.streak.title": "Consistency & Study Streak",
     "profile.streak.days30": "30 Days",
@@ -1586,6 +1587,7 @@ export const en = {
     "qbank.tracker.noActive": "That in-progress session is no longer available.",
     "qbank.tracker.discardActive": "Discard in-progress session",
     "qbank.tracker.deleteSession": "Delete session",
+    "qbank.tracker.confirmDeleteSession": "Delete this session?",
     "qbank.tracker.viewAllSessions": "View all sessions",
     "qbank.tracker.recentSessionsHint": "Showing the last {n} sessions",
 

@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { readCloudSession, getCloudAccount, updateCloudAccount, changeCloudPassword, requestAccountPasswordReset, requestAddressCode, cloudEmailCodeEnabled, exportCloudAccount, deleteCloudAccount, logoutCloudAccount, cloudEnabled, CloudApiError, type CloudSession, type CloudAccount } from "@/lib/osler/cloud";
 import { getConfig } from "@/lib/osler/config";
-import { dailyGoal } from "@/lib/osler/storage";
+import { dailyGoal, DAILY_GOAL_MIN, DAILY_GOAL_MAX } from "@/lib/osler/storage";
 import { downloadBlob } from "@/lib/osler/download";
 import { FormField, FormNotice } from "@/components/osler/ui-primitives";
 import { toast } from "@/hooks/use-toast";
@@ -31,7 +31,39 @@ export function AccountSettingsSection() {
   // Set when the write was refused. The preset and the custom field both show
   // the target the user picked, so a silent failure would read as "set".
   const [goalSaveFailed, setGoalSaveFailed] = React.useState(false);
+  // The custom field edits a draft string, committed on blur/Enter. Bound
+  // straight to the saved number it could not be cleared to type a new
+  // value: every invalid keystroke snapped back to the old target.
+  const [goalDraft, setGoalDraft] = React.useState<string | null>(null);
+  const [goalInvalid, setGoalInvalid] = React.useState(false);
   const goalDirtyRef = React.useRef(false);
+
+  const commitGoalDraft = async () => {
+    if (goalDraft === null) return;
+    const val = parseInt(goalDraft, 10);
+    setGoalDraft(null);
+    if (Number.isNaN(val) || val < DAILY_GOAL_MIN || val > DAILY_GOAL_MAX) {
+      // Revert to the saved target and say why; never silently keep or
+      // substitute a different goal.
+      setGoalInvalid(true);
+      return;
+    }
+    setGoalInvalid(false);
+    if (val === goalTarget) return;
+    goalDirtyRef.current = true;
+    const previous = goalTarget;
+    setGoalTarget(val);
+    try {
+      await dailyGoal.save({ target: val });
+    } catch {
+      setGoalTarget(previous);
+      setGoalSaveFailed(true);
+      return;
+    }
+    setGoalSaveFailed(false);
+    setGoalSavedMsg(true);
+    setTimeout(() => setGoalSavedMsg(false), 2000);
+  };
 
   React.useEffect(() => {
     const unsub = dailyGoal.subscribe(() => {
@@ -529,6 +561,8 @@ export function AccountSettingsSection() {
                 aria-label={t("dash.goal.questionsLabel", { n: presetVal })}
                 onClick={async () => {
                   const previous = goalTarget;
+                  setGoalDraft(null);
+                  setGoalInvalid(false);
                   setGoalTarget(presetVal);
                   try {
                     await dailyGoal.save({ target: presetVal });
@@ -568,33 +602,34 @@ export function AccountSettingsSection() {
           <input
             id="custom-daily-goal"
             type="number"
-            min="5"
-            max="500"
-            value={goalTarget}
-            onChange={async (e) => {
-              const val = parseInt(e.target.value, 10);
-              if (!isNaN(val) && val >= 5 && val <= 500) {
-                goalDirtyRef.current = true;
-                const previous = goalTarget;
-                setGoalTarget(val);
-                try {
-                  await dailyGoal.save({ target: val });
-                } catch {
-                  setGoalTarget(previous);
-                  setGoalSaveFailed(true);
-                  return;
-                }
-                setGoalSaveFailed(false);
-                setGoalSavedMsg(true);
-                setTimeout(() => setGoalSavedMsg(false), 2000);
+            inputMode="numeric"
+            min={DAILY_GOAL_MIN}
+            max={DAILY_GOAL_MAX}
+            value={goalDraft ?? goalTarget}
+            onChange={(e) => {
+              setGoalDraft(e.target.value);
+              setGoalInvalid(false);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void commitGoalDraft();
               }
             }}
             onBlur={() => {
+              void commitGoalDraft();
               if (goalDirtyRef.current) haptic("success");
               goalDirtyRef.current = false;
             }}
+            aria-invalid={goalInvalid || undefined}
+            aria-describedby={goalInvalid ? "custom-daily-goal-invalid" : undefined}
             className="w-24 h-8 px-2.5 bg-background border border-border rounded-md text-xs font-semibold outline-none focus:border-primary tabular-nums"
           />
+          {goalInvalid && (
+            <span id="custom-daily-goal-invalid" role="alert" className="text-2xs font-medium text-destructive">
+              {t("dash.goal.invalidRange", { min: DAILY_GOAL_MIN, max: DAILY_GOAL_MAX })}
+            </span>
+          )}
         </div>
       </Card>
 
