@@ -1882,6 +1882,52 @@ entry cursor (diff 18), and the garbled entry screen after
 a sole empty trig/paren `=` (not imitated without more
 evidence). This is not a claim of 100% device parity.
 
+## Lane B residuals: STAT/DIST/EQN/INEQ/MATRIX/VECTOR/TABLE (2027-01-01)
+
+Black-box only: same keypresses through the ROM harness and the
+clean room, final LCD dot-diff with a blink/settle scan; no
+firmware code was read and no ROM/oracle is bundled or committed.
+A broad 158-sequence batch across STAT, DIST, EQN, INEQ, MATRIX,
+VECTOR and TABLE settled 147 sequences (131 exact, 2 small
+diffs of at most 20 dots, 14 settled diffs over 20 dots) and
+hit the oracle AC Break screen on 11. After the fixes below
+(including the STAT/DIST menu work that landed in parallel in
+lane C and was reconciled on rebase), a corrected focused
+56-sequence batch measured **39 exact, 9 small, 2 settled diffs,
+6 AC Break, 50 settled**. This is not whole-device parity.
+
+Fixed in this lane: Distr `P(`/`Q(`/`R(` with an empty argument
+evaluates Ans and shows e.g. `P(Ans)`; small-t `Q` uses the true
+CDF with the measured sub-0.01 offset (`Q(0.01)=3.9888×10^-3`,
+`Q(0.001)=3.9838×10^-4`; the empirical offset still leaves
+`Q(0.005)`/`Q(0.02)` one last digit off); DIST result OFF/ON
+wakes on the first parameter prompt with values retained, and
+editor/prompt screens (including a TABLE range prompt waking on
+`f(X)=`) survive OFF/ON; a one-row TABLE settles at once and
+draws the settled grid (`x | f(X)` / `x | f(X) | g(X)` columns,
+row numbers, inverted cursor cell, cursor value bottom-right,
+cursor wrapping through the blank row below the data) instead
+of the text list; MATRIX/VECTOR scalar exact fractions (vector
+dot `23/120`) draw inline with a slash at the bottom right, not
+stacked; a CONST/CONV token chosen from the STAT editor lands
+in the cell input.
+
+Manual corpus gained 13 lane-B cases. WASM rebuilt from the
+rebased source under its content-hashed name (sha256
+69b98742e160…), plugin version 1.2.6.
+
+Residuals (settled, not fixed): LineIO x̄ token entry (77 dots);
+STAT editor constant-token cell entry face (26); TABLE one-row
+grid (22) and two-function grid (26) glyph/position detail;
+matrix/vector fraction grid element (10), vector-dot inline
+fraction (16), Distr empty-argument entry face (9), DIST
+Ins/Del-A submenu (2). Unpinned because the oracle interrupts
+them with AC Break, so no settled screen is claimed: EQN
+solution pages/solves, INEQ solving, general DIST computes,
+multi-row TABLE generation rows/scroll, matrix
+inverse/det/multiply/scalar, vector scalar, and the other
+long computes (integral/sum/derivative) outside this lane.
+
 ## Black-box parity framework rounds 1-3 (2027-01-01)
 
 A repeatable black-box framework now lives in `parity/`:
@@ -1895,17 +1941,17 @@ firmware internals are inspected. CI cannot run the oracle, so
 coverage, unique ids, and `parity/ratchet.json` consistency.
 
 Honest denominator for the shipped WASM in this change, after
-integrating the lane A/C residuals already on `dev`: 392
-sequences total; 65 were interrupted by the oracle AC Break
+integrating the lane A/B/C residuals already on `dev`: 392
+sequences total; 66 were interrupted by the oracle AC Break
 screen and pin no settled frame behaviour, leaving a settled
-denominator of 327. Of those, 284 were exact, 32 differed only
+denominator of 326. Of those, 283 were exact, 32 differed only
 by cursor-blink phase, and 11 settled diffs remained (10 `diff`,
 1 `big`). This is not a claim of 100% whole-device parity:
 unprobed combinations and non-LCD behaviour remain unmeasured.
 
 By round: round 1 residuals, 154 total (83 exact, 10 blink, 59
-AC Break, 2 diff); round 2 mode/topic sweep, 143 total (131
-exact, 6 blink, 4 AC Break, 1 diff, 1 big); round 3 generated
+AC Break, 2 diff); round 2 mode/topic sweep, 143 total (130
+exact, 6 blink, 5 AC Break, 1 diff, 1 big); round 3 generated
 combinations, 95 total (70 exact, 16 blink, 2 AC Break, 7 diff).
 The baseline before this lane's fixes was 391 sequences: 266
 exact, 32 blink, 65 AC Break, 23 diff, 5 big.
@@ -1919,11 +1965,11 @@ an exited x10^ notation binds following input to the whole
 notation and renders its grouping parentheses; log-base argument
 shows the placeholder box; history recall of a non-latest entry
 lights scroll-up instead of Disp; CONST/CONV eats a first digit
-above 4. The frame corpus grew from 857 to 1002 recorded exact
-final frames (145 newly recorded, deduped by key sequence), all
-exact with dot diff 0; the manual corpus is 894/894. WASM was rebuilt from the integrated
-source under its content-hashed name (sha256 011f39f1c0eb...),
-plugin version 1.2.6.
+above 4. The frame corpus grew from 857 to 1001 recorded exact
+final frames (144 newly recorded, deduped by key sequence), all
+exact with dot diff 0; the manual corpus is 907/907. WASM was rebuilt from the integrated
+source under its content-hashed name (sha256 0e7d0fe3591f...),
+plugin version 1.2.7.
 
 Residual settled diffs (11): x10^ template-exit DEL/type/
 operator/negative render and cursor semantics (5 sequences,
@@ -1931,8 +1977,9 @@ operator/negative render and cursor semantics (5 sequences,
 digit/operator/square render size/cursor (3, 18-38 dots, values
 correct); DMS result glyph shapes (18); radian `pi/2` tall
 fraction layout (65); empty-argument `sin =` compute never
-settles in the oracle (458). AC-Break class (65):
+settles in the oracle (458). AC-Break class (66):
 EQN/INEQ solution screens and paging, matrix/vector computes,
 calculus, VERIFY, STAT regression and DIST computes remain
 oracle-unpinned as frames; settled result text is pinned in the
 manual corpus instead. The AC Break screen is never imitated.
+v

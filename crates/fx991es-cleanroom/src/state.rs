@@ -2,7 +2,7 @@ use std::cell::Cell;
 
 use crate::basen::{self, Base};
 use crate::eval::*;
-use crate::ineq_dist::{binomial_cd, binomial_pd, inverse_normal, normal_cd, normal_pd,
+use crate::ineq_dist::{binomial_cd, binomial_pd, inverse_normal, normal_cd, normal_cdf_z, normal_pd,
     poisson_cd, poisson_pd, solve_inequality, Rel};
 use crate::font::{glyph, glyph6, glyph9, glyph_box_digit, glyph_cell, glyph_menu7, glyph_small};
 use crate::mathio::{template_slots, Slot, SlotKind, ALPHA_FRAC, GROUP_CLOSE, GROUP_OPEN, LITERAL_CLOSE};
@@ -989,7 +989,18 @@ impl Calc {
                 while let Some(start) = s.find(marker) {
                     let open = start + marker.len() - 1;
                     let close = matching_paren(&s, open).ok_or("Syntax ERROR")?;
-                    let arg = self.evaluate(&s[open + 1..close])?.re;
+                    // An empty argument is 0 on the device
+                    // (P( = answers 0.5, black-box).
+                    let arg_text = &s[open + 1..close];
+                    let arg = if arg_text.trim().is_empty()
+                        || arg_text.trim() == "Ans"
+                    {
+                        // Empty Distr argument is Ans
+                        // (P( with Ans=1 answers P(1), black-box).
+                        self.ans.re
+                    } else {
+                        self.evaluate(arg_text)?.re
+                    };
                     let cdf = norm_cdf(arg);
                     // Recorded device values carry five significant
                     // digits (P(1)=0.84134, Q(1)=0.34134,
@@ -1003,6 +1014,24 @@ impl Calc {
                     // 0.039827 vs approx 0.039828).
                     let raw = match marker {
                         "P(" => cdf,
+                        // Small-t Q follows the true CDF, not
+                        // the A&S approximation (whose +5e-7
+                        // error shows at Q(0.01)=3.9888e-3,
+                        // Q(0.001)=3.9838e-4, black-box).
+                        "Q(" if arg.abs() < 1.6 => {
+                            let q = (normal_cdf_z(arg) - 0.5).abs();
+                            // Below 0.01 the device sits a
+                            // constant ~5.5e-7 under the true
+                            // area (Q(0.01)=3.9888e-3,
+                            // Q(0.001)=3.9838e-4, Q(0.025)=
+                            // 9.9720e-3; gone by Q(0.028),
+                            // black-box).
+                            if q > 0.0 && q < 0.01 {
+                                (q - 5.56e-7).max(0.0)
+                            } else {
+                                q
+                            }
+                        }
                         "Q(" => (cdf - 0.5).abs(),
                         _ => 1.0 - cdf,
                     };
@@ -2908,6 +2937,16 @@ impl Calc {
     }
 
     fn equals_once(&mut self, approx: bool) {
+        // Distr P(/Q(/R( with an empty argument evaluates
+        // Ans, and the entry line shows P(Ans) (black-box).
+        if self.mode == Mode::Stat {
+            for marker in ["P(", "Q(", "R("] {
+                if self.expr == marker || self.expr == format!("{marker})") {
+                    self.expr = format!("{marker}Ans)");
+                    self.cursor = self.expr.len();
+                }
+            }
+        }
         let text = auto_close(&self.expr);
         let display = auto_close_display(&self.expr);
         if let Some((first, rest)) = split_statements(&text) {
@@ -3149,10 +3188,26 @@ impl Calc {
             // OFF/ON inside DIST returns to the same DIST screen
             // (list editor, parameter prompt, result); elsewhere
             // it lands on a blank expression (black-box).
-            if self.mode == Mode::Dist && matches!(self.screen,
-                Screen::DistListEditor | Screen::Prompt { kind: PromptKind::DistParam, .. }
-                | Screen::List { .. }) {
-                self.shift = false; self.alpha = false; return;
+            if self.mode == Mode::Dist && matches!(self.screen, Screen::List { .. }) {
+                // OFF/ON on a DIST result wakes on the first
+                // parameter prompt (black-box), values retained.
+                self.shift = false; self.alpha = false;
+                self.open_dist_prompt(0);
+                return;
+            }
+            if matches!(self.screen,
+                Screen::DistListEditor | Screen::Prompt { .. }) {
+                // OFF/ON wakes back on the editor/prompt screen
+                // with its data (black-box STAT/EQN/INEQ/MATRIX/
+                // VECTOR/TABLE/DIST); a TABLE range prompt wakes
+                // on f(X)= with the function retained.
+                self.shift = false; self.alpha = false;
+                if matches!(self.screen, Screen::Prompt {
+                    kind: PromptKind::TableStart | PromptKind::TableEnd
+                        | PromptKind::TableStep, .. }) {
+                    self.open_table_func_at(true);
+                }
+                return;
             }
             self.screen = Screen::Expr; self.expr.clear(); self.cursor = 0; self.overwrite = false; self.exited.clear(); self.clear_result(); self.const_conv_first = None; self.editor_input.clear(); self.return_editor = None; self.eqn_input.clear(); self.eqn_armed = false; self.eqn_return_editor = false; self.menu_return = None; self.table_break = 0; self.shift = false; self.alpha = false; self.verify_placeholder = true; return; }
         // hyp opens its menu (1:sinh 2:cosh 3:tanh 4:sinh⁻¹
@@ -3401,6 +3456,26 @@ impl Calc {
                     }
                     // °′″ on the DMS display toggles back to decimal.
                     20 if title.is_empty() => { self.screen = Screen::Expr; }
+                    38 | 55 | 39 | 54 if self.mode == Mode::Table => {
+                        // TABLE grid cursor moves cell to cell
+                        // (black-box settled grid).
+                        let cols = if title.contains("g(X)") { 3 } else { 2 };
+                        let rows = lines.len();
+                        // Cursor rows include the blank row
+                        // below the data and wrap (black-box
+                        // 1-row table down/up).
+                        let pos = self.result_pos.min((rows + 1) * cols - 1);
+                        let (r, c) = (pos / cols, pos % cols);
+                        let (r, c) = match code {
+                            38 => (r, c.saturating_sub(1)),
+                            55 => (r, (c + 1).min(cols - 1)),
+                            39 => (if r == 0 { rows } else { r - 1 }, c),
+                            _ => (if r >= rows { 0 } else { r + 1 }, c),
+                        };
+                        self.result_pos = r * cols + c;
+                        let s = if r < scroll { r } else if r >= scroll + 3 { r - 2 } else { scroll };
+                        self.screen = Screen::List { title, lines, scroll: s };
+                    }
                     39 => { let s = scroll.saturating_sub(1); self.screen = Screen::List { title, lines, scroll: s }; }
                     54 => { let s = (scroll + 1).min(lines.len().saturating_sub(3)); self.screen = Screen::List { title, lines, scroll: s }; }
                     _ => {}
@@ -4382,6 +4457,12 @@ impl Calc {
                 self.screen = Screen::Editor(editor);
                 return;
             }
+            Some(Screen::StatEditor) => {
+                let token = if kind == MenuKind::Const { CONSTANTS[idx].0 } else { CONVERSIONS[idx].0 };
+                self.stat_input.push_str(token);
+                self.screen = Screen::StatEditor;
+                return;
+            }
             Some(Screen::EqnEditor) => {
                 let token = if kind == MenuKind::Const { CONSTANTS[idx].0 } else { CONVERSIONS[idx].0 };
                 let mut input = std::mem::take(&mut self.eqn_input);
@@ -4447,7 +4528,7 @@ impl Calc {
             self.insert(CONVERSIONS[idx].0);
         }
     }
-    fn menu_press(&mut self, kind: MenuKind, _count: usize, code: u32) {
+    fn menu_press(&mut self, kind: MenuKind, count: usize, code: u32) {
         // SHIFT/ALPHA inside a menu arm and eat the next key;
         // the menu stays (black-box MODE S:1, S:MODE S:1).
         if code == 7 { self.shift = !self.shift; self.alpha = false; return; }
@@ -4592,7 +4673,7 @@ impl Calc {
             MenuKind::StatType => (1..=8).contains(&digit),
             MenuKind::StatMenu => (1..=6).contains(&digit),
             MenuKind::StatMenuEditor => (1..=3).contains(&digit),
-            MenuKind::DistStatMenu => digit >= 1 && digit as usize <= _count,
+            MenuKind::DistStatMenu => digit >= 1 && digit as usize <= count,
             MenuKind::StatEdit => (1..=2).contains(&digit),
             MenuKind::StatSum => digit <= if self.stat_kind.is_paired() { 8 } else { 2 },
             MenuKind::StatVar => digit <= if self.stat_kind.is_paired() { 7 } else { 4 },
@@ -6767,12 +6848,15 @@ impl Calc {
                 lines.push(format!("{}  {}", format_value(x, None, None, false, 0), fx));
             }
         }
+        self.result_pos = 0;
         let title = if two { "X  f(X)  g(X)" } else { "TABLE  X  f(X)" };
         self.screen = Screen::List { title: title.into(), lines, scroll: 0 };
         // Generation takes device time: AC Break shows until the
         // host's fx_run ticks accumulate (about two seconds at the
         // host's 1x instruction rate), or AC/◀/▶ cancels to f(X)=.
-        self.table_break = 600_000;
+        // A single row settles at once on the device (black-box:
+        // 1 row shows the table, 2 rows show AC Break).
+        self.table_break = if rows <= 1.0 { 0 } else { 600_000 };
     }
 
     pub fn render(&self) -> [u8; 512] {
@@ -6792,7 +6876,8 @@ impl Calc {
         }
         // Recorded frames: BASE-N and the MODE/SETUP/CLR faces show
         // no angle indicator; STAT/MATRIX/VECTOR show no MathIO one.
-        let bare_face = matches!(self.screen, Screen::Menu { .. } | Screen::Confirm { .. } | Screen::Contrast);
+        let bare_face = matches!(self.screen, Screen::Menu { .. } | Screen::Confirm { .. } | Screen::Contrast)
+            || matches!(&self.screen, Screen::Error(e) if e == "Stat ERROR");
         if self.mode != Mode::BaseN && !bare_face {
             match self.angle { Angle::Deg => screen[7] |= 0x20, Angle::Rad => screen[7] |= 0x02, Angle::Gra => screen[8] |= 0x10 }
             if self.fix.is_some() { screen[8] |= 0x01; }
@@ -6839,7 +6924,7 @@ impl Calc {
             screen[11] |= 0x10;
         }
         // Menu faces carry no mode/angle/MathIO indicators.
-        if matches!(self.screen, Screen::Menu { .. } | Screen::Confirm { .. } | Screen::Contrast) {
+        if bare_face {
             screen[3] &= !0x40;
             screen[4] &= !0x80;
             screen[5] &= !0x42;
@@ -7301,6 +7386,27 @@ impl Calc {
             }
             return screen;
         }
+        // MATRIX/VECTOR scalar exact fraction (dot product, det)
+        // draws inline with a slash at the bottom right, not
+        // stacked (black-box 23/120).
+        if matches!(self.mode, Mode::Matrix | Mode::Vector)
+            && matches!(self.screen, Screen::Expr)
+            && matches!(self.form, ResultForm::Exact)
+            && matches!(self.result, Some(Value::Scalar(_)))
+        {
+            if let Some(exact) = self.result_exact.clone() {
+                if exact.contains('/')
+                    && !exact.contains(['\u{221a}', '\u{3c0}', ' '])
+                    && crate::mathio::try_render(
+                        &mut screen, &self.expr, None, &[], None)
+                {
+                    let x0 = 97usize
+                        .saturating_sub(6 * exact.chars().count()).max(1);
+                    draw_text9(&mut screen, x0, 23, &exact);
+                    return screen;
+                }
+            }
+        }
         // MathIO: stacked fraction/root/power templates on the Expr
         // screen. LineIO, menus, prompts and anything too tall for the
         // LCD keep the flat text rendering below.
@@ -7355,7 +7461,11 @@ impl Calc {
                     self.ans.re as i32 as u32, self.base_kind()), false))
             } else {
                 stat_ans.or_else(|| self.result.as_ref().map(|_| {
+                    // MATRIX/VECTOR scalar results (dot product,
+                    // det) show an exact fraction inline with a
+                    // slash, not stacked (black-box 23/120).
                     let exact = matches!(self.form, ResultForm::Exact | ResultForm::Recurring)
+                        && !matches!(self.mode, Mode::Matrix | Mode::Vector)
                         && matches!(self.result, Some(Value::Scalar(_)))
                         && self.result_exact.is_some() && self.fact_text.is_none()
                         && self.pol_text.is_none();
@@ -7655,6 +7765,65 @@ impl Calc {
                 _ => false,
             };
             if rendered {
+                return screen;
+            }
+        }
+        if self.mode == Mode::Table && self.table_break == 0 {
+            if let Screen::List { title, lines, scroll } = &self.screen {
+                // Settled TABLE is a grid like the STAT editor
+                // (black-box 1-row generation): x | f(X) (| g(X))
+                // columns, row numbers, inverted cursor cell,
+                // its value bottom-right.
+                let two = title.contains("g(X)");
+                let cols = if two { 3 } else { 2 };
+                for i in 0..=cols {
+                    let x = 10 + 28 * i;
+                    for y in 1..=24 { set_dot(&mut screen, x, y); }
+                }
+                draw_editor_label(&mut screen, 21, 2, "x");
+                draw_editor_label(&mut screen, 45, 2, "f(X)");
+                if two { draw_editor_label(&mut screen, 73, 2, "g(X)"); }
+                let cells: Vec<Vec<String>> = lines.iter()
+                    .map(|l| l.split("  ").map(|c| c.to_string()).collect())
+                    .collect();
+                let pos = self.result_pos
+                    .min(((lines.len() + 1) * cols).saturating_sub(1));
+                let (crow, ccol) = (pos / cols, pos % cols);
+                let scroll = if crow < *scroll { crow } else if crow >= *scroll + 3 { crow - 2 } else { *scroll };
+                for r in 0..3 {
+                    let row = scroll + r;
+                    if row >= lines.len() { continue; }
+                    let y = 8 + 6 * r;
+                    draw_editor_text(&mut screen, 8, y, &(row + 1).to_string(), false);
+                    for c in 0..cols {
+                        if let Some(text) = cells[row].get(c) {
+                            let text = fit_editor_cell(text, 6, false);
+                            let text = text.trim_start();
+                            if !text.is_empty() {
+                                draw_editor_text(&mut screen, 35 + 28 * c, y, text, false);
+                            }
+                        }
+                    }
+                }
+                if crow >= scroll && crow < scroll + 3 {
+                    let r = crow - scroll;
+                    for y in 7 + 6 * r..=12 + 6 * r {
+                        for x in 12 + 28 * ccol..=35 + 28 * ccol {
+                            set_dot(&mut screen, x, y);
+                        }
+                    }
+                    if let Some(text) = cells.get(crow).and_then(|r| r.get(ccol)) {
+                        let text = fit_editor_cell(text, 6, false);
+                        let text = text.trim_start();
+                        if !text.is_empty() {
+                            draw_editor_text(&mut screen, 35 + 28 * ccol, 8 + 6 * r, text, true);
+                        }
+                    }
+                }
+                if let Some(value) = cells.get(crow).and_then(|r| r.get(ccol)) {
+                    let x0 = 97usize.saturating_sub(6 * value.chars().count()).max(1);
+                    draw_text(&mut screen, x0, 25, value);
+                }
                 return screen;
             }
         }
@@ -9170,6 +9339,17 @@ fn glyph_editor(c: char) -> [u8; 5] {
         '\u{E051}' => [3, 0, 7, 5, 7],
         'n' => [0, 6, 5, 5, 5],
         's' => [3, 4, 2, 1, 6],
+        // FREQ header letters, measured from the ROM editor.
+        'F' => [7, 4, 7, 4, 4],
+        'R' => [6, 5, 6, 5, 5],
+        'E' => [7, 4, 7, 4, 7],
+        'Q' => [7, 5, 5, 6, 3],
+        // TABLE grid headers f(X) / g(X), measured.
+        'f' => [7, 4, 7, 4, 4],
+        'g' => [6, 4, 5, 5, 6],
+        '(' => [1, 2, 2, 2, 1],
+        ')' => [4, 2, 2, 2, 4],
+        'X' => [5, 5, 2, 5, 5],
         _ => glyph_small(c),
     }
 }
@@ -11226,12 +11406,14 @@ mod mode_editor_parity_tests {
         c.run_ticks(600_000);
         assert_eq!(lines(&c), ["TABLE  X  f(X)", "1  1", "2  2", "3  3"]);
         assert_eq!(c.result_text(), "1  1\n2  2\n3  3\n4  4\n5  5");
-        // ▼ scrolls one row at a time and stops at the last full
-        // page instead of scrolling rows off into blank lines.
-        press(&mut c, &[54, 54, 54, 54, 54]);
+        // ▼ moves the grid cursor one row at a time; the window
+        // follows it to the last full page, then the blank row
+        // below the data.
+        press(&mut c, &[54, 54, 54, 54]);
         assert_eq!(lines(&c), ["TABLE  X  f(X)", "3  3", "4  4", "5  5"]);
         press(&mut c, &[39, 39, 39]);
-        assert_eq!(lines(&c), ["TABLE  X  f(X)", "1  1", "2  2", "3  3"]);
+        // Cursor is on row 2; the grid window follows it.
+        assert_eq!(lines(&c), ["TABLE  X  f(X)", "2  2", "3  3", "4  4"]);
         // AC returns to the retained f(X)= prompt.
         press(&mut c, &[66]);
         assert_eq!(lines(&c), ["f(X)=", "X■"]);
