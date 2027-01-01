@@ -19,14 +19,14 @@ test("an unset secret refuses the send, whatever the caller presents", async () 
   const logged: string[] = [];
   const refused = relayAuthFailure(send({ authorization: "Bearer undefined" }), {}, (m) => logged.push(m));
   assert.ok(refused, "a relay with no token must not accept anything");
-  assert.equal(refused.status, 500);
+  assert.equal(refused.status, 503);
   assert.deepEqual(await refused.json(), { error: "Relay is not configured" });
   assert.match(logged.join(" "), /EMAIL_TOKEN is not configured/);
 });
 
 test("a whitespace-only secret counts as unset", () => {
   const refused = relayAuthFailure(send({ authorization: "Bearer   " }), { EMAIL_TOKEN: "   " }, () => {});
-  assert.equal(refused?.status, 500);
+  assert.equal(refused?.status, 503);
 });
 
 test("a wrong bearer is 401", async () => {
@@ -36,7 +36,7 @@ test("a wrong bearer is 401", async () => {
   assert.deepEqual(await refused.json(), { error: "Unauthorized" });
 });
 
-test("no Authorization header at all is 401, not 500", () => {
+test("no Authorization header at all is 401, not 503", () => {
   const refused = relayAuthFailure(send(), { EMAIL_TOKEN: "s3cret-s3cret-s3cret" }, () => {});
   assert.equal(refused?.status, 401);
 });
@@ -65,5 +65,5 @@ test("tokenMatches compares the whole string", () => {
 
 test("a token shorter than 16 characters counts as unconfigured", () => {
   const refused = relayAuthFailure(send({ authorization: "Bearer short" }), { EMAIL_TOKEN: "short" }, () => {});
-  assert.equal(refused?.status, 500);
+  assert.equal(refused?.status, 503);
 });

@@ -272,7 +272,7 @@ async function handleSend(request: Request, env: Env, deployedHostname: string):
   const authFailure = relayAuthFailure(request, env);
   if (authFailure) return authFailure;
   if (!cleanAddress(env.GMAIL_USER)) {
-    return Response.json({ error: "Relay is not configured" }, { status: 500 });
+    return Response.json({ error: "Relay is not configured" }, { status: 503 });
   }
 
   const payload = (await readJson(request)) as
@@ -311,7 +311,7 @@ async function handleSend(request: Request, env: Env, deployedHostname: string):
 
   const oauth = gmailOAuthState(env);
   if (oauth === "partial") {
-    return Response.json({ error: "Gmail OAuth is partially configured" }, { status: 500 });
+    return Response.json({ error: "Gmail OAuth is partially configured" }, { status: 503 });
   }
   let conn: SmtpConn | null = null;
   try {
@@ -421,11 +421,11 @@ async function handleBatch(request: Request, env: Env, deployedHostname: string)
   const authFailure = relayAuthFailure(request, env);
   if (authFailure) return authFailure;
   if (!cleanAddress(env.GMAIL_USER)) {
-    return Response.json({ error: "Relay is not configured" }, { status: 500 });
+    return Response.json({ error: "Relay is not configured" }, { status: 503 });
   }
 
   if (gmailOAuthState(env) === "partial") {
-    return Response.json({ error: "Gmail OAuth is partially configured" }, { status: 500 });
+    return Response.json({ error: "Gmail OAuth is partially configured" }, { status: 503 });
   }
   const payload = (await readJson(request)) as { messages?: unknown } | null;
   if (!payload || typeof payload !== "object") {
@@ -550,10 +550,10 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     // and spam target) — and "ok" must mean the relay can actually send,
     // not merely that the worker is up.
     const oauth = gmailOAuthState(env);
-    const mode = oauth === "oauth" ? "oauth" : oauth === "partial" ? "partial" : env.GMAIL_APP_PASSWORD ? "smtp" : "unconfigured";
     const configured = Boolean(cleanAddress(env.GMAIL_USER) && (oauth === "oauth" || (oauth === null && env.GMAIL_APP_PASSWORD)) && (env.EMAIL_TOKEN ?? "").trim().length >= 16);
-    // Mode only — never the address or which secret is missing.
-    return Response.json({ ok: configured, mode }, { status: configured ? 200 : 503 });
+    // Ok only — never the address, the connection mode, or which secret
+    // is missing: an unauthenticated caller learns nothing to aim at.
+    return Response.json({ ok: configured }, { status: configured ? 200 : 503 });
   }
   if (request.method === "POST" && url.pathname === "/send") {
     return handleSend(request, env, url.hostname);

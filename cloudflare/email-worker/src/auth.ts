@@ -12,7 +12,7 @@
 // `"Bearer " + env.EMAIL_TOKEN`, so an instance with EMAIL_TOKEN unset compared
 // the caller's header against the literal string "Bearer undefined". Anyone who
 // guessed that string had an unauthenticated relay. A missing secret is a
-// misconfigured instance, not a caller error, so it answers 500 and never
+// misconfigured instance, not a caller error, so it answers 503 and never
 // authenticates.
 // ---------------------------------------------------------------------------
 
@@ -45,7 +45,7 @@ export function relayAuthFailure(
   // than 16 characters rather than relay on a password someone chose.
   if (secret.length < 16) {
     log("email relay: EMAIL_TOKEN is not configured (or shorter than 16 characters) — refusing to send");
-    return Response.json({ error: "Relay is not configured" }, { status: 500 });
+    return Response.json({ error: "Relay is not configured" }, { status: 503 });
   }
   const auth = request.headers.get("authorization") ?? "";
   if (!tokenMatches(auth, `Bearer ${secret}`)) {

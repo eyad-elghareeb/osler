@@ -75,8 +75,8 @@ npx wrangler deploy
 
 ```bash
 curl https://osler-email.<account>.workers.dev/health
-# → {"ok":true,"mode":"oauth"}   (mode "smtp" for the App Password path;
-#    503 {"ok":false,"mode":…} until GMAIL_USER, one full connection method,
+# → {"ok":true}
+#    (503 {"ok":false} until GMAIL_USER, one full connection method,
 #    and a 16+ char EMAIL_TOKEN are set)
 ```
 
@@ -210,7 +210,7 @@ Then in the app: request a password reset for an existing account — the brande
 
 | Route | Auth | Purpose |
 | --- | --- | --- |
-| `GET /health` | none | Liveness + configured check (`{"ok":true,"mode":"oauth"|"smtp"}`, or 503 until Gmail credentials and a 16+ char token are set). Never returns the sender address. |
+| `GET /health` | none | Liveness + configured check (`{"ok":true}`, or 503 `{"ok":false}` until Gmail credentials and a 16+ char token are set). Never returns the sender address or connection mode. |
 | `POST /send` | `Bearer EMAIL_TOKEN` | `{ to, subject, text, html? }` → `{ sent: true }` |
 | `POST /batch` | `Bearer EMAIL_TOKEN` | `{ messages: [{to, subject, text, html?}] }` (max 50) → `{ sent, total, results: [{to, sent, error?}] }` — up to 50 messages over ONE SMTP session (one socket, one AUTH). Built for the main worker's exam-release fan-out: one batch call = one subrequest instead of 50. A message that fails mid-session is RSET; if the session is wedged it is transparently replaced before the next message. Messages are paced ~1s apart; per-recipient, hourly-batch and daily rate limits still apply, the per-minute global cap does not (a release is a legitimate fan-out, spread out rather than burst). |
 
