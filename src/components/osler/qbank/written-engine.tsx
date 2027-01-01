@@ -246,6 +246,7 @@ export function PhotoThumbnails({
               aria-label={t("qbank.written.viewPhoto")}
             >
               <img src={src} alt="" className="size-full object-cover" decoding="async" loading="lazy" />
+              {/* hover-reveal-ok: decorative overlay on an always-visible control, not an action */}
               <span className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 bg-foreground/20 transition-opacity">
                 <Expand className="size-4 text-background" />
               </span>

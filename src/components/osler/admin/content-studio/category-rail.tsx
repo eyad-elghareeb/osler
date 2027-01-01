@@ -229,7 +229,7 @@ function ShortcutGroup({
                 <span className="block truncate text-xs leading-tight text-muted-foreground/70">{item.type}</span>
               </span>
             </button>
-            <span className="flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+            <span className="osler-hover-reveal flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
               {trailing(item)}
             </span>
           </div>
@@ -257,7 +257,7 @@ function ShortcutIconButton({
         haptic("selection");
         onClick();
       }}
-      className="rounded-xs p-1 text-muted-foreground transition-colors hover:bg-muted active:bg-muted/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className="osler-hover-reveal--tap flex items-center justify-center rounded-xs p-1 text-muted-foreground transition-colors hover:bg-muted active:bg-muted/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
       {children}
     </button>
@@ -315,7 +315,7 @@ function PinnedFoldersGroup({
                 </span>
               </button>
               {onUnpinFolder && (
-                <span className="flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                <span className="osler-hover-reveal flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
                   <ShortcutIconButton
                     label={t("admin.studio.unpinFolder")}
                     onClick={() => onUnpinFolder(folder)}

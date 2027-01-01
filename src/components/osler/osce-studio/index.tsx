@@ -1522,6 +1522,7 @@ function OsceStudioInner({
           // their own dir="auto" below.
           className="w-full h-full text-start group relative overflow-hidden bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform,width] duration-200 active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 flex flex-col"
         >
+          {/* hover-reveal-ok: decorative overlay on an always-visible control, not an action */}
           <div className="absolute top-0 start-0 end-0 h-0.5 bg-gradient-to-r from-primary/60 to-primary/20 opacity-0 group-hover:opacity-100 transition-opacity" />
           <div className="flex items-start justify-between gap-3 mb-3">
             <div className="size-9 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">

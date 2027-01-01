@@ -114,11 +114,13 @@ for (const [label, file, needles] of [
 }
 
 // Dialog/sheet close buttons are icon-only; at the 16px icon size they fall
-// under the 24px minimum target. The hit area is size-6, icon unchanged.
+// under any minimum target, and the old 24px box was still the smallest
+// target in the app. The hit area is size-9 (36px, the default icon-button
+// size), icon unchanged, offsets pulled in so the icon does not move.
 for (const file of ["src/components/ui/dialog.tsx", "src/components/ui/sheet.tsx"]) {
   const src = readFileSync(join(ROOT, file), "utf8");
-  if (!/absolute top-3 end-3 flex size-6 items-center justify-center/.test(src)) {
-    failures.push(`${file} close button must keep a 24px hit area (size-6)`);
+  if (!/absolute top-1\.5 end-1\.5 flex size-9 items-center justify-center/.test(src)) {
+    failures.push(`${file} close button must keep a 36px hit area (size-9)`);
   }
 }
 
