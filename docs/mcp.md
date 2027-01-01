@@ -814,7 +814,10 @@ caller's batches/semesters; out-of-scope rows answer not found.
   requires typing that host, enforced server-side; the full-admin tier
   is never preselected from the client's scope request; and the
   first-time warning is bound to the `client_id`, so registering a
-  familiar client name cannot inherit another client's history.
+  familiar client name cannot inherit another client's history; and
+  the name/first-time display itself is fetched from the worker's
+  authenticated consent-info endpoint, never from consent-page query
+  params a hand-built link could spoof (`first_time=0`).
 - Non-POST requests are rejected before any token lookup, so scans/bots
   hitting this public path don't cost a D1 round-trip.
 - Rate limiting is layered: requests first pass through the worker's shared

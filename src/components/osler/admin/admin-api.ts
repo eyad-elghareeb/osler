@@ -2191,6 +2191,23 @@ export async function getMcpEndpoint(): Promise<string> {
  *  admin's own session; the worker validates the client + redirect_uri and
  *  mints a single-use authorization code for the connecting MCP client. */
 export const mcpOAuth = {
+  /** Authoritative consent display (registered client name, first-time
+   *  for this client_id) from the worker — never from consent-page
+   *  query params, which a hand-built link can spoof. */
+  consentInfo: (params: {
+    clientId: string;
+    redirectUri: string;
+    codeChallenge: string;
+    codeChallengeMethod: string;
+    scope: string;
+  }) =>
+    req<{ client_name: string; first_time: boolean }>("/v1/mcp/oauth/consent-info", "POST", {
+      client_id: params.clientId,
+      redirect_uri: params.redirectUri,
+      code_challenge: params.codeChallenge,
+      code_challenge_method: params.codeChallengeMethod,
+      ...(params.scope ? { scope: params.scope } : {}),
+    }),
   authorize: (params: {
     clientId: string;
     redirectUri: string;

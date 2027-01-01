@@ -72,6 +72,34 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
   // Typed host confirmation (see needsTypedHost below) — declared with the
   // other hooks so the early returns below cannot reorder them.
   const [typedHost, setTypedHost] = React.useState("");
+  // Authoritative consent display from the worker (registered client
+  // name, first-time for this client_id). Never the client_name /
+  // first_time query params: a hand-built link straight to this page
+  // could set first_time=0 and a familiar name over an
+  // attacker-registered client. No consent renders until this lands;
+  // a failed fetch fails closed into the error card.
+  const [consentInfo, setConsentInfo] = React.useState<{ clientName: string; firstTime: boolean } | null>(null);
+  const [consentError, setConsentError] = React.useState<AuthzError | null>(null);
+  const signedIn = role !== undefined && role !== null;
+  React.useEffect(() => {
+    if (!signedIn || !clientId || !redirectUri || !codeChallenge) return;
+    let cancelled = false;
+    mcpOAuth.consentInfo({
+      clientId,
+      redirectUri,
+      codeChallenge,
+      codeChallengeMethod: params.get("code_challenge_method") ?? "S256",
+      scope: requestedScope,
+    }).then((info) => {
+      if (!cancelled) setConsentInfo({ clientName: info.client_name, firstTime: info.first_time });
+    }).catch((e: unknown) => {
+      if (!cancelled) setConsentError((e as { status?: number })?.status === 400 ? "invalid_request" : "server_error");
+    });
+    return () => { cancelled = true; };
+    // params identity changes per render; the request fields above are
+    // the inputs that matter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signedIn, clientId, redirectUri, codeChallenge, requestedScope]);
 
   // Only `admin` approvers may grant the unrestricted tier — content_admin
   // approvers are capped at content authoring; student accounts at student
@@ -106,8 +134,8 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
 
   const state = params.get("state") ?? "";
   const codeChallengeMethod = params.get("code_challenge_method") ?? "S256";
-  const clientName = params.get("client_name") || clientId;
-  const oauthError = params.get("error") as AuthzError | null;
+  const clientName = consentInfo?.clientName ?? clientId;
+  const oauthError = consentError;
   // The host the token will be delivered to, derived from the
   // redirect URI itself — never the redirect_host/own_host params,
   // which a direct link to this page can spoof ("claude.ai, this
@@ -115,9 +143,9 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
   // suppressed). Own-host compares against this page's own host.
   const redirectHost = consentRedirectHost(redirectUri);
   const ownHost = consentOwnHost(redirectUri, typeof window !== "undefined" ? window.location.host : "");
-  // Absent reads as first-time (the louder state): the worker always
-  // sends it on the real flow, so a missing flag is a hand-built link.
-  const firstTime = params.get("first_time") !== "0";
+  // From the worker's consent-info answer only (see above); until it
+  // lands the loading card below stands in for the consent form.
+  const firstTime = consentInfo?.firstTime ?? true;
   const needsTypedHost = needsTypedHostConfirmation(grantScope, ownHost);
   const typedHostOk = !needsTypedHost || typedHost.trim().toLowerCase() === redirectHost.toLowerCase();
 
@@ -187,6 +215,15 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
         <Button variant="outline" onClick={exitToSettings} className="mt-5">
           {t(isStaff ? "mcp.auth.openSettings" : "mcp.auth.openAgentSettings")}
         </Button>
+      </CenteredCard>
+    );
+  }
+
+  // ── Authoritative display still loading ───────────────────────────────────
+  if (!consentInfo) {
+    return (
+      <CenteredCard icon={Bot}>
+        <LoadingState />
       </CenteredCard>
     );
   }

@@ -170,7 +170,7 @@ import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, loginCodeEm
 import { LOGIN_CODE_TTL_MS, addressProofRefusal, issueLoginCode, normalizeLoginCode, releaseLoginCode, spendLoginCode } from "./login-codes";
 import { availableGoogleUsername, googleAccountExists, markEmailVerified, readEmailVerifyToken, readHandoffUser, spendOauthState, updateAccountProfile } from "./auth-lookups";
 import { AccountDeletionRefused, deletionGuardSql, handleMcpRequest, insertUnlessDeleting, listApiTokens, mintApiToken, parseTokenExpiresInDays, revokeApiToken, revokeApiTokens, revokePendingCredentials, touchToken, verifyApiToken, type McpHost } from "./mcp";
-import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
+import { handleAuthorizeGet, handleAuthorizePost, handleConsentInfo, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { handleMcpUploadRequest } from "./mcp/upload-route";
 import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_TTL_MS, MAX_REALTIME_POKE_FANOUT } from "./realtime-hub";
 import { asTicketSource } from "./support-ticket-sources";
@@ -3873,6 +3873,7 @@ export default {
             ? handleAuthorizeGet(request, env, origin, ip, oauthHost)
             : handleAuthorizePost(request, env, origin, ip, oauthHost);
         }
+        if (url.pathname === "/v1/mcp/oauth/consent-info" && request.method === "POST") return handleConsentInfo(request, env, origin, ip, oauthHost);
         if (url.pathname === "/v1/mcp/oauth/token") return handleToken(request, env, origin, ip, oauthHost);
         return json({ error: "Not found" }, 404, origin, log);
       }

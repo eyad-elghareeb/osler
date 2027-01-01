@@ -13,6 +13,7 @@
  *   GET  /.well-known/oauth-authorization-server RFC 8414 server metadata
  *   POST /v1/mcp/oauth/register                  RFC 7591 dynamic registration
  *   GET  /v1/mcp/oauth/authorize                 validates params → consent page
+ *   POST /v1/mcp/oauth/consent-info              web session → authoritative consent display
  *   POST /v1/mcp/oauth/authorize                 web session approves → mint code
  *   POST /v1/mcp/oauth/token                     code + PKCE → api_tokens bearer
  *
@@ -426,12 +427,14 @@ export async function handleAuthorizeGet(request: Request, env: McpOAuthEnv, ori
   const consentBase = (env.ALLOWED_ORIGIN || "").replace(/\/$/, "");
   if (!consentBase) return oauthError(503, "server_error", "ALLOWED_ORIGIN is not configured", origin);
 
-  const check = await validateAuthorize(env, params, resourceUrl(request));
-  // Rebuild the consent URL from validated fields only: passing the
-  // raw query through let a hand-built authorize link carry spoofed
-  // display params (client_name/redirect_host/own_host/first_time)
-  // beside the real ones. The page derives host/own-host itself
-  // now, and nothing unvalidated rides along either way.
+  // Send NO display state with the redirect: client_name,
+  // first_time and error were query params the page rendered, and a
+  // hand-built link straight to the consent page (skipping this GET)
+  // could set first_time=0 and a familiar client_name over an
+  // attacker-registered client — the not-first-time reassurance this
+  // flow binds to client_id, spoofed by URL. The page now fetches
+  // the authoritative display from POST /consent-info with the
+  // approver's session, and derives the host from redirect_uri.
   const next = new URLSearchParams();
   for (const [key, value] of [
     ["client_id", params.clientId], ["redirect_uri", params.redirectUri],
@@ -442,34 +445,56 @@ export async function handleAuthorizeGet(request: Request, env: McpOAuthEnv, ori
   ] as const) {
     if (value) next.set(key, value);
   }
-  if ("error" in check) {
-    next.set("error", check.error);
-    next.set("error_description", check.description.slice(0, 200));
-  } else {
-    next.set("client_name", check.client_name);
-    // Host only (no path/query): the page renders it as the decision, and a
-    // long URI would just push it out of view.
-    next.set("redirect_host", redirectHostOf(params.redirectUri));
-    next.set("own_host", isOwnRedirectHost(env, params.redirectUri) ? "1" : "0");
-    try {
-      // "Has this app been authorized on this instance before?" is
-      // bound to the client_id — the one identity registration
-      // cannot spoof. Keying it on the client NAME let an attacker
-      // register as "Claude" and inherit the real Claude's
-      // not-first-time reassurance. A used code for this client is
-      // the evidence; the per-client expired-code cleanup may
-      // eventually erase it, which only makes the warning louder.
-      const seen = await env.DB.prepare(
-        "SELECT 1 AS ok FROM mcp_oauth_codes WHERE client_id = ? AND used_at IS NOT NULL LIMIT 1",
-      ).bind(params.clientId).first<any>();
-      next.set("first_time", seen ? "0" : "1");
-    } catch {
-      // A failed lookup must not block consent; treat it as first-time (the
-      // louder state) rather than silently reassuring the approver.
-      next.set("first_time", "1");
-    }
-  }
   return Response.redirect(`${consentBase}/mcp-authorize?${next.toString()}`, 302);
+}
+
+/** "Has this app been authorized on this instance before?" — bound to
+ *  the client_id, the one identity registration cannot spoof. Keying
+ *  it on the client NAME let an attacker register as "Claude" and
+ *  inherit the real Claude's not-first-time reassurance. A used code
+ *  for this client is the evidence; the per-client expired-code
+ *  cleanup may eventually erase it, which only makes the warning
+ *  louder. A failed lookup reads as first-time (the louder state)
+ *  rather than silently reassuring the approver. */
+async function clientAuthorizedBefore(env: McpOAuthEnv, clientId: string): Promise<boolean> {
+  try {
+    const seen = await env.DB.prepare(
+      "SELECT 1 AS ok FROM mcp_oauth_codes WHERE client_id = ? AND used_at IS NOT NULL LIMIT 1",
+    ).bind(clientId).first<any>();
+    return !!seen;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * POST /v1/mcp/oauth/consent-info — the consent page asks, with the
+ * approver's web session, what it may truthfully display: the
+ * registered client name and whether this client_id has ever been
+ * authorized here. These used to ride the authorize redirect as
+ * query params, which a hand-built link straight to the consent
+ * page could spoof (first_time=0, a familiar client_name) over an
+ * attacker-registered client. Display state the approver decides
+ * on now comes only from this authenticated answer; the page
+ * renders no consent until it lands, and fails closed without it.
+ */
+export async function handleConsentInfo(request: Request, env: McpOAuthEnv, origin: string, ip: string, host: McpOAuthHost): Promise<Response> {
+  if (!host.rateLimit(ip, "mcp:authorize")) return oauthError(429, "rate_limited", "Too many attempts", origin);
+  const session = await host.requireWebSession(request);
+  if (!session) return oauthError(401, "access_denied", "Sign in to the Osler site first", origin);
+
+  const read = await readBody(request);
+  if ("refusal" in read) return oauthError(read.refusal.status, "invalid_request", read.refusal.message, origin);
+  if ("ambiguous" in read) {
+    return oauthError(400, "invalid_request", `${ambiguousName(read.ambiguous)} must appear once, with one value, in its exact spelling`, origin);
+  }
+  const params = paramsFromSearch(read.params);
+  const check = await validateAuthorize(env, params, resourceUrl(request));
+  if ("error" in check) return oauthError(400, check.error, check.description, origin);
+  return oauthJson({
+    client_name: check.client_name,
+    first_time: !(await clientAuthorizedBefore(env, params.clientId)),
+  }, 200, origin);
 }
 
 /**
