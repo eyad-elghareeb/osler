@@ -56,17 +56,28 @@ export function normalizeState(
 ): ReviewState {
   if (!record) return newState(config);
 
-  const reviewCount = Math.max(0, record.reviewCount ?? 0);
-  const correctCount = Math.max(0, record.correctCount ?? 0);
+  // Every numeric field is read through a finite guard, not just ease:
+  // Math.max(0, NaN) is NaN, so a corrupt or imported record (negative or
+  // non-finite counters) used to schedule a NaN due date — a card that is
+  // due in the session builder and never due on the deck tile. Counters
+  // floor to whole numbers; the interval caps at the configured ceiling
+  // the scheduler would apply to its outcome anyway.
+  const count = (value: number | undefined, fallback: number): number =>
+    Number.isFinite(value) ? Math.max(0, Math.floor(value as number)) : fallback;
+  const reviewCount = count(record.reviewCount, 0);
+  const correctCount = count(record.correctCount, 0);
   const ease = Number.isFinite(record.ease) && record.ease > 0 ? record.ease : config.startingEase;
+  const interval = Number.isFinite(record.interval)
+    ? Math.min(config.maxIntervalDays, Math.max(0, record.interval))
+    : 0;
 
   return {
     ease: Math.min(config.maxEase, Math.max(config.minEase, ease)),
-    interval: Math.max(0, record.interval ?? 0),
+    interval,
     reviewCount,
     correctCount,
-    reps: record.reps ?? reviewCount,
-    lapses: record.lapses ?? Math.max(0, reviewCount - correctCount),
-    relearnStep: Math.max(0, record.relearnStep ?? 0),
+    reps: count(record.reps, reviewCount),
+    lapses: count(record.lapses, Math.max(0, reviewCount - correctCount)),
+    relearnStep: Number.isFinite(record.relearnStep) ? Math.max(0, record.relearnStep as number) : 0,
   };
 }

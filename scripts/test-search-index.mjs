@@ -180,6 +180,9 @@ eq(app.queryVariants("infections"), ["infections", "infection"], "a plural query
 eq(app.queryVariants("diabetes"), ["diabetes"], "a non-plural -s ending is left alone");
 eq(app.queryVariants("صدر"), ["صدر", "وصدر", "فصدر"], "a bare Arabic token also searches its clitic forms");
 eq(app.indexText("وصدر infections"), "وصدر infections", "the indexed forms do not widen, so no refresh rewrites the index");
+eq(app.queryVariants("وصدر"), ["وصدر", "صدر"], "a clitic-carrying query also searches the bare form");
+eq(app.queryVariants("فصدر"), ["فصدر", "صدر"], "the ف clitic strips on the query side too");
+eq(app.queryVariants("وجه"), ["وجه"], "a short و word is not stripped into a two-letter remainder");
 eq(app.closestTerms("potasium", ["potassium", "sodium"], 3), ["potassium"], "a misspelling finds its nearest real term");
 
 /* ── 3. the failure path ───────────────────────────────────────────── */
