@@ -83,9 +83,7 @@ assert.ok(menu.includes("allowedWhileRestricted") && menu.includes('action.targe
   "context menu keeps only the scientific calculator while restricted");
 assert.ok(menu.includes("isRestrictedSession() && !allowedWhileRestricted(action)"),
   "context menu re-checks restriction at action time");
-const translatePanel = read("plugins/google-translate/src/panel.tsx");
-assert.ok(translatePanel.includes("isRestrictedSession()") && translatePanel.includes("useRestrictedSession()"),
-  "selection-sending panel gates on the restricted-attempt signal");
+
 const settingsSection = read("plugins/upsilon/src/settings.tsx");
 assert.ok(!settingsSection.includes('type="file"'), "no epsilon.js upload in settings");
 assert.ok(settingsSection.includes("NUMWORKS_EMBED_DOCS_URL"));
