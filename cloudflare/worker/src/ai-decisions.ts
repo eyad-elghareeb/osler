@@ -37,17 +37,21 @@ import {
   planAccessFor,
   readSpend,
   recordUsage,
+  refundUsage,
+  reserveUsage,
   studentProviders,
   type AiRouteCtx,
+  type UsageReservation,
 } from "./ai";
 import {
+  capContention,
   catalogModel,
   estimateCostMicros,
   effectiveFeature,
   featureConfig,
   fromMicroUsd,
+  fundableTargets,
   overCap,
-  projectCapUse,
   targetsFromModels,
   validateDecisionsBody,
   type AiSettings,
@@ -123,7 +127,7 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
     );
   }
   const decisionsBody = shape.body;
-  const targets = targetsFromModels(feature.model ?? "", feature.fallback);
+  let targets = targetsFromModels(feature.model ?? "", feature.fallback);
   if (!targets.length) return unavailable(ctx, "Decisions grading is not enabled on this instance");
   const entry = catalogModel(targets[0].model);
   if (entry && entry.kind !== "decision") {
@@ -152,51 +156,95 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
     return unavailable(ctx, "Decisions grading is not enabled for this account");
   }
   const funding: Funding = effective.funding;
+  targets = fundableTargets(settings, targets, funding);
 
   // ── Allowance and caps (instance-funded only, like chat) ──
-  if (funding === "instance") {
+  // Reserved first, then checked, exactly as chat: check-then-record let
+  // parallel gradings each pass against the same remaining allowance/cap
+  // and spend it several times over before any of them recorded. The
+  // estimate lands in the real counters in one atomic batch; a refusal
+  // refunds, an upstream failure refunds, recorded usage settles by
+  // delta, and a refusal only contention caused retries with jitter.
+  const estInput = estimateDecisionsTokens(decisionsBody);
+  const estMicros = estimateCostMicros(targets.map((t) => t.model), estInput, 0, settings.customProviders);
+  const reservation: UsageReservation | undefined = funding === "instance"
+    ? { tokens: estInput, micros: estMicros }
+    : undefined;
+  if (reservation) {
     const access = await planAccessFor(env, userId);
-    const estInput = estimateDecisionsTokens(decisionsBody);
-    const estMicros = estimateCostMicros(targets.map((t) => t.model), estInput, 0, settings.customProviders);
-    let verdict;
-    try {
-      verdict = await checkInstanceAllowance(ctx, env, userId, settings, "decisions", access, estInput, estMicros);
-    } catch {
-      return unavailable(ctx, "AI budget is temporarily unavailable");
-    }
-    if (verdict.over) {
-      return ctx.json(
-        {
-          error: { code: "ai_allowance_reached", message: "Today's AI allowance on this instance is used up" },
-          code: "ai_allowance_reached",
-          reason: verdict.reason,
-          scope: verdict.scope,
-          allowance: verdict.allowance,
-          resetsAt: `${new Date().toISOString().slice(0, 10)}T24:00:00Z`,
-        },
-        429,
-        ctx.origin,
-        ctx.log,
-      );
-    }
-    let spend;
-    try { spend = await readSpend(ctx, env, userId, { strict: true }); }
-    catch { return unavailable(ctx, "AI budget is temporarily unavailable"); }
     const caps = access?.plan ? { ...settings.caps, studentUsdPerDay: null } : settings.caps;
-    const capVerdict = overCap(funding, projectCapUse(spend, estMicros), caps);
-    if (capVerdict.over) {
-      return ctx.json(
-        {
-          error: { code: "ai_cap_reached", message: "This instance has reached its AI spending cap for now" },
-          code: "ai_cap_reached",
-          reason: capVerdict.reason,
-          capUsd: capVerdict.capUsd,
-          resetsAt: capVerdict.reason === "instance_month" ? spend.windows.monthResetsAt : spend.windows.dayResetsAt,
-        },
-        429,
-        ctx.origin,
-        ctx.log,
-      );
+    let refusal: Response | null = null;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      refusal = null;
+      try {
+        await reserveUsage(ctx, funding, userId, "decisions", reservation);
+      } catch {
+        return unavailable(ctx, "AI budget is temporarily unavailable");
+      }
+      let contention = false;
+      let verdict;
+      try {
+        verdict = await checkInstanceAllowance(ctx, env, userId, settings, "decisions", access, 0, 0);
+      } catch {
+        await refundUsage(ctx, funding, userId, "decisions", reservation);
+        return unavailable(ctx, "AI budget is temporarily unavailable");
+      }
+      if (verdict.over) {
+        const usedBefore = {
+          tokens: Math.max(0, verdict.used.tokens - reservation.tokens),
+          costUsd: Math.max(0, verdict.used.costUsd - fromMicroUsd(reservation.micros)),
+        };
+        contention = usedBefore.tokens < verdict.allowance.tokensPerDay &&
+          usedBefore.costUsd < verdict.allowance.usdPerDay;
+        refusal = ctx.json(
+          {
+            error: { code: "ai_allowance_reached", message: "Today's AI allowance on this instance is used up" },
+            code: "ai_allowance_reached",
+            reason: verdict.reason,
+            scope: verdict.scope,
+            allowance: verdict.allowance,
+            resetsAt: `${new Date().toISOString().slice(0, 10)}T24:00:00Z`,
+          },
+          429,
+          ctx.origin,
+          ctx.log,
+        );
+      }
+      if (!refusal) {
+        let spend;
+        try { spend = await readSpend(ctx, env, userId, { strict: true }); }
+        catch {
+          await refundUsage(ctx, funding, userId, "decisions", reservation);
+          return unavailable(ctx, "AI budget is temporarily unavailable");
+        }
+        // The reservation is already in the counters spend was read from.
+        const capVerdict = overCap(funding, spend, caps);
+        if (capVerdict.over) {
+          const estUsd = fromMicroUsd(estMicros);
+          const spendBefore = {
+            instanceUsdToday: Math.max(0, spend.instanceUsdToday - estUsd),
+            instanceUsdThisMonth: Math.max(0, spend.instanceUsdThisMonth - estUsd),
+            studentUsdToday: Math.max(0, spend.studentUsdToday - estUsd),
+          };
+          contention = capContention(spendBefore, estMicros, capVerdict);
+          refusal = ctx.json(
+            {
+              error: { code: "ai_cap_reached", message: "This instance has reached its AI spending cap for now" },
+              code: "ai_cap_reached",
+              reason: capVerdict.reason,
+              capUsd: capVerdict.capUsd,
+              resetsAt: capVerdict.reason === "instance_month" ? spend.windows.monthResetsAt : spend.windows.dayResetsAt,
+            },
+            429,
+            ctx.origin,
+            ctx.log,
+          );
+        }
+      }
+      if (!refusal) break;
+      await refundUsage(ctx, funding, userId, "decisions", reservation);
+      if (!contention || attempt === 3) return refusal;
+      await new Promise((resolve) => setTimeout(resolve, 30 + Math.random() * 120 * (attempt + 1)));
     }
   }
 
@@ -230,6 +278,7 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
     if (effective.source === "legacy_student_key" && ctx.legacyKey) {
       return directLegacyCall(ctx, targets[0].model, decisionsBody);
     }
+    if (reservation) await refundUsage(ctx, funding, userId, "decisions", reservation);
     return unavailable(ctx, "Decisions grading is not enabled on this instance");
   }
 
@@ -237,14 +286,13 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
   if (upstream.ok) {
     const header = upstream.headers.get("x-osler-ai-usage");
     const recordEstimate = () => {
-      const estInput = estimateDecisionsTokens(decisionsBody);
       recordUsage(ctx, funding, userId, {
         input: estInput, output: 0,
-        costUsd: estimateCostMicros(targets.map((t) => t.model), estInput, 0, settings.customProviders) / 1_000_000,
-      }, "decisions");
+        costUsd: estMicros / 1_000_000,
+      }, "decisions", reservation);
     };
     const parsedUsage = parseUsageHeader(header);
-    if (parsedUsage) recordUsage(ctx, funding, userId, parsedUsage, "decisions");
+    if (parsedUsage) recordUsage(ctx, funding, userId, parsedUsage, "decisions", reservation);
     else recordEstimate();
     return new Response(text, {
       status: upstream.status,
@@ -252,6 +300,7 @@ export async function handleDecisionsGrading(ctx: DecisionsCtx): Promise<Respons
     });
   }
 
+  if (reservation) await refundUsage(ctx, funding, userId, "decisions", reservation);
   if (funding === "instance") {
     // The instance's key or quota is the admin's problem; the student gets
     // the text model rather than a refusal they cannot act on. A 429 keeps

@@ -436,6 +436,28 @@ export function overCap(
   return { over: false };
 }
 
+/** Whether a cap refusal against a reservation-inclusive ledger might be
+ *  only contention: the spend before this call's own reservation had not
+ *  reached the cap, and this call's estimate alone fits under it, so the
+ *  excess may be another in-flight reservation that will settle or refund
+ *  below the cap. Projecting this estimate onto spendBefore instead
+ *  counts that other reservation and this one together — the very total
+ *  that just refused — so identical racing calls never read as
+ *  contention and both refused. A settled spend just under the cap also
+ *  reads as contention; the bounded retries then refuse for real. */
+export function capContention(
+  spendBefore: CapUse,
+  estMicros: number,
+  verdict: { reason?: CapReason; capUsd?: number },
+): boolean {
+  if (!verdict.reason || verdict.capUsd === undefined) return false;
+  const before =
+    verdict.reason === "instance_day" ? spendBefore.instanceUsdToday
+      : verdict.reason === "instance_month" ? spendBefore.instanceUsdThisMonth
+        : spendBefore.studentUsdToday;
+  return before < verdict.capUsd && estMicros / 1_000_000 < verdict.capUsd;
+}
+
 /** Caps from config. An absent section takes the defaults; a present section
  *  is read field by field, so setting only the per-student cap leaves the
  *  instance caps at their defaults rather than switching them off. */
@@ -735,6 +757,28 @@ export function targetsFromModels(
     if (target && !out.some((entry) => entry.model === target.model)) out.push(target);
   }
   return out;
+}
+
+/** The targets a call may actually spend on once funding is decided. The
+ *  primary was already judged by effectiveFeature; a fallback was not, so
+ *  a chain naming a provider the admin removed from studentKeyProviders
+ *  still spent the student's stored key for it when the primary failed —
+ *  and an instance-funded chain could spend the instance key at a
+ *  provider the admin offers to nobody. Same rule as the primary, per
+ *  target: student funding needs a student-key-allowed provider, instance
+ *  funding needs an offered one (either list, as effectiveFeature reads
+ *  it). The primary always stays: funding was decided on it. */
+export function fundableTargets<T extends { provider: string; model: string }>(
+  settings: AiSettings,
+  targets: readonly T[],
+  funding: Funding,
+): T[] {
+  const studentAllowed = settings.studentKeyProviders ?? [];
+  const offered = new Set([...(settings.providers ?? []), ...studentAllowed]);
+  return targets.filter((target, index) =>
+    index === 0 ||
+    (funding === "student" ? studentAllowed.includes(target.provider) : offered.has(target.provider)),
+  );
 }
 
 /** USD as integer micro-dollars, the unit the daily counter stores: an integer

@@ -20,7 +20,7 @@ import {
   type UsageEvent,
 } from "./contract.ts";
 import { customModelEntry, estimateCostUsd, findModel, isSupportedProvider, modelKind, MODEL_CATALOG, type ModelEntry } from "./catalog.ts";
-import { parseDiscoveredModels } from "./discovery.ts";
+import { boundedJsonBody, parseDiscoveredModels } from "./discovery.ts";
 import { buildUpstream, CALL_DEADLINE_MS, estimateTokens, isRetryable, MAX_ATTEMPTS_PER_TARGET, ProviderUnsupported, recordTargetOutcome, retryDelayMs, targetCooledDown, targetsFor } from "./providers.ts";
 import { gatewayHeaders } from "./headers.ts";
 import {
@@ -510,7 +510,10 @@ async function handleDiscover(request: Request, env: AiEnv): Promise<Response> {
       502,
     );
   }
-  const payload = await response.json().catch(() => null);
+  // Bounded: the named host's answer is untrusted bytes, and a model list
+  // never needs megabytes. Oversized or unparseable reads as no models,
+  // the same answer a non-JSON list always gave.
+  const payload = await boundedJsonBody(response);
   return json({ models: parseDiscoveredModels(payload) });
 }
 

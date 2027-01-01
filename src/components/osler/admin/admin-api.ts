@@ -718,7 +718,7 @@ export const adminApi = {
   // shown, and it advances one batch per step call so a closed tab costs
   // nothing - every question already looked at is recorded server-side.
   qbankAnalysisBanks: () =>
-    req<{ banks: QbankAnalysisBank[]; model: string; tokensPerItem: number }>("/v1/admin/qbank-analysis/banks"),
+    req<{ banks: QbankAnalysisBank[]; model: string | null; tokensPerItem: number }>("/v1/admin/qbank-analysis/banks"),
   qbankAnalysisStart: (bankId: string, confirm: boolean) =>
     req<{ needsConfirm?: boolean; estimate?: QbankAnalysisEstimate; bank?: { id: string; name: string }; run?: QbankAnalysisRun }>(
       "/v1/admin/qbank-analysis/runs",
