@@ -1208,6 +1208,7 @@ impl Calc {
         if text == ")"
             && self.result.is_none()
             && self.math_io
+            && !self.exited.is_empty()
             && self.expr[self.cursor..].starts_with(GROUP_CLOSE)
         {
             self.cursor += 1;
@@ -3231,8 +3232,19 @@ impl Calc {
                 }
             }
             22 => if shift { self.insert_calculus("d/dx(,)", "d/dx(", 2); } else if alpha { self.insert(":"); } else { self.insert_calculus("∫(,,)", "∫(", 3); },
-            70 => if shift { self.insert("!"); }
-                  else if !self.power_postfix_at_cursor() { self.insert("^-1"); },
+            70 => if shift { self.insert("!"); } else if !self.power_postfix_at_cursor() {
+                self.insert("^-1");
+                // x⁻¹ is a fixed postfix, not an exponent box: the
+                // cursor sits outside it, so a following operator
+                // binds to the whole power (`2x⁻¹+1` is 1.5, and
+                // `MatA⁻¹+MatA` adds the inverse), unlike `2^-1+1`
+                // typed with the ^ key, where + stays in the box.
+                if self.math_io {
+                    self.exited = template_slots(&self.expr).into_iter()
+                        .filter(|s| s.kind == SlotKind::Exponent && s.end == self.cursor)
+                        .collect();
+                }
+            },
             86 => if shift { self.insert_calculus("Σ(,,)", "Σ(", 3); } else if alpha { self.insert_calculus("∏(,,)", "∏(", 3); } else { self.insert("log_["); },
             5 => if shift { self.insert_mixed(); } else if alpha { self.insert_alpha_fraction(); } else { self.insert_fraction(); },
             21 => if alpha { // recurring-decimal marker before the period
@@ -3249,7 +3261,17 @@ impl Calc {
             85 => if !shift && !alpha && self.mode == Mode::BaseN { self.switch_base(8); } else if shift { self.insert("e^"); } else { self.insert("ln("); },
             4 => if alpha { self.insert("A"); }
                  else if shift { if self.mode == Mode::Cmplx { self.insert("∠"); } else { self.insert("-"); } }
-                 else { self.insert("-"); },
+                 else {
+                     // (-) is a sign, not the − operator: after a
+                     // result it starts a fresh negative expression
+                     // (`5=` then `(-)3=` is -3, not Ans-3; likewise
+                     // `(-)3×MatA` after AC out of the editor).
+                     if self.result.is_some() {
+                         self.expr.clear(); self.cursor = 0;
+                         self.exited.clear(); self.clear_result();
+                     }
+                     self.insert("-");
+                 },
             20 => if alpha { self.insert("B"); }
                   else if shift { self.prime_factorise(); } // FACT
                   else if self.result.is_some() { self.dms_convert(); }
@@ -4614,7 +4636,9 @@ impl Calc {
             }
         } else if shift {
             match code {
-                100 => "0", 0 => "1", 16 => "2", 32 => "3", 1 => "4",
+                // SHIFT+0 is Rnd( in a prompt too (a TABLE function
+                // may use it; black-box generation, not Syntax).
+                100 => "Rnd(", 0 => "1", 16 => "2", 32 => "3", 1 => "4",
                 17 => "5", 33 => "6", 2 => "7", 18 => "8", 34 => "9",
                 99 => "Ran#", 98 => "\u{3c0}", 35 => "%", 51 => ",",
                 37 => "\u{b3}", 53 => "^(1/", 69 => "10^", 85 => "e^",
@@ -5580,12 +5604,14 @@ impl Calc {
         };
         Some(vec![root("+"), root("-")])
     }
-    /// Pol, Rec, \u{222b}, d/dx, \u{3a3} and \u{220f} cannot be used in a TABLE
-    /// function. A syntax error is reported when the function is
-    /// committed; a math error at the probe point is not, since the
-    /// function may still be defined over the table range (1/X).
+    /// Pol, Rec, Abs, \u{222b}, d/dx, \u{3a3} and \u{220f} cannot be used in a
+    /// TABLE function (Abs black-box: Syntax ERROR on commit,
+    /// while Rnd(/Int(/Intg(/GCD( generate). A syntax error is
+    /// reported when the function is committed; a math error at
+    /// the probe point is not, since the function may still be
+    /// defined over the table range (1/X).
     fn check_table_func(&self, f: &str) -> Result<(), String> {
-        if ["Pol(", "Rec(", "\u{222b}(", "d/dx(", "\u{3a3}(", "\u{220f}("]
+        if ["Pol(", "Rec(", "Abs(", "\u{222b}(", "d/dx(", "\u{3a3}(", "\u{220f}("]
             .iter().any(|t| f.contains(t))
         {
             return Err("Syntax ERROR".into());
@@ -7063,28 +7089,47 @@ fn values_close(a: &Value, b: &Value) -> bool {
 fn disc_pow_sqrt(v: Cx) -> Cx {
     if v.re >= 0.0 { Cx::r(v.re.sqrt()) } else { Cx::new(0.0, (-v.re).sqrt()) }
 }
+/// Cubic roots by the depressed-cubic closed form (the same
+/// discriminant split the INEQ solver uses for its real roots).
+/// An iterative solver cannot represent multiple roots: it
+/// returned a spurious complex pair around a double root and
+/// three scattered values around a triple root, where the
+/// device shows the repeated real root. Here a vanishing
+/// discriminant yields the exact double/triple root, a positive
+/// one the real root plus conjugate pair, and a negative one
+/// three real roots by the trigonometric form.
 fn cubic_roots(a: f64, b: f64, c: f64, d: f64) -> Vec<Cx> {
     if a == 0.0 { return vec![Cx::r(0.0)]; }
     let (b, c, d) = (b / a, c / a, d / a);
-    let mut roots = vec![Cx::new(0.4, 0.9), Cx::new(-0.8, 0.3), Cx::new(0.2, -1.1)];
-    for _ in 0..200 {
-        for i in 0..3 {
-            let x = roots[i];
-            let fx = x.mul(x).mul(x).add(x.mul(x).mul(Cx::r(b))).add(x.mul(Cx::r(c))).add(Cx::r(d));
-            let mut denom = Cx::r(1.0);
-            for j in 0..3 { if j != i { denom = denom.mul(x.sub(roots[j])); } }
-            if denom.abs() < 1e-14 { continue; }
-            roots[i] = x.sub(fx.div(denom));
-        }
+    let p = c - b * b / 3.0;
+    let q = 2.0 * b * b * b / 27.0 - b * c / 3.0 + d;
+    let shift = -b / 3.0;
+    let disc = (q / 2.0).powi(2) + (p / 3.0).powi(3);
+    let scale = ((q / 2.0).powi(2)).max(((p / 3.0).powi(3)).abs());
+    if disc > 1e-12 * scale {
+        let s = disc.sqrt();
+        let u = (-q / 2.0 + s).cbrt();
+        let v = (-q / 2.0 - s).cbrt();
+        vec![
+            Cx::r(u + v + shift),
+            Cx::new(-(u + v) / 2.0 + shift, (3.0f64.sqrt() / 2.0) * (u - v)),
+            Cx::new(-(u + v) / 2.0 + shift, -(3.0f64.sqrt() / 2.0) * (u - v)),
+        ]
+    } else if disc < -1e-12 * scale {
+        let m = 2.0 * (-p / 3.0).sqrt();
+        let cos3 = ((3.0 * q) / (2.0 * p) * (-3.0 / p).sqrt()).clamp(-1.0, 1.0);
+        let theta = cos3.acos() / 3.0;
+        (0..3)
+            .map(|k| Cx::r(
+                m * (theta - 2.0 * std::f64::consts::PI * k as f64 / 3.0).cos() + shift,
+            ))
+            .collect()
+    } else {
+        // Multiple root: t = 2*cbrt(-q/2) once, t = -cbrt(-q/2)
+        // twice (all three equal when p = q = 0, the triple root).
+        let u = (-q / 2.0).cbrt();
+        vec![Cx::r(2.0 * u + shift), Cx::r(-u + shift), Cx::r(-u + shift)]
     }
-    roots
-}
-trait CxExt { fn add(self, o: Cx) -> Cx; fn sub(self, o: Cx) -> Cx; fn mul(self, o: Cx) -> Cx; fn div(self, o: Cx) -> Cx; }
-impl CxExt for Cx {
-    fn add(self, o: Cx) -> Cx { Cx::new(self.re + o.re, self.im + o.im) }
-    fn sub(self, o: Cx) -> Cx { Cx::new(self.re - o.re, self.im - o.im) }
-    fn mul(self, o: Cx) -> Cx { Cx::new(self.re*o.re - self.im*o.im, self.re*o.im + self.im*o.re) }
-    fn div(self, o: Cx) -> Cx { let d = o.re*o.re + o.im*o.im; Cx::new((self.re*o.re + self.im*o.im)/d, (self.im*o.re - self.re*o.im)/d) }
 }
 /// The expression as text surfaces show it: structural grouping
 /// markers read as the parentheses they scope, and a literal `)`
@@ -7251,10 +7296,14 @@ fn rat_approx(x: f64) -> Option<Rat> {
         let a = a as i128;
         let (n, d) = (a.checked_mul(n1)?.checked_add(n0)?,
                       a.checked_mul(d1)?.checked_add(d0)?);
-        if d > 100_000 { return None; }
+        // A modest denominator only: with a 100k cap and a
+        // 1e-10 tolerance an irrational such as sqrt(2) matched
+        // 114243/80782 and displayed as that fraction instead of
+        // its decimal. True simple rationals match far tighter.
+        if d > 10_000 { return None; }
         (n0, n1) = (n1, n);
         (d0, d1) = (d1, d);
-        if (x - n as f64 / d as f64).abs() <= 1e-10 * x.abs().max(1.0) {
+        if (x - n as f64 / d as f64).abs() <= 5e-13 * x.abs().max(1.0) {
             return Rat::new(n, d);
         }
         let frac = v - v.floor();
@@ -9223,10 +9272,14 @@ mod table_key_tests {
     fn prompt_vocabulary_and_del_whole_name() {
         let mut c = keys(&[71, 2, 52, 50]); // sin( then DEL
         assert_eq!(lines(&c), ["f(X)=", "\u{25a0}"]);
-        // f(X)=Abs(X) over -1..1
-        press(&mut c, &[7, 36, 23, 51, 51, 96, 96]); // g empty
+        // f(X)=Abs(X) is a Syntax ERROR on commit (black-box),
+        // while Rnd(X) generates.
+        press(&mut c, &[7, 36, 23, 51, 51, 96]);
+        assert_eq!(c.result_text(), "Syntax ERROR");
+        press(&mut c, &[66]); // AC back to f(X)=
+        press(&mut c, &[7, 100, 23, 51, 51, 96, 96]); // Rnd(X), g empty
         press(&mut c, &[4, 0, 96, 0, 96, 96]);
-        assert_eq!(table_lines(&c), ["-1  1", "0  0", "1  1"]);
+        assert_eq!(table_lines(&c), ["-1  -1", "0  0", "1  1"]);
     }
 }
 

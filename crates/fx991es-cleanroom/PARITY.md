@@ -1522,4 +1522,21 @@ Verification rerun of the settled cases plus controls: **61/65
 exact**, the 4 diffs being the small-t Q residual above. Manual
 corpus gained the settled STAT/DIST cases. General Reg/DIST
 result values remain unpinned by this oracle (AC Break), as
-before; they are covered by the manual corpus textbook values.
+before; they are covered by the manual corpus textbook values.## Lane D EQN/INEQ/MATRIX/VECTOR/TABLE stress (2027-01-01)
+
+157 heavy black-box sequences against the ROM harness: 49 exact
+final frames; the rest end on the oracle AC Break screen (EQN/
+INEQ solves, matrix inverse/det/mul/scalar, vector scalar, most
+TABLE generation) and pin settled result text instead. Fixes:
+cubic roots by the depressed-cubic closed form (double/triple
+roots exact, casus irreducibilis trigonometric, complex pair),
+rational approximation tightened so sqrt(2) no longer displays
+as a huge fraction, `(-)` after a result starts a fresh negative
+expression (not Ans-), x⁻¹ is a fixed postfix so a following
+operator binds to the whole power (`MatA⁻¹+MatA`), TABLE prompt
+SHIFT+0 inserts Rnd( and Abs( in a TABLE function is a Syntax
+ERROR, and `)` inside a grouped fraction slot is literal again.
+Residual: matrix/vector exact element display is origin-
+dependent (add/sub/Trn of fraction cells and fraction dot
+products show inline fractions, cross elements decimal); the
+f64 element store shows decimals there (KNOWN_GAPS).

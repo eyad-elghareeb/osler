@@ -986,8 +986,36 @@ const CASES: &[(&str, &str, &str)] = &[
     ("integral x2", "int A:X sq down 0 up up 1 =", "0.3333333333"),
     ("sum arith", "S:logbase A:X down 1 up 1 0 0 =", "5050"),
     ("deriv x2", "S:int A:X sq right down 3 =", "6"),
-    ("solve linear", "3 A:X + 5 A:CALC 2 0 S:CALC 0 =", "5\nL-R=0"),
-];
+    ("solve linear", "3 A:X + 5 A:CALC 2 0 S:CALC 0 =", "5\nL-R=0"),    // Lane D EQN/INEQ/MATRIX/VECTOR/TABLE stress (157 black-box
+    // sequences; EQN/INEQ solves and matrix inverse/det/mul/scalar
+    // end on the oracle AC Break screen, so these pin the settled
+    // result text and the screens that do settle).
+    ("eqn cubic triple root", "MODE 5 4 1 = NEG 6 = 1 2 = NEG 8 = =", "X1=2\nX2=2\nX3=2"),
+    ("eqn cubic double root", "MODE 5 4 1 = NEG 4 = 5 = NEG 2 = =", "X1=1\nX2=1\nX3=2"),
+    ("eqn cubic sqrt2 roots", "MODE 5 4 1 = 0 = NEG 2 = 0 = =", "X1=-1.414213562\nX2=0\nX3=1.414213562"),
+    ("eqn cubic casus", "MODE 5 4 1 = 0 = NEG 3 = 1 = =", "X1=-1.879385242\nX2=0.3472963553\nX3=1.532088886"),
+    ("eqn cubic complex", "MODE 5 4 1 = 0 = 0 = 1 = =", "X1=-1\nX2=0.5+0.8660254038i\nX3=0.5-0.8660254038i"),
+    ("eqn cubic a0", "MODE 5 4 0 = 1 = NEG 3 = 2 = =", "Math ERROR"),
+    ("ineq cubic triple gt", "MODE down 1 2 1 1 = NEG 6 = 1 2 = NEG 8 = =", "x>2"),
+    ("ineq cubic triple le", "MODE down 1 2 4 1 = NEG 6 = 1 2 = NEG 8 = =", "x≤2"),
+    ("ineq cubic double ge", "MODE down 1 2 3 1 = NEG 4 = 5 = NEG 2 = =", "x=1\nx≥2"),
+    ("ineq cubic double lt", "MODE down 1 2 2 1 = NEG 4 = 5 = NEG 2 = =", "x<1\n1<x<2"),
+    ("matrix mul 2x3 by 3x2",
+     "MODE 6 1 4 1 = 2 = 3 = 4 = 5 = 6 = S:4 2 2 2 7 = 8 = 9 = 1 0 = 1 1 = 1 2 = AC S:4 3 * S:4 4 =",
+     "[58 64; 139 154]"),
+    ("matrix inv plus self", "MODE 6 1 5 2 = 1 = 1 = 1 = AC S:4 3 xinv + S:4 3 =",
+     "[3 0; 0 3]"),
+    ("matrix inv mul self", "MODE 6 1 5 2 = 1 = 1 = 1 = AC S:4 3 xinv * S:4 3 =",
+     "[1 0; 0 1]"),
+    ("matrix neg scalar", "MODE 6 1 5 2 = 1 = 1 = 1 = AC NEG 3 * S:4 3 =",
+     "[-6 -3; -3 -3]"),
+    ("vector cross frac decimal",
+     "MODE 8 1 1 1 frac 3 right = 0 = 0 = S:5 2 2 1 0 = 1 = 0 = AC S:5 3 * S:5 4 =",
+     "(0, 0, 0.3333333333)"),
+    ("neg after result", "5 = NEG 3 =", "-3"),
+    ("xinv then plus", "2 xinv + 1 =", "3/2"),
+    ("table rnd function", "MODE 7 S:0 A:X ) = = 1 = 2 = 1 =", "1  1\n2  2"),
+    ("table abs syntax", "MODE 7 S:hyp A:X ) =", "Syntax ERROR"),];
 
 /// Known parity gaps not yet in the corpus (see PARITY.md for the
 /// ranked list with owners). Kept here so a fix can promote a case
@@ -1015,8 +1043,17 @@ const KNOWN_GAPS: &[(&str, &str, &str, &str)] = &[
     ("mixed template whole first", "S:frac 1 right 1 right 2 =", "3/2", "MathIO mixed template"),
     // CALC prompt shows the stored value; = accepts it unchanged.
     ("calc prompt default", "3 = S:RCL X AC A:X sq CALC =", "9", "CALC prompt default"),
-    // Prompt/editor key vocabulary: Rnd( in a TABLE function.
-    ("table rnd function", "MODE 7 S:0 A:X ) = 1 = 2 = 1 =", "1  1\n2  2", "prompt/editor vocabulary"),
+    // Matrix/vector element exact display is origin-dependent:
+    // add/sub/Trn of fraction cells show inline fractions
+    // (1/3, 8/15) and a fraction dot product shows 23/120, while
+    // cross-product elements stay decimal (recorded above). The
+    // engine stores elements as f64, so add/dot show decimals.
+    ("vector add frac elements",
+     "MODE 8 1 2 1 frac 2 right = 1 frac 3 right = S:5 2 2 2 1 frac 4 right = 1 frac 5 right = AC S:5 3 + S:5 4 =",
+     "(3/4, 8/15)", "matrix/vector exact elements"),
+    ("vector dot frac",
+     "MODE 8 1 2 1 frac 2 right = 1 frac 3 right = S:5 2 2 2 1 frac 4 right = 1 frac 5 right = AC S:5 3 S:5 7 S:5 4 =",
+     "23/120", "matrix/vector exact elements"),
 ];
 
 #[test]
