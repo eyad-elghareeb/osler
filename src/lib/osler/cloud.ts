@@ -1449,18 +1449,44 @@ export interface AccountUpdateResult extends CloudAccount {
   addressChange?: { error: string; code?: string };
 }
 
+/**
+ * This device's push endpoint, best-effort and time-boxed — a service
+ * worker that never answers must not hold a sign-out open. Rides
+ * along on the acts that sign other devices out (logout, password
+ * change, address change, sign out all other devices) so the Worker
+ * can delete the OTHER devices' subscription rows while keeping
+ * this device's: a signed-out device must stop receiving the
+ * account's notification titles, not just its session.
+ */
+async function currentPushEndpoint(): Promise<string | undefined> {
+  try {
+    const registration = await Promise.race([
+      navigator.serviceWorker?.getRegistration(),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1500)),
+    ]);
+    return (await registration?.pushManager.getSubscription())?.endpoint;
+  } catch {
+    // No service worker, no subscription to name.
+    return undefined;
+  }
+}
+
 export async function updateCloudAccount(session: CloudSession, input: { displayName: string; email: string | null; currentPassword?: string; addressCode?: string }): Promise<AccountUpdateResult> {
   // `currentPassword` is only sent when the address changes on an account that
   // has a password: the Worker answers 401 without it, and an account without
   // one (Google/OTP sign-in) must not be asked for it at all.
-  return request<AccountUpdateResult>("/v1/account", { method: "PATCH", body: JSON.stringify(input) }, session.token);
+  const pushEndpoint = await currentPushEndpoint();
+  return request<AccountUpdateResult>("/v1/account", { method: "PATCH", body: JSON.stringify({ ...input, pushEndpoint }) }, session.token);
 }
 
 export async function changeCloudPassword(session: CloudSession, input: { currentPassword?: string; password: string; addressCode?: string }): Promise<CloudSession> {
-  // Present this device's refresh token so the server keeps it while killing
-  // every other device's silent re-auth path; the response carries a fresh
-  // pair that saveCloudSession persists (session + rotated refresh token).
-  const next = await request<AuthResponse>("/v1/account/password", { method: "POST", body: JSON.stringify({ ...input, refreshToken: readRefreshToken() }) }, session.token);
+  // The response carries a fresh pair that saveCloudSession persists
+  // (session + rotated refresh token); every older credential —
+  // this device's predecessor pair included — dies server-side. The
+  // push endpoint names this device's subscription to keep while
+  // the other devices' rows are deleted with their sessions.
+  const pushEndpoint = await currentPushEndpoint();
+  const next = await request<AuthResponse>("/v1/account/password", { method: "POST", body: JSON.stringify({ ...input, pushEndpoint }) }, session.token);
   saveCloudSession(next);
   return next;
 }
@@ -1495,9 +1521,11 @@ export async function revokeCloudSession(session: CloudSession, sessionId: strin
 }
 
 /** Revoke every session except the caller's (sign out all other devices —
- *  their refresh tokens die too, so they land on the login screen). */
+ *  their refresh tokens and push subscriptions die too, so they land
+ *  on the login screen and stop receiving notifications). */
 export async function revokeOtherCloudSessions(session: CloudSession): Promise<void> {
-  await request("/v1/account/sessions/revoke-others", { method: "POST", body: JSON.stringify({ refreshToken: readRefreshToken() }) }, session.token);
+  const pushEndpoint = await currentPushEndpoint();
+  await request("/v1/account/sessions/revoke-others", { method: "POST", body: JSON.stringify({ refreshToken: readRefreshToken(), pushEndpoint }) }, session.token);
 }
 
 export async function deleteCloudAccount(session: CloudSession, input: { password?: string; addressCode?: string }): Promise<void> {
@@ -1553,16 +1581,7 @@ export async function logoutCloudAccount(session: CloudSession | null): Promise<
   // reconcilePushSubscription would otherwise post it under whoever
   // signs in next on this shared device, without them opting in.
   void clearPushSubscriptionStash();
-  let pushEndpoint: string | undefined;
-  try {
-    const registration = await Promise.race([
-      navigator.serviceWorker?.getRegistration(),
-      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1500)),
-    ]);
-    pushEndpoint = (await registration?.pushManager.getSubscription())?.endpoint;
-  } catch {
-    // No service worker, no subscription to clean up.
-  }
+  const pushEndpoint = await currentPushEndpoint();
   try {
     await request("/v1/auth/logout", { method: "POST", body: JSON.stringify({ refreshToken, pushEndpoint }) }, session.token);
   } catch {

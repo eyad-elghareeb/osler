@@ -51,14 +51,14 @@ for (let i = 0; i < lines.length; i += 1) {
     checked += 1;
     const near = lines.slice(Math.max(0, i - 2), i + 3).join("\n");
     if (KEPT.test(near)) {
-      kept.push({ line: i + 1, why: (near.match(/socket-kept:[^*\n]*/) ?? ["socket-kept"])[0].trim() });
+      kept.push({ file: FILE, line: i + 1, why: (near.match(/socket-kept:[^*\n]*/) ?? ["socket-kept"])[0].trim() });
       continue;
     }
     const window = lines.slice(i, i + rule.window + 1).join("\n");
     // Rotation answers with a reassign instead of a close: the socket moves
     // to the replacement session, where the next revocation can name it.
     if (!window.includes("closeRealtimeSockets") && !window.includes("reassignRealtimeSockets")) {
-      failures.push({ line: i + 1, why: rule.why, text: lines[i].trim().slice(0, 120) });
+      failures.push({ file: FILE, line: i + 1, why: rule.why, text: lines[i].trim().slice(0, 120) });
     }
   }
 }
@@ -71,7 +71,7 @@ if (checked === 0) {
 
 if (failures.length > 0) {
   for (const failure of failures) {
-    console.error(`MISSING  ${FILE}:${failure.line} (${failure.why})`);
+    console.error(`MISSING  ${failure.file}:${failure.line} (${failure.why})`);
     console.error(`         ${failure.text}`);
   }
   console.error(
@@ -80,7 +80,7 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-for (const entry of kept) console.log(`kept     ${FILE}:${entry.line} (${entry.why})`);
+for (const entry of kept) console.log(`kept     ${entry.file}:${entry.line} (${entry.why})`);
 console.log(
   `audit-realtime-revocation: ok (${checked - kept.length} revocation site(s) close their sockets, ${kept.length} marked socket-kept)`,
 );

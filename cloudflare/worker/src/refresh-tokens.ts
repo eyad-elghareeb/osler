@@ -93,11 +93,24 @@ export async function mintRefreshToken(db: D1Database, mint: RefreshTokenMint): 
   // revoke freed a slot after the capped insert counted) there is
   // no overflow to evict and the plain insert lands.
   const active = await db.prepare(
-    "SELECT id FROM refresh_tokens WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at ASC",
-  ).bind(userId, nowMs).all<{ id: string }>();
+    "SELECT id, session_id FROM refresh_tokens WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at ASC",
+  ).bind(userId, nowMs).all<{ id: string; session_id: string | null }>();
   const rows = active.results ?? [];
   const overflow = rows.length - (cap - 1);
   const batch: D1PreparedStatement[] = [];
+  // The evicted devices' access sessions die with their refresh
+  // tokens, in one statement ahead of the evictions: revoking only
+  // the refresh path left the bound bearer answering for its full
+  // TTL after the cap pushed the device out. Only when an evicted
+  // token actually names a session, so the common eviction shape
+  // (and a database whose tokens predate the binding) pays nothing.
+  const evictedSessionIds = rows.slice(0, Math.max(overflow, 0))
+    .map((row) => row.session_id).filter((sid): sid is string => !!sid);
+  if (evictedSessionIds.length > 0) {
+    batch.push(db.prepare(
+      `UPDATE sessions SET revoked_at = ? WHERE revoked_at IS NULL AND id IN (${evictedSessionIds.map(() => "?").join(", ")})${guard ? deletionGuardSql("?") : ""}`,
+    ).bind(...(guard ? [nowMs, ...evictedSessionIds, userId] : [nowMs, ...evictedSessionIds])));
+  }
   for (let i = 0; i < overflow; i++) {
     batch.push(db.prepare(`UPDATE refresh_tokens SET revoked_at = ? WHERE id = ?${guard ? deletionGuardSql("?") : ""}`)
       .bind(...(guard ? [nowMs, rows[i].id, userId] : [nowMs, rows[i].id])));
