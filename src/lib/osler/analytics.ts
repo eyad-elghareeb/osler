@@ -365,10 +365,21 @@ export function isBenignJsError(message: string): boolean {
 
 const CLIENT_PII_PATTERNS: Array<{ re: RegExp; replacement: string }> = [
   { re: /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, replacement: "[redacted:email]" },
-  // JWT: signature segment can be short, so only require 5+ chars.
-  { re: /eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{5,}/g, replacement: "[redacted:jwt]" },
+  { re: /[a-zA-Z0-9._%+-]+(?:%40|%2540)[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/gi, replacement: "[redacted:email]" },
+  // JWT and Osler's two-segment session token: signature segment can
+  // be short, so only require 5+ chars on the last segment.
+  { re: /eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}(?:\.[a-zA-Z0-9_-]{5,})?/g, replacement: "[redacted:jwt]" },
   { re: /Bearer\s+[a-zA-Z0-9._-]{20,}/gi, replacement: "Bearer [redacted]" },
   { re: /\b[a-f0-9]{32,}\b/gi, replacement: "[redacted:token]" },
+  { re: /\b(?=[A-Za-z0-9_-]{40,}\b)(?=[A-Za-z0-9_-]*[-_])(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]+\b/g, replacement: "[redacted:b64]" },
+  { re: /\b(?:\d{1,3}\.){3}\d{1,3}\b/g, replacement: "[redacted:ip]" },
+  { re: /\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b/g, replacement: "[redacted:ip]" },
+  { re: /\b(?:[0-9a-fA-F]{1,4}:){1,7}:(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*)?\b/g, replacement: "[redacted:ip]" },
+  { re: /::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})+)\b/g, replacement: "[redacted:ip]" },
+  { re: /\b(?:\d{4}[ -]){3}\d{4}\b/g, replacement: "[redacted:id]" },
+  { re: /\b\d{14,16}\b/g, replacement: "[redacted:id]" },
+  { re: /\+\d[\d\s-]{7,}\d/g, replacement: "[redacted:phone]" },
+  { re: /\b01[0125](?:[ -]?\d){8}\b/g, replacement: "[redacted:phone]" },
 ];
 
 function scrubPiiClient(text: string): string {

@@ -211,7 +211,7 @@ import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type Vital
 import { validGatewayBaseUrl } from "./webhook-url";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
-import { fanOut, isPushEndpoint, parsePushPreferenceFlags, pushConfigured, pushCopy, queueAnnouncementPush, readPushConfigState, readPushTestState, upsertPushPreferences } from "./push";
+import { canonicalPushEndpoint, canonicalPushKey, fanOut, parsePushPreferenceFlags, pushConfigured, pushCopy, queueAnnouncementPush, readPushConfigState, readPushTestState, upsertPushPreferences } from "./push";
 import { adminPushAudienceKinds, isAdminPushAudience, notifyAdmins, parseAdminPushToggles, readAdminPushPreferences, upsertAdminPushPreferences, type AdminPushEvent, type AdminPushNotifyInput } from "./admin-push";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
 import { measureR2Bytes } from "./r2-size";
@@ -2990,8 +2990,9 @@ export default {
         // Scoped to the session user, so an endpoint already reassigned
         // to a new account on this device is never deleted under them.
         if (session && typeof logoutBody.pushEndpoint === "string" && logoutBody.pushEndpoint) {
+          const logoutEndpoint = canonicalPushEndpoint(logoutBody.pushEndpoint.slice(0, 1024)) ?? logoutBody.pushEndpoint.slice(0, 1024);
           await env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?")
-            .bind(session.user.id, logoutBody.pushEndpoint.slice(0, 1024)).run().catch(() => {});
+            .bind(session.user.id, logoutEndpoint).run().catch(() => {});
         }
         if (typeof logoutBody.refreshToken === "string" && logoutBody.refreshToken.length >= 32) {
           await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL").bind(now(), await sha256(logoutBody.refreshToken)).run();
@@ -4826,15 +4827,23 @@ export default {
         const body = await readBodyOrNull(request);
         // Over-long refuses, never clips: a cut endpoint/key stored a
         // subscription that could never deliver, answering ok.
-        const endpoint = typeof body?.endpoint === "string" ? body.endpoint : "";
-        const p256dh = typeof body?.keys?.p256dh === "string" ? body.keys.p256dh : "";
-        const auth = typeof body?.keys?.auth === "string" ? body.keys.auth : "";
-        if (endpoint.length > 1024 || p256dh.length > 256 || auth.length > 256) {
+        const rawEndpoint = typeof body?.endpoint === "string" ? body.endpoint : "";
+        const rawP256dh = typeof body?.keys?.p256dh === "string" ? body.keys.p256dh : "";
+        const rawAuth = typeof body?.keys?.auth === "string" ? body.keys.auth : "";
+        if (rawEndpoint.length > 1024 || rawP256dh.length > 256 || rawAuth.length > 256) {
           return json({ error: "Invalid push subscription" }, 400, origin, log);
         }
         if (!rateLimit(`user:${session.user.id}`, "push:test")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        // Canonicalise before the proof is decided: the upsert keys
+        // reassignment on the endpoint string and compares key
+        // strings, so a respelled endpoint (fragment, host case,
+        // :443, percent-encoded unreserved) or a re-encoded key must
+        // not become a second row for the same device.
+        const endpoint = canonicalPushEndpoint(rawEndpoint);
+        const p256dh = canonicalPushKey(rawP256dh);
+        const auth = canonicalPushKey(rawAuth);
         const decodedLength = (value: string) => { try { return atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4)).length; } catch { return 0; } };
-        if (!isPushEndpoint(endpoint) || decodedLength(p256dh) !== 65 || decodedLength(auth) < 16) return json({ error: "Invalid push subscription" }, 400, origin, log);
+        if (!endpoint || !p256dh || !auth || decodedLength(p256dh) !== 65 || decodedLength(auth) < 16) return json({ error: "Invalid push subscription" }, 400, origin, log);
         const stamp = now();
         // Reassignment proof is decided inside the upsert (see the
         // ON CONFLICT … WHERE): the owner may rotate keys, another
@@ -4883,7 +4892,8 @@ export default {
             (typeof body.endpoint !== "string" || !body.endpoint || body.endpoint.length > 1024)) {
           return json({ error: "Invalid push subscription" }, 400, origin, log);
         }
-        const endpoint = typeof body?.endpoint === "string" ? body.endpoint : "";
+        const rawEndpoint = typeof body?.endpoint === "string" ? body.endpoint : "";
+        const endpoint = rawEndpoint ? (canonicalPushEndpoint(rawEndpoint) ?? rawEndpoint) : "";
         if (endpoint) await env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?").bind(session.user.id, endpoint).run();
         else await env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ?").bind(session.user.id).run();
         return json({ ok: true }, 200, origin, log);

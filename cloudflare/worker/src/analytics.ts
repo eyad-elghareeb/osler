@@ -111,17 +111,26 @@ const ANALYTICS_VALID_CONNECTIONS = new Set([
 // BEFORE the detail is persisted.
 
 const PII_PATTERNS: Array<{ re: RegExp; replacement: string }> = [
-  // Email addresses
+  // Email addresses, including the percent-encoded spelling a path
+  // segment carries (/users/john%40example.com/…).
   { re: /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, replacement: "[redacted:email]" },
+  { re: /[a-zA-Z0-9._%+-]+(?:%40|%2540)[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/gi, replacement: "[redacted:email]" },
   // JWT tokens (three base64 segments separated by dots; header starts with
-  // eyJ). The signature segment can be short, so we only require 5+ chars.
-  { re: /eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{5,}/g, replacement: "[redacted:jwt]" },
+  // eyJ) and Osler's own two-segment session token (payload.signature,
+  // whose payload also starts eyJ). The signature segment can be short,
+  // so we only require 5+ chars on the last segment.
+  { re: /eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}(?:\.[a-zA-Z0-9_-]{5,})?/g, replacement: "[redacted:jwt]" },
   // Bearer tokens (catches non-JWT bearer tokens like API keys)
   { re: /Bearer\s+[a-zA-Z0-9._-]{20,}/gi, replacement: "Bearer [redacted]" },
   // Long hex strings (API keys, session tokens — 32+ hex chars)
   { re: /\b[a-f0-9]{32,}\b/gi, replacement: "[redacted:token]" },
   // Long base64 strings (40+ chars, could be encoded credentials)
   { re: /\b[A-Za-z0-9+/]{40,}={0,2}\b/g, replacement: "[redacted:b64]" },
+  // Long base64URL strings: the -/_ alphabet broke the pattern above
+  // into sub-40 runs, so a bare token segment survived in fragments.
+  // Require a -/_ plus mixed case and a digit so a long hyphenated
+  // content slug (lowercase) still groups.
+  { re: /\b(?=[A-Za-z0-9_-]{40,}\b)(?=[A-Za-z0-9_-]*[-_])(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]+\b/g, replacement: "[redacted:b64]" },
   // Secret assignments (password=…, api_key: …) — the value shape varies,
   // so the label is the signal.
   { re: /\b(password|passwd|pwd|secret|token|api[_-]?key|authorization)\b(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi, replacement: "$1$2[redacted]" },
@@ -132,8 +141,20 @@ const PII_PATTERNS: Array<{ re: RegExp; replacement: string }> = [
   { re: /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, replacement: "[redacted:id]" },
   // IPv4 addresses.
   { re: /\b(?:\d{1,3}\.){3}\d{1,3}\b/g, replacement: "[redacted:ip]" },
+  // IPv6 addresses, full and ::-compressed forms.
+  { re: /\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b/g, replacement: "[redacted:ip]" },
+  { re: /\b(?:[0-9a-fA-F]{1,4}:){1,7}:(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*)?\b/g, replacement: "[redacted:ip]" },
+  { re: /::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})+)\b/g, replacement: "[redacted:ip]" },
+  // Card numbers in grouped spelling, and 14-16 digit identity/card
+  // runs (an Egyptian national id is 14 digits).
+  { re: /\b(?:\d{4}[ -]){3}\d{4}\b/g, replacement: "[redacted:id]" },
+  { re: /\b\d{14,16}\b/g, replacement: "[redacted:id]" },
   // International phone numbers (+20 …).
   { re: /\+\d[\d\s-]{7,}\d/g, replacement: "[redacted:phone]" },
+  // Local Egyptian mobile numbers, the spelling students actually
+  // type (010…, 0111 234 5678) — no country code for the pattern
+  // above to anchor on.
+  { re: /\b01[0125](?:[ -]?\d){8}\b/g, replacement: "[redacted:phone]" },
 ];
 
 function scrubPii(text: string): string {
@@ -207,9 +228,10 @@ function sanitizeAnalyticsDetail(raw: unknown): string | null {
  * Each event:
  *   { type, path?, metric?, value?, detail?, browser?, device?, connection?, ts? }
  *
- * Auth: none required — guests and signed-in users both report (the deployed
- * app runs most sessions as local guests, so gating this on a session would
- * mean collecting nothing). We do NOT log user id, IP, or full UA — only
+ * Auth: a session or a worker-issued guest credential (the route gate
+ * in index.ts) — guests and signed-in users both report, but the route
+ * cannot be driven by anyone who merely knows the URL. We do NOT log
+ * user id, IP, or full UA — only
  * the client-supplied session_id (which the client rotates every 30 min).
  * This is enough to count distinct sessions without identifying anyone.
  * Abuse is bounded by the per-IP rate limit and the global daily write cap.
