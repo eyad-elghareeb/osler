@@ -83,6 +83,14 @@ assert.ok(menu.includes("allowedWhileRestricted") && menu.includes('action.targe
   "context menu keeps only the scientific calculator while restricted");
 assert.ok(menu.includes("isRestrictedSession() && !allowedWhileRestricted(action)"),
   "context menu re-checks restriction at action time");
+// Global search is a library surface mounted in the shell, outside
+// the runner: opened before the attempt, it must close and never
+// render while a restricted attempt runs (popover, sheet and the
+// floating search bar alike — three render gates).
+const shell = read("src/components/osler/app-shell.tsx");
+assert.ok(shell.includes("useRestrictedSession()")
+  && (shell.match(/searchOpen && !restrictedAttempt/g) ?? []).length >= 3,
+  "global search closes and never renders in a restricted attempt");
 
 const settingsSection = read("plugins/upsilon/src/settings.tsx");
 assert.ok(!settingsSection.includes('type="file"'), "no epsilon.js upload in settings");

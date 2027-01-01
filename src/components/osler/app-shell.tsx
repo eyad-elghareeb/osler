@@ -53,6 +53,7 @@ import { useI18n } from "./i18n-provider";
 import { MobileTabBar } from "./mobile-tab-bar";
 import { CohortMenuSection } from "./cohort-switcher";
 import { useImmersiveMode } from "./immersive-mode";
+import { useRestrictedSession } from "@/lib/osler/restricted-session";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useScrollMemory } from "@/hooks/use-scroll-memory";
 import { useDocumentTitle } from "@/hooks/use-document-title";
@@ -262,6 +263,14 @@ export function AppShell({ children }: AppShellProps) {
   }, []);
 
   const [searchOpen, setSearchOpen] = React.useState(false);
+  // Global search is a library surface: a running timed/exam attempt
+  // bans it in-session, so a search opened before the attempt started
+  // closes when it does and never renders while one runs — the same
+  // restricted-attempt gate the context menu and floating tools use.
+  const restrictedAttempt = useRestrictedSession();
+  React.useEffect(() => {
+    if (restrictedAttempt) setSearchOpen(false);
+  }, [restrictedAttempt]);
   // Spotlight (official plugin, off by default) replaces the search
   // popover/sheet with a floating bar; its chunk loads only on open.
   const spotlightOn = pluginSurfaces.enabledPluginIds?.includes("osler.spotlight") === true;
@@ -759,7 +768,7 @@ export function AppShell({ children }: AppShellProps) {
 
           {/* Center section: search pill (flex-1 centers it between left + right) */}
           <div className="flex-1 flex justify-center px-2 min-w-0">
-            <Popover open={searchOpen && !isMobile && !spotlightOn} onOpenChange={(o) => setSearchOpen(o)}>
+            <Popover open={searchOpen && !restrictedAttempt && !isMobile && !spotlightOn} onOpenChange={(o) => setSearchOpen(o)}>
               <PopoverTrigger asChild>
                 <button className="flex items-center gap-2 h-8 px-3 w-full min-w-28 max-w-88 rounded-md border border-border bg-muted/40 hover:bg-muted/60 transition-colors text-sm text-muted-foreground">
                   <Search className="size-4 shrink-0" />
@@ -816,7 +825,7 @@ export function AppShell({ children }: AppShellProps) {
           interfere with the desktop flex layout. Slides up from the bottom
           so the keyboard has room and the result list is comfortably
           reachable with one thumb. */}
-      <Sheet open={searchOpen && isMobile && !spotlightOn} onOpenChange={setSearchOpen}>
+      <Sheet open={searchOpen && !restrictedAttempt && isMobile && !spotlightOn} onOpenChange={setSearchOpen}>
         {/* Focus returns to the mobile search button on close. The sheet
             primitive's return-focus capture (ui/return-focus) covers a tap
             on that button, but a Ctrl+K open has no opener to capture —
@@ -930,7 +939,7 @@ export function AppShell({ children }: AppShellProps) {
             plugin install; embed loads only when opened. */}
         <UpsilonWidget />
         {googleTranslateOn ? <GoogleTranslatePanel /> : null}
-        {spotlightOn && searchOpen ? (
+        {spotlightOn && searchOpen && !restrictedAttempt ? (
           <SpotlightBar
             view={view}
             seedQuery={searchSeed}
