@@ -1484,3 +1484,42 @@ converted) on a base switch, an unreadable digit is Syntax
 before overflow Math, and hex entry glyphs keep their
 double stem when the entry scrolls. Pol/Rec answer r/x in an
 expression, display r=/θ= (X=/Y=) standalone and assign X/Y.
+
+## STAT+DIST stress vs ROM (2027-01-01)
+
+Black-box only: same keypresses through the ROM harness and the
+clean-room WASM, final LCD dot-diff. Main run 228 sequences (all
+eight STAT types, Sum/Var/MinMax/Reg/Distr tokens, x̂/ŷ, frequency
+including fractional/zero, quartiles at several n, all seven DIST
+types with boundary/invalid parameters, DIST List editor):
+**109 exact, 85 oracle AC-Break** (general Reg/DIST computes and
+their error variants never settle through this press path, as in
+earlier lanes; Ans after cancelling a break is 0, so no result
+leaks), **34 settled diffs** including 5 artificial post-break
+probes. Follow-up probes pinned the settled mismatches, now fixed:
+
+- DIST parameter validation is **Argument ERROR**, not Math
+  (σ≤0, Lower>Upper, Area∉[0,1], p∉[0,1], N=0/non-integer/
+  negative, non-integer x, μ≤0).
+- sx/sy of constant data is **0** at n=1 and for a single
+  freq<1 row; spread data with total freq ≤1 stays Math ERROR.
+- **Zero-frequency rows** weigh nothing in sums/means/deviations/
+  quartiles but still count for min/max and regression domain
+  checks (ln x=0 freq-0 is Math ERROR). All-zero frequencies:
+  n/Σ/min/max defined (0/0/min/max), mean/σ/sx/quartiles Math.
+- Distr P/Q/R tails match the Abramowitz–Stegun erf
+  approximation at 5 significant digits (R(3)=1.35×10^-3,
+  R(4)=3.1686×10^-5, P(-5)=2.8711×10^-7); that approximation now
+  backs P/Q/R only. Residual: small-t Q still differs in the
+  last digit (device Q(0.01)=3.9888×10^-3, Q(0.1)=0.039827 vs
+  approx 3.9894×10^-3 / 0.039828).
+- Inverse Normal Area=1/2 returns μ exactly (no 1e-16 residue);
+  quadratic regression fits in 15-digit decimal (Cramer on the
+  normal equations, moderate magnitudes) so exact fits give
+  B=0, not a binary epsilon.
+
+Verification rerun of the settled cases plus controls: **61/65
+exact**, the 4 diffs being the small-t Q residual above. Manual
+corpus gained the settled STAT/DIST cases. General Reg/DIST
+result values remain unpinned by this oracle (AC Break), as
+before; they are covered by the manual corpus textbook values.

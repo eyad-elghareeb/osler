@@ -763,12 +763,13 @@ impl Calc {
                     // Recorded device values carry five significant
                     // digits (P(1)=0.84134, Q(1)=0.34134,
                     // R(1)=0.15866, P(5)=1), and Q is the unsigned
-                    // area between 0 and t (Q(-2)=0.47725). The
-                    // device's own approximation differs in the
-                    // last digit for some arguments (Q(0.1),
-                    // R(3) and beyond); five-significant-digit
-                    // rounding of the true value matches the
-                    // recorded frames.
+                    // area between 0 and t (Q(-2)=0.47725). Black-box
+                    // tail values (R(3.5)=2.3267e-4, R(4)=3.1686e-5,
+                    // R(5)=2.8711e-7, 2027-01-01) match the classic
+                    // Abramowitz-Stegun erf approximation in
+                    // norm_cdf, not the true CDF; small-t Q still
+                    // differs in the last digit (Q(0.1) device
+                    // 0.039827 vs approx 0.039828).
                     let raw = match marker {
                         "P(" => cdf,
                         "Q(" => (cdf - 0.5).abs(),
@@ -787,7 +788,7 @@ impl Calc {
                 let start = postfix_operand_start(&s, pos).ok_or("Syntax ERROR")?;
                 let operand = self.evaluate(&s[start..pos])?.re;
                 let summary = summarize(self.stat_kind, &rows)?;
-                if summary.sigma_x == 0.0 {
+                if summary.sigma_x == 0.0 || !summary.sigma_x.is_finite() {
                     return Err("Math ERROR".into());
                 }
                 let value = (operand - summary.mean_x) / summary.sigma_x;
@@ -859,7 +860,13 @@ impl Calc {
             if s.contains(token) {
                 // Only demand the value if the token really occurs;
                 // e.g. Σy in 1-VAR is a Math ERROR, an absent one is not.
+                // Undefined figures (mean/σ/quartiles when every
+                // frequency is zero) arrive as NaN and are Math ERROR,
+                // while n/Σ/min/max stay defined there (black-box).
                 let v = value?;
+                if !v.is_finite() {
+                    return Err("Math ERROR".into());
+                }
                 s = s.replace(token, &format!("({:.15E})", v));
             }
         }
@@ -7417,8 +7424,12 @@ fn find_t_postfix(s: &str) -> Option<usize> {
         (before_ok && after_ok).then_some(i)
     })
 }
-/// Standard normal CDF Φ(x), by Simpson integration of the density
-/// from 0 (2000 panels; saturates in the far tails).
+/// Standard normal CDF Φ(x) for the STAT Distr P/Q/R functions,
+/// via the Abramowitz-Stegun 7.1.26 erf approximation
+/// (|ε| ≤ 1.5e-7). The device's own P/Q/R tail values match this
+/// approximation at five significant digits where they differ
+/// from the true CDF (see expand_stat), so it is used here only;
+/// DIST Normal CD keeps the accurate CDF in ineq_dist.
 fn norm_cdf(x: f64) -> f64 {
     if x < -8.0 {
         return 0.0;
@@ -7426,14 +7437,16 @@ fn norm_cdf(x: f64) -> f64 {
     if x > 8.0 {
         return 1.0;
     }
-    let n = 2000usize;
-    let h = x / n as f64;
-    let phi = |t: f64| (-t * t / 2.0).exp() / (2.0 * std::f64::consts::PI).sqrt();
-    let mut sum = phi(0.0) + phi(x);
-    for i in 1..n {
-        sum += if i % 2 == 1 { 4.0 } else { 2.0 } * phi(i as f64 * h);
-    }
-    0.5 + sum * h / 3.0
+    let t = x / std::f64::consts::SQRT_2;
+    let sign = if t < 0.0 { -1.0 } else { 1.0 };
+    let a = t.abs();
+    let u = 1.0 / (1.0 + 0.3275911 * a);
+    let poly = (((1.061405429 * u - 1.453152027) * u + 1.421413741) * u
+        - 0.284496736)
+        * u
+        + 0.254829592;
+    let erf = sign * (1.0 - poly * u * (-a * a).exp());
+    0.5 * (1.0 + erf)
 }
 fn matching_paren(s: &str, open: usize) -> Option<usize> {
     let mut depth = 0;
@@ -8044,10 +8057,10 @@ mod ineq_dist_key_tests {
     }
 
     #[test]
-    fn dist_invalid_sigma_is_math_error() {
-        // Normal PD x=0, sigma=0, mu=0
+    fn dist_invalid_sigma_is_argument_error() {
+        // Normal PD x=0, sigma=0, mu=0 (black-box Argument ERROR)
         let c = keys(&[71, 54, 32, 0, 100, 96, 100, 96, 100, 96]);
-        assert_eq!(lines(&c)[0], "Math ERROR");
+        assert_eq!(lines(&c)[0], "Argument ERROR");
     }
 
     #[test]
