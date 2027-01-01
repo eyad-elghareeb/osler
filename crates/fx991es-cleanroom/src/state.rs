@@ -110,6 +110,11 @@ pub struct Calc {
     result_prefix: String,
     result_exact: Option<String>,
     result_rat: Option<Rat>,
+    /// Exact rational behind Ans / PreAns, when the result that set
+    /// it had one: `1/3 = + 1 =` answers 4/3, not 1.333333333
+    /// (parity framework round 3). Surd/pi Ans forms are not kept.
+    ans_rat: Option<Rat>,
+    pre_ans_rat: Option<Rat>,
     /// Display form forced by a ▶r∠θ / ▶a+bi command on the current
     /// result (`Some(true)` polar); None follows the CMPLX setup.
     result_polar: Option<bool>,
@@ -315,7 +320,7 @@ impl Calc {
     pub fn new() -> Self {
         Self {
             mode: Mode::Comp, expr: String::new(), cursor: 0, overwrite: false, exited: Vec::new(), before_fraction: None, before_fraction_den: false,
-            result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, result_polar: None, cmplx_polar: false, disp_comma: false, contrast: 5, menu_return: None, table_break: 0, prompt_cursor: usize::MAX, form: ResultForm::Decimal, rdec: true, fact_text: None, pol_text: None, sd_wrap: false, fact_blank: false, const_conv_first: None, decimal_only: false, last_expr: String::new(),
+            result: None, result_prefix: "Ans".into(), result_exact: None, result_rat: None, ans_rat: None, pre_ans_rat: None, result_polar: None, cmplx_polar: false, disp_comma: false, contrast: 5, menu_return: None, table_break: 0, prompt_cursor: usize::MAX, form: ResultForm::Decimal, rdec: true, fact_text: None, pol_text: None, sd_wrap: false, fact_blank: false, const_conv_first: None, decimal_only: false, last_expr: String::new(),
             shift: false, alpha: false, sto: false, rcl: false,
             angle: Angle::Deg, fix: None, sci: None, norm2: false, mixed: false, math_io: true, line_output: false, superscript_entered: false,
             eng: 0, ans: Cx::r(0.0), pre_ans: Cx::r(0.0), vars: [Cx::r(0.0); 9],
@@ -349,7 +354,7 @@ impl Calc {
     }
     /// CLR 2:Memory: variables, Ans/PreAns and matrix/vector data.
     fn clear_memory(&mut self) {
-        self.vars = [Cx::r(0.0); 9]; self.ans = Cx::r(0.0); self.pre_ans = Cx::r(0.0);
+        self.vars = [Cx::r(0.0); 9]; self.ans = Cx::r(0.0); self.pre_ans = Cx::r(0.0); self.ans_rat = None; self.pre_ans_rat = None;
         self.matrices = [Vec::new(), Vec::new(), Vec::new()]; self.mat_ans = Vec::new();
         self.vectors = [Vec::new(), Vec::new(), Vec::new()]; self.vec_ans = Vec::new();
         self.mat_exact = [Vec::new(), Vec::new(), Vec::new()]; self.vec_exact = [Vec::new(), Vec::new(), Vec::new()];
@@ -808,8 +813,8 @@ impl Calc {
         // current one has already replaced it), e.g. a conversion
         // command attached to a result: 5= then in►cm is 127/10.
         if expanded.contains("Ans") && self.pre_ans.im == 0.0 {
-            if let Some(dec) = self.pre_ans.decimal() {
-                let value = format!("({})", dec.to_plain_string());
+            let exact_ans = self.pre_ans_rat.map(|r| format!("({}/{})", r.n, r.d));
+            if let Some(value) = exact_ans.or_else(|| self.pre_ans.decimal().map(|dec| format!("({})", dec.to_plain_string()))) {
                 expanded = expanded
                     .replace("PreAns", "\u{E010}")
                     .replace("MatAns", "\u{E011}")
@@ -1593,6 +1598,9 @@ impl Calc {
         before.ends_with('²') || before.ends_with('³') || before.ends_with("^-1")
             || self.exited.iter().any(|s| {
                 s.kind == SlotKind::Exponent && s.outer_end == self.cursor
+                    // An exited ×10^ takes the postfix on the whole
+                    // notation (`(1×10^3)²`), unlike a power box.
+                    && !self.expr[..s.start].trim_end_matches(GROUP_OPEN).ends_with("×10^")
             })
     }
     /// Fraction key. Pressed first (or after an operator) it opens
@@ -1602,8 +1610,9 @@ impl Calc {
     /// inner template (`{□/□}/□`, `1/{□/□}`), and at the end of a
     /// typed numerator the numerator becomes the inner numerator
     /// with the cursor in the inner denominator (`{1/□}/□`,
-    /// black-box). Only a mixed template's numerator steps to its
-    /// denominator, whose `/` is already there.
+    /// black-box). A mixed template's numerator nests the same way
+    /// (parity framework round 1); only LineIO steps to the
+    /// denominator.
     fn insert_fraction(&mut self) {
         if !self.math_io {
             // In a mixed/fraction numerator the fraction key
@@ -1637,12 +1646,6 @@ impl Calc {
                     && self.cursor == slot.end
                     && self.expr[self.cursor..].starts_with('/')
                 {
-                    let mixed = self.expr[..slot.start].ends_with('⌊')
-                        && slot.start < slot.end;
-                    if mixed {
-                        self.move_right();
-                        return;
-                    }
                     if slot.start < slot.end {
                         // Typed numerator becomes the inner
                         // numerator: group it with a fresh inner
@@ -1798,7 +1801,15 @@ impl Calc {
         if !self.exited.is_empty() {
             // A conversion command binds to the whole exited
             // template without parentheses (`1/2▶in►cm`, recorded).
-            let captures = !text.contains('►')
+            // An exited ×10^ is different: whatever follows binds
+            // to the whole scientific notation and the device
+            // draws visible parentheses (`(1×10^3)+1`,
+            // `(1×10^3)3`, `(1×10^3)²`, parity framework round 1).
+            let sci_exit = self.exited.iter().any(|s| {
+                s.kind == SlotKind::Exponent
+                    && self.expr[..s.start].trim_end_matches(GROUP_OPEN).ends_with("×10^")
+            });
+            let captures = sci_exit || !text.contains('►')
                 && (first.is_ascii_digit()
                 || first == '.'
                 || matches!(text, "^" | "^-1" | "!" | "%" | "²" | "³" | "°" | "⌊" | "nPr" | "nCr" | "ŷ")
@@ -1816,6 +1827,10 @@ impl Calc {
                 let remaining_exp = self.slots_at_cursor().into_iter().find(|s| {
                     s.kind == SlotKind::Exponent && !self.exited.contains(s)
                 });
+                // Structural wrap either way (a literal `)` before
+                // a digit is a Syntax ERROR on the device); the
+                // renderer draws the brackets around a grouped
+                // ×10^ only.
                 self.wrap_range(outer.outer_start, outer.outer_end);
                 self.cursor = outer.outer_end + 2; // just past `)`
                 if let Some(exp) = remaining_exp {
@@ -2849,6 +2864,8 @@ impl Calc {
     /// continues from it and a digit starts fresh.
     fn show_stored(&mut self, entry: String, v: Cx) {
         self.pre_ans = self.ans;
+        self.pre_ans_rat = self.ans_rat;
+        self.ans_rat = self.result_rat;
         self.ans = v;
         self.expr = entry;
         self.cursor = self.expr.len();
@@ -2903,7 +2920,7 @@ impl Calc {
         if self.mode == Mode::BaseN {
             match basen::eval_vars(&text, self.base_kind(), self.ans.re as i32 as u32, &self.vars.map(|v| v.re as i32 as u32)) {
                 Ok(bits) => {
-                    self.pre_ans = self.ans;
+                    self.pre_ans = self.ans; self.pre_ans_rat = self.ans_rat; self.ans_rat = None;
                     self.ans = Cx::r(bits as i32 as f64);
                     self.result = Some(Value::Scalar(self.ans));
                     self.result_prefix = "Ans".into();
@@ -2935,7 +2952,7 @@ impl Calc {
             }
             match self.verify_expr(&text) {
                 Ok(ok) => {
-                    self.pre_ans = self.ans;
+                    self.pre_ans = self.ans; self.pre_ans_rat = self.ans_rat; self.ans_rat = None;
                     self.ans = Cx::r(if ok { 1.0 } else { 0.0 });
                     self.result = Some(Value::Scalar(self.ans));
                     self.result_prefix = "Ans".into();
@@ -2960,7 +2977,7 @@ impl Calc {
                 // Each answer memory keeps its own kind: a matrix result
                 // lands in MatAns and leaves scalar Ans untouched.
                 self.result_prefix = match &v {
-                    Value::Scalar(c) => { self.pre_ans = self.ans; self.ans = *c; "Ans".into() }
+                    Value::Scalar(c) => { self.pre_ans = self.ans; self.pre_ans_rat = self.ans_rat; self.ans = *c; "Ans".into() }
                     Value::Matrix(m) => { self.mat_ans = m.clone(); "MatAns".into() }
                     Value::Vector(v) => { self.vec_ans = v.clone(); "VctAns".into() }
                 };
@@ -2994,6 +3011,7 @@ impl Calc {
                         }
                     }
                 }
+                if matches!(v, Value::Scalar(_)) { self.ans_rat = self.result_rat; }
                 self.fact_text = None;
                 self.pol_text = self.apply_pol_rec(&text);
                 self.sd_wrap = false;
@@ -3141,7 +3159,7 @@ impl Calc {
         // 5:cosh⁻¹ 6:tanh⁻¹) from the expression screen, prompts
         // and editor grids alike; selection/cancel returns there.
         // In BASE-N the key is the hex letter C instead.
-        if code == 36 && !self.shift && !self.alpha && self.mode != Mode::BaseN
+        if code == 36 && !self.shift && !self.alpha && !self.sto && !self.rcl && self.mode != Mode::BaseN
             && matches!(self.screen, Screen::Expr | Screen::Prompt { .. }
                 | Screen::Editor(_) | Screen::StatEditor | Screen::EqnEditor | Screen::IneqEditor)
         {
@@ -4272,7 +4290,7 @@ impl Calc {
         // variables survive, but a complex value taken out of CMPLX
         // keeps only its real part.
         self.history.clear();
-        self.pre_ans = Cx::r(0.0);
+        self.pre_ans = Cx::r(0.0); self.pre_ans_rat = None;
         if mode != Mode::Cmplx {
             let real = |v: Cx| Cx::r(v.re);
             self.ans = real(self.ans);
@@ -4336,6 +4354,10 @@ impl Calc {
     fn const_conv_digit(&mut self, kind: MenuKind, digit: i32) {
         let first = match self.const_conv_first {
             None => {
+                // Numbers run 01~40: a first digit above 4 is
+                // eaten and the slots stay empty (parity
+                // framework round 2).
+                if digit > 4 { return; }
                 self.const_conv_first = Some(digit);
                 return;
             }
@@ -5928,7 +5950,7 @@ impl Calc {
         };
         match result {
             Ok(value) => {
-                self.pre_ans = self.ans;
+                self.pre_ans = self.ans; self.pre_ans_rat = self.ans_rat; self.ans_rat = None;
                 self.ans = Cx::r(value);
                 self.result = Some(Value::Scalar(Cx::r(value)));
                 self.result_prefix = "Ans".into();
@@ -5965,7 +5987,7 @@ impl Calc {
             }
         }
         if let Some(Some(last)) = results.iter().rev().find(|r| r.is_some()) {
-            self.pre_ans = self.ans;
+            self.pre_ans = self.ans; self.pre_ans_rat = self.ans_rat; self.ans_rat = None;
             self.ans = Cx::r(*last);
             self.result = Some(Value::Scalar(Cx::r(*last)));
             self.result_prefix = "Ans".into();
@@ -6787,7 +6809,14 @@ impl Calc {
             && matches!(self.mode, Mode::Comp | Mode::Cmplx | Mode::BaseN)
             && !self.expr.is_empty()
         {
-            screen[11] |= 0x80;
+            // A recalled history entry that is not the latest
+            // lights scroll-up instead of Disp (parity framework
+            // round 2: 1+2= 3+4= ▲).
+            if self.hist_pos.is_some_and(|p| p + 1 < self.history.len()) {
+                screen[10] |= 0x08;
+            } else {
+                screen[11] |= 0x80;
+            }
         }
         if matches!(self.screen, Screen::Menu {
             kind: MenuKind::Mode | MenuKind::Setup | MenuKind::MatrixDim
@@ -10185,7 +10214,7 @@ mod editor_tests {
     #[test]
     fn mixed_fraction_boxes_navigate() {
         let mut c = Calc::new();
-        press(&mut c, &[d(1), SHIFT, FRAC, d(1), FRAC, d(2)]); // 1⌊1/2
+        press(&mut c, &[d(1), SHIFT, FRAC, d(1), DOWN, d(2)]); // 1⌊1/2 (▼ to denominator; frac nests, parity framework)
         assert_eq!(c.expr, "1⌊1/2");
         press(&mut c, &[UP]);
         assert_eq!(c.cursor, 5); // numerator end (⌊ is 3 bytes)

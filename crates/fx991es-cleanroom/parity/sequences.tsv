@@ -1,0 +1,393 @@
+# round	topic	id	keys	note
+1	eqn-solution	eqn-quad-solve	MODE 5 3 1 = NEG 3 = 2 = =	solution screen
+1	eqn-solution	eqn-quad-down	MODE 5 3 1 = NEG 3 = 2 = = down	solution paging/exit
+1	eqn-solution	eqn-quad-down2	MODE 5 3 1 = NEG 3 = 2 = = down down	solution paging/exit
+1	eqn-solution	eqn-quad-up	MODE 5 3 1 = NEG 3 = 2 = = up	solution paging/exit
+1	eqn-solution	eqn-quad-eq	MODE 5 3 1 = NEG 3 = 2 = = =	solution paging/exit
+1	eqn-solution	eqn-quad-ac	MODE 5 3 1 = NEG 3 = 2 = = AC	solution paging/exit
+1	eqn-solution	eqn-quad-right	MODE 5 3 1 = NEG 3 = 2 = = right	solution paging/exit
+1	eqn-solution	eqn-quad-del	MODE 5 3 1 = NEG 3 = 2 = = DEL	solution paging/exit
+1	eqn-solution	eqn-cubic-solve	MODE 5 4 1 = NEG 6 = 1 1 = NEG 6 = =	solution screen
+1	eqn-solution	eqn-cubic-down	MODE 5 4 1 = NEG 6 = 1 1 = NEG 6 = = down	solution paging/exit
+1	eqn-solution	eqn-cubic-down2	MODE 5 4 1 = NEG 6 = 1 1 = NEG 6 = = down down	solution paging/exit
+1	eqn-solution	eqn-cubic-up	MODE 5 4 1 = NEG 6 = 1 1 = NEG 6 = = up	solution paging/exit
+1	eqn-solution	eqn-cubic-eq	MODE 5 4 1 = NEG 6 = 1 1 = NEG 6 = = =	solution paging/exit
+1	eqn-solution	eqn-cubic-ac	MODE 5 4 1 = NEG 6 = 1 1 = NEG 6 = = AC	solution paging/exit
+1	eqn-solution	eqn-cubic-right	MODE 5 4 1 = NEG 6 = 1 1 = NEG 6 = = right	solution paging/exit
+1	eqn-solution	eqn-cubic-del	MODE 5 4 1 = NEG 6 = 1 1 = NEG 6 = = DEL	solution paging/exit
+1	eqn-solution	eqn-lin-solve	MODE 5 1 1 = 1 = 3 = 1 = NEG 1 = 1 = =	solution screen
+1	eqn-solution	eqn-lin-down	MODE 5 1 1 = 1 = 3 = 1 = NEG 1 = 1 = = down	solution paging/exit
+1	eqn-solution	eqn-lin-down2	MODE 5 1 1 = 1 = 3 = 1 = NEG 1 = 1 = = down down	solution paging/exit
+1	eqn-solution	eqn-lin-up	MODE 5 1 1 = 1 = 3 = 1 = NEG 1 = 1 = = up	solution paging/exit
+1	eqn-solution	eqn-lin-eq	MODE 5 1 1 = 1 = 3 = 1 = NEG 1 = 1 = = =	solution paging/exit
+1	eqn-solution	eqn-lin-ac	MODE 5 1 1 = 1 = 3 = 1 = NEG 1 = 1 = = AC	solution paging/exit
+1	eqn-solution	eqn-lin-right	MODE 5 1 1 = 1 = 3 = 1 = NEG 1 = 1 = = right	solution paging/exit
+1	eqn-solution	eqn-lin-del	MODE 5 1 1 = 1 = 3 = 1 = NEG 1 = 1 = = DEL	solution paging/exit
+1	eqn-solution	eqn-quad-complex	MODE 5 3 1 = NEG 2 = 2 = =	complex roots
+1	eqn-solution	eqn-quad-radical	MODE 5 3 2 = NEG 3 = NEG 6 = =	radical roots
+1	eqn-solution	eqn-no-solution	MODE 5 1 1 = 1 = 1 = 1 = 1 = 2 = =	No Solution
+1	eqn-solution	eqn-infinite	MODE 5 1 1 = 1 = 1 = 2 = 2 = 2 = =	Infinite Solutions
+1	eqn-solution	eqn-a-zero	MODE 5 3 0 = 1 = 1 = =	Math ERROR
+1	eqn-solution	eqn-ans-after	MODE 5 3 1 = NEG 3 = 2 = = AC Ans =	Ans after solve
+1	ineq-solution	ineq-quad-solve	MODE down 1 1 1 1 = NEG 3 = 2 = =	solution screen
+1	ineq-solution	ineq-quad-down	MODE down 1 1 1 1 = NEG 3 = 2 = = down	solution paging/exit
+1	ineq-solution	ineq-quad-up	MODE down 1 1 1 1 = NEG 3 = 2 = = up	solution paging/exit
+1	ineq-solution	ineq-quad-eq	MODE down 1 1 1 1 = NEG 3 = 2 = = =	solution paging/exit
+1	ineq-solution	ineq-quad-ac	MODE down 1 1 1 1 = NEG 3 = 2 = = AC	solution paging/exit
+1	ineq-solution	ineq-cubic-solve	MODE down 1 2 1 1 = NEG 6 = 1 1 = NEG 6 = =	solution screen
+1	ineq-solution	ineq-cubic-down	MODE down 1 2 1 1 = NEG 6 = 1 1 = NEG 6 = = down	solution paging/exit
+1	ineq-solution	ineq-cubic-up	MODE down 1 2 1 1 = NEG 6 = 1 1 = NEG 6 = = up	solution paging/exit
+1	ineq-solution	ineq-cubic-eq	MODE down 1 2 1 1 = NEG 6 = 1 1 = NEG 6 = = =	solution paging/exit
+1	ineq-solution	ineq-cubic-ac	MODE down 1 2 1 1 = NEG 6 = 1 1 = NEG 6 = = AC	solution paging/exit
+1	ineq-solution	ineq-no-sol	MODE down 1 1 2 1 = 0 = 1 = =	No Solution
+1	ineq-solution	ineq-all-real	MODE down 1 1 1 1 = 0 = 1 = =	All Real Numbers
+1	matrix-ops	matrix-det	MODE 6 1 5 2 = 1 = 1 = 1 = AC S:4 7 S:4 3 ) =	Det(MatA)
+1	matrix-ops	matrix-inv	MODE 6 1 5 2 = 1 = 1 = 1 = AC S:4 3 xinv =	MatA^-1
+1	matrix-ops	matrix-sq	MODE 6 1 5 2 = 1 = 1 = 1 = AC S:4 3 sq =	MatA^2
+1	matrix-ops	matrix-scalar-mul	MODE 6 1 5 2 = 1 = 1 = 1 = AC 3 * S:4 3 =	3*MatA
+1	matrix-ops	matrix-scalar-div	MODE 6 1 5 2 = 1 = 1 = 1 = AC S:4 3 / 2 =	MatA/2
+1	matrix-ops	matrix-add-self	MODE 6 1 5 2 = 1 = 1 = 1 = AC S:4 3 + S:4 3 =	MatA+MatA
+1	matrix-ops	matrix-sub-self	MODE 6 1 5 2 = 1 = 1 = 1 = AC S:4 3 - S:4 3 =	MatA-MatA
+1	matrix-ops	matrix-neg	MODE 6 1 5 2 = 1 = 1 = 1 = AC NEG S:4 3 =	-MatA
+1	matrix-ops	matrix-trn	MODE 6 1 5 2 = 1 = 1 = 1 = AC S:4 8 S:4 3 right =	Trn(MatA)
+1	matrix-ops	matrix-abs	MODE 6 1 5 2 = 1 = 1 = 1 = AC S:hyp S:4 3 ) =	Abs(MatA)
+1	matrix-ops	matrix-inv-plus	MODE 6 1 5 2 = 1 = 1 = 1 = AC S:4 3 xinv + S:4 3 =	MatA^-1+MatA
+1	matrix-ops	matrix-result-down	MODE 6 1 5 2 = 1 = 1 = 1 = AC S:4 3 + S:4 3 = down	result grid nav
+1	matrix-ops	matrix-result-right	MODE 6 1 5 2 = 1 = 1 = 1 = AC S:4 3 + S:4 3 = right	result grid nav
+1	matrix-ops	matrix-result-del	MODE 6 1 5 2 = 1 = 1 = 1 = AC S:4 3 + S:4 3 = DEL	DEL on result grid
+1	matrix-ops	matrix-result-ac-ans	MODE 6 1 5 2 = 1 = 1 = 1 = AC S:4 3 + S:4 3 = AC Ans =	Ans after matrix
+1	matrix-ops	matrix-entry-face	MODE 6 1 5 2 = 1 = 1 = 1 = AC S:4 3	MatA token entry
+1	matrix-ops	matrix-singular-inv	MODE 6 1 5 1 = 2 = 2 = 4 = AC S:4 3 xinv =	singular inverse error
+1	matrix-ops	matrix-dim-mismatch	MODE 6 1 5 2 = 1 = 1 = 1 = S:4 2 2 6 1 = 2 = 3 = AC S:4 3 + S:4 4 =	Dimension ERROR
+1	matrix-ops	matrix-frac-cells	MODE 6 1 5 frac 1 down 2 right = frac 1 down 3 right = 0 = 0 = AC S:4 3 + S:4 3 =	exact fraction elements
+1	vector-ops	vector-scalar	MODE 8 1 2 1 = 2 = AC 3 * S:5 3 =	3*VctA
+1	vector-ops	vector-neg	MODE 8 1 2 1 = 2 = AC NEG S:5 3 =	-VctA
+1	vector-ops	vector-div	MODE 8 1 2 1 = 2 = AC S:5 3 / 2 =	VctA/2
+1	vector-ops	vector-abs	MODE 8 1 2 1 = 2 = AC S:hyp S:5 3 ) =	Abs(VctA)
+1	vector-ops	vector-add-self	MODE 8 1 2 1 = 2 = AC S:5 3 + S:5 3 =	VctA+VctA
+1	vector-ops	vector-result-down	MODE 8 1 2 1 = 2 = AC S:5 3 + S:5 3 = down	result nav
+1	vector-ops	vector-dot	MODE 8 1 2 1 = 2 = S:5 2 2 2 3 = 4 = AC S:5 3 S:5 7 S:5 4 =	dot product
+1	vector-ops	vector-cross	MODE 8 1 1 1 = 2 = 3 = S:5 2 2 1 4 = 5 = 6 = AC S:5 3 * S:5 4 =	cross product
+1	template-exit	tpl-frac-exit	frac 1 down 2 right	template exit/cursor/DEL
+1	template-exit	tpl-frac-exit-del	frac 1 down 2 right DEL	template exit/cursor/DEL
+1	template-exit	tpl-frac-exit-left	frac 1 down 2 right left	template exit/cursor/DEL
+1	template-exit	tpl-frac-exit-left-del	frac 1 down 2 right left DEL	template exit/cursor/DEL
+1	template-exit	tpl-frac-exit-left2-del	frac 1 down 2 right left left DEL	template exit/cursor/DEL
+1	template-exit	tpl-frac-exit-type	frac 1 down 2 right 3	template exit/cursor/DEL
+1	template-exit	tpl-frac-exit-op	frac 1 down 2 right + 3 =	template exit/cursor/DEL
+1	template-exit	tpl-frac-num-del	frac 1 2 DEL	template exit/cursor/DEL
+1	template-exit	tpl-frac-den-del	frac 1 down 2 3 DEL	template exit/cursor/DEL
+1	template-exit	tpl-frac-empty-del	frac DEL	template exit/cursor/DEL
+1	template-exit	tpl-frac-nested-exit	frac frac 1 down 2 right down 3 right	template exit/cursor/DEL
+1	template-exit	tpl-frac-nested-del	frac frac 1 down 2 right down 3 right DEL	template exit/cursor/DEL
+1	template-exit	tpl-sqrt-exit	sqrt 9 right	template exit/cursor/DEL
+1	template-exit	tpl-sqrt-exit-del	sqrt 9 right DEL	template exit/cursor/DEL
+1	template-exit	tpl-sqrt-exit-left-del	sqrt 9 right left DEL	template exit/cursor/DEL
+1	template-exit	tpl-sqrt-exit-type	sqrt 9 right 2 =	template exit/cursor/DEL
+1	template-exit	tpl-pow-exit	2 pow 3 right	template exit/cursor/DEL
+1	template-exit	tpl-pow-exit-del	2 pow 3 right DEL	template exit/cursor/DEL
+1	template-exit	tpl-pow-exit-left-del	2 pow 3 right left DEL	template exit/cursor/DEL
+1	template-exit	tpl-pow-exit-type	2 pow 3 right 4	template exit/cursor/DEL
+1	template-exit	tpl-x10-exit	1 EXP 3 right	template exit/cursor/DEL
+1	template-exit	tpl-x10-exit-del	1 EXP 3 right DEL	template exit/cursor/DEL
+1	template-exit	tpl-logbase-exit	logbase 2 right 8 right	template exit/cursor/DEL
+1	template-exit	tpl-logbase-arg	logbase 2 right	template exit/cursor/DEL
+1	template-exit	tpl-logbase-down	logbase 2 down	template exit/cursor/DEL
+1	template-exit	tpl-mixed-frac	1 S:frac 1 down 2 right	template exit/cursor/DEL
+1	template-exit	tpl-mixed-frac-nest	1 S:frac 1 frac 2	template exit/cursor/DEL
+1	template-exit	tpl-mixed-frac-del	1 S:frac 1 down 2 right DEL	template exit/cursor/DEL
+1	template-exit	tpl-cube-root	S:sqrt 8 right	template exit/cursor/DEL
+1	template-exit	tpl-nth-root	3 S:pow 8 right	template exit/cursor/DEL
+1	template-exit	tpl-nth-root-del	3 S:pow 8 right DEL	template exit/cursor/DEL
+1	template-exit	tpl-recurring	0 . A:sqrt 3	template exit/cursor/DEL
+1	template-exit	tpl-abs-exit	S:hyp NEG 3 right	template exit/cursor/DEL
+1	template-exit	tpl-abs-exit-del	S:hyp NEG 3 right DEL	template exit/cursor/DEL
+1	sto-rcl	sto-face	5 S:RCL	STO/RCL prompt face/behaviour
+1	sto-rcl	sto-a	5 S:RCL A	STO/RCL prompt face/behaviour
+1	sto-rcl	sto-x	5 S:RCL X	STO/RCL prompt face/behaviour
+1	sto-rcl	sto-m	5 S:RCL M+	STO/RCL prompt face/behaviour
+1	sto-rcl	sto-cancel-ac	5 S:RCL AC	STO/RCL prompt face/behaviour
+1	sto-rcl	sto-cancel-del	5 S:RCL DEL	STO/RCL prompt face/behaviour
+1	sto-rcl	sto-invalid	5 S:RCL +	STO/RCL prompt face/behaviour
+1	sto-rcl	sto-then-rcl	5 S:RCL A AC RCL A	STO/RCL prompt face/behaviour
+1	sto-rcl	rcl-face	RCL	STO/RCL prompt face/behaviour
+1	sto-rcl	rcl-a	RCL A	STO/RCL prompt face/behaviour
+1	sto-rcl	rcl-cancel	RCL AC	STO/RCL prompt face/behaviour
+1	sto-rcl	rcl-invalid	RCL +	STO/RCL prompt face/behaviour
+1	sto-rcl	rcl-in-expr	2 + RCL A =	STO/RCL prompt face/behaviour
+1	sto-rcl	sto-result	2 + 3 = S:RCL A AC A:A =	STO/RCL prompt face/behaviour
+1	sto-rcl	mplus	5 M+ AC RCL M+	STO/RCL prompt face/behaviour
+1	sto-rcl	mminus	5 S:M+ AC RCL M+	STO/RCL prompt face/behaviour
+1	sto-rcl	sto-shift	5 S:RCL SHIFT	STO/RCL prompt face/behaviour
+1	sto-rcl	rcl-alpha	RCL ALPHA	STO/RCL prompt face/behaviour
+1	glyph-layout	glyph-pi	S:EXP =	glyph/menu layout
+1	glyph-layout	glyph-e	A:EXP =	glyph/menu layout
+1	glyph-layout	glyph-ans	Ans	glyph/menu layout
+1	glyph-layout	glyph-preans	2 = 3 = A:Ans	glyph/menu layout
+1	glyph-layout	glyph-var-x	A:X	glyph/menu layout
+1	glyph-layout	glyph-var-y	A:Y	glyph/menu layout
+1	glyph-layout	glyph-angle	S:deg	glyph/menu layout
+1	glyph-layout	glyph-dms	1 deg 3 0 deg =	glyph/menu layout
+1	glyph-layout	glyph-eng	1 2 3 4 5 = ENG	glyph/menu layout
+1	glyph-layout	glyph-eng2	1 2 3 4 5 = ENG ENG	glyph/menu layout
+1	glyph-layout	glyph-percent	5 0 S:Ans =	glyph/menu layout
+1	glyph-layout	glyph-factorial	5 S:xinv =	glyph/menu layout
+1	glyph-layout	glyph-npr	5 S:* 2 =	glyph/menu layout
+1	glyph-layout	glyph-ncr	5 S:/ 2 =	glyph/menu layout
+1	glyph-layout	glyph-pol	S:+ 3 S:) 4 ) =	glyph/menu layout
+1	glyph-layout	glyph-rec	S:- 5 S:) 3 7 ) =	glyph/menu layout
+1	glyph-layout	glyph-ran	S:.	glyph/menu layout
+1	glyph-layout	glyph-ranint	A:. 1 S:) 6 )	glyph/menu layout
+1	glyph-layout	glyph-const-menu	S:7	glyph/menu layout
+1	glyph-layout	glyph-conv-menu	S:8	glyph/menu layout
+1	glyph-layout	glyph-clr-menu	S:9	glyph/menu layout
+1	glyph-layout	glyph-mode-menu	MODE	glyph/menu layout
+1	glyph-layout	glyph-mode-menu2	MODE down	glyph/menu layout
+1	glyph-layout	glyph-setup-menu	S:MODE	glyph/menu layout
+1	glyph-layout	glyph-setup-menu2	S:MODE down	glyph/menu layout
+1	ac-break	acbreak-solve-linear	A:X + 2 A:CALC 5 S:CALC 0 =	long compute; oracle may AC-Break
+1	ac-break	acbreak-integral	int A:X sq down 0 up 1 right =	long compute; oracle may AC-Break
+1	ac-break	acbreak-derivative	S:int A:X sq right 3 right =	long compute; oracle may AC-Break
+1	ac-break	acbreak-sum	S:logbase A:X down 1 up 1 0 right =	long compute; oracle may AC-Break
+1	ac-break	acbreak-table-gen	MODE 7 A:X sq = = 1 = 3 = 1 =	long compute; oracle may AC-Break
+1	ac-break	acbreak-verify-eval	MODE down 2 2 + 2 A:CALC 4 =	long compute; oracle may AC-Break
+1	ac-break	acbreak-dist-normal	MODE down 3 1 0 = 1 = 0 =	long compute; oracle may AC-Break
+1	ac-break	acbreak-stat-reg	MODE 3 2 1 = 2 = right up up 3 = 5 = AC S:1 5 2 =	long compute; oracle may AC-Break
+2	modes	mode-comp	1 + 2 =	mode entry/result
+2	modes	mode-cmplx	MODE 2 3 + 4 ENG =	mode entry/result
+2	modes	mode-stat	MODE 3 1 1 = 2 = 3 = AC S:1 4 2 =	mode entry/result
+2	modes	mode-basen	MODE 4 1 0 1 0 =	mode entry/result
+2	modes	mode-eqn	MODE 5	mode entry/result
+2	modes	mode-matrix	MODE 6	mode entry/result
+2	modes	mode-table	MODE 7	mode entry/result
+2	modes	mode-vector	MODE 8	mode entry/result
+2	modes	mode-ineq	MODE down 1	mode entry/result
+2	modes	mode-verify	MODE down 2	mode entry/result
+2	modes	mode-dist	MODE down 3	mode entry/result
+2	editor	comp-edit-left	1 2 3 left 9	editor navigation/editing
+2	editor	comp-edit-del	1 2 3 left DEL	editor navigation/editing
+2	editor	comp-edit-ins	S:DEL 1 2 3 left 9	editor navigation/editing
+2	editor	comp-history-up	1 + 2 = 3 + 4 = up	editor navigation/editing
+2	editor	comp-history-up2	1 + 2 = 3 + 4 = up up	editor navigation/editing
+2	editor	comp-history-down	1 + 2 = 3 + 4 = up down	editor navigation/editing
+2	editor	stat-editor-nav	MODE 3 1 1 = 2 = up	editor navigation/editing
+2	editor	stat-editor-del	MODE 3 1 1 = 2 = DEL	editor navigation/editing
+2	editor	stat-editor-ins	MODE 3 1 1 0 = 3 0 = up S:1 3 1	editor navigation/editing
+2	editor	eqn-editor-nav	MODE 5 3 1 = up	editor navigation/editing
+2	editor	eqn-editor-del	MODE 5 3 1 2 DEL	editor navigation/editing
+2	editor	matrix-editor-nav	MODE 6 1 5 2 = up	editor navigation/editing
+2	editor	vector-editor-nav	MODE 8 1 2 1 = up	editor navigation/editing
+2	editor	table-func-edit	MODE 7 A:X sq left	editor navigation/editing
+2	editor	dist-list-nav	MODE down 3 4 2 3 = up	editor navigation/editing
+2	editor	basen-edit	MODE 4 1 0 1 left DEL	editor navigation/editing
+2	editor	cmplx-edit	MODE 2 3 + 4 ENG left	editor navigation/editing
+2	editor	verify-edit	MODE down 2 2 + 2 left	editor navigation/editing
+2	editor	ineq-editor-nav	MODE down 1 1 1 1 = up	editor navigation/editing
+2	navigation	mode-down-wrap	MODE down down down	menu/arrow navigation
+2	navigation	mode-up	MODE up	menu/arrow navigation
+2	navigation	setup-down	S:MODE down down	menu/arrow navigation
+2	navigation	const-page	S:7 1 0	menu/arrow navigation
+2	navigation	const-invalid	S:7 9 9	menu/arrow navigation
+2	navigation	conv-page	S:8 0 1	menu/arrow navigation
+2	navigation	arrow-left-empty	left	menu/arrow navigation
+2	navigation	arrow-right-end	1 right right	menu/arrow navigation
+2	navigation	arrow-up-typing	1 2 up	menu/arrow navigation
+2	navigation	arrow-down-result	1 + 2 = down	menu/arrow navigation
+2	navigation	stat-menu-nav	MODE 3 1 1 = AC S:1 down	menu/arrow navigation
+2	navigation	dist-menu-nav	MODE down 3 1 S:1	menu/arrow navigation
+2	navigation	matrix-menu	MODE 6 1 5 2 = 1 = 1 = 1 = AC S:4	menu/arrow navigation
+2	navigation	vector-menu	MODE 8 1 2 1 = 2 = AC S:5	menu/arrow navigation
+2	navigation	eqn-type-invalid	MODE 5 9	menu/arrow navigation
+2	navigation	ineq-type-invalid	MODE down 1 9	menu/arrow navigation
+2	errors	math-div0	1 / 0 =	error face/recovery
+2	errors	math-div0-ac	1 / 0 = AC	error face/recovery
+2	errors	math-div0-left	1 / 0 = left	error face/recovery
+2	errors	math-div0-right	1 / 0 = right	error face/recovery
+2	errors	syntax-open	( 1 + =	error face/recovery
+2	errors	syntax-goto	( 1 + = left	error face/recovery
+2	errors	syntax-empty-sin	sin =	error face/recovery
+2	errors	math-sqrt-neg	sqrt NEG 1 right =	error face/recovery
+2	errors	math-log-neg	log NEG 1 ) =	error face/recovery
+2	errors	stack-error	( 1 + ( 1 + ( 1 + ( 1 + ( 1 + ( 1 + ( 1 + ( 1 + ( 1 + ( 1 + ( 1 + ( 1 + ( 1 =	error face/recovery
+2	errors	arg-error-dist	MODE down 3 1 0 = NEG 1 = 0 =	error face/recovery
+2	errors	dim-error	MODE 6 1 5 2 = 1 = 1 = 1 = S:4 2 2 6 1 = 2 = 3 = AC S:4 3 + S:4 4 =	error face/recovery
+2	errors	stat-error-type	MODE 3 1 1 = AC S:1 1 2	error face/recovery
+2	errors	error-shift	1 / 0 = SHIFT	error face/recovery
+2	errors	error-alpha	1 / 0 = ALPHA	error face/recovery
+2	errors	error-mode	1 / 0 = MODE	error face/recovery
+2	errors	error-del	1 / 0 = DEL	error face/recovery
+2	errors	error-digit	1 / 0 = 5	error face/recovery
+2	cursor	cursor-empty	AC	cursor render position
+2	cursor	cursor-after-digit	7	cursor render position
+2	cursor	cursor-mid	1 2 3 left left	cursor render position
+2	cursor	cursor-frac-num	frac	cursor render position
+2	cursor	cursor-frac-den	frac 1 down	cursor render position
+2	cursor	cursor-sqrt	sqrt	cursor render position
+2	cursor	cursor-pow	2 pow	cursor render position
+2	cursor	cursor-logbase-base	logbase	cursor render position
+2	cursor	cursor-logbase-arg	logbase 2 right	cursor render position
+2	cursor	cursor-result	1 + 2 =	cursor render position
+2	cursor	cursor-shift	SHIFT	cursor render position
+2	cursor	cursor-alpha	ALPHA	cursor render position
+2	cursor	cursor-shift-alpha	SHIFT ALPHA	cursor render position
+2	cursor	cursor-menu	MODE	cursor render position
+2	cursor	cursor-sto	S:RCL	cursor render position
+2	cursor	cursor-rcl	RCL	cursor render position
+2	cursor	cursor-ins	S:DEL	cursor render position
+2	cursor	cursor-wide	1 2 3 4 5 6 7 8 9 0 1 2 3 4 5	cursor render position
+2	blink	blink-empty	AC	cursor blink phase/toggle
+2	blink	blink-digit	7	cursor blink phase/toggle
+2	blink	blink-frac	frac 1 down	cursor blink phase/toggle
+2	blink	blink-sqrt	sqrt 9	cursor blink phase/toggle
+2	blink	blink-pow	2 pow 3	cursor blink phase/toggle
+2	blink	blink-stat-cell	MODE 3 1	cursor blink phase/toggle
+2	blink	blink-eqn-cell	MODE 5 3	cursor blink phase/toggle
+2	blink	blink-matrix-cell	MODE 6 1 5	cursor blink phase/toggle
+2	blink	blink-table-func	MODE 7	cursor blink phase/toggle
+2	blink	blink-dist-prompt	MODE down 3 1	cursor blink phase/toggle
+2	blink	blink-verify	MODE down 2	cursor blink phase/toggle
+2	blink	blink-lineio	S:MODE 2 7	cursor blink phase/toggle
+2	render	render-wide-entry	1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0	display format/render
+2	render	render-wide-result	1 2 3 4 5 6 7 8 9 * 9 8 7 6 5 4 3 2 1 =	display format/render
+2	render	render-lineio-frac	S:MODE 2 frac 1 down 2 right =	display format/render
+2	render	render-lineio-sqrt	S:MODE 2 sqrt 2 right =	display format/render
+2	render	render-fix2	S:MODE 6 2 1 / 3 =	display format/render
+2	render	render-sci2	S:MODE 7 2 1 2 3 4 5 =	display format/render
+2	render	render-norm1	S:MODE 8 1 0 . 0 0 0 0 1 =	display format/render
+2	render	render-norm2	S:MODE 8 2 0 . 0 0 0 0 1 =	display format/render
+2	render	render-rad	S:MODE 4 S:sin 1 ) =	display format/render
+2	render	render-gra	S:MODE 5 S:sin 1 ) =	display format/render
+2	render	render-sd-dec	frac 1 down 3 right = SD	display format/render
+2	render	render-sd-exact	frac 1 down 3 right = SD SD	display format/render
+2	render	render-mixed	frac 7 down 3 right = S:SD	display format/render
+2	render	render-ind-m	5 M+ AC	display format/render
+2	render	render-ind-shift	SHIFT	display format/render
+2	render	render-ind-alpha	ALPHA	display format/render
+2	render	render-complex-polar	MODE 2 S:MODE down 3 2 3 + 4 ENG =	display format/render
+2	render	render-basen-hex	MODE 4 pow 2 5 5 =	display format/render
+2	render	render-basen-bin	MODE 4 log 1 0 1 0 =	display format/render
+2	results	res-trig	sin 3 0 ) =	computed result face
+2	results	res-log	log 1 0 0 ) =	computed result face
+2	results	res-ln	ln S:EXP ) =	computed result face
+2	results	res-root	sqrt 2 right =	computed result face
+2	results	res-power	2 pow 1 0 right =	computed result face
+2	results	res-frac	frac 2 2 down 7 right =	computed result face
+2	results	res-complex-div	MODE 2 ( 3 + 4 ENG ) / ( 1 + ENG ) =	computed result face
+2	results	res-stat-mean	MODE 3 1 1 = 2 = 3 = AC S:1 4 2 =	computed result face
+2	results	res-basen-logic	MODE 4 pow hexF hexF S:3 1 0 hexF =	computed result face
+2	results	res-table-row	MODE 7 A:X sq = = 1 = 3 = 1 = down	computed result face
+2	results	res-verify-true	MODE down 2 2 + 2 A:CALC 4 =	computed result face
+2	results	res-dist-p	MODE 3 1 1 = 2 = AC S:1 5 1 ) =	computed result face
+2	results	res-calc	A:X sq CALC 3 =	computed result face
+2	results	res-solve	A:X + 2 A:CALC 5 S:CALC 0 =	computed result face
+2	results	res-multi	1 + 2 S:CALC 3 + 4 =	computed result face
+2	results	res-eng-neg	NEG 1 2 3 4 5 = ENG	computed result face
+2	setup	mem-ans-chain	2 + 3 = * 4 =	setup/memory/menu behaviour
+2	setup	mem-preans	2 = 3 = A:Ans + 1 =	setup/memory/menu behaviour
+2	setup	mem-clear-setup	S:9 1 =	setup/memory/menu behaviour
+2	setup	mem-clear-memory	5 S:RCL A S:9 2 = AC A:A =	setup/memory/menu behaviour
+2	setup	mem-clear-all	S:9 3 =	setup/memory/menu behaviour
+2	setup	setup-contrast	S:MODE down 6	setup/memory/menu behaviour
+2	setup	setup-freq-on	S:MODE down 4 1 MODE 3 1	setup/memory/menu behaviour
+2	setup	setup-stat-freq	MODE 3 1 S:MODE down 4 1 AC	setup/memory/menu behaviour
+2	setup	menu-const-insert	S:7 0 1 =	setup/memory/menu behaviour
+2	setup	menu-conv-insert	2 S:8 0 1 =	setup/memory/menu behaviour
+2	setup	menu-drg	S:MODE 4	setup/memory/menu behaviour
+2	setup	menu-display	S:MODE 1	setup/memory/menu behaviour
+2	setup	menu-display-lineio	S:MODE 1 2	setup/memory/menu behaviour
+2	setup	menu-display-mthio	S:MODE 2 S:MODE 1 1	setup/memory/menu behaviour
+3	template-exit	gen-frac-del	frac 1 down 2 right DEL	generated template-exit combo
+3	template-exit	gen-frac-left-del	frac 1 down 2 right left DEL	generated template-exit combo
+3	template-exit	gen-frac-type	frac 1 down 2 right 3	generated template-exit combo
+3	template-exit	gen-frac-op-eq	frac 1 down 2 right + 1 =	generated template-exit combo
+3	template-exit	gen-frac-sq	frac 1 down 2 right sq =	generated template-exit combo
+3	template-exit	gen-frac-neg	frac 1 down 2 right NEG	generated template-exit combo
+3	template-exit	gen-sqrt-del	sqrt 9 right DEL	generated template-exit combo
+3	template-exit	gen-sqrt-left-del	sqrt 9 right left DEL	generated template-exit combo
+3	template-exit	gen-sqrt-type	sqrt 9 right 3	generated template-exit combo
+3	template-exit	gen-sqrt-op-eq	sqrt 9 right + 1 =	generated template-exit combo
+3	template-exit	gen-sqrt-sq	sqrt 9 right sq =	generated template-exit combo
+3	template-exit	gen-sqrt-neg	sqrt 9 right NEG	generated template-exit combo
+3	template-exit	gen-pow-del	2 pow 3 right DEL	generated template-exit combo
+3	template-exit	gen-pow-left-del	2 pow 3 right left DEL	generated template-exit combo
+3	template-exit	gen-pow-type	2 pow 3 right 3	generated template-exit combo
+3	template-exit	gen-pow-op-eq	2 pow 3 right + 1 =	generated template-exit combo
+3	template-exit	gen-pow-sq	2 pow 3 right sq =	generated template-exit combo
+3	template-exit	gen-pow-neg	2 pow 3 right NEG	generated template-exit combo
+3	template-exit	gen-x10-del	1 EXP 3 right DEL	generated template-exit combo
+3	template-exit	gen-x10-left-del	1 EXP 3 right left DEL	generated template-exit combo
+3	template-exit	gen-x10-type	1 EXP 3 right 3	generated template-exit combo
+3	template-exit	gen-x10-op-eq	1 EXP 3 right + 1 =	generated template-exit combo
+3	template-exit	gen-x10-sq	1 EXP 3 right sq =	generated template-exit combo
+3	template-exit	gen-x10-neg	1 EXP 3 right NEG	generated template-exit combo
+3	template-exit	gen-logbase-del	logbase 2 right 8 right DEL	generated template-exit combo
+3	template-exit	gen-logbase-left-del	logbase 2 right 8 right left DEL	generated template-exit combo
+3	template-exit	gen-logbase-type	logbase 2 right 8 right 3	generated template-exit combo
+3	template-exit	gen-logbase-op-eq	logbase 2 right 8 right + 1 =	generated template-exit combo
+3	template-exit	gen-logbase-sq	logbase 2 right 8 right sq =	generated template-exit combo
+3	template-exit	gen-logbase-neg	logbase 2 right 8 right NEG	generated template-exit combo
+3	template-exit	gen-abs-del	S:hyp NEG 3 right DEL	generated template-exit combo
+3	template-exit	gen-abs-left-del	S:hyp NEG 3 right left DEL	generated template-exit combo
+3	template-exit	gen-abs-type	S:hyp NEG 3 right 3	generated template-exit combo
+3	template-exit	gen-abs-op-eq	S:hyp NEG 3 right + 1 =	generated template-exit combo
+3	template-exit	gen-abs-sq	S:hyp NEG 3 right sq =	generated template-exit combo
+3	template-exit	gen-abs-neg	S:hyp NEG 3 right NEG	generated template-exit combo
+3	editor	gen-edit-l	1 2 3 4 left	generated editor walk
+3	editor	gen-edit-ll	1 2 3 4 left left	generated editor walk
+3	editor	gen-edit-lll	1 2 3 4 left left left	generated editor walk
+3	editor	gen-edit-lr	1 2 3 4 left right	generated editor walk
+3	editor	gen-edit-l-del	1 2 3 4 left DEL	generated editor walk
+3	editor	gen-edit-ll-del	1 2 3 4 left left DEL	generated editor walk
+3	editor	gen-edit-del3	1 2 3 4 DEL DEL DEL	generated editor walk
+3	editor	gen-edit-home-type	1 2 3 4 left left left 9	generated editor walk
+3	editor	gen-edit-ins-mid	1 2 3 4 S:DEL left 9	generated editor walk
+3	editor	gen-edit-up-down	1 2 3 4 up down	generated editor walk
+3	errors	gen-err-ac	1 / 0 = AC	generated error recovery
+3	errors	gen-err-left	1 / 0 = left	generated error recovery
+3	errors	gen-err-right	1 / 0 = right	generated error recovery
+3	errors	gen-err-up	1 / 0 = up	generated error recovery
+3	errors	gen-err-down	1 / 0 = down	generated error recovery
+3	errors	gen-err-del	1 / 0 = DEL	generated error recovery
+3	errors	gen-err-eq	1 / 0 = =	generated error recovery
+3	errors	gen-err-digit	1 / 0 = 5	generated error recovery
+3	errors	gen-err-shift	1 / 0 = SHIFT	generated error recovery
+3	errors	gen-err-mode	1 / 0 = MODE	generated error recovery
+3	errors	gen-err-on	1 / 0 = ON	generated error recovery
+3	modes	gen-switch-comp-cmplx-comp	5 S:RCL A MODE 2 MODE 1 A:A =	generated mode-switch retention
+3	modes	gen-switch-comp-stat-comp	2 + 3 = MODE 3 1 MODE 1 Ans =	generated mode-switch retention
+3	modes	gen-switch-comp-basen-comp	2 + 3 = MODE 4 MODE 1 Ans =	generated mode-switch retention
+3	modes	gen-switch-eqn-comp-eqn	MODE 5 3 1 = MODE 1 MODE 5	generated mode-switch retention
+3	modes	gen-switch-matrix-comp-matrix	MODE 6 1 5 2 = 1 = 1 = 1 = MODE 1 MODE 6	generated mode-switch retention
+3	modes	gen-switch-table-comp-table	MODE 7 A:X sq MODE 1 MODE 7	generated mode-switch retention
+3	modes	gen-switch-dist-comp-dist	MODE down 3 1 MODE 1 MODE down 3	generated mode-switch retention
+3	modes	gen-switch-verify-comp	MODE down 2 MODE 1	generated mode-switch retention
+3	modes	gen-switch-ineq-comp	MODE down 1 MODE 1	generated mode-switch retention
+3	modes	gen-switch-vector-comp	MODE 8 MODE 1	generated mode-switch retention
+3	sto-rcl	gen-sto-A	7 S:RCL A AC RCL A	generated STO/RCL variable
+3	sto-rcl	gen-sto-B	7 S:RCL B AC RCL B	generated STO/RCL variable
+3	sto-rcl	gen-sto-C	7 S:RCL C AC RCL C	generated STO/RCL variable
+3	sto-rcl	gen-sto-D	7 S:RCL D AC RCL D	generated STO/RCL variable
+3	sto-rcl	gen-sto-E	7 S:RCL E AC RCL E	generated STO/RCL variable
+3	sto-rcl	gen-sto-F	7 S:RCL F AC RCL F	generated STO/RCL variable
+3	sto-rcl	gen-sto-X	7 S:RCL X AC RCL X	generated STO/RCL variable
+3	sto-rcl	gen-sto-Y	7 S:RCL Y AC RCL Y	generated STO/RCL variable
+3	sto-rcl	gen-sto-Mplus	7 S:RCL M+ AC RCL M+	generated STO/RCL variable
+3	results	gen-result-op	frac 1 down 3 right = + 1 =	generated result continuation
+3	results	gen-result-sq	frac 1 down 3 right = sq =	generated result continuation
+3	results	gen-result-xinv	frac 1 down 3 right = xinv =	generated result continuation
+3	results	gen-result-sd	frac 1 down 3 right = SD	generated result continuation
+3	results	gen-result-eng	frac 1 down 3 right = ENG	generated result continuation
+3	results	gen-result-del	frac 1 down 3 right = DEL	generated result continuation
+3	results	gen-result-left	frac 1 down 3 right = left	generated result continuation
+3	results	gen-result-up	frac 1 down 3 right = up	generated result continuation
+3	results	gen-result-digit	frac 1 down 3 right = 9	generated result continuation
+3	results	gen-result-frac	frac 1 down 3 right = frac	generated result continuation
+3	results	gen-result-neg	frac 1 down 3 right = NEG 1 =	generated result continuation
+3	render	gen-wide-12	1 2 3 4 5 6 7 8 9 0 1 2	generated wide entry scroll
+3	render	gen-wide-14	1 2 3 4 5 6 7 8 9 0 1 2 3 4	generated wide entry scroll
+3	render	gen-wide-16	1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6	generated wide entry scroll
+3	render	gen-wide-18	1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8	generated wide entry scroll
+3	render	gen-wide-20	1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0	generated wide entry scroll
+3	render	gen-wide-left3	1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 left left left	generated wide scroll walk
+3	render	gen-wide-del	1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 DEL	generated wide scroll walk
+3	render	gen-wide-home	1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 left left left left left left left left left left left left	generated wide scroll walk

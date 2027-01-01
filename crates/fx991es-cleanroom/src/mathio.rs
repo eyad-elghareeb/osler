@@ -709,9 +709,10 @@ impl Parser {
         row(items)
     }
 
-    fn parse_paren(&mut self) -> Ast {
+    fn parse_paren(&mut self) -> Ast { self.parse_paren_boxed(false) }
+    fn parse_paren_boxed(&mut self, boxed: bool) -> Ast {
         let (open, _) = self.bump().unwrap(); // '('
-        let body = self.parse_args_boxed(false);
+        let body = self.parse_args_boxed(boxed);
         self.skip_spaces();
         let close = self.eat(')');
         Ast::Paren {
@@ -893,12 +894,22 @@ impl Parser {
             }
             '(' => self.parse_paren(),
             GROUP_OPEN => {
-                // Structural grouping: the body alone, no glyphs.
-                self.bump();
+                // Structural grouping: the body alone, no glyphs —
+                // except a grouped ×10^, whose brackets the device
+                // draws (`(1×10^3)+1` after ▶ exit, parity
+                // framework round 1).
+                let (open, _) = self.bump().unwrap();
                 let body = self.parse_args();
                 self.skip_spaces();
-                self.eat(GROUP_CLOSE);
-                body
+                let close = self.peek().filter(|c| *c == GROUP_CLOSE).map(|_| {
+                    let (cb, _) = self.bump().unwrap();
+                    cb
+                });
+                if matches!(body, Ast::Sci { .. }) {
+                    Ast::Paren { body: Box::new(body), open, close }
+                } else {
+                    body
+                }
             }
             '√' | '∛' => {
                 self.bump();
@@ -1052,7 +1063,10 @@ impl Parser {
             };
             self.skip_spaces();
             if self.peek() == Some('(') {
-                let paren = self.parse_paren();
+                // The log argument is a template slot: an empty
+                // argument draws the hollow box (parity framework
+                // round 1), unlike a plain function argument.
+                let paren = self.parse_paren_boxed(true);
                 // A literal `)` typed in the log argument box
                 // (Syntax ERROR on `=`), as in a radical.
                 if self.peek() == Some(')') {

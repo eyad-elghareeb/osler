@@ -1881,3 +1881,58 @@ nth-root template-exit DEL (diff 51), sin-argument-exit DEL
 entry cursor (diff 18), and the garbled entry screen after
 a sole empty trig/paren `=` (not imitated without more
 evidence). This is not a claim of 100% device parity.
+
+## Black-box parity framework rounds 1-3 (2027-01-01)
+
+A repeatable black-box framework now lives in `parity/`:
+`gen-sequences.mjs` deterministically generates the 392-sequence
+denominator in `sequences.tsv`, and `harness.mjs` sends the same
+physical keypresses to the clean-room WASM and to Eyad's locally
+supplied ROM oracle, comparing LCD frames dot-for-dot after a
+blink-tolerant settle scan. No firmware is committed and no
+firmware internals are inspected. CI cannot run the oracle, so
+`tests/parity_framework.rs` guards the denominator, round/topic
+coverage, unique ids, and `parity/ratchet.json` consistency.
+
+Honest denominator for the shipped WASM in this change, after
+integrating the lane A/C residuals already on `dev`: 392
+sequences total; 65 were interrupted by the oracle AC Break
+screen and pin no settled frame behaviour, leaving a settled
+denominator of 327. Of those, 284 were exact, 32 differed only
+by cursor-blink phase, and 11 settled diffs remained (10 `diff`,
+1 `big`). This is not a claim of 100% whole-device parity:
+unprobed combinations and non-LCD behaviour remain unmeasured.
+
+By round: round 1 residuals, 154 total (83 exact, 10 blink, 59
+AC Break, 2 diff); round 2 mode/topic sweep, 143 total (131
+exact, 6 blink, 4 AC Break, 1 diff, 1 big); round 3 generated
+combinations, 95 total (70 exact, 16 blink, 2 AC Break, 7 diff).
+The baseline before this lane's fixes was 391 sequences: 266
+exact, 32 blink, 65 AC Break, 23 diff, 5 big.
+
+Fixes from these rounds: MathIO fraction key inside a mixed
+fraction numerator now nests instead of stepping to the
+denominator; STO/RCL followed by hyp selects variable C instead
+of opening the hyp menu; Ans continuation preserves an exact
+rational result (`1/3 = +1 =` gives `4/3`, squaring gives `1/9`);
+an exited x10^ notation binds following input to the whole
+notation and renders its grouping parentheses; log-base argument
+shows the placeholder box; history recall of a non-latest entry
+lights scroll-up instead of Disp; CONST/CONV eats a first digit
+above 4. The frame corpus grew from 857 to 1002 recorded exact
+final frames (145 newly recorded, deduped by key sequence), all
+exact with dot diff 0; the manual corpus is 894/894. WASM was rebuilt from the integrated
+source under its content-hashed name (sha256 011f39f1c0eb...),
+plugin version 1.2.6.
+
+Residual settled diffs (11): x10^ template-exit DEL/type/
+operator/negative render and cursor semantics (5 sequences,
+24-154 dots, values correct); Abs template-exit following
+digit/operator/square render size/cursor (3, 18-38 dots, values
+correct); DMS result glyph shapes (18); radian `pi/2` tall
+fraction layout (65); empty-argument `sin =` compute never
+settles in the oracle (458). AC-Break class (65):
+EQN/INEQ solution screens and paging, matrix/vector computes,
+calculus, VERIFY, STAT regression and DIST computes remain
+oracle-unpinned as frames; settled result text is pinned in the
+manual corpus instead. The AC Break screen is never imitated.
