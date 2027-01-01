@@ -249,7 +249,7 @@ const CASES: &[(&str, &str, &str)] = &[
     // Data re-enters and typing replaces a cell.
     ("stat delete line", "MODE 3 1 1 0 = 2 0 = 3 0 = up up DEL AC S:1 4 2 =", "20"),
     ("stat insert line", "MODE 3 1 1 0 = 3 0 = up S:1 3 1 2 0 = AC S:1 4 2 =", "20"),
-    ("stat edit cell", "MODE 3 1 1 0 = 2 0 = AC S:1 2 up up 4 0 = AC S:1 4 2 =", "30"),
+    ("stat edit cell", "MODE 3 1 1 0 = 2 0 = AC S:1 2 up up 4 0 = AC S:1 4 2 =", "25"),
     ("stat delete all", "MODE 3 1 1 0 = 2 0 = S:1 3 2 AC S:1 4 2 =", "Math ERROR"),
     ("eqn quadratic", "MODE 5 3 1 = NEG 3 = 2 = =", "X1=2\nX2=1\nX-Value Minimum=\n3/2\nY-Value Minimum=\n-1/4"),
     ("eqn linear", "MODE 5 1 1 = 1 = 3 = 1 = NEG 1 = 1 = =", "X=2\nY=1"),
@@ -1015,7 +1015,23 @@ const CASES: &[(&str, &str, &str)] = &[
     ("neg after result", "5 = NEG 3 =", "-3"),
     ("xinv then plus", "2 xinv + 1 =", "3/2"),
     ("table rnd function", "MODE 7 S:0 A:X ) = = 1 = 2 = 1 =", "1  1\n2  2"),
-    ("table abs syntax", "MODE 7 S:hyp A:X ) =", "Syntax ERROR"),];
+    ("table abs syntax", "MODE 7 S:hyp A:X ) =", "Syntax ERROR"),
+    // MODES transition lane (2027-01-01 black-box): mode switch
+    // clears history/PreAns/editor data, complex truncates outside
+    // CMPLX, BASE-N variables, VERIFY CALC relation, STAT type
+    // Stat ERROR, DIST prompt AC retains, Q truncates small t.
+    ("mode switch clears preans", "1 + 1 = 2 + 2 = MODE 1 A:Ans =", "0"),
+    ("mode switch clears history", "1 + 1 = MODE 1 up", ""),
+    ("complex ans truncates in comp", "MODE 2 3 + 4 ENG = MODE 1 Ans =", "3"),
+    ("base variable A", "7 = S:RCL A MODE 4 A:A =", "7"),
+    ("base variable M", "5 = M+ MODE 4 AC RCL M+ =", "5"),
+    ("base shift digit eaten", "MODE 4 S:1 5 =", "5"),
+    ("verify calc relation", "MODE down 2 1 CALC 2", "1=2"),
+    ("stat type switch stat error", "MODE 3 1 1 0 = S:1 1 2", "Stat ERROR"),
+    ("stat distr Q small trunc", "MODE 3 1 1 = 2 = 3 = AC S:1 5 2 0 . 2 ) =", "0.079259"),
+    ("cmplx fix2 result", "MODE 2 3 + 4 ENG = S:MODE 6 2", "3.00+4.00i"),
+    ("del on result eaten", "1 + 1 = DEL 5 =", "5"),
+];
 
 /// Known parity gaps not yet in the corpus (see PARITY.md for the
 /// ranked list with owners). Kept here so a fix can promote a case

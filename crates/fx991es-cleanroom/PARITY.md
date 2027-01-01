@@ -1555,3 +1555,108 @@ operator in COMP but captures in CMPLX (`10^(1+i)` and
 postfix nor captures a following operator. Frame corpus
 842/842 exact (dot diff 0), manual corpus 821/821. WASM rebuilt
 under its content-hashed name (sha256 94aeb102a5aa…).
+
+## MODES transition lane: CMPLX/BASE-N/VERIFY/STAT/DIST (2027-01-01)
+
+Black-box only (same keypresses through the ROM harness and the
+clean-room WASM, final LCD dot-diff; no disassembly). 1,076
+sequences aimed at behavior transitions rather than computation
+values: mode switching preserving/clearing Ans, PreAns, memory,
+editor data and typed expressions; STAT editor navigation,
+insert/delete and the frequency column; DIST list editor and
+parameter prompts; CMPLX setup/result toggles; BASE-N editing,
+overflow and logic; VERIFY entry/errors; SHIFT/ALPHA menus in
+each mode; AC/ON/DEL in editors; error recovery (AC Cancel vs
+arrow Goto). Initial full-budget counts: **754 exact, 47
+cursor-blink phase, 49 oracle AC Break, 226 settled diffs**.
+After the fixes below the same 1,076 rerun: **907 exact, 56
+blink, 49 AC Break, 64 settled diffs** (the settled remainder is
+itemised under Residuals; AC Break is the oracle interrupting
+long computes such as VERIFY evaluation and general DIST/Reg
+results while the key is held, not evidence the instant
+clean-room result is wrong for a tap-and-wait flow).
+
+Measured and fixed:
+
+- Mode selection clears history and PreAns and resets STAT/DIST
+  editor state (DIST parameters back to defaults); Ans and
+  variables survive. Leaving CMPLX truncates a complex Ans/
+  variable to its real part, and returning does not restore the
+  imaginary part. Re-entering BASE-N resets blank in DEC with
+  result 0.
+- SHIFT/ALPHA inside a menu toggle the modifier; the next menu
+  key is eaten and the menu stays. MODE/SETUP opened from the
+  DIST list, prompt or result return there on cancel, and a
+  SETUP Fix/Sci/ENG choice recomputes the DIST result line.
+  SHIFT+1 in DIST opens the Type/Data/Edit menu (face residual
+  below).
+- STAT editor: the bottom line shows the cursor cell value
+  bottom-right when not typing; Up/Down wrap between row 1 and
+  the blank row below the data; Data/Type re-entry lands on the
+  first row; SHIFT+digit is eaten except SHIFT+1 (menu) and
+  SHIFT+0 (`Rnd(`); a cell error's Goto keeps the typed input,
+  AC drops it. Switching single-variable <-> paired-variable
+  type gives **Stat ERROR** (even with no data; only AC returns,
+  data/cursor intact), while MODE-entry type selection starts
+  fresh. A negative frequency counts as its absolute value
+  (x=10, FREQ=-1 gives n=1, mean 10; abs vs clamp-to-1 not yet
+  distinguished). DEL deletes a whole `P(`/`Q(`/`R(` Distr token.
+- Small-t `Q(`: P/R round to 5 significant digits, Q truncates
+  toward zero to 5sf for |t|<1.6 (Q(0.05)=0.019938,
+  Q(0.1)=0.039827, Q(0.5)=0.19146 now exact). Residual below.
+- DIST list: bottom line shows the cursor x value; Down/Up wrap
+  around the blank row; AC resets cursor/scroll to the first
+  line keeping data; DEL on a line deletes/shifts it and its
+  result; typed input plus Up/Down is eaten (unlike STAT);
+  SHIFT+digit eaten except SHIFT+1/SHIFT+0. OFF/ON keeps the
+  DIST list, prompt or result screen. Parameter prompts support
+  Left/Right cursor editing; AC in a prompt keeps entered values
+  and returns to the first prompt, AC on a result resets
+  defaults. ENG on a DIST result shows a 10-significant-digit
+  mantissa (398.9422804×10^-3).
+- CMPLX: ▶r∠θ/▶a+bi on a result attach to Ans; DEL on a
+  displayed result is eaten (also COMP/BASE-N/STAT); PreAns is
+  eaten in CMPLX/VERIFY/BASE-N and SOLVE in CMPLX; a Fix/Sci/
+  Norm setup choice puts the result in decimal form so Fix2
+  shows 3.00+4.00i.
+- BASE-N: SHIFT+digit eaten except SHIFT+3 (BASE menu);
+  SHIFT+base keys switch base like the unshifted keys. Non-BASE
+  keys (`.`, EXP, fraction, sqrt, calculus, Pol/Rec/Int/Intg/
+  nPr/nCr/GCD/LCM, Ran#/RanInt#, π/e, comma, FACT, Abs, inverse
+  trig, log-base, ENG, DRG, mixed-fraction toggle) are eaten,
+  keeping the already-exact syntax-error cases. Variables work
+  in BASE-N as tokens distinct from hex literals (ALPHA+A is
+  variable A, unshifted `(-)` is hex A; RCL into a non-empty
+  expression inserts the variable). Only hex literals A-F get
+  the double-stem glyph; `Ans`/`and`/`or`/`xor`/`xnor`/`Not`/
+  `Neg` keep ordinary glyphs, and a logic operator on an empty
+  entry does not prefix Ans.
+- VERIFY: CALC and SHIFT+CALC insert the `=` relation; M+ and
+  STO are eaten. The TRUE/FALSE placeholder shows on fresh
+  entry, AC (including error Cancel and OFF/ON wake), but not
+  after DEL deletes the sole digit.
+
+Corpus: manual +11 cases (832 total), frame +15 `modes2-*`
+cases, each first verified exact against the ROM (857/857,
+dot diff 0).
+
+Residuals (64 settled diffs, grouped): `MODE 0` after an entry
+shows a garbled/offset MODE-menu-like ROM screen that later
+keys do not recover from normally (2 sequences, diff 1272; not
+imitated without more evidence); STAT editor SHIFT+7/8/9 open
+CONST/CONV/Stat-ERROR-like screens not yet implemented (diff
+317 each) and the Stat ERROR face itself differs (358) though
+its behavior is right; DIST SHIFT+1 menu face is a one-line top
+strip on the device vs the clean two-column menu (116/146, and
+221 from a parameter prompt where it is still eaten); VERIFY
+error-Goto cursor rendering (54-193), `≥`/`≤` entry glyphs
+(49), `= DEL` placeholder/cursor (188); STAT FREQ header
+glyph/position (52 across 13 sequences) and LineIO x̄ entry
+(59); BASE-N variable glyph shapes (A 45, X 86, M 79-81) and
+long-BIN error-Goto scrolling (55-57); CMPLX LineIO result
+layout (101), Sci complex result rendering (327; text
+3.0×10^0+4.0×10^0i is right, the MathIO exponent layout is
+not), angle-key entry glyph (90) and syntax-error Goto
+(103/450); DIST result OFF/ON then Ans (43); small-t Q still
+off in the last digits at t=0.01 (clean 3.9893×10^-3 vs device
+3.9888×10^-3) and t=0.001 (3.9894×10^-4 vs 3.9838×10^-4).

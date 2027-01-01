@@ -370,6 +370,14 @@ pub fn glyph9(c: char) -> [u8; 9] {
         // Q1/Q3 entry face (probed): Q with the tail in the
         // bottom rows, not the stretched 5x7 fallback.
         'Q' => [14,17,17,17,17,17,21,26,15],
+        // BASE-N variable tokens (distinct from hex literals).
+        '\u{E030}' => glyph9('A'), '\u{E031}' => glyph9('B'),
+        '\u{E032}' => glyph9('C'), '\u{E033}' => glyph9('D'),
+        '\u{E034}' => glyph9('E'), '\u{E035}' => glyph9('F'),
+        '\u{E036}' => glyph9('M'), '\u{E037}' => glyph9('X'),
+        '\u{E038}' => glyph9('Y'),
+        '≥' => [16,8,4,2,4,8,16,0,31],
+        '≤' => [2,4,8,16,8,4,2,0,31],
         _ => {
             let g = glyph(c);
             [g[0], g[1], g[2], g[3], g[3], g[4], g[5], g[6], g[6]]

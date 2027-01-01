@@ -542,7 +542,7 @@ impl Decimal15 {
             let steps = if eng > 0 { eng - 1 } else { eng };
             let exp = (q - steps) * 3;
             let mantissa = Self { exp: self.exp - exp, ..*self };
-            return format!("{}×10^{}", mantissa.round_to_sig(9).to_plain_string(), exp);
+            return format!("{}×10^{}", mantissa.round_to_sig(10).to_plain_string(), exp);
         }
         let rounded = self.round_to_sig(sig);
         let use_sci = if norm2 {
