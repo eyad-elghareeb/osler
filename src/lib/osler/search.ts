@@ -41,6 +41,7 @@ export type SearchKind =
   | "note"
   | "setting"
   | "plugin"
+  | "mycontent"
   | "nav";
 
 export interface SearchResult {
@@ -63,6 +64,7 @@ export interface SearchResult {
     | { type: "note"; id: string }
     | { type: "setting"; section: string }
     | { type: "plugin"; pluginId: string; actionId: string }
+    | { type: "my-content"; itemId: string; itemKind: "question" | "article" }
     | { type: "nav"; view: string };
   /** The question's site-wide number, when the hit carries one. The panel
    *  labels it ("سؤال 1042"); a bare number is never shown on its own. */
@@ -201,6 +203,39 @@ async function buildIndex(): Promise<SearchResult[]> {
     }
   }
 
+  // My Content — the student's own local questions/articles (official
+  // plugin, off by default). Rows exist only while the plugin is
+  // enabled for this account (offline: the device flag decides), so
+  // disabling or uninstalling makes them vanish; the content itself is
+  // shared on the device and never leaves it. Dynamic import keeps the
+  // plugin out of the search bundle for everyone else.
+  if (typeof window !== "undefined") {
+    try {
+      const launch = await import("@plugins/my-content/src/launch");
+      if (await launch.myContentEnabled()) {
+        const { listMyContent } = await import("@plugins/my-content/src/db");
+        const { items, folders } = await listMyContent();
+        const folderName = new Map(folders.map((f) => [f.id, f.name]));
+        for (const item of items) {
+          const folder = item.folderId ? folderName.get(item.folderId) : undefined;
+          const preview = (item.kind === "article" ? item.body ?? "" : item.stem)
+            .replace(/\s+/g, " ").trim().slice(0, 160);
+          out.push({
+            kind: "mycontent",
+            id: `my-content:${item.id}`,
+            title: item.title,
+            subtitle: folder ?? preview,
+            meta: preview && folder ? preview : undefined,
+            payload: { type: "my-content", itemId: item.id, itemKind: item.kind },
+            _haystack: `${item.title} ${preview} ${item.tags.join(" ")} ${folder ?? ""} my content محتواي ${item.kind}`.toLowerCase(),
+          });
+        }
+      }
+    } catch {
+      // ignore — search just yields no My Content rows
+    }
+  }
+
   // Settings — pure metadata, no async work.
   for (const s of SETTINGS_CATALOG) {
     out.push({
@@ -323,6 +358,12 @@ export function clearSearchIndex(): void {
 // index rows would go stale — drop the cache whenever the notes store fires.
 if (typeof window !== "undefined") {
   window.addEventListener("osler-notes-changed", clearSearchIndex);
+  // My Content rows depend on local content AND on the plugin being
+  // enabled for the current account: any of these changing must drop
+  // the cached rows (disable/uninstall/account switch included).
+  window.addEventListener("osler-my-content-changed", clearSearchIndex);
+  window.addEventListener("osler-plugins-changed", clearSearchIndex);
+  window.addEventListener("osler-account-scope-changed", clearSearchIndex);
   // Published/renamed/deleted content bumps the version stamp — without an
   // invalidation the old index lives for the rest of the session.
   onContentVersionChange(() => clearSearchIndex());
@@ -482,6 +523,7 @@ export const SEARCH_GROUP_ORDER: SearchKind[] = [
   "osce",
   "video",
   "note",
+  "mycontent",
   "plugin",
   "setting",
 ];
@@ -498,6 +540,7 @@ export function groupResults(results: SearchResult[]): Array<{ kind: SearchKind;
     osce: [],
     video: [],
     note: [],
+    mycontent: [],
     plugin: [],
     setting: [],
   };
@@ -520,6 +563,7 @@ export const SEARCH_GROUP_LABEL_KEY: Record<SearchKind, StringKey> = {
   video: "search.group.videos",
   note: "search.group.notes",
   plugin: "search.group.plugins",
+  mycontent: "search.group.myContent",
   setting: "search.group.settings",
   nav: "search.group.navigation",
 };
@@ -528,17 +572,17 @@ export const SEARCH_GROUP_LABEL_KEY: Record<SearchKind, StringKey> = {
 
 /** Which SearchKinds are relevant for each OslerView. */
 const VIEW_KINDS: Record<string, SearchKind[]> = {
-  dashboard: ["question", "article", "pdf", "qbank", "flashcard", "osce", "video", "note", "plugin", "setting", "nav"],
-  learn:     ["question", "article", "pdf", "qbank", "flashcard", "osce", "video", "note", "plugin", "nav"],
-  library:   ["article", "pdf", "nav"],
-  qbank:     ["question", "qbank", "nav"],
+  dashboard: ["question", "article", "pdf", "qbank", "flashcard", "osce", "video", "note", "mycontent", "plugin", "setting", "nav"],
+  learn:     ["question", "article", "pdf", "qbank", "flashcard", "osce", "video", "note", "mycontent", "plugin", "nav"],
+  library:   ["article", "pdf", "mycontent", "nav"],
+  qbank:     ["question", "qbank", "mycontent", "nav"],
   notes:     ["note", "nav"],
   flashcards:["flashcard", "nav"],
   osce:      ["osce", "nav"],
   videos:    ["video", "nav"],
   profile:   ["nav", "plugin", "setting"],
   settings:  ["setting", "plugin", "nav"],
-  plan:      ["question", "article", "pdf", "qbank", "flashcard", "osce", "video", "note", "plugin", "nav"],
+  plan:      ["question", "article", "pdf", "qbank", "flashcard", "osce", "video", "note", "mycontent", "plugin", "nav"],
   pdfs:      ["pdf", "article", "nav"],
 };
 

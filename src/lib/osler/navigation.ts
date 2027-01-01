@@ -133,6 +133,12 @@ export interface OslerRouteParams {
   /** Plugin page deep link: plugin id + declared page id. */
   plugin?: string;
   pluginPage?: string;
+  /** My Content plugin page deep link: one local item id to open. */
+  pluginItem?: string;
+  /** My Content session launch spec for the QBank player
+   *  ("all" | "due" | "wrong" | "flagged" | "folder:<id>" |
+   *  "tag:<tag>" | "item:<id>"), consumed once by the studio. */
+  myContent?: string;
 }
 
 export function routeFor(
@@ -165,6 +171,7 @@ export function routeFor(
       if (params?.retake) q.set("retake", params.retake);
       // A question search hit opens the pack at that question, not at its top.
       if (params?.question) q.set("question", params.question);
+      if (params?.myContent) q.set("myContent", params.myContent);
       // Exam focus params are only meaningful with the Exams tab; emit them
       // whenever present so blank-focus navigations still surface the tab.
       if (params?.exam || params?.attempt) {
@@ -212,6 +219,7 @@ export function routeFor(
       const q = new URLSearchParams();
       if (params?.plugin) q.set("plugin", params.plugin);
       if (params?.pluginPage) q.set("page", params.pluginPage);
+      if (params?.pluginItem) q.set("item", params.pluginItem);
       const qs = q.toString();
       return qs ? `/plugins/?${qs}` : "/plugins/";
     }

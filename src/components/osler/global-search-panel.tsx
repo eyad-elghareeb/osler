@@ -31,6 +31,7 @@ import {
   LifeBuoy,
   RotateCw,
   Blocks,
+  FolderHeart,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -87,6 +88,7 @@ const KIND_ICON: Record<SearchKind, LucideIcon> = {
   note: NotebookPen,
   setting: SettingsIcon,
   plugin: Blocks,
+  mycontent: FolderHeart,
   nav: ArrowRight,
 };
 
@@ -564,7 +566,8 @@ export function GlobalSearchPanel({
                   </button>
                 </div>
                 <div className="space-y-0.5" role="listbox" id={listId} aria-label={t("search.recent")}>
-                  {recent.map((r, i) => {
+                  {recent.filter((r) => r.kind !== "mycontent"
+                        || pluginSurfaces.enabledPluginIds?.includes("osler.my-content")).map((r, i) => {
                     const Icon = KIND_ICON[r.kind] ?? SearchIcon;
                     return (
                       <div

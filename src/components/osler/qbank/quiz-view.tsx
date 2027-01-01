@@ -416,6 +416,11 @@ export function QuizView({
     [bindings],
   );
 
+  // My Content questions are the student's own local content: no Anki
+  // export (the server has no such pack to export from) and no report
+  // ticket (reporting your own question would send it to the admins).
+  const isMyContent = q?.sourceUid === "osler.my-content";
+
   // Auto-attached report context: pack identity, question id, a plain-text
   // stem excerpt for the summary line, and the FULL question (same shape the
   // AI assistant receives) so admins can see exactly what was wrong.
@@ -2265,7 +2270,7 @@ export function QuizView({
                       title={t("qbank.session.openArticle")}
                     />
                   )}
-                  {!isExamMode && ankiExportVisible() && (
+                  {!isExamMode && !isMyContent && ankiExportVisible() && (
                     // Always in the bar (disabled until reveal) so the
                     // tools row does not grow and shift when the answer
                     // lands; the dialog itself stays gated on submitted.
@@ -2295,7 +2300,7 @@ export function QuizView({
               <span className="hidden sm:inline ms-1">{session.flagged[session.current] ? t("qbank.session.flagged") : t("qbank.session.flag")}</span>
             </Button>
 
-            {!preview && <Button
+            {!preview && !isMyContent && <Button
               variant="outline" size="sm"
               data-walkthrough="qbank-reporting"
               onClick={() => { haptic("light"); setReportOpen(true); }}
@@ -2408,7 +2413,7 @@ export function QuizView({
               <Flag className={`size-4 ${session.flagged[session.current] ? "fill-warning text-warning" : ""}`} />
             </Button>
 
-            {!preview && <Button
+            {!preview && !isMyContent && <Button
               variant="outline" size="icon"
               onClick={() => { haptic("light"); setReportOpen(true); }}
               data-walkthrough="qbank-reporting"
@@ -2488,7 +2493,7 @@ export function QuizView({
                         />
                       )}
 
-                      {!isExamMode && submitted && ankiExportVisible() && (
+                      {!isExamMode && !isMyContent && submitted && ankiExportVisible() && (
                         <SessionToolRow
                           icon={Download}
                           label={t("anki.export")}
