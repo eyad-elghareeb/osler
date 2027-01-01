@@ -117,6 +117,21 @@ technology instead of reading as empty structure. A new
 `audit:hover-reveal` gate in the prebuild chain fails on hover-only
 reveals without a touch or keyboard form and on unnamed or undersized
 built-in close buttons.
+### First-load JavaScript has a budget, and heavy libraries are checked
+
+Every route now carries a checked-in first-load JavaScript budget
+(`scripts/bundle-budget.json`, measured gzip bytes plus headroom), and CI
+fails when a route grows past it, when a new route ships without a budget
+entry, or when an entry outlives its route. Bundle sizes were already
+printed to the CI log, but a report nobody diffs cannot stop a route
+quietly gaining a whole library; raising a budget is now a reviewed part
+of the change that moved the number. The heavy-library audit — charts,
+video, EPUB, peer sync, the markdown editor, the PDF reader and
+exporter, maths rendering and the drawing editor must stay on-demand
+chunks, never first-load — also runs in CI now; it existed as a script
+no job ran, and it cannot run before the build it inspects. Nothing a
+student sees changes; this is the guard that keeps first load from
+creeping while nobody is looking.
 
 ### Sample packs repaired, search rows speak the UI language
 
