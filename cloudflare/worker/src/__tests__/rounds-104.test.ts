@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { handleAuthorizeGet, handleAuthorizePost, handleRegister, handleToken, type McpOAuthHost } from "../mcp/oauth";
+import { handleAuthorizeGet, handleAuthorizePost, handleConsentInfo, handleRegister, handleToken, type McpOAuthHost } from "../mcp/oauth";
 import { caseVariantQueryParam } from "../core";
 import { needsTypedHostConfirmation } from "@/lib/osler/mcp-consent";
 
@@ -139,7 +139,21 @@ describe("rounds-104 authorize refuses a reinterpreted flow/scope", () => {
     });
     const res = await handleAuthorizeGet(new Request(`https://worker.test/v1/mcp/oauth/authorize?${q}`), stubDb(), "", "127.0.0.1", host);
     expect(res.status).toBe(302);
-    expect(new URL(res.headers.get("location") ?? "").searchParams.get("error")).toBe("unsupported_response_type");
+    // The redirect carries no display/error params for the page to
+    // render (a hand-built consent link could spoof them); the page's
+    // consent-info fetch is where the refusal surfaces, fail-closed.
+    const location = new URL(res.headers.get("location") ?? "");
+    expect(location.searchParams.get("error")).toBeNull();
+    expect(location.searchParams.get("response_type")).toBe("token");
+    const info = await handleConsentInfo(
+      postJson("/v1/mcp/oauth/consent-info", Object.fromEntries(q)),
+      stubDb(),
+      "",
+      "127.0.0.1",
+      host,
+    );
+    expect(info.status).toBe(400);
+    expect((await info.json() as any).error).toBe("unsupported_response_type");
   });
 
   it("a blank scope refuses instead of granting the staff default", async () => {
