@@ -205,6 +205,11 @@ const HAS_KEY = Boolean((env as any).GEMINI_API_KEY);
 /** Creates a run and returns its id. Used by both the no-key case and the
  *  model case, so the estimate/confirm behaviour is asserted once. */
 async function startRun(): Promise<string> {
+  // One active run per bank: close whatever an earlier case left
+  // running so each case starts from the same place.
+  await env.DB.prepare(
+    "UPDATE qbank_analysis_runs SET status = 'done' WHERE bank_id = ? AND status IN ('running', 'paused')",
+  ).bind(bankId).run();
   const created = (await (await route("POST", "/v1/admin/qbank-analysis/runs", { bankId, confirm: true }))!.json()) as any;
   return created.run.id as string;
 }
@@ -289,6 +294,15 @@ describe("bank analysis routes", () => {
     expect(second.checked ?? 0).toBe(0);
     expect(second.remaining).toBe(0);
   }, 120_000);
+
+  it("refuses a second active run on the same bank", async () => {
+    const runId = await startRun();
+    const second = await route("POST", "/v1/admin/qbank-analysis/runs", { bankId, confirm: true });
+    expect(second!.status).toBe(409);
+    const body = (await second!.json()) as any;
+    expect(body.code).toBe("run_already_active");
+    expect(body.runId).toBe(runId);
+  });
 
   // Two tabs (or a double-click retry) stepping the same run at once used to
   // read the same resume point, buy the same batch twice, and each overwrite

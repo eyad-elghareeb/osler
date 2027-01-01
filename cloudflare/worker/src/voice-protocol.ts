@@ -286,6 +286,44 @@ export type ClientFrameRead =
  *  unbounded one is unbounded input cost the ceiling timer cannot see. */
 const VOICE_TEXT_MAX_CHARS = 20_000;
 
+/** Ceiling for the whole replayed history. Sixty turns at the per-turn
+ *  cap was 1.2M chars of model input in one setup frame; a real OSCE
+ *  transcript tail is a few thousand. */
+export const VOICE_HISTORY_MAX_CHARS = 60_000;
+
+/** One microphone frame: the capture worklet posts 2048 samples
+ *  (~4 KB decoded). 256 KB is generous headroom for a different
+ *  chunking and still bounds what one frame can make the relay parse
+ *  and forward. */
+export const VOICE_AUDIO_FRAME_MAX_BYTES = 262_144;
+
+/**
+ * Per-session volume budgets, enforced by the relay.
+ *
+ * The ceiling timer bounds how LONG a session runs; it cannot see how
+ * MUCH a client pushes through it. A socket flooding audio faster
+ * than realtime, or typed turns at the 20k cap in a loop, buys model
+ * input the per-minute price never described. Audio is PCM16 mono at
+ * `inputRate`, so realtime is `inputRate * 2` bytes a second: the
+ * budget is the session's seconds at 1.25x realtime (clock skew and
+ * jitter bursts) plus ten seconds of slack. Text is the setup prompt
+ * and history (already capped above) plus typed turns at a pace no
+ * typist reaches.
+ */
+export function voiceAudioBudgetBytes(maxSeconds: number, inputRate: number): number {
+  return Math.floor(inputRate * 2 * (Math.ceil(maxSeconds * 1.25) + 10));
+}
+
+export function voiceTextBudgetChars(maxSeconds: number): number {
+  return VOICE_TEXT_MAX_CHARS + VOICE_HISTORY_MAX_CHARS + 10_000 + maxSeconds * 100;
+}
+
+/** Decoded size of a base64 payload, without decoding it. */
+export function base64DecodedBytes(base64: string): number {
+  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+  return Math.max(0, (base64.length / 4) * 3 - padding);
+}
+
 /** Frame fields read by exact spelling where ignoring a case variant
  *  silently changes the conversation: `Transcripts` beside a setup
  *  read as transcripts-off, and a history turn's `Role` was filtered
@@ -335,6 +373,9 @@ export function readClientFrame(raw: string): ClientFrameRead {
     if (!turns.every(readable)) return { kind: "reject" };
     const history = turns.slice(-60);
     if (history.some((turn) => turn.text.length > VOICE_TEXT_MAX_CHARS)) return { kind: "reject" };
+    if (history.reduce((sum, turn) => sum + turn.text.length, 0) > VOICE_HISTORY_MAX_CHARS) {
+      return { kind: "reject" };
+    }
     return { kind: "frame", frame: { type, systemPrompt: prompt, transcripts: data.transcripts === true, history } };
   }
   if (type === "audio.in") {
@@ -346,6 +387,7 @@ export function readClientFrame(raw: string): ClientFrameRead {
     // non-base64 string handed the provider a frame whose error
     // ended the session, where refusing here names the bad frame.
     if (data.audio.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data.audio)) return { kind: "reject" };
+    if (base64DecodedBytes(data.audio) > VOICE_AUDIO_FRAME_MAX_BYTES) return { kind: "reject" };
     return { kind: "frame", frame: { type, audio: data.audio } };
   }
   if (type === "text.in") {

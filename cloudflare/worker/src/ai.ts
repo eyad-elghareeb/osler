@@ -91,6 +91,7 @@ import {
 } from "./ai-policy";
 import type { RateLimitBucket } from "./rate-buckets";
 import { AI_AGG_COST_COUNTER, AI_AGG_TOKENS_COUNTER, AI_AGG_VOICE_COUNTER } from "./shared/daily";
+import { normalizeGatewayBase } from "./webhook-url";
 
 export interface AiRouteCtx {
   request: Request;
@@ -588,6 +589,7 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
             studentProviders: student,
             instanceProviders: instance,
             hasLegacyGeminiKey: legacy,
+            studentView: true,
           }),
         },
         200,
@@ -713,6 +715,12 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
   if (featureName === null) return json({ error: "feature must be a string" }, 400, origin, log);
   const feature = featureConfig(settings, featureName);
   if (!feature) return json({ error: "Unknown AI feature" }, 400, origin, log);
+  if (featureName === "admin") {
+    // The admin assistant is a staff surface with its own route and
+    // tool scope. The student chat door used to accept the name and
+    // spend the admin feature's model/allowance as a general chat.
+    return json({ error: "The admin assistant does not run through the chat route", code: "ai_feature_not_student" }, 403, origin, log);
+  }
   if (featureName === "decisions") {
     // Decisions grading is not a chat completion: it runs through the
     // grading proxy (ai-decisions.ts), where the model, funding and ledger
@@ -836,92 +844,117 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
     estimateMessageTokens(feature.prompt ? [{ role: "system", content: feature.prompt }] : []);
   const estMicros = estimateCostMicros(
     targets.map((t) => t.model), estInputTokens, feature.maxTokens ?? 0, settings.customProviders);
-  if (funding === "instance") {
-    let verdict;
-    try {
-      verdict = await checkInstanceAllowance(
-        ctx, env, userId, settings, featureName, access,
-        estInputTokens + (feature.maxTokens ?? 0), estMicros);
-    } catch {
-      return json({ error: "AI budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true }, 503, origin, log);
+  // Reserve first, then check: the estimate lands in the real counters
+  // in one atomic batch, so parallel instance-funded calls serialize
+  // on the ledger instead of each passing against the same remaining
+  // allowance/cap. A check that then fails refunds and refuses. Two
+  // calls racing for the last of the allowance can both fail that way
+  // (each sees the other's reservation), so a refusal that only the
+  // contention caused retries once after a short pause.
+  const stream = parseBooleanFlag(body.stream, true);
+  if (stream === null) return json({ error: "stream must be a boolean" }, 400, origin, log);
+  const reservation: UsageReservation | undefined = funding === "instance"
+    ? { tokens: estInputTokens + (feature.maxTokens ?? 0), micros: estMicros }
+    : undefined;
+  let refusal: Response | null = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    refusal = null;
+    if (reservation) {
+      try {
+        await reserveUsage(ctx, funding, userId, featureName, reservation);
+      } catch {
+        return json({ error: "AI budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true }, 503, origin, log);
+      }
     }
-    if (verdict.over) {
-      // A lapsed plan is a different sentence: the student is not being told
-      // they hit a limit, they are being told the plan that set it ended.
-      const lapse = access && !access.plan ? await lapsedPlanFor(env, userId) : null;
-      return json(
-        {
-          error: lapse
-            ? `Your ${lapse.name} plan ended and you are on the free tier`
-            : "You have reached today's AI allowance",
-          planEnded: lapse,
-          code: "ai_allowance_reached",
-          reason: verdict.reason,
-          scope: verdict.scope,
-          feature: featureName,
-          allowance: verdict.allowance,
-          // The plan, so the refusal can say what the limit was rather than
-          // only that one was reached. Absent for the free tier.
-          plan: access?.plan ? { id: access.plan.id, name: access.plan.name, answersPerDay: access.plan.answersPerDay ?? null } : null,
-          used: verdict.used,
-          estimatedCostUsd: fromMicroUsd(estMicros),
-          resetsAt: `${utcDay()}T24:00:00Z`,
-          canAddKey: true,
-        },
-        429,
-        origin,
-        log,
-      );
-    }
-  }
-
-  // ── Spending caps (instance-funded only) ──
-  // A hard ceiling, checked before the request is built so nothing is spent to
-  // discover it. The instance caps are the instance's own money, and the
-  // per-student cap is what one student may cost it; neither can refuse a
-  // student who is spending their own. That is why the whole block is behind
-  // `funding === "instance"` rather than inside it.
-  if (funding === "instance") {
-    let spend;
-    try { spend = await readSpend(ctx, env, userId, { strict: true }); }
-    catch {
-      return json({ error: "AI budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true }, 503, origin, log);
-    }
-    // A subscriber's own allowance is their ceiling. The per-student cap exists
-    // to stop one free rider spending the instance's budget, and applying it to
-    // someone who paid would refuse them because of a limit they bought past.
-    // The instance-wide caps still apply: they are the operator's own bill.
-    const caps = access?.plan ? { ...settings.caps, studentUsdPerDay: null } : settings.caps;
-    const verdict = overCap(funding, projectCapUse(spend, estMicros), caps);
-    if (verdict.over) {
-      return json(
-        {
-          error: CAP_MESSAGES[verdict.reason as CapReason],
-          estimatedCostUsd: fromMicroUsd(estMicros),
-          code: "ai_cap_reached",
-          reason: verdict.reason,
-          capUsd: verdict.capUsd,
-          caps,
-          spend: {
-            instanceUsdToday: spend.instanceUsdToday,
-            instanceUsdThisMonth: spend.instanceUsdThisMonth,
-            studentUsdToday: spend.studentUsdToday,
+    const refund = async () => {
+      if (reservation) await refundUsage(ctx, funding, userId, featureName, reservation);
+    };
+    let contention = false;
+    if (funding === "instance" && reservation) {
+      let verdict;
+      try {
+        // Estimate already reserved: checking with it again would
+        // count this call twice.
+        verdict = await checkInstanceAllowance(ctx, env, userId, settings, featureName, access, 0, 0);
+      } catch {
+        await refund();
+        return json({ error: "AI budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true }, 503, origin, log);
+      }
+      if (verdict.over) {
+        const usedBefore = {
+          tokens: Math.max(0, verdict.used.tokens - reservation.tokens),
+          costUsd: Math.max(0, verdict.used.costUsd - fromMicroUsd(reservation.micros)),
+        };
+        contention = usedBefore.tokens < verdict.allowance.tokensPerDay &&
+          usedBefore.costUsd < verdict.allowance.usdPerDay;
+        const lapse = access && !access.plan ? await lapsedPlanFor(env, userId) : null;
+        refusal = json(
+          {
+            error: lapse
+              ? `Your ${lapse.name} plan ended and you are on the free tier`
+              : "You have reached today's AI allowance",
+            planEnded: lapse,
+            code: "ai_allowance_reached",
+            reason: verdict.reason,
+            scope: verdict.scope,
+            feature: featureName,
+            allowance: verdict.allowance,
+            plan: access?.plan ? { id: access.plan.id, name: access.plan.name, answersPerDay: access.plan.answersPerDay ?? null } : null,
+            used: usedBefore,
+            estimatedCostUsd: fromMicroUsd(estMicros),
+            resetsAt: `${utcDay()}T24:00:00Z`,
+            canAddKey: true,
           },
-          resetsAt: verdict.reason === "instance_month" ? spend.windows.monthResetsAt : spend.windows.dayResetsAt,
-          canAddKey: true,
-        },
-        429,
-        origin,
-        log,
-      );
+          429,
+          origin,
+          log,
+        );
+      }
     }
+    if (!refusal && funding === "instance" && reservation) {
+      // Spending caps: a hard ceiling over the same counters, which
+      // now include this call's reservation.
+      let spend;
+      try { spend = await readSpend(ctx, env, userId, { strict: true }); }
+      catch {
+        await refund();
+        return json({ error: "AI budget is temporarily unavailable", code: "ai_budget_unavailable", canAddKey: true }, 503, origin, log);
+      }
+      const caps = access?.plan ? { ...settings.caps, studentUsdPerDay: null } : settings.caps;
+      const verdict = overCap(funding, spend, caps);
+      if (verdict.over) {
+        const estUsd = fromMicroUsd(estMicros);
+        const spendBefore: CapUse = {
+          instanceUsdToday: Math.max(0, spend.instanceUsdToday - estUsd),
+          instanceUsdThisMonth: Math.max(0, spend.instanceUsdThisMonth - estUsd),
+          studentUsdToday: Math.max(0, spend.studentUsdToday - estUsd),
+        };
+        contention = !overCap(funding, projectCapUse(spendBefore, estMicros), caps).over;
+        refusal = json(
+          {
+            error: CAP_MESSAGES[verdict.reason as CapReason],
+            estimatedCostUsd: estUsd,
+            code: "ai_cap_reached",
+            reason: verdict.reason,
+            capUsd: verdict.capUsd,
+            caps,
+            spend: spendBefore,
+            resetsAt: verdict.reason === "instance_month" ? spend.windows.monthResetsAt : spend.windows.dayResetsAt,
+            canAddKey: true,
+          },
+          429,
+          origin,
+          log,
+        );
+      }
+    }
+    if (!refusal) break;
+    await refund();
+    if (!contention || attempt === 1) return refusal;
+    await new Promise((resolve) => setTimeout(resolve, 25 + Math.random() * 50));
   }
 
   // ── The call ──
-  // stream: "false" used to stream anyway; only a real boolean
-  // chooses the shape, absent keeps streaming.
-  const stream = parseBooleanFlag(body.stream, true);
-  if (stream === null) return json({ error: "stream must be a boolean" }, 400, origin, log);
   const requestBody = {
     contract: 1,
     userId,
@@ -946,7 +979,10 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
   };
 
   const upstream = await callAiWorker(env, "/chat", { method: "POST", body: JSON.stringify(requestBody) });
-  if (!upstream) return json({ error: "AI is not configured on this instance" }, 503, origin, log);
+  if (!upstream) {
+    if (reservation) await refundUsage(ctx, funding, userId, featureName, reservation);
+    return json({ error: "AI is not configured on this instance" }, 503, origin, log);
+  }
 
   if (!upstream.ok) {
     const detail = await upstream.json().catch(() => null) as { error?: string; message?: string } | null;
@@ -956,6 +992,7 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
     const code = detail?.error ?? "provider_error";
     // A provider answer about the key keeps a status the client can branch on:
     // 402 is a top-up, 429 is a wait, 409 is a missing key.
+    if (reservation) await refundUsage(ctx, funding, userId, featureName, reservation);
     const status =
       code === "no_key" ? 409
         : code === "key_out_of_credit" ? 402
@@ -975,7 +1012,7 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
   }
 
   return relay(upstream, {
-    ctx, funding, userId, stream, feature: featureName,
+    ctx, funding, userId, stream, feature: featureName, reserved: reservation,
     estimate: { input: estInputTokens, output: feature.maxTokens ?? 0, cachedInput: 0, costUsd: estMicros / 1_000_000 },
   });
 }
@@ -1011,16 +1048,88 @@ async function drainStream(
   }
 }
 
+/** An instance-funded chat call's pre-flight reservation: the estimate
+ *  bumped into the real counters BEFORE the allowance/cap checks read
+ *  them, so parallel calls serialize on the ledger instead of each
+ *  passing against the same remaining allowance. Settled by delta in
+ *  recordUsage (actual minus reserved), refunded whole when no usage
+ *  ever arrives. The bump is one atomic batch; a call whose check then
+ *  fails refunds and refuses, so admitted calls' reservations always
+ *  fit the ceilings they were checked against. */
+export interface UsageReservation {
+  tokens: number;
+  micros: number;
+}
+
+function reservationEntries(
+  funding: Funding,
+  userId: string,
+  feature: string | undefined,
+  tokens: number,
+  micros: number,
+): Array<readonly [string, number]> {
+  const entries: Array<readonly [string, number]> = [];
+  if (tokens !== 0) {
+    entries.push([tokenCounter(funding, userId), tokens]);
+    if (funding === "instance") entries.push([AI_AGG_TOKENS_COUNTER, tokens]);
+    if (feature) entries.push([featureTokenCounter(funding, feature, userId), tokens]);
+  }
+  if (micros !== 0) {
+    if (funding === "instance") {
+      entries.push([costCounter(userId), micros]);
+      entries.push([AI_AGG_COST_COUNTER, micros]);
+    }
+    if (feature) entries.push([featureCostCounter(funding, feature, userId), micros]);
+  }
+  return entries;
+}
+
+/** Reserve the estimate in the ledger. Awaited, unlike recordUsage:
+ *  the checks that follow must read counters that already include it. */
+export async function reserveUsage(
+  ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "bumpDailyCounters">,
+  funding: Funding,
+  userId: string,
+  feature: string,
+  reservation: UsageReservation,
+): Promise<void> {
+  await bumpCounters(ctx, reservationEntries(funding, userId, feature, reservation.tokens, reservation.micros));
+}
+
+/** Give a reservation back (refusal, upstream failure). */
+export async function refundUsage(
+  ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "bumpDailyCounters">,
+  funding: Funding,
+  userId: string,
+  feature: string,
+  reservation: UsageReservation,
+): Promise<void> {
+  await bumpCounters(ctx, reservationEntries(funding, userId, feature, -reservation.tokens, -reservation.micros))
+    .catch(() => undefined);
+}
+
 /** Write one call's usage into the ledger. The relay and the assistant both go
- *  through this, so the two cannot count differently. */
+ *  through this, so the two cannot count differently. With a reservation
+ *  the token/cost counters move by actual-minus-reserved (the estimate
+ *  is already in them); the input/output split and the call count are
+ *  actuals either way. No usage at all refunds the reservation whole:
+ *  a provider error generated nothing. */
 export function recordUsage(
   ctx: Pick<AiRouteCtx, "env" | "bumpDailyCounter" | "bumpDailyCounters" | "waitUntil">,
   funding: Funding,
   userId: string,
   usage: Partial<UsageEvent> | null,
   feature?: string,
+  reserved?: UsageReservation,
 ): void {
-  if (!usage) return;
+  if (!usage) {
+    if (reserved) {
+      ctx.waitUntil(bumpCounters(
+        ctx, reservationEntries(funding, userId, feature, -reserved.tokens, -reserved.micros),
+      ).catch(() => undefined));
+    }
+    return;
+  }
   const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
   const input = Math.floor(num(usage.input));
   const output = Math.floor(num(usage.output));
@@ -1030,27 +1139,17 @@ export function recordUsage(
   const side = funding === "instance" ? "inst" : "own";
   const entries: Array<readonly [string, number]> = [
     [funding === "instance" ? `ai_calls_inst:${userId}` : `ai_calls_own:${userId}`, 1],
+    ...reservationEntries(
+      funding, userId, feature,
+      tokens - (reserved?.tokens ?? 0),
+      micros - (reserved?.micros ?? 0),
+    ),
   ];
-  if (tokens > 0) {
-    entries.push([tokenCounter(funding, userId), tokens]);
-    if (funding === "instance") entries.push([AI_AGG_TOKENS_COUNTER, tokens]);
-    // The split the settings screens show. Cached input is a subset of
-    // input, recorded beside it, never added to the total twice.
-    if (input > 0) entries.push([`ai_in_tokens_${side}:${userId}`, input]);
-    if (output > 0) entries.push([`ai_out_tokens_${side}:${userId}`, output]);
-    if (cachedInput > 0) entries.push([`ai_cached_tokens_${side}:${userId}`, cachedInput]);
-    if (feature) entries.push([featureTokenCounter(funding, feature, userId), tokens]);
-  }
-  if (micros > 0) {
-    if (funding === "instance") {
-      entries.push([costCounter(userId), micros]);
-      // Aggregate total (phase A dual-write): name sits OUTSIDE the
-      // `ai_cost_micros_inst:` prefix range so the current prefix scan never
-      // double-counts it. Reads switch after backfill + next UTC day.
-      entries.push([AI_AGG_COST_COUNTER, micros]);
-    }
-    if (feature) entries.push([featureCostCounter(funding, feature, userId), micros]);
-  }
+  // The split the settings screens show. Cached input is a subset of
+  // input, recorded beside it, never added to the total twice.
+  if (input > 0) entries.push([`ai_in_tokens_${side}:${userId}`, input]);
+  if (output > 0) entries.push([`ai_out_tokens_${side}:${userId}`, output]);
+  if (cachedInput > 0) entries.push([`ai_cached_tokens_${side}:${userId}`, cachedInput]);
   ctx.waitUntil(bumpCounters(ctx, entries).catch(() => undefined));
 }
 
@@ -1091,7 +1190,7 @@ export function recordVoiceUsage(
  *  and the cost, and the client has no business seeing either. */
 function relay(
   upstream: Response,
-  args: { ctx: AiRouteCtx; funding: Funding; userId: string; stream: boolean; estimate: ParsedUsage; feature?: string },
+  args: { ctx: AiRouteCtx; funding: Funding; userId: string; stream: boolean; estimate: ParsedUsage; feature?: string; reserved?: UsageReservation },
 ): Response {
   const { ctx, funding, userId } = args;
   // The provider chooses the declared type; the Worker origin decides
@@ -1108,7 +1207,8 @@ function relay(
   const retryAfter = upstream.headers.get("retry-after");
   if (retryAfter) headers.set("retry-after", retryAfter);
 
-  const record = (usage: Partial<UsageEvent> | null) => recordUsage(ctx, funding, userId, usage, args.feature);
+  const record = (usage: Partial<UsageEvent> | null) =>
+    recordUsage(ctx, funding, userId, usage, args.feature, args.reserved);
 
   if (!upstream.body || !contentType.includes("text/event-stream")) {
     return (async () => {
@@ -1796,6 +1896,12 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
   // itself runs in the AI worker, which holds the instance key some
   // providers gate their list behind; this route is the admin gate.
   if (request.method === "POST" && url.pathname === "/v1/admin/ai/discover") {
+    // Each discover is an outbound fetch to an admin-named host, with a
+    // stored key attached when the base matches the configured
+    // provider. Metered like a key save, not like a page read.
+    if (!(await ctx.rateLimitUser(String(ctx.session.user.id), "ai:discover"))) {
+      return json({ error: "Too many discovery requests", models: [] }, 429, origin, log);
+    }
     if (!aiBinding(env)) {
       return json({ binding: false, code: "ai_not_configured", error: "AI is not configured on this instance", models: [] }, 503, origin, log);
     }
@@ -1814,16 +1920,28 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
     if (providerId && (!CUSTOM_PROVIDER_ID.test(providerId) || AI_PROVIDERS.includes(providerId))) {
       return json({ error: "providerId must name a custom provider", models: [] }, 400, origin, log);
     }
+    // The stored key may ride ONLY to the configured provider's own
+    // origin+path. Naming a custom provider id with any other base
+    // used to send that provider's write-only instance key to the
+    // named host; now such a probe runs keyless (public lists still
+    // answer) and the AI worker re-checks the same equality at the
+    // seam that attaches the key.
+    const settings = readAiSettings(await ctx.readConfig().catch(() => null));
+    const configured = providerId
+      ? (settings.customProviders ?? []).find((provider) => provider.id === providerId)
+      : undefined;
+    const configuredBase = configured ? normalizeGatewayBase(configured.baseUrl) : null;
+    const keyAttached = !!configuredBase && normalizeGatewayBase(baseUrl) === configuredBase;
     // A key may ride to the named host, so the act is audited like a
     // key save is — origin only, never the full URL an admin typed.
     let baseOrigin = "";
     try { baseOrigin = new URL(baseUrl).origin; } catch { /* the AI worker refuses it below */ }
     await ctx.auditLog(env, ctx.session.user.id, "ai_discover_models", null, {
-      provider: providerId || null, baseOrigin: baseOrigin || null,
+      provider: providerId || null, baseOrigin: baseOrigin || null, keyAttached,
     }, log);
     const response = await callAiWorker(env, "/discover", {
       method: "POST",
-      body: JSON.stringify({ baseUrl, providerId }),
+      body: JSON.stringify({ baseUrl, providerId, configuredBaseUrl: configuredBase }),
     });
     const payload = (await response?.json().catch(() => null)) as
       | { models?: unknown[]; message?: string }

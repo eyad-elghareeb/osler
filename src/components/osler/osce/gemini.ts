@@ -477,6 +477,7 @@ export async function callGemini(
   // be painted as they are written instead of spawning in one block.
   const res = await geminiRequest({
     endpoint: "streamGenerateContent",
+    feature: "osce",
     model,
     localKey: key,
     signal,

@@ -1872,8 +1872,13 @@ button.osler-stretched-link::after {
  * surface and it auto-focuses for physical-keyboard entry, so this
  * outline painted a blue rectangular frame around the body on desktop
  * (outranking its outline-none); the buttons inside it keep their own
- * focus rings. */
-:focus-visible:not([class*="focus-visible:ring"]):not([class*="focus:ring"]):not(.osler-calculator-surface) {
+ * focus rings. An explicit focus-visible:outline-none is likewise an
+ * opt-out with its own indicator (stretched-link cards ring their
+ * ::after, context-menu rows paint a focus background, composite
+ * search fields ring their wrapper) — measured 2027-01-01 (UX round
+ * 4): without the guard this rule painted a second square frame
+ * around card titles and protruding from the rounded search field. */
+:focus-visible:not([class*="focus-visible:ring"]):not([class*="focus:ring"]):not([class*="focus-visible:outline-none"]):not(.osler-calculator-surface) {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }

@@ -631,8 +631,143 @@ export function Dashboard({
   // Sections render in the student's chosen order in the DOM itself, so
   // keyboard and screen-reader order match the visual order.
   const dashSections: Partial<Record<DashSection, React.ReactNode>> = {
+    // Continue card — shows the active in-progress QBank session when one
+    // exists. Clicking the card opens the resume dialog (same modal used
+    // everywhere else) so the user can resume, dismiss, or discard. Falls
+    // back to the most-recently-studied pack when there's no active
+    // session, so the hero card is never empty.
+    continue: activeSession ? (
+          <Motion.button
+            type="button"
+            data-walkthrough="dash-continue"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ ...MOTION_TRANSITION.slow, delay: 0.05 }}
+            onClick={() => { haptic("selection"); setResumeDialogOpen(true); }}
+            whileTap={{ scale: 0.99 }}
+            className="osler-surface-hero mb-6 p-4 @[24rem]:p-5 text-start w-full hover:shadow-e2 transition-shadow"
+          >
+            {/* Phone: text over buttons. The old row let `flex-1` shrink the
+             * text column to ~90px while the shrink-0 button group stayed on
+             * the same line, so the title stacked under the buttons and the
+             * subtitle collapsed to a couple of glyphs at 360-430px. From `sm`
+             * up the original side-by-side row is unchanged. */}
+            <div className="flex items-start justify-between gap-4 flex-wrap">
+              <div className="flex-1 min-w-0">
+                <span className="text-2xs uppercase tracking-wider text-muted-foreground font-medium flex items-center gap-1.5">
+                  <Activity className="size-3" />
+                  {t("dash.continueLearning")}
+                </span>
+                <h2 className="text-lg md:text-xl font-semibold tracking-tight mt-1 mb-1">
+                  {activeSession.itemTitle}
+                </h2>
+                <div className="flex items-center gap-3 text-xs flex-wrap">
+                  <span className="text-muted-foreground tabular-nums">
+                    {t("dash.sessionProgress", {
+                      n: activeSession.current + 1,
+                      total: activeSession.total,
+                    })}
+                  </span>
+                  <span className="text-muted-foreground">·</span>
+                  <span className="capitalize text-muted-foreground">
+                    {activeSession.mode}
+                  </span>
+                  <span className="text-muted-foreground">·</span>
+                  <span className="flex items-center gap-1 text-muted-foreground">
+                    <Clock className="size-3" />
+                    {timeAgo(activeSession.startedAt)}
+                  </span>
+                </div>
+                {/* Progress bar */}
+                <div className="mt-3 flex items-center gap-3">
+                  <div className="flex-1 h-1.5 rounded-full bg-muted/60 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-primary transition-[border-color,box-shadow,background-color,transform,width] duration-200"
+                      style={{
+                        width: `${activeSession.total > 0 ? Math.round(((activeSession.current + 1) / activeSession.total) * 100) : 0}%`,
+                      }}
+                    />
+                  </div>
+                  <span className="text-2xs text-muted-foreground tabular-nums whitespace-nowrap">
+                    {formatPercent(
+                      lang,
+                      activeSession.total > 0
+                        ? Math.round(((activeSession.current + 1) / activeSession.total) * 100)
+                        : 0,
+                    )}
+                  </span>
+                </div>
+              </div>
+              {/* Decorative affordance — the whole card above is the button,
+                  so a real <button> here would nest and break hydration. */}
+              <span className={cn(buttonVariants({ size: "lg" }), "shrink-0 pointer-events-none")}>
+                <RotateCcw className={cn("size-4", rtl && "rtl-flip-x")} />
+                {t("common.resume")}
+              </span>
+            </div>
+          </Motion.button>
+        ) : continueItem ? (
+          <ContinueHeroCard
+            item={continueItem}
+            content={continueContent}
+            timeAgo={timeAgo}
+            onOpenPack={onOpenPack}
+            onOpenArticle={onOpenArticle}
+            onOpenVideo={(id) => navigate("videos", { video: id })}
+          />
+        ) : (
+          <Motion.div
+            data-walkthrough="dash-continue"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ ...MOTION_TRANSITION.slow, delay: 0.05 }}
+            className="osler-surface-hero mb-6 p-4 @[24rem]:p-5"
+          >
+            {/* Phone: text over full-width buttons. `flex-1` used to let the
+             * text column shrink to ~90px while the shrink-0 button group
+             * stayed on the same line, so at 360-430px the title stacked under
+             * the buttons and the subtitle collapsed to stray glyphs (measured
+             * on the production build, e90f7db0). From `sm` up the original
+             * side-by-side row is unchanged. */}
+            <div className="flex flex-col gap-4 @[28rem]:flex-row @[28rem]:items-start @[28rem]:justify-between">
+              <div className="min-w-0 @[28rem]:flex-1">
+                <h2 className="text-lg md:text-xl font-semibold tracking-tight mb-1">
+                  {t("dash.empty.title")}
+                </h2>
+                <p className="text-xs text-muted-foreground mb-3 line-clamp-2" dir="auto">
+                  {t("dash.empty.subtitle")}
+                </p>
+              </div>
+              <div className="flex flex-col gap-2 @[28rem]:flex-row @[28rem]:items-center @[28rem]:shrink-0">
+                <Button
+                  className="w-full min-w-0 px-2 @[28rem]:w-auto @[28rem]:px-4"
+                  size="lg"
+                  variant="outline"
+                  onClick={() => {
+                    haptic("selection");
+                    onViewChange("library");
+                  }}
+                >
+                  <BookOpen className="size-4 shrink-0 @max-[9rem]:hidden" />
+                  <span className="min-w-0 truncate">{t("dash.empty.library")}</span>
+                </Button>
+                <Button
+                  className="w-full min-w-0 px-2 @[28rem]:w-auto @[28rem]:px-4"
+                  size="lg"
+                  onClick={() => {
+                    haptic("selection");
+                    onViewChange("qbank");
+                  }}
+                >
+                  <span className="min-w-0 truncate">{t("dash.empty.qbank")}</span>
+                  <ArrowRight className={cn("size-4 shrink-0 @max-[9rem]:hidden", rtl && "rtl-flip-x")} />
+                </Button>
+              </div>
+            </div>
+          </Motion.div>
+        ),
     stats: (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6" data-walkthrough="dash-stats">
+        <div className="grid grid-cols-1 @[10rem]:grid-cols-2 @[40rem]:grid-cols-4 gap-3 mb-6" data-walkthrough="dash-stats">
           <StatTile
             label={t("dash.packsStarted")}
             value={packsCount.display}
@@ -668,7 +803,7 @@ export function Dashboard({
         </div>
     ),
     streak: (
-        <div className="mb-6 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="mb-6 grid grid-cols-1 gap-4 @[56rem]:grid-cols-[minmax(0,1fr)_20rem]">
           <StreakCard />
           <DashboardToday progressRev={progressRev} />
         </div>
@@ -681,7 +816,7 @@ export function Dashboard({
         <SectionHeading>{t("dash.quickActions")}</SectionHeading>
         {/* Profile is one tap away in the tab bar / avatar menu — the quick
             action duplicated chrome navigation and left an orphan card. */}
-        <Stagger className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-8" data-walkthrough="dash-quickActions">
+        <Stagger className="grid grid-cols-1 @[26rem]:grid-cols-2 gap-3 mb-8" data-walkthrough="dash-quickActions">
           <QuickAction
             icon={ListChecks}
             title={t("dash.qa.qbank.title")}
@@ -730,7 +865,7 @@ export function Dashboard({
               variants={staggerContainerSlow}
               initial="hidden"
               animate="visible"
-              className="grid grid-cols-1 md:grid-cols-2 gap-3"
+              className="grid grid-cols-1 @[26rem]:grid-cols-2 gap-3"
             >
               {recentPacks.map(({ node, progress }) => (
                 <Motion.button
@@ -827,142 +962,6 @@ export function Dashboard({
           }}
         />
 
-        {/* Continue card — shows the active in-progress QBank session when
-            one exists. Clicking the card opens the resume dialog (same modal
-            used everywhere else) so the user can resume, dismiss, or discard.
-            Falls back to the most-recently-studied pack when there's no
-            active session, so the hero card is never empty. */}
-        {activeSession ? (
-          <Motion.button
-            type="button"
-            data-walkthrough="dash-continue"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ ...MOTION_TRANSITION.slow, delay: 0.05 }}
-            onClick={() => { haptic("selection"); setResumeDialogOpen(true); }}
-            whileTap={{ scale: 0.99 }}
-            className="osler-surface-hero mb-5 p-5 text-start w-full hover:shadow-e2 transition-shadow"
-          >
-            {/* Phone: text over buttons. The old row let `flex-1` shrink the
-             * text column to ~90px while the shrink-0 button group stayed on
-             * the same line, so the title stacked under the buttons and the
-             * subtitle collapsed to a couple of glyphs at 360-430px. From `sm`
-             * up the original side-by-side row is unchanged. */}
-            <div className="flex items-start justify-between gap-4 flex-wrap">
-              <div className="flex-1 min-w-0">
-                <span className="text-2xs uppercase tracking-wider text-muted-foreground font-medium flex items-center gap-1.5">
-                  <Activity className="size-3" />
-                  {t("dash.continueLearning")}
-                </span>
-                <h2 className="text-lg md:text-xl font-semibold tracking-tight mt-1 mb-1">
-                  {activeSession.itemTitle}
-                </h2>
-                <div className="flex items-center gap-3 text-xs flex-wrap">
-                  <span className="text-muted-foreground tabular-nums">
-                    {t("dash.sessionProgress", {
-                      n: activeSession.current + 1,
-                      total: activeSession.total,
-                    })}
-                  </span>
-                  <span className="text-muted-foreground">·</span>
-                  <span className="capitalize text-muted-foreground">
-                    {activeSession.mode}
-                  </span>
-                  <span className="text-muted-foreground">·</span>
-                  <span className="flex items-center gap-1 text-muted-foreground">
-                    <Clock className="size-3" />
-                    {timeAgo(activeSession.startedAt)}
-                  </span>
-                </div>
-                {/* Progress bar */}
-                <div className="mt-3 flex items-center gap-3">
-                  <div className="flex-1 h-1.5 rounded-full bg-muted/60 overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-primary transition-[border-color,box-shadow,background-color,transform,width] duration-200"
-                      style={{
-                        width: `${activeSession.total > 0 ? Math.round(((activeSession.current + 1) / activeSession.total) * 100) : 0}%`,
-                      }}
-                    />
-                  </div>
-                  <span className="text-2xs text-muted-foreground tabular-nums whitespace-nowrap">
-                    {formatPercent(
-                      lang,
-                      activeSession.total > 0
-                        ? Math.round(((activeSession.current + 1) / activeSession.total) * 100)
-                        : 0,
-                    )}
-                  </span>
-                </div>
-              </div>
-              {/* Decorative affordance — the whole card above is the button,
-                  so a real <button> here would nest and break hydration. */}
-              <span className={cn(buttonVariants({ size: "lg" }), "shrink-0 pointer-events-none")}>
-                <RotateCcw className={cn("size-4", rtl && "rtl-flip-x")} />
-                {t("common.resume")}
-              </span>
-            </div>
-          </Motion.button>
-        ) : continueItem ? (
-          <ContinueHeroCard
-            item={continueItem}
-            content={continueContent}
-            timeAgo={timeAgo}
-            onOpenPack={onOpenPack}
-            onOpenArticle={onOpenArticle}
-            onOpenVideo={(id) => navigate("videos", { video: id })}
-          />
-        ) : (
-          <Motion.div
-            data-walkthrough="dash-continue"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ ...MOTION_TRANSITION.slow, delay: 0.05 }}
-            className="osler-surface-hero mb-5 p-5"
-          >
-            {/* Phone: text over full-width buttons. `flex-1` used to let the
-             * text column shrink to ~90px while the shrink-0 button group
-             * stayed on the same line, so at 360-430px the title stacked under
-             * the buttons and the subtitle collapsed to stray glyphs (measured
-             * on the production build, e90f7db0). From `sm` up the original
-             * side-by-side row is unchanged. */}
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-              <div className="min-w-0 sm:flex-1">
-                <h2 className="text-lg md:text-xl font-semibold tracking-tight mb-1">
-                  {t("dash.empty.title")}
-                </h2>
-                <p className="text-xs text-muted-foreground mb-3 line-clamp-2" dir="auto">
-                  {t("dash.empty.subtitle")}
-                </p>
-              </div>
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:shrink-0">
-                <Button
-                  className="w-full sm:w-auto"
-                  size="lg"
-                  variant="outline"
-                  onClick={() => {
-                    haptic("selection");
-                    onViewChange("library");
-                  }}
-                >
-                  <BookOpen className="size-4" />
-                  {t("dash.empty.library")}
-                </Button>
-                <Button
-                  className="w-full sm:w-auto"
-                  size="lg"
-                  onClick={() => {
-                    haptic("selection");
-                    onViewChange("qbank");
-                  }}
-                >
-                  {t("dash.empty.qbank")}
-                  <ArrowRight className={cn("size-4", rtl && "rtl-flip-x")} />
-                </Button>
-              </div>
-            </div>
-          </Motion.div>
-        )}
-
         {(() => {
           const pluginCardFor = (id: DashSection) => isPluginDashSection(id)
             ? pluginSurfaces.dashboardCards.find(
@@ -988,7 +987,7 @@ export function Dashboard({
           );
           visibleDashOrderRef.current = visible;
           const spanClass: Record<DashSize, string> = {
-            s: "md:col-span-2", m: "md:col-span-3", l: "md:col-span-6",
+            s: "col-span-2", m: "col-span-3", l: "col-span-6",
           };
           const addable: DashSection[] = [
             ...DASH_SECTIONS.filter((id) => dashHidden.has(id)),
@@ -1000,15 +999,22 @@ export function Dashboard({
           return (
             <>
               {editingDash ? (
-                <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-3">
+                <div
+                  data-dash-edit-bar
+                  className="sticky top-2 z-30 mb-4 flex items-center gap-3 rounded-2xl border border-border bg-popover/95 p-2 ps-4 shadow-e2 backdrop-blur"
+                >
                   <p className="min-w-0 flex-1 text-sm text-muted-foreground">{t("dash.editHint")}</p>
-                  <Button size="sm" onClick={() => { haptic("selection"); setEditingDash(false); }}>
+                  <Button
+                    size="sm"
+                    className="h-10 shrink-0 rounded-full px-5"
+                    onClick={() => { haptic("selection"); setEditingDash(false); }}
+                  >
                     <Check className="size-4" />
                     {t("dash.editDone")}
                   </Button>
                 </div>
               ) : null}
-              <div className="grid grid-cols-1 gap-x-4 md:grid-cols-6">
+              <div className="grid grid-cols-6 gap-x-3 sm:gap-x-4">
                 {visible.map((id, idx) => {
                   const size = dashSizes[id] ?? "l";
                   const node = nodeFor(id);
@@ -1017,7 +1023,8 @@ export function Dashboard({
                       key={id}
                       layout
                       data-dash-section={id}
-                      className={cn("relative min-w-0", spanClass[size], dragDashId === id && "z-10 opacity-80")}
+                      data-dash-size={size}
+                      className={cn("@container relative min-w-0", spanClass[size], dragDashId === id && "z-10 opacity-80")}
                       style={editingDash ? { touchAction: "none" } : undefined}
                       onPointerDown={editingDash ? (e) => {
                         if ((e.target as HTMLElement).closest("[data-dash-control]")) return;
@@ -1043,13 +1050,13 @@ export function Dashboard({
                         {editingDash ? (
                           <div
                             data-dash-control
-                            className="absolute -top-2 end-2 z-20 flex items-center gap-1 rounded-full border border-border bg-popover p-1 shadow-e2"
+                            className="absolute -top-2 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-border bg-popover p-0.5 shadow-e2 sm:left-auto sm:end-2 sm:translate-x-0 sm:gap-1 sm:p-1"
                             onPointerDown={(e) => e.stopPropagation()}
                           >
                             <button
                               type="button"
                               aria-label={t("dash.editDrag", { name: sectionName(id) })}
-                              className="flex size-8 cursor-grab items-center justify-center rounded-full text-muted-foreground hover:bg-muted"
+                              className="flex size-6 cursor-grab items-center justify-center rounded-full text-muted-foreground hover:bg-muted sm:size-8"
                               onKeyDown={(e) => {
                                 if (e.key === "ArrowUp") { e.preventDefault(); moveSection(id, -1); }
                                 if (e.key === "ArrowDown") { e.preventDefault(); moveSection(id, 1); }
@@ -1065,7 +1072,7 @@ export function Dashboard({
                                   aria-pressed={size === s}
                                   onClick={() => setSectionSize(id, s)}
                                   className={cn(
-                                    "flex size-8 items-center justify-center rounded-full text-xs font-semibold uppercase",
+                                    "flex size-6 items-center justify-center rounded-full text-[10px] font-semibold uppercase sm:size-8 sm:text-xs",
                                     size === s ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted",
                                   )}
                                 >
@@ -1077,7 +1084,7 @@ export function Dashboard({
                               type="button"
                               aria-label={t("dash.hideSection", { name: sectionName(id) })}
                               onClick={() => toggleSection(id)}
-                              className="flex size-8 items-center justify-center rounded-full text-muted-foreground hover:bg-muted"
+                              className="flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-muted sm:size-8"
                             >
                               <EyeOff className="size-4" />
                             </button>
@@ -1190,7 +1197,7 @@ function ContinueHeroCard({
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ ...MOTION_TRANSITION.slow, delay: 0.05 }}
-      className="osler-surface-hero mb-5 p-5"
+      className="osler-surface-hero mb-6 p-4 @[24rem]:p-5"
     >
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div className="flex-1 min-w-0">

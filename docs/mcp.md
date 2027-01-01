@@ -764,7 +764,9 @@ handler so validation/scope cannot drift), social cards
 (`list_social_card_templates`, `create/list/delete_social_card`,
 stored per batch in R2), `create_cohort` (pathless instance admin
 only, never a bound token), and `list_mcp_approvals` (read-only; the
-decision itself is panel-only). Every tool is confined to the
+decision itself is panel-only; the list is pair-scoped like the
+decide door, so a semester admin never sees sibling-semester or
+batch-wide summaries). Every tool is confined to the
 caller's batches/semesters; out-of-scope rows answer not found.
 
 ## Security notes

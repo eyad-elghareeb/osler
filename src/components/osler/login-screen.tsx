@@ -1053,13 +1053,13 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
           {/* Shared iPad: the sign-in still works, but the 30-day refresh token
               is not left behind for the next person to pick up. */}
           {cloudActive && (cloudMode === "login" || cloudMode === "code") && (
-            <label htmlFor="shared-device" className="flex items-start gap-2 cursor-pointer select-none">
+            <label htmlFor="shared-device" className="flex min-h-11 items-center gap-2 cursor-pointer select-none">
               <input
                 id="shared-device"
                 type="checkbox"
                 checked={sharedDevice}
                 onChange={(e) => setSharedDevice(e.target.checked)}
-                className="mt-0.5 size-4 accent-primary"
+                className="size-4 shrink-0 accent-primary"
               />
               <span className="text-xs text-muted-foreground leading-snug">{t("login.sharedDevice")}</span>
             </label>
@@ -1174,26 +1174,26 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
 
           {cloudActive && (
             <div className="flex flex-wrap justify-center gap-x-3 gap-y-1 text-xs">
-              <Button type="button" variant="link" size="sm" onClick={() => { setCloudMode(cloudMode === "register" ? "login" : "register"); setCloudError(""); setUnverified(false); }}>
+              <Button type="button" variant="link" size="sm" className="osler-touch-target" onClick={() => { setCloudMode(cloudMode === "register" ? "login" : "register"); setCloudError(""); setUnverified(false); }}>
                 {cloudMode === "register" ? t("login.haveAccount") : t("login.createAccount")}
               </Button>
               {cloudMode === "login" && emailEnabled && (
                 <>
-                  <Button type="button" variant="link" size="sm" onClick={() => { setCloudMode("reset"); setCloudError(""); setUnverified(false); setVerifyState("idle"); setVerifySent(false); }}>
+                  <Button type="button" variant="link" size="sm" className="osler-touch-target" onClick={() => { setCloudMode("reset"); setCloudError(""); setUnverified(false); setVerifyState("idle"); setVerifySent(false); }}>
                     {t("login.forgotPassword")}
                   </Button>
-                  <Button type="button" variant="link" size="sm" onClick={() => { setCloudMode("verify"); setCloudError(""); setUnverified(false); setVerifyState("idle"); setVerifySent(false); }}>
+                  <Button type="button" variant="link" size="sm" className="osler-touch-target" onClick={() => { setCloudMode("verify"); setCloudError(""); setUnverified(false); setVerifyState("idle"); setVerifySent(false); }}>
                     {t("login.resendVerification")}
                   </Button>
                 </>
               )}
               {cloudMode === "login" && cloudEmailCodeActive && (
-                <Button type="button" variant="link" size="sm" onClick={() => { setCloudMode("code"); setCloudError(""); setUnverified(false); setCodeSent(false); setCode(""); }}>
+                <Button type="button" variant="link" size="sm" className="osler-touch-target" onClick={() => { setCloudMode("code"); setCloudError(""); setUnverified(false); setCodeSent(false); setCode(""); }}>
                   {t("login.useCode")}
                 </Button>
               )}
               {cloudMode === "code" && codeSent && (
-                <Button type="button" variant="link" size="sm" disabled={cooldownLeft > 0} onClick={async () => {
+                <Button type="button" variant="link" size="sm" className="osler-touch-target" disabled={cooldownLeft > 0} onClick={async () => {
                   // A second code invalidates the first, so this is a real
                   // resend and not a no-op — the cooldown keeps it from being
                   // pressed five times while the first mail is still in flight.
@@ -1210,7 +1210,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                   {cooldownLeft > 0 ? t("login.resendIn", { s: cooldownLeft }) : t("login.resendCode")}
                 </Button>
               )}
-              {(cloudMode === "reset" || cloudMode === "verify" || cloudMode === "code") && <Button type="button" variant="link" size="sm" onClick={() => { setCloudMode("login"); setResetToken(""); setUnverified(false); setVerifyState("idle"); setCodeSent(false); setCode(""); setCloudError(""); }}>
+              {(cloudMode === "reset" || cloudMode === "verify" || cloudMode === "code") && <Button type="button" variant="link" size="sm" className="osler-touch-target" onClick={() => { setCloudMode("login"); setResetToken(""); setUnverified(false); setVerifyState("idle"); setCodeSent(false); setCode(""); setCloudError(""); }}>
                 {t("login.backToSignIn")}
               </Button>}
             </div>
@@ -1278,7 +1278,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                   </div>
                 </div>
               ) : (
-                <Button type="button" variant="link" size="sm" className="px-0" onClick={() => { setAccessOpen(true); setAccessEmail(email.trim()); }}>
+                <Button type="button" variant="link" size="sm" className="osler-touch-target px-0" onClick={() => { setAccessOpen(true); setAccessEmail(email.trim()); }}>
                   {t("login.requestAccess")}
                 </Button>
               )}

@@ -22,9 +22,12 @@ import type { Env } from "./env";
 import { BodyRefusalError, readBoundedJson } from "./json-body";
 import { AI_AGG_VOICE_COUNTER, bumpDailyCounters } from "./shared/daily";
 import {
+  base64DecodedBytes,
   readClientFrame,
+  voiceAudioBudgetBytes,
   voiceCounters,
   voiceProtocol,
+  voiceTextBudgetChars,
   type VoiceClientFrame,
   type VoiceEvent,
   type VoiceProtocol,
@@ -90,7 +93,18 @@ export interface RelaySession {
   setupSeen?: boolean;
   /** Set once the bill is written, so a hibernation wake cannot bill twice. */
   finalized?: boolean;
+  /** Volume spent so far (voice-protocol budgets), persisted on a
+   *  throttle so a hibernation wake resumes near the true total
+   *  instead of granting a fresh budget. */
+  audioBytes?: number;
+  textChars?: number;
 }
+
+/** One upstream frame: provider audio deltas are a few KB; 2 MB bounds
+ *  what a misbehaving upstream can make this object buffer and parse. */
+const MAX_UPSTREAM_FRAME_CHARS = 2_000_000;
+/** Assembled output text kept for one turn's final caption. */
+const MAX_OUTPUT_BUFFER_CHARS = 100_000;
 
 function timingSafeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
@@ -111,6 +125,11 @@ export class VoiceRelay extends DurableObject<Env> {
    *  await stops both. The persisted flag covers hibernation. */
   private setupSeenMemory = false;
   private openingClaim = false;
+  /** Volume counters, in memory between throttled persists. -1 means
+   *  "not yet seeded from storage this wake". */
+  private audioBytesMemory = -1;
+  private textCharsMemory = -1;
+  private volumePersistedAt = 0;
   /** `/prepare` stores what the socket will need. `/stream` (an upgrade) opens
    *  the provider socket and pairs it with the browser. Nothing else exists:
    *  there is no read route, so a session's material has one way in and one way
@@ -271,6 +290,9 @@ export class VoiceRelay extends DurableObject<Env> {
     this.outputBuffer = "";
     this.modelSpoke = false;
     this.setupSeenMemory = false;
+    this.audioBytesMemory = 0;
+    this.textCharsMemory = 0;
+    this.volumePersistedAt = 0;
 
     // Deletion gate at connect: the hand-out claim checks at mint, but
     // the ticket then lives 120s. A deleted account must not open the
@@ -353,12 +375,44 @@ export class VoiceRelay extends DurableObject<Env> {
       // stays up. See readClientFrame for why an empty frame is not an error.
       if (read.kind === "drop") return;
       const frame = read.frame;
+      // Volume budget (voice-protocol): the ceiling timer bounds the
+      // session's length, not how much a client pushes through it.
+      // Counters seed from storage on the first frame of a wake and
+      // persist on a throttle below, so hibernation cannot hand back
+      // a fresh budget and a flood cannot force a storage write per
+      // microphone frame.
+      if (this.audioBytesMemory < 0) this.audioBytesMemory = state.audioBytes ?? 0;
+      if (this.textCharsMemory < 0) this.textCharsMemory = state.textChars ?? 0;
+      const audioDelta = frame.type === "audio.in" ? base64DecodedBytes(frame.audio) : 0;
+      const textDelta =
+        frame.type === "setup"
+          ? frame.systemPrompt.length + frame.history.reduce((sum, turn) => sum + turn.text.length, 0)
+          : frame.type === "text.in"
+            ? frame.text.length
+            : 0;
+      if (
+        this.audioBytesMemory + audioDelta > voiceAudioBudgetBytes(state.maxSeconds, state.inputRate) ||
+        this.textCharsMemory + textDelta > voiceTextBudgetChars(state.maxSeconds)
+      ) {
+        try {
+          ws.close(1008, "voice volume budget exceeded");
+        } catch {
+          // already closing
+        }
+        return;
+      }
+      this.audioBytesMemory += audioDelta;
+      this.textCharsMemory += textDelta;
       if (frame.type === "setup") {
         // One setup per session (see RelaySession.setupSeen). Dropped, not
         // rejected: the session the student is in stays up.
         if (this.setupSeenMemory || state.setupSeen) return;
         this.setupSeenMemory = true;
-        await this.ctx.storage.put(STATE_KEY, { ...state, setupSeen: true });
+        await this.ctx.storage.put(STATE_KEY, {
+          ...state, setupSeen: true,
+          audioBytes: this.audioBytesMemory, textChars: this.textCharsMemory,
+        });
+        this.volumePersistedAt = Date.now();
       }
       const upstream = this.ctx.getWebSockets(TAG_UPSTREAM)[0];
       const protocol = voiceProtocol(state.protocol);
@@ -384,12 +438,32 @@ export class VoiceRelay extends DurableObject<Env> {
       } catch {
         await this.finalize("upstream_error");
       }
+      // Throttled volume persist: at most one storage write per five
+      // seconds of audio, and immediately for a typed turn (rare, and
+      // the expensive kind). The unpersisted tail a hibernation could
+      // forgive is bounded by that window.
+      const nowMs = Date.now();
+      if (frame.type === "text.in" || nowMs - this.volumePersistedAt >= 5_000) {
+        this.volumePersistedAt = nowMs;
+        const fresh = await this.ctx.storage.get<RelaySession>(STATE_KEY);
+        if (fresh && !fresh.finalized) {
+          await this.ctx.storage.put(STATE_KEY, {
+            ...fresh,
+            audioBytes: Math.max(fresh.audioBytes ?? 0, this.audioBytesMemory),
+            textChars: Math.max(fresh.textChars ?? 0, this.textCharsMemory),
+          }).catch(() => undefined);
+        }
+      }
       return;
     }
 
     if (tags.includes(TAG_UPSTREAM)) {
       const protocol = voiceProtocol(state.protocol);
       if (!protocol) return;
+      if (raw.length > MAX_UPSTREAM_FRAME_CHARS) {
+        await this.finalize("provider_error");
+        return;
+      }
       const events = protocol.parse(raw);
       if (!events.length) return;
       if (events.some((event) => event.type === "ready")) {
@@ -508,7 +582,9 @@ export class VoiceRelay extends DurableObject<Env> {
   private emit(event: VoiceEvent, protocol: VoiceProtocol): void {
     if (event.type === "output.partial") {
       this.modelSpoke = true;
-      if (protocol.assemblesOutput) this.outputBuffer += event.text ?? "";
+      if (protocol.assemblesOutput && this.outputBuffer.length < MAX_OUTPUT_BUFFER_CHARS) {
+        this.outputBuffer += (event.text ?? "").slice(0, MAX_OUTPUT_BUFFER_CHARS - this.outputBuffer.length);
+      }
       this.toClient(event);
       return;
     }

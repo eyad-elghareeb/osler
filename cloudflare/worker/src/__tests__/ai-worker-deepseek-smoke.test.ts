@@ -67,21 +67,21 @@ describe("DeepSeek smoke: the request that goes out", () => {
   });
 
   it("never sends a prompt-only cache key, and skips the cache for a student-funded call", () => {
-    const headers = gatewayHeaders(studentCall, "sk-student-key", "gw-token");
+    const headers = gatewayHeaders(studentCall, "sk-student-key", "gw-token", true);
     expect(headers).not.toHaveProperty(CUSTOM_CACHE_KEY_HEADER);
     expect(headers[SKIP_CACHE_HEADER]).toBe("true");
     // Even though this call asked for a 1h cache: their key, their spend.
     expect(headers["cf-aig-cache-ttl"]).toBeUndefined();
   });
 
-  it("carries the provider key as the credential and forbids wholesale fall-through", () => {
+  it("carries the provider key as the credential and no gateway headers direct", () => {
     // studentCall has no gateway: destination is the provider directly,
     // so the gateway token must not ride along (viaGateway=false).
     const headers = gatewayHeaders(studentCall, "sk-student-key", "gw-token", false);
     expect(headers.authorization).toBe("Bearer sk-student-key");
-    expect(headers["cf-aig-authorization"]).toBeUndefined();
-    expect(headers["cf-aig-no-wholesale"]).toBe("true");
-    expect(headers["cf-aig-collect-log-payload"]).toBe("false");
+    // No cf-aig-* header of any kind reaches a non-gateway host:
+    // not the credential, not the log/cache policy, not metadata.
+    expect(Object.keys(headers).filter((name) => name.startsWith("cf-aig-"))).toEqual([]);
   });
 
   it("does not retry a provider answer about the key", () => {

@@ -23,6 +23,8 @@ export type GeminiEndpoint =
 
 export interface GeminiCall {
   endpoint: GeminiEndpoint;
+  /** The AI feature this call belongs to; the proxy gates on its switch. */
+  feature?: string;
   model?: string;
   body?: unknown;
   signal?: AbortSignal;
@@ -60,6 +62,7 @@ export async function geminiRequest(call: GeminiCall): Promise<Response> {
       },
       body: JSON.stringify({
         endpoint: call.endpoint,
+        feature: call.feature,
         model: call.model,
         body: call.body,
       }),

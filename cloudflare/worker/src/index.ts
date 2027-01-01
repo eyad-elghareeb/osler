@@ -233,7 +233,8 @@ import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
 import { QBANK_STATS_MAX_BATCH, sanitizeStatsId, writeQuestionStats } from "./question-stats-write";
 import { RATE_LIMIT_MAX, type RateLimitBucket } from "./rate-buckets";
 import { handleVoiceRoutes } from "./voice";
-import { callAiWorker, handleAiRoutes, resetAiKeyCaches, saveAccountGeminiSettings, type AiRouteCtx } from "./ai";
+import { callAiWorker, handleAiRoutes, recordUsage, resetAiKeyCaches, saveAccountGeminiSettings, type AiRouteCtx } from "./ai";
+import { judgeLegacyGeminiCall, legacyUsageFromText, scanLegacyUsage } from "./legacy-gemini";
 import { handleDecisionsGrading } from "./ai-decisions";
 import {
   isStagedKey,
@@ -268,7 +269,7 @@ import { GUEST_RENEW_GRACE_MS, GUEST_TOKEN_TTL_MS, guestTokenFromRequest, mediaT
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
 import { refreshWorkerPlan, invalidateWorkerPlan, billingSettings, allowedOrigins, emailProviderChoice, engineCategoryEnabled } from "./worker-plan";
 import { COHORT_ECHO_HEADER, SEMESTER_ECHO_HEADER, adminCohortScope, cohortEchoFor, semesterEchoFor } from "./admin-cohort";
-import { DEFAULT_ALLOWANCE, DEFAULT_VOICE, capWindows, geminiEndpointAllowed, readAiSettings } from "./ai-policy";
+import { DEFAULT_ALLOWANCE, DEFAULT_VOICE, capWindows, estimateCostMicros, geminiEndpointAllowed, readAiSettings } from "./ai-policy";
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
 import { planViewFor } from "./me-plan";
 import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, hasPaidPacks, isPaidPack, listEntitlements, packAllowed, parseBillingSettings, parseGrant, protectionForPack, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
@@ -4835,11 +4836,13 @@ export default {
         // The endpoint is interpolated into the upstream URL (`models/<m>:<endpoint>`),
         // so it is an allowlist, not free text: an unchecked value lets a caller
         // aim the instance's fetch (and their own key) at any path on the gateway
-        // host. Unknown values fall back to the endpoint every current caller
-        // uses rather than 400ing a client that sends something harmless.
-        const endpoint = geminiEndpointAllowed(body.endpoint) ? body.endpoint : "generateContent";
+        // host. Unknown values refuse: falling back to generateContent turned
+        // the saved-key test (`models`) into a generation call.
+        if (!geminiEndpointAllowed(body.endpoint)) {
+          return json({ error: "Unknown Gemini endpoint", code: "ai_endpoint_not_allowed" }, 400, origin, log);
+        }
+        const endpoint = body.endpoint;
         const model = (typeof body.model === "string" && body.model.trim()) || row.gemini_model || "gemini-3.5-flash-lite";
-        if (!/^[a-zA-Z0-9._-]+$/.test(model)) return json({ error: "Invalid model name" }, 400, origin, log);
         // Optional AI Gateway base (BYOK/passthrough): the USER key is still
         // sent on every call, so inference stays on the user's own account.
         // An instance admin only gains caching/rate limits/logs, never a bill.
@@ -4903,16 +4906,51 @@ export default {
           // that reaches this point (decisions returned earlier).
           "x-goog-api-key": decryptedKey as string,
         };
-        if (!/^(generateContent|streamGenerateContent|countTokens)$/.test(endpoint)) {
+        // The legacy gate: studentKeyProviders, the named feature's
+        // switch, the model allowlist, and the body shape - the same
+        // configuration every other AI surface obeys (legacy-gemini.ts).
+        const settings = readAiSettings(cfg);
+        const verdict = judgeLegacyGeminiCall({
+          settings,
+          endpoint,
+          model,
+          feature: body.feature,
+          isStaff: isStaffRole(session.user.role),
+          body: body.body,
+        });
+        if (!verdict.ok) return json({ error: verdict.error, code: verdict.code }, verdict.status, origin, log);
+        if (endpoint === "models") {
           const r = await upstream(`${gatewayBase}/models`, { method: "GET", headers: upstreamHeaders });
           if (!r) return json({ error: "Gemini request timed out" }, 504, origin, log);
           return new Response(r.body, { status: r.status, headers: { "content-type": safeRelayContentType(r.headers.get("content-type"), true), "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
         }
         const url2 = `${gatewayBase}/models/${model}:${endpoint}${streamQuery}`;
-        const upstreamBody = body.body ?? {};
-        const r = await upstream(url2, { method: "POST", headers: upstreamHeaders, body: JSON.stringify(upstreamBody) });
+        const r = await upstream(url2, { method: "POST", headers: upstreamHeaders, body: JSON.stringify(verdict.body) });
         if (!r) return json({ error: "Gemini request timed out" }, 504, origin, log);
-        return new Response(r.body, { status: r.status, headers: { "content-type": safeRelayContentType(r.headers.get("content-type"), true), "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
+        // Record the spend in the student's own ledger, like every
+        // other surface: tokens from the response's usageMetadata,
+        // priced at the catalog estimate. A failed call records
+        // nothing.
+        const recordLegacy = (usage: { input: number; output: number; cachedInput: number }) => {
+          if (!r.ok) return;
+          recordUsage(
+            { env, bumpDailyCounter, bumpDailyCounters, waitUntil: (promise) => ctx.waitUntil(promise) },
+            "student",
+            String(session.user.id),
+            {
+              ...usage,
+              costUsd: estimateCostMicros([`google/${model}`], usage.input, usage.output, settings.customProviders) / 1_000_000,
+            },
+            verdict.feature ?? undefined,
+          );
+        };
+        const responseHeaders = { "content-type": safeRelayContentType(r.headers.get("content-type"), true), "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any;
+        if (endpoint === "streamGenerateContent" && r.body) {
+          return new Response(scanLegacyUsage(r.body, recordLegacy), { status: r.status, headers: responseHeaders });
+        }
+        const text = await r.text();
+        recordLegacy(legacyUsageFromText(text));
+        return new Response(text, { status: r.status, headers: responseHeaders });
       }
       // ── Voice relay upgrade ──
       // The browser cannot set an Authorization header on a WebSocket, so the

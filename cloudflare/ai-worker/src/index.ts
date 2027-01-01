@@ -32,7 +32,8 @@ import {
   type VoiceSessionRequest,
 } from "./voice.ts";
 import { usageEventFrame, usageFromProvider } from "../../worker/src/ai-usage.ts";
-import { validGatewayBaseUrl } from "../../worker/src/webhook-url.ts";
+import { normalizeGatewayBase, validGatewayBaseUrl } from "../../worker/src/webhook-url.ts";
+import { validateDecisionsBody } from "../../worker/src/ai-policy.ts";
 import { safeRelayContentType } from "../../worker/src/content-serve.ts";
 import { BodyRefusalError, readBoundedJson } from "../../worker/src/json-body.ts";
 import {
@@ -248,6 +249,12 @@ async function handleDecisions(request: Request, env: AiEnv): Promise<Response> 
   if (!body.body || typeof body.body !== "object" || Array.isArray(body.body)) {
     return json({ error: "bad_request", message: "body is required" }, 400);
   }
+  // The same shape rule the main worker enforces, at the seam that
+  // spends the key: noul/score only, capped input and question count,
+  // no extra fields. The normalized body is what forwards.
+  const shape = validateDecisionsBody(body.body);
+  if (!shape.ok) return json({ error: "bad_request", message: shape.error }, 400);
+  const decisionsBody = shape.body;
 
   const requested = [String(body.model ?? "").trim(), ...(body.fallback ?? []).map((t) => String(t?.model ?? "").trim())]
     .filter(Boolean);
@@ -288,7 +295,7 @@ async function handleDecisions(request: Request, env: AiEnv): Promise<Response> 
       response = await fetch(`${base}/decisions`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify({ ...body.body, model: entry.model }),
+        body: JSON.stringify({ ...decisionsBody, model: entry.model }),
         redirect: "manual",
         signal: AbortSignal.timeout(90_000),
       });
@@ -314,7 +321,7 @@ async function handleDecisions(request: Request, env: AiEnv): Promise<Response> 
         // An unparseable 200 still goes back; the estimate below prices it.
       }
       const estimated = !usage.input;
-      const final = estimated ? { ...usage, input: estimateTokens(JSON.stringify(body.body)) } : usage;
+      const final = estimated ? { ...usage, input: estimateTokens(JSON.stringify(decisionsBody)) } : usage;
       return new Response(text, {
         status: response.status,
         headers: {
@@ -329,7 +336,7 @@ async function handleDecisions(request: Request, env: AiEnv): Promise<Response> 
         },
       });
     }
-    const clean = sanitize(text, key);
+    const clean = sanitize(sanitize(text, key), env.AI_GATEWAY_TOKEN ?? "");
     if (funding === "student" && !legacyKey) {
       const rejected = response.status === 402 ? "out_of_credit"
         : response.status === 429 ? "rate_limited"
@@ -461,7 +468,7 @@ function timingSafeEqual(a: string, b: string): boolean {
 /* ── Chat ──────────────────────────────────────────────────────────────── */
 
 async function handleDiscover(request: Request, env: AiEnv): Promise<Response> {
-  const body = (await readJson(request)) as { providerId?: string; baseUrl?: string } | null;
+  const body = (await readJson(request)) as { providerId?: string; baseUrl?: string; configuredBaseUrl?: string | null } | null;
   const baseUrl = String(body?.baseUrl ?? "").trim().replace(/\/+$/, "");
   const providerId = String(body?.providerId ?? "").trim();
   if (!baseUrl || !validGatewayBaseUrl(baseUrl).ok) {
@@ -476,7 +483,17 @@ async function handleDiscover(request: Request, env: AiEnv): Promise<Response> {
   if (providerId && (!/^[a-z][a-z0-9-]{1,31}$/.test(providerId) || isSupportedProvider(providerId))) {
     return json({ error: "bad_request", message: "providerId must name a custom provider" }, 400);
   }
-  const key = providerId ? (await resolveKey(env, "", providerId, "instance")).key : null;
+  // The stored key rides ONLY to the configured provider's own
+  // origin+path, named by the main worker from instance config. A
+  // probe at any other base (a provider being configured, a typo, an
+  // attempt to exfiltrate the write-only key to a named host) runs
+  // keyless: public model lists still answer, key-gated ones refuse,
+  // and the key never leaves for a destination config did not name.
+  const configuredBase = typeof body?.configuredBaseUrl === "string"
+    ? normalizeGatewayBase(body.configuredBaseUrl.trim())
+    : null;
+  const keyAttached = !!providerId && !!configuredBase && normalizeGatewayBase(baseUrl) === configuredBase;
+  const key = keyAttached ? (await resolveKey(env, "", providerId, "instance")).key : null;
   let response: Response;
   try {
     response = await fetch(`${baseUrl}/models`, {
@@ -485,7 +502,7 @@ async function handleDiscover(request: Request, env: AiEnv): Promise<Response> {
       signal: AbortSignal.timeout(20_000),
     });
   } catch (error) {
-    return json({ error: "provider_error", message: `Could not reach the provider: ${errorText(error)}`, models: [] }, 502);
+    return json({ error: "provider_error", message: `Could not reach the provider: ${sanitize(errorText(error), key ?? "")}`, models: [] }, 502);
   }
   if (!response.ok) {
     return json(
@@ -630,7 +647,7 @@ async function attemptTarget(
         signal: AbortSignal.timeout(90_000),
       });
     } catch (error) {
-      lastError = { status: 0, message: `Transport failure: ${errorText(error)}` };
+      lastError = { status: 0, message: `Transport failure: ${sanitize(sanitize(errorText(error), providerKey), env.AI_GATEWAY_TOKEN ?? "")}` };
       if (attempt < MAX_ATTEMPTS_PER_TARGET) {
         await new Promise((resolve) => setTimeout(resolve, retryDelayMs(attempt, null)));
       }
@@ -649,7 +666,7 @@ async function attemptTarget(
     }
 
     const detail = await safeText(response);
-    lastError = { status: response.status, message: sanitize(detail, providerKey) };
+    lastError = { status: response.status, message: sanitize(sanitize(detail, providerKey), env.AI_GATEWAY_TOKEN ?? "") };
     if (response.status === 402) {
       // Out of credit is not a bad key: the fix is topping up, not replacing.
       return {

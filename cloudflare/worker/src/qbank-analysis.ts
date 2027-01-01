@@ -112,6 +112,12 @@ export interface AnalysisCtx {
    *  way the registry routes are. */
   cohort: string;
   cohortDefault: string;
+  /** The admin's decisions feature, when the caller resolved it: a run
+   *  honors its enabled switch and configured model instead of always
+   *  spending on the pinned default. Absent (hand-built ctxs) keeps
+   *  the historical default. */
+  decisions?: { enabled: boolean; model: string };
+  gatewayBase?: string;
 }
 
 /* ── Text helpers ────────────────────────────────────────────────────── */
@@ -198,7 +204,7 @@ export function siblingPool(q: AnalysisQuestion, siblings: AnalysisQuestion[]) {
  * input is billed once per request, so asking all four together is what makes
  * the whole-bank run affordable.
  */
-export function buildDecisionRequest(q: AnalysisQuestion, pool: AnalysisQuestion[], bankName: string, group: string) {
+export function buildDecisionRequest(q: AnalysisQuestion, pool: AnalysisQuestion[], bankName: string, group: string, model: string = DECISION_MODEL) {
   const optionLines = q.options.map((o, i) => `${optionLetter(i)}. ${o}`).join("\n");
   const keyed = q.correct.map((c) => `${optionLetter(c)}. ${q.options[c] ?? ""}`).join(" ; ") || "(no answer key)";
   const siblingLines = pool.map((s) => `- ${s.id}: ${clip(s.stem, ANALYSIS_THRESHOLDS.stemChars)}`).join("\n");
@@ -257,7 +263,7 @@ export function buildDecisionRequest(q: AnalysisQuestion, pool: AnalysisQuestion
     };
   }
 
-  return { model: DECISION_MODEL, input, questions };
+  return { model, input, questions };
 }
 
 /* ── Judging ─────────────────────────────────────────────────────────── */
@@ -407,7 +413,12 @@ function runView(row: RunRow) {
     tokensUsed: row.tokens_used,
     estTokens: row.est_tokens,
     estUsd: row.est_usd,
-    lastError: row.last_error,
+    // Never surface a raw upstream body stored by an older build: it
+    // can echo the admin's key or the question text. Only the safe
+    // codes this module writes pass through.
+    lastError: row.last_error && /^upstream_\d{3}$|^transport_error$/.test(row.last_error)
+      ? row.last_error
+      : row.last_error ? "upstream_error" : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     finishedAt: row.finished_at,
@@ -610,6 +621,16 @@ export async function persistAnalysisFindings(
   await db.batch(statements);
 }
 
+/** The decisions model a run spends on: the admin's configured model
+ *  (catalog id or bare name), or the pinned default when the caller
+ *  did not resolve settings. A malformed configured name falls back
+ *  to the default rather than reaching the upstream URL/body. */
+export function analysisDecisionModel(ctx: Pick<AnalysisCtx, "decisions">): string {
+  const configured = ctx.decisions?.model?.trim() ?? "";
+  const bare = configured.startsWith("google/") ? configured.slice("google/".length) : configured;
+  return /^[a-zA-Z0-9._-]{1,80}$/.test(bare) ? bare : DECISION_MODEL;
+}
+
 async function step(ctx: AnalysisCtx, runId: string): Promise<Response> {
   const { env, json, origin, log, now } = ctx;
   // Scoped like every other run route: this one spends the admin's own model
@@ -617,6 +638,9 @@ async function step(ctx: AnalysisCtx, runId: string): Promise<Response> {
   const state = await loadAnalysisStepState(env.DB, runId, bankCohortScope(ctx, ctx.url.searchParams.get("cohort")), ctx.userId);
   if (!state) return json({ error: "Run not found" }, 404, origin, log);
   const { run, bank } = state;
+  if (ctx.decisions && !ctx.decisions.enabled) {
+    return json({ error: "Decisions grading is turned off on this instance", code: "decisions_disabled", run: runView(run) }, 403, origin, log);
+  }
   if (run.status === "paused") return json({ error: "Run is paused", run: runView(run) }, 409, origin, log);
   if (run.status === "done") return json({ run: runView(run), remaining: 0, added: 0 }, 200, origin, log);
 
@@ -704,13 +728,50 @@ async function step(ctx: AnalysisCtx, runId: string): Promise<Response> {
       .run();
   };
 
+  // Shared pacing: the window above is per run, but the key being
+  // spent is the admin's, so parallel runs on different banks each
+  // drew a full minute budget against the same key. One row per
+  // admin, reserved with a conditional update (the same atomic shape
+  // as the claim): the batch fits the shared window or it waits.
+  try {
+    await env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS qbank_analysis_pacing (
+         user_id TEXT PRIMARY KEY, window_started_at INTEGER NOT NULL DEFAULT 0,
+         window_tokens INTEGER NOT NULL DEFAULT 0)`,
+    ).run();
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO qbank_analysis_pacing (user_id, window_started_at, window_tokens) VALUES (?, 0, 0)",
+    ).bind(ctx.userId ?? "").run();
+    const pacing = await env.DB.prepare(
+      `UPDATE qbank_analysis_pacing
+          SET window_tokens = CASE WHEN ? - window_started_at >= 60000 THEN ? ELSE window_tokens + ? END,
+              window_started_at = CASE WHEN ? - window_started_at >= 60000 THEN ? ELSE window_started_at END
+        WHERE user_id = ?
+          AND (? - window_started_at >= 60000 OR window_tokens + ? <= ?)`,
+    ).bind(at, estBatch, estBatch, at, at, ctx.userId ?? "", at, estBatch, budget).run();
+    if (Number(pacing?.meta?.changes ?? 0) === 0) {
+      await settleClaim(0, 0, null);
+      return json(
+        { error: "Rate budget for this minute is used up", retryAfterSec: 30, run: runView(run) },
+        429,
+        origin,
+        { ...log, retryAfterSec: 30 },
+      );
+    }
+  } catch {
+    // A pacing store that cannot be read must not silently unpace
+    // spend on the admin's key.
+    await settleClaim(0, 0, null).catch(() => undefined);
+    return json({ error: "Analysis pacing is temporarily unavailable", run: runView(run) }, 503, origin, log);
+  }
+
   let tokens = 0;
   let added = 0;
   let processed = 0;
   const checkedAt = at;
   for (const q of batch) {
     const pool = siblingPool(q, stems.filter((s) => filingGroup(s) === filingGroup(q) && s.id !== q.id));
-    const body = buildDecisionRequest(q, pool, bank.name, filingGroup(q));
+    const body = buildDecisionRequest(q, pool, bank.name, filingGroup(q), analysisDecisionModel(ctx));
     let answers: any = null;
     try {
       const res = await fetch(`${gatewayBase}${DECISION_PATH}`, {
@@ -721,16 +782,19 @@ async function step(ctx: AnalysisCtx, runId: string): Promise<Response> {
         signal: AbortSignal.timeout(30_000),
       });
       if (!res.ok) {
-        const text = await res.text();
-        await settleClaim(processed, tokens, `upstream ${res.status}: ${clip(text, 300)}`);
-        return json({ error: "The model call failed", detail: clip(text, 300), run: runView(run) }, 502, origin, log);
+        // Drain and discard: the raw upstream body can echo the
+        // admin's key or the question text, and last_error is stored
+        // and shown. Only the status code is recorded.
+        await res.text().catch(() => "");
+        await settleClaim(processed, tokens, `upstream_${res.status}`);
+        return json({ error: "The model call failed", detail: `upstream_${res.status}`, run: runView(run) }, 502, origin, log);
       }
       const payload: any = await res.json();
       answers = payload?.answers ?? null;
       tokens += Number(payload?.usage?.total_input_tokens ?? 0);
-    } catch (err) {
-      await settleClaim(processed, tokens, String((err as Error)?.message ?? err).slice(0, 300));
-      return json({ error: "The model call failed", detail: String((err as Error)?.message ?? err) }, 502, origin, log);
+    } catch {
+      await settleClaim(processed, tokens, "transport_error");
+      return json({ error: "The model call failed", detail: "transport_error", run: runView(run) }, 502, origin, log);
     }
 
     const findings = [...deterministicChecks(q, stems.filter((s) => filingGroup(s) === filingGroup(q))), ...judgeAnswers(answers, q)];
@@ -800,7 +864,7 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
       const count = db ? await questionCount(db, b.db_binding, b.table_name, now()) : 0;
       return { id: b.id, slug: b.slug, name: b.name, status: b.status, questions: count, estimate: estimateRun(count) };
     }));
-    return json({ banks: out, cohort: scope.all ? "all" : scope.cohort, model: DECISION_MODEL, tokensPerItem: TOKENS_PER_ITEM }, 200, origin, log);
+    return json({ banks: out, cohort: scope.all ? "all" : scope.cohort, model: analysisDecisionModel(ctx), tokensPerItem: TOKENS_PER_ITEM }, 200, origin, log);
   }
 
   // Start a run. `confirm` must be true: the estimate is shown first, and a run
@@ -824,18 +888,28 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
       return json({ needsConfirm: true, estimate, bank: { id: bank.id, name: bank.name } }, 200, origin, log);
     }
     if (!count) return json({ error: "This bank has no questions" }, 400, origin, log);
+    if (ctx.decisions && !ctx.decisions.enabled) {
+      return json({ error: "Decisions grading is turned off on this instance", code: "decisions_disabled" }, 403, origin, log);
+    }
     const id = newId();
     const at = now();
-    await env.DB.prepare(
+    // One active run per bank, atomically: two admins (or a double
+    // click) starting runs on the same bank bought the same questions
+    // twice against the same pacing window. The conditional insert
+    // serializes on the table; the loser is told which run is live.
+    const inserted = await env.DB.prepare(
       `INSERT INTO qbank_analysis_runs (id, bank_id, bank_slug, bank_name, status, model, classes, thresholds, item_total, item_done, tokens_used, est_tokens, est_usd, window_tokens, window_started_at, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, 0, 0, ?, ?, 0, 0, ?, ?, ?)`,
+       SELECT ?, ?, ?, ?, 'running', ?, ?, ?, ?, 0, 0, ?, ?, 0, 0, ?, ?, ?
+        WHERE NOT EXISTS (
+          SELECT 1 FROM qbank_analysis_runs
+           WHERE bank_id = ? AND status IN ('running', 'paused'))`,
     )
       .bind(
         id,
         bank.id,
         bank.slug,
         bank.name,
-        DECISION_MODEL,
+        analysisDecisionModel(ctx),
         JSON.stringify(ANALYSIS_CLASSES),
         JSON.stringify(ANALYSIS_THRESHOLDS),
         count,
@@ -844,8 +918,18 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
         ctx.userId,
         at,
         at,
+        bank.id,
       )
       .run();
+    if (Number(inserted?.meta?.changes ?? 0) === 0) {
+      const active = await env.DB.prepare(
+        "SELECT id FROM qbank_analysis_runs WHERE bank_id = ? AND status IN ('running', 'paused') ORDER BY created_at DESC LIMIT 1",
+      ).bind(bank.id).first() as { id?: string } | null;
+      return json(
+        { error: "An analysis run is already active for this bank", code: "run_already_active", runId: active?.id ?? null },
+        409, origin, log,
+      );
+    }
     await ctx.auditLog(env, ctx.userId ?? "", "qbank_analysis_start", id, { bankId: bank.id, itemTotal: count, estTokens: estimate.estTokens }, log);
     const run = await loadRun(env, id);
     return json({ run: run ? runView(run) : null, estimate }, 201, origin, log);

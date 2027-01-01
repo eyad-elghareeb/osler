@@ -35,7 +35,7 @@ describe("AI worker: funding never blurs", () => {
     // auth header and the full body. A prompt-only key would let one payer's
     // cached answer be served to another.
     for (const funding of ["instance", "student"] as const) {
-      const headers = gatewayHeaders(request({ funding, cache: { enabled: true, ttlSec: 600 } }), "sk-test");
+      const headers = gatewayHeaders(request({ funding, cache: { enabled: true, ttlSec: 600 } }), "sk-test", undefined, true);
       expect(headers[CUSTOM_CACHE_KEY_HEADER]).toBeUndefined();
     }
   });
@@ -44,13 +44,15 @@ describe("AI worker: funding never blurs", () => {
     const headers = gatewayHeaders(
       request({ funding: "student", cache: { enabled: true, ttlSec: 600 } }),
       "sk-test",
+      undefined,
+      true,
     );
     expect(headers[SKIP_CACHE_HEADER]).toBe("true");
     expect(headers[CACHE_TTL_HEADER]).toBeUndefined();
   });
 
   it("lets an instance-funded call opt into a TTL", () => {
-    const headers = gatewayHeaders(request({ funding: "instance", cache: { enabled: true, ttlSec: 900 } }), "sk-test");
+    const headers = gatewayHeaders(request({ funding: "instance", cache: { enabled: true, ttlSec: 900 } }), "sk-test", undefined, true);
     expect(headers[CACHE_TTL_HEADER]).toBe("900");
     expect(headers[SKIP_CACHE_HEADER]).toBeUndefined();
   });
@@ -61,20 +63,22 @@ describe("AI worker: funding never blurs", () => {
 });
 
 describe("AI worker: a call can never fall through to Cloudflare-managed credits", () => {
-  it("always sends no-wholesale", () => {
+  it("always sends no-wholesale via the gateway, and no cf-aig-* at all direct", () => {
     for (const funding of ["instance", "student"] as const) {
-      expect(gatewayHeaders(request({ funding }), "sk-test")[NO_WHOLESALE_HEADER]).toBe("true");
+      expect(gatewayHeaders(request({ funding }), "sk-test", undefined, true)[NO_WHOLESALE_HEADER]).toBe("true");
+      const direct = gatewayHeaders(request({ funding }), "sk-test", "gw-token", false);
+      expect(Object.keys(direct).filter((name) => name.startsWith("cf-aig-"))).toEqual([]);
     }
   });
 });
 
 describe("AI worker: payload logging is opt-in", () => {
   it("stores metadata only by default", () => {
-    expect(gatewayHeaders(request(), "sk-test")[COLLECT_LOG_PAYLOAD_HEADER]).toBe("false");
+    expect(gatewayHeaders(request(), "sk-test", undefined, true)[COLLECT_LOG_PAYLOAD_HEADER]).toBe("false");
   });
 
   it("stores payloads only when an admin turned it on", () => {
-    expect(gatewayHeaders(request({ logPayloads: true }), "sk-test")[COLLECT_LOG_PAYLOAD_HEADER]).toBe("true");
+    expect(gatewayHeaders(request({ logPayloads: true }), "sk-test", undefined, true)[COLLECT_LOG_PAYLOAD_HEADER]).toBe("true");
   });
 });
 

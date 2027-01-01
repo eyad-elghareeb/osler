@@ -221,17 +221,17 @@ export function StudyTrackerPage() {
           subtitle={t("studyTracker.subtitle")}
           actions={
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <Button size="sm" aria-label={t("studyTracker.newTask")} onClick={() => { haptic("light"); setCreatingIn({}); }}>
+              <Button size="sm" className="osler-touch-target" aria-label={t("studyTracker.newTask")} onClick={() => { haptic("light"); setCreatingIn({}); }}>
                 <Plus className="size-3.5" />
                 <span className="hidden sm:inline">{t("studyTracker.newTask")}</span>
               </Button>
               {curriculumCourses > 0 && (
-                <Button variant="outline" size="sm" aria-label={t("studyTracker.curriculum.button")} onClick={() => { haptic("light"); setCurriculumOpen(true); }}>
+                <Button variant="outline" size="sm" className="osler-touch-target" aria-label={t("studyTracker.curriculum.button")} onClick={() => { haptic("light"); setCurriculumOpen(true); }}>
                   <GraduationCap className="size-3.5" />
                   <span className="hidden sm:inline">{t("studyTracker.curriculum.button")}</span>
                 </Button>
               )}
-              <Button variant="outline" size="sm" aria-label={t("studyTracker.addFromOsler")} onClick={() => { haptic("light"); setPickerOpen(true); }}>
+              <Button variant="outline" size="sm" className="osler-touch-target" aria-label={t("studyTracker.addFromOsler")} onClick={() => { haptic("light"); setPickerOpen(true); }}>
                 <ListPlus className="size-3.5" />
                 <span className="hidden sm:inline">{t("studyTracker.addFromOsler")}</span>
               </Button>
@@ -452,7 +452,7 @@ function FilterChip({ active, color, label, onClick }: { active: boolean; color?
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        "inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors",
+        "inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors osler-touch-target",
         active ? "border-foreground bg-foreground text-background" : "border-border bg-card text-muted-foreground hover:text-foreground",
       )}
     >

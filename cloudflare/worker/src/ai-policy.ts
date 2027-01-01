@@ -756,13 +756,16 @@ export function fromMicroUsd(micro: number): number {
  * unchecked value lets a caller aim that fetch at any path on the gateway host
  * (with the user's own key attached). The list is the whole set the app uses:
  * `generateContent` for grading and one-shot asks, `streamGenerateContent` for
- * the assistant, and the two token/embedding calls an instance may enable.
+ * the assistant, `countTokens`, and `models` (the saved-key test lists
+ * models; it used to fall through to a generateContent call). There is
+ * no embedding caller, so `embedContent` is not on the list: an
+ * endpoint nobody uses is surface nobody priced.
  */
 export const GEMINI_ENDPOINTS = [
   "generateContent",
   "streamGenerateContent",
   "countTokens",
-  "embedContent",
+  "models",
   // The Decisions API is not a `models/{model}:verb` path: it is
   // `POST {base}/decisions` with the model named in the body. It is on this
   // list so the proxy has exactly one place that says which upstream shapes a
@@ -775,6 +778,112 @@ export const GEMINI_ENDPOINTS = [
  *  fragment, a query, an absolute URL, a prototype key — is refused. */
 export function geminiEndpointAllowed(endpoint: unknown): endpoint is (typeof GEMINI_ENDPOINTS)[number] {
   return typeof endpoint === "string" && (GEMINI_ENDPOINTS as readonly string[]).includes(endpoint);
+}
+
+/** The text models the legacy Gemini proxy may name: the `geminiText`
+ *  list in config/ai-models.json, mirrored like the catalog above (the
+ *  worker cannot import the app config). The proxy used to forward any
+ *  regex-shaped model name on the student's stored key, so the key
+ *  could be aimed at a premium/image/video model no feature priced and
+ *  no screen offered. A model the app offers is the whole allowlist. */
+export const LEGACY_GEMINI_MODELS: readonly string[] = [
+  "gemini-4-hydrogen",
+  "gemini-4-argon",
+  "gemini-4-carbon",
+  "gemini-4-neon",
+  "gemini-3.8-flash",
+  "gemini-3.7-flash",
+  "gemini-3.6-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.5-flash",
+  "gemini-3.1-flash-lite",
+  "gemini-3.1-pro-preview",
+  "gemini-3-flash-preview",
+  "gemma-4-26b-a4b-it",
+  "gemma-4-31b-it",
+  "gemini-2.5-flash-lite",
+];
+
+/* ── Decisions grading shape ─────────────────────────────────────────────
+ * The student grading request is exactly what decision-grade.ts builds:
+ * one shared `input` and a map of `noul` questions (one per rubric
+ * criterion) plus one `score`. Anything else — a `choice` question, an
+ * extra top-level field, a megabyte of input, hundreds of questions —
+ * is a caller spending the instance's (or their own) key on a shape no
+ * screen asked for, priced by an estimator that only saw its length.
+ * The qbank analysis run builds `choice` questions server-side and
+ * calls Google directly on the admin's key; it never passes here. */
+export const DECISIONS_INPUT_MAX_CHARS = 60_000;
+export const DECISIONS_QUESTIONS_MAX = 64;
+const DECISIONS_INSTRUCTIONS_MAX_CHARS = 4_000;
+const DECISIONS_CRITERIA_MAX = 16;
+const DECISIONS_CRITERION_MAX_CHARS = 2_000;
+
+export type DecisionsBodyVerdict =
+  | { ok: true; body: { input: string; questions: Record<string, unknown> } }
+  | { ok: false; error: string };
+
+export function validateDecisionsBody(raw: unknown): DecisionsBodyVerdict {
+  const bad = (error: string): DecisionsBodyVerdict => ({ ok: false, error });
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return bad("Decisions body must be an object");
+  const body = raw as Record<string, unknown>;
+  for (const key of Object.keys(body)) {
+    // `model` is tolerated and dropped: the client names it, the admin's
+    // configured model is pinned server-side either way.
+    if (key !== "input" && key !== "questions" && key !== "model") {
+      return bad(`Decisions body may not carry "${key}"`);
+    }
+  }
+  if (typeof body.input !== "string" || !body.input.trim()) return bad("Decisions input is required");
+  if (body.input.length > DECISIONS_INPUT_MAX_CHARS) return bad("Decisions input is too large");
+  const questions = body.questions;
+  if (!questions || typeof questions !== "object" || Array.isArray(questions)) {
+    return bad("Decisions questions are required");
+  }
+  const entries = Object.entries(questions as Record<string, unknown>);
+  if (!entries.length) return bad("Decisions questions are required");
+  if (entries.length > DECISIONS_QUESTIONS_MAX) return bad("Too many Decisions questions");
+  let scoreCount = 0;
+  for (const [name, value] of entries) {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) return bad("Decisions question name is invalid");
+    if (!value || typeof value !== "object" || Array.isArray(value)) return bad("Decisions question must be an object");
+    const question = value as Record<string, unknown>;
+    for (const key of Object.keys(question)) {
+      if (key !== "type" && key !== "instructions" && key !== "criteria") {
+        return bad(`Decisions question may not carry "${key}"`);
+      }
+    }
+    if (question.type !== "noul" && question.type !== "score") {
+      return bad("Decisions questions must be noul or score");
+    }
+    if (question.type === "score") scoreCount += 1;
+    if (question.instructions !== undefined &&
+        (typeof question.instructions !== "string" || question.instructions.length > DECISIONS_INSTRUCTIONS_MAX_CHARS)) {
+      return bad("Decisions instructions are too large");
+    }
+    const criteria = question.criteria;
+    if (criteria === undefined) continue;
+    if (question.type === "score") {
+      if (!Array.isArray(criteria) || !criteria.length || criteria.length > DECISIONS_CRITERIA_MAX ||
+          criteria.some((c) => typeof c !== "string" || c.length > DECISIONS_CRITERION_MAX_CHARS)) {
+        return bad("Decisions score criteria are invalid");
+      }
+    } else {
+      if (!criteria || typeof criteria !== "object" || Array.isArray(criteria)) {
+        return bad("Decisions noul criteria are invalid");
+      }
+      for (const [key, text] of Object.entries(criteria as Record<string, unknown>)) {
+        if (key !== "true_description" && key !== "false_description") {
+          return bad(`Decisions noul criteria may not carry "${key}"`);
+        }
+        if (typeof text !== "string" || text.length > DECISIONS_CRITERION_MAX_CHARS) {
+          return bad("Decisions noul criteria are invalid");
+        }
+      }
+    }
+  }
+  if (scoreCount > 1) return bad("Decisions takes at most one score question");
+  return { ok: true, body: { input: body.input, questions: questions as Record<string, unknown> } };
 }
 
 /* ── Saving the config: refuse what cannot run ─────────────────────────── */
@@ -1191,11 +1300,16 @@ export function effectiveFeatures(
     studentProviders?: readonly string[];
     instanceProviders?: readonly string[];
     hasLegacyGeminiKey?: boolean;
+    /** The student-facing view: the admin assistant is not a student
+     *  feature, so its model/funding never reaches a student's screen
+     *  (and the chat route refuses the name outright). */
+    studentView?: boolean;
   } = {},
 ): EffectiveFeature[] {
   const studentProviders = keys.studentProviders ?? [];
   const instanceProviders = keys.instanceProviders ?? [];
-  const out: EffectiveFeature[] = AI_FEATURES.map((name) => {
+  const names = keys.studentView ? AI_FEATURES.filter((name) => name !== "admin") : AI_FEATURES;
+  const out: EffectiveFeature[] = names.map((name) => {
     const feature = settings.features?.[name] ?? DEFAULT_FEATURES[name];
     return effectiveFeature({
       settings,

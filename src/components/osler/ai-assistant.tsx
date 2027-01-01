@@ -397,6 +397,7 @@ export function AiAssistant({
 
       const res = await geminiRequest({
         endpoint: "streamGenerateContent",
+        feature: "tutor",
         model,
         localKey: apiKey,
         signal: controller.signal,
