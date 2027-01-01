@@ -22,6 +22,8 @@
  *   6. the rehype plugin scrubs cell styles and pins authored iframes to the
  *      authored-frame sandbox in the serialized HTML.
  */
+const CLAIM = "runs: the shared CSS scrubber, mermaid stylesheet scrubber and rehype plugin over hostile and ordinary declarations";
+void CLAIM;
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { runNpx } from "./lib/npx.mjs";
