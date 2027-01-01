@@ -405,7 +405,7 @@ export function QuestionContent({
           question={question}
           draft={qWrittenDraft}
           examMode={isExamMode}
-          hideAIGrading={preview}
+          hideAIGrading={preview || question.sourceUid === "osler.my-content"}
           submitted={qSubmitted}
           grading={writtenAIGrading === question.id}
           onTextChange={(text) =>

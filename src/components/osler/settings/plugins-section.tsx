@@ -570,7 +570,9 @@ function PluginsSettingsSectionInner() {
                 onClick={() => {
                   void import("@plugins/my-content/src/page")
                     .then((m) => m.exportMyContentFile())
-                    .then(() => toast({ title: t("myContent.exportedShort") }))
+                    .then((result) => toast(result.tooLargeToReimport
+                      ? { title: t("myContent.exportTooLarge"), variant: "destructive" as const }
+                      : { title: t("myContent.exportedShort") }))
                     .catch(() => toast({ title: t("myContent.failed"), variant: "destructive" }));
                 }}
               >

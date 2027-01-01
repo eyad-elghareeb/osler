@@ -7,12 +7,10 @@
  * the player pool.
  */
 
-import {
-  CAPS, decodeDataUrl, imageTooLarge, sniffImageMime, type MyImageRef, type PendingImage,
-} from "./model";
+import { CAPS, decodeDataUrl, imageWithinPixelCap, sniffImageMime, type MyImageRef, type PendingImage } from "./model";
 import { newId } from "./db";
 
-const MAX_DIMENSION = 4096;
+const MAX_DIMENSION = 4096; // re-encode target; the decode cap is CAPS.imagePixels
 
 export interface StoredImage {
   ref: MyImageRef;
@@ -37,9 +35,15 @@ async function decodeToBitmap(blob: Blob): Promise<ImageBitmap | HTMLImageElemen
   }
 }
 
-/** Decode + re-encode one image blob. Throws on anything undecodable. */
-export async function reencodeImage(source: Blob): Promise<Blob> {
-  const bitmap = await decodeToBitmap(source);
+/** Decode + re-encode one image. The header dimensions are checked
+ *  against the pixel cap BEFORE decode, so a small file claiming
+ *  gigapixels is refused without allocating its bitmap. Throws on
+ *  anything undecodable or over the cap. */
+export async function reencodeImage(bytes: Uint8Array, mime: string): Promise<Blob> {
+  if (!imageWithinPixelCap(bytes, mime)) {
+    throw new Error("image dimensions are not supported");
+  }
+  const bitmap = await decodeToBitmap(new Blob([bytes as BlobPart], { type: mime }));
   const width = "naturalWidth" in bitmap ? bitmap.naturalWidth : bitmap.width;
   const height = "naturalHeight" in bitmap ? bitmap.naturalHeight : bitmap.height;
   if (!width || !height || width > CAPS.imageDimension || height > CAPS.imageDimension
@@ -71,12 +75,7 @@ export async function storePendingImage(pending: PendingImage): Promise<StoredIm
   if (!decoded || sniffImageMime(decoded.bytes) !== pending.mime) {
     throw new Error("image type does not match its bytes");
   }
-  // Header dimensions before decode: a small file can declare a huge
-  // canvas and the bitmap allocation happens inside createImageBitmap.
-  if (imageTooLarge(decoded.bytes, pending.mime)) {
-    throw new Error("image dimensions exceed the supported size");
-  }
-  const blob = await reencodeImage(new Blob([decoded.bytes as BlobPart], { type: pending.mime }));
+  const blob = await reencodeImage(decoded.bytes, pending.mime);
   return {
     blob,
     ref: {
@@ -95,8 +94,7 @@ export async function storePickedImage(file: File): Promise<StoredImage> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const mime = sniffImageMime(bytes);
   if (!mime) throw new Error("only PNG, JPEG, WebP or GIF images are supported");
-  if (imageTooLarge(bytes, mime)) throw new Error("image dimensions exceed the supported size");
-  const blob = await reencodeImage(new Blob([bytes as BlobPart], { type: mime }));
+  const blob = await reencodeImage(bytes, mime);
   return { blob, ref: { id: newId("img"), mime: blob.type, bytes: blob.size } };
 }
 

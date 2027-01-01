@@ -417,8 +417,12 @@ export function QuizView({
   );
 
   // My Content questions are the student's own local content: no Anki
-  // export (the server has no such pack to export from) and no report
-  // ticket (reporting your own question would send it to the admins).
+  // export (the server has no such pack to export from), no report
+  // ticket (reporting your own question would send it to the admins),
+  // and no AI assistant / AI written grading — both would send the
+  // private question (and the student's answer) to an AI provider,
+  // breaking the plugin's never-leaves-the-device promise. Manual and
+  // rubric grading stay available.
   const isMyContent = q?.sourceUid === "osler.my-content";
 
   // Auto-attached report context: pack identity, question id, a plain-text
@@ -633,7 +637,7 @@ export function QuizView({
 
   const handleWrittenAIGrade = React.useCallback(
     async (q: SessionQuestion, draft: WrittenDraft) => {
-      if (isExamMode || preview) return;
+      if (isExamMode || preview || q.sourceUid === "osler.my-content") return;
       const apiKey = getApiKey();
       // Cloud users have no local key: theirs is used server-side by the proxy.
       if (!hasGeminiAccess(apiKey ?? "")) {
@@ -693,7 +697,7 @@ export function QuizView({
 
   const handleWrittenChildAIGrade = React.useCallback(
     async (q: SessionQuestion, draft: WrittenDraft, childIdx: number) => {
-      if (isExamMode || preview) return;
+      if (isExamMode || preview || q.sourceUid === "osler.my-content") return;
       const apiKey = getApiKey();
       if (!hasGeminiAccess(apiKey ?? "")) return;
       const child = q.children?.[childIdx];
@@ -1391,7 +1395,7 @@ export function QuizView({
           }
           break;
         case "qbank.aiAssistant":
-          if (!isExamMode) {
+          if (!isExamMode && !isMyContent) {
             e.preventDefault();
             onToggleAiAssistant();
           }
@@ -2260,7 +2264,7 @@ export function QuizView({
                       calculator and lab values stay available. */}
                   <ToolButton onClick={onToggleCalculator} icon={CalcIcon} active={calculatorOpen} title={withKey(t("qbank.session.calculator"), bindings["qbank.calculator"])} />
                   <ToolButton onClick={onToggleLabValues} icon={FlaskConical} active={labValuesOpen} title={withKey(t("qbank.session.labValues"), bindings["qbank.labValues"])} />
-                  {!isExamMode && (
+                  {!isExamMode && !isMyContent && (
                     <ToolButton onClick={onToggleAiAssistant} icon={Sparkles} active={aiAssistantOpen} title={withKey(t("qbank.session.aiAssistant"), bindings["qbank.aiAssistant"])} />
                   )}
                   {!isPhone && !isExamMode && (
@@ -2469,7 +2473,7 @@ export function QuizView({
                         active={labValuesOpen}
                         onClick={() => { haptic("light"); setToolsOpen(false); onToggleLabValues(); }}
                       />
-                      {!isExamMode && (
+                      {!isExamMode && !isMyContent && (
                         <SessionToolRow
                           icon={Sparkles}
                           label={t("qbank.session.aiAssistant")}

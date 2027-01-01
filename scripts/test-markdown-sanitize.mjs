@@ -27,7 +27,7 @@ runNpx(
 );
 
 const requireBundle = createRequire(import.meta.url);
-const { sanitizeMarkdownLinks } = requireBundle("../out/.markdown-sanitize.cjs");
+const { sanitizeMarkdownLinks, stripMarkdownDestinations } = requireBundle("../out/.markdown-sanitize.cjs");
 
 const failures = [];
 const eq = (actual, expected, label) => {
@@ -139,6 +139,48 @@ const SAFE = [
 ];
 for (const input of SAFE) {
   eq(sanitizeMarkdownLinks(input), input, `safe input untouched: ${JSON.stringify(input)}`);
+}
+
+
+// --- 5. stripMarkdownDestinations: every destination goes, labels stay ---
+const STRIP = [
+  ["![alt](/img.png)", ""],
+  ["[label](<https://evil.example>)", "label"],
+  ["[label](&#104;ttps://evil.example)", "label"],
+  ["[label](../rel.md)", "label"],
+  ["[label][ref]\n\n[ref]: https://evil.example", "label\n\n"],
+  ["see https://bare.example/x end", "see  end"],
+  ["see https&#58;//bare.example/x end", "see  end"],
+  ["<https://auto.example>", ""],
+  ["[![alt](img.png)](https://wrap.example)", ""],
+  ["a <b>bold</b> c", "a bold c"],
+  ["no destinations, just prose (parens) and [brackets]", "no destinations, just prose (parens) and [brackets]"],
+  ["`[click](https://evil.example)`", "`[click](https://evil.example)`"],
+  ["[click]\n\n[click]: https://evil.example", "click\n\n"],
+  ["see [1] and [the note]", "see [1] and [the note]"],
+];
+for (const [input, expected] of STRIP) {
+  eq(stripMarkdownDestinations(input), expected, `strip: ${JSON.stringify(input)}`);
+}
+const refStripped = stripMarkdownDestinations("[a][x]\n\n[x]: https://evil.example\nnext");
+if (refStripped.includes("evil.example") || !refStripped.includes("next")) {
+  failures.push(`reference definition not stripped: ${JSON.stringify(refStripped)}`);
+}
+
+// --- 6. linear time on adversarial shapes (was quadratic) -----------------
+for (const [label, input] of [
+  ["unclosed brackets", "[".repeat(200000)],
+  ["unclosed images", "![".repeat(100000)],
+  ["nested brackets", "[".repeat(100000) + "]".repeat(100000)],
+  ["angle brackets", "<".repeat(200000)],
+  ["many links", "[a](https://x.example) ".repeat(20000)],
+]) {
+  for (const [name, fn] of [["sanitize", sanitizeMarkdownLinks], ["strip", stripMarkdownDestinations]]) {
+    const started = Date.now();
+    fn(input);
+    const elapsed = Date.now() - started;
+    if (elapsed > 2000) failures.push(`${name} on ${label} took ${elapsed}ms (quadratic?)`);
+  }
 }
 
 if (failures.length) {

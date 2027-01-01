@@ -58,7 +58,9 @@ export async function loadMyContentContent(title = "My Content"): Promise<AnyCon
   // Kill-switch/disable/uninstall and account switch all close this
   // door too: saved-session review/retake must not resurrect the
   // library for an account the plugin is not enabled for.
-  if (!(await myContentEnabled())) return itemsToContent([], [], () => null, title);
+  if (!(await myContentEnabled())) {
+    return itemsToContent([], [], () => null, title);
+  }
   const { items } = await listMyContent();
   return contentWithImages(items.filter((i) => i.kind === "question"), title);
 }

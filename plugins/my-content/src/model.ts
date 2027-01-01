@@ -10,7 +10,7 @@
  */
 
 import type { AnyContent, ContentImage } from "@/lib/osler/types";
-import { sanitizeMarkdownLinks } from "@/lib/osler/markdown-sanitize";
+import { stripMarkdownDestinations } from "@/lib/osler/markdown-sanitize";
 
 export const MY_CONTENT_PLUGIN_ID = "osler.my-content";
 export const MY_CONTENT_PAGE_ID = "osler.my-content.page";
@@ -27,13 +27,17 @@ export const CAPS = {
   libraryBytes: 256 * 1024 * 1024,
   importItems: 2000,
   importFolders: 200,
+  /** Library-wide caps, enforced inside the IndexedDB transaction so
+   *  repeated imports/manual adds cannot grow past them. */
+  libraryItems: 10_000,
+  libraryFolders: 1000,
   importImages: 100,
   importImageBytesTotal: 50 * 1024 * 1024,
   imageBytes: 5 * 1024 * 1024,
-  /** Header-declared dimension/pixel ceilings, checked BEFORE decode: a
-   *  small file can declare a 16384x16384 canvas (~1 GiB decoded). */
-  imageDimension: 16_384,
-  imagePixels: 64_000_000,
+  /** Decoded-pixel cap, checked from the image header BEFORE any decode:
+   *  a 5 MB file can otherwise claim gigapixels and OOM the tab. */
+  imagePixels: 25_000_000,
+  imageDimension: 8192,
   imagesPerItem: 4,
   titleChars: 300,
   stemChars: 20_000,
@@ -137,180 +141,26 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Ranges of `text` that are code (fenced blocks, inline spans): link
- *  syntax inside them renders literally, so it is preserved verbatim. */
-function codeRanges(text: string): Array<[number, number]> {
-  const ranges: Array<[number, number]> = [];
-  let fence: { char: string; length: number; start: number } | null = null;
-  let offset = 0;
-  for (const line of text.split("\n")) {
-    const match = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (!fence && match) {
-      fence = { char: match[1][0], length: match[1].length, start: offset };
-    } else if (fence && match && match[1][0] === fence.char
-      && match[1].length >= fence.length && !match[2].trim()) {
-      ranges.push([fence.start, offset + line.length]);
-      fence = null;
-    }
-    offset += line.length + 1;
-  }
-  if (fence) ranges.push([fence.start, text.length]);
-  const inFence = (pos: number) => ranges.some(([a, b]) => pos >= a && pos < b);
-  for (let i = 0; i < text.length; i += 1) {
-    if (text[i] !== "`" || inFence(i)) continue;
-    let run = 1;
-    while (text[i + run] === "`") run += 1;
-    // A closing run of exactly the same length ends the span.
-    let close = -1;
-    for (let j = i + run; j < text.length; j += 1) {
-      if (text[j] !== "`") continue;
-      let length = 1;
-      while (text[j + length] === "`") length += 1;
-      if (length === run && !inFence(j)) { close = j; break; }
-      j += length - 1;
-    }
-    if (close === -1) { i += run - 1; continue; }
-    ranges.push([i, close + run]);
-    i = close + run - 1;
-  }
-  return ranges.sort((a, b) => a[0] - b[0]);
-}
-
-/** Matching open->close index for every bracket/paren pair outside code,
- *  one stack pass so nested labels (`[a [b]](url)`) pair correctly and a
- *  crafted file cannot force quadratic rescans. */
-function pairMatches(text: string, open: string, close: string, code: Array<[number, number]>): Map<number, number> {
-  const matches = new Map<number, number>();
-  const stack: number[] = [];
-  let range = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    while (range < code.length && i >= code[range][1]) range += 1;
-    if (range < code.length && i >= code[range][0]) { i = code[range][1] - 1; continue; }
-    if (text[i] === "\\") { i += 1; continue; }
-    if (text[i] === open) stack.push(i);
-    else if (text[i] === close) {
-      const start = stack.pop();
-      if (start !== undefined) matches.set(start, i);
-    }
-  }
-  return matches;
-}
-
-function normaliseRefLabel(label: string): string {
-  return label.trim().replace(/\s+/g, " ").toLowerCase();
-}
-
-/** Drop every markdown image and unwrap every markdown link to its label,
- *  whatever the destination form. The regexes this replaced knew only
- *  `![x](https://…)`/`[x](https://…)`: reference-style destinations
- *  (`![x][r]` + `[r]: https://…`), entity/escape-obfuscated schemes,
- *  nested-bracket labels and same-origin/relative destinations all
- *  survived and rendered as a live remote <img>/<a> in the GFM pipeline —
- *  a tracking pixel or phishing link inside a shared import file. */
-function stripMarkdownDestinations(text: string, definedRefs: Set<string>, depth = 0): string {
-  if (depth > 8) return text.replace(/[\[\]()!]/g, "");
-  const code = codeRanges(text);
-  const brackets = pairMatches(text, "[", "]", code);
-  const parens = pairMatches(text, "(", ")", code);
-  let codeIndex = 0;
-  let out = "";
-  for (let i = 0; i < text.length; i += 1) {
-    while (codeIndex < code.length && i >= code[codeIndex][1]) codeIndex += 1;
-    if (codeIndex < code.length && i >= code[codeIndex][0]) {
-      out += text.slice(i, code[codeIndex][1]);
-      i = code[codeIndex][1] - 1;
-      continue;
-    }
-    if (text[i] === "\\" && i + 1 < text.length) {
-      out += text.slice(i, i + 2);
-      i += 1;
-      continue;
-    }
-    const isImage = text[i] === "!" && text[i + 1] === "[";
-    const bracket = isImage ? i + 1 : i;
-    if (text[bracket] !== "[" || !brackets.has(bracket)) {
-      out += text[i];
-      continue;
-    }
-    const close = brackets.get(bracket)!;
-    const label = text.slice(bracket + 1, close);
-    const after = close + 1;
-    const emitLabel = () => {
-      if (!isImage) out += stripMarkdownDestinations(label, definedRefs, depth + 1);
-    };
-    if (text[after] === "(") {
-      // Inline destination (any scheme, relative, angle-bracket, titled).
-      // An unbalanced destination runs to the end of the line in the
-      // renderer; dropping the same span keeps it from linkifying.
-      const end = parens.get(after);
-      emitLabel();
-      if (end !== undefined) i = end;
-      else {
-        const newline = text.indexOf("\n", after);
-        i = newline === -1 ? text.length : newline - 1;
-      }
-      continue;
-    }
-    if (text[after] === "[" && brackets.has(after)) {
-      // Full/collapsed reference: only a defined reference is a link;
-      // an undefined one renders literally and stays.
-      const refClose = brackets.get(after)!;
-      const ref = text.slice(after + 1, refClose) || label;
-      if (definedRefs.has(normaliseRefLabel(ref))) {
-        emitLabel();
-        i = refClose;
-        continue;
-      }
-    } else if (definedRefs.has(normaliseRefLabel(label))) {
-      // Shortcut reference (`[click]` + a definition elsewhere).
-      emitLabel();
-      i = close;
-      continue;
-    }
-    out += text[i];
-  }
-  return out;
-}
-
-/** Remove link reference definitions (`[r]: https://…`, destination or
- *  title possibly on the next line) and collect their labels so usages
- *  can be unwrapped. Footnote definitions are content and stay. */
-function dropReferenceDefinitions(text: string): { text: string; definedRefs: Set<string> } {
-  const definedRefs = new Set<string>();
-  const lines = text.split("\n");
-  const kept: string[] = [];
-  for (let i = 0; i < lines.length; i += 1) {
-    const match = /^[ ]{0,3}\[([^\]]{1,500})\]:[ \t]*(.*)$/.exec(lines[i]);
-    if (!match || match[1].startsWith("^")) {
-      kept.push(lines[i]);
-      continue;
-    }
-    definedRefs.add(normaliseRefLabel(match[1]));
-    const next = lines[i + 1] ?? "";
-    const nextIsDestination = !match[2].trim() && /^[ \t]+<?\S+>?[ \t]*$/.test(next);
-    const nextIsTitle = /^[ \t]+(["'(].*["')])[ \t]*$/.test(next);
-    if (nextIsDestination || nextIsTitle) i += 1;
-  }
-  return { text: kept.join("\n"), definedRefs };
-}
-
-/** Strip bidi/zero-width spoofing characters and raw HTML. Markdown stays
- *  (the player/article pipeline sanitizes it again), but no tag, image or
- *  link destination from an imported file may reach a renderer: images
- *  travel in the images field only and local content makes no network
- *  requests. Bare URLs stay as visible text (a citation the reader can
- *  judge); a deceptive label pointing elsewhere does not. */
+/** Strip bidi/zero-width spoofing characters, raw HTML, and EVERY
+ *  markdown destination — inline, reference, angle-bracket,
+ *  entity-obfuscated, bare URL and relative path alike. Images travel
+ *  in the images field only and local content makes no network
+ *  requests, so no destination from an imported file may reach a
+ *  renderer; link labels survive; images drop whole. The strip is linear (see
+ *  markdown-sanitize.ts), so a 200k article of unclosed brackets
+ *  cannot hang import or render. Applied at import/manual save AND
+ *  again when stored items are converted for the player/reader, so
+ *  content stored by an older build is cleaned at render too. */
 export function cleanText(value: unknown, maxChars: number): string {
   if (typeof value !== "string") return "";
-  let text = value.replace(INVISIBLE_RE, "").slice(0, maxChars);
-  // Raw HTML tags never survive (including an unterminated one at the
-  // end); their text content does. Stripping first also stops a tag
-  // wedged between `]` and `(` from reassembling into a link afterwards.
-  text = text.replace(/<[^>]*>/g, "").replace(/<\/?[a-zA-Z][^>]*$/, "");
-  const { text: withoutDefs, definedRefs } = dropReferenceDefinitions(text);
-  text = stripMarkdownDestinations(withoutDefs, definedRefs);
-  text = sanitizeMarkdownLinks(text);
-  return text.trim();
+  const text = value.slice(0, maxChars).replace(INVISIBLE_RE, "");
+  return stripMarkdownDestinations(text).trim();
+}
+
+/** Folder names get the same cleaning as any other text (bidi/HTML/
+ *  destinations out), with whitespace collapsed. Empty means refused. */
+export function cleanFolderName(value: unknown): string {
+  return cleanText(value, CAPS.folderChars).replace(/\s+/g, " ").trim();
 }
 
 function cleanTags(value: unknown): string[] {
@@ -363,72 +213,78 @@ export function sniffImageMime(bytes: Uint8Array): string | null {
   return null;
 }
 
-/** Dimensions declared in the image header, or null when unreadable.
- *  Read before any decode so a decompression bomb (a small file
- *  declaring a huge canvas) is refused before the browser allocates
- *  the bitmap — the post-decode check alone ran too late. */
-export function imageDimensions(
-  bytes: Uint8Array, mime: string,
-): { width: number; height: number } | null {
-  const u16be = (at: number) => (bytes[at] << 8) | bytes[at + 1];
-  const u16le = (at: number) => bytes[at] | (bytes[at + 1] << 8);
-  const u32be = (at: number) => ((bytes[at] << 24) | (bytes[at + 1] << 16)
-    | (bytes[at + 2] << 8) | bytes[at + 3]) >>> 0;
+/** Pixel dimensions from the image header alone — no decode. Returns
+ *  null when the header is truncated/unrecognised, which callers treat
+ *  as refusal (fail closed): a decoder must never be the first thing to
+ *  learn how large an untrusted image claims to be. */
+export function imageDimensions(bytes: Uint8Array, mime: string): { width: number; height: number } | null {
+  const be32 = (o: number) => ((bytes[o] << 24) | (bytes[o + 1] << 16) | (bytes[o + 2] << 8) | bytes[o + 3]) >>> 0;
+  const be16 = (o: number) => (bytes[o] << 8) | bytes[o + 1];
+  const le16 = (o: number) => bytes[o] | (bytes[o + 1] << 8);
+  const le24 = (o: number) => bytes[o] | (bytes[o + 1] << 8) | (bytes[o + 2] << 16);
   if (mime === "image/png") {
+    // IHDR is the first chunk: width/height big-endian at 16/20.
     if (bytes.length < 24 || String.fromCharCode(...bytes.slice(12, 16)) !== "IHDR") return null;
-    return { width: u32be(16), height: u32be(20) };
+    return { width: be32(16), height: be32(20) };
   }
   if (mime === "image/gif") {
     if (bytes.length < 10) return null;
-    return { width: u16le(6), height: u16le(8) };
-  }
-  if (mime === "image/jpeg") {
-    let at = 2;
-    while (at + 4 <= bytes.length) {
-      if (bytes[at] !== 0xff) return null;
-      let marker = bytes[at + 1];
-      while (marker === 0xff && at + 2 < bytes.length) { at += 1; marker = bytes[at + 1]; }
-      if (marker === 0xd9 || marker === 0xda) return null;
-      if (marker >= 0xd0 && marker <= 0xd8) { at += 2; continue; }
-      const length = u16be(at + 2);
-      if (length < 2 || at + 2 + length > bytes.length) return null;
-      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-        if (length < 7) return null;
-        return { width: u16be(at + 7), height: u16be(at + 5) };
-      }
-      at += 2 + length;
-    }
-    return null;
+    return { width: le16(6), height: le16(8) };
   }
   if (mime === "image/webp") {
-    if (bytes.length < 30) return null;
+    if (bytes.length < 21) return null;
     const chunk = String.fromCharCode(...bytes.slice(12, 16));
-    const le24 = (at: number) => bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16);
-    if (chunk === "VP8X") return { width: le24(24) + 1, height: le24(27) + 1 };
+    if (chunk === "VP8X") {
+      if (bytes.length < 30) return null;
+      return { width: le24(24) + 1, height: le24(27) + 1 };
+    }
     if (chunk === "VP8L") {
-      if (bytes[20] !== 0x2f) return null;
+      if (bytes.length < 25 || bytes[20] !== 0x2f) return null;
       const bits = bytes[21] | (bytes[22] << 8) | (bytes[23] << 16) | (bytes[24] << 24);
       return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
     }
     if (chunk === "VP8 ") {
-      if (bytes[23] !== 0x9d || bytes[24] !== 0x01 || bytes[25] !== 0x2a) return null;
-      return { width: u16le(26) & 0x3fff, height: u16le(28) & 0x3fff };
+      if (bytes.length < 30 || bytes[23] !== 0x9d || bytes[24] !== 0x01 || bytes[25] !== 0x2a) return null;
+      return { width: le16(26) & 0x3fff, height: le16(28) & 0x3fff };
+    }
+    return null;
+  }
+  if (mime === "image/jpeg") {
+    // Walk segments to the first Start-Of-Frame. Each step advances by
+    // the segment's own length, so the walk is linear in file size.
+    let i = 2;
+    while (i + 4 <= bytes.length) {
+      if (bytes[i] !== 0xff) return null;
+      let marker = bytes[i + 1];
+      while (marker === 0xff && i + 2 < bytes.length) { i += 1; marker = bytes[i + 1]; }
+      if (marker === 0xd9 || marker === 0xda) return null; // EOI/SOS before SOF
+      if (marker >= 0xd0 && marker <= 0xd7 || marker === 0x01) { i += 2; continue; }
+      const length = be16(i + 2);
+      if (length < 2 || i + 2 + length > bytes.length) return null;
+      const isSof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+      if (isSof) {
+        if (length < 7) return null;
+        return { width: be16(i + 7), height: be16(i + 5) };
+      }
+      i += 2 + length;
     }
     return null;
   }
   return null;
 }
 
+/** True when header dimensions are present and inside the pixel cap. */
 /** True when the header declares more than the decode budget allows —
- *  including unreadable dimensions, which are refused rather than
- *  handed to the decoder on trust. */
+ *  including unreadable dimensions, refused rather than trusted. */
 export function imageTooLarge(bytes: Uint8Array, mime: string): boolean {
-  const dimensions = imageDimensions(bytes, mime);
-  if (!dimensions) return true;
-  const { width, height } = dimensions;
-  return width <= 0 || height <= 0
-    || width > CAPS.imageDimension || height > CAPS.imageDimension
-    || width * height > CAPS.imagePixels;
+  return !imageWithinPixelCap(bytes, mime);
+}
+
+export function imageWithinPixelCap(bytes: Uint8Array, mime: string): boolean {
+  const dims = imageDimensions(bytes, mime);
+  return !!dims && dims.width > 0 && dims.height > 0
+    && dims.width <= CAPS.imageDimension && dims.height <= CAPS.imageDimension
+    && dims.width * dims.height <= CAPS.imagePixels;
 }
 
 export function decodeDataUrl(dataUrl: string): { mime: string; bytes: Uint8Array } | null {
@@ -476,8 +332,8 @@ function cleanImages(value: unknown, errors: string[], where: string, budget: { 
       errors.push(`${where}: an image exceeds ${CAPS.imageBytes} bytes`);
       continue;
     }
-    if (imageTooLarge(decoded.bytes, sniffed)) {
-      errors.push(`${where}: image dimensions exceed the supported size`);
+    if (!imageWithinPixelCap(decoded.bytes, sniffed)) {
+      errors.push(`${where}: an image's dimensions exceed the ${CAPS.imagePixels}-pixel limit (or its header is unreadable)`);
       continue;
     }
     budget.count += 1;
@@ -522,7 +378,7 @@ export function validateItem(
   for (const key of Object.keys(raw)) {
     if (DANGEROUS_KEYS.has(key)) errors.push(`${where}: field "${key}" is refused`);
   }
-  const folderRef = typeof raw.folder === "string" ? cleanText(raw.folder, CAPS.folderChars) || null
+  const folderRef = typeof raw.folder === "string" ? cleanFolderName(raw.folder) || null
     : typeof raw.folderId === "string" ? raw.folderId : null;
   const base: PendingItem = {
     id: "",
@@ -684,8 +540,8 @@ export function validateImport(raw: unknown, now = Date.now()): ValidateResult {
       errors.push(`folders must be an array of at most ${CAPS.importFolders}`);
     } else {
       for (const entry of raw.folders) {
-        const name = isRecord(entry) ? cleanText(entry.name, CAPS.folderChars)
-          : cleanText(entry, CAPS.folderChars);
+        const name = isRecord(entry) ? cleanFolderName(entry.name)
+          : cleanFolderName(entry);
         const importKey = isRecord(entry) && typeof entry.id === "string" ? entry.id : name;
         if (!name) { errors.push("every folder needs a name"); continue; }
         if (!folders.some((f) => f.importKey === importKey)) folders.push({ name, importKey });
@@ -721,7 +577,7 @@ export function validateImport(raw: unknown, now = Date.now()): ValidateResult {
         errors.push(`at most ${CAPS.importFolders} folders per import`);
         break;
       }
-      folders.push({ name: cleanText(ref, CAPS.folderChars), importKey: ref });
+      folders.push({ name: cleanFolderName(ref), importKey: ref });
     }
     item.folderId = ref; // placeholder: the store remaps to a real folder id
   }
@@ -798,6 +654,20 @@ export function exportDocument(
   };
 }
 
+
+/** Would this export be refused by the import caps on the way back in?
+ *  The library caps are larger than one import file, so a full-library
+ *  backup can silently become unrestorable in one piece — the export
+ *  UI warns instead of letting the student find out at restore time. */
+export function exportExceedsImportCaps(
+  itemCount: number, folderCount: number, imageCount: number, jsonBytes: number,
+): boolean {
+  return itemCount > CAPS.importItems
+    || folderCount > CAPS.importFolders
+    || imageCount > CAPS.importImages
+    || jsonBytes > CAPS.importFileBytes;
+}
+
 /** Pool question ids for an item (EMQ/passage expand to one per sub). */
 export function poolIdsOf(item: MyItem): string[] {
   if (item.kind !== "question") return [];
@@ -850,11 +720,14 @@ export function itemsToContent(
   imageUrl: (image: MyImageRef) => string | null,
   title: string,
 ): AnyContent {
-  const folderName = new Map(folders.map((f) => [f.id, f.name]));
+  // Re-clean at render: items stored by an older build (or written by
+  // another tab's older bundle) must not smuggle a destination past
+  // the import-time strip.
+  const folderName = new Map(folders.map((f) => [f.id, cleanFolderName(f.name)]));
   const toImages = (list: MyImageRef[]): ContentImage[] | undefined => {
     const out = list.flatMap((image) => {
       const src = imageUrl(image);
-      return src ? [{ src, alt: image.alt, caption: image.caption }] : [];
+      return src ? [{ src, alt: cleanText(image.alt, 300) || undefined, caption: cleanText(image.caption, 300) || undefined }] : [];
     });
     return out.length ? out : undefined;
   };
@@ -878,61 +751,61 @@ export function itemsToContent(
     if (item.qtype === "written") {
       content.prompts!.push({
         id: item.id,
-        prompt: item.stem,
-        modelAnswer: item.modelAnswer,
-        rubric: item.rubric ?? [],
+        prompt: cleanText(item.stem, CAPS.stemChars),
+        modelAnswer: cleanText(item.modelAnswer, CAPS.explanationChars) || undefined,
+        rubric: (item.rubric ?? []).map((r) => ({ criterion: cleanText(r.criterion, 500), points: r.points })),
         maxScore: item.maxScore,
         wordLimit: item.wordLimit,
-        explanation: item.explanation,
+        explanation: cleanText(item.explanation, CAPS.explanationChars) || undefined,
         children: item.children?.map((child, i) => ({
-          id: `${item.id}-child-${i}`, label: child.label,
-          question: child.question, modelAnswer: child.modelAnswer,
+          id: `${item.id}-child-${i}`, label: cleanText(child.label, 80) || undefined,
+          question: cleanText(child.question, CAPS.stemChars), modelAnswer: cleanText(child.modelAnswer, CAPS.explanationChars) || undefined,
         })),
         chapter,
       });
     } else if (item.qtype === "emq") {
       content.emqs!.push({
         id: item.id,
-        theme: item.emqTheme ?? item.title,
-        instruction: item.emqInstruction,
-        options: item.options ?? [],
+        theme: cleanText(item.emqTheme ?? item.title, CAPS.titleChars),
+        instruction: cleanText(item.emqInstruction, 1000) || undefined,
+        options: (item.options ?? []).map((o) => cleanText(o, CAPS.optionChars)),
         images: common.images,
         difficulty: item.difficulty,
         chapter,
         stems: (item.subs ?? []).map((s) => ({
           id: `${item.id}:${s.id}`,
-          question: s.stem,
+          question: cleanText(s.stem, CAPS.stemChars),
           correct: s.correct[0] ?? 0,
-          explanation: s.explanation,
+          explanation: cleanText(s.explanation, CAPS.explanationChars),
           images: toImages(s.images),
         })),
       });
     } else if (item.qtype === "passage") {
       content.passages!.push({
         id: item.id,
-        content: item.passage ?? "",
+        content: cleanText(item.passage, CAPS.articleChars),
         images: common.images,
         chapter,
         questions: (item.subs ?? []).map((s) => ({
           id: `${item.id}:${s.id}`,
           passageId: item.id,
-          question: s.stem,
-          options: s.options,
+          question: cleanText(s.stem, CAPS.stemChars),
+          options: s.options.map((o) => cleanText(o, CAPS.optionChars)),
           correct: s.correct.length > 1 ? s.correct : s.correct[0] ?? 0,
           multiple: s.correct.length > 1 || undefined,
-          explanation: s.explanation,
+          explanation: cleanText(s.explanation, CAPS.explanationChars),
           images: toImages(s.images),
         })),
       });
     } else {
       content.questions!.push({
         id: item.id,
-        question: item.stem,
-        options: item.options ?? [],
+        question: cleanText(item.stem, CAPS.stemChars),
+        options: (item.options ?? []).map((o) => cleanText(o, CAPS.optionChars)),
         correct: item.qtype === "multi" ? item.correct ?? [] : item.correct?.[0] ?? 0,
         multiple: item.qtype === "multi" || undefined,
         scoring: item.scoring,
-        explanation: item.explanation ?? "",
+        explanation: cleanText(item.explanation, CAPS.explanationChars),
         ...common,
       } as never);
     }
