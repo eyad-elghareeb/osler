@@ -223,13 +223,28 @@ function FlashcardStudioInner({
   const [pluginAnkiRefs, setPluginAnkiRefs] = React.useState<AnkiRef[]>([]);
   const [pluginAnkiOpen, setPluginAnkiOpen] = React.useState(false);
 
-  /* Validate a deep-linked deck so the studio stays mounted on a bad uid */
+  /* Validate a deep-linked deck so the studio stays mounted on a bad uid.
+     A BRANCH uid is valid here: Study All on a folder syncs `?uid=<branch>`
+     (and a shared link may point at one), and the session aggregates its
+     descendant leaves. Loading it as a leaf pack throws "No JSON data
+     files", which replaced the whole studio with Deck Not Found the moment
+     a student pressed Study All on any folder. `tree` is a dependency so a
+     uid that arrives before the manifest does is re-judged once the tree
+     can say whether it is a branch. */
   const [deepLinkError, setDeepLinkError] = React.useState(false);
   React.useEffect(() => {
     if (!uid) {
       setDeepLinkError(false);
       return;
     }
+    const node = findNodeByUid(tree, uid);
+    if (node && node.items.length > 0) {
+      setDeepLinkError(false);
+      return;
+    }
+    // Manifest still in flight: the uid may yet turn out to be a branch,
+    // so do not judge it as a leaf pack until the tree can answer.
+    if (loading && !node) return;
     let cancelled = false;
     setDeepLinkError(false);
     loadContentByUid(uid, "flashcard")
@@ -252,7 +267,7 @@ function FlashcardStudioInner({
     return () => {
       cancelled = true;
     };
-  }, [uid, router]);
+  }, [uid, router, tree, loading]);
 
   // Hide the global mobile tab bar while actively studying flashcards
   React.useEffect(() => {
