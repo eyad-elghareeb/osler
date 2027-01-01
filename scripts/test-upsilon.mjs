@@ -58,6 +58,14 @@ assert.ok(surface.includes('sandbox="allow-scripts allow-same-origin allow-popup
 assert.ok(!surface.includes("embed.js\"") && !surface.includes("<script"),
   "companion embed.js never loads in the Osler page");
 assert.ok(surface.includes('referrerPolicy="strict-origin-when-cross-origin"'));
+// The embed is a control surface: a drag must never paint it as a
+// text selection or pop the iOS callout (Eyad, 2027-01-01).
+assert.ok(surface.includes("select-none") && surface.includes("[-webkit-touch-callout:none]"),
+  "surface is not text-selectable");
+assert.ok(surface.includes("draggable={false}") && surface.includes("[-webkit-user-drag:none]"),
+  "frame cannot be drag-selected");
+assert.ok(read("plugins/upsilon/src/widget.tsx").includes("select-none"),
+  "floating widget is not text-selectable");
 const settingsSection = read("plugins/upsilon/src/settings.tsx");
 assert.ok(!settingsSection.includes('type="file"'), "no epsilon.js upload in settings");
 assert.ok(settingsSection.includes("NUMWORKS_EMBED_DOCS_URL"));
