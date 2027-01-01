@@ -109,7 +109,7 @@ import { NavigationStack } from "../navigation-stack";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, syncUrlParam } from "@/lib/osler/deep-link";
-import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
+import { WalkthroughDialog, isWalkthroughCompleted, markWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { NextActionStrip } from "@/components/osler/next-action-strip";
 
 import { markdownToAnkiHtml, clozeToAnkiHtml, ankiField, appendImagesHtml, downloadTextFile } from "@/components/osler/flashcard/anki-export";
@@ -132,7 +132,19 @@ import type { ActiveFlashcardSession, FlashcardStudioProps, SessionCard, ViewMod
 
 export function FlashcardStudio(props: FlashcardStudioProps = {}) {
   const [walkthroughOpen, setWalkthroughOpen] = React.useState(false);
+  const walkthroughOpenRef = React.useRef(false);
+  walkthroughOpenRef.current = walkthroughOpen;
   const walkthroughActions = React.useRef<((action: string) => void) | null>(null);
+  // The tour dim is click-through, so a first-run student can start a
+  // study session mid-tour and get the guide card over the card and its
+  // rating row. Entering study ends an open tour (consumed, like pausing
+  // ends the QBank session tour); a deep-linked session with no tour open
+  // must not consume the hub tour.
+  const endWalkthroughOnSessionEntry = React.useCallback(() => {
+    if (!walkthroughOpenRef.current) return;
+    setWalkthroughOpen(false);
+    markWalkthroughCompleted("flashcards");
+  }, []);
   // First-time interactive tour for new users. Hub only — a deep-linked
   // deck (?uid) lands inside the study flow where a tour is noise. Delayed
   // so the hub entrance settles before the spotlight appears.
@@ -144,7 +156,7 @@ export function FlashcardStudio(props: FlashcardStudioProps = {}) {
   }, []); // mount-time check, mirroring the other hub tours
   return (
     <>
-      <FlashcardStudioInner {...props} walkthroughActions={walkthroughActions} />
+      <FlashcardStudioInner {...props} walkthroughActions={walkthroughActions} onSessionEntry={endWalkthroughOnSessionEntry} />
       <WalkthroughDialog
         tour="flashcards"
         open={walkthroughOpen}
@@ -162,7 +174,8 @@ function FlashcardStudioInner({
   onNavigateHome: propOnNavigateHome,
   onNavigateBack: propOnNavigateBack,
   walkthroughActions,
-}: FlashcardStudioProps & { walkthroughActions?: WalkthroughActionBridge } = {}) {
+  onSessionEntry,
+}: FlashcardStudioProps & { walkthroughActions?: WalkthroughActionBridge; onSessionEntry?: () => void } = {}) {
   const { navigate } = useOslerRouter();
   const router = useRouter();
   const onExit = propOnExit || (() => navigate("flashcards"));
@@ -196,6 +209,10 @@ function FlashcardStudioInner({
   // the deck grid, the subdecks header and every child row read from this
   // map instead of each walking the review cache.
   const [mode, setMode] = React.useState<ViewMode>("decks");
+  // Entering study ends any open hub tour (see the wrapper).
+  React.useEffect(() => {
+    if (mode === "study") onSessionEntry?.();
+  }, [mode, onSessionEntry]);
   const dueByUid = useDeckDueCounts(tree, leafContent, mode !== "study");
 
   // Universal content-language filter (Settings → Language): root leaves are
