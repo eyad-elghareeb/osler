@@ -44,7 +44,7 @@ function makeCtx(opts: {
     }),
   };
   const ctx = {
-    env: { DB: { prepare: () => ({ bind: () => ({ first: async () => null, all: async () => ({ results: [] }), run: async () => ({ meta: { changes: 1 } }) }) }) }, CONTENT: bucket, COHORT: opts.requestCohort ?? "cohort-a" },
+    env: { DB: { prepare: () => ({ bind: () => ({ first: async () => null, all: async () => ({ results: [] }), run: async () => ({ meta: { changes: 1 } }) }), run: async () => ({ meta: { changes: 1 } }) }) }, CONTENT: bucket, COHORT: opts.requestCohort ?? "cohort-a" },
     userId: "user-1",
     username: "tester",
     tokenId: "tok-1",
@@ -123,11 +123,15 @@ describe("curriculum_write matches the HTTP publish-tier gate", () => {
     expect(stored.has("_osler.curriculum.json")).toBe(false);
   });
 
-  it("allows the batch_admin of the cohort", async () => {
+  it("allows the batch_admin of the cohort (to the approval gate)", async () => {
+    // Whole-tree replacement parks for human approval since
+    // 2027-01-01: publish tier reaches the gate, a plain
+    // content_admin (above) never does.
     const { ctx, stored } = makeCtx({ publishBatches: ["cohort-a"] });
     const result = await tool(ctx, "curriculum_write", { tree });
-    expect(result.isError).toBeFalsy();
-    expect(stored.has("_osler.curriculum.json")).toBe(true);
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).toContain("HUMAN APPROVAL REQUIRED");
+    expect(stored.has("_osler.curriculum.json")).toBe(false);
   });
 });
 

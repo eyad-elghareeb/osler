@@ -188,6 +188,14 @@ async function hasAttemptedPack(ctx: McpCtx, category: string, packPath: string)
     const records = (docs as any)?.sessions?.records ?? {};
     for (const record of Object.values(records) as any[]) {
       if (!record || typeof record !== "object") continue;
+      // A bare fabricated record naming the pack used to unlock the
+      // answer key: sync_write lets the owner write their own session
+      // records, so the record must at least carry the shape of a
+      // finished attempt — completed, with answers, not tombstoned.
+      // An in-progress, zero-answer or deleted session is not a review.
+      if (record.deletedAt) continue;
+      if (typeof record.completedAt !== "number" || !Number.isFinite(record.completedAt) || record.completedAt <= 0) continue;
+      if (typeof record.answeredCount !== "number" || !(record.answeredCount > 0)) continue;
       const candidates = [record.packUid, record.packId, record.packPath, record.path]
         .filter((value) => typeof value === "string")
         .map((value: string) => value.replace(/^\/+|\/+$/g, ""));

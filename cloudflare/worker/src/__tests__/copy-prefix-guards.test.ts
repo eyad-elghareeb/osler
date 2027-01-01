@@ -22,6 +22,7 @@ import { ledgerFrom } from "../backfill-scope";
 import { invalidateWorkerPlan } from "../worker-plan";
 import worker from "../index";
 import { adoptCohortSchema, backfillCohortScope } from "./helpers/schema";
+import { approvalIdFrom, approveInDb } from "./mcp-approval-helper";
 
 const enc = new TextEncoder();
 
@@ -305,14 +306,27 @@ describe("copy_prefix through the MCP surface", () => {
       [`${DEST}/pack.json`]: '{"questions":[{"id":"LIVE"}]}',
     });
     const audits: any[] = [];
-    const out = await mcpCopy(content, { from: `${SRC}/`, to: `${DEST}/`, limit: 5, overwrite: true }, audits);
+    // Overwrite destroys live files, so the MCP spelling parks for
+    // human approval first (2027-01-01); nothing is replaced until
+    // a human approves and the agent re-calls with the approval id.
+    const args = { from: `${SRC}/`, to: `${DEST}/`, limit: 5, overwrite: true };
+    const parked = await mcpCopy(content, args, audits).then(
+      () => null,
+      (e: any) => String(e?.message ?? e),
+    );
+    expect(parked).toContain("HUMAN APPROVAL REQUIRED");
+    expect(content.store.get(`${DEST}/pack.json`)).toContain("LIVE");
+    const approvalId = approvalIdFrom(parked!)!;
+    await approveInDb(testEnv.DB as any, approvalId);
+    const out = await mcpCopy(content, { ...args, approvalId }, audits);
 
     expect(out.copied).toBe(1);
     expect(out.overwritten).toBe(1);
     expect(out.skippedExisting).toBe(0);
     expect(content.store.get(`${DEST}/pack.json`)).toContain('"new"');
-    expect(audits[0].detail.overwritten).toBe(1);
-    expect(audits[0].detail.overwrite).toBe(true);
+    const copyAudit = audits.find((a) => a.action === "mcp_copy_prefix");
+    expect(copyAudit.detail.overwritten).toBe(1);
+    expect(copyAudit.detail.overwrite).toBe(true);
   });
 
   it("copies a fresh key and clears its in-flight marker when it finishes", async () => {

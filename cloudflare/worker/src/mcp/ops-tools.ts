@@ -19,7 +19,7 @@ import {
   readQuestionFlag, readQuestionFlagSettings, updateQuestionFlagSettings,
   updateQuestionFlagStatus, type QuestionFlagStatus,
 } from "../question-flags";
-import { actorScopeBoundTo, confinePairsToNamed, loadActorScope, type ActorScope, type ScopePair } from "../staff-scope";
+import { actorScopeBoundTo, confinePairsToNamed, loadActorScope, pairClause, type ActorScope, type ScopePair } from "../staff-scope";
 import { intersectPairsWithBinding } from "./token-binding";
 import { listApprovals } from "./approvals";
 import {
@@ -62,18 +62,22 @@ function effectivePairs(ctx: McpCtx, scope: ActorScope, tier: "author" | "publis
   const named = namedWorkspacePair(ctx);
   const binding = ctx.binding;
   if (scope.isInstance && !named && !binding?.cohortId) return null;
-  let pairs: ScopePair[] = scope.isInstance
-    ? [{ cohortId: named?.cohortId ?? binding!.cohortId!, semesterId: named?.semesterId ?? binding?.semesterId ?? null }]
+  // Start from the actor's pairs (null = global instance admin), then
+  // intersect with the token binding, then confine to the named
+  // workspace. The named-semester step must NARROW a whole-batch pair
+  // to that semester (confinePairsToNamed), not merely keep it: a
+  // kept null-semester pair covers batch-wide and sibling-semester
+  // rows, so a semester workspace leaked both. The binding step
+  // likewise never resurrects a slice the named workspace excluded.
+  let pairs: ScopePair[] | null = scope.isInstance
+    ? null
     : (tier === "publish" ? scope.publishPairs : tier === "manage" ? scope.managePairs : scope.authorPairs);
   if (binding?.cohortId) {
-    pairs = intersectPairsWithBinding(pairs, binding);
-    if (scope.isInstance && !pairs.length) pairs = [{ cohortId: binding.cohortId, semesterId: binding.semesterId }];
+    pairs = pairs === null
+      ? [{ cohortId: binding.cohortId, semesterId: binding.semesterId }]
+      : intersectPairsWithBinding(pairs, binding);
   }
-  if (named) {
-    pairs = pairs.filter((p) => p.cohortId === named.cohortId &&
-      (named.semesterId === null || p.semesterId === null || p.semesterId === named.semesterId));
-  }
-  return pairs;
+  return confinePairsToNamed(pairs, named);
 }
 function pairCovers(pairs: ScopePair[] | null, cohortId: string, semesterId: string | null): boolean {
   if (pairs === null) return true;
@@ -129,8 +133,14 @@ export const OPS_TOOLS: ToolDef[] = [
       const clauses: string[] = []; const params: unknown[] = [];
       if (pairs !== null) {
         if (!pairs.length) return { announcements: [] };
-        clauses.push(`(${pairs.map(() => "(cohort_id = ? AND (semester_id IS NULL OR semester_id = ? OR ? IS NULL))").join(" OR ")})`);
-        for (const p of pairs) params.push(p.cohortId, p.semesterId, p.semesterId);
+        // The shared pair clause, aligned with loadAnnouncement's
+        // pairCovers: a semester pair lists only its semester's rows.
+        // The hand-rolled clause also matched batch-wide (NULL
+        // semester) rows for a semester pair, so the list showed
+        // announcements the by-id tools then answered not-found for.
+        const predicate = pairClause(pairs, "cohort_id", "semester_id");
+        clauses.push(predicate.clause.replace(/^ AND /, ""));
+        params.push(...predicate.params);
       }
       const cohortId = optId(args, "cohortId");
       if (cohortId) {
