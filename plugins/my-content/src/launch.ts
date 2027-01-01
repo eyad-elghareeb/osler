@@ -19,7 +19,8 @@ import { storage } from "@/lib/osler/storage";
 import type { AnyContent } from "@/lib/osler/types";
 import { loadPluginSurfaces } from "@plugins/_host/surfaces";
 import {
-  MY_CONTENT_PLUGIN_ID, MY_CONTENT_SOURCE_UID, isDue, itemsToContent, type MyItem,
+  MY_CONTENT_PLUGIN_ID, MY_CONTENT_SOURCE_UID, isDue, itemsToContent, parseLaunchSpec,
+  type MyItem,
 } from "./model";
 import {
   listMyContent, myContentEnabledFlag, myImageBlobs, setMyContentEnabledFlag,
@@ -68,33 +69,36 @@ export async function loadMyContentContent(title = "My Content"): Promise<AnyCon
 export type MyContentLaunchSpec = string;
 
 /**
- * Build the pool for a launch spec:
- * "all" | "due" | "wrong" | "flagged" | "folder:<id>" | "tag:<tag>" |
- * "item:<id>". Returns an empty pool when nothing matches.
+ * Build the pool for a launch spec (see buildLaunchSpec/parseLaunchSpec
+ * in model.ts): a mode plus optional folder/tag filters, or one item.
+ * Returns an empty pool when nothing matches — including for an
+ * unrecognised spec, which must never fall through to everything.
  */
 export async function buildMyContentPool(
   spec: MyContentLaunchSpec,
   title: string,
 ): Promise<PoolQuestion[]> {
+  const selection = parseLaunchSpec(spec);
+  if (!selection) return [];
   if (!(await myContentEnabled())) return [];
   const { items } = await listMyContent();
   let questions = items.filter((i) => i.kind === "question");
-  if (spec.startsWith("folder:")) {
-    const folderId = spec.slice("folder:".length);
-    questions = questions.filter((i) => i.folderId === folderId);
-  } else if (spec.startsWith("tag:")) {
-    const tag = spec.slice("tag:".length);
-    questions = questions.filter((i) => i.tags.includes(tag));
-  } else if (spec.startsWith("item:")) {
-    const itemId = spec.slice("item:".length);
-    questions = questions.filter((i) => i.id === itemId);
+  if (selection.mode === "item") {
+    questions = questions.filter((i) => i.id === selection.itemId);
+  } else {
+    if (selection.folderId) {
+      questions = questions.filter((i) => i.folderId === selection.folderId);
+    }
+    if (selection.tag) {
+      questions = questions.filter((i) => i.tags.includes(selection.tag!));
+    }
   }
   if (!questions.length) return [];
   const content = await contentWithImages(questions, title);
   let pool = contentToQuestions(content, MY_CONTENT_SOURCE_UID, title);
-  if (spec === "wrong" || spec === "flagged") {
-    pool = filterPoolByProgress(pool, spec, MY_CONTENT_SOURCE_UID);
-  } else if (spec === "due") {
+  if (selection.mode === "wrong" || selection.mode === "flagged") {
+    pool = filterPoolByProgress(pool, selection.mode, MY_CONTENT_SOURCE_UID);
+  } else if (selection.mode === "due") {
     pool = pool.filter((q) => isDue(storage.getRecord(MY_CONTENT_SOURCE_UID, q.id)));
   }
   return pool;

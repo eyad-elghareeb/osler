@@ -101,7 +101,10 @@ nothing is partially imported):
 - File ≤ 25 MB, ≤ 2000 items, ≤ 200 folders, ≤ 100 images.
 - Unknown fields are dropped; ids in the file are ignored and
   regenerated; folders are referenced by name (unknown names are
-  created).
+  created). Folder names are case-insensitively unique: "Cardiology"
+  and "cardiology" are the same folder, in the file and on the device.
+  A `questions`/`articles` field that is present but not an array
+  refuses the whole file rather than importing the other list alone.
 - Raw HTML and every markdown destination — inline, reference,
   angle-bracket, entity-obfuscated, bare-URL and relative links/images
   alike — are stripped from text (labels/alt text stay), at import and
