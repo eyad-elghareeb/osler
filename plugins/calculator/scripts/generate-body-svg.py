@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate assets/body-v4.svg: the calculator body, redrawn sharp.
+"""Regenerate assets/body-v5.svg: the calculator body, redrawn sharp.
 
 Eyad asked for the buttons and printed text redrawn carefully so they
 render sharper than the traced body-v3, while keeping the identical
@@ -13,25 +13,33 @@ SHIFT/ALPHA print, regular for key labels, Times-like italic for
 x/e/a) with no published typeface name. Casio's own ES font set
 (ES01/ES03, for key symbols in teaching documents) is proprietary:
 its EULA forbids derivative works and distribution, so it cannot
-legitimately be outlined into a shipped SVG. The closest
-legitimately-licensed match is Liberation Sans / Liberation Serif
-Italic (SIL Open Font License 1.1, which permits
-embedding/outlining; Arial/Times-metric clones matching the
-original printed look), horizontally condensed and
-fitted to the bounding boxes measured from the owner's original
-548x1041 body PNG, then emitted as plain path data. The final SVG
-contains no <text>, no embedded raster, no external reference and
-no font dependency: only paths/rects/circles with flat fills.
+legitimately be outlined into a shipped SVG. Google Sans / Product
+Sans are likewise proprietary and cannot be outlined into a
+shipped asset. Of the legitimately-licensed candidates tried
+against the PNG (Liberation Sans, Montserrat, Poppins — all SIL
+Open Font License 1.1, which permits embedding/outlining),
+Montserrat Medium/SemiBold is the closest match to the original
+geometric lettering (digits, DEL/AC, CALC); Poppins is too round,
+Liberation too narrow a grotesque. Montserrat lacks the Greek
+glyphs (Σ Π π ⇔), so those few symbols fall back to Liberation
+Sans Bold, and x/e/a keep Liberation Serif Italic. Legends are
+horizontally condensed and fitted to the bounding boxes measured
+from the owner's original 548x1041 body PNG, then emitted as
+plain path data. The final SVG contains no <text>, no embedded
+raster, no external reference and no font dependency: only
+paths/rects/circles with flat fills.
 
 Keys are precise rounded rects/circles/polygons at the measured
 positions; symbols (fraction boxes, roots, arrows, brackets, the
 trash icon, ...) are hand-drawn paths at the measured positions.
 
 Maintenance tool only, never part of the build. Requires fontTools
-and the Liberation fonts (Debian: fonts-liberation), or point
-OSLER_CALC_FONT_DIR at a folder holding Liberation*.ttf.
+and, in OSLER_CALC_FONT_DIR, Montserrat-500.ttf / Montserrat-600.ttf
+(static instances of the OFL variable font from
+github.com/google/fonts, ofl/montserrat) plus LiberationSerif-*
+and LiberationSans-Bold.ttf (Debian: fonts-liberation).
 
-Usage: generate-body-svg.py [output.svg]   (default body-v4.svg)
+Usage: generate-body-svg.py [output.svg]   (default body-v5.svg)
 """
 import os
 import sys
@@ -42,8 +50,8 @@ from fontTools.ttLib import TTFont
 
 FONT_DIR = os.environ.get("OSLER_CALC_FONT_DIR", "/usr/share/fonts/truetype/liberation")
 FONTS = {
-    "reg": "LiberationSans-Regular.ttf",
-    "bold": "LiberationSans-Bold.ttf",
+    "reg": os.environ.get("OSLER_CALC_SANS_REG", "Montserrat-500.ttf"),
+    "bold": os.environ.get("OSLER_CALC_SANS_BOLD", "Montserrat-600.ttf"),
     "serifit": "LiberationSerif-Italic.ttf",
     "serifitb": "LiberationSerif-BoldItalic.ttf",
 }
@@ -105,33 +113,44 @@ class Face:
         self.hmtx = self.font["hmtx"]
         self.glyphs = self.font.getGlyphSet()
 
+    fallback = None  # set after FACES: glyphs the sans lacks (Σ Π π ⇔)
+
+    def _face_for(self, ch):
+        return self if ord(ch) in self.cmap else self.fallback
+
     def advance(self, text, size):
-        return sum(self.hmtx[self.cmap[ord(c)]][0] for c in text) / self.upm * size
+        total = 0.0
+        for c in text:
+            face = self._face_for(c)
+            total += face.hmtx[face.cmap[ord(c)]][0] / face.upm * size
+        return total
 
     def outline(self, text, size, cx, baseline, target_w=None, scale_x=None):
         width = self.advance(text, size)
         sx = target_w / width if target_w else (scale_x or 1.0)
-        scale = size / self.upm
         x0 = cx - width * sx / 2
         out = []
         pen_x = 0.0
         for ch in text:
-            name = self.cmap[ord(ch)]
+            face = self._face_for(ch)
+            name = face.cmap[ord(ch)]
+            scale = size / face.upm
             offset = pen_x
             pen = PathPen(
-                self.glyphs,
-                lambda p, o=offset: (
-                    x0 + (o + p[0] * scale) * sx,
-                    baseline - p[1] * scale,
+                face.glyphs,
+                lambda p, o=offset, sc=scale: (
+                    x0 + (o + p[0] * sc) * sx,
+                    baseline - p[1] * sc,
                 ),
             )
-            self.glyphs[name].draw(pen)
+            face.glyphs[name].draw(pen)
             out.extend(pen.parts)
-            pen_x += self.hmtx[name][0] / self.upm * size
+            pen_x += face.hmtx[name][0] / face.upm * size
         return "".join(out)
 
 
 FACES = {name: Face(file) for name, file in FONTS.items()}
+Face.fallback = Face("LiberationSans-Bold.ttf")
 ELEMENTS = []
 FILLS = defaultdict(list)
 
@@ -193,14 +212,31 @@ def rrect(x, y, w, h, rx, ry, fill):
     )
 
 
+def key_path(x, y, w, h, trx, try_, brx, bry, fill):
+    """Key outline measured from the PNG: top corners are far rounder
+    than bottom corners (num key inset 14px at the top row vs 5px at
+    the bottom), so a symmetric rounded rect reads as a different
+    shape. Top radius (trx, try_), bottom radius (brx, bry)."""
+    shape(
+        f'<path fill="{fill}" d="M{fmt(x + trx)} {fmt(y)}h{fmt(w - 2 * trx)}'
+        f'a{fmt(trx)} {fmt(try_)} 0 0 1 {fmt(trx)} {fmt(try_)}'
+        f'v{fmt(h - try_ - bry)}'
+        f'a{fmt(brx)} {fmt(bry)} 0 0 1 -{fmt(brx)} {fmt(bry)}'
+        f'h-{fmt(w - 2 * brx)}'
+        f'a{fmt(brx)} {fmt(bry)} 0 0 1 -{fmt(brx)} -{fmt(bry)}'
+        f'v-{fmt(h - try_ - bry)}'
+        f'a{fmt(trx)} {fmt(try_)} 0 0 1 {fmt(trx)} -{fmt(try_)}Z"/>'
+    )
+
+
 def draw_body():
     shape(
-        f'<path fill="{BODY}" d="M51 0h446c26 2 45.5 18 45.5 44v920'
-        f'c0 40-26 72-66 72H71.5c-40 0-66-32-66-72V44C5.5 18 25 2 51 0Z"/>'
+        f'<path fill="{BODY}" d="M58 0h432c28 2 52.5 18 52.5 44v920'
+        f'c0 40-26 72-66 72H71.5c-40 0-66-32-66-72V44C5.5 18 30 2 58 0Z"/>'
     )
     shape(
-        f'<path fill="{KEY_DARK}" opacity=".3" d="M18 998c60 22 150 34 256 34'
-        f's196-12 253-34c-14 24-42 38-78 38H99c-36 0-64-14-81-38Z"/>'
+        f'<path fill="{KEY_DARK}" opacity=".3" d="M20 1012c60 16 148 24 254 24'
+        f's194-8 252-24c-12 16-38 24-72 24H94c-34 0-60-8-74-24Z"/>'
     )
     rrect(42, 43.5, 463, 204, 14, 17, LCD_FRAME)
     rrect(58.5, 59.5, 430, 172.5, 6, 6, LCD_PAPER)
@@ -213,32 +249,43 @@ NUM_ROWS = [668.5, 748.5, 828.5, 908.5]
 
 
 def draw_keys():
-    shape('<ellipse cx="273" cy="327" rx="222" ry="39" fill="#1e2127" opacity=".65"/>')
-    shape('<ellipse cx="273" cy="363" rx="122" ry="84" fill="#1e2127" opacity=".65"/>')
-    for cx in (80, 152, 394, 466):
-        circle(cx, 326, 25, KEY_DARK)
-        circle(cx, 326, 21.5, KEY_GREY)
+    # No halo ellipses: the PNG body is flat there, and the ellipses
+    # read as two extra buttons under the down arrow.
+    # Faint disc behind the D-pad in the PNG (r~65, #1e2127 on body).
+    circle(273, 362, 65, "#1e2127")
+    for cx in (80.5, 151.5, 394.5, 465.5):
+        circle(cx, 325.5, 25, KEY_DARK)
+        circle(cx, 325.5, 22, KEY_GREY)
+    # D-pad lobes measured from the PNG: rounded outer end, sides
+    # tapering to a rounded (not pointed) inner tip. Up lobe spans
+    # x254-292 y298-354, down y370-426, left x189-248 y343-381,
+    # right x298-357.
     dpad = [
-        "M254 308q0-10 10-10h18q10 0 10 10v30l-19 16-19-16Z",
-        "M254 414q0 10 10 10h18q10 0 10-10v-30l-19-16-19 16Z",
-        "M200 343q-10 0-10 10v18q0 10 10 10h32l16-19-16-19Z",
-        "M346 343q10 0 10 10v18q0 10-10 10h-32l-16-19 16-19Z",
+        "M254 313q0-15 15-15h8q15 0 15 15v21q0 9-7 14l-7 5q-5 3.5-10 0l-7-5q-7-5-7-14Z",
+        "M254 411q0 15 15 15h8q15 0 15-15v-21q0-9-7-14l-7-5q-5-3.5-10 0l-7 5q-7 5-7 14Z",
+        "M204 343q-15 0-15 15v8q0 15 15 15h27q9 0 14-7l5-7q3.5-5 0-10l-5-7q-5-7-14-7Z",
+        "M342 343q15 0 15 15v8q0 15-15 15h-27q-9 0-14-7l-5-7q-3.5-5 0-10l5-7q5-7 14-7Z",
     ]
     for d in dpad:
-        shape(f'<path d="{d}" fill="{KEY_DARK}" stroke="{KEY_DARK}" stroke-width="6" stroke-linejoin="round"/>')
+        shape(f'<path d="{d}" fill="{KEY_DARK}" stroke="{KEY_DARK}" stroke-width="5" stroke-linejoin="round"/>')
     for d in dpad:
         shape(f'<path d="{d}" fill="{KEY_GREY}"/>')
-    for y in FUNC_ROWS:
-        for x, w in FUNC_COLS:
-            rrect(x, y, w, 40, 17, 13.5, KEY_DARK)
+    for row, y in enumerate(FUNC_ROWS):
+        for col, (x, w) in enumerate(FUNC_COLS):
+            # First row has only four keys; the middle two slots are
+            # the D-pad down lobe. Drawing them added two buttons
+            # under the down arrow that the original does not have.
+            if row == 0 and col in (2, 3):
+                continue
+            key_path(x, y, w, 40, 20, 14, 9, 6, KEY_DARK)
     for row, y in enumerate(NUM_ROWS):
         for col, (x, w) in enumerate(NUM_COLS):
             fill = KEY_BLUE if (row == 0 and col >= 3) else KEY_GREY
             width = 77 if (row == 0 and col == 3) else w
             if fill == KEY_BLUE:
-                rrect(x, y + 1, width, 55, 9, 8, fill)
+                key_path(x, y + 0.5, width, 56, 12, 10, 9, 7, fill)
             else:
-                rrect(x, y, width, 56, 17, 15.5, fill)
+                key_path(x, y, width, 56, 24, 16, 10, 7, fill)
 
 
 def draw_top_legends():
@@ -469,7 +516,7 @@ def main():
             out.append(f'<path fill="{color}" d="{"".join(FILLS[color])}"/>')
     out.append("</svg>")
     svg = "\n".join(out) + "\n"
-    path = sys.argv[1] if len(sys.argv) > 1 else "body-v4.svg"
+    path = sys.argv[1] if len(sys.argv) > 1 else "body-v5.svg"
     with open(path, "w") as fh:
         fh.write(svg)
     print(path, len(svg), "bytes; <text count:", svg.count("<text"))

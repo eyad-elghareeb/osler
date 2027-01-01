@@ -46,7 +46,7 @@
 
 # ── Calculator cores/artwork — versioned filenames, immutable ──
 # Both WASM cores carry their SHA-256 prefix in the filename and the
-# body artwork is body-v4.svg (test:calculator enforces the hashes),
+# body artwork is body-v5.svg (test:calculator enforces the hashes),
 # so a changed file is always a new URL and the old one may be held
 # forever. The unversioned names these replaced sat in the day/week
 # SWR policy above (and the SW's own stale-while-revalidate cache),
