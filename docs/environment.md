@@ -147,8 +147,10 @@ rotation to session invalidation. The migration is staged: set it
 with `npx wrangler secret put PLUGIN_FIELD_ENCRYPTION_KEY` (32 random
 bytes, base64url, same generator as above) and nothing else is
 required. New writes use it immediately, reads accept rows under
-either key, and legacy rows (including pre-encryption plaintext admin
-webhook rows) re-encrypt opportunistically on next use. A malformed
+either key, and legacy rows re-encrypt opportunistically on next use.
+Pre-encryption plaintext admin webhook rows additionally migrate from
+cron on the slow cadence (bounded, compare-and-swap) — the admin
+webhook dispatcher itself remains unwired, so nothing is sent. A malformed
 value fails the config gate instead of silently downgrading, and
 reusing the `JWT_SECRET` or `GEMINI_ENCRYPTION_KEY` value is refused
 the same way — a copied key is no split. If a malformed value ever

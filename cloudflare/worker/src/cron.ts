@@ -32,6 +32,7 @@ import { cleanupExpiredApkgExports, processApkgExports } from "./apkg/builder";
 import { pushCronGateOpen, runPushCron } from "./push";
 import { processPluginDeliveries } from "./plugins";
 import { sweepExpiredStagedUploads } from "./mcp/uploads";
+import { migrateLegacyAdminWebhookSecrets } from "./webhook-dispatch";
 const AUDIT_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
 // Contributor dedup: each (contributor, question) pair increments the
 // aggregate counters exactly once, ever. Respondent rows are pruned after
@@ -412,6 +413,19 @@ export async function cleanupStale(env: Env, scheduledTime: number, _log?: Logge
         if (swept > 0) log.info(`swept ${swept} expired MCP staged uploads`);
       } catch (error: any) {
         log.error("staged upload sweep failed", { error: error.message });
+      }
+    }
+    // Legacy admin webhook secrets at rest: the dispatcher is
+    // deliberately unwired (activation deferred), so its upgrade
+    // never runs and a plaintext signing secret would sit in D1
+    // until revival. Migrate the rows (bounded, compare-and-swap)
+    // on the slow cadence — this sends nothing and enables nothing.
+    if (slowPrune) {
+      try {
+        const migrated = await migrateLegacyAdminWebhookSecrets(env);
+        if (migrated.migrated > 0) log.info(`migrated ${migrated.migrated} legacy admin webhook secrets`);
+      } catch (error: any) {
+        log.error("admin webhook secret migration failed", { error: error.message });
       }
     }
     // Telemetry tables live in the telemetry shard when bound (falls back to

@@ -239,6 +239,79 @@ export async function inflateZipEntryCapped(
   return out;
 }
 
+/**
+ * Verify one entry actually inflates to its declared size, streaming
+ * and discarding the output — for readers that hand the whole archive
+ * to a third-party inflater afterwards (epubjs/JSZip), which inflates
+ * whole entries with no cap and never compares against the
+ * declaration. Budgeting the central directory alone trusts the
+ * declaration: an archive can declare a 1 KB chapter whose deflate
+ * stream expands to gigabytes, pass every declared-shape budget, and
+ * exhaust the tab inside JSZip. The local header must also describe
+ * the same entry the directory budgeted (name/method/flags/sizes),
+ * and the compressed data must end before `dataLimit` (the central
+ * directory's offset), so an entry cannot overlap the directory
+ * another reader walks. Memory stays bounded: output is counted,
+ * never kept, and the count aborts the moment it passes the
+ * declaration. Returns false on any disagreement; throws only when
+ * the platform has no DecompressionStream to verify with, so the
+ * caller decides whether unverified is acceptable there.
+ */
+export async function verifyZipEntryDeclaredSize(
+  blob: Blob,
+  entry: ZipCentralEntry,
+  dataLimit: number,
+): Promise<boolean> {
+  if (entry.flags & 0x0001) return false;
+  if (entry.method !== 0 && entry.method !== 8) return false;
+  const at = entry.localHeaderOffset;
+  if (at + 30 > dataLimit) return false;
+  const head = new Uint8Array(await blob.slice(at, at + 30).arrayBuffer());
+  const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
+  if (view.getUint32(0, true) !== 0x04034b50) return false;
+  const localFlags = view.getUint16(6, true);
+  const localMethod = view.getUint16(8, true);
+  if (localFlags & 0x0001) return false;
+  if (localMethod !== entry.method) return false;
+  if (!(localFlags & 0x0008) && !(entry.flags & 0x0008)) {
+    const localCompressed = view.getUint32(18, true);
+    const localUncompressed = view.getUint32(22, true);
+    if (localCompressed !== 0xffffffff && localCompressed !== entry.compressed) return false;
+    if (localUncompressed !== 0xffffffff && localUncompressed !== entry.uncompressed) return false;
+  }
+  const nameLen = view.getUint16(26, true);
+  const extraLen = view.getUint16(28, true);
+  const dataStart = at + 30 + nameLen + extraLen;
+  const dataEnd = dataStart + entry.compressed;
+  if (dataEnd > dataLimit) return false;
+  const localName = new TextDecoder().decode(
+    new Uint8Array(await blob.slice(at + 30, at + 30 + nameLen).arrayBuffer()),
+  );
+  if (localName !== entry.path) return false;
+  if (entry.method === 0) return entry.compressed === entry.uncompressed;
+  if (typeof DecompressionStream === "undefined") {
+    throw new LocalPackageError("unreadableZip");
+  }
+  const stream = blob.slice(dataStart, dataEnd).stream()
+    .pipeThrough(new DecompressionStream("deflate-raw"));
+  const reader = stream.getReader();
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > entry.uncompressed) {
+        await reader.cancel().catch(() => undefined);
+        return false;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return total === entry.uncompressed;
+}
+
 export async function readLocalPluginPackage(file: File): Promise<LocalPackage> {
   const fileName = file.name.split(/[\\/]/).pop() ?? file.name;
   if (file.size > LOCAL_PACKAGE_MAX_BYTES) throw new LocalPackageError("packageTooLarge");

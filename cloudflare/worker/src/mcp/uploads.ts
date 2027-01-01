@@ -18,7 +18,8 @@
  *  - Bounded: a staged file is capped (see MAX_UPLOAD_BYTES) and the body
  *    tools keep their own smaller caps — staging never widens a limit.
  *  - Expiring: a staged file lives STAGED_UPLOAD_TTL_MS from its upload
- *    instant (the R2 object's own timestamp — no side table to drift).
+ *    instant (the R2 object's own timestamp, or the instant embedded
+ *    in its UUIDv7 id where a listing carries none — no side table).
  *    Reads, listings and new staging all refuse/delete expired files, and
  *    the cron sweep removes expired files whose owner never comes back,
  *    so staging is a hand-off, not indefinite storage.
@@ -42,13 +43,81 @@ export const MAX_UPLOAD_BYTES = 10_000_000;
  *  merely refused, so abandoned staging cannot bill forever. */
 export const STAGED_UPLOAD_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** An upload instant in epoch ms, from whatever shape a listing
+ *  carries: a Date (the R2 binding), epoch ms, or an ISO string (an
+ *  S3-shaped host). Anything else is 0 — unknown, not epoch. A bare
+ *  Number() read an ISO string as NaN, so those objects never
+ *  expired on any path. */
+export function stagedUploadInstant(uploaded: unknown): number {
+  if (uploaded instanceof Date) return uploaded.getTime() || 0;
+  if (typeof uploaded === "number") return Number.isFinite(uploaded) && uploaded > 0 ? uploaded : 0;
+  if (typeof uploaded === "string" && uploaded.trim()) {
+    const numeric = Number(uploaded);
+    if (Number.isFinite(numeric) && numeric > 0) return numeric;
+    const parsed = Date.parse(uploaded);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  }
+  return 0;
+}
+
+/** The upload instant a staged id itself carries. New ids are UUIDv7:
+ *  the first 48 bits are the staging instant in epoch ms, so expiry
+ *  survives a key-only host listing (no timestamps, no sizes) and a
+ *  cron sweep whose bucket listing drops them. A v4 id (staged before
+ *  this) carries no instant — its random bits must never be read as
+ *  one — so only the version-7 shape answers. */
+export function stagedUploadIdInstant(uploadId: unknown): number {
+  if (typeof uploadId !== "string") return 0;
+  const m = /^([0-9a-f]{8})-([0-9a-f]{4})-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.exec(uploadId);
+  if (!m) return 0;
+  const at = parseInt(m[1] + m[2], 16);
+  return Number.isFinite(at) && at > 0 ? at : 0;
+}
+
+/** A fresh staged-upload id: UUIDv7 (48-bit ms timestamp, version 7,
+ *  variant 10xx, the rest random). Same shape isSafeUploadId accepts,
+ *  so old and new ids travel every existing path unchanged. */
+export function newStagedUploadId(nowMs: number): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  const at = Math.max(0, Math.floor(nowMs));
+  bytes[0] = Math.floor(at / 2 ** 40) & 0xff;
+  bytes[1] = Math.floor(at / 2 ** 32) & 0xff;
+  bytes[2] = Math.floor(at / 2 ** 24) & 0xff;
+  bytes[3] = Math.floor(at / 2 ** 16) & 0xff;
+  bytes[4] = Math.floor(at / 2 ** 8) & 0xff;
+  bytes[5] = at & 0xff;
+  bytes[6] = (bytes[6] & 0x0f) | 0x70;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** The instant expiry judges: the listing's timestamp when it has
+ *  one, else the instant embedded in a v7 id (key-only listings).
+ *  The EARLIER of the two when both exist — a listing timestamp
+ *  refreshed by a copy must not extend a staged file past the TTL
+ *  its id was minted with. */
+export function stagedObjectInstant(uploaded: unknown, uploadId?: unknown): number {
+  const listed = stagedUploadInstant(uploaded);
+  const embedded = stagedUploadIdInstant(uploadId);
+  if (listed && embedded) return Math.min(listed, embedded);
+  return listed || embedded;
+}
+
 /** True when an object's upload instant is provably past the TTL. An
- *  unknown instant (0/missing — the key-only host listing) is not proof
- *  of age, so it never expires here; the cron sweep reads the raw bucket,
+ *  unknown instant (0/missing and a pre-v7 id) is not proof of age,
+ *  so it never expires here; the cron sweep reads the raw bucket,
  *  whose listing always carries the timestamp. */
-export function stagedUploadExpired(uploaded: unknown, nowMs: number): boolean {
-  const at = Number(uploaded) || 0;
+export function stagedUploadExpired(uploaded: unknown, nowMs: number, uploadId?: unknown): boolean {
+  const at = stagedObjectInstant(uploaded, uploadId);
   return at > 0 && at <= nowMs - STAGED_UPLOAD_TTL_MS;
+}
+
+/** The upload id segment of a staged key, or "" when the key is not
+ *  staged-shaped. */
+function stagedIdFromKey(key: string): string {
+  const m = /(?:^|\/)mcp-uploads\/[^/]+\/([0-9a-f-]{36})\/[^/]+$/i.exec(key);
+  return m ? m[1] : "";
 }
 
 /** Ceilings for one owner's whole staging folder. Even with the TTL,
@@ -187,19 +256,24 @@ export async function stageUpload(
   const held: typeof existing.objects = [];
   for (const obj of existing.objects) {
     if (!obj.key || obj.key.endsWith("/")) continue;
-    if (stagedUploadExpired(obj.uploaded, nowMs)) {
+    if (stagedUploadExpired(obj.uploaded, nowMs, stagedIdFromKey(obj.key))) {
       await store.remove(obj.key).catch(() => {});
       continue;
     }
     held.push(obj);
   }
-  const heldBytes = held.reduce((sum, o) => sum + (Number(o.size) || 0), 0);
+  // A listing with no sizes (the key-only host binding) must not read
+  // as zero bytes held: that turned the 2 GB cap into 1000 files x
+  // 10 MB. An unknown size counts at the per-file cap — conservative
+  // accounting, so the byte bound holds on every listing shape.
+  const heldBytes = held.reduce(
+    (sum, o) => sum + (typeof o.size === "number" && o.size > 0 ? o.size : MAX_UPLOAD_BYTES), 0);
   if (held.length >= MAX_STAGED_UPLOADS_PER_OWNER || heldBytes + input.bytes.length > MAX_STAGED_BYTES_PER_OWNER) {
     throw new Error(
       `Staged-upload limit reached for this account (${held.length} files, ${heldBytes} bytes held; caps are ${MAX_STAGED_UPLOADS_PER_OWNER} files / ${MAX_STAGED_BYTES_PER_OWNER} bytes) — delete staged uploads you no longer need (list_uploads / delete_upload), then retry`,
     );
   }
-  const uploadId = crypto.randomUUID();
+  const uploadId = newStagedUploadId(nowMs);
   const key = `${uploadPrefix(userId, uploadId)}${filename}`;
   const contentType = guessUploadContentType(filename, input.contentType);
   await store.put(key, input.bytes, contentType);
@@ -225,7 +299,7 @@ export async function readUpload(
   // Past the TTL the file is gone, not just refused: delete it so a
   // later listing/sweep never resurrects it, and answer exactly like an
   // unknown id (the caller re-uploads).
-  if (stagedUploadExpired(found.uploaded, nowMs)) {
+  if (stagedUploadExpired(found.uploaded, nowMs, uploadId)) {
     for (const obj of listed.objects) {
       if (obj.key && !obj.key.endsWith("/")) await store.remove(obj.key).catch(() => {});
     }
@@ -252,24 +326,25 @@ export async function listUploads(
   for (const obj of listed.objects) {
     const key = obj.key;
     if (!key || key.endsWith("/")) continue;
-    if (stagedUploadExpired(obj.uploaded, nowMs)) {
-      await store.remove(key).catch(() => {});
-      continue;
-    }
     const rest = key.slice(prefix.length);
     const slash = rest.indexOf("/");
     if (slash <= 0) continue;
     const uploadId = rest.slice(0, slash);
     if (!isSafeUploadId(uploadId)) continue;
+    if (stagedUploadExpired(obj.uploaded, nowMs, uploadId)) {
+      await store.remove(key).catch(() => {});
+      continue;
+    }
     const filename = rest.slice(slash + 1);
+    const uploadedAt = stagedObjectInstant(obj.uploaded, uploadId);
     out.push({
       uploadId,
       filename,
       contentType: guessUploadContentType(filename),
       size: Number(obj.size) || 0,
       key,
-      uploadedAt: Number(obj.uploaded) || 0,
-      expiresAt: (Number(obj.uploaded) || 0) + STAGED_UPLOAD_TTL_MS,
+      uploadedAt,
+      expiresAt: uploadedAt ? uploadedAt + STAGED_UPLOAD_TTL_MS : 0,
     });
   }
   return out.sort((a, b) => b.uploadedAt - a.uploadedAt);
@@ -325,12 +400,24 @@ export async function sweepExpiredStagedUploads(
   const prefixes: string[] = [UPLOAD_PREFIX];
   const tenants = await bucket.list({ prefix: "tenants/", delimiter: "/", limit: 1000 })
     .catch(() => null);
-  for (const tenant of (tenants?.delimitedPrefixes ?? []).slice(0, 200)) {
+  // Rotate the enumeration by the hour: the prefix/page bounds below
+  // are fixed, so a fixed order starved every tenant past the bound
+  // in EVERY run — their expired files billed forever. Rotation
+  // makes the bound a cadence, not a wall.
+  // The stride is the bound itself (200 enumerated, 40 pages), so
+  // successive slow-cadence runs step to the next window instead of
+  // re-covering the same prefixes shifted by one.
+  const rotate = <T,>(items: T[], stride: number): T[] => {
+    if (items.length < 2) return items;
+    const shift = (Math.floor(nowMs / 21_600_000) * stride) % items.length;
+    return [...items.slice(shift), ...items.slice(0, shift)];
+  };
+  for (const tenant of rotate(tenants?.delimitedPrefixes ?? [], 200).slice(0, 200)) {
     if (prefixes.length >= 500) break;
     prefixes.push(`${tenant}${UPLOAD_PREFIX}`);
     const semesters = await bucket.list({ prefix: `${tenant}s/`, delimiter: "/", limit: 1000 })
       .catch(() => null);
-    for (const semester of (semesters?.delimitedPrefixes ?? []).slice(0, 200)) {
+    for (const semester of rotate(semesters?.delimitedPrefixes ?? [], 200).slice(0, 200)) {
       if (prefixes.length >= 500) break;
       prefixes.push(`${semester}${UPLOAD_PREFIX}`);
     }
@@ -342,7 +429,7 @@ export async function sweepExpiredStagedUploads(
   // own cursor; the shared bounds still stop the run.
   let deleted = 0;
   let pages = 0;
-  const queues = prefixes.map((prefix) => ({ prefix, cursor: undefined as string | undefined, done: false }));
+  const queues = rotate(prefixes, 41).map((prefix) => ({ prefix, cursor: undefined as string | undefined, done: false }));
   while (deleted < maxDelete && pages < 40 && queues.some((q) => !q.done)) {
     for (const queue of queues) {
       if (deleted >= maxDelete || pages >= 40) break;
@@ -354,7 +441,7 @@ export async function sweepExpiredStagedUploads(
       const expired: string[] = [];
       for (const obj of listed.objects ?? []) {
         if (expired.length >= maxDelete - deleted) break;
-        if (obj.key && STAGED_KEY.test(obj.key) && stagedUploadExpired(obj.uploaded, nowMs)) {
+        if (obj.key && STAGED_KEY.test(obj.key) && stagedUploadExpired(obj.uploaded, nowMs, stagedIdFromKey(obj.key))) {
           expired.push(obj.key);
         }
       }

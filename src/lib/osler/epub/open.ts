@@ -19,7 +19,7 @@ import { chaptersFromNav, chaptersFromSpine } from "./manifest";
 import { installRemoteResourceBlock } from "./remote";
 import { EPUB_CHAPTERS_TIMEOUT_MS, EPUB_COVER_TIMEOUT_MS, EPUB_ENGINE_TIMEOUT_MS, EPUB_READY_TIMEOUT_MS, EPUB_RTL_LANGS } from "./tokens";
 import { EpubOpenError, type EpubMetadata, type EpubTocEntry, type OpenEpubBook } from "./types";
-import { parseZipCentralDirectory, zipCentralDirectoryRange } from "@plugins/_host/local-package";
+import { parseZipCentralDirectory, verifyZipEntryDeclaredSize, zipCentralDirectoryRange } from "@plugins/_host/local-package";
 import { contentRequestHeaders, ensureGuestCredential, isContentApiUrl } from "../guest-credential";
 import { ensureMediaToken, withMediaToken } from "../media-token";
 
@@ -386,7 +386,9 @@ export async function fetchEpubArchive(
  *  no cap, so a published book whose directory declares gigabytes —
  *  or ten thousand chapters, duplicate paths JSZip silently dedupes,
  *  encrypted entries — must refuse here, before the engine opens it.
- *  Only the tail + central directory are read, never the whole book. */
+ *  The directory read is tail-only; each entry is then verified to
+ *  actually inflate to its declaration (streamed and discarded), so
+ *  a lying declaration cannot smuggle a bomb past the budget. */
 const EPUB_MAX_ENTRIES = 10_000;
 const EPUB_MAX_UNCOMPRESSED_BYTES = 1_000_000_000;
 const EPUB_MAX_ENTRY_BYTES = 128_000_000;
@@ -414,6 +416,30 @@ async function assertEpubZipBudget(blob: Blob): Promise<void> {
     }
     total += entry.uncompressed;
     if (total > EPUB_MAX_UNCOMPRESSED_BYTES) throw tooLargeArchive();
+  }
+  // The declared shape is only a pre-check: epubjs/JSZip inflates
+  // whole entries uncapped and never compares against the
+  // declaration, so a directory declaring a 1 KB chapter whose
+  // deflate stream expands to gigabytes passed the budget above and
+  // exhausted the tab inside JSZip. Verify every entry actually
+  // inflates to its declaration (streamed, output discarded, abort
+  // past the declaration) before the engine sees the archive.
+  // Sequential: parallel verification multiplies CPU, not safety.
+  for (const entry of entries) {
+    if (entry.path.endsWith("/")) continue;
+    let verified: boolean;
+    try {
+      verified = await verifyZipEntryDeclaredSize(blob, entry, range.offset);
+    } catch {
+      // No DecompressionStream on this platform: the declared-shape
+      // budget above is the only guard available, exactly the
+      // pre-existing behaviour — refusing would break every book
+      // there, and the archive-size cap still bounds the input.
+      return;
+    }
+    if (!verified) {
+      throw new EpubOpenError("invalid", "the book archive entry does not inflate to its declared size");
+    }
   }
 }
 

@@ -42,7 +42,7 @@
 
 import type { Env } from "./env";
 import { now, parseBooleanFlag } from "./core";
-import { billingSettings, isBillingConfigKnown, workerOpBudget } from "./worker-plan";
+import { billingSettings, isBillingConfigKnown, refreshWorkerPlan, workerOpBudget } from "./worker-plan";
 import { hasPaidPacks, isPaidPack } from "./entitlements";
 import { planLimits } from "./plan-limits";
 
@@ -64,6 +64,11 @@ export interface PushPayload {
  *  its own ExamEnv) can queue events without importing the full Env. */
 export interface PushEnv {
   DB: D1Database;
+  /** Config bindings the fan-out refreshes billing through (the cron
+   *  passes the full Env; queue-only callers may omit them). */
+  CONTENT?: R2Bucket;
+  CONFIG_CACHE?: KVNamespace;
+  ALLOWED_ORIGIN?: string;
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
@@ -1333,6 +1338,27 @@ export async function runPushCron(
           event.navigate = redecided.navigate;
         }
       }
+      // Billing is a 60s-cached config read: a long fan-out (a paid
+      // budget pages for minutes) must re-ask once the cache ages,
+      // or the per-page verdict below re-decides against the billing
+      // the run started with and a pack flipped paid mid-run keeps
+      // its title/uid for every remaining page. Within the TTL this
+      // is a no-op; past it, one coalesced config read.
+      await refreshWorkerPlan(env).catch(() => {});
+      if (!firstPage && event.kind === "announcement" && event.cohort_id) {
+        // Withdrawn/expired mid-fan-out: the claim-time check cannot
+        // see it, and the queue copy would keep announcing a notice
+        // that is gone to the remaining pages.
+        ledger.used += 1;
+        if (!(await announcementStillLive(env, event))) {
+          ledger.used += 1;
+          await env.DB.prepare(
+            "UPDATE push_events SET sent_at = ?, claimed_at = NULL, claim_token = NULL WHERE event_key = ? AND sent_at IS NULL",
+          ).bind(now(), event.event_key).run().catch(() => {});
+          dropped = true;
+          break;
+        }
+      }
       const wasFirstPage = firstPage;
       firstPage = false;
       const limit = Math.min(FANOUT_PAGE, budget, remaining(ledger) - (wasFirstPage ? 1 : 2) - 3);
@@ -1344,8 +1370,16 @@ export async function runPushCron(
       const goneIds: string[] = [];
       for (const sub of page) {
         const copy = eventPushCopy(event, sub.language);
+        // Per send, not per page: eventPushCopy re-decides the body
+        // for every recipient, but the navigate rode the page-level
+        // verdict — a pack flipped paid mid-page (billing refreshed
+        // above, or flipped in this isolate) leaked its uid to the
+        // rest of the page even as the copy genericized.
+        const navigate = (event.kind === "content" || event.kind === "content-edit")
+          ? fanoutPackEvent(event).navigate
+          : event.navigate;
         ledger.used += 1;
-        const result = await sendPush(env, sub, { title: copy.title, body: copy.body, navigate: event.navigate });
+        const result = await sendPush(env, sub, { title: copy.title, body: copy.body, navigate });
         budget -= 1;
         if (result === "gone") goneIds.push(sub.id);
         if (result === "retry") {

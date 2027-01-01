@@ -6,6 +6,7 @@
  * so a body that never ends, or one far larger than a book, grew the tab until
  * the browser killed it.
  */
+import { deflateRawSync } from "node:zlib";
 import { fetchEpubArchive } from "../src/lib/osler/epub/open";
 
 const CHUNK = new Uint8Array(8_000_000);
@@ -120,3 +121,55 @@ let bombRefused = false;
 try { await fetchEpubArchive("https://example.test/bomb.epub"); } catch (e: any) { bombRefused = e?.code === "invalid"; }
 if (!bombRefused) { console.error("FAIL: declared-size EPUB bomb was not refused"); process.exit(1); }
 console.log("PASS: declared-size EPUB bomb refused before opening");
+
+// Lying-declaration bomb: the directory declares a 10-byte chapter,
+// but the deflate stream actually expands to 5 MB. Declared-shape
+// budgeting alone passed this; JSZip would then inflate the whole
+// 5 MB (or, scaled up, gigabytes) uncapped. The reader must verify
+// the actual inflated size and refuse before epubjs opens it — and
+// an honest deflate entry of the same shape must still open.
+function deflateZip(name: string, payload: Uint8Array, declared: number): Uint8Array {
+  const nameBytes = new TextEncoder().encode(name);
+  const compressed = deflateRawSync(payload);
+  const local = new Uint8Array(30 + nameBytes.length + compressed.length);
+  const lv = new DataView(local.buffer);
+  lv.setUint32(0, 0x04034b50, true);
+  lv.setUint16(8, 8, true); // deflate
+  lv.setUint32(18, compressed.length, true);
+  lv.setUint32(22, declared, true);
+  lv.setUint16(26, nameBytes.length, true);
+  local.set(nameBytes, 30);
+  local.set(compressed, 30 + nameBytes.length);
+  const central = new Uint8Array(46 + nameBytes.length);
+  const cv = new DataView(central.buffer);
+  cv.setUint32(0, 0x02014b50, true);
+  cv.setUint16(10, 8, true);
+  cv.setUint32(20, compressed.length, true);
+  cv.setUint32(24, declared, true);
+  cv.setUint16(28, nameBytes.length, true);
+  central.set(nameBytes, 46);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, 1, true);
+  ev.setUint16(10, 1, true);
+  ev.setUint32(12, central.length, true);
+  ev.setUint32(16, local.length, true);
+  const zip = new Uint8Array(local.length + central.length + eocd.length);
+  zip.set(local, 0);
+  zip.set(central, local.length);
+  zip.set(eocd, local.length + central.length);
+  return zip;
+}
+const bigChapter = new Uint8Array(5_000_000).fill(65);
+const lying = deflateZip("chapter.xhtml", bigChapter, 10);
+globalThis.fetch = (async () => new Response(lying as BodyInit, { status: 200 })) as unknown as typeof fetch;
+let lyingRefused = false;
+try { await fetchEpubArchive("https://example.test/lying.epub"); } catch (e: any) { lyingRefused = e?.code === "invalid"; }
+if (!lyingRefused) { console.error("FAIL: lying-declaration EPUB bomb was not refused"); process.exit(1); }
+console.log("PASS: lying-declaration EPUB bomb refused before opening");
+const honest = deflateZip("chapter.xhtml", bigChapter, bigChapter.length);
+globalThis.fetch = (async () => new Response(honest as BodyInit, { status: 200 })) as unknown as typeof fetch;
+const honestBlob = await fetchEpubArchive("https://example.test/honest.epub");
+if (honestBlob.size !== honest.length) { console.error("FAIL: honest deflate EPUB was refused"); process.exit(1); }
+console.log("PASS: honest deflate EPUB opens");

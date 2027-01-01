@@ -173,6 +173,14 @@ export function validWebhookUrl(raw: string): Verdict {
   // parser, trailing dot included, so only names need this.
   const host = url.hostname.toLowerCase().replace(/\.+$/, "");
   if (host === "localhost" || host.endsWith(".localhost")) return { ok: false, reason: "Localhost webhooks are not allowed" };
+  // A bare label ("printer", "metadata", "intranet") is an intranet
+  // name, not a public destination: it resolves through search
+  // domains/mDNS wherever the fetcher sits, which is exactly the
+  // internal space the suffix list below names. A public receiver
+  // always carries a dot (or is an IP literal, judged below).
+  if (!host.includes(".") && !host.includes(":")) {
+    return { ok: false, reason: "Internal webhook hostnames are not allowed" };
+  }
   for (const suffix of [".local", ".internal", ".lan", ".home", ".corp", ".intranet"]) {
     if (host.endsWith(suffix)) return { ok: false, reason: "Internal webhook hostnames are not allowed" };
   }
