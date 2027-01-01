@@ -124,6 +124,19 @@ try {
 eq(threw, null, "a throwing vibrate is swallowed");
 eq(throwingEnv.vibrated, [HAPTIC_PATTERNS.warning], "and the pattern was still attempted");
 
+// Before the first user activation Chrome blocks vibrate and logs a
+// console error; the wrapper must not even attempt it (QC round 2).
+const inactiveEnv = makeEnv();
+globalThis.navigator.userActivation = { hasBeenActive: false };
+const inactiveCopy = "out/.haptics-inactive.cjs";
+fs.copyFileSync("out/.haptics.cjs", inactiveCopy);
+const inactiveModule = requireBundle(path.resolve(inactiveCopy));
+inactiveModule.haptic("light");
+eq(inactiveEnv.vibrated, [], "no vibrate attempt before the first user activation");
+globalThis.navigator.userActivation = { hasBeenActive: true };
+inactiveModule.haptic("light");
+eq(inactiveEnv.vibrated, [HAPTIC_PATTERNS.light], "and the same call lands once the frame has been activated");
+
 // --- withHaptic ------------------------------------------------------------
 const order = [];
 const wrapped = makeEnv({ log: order });
