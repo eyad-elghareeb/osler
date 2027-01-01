@@ -11,7 +11,7 @@
 
 import { effectiveRole, isStaffRole, parseScopes } from "../roles";
 import { loadActorScope } from "../staff-scope";
-import { bindingFromRow, UNBOUND, type TokenBinding } from "./token-binding";
+import { bindingFromRow, intersectPairsWithBinding, UNBOUND, type TokenBinding } from "./token-binding";
 
 export const TOKEN_PREFIX = "osler_mcp_";
 
@@ -228,13 +228,14 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
   // handing an agent a batch-scoped credential.
   const binding = bindingFromRow({ cohort_id: row.token_cohort_id, semester_id: row.token_semester_id, permissions: row.token_permissions });
   const bound = binding.cohortId !== null;
-  const inBinding = (pair: { cohortId: string; semesterId: string | null }) =>
-    !bound || (pair.cohortId === binding.cohortId &&
-      (!binding.semesterId || pair.semesterId === binding.semesterId || pair.semesterId === null));
+  // A batch-wide pair narrows to the bound semester, never survives
+  // as null: null reads as every semester in the pair predicates.
+  const inBinding = (pairs: { cohortId: string; semesterId: string | null }[]) =>
+    intersectPairsWithBinding(pairs, binding);
   const effActorBatches = bound ? (actorBatches === null ? [binding.cohortId!] : actorBatches.filter((c) => c === binding.cohortId)) : actorBatches;
   const effPublishBatches = bound && binding.semesterId ? [] : bound ? (publishBatches === null ? [binding.cohortId!] : publishBatches.filter((c) => c === binding.cohortId)) : publishBatches;
-  const effPublishPairs = bound ? (publishPairs === null ? [{ cohortId: binding.cohortId!, semesterId: binding.semesterId }] : publishPairs.filter(inBinding)) : publishPairs;
-  const effAuthorPairs = bound ? (authorPairs === null ? [{ cohortId: binding.cohortId!, semesterId: binding.semesterId }] : authorPairs.filter(inBinding)) : authorPairs;
+  const effPublishPairs = bound ? (publishPairs === null ? [{ cohortId: binding.cohortId!, semesterId: binding.semesterId }] : inBinding(publishPairs)) : publishPairs;
+  const effAuthorPairs = bound ? (authorPairs === null ? [{ cohortId: binding.cohortId!, semesterId: binding.semesterId }] : inBinding(authorPairs)) : authorPairs;
   const effIsInstance = bound ? false : !!actor?.isInstance;
   const effGlobalAuthor = bound ? false : isGlobalAuthor;
   if (row.scopes === "student") {
