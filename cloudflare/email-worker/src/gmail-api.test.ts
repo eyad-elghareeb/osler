@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   base64UrlEncode,
   gmailOAuthState,
+  relaySendMode,
   resetGmailTokenCache,
   sendViaGmailApi,
 } from "./gmail-api.ts";
@@ -69,4 +70,44 @@ test("token failure surfaces Google error code, never the secrets", async () => 
     assert.ok(!error.message.includes(ENV.GMAIL_OAUTH_CLIENT_SECRET));
     return true;
   });
+});
+
+test("relay send mode: one decision for /send, /batch and /health", () => {
+  assert.equal(relaySendMode(ENV), "oauth");
+  // A partial OAuth set fails loudly even when an app password exists:
+  // silently falling back to SMTP is the misconfiguration hiding.
+  assert.equal(
+    relaySendMode({ GMAIL_USER: ENV.GMAIL_USER, GMAIL_OAUTH_CLIENT_ID: "x", GMAIL_APP_PASSWORD: "abcd" }),
+    "partial",
+  );
+  assert.equal(
+    relaySendMode({ GMAIL_USER: ENV.GMAIL_USER, GMAIL_APP_PASSWORD: "abcd efgh" }),
+    "smtp",
+  );
+  // No OAuth and no app password cannot send at all. /send used to
+  // discover this only inside the SMTP AUTH attempt, after the
+  // per-recipient/global/day rate budgets were already spent.
+  assert.equal(relaySendMode({ GMAIL_USER: ENV.GMAIL_USER }), "unconfigured");
+  assert.equal(
+    relaySendMode({ GMAIL_USER: ENV.GMAIL_USER, GMAIL_APP_PASSWORD: "   " }),
+    "unconfigured",
+  );
+});
+
+test("gmail api fetches are time-bounded and never follow redirects", async () => {
+  resetGmailTokenCache();
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  const fetchFn = (async (url: string, init: RequestInit) => {
+    calls.push({ url: String(url), init });
+    if (String(url).includes("oauth2.googleapis.com")) {
+      return Response.json({ access_token: "access-2", expires_in: 3600 });
+    }
+    return Response.json({ id: "msg-2" });
+  }) as typeof fetch;
+  await sendViaGmailApi(ENV, "From: a\r\n\r\nbody", fetchFn, 2_000_000);
+  assert.equal(calls.length, 2);
+  for (const call of calls) {
+    assert.ok(call.init.signal instanceof AbortSignal, `${call.url} carries a timeout`);
+    assert.equal(call.init.redirect, "manual", `${call.url} never follows a redirect`);
+  }
 });
