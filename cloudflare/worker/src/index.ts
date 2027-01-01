@@ -45,6 +45,8 @@ import {
   verifyDummyPassword,
   encryptField,
   decryptField,
+  decryptPluginFieldDetailed,
+  encryptPluginField,
   encoder,
   decoder,
   now,
@@ -1276,7 +1278,7 @@ async function dispatchWebhook(env: Env, event: string, payload: Record<string, 
     // "user.registered.extra" with every user.registered payload. The
     // registry is admin-sized, so reading the enabled rows and comparing
     // whole event names costs nothing and cannot widen.
-    const hooks = await env.DB.prepare("SELECT url, events, secret FROM webhooks WHERE enabled = 1").all<any>();
+    const hooks = await env.DB.prepare("SELECT id, url, events, secret FROM webhooks WHERE enabled = 1").all<any>();
     for (const hook of (hooks.results || [])) {
       if (!webhookSubscribes(hook.events, event)) continue;
       if (!validWebhookUrl(String(hook.url ?? "")).ok) continue;
@@ -1284,14 +1286,26 @@ async function dispatchWebhook(env: Env, event: string, payload: Record<string, 
       // hooks are few, but an event storm must not hammer one receiver.
       if (!webhookHostAllowed(new URL(String(hook.url)).hostname)) continue;
       const wBody = JSON.stringify({ event, payload, deliveredAt: now() });
-      // New rows store the secret context-encrypted; a legacy plaintext
-      // row decrypts to itself and keeps signing until re-created. A
+      // New rows store the secret context-encrypted (dedicated
+      // PLUGIN_FIELD_ENCRYPTION_KEY when set, JWT_SECRET before that);
+      // a legacy plaintext row reads as itself and keeps signing. A
       // ciphertext from another context decrypts to null: sign nothing
       // rather than sign with the ciphertext.
-      const hookSecret = !hook.secret ? null
-        : String(hook.secret).startsWith("enc2:")
-          ? await decryptField(String(hook.secret).slice(5), env.JWT_SECRET, "admin-webhook")
-          : String(hook.secret);
+      const storedHookSecret = hook.secret ? String(hook.secret) : null;
+      const readHookSecret = !storedHookSecret ? null
+        : storedHookSecret.startsWith("enc2:")
+          ? await decryptPluginFieldDetailed(storedHookSecret.slice(5), env, "admin-webhook")
+          : { value: storedHookSecret, key: "plaintext" as const, needsUpgrade: true };
+      const hookSecret = readHookSecret?.value ?? null;
+      if (hookSecret && readHookSecret?.needsUpgrade && storedHookSecret) {
+        // Staged migration: re-encrypt this row under the current
+        // write key, compare-and-swap on the exact stored value so a
+        // concurrent edit is never clobbered. Best-effort — a failed
+        // upgrade never blocks the dispatch it rode in on.
+        await env.DB.prepare("UPDATE webhooks SET secret = ? WHERE id = ? AND secret = ?")
+          .bind(`enc2:${await encryptPluginField(hookSecret, env, "admin-webhook")}`, hook.id, storedHookSecret)
+          .run().catch(() => undefined);
+      }
       const signature = hookSecret ? await hmac(wBody, hookSecret) : "";
       const wHeaders: Record<string, string> = { "content-type": "application/json" };
       if (signature) wHeaders["x-osler-signature"] = signature;
@@ -5509,7 +5523,12 @@ export default {
         if (!resolution || !scopeSemester) return json({ error: "Pick a semester before answering", code: "semester_required" }, 409, origin, log);
         const body = await readJson(request).catch(bodyFallback(null));
         const rawItems = Array.isArray(body?.items) ? body.items : null;
-        const source = body?.source === "exam" ? "exam" : body?.source === "session" ? "session" : null;
+        // Practice sessions only. Official exams are graded server-side in
+        // the exams DB and no client reports them here, so a batch claiming
+        // source="exam" is a fabricated official attempt with a
+        // client-typed percent/correctness; it refuses like any other
+        // invalid source (applyAttemptBatch holds the same line).
+        const source = body?.source === "session" ? "session" : null;
         const sessionId = typeof body?.sessionId === "string" ? body.sessionId : "";
         const packUid = typeof body?.packUid === "string" ? body.packUid : "";
         if (!rawItems || !source || !sessionId || !packUid) return json({ error: "Invalid session", code: "invalid_body" }, 400, origin, log);
@@ -5519,16 +5538,17 @@ export default {
         // its percentile below) for a pack they cannot open.
         const attemptsRefusal = await packUidRefusal(packUid);
         if (attemptsRefusal) return attemptsRefusal;
-        // A present percent/examId must mean what it says: percent was
-        // clamped in applyAttemptBatch (150 stored as a perfect 100 in
-        // the score and histogram, -5 as 0) and a non-string examId
-        // dropped to null, both answering ok. Absent/null is the one
-        // "not reported" spelling.
+        // A present percent must mean what it says: percent was clamped in
+        // applyAttemptBatch (150 stored as a perfect 100 in the score and
+        // histogram, -5 as 0), answering ok. Absent/null is the one
+        // "not reported" spelling. An examId names an official exam this
+        // door never accepts (see source above), so a present one refuses
+        // rather than being stored as a fabricated linkage.
         if (body?.percent !== undefined && body?.percent !== null && (!Number.isFinite(body.percent) || body.percent < 0 || body.percent > 100)) {
           return json({ error: "percent must be a number between 0 and 100", code: "invalid_percent" }, 400, origin, log);
         }
-        if (body?.examId !== undefined && body?.examId !== null && (typeof body.examId !== "string" || !body.examId || body.examId.length > 128)) {
-          return json({ error: "examId must be a string of 1-128 characters", code: "invalid_exam_id" }, 400, origin, log);
+        if (body?.examId !== undefined && body?.examId !== null) {
+          return json({ error: "examId is not accepted on practice-session ingest", code: "invalid_exam_id" }, 400, origin, log);
         }
         const items: AttemptItemInput[] = [];
         const refused: { itemId: string; code: string }[] = [];

@@ -116,9 +116,11 @@ describe("attempt flags/chosen/examId must be real spellings", () => {
     }
   });
 
-  it("the route refuses a present percent outside 0-100 and a non-string examId", () => {
+  it("the route refuses a present percent outside 0-100 and any present examId", () => {
     expect(index).toContain("percent must be a number between 0 and 100");
-    expect(index).toContain("examId must be a string");
+    // Official exams are graded server-side; a present examId on the
+    // practice-session ingest is a fabricated linkage and refuses whole.
+    expect(index).toContain("examId is not accepted on practice-session ingest");
     expect(index).not.toContain('percent: typeof body?.percent === "number" ? body.percent : null');
   });
 });

@@ -125,6 +125,14 @@ export interface Env {
   EMAIL_WORKER_TOKEN?: string;
   APP_ORIGIN?: string;
   GEMINI_ENCRYPTION_KEY?: string;
+  /** Dedicated key for plugin setting secrets and plugin/admin webhook
+   *  signing secrets (core.ts encryptPluginField). Optional and staged:
+   *  unset = those fields keep encrypting under JWT_SECRET; set (32+
+   *  random bytes, base64url, `wrangler secret put`) = new writes use
+   *  it, reads accept either key, and legacy rows re-encrypt
+   *  opportunistically. Never remove it once set while rows may sit
+   *  under it. */
+  PLUGIN_FIELD_ENCRYPTION_KEY?: string;
   CONTENT_ONLY_MANAGED?: string | boolean;
   /** Minimum respondents before students see peer percentages (default 5). */
   QBANK_STATS_MIN_SAMPLE?: string;

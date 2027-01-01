@@ -365,6 +365,16 @@ export function originConfigError(env: Env, request: Request): string | null {
       return "GEMINI_ENCRYPTION_KEY must be valid base64url";
     }
   }
+  // A malformed dedicated plugin-field key must fail loudly here:
+  // silently falling back to JWT_SECRET for new writes would strand
+  // the migration half-done with no signal.
+  if (env.PLUGIN_FIELD_ENCRYPTION_KEY) {
+    try {
+      if (unb64url(env.PLUGIN_FIELD_ENCRYPTION_KEY).length < 32) return "PLUGIN_FIELD_ENCRYPTION_KEY must decode to at least 32 bytes";
+    } catch {
+      return "PLUGIN_FIELD_ENCRYPTION_KEY must be valid base64url";
+    }
+  }
   return null;
 }
 export function clientIp(request: Request): string {
