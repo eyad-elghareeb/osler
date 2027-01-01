@@ -8,9 +8,13 @@
  * (opening the AI assistant, saving a note, highlighting text, filing a
  * support ticket), so a throw there breaks the feature on older devices.
  *
- * The fallback is timestamp + `Math.random()` in base-36. It is not a UUID,
- * but it is unique enough for message keys, guest ids, and local record ids
- * on the devices that need it.
+ * The fallback is UUID-shaped, not merely unique. Some ids cross a server
+ * boundary that only honours the UUID shape — the analytics worker keys
+ * each event row on the client-minted id and discards a non-UUID one,
+ * minting a fresh id per delivery instead, so a re-queued batch on an old
+ * device stored (and charged the daily write cap for) every event twice.
+ * A fallback that merely looks different reopens that on every surface
+ * with the same contract, so the shape is the contract here.
  */
 export function randomId(): string {
   try {
@@ -20,5 +24,20 @@ export function randomId(): string {
   } catch {
     // crypto exists but threw (locked-down context) — use the fallback below.
   }
-  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
+  const bytes = new Uint8Array(16);
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+      crypto.getRandomValues(bytes);
+    } else {
+      throw new Error("no getRandomValues");
+    }
+  } catch {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  // Version 4 / variant bits, so the fallback is a well-formed UUID and
+  // not just UUID-shaped punctuation around hex.
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }

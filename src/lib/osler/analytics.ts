@@ -55,6 +55,7 @@ import { getConfig } from "@/lib/osler/config";
 import { readCloudSession } from "@/lib/osler/cloud";
 import { ensureGuestCredential, guestCredentialHeaders } from "@/lib/osler/guest-credential";
 import { scopedPath } from "@/lib/osler/scope-path";
+import { randomId } from "@/lib/osler/random";
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -262,17 +263,6 @@ function ensureSessionId(): string {
   sessionId = randomId();
   sessionIssuedAt = Date.now();
   return sessionId;
-}
-
-function randomId(): string {
-  // Crypto.randomUUID is available on all modern browsers (and https contexts).
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    try { return crypto.randomUUID(); } catch {}
-  }
-  // Fallback — Math.random is fine here, this is not a security boundary.
-  return Array.from({ length: 4 }, () =>
-    Math.random().toString(36).slice(2, 10),
-  ).join("");
 }
 
 // ─── Environment detection ─────────────────────────────────────────────────
