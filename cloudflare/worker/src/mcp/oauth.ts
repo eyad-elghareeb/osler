@@ -427,8 +427,21 @@ export async function handleAuthorizeGet(request: Request, env: McpOAuthEnv, ori
   if (!consentBase) return oauthError(503, "server_error", "ALLOWED_ORIGIN is not configured", origin);
 
   const check = await validateAuthorize(env, params, resourceUrl(request));
-  const next = new URLSearchParams(url.searchParams);
-  next.delete("resource");
+  // Rebuild the consent URL from validated fields only: passing the
+  // raw query through let a hand-built authorize link carry spoofed
+  // display params (client_name/redirect_host/own_host/first_time)
+  // beside the real ones. The page derives host/own-host itself
+  // now, and nothing unvalidated rides along either way.
+  const next = new URLSearchParams();
+  for (const [key, value] of [
+    ["client_id", params.clientId], ["redirect_uri", params.redirectUri],
+    ["state", params.state], ["scope", params.scope ?? ""],
+    ["response_type", params.responseType ?? "code"],
+    ["code_challenge", params.codeChallenge],
+    ["code_challenge_method", params.codeChallengeMethod],
+  ] as const) {
+    if (value) next.set(key, value);
+  }
   if ("error" in check) {
     next.set("error", check.error);
     next.set("error_description", check.description.slice(0, 200));
@@ -439,12 +452,16 @@ export async function handleAuthorizeGet(request: Request, env: McpOAuthEnv, ori
     next.set("redirect_host", redirectHostOf(params.redirectUri));
     next.set("own_host", isOwnRedirectHost(env, params.redirectUri) ? "1" : "0");
     try {
-      // "Has this app been authorized on this instance before?" used to query
-      // mcp_oauth_codes, whose rows are deleted as soon as they are exchanged —
-      // so the warning cried first-time on almost every consent screen, which
-      // is the opposite of useful on the one warning that should be rare. The
-      // durable evidence is the token the grant minted.
-      const seen = await env.DB.prepare("SELECT 1 AS ok FROM api_tokens WHERE name = ? LIMIT 1").bind(oauthTokenName(check.client_name)).first<any>();
+      // "Has this app been authorized on this instance before?" is
+      // bound to the client_id — the one identity registration
+      // cannot spoof. Keying it on the client NAME let an attacker
+      // register as "Claude" and inherit the real Claude's
+      // not-first-time reassurance. A used code for this client is
+      // the evidence; the per-client expired-code cleanup may
+      // eventually erase it, which only makes the warning louder.
+      const seen = await env.DB.prepare(
+        "SELECT 1 AS ok FROM mcp_oauth_codes WHERE client_id = ? AND used_at IS NOT NULL LIMIT 1",
+      ).bind(params.clientId).first<any>();
       next.set("first_time", seen ? "0" : "1");
     } catch {
       // A failed lookup must not block consent; treat it as first-time (the
@@ -497,20 +514,23 @@ export async function handleAuthorizePost(request: Request, env: McpOAuthEnv, or
     downgraded = true;
   }
 
-  // Typed confirmation for the cases that cost the most: a staff-scope token
-  // issued to a host that is not ours. The page asks the approver to type the
-  // host; enforcing it HERE is what makes the ask real — a page is only a
-  // suggestion, and the request that mints the token is this one.
+  // Typed confirmation for every scope issued to a host that is not
+  // ours. The page asks the approver to type the host; enforcing it
+  // HERE is what makes the ask real — a page is only a suggestion,
+  // and the request that mints the token is this one.
   //
-  // content_admin is included because it is not a lesser ask: that scope reads
-  // drafts and answer keys across the instance, which is the whole content
-  // library before it is published. Leaving the typed confirmation to `admin`
-  // alone made the cheaper-looking consent the one worth phishing for.
+  // content_admin is not a lesser ask than admin (drafts and answer
+  // keys across the instance), and student is not either (the
+  // owner's notes, sessions and progress): leaving any scope to a
+  // single click made the cheaper-looking consent the one worth
+  // phishing for, with a spoofed client name doing the persuading.
   const redirectHost = redirectHostOf(params.redirectUri);
-  if ((scope === "admin" || scope === "content_admin") && !isOwnRedirectHost(env, params.redirectUri)) {
+  if (!isOwnRedirectHost(env, params.redirectUri)) {
     const typed = (body.get("confirm_host") ?? "").trim().toLowerCase();
     if (!redirectHost || typed !== redirectHost.toLowerCase()) {
-      const label = scope === "admin" ? "full admin access" : "content-admin access (drafts and answer keys)";
+      const label = scope === "admin" ? "full admin access"
+        : scope === "content_admin" ? "content-admin access (drafts and answer keys)"
+        : "student access (your notes, sessions and progress)";
       return oauthError(400, "invalid_request", `Type "${redirectHost}" to confirm granting ${label} to an app on that host`, origin);
     }
   }

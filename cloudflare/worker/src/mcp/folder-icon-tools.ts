@@ -15,6 +15,7 @@
 import { BACKFILL_CATEGORIES } from "../backfill-scope";
 import { FOLDER_ICONS, FOLDER_ICON_GROUPS, isFolderIconName } from "../folder-icons";
 import { ToolError } from "./errors";
+import { requireHumanApproval } from "./approval-gate";
 import { parseBooleanFlag } from "../core";
 // Type-only: the registry that owns these types imports this module back, so a
 // value import here is a cycle (and was a live import-time crash).
@@ -127,7 +128,7 @@ export const FOLDER_ICON_TOOLS: ToolDef[] = [
     name: "set_folder_icon",
     description:
       "Assign or clear one content folder's icon. `icon` must be a name from `list_folder_icons`; pass null to remove the icon and go back to the plain folder glyph. " +
-      "Writes the instance config's `folderIcons` map and rebuilds that category's manifest, which is what carries the icon to students. " +
+      "Writes the instance config's `folderIcons` map and rebuilds that category's manifest, which is what carries the icon to students — a config write plus a manifest publish, so human approval is required: call once to park, then re-call with approvalId. " +
       "Use it to make a subject's folder readable at a glance (cardiology → heart-pulse, pharmacology → pill, finals → graduation-cap). " +
       "Admin only (instance config).",
     scopes: ["admin", "content_admin"],
@@ -140,6 +141,7 @@ export const FOLDER_ICON_TOOLS: ToolDef[] = [
           type: ["string", "null"],
           description: "A curated icon name from list_folder_icons, or null to clear the folder's icon.",
         },
+        approvalId: str("Human approval id from the first call, after a human approved it in Settings → AI Agents"),
       },
       required: ["category", "path", "icon"],
     },
@@ -168,6 +170,14 @@ export const FOLDER_ICON_TOOLS: ToolDef[] = [
       const config = await readConfig(ctx);
       const current = iconMap(config);
       const previous = current[key] ?? null;
+      if (previous === icon && !args?.approvalId) {
+        return { ok: true, key, icon, changed: false, note: "That folder already has this icon." };
+      }
+      // update_config parks for a human because the config document
+      // is instance-wide; this narrow door into the same document
+      // (plus a manifest rebuild students see) landed ungated.
+      await requireHumanApproval(ctx, "set_folder_icon", args,
+        `${icon ? `Set folder icon ${key}: ${previous ?? "(none)"} → ${icon}` : `Clear folder icon ${key} (was ${previous ?? "(none)"})`} in the instance config and rebuild the ${category} manifest.`);
       if (previous === icon) {
         return { ok: true, key, icon, changed: false, note: "That folder already has this icon." };
       }

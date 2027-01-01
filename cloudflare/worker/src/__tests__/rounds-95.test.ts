@@ -39,6 +39,7 @@ function baseCtx(extra: Record<string, unknown> = {}) {
     username: "tester",
     tokenId: "tok-1",
     scope: "admin",
+    humanApprovalPregranted: true, // folder-icon gate pinned in security-20270101-mcp-r2
     log: { info() {}, warn() {}, error() {} },
     audit: async () => {},
     r2Get: async () => null,

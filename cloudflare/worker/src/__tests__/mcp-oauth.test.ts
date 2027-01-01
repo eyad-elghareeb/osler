@@ -153,14 +153,14 @@ describe("MCP OAuth scope grants", () => {
 
   it("lets a student account grant the student tier", async () => {
     let stored: unknown;
-    const res = await handleAuthorizePost(postJson(await authParams("student")), stubDb({ onCodesInsert: (s) => (stored = s) }), "", "127.0.0.1", stubHost("student"));
+    const res = await handleAuthorizePost(postJson({ ...(await authParams("student")), confirm_host: "claude.ai" }), stubDb({ onCodesInsert: (s) => (stored = s) }), "", "127.0.0.1", stubHost("student"));
     expect(res.status).toBe(200);
     expect(stored).toBe("student");
   });
 
   it("downgrades an authoring scope requested by a student account", async () => {
     let stored: unknown;
-    const res = await handleAuthorizePost(postJson(await authParams("content_admin")), stubDb({ onCodesInsert: (s) => (stored = s) }), "", "127.0.0.1", stubHost("student"));
+    const res = await handleAuthorizePost(postJson({ ...(await authParams("content_admin")), confirm_host: "claude.ai" }), stubDb({ onCodesInsert: (s) => (stored = s) }), "", "127.0.0.1", stubHost("student"));
     expect(res.status).toBe(200);
     expect(stored).toBe("student");
   });
@@ -174,7 +174,7 @@ describe("MCP OAuth scope grants", () => {
 
   it("defaults a student account's unscoped request to student", async () => {
     let stored: unknown;
-    const res = await handleAuthorizePost(postJson(await authParams()), stubDb({ onCodesInsert: (s) => (stored = s) }), "", "127.0.0.1", stubHost("student"));
+    const res = await handleAuthorizePost(postJson({ ...(await authParams()), confirm_host: "claude.ai" }), stubDb({ onCodesInsert: (s) => (stored = s) }), "", "127.0.0.1", stubHost("student"));
     expect(res.status).toBe(200);
     expect(stored).toBe("student");
   });

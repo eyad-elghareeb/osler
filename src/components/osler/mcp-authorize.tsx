@@ -1,7 +1,7 @@
 "use client";
 
 import { isAdminRole, isStaffRole } from "@/lib/osler/roles";
-import { needsTypedHostConfirmation, type McpGrantScope } from "@/lib/osler/mcp-consent";
+import { consentOwnHost, consentRedirectHost, needsTypedHostConfirmation, type McpGrantScope } from "@/lib/osler/mcp-consent";
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Bot, GraduationCap, PenLine, ShieldCheck, TriangleAlert } from "lucide-react";
@@ -76,8 +76,12 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
   // Only `admin` approvers may grant the unrestricted tier — content_admin
   // approvers are capped at content authoring; student accounts at student
   // access (enforced server-side too).
+  // The unrestricted tier is never preselected from the request: the
+  // scope param is client-chosen, and a consent link that opens with
+  // "admin" already picked is one click from the worst grant. The
+  // approver picks it deliberately in the selector below.
   const [grantScope, setGrantScope] = React.useState<McpGrantScope>(
-    isFullAdmin && requestedScope === "admin" ? "admin" : isStaff ? "content_admin" : "student",
+    isStaff ? (requestedScope === "student" ? "student" : "content_admin") : "student",
   );
 
   // undefined = identity still loading; null = signed out.
@@ -104,12 +108,16 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
   const codeChallengeMethod = params.get("code_challenge_method") ?? "S256";
   const clientName = params.get("client_name") || clientId;
   const oauthError = params.get("error") as AuthzError | null;
-  // The host the token will be delivered to. The worker sends it explicitly
-  // (redirect_host) because it is the decision that matters and the client
-  // name is not; own_host says whether it is this site or someone else's.
-  const redirectHost = params.get("redirect_host") || hostOf(redirectUri);
-  const ownHost = params.get("own_host") !== "0";
-  const firstTime = params.get("first_time") === "1";
+  // The host the token will be delivered to, derived from the
+  // redirect URI itself — never the redirect_host/own_host params,
+  // which a direct link to this page can spoof ("claude.ai, this
+  // site" over a callback to somewhere else, typed confirmation
+  // suppressed). Own-host compares against this page's own host.
+  const redirectHost = consentRedirectHost(redirectUri);
+  const ownHost = consentOwnHost(redirectUri, typeof window !== "undefined" ? window.location.host : "");
+  // Absent reads as first-time (the louder state): the worker always
+  // sends it on the real flow, so a missing flag is a hand-built link.
+  const firstTime = params.get("first_time") !== "0";
   const needsTypedHost = needsTypedHostConfirmation(grantScope, ownHost);
   const typedHostOk = !needsTypedHost || typedHost.trim().toLowerCase() === redirectHost.toLowerCase();
 
@@ -300,15 +308,6 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
   );
 }
 
-/** Host of a redirect URI, for the consent screen. Mirrors the worker's
- *  redirectHostOf so a missing param still renders something truthful. */
-function hostOf(raw: string): string {
-  try {
-    return new URL(raw).host;
-  } catch {
-    return "";
-  }
-}
 
 /** Centered modal-style card — this page is a decision point, not a hub. */
 function CenteredCard({ icon: Icon, tone = "default", children }: {

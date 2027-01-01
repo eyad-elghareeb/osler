@@ -179,6 +179,21 @@ async function packUidForPath(ctx: McpCtx, category: string, packPath: string): 
  * terms, paid pack or not. A read failure answers "no": the safe direction is
  * fewer answers, never more.
  */
+/** The shape of a finished attempt — the record question_read reveal
+ *  trusts, and therefore the record sync_write must not fabricate. */
+function isCompletedSession(record: any): boolean {
+  return !!record && typeof record === "object" && !record.deletedAt
+    && typeof record.completedAt === "number" && Number.isFinite(record.completedAt) && record.completedAt > 0
+    && typeof record.answeredCount === "number" && record.answeredCount > 0;
+}
+
+/** The pack identities a session record names, normalized. */
+function sessionPackIds(record: any): string[] {
+  return [record?.packUid, record?.packId, record?.packPath, record?.path]
+    .filter((value) => typeof value === "string" && value.trim())
+    .map((value: string) => value.replace(/^\/+|\/+$/g, ""));
+}
+
 async function hasAttemptedPack(ctx: McpCtx, category: string, packPath: string): Promise<boolean> {
   if (!ctx.syncRead) return false;
   const clean = packPath.replace(/^\/+|\/+$/g, "");
@@ -189,16 +204,12 @@ async function hasAttemptedPack(ctx: McpCtx, category: string, packPath: string)
     for (const record of Object.values(records) as any[]) {
       if (!record || typeof record !== "object") continue;
       // A bare fabricated record naming the pack used to unlock the
-      // answer key: sync_write lets the owner write their own session
-      // records, so the record must at least carry the shape of a
-      // finished attempt — completed, with answers, not tombstoned.
-      // An in-progress, zero-answer or deleted session is not a review.
-      if (record.deletedAt) continue;
-      if (typeof record.completedAt !== "number" || !Number.isFinite(record.completedAt) || record.completedAt <= 0) continue;
-      if (typeof record.answeredCount !== "number" || !(record.answeredCount > 0)) continue;
-      const candidates = [record.packUid, record.packId, record.packPath, record.path]
-        .filter((value) => typeof value === "string")
-        .map((value: string) => value.replace(/^\/+|\/+$/g, ""));
+      // answer key: the record must carry the shape of a finished
+      // attempt — completed, with answers, not tombstoned — and
+      // sync_write refuses to create/complete/retarget one, so the
+      // shape can only arrive from the app itself.
+      if (!isCompletedSession(record)) continue;
+      const candidates = sessionPackIds(record);
       for (const value of candidates) {
         if (uid && value === uid) return true;
         if (value === clean || value === `${category}/${clean}`) return true;
@@ -605,7 +616,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
     name: "sync_write",
     scopes: ["admin", "content_admin", "student"],
     description:
-      "Write records into the token owner's OWN synced documents through the app's own push path — records merge per-row last-writer-wins and the owner's devices pick the change up within seconds. Touch only the rows you change; give each a fresh updatedAt (ms) and copy the rest verbatim from sync_read, echoing the doc's updatedAt in sinceByKind so a concurrent device write is refused (409) instead of overwritten. A record with no updatedAt is stamped with the current time for you (reported as stampedUpdatedAt) — an unstamped row would be treated as infinitely old and dropped by the app.",
+      "Write records into the token owner's OWN synced documents through the app's own push path — records merge per-row last-writer-wins and the owner's devices pick the change up within seconds. Completed session records cannot be created, completed or retargeted here: attempt history is the app's to write (it unlocks answer reveal). Touch only the rows you change; give each a fresh updatedAt (ms) and copy the rest verbatim from sync_read, echoing the doc's updatedAt in sinceByKind so a concurrent device write is refused (409) instead of overwritten. A record with no updatedAt is stamped with the current time for you (reported as stampedUpdatedAt) — an unstamped row would be treated as infinitely old and dropped by the app.",
     inputSchema: {
       type: "object",
       properties: {
@@ -637,6 +648,35 @@ export const STUDENT_TOOLS: ToolDef[] = [
       }
       if (!Object.values(body as Record<string, unknown>).some((rows) => Object.keys(rows as object).length)) {
         throw new ToolError("records must name at least one record — an empty write changes nothing");
+      }
+      // A completed session is the provenance question_read reveal
+      // trusts ("attempted in the app"). Writing one through MCP —
+      // creating it, completing an in-progress record, or retargeting
+      // a completed record at another pack — fabricates that
+      // provenance and unlocks the answer key, so it refuses.
+      // Editing a genuinely completed record (same pack) and
+      // tombstoning stay free; a read failure fails closed.
+      const sessionRows = (body as Record<string, Record<string, any>>).sessions;
+      if (sessionRows && Object.keys(sessionRows).length) {
+        const { read } = requireSync(ctx);
+        let existing: Record<string, any> = {};
+        try {
+          const { docs } = await read(["sessions"]);
+          existing = (docs as any)?.sessions?.records ?? {};
+        } catch {
+          throw new ToolError("Could not read existing sessions to verify the write — nothing was written");
+        }
+        for (const [id, record] of Object.entries(sessionRows)) {
+          if (!isCompletedSession(record)) continue;
+          const before = existing[id];
+          const samePack = isCompletedSession(before)
+            && sessionPackIds(record).some((v) => sessionPackIds(before).includes(v));
+          if (!samePack) {
+            throw new ToolError(
+              `records['sessions']['${id}'] would fabricate a completed session — attempt history is written by the app, not through MCP (it is what unlocks answer reveal). Nothing was written.`,
+            );
+          }
+        }
       }
       // A record with no updatedAt is treated by the merge as infinitely old —
       // it can be stored but never win a later merge, and the client's own

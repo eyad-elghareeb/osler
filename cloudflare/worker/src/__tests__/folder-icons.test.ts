@@ -25,6 +25,9 @@ function fakeCtx(config: Record<string, any> = {}) {
   let stored = { ...config };
   const ctx = {
     scope: "admin",
+    // Gate behavior is pinned in security-20270101-mcp-r2; these
+    // tests exercise the write itself (panel-assistant confirm path).
+    humanApprovalPregranted: true,
     env: {},
     tokenId: "token-1",
     userId: "user-1",

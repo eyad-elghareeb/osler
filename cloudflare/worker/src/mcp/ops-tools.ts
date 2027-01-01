@@ -23,7 +23,7 @@ import { actorScopeBoundTo, confinePairsToNamed, loadActorScope, pairClause, typ
 import { intersectPairsWithBinding } from "./token-binding";
 import { listApprovals } from "./approvals";
 import {
-  namedWorkspacePair, namedWorkspaceSemester, requireHumanApproval,
+  approvalExcerpt, namedWorkspacePair, namedWorkspaceSemester, requireHumanApproval,
   requireInstanceDoor, ToolError, type McpCtx, type ToolDef,
 } from "./tools";
 
@@ -182,7 +182,8 @@ export const OPS_TOOLS: ToolDef[] = [
       if (!parsed.ok) throw new ToolError(`Invalid announcement: ${parsed.code}`);
       if (publish || args?.approvalId) {
         await requireHumanApproval(ctx, "create_announcement", args,
-          `Publish announcement "${parsed.item.title}" to ${cohortId}${semesterId ? ` / ${semesterId}` : " (whole batch)"}.`);
+          `Publish announcement "${parsed.item.title}" to ${cohortId}${semesterId ? ` / ${semesterId}` : " (whole batch)"} (level ${parsed.item.level}${parsed.item.pinned ? ", pinned" : ""}). Body: ${approvalExcerpt(parsed.item.bodyMd, 400)}`,
+          { cohortId, semesterId });
       }
       const id = crypto.randomUUID(); const at = Date.now();
       await ctx.env.DB.prepare(
@@ -199,7 +200,7 @@ export const OPS_TOOLS: ToolDef[] = [
   {
     name: "update_announcement",
     scopes: ["admin", "content_admin"],
-    description: "Edit an announcement, or move it draft→published (human approval required), published→archived, or back to draft. Out-of-scope ids answer not found. (Admin/content_admin).",
+    description: "Edit an announcement, or move it draft→published, published→archived, or back to draft. Publishing AND editing an already-published announcement (a live edit students read) require human approval. Out-of-scope ids answer not found. (Admin/content_admin).",
     inputSchema: { type: "object", properties: {
       id: str("Announcement id"), title: str("New title"), bodyMd: str("New markdown body"),
       level: { type: "string", enum: ["info", "important", "exam"] }, pinned: bool("Pin above others"),
@@ -224,9 +225,20 @@ export const OPS_TOOLS: ToolDef[] = [
       };
       const parsed = parseAnnouncementInput(merged);
       if (!parsed.ok) throw new ToolError(`Invalid announcement: ${parsed.code}`);
-      if ((nextStatus === "published" && row.status !== "published") || args?.approvalId) {
+      // Editing a published announcement rewrites what students are
+      // reading right now — the live-edit twin of publishing it, and
+      // it used to land ungated because the status did not change.
+      if (nextStatus === "published" || row.status === "published" || args?.approvalId) {
+        const diffs = [
+          parsed.item.title !== row.title ? `title "${row.title}" → "${parsed.item.title}"` : null,
+          parsed.item.bodyMd !== row.body_md ? `body → ${approvalExcerpt(parsed.item.bodyMd, 400)}` : null,
+          nextStatus !== row.status ? `status ${row.status} → ${nextStatus}` : null,
+          parsed.item.level !== row.level ? `level ${row.level} → ${parsed.item.level}` : null,
+          !!parsed.item.pinned !== !!row.pinned ? `pinned ${!!row.pinned} → ${!!parsed.item.pinned}` : null,
+        ].filter(Boolean).join("; ");
         await requireHumanApproval(ctx, "update_announcement", args,
-          `Publish announcement "${parsed.item.title}" to ${row.cohort_id}${row.semester_id ? ` / ${row.semester_id}` : " (whole batch)"}.`);
+          `${row.status === "published" && nextStatus === "published" ? "Edit published" : "Publish"} announcement "${parsed.item.title}" in ${row.cohort_id}${row.semester_id ? ` / ${row.semester_id}` : " (whole batch)"}${diffs ? ` — ${diffs}` : ""}.`,
+          { cohortId: row.cohort_id, semesterId: row.semester_id ?? null });
       }
       await ctx.env.DB.prepare(
         `UPDATE announcements SET title = ?, body_md = ?, level = ?, status = ?, pinned = ?,
@@ -248,7 +260,8 @@ export const OPS_TOOLS: ToolDef[] = [
       const scope = await actor(ctx);
       const row = await loadAnnouncement(ctx, effectivePairs(ctx, scope, "publish"), exactId(args, "id"));
       await requireHumanApproval(ctx, "delete_announcement", args,
-        `Delete announcement "${row.title}" (${row.status}) from ${row.cohort_id}.`);
+        `Delete announcement "${row.title}" (${row.status}) from ${row.cohort_id}${row.semester_id ? ` / ${row.semester_id}` : ""}. Body: ${approvalExcerpt(row.body_md, 240)}`,
+        { cohortId: row.cohort_id, semesterId: row.semester_id ?? null });
       await ctx.env.DB.prepare("DELETE FROM announcements WHERE id = ?").bind(row.id).run();
       clearAnnouncementsRouteMemo(row.cohort_id);
       await ctx.audit("mcp_delete_announcement", row.id, { via: "mcp" });
@@ -314,7 +327,8 @@ export const OPS_TOOLS: ToolDef[] = [
         throw new ToolError("navigate must be an in-app path starting with /");
       }
       await requireHumanApproval(ctx, "send_push", args,
-        `Send push "${title}" to ${cohortId}${semesterId ? ` / ${semesterId}` : " (whole batch)"}.`);
+        `Send push "${title}" to ${cohortId}${semesterId ? ` / ${semesterId}` : " (whole batch)"} (opens ${navigate}). Body: ${approvalExcerpt(body, 400)}`,
+        { cohortId, semesterId });
       const eventKey = `mcp:${crypto.randomUUID()}`;
       try {
         await ctx.env.DB.prepare(
@@ -428,19 +442,24 @@ export const OPS_TOOLS: ToolDef[] = [
   {
     name: "update_question_flag_settings",
     scopes: ["admin"],
-    description: "Change flagging settings instance-wide (enabled / threshold fraction in (0,1) / minAttempts). Instance door only: pathless super admin, never inside a batch workspace or a bound token. (Admin only).",
+    description: "Change flagging settings instance-wide (enabled / threshold fraction in (0,1) / minAttempts). Instance config, so human approval is required: call once to park, then re-call with approvalId. Instance door only: pathless super admin, never inside a batch workspace or a bound token. (Admin only).",
     inputSchema: { type: "object", properties: {
       enabled: bool("Turn automatic flagging on/off"),
       threshold: { type: "number", description: "Correct-rate ceiling as a fraction in (0,1), e.g. 0.1" },
       minAttempts: int("Minimum attempts before flagging (1-100000)"),
+      ...APPROVAL,
     } },
     async run(ctx, args) {
-      refuseUnknown(args, ["enabled", "threshold", "minAttempts"]);
+      refuseUnknown(args, ["enabled", "threshold", "minAttempts", "approvalId"]);
       requireInstanceDoor(ctx, "update_question_flag_settings");
       if (ctx.binding?.cohortId) throw new ToolError("A batch-bound token cannot change instance settings.");
       const parsed = parseQuestionFlagSettingsPatch(args ?? {});
       if (!parsed.ok) throw new ToolError(`Invalid settings field: ${parsed.field}`);
       if (!Object.keys(parsed.value).length) throw new ToolError("Nothing to change — pass enabled, threshold or minAttempts.");
+      const before = await readQuestionFlagSettings(ctx.env.DB).catch(() => null);
+      await requireHumanApproval(ctx, "update_question_flag_settings", args,
+        `Change instance question-flag settings: ${Object.entries(parsed.value).map(([k, v]) => `${k} ${String((before as any)?.[k] ?? "?")} → ${String(v)}`).join("; ")}${parsed.value.enabled === false ? " — automatic flagging OFF: broken questions stop being hidden" : ""}.`,
+        { cohortId: null, semesterId: null });
       const settings = await updateQuestionFlagSettings(ctx.env.DB, parsed.value, ctx.userId, Date.now());
       await ctx.audit("mcp_update_question_flag_settings", null, { ...parsed.value, via: "mcp" });
       return { ok: true, settings };
@@ -545,7 +564,11 @@ export const OPS_TOOLS: ToolDef[] = [
       const key = socialCardKey(cohortId, id);
       const meta = await ctx.r2Get(`${key}.json`).catch(() => null);
       if (!meta) throw new ToolError("Social card not found");
-      await requireHumanApproval(ctx, "delete_social_card", args, `Delete social card ${id} from ${cohortId}.`);
+      let headline = "";
+      try { headline = String(JSON.parse(meta)?.headline ?? ""); } catch { /* id-only summary */ }
+      await requireHumanApproval(ctx, "delete_social_card", args,
+        `Delete social card ${id}${headline ? ` "${approvalExcerpt(headline, 120)}"` : ""} from ${cohortId}.`,
+        { cohortId, semesterId: null });
       await ctx.r2Delete(key); await ctx.r2Delete(`${key}.json`);
       await ctx.audit("mcp_delete_social_card", id, { cohortId, via: "mcp" });
       return { ok: true, deletedId: id };
@@ -665,6 +688,19 @@ function bankTools(): ToolDef[] {
     return payload;
   };
   const bankId = (args: any) => exactId(args, "bankId");
+  /** The bank row, proven in scope, for gate decisions: editing an
+   *  OPEN bank (or a question in one) is a live student-facing edit,
+   *  and the approval slice is the bank's own cohort/semester. */
+  const loadBank = async (ctx: McpCtx, id: string) => {
+    const { banks } = await call(ctx, "GET", "/v1/admin/question-banks", undefined) as any;
+    const bank = (banks ?? []).find((b: any) => b.id === id);
+    if (!bank) throw new ToolError("Bank not found");
+    return bank;
+  };
+  const bankSlice = (bank: any) => ({
+    cohortId: String(bank.cohort_id ?? bank.cohortId ?? ""),
+    semesterId: bank.semester_id ?? bank.semesterId ?? null,
+  });
   return [
     {
       name: "list_question_banks", scopes: ["admin", "content_admin"],
@@ -708,7 +744,7 @@ function bankTools(): ToolDef[] {
     },
     {
       name: "update_question_bank", scopes: ["admin", "content_admin"],
-      description: "Edit a bank (name/status/paidPackId/semesterId/mediaPrefix). Opening a bank to students (status open) requires human approval outside the agent.",
+      description: "Edit a bank (name/status/paidPackId/semesterId/mediaPrefix). Opening a bank to students, editing an already-open bank, and changing its paid pack or semester require human approval outside the agent.",
       inputSchema: { type: "object", properties: {
         bankId: str("Bank id"), name: str("Display name"),
         status: { type: "string", enum: ["draft", "open", "closed"] },
@@ -719,15 +755,20 @@ function bankTools(): ToolDef[] {
       async run(ctx, args) {
         refuseUnknown(args, ["bankId", "name", "status", "paidPackId", "semesterId", "mediaPrefix", "approvalId"]);
         const id = bankId(args);
-        if (args?.status === "open" || args?.approvalId) {
-          // Prove the bank is in scope before parking an approval for it.
-          const { banks } = await call(ctx, "GET", "/v1/admin/question-banks", undefined) as any;
-          const bank = (banks ?? []).find((b: any) => b.id === id);
-          if (!bank) throw new ToolError("Bank not found");
-          if (bank.status !== "open" || args?.approvalId) {
-            await requireHumanApproval(ctx, "update_question_bank", args,
-              `Open question bank "${bank.name}" (${bank.cohort_id ?? bank.cohortId}) to students.`);
-          }
+        const bank = await loadBank(ctx, id);
+        // Opening parks — and so does every live edit of an open bank
+        // and any paid-pack/semester retarget (clearing paidPackId on
+        // an open bank un-paywalls it on the token's say-so alone).
+        const liveEdit = bank.status === "open"
+          || args?.paidPackId !== undefined || args?.semesterId !== undefined;
+        if (args?.status === "open" || liveEdit || args?.approvalId) {
+          const changes = ["name", "status", "paidPackId", "semesterId", "mediaPrefix"]
+            .filter((k) => args?.[k] !== undefined)
+            .map((k) => `${k}: ${approvalExcerpt(bank[k] ?? bank[`${k.replace(/[A-Z]/g, (c: string) => `_${c.toLowerCase()}`)}`] ?? "(unset)", 60)} → ${approvalExcerpt(args[k] ?? "(cleared)", 60)}`)
+            .join("; ");
+          await requireHumanApproval(ctx, "update_question_bank", args,
+            `${args?.status === "open" && bank.status !== "open" ? "Open" : "Edit"} question bank "${bank.name}" (${bankSlice(bank).cohortId}, status: ${bank.status})${changes ? ` — ${changes}` : ""}.`,
+            bankSlice(bank));
         }
         const { bankId: _b, approvalId: _a, ...body } = args ?? {};
         return call(ctx, "PATCH", `/v1/admin/question-banks/${encodeURIComponent(id)}`, body);
@@ -761,8 +802,10 @@ function bankTools(): ToolDef[] {
       async run(ctx, args) {
         refuseUnknown(args, ["bankId", "stem", "options", "correct", "explanation", "topic", "status", "approvalId"]);
         if (args?.status === "published" || args?.approvalId) {
+          const bank = await loadBank(ctx, bankId(args));
           await requireHumanApproval(ctx, "add_bank_question", args,
-            `Publish a new question into bank ${String(args.bankId)}: "${String(args.stem).slice(0, 120)}".`);
+            `Publish a new question into bank "${bank.name}" (${bankSlice(bank).cohortId}): "${approvalExcerpt(args.stem, 240)}" options ${approvalExcerpt(args.options ?? [], 200)}, correct ${approvalExcerpt(args.correct ?? [], 60)}${args.explanation ? `, explanation "${approvalExcerpt(args.explanation, 160)}"` : ""}.`,
+            bankSlice(bank));
         }
         const { bankId: id, approvalId: _a, ...body } = args ?? {};
         return call(ctx, "POST", `/v1/admin/question-banks/${encodeURIComponent(id)}/questions`, body);
@@ -770,7 +813,7 @@ function bankTools(): ToolDef[] {
     },
     {
       name: "update_bank_question", scopes: ["admin", "content_admin"],
-      description: "Edit one bank question. Publishing it (status published) requires human approval outside the agent.",
+      description: "Edit one bank question. Publishing it (status published) and editing a question in an already-open bank require human approval outside the agent.",
       inputSchema: { type: "object", properties: {
         bankId: str("Bank id"), questionId: str("Question id"), stem: str("Question stem"),
         options: { type: "array", description: "Answer options", items: { type: "string" } },
@@ -780,9 +823,17 @@ function bankTools(): ToolDef[] {
       }, required: ["bankId", "questionId"] },
       async run(ctx, args) {
         refuseUnknown(args, ["bankId", "questionId", "stem", "options", "correct", "explanation", "topic", "status", "approvalId"]);
-        if (args?.status === "published" || args?.approvalId) {
+        const bank = await loadBank(ctx, bankId(args));
+        // A published question in an open bank is live: editing its
+        // stem/options/correct answer without a status field used to
+        // land ungated because only the publish spelling parked.
+        if (args?.status === "published" || bank.status === "open" || args?.approvalId) {
+          const changes = ["stem", "options", "correct", "explanation", "topic", "status"]
+            .filter((k) => args?.[k] !== undefined)
+            .map((k) => `${k} → ${approvalExcerpt(args[k], 160)}`).join("; ");
           await requireHumanApproval(ctx, "update_bank_question", args,
-            `Publish question ${String(args.questionId)} in bank ${String(args.bankId)}.`);
+            `${args?.status === "published" ? "Publish" : "Edit"} question ${String(args.questionId)} in bank "${bank.name}" (${bankSlice(bank).cohortId}, bank status: ${bank.status})${changes ? ` — ${changes}` : ""}.`,
+            bankSlice(bank));
         }
         const { bankId: id, questionId, approvalId: _a, ...body } = args ?? {};
         return call(ctx, "PATCH", `/v1/admin/question-banks/${encodeURIComponent(id)}/questions/${encodeURIComponent(exactId(args, "questionId"))}`, body);
@@ -796,8 +847,10 @@ function bankTools(): ToolDef[] {
       }, required: ["bankId", "questionId"] },
       async run(ctx, args) {
         refuseUnknown(args, ["bankId", "questionId", "approvalId"]);
+        const bank = await loadBank(ctx, bankId(args));
         await requireHumanApproval(ctx, "delete_bank_question", args,
-          `Delete question ${String(args.questionId)} from bank ${String(args.bankId)}.`);
+          `Delete question ${String(args.questionId)} from bank "${bank.name}" (${bankSlice(bank).cohortId}, bank status: ${bank.status}).`,
+          bankSlice(bank));
         return call(ctx, "DELETE", `/v1/admin/question-banks/${encodeURIComponent(bankId(args))}/questions/${encodeURIComponent(exactId(args, "questionId"))}`, undefined);
       },
     },

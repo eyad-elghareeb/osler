@@ -35,6 +35,7 @@ import rawTools from "../mcp/tools.ts?raw";
 import rawAdminTools from "../mcp/admin-tools.ts?raw";
 import rawOpsTools from "../mcp/ops-tools.ts?raw";
 import rawExamTools from "../mcp/exam-tools.ts?raw";
+import rawFolderIconTools from "../mcp/folder-icon-tools.ts?raw";
 
 const db = () => env.DB as any;
 const stored = new Map<string, string>();
@@ -153,7 +154,7 @@ describe("approval allowlist (complement)", () => {
       .sort();
     expect(withApprovalId).toEqual([...HUMAN_APPROVAL_TOOLS].sort());
 
-    const sources = [rawTools, rawAdminTools, rawOpsTools, rawExamTools].map(sourceText).join("\n");
+    const sources = [rawTools, rawAdminTools, rawOpsTools, rawExamTools, rawFolderIconTools].map(sourceText).join("\n");
     const gated = new Set<string>();
     for (const m of sources.matchAll(/require(?:HumanApproval|Confirmation|BatchConfirmation|ExamApproval)\(\s*ctx,\s*"([a-z_]+)"/g)) {
       gated.add(m[1]);
@@ -235,7 +236,7 @@ describe("create_content_pack publishImmediately approval", () => {
 });
 
 describe("approval twins park", () => {
-  it("create_exam, exam_action delete/release and import_grades park; close stays free", async () => {
+  it("create_exam, exam_action delete/release/close and import_grades park", async () => {
     const ctx = makeCtx();
     await parkAndApprove(ctx, "create_exam", {
       contentId: "pack-1", durationMinutes: 60, attemptsPolicy: "single", releasePolicy: "manual",
@@ -244,10 +245,11 @@ describe("approval twins park", () => {
     await parkAndApprove(ctx, "exam_action", { examId: "exam-1", action: "release" });
     await parkAndApprove(ctx, "import_grades", { grades: [{ attemptId: "a1", questionId: "q1", score: 80 }] });
     await parkAndApprove(ctx, "import_grades", { csv: "attemptId,questionId,score\na1,q1,80" });
-    // close is not a publish/destructive act: it dispatches (and the
-    // route answers for the missing exam) instead of parking.
-    const close = await callRaw(ctx, "exam_action", { examId: "exam-missing", action: "close" });
-    expect(text(close)).not.toContain("HUMAN APPROVAL REQUIRED");
+    // close stops every new attempt with no reopen action: it parks
+    // too (round 2); convert (a draft clone) stays free.
+    await parkAndApprove(ctx, "exam_action", { examId: "exam-1", action: "close" });
+    const convert = await callRaw(ctx, "exam_action", { examId: "exam-missing", action: "convert" });
+    expect(text(convert)).not.toContain("HUMAN APPROVAL REQUIRED");
   });
 
   it("set_review_weight parks, then lands after approval", async () => {
