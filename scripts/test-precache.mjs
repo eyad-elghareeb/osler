@@ -128,8 +128,21 @@ ok(fetched.length >= 13, "every app route shell was fetched to discover its chun
 eq(posted.filter((m) => m.type === "PAGES_WARMED"), [], "PAGES_WARMED is not sent before the ack");
 fireSw("message", { type: "SOMETHING_ELSE" });
 eq(posted.filter((m) => m.type === "PAGES_WARMED"), [], "and not for an unrelated message");
-fireSw("message", { type: "APP_SHELL_PRECACHED" });
-eq(posted.filter((m) => m.type === "PAGES_WARMED").length, 1, "the ack triggers PAGES_WARMED");
+// An ack reporting failures is not completion: the worker fetched what it
+// could, but "precached" over missing shells is the blank-offline-page lie
+// this gate exists to prevent. PAGES_WARMED still goes out (the worker
+// guards generation retirement itself); completion does not flip.
+fireSw("message", { type: "APP_SHELL_PRECACHED", count: 3, failed: 2, total: 5 });
+eq(posted.filter((m) => m.type === "PAGES_WARMED").length, 1, "a failed ack still triggers PAGES_WARMED");
+eq(isSitePrecached(), false, "but the session does not read as precached");
+eq(seen, [], "and the completion listener is not told");
+
+// The next sweep can complete: force one and ack it clean.
+posted.length = 0;
+await startBackgroundPrecaching({ force: true });
+ok(posted.some((m) => m.type === "PRECACHE_APP_SHELL"), "a forced sweep runs after a failed ack");
+fireSw("message", { type: "APP_SHELL_PRECACHED", count: 5, failed: 0, total: 5 });
+eq(posted.filter((m) => m.type === "PAGES_WARMED").length, 1, "the clean ack triggers PAGES_WARMED");
 eq(isSitePrecached(), true, "and the session reads as precached");
 eq(seen, [true], "the completion listener is told");
 

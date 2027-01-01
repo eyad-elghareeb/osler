@@ -53,9 +53,11 @@ export function DownloadsSettingsSection() {
     };
     navigator.serviceWorker.addEventListener("message", handler);
     navigator.serviceWorker.controller.postMessage({ type: "GET_CONTENT_CACHE_STATS" });
+    // A large explicit cache takes longer than the old 3s window to size,
+    // and the answer was silently dropped when it arrived late.
     setTimeout(() => {
       navigator.serviceWorker.removeEventListener("message", handler);
-    }, 3000);
+    }, 15000);
   }, []);
 
   // A failed read used to become an empty map, which renders "nothing to
@@ -105,8 +107,16 @@ export function DownloadsSettingsSection() {
   const handleClear = React.useCallback(() => {
     if (!swReady) return;
     setClearing(true);
-    navigator.serviceWorker.controller!.postMessage({ type: "CLEAR_CONTENT_CACHE" });
-    setTimeout(() => {
+    // Wait for the worker's ack instead of assuming completion after a
+    // fixed 800ms: a large explicit cache takes longer than that to
+    // delete, and the old timer refreshed stats and statuses over a
+    // half-cleared cache. The timeout is only a fallback for a worker
+    // that never answers (replaced mid-clear by an update).
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      navigator.serviceWorker.removeEventListener("message", onCleared);
       setClearing(false);
       setConfirmClear(false);
       refreshStats();
@@ -119,7 +129,13 @@ export function DownloadsSettingsSection() {
         };
         for (const nodes of Object.values(trees)) walk(nodes);
       }
-    }, 800);
+    };
+    const onCleared = (event: MessageEvent) => {
+      if (event.data?.type === "CONTENT_CACHE_CLEARED") finish();
+    };
+    navigator.serviceWorker.addEventListener("message", onCleared);
+    setTimeout(finish, 15000);
+    navigator.serviceWorker.controller!.postMessage({ type: "CLEAR_CONTENT_CACHE" });
   }, [swReady, refreshStats, trees, checkStatus]);
 
   const visibleTypes = React.useMemo<EngineType[]>(() => {

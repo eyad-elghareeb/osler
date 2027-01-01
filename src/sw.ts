@@ -965,12 +965,7 @@ self.addEventListener("message", (event: ExtendableMessageEvent) => {
       event.waitUntil(removeContent(source, data.packId, data.urls));
       break;
     case "CLEAR_CONTENT_CACHE":
-      event.waitUntil(
-        Promise.all([
-          caches.delete(CONTENT_CACHE),
-          caches.delete(CONTENT_RUNTIME_CACHE),
-        ]).then(() => caches.open(CONTENT_CACHE))
-      );
+      event.waitUntil(clearContentCache(source));
       break;
     case "GET_CONTENT_CACHE_STATS":
       event.waitUntil(reportCacheStats(source));
@@ -1009,11 +1004,21 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
   const pageCache = await caches.open(PAGE_CACHE);
   const contentCache = await caches.open(CONTENT_RUNTIME_CACHE);
 
-  for (const rawUrl of urls) {
+  // Bounded concurrency with a per-URL timeout: the sweep used to fetch
+  // sequentially with no bound, so one hung request stalled warming for
+  // every route behind it, and the ack reported urls.length as the count
+  // regardless of what landed. The ack now carries the worker's own
+  // ok/failed counts and the page only declares completion on zero
+  // failures.
+  let ok = 0;
+  let failed = 0;
+  let cursor = 0;
+  const warmOne = async (rawUrl: string): Promise<void> => {
     try {
       const u = new URL(rawUrl, self.location.origin);
       if (u.origin !== self.location.origin && !isPrecacheAllowed(rawUrl)) {
-        continue;
+        failed++;
+        return;
       }
 
       // Manifests belong with the content they describe: the serving path
@@ -1051,9 +1056,12 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
       const immutable = p.startsWith("/_next/static/");
       if (immutable) {
         const existing = await targetCache.match(u.href);
-        if (existing) continue;
+        if (existing) {
+          ok++;
+          return;
+        }
       }
-      const res = await fetch(u.href, { cache: immutable ? "default" : "no-store" }).then(cleanResponse);
+      const res = await fetchWithTimeout(u.href, CONTENT_TIMEOUT_MS, immutable ? "default" : "no-store");
       if (res.ok && !isUnusableForCache(res) && !isNeverStore(res)) {
         // Same keyspace rule as the fetch handler: flight payloads are keyed
         // by canonical pathname + `__rsc` marker (query-independent, see
@@ -1061,13 +1069,23 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
         // (config, manifest.webmanifest, offline.html) by exact href.
         const key = targetCache === pageCache ? (isPayload ? rscKey(u) : shellKey(u)) : contentKeyUrl(u);
         await targetCache.put(key, res.clone());
+        ok++;
+      } else {
+        failed++;
       }
     } catch {
-      // Ignore individual resource errors
+      failed++;
     }
-  }
+  };
+  const workers = Array.from({ length: Math.min(6, urls.length) }, async () => {
+    while (cursor < urls.length) {
+      const rawUrl = urls[cursor++];
+      await warmOne(rawUrl);
+    }
+  });
+  await Promise.all(workers);
 
-  client?.postMessage({ type: "APP_SHELL_PRECACHED", count: urls.length });
+  client?.postMessage({ type: "APP_SHELL_PRECACHED", count: ok, failed, total: urls.length });
   // New shells proven — retire superseded generations now.
   await cleanupOldPageCaches();
 }
@@ -1085,7 +1103,23 @@ async function readPackRegistry(): Promise<string[]> {
   }
 }
 
+// The registry is a read-modify-write of one JSON document. Bulk downloads
+// complete packs concurrently, and two completions interleaving their
+// read/write lost one registration — the pack's bytes were cached but the
+// registry (and the pack count Settings shows) said otherwise. Serialize
+// every registry mutation through one chain.
+let registryChain: Promise<void> = Promise.resolve();
+function withRegistryLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = registryChain.then(fn, fn);
+  registryChain = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
 async function setPackRegistered(packId: string, registered: boolean): Promise<void> {
+  return withRegistryLock(async () => {
   const ids = await readPackRegistry();
   const has = ids.includes(packId);
   if (registered === has) return;
@@ -1095,6 +1129,27 @@ async function setPackRegistered(packId: string, registered: boolean): Promise<v
     PACK_REGISTRY_KEY,
     new Response(JSON.stringify(next), { headers: { "Content-Type": "application/json" } })
   );
+  });
+}
+
+/** Clear explicit + runtime content caches and the pack registry, then ack.
+ *  The page used to assume completion after a fixed 800ms and the registry
+ *  was never cleared, so the pack count stayed stale after a clear. */
+async function clearContentCache(client: Client | null): Promise<void> {
+  await Promise.all([
+    caches.delete(CONTENT_CACHE),
+    caches.delete(CONTENT_RUNTIME_CACHE),
+  ]);
+  await caches.open(CONTENT_CACHE);
+  await withRegistryLock(async () => {
+    const cache = await caches.open(REGISTRY_CACHE);
+    await cache.delete(PACK_REGISTRY_KEY);
+  });
+  const allClients = await self.clients.matchAll();
+  for (const c of allClients) {
+    c.postMessage({ type: "CONTENT_CACHE_CLEARED" });
+  }
+  void client;
 }
 
 /** Pathnames currently held in a cache. Publishes re-stamp `?v=`, which
@@ -1113,7 +1168,35 @@ async function cachedPathnames(cache: Cache): Promise<Set<string>> {
   return paths;
 }
 
+// Bulk download fires one message per leaf pack; unbounded, every pack
+// snapshots the whole explicit cache and fetches at once, so a large
+// library download is leaves x cache-size work competing with itself.
+// Three packs in flight keeps the pipe busy without the stampede; the
+// rest queue here in the worker, where the registry lock above also lives.
+let packDownloadsActive = 0;
+const packDownloadQueue: Array<() => void> = [];
+async function withPackDownloadSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (packDownloadsActive >= 3) {
+    await new Promise<void>((resolve) => packDownloadQueue.push(resolve));
+  }
+  packDownloadsActive++;
+  try {
+    return await fn();
+  } finally {
+    packDownloadsActive--;
+    packDownloadQueue.shift()?.();
+  }
+}
+
 async function precacheContent(
+  client: Client | null,
+  packId: string,
+  urls: string[]
+) {
+  return withPackDownloadSlot(() => precacheContentInner(client, packId, urls));
+}
+
+async function precacheContentInner(
   client: Client | null,
   packId: string,
   urls: string[]
@@ -1282,16 +1365,25 @@ async function reportCacheStats(client: Client | null) {
   if (!client) return;
   const cache = await caches.open(CONTENT_CACHE);
   const keys = await cache.keys();
+  // Bounded-parallel sizing: sequential match+blob over a large explicit
+  // cache outlived the page's 3s stats listener, so Settings silently
+  // never showed a size. Content-Length first; blob only when absent.
   let size = 0;
-  for (const req of keys) {
-    try {
-      const res = await cache.match(req);
-      const blob = await res!.blob();
-      size += blob.size;
-    } catch {
-      // ignore
+  let statsCursor = 0;
+  const sizeWorkers = Array.from({ length: Math.min(8, keys.length) }, async () => {
+    while (statsCursor < keys.length) {
+      const req = keys[statsCursor++];
+      try {
+        const res = await cache.match(req);
+        if (!res) continue;
+        const declared = Number(res.headers.get("content-length"));
+        size += Number.isFinite(declared) && declared > 0 ? declared : (await res.blob()).size;
+      } catch {
+        // ignore
+      }
     }
-  }
+  });
+  await Promise.all(sizeWorkers);
   // App-shell readiness: which route shells are in the page cache, plus
   // entry counts for the other automatic caches. Lets Settings → Downloads
   // show whether the full app is actually available offline.
