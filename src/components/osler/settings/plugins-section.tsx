@@ -325,8 +325,11 @@ export function PluginsSettingsSection() {
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="text-xl font-bold tracking-tight">{t("plugins.title")}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{t("plugins.desc")}</p>
+        {/* The mobile settings shell already titles the subpage with this
+            same label (settings/index.tsx h1), so the section's own heading
+            only shows on desktop, where the shell titles the page instead. */}
+        <h2 className="hidden text-xl font-bold tracking-tight md:block">{t("plugins.title")}</h2>
+        <p className="text-sm text-muted-foreground md:mt-1">{t("plugins.desc")}</p>
       </div>
       {error ? <div className="rounded-xl bg-destructive-soft p-4 text-sm text-destructive">{error}</div> : null}
       {state && !state.enabled ? (

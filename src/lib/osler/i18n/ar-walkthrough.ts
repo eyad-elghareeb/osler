@@ -154,5 +154,5 @@ export const arWalkthrough = {
     "walkthrough.flashcards.step4.title": "قيّم تذكرك",
     "walkthrough.flashcards.step4.subtitle": "نسيت أو صعب أو جيد أو سهل: تقييمك يحدد موعد المراجعة التالي.",
     "walkthrough.flashcards.step4.desc": "التقييم الصادق يحافظ على كفاءة الجدول؛ الصعوبة جزء من الطريقة.",
-    "walkthrough.flashcards.step4.tip": "على لوحة المفاتيح: 1–4 للتقييم، والأسهم للتنقل، وEsc للخروج.",
+    "walkthrough.flashcards.step4.tip": "على لوحة المفاتيح: 1–4 للتقييم، والأسهم للتنقل، و Esc للخروج.",
 } as const;
