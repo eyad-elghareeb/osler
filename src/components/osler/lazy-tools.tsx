@@ -96,7 +96,7 @@ export const AiAssistant = withChunkBoundary(dynamic(
 ));
 
 export const CalculatorModal = withChunkBoundary(dynamic(
-  () => resilientImport(() => import("@/components/osler/calculator").then((m) => ({ default: m.CalculatorModal }))),
+  () => resilientImport(() => import("@plugins/calculator/src/simple-calculator").then((m) => ({ default: m.CalculatorModal }))),
   { ssr: false, loading: nullFallback },
 ));
 
@@ -234,7 +234,7 @@ export function warmLazySurfaces(): void {
     // the first keystrokes landed on the page behind the popover (letters
     // lost, `?` opening the shortcut sheet instead of searching).
     import("@/components/osler/global-search-panel"),
-    import("@/components/osler/calculator"),
+    import("@plugins/calculator/src/simple-calculator"),
     import("@/components/osler/lab-values"),
     import("@/components/osler/quiz-settings-panel"),
     import("@/components/osler/session-start-dialog"),

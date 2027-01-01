@@ -717,16 +717,6 @@
   padding-block: var(--osler-pad-page-block);
 }
 
-/* Scientific calculator page body sizing (plugin-page.tsx). The body
- * fits its flex container's box via container-query units, soft-capped
- * at 640px wide. The dvh width is the fallback for browsers without
- * container units (the repo's Safari floor is 15.4, container units
- * landed in 16): it approximates the same fit from the viewport, and
- * the cqw/cqh declaration simply replaces it where supported. */
-.osler-calculator-page-body {
-  width: min(640px, 100%, calc((100dvh - 4rem) * 548 / 1041));
-  width: min(640px, 100cqw, calc(100cqh * 548 / 1041));
-}
 .osler-upsilon-page-body {
   width: min(520px, 100%, calc((100dvh - 4rem) * 368 / 720));
   width: min(520px, 100cqw, calc(100cqh * 368 / 720));
@@ -1868,17 +1858,17 @@ button.osler-stretched-link::after {
  * exactly that ring (the :not guards); everything else — raw buttons,
  * links, tab stops, fields without a ring recipe — gets a 2px outline in
  * the theme's ring token. :focus-visible only, so a tap or click does not
- * paint it. The calculator surface is exempt: the body artwork is the
- * surface and it auto-focuses for physical-keyboard entry, so this
- * outline painted a blue rectangular frame around the body on desktop
- * (outranking its outline-none); the buttons inside it keep their own
- * focus rings. An explicit focus-visible:outline-none is likewise an
+ * paint it. A surface that auto-focuses for physical-keyboard entry
+ * (the calculator body) opts out with focus-visible:outline-none:
+ * this outline would otherwise paint a blue rectangular frame around
+ * it on desktop; the buttons inside it keep their own focus rings.
+ * An explicit focus-visible:outline-none is likewise an
  * opt-out with its own indicator (stretched-link cards ring their
  * ::after, context-menu rows paint a focus background, composite
  * search fields ring their wrapper) — measured 2027-01-01 (UX round
  * 4): without the guard this rule painted a second square frame
  * around card titles and protruding from the rounded search field. */
-:focus-visible:not([class*="focus-visible:ring"]):not([class*="focus:ring"]):not([class*="focus-visible:outline-none"]):not(.osler-calculator-surface) {
+:focus-visible:not([class*="focus-visible:ring"]):not([class*="focus:ring"]):not([class*="focus-visible:outline-none"]) {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }

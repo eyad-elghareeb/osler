@@ -1,0 +1,14 @@
+/*
+ * Scientific calculator page body sizing (page.tsx). The body fits its
+ * flex container's box via container-query units, soft-capped at 640px
+ * wide. The dvh width is the fallback for browsers without container
+ * units (the repo's Safari floor is 15.4, container units landed in
+ * 16): it approximates the same fit from the viewport, and the
+ * cqw/cqh declaration simply replaces it where supported.
+ * Plugin-specific CSS lives in the plugin folder, scoped to the one
+ * class this page renders.
+ */
+.osler-calculator-page-body {
+  width: min(640px, 100%, calc((100dvh - 4rem) * 548 / 1041));
+  width: min(640px, 100cqw, calc(100cqh * 548 / 1041));
+}

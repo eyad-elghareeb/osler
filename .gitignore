@@ -106,6 +106,8 @@ lite/.verify/
 public/vendor/mermaid.min.js
 # Copied from node_modules by scripts/copy-excalidraw-assets.mjs.
 public/excalidraw-assets/
+# Copied from plugins/calculator/assets/ by that plugin's copy-assets script.
+public/assets/calculator/
 .wipe-cache-build/
 .local-store-build/
 

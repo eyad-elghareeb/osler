@@ -2,7 +2,8 @@
 
 Rust nX-U8/100 emulator core for the official `osler.calculator` plugin,
 compiled to WebAssembly with a dependency-free raw C ABI (`src/lib.rs`).
-The shipped artifact is `public/assets/calculator/fx991es-core-01f6b4adda1c.wasm`;
+The shipped artifact is `../../assets/fx991es-core-01f6b4adda1c.wasm`
+(served at `/assets/calculator/fx991es-core-01f6b4adda1c.wasm`);
 this directory is its corresponding source.
 
 Rebuild it with:
@@ -11,7 +12,7 @@ Rebuild it with:
 rustup target add wasm32-unknown-unknown
 cargo build --release --target wasm32-unknown-unknown
 cp target/wasm32-unknown-unknown/release/fx991es_core.wasm \
-  ../../public/assets/calculator/fx991es-core-01f6b4adda1c.wasm
+  ../../assets/fx991es-core-01f6b4adda1c.wasm
 cargo test   # native unit tests; no ROM fixture is committed
 ```
 
@@ -38,7 +39,7 @@ hash and fails until they agree.
 - **Firmware is not included** and is not covered by any licence here.
   The emulator only runs a ROM image the student supplies; it is stored
   in the student's browser only and never reaches the Osler server.
-- The calculator body artwork (`public/assets/calculator/body.png`) is
+- The calculator body artwork (`../../assets/body-v2.png`) is
   the project owner's artwork from a previous attempt; the underlying
   industrial design is CASIO's. CASIO and fx-991ES are trademarks of
   CASIO COMPUTER CO., LTD. Osler is not affiliated with or endorsed by

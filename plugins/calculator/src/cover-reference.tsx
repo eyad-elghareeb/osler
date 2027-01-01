@@ -19,7 +19,9 @@
 import * as React from "react";
 import { X } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
-import type { StringKey } from "@/lib/osler/i18n";
+import {
+  useCalculatorCopy, type CalculatorCopyKey,
+} from "@plugins/calculator/src/strings";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 
@@ -87,7 +89,7 @@ const CONVERSIONS: ReadonlyArray<string> = [
  * SETUP 3/4/5; MODE opens the mode menu; S⇔D toggles the result
  * between fraction and decimal form.
  */
-const QUICK_KEYS: ReadonlyArray<readonly [StringKey, string]> = [
+const QUICK_KEYS: ReadonlyArray<readonly [CalculatorCopyKey, string]> = [
   ["sciCalc.coverReset", "SHIFT 9 (CLR) 3 (All) = (Yes)"],
   ["sciCalc.coverContrast", "SHIFT MODE (SETUP) ▼ 6 (◄CONT►) ◄ ►"],
   ["sciCalc.coverMode", "MODE 1 COMP · 2 CMPLX · 3 STAT · 4 BASE-N · 5 EQN · 6 MATRIX · 7 TABLE · 8 VECTOR"],
@@ -114,7 +116,8 @@ export function CalculatorCoverReference({
   onClose: () => void;
   className?: string;
 }) {
-  const { t } = useI18n();
+  const t = useCalculatorCopy();
+  const { t: hostT } = useI18n();
   const closeRef = React.useRef<HTMLButtonElement>(null);
 
   // Opening the reference moves keyboard focus into it (so it can be
@@ -151,8 +154,8 @@ export function CalculatorCoverReference({
         <button
           ref={closeRef}
           type="button"
-          aria-label={t("common.close")}
-          title={t("common.close")}
+          aria-label={hostT("common.close")}
+          title={hostT("common.close")}
           onClick={() => {
             haptic("light");
             onClose();

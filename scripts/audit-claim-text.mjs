@@ -43,7 +43,7 @@ function scriptsIn(chain, seen = new Set(), depth = 0) {
   if (depth > 5) return found;
   for (const part of String(chain || "").split("&&")) {
     const piece = part.trim();
-    const direct = piece.match(/^node\s+(scripts\/[^\s]+\.mjs)/);
+    const direct = piece.match(/^node\s+((?:scripts|plugins\/[\w-]+\/scripts)\/[^\s]+\.mjs)/);
     if (direct) {
       if (!found.includes(direct[1])) found.push(direct[1]);
       continue;

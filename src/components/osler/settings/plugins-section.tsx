@@ -21,6 +21,7 @@ import { notes as notesStore, tracker as trackerStore } from "@/lib/osler/storag
 import { EXCALIDRAW_PLUGIN_ID } from "@plugins/excalidraw/src/scene";
 import { CALCULATOR_PLUGIN_ID, clearStoredFirmware } from "@plugins/calculator/src/calculator";
 import { CalculatorSettingsSection } from "@plugins/calculator/src/settings";
+import { calculatorCopy } from "@plugins/calculator/src/strings";
 import { UPSILON_PLUGIN_ID, clearStoredSimulator } from "@plugins/upsilon/src/upsilon";
 import { UpsilonSettingsSection } from "@plugins/upsilon/src/settings";
 import { AnkiConnectInstructions } from "@plugins/anki/src/connect-instructions";
@@ -556,7 +557,7 @@ function PluginsSettingsSectionInner() {
             uninstallWarning={install.pluginId === EXCALIDRAW_PLUGIN_ID && drawingCount !== null
               ? t("plugins.uninstallDrawingWarn", { n: drawingCount })
               : install.pluginId === CALCULATOR_PLUGIN_ID
-                ? t("sciCalc.uninstallWarn")
+                ? calculatorCopy(lang, "sciCalc.uninstallWarn")
                 : install.pluginId === UPSILON_PLUGIN_ID
                   ? t("graphCalc.uninstallWarn")
                   : install.pluginId === MY_CONTENT_PLUGIN_ID

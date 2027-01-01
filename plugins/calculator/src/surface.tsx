@@ -13,7 +13,9 @@
 
 import * as React from "react";
 import { Copy, NotebookPen } from "lucide-react";
-import { useI18n } from "@/components/osler/i18n-provider";
+import {
+  useCalculatorCopy, type CalculatorCopy,
+} from "@plugins/calculator/src/strings";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -40,7 +42,7 @@ import { calculatorCopyText } from "@plugins/calculator/src/calculator-copy";
 /** Copy the current result in the student's chosen format. */
 async function copyCalculatorResult(
   settings: CalculatorSettings,
-  t: ReturnType<typeof useI18n>["t"],
+  t: CalculatorCopy,
   toast: ReturnType<typeof useToast>["toast"],
 ): Promise<void> {
   const text = calculatorCopyText(calculatorEngine(), settings.copyFormat);
@@ -64,7 +66,7 @@ export function CalculatorActionButtons({
   settings: CalculatorSettings;
   buttonClassName: string;
 }) {
-  const { t } = useI18n();
+  const t = useCalculatorCopy();
   const { toast } = useToast();
   const engine = calculatorEngine();
   const [state, setState] = React.useState(engine.state);
@@ -134,7 +136,7 @@ export function CalculatorSurface({
   onClose?: () => void;
   autoFocus?: boolean;
 }) {
-  const { t } = useI18n();
+  const t = useCalculatorCopy();
   const { toast } = useToast();
   const { navigate } = useOslerRouter();
   const engine = calculatorEngine();
@@ -289,7 +291,7 @@ export function CalculatorSurface({
       role="application"
       aria-label={t("sciCalc.title")}
       onKeyDown={onKeyDown}
-      className="osler-calculator-surface relative w-full select-none overflow-hidden outline-none"
+      className="osler-calculator-surface relative w-full select-none overflow-hidden outline-none focus-visible:outline-none"
       style={{
         aspectRatio: `${CALCULATOR_BODY.width} / ${CALCULATOR_BODY.height}`,
         // One corner silhouette on all four corners: the artwork's

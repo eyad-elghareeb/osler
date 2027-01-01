@@ -91,7 +91,7 @@
     "scripts/test-sync-protocol.mjs",
     "scripts/test-shortcuts.mjs",
     "scripts/test-reader-display.mjs",
-    "scripts/test-calc-engine.mjs",
+    "plugins/calculator/scripts/test-calc-engine.mjs",
     "scripts/test-support-threads.mjs",
     "scripts/test-date-locale.mjs",
     "scripts/test-number-format.mjs",
