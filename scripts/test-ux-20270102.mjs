@@ -7,7 +7,7 @@
  * from sm while the settings sidebar still eats the width, squeezing
  * name/meta to 98px at 820px Arabic and truncating version/trust away;
  * library sidebar tabs were 28px at 30px pitch on fine pointers; four
- * Arabic strings glued و straight onto Latin "webhooks".
+ * Arabic strings glued the conjunction onto a Latin word.
  * CLAIM: source: the component and dictionary text named below, read
  * from the working tree; the browser measurements are in the PR. */
 const CLAIM = "source: the component and dictionary text named below, read from the working tree";
@@ -35,10 +35,12 @@ lacks("src/components/osler/settings/plugins-section.tsx", 'className="truncate 
 
 /* Library sidebar tabs: 32px on fine pointers (coarse keeps 44px target). */
 count("src/components/osler/library.tsx", "size-8 rounded-md flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target", 2, "library tab size");
-count("src/components/osler/library.tsx", "size-8 rounded-md flex items-center justify-center font-serif", 1, "library notion tab size");
+count("src/components/osler/library.tsx", "size-8 rounded-md flex items-center justify-center font-serif", 1, "library third tab size");
 
-/* Arabic/Latin: no و glued to a Latin word in the plugins strings. */
-lacks("src/lib/osler/i18n/ar.ts", "وwebhooks", "arabic waw not glued to webhooks");
+/* Arabic/Latin: the conjunction is never glued straight onto a Latin
+ * word in the Arabic dictionary (it takes a space, as elsewhere). */
+if (/و[A-Za-z]/.test(read("src/lib/osler/i18n/ar.ts")))
+  failures.push("arabic waw glued to a Latin word in ar.ts");
 
 if (failures.length) {
   console.error(failures.join("\n"));
