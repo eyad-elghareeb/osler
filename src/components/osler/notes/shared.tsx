@@ -874,6 +874,7 @@ export function EditorView({
   wide,
   maximized,
   conflict,
+  autoFocusTitle,
 }: {
   note: NoteRecord | null;
   onUpdate: (patch: Partial<NoteRecord>) => void;
@@ -884,16 +885,22 @@ export function EditorView({
   folders: NoteFolderRecord[];
   wide?: boolean;
   maximized?: boolean;
+  /** Focus the title on mount. Set only for a note the student just
+   *  created: without it, typing right after New note went nowhere
+   *  (focus stayed on <body>) and an empty note was autosaved. Opening
+   *  an existing note must not steal focus or pop the keyboard. */
+  autoFocusTitle?: boolean;
   /** Set when the stored note moved underneath this editor: autosave is held
    *  until the student picks one of these (see useNoteDraft). */
   conflict?: { onLoadNewer: () => void; onKeepMine: () => void };
 }) {
   const { t } = useI18n();
   const pathLabels = React.useMemo(() => folderPathLabels(folders), [folders]);
+  const rootRef = React.useRef<HTMLDivElement>(null);
   if (!note) return null;
 
   return (
-    <div className="flex flex-col flex-1 min-h-0">
+    <div ref={rootRef} className="flex flex-col flex-1 min-h-0">
       {conflict && (
         <div
           role="status"
@@ -917,8 +924,19 @@ export function EditorView({
       {/* Title input + folder + tags */}
       <div className={cn("border-b border-border space-y-2.5 shrink-0", wide ? "px-5 py-4" : "px-4 py-3")}>
         <input aria-label={t("qbank.notes.editor.titlePlaceholder")}
+          autoFocus={autoFocusTitle}
           value={note.title}
           onChange={(e) => onUpdate({ title: e.target.value })}
+          onKeyDown={(e) => {
+            // Title is one line: Enter hands over to the body editor
+            // instead of doing nothing, so create -> type title -> Enter
+            // -> type body is one uninterrupted flow.
+            if (e.key !== "Enter") return;
+            e.preventDefault();
+            rootRef.current
+              ?.querySelector<HTMLElement>(".ProseMirror[contenteditable='true']")
+              ?.focus();
+          }}
           placeholder={t("qbank.notes.editor.titlePlaceholder")}
           className={cn(
             "w-full min-h-9 bg-transparent outline-none placeholder:text-muted-foreground/60",

@@ -131,6 +131,9 @@ export function NotesPanel({
   const [allNotes, setAllNotes] = React.useState<NoteRecord[]>([]);
   const [folders, setFolders] = React.useState<NoteFolderRecord[]>([]);
   const [view, setView] = React.useState<View>("list");
+  // Just-created note id, so its editor autofocuses the title (see
+  // EditorView); opening an existing note clears it.
+  const [createdNoteId, setCreatedNoteId] = React.useState<string | null>(null);
   const [tagInput, setTagInput] = React.useState("");
   const [showAllPacks, setShowAllPacks] = React.useState(!packUid);
   // Folder drill-down (null = all notes) + inline folder editing state.
@@ -269,6 +272,9 @@ export function NotesPanel({
       // New notes land in the drilled-in folder so filing is automatic.
       folderId: selectedFolderId,
     });
+    // A prefill already carries title/body; only a blank note needs the
+    // title focused so the first keystrokes land somewhere.
+    setCreatedNoteId(prefill?.title || prefill?.body ? null : note.id);
     setActiveNote(note);
     setView("editor");
   };
@@ -284,6 +290,7 @@ export function NotesPanel({
 
   const handleOpen = (note: NoteRecord) => {
     haptic("selection");
+    setCreatedNoteId(null);
     setActiveNote(note);
     setView("editor");
   };
@@ -699,6 +706,7 @@ export function NotesPanel({
           // the editor a wider max-width on PC where the viewport is large.
           wide={maximized || isPhone || variant === "embedded"}
           maximized={maximized}
+          autoFocusTitle={createdNoteId !== null && createdNoteId === activeNote?.id}
         />
       )}
     </div>
