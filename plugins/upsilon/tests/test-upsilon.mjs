@@ -66,6 +66,24 @@ assert.ok(surface.includes("draggable={false}") && surface.includes("[-webkit-us
   "frame cannot be drag-selected");
 assert.ok(read("plugins/upsilon/src/widget.tsx").includes("select-none"),
   "floating widget is not text-selectable");
+// Not available in exams (README: it includes Python): the widget
+// refuses to open and force-closes in a restricted attempt, the
+// surface never mounts its frame there, and the context menu hides
+// every plugin item except the scientific calculator while one runs.
+const widget = read("plugins/upsilon/src/widget.tsx");
+assert.ok(widget.includes("isRestrictedSession()") && widget.includes("useRestrictedSession()"),
+  "widget gates on the restricted-attempt signal");
+assert.ok(surface.includes("useRestrictedSession()") && surface.includes("if (restricted) return null"),
+  "surface never mounts the frame in a restricted attempt");
+const studio = read("src/components/osler/qbank-studio/index.tsx");
+assert.ok(studio.includes("setRestrictedSession(restrictedAttempt)"),
+  "studio publishes the restricted-attempt signal");
+const menu = read("src/components/osler/content-context-menu.tsx");
+assert.ok(menu.includes("allowedWhileRestricted") && menu.includes('action.target === "calculator"'),
+  "context menu keeps only the scientific calculator while restricted");
+assert.ok(menu.includes("isRestrictedSession() && !allowedWhileRestricted(action)"),
+  "context menu re-checks restriction at action time");
+
 const settingsSection = read("plugins/upsilon/src/settings.tsx");
 assert.ok(!settingsSection.includes('type="file"'), "no epsilon.js upload in settings");
 assert.ok(settingsSection.includes("NUMWORKS_EMBED_DOCS_URL"));

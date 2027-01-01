@@ -31,6 +31,7 @@ import {
 import { useContentCache } from "@/hooks/use-content-cache";
 import { useLightbox } from "@/components/osler/lightbox-provider";
 import { setImmersiveMode } from "@/components/osler/immersive-mode";
+import { setRestrictedSession } from "@/lib/osler/restricted-session";
 import { WRITTEN_PASSING_PERCENT, createManualEvaluation, rubricVerdict } from "@/lib/osler/grading";
 import { gradePack, type BulkItem } from "@/lib/osler/bulk-grade";
 import type { BulkGradeState } from "@/components/osler/qbank/results-view";
@@ -161,6 +162,16 @@ export function QBankStudio({
     setImmersiveMode(mode !== "home");
     return () => setImmersiveMode(false);
   }, [mode]);
+  // Publish the restricted-attempt signal for surfaces mounted
+  // outside the runner (context menu, floating widgets): the tools
+  // banned in-session must not open around it. Declarative on the
+  // session for the same reason as immersive above — every exit,
+  // completion and unmount clears it.
+  const restrictedAttempt = sessionIsExamMode(session);
+  React.useEffect(() => {
+    setRestrictedSession(restrictedAttempt);
+    return () => setRestrictedSession(false);
+  }, [restrictedAttempt]);
   const [testMode, setTestMode] = React.useState<TestMode>("tutor");
   const [homeTab, setHomeTab] = React.useState<HomeTab>(() => {
     const stored = readSession("osler_qbank_initial_tab");

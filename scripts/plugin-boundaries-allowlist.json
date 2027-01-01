@@ -1531,6 +1531,12 @@
  },
  {
   "path": "package.json",
+  "plugin": "google-translate",
+  "max": 4,
+  "category": "host-config"
+ },
+ {
+  "path": "package.json",
   "plugin": "my-content",
   "max": 4,
   "category": "host-config"
