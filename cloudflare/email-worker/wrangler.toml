@@ -13,5 +13,9 @@ compatibility_date = "2026-07-23"
 # Optional display name on outgoing mail:
 #   npx wrangler secret put FROM_NAME            # e.g. "Osler — Your School"
 #
+# Optional EHLO hostname, only in a domain you control (never gmail.com;
+# unset/invalid presents the RFC 5321 address literal):
+#   npx wrangler secret put EHLO_HOSTNAME        # e.g. "mail.yourschool.example"
+#
 # Deploy:  npx wrangler deploy
 # Verify:  curl https://osler-email.<account>.workers.dev/health
