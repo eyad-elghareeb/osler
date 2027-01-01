@@ -1072,7 +1072,7 @@ export function Dashboard({
                                   aria-pressed={size === s}
                                   onClick={() => setSectionSize(id, s)}
                                   className={cn(
-                                    "flex size-6 items-center justify-center rounded-full text-[10px] font-semibold uppercase sm:size-8 sm:text-xs",
+                                    "flex size-6 items-center justify-center rounded-full text-2xs font-semibold uppercase sm:size-8 sm:text-xs",
                                     size === s ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted",
                                   )}
                                 >
