@@ -85,5 +85,6 @@ export {
   StaleTreeBanner,
   EmptyState,
   ComingSoonState,
+  InstanceEmptyState,
   LoadingState,
 } from "./states";

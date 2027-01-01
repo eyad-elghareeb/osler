@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { useIsMobile, useIsTablet } from "@/hooks/use-mobile";
 import { setImmersiveMode } from "@/components/osler/immersive-mode";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { HubSkeleton, EmptyState, ComingSoonState, ContentUnavailableState, StaleTreeBanner } from "@/components/osler/ui-primitives";
+import { HubSkeleton, EmptyState, InstanceEmptyState, ContentUnavailableState, StaleTreeBanner } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
 import { ContentCacheButton } from "@/components/osler/content-cache-button";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
@@ -1705,7 +1705,7 @@ function OsceStudioInner({
           ) : packsError && allTree.length === 0 ? (
             <ContentUnavailableState onRetry={() => loadOsceData()} />
           ) : allTree.length === 0 ? (
-            <ComingSoonState icon={Stethoscope} />
+            <InstanceEmptyState icon={Stethoscope} title={t("osce.home.empty")} />
           ) : filteredRootTree.length === 0 ? (
             <div className="osler-empty">
               <div className="osler-empty__icon">

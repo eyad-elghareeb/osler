@@ -50,7 +50,7 @@ translation in the same commit. UI strings live in
 `ar-admin.ts`. Keys are flat and dot-namespaced (`qbank.session.pause`). Run
 `npm run audit:i18n` and `npm run i18n:check` before pushing.
 
-**Use the primitives.** Reach for `src/components/osler/ui-primitives.tsx`
+**Use the primitives.** Reach for `src/components/osler/ui-primitives/`
 (`PageHeader`, `SectionHeading`, `FormField`, `EmptyState`,
 `ContentUnavailableState`, `LoadingState`, `Pill`, `SegmentedControl`,
 `StatTile`) before writing new markup. Buttons come from

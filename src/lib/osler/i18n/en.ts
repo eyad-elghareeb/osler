@@ -65,6 +65,9 @@ export const en = {
 
     "common.comingSoon": "Coming soon",
     "common.comingSoonDesc": "This section hasn't been populated with content yet. Check back soon.",
+    "content.emptyInstance.studentBody": "Nothing has been published here yet. Check back soon — new content will appear here as soon as it is added.",
+    "content.emptyInstance.adminBody": "This instance has no published content here yet. Add the first pack in the content admin, then publish it so students can see it.",
+    "content.emptyInstance.adminAction": "Open content admin",
     "common.none": "None",
     "common.remove": "Remove",
     "common.all": "All",
