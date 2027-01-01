@@ -479,3 +479,73 @@ describe("gzip codec", () => {
     expect(decoded.length).toBeLessThan(text.length / 3);
   });
 });
+
+describe("mergeKind — a far-future stamp cannot pin a record against deletion", () => {
+  // A record stamped years ahead (a skewed clock, a crafted backup/P2P
+  // import that then cloud-syncs) outranked every later edit and tombstone:
+  // the deletion merged as "older" and the record resurrected on every pull,
+  // permanently. The merge door heals such stamps to now, so the stored
+  // record is never more than the skew allowance ahead and a present-day
+  // tombstone stamped after the heal wins.
+  const future = Date.now() + 10 * 365 * 86_400_000;
+
+  it("heals a future-stamped note on entry, then a tombstone deletes it", () => {
+    const entered = mergeKind({}, { n1: { id: "n1", text: "pinned", updatedAt: future } }, "notes");
+    expect(entered.records.n1.updatedAt).toBeLessThanOrEqual(Date.now());
+    const now = Date.now() + 1;
+    const deleted = mergeKind(entered.records, { n1: { id: "n1", deletedAt: now, updatedAt: now } }, "notes");
+    expect(deleted.records.n1.deletedAt).toBe(now);
+  });
+
+  it("heals a pre-poisoned stored note on the next push of its kind", () => {
+    const healed = mergeKind({ n1: { id: "n1", text: "pinned", updatedAt: future } }, {}, "notes");
+    expect(healed.changed).toBe(true);
+    expect(healed.records.n1.updatedAt).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("heals a future-stamped session, then a tombstone deletes it", () => {
+    const entered = mergeKind({}, { s1: { id: "s1", completedAt: future } }, "sessions");
+    expect(entered.records.s1.completedAt).toBeLessThanOrEqual(Date.now());
+    const now = Date.now() + 1;
+    const deleted = mergeKind(
+      entered.records,
+      { s1: { id: "s1", completedAt: now - 1000, updatedAt: now, deletedAt: now } },
+      "sessions",
+    );
+    expect(deleted.records.s1.deletedAt).toBe(now);
+  });
+
+  it("heals a future-stamped flashcard, then a tombstone deletes it", () => {
+    const entered = mergeKind({}, { "d:c1": { ease: 2.5, lastReviewed: future } }, "flashcards");
+    expect(entered.records["d:c1"].lastReviewed).toBeLessThanOrEqual(Date.now());
+    const now = Date.now() + 1;
+    const deleted = mergeKind(entered.records, { "d:c1": { ease: 2.5, lastReviewed: now, deletedAt: now } }, "flashcards");
+    expect(deleted.records["d:c1"].deletedAt).toBe(now);
+  });
+
+  it("heals a future bookmark add counter, then a removal beats it", () => {
+    const entered = mergeKind({}, { "article-1": { a: future } }, "bookmarks");
+    expect(entered.records["article-1"].a).toBeLessThanOrEqual(Date.now());
+    const now = Date.now() + 1;
+    const removed = mergeKind(entered.records, { "article-1": { a: now - 1000, d: now } }, "bookmarks");
+    expect(removed.records["article-1"].a).toBeLessThanOrEqual(removed.records["article-1"].d);
+  });
+
+  it("heals a future-stamped highlight, then a tombstone deletes it", () => {
+    const entered = mergeKind(
+      {},
+      { "u:q1": [{ id: "h1", text: "pinned", createdAt: future, updatedAt: future }] },
+      "articleHighlights",
+    );
+    expect(entered.records["u:q1"][0].createdAt).toBeLessThanOrEqual(Date.now());
+    const now = Date.now() + 1;
+    const deleted = mergeKind(entered.records, { "u:q1": [{ id: "h1", deletedAt: now, updatedAt: now }] }, "articleHighlights");
+    expect(deleted.records["u:q1"][0].deletedAt).toBe(now);
+  });
+
+  it("leaves stamps within the skew allowance alone", () => {
+    const slightlyAhead = Date.now() + 60_000;
+    const r = mergeKind({}, { n1: { id: "n1", text: "skewed", updatedAt: slightlyAhead } }, "notes");
+    expect(r.records.n1.updatedAt).toBe(slightlyAhead);
+  });
+});

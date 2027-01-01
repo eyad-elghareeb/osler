@@ -109,8 +109,14 @@ export async function verifyRealtimeTicket(secrets: { JWT_SECRET: string }, tick
 interface SocketAttachment {
   /** Client-generated connection id used to skip the socket that caused a push. */
   conn: string;
-  /** The session that opened this socket, so a revocation can close it. */
+  /** The session that opened this socket, so a revocation can close it.
+   *  Rotation reassigns it to the replacement session (reassignSession). */
   sid: string;
+  /** When that session expires. A socket is never poked past it: the
+   *  session row is checked once at connect, so without this a socket whose
+   *  session simply lapsed kept receiving pokes while the client pinged.
+   *  Absent on sockets opened before this field shipped. */
+  exp?: number;
 }
 
 /** Tag every socket with its session, so closeSession can find them without a scan. */
@@ -146,9 +152,11 @@ export class UserSyncHub extends DurableObject<Record<string, unknown>> {
     const conn = OPAQUE_ID.test(rawConn) ? rawConn : "";
     const rawSid = params.get("sid") ?? "";
     const sid = OPAQUE_ID.test(rawSid) ? rawSid : "";
+    const rawExp = Number(params.get("exp"));
+    const exp = Number.isSafeInteger(rawExp) && rawExp > 0 ? rawExp : undefined;
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1], [conn || "anon", sid ? sessionTag(sid) : "sid:none"]);
-    (pair[1] as WebSocket & { serializeAttachment(attachment: unknown): void }).serializeAttachment({ conn, sid } satisfies SocketAttachment);
+    (pair[1] as WebSocket & { serializeAttachment(attachment: unknown): void }).serializeAttachment({ conn, sid, exp } satisfies SocketAttachment);
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
@@ -200,6 +208,36 @@ export class UserSyncHub extends DurableObject<Record<string, unknown>> {
     this.closeMatching((socket) => (socket.deserializeAttachment() as SocketAttachment | null)?.sid !== sid);
   }
 
+  /**
+   * RPC: move every socket from a spent session to its replacement.
+   *
+   * Rotation (access refresh, refresh-token rotation, password change)
+   * issues a new session for the same device and keeps the socket — but the
+   * attachment still named the OLD session, so a later logout, single-device
+   * revoke or cap eviction, all keyed by the NEW id, missed it: a signed-out
+   * device kept receiving the account's pokes. Reassigning at rotation keeps
+   * the socket's identity equal to the session that currently authorizes it.
+   */
+  async reassignSession(fromSid: string, toSid: string, expiresAt?: number): Promise<void> {
+    if (!OPAQUE_ID.test(fromSid) || !OPAQUE_ID.test(toSid) || fromSid === toSid) return;
+    const exp = typeof expiresAt === "number" && Number.isSafeInteger(expiresAt) && expiresAt > 0 ? expiresAt : undefined;
+    for (const socket of this.ctx.getWebSockets()) {
+      try {
+        const ws = socket as WebSocket & {
+          deserializeAttachment<T>(): unknown;
+          serializeAttachment(attachment: unknown): void;
+        };
+        const attachment = ws.deserializeAttachment<SocketAttachment>() as SocketAttachment | null;
+        if (attachment?.sid !== fromSid) continue;
+        ws.serializeAttachment({ conn: attachment.conn, sid: toSid, exp: exp ?? attachment.exp } satisfies SocketAttachment);
+      } catch {
+        // Unreadable attachment: close rather than keep an unidentifiable
+        // socket the next revocation could not name either.
+        try { (socket as WebSocket).close(1008, "session ended"); } catch { /* already closing */ }
+      }
+    }
+  }
+
   /** RPC: close every socket on this hub — account deletion, a password reset
    *  applied to the whole account, an admin revoking all of a user's sessions. */
   async closeAll(): Promise<void> {
@@ -247,9 +285,17 @@ export class UserSyncHub extends DurableObject<Record<string, unknown>> {
 
   private async broadcast(origin: string, frame: unknown): Promise<void> {
     const encoded = JSON.stringify(frame);
+    const nowMs = Date.now();
     for (const ws of this.ctx.getWebSockets()) {
       try {
         const attachment = (ws as WebSocket & { deserializeAttachment<T>(): unknown }).deserializeAttachment<SocketAttachment>() as SocketAttachment | null;
+        // The session behind this socket has lapsed: close instead of
+        // poking. Expiry has no revocation call site to close sockets from,
+        // so the first poke after it is where the socket ends.
+        if (attachment?.exp && attachment.exp <= nowMs) {
+          try { ws.close(1008, "session ended"); } catch { /* already closing */ }
+          continue;
+        }
         if (origin && attachment?.conn === origin) continue;
         ws.send(encoded);
       } catch {
