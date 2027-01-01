@@ -7,13 +7,14 @@
  * arrangement follows the account across devices and never leaks to the
  * next account on a shared device.
  *
- * Five sections ship visible. The rest are opt-in cards the student adds
- * from Settings: they start hidden, and a layout saved before they existed
- * keeps them hidden too — a new card must never appear on a dashboard the
- * student already arranged.
+ * Six sections ship visible, the continue-learning hero first — it is a
+ * dashboard card like any other, so it can be sized, moved, and hidden.
+ * The rest are opt-in cards the student adds from Settings: they start
+ * hidden, and a layout saved before they existed keeps them hidden too —
+ * a new card must never appear on a dashboard the student already arranged.
  */
 
-export const DASH_DEFAULT_SECTIONS = ["stats", "streak", "insights", "quick", "recent"] as const;
+export const DASH_DEFAULT_SECTIONS = ["continue", "stats", "streak", "insights", "quick", "recent"] as const;
 export const DASH_EXTRA_SECTIONS = ["due", "weak", "exams", "notes", "weekly"] as const;
 export const DASH_SECTIONS = [...DASH_DEFAULT_SECTIONS, ...DASH_EXTRA_SECTIONS] as const;
 
@@ -31,9 +32,10 @@ export function isPluginDashSection(id: string): id is `plugin:${string}` {
   return /^plugin:[a-z0-9][a-z0-9._-]{2,127}:[a-z0-9][a-z0-9._-]{2,127}$/.test(id);
 }
 
-/** Card width on the dashboard grid: S = third, M = half, L = full row.
- *  Phones always render full width; the size only bites from `md` up, so
- *  the same saved order reads the same on every device. */
+/** Card width on the dashboard grid: S = third, M = half, L = full row,
+ *  on every screen size — a phone renders the same fractions as a desktop,
+ *  and each card's inner layout adapts to its own width (container
+ *  queries), so S/M visibly shrink the card on mobile too. */
 export type DashSize = "s" | "m" | "l";
 export const DASH_SIZES = ["s", "m", "l"] as const;
 
@@ -92,7 +94,11 @@ export function parseDashLayout(raw: string | null): DashLayout {
   }
   for (const id of DASH_SECTIONS) {
     if (!order.includes(id)) {
-      order.push(id);
+      // The continue hero sat above the grid before it became a section, so
+      // a layout saved before then gets it back at the front, not appended
+      // under everything the student arranged.
+      if (id === "continue") order.unshift(id);
+      else order.push(id);
       // A section missing from the stored order was never chosen: default
       // sections show (that is what a pre-customize dashboard looked like),
       // opt-in cards stay hidden until the student adds them in Settings.
