@@ -1073,7 +1073,9 @@ const CASES: &[(&str, &str, &str)] = &[
     ("base variable M", "5 = M+ MODE 4 AC RCL M+ =", "5"),
     ("base shift digit eaten", "MODE 4 S:1 5 =", "5"),
     ("verify calc relation", "MODE down 2 1 CALC 2", "1=2"),
-    ("stat type switch stat error", "MODE 3 1 1 0 = S:1 1 2", "Stat ERROR"),
+    ("stat type switch clear memory", "MODE 3 1 1 0 = S:1 1 2", "Clear Memory?"),
+    ("stat type switch confirmed", "MODE 3 1 1 0 = S:1 1 2 = AC S:1 2", "        x      y\n1 >\n2\n3"),
+    ("stat type switch cancelled", "MODE 3 1 1 0 = S:1 1 2 AC", "               x\n1             10\n2 >\n3"),
     ("stat distr Q small trunc", "MODE 3 1 1 = 2 = 3 = AC S:1 5 2 0 . 2 ) =", "0.079259"),
     ("cmplx fix2 result", "MODE 2 3 + 4 ENG = S:MODE 6 2", "3.00+4.00i"),
     ("del on result eaten", "1 + 1 = DEL 5 =", "5"),
@@ -1093,6 +1095,18 @@ const CASES: &[(&str, &str, &str)] = &[
     ("lineio mixed result", "S:MODE 2 1 S:frac 3 frac 4 =", "1 3/4"),
     ("setup display submenu lineio", "S:MODE 1 2 1 frac 2 =", "1/2"),
     ("setup display submenu mathio", "S:MODE 1 1 1 frac 2 =", "1/2"),
+    // Lane C residuals (2027-01-01, black-box ROM): VERIFY >=/<=
+    // entry, BASE-N variables, CMPLX Sci/LineIO results, STAT
+    // Clear Memory type switch, editor CONST/CONV/CLR, DIST
+    // SHIFT+1 menu shapes.
+    ("verify ge entry", "MODE down 2 1 S:6 5 1", "1≥1"),
+    ("verify le entry", "MODE down 2 1 S:6 6 1", "1≤1"),
+    ("basen variable A value", "MODE 4 5 S:RCL NEG AC A:NEG =", "5"),
+    ("basen variable X entry", "MODE 4 A:)", "X"),
+    ("cmplx sci result", "S:MODE 7 2 MODE 2 3 + 4 ENG =", "3.0×10^0+4.0×10^0i"),
+    ("cmplx lineio result", "S:MODE 2 MODE 2 3 + 4 ENG =", "3+4i"),
+    ("stat editor const cell", "MODE 3 1 S:7 0 1 =", "               x\n1 2621898×10^-27\n2 >\n3"),
+    ("dist list edit menu", "MODE down 3 4 1 S:1 2 2", "x Ans Bpd"),
 ];
 
 /// Known parity gaps not yet in the corpus (see PARITY.md for the

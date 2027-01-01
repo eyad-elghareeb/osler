@@ -1785,3 +1785,53 @@ under its content-hashed name (sha256 1891cc939232…), plugin
 version 1.2.3. The per-lane corpus/WASM figures in the sections
 above describe those lanes as originally landed, not this
 integration.
+
+## Lane C residuals: CMPLX/BASE-N/VERIFY/modes/setup/errors (2027-01-01)
+
+Black-box ROM harness vs clean room, final LCD dot-diff with a
+blink scan. A 64-sequence broad batch (CMPLX, BASE-N, VERIFY,
+SETUP, MODE, errors, STAT, DIST, navigation) went to **56 exact,
+6 blink-only (best diff 0), 2 settled diffs** (SETUP `1:MthIO`
+submenu face 209, DIST Ins/Del-A submenu 2); the targeted probe
+sets for each fix below are exact or blink-only. This is not
+whole-device parity; AC-Break-interrupted computes (VERIFY
+evaluation, general DIST/Reg, EQN/INEQ solves, TABLE generation,
+integral/sum/derivative, matrix inverse/det/mul/scalar) still
+pin no settled behaviour.
+
+Fixed: VERIFY `≥`/`≤` entry glyphs (relation tokens in the
+MathIO equation parser; bottom bar 30 dots); BASE-N variable
+entry A–F/M/X/Y (the alpha-fraction token collided with variable
+A at U+E030 — moved to U+E040 — and the parser now accepts the
+variable tokens as atoms); CMPLX Sci complex results
+(`3.0×10^0+4.0×10^0i` parses, implicit `i` after a Sci term);
+CMPLX LineIO complex result wraps (real part middle line, signed
+imaginary part result line, both right-aligned); STAT FREQ
+header position/glyphs (x=17+28·col, editor F/E/Q faces); STAT
+single↔paired type switch asks **Clear Memory?** (`=` deletes
+the data and switches, AC keeps type/data/cursor) — the earlier
+"Stat ERROR" reading was wrong and is corrected here and in the
+tests; SHIFT+7/8/9 (CONST/CONV/CLR) open from the STAT editor,
+DIST list editor and DIST parameter prompt and return there
+(constant/conversion tokens land in the cell/prompt input, CLR
+confirm returns to the originating screen, EQN editor included);
+DIST SHIFT+1 menu shapes (list `1:Type 2:Edit` with Edit opening
+Ins/Del-A, prompt/result `1:Type` alone, digits past the item
+count eaten); editor scientific cells draw `×10^` as two glyphs
+(second carries the exponent sign) so `1×10^-27`/`9.9×10^-3`
+fit the six-glyph cell; editor digit 7 face; constant-symbol
+subscripts on editor entry lines (`m_p`).
+
+Manual corpus 870/870; frame corpus 857/857 exact. WASM rebuilt
+under its content-hashed name (sha256 15f73fd7a005…); plugin
+version 1.2.4.
+
+Residuals (settled, not fixed): MODE 0 garbled ROM screen
+(1272, not imitated); VERIFY relation-empty Syntax ERROR title
+face (191) and VERIFY DEL placeholder/cursor (170+); CMPLX
+LineIO decimal-component result layout (188) and LineIO `3-4i`
+minus glyph (4); SETUP Display submenu face (209); DIST
+Ins/Del-A submenu (2); DIST prompt/list constant entry faces
+(43/16) and non-`p` subscript glyphs on editor entry lines;
+error-Goto cursor/scroll small diffs; DIST OFF/ON then Ans;
+small-t Q last digits (t=0.01/0.001); LineIO x̄ entry.
