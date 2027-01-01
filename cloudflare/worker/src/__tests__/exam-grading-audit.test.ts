@@ -83,14 +83,14 @@ async function seedAttempt() {
      VALUES (?, ?, 'Grading audit', 30, 'active', ?, ?, ?, 'manual', 'score_only', 0)`,
   ).bind(examId, contentId, adminId, now, now).run();
   const results = [
-    { id: "q1", type: "written", pending: true, score: null, correct: null },
+    { id: "q1", type: "written", pending: true, score: null, correct: null, chosen: "An answer" },
     { id: "q2", type: "mcq", pending: false, score: 1, correct: true },
   ];
   await env.EXAMS_DB.prepare(
     `INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, submitted_at,
        answers, answers_compressed, question_results, question_results_compressed, score_percent, correct_count,
        total_questions, auto_submitted, grading_status)
-     VALUES (?, ?, ?, 1, 'submitted', ?, ?, ?, '{}', 0, ?, 0, 40, 1, 2, 0, 'pending')`,
+     VALUES (?, ?, ?, 1, 'submitted', ?, ?, ?, '{\"q1\":\"An answer\"}', 0, ?, 0, 40, 1, 2, 0, 'pending')`,
   ).bind(attemptId, examId, studentId, now, now + 1000, now, JSON.stringify(results)).run();
 }
 
@@ -161,6 +161,50 @@ describe("grading leaves a record of what it replaced", () => {
     const row = audit.find((a) => a.action === "exam_grading_import")!;
     expect(typeof row.detail.changesTruncated).toBe("number");
     expect(row.detail.changes.length).toBeLessThanOrEqual(100);
+  });
+
+  it("refuses to grade a blank written answer on import", async () => {
+    await seedAttempt();
+    await env.EXAMS_DB.prepare("UPDATE exam_attempts SET answers = '{}' WHERE id = ?").bind(attemptId).run();
+    const results = [
+      { id: "q1", type: "written", pending: false, score: 0, correct: false, chosen: "" },
+      { id: "q2", type: "mcq", pending: false, score: 1, correct: true },
+    ];
+    await env.EXAMS_DB.prepare("UPDATE exam_attempts SET question_results = ? WHERE id = ?")
+      .bind(JSON.stringify(results), attemptId).run();
+    const response = await handleExamAdminRoutes(
+      ctxFor("POST", "/v1/admin/exams/grading/import", { grades: [{ attemptId, questionId: "q1", score: 100 }] }),
+    );
+    const body = await response!.json() as any;
+    expect(body.applied).toBe(0);
+    expect(body.errors).toEqual([{ attemptId, error: "blank_answer" }]);
+  });
+
+  it("keeps an exam-scoped import off other exams' attempts", async () => {
+    await seedAttempt();
+    const response = await handleExamAdminRoutes(
+      ctxFor("POST", "/v1/admin/exams/grading/import", { examId: "some-other-exam", grades: [{ attemptId, questionId: "q1", score: 100 }] }),
+    );
+    const body = await response!.json() as any;
+    expect(body.applied).toBe(0);
+    expect(body.errors).toEqual([{ attemptId, error: "wrong_exam" }]);
+  });
+
+  it("needs the explicit word to regrade after release", async () => {
+    await seedAttempt();
+    await handleExamAdminRoutes(ctxFor("POST", "/v1/admin/exams/grading/import", { grades: [{ attemptId, questionId: "q1", score: 100 }] }));
+    await env.EXAMS_DB.prepare("UPDATE exams SET released_at = ? WHERE id = ?").bind(Date.now(), examId).run();
+    const refused = await handleExamAdminRoutes(
+      ctxFor("POST", "/v1/admin/exams/grading/import", { grades: [{ attemptId, questionId: "q1", score: 0 }] }),
+    );
+    const refusedBody = await refused!.json() as any;
+    expect(refusedBody.applied).toBe(0);
+    expect(refusedBody.errors).toEqual([{ attemptId, error: "already_released" }]);
+    const allowed = await handleExamAdminRoutes(
+      ctxFor("POST", "/v1/admin/exams/grading/import?allowRegrade=1", { grades: [{ attemptId, questionId: "q1", score: 0 }] }),
+    );
+    const allowedBody = await allowed!.json() as any;
+    expect(allowedBody.applied).toBe(1);
   });
 });
 

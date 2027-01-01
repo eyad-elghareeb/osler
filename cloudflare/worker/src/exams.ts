@@ -2524,13 +2524,16 @@ export async function sweepExpiredExamAttempts(env: ExamEnv): Promise<void> {
 /* ── CSV export (server-side, bearer-authed) ───────────────────────────── */
 
 /** RFC-4180 cell escaping: quote everything, double the quotes. A string
- *  cell whose first non-space character is =, +, - or @ is prefixed with an
- *  apostrophe: written answers and display names are student-controlled
- *  text landing in an admin's spreadsheet, where a leading one of those is
- *  a formula, not text (CSV injection). Real numbers stay numeric. */
+ *  cell whose first non-blank character is =, +, -, @, | or % is prefixed
+ *  with an apostrophe: written answers and display names are
+ *  student-controlled text landing in an admin's spreadsheet, where a
+ *  leading one of those can be read as a formula, not text (spreadsheet
+ *  formula safety). The blank run includes CR/LF, which the newline
+ *  normalisation above would otherwise turn into a clean line break in
+ *  front of the starter. Real numbers stay numeric. */
 export function csvEscape(value: unknown): string {
   const text = String(value ?? "").replaceAll('"', '""').replaceAll("\r\n", "\n").replaceAll("\r", "\n");
-  const formula = typeof value === "string" && /^[ \t]*[=+\-@]/.test(text);
+  const formula = typeof value === "string" && /^[ \t\r\n]*[=+\-@|%]/.test(text);
   return `"${formula ? "'" : ""}${text}"`;
 }
 
@@ -3013,8 +3016,12 @@ export function normalizeGradingCsv(text: string): { grades: Array<{ attemptId: 
   for (const row of rows.slice(1)) {
     const attemptId = (row[ai] ?? "").trim();
     const questionId = (row[qi] ?? "").trim();
-    const score = Number((row[si] ?? "").trim());
-    if (!attemptId || !questionId || !Number.isFinite(score)) { invalid++; continue; }
+    const scoreText = (row[si] ?? "").trim();
+    // Strict decimal only: Number("") is 0, so an unfilled score cell in
+    // the round-trip file used to grade that answer zero, and Number()
+    // also reads hex and exponent spellings nobody typed as a mark.
+    if (!attemptId || !questionId || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(scoreText)) { invalid++; continue; }
+    const score = Number(scoreText);
     const feedback = fi >= 0 ? (row[fi] ?? "").trim() : "";
     if (feedback.length > 2000) { invalid++; continue; }
     grades.push({ attemptId, questionId, score, ...(feedback ? { feedback } : {}) });
@@ -3695,8 +3702,23 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
    *  (content-type text/csv; columns matched by header name). Each attempt
    *  runs through the SAME scoring path as the manual queue (recomputed
    *  verdict + incremental stats); grades on attempts that are not pending
-   *  submission are reported per-entry, never fail the batch. */
+   *  submission are reported per-entry, never fail the batch. Optional
+   *  examId pins the import to one exam; changing a standing mark after
+   *  release needs allowRegrade, and blank answers are never graded. */
   if (request.method === "POST" && path === "/v1/admin/exams/grading/import") {
+    // Optional scoping, from the query string (the CSV form has no body
+    // fields) or the JSON body: examId pins the import to one exam, so a
+    // file exported for one sitting cannot land on another's attempts;
+    // allowRegrade is the explicit word needed before an import may
+    // change a mark on an exam whose results are already released.
+    const examIdParam = url.searchParams.get("examId");
+    const allowRegradeParam = url.searchParams.get("allowRegrade");
+    if (examIdParam !== null && !examIdParam.trim()) return json({ error: "examId must name an exam or be omitted" }, 400, origin, log);
+    if (allowRegradeParam !== null && !["1", "true"].includes(allowRegradeParam.trim().toLowerCase())) {
+      return json({ error: "allowRegrade must be 1 or true when present" }, 400, origin, log);
+    }
+    let importExamId = examIdParam?.trim() || null;
+    let allowRegrade = allowRegradeParam !== null;
     const contentType = (request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
     let body: unknown = null;
     let csvInvalid = 0;
@@ -3716,6 +3738,18 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       csvInvalid = parsed.invalid;
     } else {
       body = await ctx.readJson(request).catch(bodyFallback(null));
+      if (body && typeof body === "object" && !Array.isArray(body)) {
+        const namedExam = (body as any).examId;
+        if (namedExam !== undefined) {
+          if (typeof namedExam !== "string" || !namedExam.trim()) return json({ error: "examId must name an exam or be omitted" }, 400, origin, log);
+          if (importExamId && importExamId !== namedExam.trim()) return json({ error: "examId in the query and body disagree" }, 400, origin, log);
+          importExamId = namedExam.trim();
+        }
+        if ((body as any).allowRegrade !== undefined) {
+          if ((body as any).allowRegrade !== true) return json({ error: "allowRegrade must be true when present" }, 400, origin, log);
+          allowRegrade = true;
+        }
+      }
     }
     const { grades, invalid } = normalizeGradingImport(body);
     if (grades.length === 0) {
@@ -3730,6 +3764,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     const attemptIds = [...byAttempt.keys()].slice(0, GRADING_IMPORT_MAX_ATTEMPTS);
     const truncatedAttempts = byAttempt.size - attemptIds.length;
     let applied = 0;
+    let skippedGrades = 0;
     let stillPendingTotal = 0;
     const touchedExams = new Set<string>();
     const errors: Array<{ attemptId: string; error: string }> = [];
@@ -3776,15 +3811,45 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
         errors.push({ attemptId, error: "not_found" });
         continue;
       }
+      if (importExamId && attempt.exam_id !== importExamId) {
+        errors.push({ attemptId, error: "wrong_exam" });
+        continue;
+      }
       const loaded = await loadExamPack(ctx, exam);
       if (!loaded) {
         errors.push({ attemptId, error: "pack_unavailable" });
         continue;
       }
       const results = (await decodeBlob(attempt.question_results, attempt.question_results_compressed)) ?? [];
+      const answers = (await decodeBlob(attempt.answers, attempt.answers_compressed)) ?? {};
+      const resultById = new Map<string, any>((results as any[]).map((r) => [r?.id, r]));
+      const attemptGrades: Record<string, { score: number; feedback?: string }> = {};
+      let blankSkipped = 0;
+      let releasedSkipped = 0;
+      for (const [questionId, grade] of Object.entries(byAttempt.get(attemptId)!)) {
+        const standing = resultById.get(questionId);
+        // A blank written answer already settled itself at zero; an
+        // import row naming it (a stale export, a shifted column) must
+        // not invent a mark for text that was never written. The answer
+        // blob is the record, with the verdict's chosen text as the
+        // fallback for rows graded before it was kept.
+        const answerText = typeof answers[questionId] === "string" ? answers[questionId] : typeof standing?.chosen === "string" ? standing.chosen : "";
+        if (standing?.type === "written" && answerText.trim().length === 0) { blankSkipped += 1; continue; }
+        // Once results are released, changing a standing mark needs the
+        // explicit allowRegrade word; first-time grading of a still
+        // pending answer stays allowed so a manual release cannot strand
+        // ungraded work.
+        if (!allowRegrade && exam.released_at != null && standing?.type === "written" && !standing.pending) { releasedSkipped += 1; continue; }
+        attemptGrades[questionId] = grade;
+      }
+      skippedGrades += blankSkipped + releasedSkipped;
+      if (Object.keys(attemptGrades).length === 0) {
+        errors.push({ attemptId, error: releasedSkipped > 0 ? "already_released" : blankSkipped > 0 ? "blank_answer" : "no_written_items_matched" });
+        continue;
+      }
       let graded: Awaited<ReturnType<typeof persistWrittenGrades>>;
       try {
-        graded = await persistWrittenGrades(ctx, exam.id, attempt, results, byAttempt.get(attemptId)!, session.user.id);
+        graded = await persistWrittenGrades(ctx, exam.id, attempt, results, attemptGrades, session.user.id);
       } catch {
         // One attempt under continuous concurrent grading must not kill the
         // whole import after earlier attempts already applied.
@@ -3837,7 +3902,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     await ctx.auditLog(env, session.user.id, "exam_grading_import", auditExams.length === 1 ? auditExams[0] : null, {
       applied,
       attempts: attemptIds.length,
-      invalid: invalid + csvInvalid,
+      invalid: invalid + csvInvalid + skippedGrades,
       errors: errors.length,
       stillPending: stillPendingTotal,
       examIds: auditExams,
@@ -3847,7 +3912,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     return json({
       ok: true,
       applied,
-      invalid: invalid + csvInvalid,
+      invalid: invalid + csvInvalid + skippedGrades,
       attemptsTouched: attemptIds.length - errors.length,
       stillPending: stillPendingTotal,
       ...(truncatedAttempts > 0 ? { truncatedAttempts } : {}),
