@@ -669,8 +669,15 @@ export const STUDENT_TOOLS: ToolDef[] = [
         for (const [id, record] of Object.entries(sessionRows)) {
           if (!isCompletedSession(record)) continue;
           const before = existing[id];
+          // Subset, not intersection: keeping one genuine alias while
+          // ADDING another pack's alias (packUid kept, packPath
+          // swapped) passed an intersection check and fabricated a
+          // completed attempt at the added pack — exactly what
+          // question_read reveal matches on. Narrowing stays free.
+          const beforeIds = sessionPackIds(before);
           const samePack = isCompletedSession(before)
-            && sessionPackIds(record).some((v) => sessionPackIds(before).includes(v));
+            && sessionPackIds(record).length > 0
+            && sessionPackIds(record).every((v) => beforeIds.includes(v));
           if (!samePack) {
             throw new ToolError(
               `records['sessions']['${id}'] would fabricate a completed session — attempt history is written by the app, not through MCP (it is what unlocks answer reveal). Nothing was written.`,

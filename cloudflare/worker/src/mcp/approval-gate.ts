@@ -110,6 +110,8 @@ export async function requireHumanApproval(
    *  batch-B act parked under the caller's batch-A default was
    *  decidable by batch A's admins. Instance acts pass both null. */
   target?: ApprovalSlice,
+  /** Server-side state folded into the args hash (see approvals.ts). */
+  opts?: { binding?: string },
 ): Promise<void> {
   if (ctx.humanApprovalPregranted) return;
   // The slice this call acts in, resolved the same way at park and at
@@ -139,7 +141,7 @@ export async function requireHumanApproval(
   if (approvalId) {
     const refusal = await consumeApproval(ctx.env.DB, {
       approvalId, tokenId: ctx.tokenId, userId: ctx.userId, tool: toolName, args,
-      cohortId: slice.cohortId, semesterId: slice.semesterId,
+      cohortId: slice.cohortId, semesterId: slice.semesterId, binding: opts?.binding,
     });
     if (!refusal) {
       await ctx.audit("mcp_approval_consumed", approvalId, { tool: toolName, via: "mcp" });
@@ -157,6 +159,7 @@ export async function requireHumanApproval(
       tokenId: ctx.tokenId, userId: ctx.userId, tool: toolName, args, summary,
       cohortId: slice.cohortId,
       semesterId: slice.semesterId,
+      binding: opts?.binding,
     });
   } catch (err) {
     if (err instanceof Error && /pending approval limit/i.test(err.message)) {

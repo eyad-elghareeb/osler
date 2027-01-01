@@ -187,6 +187,67 @@ async function requireExamApproval(
   await requireHumanApproval(ctx, tool, args, summary, target);
 }
 
+/** The approval slice of an exam row/detail: a legacy NULL cohort is
+ *  the default cohort (the routes' own reading), never the caller's
+ *  default workspace — parking a legacy exam's act under batch A made
+ *  it decidable by batch A's admins. Null when no exam was read. */
+function examSlice(exam: any): ApprovalSlice | undefined {
+  if (!exam || typeof exam !== "object" || !(exam.title || exam.id)) return undefined;
+  const cohort = String(exam.cohortId ?? exam.cohort_id ?? "").trim();
+  const semester = String(exam.semesterId ?? exam.semester_id ?? "").trim();
+  return { cohortId: cohort || "default", semesterId: semester || null };
+}
+
+async function examDetail(ctx: McpCtx, id: string): Promise<any> {
+  try {
+    const detail: any = await examAdmin(ctx, `/v1/admin/exams/${encodeURIComponent(id)}`);
+    return detail?.exam ?? detail ?? null;
+  } catch { return null; }
+}
+
+/** May this caller see the named slice (for summary titles)? Global
+ *  scope sees all; a publish-pair holder only its pairs. The slice
+ *  itself always binds the approval — only the title is withheld
+ *  from an out-of-scope caller, whose spend the routes refuse. */
+function coversSlice(ctx: McpCtx, slice: ApprovalSlice): boolean {
+  if (ctx.scope === "admin" || ctx.publishPairs == null) return true;
+  return ctx.publishPairs.some((pair) =>
+    pair.cohortId === slice.cohortId && (pair.semesterId === null || pair.semesterId === slice.semesterId));
+}
+
+/** Resolve the exams behind a set of attempt ids (import_grades):
+ *  one shared slice, cohort-less when they span slices (instance
+ *  decider only, like a cross-batch bulk set), undefined when no
+ *  attempt resolves (the routes refuse/skip them on spend). */
+async function attemptSlice(
+  ctx: McpCtx, attemptIds: string[],
+): Promise<{ target?: ApprovalSlice; titles: string[] }> {
+  const ids = [...new Set(attemptIds.filter((id) => typeof id === "string" && id))].slice(0, 900);
+  if (!ids.length || !ctx.env.EXAMS_DB) return { titles: [] };
+  const slices = new Map<string, ApprovalSlice>();
+  const titles = new Set<string>();
+  try {
+    for (let i = 0; i < ids.length; i += 90) {
+      const chunk = ids.slice(i, i + 90);
+      const rows = await (ctx.env.EXAMS_DB as D1Database).prepare(
+        `SELECT e.title, e.cohort_id, e.semester_id FROM exam_attempts a
+           JOIN exams e ON e.id = a.exam_id WHERE a.id IN (${chunk.map(() => "?").join(",")})`,
+      ).bind(...chunk).all<any>();
+      for (const row of rows.results ?? []) {
+        const slice = examSlice({ title: row.title, cohort_id: row.cohort_id, semester_id: row.semester_id })!;
+        slices.set(`${slice.cohortId}/${slice.semesterId ?? ""}`, slice);
+        if (row.title && coversSlice(ctx, slice)) titles.add(String(row.title));
+      }
+    }
+  } catch { return { titles: [] }; }
+  if (!slices.size) return { titles: [] };
+  const [only] = [...slices.values()];
+  return {
+    target: slices.size === 1 ? only : { cohortId: null, semesterId: null },
+    titles: [...titles],
+  };
+}
+
 /** Shared config schema for create_exam / update_exam — mirrors parseExamConfig. */
 const examConfigProps = {
   durationMinutes: { type: "number", description: "Exam length in minutes (1–600). The server clock enforces it; it never pauses." },
@@ -268,9 +329,17 @@ export const EXAM_TOOLS: ToolDef[] = [
       const extra = ["maxAttempts", "showAnswers", "passingPercent", "availableFrom", "availableUntil", "releaseAt", "folderId"]
         .filter((k) => args?.[k] !== undefined)
         .map((k) => `${k}=${String(args[k])}`).join(", ");
+      // The exam's semester is stamped from its pack, not the named
+      // workspace: bind the pack's slice so the decider tier matches
+      // where the exam will actually sit.
+      const pack = await ctx.env.DB.prepare(
+        "SELECT semester_id FROM content_objects WHERE id = ?",
+      ).bind(String(body.contentId)).first<any>().catch(() => null);
+      const packSemester = typeof pack?.semester_id === "string" && pack.semester_id.trim()
+        ? pack.semester_id.trim() : null;
       await requireExamApproval(ctx, "create_exam", args,
-        `Create exam "${typeof args?.title === "string" && args.title.trim() ? args.title.trim() : "(pack title)"}" in ${String(body.cohortId)} from pack ${String(body.contentId)} — it starts ACTIVE for students and queues its announcement push (duration ${String(args.durationMinutes)}m, attempts ${String(args.attemptsPolicy)}, release ${String(args.releasePolicy)}${extra ? `, ${extra}` : ""}).`,
-        { cohortId: String(body.cohortId), semesterId: namedWorkspaceSemester(ctx) });
+        `Create exam "${typeof args?.title === "string" && args.title.trim() ? args.title.trim() : "(pack title)"}" in ${String(body.cohortId)}${packSemester ? ` / ${packSemester}` : ""} from pack ${String(body.contentId)} — it starts ACTIVE for students and queues its announcement push (duration ${String(args.durationMinutes)}m, attempts ${String(args.attemptsPolicy)}, release ${String(args.releasePolicy)}${extra ? `, ${extra}` : ""}).`,
+        { cohortId: String(body.cohortId), semesterId: pack ? packSemester : namedWorkspaceSemester(ctx) });
       return examAdmin(ctx, "/v1/admin/exams", { method: "POST", body });
     },
   },
@@ -297,9 +366,7 @@ export const EXAM_TOOLS: ToolDef[] = [
       // the field-level change (old values best-effort from the
       // detail read; a missing exam still parks, the route refuses
       // on the approved re-call).
-      let current: any = null;
-      try { current = await examAdmin(ctx, `/v1/admin/exams/${encodeURIComponent(id)}`); } catch { /* summary only */ }
-      const exam = current?.exam ?? current ?? {};
+      const exam = (await examDetail(ctx, id)) ?? {};
       const changes = Object.entries(body).map(([k, v]) => {
         const before = exam?.[k] ?? exam?.config?.[k];
         return before !== undefined && String(before) !== String(v)
@@ -307,10 +374,8 @@ export const EXAM_TOOLS: ToolDef[] = [
           : `${k} = ${approvalExcerpt(v, 60)}`;
       }).join("; ");
       await requireExamApproval(ctx, "update_exam", args,
-        `Update exam ${exam?.title ? `"${exam.title}" (${id})` : id}${exam?.cohortId ?? exam?.cohort_id ? ` in ${exam.cohortId ?? exam.cohort_id}` : ""} — ${changes}. New attempts get the new contract; release/answer changes reach students.`,
-        exam?.cohortId ?? exam?.cohort_id
-          ? { cohortId: String(exam.cohortId ?? exam.cohort_id), semesterId: exam.semesterId ?? exam.semester_id ?? null }
-          : undefined);
+        `Update exam ${exam?.title ? `"${exam.title}" (${id})` : id}${examSlice(exam) ? ` in ${examSlice(exam)!.cohortId}` : ""} — ${changes}. New attempts get the new contract; release/answer changes reach students.`,
+        examSlice(exam));
       return examAdmin(ctx, `/v1/admin/exams/${encodeURIComponent(id)}`, { method: "PATCH", body });
     },
   },
@@ -341,13 +406,9 @@ export const EXAM_TOOLS: ToolDef[] = [
       // attempt with no reopen action. All three park like the
       // content publish/delete tools; convert (a draft clone) is free.
       if (action !== "convert" || args?.approvalId) {
-        let exam: any = null;
-        try {
-          const detail: any = await examAdmin(ctx, `/v1/admin/exams/${id}`);
-          exam = detail?.exam ?? detail ?? null;
-        } catch { /* summary only */ }
+        const exam = await examDetail(ctx, examId);
         const named = exam?.title ? `"${exam.title}" (${examId})` : examId;
-        const cohort = exam?.cohortId ?? exam?.cohort_id;
+        const cohort = examSlice(exam)?.cohortId;
         await requireExamApproval(ctx, "exam_action", args,
           action === "convert"
             ? `Convert exam ${named}${cohort ? ` in ${cohort}` : ""} to a draft clone.`
@@ -356,7 +417,7 @@ export const EXAM_TOOLS: ToolDef[] = [
             : action === "release"
               ? `Release grades for exam ${named}${cohort ? ` in ${cohort}` : ""} to students now (notification + optional email).`
               : `Close exam ${named}${cohort ? ` in ${cohort}` : ""} — no new attempts can start (in-flight attempts finish).`,
-          cohort ? { cohortId: String(cohort), semesterId: exam.semesterId ?? exam.semester_id ?? null } : undefined);
+          examSlice(exam));
       }
       if (action === "delete") return examAdmin(ctx, `/v1/admin/exams/${id}`, { method: "DELETE" });
       return examAdmin(ctx, `/v1/admin/exams/${id}/${action}`, { method: "POST" });
@@ -446,8 +507,15 @@ export const EXAM_TOOLS: ToolDef[] = [
           throw new ToolError("Pass either csv or grades, not both — one of them would be dropped");
         }
         const csvLines = args.csv.trim().split(/\r?\n/).filter(Boolean);
+        const header = (csvLines[0] ?? "").split(",").map((h: string) => h.trim().replace(/^"|"$/g, ""));
+        const attemptCol = header.indexOf("attemptId");
+        const csvAttemptIds = attemptCol >= 0
+          ? csvLines.slice(1).map((l: string) => (l.split(",")[attemptCol] ?? "").trim().replace(/^"|"$/g, ""))
+          : [];
+        const csvSlice = await attemptSlice(ctx, csvAttemptIds);
         await requireExamApproval(ctx, "import_grades", args,
-          `Import graded written answers from CSV (${Math.max(csvLines.length - 1, 0)} row(s)) — scores recompute and affected attempts re-release per exam policy. Rows: ${csvLines.slice(0, 11).map((l: string) => approvalExcerpt(l, 160)).join(" | ")}${csvLines.length > 11 ? ` | … +${csvLines.length - 11} more line(s)` : ""}`);
+          `Import graded written answers from CSV (${Math.max(csvLines.length - 1, 0)} row(s))${csvSlice.titles.length ? ` for exam(s) ${csvSlice.titles.map((t) => `"${t}"`).join(", ")}` : ""} — scores recompute and affected attempts re-release per exam policy. Rows: ${csvLines.slice(0, 11).map((l: string) => approvalExcerpt(l, 160)).join(" | ")}${csvLines.length > 11 ? ` | … +${csvLines.length - 11} more line(s)` : ""}`,
+          csvSlice.target);
         return examAdmin(ctx, "/v1/admin/exams/grading/import", { method: "POST", contentType: "text/csv", bodyText: args.csv });
       }
       const grades = args?.grades;
@@ -455,8 +523,10 @@ export const EXAM_TOOLS: ToolDef[] = [
       const attempts = new Set(grades.map((g: any) => String(g?.attemptId ?? ""))).size;
       const lines = grades.slice(0, 20).map((g: any) =>
         `• attempt ${String(g?.attemptId ?? "?")} question ${String(g?.questionId ?? "?")}: score ${String(g?.score ?? "?")}${g?.feedback ? ` — "${approvalExcerpt(g.feedback, 120)}"` : ""}`);
+      const gradeSlice = await attemptSlice(ctx, grades.map((g: any) => String(g?.attemptId ?? "")));
       await requireExamApproval(ctx, "import_grades", args,
-        `Import ${grades.length} graded written answer(s) across ${attempts} attempt(s) — scores recompute and affected attempts re-release per exam policy:\n${lines.join("\n")}${grades.length > 20 ? `\n… +${grades.length - 20} more` : ""}`);
+        `Import ${grades.length} graded written answer(s) across ${attempts} attempt(s)${gradeSlice.titles.length ? ` for exam(s) ${gradeSlice.titles.map((t) => `"${t}"`).join(", ")}` : ""}${gradeSlice.target?.cohortId ? ` in ${gradeSlice.target.cohortId}` : ""} — scores recompute and affected attempts re-release per exam policy:\n${lines.join("\n")}${grades.length > 20 ? `\n… +${grades.length - 20} more` : ""}`,
+        gradeSlice.target);
       return examAdmin(ctx, "/v1/admin/exams/grading/import", { method: "POST", body: { grades } });
     },
   },
@@ -492,8 +562,16 @@ export const EXAM_TOOLS: ToolDef[] = [
       if (!written || typeof written !== "object" || Array.isArray(written) || Object.keys(written).length === 0) throw new ToolError("written must map at least one question id to a score");
       const lines = Object.entries(written).slice(0, 20).map(([qid, g]: [string, any]) =>
         `• question ${qid}: score ${String(g?.score ?? "?")}${g?.feedback ? ` — "${approvalExcerpt(g.feedback, 120)}"` : ""}`);
+      // Park under the EXAM's slice, not the caller's default
+      // workspace: grading a batch-B attempt from a batch-A default
+      // was decidable by batch-A admins. The detail read is
+      // scope-checked, so an out-of-scope exam parks unnamed and
+      // the route refuses the spend.
+      const exam = await examDetail(ctx, examId);
+      const slice = examSlice(exam);
       await requireExamApproval(ctx, "grade_attempt", args,
-        `Grade attempt ${attemptRaw} on exam ${examId} (${Object.keys(written).length} written answer(s)) — score recomputes and the attempt re-releases per exam policy:\n${lines.join("\n")}${Object.keys(written).length > 20 ? `\n… +${Object.keys(written).length - 20} more` : ""}`);
+        `Grade attempt ${attemptRaw} on exam ${exam?.title ? `"${exam.title}" (${examId})` : examId}${slice ? ` in ${slice.cohortId}` : ""} (${Object.keys(written).length} written answer(s)) — score recomputes and the attempt re-releases per exam policy:\n${lines.join("\n")}${Object.keys(written).length > 20 ? `\n… +${Object.keys(written).length - 20} more` : ""}`,
+        slice);
       return examAdmin(ctx, `/v1/admin/exams/${id}/attempts/${attemptId}/grade`, { method: "POST", body: { written } });
     },
   },
