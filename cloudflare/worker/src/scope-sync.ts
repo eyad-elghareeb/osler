@@ -289,6 +289,37 @@ export async function syncStaffGrant(
 }
 
 /**
+ * The legacy mirror of a global grant, cleared when that grant is
+ * revoked. Revoking the row alone changed nothing the account could
+ * do while `users.role` / `user_scopes` still named the tier:
+ * actorScopeFrom re-adds the global power from the mirror on every
+ * request, so the offboarding revoke was a label. Only the tier the
+ * revoked grant named is cleared — an instance revoke leaves a
+ * content scope the account separately holds, and a content revoke
+ * leaves a legacy admin an admin. A grant-only account has no mirror
+ * and both writes are no-ops.
+ */
+export async function clearLegacyGlobalTier(
+  db: D1Database,
+  input: { userId: string; role: string; nowMs: number },
+): Promise<void> {
+  if (input.role === "instance_admin") {
+    await db
+      .prepare("UPDATE users SET role = 'student', updated_at = ? WHERE id = ? AND role = 'admin'")
+      .bind(input.nowMs, input.userId)
+      .run();
+  } else if (input.role === "content_admin") {
+    await db
+      .prepare("DELETE FROM user_scopes WHERE user_id = ? AND scope = 'content_admin'")
+      .bind(input.userId)
+      .run()
+      .catch((error) => {
+        if (!/no such table:\s*user_scopes\b/i.test(error instanceof Error ? error.message : String(error))) throw error;
+      });
+  }
+}
+
+/**
  * Put a student in a semester: the pointer the seam reads
  * (`users.semester_id`) plus the history row that keeps the semester's
  * content reachable after the pointer later moves. Only a semester that
