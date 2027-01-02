@@ -310,8 +310,8 @@ export function Settings({
                   phone: the mobile top bar carries only logo + search, so
                   an sr-only h1 left Settings as the one screen with no
                   name on it and a 10px uppercase line as its loudest text. */}
-              <h1 className="px-1 text-xl font-bold tracking-tight">{t("settings.title")}</h1>
-              <p className="px-1 pb-3 pt-0.5 text-sm text-muted-foreground">
+              <h1 className="px-1 pb-1 text-xl font-bold tracking-tight">{t("settings.title")}</h1>
+              <p className="px-1 pb-3 text-sm text-muted-foreground">
                 {t("settings.mobileHomeSubtitle")}
               </p>
               <div className="rounded-xl border border-border overflow-hidden bg-card">
