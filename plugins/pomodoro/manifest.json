@@ -1,20 +1,21 @@
 {
   "id": "osler.pomodoro",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "apiVersion": 1,
   "name": {
     "en": "Pomodoro timer",
     "ar": "مؤقّت بومودورو"
   },
   "description": {
-    "en": "A floating focus timer that stays with you while you study. Install it only if you want it; remove it any time.",
-    "ar": "مؤقّت تركيز عائم يفضل معاك وانت بتذاكر. ثبّته بس لو عايزه، وشيله في أي وقت."
+    "en": "A floating focus timer that stays with you while you study. Start it from global search, too. Install it only if you want it; remove it any time.",
+    "ar": "مؤقّت تركيز عائم يفضل معاك وانت بتذاكر. تقدر تبدأه من البحث العام كمان. ثبّته بس لو عايزه، وشيله في أي وقت."
   },
   "author": "Osler",
   "license": "AGPL-3.0",
   "trust": "first-party",
   "permissions": [
     "ui.action",
+    "ui.commandPalette",
     "plugin.settings"
   ],
   "networkDomains": [],
@@ -30,6 +31,20 @@
         "label": {
           "en": "Pomodoro timer",
           "ar": "مؤقّت بومودورو"
+        },
+        "kind": "widget",
+        "target": "pomodoro"
+      },
+      {
+        "id": "osler.pomodoro.command",
+        "slot": "command.palette",
+        "label": {
+          "en": "Start focus timer",
+          "ar": "ابدأ مؤقّت التركيز"
+        },
+        "description": {
+          "en": "Open the floating Pomodoro timer",
+          "ar": "افتح مؤقّت بومودورو العائم"
         },
         "kind": "widget",
         "target": "pomodoro"

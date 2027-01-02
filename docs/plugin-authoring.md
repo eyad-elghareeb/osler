@@ -3,7 +3,8 @@
 Anyone can make an Osler plugin. A plugin is **one declarative
 `manifest.json`** — no code runs in Osler, ever. The host renders your
 pages, search entries, context-menu items, dashboard card, navigation
-page, quiz theme and settings fields with Osler's own UI, per student,
+page, quiz theme, question/flashcard/article/command-palette actions
+and settings fields with Osler's own UI, per student,
 only after that student reviews and consents to your permissions. If you
 need real compute, run your own service and receive signed webhooks.
 
@@ -18,7 +19,7 @@ Arabic summary: [`plugins.ar.md`](plugins.ar.md).
 npm run plugin:init -- my-plugin --id com.example.my-plugin --name "My plugin"
 # one surface only:
 npm run plugin:init -- my-theme --surface quiz-theme
-# surfaces: all | page | search | context-menu | dashboard | navigation | quiz-theme | progress | webhook
+# surfaces: all | page | search | context-menu | dashboard | navigation | quiz-theme | progress | webhook | question | flashcard | article | command-palette
 ```
 
 This writes `plugins/my-plugin/` — one folder per plugin, the same
@@ -86,6 +87,38 @@ each send):
   "kind": "webhook", "target": "plugin.action"
 }]
 ```
+
+**Contextual actions** — one slot + one permission each, max 3 per
+slot, rendered by the host menu with your plugin's name beside every
+label. Link/webhook/progress actions confirm first, naming the
+destination. Context is identifiers only, never content:
+
+```json
+"actions": [
+  {"id": "com.example.my-plugin.question", "slot": "question.actions",
+   "label": {"en": "Send this question", "ar": "ابعت السؤال ده"},
+   "kind": "webhook", "target": "plugin.action"},
+  {"id": "com.example.my-plugin.flashcard", "slot": "flashcard.actions",
+   "label": {"en": "Open my plugin", "ar": "افتح إضافتي"},
+   "kind": "page", "target": "com.example.my-plugin.page"},
+  {"id": "com.example.my-plugin.article", "slot": "lesson.toolbar",
+   "label": {"en": "Open my plugin", "ar": "افتح إضافتي"},
+   "kind": "page", "target": "com.example.my-plugin.page"},
+  {"id": "com.example.my-plugin.command", "slot": "command.palette",
+   "label": {"en": "Open my plugin", "ar": "افتح إضافتي"},
+   "kind": "page", "target": "com.example.my-plugin.page"}
+]
+```
+
+Permissions: `ui.questionActions`, `ui.flashcardActions`,
+`ui.lessonToolbar`, `ui.commandPalette` (plus `ui.action`, and the
+kind's own permission). Question actions appear **only after the
+answer is revealed** (tutor/review) and never in a timed or official
+exam; flashcard actions only after the card is flipped. The webhook
+context is `{questionRef, packUid}`, `{cardId, packUid}`,
+`{articleRef}` (percent-encoded path) or empty for commands — no
+question/card/article text, no selection, no cohort ids. Progress
+actions run only from `question.actions` (or the context menu).
 
 **Dashboard card** (`ui.dashboard`, max 1; opt-in extra — starts hidden,
 the student shows/reorders it in Settings → Dashboard;
@@ -196,8 +229,9 @@ with no consent-relevant difference auto-applies.
 Drop your ZIP into Settings → Plugins on a test account, read the consent
 card as a stranger would, install, then check every surface you declared:
 search for it, right-click, look at the dashboard settings, navigation,
-quiz settings, and the plugin's settings modal (surface toggles live
-there). For webhooks, run `receiver.mjs` behind public HTTPS, add its URL
+quiz settings, reveal a question answer, flip a flashcard, open an
+article, search for your command, and the plugin's settings modal
+(surface toggles live there). For webhooks, run `receiver.mjs` behind public HTTPS, add its URL
 under the plugin's Webhooks, and press **Send test**.
 
 ## What a plugin cannot do
