@@ -1110,7 +1110,7 @@ function UserMenu({
           aria-label={`${t("nav.profile")} (${initials})${unread > 0 ? ` — ${unread} ${t("nav.notifications")}` : ""}`}
           className="relative flex items-center justify-center gap-1.5 h-9 min-w-9 px-2 rounded-md hover:bg-muted/60 transition-colors shrink-0"
         >
-          <div aria-hidden="true" className={cn("rounded-full bg-gradient-to-br from-primary/80 to-primary/40 flex items-center justify-center font-semibold text-primary-foreground", largeAvatar ? "size-9 text-sm" : "size-7 text-xs")}>
+          <div aria-hidden="true" className={cn("rounded-full bg-primary flex items-center justify-center font-semibold text-primary-foreground", largeAvatar ? "size-9 text-sm" : "size-7 text-xs")}>
             {initials}
           </div>
           {unread > 0 && (
