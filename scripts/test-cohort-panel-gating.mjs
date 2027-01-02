@@ -72,9 +72,39 @@ for (const dict of ["src/lib/osler/i18n/en-admin.ts", "src/lib/osler/i18n/ar-adm
   }
 }
 
+// Revoke mirrors mayGrant's rank, not just the slice: a batch_admin
+// offered Revoke on a peer batch_admin row (their own included) only
+// met the Worker's 403 after confirming. Only instance, or a
+// batch_admin revoking a content_admin in their slice, may see it.
+check(
+  panel.includes("const canRevokeGrant = (grant: AdminStaffGrant) =>") &&
+    panel.includes('grant.role === "content_admin"'),
+  "canRevokeGrant must require the content_admin rank below batch_admin",
+);
+check(
+  panel.includes('grant.role === "instance_admin" && !!identity && grant.userId === identity.user.id'),
+  "revoke must hide on the actor's own instance grant (Worker refuses it)",
+);
+check(
+  panel.includes("{canGrant && canRevokeGrant(grant) ? ("),
+  "the revoke control must render only through canRevokeGrant",
+);
+// Repeated visible labels need distinct accessible names: three
+// "Listed" switches (cohort + each semester) are indistinguishable
+// to a screen reader without the subject in the aria-label.
+check(
+  panel.includes("aria-label={`${label} — ${subject}`}") &&
+    (panel.match(/subject=/g) || []).length >= 4,
+  "every FlagSwitch must name its cohort/semester subject",
+);
+check(
+  panel.includes('aria-label={`${t("admin.staff.revoke")} — ${grant.displayName'),
+  "each revoke button must name whose grant it revokes",
+);
+
 if (failures.length) {
   console.error("test:cohort-panel-gating — cohort panel gates drifted:");
   for (const failure of failures) console.error(`  · ${failure}`);
   process.exit(1);
 }
-console.log("OK  - cohort panel controls mirror the Worker slice; revoke is confirmed");
+console.log("OK  - cohort panel controls mirror the Worker slice and revoke rank; revoke is confirmed");
