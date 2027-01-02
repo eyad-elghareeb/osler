@@ -10,6 +10,8 @@
  * were a location. Each check names the surface so a failure says where
  * the slop came back.
  */
+const CLAIM =
+  "source: admin shell/overview/users/table/opt-in sources matched for poster gates, door-card grids, card-per-row lists, row stagger, repeated location signals and More-as-location";
 import { readFileSync } from "node:fs";
 
 const read = (p) => readFileSync(p, "utf8");
