@@ -118,6 +118,18 @@ check(/const \[externalChange, setExternalChange\]/.test(shared), "the draft hoo
 check(/if \(externalChange\) return;\n      if \(saveTimerRef\.current\) clearTimeout/.test(shared), "autosave must not be scheduled while a newer copy waits");
 check(/const flushSave[\s\S]{0,200}if \(externalChangeRef\.current\) return false;/.test(shared), "flushing on the way out must not overwrite it either");
 check(/notesStore\.subscribe\(\(\) => void check\(\)\)/.test(shared), "the hook must notice the stored note changing");
+// Another TAB is the same hazard as another device, and the in-tab change
+// event never reaches it: without the cross-tab ping + cache refresh the
+// first tab's next autosave silently overwrote the second tab's edit
+// (measured in Chromium, QC flows r3 — stored body lost "TAB2-EDIT" with
+// no banner). The watch reads the cache, so the ping alone is not enough;
+// the caches must re-read IndexedDB before subscribers run.
+check(/NOTES_CROSS_TAB_PING_KEY/.test(storage) && /pingNotesCrossTab\(\)/.test(storage),
+  "notes writes must ping other tabs");
+check((storage.match(/window\.addEventListener\("storage", crossTab\)/g) ?? []).length === 2,
+  "both notes and folders subscribers must listen for the cross-tab ping");
+check(/refreshNotesCachesFromIdb/.test(storage) && /mergeItemArraysById\(notesCache \?\? \[\], freshNotes/.test(storage),
+  "the cross-tab handler must refresh the notes cache from IndexedDB (merged, not replaced)");
 check(/conflictOf: mine\.id/.test(shared), "keeping the student's text must mark it as a conflicted copy");
 check(/role="status"/.test(shared) && /notes\.conflict\.loadNewer/.test(shared) && /notes\.conflict\.keepMine/.test(shared), "the editor must offer both choices in a live region");
 for (const surface of ["src/components/osler/notes-panel.tsx", "src/components/osler/notes-studio.tsx"]) {

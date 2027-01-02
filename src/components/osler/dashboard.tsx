@@ -1075,11 +1075,15 @@ export function Dashboard({
                                   aria-pressed={size === s}
                                   onClick={() => setSectionSize(id, s)}
                                   className={cn(
-                                    "flex size-8 items-center justify-center rounded-full text-xs font-semibold uppercase @[200px]:size-9",
+                                    "flex size-8 items-center justify-center rounded-full text-xs font-semibold @[200px]:size-9",
                                     size === s ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted",
                                   )}
                                 >
-                                  {s}
+                                  {/* Literal capitals, not the `uppercase` class:
+                                      Arabic disables text-transform globally
+                                      (globals.css), which left these Latin
+                                      size letters rendering s/m/l in Arabic. */}
+                                  {s.toUpperCase()}
                                 </button>
                               ))}
                             </div>
