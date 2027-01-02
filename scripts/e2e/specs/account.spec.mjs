@@ -148,7 +148,7 @@ export const accountSpec = {
       },
     },
     {
-      name: "article text is selectable on desktop, so Copy can appear",
+      name: "article text is selectable on desktop and phone, so Copy can appear",
       covers: ["/library"],
       route: "/library",
       async run({ page }) {
@@ -159,44 +159,55 @@ export const accountSpec = {
         // item, and the selection-gated Translate item unreachable
         // (measured in Chromium, QC flows r4 — computed user-select was
         // `none` on every article paragraph and a programmatic selection
-        // came back empty). Select a real paragraph and open the menu.
+        // came back empty). The phone reader rides a draggable
+        // NavigationStack subpage instead, which stamped the same `none`
+        // down to every paragraph at 412px (review r5). Select a real
+        // paragraph and open the menu at both widths.
         const ARTICLE = "cardiology/ischemic-syndrome/acute-coronary-syndrome.md";
-        await page.goto(`${BASE}/library/?article=${encodeURIComponent(ARTICLE)}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-        await page.locator("h1").first().waitFor({ timeout: 60_000 });
-        const probe = await page.evaluate(() => {
-          const el = [...document.querySelectorAll("main p")]
-            .filter((e) => e.textContent.trim().length > 80)[0];
-          if (!el) return { found: false };
-          const range = document.createRange();
-          range.selectNodeContents(el);
-          const sel = window.getSelection();
-          sel.removeAllRanges();
-          sel.addRange(range);
-          const rect = el.getBoundingClientRect();
-          el.dispatchEvent(new MouseEvent("contextmenu", {
-            bubbles: true, cancelable: true,
-            clientX: rect.left + 80, clientY: rect.top + 10, button: 2,
-          }));
-          return {
-            found: true,
-            userSelect: getComputedStyle(el).userSelect,
-            selected: sel.toString().trim().length,
-          };
-        });
-        if (!probe.found) throw new Error("the article rendered no paragraph to select");
-        if (probe.userSelect === "none" || probe.selected === 0) {
-          throw new Error(
-            `article text is unselectable on desktop (user-select=${probe.userSelect}, selected=${probe.selected} chars): ` +
-              "the swipe-back drag is still armed over the open article",
-          );
+        const legs = [];
+        for (const size of [{ width: 1280, height: 900 }, { width: 412, height: 844 }]) {
+          await page.setViewportSize(size);
+          await page.goto(`${BASE}/library/?article=${encodeURIComponent(ARTICLE)}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+          await page.locator("h1").first().waitFor({ timeout: 60_000 });
+          await page.waitForTimeout(1500);
+          const probe = await page.evaluate(() => {
+            const el = [...document.querySelectorAll("main p")]
+              .filter((e) => e.textContent.trim().length > 80)[0];
+            if (!el) return { found: false };
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+            const rect = el.getBoundingClientRect();
+            el.dispatchEvent(new MouseEvent("contextmenu", {
+              bubbles: true, cancelable: true,
+              clientX: rect.left + 80, clientY: rect.top + 10, button: 2,
+            }));
+            return {
+              found: true,
+              userSelect: getComputedStyle(el).userSelect,
+              selected: sel.toString().trim().length,
+            };
+          });
+          if (!probe.found) throw new Error(`the article rendered no paragraph to select at ${size.width}px`);
+          if (probe.userSelect === "none" || probe.selected === 0) {
+            throw new Error(
+              `article text is unselectable at ${size.width}px (user-select=${probe.userSelect}, selected=${probe.selected} chars): ` +
+                "a swipe-back drag is still stamping user-select: none over the open article",
+            );
+          }
+          await page.waitForTimeout(600);
+          const menu = await text(page);
+          // "Copy link" alone is the unselectable menu; the selection
+          // item is a bare "Copy" beside it.
+          if (!/\bcopy\b(?!\s+link\b)/i.test(menu)) {
+            throw new Error(`a selection exists at ${size.width}px but the context menu offers no Copy: ${menu.slice(-240)}`);
+          }
+          await page.keyboard.press("Escape");
+          legs.push(`${size.width}px selected ${probe.selected} chars (user-select=${probe.userSelect})`);
         }
-        await page.waitForTimeout(600);
-        const menu = await text(page);
-        if (!/\bcopy\b/i.test(menu)) {
-          throw new Error(`a selection exists but the context menu offers no Copy: ${menu.slice(-240)}`);
-        }
-        await page.keyboard.press("Escape");
-        return `selected ${probe.selected} chars (user-select=${probe.userSelect}), Copy offered`;
+        return `${legs.join(", ")}, Copy offered at both`;
       },
     },
     {

@@ -1709,6 +1709,21 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   -webkit-touch-callout: default;
 }
 
+/* Library article text stays selectable under a swipe-back layer. On
+ * phones the reader rides a draggable NavigationStack subpage (and the
+ * article modal a drag-dismiss sheet), and framer-motion stamps
+ * `user-select: none` inline on that layer — computed `none` all the way
+ * down to every paragraph, so a selection came back empty and the
+ * context menu offered Copy link but never Copy (measured at 412px,
+ * review r5; the desktop root was disarmed in QC flows r4, the mobile
+ * stack layer was not). Naming the article container restores selection
+ * without giving up swipe-back. The paid no-select policy still wins:
+ * it sets `data-osler-no-select` on <html> and blocks selectstart. */
+html:not([data-osler-no-select]) .library-article {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 /* Disable the iOS tap-highlight on interactive chrome — it makes the UI
  * feel "web-appy" rather than native. */
 .osler-tap-none {
