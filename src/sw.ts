@@ -952,9 +952,16 @@ self.addEventListener("message", (event: ExtendableMessageEvent) => {
     case "GET_SW_BUILD":
       source?.postMessage({ type: "SW_BUILD", buildId: __OSLER_SW_BUILD_ID__ });
       break;
-    case "PRECACHE_APP_SHELL":
-      event.waitUntil(precacheAppShell(source, data.urls));
+    case "PRECACHE_APP_SHELL": {
+      // Serialize sweeps across tabs: every open tab posts one on load, and
+      // unbounded they fetched the same shells concurrently (tabs x 6
+      // workers, duplicate cache puts). Queued behind the running sweep,
+      // the next one mostly finds immutable chunks already cached.
+      const runSweep = () => precacheAppShell(source, data.urls, data.sweepId);
+      appShellSweepChain = appShellSweepChain.then(runSweep, runSweep);
+      event.waitUntil(appShellSweepChain);
       break;
+    }
     case "PRECACHE_CONTENT":
       event.waitUntil(precacheContent(source, data.packId, data.urls));
       break;
@@ -965,7 +972,7 @@ self.addEventListener("message", (event: ExtendableMessageEvent) => {
       event.waitUntil(removeContent(source, data.packId, data.urls));
       break;
     case "CLEAR_CONTENT_CACHE":
-      event.waitUntil(clearContentCache(source));
+      event.waitUntil(clearContentCache());
       break;
     case "GET_CONTENT_CACHE_STATS":
       event.waitUntil(reportCacheStats(source));
@@ -997,8 +1004,22 @@ function isPrecacheAllowed(rawUrl: string): boolean {
   }
 }
 
-async function precacheAppShell(client: Client | null, urls: string[]) {
-  if (!Array.isArray(urls) || urls.length === 0) return;
+let appShellSweepChain: Promise<void> = Promise.resolve();
+
+async function precacheAppShell(client: Client | null, urls: string[], sweepId?: unknown) {
+  if (!Array.isArray(urls) || urls.length === 0) {
+    // Still ack: a silent return leaves the page waiting on a sweep that
+    // will never report, and its anti-stampede gate closed behind it.
+    client?.postMessage({
+      type: "APP_SHELL_PRECACHED",
+      count: 0,
+      failed: 1,
+      skipped: 0,
+      total: 0,
+      ...(typeof sweepId === "string" ? { sweepId } : {}),
+    });
+    return;
+  }
 
   const staticCache = await caches.open(STATIC_CACHE);
   const pageCache = await caches.open(PAGE_CACHE);
@@ -1012,6 +1033,12 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
   // failures.
   let ok = 0;
   let failed = 0;
+  // Deliberately not stored is not a failure: the content-version stamp and
+  // a paid instance's reader-filtered manifests answer `no-store` on
+  // purpose, so counting them as failures made a clean ack impossible and
+  // readiness could never flip. `skipped` keeps them visible in the ack
+  // without letting a policy refusal veto an otherwise complete sweep.
+  let skipped = 0;
   let cursor = 0;
   const warmOne = async (rawUrl: string): Promise<void> => {
     try {
@@ -1056,13 +1083,18 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
       const immutable = p.startsWith("/_next/static/");
       if (immutable) {
         const existing = await targetCache.match(u.href);
-        if (existing) {
+        if (existing && existing.ok && !isNeverStore(existing)) {
           ok++;
           return;
         }
+        // A poisoned entry from an older worker is not readiness: drop it
+        // and fall through to the fetch.
+        if (existing) await targetCache.delete(u.href).catch(() => undefined);
       }
       const res = await fetchWithTimeout(u.href, CONTENT_TIMEOUT_MS, immutable ? "default" : "no-store");
-      if (res.ok && !isUnusableForCache(res) && !isNeverStore(res)) {
+      if (res.ok && isNeverStore(res)) {
+        skipped++;
+      } else if (res.ok && !isUnusableForCache(res)) {
         // Same keyspace rule as the fetch handler: flight payloads are keyed
         // by canonical pathname + `__rsc` marker (query-independent, see
         // rscKey), route shells by canonical pathname, everything else
@@ -1085,8 +1117,19 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
   });
   await Promise.all(workers);
 
-  client?.postMessage({ type: "APP_SHELL_PRECACHED", count: ok, failed, total: urls.length });
-  // New shells proven — retire superseded generations now.
+  client?.postMessage({
+    type: "APP_SHELL_PRECACHED",
+    count: ok,
+    failed,
+    skipped,
+    total: urls.length,
+    // Echoed so the page can tell this sweep's ack from an earlier sweep's:
+    // without it, a stale clean ack could complete a newer sweep (or a
+    // stale failed ack consume the newer sweep's listener).
+    ...(typeof sweepId === "string" ? { sweepId } : {}),
+  });
+  // Retire superseded generations; cleanupOldPageCaches re-verifies that
+  // the current generation holds every shell before deleting anything.
   await cleanupOldPageCaches();
 }
 
@@ -1120,36 +1163,52 @@ function withRegistryLock<T>(fn: () => Promise<T>): Promise<T> {
 
 async function setPackRegistered(packId: string, registered: boolean): Promise<void> {
   return withRegistryLock(async () => {
-  const ids = await readPackRegistry();
-  const has = ids.includes(packId);
-  if (registered === has) return;
-  const next = registered ? [...ids, packId] : ids.filter((id) => id !== packId);
-  const cache = await caches.open(REGISTRY_CACHE);
-  await cache.put(
-    PACK_REGISTRY_KEY,
-    new Response(JSON.stringify(next), { headers: { "Content-Type": "application/json" } })
-  );
+    const ids = await readPackRegistry();
+    const has = ids.includes(packId);
+    if (registered === has) return;
+    const next = registered ? [...ids, packId] : ids.filter((id) => id !== packId);
+    const cache = await caches.open(REGISTRY_CACHE);
+    await cache.put(
+      PACK_REGISTRY_KEY,
+      new Response(JSON.stringify(next), { headers: { "Content-Type": "application/json" } })
+    );
   });
 }
 
+// Bumped by every clear. A pack download that started before the clear
+// captures the old generation and must not repopulate the cache (or the
+// registry) after the clear acked: the student explicitly deleted those
+// bytes, and a queued bulk download quietly putting them back makes the
+// clear a lie. Downloads started after the clear capture the new
+// generation and proceed normally.
+let contentCacheGeneration = 0;
+
 /** Clear explicit + runtime content caches and the pack registry, then ack.
  *  The page used to assume completion after a fixed 800ms and the registry
- *  was never cleared, so the pack count stayed stale after a clear. */
-async function clearContentCache(client: Client | null): Promise<void> {
-  await Promise.all([
-    caches.delete(CONTENT_CACHE),
-    caches.delete(CONTENT_RUNTIME_CACHE),
-  ]);
-  await caches.open(CONTENT_CACHE);
-  await withRegistryLock(async () => {
-    const cache = await caches.open(REGISTRY_CACHE);
-    await cache.delete(PACK_REGISTRY_KEY);
-  });
+ *  was never cleared, so the pack count stayed stale after a clear. The ack
+ *  is sent even when a delete fails (`ok: false`): the page re-reads stats
+ *  and statuses on ack, so it shows what actually remains instead of
+ *  assuming success on a timeout. */
+async function clearContentCache(): Promise<void> {
+  contentCacheGeneration++;
+  let ok = true;
+  try {
+    await Promise.all([
+      caches.delete(CONTENT_CACHE),
+      caches.delete(CONTENT_RUNTIME_CACHE),
+    ]);
+    await caches.open(CONTENT_CACHE);
+    await withRegistryLock(async () => {
+      const cache = await caches.open(REGISTRY_CACHE);
+      await cache.delete(PACK_REGISTRY_KEY);
+    });
+  } catch {
+    ok = false;
+  }
   const allClients = await self.clients.matchAll();
   for (const c of allClients) {
-    c.postMessage({ type: "CONTENT_CACHE_CLEARED" });
+    c.postMessage({ type: "CONTENT_CACHE_CLEARED", ok });
   }
-  void client;
 }
 
 /** Pathnames currently held in a cache. Publishes re-stamp `?v=`, which
@@ -1175,16 +1234,35 @@ async function cachedPathnames(cache: Cache): Promise<Set<string>> {
 // rest queue here in the worker, where the registry lock above also lives.
 let packDownloadsActive = 0;
 const packDownloadQueue: Array<() => void> = [];
-async function withPackDownloadSlot<T>(fn: () => Promise<T>): Promise<T> {
-  if (packDownloadsActive >= 3) {
-    await new Promise<void>((resolve) => packDownloadQueue.push(resolve));
+async function withPackDownloadSlot<T>(
+  fn: () => Promise<T>,
+  onQueued?: () => void
+): Promise<T> {
+  if (packDownloadsActive >= 3 || packDownloadQueue.length > 0) {
+    // Queued packs send no progress until a slot frees, and the page's
+    // silence watchdog (60s) would mark a pack queued behind three large
+    // downloads as failed while it is still waiting its turn — inviting a
+    // retry that queues a duplicate of the same pack. `onQueued` beats
+    // immediately and then periodically until the slot is handed over.
+    onQueued?.();
+    const heartbeat = onQueued ? setInterval(onQueued, 20000) : null;
+    try {
+      await new Promise<void>((resolve) => packDownloadQueue.push(resolve));
+    } finally {
+      if (heartbeat !== null) clearInterval(heartbeat);
+    }
+    // The slot was handed over directly (the finisher kept the active
+    // count), so there is nothing to increment here. Decrement-then-wake
+    // would let a new arrival jump the queue and briefly run four packs.
+  } else {
+    packDownloadsActive++;
   }
-  packDownloadsActive++;
   try {
     return await fn();
   } finally {
-    packDownloadsActive--;
-    packDownloadQueue.shift()?.();
+    const next = packDownloadQueue.shift();
+    if (next) next();
+    else packDownloadsActive--;
   }
 }
 
@@ -1193,13 +1271,18 @@ async function precacheContent(
   packId: string,
   urls: string[]
 ) {
-  return withPackDownloadSlot(() => precacheContentInner(client, packId, urls));
+  const generation = contentCacheGeneration;
+  return withPackDownloadSlot(
+    () => precacheContentInner(client, packId, urls, generation),
+    () => client?.postMessage({ type: "PRECACHE_PROGRESS", packId, done: 0, total: urls.length })
+  );
 }
 
 async function precacheContentInner(
   client: Client | null,
   packId: string,
-  urls: string[]
+  urls: string[],
+  generation: number
 ) {
   const cache = await caches.open(CONTENT_CACHE);
   // Snapshot once: calling cache.keys() inside the file loop made a pack with
@@ -1221,6 +1304,13 @@ async function precacheContentInner(
   const results: { url: string; ok: boolean; status?: number; error?: string }[] = [];
 
   for (const url of urls) {
+    if (generation !== contentCacheGeneration) {
+      // Cleared while this pack was queued or downloading: stop, store
+      // nothing more, and report the remainder as not downloaded.
+      results.push({ url, ok: false, error: "Content cache cleared during download" });
+      done++;
+      continue;
+    }
     if (!isPrecacheAllowed(url)) {
       results.push({ url, ok: false, error: "URL not allowed for precache" });
       done++;
@@ -1263,6 +1353,10 @@ async function precacheContentInner(
         // past the entitlement check, so the pack does not register as
         // downloaded and every read goes back through the gate.
         results.push({ url, ok: false, status: res.status });
+      } else if (generation !== contentCacheGeneration) {
+        // The clear landed while this file was in flight: its bytes must
+        // not be written back into the cache the student just emptied.
+        results.push({ url, ok: false, error: "Content cache cleared during download" });
       } else {
         await Promise.all(superseded.map((key) => cache.delete(key)));
         cachedByPath.delete(u.pathname);
@@ -1280,8 +1374,13 @@ async function precacheContentInner(
   }
 
   const allOk = results.length > 0 && results.every((r) => r.ok);
-  // Only a fully-downloaded pack counts as "available offline".
-  await setPackRegistered(packId, allOk);
+  // Only a fully-downloaded pack counts as "available offline". A pack the
+  // clear interrupted touches no registry entry at all: the registry was
+  // emptied by the clear, and a post-clear re-download of the same pack may
+  // already have registered itself.
+  if (generation === contentCacheGeneration) {
+    await setPackRegistered(packId, allOk);
+  }
   const allClients = await self.clients.matchAll();
   for (const c of allClients) {
     c.postMessage({
@@ -1377,7 +1476,14 @@ async function reportCacheStats(client: Client | null) {
         const res = await cache.match(req);
         if (!res) continue;
         const declared = Number(res.headers.get("content-length"));
-        size += Number.isFinite(declared) && declared > 0 ? declared : (await res.blob()).size;
+        // A stored content-length beside a content-encoding is the
+        // compressed wire size, not the decoded body the cache holds
+        // (older WebKit entries kept both headers): only trust the
+        // declared length when nothing was encoded.
+        size +=
+          Number.isFinite(declared) && declared > 0 && !res.headers.has("content-encoding")
+            ? declared
+            : (await res.blob()).size;
       } catch {
         // ignore
       }

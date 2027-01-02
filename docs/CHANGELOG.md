@@ -14,12 +14,16 @@ the URL list to the service worker, and the worker's ack reported the
 number of URLs requested rather than the number that landed — so
 "precached" could be true over an empty cache. The sweep now fetches with
 bounded concurrency and a per-URL timeout, the ack carries the worker's
-own ok/failed counts, and completion only flips on a clean sweep. Data
+own ok/failed counts, and completion only flips on a clean sweep (URLs
+the origin marks never-store, like the content-version stamp, count as
+skipped rather than failed, or no sweep could ever be clean). Data
 Saver now also skips content manifests, as the precache header always
 promised. Bulk pack downloads run three at a time in the worker instead
 of every leaf at once, pack-registry updates are serialized so concurrent
-completions cannot lose a registration, cache clearing waits for the
-worker's acknowledgement (and clears the registry), and cache-size
+completions cannot lose a registration, queued packs heartbeat so the
+download watchdog does not fail them while they wait, cache clearing
+waits for the worker's acknowledgement (clears the registry, and stops
+pre-clear downloads from repopulating the cache), and cache-size
 reporting sizes entries in bounded parallel so a large library no longer
 outlives the Settings stats window.
 

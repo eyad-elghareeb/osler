@@ -123,6 +123,11 @@ ok(urls.includes("/osler-content/content-version.json"), "the content version is
 ok(urls.some((u) => u.startsWith("/_next/static/")), "the chunks the shells reference are warmed");
 ok(fetched.length >= 13, "every app route shell was fetched to discover its chunks");
 
+// Anti-stampede: while this sweep's ack is outstanding, another mount point
+// asking for precaching must not post a second full sweep.
+await startBackgroundPrecaching();
+eq(posted.filter((m) => m.type === "PRECACHE_APP_SHELL").length, 1, "no second sweep while an ack is outstanding");
+
 // PAGES_WARMED must wait for the worker's ack: sending it early let a fallback
 // retire the last populated cache generation.
 eq(posted.filter((m) => m.type === "PAGES_WARMED"), [], "PAGES_WARMED is not sent before the ack");
@@ -137,11 +142,27 @@ eq(posted.filter((m) => m.type === "PAGES_WARMED").length, 1, "a failed ack stil
 eq(isSitePrecached(), false, "but the session does not read as precached");
 eq(seen, [], "and the completion listener is not told");
 
+// Anti-stampede: a failed ack cools down non-force retries instead of
+// refetching the whole URL list on the next mount.
+posted.length = 0;
+await startBackgroundPrecaching();
+eq(posted, [], "a non-force retry right after a failed ack is cooled down");
+
 // The next sweep can complete: force one and ack it clean.
 posted.length = 0;
 await startBackgroundPrecaching({ force: true });
 ok(posted.some((m) => m.type === "PRECACHE_APP_SHELL"), "a forced sweep runs after a failed ack");
-fireSw("message", { type: "APP_SHELL_PRECACHED", count: 5, failed: 0, total: 5 });
+const sweepMessage = posted.find((m) => m.type === "PRECACHE_APP_SHELL");
+ok(typeof sweepMessage.sweepId === "string", "the sweep carries an id for its ack");
+// A stale ack from an earlier sweep must neither complete this one nor
+// consume its listener (the stacked-listener race).
+fireSw("message", { type: "APP_SHELL_PRECACHED", count: 5, failed: 0, total: 5, sweepId: "sweep-stale" });
+eq(posted.filter((m) => m.type === "PAGES_WARMED").length, 0, "a stale sweep ack is ignored");
+eq(isSitePrecached(), false, "and does not complete the current sweep");
+// Skipped (deliberately never stored, e.g. the no-store content-version
+// stamp) does not veto a clean sweep: it can never land, so requiring it
+// would make readiness unreachable.
+fireSw("message", { type: "APP_SHELL_PRECACHED", count: 4, failed: 0, skipped: 1, total: 5, sweepId: sweepMessage.sweepId });
 eq(posted.filter((m) => m.type === "PAGES_WARMED").length, 1, "the clean ack triggers PAGES_WARMED");
 eq(isSitePrecached(), true, "and the session reads as precached");
 eq(seen, [true], "the completion listener is told");
@@ -169,6 +190,16 @@ ok(posted.some((m) => m.type === "PRECACHE_APP_SHELL"), "one failing route shell
 ok(posted[0].urls.includes("/settings/"), "and its shell is still warmed");
 
 unsubscribe();
+
+// --- worker-side semantics (source pins; no SW harness exists) ------------
+// The ack must distinguish deliberately-never-stored from failed, or the
+// no-store content-version stamp makes a clean sweep impossible.
+const swSource = readFileSync("src/sw.ts", "utf-8");
+ok(swSource.includes("skipped++"), "worker counts never-store answers as skipped, not failed");
+ok(swSource.includes("appShellSweepChain"), "worker serializes app-shell sweeps across tabs");
+ok(swSource.includes("contentCacheGeneration"), "clear bumps a generation pre-clear downloads cannot repopulate past");
+ok(swSource.includes("setInterval(onQueued, 20000)"), "queued pack downloads heartbeat against the silence watchdog");
+ok(swSource.includes('type: "CONTENT_CACHE_CLEARED", ok'), "clear always acks, with its outcome");
 
 if (failures.length) {
   console.error(`test:precache - ${failures.length} failure(s)`);
