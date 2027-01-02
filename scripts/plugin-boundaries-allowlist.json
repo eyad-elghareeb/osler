@@ -2472,6 +2472,12 @@
   "category": "host-test"
  },
  {
+  "path": "scripts/test-export-csv.mjs",
+  "plugin": "anki",
+  "max": 10,
+  "category": "host-test"
+ },
+ {
   "path": "scripts/test-load-error-states.mjs",
   "plugin": "study-tracker",
   "max": 6,

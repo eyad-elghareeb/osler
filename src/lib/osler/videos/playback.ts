@@ -50,3 +50,30 @@ export function fmtTime(s: number): string {
   return `${m}:${sec < 10 ? "0" : ""}${sec}`;
 }
 
+
+/** A YouTube video id as authored content may carry it: the id alphabet
+ *  only. Anything else (slashes, `?`, `#`, whitespace, controls) is not
+ *  an id — interpolated into a thumbnail/embed URL it would reshape the
+ *  path or query of a third-party origin. The worker's content
+ *  validation enforces the same shape at publish; this is the read-side
+ *  twin for packs published before it did. */
+export function isYouTubeVideoId(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{8,32}$/.test(value);
+}
+
+/** A direct-file stream URL the player may load: an absolute http(s) URL
+ *  with a host. A prefix check (`startsWith("http")`) also admits
+ *  `http:…`, `httpx://…` and control-character smuggling, none of which
+ *  is a stream address; parse it and judge the parsed shape. Returns the
+ *  URL as authored (signed query strings must survive verbatim), or
+ *  null. */
+export function safeVideoStreamUrl(value: unknown): string | null {
+  if (typeof value !== "string" || !/^https?:\/\//i.test(value) || value !== value.trim()) return null;
+  try {
+    const url = new URL(value);
+    if ((url.protocol !== "http:" && url.protocol !== "https:") || !url.hostname) return null;
+    return value;
+  } catch {
+    return null;
+  }
+}

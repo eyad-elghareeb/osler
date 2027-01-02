@@ -41,7 +41,7 @@ runNpx(
   ],
 );
 
-const { folderChain, folderIndex, descendantFolderIds, folderPathLabel, folderPathLabels } = createRequire(import.meta.url)(`../${OUT}`);
+const { folderChain, folderIndex, descendantFolderIds, folderPathLabel, folderPathLabels, zipSegment } = createRequire(import.meta.url)(`../${OUT}`);
 
 const failures = [];
 const eq = (actual, expected, label) => {
@@ -117,6 +117,13 @@ else {
   eq(out.aKids, [], "a cycle member is nobody's child, so the renderer cannot recurse");
   eq(out.bKids, [], "and neither is the other one");
 }
+
+// Zip entry segments: dot-only names are path instructions, not names.
+eq(zipSegment("..", "folder"), "folder", "dot-dot folder cannot walk out of the zip");
+eq(zipSegment(".", "folder"), "folder", "single dot folder falls back");
+eq(zipSegment("... ", "folder"), "folder", "trailing dots/spaces fall back");
+eq(zipSegment("Anatomy 101", "folder"), "Anatomy-101", "ordinary folder name survives");
+eq(zipSegment("a/b\\c", "folder"), "abc", "separators stripped from a segment");
 
 if (failures.length) {
   console.error(`test:notes-folders FAILED (${failures.length})`);

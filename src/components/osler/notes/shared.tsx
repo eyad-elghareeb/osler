@@ -179,10 +179,15 @@ export function descendantFolderIds(folders: NoteFolderRecord[], id: string): Se
   return out;
 }
 
-/** Sanitize one zip path segment (folder or file base name). */
-function zipSegment(name: string, fallback: string): string {
-  const base = name.trim().replace(/[\\/:*?"<>|]+/g, "").replace(/\s+/g, "-").slice(0, 80).replace(/^-+|-+$/g, "");
-  return base || fallback;
+/** Sanitize one zip path segment (folder or file base name). Exported for
+ *  the folder test: a segment that is only dots ("." / "..") is a path
+ *  instruction, not a name — joined into the entry path it would walk
+ *  out of the extraction folder (zip slip) in extractors that honour it,
+ *  and a trailing dot/space is silently mangled by Windows. */
+export function zipSegment(name: string, fallback: string): string {
+  const base = name.trim().replace(/[\\/:*?"<>|]+/g, "").replace(/\s+/g, "-").slice(0, 80)
+    .replace(/^-+|-+$/g, "").replace(/[. ]+$/g, "");
+  return base && base !== "." && base !== ".." ? base : fallback;
 }
 
 /** Export notes as a `.zip` of markdown files, mirroring the folder tree

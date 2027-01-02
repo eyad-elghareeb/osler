@@ -24,8 +24,21 @@ runNpx([
   "--log-level=error",
 ]);
 
+runNpx([
+  "esbuild",
+  "plugins/anki/src/text-export.ts",
+  "--bundle",
+  "--platform=node",
+  "--format=cjs",
+  "--alias:@=./src",
+  "--alias:@plugins=./plugins",
+  "--outfile=out/.anki-text-export.cjs",
+  "--log-level=error",
+]);
+
 const requireBundle = createRequire(import.meta.url);
 const { csvCell } = requireBundle("../out/.export-csv.cjs");
+const { ankiDeckName } = requireBundle("../out/.anki-text-export.cjs");
 
 const failures = [];
 const eq = (actual, expected, label) => {
@@ -49,6 +62,15 @@ eq(csvCell("-5 mmHg"), "'-5 mmHg", "leading minus is text, not a formula (apostr
 eq(csvCell("What is 2+2?"), "What is 2+2?", "plain stem untouched");
 eq(csvCell('a,"b"'), '"a,""b"""', "comma/quote quoting");
 eq(csvCell(""), "", "empty cell");
+
+// The Anki TSV #deck: directive is one line of a line-structured file and
+// the deck title is authored content: a newline in it must not end the
+// directive and pose as further directives or card rows.
+eq(ankiDeckName("Anatomy"), "Anatomy", "ordinary deck title survives");
+eq(ankiDeckName("Anatomy\n#notetype:Basic"), "Anatomy #notetype:Basic", "newline cannot inject a directive");
+eq(ankiDeckName("A\r\nB\tC"), "A B C", "CR/LF/tab collapse to one line");
+eq(ankiDeckName("A::B"), "A-B", "deck separator stays out of the name");
+eq(ankiDeckName("\n\n"), "Osler", "blank title falls back");
 
 if (failures.length) {
   console.error(`test:export-csv FAILED (${failures.length})`);

@@ -18,6 +18,7 @@ import type {
   ContentTreeNode,
   VideoResource,
 } from "./types";
+import { isYouTubeVideoId, safeVideoStreamUrl } from "./videos/playback";
 
 function videoFileUrl(relativePath: string): string {
   return contentFileUrl("videos", relativePath);
@@ -224,7 +225,7 @@ export function formatDuration(seconds: number | undefined): string {
  */
 export function resolveThumbnail(video: Pick<VideoResource, "thumbnail" | "source">): string {
   if (video.thumbnail) return video.thumbnail;
-  if (video.source?.type === "youtube" && video.source.id) {
+  if (video.source?.type === "youtube" && isYouTubeVideoId(video.source.id)) {
     // hqdefault is always available; standard 480x360 thumbnail
     return `https://i.ytimg.com/vi/${video.source.id}/hqdefault.jpg`;
   }
@@ -233,7 +234,7 @@ export function resolveThumbnail(video: Pick<VideoResource, "thumbnail" | "sourc
 
 /** Helper: detect if a video source is a YouTube video. */
 export function isYouTube(video: VideoResource): boolean {
-  return video.source?.type === "youtube" && Boolean(video.source.id);
+  return video.source?.type === "youtube" && isYouTubeVideoId(video.source.id);
 }
 
 /**
@@ -252,7 +253,7 @@ export function resolveVideoUrl(video: VideoResource, nodePath?: string): string
   const src = video.source;
   if (!src) return null;
   if (src.type === "youtube") return null;
-  if (src.type === "mp4" || src.type === "hls") return src.url ?? null;
+  if (src.type === "mp4" || src.type === "hls") return safeVideoStreamUrl(src.url);
   if (src.type === "r2") {
     if (!src.key || src.key.includes("..") || src.key.startsWith("/") || src.key.includes("\\")) return null;
     const clean = src.key.replace(/^\/+/, "");

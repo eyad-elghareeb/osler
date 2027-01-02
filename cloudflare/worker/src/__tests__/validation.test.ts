@@ -209,4 +209,14 @@ describe("validateContent", () => {
     };
     expect(validateContent("mixed", good)).toEqual([]);
   });
+  it("validates video source shapes, not prefixes", () => {
+    const video = (source: any) => ({ videos: [{ id: "v1", title: "Lecture", source }] });
+    expect(validateContent("video", video({ type: "youtube", id: "dQw4w9WgXcQ" }))).toEqual([]);
+    expect(validateContent("video", video({ type: "youtube", id: "../../etc/pass" })).length).toBeGreaterThan(0);
+    expect(validateContent("video", video({ type: "youtube", id: "abc?autoplay=0" })).length).toBeGreaterThan(0);
+    expect(validateContent("video", video({ type: "mp4", url: "https://cdn.example.com/a.mp4?sig=1" }))).toEqual([]);
+    expect(validateContent("video", video({ type: "mp4", url: "httpx://cdn.example.com/a.mp4" })).length).toBeGreaterThan(0);
+    expect(validateContent("video", video({ type: "hls", url: "http:evil" })).length).toBeGreaterThan(0);
+    expect(validateContent("video", video({ type: "mp4", url: " https://cdn.example.com/a.mp4" })).length).toBeGreaterThan(0);
+  });
 });

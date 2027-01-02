@@ -61,6 +61,17 @@ eq(m.fmtTime(9.9), "0:09", "seconds are padded");
 eq(m.fmtTime(65), "1:05", "minutes and padded seconds");
 eq(m.fmtTime(3600), "60:00", "past an hour the minutes keep counting");
 
+// Authored source shapes: id alphabet only, stream URL parsed not prefixed.
+eq(m.isYouTubeVideoId("dQw4w9WgXcQ"), true, "ordinary youtube id");
+eq(m.isYouTubeVideoId("../../etc/pass"), false, "path-shaped id refused");
+eq(m.isYouTubeVideoId("abc?autoplay=0"), false, "query-shaped id refused");
+eq(m.isYouTubeVideoId("short"), false, "short id refused");
+eq(m.safeVideoStreamUrl("https://cdn.example.com/a.mp4?sig=1"), "https://cdn.example.com/a.mp4?sig=1", "signed stream url survives verbatim");
+eq(m.safeVideoStreamUrl("httpx://cdn.example.com/a.mp4"), null, "httpx prefix refused");
+eq(m.safeVideoStreamUrl("http:evil"), null, "hostless http refused");
+eq(m.safeVideoStreamUrl(" https://cdn.example.com/a.mp4"), null, "whitespace-smuggled url refused");
+eq(m.safeVideoStreamUrl("javascript:alert(1)"), null, "javascript scheme refused");
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} playback problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);
