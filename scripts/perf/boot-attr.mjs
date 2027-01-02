@@ -1,10 +1,11 @@
 /** LoAF attribution for the worst boot tasks on a route: src + entry point names. */
 import { chromium } from "playwright-core";
+import { failNoChrome, resolveChrome } from "../e2e/lib/chrome.mjs";
 
 const BASE = "http://localhost:3001";
 const ROUTE = process.argv[2] || "/library/";
 
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await chromium.launch({ executablePath: resolveChrome() ?? failNoChrome("perf-boot-attr"), headless: true });
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const page = await ctx.newPage();
 const cdp = await ctx.newCDPSession(page);

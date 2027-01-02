@@ -19,6 +19,7 @@
  */
 import { spawn } from "node:child_process";
 import { chromium } from "playwright-core";
+import { failNoChrome, resolveChrome } from "./e2e/lib/chrome.mjs";
 
 const PORT = Number(process.env.NAV_TEST_PORT || 3211);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -86,7 +87,7 @@ try {
     process.exit(1);
   }
 
-  const browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox"] });
+  const browser = await chromium.launch({ executablePath: resolveChrome() ?? failNoChrome("admin-assistant-nav"), args: ["--no-sandbox"] });
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 
   await context.addInitScript((saved) => {
