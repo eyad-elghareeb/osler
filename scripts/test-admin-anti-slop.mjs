@@ -50,6 +50,27 @@ check(shell.includes("const moreActive = moreOpen;"),
 check(!shell.includes("bg-gradient-to-br from-primary/80"),
   "admin-shell: account avatar stays a solid token, not a decorative gradient");
 
+// Round 2 (main surfaces): decorative gradients became solid tokens.
+// The only gradients left in src/components/osler are functional scrims —
+// the support-ticket scroll fade and the video-thumbnail legibility
+// scrim — so any other file regaining one is the slop coming back.
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+const GRADIENT_ALLOWLIST = new Set([
+  "src/components/osler/admin/support-tickets-table.tsx",
+  "src/components/osler/videos-studio/index.tsx",
+]);
+const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+  e.isDirectory() ? walk(join(dir, e.name)) : e.name.endsWith(".tsx") ? [join(dir, e.name)] : []);
+for (const file of walk("src/components/osler")) {
+  if (GRADIENT_ALLOWLIST.has(file)) continue;
+  check(!read(file).includes("bg-gradient"),
+    `${file}: decorative gradient must stay a solid token (only functional scrims are allowlisted)`);
+}
+const globals = read("src/app/globals.css");
+check(globals.includes(".osler-hover-reveal--tap {\n    min-width: 2.75rem;"),
+  "globals: hover-reveal tap targets stay 44px on no-hover pointers");
+
 const dashboard = read("src/app/admin/dashboard/page.tsx");
 check(!dashboard.includes("FadeIn"),
   "admin dashboard: no routine entrance fade on the landing surface");
@@ -59,4 +80,4 @@ if (failures.length > 0) {
   for (const f of failures) console.error(`  - ${f}`);
   process.exit(1);
 }
-console.log("admin anti-slop guard: compact gates, divided rows, one location signal — ok");
+console.log("admin anti-slop guard: compact gates, divided rows, one location signal, solid-token main surfaces — ok");

@@ -31,6 +31,7 @@
  *      while keeping the diagram's shapes, text and scoped styles.
  */
 import { createServer } from "node:http";
+import { failNoChrome, resolveChrome } from "./lib/chrome.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, normalize } from "node:path";
@@ -135,7 +136,8 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const port = server.address().port;
 
 const { chromium } = await import("playwright-core");
-const executablePath = process.env.CHROME_PATH || "/usr/bin/google-chrome";
+const executablePath = resolveChrome();
+if (!executablePath) failNoChrome("mermaid-frame");
 const browser = await chromium.launch({ executablePath, args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] });
 const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
 const errors = [];
