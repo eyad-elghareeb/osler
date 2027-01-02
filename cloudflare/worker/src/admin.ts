@@ -4904,7 +4904,14 @@ function parseAuditDetail(raw: unknown): unknown {
 
       if (request.method === "PATCH" && action === "schedule") {
         if (!canPublishObject) return forbidden();
+        // A scheduled publish is a publish: an exam pack must not be
+        // armed for the cron sweep, which would otherwise refuse it
+        // hourly (publishContentObject) instead of the admin hearing
+        // it now. Clearing a stamp stays allowed.
         const body = await readJson(request);
+        if (obj.content_type === "exam" && body.publishAt !== undefined && body.publishAt !== null) {
+          return json({ error: "Exam packs are never published directly — students get them through the Exams panel with the answer key stripped. Convert the exam to a quiz/bank first (Admin → Exams → Convert)." }, 400, origin, log);
+        }
         // A stamp is an epoch-ms integer or an explicit null clear.
         // Number(body.publishAt) unchecked turned garbage into NaN,
         // which D1 stores as NULL: a mistyped stamp silently cleared

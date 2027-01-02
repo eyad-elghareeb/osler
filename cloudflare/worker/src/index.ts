@@ -1877,6 +1877,13 @@ export default {
           return json({ error: "Not found" }, 404, origin, log);
         }
         if (!contentPath || contentPath.includes("..") || contentPath.includes("\\") || contentPath.startsWith("/") || /[\u0000-\u001f]/.test(contentPath)) return json({ error: "Not found" }, 404, origin, log);
+        // Exam packs are never student content: their body carries the
+        // answer key and is served only through /v1/exams/* stripped.
+        // The publish core refuses to write them here, but bytes that
+        // landed anyway (a staged/copy upload, a pre-guard publish)
+        // must still not answer — `exam` is absent from the engine-gate
+        // category map below, and an unmapped category is not gated.
+        if (contentPath.split("/")[0].toLowerCase() === "exam") return json({ error: "Not found" }, 404, origin, log);
         // A disabled engine is gone from the surface, not hidden behind it: its
         // packs answer 404 exactly like a pack that was never published. The
         // check runs before the paid verdict and before any cache lookup, so a

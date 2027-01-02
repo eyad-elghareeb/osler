@@ -1357,6 +1357,12 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
   if (language === null) throw new ToolError('language must be "en" or "ar"');
   const bucket = requireEnv(ctx);
   const contentType = checkType(spec?.contentType);
+  // Exam packs carry the answer key and publish only through the Exams
+  // panel stripped; refuse before any draft/row is written rather than
+  // creating the pack and failing at the publish step.
+  if (contentType === "exam" && flags.publishImmediately) {
+    throw new ToolError("Exam packs are never published directly — create the exam pack as a draft, then schedule it through the Exams panel with the answer key stripped.");
+  }
   const title = typeof spec?.title === "string" ? spec.title.trim() : "";
   if (!title || title.length > 200) throw new ToolError("title required (max 200 chars)");
   const body = await resolveBodyText(ctx, spec?.body, spec?.bodyUploadId);
