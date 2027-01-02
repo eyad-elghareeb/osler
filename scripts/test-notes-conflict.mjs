@@ -149,12 +149,20 @@ check(/pending\.buffer \+= inserted/.test(shared),
 // across notes with no key, so an unbound buffer flushed through the
 // latest onUpdate landed typed body text in the next note opened, and
 // closing the editor first dropped it (cleanup only cleared the timer).
-check(/noteId: string; buffer: string/.test(shared) && /pending\.noteId === note\.id/.test(shared),
+check(/noteId: string; baseBody: string; buffer: string/.test(shared) && /pending\.noteId === note\.id/.test(shared),
   "the pending handover must be bound to the note it started on");
 check(/flushOrphanHandover/.test(shared) && /notesStore\.get\(pending\.noteId\)/.test(shared),
   "a handover orphaned by a note switch must append to its own stored note, not the open one");
 check(/current\.id !== pending\.noteId/.test(shared),
   "flushing must refuse to write the buffer into a different open note");
+// Review r6: "already landed" must be judged against the body the
+// handover started from. endsWith(buffer) dropped the typed text when
+// the old body happened to end with the same characters, and a note
+// deleted inside the orphan delay got the buffer in its tombstone.
+check(/stored\.body !== pending\.baseBody \+ pending\.buffer/.test(shared) && !/endsWith\(pending\.buffer\)/.test(shared),
+  "the orphan flush must compare against the starting body, not endsWith");
+check(/!stored\.deletedAt/.test(shared),
+  "the orphan flush must not write into a deleted note's tombstone");
 check(/conflictOf: mine\.id/.test(shared), "keeping the student's text must mark it as a conflicted copy");
 check(/role="status"/.test(shared) && /notes\.conflict\.loadNewer/.test(shared) && /notes\.conflict\.keepMine/.test(shared), "the editor must offer both choices in a live region");
 for (const surface of ["src/components/osler/notes-panel.tsx", "src/components/osler/notes-studio.tsx"]) {
