@@ -228,7 +228,7 @@ Known gaps, in the order they should close:
    live edits of a published announcement, `send_push`, opening or
    live-editing a question bank, publishing or live-editing a bank
    question, `set_folder_icon`, `update_article_metadata`,
-   `update_question_flag_settings`) and `update_config`
+   `update_question_flag_settings`, `set_paid_pack`) and `update_config`
    (the config names the hosts stored instance/student AI keys are
    sent to — custom-provider `baseUrl`s and `gatewayUrl`s — so a
    system token must not repoint them alone; its approval summary

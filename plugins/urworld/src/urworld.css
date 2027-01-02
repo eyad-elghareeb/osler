@@ -392,9 +392,13 @@
   padding-inline: 30px 28px;
 }
 
+/* Paid no-select excepted (review r7): element-level text beats the
+ * inherited none from html[data-osler-no-select]. Layout stays put. */
 .urworld-experience .stem {
   max-width: 960px;
   line-height: 23px;
+}
+html:not([data-osler-no-select]) .urworld-experience .stem {
   user-select: text;
 }
 
@@ -1836,8 +1840,10 @@ body > .urw-win {
 }
 
 .urw-world-window-body {
-  user-select: text;
   touch-action: pan-x pan-y;
+}
+html:not([data-osler-no-select]) .urw-world-window-body {
+  user-select: text;
 }
 
 .urw-world-window-body .urw-doc-link {

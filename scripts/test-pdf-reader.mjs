@@ -268,6 +268,17 @@ ok(/html:not\(\[data-osler-no-select\]\) \.library-article \{[^}]*user-select: t
 ok(/html:not\(\[data-osler-no-select\]\) \.osler-prose/.test(globalsCss)
    && !/\[contenteditable="true"\], \.osler-prose/.test(globalsCss),
   "prose text stays selectable except under the paid no-select policy");
+// Review r7: the same unconditional-text hole survived in three more
+// places the r6 sweep missed — the choice text's Tailwind select-text
+// utility (its osler-prose class already carries the scoped rule), the
+// alternate-player stem/window-body rules, and the desktop .osler-no-select
+// restore. Each element-level text beats the inherited none.
+ok(!/select-text/.test(read("src/components/osler/qbank/quiz-view/question-content.tsx")),
+  "choice text carries no unconditional select-text utility");
+ok(/html:not\(\[data-osler-no-select\]\) \.osler-no-select/.test(globalsCss),
+  "desktop chrome selection restore obeys the paid no-select policy");
+ok(/set_paid_pack/.test(read("docs/mcp.md")),
+  "docs/mcp.md names set_paid_pack in the human-approval list (r6)");
 const articleModal = read("src/components/osler/article-modal.tsx");
 ok(/disabled: !isPhone \|\| showSidebar \|\| pdfToolArmed/.test(articleModal)
    && /onDrawingChange=\{setPdfToolArmed\}/.test(articleModal),
