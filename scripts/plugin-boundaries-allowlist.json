@@ -2220,6 +2220,18 @@
   "category": "host-tooling"
  },
  {
+  "path": "scripts/bundle-budget.json",
+  "plugin": "study-tracker",
+  "max": 1,
+  "category": "host-tooling"
+ },
+ {
+  "path": "scripts/bundle-budget.json",
+  "plugin": "urworld",
+  "max": 1,
+  "category": "host-tooling"
+ },
+ {
   "path": "scripts/e2e/claim-baseline.json",
   "plugin": "study-tracker",
   "max": 3,
